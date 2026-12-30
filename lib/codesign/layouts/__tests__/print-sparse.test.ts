@@ -42,9 +42,9 @@ describe('print: rows keep a natural height', () => {
     for (const row of rows) expect(row.style.flex ?? '').not.toMatch(/^1/);
   });
 
-  it('price-list shows at least four rows, so a short list still reads as a list', () => {
+  it('price-list takes a list of two rows, which is enough to read as a list', () => {
     const slot = findLayout('price-list')!.slots.find((s) => s.name === 'rows') as { rows: [number, number] };
-    expect(slot.rows[0]).toBeGreaterThanOrEqual(4);
+    expect(slot.rows[0]).toBe(2);
   });
 
   it('price-list with the fewest rows sets them larger than the table text', () => {
@@ -59,10 +59,11 @@ describe('print: pages with little content are deliberate', () => {
     expect(field?.style.height).toBe('1123px');
   });
 
-  it('report-cover sets its title large, and needs a subtitle and a date', () => {
+  it('report-cover sets its title large, and needs only a title and a subtitle: the date is optional', () => {
     const l = findLayout('report-cover')!;
     const required = l.slots.filter((s) => s.required).map((s) => s.name);
-    expect(required).toEqual(expect.arrayContaining(['title', 'subtitle', 'meta']));
+    expect(required).toEqual(expect.arrayContaining(['title', 'subtitle']));
+    expect(required).not.toContain('meta');
     expect(sizeOf(byId(leastTree('report-cover'), 'title'))).toBeGreaterThanOrEqual(96);
   });
 
@@ -72,21 +73,22 @@ describe('print: pages with little content are deliberate', () => {
     expect(sizeOf(byId(tree, 'chart-label-0'))).toBeGreaterThanOrEqual(14);
   });
 
-  it('report-summary and report-text need the content that fills them', () => {
+  it('report-summary and report-text need only their writing: the chart and the pull quote are optional', () => {
     const summary = findLayout('report-summary')!;
-    expect(summary.slots.find((s) => s.name === 'chart')!.required).toBe(true);
+    expect(summary.slots.find((s) => s.name === 'chart')!.required).toBe(false);
     expect(summary.slots.find((s) => s.name === 'commentary')!.required).toBe(true);
     const text = findLayout('report-text')!;
     expect(text.slots.find((s) => s.name === 'lead')!.required).toBe(true);
-    expect(text.slots.find((s) => s.name === 'pull')!.required).toBe(true);
+    expect(text.slots.find((s) => s.name === 'pull')!.required).toBe(false);
   });
 
-  it('report-memo is a short letter: a date, a sender and a closing rule', () => {
+  it('report-memo is a short letter: a closing rule, with its date and sender optional', () => {
     const memo = findLayout('report-memo')!;
     expect(memo.slots.find((s) => s.name === 'commentary')!.required).toBe(true);
+    expect(memo.slots.find((s) => s.name === 'kicker')!.required).toBe(false);
+    expect(memo.slots.find((s) => s.name === 'period')!.required).toBe(false);
     const tree = leastTree('report-memo');
     expect(byId(tree, 'closing-rule')).toBeDefined();
-    expect(byId(tree, 'kicker')).toBeDefined();
   });
 });
 
