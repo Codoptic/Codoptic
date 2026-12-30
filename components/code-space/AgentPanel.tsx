@@ -672,7 +672,10 @@ export function AgentPanel({
   useEffect(() => () => {
     composerDrafts.set(composerOwner.current, composerNow.current);
   }, []);
-  const [reviewNotice, setReviewNotice] = useState<{ text: string; done?: boolean; failed?: boolean } | null>(null);
+  // A notice belongs to the conversation it was made in, so switching conversation does not carry it along.
+  const [reviewNoticeState, setReviewNoticeState] = useState<{ sessionId: string | undefined; notice: { text: string; done?: boolean; failed?: boolean } } | null>(null);
+  const reviewNotice = reviewNoticeState && reviewNoticeState.sessionId === session?.id ? reviewNoticeState.notice : null;
+  const setReviewNotice = (notice: { text: string; done?: boolean; failed?: boolean } | null) => setReviewNoticeState(notice ? { sessionId: session?.id, notice } : null);
   const effortText = effort === 'off' ? effortOffLabel : EFFORT_LABELS[effort];
   const [commandDialog, setCommandDialog] = useState<'usage' | 'help' | 'skills' | 'rewind' | 'resume' | 'agents' | 'hooks' | 'status' | 'doctor' | 'recap' | 'sandbox' | 'keybindings' | 'debug' | 'eval-review' | 'effort' | null>(null);
   const [sideAsked, setSideAsked] = useState<{ text: string; at: number } | null>(null);

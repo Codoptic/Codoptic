@@ -31,7 +31,9 @@ const wasReviewed = (sessionId: string): boolean => {
  * review was started from it on this page) and again when a review or audit is started or stopped (refreshKey); never polled.
  */
 export function ReviewFixLinks({ sessionId, refreshKey }: { sessionId: string | undefined; refreshKey: string | undefined }) {
-  const [links, setLinks] = useState<FixLink[]>([]);
+  // The links belong to the conversation they were read for, so another conversation never shows them.
+  const [found, setFound] = useState<{ sessionId: string; links: FixLink[] } | null>(null);
+  const links = found && found.sessionId === sessionId ? found.links : [];
   useEffect(() => {
     if (!sessionId || !wasReviewed(sessionId)) return;
     let live = true;
@@ -39,7 +41,7 @@ export function ReviewFixLinks({ sessionId, refreshKey }: { sessionId: string | 
       .then((answer) => (answer.ok ? answer.json() : null) as Promise<{ reviews?: Array<{ id: string; title: string; sessionId?: string; state: string; fix?: { sessionId?: string; state: string } }> } | null>)
       .then((body) => {
         if (!live || !body?.reviews) return;
-        setLinks(body.reviews.filter((item) => item.sessionId === sessionId && item.fix?.sessionId).map((item) => ({ reviewId: item.id, title: item.title, sessionId: item.fix!.sessionId!, state: item.fix!.state })));
+        setFound({ sessionId, links: body.reviews.filter((item) => item.sessionId === sessionId && item.fix?.sessionId).map((item) => ({ reviewId: item.id, title: item.title, sessionId: item.fix!.sessionId!, state: item.fix!.state })) });
       })
       .catch(() => undefined);
     return () => { live = false; };
