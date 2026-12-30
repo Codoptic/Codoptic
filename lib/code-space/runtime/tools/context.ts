@@ -27,6 +27,8 @@ export interface LedgerEntry {
   afterContent: string;
   deleted: boolean;
   existedBefore: boolean;
+  /** A file made as bytes (an Office file): its SHA-256 when it was made. Undo removes it only while it still matches. */
+  sha256?: string;
 }
 
 export interface ToolExecutionResult {
