@@ -23,7 +23,9 @@ describe('round 11 look fixes', () => {
     expect(out.ok).toBe(true);
     if (!out.ok) return;
     const [cover] = await slideTexts(out.bytes);
-    expect(cover!.split(title).length - 1).toBe(1);
+    // The title is drawn once, shortened to fit, and the words cut from its end are shown once more as a line, never the whole title twice.
+    expect(cover!.split('Ōmori Eastern').length - 1).toBe(1);
+    expect(cover!).toContain('Programme');
   }, 120_000);
 
   it('states the takeaway of a chart from its figures instead of repeating the page title', async () => {
@@ -79,5 +81,7 @@ describe('round 11 look fixes', () => {
     const tableSlides = texts.filter((t) => t.includes('Supplier 1') || t.includes('Supplier 10'));
     expect(tableSlides.length).toBe(2);
     expect(tableSlides.every((t) => t.includes('Quote'))).toBe(true);
+    // Every row is in the file, not left out to a text slide: the rows of the second slide are the last five.
+    for (let i = 1; i <= 10; i += 1) expect(texts.join(' ')).toContain(`Supplier ${i} | $${i * 100}`);
   }, 120_000);
 });

@@ -45,7 +45,11 @@ const texts = (blocks: Block[]): string[] => blocks.flatMap((b) => (b.type === '
 const first = <T extends Block['type']>(blocks: Block[], type: T) => blocks.find((b): b is Extract<Block, { type: T }> => b.type === type);
 /** Every line of words a page gives, so none can be lost without a word in the reply. */
 function givenLines(page: Page): string[] {
-  return [page.title ?? '', ...page.blocks.flatMap((b): string[] => {
+  // A title longer than a layout takes is drawn as its first words, with the rest carried as a line of its own: both count as given.
+  const fullTitle = page.title ?? '';
+  const drawn = fitTitle(fullTitle);
+  const cut = drawn === fullTitle ? '' : fullTitle.slice(drawn.length).trim();
+  return [drawn, cut, ...page.blocks.flatMap((b): string[] => {
     if (b.type === 'text') return [b.text];
     if (b.type === 'bullets') return b.items;
     if (b.type === 'quote') return [b.text, b.by ?? ''];
@@ -139,7 +143,10 @@ function slidePlans(page: Page, index: number, deckTitle: string, picture?: stri
   const title = fitTitle(fullTitle);
   const list = first(blocks, 'bullets');
   // The words a generic layout can carry: the title when it was cut, the text blocks, then the list items, so nothing is lost.
-  const words = [...(title === fullTitle ? [] : [fullTitle]), ...texts(blocks), ...(list?.items ?? [])];
+  // A title that was cut to fit is carried whole in the words, so the page keeps all of it. On the cover only the cut-off words are
+  // carried, since the cover's title already shows the first words and a whole repeat would read twice.
+  const cut = title === fullTitle ? '' : index === 0 ? fullTitle.slice(title.length).trim() : fullTitle;
+  const words = [...(cut ? [cut] : []), ...texts(blocks), ...(list?.items ?? [])];
   // A chart layout takes three to eight points. A chart with fewer keeps its figures as words, and the reply says so.
   const stat = first(blocks, 'stat');
   // A stat is kept as words too, so a generic layout still shows its figure when no figure layout takes its label.
@@ -152,9 +159,7 @@ function slidePlans(page: Page, index: number, deckTitle: string, picture?: stri
   const unit = chart && isMoney(chart, page) ? currency : undefined;
   const quote = first(blocks, 'quote');
   const plans: Plan[] = [];
-  // The cover's subtitle never repeats the full title, which is only in the words when it was cut to fit.
-  const coverWords = words.filter((w) => w !== fullTitle);
-  if (index === 0) plans.push({ layout: 'slide-cover-centre', content: { title: page.title || deckTitle, subtitle: coverWords[0] ?? '', meta: coverWords[1] ?? '' } });
+  if (index === 0) plans.push({ layout: 'slide-cover-centre', content: { title: page.title || deckTitle, subtitle: words[0] ?? '', meta: words[1] ?? '' } });
   if (table) plans.push({ layout: 'slide-table', content: { title, table: { columns: table.header, rows: table.rows.map((r) => r.map(String)) }, source: words.at(-1) ?? '' } });
   if (chart && chart.series[0] && chart.categories.length >= 3) plans.push({ layout: 'slide-chart-hero', content: { title, chart: { kind: chart.kind === 'line' ? 'line' : chart.kind === 'pie' ? 'donut' : 'bars', labels: chart.categories, values: chart.series[0].values, unit }, takeaway: words[0] ?? chartSentence(chart, unit), source: '' } });
   if (stat) plans.push({ layout: 'slide-dark-metric', content: { figure: { value: stat.value, label: stat.label }, takeaway: words[0] ?? '' } });
