@@ -59,6 +59,8 @@ const APP_GET = [
   /^\/api\/phone\/projects\/[a-f0-9]{16}\/(files|find|git|diff|pull|conflicts|queue)$/,
   /^\/api\/phone\/terminal(\/[a-f0-9-]{36}\/stream)?$/,
   /^\/api\/phone\/settings\/(models|keys|alerts|schedules|tools)$/,
+  // The Plugins list, read only: the phone can see what is connected, never change it.
+  /^\/api\/phone\/plugins$/,
   // Code reviews of a phone project. Read only.
   /^\/api\/phone\/reviews(\/[^/]{1,200})?$/,
   // What waits for the person: runs, goals, Tic and research. Read only.
