@@ -55,6 +55,8 @@ class FakeSlack {
   connections = 0;
   /** Makes the next call to a method fail with this many 429s. */
   rateLimits = new Map<string, number>();
+  /** A message whose text holds one of these words is refused with the error given, every time. */
+  refuseText = new Map<string, string>();
   messages: Array<{ channel: string; ts: string; text: string; thread_ts?: string; blocks?: unknown[] }> = [];
   private http!: Server;
   private socket: Duplex | null = null;
@@ -152,6 +154,8 @@ class FakeSlack {
       return reply({ ok: true, channel: body.channel, ts: body.ts });
     }
     if (method === 'chat.postMessage') {
+      const refused = [...this.refuseText].find(([words]) => String(body.text).includes(words));
+      if (refused) return reply({ ok: false, error: refused[1] });
       const ts = `${this.clock++}.000100`;
       this.messages.push({ channel: body.channel, ts, text: body.text, thread_ts: body.thread_ts, blocks: body.blocks });
       return reply({ ok: true, channel: body.channel, ts });
@@ -548,6 +552,41 @@ describe('answers', () => {
     server.send(mentionEvent());
     await until(() => posted(CHANNEL).some((item) => item.text.startsWith('Pair me first')));
     expect(asked).toHaveLength(0);
+  });
+});
+
+describe('replies and events that go wrong', () => {
+  it('retries a piece Slack keeps failing, at most three times, then says the reply was cut short and posts nothing more', async () => {
+    const { deps, replyFor, waits } = makeDeps();
+    await pairOwner();
+    const paragraphs = Array.from({ length: 12 }, (_, i) => `Paragraph ${i}. ${'lorem ipsum '.repeat(40)}`);
+    replyFor.current = { id: 'e1', at: 1, role: 'tic', text: paragraphs.join('\n\n') };
+    server.refuseText.set('Paragraph 11', 'internal_error');
+    connect(deps);
+    await until(() => server.connected);
+    server.send(messageEvent({ text: 'long one' }));
+    await until(() => posted(DM).some((item) => item.text.includes('cut short')));
+    expect(server.ofMethod('chat.postMessage').filter((call) => String(call.body.text).includes('Paragraph 11'))).toHaveLength(3);
+    expect(posted(DM).some((item) => item.text.includes('Paragraph 11'))).toBe(false);
+    // Two waits between the three tries, growing; no fourth try.
+    expect(waits).toEqual(expect.arrayContaining([2000, 4000]));
+    expect(waits).not.toContain(8000);
+  });
+
+  it('a restart in the middle of an answer is said so in the direct message, and the event is not answered again', async () => {
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    const { ticFolder } = await import('../store');
+    const { deps, asked } = makeDeps();
+    await pairOwner();
+    const first = messageEvent({ text: 'remind me' });
+    await mkdir(ticFolder(TIC), { recursive: true });
+    await writeFile(path.join(ticFolder(TIC), 'slack-seen.json'), JSON.stringify({ keys: [first.payload.event_id], open: first.payload.event_id }));
+    connect(deps);
+    await until(() => server.connected);
+    server.send(first);
+    await until(() => posted(DM).some((item) => item.text.includes('Tic restarted')));
+    expect(asked).toHaveLength(0);
+    expect(server.acks).toContain(first.envelope_id);
   });
 });
 

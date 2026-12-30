@@ -7,12 +7,14 @@ import { Field, field } from '@/components/ui/Field';
 import type { EmailCounts, EmailStatus } from '@/lib/tic/channels/email';
 import type { TelegramStatus } from '@/lib/tic/channels/telegram';
 import type { SlackStatus } from '@/lib/tic/channels/slack';
+import type { WhatsAppStatus } from '@/lib/tic/channels/whatsapp';
 import { SLACK_MANIFEST } from '@/lib/tic/channels/slackManifest';
 import type { TicProfile, TicSettings } from '@/lib/tic/types';
 import { Heading, type Act } from './shared';
 
 const TELEGRAM = '/api/tic/telegram';
 const SLACK = '/api/tic/slack';
+const WHATSAPP = '/api/tic/whatsapp';
 const EMAIL = '/api/tic/email';
 const GOOGLE = '/api/tic/google';
 
@@ -48,6 +50,16 @@ const TELEGRAM_STATE: Record<TelegramStatus['state'], string> = {
   bad_token: 'Telegram did not accept the token. Paste it again.',
   conflict: 'Another copy is already reading this bot. Stop that copy, then try again.',
   offline: "Can't reach Telegram just now.",
+  stopped: 'Stopped',
+};
+
+const WHATSAPP_STATE: Record<WhatsAppStatus['state'], string> = {
+  off: 'Not linked yet.',
+  linking: 'Waiting for the code to be scanned.',
+  running: 'Connected.',
+  offline: "Can't reach WhatsApp just now. Tic will keep trying.",
+  relink: 'Not linked. Link again to use Tic here.',
+  refused: 'WhatsApp refused this device. Link again later.',
   stopped: 'Stopped',
 };
 
@@ -134,6 +146,7 @@ export function ConnectionsPanel({ tic, settings, mac, live, act }: ConnectionsP
         <>
           <TelegramSection live={live} />
           <SlackSection live={live} />
+          <WhatsAppSection live={live} />
           <EmailSection live={live} />
           <GoogleSection live={live} />
           <ModelSection tic={tic} settings={settings} live={live} act={act} />
@@ -248,6 +261,87 @@ const SLACK_STATE: Record<SlackStatus['state'], string> = {
   offline: "Can't reach Slack just now. Tic keeps trying.",
   stopped: 'Stopped',
 };
+
+/** WhatsApp as a linked device of the person's own number. The warning and the one tick box come before any link. */
+function WhatsAppSection({ live }: { live: boolean }) {
+  const route = useRoute<WhatsAppStatus>(WHATSAPP, true);
+  const [accepted, setAccepted] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const status = route.state;
+  const linking = status?.state === 'linking';
+  const waiting = linking || status?.state === 'offline';
+  // While the code is shown, or Tic is reconnecting, the state is read again every two seconds.
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => void route.load(), 2000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting]);
+
+  const link = async () => {
+    setBusy(true);
+    route.setProblem(null);
+    const reply = await call<WhatsAppStatus>(WHATSAPP, { do: 'link', accepted: true });
+    setBusy(false);
+    if (!reply.ok) return route.setProblem(reply.error);
+    setAccepted(false);
+    await route.load();
+  };
+
+  const unlink = async () => {
+    setBusy(true);
+    const reply = await call(WHATSAPP, { do: 'unlink' });
+    setBusy(false);
+    setAccepted(false);
+    if (!reply.ok) return route.setProblem(reply.error);
+    await route.load();
+  };
+
+  const disabled = !live || busy;
+  const connected = status?.linked === true && (status.state === 'running' || status.state === 'offline' || status.state === 'stopped');
+  return (
+    <section className="space-y-3" aria-labelledby="whatsapp-heading">
+      <Heading id="whatsapp-heading">WhatsApp</Heading>
+      <p className="text-[15px] leading-6 text-ink-200">
+        Tic links to your own WhatsApp number as a linked device. It reads and answers only your “Message yourself” chat. Every other chat, group and status is ignored.
+      </p>
+      <p role="note" className="text-[15px] leading-6 text-warn">
+        WhatsApp does not allow unofficial apps. It can restrict or permanently ban your number for using one, and a ban cannot be undone.
+      </p>
+      {!status ? (
+        <p className="text-[15px] text-ink-300">{route.problem ? '' : 'Checking WhatsApp.'}</p>
+      ) : (
+        <div className="space-y-1 text-[15px] leading-6 text-ink-200">
+          <p role="status">Status: {WHATSAPP_STATE[status.state]}</p>
+          {status.lastError && <p className="text-warn">{status.lastError}</p>}
+        </div>
+      )}
+      {linking && status?.qr && (
+        <div className="space-y-2 rounded-2xl border border-ink-600 p-4">
+          {/* A QR code image, shown only while this Mac is waiting to be linked. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={status.qr} alt="QR code to scan with WhatsApp" width={240} height={240} className="rounded-lg bg-white p-2" />
+          <p className="text-[15px] leading-6 text-ink-200">On your phone, open WhatsApp, go to Settings, Linked devices, then Link a device, and scan this code.</p>
+        </div>
+      )}
+      {!connected && !linking && (
+        <div className="space-y-3">
+          <label className="flex min-h-11 items-start gap-3 text-[15px] leading-6 text-ink-200">
+            <input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)} disabled={disabled} className="mt-1 size-5 accent-accent" />
+            <span>I understand WhatsApp can restrict or permanently ban my number for using an unofficial app, and that I link at my own risk.</span>
+          </label>
+          <Button tone="go" filled className="min-h-11" busy={busy} disabled={disabled || !accepted} onClick={() => void link()}>
+            {status?.state === 'relink' || status?.state === 'refused' ? 'Link again' : 'Link WhatsApp'}
+          </Button>
+        </div>
+      )}
+      {status && status.state !== 'off' && (
+        <Button tone="stop" icon={Trash2} className="min-h-11" disabled={disabled} onClick={() => void unlink()}>Unlink WhatsApp</Button>
+      )}
+      <ErrorLine message={route.problem} />
+    </section>
+  );
+}
 
 function SlackSection({ live }: { live: boolean }) {
   const route = useRoute<SlackStatus>(SLACK, true);

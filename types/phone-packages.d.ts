@@ -10,4 +10,5 @@ declare module 'web-push' {
 }
 declare module 'qrcode' {
   export function toString(text: string, options: { type: 'svg'; margin?: number; errorCorrectionLevel?: 'L' | 'M' | 'Q' | 'H' }): Promise<string>;
+  export function toDataURL(text: string, options?: { margin?: number; width?: number }): Promise<string>;
 }

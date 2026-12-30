@@ -39,6 +39,12 @@ const CHECK_EVERY_MS = 30_000;
 const SEEN_KEEP = 300;
 /** Slack asks for one message a second in a channel. */
 const CHANNEL_GAP_MS = 1_100;
+/** A call that fails for a slow-down, a server error or a dropped connection is tried this many times in all. */
+const SEND_TRIES = 3;
+/** The first wait before a retry, in ms, when Slack did not say how long to wait; it grows with each try. */
+const SEND_WAIT_MS = 2_000;
+const CUT_SHORT = 'Tic’s reply was cut short. Ask again for the rest.';
+const NOT_SENT = 'Tic could not send its reply. Ask again in a moment.';
 const BOT_TOKEN = /^xoxb-[A-Za-z0-9-]{10,200}$/;
 const APP_TOKEN = /^xapp-[A-Za-z0-9-]{10,200}$/;
 // Alphabet without 0, O, 1, I so the code reads aloud clearly.
@@ -100,6 +106,12 @@ interface PairingFile {
   expiresAt: number;
   wrong: number;
   by?: Record<string, number>;
+}
+
+/** Events handled, and the one still open when Tic was stopped. A bare list is the older form, still read. */
+interface SeenFile {
+  keys: string[];
+  open?: string;
 }
 
 interface SlackEvent {
@@ -191,12 +203,28 @@ async function callSlack(deps: SlackDeps, token: string, method: string, body: R
   return { ok: false, error: typeof json.error === 'string' ? json.error : 'unknown_error' };
 }
 
-/** Like callSlack, but waits out one rate limit (at most 30 seconds) before it gives up. */
+/** Slack errors that are the server's or the connection's fault, not the words': these are tried again. */
+const TRANSIENT_ERRORS = new Set(['ratelimited', 'internal_error', 'fatal_error', 'request_timeout', 'service_unavailable', 'ratelimited_error']);
+const isTransient = (reply: ApiReply): boolean => !reply.ok && (TRANSIENT_ERRORS.has(reply.error) || /^http_5\d\d$/.test(reply.error));
+
+/**
+ * Like callSlack, but a slow-down, a server error or a dropped connection is tried again: at most SEND_TRIES in all, each wait
+ * at most 30 seconds, as Slack asks. A reply that is still refused comes back as it is, so the caller can say so.
+ */
 async function callWithRetry(deps: SlackDeps, token: string, method: string, body: Record<string, unknown> = {}, signal?: AbortSignal): Promise<ApiReply> {
-  const first = await callSlack(deps, token, method, body, signal);
-  if (first.ok || first.error !== 'ratelimited') return first;
-  await deps.sleep(Math.min(first.retryAfter ?? 1, 30) * 1000, signal);
-  return callSlack(deps, token, method, body, signal);
+  let reply: ApiReply | null = null;
+  for (let attempt = 1; attempt <= SEND_TRIES; attempt++) {
+    try {
+      reply = await callSlack(deps, token, method, body, signal);
+    } catch (error) {
+      if (signal?.aborted || !(error instanceof NetworkError) || attempt === SEND_TRIES) throw error;
+      reply = { ok: false, error: 'network' };
+    }
+    if (!isTransient(reply) || attempt === SEND_TRIES) return reply;
+    const asked = reply.ok ? undefined : reply.retryAfter;
+    await deps.sleep(asked ? Math.min(asked, 30) * 1000 : Math.min(SEND_WAIT_MS * attempt, 30_000), signal);
+  }
+  return reply!;
 }
 
 const pairingFile = (ticId: string) => path.join(ticFolder(ticId), 'slack-pairing.json');
@@ -372,10 +400,18 @@ async function pace(deps: SlackDeps, ticId: string, channel: string): Promise<bo
   return true;
 }
 
-async function post(deps: SlackDeps, token: string, ticId: string, channel: string, text: string, extra: { thread_ts?: string; blocks?: unknown[] } = {}): Promise<string | undefined> {
-  if (!(await pace(deps, ticId, channel))) return undefined;
+/** What became of one post: its timestamp, refused by Slack, or not sent at all because Slack was switched off in the meantime. */
+type Posted = { kind: 'sent'; ts?: string } | { kind: 'failed' } | { kind: 'gated' };
+
+async function postOutcome(deps: SlackDeps, token: string, ticId: string, channel: string, text: string, extra: { thread_ts?: string; blocks?: unknown[] } = {}): Promise<Posted> {
+  if (!(await pace(deps, ticId, channel))) return { kind: 'gated' };
   const reply = await callWithRetry(deps, token, 'chat.postMessage', { channel, text, ...(extra.thread_ts ? { thread_ts: extra.thread_ts } : {}), ...(extra.blocks ? { blocks: extra.blocks } : {}), unfurl_links: false, unfurl_media: false }).catch(() => null);
-  return reply?.ok ? asText(reply.data.ts) : undefined;
+  return reply?.ok ? { kind: 'sent', ts: asText(reply.data.ts) } : { kind: 'failed' };
+}
+
+async function post(deps: SlackDeps, token: string, ticId: string, channel: string, text: string, extra: { thread_ts?: string; blocks?: unknown[] } = {}): Promise<string | undefined> {
+  const posted = await postOutcome(deps, token, ticId, channel, text, extra);
+  return posted.kind === 'sent' ? posted.ts : undefined;
 }
 
 async function update(deps: SlackDeps, token: string, ticId: string, channel: string, ts: string, text: string, blocks?: unknown[]): Promise<boolean> {
@@ -402,17 +438,33 @@ async function sendReply(deps: SlackDeps, token: string, ticId: string, channel:
     await remove(deps, token, ticId, channel, first);
     first = undefined;
   }
+  // Once a piece is refused for good, the rest is not posted, and the person is told the reply stopped part way. A working note
+  // that has not been replaced yet is turned into that words, so it does not stay up for ever.
+  let sentAny = false;
+  const stopped = async (): Promise<void> => {
+    const words = sentAny ? CUT_SHORT : NOT_SENT;
+    if (first && (await update(deps, token, ticId, channel, first, words))) return;
+    await postOutcome(deps, token, ticId, channel, words, threadExtra);
+  };
   for (const piece of pieces) {
     if (piece.kind === 'diagram') {
-      if (await sharePicture(deps, token, channel, threadTs, piece.png)) continue;
+      if (await sharePicture(deps, token, channel, threadTs, piece.png)) { sentAny = true; continue; }
       // The picture did not go: its source goes in the same place, with the words around it unchanged.
-      for (const chunk of splitSlack(slackText(`\`\`\`mermaid\n${piece.source}\n\`\`\``))) await post(deps, token, ticId, channel, chunk, threadExtra);
+      for (const chunk of splitSlack(slackText(`\`\`\`mermaid\n${piece.source}\n\`\`\``))) {
+        const posted = await postOutcome(deps, token, ticId, channel, chunk, threadExtra);
+        if (posted.kind === 'gated') return;
+        if (posted.kind === 'failed') return stopped();
+        sentAny = true;
+      }
       continue;
     }
     for (const chunk of splitSlack(slackText(piece.source))) {
-      if (first && (await update(deps, token, ticId, channel, first, chunk))) { first = undefined; continue; }
+      if (first && (await update(deps, token, ticId, channel, first, chunk))) { first = undefined; sentAny = true; continue; }
       first = undefined;
-      await post(deps, token, ticId, channel, chunk, threadExtra);
+      const posted = await postOutcome(deps, token, ticId, channel, chunk, threadExtra);
+      if (posted.kind === 'gated') return;
+      if (posted.kind === 'failed') return stopped();
+      sentAny = true;
     }
   }
   if (first) await remove(deps, token, ticId, channel, first);
@@ -639,11 +691,41 @@ async function stillArmed(deps: SlackDeps, ticId: string, armed: Armed): Promise
   return settings.slack?.on === true && armed.userId !== undefined && settings.slack.userId === armed.userId && token === armed.token;
 }
 
-async function handleEvent(ticId: string, token: string, payload: EventsPayload, deps: SlackDeps, armed: Armed): Promise<void> {
+/**
+ * One event, claimed before it is answered and closed once it is handled, as Telegram does with its updates. A restart in the
+ * middle of an answer does not answer it twice, and the person is told it was interrupted rather than left in silence.
+ */
+async function processEvent(ticId: string, token: string, payload: EventsPayload, deps: SlackDeps, armed: Armed): Promise<void> {
   const event = payload.event;
   if (!event || (event.type !== 'message' && event.type !== 'app_mention')) return;
   const key = payload.event_id ?? `${event.channel}:${event.ts}`;
-  if (await markSeen(ticId, key)) return;
+  const claim = await claimEvent(ticId, key);
+  if (claim === 'done') return;
+  if (claim === 'interrupted') {
+    await notifyInterrupted(ticId, token, event, deps).catch(() => undefined);
+    // Said once: the open mark is cleared, so a later restart does not say it again.
+    await closeEvent(ticId).catch(() => undefined);
+    return;
+  }
+  try {
+    await handleEvent(ticId, token, payload, deps, armed);
+  } catch (error) {
+    // One bad event must not stop the others; the error text is kept short and never shows a token.
+    setStatus(ticId, { lastError: `A message could not be handled: ${(error instanceof Error ? error.message : 'unknown error').slice(0, 120)}` });
+    await notifyInterrupted(ticId, token, event, deps, 'That message could not be handled. Send it again in a moment.').catch(() => undefined);
+  }
+  await closeEvent(ticId).catch(() => undefined);
+}
+
+/** Tells the paired person, where their message was, that Tic stopped on it. Other people's messages get no reply. */
+async function notifyInterrupted(ticId: string, token: string, event: SlackEvent, deps: SlackDeps, words = 'Tic restarted while working on your last message. Send it again if you still need it.'): Promise<void> {
+  if (!event.channel || !event.user || (await readSettings(ticId)).slack?.userId !== event.user) return;
+  await post(deps, token, ticId, event.channel, words, event.channel_type !== 'im' ? { thread_ts: event.thread_ts ?? event.ts } : {});
+}
+
+async function handleEvent(ticId: string, token: string, payload: EventsPayload, deps: SlackDeps, armed: Armed): Promise<void> {
+  const event = payload.event;
+  if (!event || (event.type !== 'message' && event.type !== 'app_mention')) return;
   // Bots, edits and deletions are not messages from the person.
   if (event.bot_id || (event.subtype && event.subtype !== 'file_share' && event.subtype !== 'thread_broadcast')) return;
   if (!event.user || !event.channel) return;
@@ -714,12 +796,22 @@ async function handleInteractive(ticId: string, token: string, payload: Interact
   await update(deps, token, ticId, channel, ts, outcome, [...kept, { type: 'context', elements: [{ type: 'mrkdwn', text: outcome }] }]);
 }
 
-/** Returns true when this event was already handled. Kept on disk so a restart does not answer it again. */
-async function markSeen(ticId: string, key: string): Promise<boolean> {
-  const seen = (await readJsonFile<string[]>(seenFile(ticId))) ?? [];
-  if (seen.includes(key)) return true;
-  await writeJsonFile(seenFile(ticId), [...seen, key].slice(-SEEN_KEEP));
-  return false;
+/**
+ * Claims an event before it is answered, on disk, so a restart does not answer it again. 'interrupted' is one Tic stopped in the
+ * middle of: it is not run again, and its owner is told. The open key is cleared once the event is handled.
+ */
+async function claimEvent(ticId: string, key: string): Promise<'new' | 'done' | 'interrupted'> {
+  const saved = await readJsonFile<SeenFile | string[]>(seenFile(ticId));
+  const seen = Array.isArray(saved) ? saved : saved?.keys ?? [];
+  if (seen.includes(key)) return !Array.isArray(saved) && saved?.open === key ? 'interrupted' : 'done';
+  await writeJsonFile(seenFile(ticId), { keys: [...seen, key].slice(-SEEN_KEEP), open: key } satisfies SeenFile);
+  return 'new';
+}
+
+async function closeEvent(ticId: string): Promise<void> {
+  const saved = await readJsonFile<SeenFile | string[]>(seenFile(ticId));
+  const keys = Array.isArray(saved) ? saved : saved?.keys ?? [];
+  await writeJsonFile(seenFile(ticId), { keys } satisfies SeenFile);
 }
 
 /**
@@ -832,7 +924,7 @@ function runConnection(ticId: string, socket: SocketLike, botToken: string, deps
         const payload = frame.payload as EventsPayload;
         // What Slack was paired and switched on with when the message arrived: the queued answer is sent only while it still holds.
         const arrival = armedAt(ticId, botToken);
-        enqueue(ticId, async () => handleEvent(ticId, botToken, payload, deps, await arrival));
+        enqueue(ticId, async () => processEvent(ticId, botToken, payload, deps, await arrival));
       } else if (frame.type === 'interactive') {
         const payload = frame.payload as InteractivePayload;
         enqueue(ticId, () => handleInteractive(ticId, botToken, payload, deps));

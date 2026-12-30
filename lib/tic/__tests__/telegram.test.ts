@@ -439,6 +439,28 @@ describe('replies and updates that go wrong', () => {
     await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('cut short')));
   });
 
+  it('says so when the first piece of a reply cannot be sent at all, and never goes quiet', async () => {
+    const telegram = servingBatches([[privateMessage(1, OWNER, 'hi')]], (method, body) => (
+      method === 'sendMessage' && String(body.text).includes('Here you go') ? fail(400, 'Bad Request: can\'t parse entities') : undefined
+    ));
+    const d = deps({ telegram });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('could not send its reply')));
+  });
+
+  it('says so when the first piece of a reply cannot be sent at all, and never goes quiet', async () => {
+    const telegram = servingBatches([[privateMessage(1, OWNER, 'hi')]], (method, body) => (
+      method === 'sendMessage' && String(body.text).includes('Here you go') ? fail(400, 'Bad Request: can\'t parse entities') : undefined
+    ));
+    const d = deps({ telegram });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('could not send its reply')));
+  });
+
   it('does not answer an update twice when Telegram delivers it again', async () => {
     const update = privateMessage(10, OWNER, 'remind me');
     const { d, telegram } = await runBatches([[update], [update]]);

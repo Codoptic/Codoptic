@@ -15,7 +15,7 @@ export interface TicProfile {
 }
 
 /** Where a message came from, or what woke Tic. 'tic' is a task another Tic of the person's handed over: its words are that Tic's, never the person's. */
-export type Via = 'phone' | 'mac' | 'telegram' | 'slack' | 'email' | 'routine' | 'checkin' | 'tic';
+export type Via = 'phone' | 'mac' | 'telegram' | 'slack' | 'whatsapp' | 'email' | 'routine' | 'checkin' | 'tic';
 
 /** Where a handed-over task came from, and the Tics it has passed through (the first is where it began). */
 export interface HandedFrom {
@@ -239,6 +239,8 @@ export interface TicSettings {
   localEndpoint?: string;
   localModel?: string;
   telegram?: { on: boolean; chatId?: number };
+  /** The linked device's own chat. The number is kept only here, in the Tic's settings file. */
+  whatsapp?: { on: boolean; jid?: string };
   /** Slack: who is paired (Slack user and workspace ids), the direct-message channel to them, and the bot's own user id. */
   slack?: { on: boolean; userId?: string; teamId?: string; dmChannel?: string; botUserId?: string };
   email?: { on: boolean; address?: string };
@@ -269,7 +271,7 @@ export const DEFAULT_SETTINGS: TicSettings = { briefAt: null, checkin: null, qui
  * Where a routine's result goes. 'all' is every channel set up (what routines did before this choice existed); the others
  * send to one place only. The app always keeps the result.
  */
-export const ROUTINE_CHANNELS = ['all', 'app', 'phone', 'telegram', 'slack', 'email'] as const;
+export const ROUTINE_CHANNELS = ['all', 'app', 'phone', 'telegram', 'slack', 'whatsapp', 'email'] as const;
 export type RoutineChannel = (typeof ROUTINE_CHANNELS)[number];
 
 /** Failures in a row that turn a routine off, and send the person one alert. */

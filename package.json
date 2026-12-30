@@ -53,6 +53,7 @@
     "@vscode/tree-sitter-wasm": "0.3.1",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",
+    "baileys": "7.3.1",
     "elkjs": "^0.9.3",
     "fast-glob": "^3.3.2",
     "html2canvas": "^1.4.1",
