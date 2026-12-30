@@ -6,7 +6,7 @@
  */
 import type { Layout } from '../layouts/types';
 import type { PlanKind } from './plan';
-import { factsIn, givenSet, isGiven, type Fact } from './invented';
+import { factsIn, givenSet, isGiven, norm, slotRoleOf, type Fact } from './invented';
 
 /** The kinds that tell the reader something is true, so a made-up number on them is a false claim. */
 const CLAIMS: ReadonlySet<PlanKind> = new Set(['deck', 'report', 'poster', 'social', 'web']);
@@ -27,6 +27,25 @@ export function figuresNeeded(layout: Layout): number {
     if (slot.kind === 'figure' && slot.numeric) return Math.max(most, slot.items?.[0] ?? 1);
     return most;
   }, 0);
+}
+
+/** A quotation, or words that ask for one. */
+const HAS_QUOTE = /[“"][^“”"]{12,}[”"]|\b(quot(?:e|es|ed|ation)|testimonials?|said|says)\b/i;
+
+/** A layout whose whole point is what somebody said, when the brief holds no quotation: its writer would make up a person and their words. */
+export function needsQuote(layout: Layout, given: string): boolean {
+  return layout.slots.some((slot) => slot.required && slot.kind === 'text' && slotRoleOf(slot.name) === 'quote') && !HAS_QUOTE.test(given);
+}
+
+/** People on a team slide who are not in the brief become "Name", for the person to fill in. A made-up colleague is never drawn. */
+export function onlyGivenPeople(content: Record<string, unknown>, given: string): Record<string, unknown> {
+  if (!Array.isArray(content.people)) return content;
+  const said = norm(given);
+  const people = content.people.map((person: unknown) => {
+    const name = (person as { value?: unknown } | null)?.value;
+    return typeof name === 'string' && name.trim() && !said.includes(norm(name)) ? { ...(person as object), value: 'Name' } : person;
+  });
+  return { ...content, people };
 }
 
 /** How many different figures the person gave. */

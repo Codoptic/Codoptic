@@ -157,6 +157,8 @@ export const SLIDE_LAYOUTS: Layout[] = [
         }, [{ text: initials }]);
         const name = words(`person-${i}-name`, 'heading', p.value, c.theme, c.scale, c.steps.people ?? 0, { colour: colour('ink') });
         const role = words(`person-${i}-role`, 'lead', p.label, c.theme, c.scale, 0, { colour: colour('muted') });
+        // Named for what they hold, so a name nobody gave is found and listed in the reply.
+        name.name = `person_${i}_name`;
         return group(`person-${i}`, stack(18, { 'justify-content': 'flex-end', 'min-width': '0' }), [badge, name, role]);
       });
       return root(c, [

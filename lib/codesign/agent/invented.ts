@@ -207,14 +207,23 @@ export function inventedFacts(design: Design, given: string): Sample[] {
   const set = givenSet(given);
   const out: Sample[] = [];
   for (const board of design.boards) {
+    const said = [...walkVisible(board.root)].map((visit) => ({ el: visit.el, text: norm(directTextOf(visit.el)) }));
     for (const visit of walkVisible(board.root)) {
       const text = directTextOf(visit.el);
       if (!text) continue;
+      // A name left to fill in is not a made-up fact, and the person is still told about it.
+      if (/^person_\d+_name$/.test(visit.el.name ?? '') && PLACEHOLDER.test(text.trim())) {
+        out.push({ boardId: board.id, boardName: board.name, elementId: visit.el.id, marked: visit.el.attrs?.['data-sample'] !== undefined, facts: [{ kind: 'name', shown: 'the names to fill in', key: '', norm: norm(text) }] });
+        continue;
+      }
+      // Set as a quotation, but not one: a call to action, or a line pulled from this board's own words.
+      const pulled = norm(text).replace(/[.!…]+$/, '');
+      const quoted = visit.el.tag === 'blockquote' && !/^(action|cta|button|title|headline)$/i.test(visit.el.name ?? '') && !said.some((other) => other.el !== visit.el && other.text.includes(pulled));
       const label = `${visit.el.name ?? ''} ${board.name}`;
       // A slot of a role: its whole words must be given, or each figure in them. Otherwise its words are a sample.
       const lone = loneCountIn(visit.el, visit.ancestors[visit.ancestors.length - 1]);
       const facts = [
-        ...factsIn(text, { name: visit.el.name, label, quote: visit.el.tag === 'blockquote' }).filter((f) => !isGiven(f, set)),
+        ...factsIn(text, { name: visit.el.name, label, quote: quoted }).filter((f) => !isGiven(f, set)),
         ...roleSampleIn(text, visit.el.name, set),
         ...(lone && !isGiven(lone, set) ? [lone] : []),
       ];

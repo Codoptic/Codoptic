@@ -36,4 +36,13 @@ describe('a slot whose role is a person, price, time or date is a sample unless 
     const d = design([el('n1', 'person', 'Name'), el('n2', 'role', 'Role')]);
     expect(flagged(d, 'Our team is growing')).toEqual([]);
   });
+
+  it('names a person left to fill in, and lets a line pulled from the board or a call to action be set as a quotation', () => {
+    const quote = (id: string, name: string, text: string): DesignElement => ({ ...el(id, name, text), tag: 'blockquote' });
+    const said = inventedFacts(design([el('n1', 'person_0_name', 'Name')]), 'Our team is growing');
+    expect(said.map((s) => s.facts[0]!.shown)).toEqual(['the names to fill in']);
+    const page = [el('b1', 'body', 'Deposits grew this quarter on the back of member trust in every branch.'), quote('q1', 'pull', 'Deposits grew this quarter on the back of member trust.'), quote('a1', 'action', 'Expand our sensor manufacturing')];
+    expect(flagged(design(page), 'A quarterly report')).toEqual([]);
+    expect(flagged(design([quote('q2', 'pull', 'It changed how we work every day.')]), 'A quarterly report')).toEqual(['q2']);
+  });
 });
