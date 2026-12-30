@@ -62,6 +62,16 @@ function point(c: BuildCtx, id: string, item: DesignElement, colourName = 'accen
   return group(id, row(14, { 'align-items': 'flex-start' }), [icon(`${id}-tick`, 'check', { size: 24, colourName }), item])!;
 }
 
+/** A price such as "$22 a week": the amount at heading size, the period beneath it in small type, so it never wraps mid-price. */
+function priceLine(id: string, text: string, c: BuildCtx, ink: string): DesignElement | undefined {
+  const m = /^(\S+)\s+(.+)$/.exec(text.trim());
+  if (!m) return words(`${id}-price`, 'heading', text, c.theme, c.scale, 0, { colour: ink });
+  return col(`${id}-price`, [
+    withStyle(words(`${id}-amount`, 'heading', m[1]!, c.theme, c.scale, 0, { colour: ink }), { 'white-space': 'nowrap' }),
+    words(`${id}-period`, 'small', m[2]!, c.theme, c.scale, 0, { colour: ink }),
+  ], 4, { 'align-items': 'flex-start' });
+}
+
 export const WEB_LAYOUTS: Layout[] = [
   defineLayout({
     id: 'web-nav', family: 'web', sizes: SIZES, defaultSize: 'web', density: 'dense',
@@ -254,7 +264,7 @@ export const WEB_LAYOUTS: Layout[] = [
           ...(isRaised && !isPhone(c) ? { transform: `translateY(${px(-28)})` } : {}),
         }, [
           words(`plan-${i}-name`, 'lead', name, c.theme, c.scale, 0, { colour: ink, weight: 700 }),
-          words(`plan-${i}-price`, 'heading', plans.rows[0]?.[i] ?? '', c.theme, c.scale, 0, { colour: ink }),
+          priceLine(`plan-${i}`, plans.rows[0]?.[i] ?? '', c, ink),
           col(`plan-${i}-features`, feats, 14),
         ])!;
       });
