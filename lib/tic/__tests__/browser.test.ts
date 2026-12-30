@@ -328,6 +328,23 @@ describe.skipIf(!CHROMIUM)('Tic browser on real headless Chromium, on a local pa
     expect(held.text).toContain('browse_wait');
   }, 90_000);
 
+  it('keeps each table row and repeated card on one line, so a value stays with its row', async () => {
+    const card = (name: string, status: string) => `<div class="card"><span><b>${status}</b></span><div>${name}</div></div>`;
+    const page = `<!doctype html><title>List</title><h1>My list</h1><p>Two lines<br>of prose</p>
+      <div role="table"><div role="row"><div role="cell">Alpha</div><div role="cell">Draft</div></div><div role="row"><div role="cell">Beta</div><div role="cell">Review</div></div></div>
+      <section>${card('Gamma', '3 runs')}${card('Delta', '6 drafts')}${card('Epsilon', 'Draft')}</section>`;
+    const launch: Launch = async (dir) => {
+      const context = await chromium.launchPersistentContext(dir, { headless: true, executablePath: CHROMIUM });
+      const tab = context.pages()[0] ?? (await context.newPage());
+      await tab.goto(`data:text/html,${encodeURIComponent(page)}`);
+      return { page: playwrightPage(tab), close: () => context.close() };
+    };
+    const read = await tool(browserTools({ launch, profile: () => profile }), 'browse_read').run({}, ctx);
+    for (const line of ['- Alpha | Draft', '- Beta | Review', '- 3 runs | Gamma', '- 6 drafts | Delta', '- Draft | Epsilon', 'My list', 'of prose']) {
+      expect(read.text).toContain(line);
+    }
+  }, 90_000);
+
   it('types into a text field on a real page with no sign-in, then reads it back', async () => {
     const page = `<!doctype html><title>Search</title><form><input id="q" type="text" aria-label="Find things"><button>Go</button></form>`;
     const launch: Launch = async (dir) => {

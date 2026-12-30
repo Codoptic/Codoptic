@@ -194,6 +194,36 @@ const HELD = 'Then call browse_wait, which returns when it is done. Do not fill 
 const holdLines = (holds: Hold[]) => holds.map((hold) => HOLD_TEXT[hold]).concat(HELD);
 const heldRefusal = (holds: Hold[]): ToolOutcome => fail(`The person must finish something on this page first. ${holdLines(holds).join(' ')}`);
 
+/**
+ * The page's words, with each table row, list item and repeated card kept on one line. A flat dump loses which value belongs
+ * to which row, and a model then pairs a status with the row next to it.
+ */
+const TEXT_SCRIPT = (max: number) => `(() => {
+  if (!document.body) return '';
+  let text = document.body.innerText;
+  const lines = (s) => s.split(/[\\n\\t]+/).map((part) => part.trim()).filter(Boolean);
+  const kind = (el) => el.tagName + '.' + el.className;
+  const repeats = (el) => typeof el.className === 'string' && el.className !== '' && el.childElementCount >= 2 && el.parentElement
+    && [...el.parentElement.children].filter((other) => kind(other) === kind(el)).length >= 3;
+  const taken = [];
+  let from = 0;
+  for (const el of document.body.querySelectorAll('*')) {
+    const row = el.matches('tr, [role=row]');
+    if (!row && !el.matches('li, [role=listitem], article') && !repeats(el)) continue;
+    if (taken.some((outer) => outer.contains(el))) continue;
+    const block = el.innerText;
+    const parts = block ? lines(block) : [];
+    if (parts.length < 2 || (!row && (parts.length > 8 || block.length > 400))) continue;
+    const at = text.indexOf(block, from);
+    if (at < 0) continue;
+    const one = '- ' + parts.join(' | ');
+    text = text.slice(0, at) + one + text.slice(at + block.length);
+    from = at + one.length;
+    taken.push(el);
+  }
+  return text.slice(0, ${max});
+})()`;
+
 /** A real Playwright page. Exercised by the one test that runs headless Chromium. */
 export function playwrightPage(page: Page): PageDriver {
   const locate = (ref: string) => page.locator(`[data-tic-ref="${ref}"]`).first();
@@ -204,7 +234,7 @@ export function playwrightPage(page: Page): PageDriver {
     goto: async (url) => {
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     },
-    visibleText: async (max) => String(await page.evaluate(`(() => (document.body ? document.body.innerText : '').slice(0, ${Math.trunc(max)}))()`)),
+    visibleText: async (max) => String(await page.evaluate(TEXT_SCRIPT(Math.trunc(max)))),
     controls: async () => (await page.evaluate(CONTROLS_SCRIPT)) as Control[],
     inspect: async (ref) => (await page.evaluate(inspectScript(ref))) as Fingerprint | null,
     fill: async (ref, value) => {
@@ -219,7 +249,8 @@ export function playwrightPage(page: Page): PageDriver {
 
 /** The default window: Chrome, visible, on this Mac, with requests to private addresses blocked. */
 export const launchTicWindow: Launch = async (profile) => {
-  const context = await chromium.launchPersistentContext(profile, { headless: false, channel: 'chrome' });
+  // No fixed viewport: pages then lay out for the window's real size, as they do for the person.
+  const context = await chromium.launchPersistentContext(profile, { headless: false, channel: 'chrome', viewport: null, args: ['--window-size=1440,960'] });
   // Every request the page makes is checked, so a redirect or a picture cannot reach this Mac or its network.
   await context.route('**/*', (route) => {
     const url = route.request().url();
