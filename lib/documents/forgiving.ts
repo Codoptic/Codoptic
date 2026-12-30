@@ -53,7 +53,13 @@ function forgiveBlock(block: unknown): unknown {
 
 export function forgivePage(page: unknown): unknown {
   if (!isObject(page) || !Array.isArray(page.blocks)) return page;
-  return { ...page, blocks: page.blocks.map(forgiveBlock) };
+  let blocks = page.blocks.map(forgiveBlock);
+  // The page title is already drawn as the page's heading, so a first heading with the same words is dropped.
+  const first = blocks[0];
+  if (typeof page.title === 'string' && isObject(first) && first.type === 'heading' && typeof first.text === 'string' && first.text.trim().toLowerCase() === page.title.trim().toLowerCase()) {
+    blocks = blocks.slice(1);
+  }
+  return { ...page, blocks };
 }
 
 /** A formula is written without its leading equals sign: "=SUM(B2:B4)" becomes "SUM(B2:B4)". */

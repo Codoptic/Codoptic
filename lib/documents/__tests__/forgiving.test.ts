@@ -3,6 +3,7 @@ import { mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { runMakeDocument, type PageLook } from '../tool';
+import { forgivePage } from '../forgiving';
 
 const nothingDrawn: PageLook = async () => ({ pictures: [], partial: 'not drawn in this test' });
 const plan = { kind: 'report', title: 'Garden note', theme: 'plain', pages: [{ title: 'One', blocks: [{ type: 'text', text: 'Invented words.' }] }] };
@@ -67,5 +68,11 @@ describe('make_document takes what a small model sends, read as the names it mea
     const out = await runMakeDocument({ action: 'create', name: 'Brief', kind: 'report', theme: 'field', document: body }, folder, nothingDrawn);
     expect(out.failed, out.text).toBeFalsy();
     expect(out.files?.[0]?.name).toBe('Brief.docx');
+  });
+
+  it('drops a first heading that only repeats the page title', () => {
+    const page = { title: 'Ellery Street Garden Brief', blocks: [{ type: 'heading', text: 'Ellery Street Garden Brief' }, { type: 'text', text: 'Invented words.' }] };
+    const out = forgivePage(page) as { blocks: { type: string }[] };
+    expect(out.blocks.map((b) => b.type)).toEqual(['text']);
   });
 });
