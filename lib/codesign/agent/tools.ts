@@ -7,6 +7,7 @@
 import type { Board, BoardBoxes, BoardKind, ChangeRequest, ChangeResult, Design, DesignElement, DesignNode, DesignOp, Token } from '../types';
 import { checkDesign } from '../checks';
 import { markerIn } from '../checks/content';
+import { walkVisible } from '../checks/context';
 import { fixPictures } from './pictures-fix';
 import { applyDefaults } from './defaults';
 import { tidyStyles } from './style-names';
@@ -294,7 +295,12 @@ async function placePicture(input: Record<string, unknown>, port: ToolPort): Pro
   const board = findBoard(d, boardRef);
   if (!board) return notFoundBoard(d, boardRef);
   const id = clean(text(input.id));
-  if (!findElement(board.root, id)) return { text: `No element ${id || '(no id)'} is on ${board.id}. Read the board again and use an id from it.`, isError: true };
+  if (!findElement(board.root, id)) {
+    // Guessing an id is the usual slip, so the reply names the places there are, or says there is none, and no further call is spent looking.
+    const places = [...walkVisible(board.root)].filter((visit) => visit.el.tag === 'img').map((visit) => visit.el.id);
+    const next = places.length ? `Its picture place${places.length === 1 ? ' is' : 's are'} ${places.slice(0, 8).join(', ')}.` : 'It has no place for a picture. If the person asked for one, insert an img with change_elements; otherwise leave the board as it is.';
+    return { text: `No element ${id || '(no id)'} is on ${board.id}. ${next}`, isError: true };
+  }
   let assetId = clean(text(input.asset));
   if (assetId) {
     if (!d.assets[assetId]) return { text: `No picture ${assetId} is in the design. Use an id from the assets, or give a prompt to make one.`, isError: true };

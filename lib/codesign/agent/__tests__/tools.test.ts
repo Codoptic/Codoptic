@@ -68,6 +68,19 @@ describe('read_outline and read_board', () => {
   });
 });
 
+describe('place_picture', () => {
+  it('names the places for a picture when the id is a guess, or says the board has none', async () => {
+    const bare = fakePort(design());
+    const none = await runTool('place_picture', { board: 'b1', id: 'picture', asset: 'a1' }, bare.port);
+    expect(none).toMatchObject({ isError: true, text: expect.stringContaining('It has no place for a picture') });
+    const d = design();
+    d.boards[0]!.root.children.push(el('hero-img', 'img'));
+    const held = await runTool('place_picture', { board: 'b1', id: 'picture', asset: 'a1' }, fakePort(d).port);
+    expect(held).toMatchObject({ isError: true, text: expect.stringContaining('Its picture place is hero-img.') });
+    expect(bare.requests).toEqual([]);
+  });
+});
+
 describe('change_elements', () => {
   it('turns each change into operations and applies them as one request', async () => {
     const { port, requests } = fakePort(design());

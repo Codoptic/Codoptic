@@ -53,6 +53,19 @@ export function figuresGiven(given: string): number {
   return new Set(factsIn(given, { plain: true }).filter((fact) => fact.kind === 'figure').map((fact) => fact.key)).size;
 }
 
+/** A brief shorter than this has no story to set as a page of text. */
+const SHORT_BRIEF = 600;
+
+/**
+ * The page of figures for a one-page report planned as text, when the brief is little more than two or three figures. Set as text,
+ * "deposits up 6%, arrears at 2.1%" filled a third of the page, and the rest was the same facts said twice (31 Dec 2026).
+ */
+export function pageForFigures(layoutId: string, kind: PlanKind, boards: number, given: string): string | undefined {
+  if (kind !== 'report' || boards !== 1 || layoutId !== 'report-text' || given.length > SHORT_BRIEF) return undefined;
+  const figures = figuresGiven(given);
+  return figures === 2 || figures === 3 ? 'report-summary' : undefined;
+}
+
 /** The facts in a board's words that the brief does not hold, as the reader would see them. A chart with no given value is one. */
 export function factsNotGiven(content: Record<string, unknown>, given: string): string[] {
   const set = givenSet(given);

@@ -9,7 +9,7 @@ import type { BriefFacts } from '../layouts';
 import type { Family, Mood, SizeKey } from '../layouts';
 import { nearestLayout, nearestTheme } from './nearest';
 import { groupCampaigns } from './campaign';
-import { figuresGiven, figuresNeeded, makesClaims, needsQuote } from './figures';
+import { figuresGiven, figuresNeeded, makesClaims, needsQuote, pageForFigures } from './figures';
 
 export const PLAN_KINDS = ['deck', 'report', 'poster', 'social', 'phone', 'web', 'dashboard', 'price', 'certificate'] as const;
 export type PlanKind = (typeof PLAN_KINDS)[number];
@@ -123,6 +123,11 @@ export function checkPlan(input: Record<string, unknown>, opts: { hasPicture?: b
     if (stood.from) {
       notes.push(`Board ${n}: ${standInNote(stood)}`);
       layoutId = stood.id;
+    }
+    const summary = given === undefined ? undefined : pageForFigures(layoutId, kind, rawBoards.length, given);
+    if (summary) {
+      notes.push(`Board ${n}: the brief is a few key figures, so ${summary} sets them large in place of ${layoutId}.`);
+      layoutId = summary;
     }
     // A layout that is unknown, or from another family, is replaced by the nearest one of the family for this board. Never refused.
     let layout = findLayout(layoutId);

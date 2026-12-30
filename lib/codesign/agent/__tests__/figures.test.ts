@@ -52,6 +52,16 @@ describe('planning with the brief at hand', () => {
     expect(out.notes.join(' ')).toContain('needs figures or a quotation the brief does not give');
   });
 
+  it('sets a one-page report that is a few key figures as a page of figures, not of text', () => {
+    const brief = 'One-page quarterly report for the board. Q3 deposits up 6%, loan arrears at 2.1%, a new branch opens in March. Keep it plain, A4, one page.';
+    const page = (out: ReturnType<typeof plan>) => (out.ok ? out.plan.boards[0]!.layout : out.errors.join());
+    expect(page(plan('report', 'report-text', brief))).toBe('report-summary');
+    // A brief with a story to tell, one with no figures, and one where nothing is known of the brief keep the text page.
+    expect(page(plan('report', 'report-text', `${brief} ${'The board asked how the branch was chosen and we explain it here. '.repeat(10)}`))).toBe('report-text');
+    expect(page(plan('report', 'report-text', 'A one-page report on how we chose the new branch.'))).toBe('report-text');
+    expect(page(plan('report', 'report-text'))).toBe('report-text');
+  });
+
   it('keeps it when the brief gives them, when there is no brief to read, and for kinds made of figures', () => {
     for (const out of [plan('web', 'web-numbers', '4,500 walks, 320 clients and 12 walkers'), plan('web', 'web-numbers')]) expect(out.ok && out.plan.boards[0]!.layout).toBe('web-numbers');
     const board = plan('dashboard', 'dashboard-overview', 'A dashboard for dispatches');
