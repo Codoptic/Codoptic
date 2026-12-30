@@ -1,4 +1,5 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { chatTurnWithTools, type ProviderSession, type ToolSpec } from '@/lib/agent/providers';
 import { clip } from './goalEvidence';
@@ -154,64 +155,61 @@ export async function gatherEvidence(input: GatherInput): Promise<Gathered> {
   const candidates = input.tries.filter((item) => item.done && item.branch && item.files.length);
   const sharedByTry = unrelatedFiles(input.tries.map((item) => (item.done ? item.files : [])), input.task);
   const unrelatedOf = new Map(input.tries.map((item, position) => [item.index, sharedByTry[position] ?? []]));
-
-  // The same checks on the unchanged code, once.
   const baseName = `compare-${input.id}-base`;
-  const before = await inCopy(input.root, baseName, input.base, async (folder) => {
-    const checks = await runEach(input.checks, folder, input.signal, run);
-    // The reproduction is a test that fails while the reported fault is there.
-    const reproPassedOnBase = input.reproduce ? await run(input.reproduce, folder, input.signal) : null;
-    return { checks, reproPassedOnBase };
-  });
+  const copyName = (index: number) => `compare-${input.id}-eval-${index}`;
+
+  // 1. The cheap checks first: the checks and the reproduction on the unchanged code, in one copy.
+  const before = await inCopy(input.root, baseName, input.base, async (folder) => ({
+    checks: await runNamed(input.checks, folder, input.signal, run),
+    reproPassed: input.reproduce ? await run(input.reproduce, folder, input.signal) : null,
+  }));
   if (!before) notes.push('The unchanged code could not be copied, so the checks had nothing to compare with.');
 
-  // Each candidate's new tests, and its copy after its own change.
   const tests: NewTest[] = [];
   const evidence: TryEvidence[] = [];
   const copies = new Map<number, string>();
-  for (const item of input.tries) {
-    const name = `compare-${input.id}-eval-${item.index}`;
-    if (!(item.done && item.branch && item.files.length)) continue;
-    const made = addWorktree(input.root, name, item.branch);
-    if (made.ok) copies.set(item.index, made.path);
-    else notes.push(`Try ${item.index + 1} could not be copied for checking.`);
-  }
   try {
+    // 2. The same checks and the reproduction on each candidate's copy after its change.
+    for (const item of candidates) {
+      const made = addWorktree(input.root, copyName(item.index), item.branch!);
+      if (made.ok) copies.set(item.index, made.path);
+      else notes.push(`Try ${item.index + 1} could not be copied for checking.`);
+    }
     const afterChecks = new Map<number, CheckOutcome[]>();
-    const reproFixed = new Map<number, 'fixed' | 'still_fails'>();
+    const reproduction = new Map<number, 'fixed' | 'still_fails'>();
     for (const [index, folder] of copies) {
-      const results = await runEach(input.checks, folder, input.signal, run);
-      afterChecks.set(index, results.map((result) => ({ name: result.name, before: before?.checks.find((item) => item.name === result.name)?.pass ?? false, after: result.pass })));
-      if (input.reproduce && before) {
+      const results = await runNamed(input.checks, folder, input.signal, run);
+      // A check that could not run on the unchanged code has no result before: it is not counted as a fix.
+      afterChecks.set(index, [...results].map(([name, pass]) => ({ name, before: before?.checks.get(name) ?? null, after: pass })));
+      if (input.reproduce && before?.reproPassed === false) {
         const after = await run(input.reproduce, folder, input.signal);
-        // Only a fault that shows on the unchanged code can be fixed.
-        if (before.reproPassedOnBase === false && after !== null) reproFixed.set(index, after ? 'fixed' : 'still_fails');
+        if (after !== null) reproduction.set(index, after ? 'fixed' : 'still_fails');
       }
     }
 
-    // Every candidate's new tests, run on every candidate's copy. A test on a copy that is not its author's is copied there first.
+    // 3. The cross-tests only when two or more tries can still win; with fewer, they cannot change the choice.
+    const stillAble = candidates.filter((item) => {
+      const checks = afterChecks.get(item.index) ?? [];
+      if (reproduction.get(item.index) === 'still_fails' || deletesOrWeakensTests(item.diff)) return false;
+      if (checks.some((check) => check.before === true && !check.after)) return false;
+      return checks.length ? checks.every((check) => check.after || check.before === false) : item.verified;
+    });
     const testFiles = candidates.flatMap((item) => item.files.filter(isTestFile).map((file) => ({ author: item.index, file })));
     const crossTests = testFiles.slice(0, MAX_CROSS_TESTS);
     if (testFiles.length > MAX_CROSS_TESTS) notes.push(`Only ${MAX_CROSS_TESTS} of ${testFiles.length} new test files were run against the other tries.`);
-    if (input.testCommand && crossTests.length) {
+    if (input.testCommand && crossTests.length && stillAble.length >= 2) {
       const testCommand = input.testCommand;
-      for (const { author, file } of crossTests) {
-        const passesOn: number[] = [];
+      for (const [position, { author, file }] of crossTests.entries()) {
+        const content = fileAt(input.root, candidates.find((item) => item.index === author)!.branch!, file);
+        if (content === null) continue;
         let failsOnBase = false;
         if (before) {
-          const baseOutcome = await inCopy(input.root, `${baseName}-${author}-${tests.length}`, input.base, async (folder) => {
-            const source = copies.get(author);
-            if (source && existsSync(path.join(source, file))) copyFile(source, folder, file);
-            return run(testCommand(file), folder, input.signal);
-          });
-          failsOnBase = baseOutcome === false;
+          const outcome = await inCopy(input.root, `${baseName}-t${position}`, input.base, (folder) => withTestFile(folder, file, content, () => run(testCommand(file), folder, input.signal)));
+          failsOnBase = outcome === false;
         }
+        const passesOn: number[] = [];
         for (const [index, folder] of copies) {
-          if (index !== author) {
-            const source = copies.get(author);
-            if (source && existsSync(path.join(source, file))) copyFile(source, folder, file);
-          }
-          const passed = await run(testCommand(file), folder, input.signal);
+          const passed = await withTestFile(folder, file, content, () => run(testCommand(file), folder, input.signal));
           if (passed) passesOn.push(index);
         }
         tests.push({ author, name: `${candidateLabel(author)}: ${file}`, failsOnBase, passesOn });
@@ -220,7 +218,6 @@ export async function gatherEvidence(input: GatherInput): Promise<Gathered> {
 
     for (const item of input.tries) {
       const checks = afterChecks.get(item.index) ?? [];
-      const deleted = deletesOrWeakensTests(item.diff);
       const ownDidNotRun = checks.length === 0 && !item.verified;
       evidence.push({
         index: item.index,
@@ -230,14 +227,14 @@ export async function gatherEvidence(input: GatherInput): Promise<Gathered> {
         changedLines: item.changedLines,
         checks,
         ownVerified: item.verified,
-        deletedTests: deleted,
+        deletedTests: deletesOrWeakensTests(item.diff),
         unrelatedFiles: unrelatedOf.get(item.index) ?? [],
-        ...(reproFixed.has(item.index) ? { reproduction: reproFixed.get(item.index)! } : {}),
+        ...(reproduction.has(item.index) ? { reproduction: reproduction.get(item.index)! } : {}),
       });
       if (ownDidNotRun) notes.push(`Try ${item.index + 1} ran none of its checks.`);
     }
   } finally {
-    for (const [index] of copies) removeWorktree(input.root, `compare-${input.id}-eval-${index}`);
+    for (const index of copies.keys()) removeWorktree(input.root, copyName(index));
   }
   // Tries that did not finish still need an entry, so that the ranking shows them.
   for (const item of input.tries) {
@@ -249,19 +246,48 @@ export async function gatherEvidence(input: GatherInput): Promise<Gathered> {
   return { tries: evidence, tests, notes };
 }
 
-const candidateLabel = (index: number) => `Try ${index + 1}`;
-
-function copyFile(fromFolder: string, toFolder: string, file: string): void {
-  const target = path.join(toFolder, file);
-  mkdirSync(path.dirname(target), { recursive: true });
-  copyFileSync(path.join(fromFolder, file), target);
+/**
+ * Early stop, after the run's own word is not enough: the checks run on a copy of the passing try's branch, and only when all
+ * of them pass is the stop of the others allowed.
+ */
+export async function confirmChecks(input: { root: string; id: string; index: number; branch: string; base: string; checks: Runnable[]; signal: AbortSignal; run?: RunCommand }): Promise<boolean> {
+  if (!input.checks.length) return false;
+  const run = input.run ?? runWithTerminal;
+  const result = await inCopy(input.root, `compare-${input.id}-confirm-${input.index}`, input.branch, async (folder) => {
+    for (const check of input.checks) if ((await run(check, folder, input.signal)) !== true) return false;
+    return true;
+  });
+  return result === true;
 }
 
-async function runEach(checks: Runnable[], folder: string, signal: AbortSignal, run: RunCommand): Promise<Array<{ name: string; pass: boolean }>> {
-  const out: Array<{ name: string; pass: boolean }> = [];
+const candidateLabel = (index: number) => `Try ${index + 1}`;
+
+/** A file's content as committed on a branch, or null when the branch has no such file. */
+function fileAt(root: string, branch: string, file: string): string | null {
+  const shown = spawnSync('git', ['show', `${branch}:${file}`], { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  return shown.status === 0 ? shown.stdout : null;
+}
+
+/** Puts a test file's content in place for one run, then puts back whatever was there before, or removes it. */
+async function withTestFile<T>(folder: string, file: string, content: string, work: () => Promise<T>): Promise<T> {
+  const target = path.join(folder, file);
+  const previous = existsSync(target) ? readFileSync(target, 'utf8') : null;
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, content);
+  try {
+    return await work();
+  } finally {
+    if (previous === null) rmSync(target, { force: true });
+    else writeFileSync(target, previous);
+  }
+}
+
+/** Runs each check and returns its result by name. A check that could not run is left out. */
+async function runNamed(checks: Runnable[], folder: string, signal: AbortSignal, run: RunCommand): Promise<Map<string, boolean>> {
+  const out = new Map<string, boolean>();
   for (const check of checks) {
     const passed = await run(check, folder, signal);
-    if (passed !== null) out.push({ name: check.name, pass: passed });
+    if (passed !== null) out.set(check.name, passed);
   }
   return out;
 }
