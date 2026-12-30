@@ -2,6 +2,7 @@
 
 import { useCallback, useState } from 'react';
 import { isAbortError } from '@/lib/code-space/client/fetchWithTimeout';
+import { browserStore, folderName, forgetFolder, readRecentFolders, rememberFolder, type RecentFolder } from '@/lib/code-space/client/recentFolders';
 import type { FolderBrowserEntry, FolderBrowserResponse } from './types';
 import type { WorkspaceRequest } from './useRequestScope';
 
@@ -24,6 +25,8 @@ export function useFolderBrowser(params: {
   const [loading, setLoading] = useState(false);
   const [browserError, setBrowserError] = useState<string | null>(null);
   const [manualPath, setManualPath] = useState('');
+  // The folders opened lately, newest first. A folder that can no longer be read is taken off the list when it is tried.
+  const [recent, setRecent] = useState<RecentFolder[]>(() => readRecentFolders(browserStore()));
 
   const loadEntries = useCallback(
     async (nextRootArg: string, nextParent = '') => {
@@ -77,9 +80,35 @@ export function useFolderBrowser(params: {
       const candidate = absolutePath.trim();
       if (!candidate) return;
       setOpen(false);
+      setRecent(rememberFolder(candidate, Date.now(), browserStore()));
       await openLocalProject(candidate);
     },
     [openLocalProject],
+  );
+
+  /** One press from the recent list. The folder is read first, so a folder that has gone is not opened. */
+  const openRecent = useCallback(
+    async (absolutePath: string) => {
+      let res: Response;
+      try {
+        res = await request('/api/repo/directories', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rootPath: absolutePath, parent: '' }),
+        });
+      } catch (err) {
+        if (isAbortError(err)) return;
+        setError('Could not check that folder. Check the connection and try again.');
+        return;
+      }
+      if (!res.ok) {
+        setRecent(forgetFolder(absolutePath, browserStore()));
+        setError(`${folderName(absolutePath)} could not be opened. It may have been moved or deleted, so it was taken off the recent folders.`);
+        return;
+      }
+      await selectFolder(absolutePath);
+    },
+    [request, selectFolder, setError],
   );
 
   const handleManualOpen = useCallback(() => {
@@ -103,6 +132,8 @@ export function useFolderBrowser(params: {
     openBrowser,
     closeBrowser,
     selectFolder,
+    recent,
+    openRecent,
     handleManualOpen,
   };
 }

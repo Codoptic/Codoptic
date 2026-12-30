@@ -16,14 +16,36 @@ self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim(
 self.addEventListener('push', (event) => {
   let note = {};
   try { note = event.data ? event.data.json() : {}; } catch { note = {}; }
+  // Answer buttons: each token is single-use. Tokens stay in the notification's data, which is never shown.
+  const buttons = Array.isArray(note.actions) ? note.actions.slice(0, 2) : [];
+  const answers = Object.fromEntries(buttons.map((button) => [String(button.action), String(button.token)]));
   event.waitUntil(self.registration.showNotification(String(note.title || 'Codoptic'), {
     body: String(note.body || 'Open Codoptic to see what changed.'),
-    tag: String(note.tag || 'codoptic'), renotify: true, icon: '/icon.png', badge: '/icon.png', data: { path: String(note.path || '/phone') },
+    tag: String(note.tag || 'codoptic'), renotify: true, icon: '/icon.png', badge: '/icon.png',
+    actions: buttons.map((button) => ({ action: String(button.action), title: String(button.title).slice(0, 24) })),
+    data: { path: String(note.path || '/phone'), answers },
   }));
 });
+// A button answers in the background and then says what happened. Without a button (or where the browser shows none, as on iPhone) the tap opens the run.
+async function answerFromButton(action, token, tag, path) {
+  let said;
+  try {
+    const answer = await fetch('/api/remote/answer', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) });
+    const value = await answer.json().catch(() => ({}));
+    said = value.said || 'That did not work. Open Codoptic to answer.';
+  } catch {
+    said = 'No connection, so nothing was changed. Open Codoptic to answer.';
+  }
+  await self.registration.showNotification('Codoptic', { body: said, tag, renotify: false, icon: '/icon.png', badge: '/icon.png', data: { path } });
+}
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const url = new URL((event.notification.data && event.notification.data.path) || '/phone', self.location.origin);
+  const data = event.notification.data || {};
+  if (event.action && data.answers && data.answers[event.action]) {
+    event.waitUntil(answerFromButton(event.action, data.answers[event.action], event.notification.tag, data.path));
+    return;
+  }
+  const url = new URL(data.path || '/phone', self.location.origin);
   if (url.origin !== self.location.origin) return;
   event.waitUntil((async () => {
     const open = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });

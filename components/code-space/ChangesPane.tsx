@@ -1,13 +1,15 @@
 'use client';
 
 import { Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, CheckCheck, FileMinus2, FilePen, FilePlus2, Pencil, Undo2, Workflow } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { IconButton } from '@/components/ui';
 import { countChanges, unifiedDiff } from '@/lib/code-space/lineDiff';
 import { ChangeDiagram } from './ChangeDiagram';
 import { DiffView } from './DiffView';
 import type { CodeSpacePendingDiff } from './diffHunks';
+import { LineNoteEditor } from './LineNotesPanel';
+import { publishDiffs } from './lineNotesStore';
 
 export interface AppliedChange {
   filePath: string;
@@ -48,6 +50,9 @@ export function ChangesPane({ pending, applied, projectRoot, projectName, onOpen
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const [undoAsked, setUndoAsked] = useState(false);
   const [drawn, setDrawn] = useState(false);
+  // Line notes compare against these, so a note can say when its line has moved on.
+  const [draft, setDraft] = useState<{ path: string; rows: Array<{ line: number; text: string }> } | null>(null);
+  useEffect(() => publishDiffs(new Map(files.map((file) => [file.path, file.diff]))), [files]);
   if (!files.length) {
     return <p className="mx-auto max-w-xs px-4 py-10 text-center text-[13px] leading-5 text-ink-400">Nothing has changed in this conversation yet. Each file the agent edits appears here with what it changed.</p>;
   }
@@ -85,6 +90,7 @@ export function ChangesPane({ pending, applied, projectRoot, projectName, onOpen
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {drawn && projectRoot && applied.length > 0 && <ChangeDiagram projectRoot={projectRoot} projectName={projectName} changes={applied} />}
+        <p className="px-4 pt-2 text-[12px] leading-4 text-ink-500">Click a line, or drag over several, to comment on it. The comments go with your next message.</p>
         {files.map((file) => {
           const open = !closed.has(file.path);
           const Icon = ICON[file.kind];
@@ -113,7 +119,12 @@ export function ChangesPane({ pending, applied, projectRoot, projectName, onOpen
                 {file.pendingId && <IconButton icon={Undo2} label="Undo this change" tone="stop" size="sm" onClick={() => onUndo(file.pendingId!)} />}
                 {file.pendingId && <IconButton icon={Check} label="Keep this change" tone="good" size="sm" onClick={() => onKeep(file.pendingId!)} />}
               </div>
-              {open && <div className="border-t border-ink-700 bg-ink-950"><DiffView diff={file.diff} name={file.path} /></div>}
+              {open && (
+                <div className="border-t border-ink-700 bg-ink-950">
+                  <DiffView diff={file.diff} name={file.path} onNote={(rows) => setDraft({ path: file.path, rows })} />
+                  {draft?.path === file.path && <LineNoteEditor key={draft.rows.map((row) => `${row.line}:${row.text}`).join('|')} path={file.path} rows={draft.rows} onDone={() => setDraft(null)} />}
+                </div>
+              )}
             </section>
           );
         })}
