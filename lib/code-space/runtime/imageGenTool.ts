@@ -11,8 +11,8 @@ import { MODELS } from '@/lib/media/catalog';
 import { readMediaSettings } from '@/lib/media/settings';
 import { EXTENSION, MAX_REFERENCE_BYTES, MAX_REFERENCES, outputFormatOf, sniffImage } from '@/lib/media/sniff';
 import { planImage, startIfFree } from '@/lib/media/service';
-import { cancelJob, type RunnerDeps } from '@/lib/media/runner';
-import { JobStore } from '@/lib/media/store';
+import { approveJob, cancelJob, runJob, type RunnerDeps } from '@/lib/media/runner';
+import { JobStore, type JobRecord } from '@/lib/media/store';
 import type { MediaProvider, OutputFormat } from '@/lib/media/types';
 import { normalizeContextPath, resolveWorkspacePath } from './repoMap';
 import type { CodeAgentContext, ToolExecutionResult } from './toolExecutor';
@@ -24,7 +24,7 @@ export const LEGACY_IMAGE_GEN_NAME = 'generate_image';
 const EXT_FORMAT: Record<string, OutputFormat> = { '.png': 'png', '.jpg': 'jpg', '.jpeg': 'jpg', '.webp': 'webp' };
 export const IMAGE_GEN_MODEL_IDS = MODELS.filter((m) => m.tier !== 'paid').map((m) => m.id);
 
-export type ImageGate = (call: ToolCall, ctx: CodeAgentContext, toolName: string) => Promise<ToolExecutionResult | null>;
+export type ImageGate = (call: ToolCall, ctx: CodeAgentContext, toolName: string, reason?: string, options?: { everyTime?: boolean }) => Promise<ToolExecutionResult | null>;
 
 export interface ImageGenDeps {
   store?: JobStore;
@@ -83,9 +83,31 @@ export async function runImageGen(call: ToolCall, ctx: CodeAgentContext, gate: I
     { ...runner, availability },
   );
   if (!planned.ok) return fail(`${name}: ${planned.error}`);
-  if (planned.planned.route.needsApproval) {
+  const route = planned.planned.route;
+  if (route.needsApproval) {
+    // Paid always asks, every time. The card shows the model, the number of pictures and the cost; approval runs only these arguments.
+    const cost = route.estimate.totalUsd === null ? 'price not known' : `estimated cost $${route.estimate.totalUsd}`;
+    const reason = `Paid picture: ${route.estimate.count} picture${route.estimate.count === 1 ? '' : 's'} with ${route.model.label} (${route.model.id}), ${cost}. The words are sent to the provider.`;
+    const blockedPaid = await gate(call, ctx, name, reason, { everyTime: true });
+    if (blockedPaid) {
+      await cancelJob(runner, planned.planned.job.id);
+      return blockedPaid;
+    }
+    // Binds the approval to what was shown: the same model and cost must still hold when the person says yes.
+    const again = await planImage(
+      { prompt, count, format, references, size: str(call.input.size) || undefined, aspect: str(call.input.aspect) || undefined, model: str(call.input.model) || undefined },
+      'code',
+      { ...runner, availability },
+    );
     await cancelJob(runner, planned.planned.job.id);
-    return fail(`${name}: paid picture models are not available from Code Space yet, because the approval card cannot show their cost. Use a free or local model, or make the picture from Tic.`);
+    if (!again.ok) return fail(`${name}: ${again.error}`);
+    if (again.planned.route.model.id !== route.model.id || again.planned.route.estimate.totalUsd !== route.estimate.totalUsd) {
+      await cancelJob(runner, again.planned.job.id);
+      return fail(`${name}: the model or the cost changed after you were asked, so nothing was sent. Ask again.`);
+    }
+    await approveJob(runner, again.planned.job.id, route.estimate.totalUsd);
+    const approved = await runJob(runner, again.planned.job.id);
+    return finishWrites(approved, targetRel, ctx, name, format);
   }
 
   const blocked = await gate(call, ctx, name);
@@ -95,6 +117,10 @@ export async function runImageGen(call: ToolCall, ctx: CodeAgentContext, gate: I
   }
 
   const job = await startIfFree(planned.planned, runner);
+  return finishWrites(job, targetRel, ctx, name, format);
+}
+
+async function finishWrites(job: JobRecord, targetRel: string, ctx: CodeAgentContext, name: string, format: OutputFormat): Promise<ToolExecutionResult> {
   if (job.status !== 'done') return fail(`${name} ${job.status === 'refused' ? 'was refused by the provider' : 'failed'}: ${job.error ?? job.progress}`);
 
   const written: string[] = [];

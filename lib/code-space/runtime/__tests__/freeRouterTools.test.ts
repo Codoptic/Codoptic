@@ -744,14 +744,37 @@ describe('image_gen', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('does not send a paid picture from Code Space: the approval card cannot show its cost', async () => {
-    const fetchMock = stubFetch(() => json({}));
+  it('asks every time before a paid picture is sent, showing the model and the cost', async () => {
+    const fetchMock = stubFetch(() => json({ data: [{ b64_json: b64 }] }));
     process.env.OPENAI_API_KEY = 'test-openai-key';
     try {
-      const result = await run('image_gen', { prompt: 'a red fox', path: 'fox.png', model: 'openai/gpt-image-2.6-flare' });
-      expect(result.isError).toBe(true);
-      expect(result.content).toContain('paid picture models are not available from Code Space yet');
+      const host = makeHost({ content: 'Blocked by the person', isError: true, recoverable: true });
+      const result = await run('image_gen', { prompt: 'a red fox', path: 'fox.png', model: 'openai/gpt-image-2.6-flare' }, host);
+      expect(result.content).toBe('Blocked by the person');
+      expect(host.gate).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'image_gen' }),
+        expect.anything(),
+        'image_gen',
+        expect.stringContaining('gpt-image-2.6-flare'),
+        { everyTime: true },
+      );
+      expect(String(host.gate.mock.calls[0]![3])).toContain('price not known');
       expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      delete process.env.OPENAI_API_KEY;
+    }
+  });
+
+  it('sends the paid picture only after the person approves it', async () => {
+    const fetchMock = stubFetch(() => json({ data: [{ b64_json: b64 }] }));
+    process.env.OPENAI_API_KEY = 'test-openai-key';
+    try {
+      const host = makeHost(null);
+      const result = await run('image_gen', { prompt: 'a red fox', path: 'fox.png', model: 'openai/gpt-image-2.6-flare' }, host);
+      expect(result.isError).toBeUndefined();
+      expect(result.content).toContain('Saved fox.jpg');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(String(fetchMock.mock.calls[0]![0])).toContain('api.openai.com');
     } finally {
       delete process.env.OPENAI_API_KEY;
     }

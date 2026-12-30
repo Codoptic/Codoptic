@@ -141,7 +141,7 @@ export const FREE_ROUTER_READ_TOOL_NAMES = new Set(['web_search', 'fetch_url', '
 
 export interface FreeRouterToolHost {
   /** Permission gate for a mutating tool. Returns a result to stop with, or null to proceed. */
-  gate(call: ToolCall, ctx: CodeAgentContext, toolName: string): Promise<ToolExecutionResult | null>;
+  gate(call: ToolCall, ctx: CodeAgentContext, toolName: string, reason?: string, options?: { everyTime?: boolean }): Promise<ToolExecutionResult | null>;
   storeArtifact(ctx: CodeAgentContext, kind: 'docs_page' | 'large_file' | 'grep_result', content: string, summary: string): Promise<string>;
 }
 
@@ -177,7 +177,7 @@ export async function executeFreeRouterTool(call: ToolCall, ctx: CodeAgentContex
         return await runOcr(call, ctx, host, opts);
       case 'image_gen':
       case 'generate_image':
-        return await runImageGen(call, ctx, (c, x, n) => host.gate(c, x, n));
+        return await runImageGen(call, ctx, (c, x, n, ...rest) => host.gate(c, x, n, ...(rest as [string?, { everyTime?: boolean }?])));
       case 'decide':
         return await runDecide(call, opts);
       default:
