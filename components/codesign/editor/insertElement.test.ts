@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DesignElement } from '@/lib/codesign/types';
-import { insertPoint, newElement } from './insertElement';
+import { freeSpot, insertPoint, newElement } from './insertElement';
 
 describe('newElement', () => {
   it('makes a text element with the ink colour and a line of words to type over', () => {
@@ -37,5 +37,11 @@ describe('insertPoint', () => {
   it('keeps the element inside the board when the view centre is at its edge', () => {
     expect(insertPoint({ w: 400, h: 300 }, { x: 0, y: 0 }, { w: 160, h: 100 })).toEqual({ x: 0, y: 0 });
     expect(insertPoint({ w: 400, h: 300 }, { x: 400, y: 300 }, { w: 160, h: 100 })).toEqual({ x: 240, y: 200 });
+  });
+
+  it('stays put when nothing starts at the spot, and steps down and right past elements that do', () => {
+    expect(freeSpot({ x: 100, y: 100 }, [{ x: 0, y: 0 }])).toEqual({ x: 100, y: 100 });
+    expect(freeSpot({ x: 100, y: 100 }, [{ x: 100, y: 100 }])).toEqual({ x: 124, y: 124 });
+    expect(freeSpot({ x: 100, y: 100 }, [{ x: 100, y: 100 }, { x: 124, y: 124 }])).toEqual({ x: 148, y: 148 });
   });
 });

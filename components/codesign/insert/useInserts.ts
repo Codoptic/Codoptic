@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import type { Design, DesignElement, DesignOp } from '@/lib/codesign/types';
 import { newRequestId } from '../client/planChange';
-import { insertPoint } from '../editor/insertElement';
+import { freeSpot, insertPoint } from '../editor/insertElement';
 import { iconElement } from './icons';
 import { chartElement, sampleChart, type ChartKind } from './chart';
 import { tableElement } from './table';
@@ -56,7 +56,9 @@ export function useInserts(ctx: InsertContext) {
       return;
     }
     const size = pictureSize(await naturalSize(file), board.w);
-    const at = insertPoint(board, { x: centre.x - board.x, y: centre.y - board.y }, size);
+    const first = insertPoint(board, { x: centre.x - board.x, y: centre.y - board.y }, size);
+    const spot = freeSpot(first, board.root.children.flatMap((ch) => ('tag' in ch ? [{ x: parseFloat(ch.style.left ?? '') || 0, y: parseFloat(ch.style.top ?? '') || 0 }] : [])));
+    const at = { x: Math.min(spot.x, Math.max(0, board.w - size.w)), y: Math.min(spot.y, Math.max(0, board.h - size.h)) };
     const assetId = newAssetId();
     const id = newRequestId().slice(0, 12);
     const element: DesignElement = pictureElement(id, assetId, altFromName(file.name), size, at);
@@ -87,7 +89,11 @@ export function useInserts(ctx: InsertContext) {
       c.announce(words);
       return;
     }
-    const at = insertPoint(board, { x: centre.x - board.x, y: centre.y - board.y }, size);
+    const first = insertPoint(board, { x: centre.x - board.x, y: centre.y - board.y }, size);
+    // Where the elements of the board already start, so the new one steps aside rather than covering the last.
+    const taken = board.root.children.flatMap((ch) => ('tag' in ch ? [{ x: parseFloat(ch.style.left ?? '') || 0, y: parseFloat(ch.style.top ?? '') || 0 }] : []));
+    const spot = freeSpot(first, taken);
+    const at = { x: Math.min(spot.x, Math.max(0, board.w - size.w)), y: Math.min(spot.y, Math.max(0, board.h - size.h)) };
     const id = newRequestId().slice(0, 12);
     c.act([{ op: 'insert', board: board.id, at: { parent: board.root.id, index: board.root.children.length }, element: build(id, at) }], `Added ${label}`);
     c.select(board.id, id);

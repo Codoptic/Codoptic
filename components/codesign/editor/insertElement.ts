@@ -53,3 +53,15 @@ export function insertPoint(board: { w: number; h: number }, centre: { x: number
     y: clamp(centre.y - size.h / 2, board.h - size.h),
   };
 }
+
+/**
+ * A spot for a new element: `at`, or the next spot down and to the right while an element already starts there, so a new
+ * element never lands exactly on the last one. Gives up after a dozen steps.
+ */
+export function freeSpot(at: { x: number; y: number }, taken: Array<{ x: number; y: number }>, step = 24): { x: number; y: number } {
+  let p = at;
+  for (let i = 0; i < 12 && taken.some((t) => Math.abs(t.x - p.x) < 8 && Math.abs(t.y - p.y) < 8); i += 1) {
+    p = { x: p.x + step, y: p.y + step };
+  }
+  return p;
+}
