@@ -152,3 +152,45 @@ describe('Tic Mac apps: acting', () => {
     expect((await act.assess!({ app: 'Nowhere', step: { action: 'open' } })).kind).toBe('read');
   });
 });
+
+describe('Tic Mac apps: the card says what a step acts on', () => {
+  it('says a click at bare coordinates is not named or checked', async () => {
+    const { client } = fakeMac();
+    const action = await tool(computerTools(true, { client }), 'mac_act').assess!({ app: 'Mail', step: { action: 'click', x: 10, y: 20 } });
+    expect(action.kind).toBe('send');
+    expect(action.preview).toContain('Click at 10, 20 in Mail');
+    expect(action.preview).toContain('not named or checked');
+  });
+
+  it('names the control a key is pressed on when a ref is given, and says so when it is not', async () => {
+    const { client } = fakeMac();
+    const acts = computerTools(true, { client });
+    const named = await tool(acts, 'mac_act').assess!({ app: 'Mail', step: { action: 'key', key: 'Return', ref: 'm5' } });
+    expect(named.preview).toContain('"Send"');
+    const loose = await tool(acts, 'mac_act').assess!({ app: 'Mail', step: { action: 'key', key: 'Return' } });
+    expect(loose.preview).toContain('cannot see which control');
+  });
+
+  it('shows that a typed text replaces what is there, and shows the whole text', async () => {
+    const { client } = fakeMac();
+    const long = `${'x'.repeat(600)} END`;
+    const action = await tool(computerTools(true, { client }), 'mac_act').assess!({ app: 'Mail', step: { action: 'type', ref: 'm6', text: long, replace: true } });
+    expect(action.preview).toContain(long);
+    expect(action.preview).toContain('replacing what is there');
+  });
+
+  it('says whether the window changed after a step', async () => {
+    const { client, windows } = fakeMac();
+    // The step itself changes the window: the look before it must not see the change, the look after must.
+    const press = client.act;
+    client.act = async (app, step) => {
+      await press(app, step);
+      windows[app.id] = { title: 'Inbox', lines: ['[m4] Text "Hello"', '[m5] Button "Send"', '[m6] Text field "To"', '[m7] Text "Sent"'] };
+    };
+    const acts = computerTools(true, { client });
+    const act = tool(acts, 'mac_act');
+    const action = await act.assess!({ app: 'Mail', step: { action: 'press', ref: 'm5' } });
+    const outcome = await act.run({ app: 'Mail', step: { action: 'press', ref: 'm5' } }, { ticId: 't1', via: 'mac', seen: action.seen });
+    expect(outcome.text).toContain('The text in the window changed.');
+  });
+});
