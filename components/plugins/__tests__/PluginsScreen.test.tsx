@@ -265,3 +265,18 @@ describe('PluginsScreen: phone chips, links and order', () => {
     expect(ids).toEqual(['neon', 'sentry']);
   });
 });
+
+describe('PluginsScreen: focus', () => {
+  it('puts focus back on the card that opened a sheet when the sheet closes', async () => {
+    const el = await render(fetchWith(view()));
+    const card = cards(el).find((c) => c.dataset.id === 'neon') as HTMLElement;
+    card.focus();
+    await act(async () => card.click());
+    const close = document.querySelector<HTMLButtonElement>('dialog[open] button[aria-label="Close"]') as HTMLButtonElement;
+    await act(async () => close.click());
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+    });
+    expect(document.activeElement).toBe(card);
+  });
+});

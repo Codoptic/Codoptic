@@ -11,6 +11,7 @@ import { AddByAddress } from './AddByAddress';
 import { ConnectSheet } from './ConnectSheet';
 import { PluginCard } from './PluginCard';
 import { PluginDetail } from './PluginDetail';
+import { trapTab } from './focusTrap';
 import { usePlugins } from './usePlugins';
 
 type Sheet = { kind: 'connect'; app: CatalogueApp } | { kind: 'detail'; id: string } | { kind: 'add' } | null;
@@ -37,10 +38,34 @@ export function PluginsScreen() {
   const [sheet, setSheet] = useState<Sheet>(null);
   const [news, setNews] = useState('');
   const search = useRef<HTMLInputElement>(null);
+  // The control that opened the sheet, so closing it puts the person back where they were.
+  const opener = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     search.current?.focus();
   }, []);
+
+  // While a sheet is open, Tab stays in it.
+  useEffect(() => {
+    if (!sheet) return;
+    const onKey = (event: KeyboardEvent) => trapTab(event);
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [sheet]);
+
+  const openSheet = (next: Sheet) => {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setSheet(next);
+  };
+
+  const closeSheet = () => {
+    const back = opener.current;
+    opener.current = null;
+    setSheet(null);
+    requestAnimationFrame(() => {
+      if (back?.isConnected) back.focus();
+    });
+  };
 
   const connected = useMemo(() => view?.connected ?? [], [view]);
   const catalogue = view?.catalogue ?? CATALOGUE;
@@ -70,13 +95,13 @@ export function PluginsScreen() {
     const id = linkedApp(window.location.search);
     if (!id) return;
     window.history.replaceState(window.history.state, '', window.location.pathname);
-    if (view.connected.some((app) => app.id === id)) setSheet({ kind: 'detail', id });
-    else if (view.catalogue.some((app) => app.id === id)) setSheet({ kind: 'connect', app: view.catalogue.find((app) => app.id === id) as CatalogueApp });
+    if (view.connected.some((app) => app.id === id)) openSheet({ kind: 'detail', id });
+    else if (view.catalogue.some((app) => app.id === id)) openSheet({ kind: 'connect', app: view.catalogue.find((app) => app.id === id) as CatalogueApp });
     else setQuery(id);
   }, [view]);
 
   const onConnected = (line: string | null) => {
-    setSheet(null);
+    closeSheet();
     setNews(line ?? '');
   };
 
@@ -153,7 +178,7 @@ export function PluginsScreen() {
               </h2>
               <div className={GRID}>
                 {shownConnected.map((app: ConnectedApp) => (
-                  <PluginCard key={app.id} app={app} onPress={() => setSheet({ kind: 'detail', id: app.id })} />
+                  <PluginCard key={app.id} app={app} onPress={() => openSheet({ kind: 'detail', id: app.id })} />
                 ))}
               </div>
             </section>
@@ -166,12 +191,12 @@ export function PluginsScreen() {
             {found.length === 0 ? (
               <div className="flex flex-wrap items-center gap-3">
                 <p className="text-ink-300">No app matches &ldquo;{query.trim()}&rdquo;.</p>
-                <Button onClick={() => setSheet({ kind: 'add' })}>Add by address</Button>
+                <Button onClick={() => openSheet({ kind: 'add' })}>Add by address</Button>
               </div>
             ) : filtering ? (
               <div className={GRID}>
                 {found.map((app) => (
-                  <PluginCard key={app.id} app={app} pending={pending.has(`connect:${app.id}`)} onPress={() => setSheet({ kind: 'connect', app })} />
+                  <PluginCard key={app.id} app={app} pending={pending.has(`connect:${app.id}`)} onPress={() => openSheet({ kind: 'connect', app })} />
                 ))}
               </div>
             ) : (
@@ -181,7 +206,7 @@ export function PluginsScreen() {
                     <h3 className="text-[13px] font-medium text-ink-400">Popular</h3>
                     <div className={GRID}>
                       {grouped.popular.map((app) => (
-                        <PluginCard key={app.id} app={app} pending={pending.has(`connect:${app.id}`)} onPress={() => setSheet({ kind: 'connect', app })} />
+                        <PluginCard key={app.id} app={app} pending={pending.has(`connect:${app.id}`)} onPress={() => openSheet({ kind: 'connect', app })} />
                       ))}
                     </div>
                   </div>
@@ -191,7 +216,7 @@ export function PluginsScreen() {
                     <h3 className="text-[13px] font-medium text-ink-400">{group.category}</h3>
                     <div className={GRID}>
                       {group.apps.map((app) => (
-                        <PluginCard key={app.id} app={app} pending={pending.has(`connect:${app.id}`)} onPress={() => setSheet({ kind: 'connect', app })} />
+                        <PluginCard key={app.id} app={app} pending={pending.has(`connect:${app.id}`)} onPress={() => openSheet({ kind: 'connect', app })} />
                       ))}
                     </div>
                   </div>
@@ -208,7 +233,7 @@ export function PluginsScreen() {
         </h2>
         <div className="flex flex-wrap items-center gap-3">
           <p className="min-w-0 flex-1 text-[13px] text-ink-400">Codoptic has not checked an address or command you add. Only add one you trust.</p>
-          <Button onClick={() => setSheet({ kind: 'add' })}>Add by address</Button>
+          <Button onClick={() => openSheet({ kind: 'add' })}>Add by address</Button>
         </div>
       </section>
 
@@ -227,9 +252,9 @@ export function PluginsScreen() {
         </div>
       </section>
 
-      {sheet?.kind === 'connect' && <ConnectSheet app={sheet.app} run={run} onClose={() => setSheet(null)} onOn={onConnected} />}
-      {sheet?.kind === 'detail' && detailApp && <PluginDetail app={detailApp} run={run} onClose={() => setSheet(null)} />}
-      {sheet?.kind === 'add' && <AddByAddress run={run} onClose={() => setSheet(null)} onAdded={(line) => onConnected(line)} />}
+      {sheet?.kind === 'connect' && <ConnectSheet app={sheet.app} run={run} onClose={closeSheet} onOn={onConnected} />}
+      {sheet?.kind === 'detail' && detailApp && <PluginDetail app={detailApp} run={run} onClose={closeSheet} />}
+      {sheet?.kind === 'add' && <AddByAddress run={run} onClose={closeSheet} onAdded={(line) => onConnected(line)} />}
     </div>
   );
 }
