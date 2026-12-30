@@ -12,7 +12,7 @@ import {
 } from 'react';
 import { useStore } from 'zustand';
 import { useShortcutLabel } from './useShortcutLabel';
-import { Undo2, Redo2, Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
+import { Undo2, Redo2, Maximize2, ZoomIn, ZoomOut, X } from 'lucide-react';
 import { IconButton } from '@/components/ui';
 import { FIT_PAD, MAX_SCALE, MIN_SCALE, fitViewport, keepCentre, unionBox, zoomAbout, type Box } from './canvasView';
 import { beginHistoryGesture, endHistoryGesture, flushDraftSave, stepHistory, useDiagramStore } from '@/lib/state/store';
@@ -90,6 +90,8 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
   const toggleMultiSelectItem = useDiagramStore((s) => s.toggleMultiSelectItem);
   const clearMultiSelection = useDiagramStore((s) => s.clearMultiSelection);
   const setDiagram = useDiagramStore((s) => s.setDiagram);
+  const splitNotice = useDiagramStore((s) => s.splitNotice);
+  const setSplitNotice = useDiagramStore((s) => s.setSplitNotice);
   const setLayoutResult = useDiagramStore((s) => s.setLayoutResult);
   const strategy = useDiagramStore((s) => s.layoutStrategy);
   const theme = useDiagramStore((s) => s.theme);
@@ -905,6 +907,12 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
     >
       {renderErrors.length > 0 && !renderErrorsDismissed && (
         <RenderErrorBanner errors={renderErrors} onDismiss={() => setRenderErrorsDismissed(true)} />
+      )}
+      {splitNotice && (
+        <div role="status" className="absolute inset-x-3 bottom-3 z-20 flex items-start gap-2 rounded-lg border border-ink-700/60 bg-ink-900/90 px-3 py-2 text-[13px] text-ink-200 shadow-lg backdrop-blur-sm">
+          <span className="min-w-0 flex-1 break-words">{splitNotice}</span>
+          <IconButton icon={X} label="Dismiss message" tip="Dismiss message" tone="plain" size="sm" onClick={() => setSplitNotice(null)} />
+        </div>
       )}
       {isLayingOut && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">

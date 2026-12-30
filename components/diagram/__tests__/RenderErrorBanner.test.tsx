@@ -20,6 +20,34 @@ afterEach(() => {
 });
 
 describe('RenderErrorBanner', () => {
+  it('says why a single-item diagram cannot be split, and changes nothing', () => {
+    const dsl = 'Solo [color: blue]';
+    const addSubLayers = vi.fn();
+    useDiagramStore.setState({ dslText: dsl, diagram: compile(dsl), activeLayer: 'overview', addSubLayers } as never);
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => root!.render(<RenderErrorBanner errors={['ELK layout failed: complexity too high']} onDismiss={() => undefined} />));
+    const split = container.querySelector<HTMLButtonElement>('button[aria-label="Split Layer"]')!;
+    act(() => split.click());
+    expect(addSubLayers).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('nothing to split apart');
+  });
+
+  it('keeps a note on screen when arrows between the parts are not drawn', () => {
+    const dsl = 'Left [color: blue]\nRight [color: green]\nLeft > Right';
+    const addSubLayers = vi.fn();
+    const setSplitNotice = vi.fn();
+    useDiagramStore.setState({ dslText: dsl, diagram: compile(dsl), activeLayer: 'overview', addSubLayers, setSplitNotice, setActiveLayer: vi.fn(), setDsl: vi.fn(), removeLayer: vi.fn(), clearOverrides: vi.fn() } as never);
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => root!.render(<RenderErrorBanner errors={['ELK layout failed: complexity too high']} onDismiss={() => undefined} />));
+    act(() => container!.querySelector<HTMLButtonElement>('button[aria-label="Split Layer"]')!.click());
+    expect(addSubLayers).toHaveBeenCalled();
+    expect(setSplitNotice).toHaveBeenCalledWith(expect.stringMatching(/1 arrow between parts is not drawn/));
+  });
+
   it('puts Split Layer on an icon and keeps AI Fix as words', () => {
     const dsl = 'node Session';
     useDiagramStore.setState({ dslText: dsl, diagram: compile(dsl) });
