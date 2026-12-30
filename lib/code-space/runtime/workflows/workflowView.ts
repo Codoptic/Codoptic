@@ -28,6 +28,8 @@ export interface WorkflowStepView {
   waitingCommand?: string;
   /** Set while a repair runs after a failed check: the check's reason, in one sentence. */
   retrying?: string;
+  /** A failed check's last lines of output, so the person sees what it printed. */
+  checkOutput?: string[];
 }
 
 export type WorkflowRunStatus = 'running' | 'waiting' | 'done' | 'failed' | 'stopped' | 'paused_limit' | 'refused' | 'interrupted';
@@ -102,7 +104,7 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
     list.sort((a, b) => a.createdAt - b.createdAt);
     const started = list.find((item) => item.type === 'workflow.started');
     const declared = Array.isArray(started?.payload.steps) ? (started!.payload.steps as Array<{ id: string }>).map((step) => step.id) : [];
-    const nodeStates = new Map<string, Map<string, { state: string; detail?: string; at?: number; model?: string; command?: string }>>();
+    const nodeStates = new Map<string, Map<string, { state: string; detail?: string; at?: number; model?: string; command?: string; lines?: string[] }>>();
     const order: string[] = [...declared];
     let waiting: WorkflowRunView['waiting'];
     let finished: Parsed | undefined;
@@ -117,7 +119,7 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
         const step = stepOfNode(node);
         if (!order.includes(step)) order.push(step);
         const map = nodeStates.get(step) ?? new Map();
-        map.set(node, { state: String(item.payload.state ?? ''), detail: typeof item.payload.detail === 'string' ? item.payload.detail : undefined, at: Number(item.payload.at ?? item.createdAt), model: typeof item.payload.model === 'string' ? item.payload.model : undefined, command: typeof item.payload.command === 'string' ? item.payload.command : undefined });
+        map.set(node, { ...(Array.isArray(item.payload.lines) ? { lines: item.payload.lines.map(String) } : {}), state: String(item.payload.state ?? ''), detail: typeof item.payload.detail === 'string' ? item.payload.detail : undefined, at: Number(item.payload.at ?? item.createdAt), model: typeof item.payload.model === 'string' ? item.payload.model : undefined, command: typeof item.payload.command === 'string' ? item.payload.command : undefined });
         nodeStates.set(step, map);
         waiting = undefined;
       }
@@ -150,6 +152,7 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
         ...(model ? { model } : {}),
         ...(state === 'stopped' && waitingCommand ? { waitingCommand } : {}),
         // A check failed and a repair is running: the step says so, and why, until the repair reports.
+        ...(failedNode && failedNode[1].lines?.length ? { checkOutput: failedNode[1].lines.slice(-4) } : {}),
         ...(state === 'running' && retryingNode ? { retrying: firstSentence(retryingNode[1].detail ?? 'The check failed, so it is trying again.') } : {}),
       };
     });

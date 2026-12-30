@@ -54,6 +54,23 @@ describe('WorkflowRunCard', () => {
     expect(el.textContent).not.toContain('Running now');
   });
 
+  it('shows the last lines a failed check printed under its step', () => {
+    const el = render(run({ status: 'failed', steps: [{ id: 'gather', state: 'done' }, { id: 'write-up', state: 'failed', reason: 'Failed: `node check.mjs` fails', checkOutput: ['tidy/summary.md must contain SUMMARY-OK'] }] }));
+    expect(el.textContent).toContain('tidy/summary.md must contain SUMMARY-OK');
+  });
+
+  it('does not say Failed twice in the line under the run', () => {
+    const el = render(run({ status: 'failed', steps: [{ id: 'gather', state: 'done' }, { id: 'write-up', state: 'failed', reason: 'Failed: `node check.mjs` fails' }], failure: { step: 'write-up', reason: 'Failed: `node check.mjs` fails' } }));
+    expect(el.textContent).toContain('Failed at write-up: `node check.mjs` fails');
+    expect(el.textContent).not.toContain('Failed: Failed');
+    expect(el.textContent).not.toContain('Failed at write-up: Failed:');
+  });
+
+  it('says it waits for an OK, not just Stopped, when a command waits for approval', () => {
+    const el = render(run({ status: 'stopped', steps: [{ id: 'gather', state: 'done' }, { id: 'check', state: 'stopped', waitingCommand: 'ssh -V' }] }));
+    expect(el.querySelector('[role="status"]')?.textContent).toContain('Waiting for your OK');
+  });
+
   it('sends Resume once, then shows it is busy so a second press does nothing', () => {
     const onSend = vi.fn();
     const el = render(run({ status: 'stopped', current: undefined, steps: [{ id: 'gather', state: 'done' }, { id: 'write-up', state: 'pending' }] }), { onSend });

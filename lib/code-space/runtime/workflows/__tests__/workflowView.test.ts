@@ -36,6 +36,14 @@ describe('the run card view', () => {
     expect(run!.status).toBe('interrupted');
   });
 
+  it('keeps the last lines of a failed check, so the card can show what the check printed', () => {
+    const failed = ev('workflow.step', { node: 'write-up', step: 'write-up', state: 'failed', at: 1300, detail: 'Failed: `node check.mjs` fails', lines: ['a', 'b', 'c', 'd', 'e', 'tidy/summary.md must contain SUMMARY-OK'] }, 1300);
+    const [run] = foldWorkflowRuns([started(), failed], { live: false });
+    const writeUp = run!.steps.find((s) => s.id === 'write-up')!;
+    expect(writeUp.state).toBe('failed');
+    expect(writeUp.checkOutput).toEqual(['c', 'd', 'e', 'tidy/summary.md must contain SUMMARY-OK']);
+  });
+
   it('says a step is trying again, and why, while its check failed and a repair runs', () => {
     const events = [started(), step('gather', 'done', 1100), step('write-up', 'retrying', 1200, 'The check failed: tidy/a.md must contain SUMMARY-OK. Then more.')];
     const [run] = foldWorkflowRuns(events, { live: true });

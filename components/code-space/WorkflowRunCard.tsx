@@ -128,7 +128,9 @@ export function WorkflowRunCard({
   const elapsed = duration((run.endedAt ?? now ?? run.startedAt) - run.startedAt);
   const total = run.steps.length;
   const done = run.steps.filter((step) => step.state === 'done').length;
-  const headline = undone ? 'Undone' : STATUS_WORDS[run.status];
+  // A run that stopped with a command waiting for the person's OK says so, not only that it stopped.
+  const waitsForOk = run.status === 'stopped' && run.steps.some((step) => step.waitingCommand);
+  const headline = undone ? 'Undone' : waitsForOk ? 'Waiting for your OK' : STATUS_WORDS[run.status];
 
   return (
     <section aria-label={`Workflow /${run.workflow}`} className="min-w-0 max-w-full rounded-lg border border-ink-700 bg-ink-900 px-3 py-3 text-[13px] leading-5 text-ink-100">
@@ -165,7 +167,7 @@ export function WorkflowRunCard({
 
       {run.failure && (
         <p className="mt-3 text-danger">
-          Failed at {run.failure.step}: {run.failure.reason}
+          Failed at {run.failure.step}: {run.failure.reason.replace(/^Failed: /, '')}
         </p>
       )}
       {run.failure && <p className="mt-1 text-ink-300">You can run again from {plainStepName(run.failure.step)}, or stop here and change the step.</p>}
@@ -234,6 +236,13 @@ function StepRow({ step, current, waitingForLimit, showDetails, canRerun, disabl
       {step.startedAt !== undefined && <span className="text-ink-500">{clock(step.startedAt)}</span>}
       {step.made && <span className="basis-full pl-6 text-ink-200">{step.made}</span>}
       {step.retrying && <span className="basis-full pl-6 text-warning">{step.retrying}</span>}
+      {step.checkOutput && step.checkOutput.length > 0 && (
+        <span className="basis-full min-w-0 pl-6 font-mono text-[12px] leading-5 text-ink-300">
+          {step.checkOutput.map((line, index) => (
+            <span key={index} className="block break-words">{line}</span>
+          ))}
+        </span>
+      )}
       {step.reason && <span className="basis-full pl-6 text-danger">{step.reason}</span>}
       {step.waitingCommand && (
         <span className="flex basis-full flex-wrap items-center gap-2 pl-6">
