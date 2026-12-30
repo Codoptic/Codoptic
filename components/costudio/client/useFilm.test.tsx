@@ -1,0 +1,79 @@
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { Project } from '@/lib/costudio/types';
+import { useFilm, type FilmView } from './useFilm';
+
+const api = vi.hoisted(() => ({
+  readFilm: vi.fn(),
+  change: vi.fn(),
+  undo: vi.fn(),
+  redo: vi.fn(),
+  history: vi.fn(async () => ({ canUndo: true, canRedo: false })),
+  subscribe: vi.fn(() => () => {}),
+}));
+vi.mock('../api', () => api);
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const project = (rev: number, title = 'Rain'): Project => ({
+  id: 'f1', title, idea: 'idea', purpose: '', audience: '', formats: ['16:9'], look: '', brand: { ink: '#000', paper: '#fff', accent: '#f00', font: 'Inter' },
+  references: [], shots: [], voice: { on: true, engine: 'mac', name: 'Samantha', rate: 160 }, music: { asset: null, title: '', level: 0.3 },
+  captions: { on: false, style: 'plain' }, budgetCents: 0, rev, createdAt: 1, updatedAt: 1,
+});
+
+let box: HTMLDivElement;
+let view: FilmView | null = null;
+function Probe() {
+  view = useFilm('f1');
+  return null;
+}
+const flush = () => act(async () => {
+  await new Promise((r) => setTimeout(r, 0));
+});
+
+beforeEach(() => {
+  view = null;
+  box = document.body.appendChild(document.createElement('div'));
+  api.readFilm.mockResolvedValue({ project: project(1), jobs: [] });
+  api.change.mockReset();
+});
+afterEach(() => box.remove());
+
+it('shows a change at once and sends it on the revision it was made on', async () => {
+  api.change.mockResolvedValue({ ok: true, rev: 2, project: project(2, 'Storm') });
+  const root = createRoot(box);
+  await act(async () => root.render(<Probe />));
+  await flush();
+  expect(view!.sync).toBe('ready');
+  await act(async () => view!.act([{ op: 'set', fields: { title: 'Storm' } }], 'Rename'));
+  expect(view!.project?.title).toBe('Storm');
+  expect(api.change).toHaveBeenCalledWith('f1', expect.objectContaining({ rev: 1, ops: [{ op: 'set', fields: { title: 'Storm' } }] }));
+  root.unmount();
+});
+
+it('takes the present film and says so when another change came first, so nothing is silently lost', async () => {
+  api.change.mockResolvedValue({ ok: false, why: 'stale', detail: 'x', project: project(5, 'Theirs') });
+  const root = createRoot(box);
+  await act(async () => root.render(<Probe />));
+  await flush();
+  await act(async () => view!.act([{ op: 'set', fields: { title: 'Mine' } }]));
+  await flush();
+  expect(view!.project?.title).toBe('Theirs');
+  expect(view!.notice).toMatch(/changed this film first/);
+  root.unmount();
+});
+
+it('keeps the change and shows Offline when the network is down, then sends it when it returns', async () => {
+  api.change.mockRejectedValueOnce(new TypeError('offline')).mockResolvedValueOnce({ ok: true, rev: 2, project: project(2, 'Mine') });
+  const root = createRoot(box);
+  await act(async () => root.render(<Probe />));
+  await flush();
+  await act(async () => view!.act([{ op: 'set', fields: { title: 'Mine' } }]));
+  await flush();
+  expect(view!.sync).toBe('offline');
+  await act(async () => window.dispatchEvent(new Event('online')));
+  await flush();
+  expect(api.change).toHaveBeenCalledTimes(2);
+  expect(view!.sync).toBe('ready');
+  root.unmount();
+});

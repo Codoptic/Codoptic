@@ -1,0 +1,191 @@
+'use client';
+
+/**
+ * The film on the screen. A change is applied to the copy at once and sent in order on the revision the screen last saw.
+ * A refused change is not kept silently: the present film is shown and the person is told. A change the network did not take
+ * waits, shows Offline, and goes when the connection returns. Other windows' changes are taken in when nothing here waits.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Job, Op, Project } from '@/lib/costudio/types';
+import { change, history, readFilm, redo as redoOnServer, subscribe, undo as undoOnServer, type ChangeResult, type FilmEvent } from '../api';
+import { applyOps } from '../model/applyOps';
+import { drainQueue, type SendResult } from '../model/syncQueue';
+
+export type Sync = 'loading' | 'ready' | 'saving' | 'offline' | 'missing';
+
+type Queued = { kind: 'change'; ops: Op[]; requestId: string; label?: string } | { kind: 'undo' | 'redo'; requestId: string };
+
+export interface FilmView {
+  project: Project | null;
+  jobs: Job[];
+  sync: Sync;
+  notice: string | null;
+  canUndo: boolean;
+  canRedo: boolean;
+  act: (ops: Op[], label?: string) => boolean;
+  undo: () => void;
+  redo: () => void;
+  clearNotice: () => void;
+  reload: () => Promise<void>;
+  setJobs: (jobs: Job[]) => void;
+}
+
+const STALE = 'Another window changed this film first. The latest version is shown, and your last change was not kept.';
+const OUTSIDE = 'Changed in another window. The latest version is shown.';
+
+function newId(): string {
+  return `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function useFilm(id: string): FilmView {
+  const [project, setProject] = useState<Project | null>(null);
+  const [jobs, setJobsState] = useState<Job[]>([]);
+  const [sync, setSync] = useState<Sync>('loading');
+  const [notice, setNotice] = useState<string | null>(null);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const latest = useRef<Project | null>(null);
+  const serverRev = useRef(0);
+  const queue = useRef<Queued[]>([]);
+  const draining = useRef(false);
+  const own = useRef(new Set<string>());
+
+  const show = useCallback((next: Project) => {
+    latest.current = next;
+    setProject(next);
+  }, []);
+
+  const adopt = useCallback((next: Project) => {
+    serverRev.current = next.rev;
+    show(next);
+  }, [show]);
+
+  const refreshHistory = useCallback(() => {
+    void history(id).then((h) => {
+      setCanUndo(h.canUndo);
+      setCanRedo(h.canRedo);
+    }).catch(() => {});
+  }, [id]);
+
+  const reload = useCallback(async () => {
+    const r = await readFilm(id);
+    if ('missing' in r) {
+      setSync('missing');
+      return;
+    }
+    adopt(r.project);
+    setJobsState(r.jobs);
+    setSync('ready');
+    refreshHistory();
+  }, [id, adopt, refreshHistory]);
+
+  const send = useCallback(async (item: Queued): Promise<SendResult> => {
+    try {
+      if (item.kind === 'change') {
+        const r: ChangeResult = await change(id, { rev: serverRev.current, requestId: item.requestId, ops: item.ops, label: item.label });
+        if (r.ok) {
+          serverRev.current = r.rev;
+          if (latest.current) latest.current = { ...latest.current, rev: r.rev };
+          return 'ok';
+        }
+        queue.current = [];
+        if (r.project) adopt(r.project);
+        if (r.why === 'missing') setSync('missing');
+        setNotice(r.why === 'stale' ? STALE : r.detail);
+        refreshHistory();
+        return 'stale';
+      }
+      const r = await (item.kind === 'undo' ? undoOnServer : redoOnServer)(id, item.requestId);
+      if (!r.ok) {
+        setNotice(r.detail);
+        return 'ok';
+      }
+      queue.current = [];
+      adopt(r.project);
+      refreshHistory();
+      return 'ok';
+    } catch {
+      return 'offline';
+    }
+  }, [id, adopt, refreshHistory]);
+
+  const drain = useCallback(async () => {
+    if (draining.current) return;
+    draining.current = true;
+    try {
+      setSync('saving');
+      const result = await drainQueue(queue.current, send);
+      setSync(result === 'offline' ? 'offline' : 'ready');
+    } finally {
+      draining.current = false;
+    }
+  }, [send]);
+
+  useEffect(() => {
+    let live = true;
+    void readFilm(id).then((r) => {
+      if (!live) return;
+      if ('missing' in r) return setSync('missing');
+      adopt(r.project);
+      setJobsState(r.jobs);
+      setSync('ready');
+      refreshHistory();
+    }).catch(() => live && setSync('offline'));
+    const online = () => void drain();
+    window.addEventListener('online', online);
+    const stop = subscribe(id, (e: FilmEvent) => {
+      if (e.type === 'job') {
+        setJobsState((prev) => [...prev.filter((j) => j.id !== e.job.id), e.job]);
+        return;
+      }
+      if (own.current.has(e.requestId)) return;
+      if (queue.current.length > 0) return;
+      if (e.rev > serverRev.current) {
+        void reload().then(() => setNotice(OUTSIDE));
+      }
+    });
+    return () => {
+      live = false;
+      window.removeEventListener('online', online);
+      stop();
+    };
+  }, [id, adopt, drain, reload, refreshHistory]);
+
+  const act = useCallback((ops: Op[], label?: string): boolean => {
+    const current = latest.current;
+    if (!current) return false;
+    const applied = applyOps(current, ops, newId);
+    if (!applied.ok) {
+      setNotice(applied.detail);
+      return false;
+    }
+    show(applied.project);
+    const requestId = newId();
+    own.current.add(requestId);
+    queue.current.push({ kind: 'change', ops, requestId, label });
+    void drain();
+    return true;
+  }, [drain, show]);
+
+  const step = useCallback((kind: 'undo' | 'redo') => {
+    const requestId = newId();
+    own.current.add(requestId);
+    queue.current.push({ kind, requestId });
+    void drain();
+  }, [drain]);
+
+  return {
+    project,
+    jobs,
+    sync,
+    notice,
+    canUndo,
+    canRedo,
+    act,
+    undo: () => step('undo'),
+    redo: () => step('redo'),
+    clearNotice: () => setNotice(null),
+    reload,
+    setJobs: setJobsState,
+  };
+}
