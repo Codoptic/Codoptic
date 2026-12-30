@@ -1,6 +1,6 @@
 # Takeover: next steps for the coding agent
 
-_30 December 2026. Background, rules and decisions are in [handoff.md](handoff.md). Read its section 2 (standing rules) before you touch anything._
+_31 December 2026. Background, rules and decisions are in [handoff.md](handoff.md). Read its section 2 (standing rules) before you touch anything._
 
 ## First ten minutes
 
@@ -12,6 +12,23 @@ lsof -nP -iTCP:3230 -sTCP:LISTEN
 
 CI is started by hand, once for each large batch, to save the free GitHub quota (the user's decision):
 `gh workflow run CI --repo Codoptic/Codoptic --ref main`
+
+## Round 5 (30 and 31 December): where it stands
+
+The live app on port 3230 is still the build of `36b15255`. Everything below is newer and **not live**, and GitHub CI has not run on it.
+
+**On `main`:** helpers that survive a restart, best of several tries, saved workflows, run control from the terminal, issue to pull request with proof and watching after the merge, pictures, Word, Excel, PowerPoint and PDF files, tidying folders with undo, more watches and meeting notes, agents made in the person's own words, comments on changed lines, answers from notifications, and rendering fixes for each chat app.
+
+**On branches, with worktrees in `~/Downloads/codoptic-tk`:**
+| Branch | Holds | Before merging |
+| --- | --- | --- |
+| `f5-ticjobs` | Tic goals that run for hours, corrected memories, the running-goal line | The 15-source research goal passes |
+| `g1-codesign-join` | Codesign: agent, editor, layouts, exports | `l1-slides` and `l1-pages`: no layout spills its words |
+| `i1-docs-join` | The document and slide designs | Merge the newest `g1-codesign-join` into it, then real model runs |
+
+**Then:** Costudio (not started), the QA cycle, the comparison tasks, `fretboard-guards`, the Linux repeat of CI, one GitHub CI run, and going live. The Linux repeat needs Docker, which is off: start it only when the user says so.
+
+**Runners** (in `~/Downloads/codoptic-agent-bench/tools`): `tic-ledgers.mjs` (120 files, adds them up itself), `tic-sources.mjs` (opens every address and looks for the quote), `tic-memory-live.mjs` (says facts, corrects them, asks), `codesign-live.mjs` (design briefs). All use free models and their own state folder and port.
 
 ## A. Waiting on the user
 - **Browser extension:** reload it on the extensions page to get 1.5.2, then share a tab with it. The demonstration recorder needs that.
@@ -25,7 +42,7 @@ CI is started by hand, once for each large batch, to save the free GitHub quota 
 3. "Add caching." is edited without asking, although the prompt says to ask. OpenCode on the same model asked.
 4. A fix that said to touch nothing else still got a test file.
 5. Codoptic is slower than OpenCode on the same free model. Find which steps cost the most.
-6. Talk mode: the speech model turned a plain tone into "Thank you.", so noise could send Tic words nobody said.
+6. Talk mode: most noise no longer becomes words, but knocks, typing and music can still come back as "Thank you."
 7. Gaps 2 and 7 to 9 in `reports/Agent harness gaps December 2026.md` (approvals that wait for ever, compaction handoff, prompts in piped commands, the retry header).
 8. Compaction still writes a no-match search as failed. Cosmetic.
 
