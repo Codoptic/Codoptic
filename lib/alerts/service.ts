@@ -23,7 +23,7 @@ import { brief, mailMessage, ntfyMessage, questionMessage, type AlertMessage } f
 import { NtfyReplies, type NtfyReply } from './ntfyReplies';
 import { ReplyWatcher, type Reply } from './mailbox';
 import { dropReplyCodes, openReplyCode, peekReplyCode, readAction, replyCandidates, restoreReplyCodes, sentBeforeOpened, takeReplyCode, type ReplyInstruction, type ReplyTarget } from './replies';
-import { alertAddresses, mailAccount, readAlertSecrets, readAlertSettings, type AlertEvent, type AlertSecrets, type AlertSettings } from './settings';
+import { alertAddresses, mailAccount, readAlertSecrets, readAlertSettings, type AlertEvent, type AlertSettings } from './settings';
 import { takeFinishWatch } from '@/lib/remote/watchFinish';
 
 /** How long the model provider must have been silent before a run counts as stuck. */
