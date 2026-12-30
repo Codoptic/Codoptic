@@ -9,14 +9,20 @@ export const PROOF_END = '<!-- codoptic-proof:end -->';
 
 export interface CheckEvidence {
   command: string;
-  /** Null when the command did not finish. */
-  exitCode: number | null;
-  /** The output said no tests ran: exit 0 then proves nothing. */
-  noTests?: boolean;
+  /**
+   * From the run's recorded results. `ran_before_last_change`: the last result is older than the last edit, so it proves nothing
+   * about the change as it is now.
+   */
+  result: 'passed' | 'failed' | 'ran_before_last_change' | 'did_not_finish';
 }
 
-/** Where the pictures are. Pictures are never uploaded here: on a public repository they are withheld. */
-export type PictureSpot = { kind: 'none' } | { kind: 'listed'; paths: string[] } | { kind: 'withheld'; count: number };
+/** Where the pictures are. `pending` while they are pushed, and the description is updated after. */
+export type PictureSpot =
+  | { kind: 'none' }
+  | { kind: 'pending' }
+  | { kind: 'pushed'; urls: string[] }
+  | { kind: 'withheld'; count: number }
+  | { kind: 'failed'; why: string };
 
 export interface ProofInput {
   asked: string;
@@ -32,22 +38,38 @@ const clean = (text: string, max: number): string => redactSecretText(text).repl
 /** One line per check: what ran, and what came of it. */
 export function checkLine(check: CheckEvidence): string {
   const command = clean(check.command, 160);
-  if (check.exitCode === null) return `- ${command}: did not finish`;
-  if (check.exitCode !== 0) return `- ${command}: failed (exit ${check.exitCode})`;
-  if (check.noTests) return `- ${command}: found no tests to run, so it proves nothing`;
-  return `- ${command}: passed (exit 0)`;
+  switch (check.result) {
+    case 'passed':
+      return `- ${command}: passed`;
+    case 'failed':
+      return `- ${command}: FAILED (its last run reported an error)`;
+    case 'ran_before_last_change':
+      return `- ${command}: ran before the last change, so it is not proof for the change as it is. Run it again.`;
+    case 'did_not_finish':
+      return `- ${command}: did not finish`;
+  }
 }
 
-function pictureLine(pictures: PictureSpot): string {
-  if (pictures.kind === 'none') return 'none taken';
-  if (pictures.kind === 'withheld') return `${pictures.count} withheld: this repository is public, and the person has not allowed pictures of screens to be published`;
-  return `${pictures.paths.length} kept on this Mac, not uploaded: ${pictures.paths.map((path) => clean(path, 200)).join(', ')}`;
+function pictureLines(pictures: PictureSpot): string[] {
+  switch (pictures.kind) {
+    case 'none':
+      return ['none taken'];
+    case 'pending':
+      return ['being pushed'];
+    case 'withheld':
+      return [`${pictures.count} withheld: this repository is public, and pictures of screens are not shown on public pull requests unless the project setting is on`];
+    case 'failed':
+      return [`could not be pushed: ${clean(pictures.why, 200)}`];
+    case 'pushed':
+      return pictures.urls.map((url, index) => `![screenshot ${index + 1}](${url})`);
+  }
 }
 
 export function proofSection(input: ProofInput): string {
   const changed = input.changed.slice(0, MAX_LISTED).map((file) => clean(file, 200));
   const more = input.changed.length > MAX_LISTED ? ` and ${input.changed.length - MAX_LISTED} more` : '';
   const checks = input.checks.length ? input.checks.map(checkLine) : ['- No check ran. Treat this change as unverified.'];
+  const pictures = pictureLines(input.pictures);
   return [
     PROOF_START,
     '## Codoptic proof',
@@ -61,7 +83,8 @@ export function proofSection(input: ProofInput): string {
     '',
     `**Not checked:** ${input.notChecked.length ? input.notChecked.map((item) => clean(item, 200)).join('; ') : 'nothing recorded as unchecked'}`,
     '',
-    `**Screenshots:** ${pictureLine(input.pictures)}`,
+    `**Screenshots:** ${pictures[0]}`,
+    ...pictures.slice(1),
     '',
     '_Built from the recorded run evidence, not from the agent’s summary._',
     PROOF_END,
