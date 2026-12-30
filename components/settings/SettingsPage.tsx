@@ -9,6 +9,7 @@ import { KeepAwakeSettings } from './KeepAwakeSettings';
 import { BrowsersSettings } from './BrowsersSettings';
 import { BudgetSettings } from './BudgetSettings';
 import { MacControlSettings } from './MacControlSettings';
+import { AskKeySettings } from './AskKeySettings';
 import { ModelsSettings } from './ModelsSettings';
 import { PhoneSettings } from './PhoneSettings';
 import { SpeechSettings } from './SpeechSettings';
@@ -125,6 +126,7 @@ export function SettingsPage() {
             {section === 'search' && <SearchSettings />}
             {section === 'browsers' && <BrowsersSettings />}
             {section === 'mac' && <MacControlSettings />}
+            {section === 'mac' && <AskKeySettings />}
             {section === 'awake' && <KeepAwakeSettings />}
             {section === 'agents' && <AgentsSettings />}
             {section === 'phone' && <PhoneSettings />}
