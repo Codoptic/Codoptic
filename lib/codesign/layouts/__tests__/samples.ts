@@ -15,6 +15,7 @@ type Pool = Record<string, string>;
 
 const FARM: Pool = {
   kicker: 'Seed round, spring session',
+  index: '02',
   title: 'Sensors that tell growers when the soil is dry',
   subtitle: 'An invented company presents its plan for the coming year to its partners.',
   meta: 'Presented by Lark Hollow, 12 March',
@@ -447,21 +448,29 @@ function targetFor(max: number, variant: Variant): number {
   }
 }
 
-/** One text slot's sample: whole phrases only, fitted to the variant's target length. */
+/** The typical line when it fits the target, otherwise the longest whole phrase that does. */
+function pick(cands: string[], target: number): string {
+  if (cands[0]!.length <= target) return cands[0]!;
+  return longestFitting(cands.slice(1), target) || longestFitting(cands, target);
+}
+
+/** One text slot's sample: whole phrases only, fitted to the variant's target length. Names stay names. */
 export function sampleText(name: string, max: number, variant: Variant, scenario: Scenario = 'farm'): string {
   const pool = BY_SCENARIO[scenario];
   const cands = candidatesFor(name, pool);
   const target = targetFor(max, variant);
-  if (variant === 'short') return longestFitting(cands, target);
-  if (variant === 'typical') return cands[0]!.length <= max ? cands[0]! : longestFitting(cands, max);
-  if (variant === 'limit') return longestFitting(cands, target);
+  if (variant === 'short') return pick(cands, target);
+  if (variant === 'typical') return pick(cands, max);
+  // Body-length slots may take whole extra sentences; short slots such as names never do.
+  const grow = (text: string) => (target >= 60 ? lengthen(text, target) : text);
+  if (variant === 'limit') return grow(pick(cands, target));
   // Over-limit variants must really be longer than the slot, so the fill has to step the type down to fit them.
   const floor = variant === 'over2' ? capacityAt(max, 1) : max;
   const longer = [...cands, ...MIDDLE].filter((c) => c.length > floor && c.length <= target);
   if (longer.length > 0) return longer.reduce((a, b) => (b.length > a.length ? b : a));
   const joined = cands.flatMap((c) => MIDDLE.map((m) => `${c} ${m}`)).filter((c) => c.length > floor && c.length <= target);
   if (joined.length > 0) return joined.reduce((a, b) => (b.length > a.length ? b : a));
-  return lengthen(longestFitting(cands, max), target);
+  return grow(longestFitting(cands, max));
 }
 
 const CHART = {

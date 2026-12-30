@@ -73,7 +73,7 @@ export function textStyle(theme: Theme, rs: RoleStyle, o: TextOpts = {}): Style 
     'font-family': token(display ? 'font-display' : 'font-sans'),
     'font-size': px(rs.size),
     // Body faces need about 1.32 of the size for the font's own ascent and descent, or the checker reads the line as clipped.
-    'line-height': String(display ? rs.line : Math.max(rs.line, 1.32)),
+    'line-height': String(display ? Math.max(rs.line, 1.12) : Math.max(rs.line, 1.32)),
     'font-weight': String(rs.weight ?? face.weight),
     'letter-spacing': `${rs.tracking ?? face.tracking}em`,
     color: o.colour ?? colour('ink'),
@@ -258,7 +258,7 @@ export function makeCtx(args: { theme: Theme; size: SizeSpec; content: Content; 
       const role = o.role ?? 'figure';
       const one = (f: FigureData, id: string): DesignElement => group(id, stack(scale.small.size * 0.4, { 'align-items': o.align === 'center' ? 'center' : 'flex-start' }), [
         words(`${id}-value`, role, f.value, theme, scale, steps[name] ?? 0, { colour: o.colour ?? colour('ink'), align: o.align ?? 'left', id: `${id}-value` }),
-        words(`${id}-label`, o.labelRole ?? 'small', f.label, theme, scale, 0, { colour: o.labelColour ?? colour('muted'), align: o.align ?? 'left', id: `${id}-label` }),
+        words(`${id}-label`, o.labelRole ?? 'small', f.label, theme, scale, steps[name] ?? 0, { colour: o.labelColour ?? colour('muted'), align: o.align ?? 'left', id: `${id}-label` }),
       ], { keep: true })!;
       if (Array.isArray(v)) return (v as FigureData[]).map((f, i) => one(f, o.id ? `${o.id}-${i}` : `${name}-${i}`));
       return [one(v as FigureData, o.id ?? name)];
