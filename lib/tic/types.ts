@@ -39,6 +39,8 @@ export interface TicFile {
   path: string;
   mime: string;
   name: string;
+  /** Bytes, when the tool that made the file knows them. */
+  size?: number;
 }
 
 export interface Entry {
@@ -132,6 +134,8 @@ export interface Queued {
   waitId?: string;
   /** Where the reply goes when no channel is waiting for it, such as after a restart. Kept with the queue. */
   replyTo?: ReplyTo;
+  /** The open message this came from; it is closed once answered (see openMessages.ts). */
+  openKey?: string;
   /** The how-to chosen for this message, copied when it was sent. */
   skill?: SkillRef;
   /** What Tic had read aloud before the person spoke over it, copied when it was sent. */

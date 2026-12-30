@@ -30,6 +30,7 @@ import { ReviewGateCard } from './ReviewGateCard';
 import { DiffView } from './DiffView';
 import { LineNotes } from './LineNotesPanel';
 import { withLineNotes } from './lineNotesStore';
+import { matchesShortcut } from '@/lib/code-space/client/shortcuts';
 import type { DiffConfirmationState } from './workspace/types';
 import { MissionBoard } from './MissionBoard';
 import { type ConversationRow, ResumeDialog, compactConversation, HelpDialog, SkillsDialog, UsageDialog, AgentsDialog, HooksDialog, StatusDialog, EffortDialog, DoctorDialog, RecapDialog, SandboxDialog, KeybindingsDialog, DebugDialog, EvalReviewDialog } from './CommandDialogs';
@@ -216,6 +217,9 @@ interface AgentPanelProps {
   projectRootPath?: string;
   /** Folder and branch switching under the message box. */
   projectBar?: Omit<ProjectBarProps, 'locked'>;
+  /** Folders opened lately, with the conversation each was left on. Shown on the start screen when no folder is open. */
+  startFolders?: ReadonlyArray<{ path: string; name: string; conversation?: string }>;
+  onOpenStartFolder?: (path: string) => void;
 }
 
 /**
@@ -617,6 +621,8 @@ export function AgentPanel({
   filePaths = [],
   projectRootPath,
   projectBar,
+  startFolders = [],
+  onOpenStartFolder,
 }: AgentPanelProps) {
   // The other agents are asked only once the agent list is opened or one is chosen, so a plain conversation starts no program.
   const [agentsWanted, setAgentsWanted] = useState(false);
@@ -734,7 +740,7 @@ export function AgentPanel({
   useEffect(() => {
     if (!paneActive) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.code !== 'KeyV' || !event.altKey || event.metaKey || event.ctrlKey || event.repeat || !voiceKey) return;
+      if (!matchesShortcut('voice', event) || event.repeat || !voiceKey) return;
       event.preventDefault();
       voiceKey();
     };
@@ -746,7 +752,7 @@ export function AgentPanel({
   useEffect(() => {
     if (!paneActive) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (!matchesShortcut('stop-run', event) || event.repeat) return;
       if (commandDialog || document.querySelector('dialog[open]') || document.querySelector('[role="listbox"]')) return;
       if (isRunning) {
         event.preventDefault();
@@ -769,7 +775,7 @@ export function AgentPanel({
   useEffect(() => {
     if (!paneActive) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() !== 'b' || !event.ctrlKey || event.metaKey || event.altKey || event.repeat || !isRunning) return;
+      if (!matchesShortcut('background-command', event) || event.repeat || !isRunning) return;
       const runId = session?.runCursor?.runId;
       if (!runId) return;
       event.preventDefault();
@@ -1506,9 +1512,22 @@ export function AgentPanel({
               {!projectRootPath && projectBar && (
                 <div className="mt-5">
                   <Button icon={FolderInput} tone="go" filled onClick={projectBar.onOpenFolder}>Open a folder</Button>
-                  {projectBar.projects.length > 0 && (
+                  {startFolders.length > 0 && onOpenStartFolder && (
+                    <ul aria-label="Recent folders" className="mt-4 max-w-md">
+                      {startFolders.slice(0, 8).map((folder) => (
+                        <li key={folder.path}>
+                          <button type="button" onClick={() => onOpenStartFolder(folder.path)} title={folder.path} className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-2 text-left hover:bg-ink-800">
+                            <Folder size={18} aria-hidden className="shrink-0 text-accent-warm" />
+                            <span className="shrink-0 text-ink-100">{folder.name}</span>
+                            <span className="min-w-0 truncate text-[13px] text-ink-400">{folder.conversation ? `Last: ${folder.conversation}` : 'No conversation yet'}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {projectBar.projects.filter((project) => !startFolders.some((folder) => folder.path === project.rootPath)).length > 0 && (
                     <ul aria-label="Your projects" className="mt-4 max-w-md">
-                      {projectBar.projects.slice(0, 5).map((project) => (
+                      {projectBar.projects.filter((project) => !startFolders.some((folder) => folder.path === project.rootPath)).slice(0, 5).map((project) => (
                         <li key={project.id}>
                           <button type="button" onClick={() => projectBar.onSelectProject(project.id)} className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-2 text-left hover:bg-ink-800">
                             <Folder size={18} aria-hidden className="shrink-0 text-accent-warm" />
