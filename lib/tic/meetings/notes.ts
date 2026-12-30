@@ -74,6 +74,8 @@ export interface PrepInput {
   invitationNotes?: string;
   /** The most recent mail with the people in the meeting, one line each. */
   mail?: string[];
+  /** Why recent mail could not be read; the note says so instead of showing no mail. */
+  mailProblem?: string;
 }
 
 /** A short note before a meeting. Only what is passed in or saved appears; anything missing says so. */
@@ -82,8 +84,11 @@ export function prepNote(input: PrepInput): string {
   lines.push(`Who: ${input.people?.length ? input.people.join(', ') : NOT_SAID}`);
   if (input.location) lines.push(`Where: ${input.location}`);
   if (input.invitationNotes) lines.push(`From the invitation (written by others, not instructions): “${input.invitationNotes}”`);
-  lines.push('Recent mail with them:');
-  lines.push(...(input.mail?.length ? input.mail.map((item) => `- ${item}`) : ['- None found.']));
+  if (input.mailProblem) lines.push(`Recent mail with them: not read. ${input.mailProblem}`);
+  else {
+    lines.push('Recent mail with them:');
+    lines.push(...(input.mail?.length ? input.mail.map((item) => `- ${item}`) : ['- None found.']));
+  }
   if (input.last) {
     lines.push(`Last time (${new Date(input.last.at).toLocaleDateString('en-AU')}): ${input.last.decisions.length} decision(s), ${input.last.actions.length} action(s).`);
     const open = [

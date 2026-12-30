@@ -2,7 +2,9 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { JxaRunner } from '../connectors/apple';
+import { appleTools, type JxaRunner } from '../connectors/apple';
+import { googleTools } from '../connectors/google';
+import { MAIL_SEARCH, recentMail, type EventFacts } from '../meetings/live';
 import { saveSettings } from '../settings';
 import { findEvent } from '../meetings/live';
 import { meetingOffers } from '../meetings/offer';
@@ -163,5 +165,32 @@ describe('a follow-up draft is sent only through the usual send tool, with its q
     const out = await named(tools, 'meeting_send_draft').run({ title: 'Launch review', index: 1 }, ctx);
     expect(out.failed).toBe(true);
     expect(out.text).toMatch(/no address it was written for/);
+  });
+});
+
+describe('mail the meeting code reads is never silently empty', () => {
+  it('fails if a mail or calendar tool the meeting code calls is renamed', async () => {
+    const names = [...appleTools(true).map((item) => item.spec.name), ...googleTools(true).map((item) => item.spec.name)];
+    for (const wanted of [MAIL_SEARCH.apple, MAIL_SEARCH.gmail, 'calendar_events', 'mail_send', 'gmail_send']) {
+      expect(names, `the tool ${wanted} must still exist`).toContain(wanted);
+    }
+  });
+
+  it('says in the note when recent mail could not be read, instead of showing none', async () => {
+    const tools = meetingTools({
+      ticId: TIC,
+      home,
+      now: () => now,
+      event: async () => ({ title: 'Launch review', start: '', end: '', location: 'Room 2', notes: '', guests: ['sam@example.com'] }) as EventFacts,
+      mail: async () => { throw new Error('The mail search did not answer, so recent mail was not read.'); },
+    });
+    const out = await named(tools, 'meeting_prep').run({ title: 'Launch review' }, ctx);
+    expect(out.text).toMatch(/Recent mail with them: not read\. The mail search did not answer/);
+    expect(out.text).not.toMatch(/None found/);
+  });
+
+  it('recent mail with mail turned off says so', async () => {
+    await saveSettings(TIC, { apple: { on: false }, google: { on: false } });
+    await expect(recentMail(TIC, 'sam@example.com')).rejects.toThrow(/Turn on Gmail or Mac Mail/);
   });
 });

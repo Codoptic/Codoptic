@@ -81,8 +81,14 @@ export function meetingTools(deps: MeetingDeps = {}): TicTool[] {
       const typed = Array.isArray(input.people) ? input.people.filter((item): item is string => typeof item === 'string').map((item) => item.trim()).filter(Boolean) : [];
       const people = typed.length ? typed : facts?.guests;
       const mailLines: string[] = [];
+      let mailProblem: string | undefined;
       for (const address of (facts?.guests ?? []).slice(0, 5)) {
-        for (const line of await mail(context.ticId, address).catch(() => [])) mailLines.push(`${address}: ${line}`);
+        try {
+          for (const line of await mail(context.ticId, address)) mailLines.push(`${address}: ${line}`);
+        } catch (error) {
+          mailProblem = (error as Error).message;
+          break;
+        }
       }
       const notes = [text(input.notes, 5_000), facts?.notes ?? ''].filter(Boolean).join('\n');
       const documents = notes.match(URL_IN) ?? [];
@@ -96,6 +102,7 @@ export function meetingTools(deps: MeetingDeps = {}): TicTool[] {
           location: facts?.location || undefined,
           invitationNotes: facts?.notes ? facts.notes.slice(0, 500) : undefined,
           mail: mailLines,
+          mailProblem,
         }),
         private: true,
         untrusted: true,
