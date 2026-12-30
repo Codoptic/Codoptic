@@ -67,9 +67,9 @@ function fieldsOf(c: BuildCtx, name: string, error?: boolean): DesignElement[] {
 }
 
 /** A row with a round icon, a name and a value on the right. */
-function iconRow(c: BuildCtx, i: number, icons: string[], p: Pair): DesignElement {
+function iconRow(c: BuildCtx, i: number, icons: string[], p: Pair, rowPad = 14): DesignElement {
   return group(`row-${i}`, {
-    display: 'flex', 'flex-direction': 'row', 'align-items': 'center', gap: px(14), padding: `${px(14)} 0`,
+    display: 'flex', 'flex-direction': 'row', 'align-items': 'center', gap: px(14), padding: `${px(rowPad)} 0`,
     'border-bottom': `${c.theme.weight.hairline}px solid ${colour('line')}`, 'align-self': 'stretch',
   }, [
     group(`row-${i}-icon`, { width: px(44), height: px(44), 'border-radius': '50%', background: colour('surface'), display: 'flex', 'align-items': 'center', 'justify-content': 'center', 'flex-shrink': '0' }, [
@@ -115,13 +115,13 @@ export const PHONE_LAYOUTS: Layout[] = [
 
   defineLayout({
     id: 'phone-list', family: 'phone', sizes: ['phone'], defaultSize: 'phone', density: 'dense',
-    purpose: 'A list screen: a heading, a search field, and two to five rows, each with an icon, a name and a value on the right.',
-    avoidWhen: 'Each row needs more than a name and one value (use phone-detail), or there are more than five rows.',
+    purpose: 'A list screen: a heading, a search field, and one to eight rows, each with an icon, a name and a value on the right.',
+    avoidWhen: 'Each row needs more than a name and one value (use phone-detail), or there are more than eight rows.',
     slots: [
       { kind: 'text', name: 'ph_list_title', required: true, hint: 'The screen heading, up to 30 characters.', max: 30, role: 'title' },
       { kind: 'text', name: 'ph_list_group', required: false, hint: 'A group heading over the rows, up to 30 characters.', max: 30, role: 'label' },
       { kind: 'text', name: 'ph_list_search', required: false, hint: 'The search field text, up to 30 characters.', max: 30, role: 'body' },
-      { kind: 'figure', name: 'ph_list_rows', required: true, hint: 'Two to five rows: value up to 10 characters, label (the row name) up to 36.', max: 10, labelMax: 36, items: [2, 5] },
+      { kind: 'figure', name: 'ph_list_rows', required: true, hint: 'One to eight rows: value up to 10 characters, label (the row name) up to 36.', max: 10, labelMax: 36, items: [1, 8] },
     ],
     build(c) {
       const search = c.text('ph_list_search', 'body', { colour: colour('muted') });
@@ -129,7 +129,10 @@ export const PHONE_LAYOUTS: Layout[] = [
         display: 'flex', 'flex-direction': 'row', 'align-items': 'center', gap: px(10), 'min-height': px(48), 'box-sizing': 'border-box',
         padding: `0 ${px(16)}`, background: colour('surface'), 'border-radius': px(c.theme.radius.pill), 'align-self': 'stretch',
       }, [icon('search-icon', 'search', { size: 20, colourName: 'muted' }), search]) : undefined;
-      const rows = (c.content['ph_list_rows'] as Pair[] | undefined ?? []).map((p, i) => iconRow(c, i, ICONS, p));
+      const pairs = (c.content['ph_list_rows'] as Pair[] | undefined) ?? [];
+      // Six to eight rows tighten their padding, so eight rows still fit the screen between the heading and the tab area.
+      const rowPad = pairs.length > 5 ? 10 : 14;
+      const rows = pairs.map((p, i) => iconRow(c, i, ICONS, p, rowPad));
       return screen(c, [
         c.text('ph_list_title', 'title'),
         searchBox,
@@ -169,7 +172,7 @@ export const PHONE_LAYOUTS: Layout[] = [
       { kind: 'text', name: 'ph_form_title', required: true, hint: 'The screen heading, up to 30 characters.', max: 30, role: 'title' },
       { kind: 'figure', name: 'ph_form_fields', required: true, hint: 'Two to four fields: value is what is entered (up to 30 characters), label the field name (up to 24).', max: 30, labelMax: 24, items: [2, 4] },
       { kind: 'text', name: 'ph_form_error', required: false, hint: 'An error about the last field, under it, up to 60 characters.', max: 60, role: 'small' },
-      { kind: 'text', name: 'ph_form_cta', required: false, hint: 'The main button, up to 20 characters.', max: 20 },
+      { kind: 'text', name: 'ph_form_cta', required: true, hint: 'The main button that sends the form, up to 20 characters. Required: a form nobody can send is broken.', max: 20 },
     ],
     build(c) {
       const hasError = c.has('ph_form_error');
@@ -230,12 +233,12 @@ export const PHONE_LAYOUTS: Layout[] = [
 
   defineLayout({
     id: 'phone-settings', family: 'phone', sizes: ['phone'], defaultSize: 'phone', density: 'dense',
-    purpose: 'A settings screen: a heading and three to six options, each on its own row with a switch on the right.',
+    purpose: 'A settings screen: a heading and one to eight options, each on its own row with a switch on the right.',
     avoidWhen: 'An option needs a value picked from many choices (use a list), or an option needs more than 40 characters.',
     slots: [
       { kind: 'text', name: 'ph_settings_title', required: true, hint: 'The screen heading, up to 30 characters.', max: 30, role: 'title' },
       { kind: 'text', name: 'ph_settings_group', required: false, hint: 'A group heading over the options, up to 30 characters.', max: 30, role: 'label' },
-      { kind: 'list', name: 'ph_settings_items', required: true, hint: 'Three to six options, up to 40 characters each.', max: 40, items: [3, 6] },
+      { kind: 'list', name: 'ph_settings_items', required: true, hint: 'One to eight options, up to 40 characters each.', max: 40, items: [1, 8] },
       { kind: 'text', name: 'ph_settings_note', required: false, hint: 'A note at the foot, up to 80 characters.', max: 80, role: 'small' },
     ],
     build(c) {
@@ -303,7 +306,7 @@ export const PHONE_LAYOUTS: Layout[] = [
       { kind: 'text', name: 'ph_signin_title', required: true, hint: 'The title, up to 30 characters.', max: 30, role: 'title' },
       { kind: 'text', name: 'ph_signin_lead', required: false, hint: 'One line under the title, up to 100 characters.', max: 100, role: 'body' },
       { kind: 'figure', name: 'ph_signin_fields', required: true, hint: 'Two fields: value is the placeholder (up to 30 characters), label the field name (up to 24).', max: 30, labelMax: 24, items: [2, 2] },
-      { kind: 'text', name: 'ph_signin_cta', required: false, hint: 'The button, up to 20 characters.', max: 20 },
+      { kind: 'text', name: 'ph_signin_cta', required: true, hint: 'The sign-in button, up to 20 characters. Required: a sign-in nobody can submit is broken.', max: 20 },
       { kind: 'text', name: 'ph_signin_link', required: false, hint: 'A text link under the button, up to 40 characters.', max: 40, role: 'small' },
     ],
     build(c) {
