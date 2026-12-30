@@ -405,7 +405,7 @@ async function deliverReply(ticId: string, link: Link, deps: WhatsAppDeps, repli
  */
 async function reportCutOffOnce(ticId: string, link: Link, deps: WhatsAppDeps): Promise<void> {
   const cutOff = await takeCutOff(ticId, 'whatsapp', (key) => queuedOpenKey(ticId, key)).catch(() => []);
-  for (const cut of cutOff) await sendText(ticId, link, deps, INTERRUPTED).catch(() => false);
+  for (let index = 0; index < cutOff.length; index += 1) await sendText(ticId, link, deps, INTERRUPTED).catch(() => false);
 }
 
 /** Handles a batch from the library. Only the owner's own chat is read; anything else is dropped before it is looked at. */

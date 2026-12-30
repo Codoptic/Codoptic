@@ -75,9 +75,3 @@ export async function finishProgress(ticId: string, jobId: string, text: string)
   shown.delete(jobId);
   return edited;
 }
-
-/** Tests only: forget the messages this process was showing. */
-export function resetProgressForTest(): void {
-  for (const item of shown.values()) if (item.timer) clearTimeout(item.timer);
-  shown.clear();
-}
