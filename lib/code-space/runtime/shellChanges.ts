@@ -10,7 +10,10 @@ import { noteWork, notYetTold, takesOut, type TakenOut } from './othersWork';
 
 const execFileAsync = promisify(execFile);
 
-/** More changed files than this before a command (a generated tree, a fresh clone with no commit): not tracked. */
+/**
+ * Changed files a command may have recorded at once (a generated tree, a fresh clone with no commit, is more). Modified tracked
+ * files and new files each have this bound: past it the rest are not tracked, and the run is told how many.
+ */
 const MAX_TRACKED_PATHS = 400;
 
 /**
@@ -28,6 +31,8 @@ export interface ShellSnapshot {
   dirty: Map<string, string | null>;
   /** The commit before the work, when what is committed during it counts too: another agent may commit what it did. */
   head?: string;
+  /** Changed before the command but not read (past the bound): the command's own change to them cannot be told apart, so it is not recorded. */
+  uncaptured: Set<string>;
 }
 
 const prefixes = new Map<string, string | null>();
@@ -41,32 +46,35 @@ async function git(root: string, args: string[]): Promise<string | null> {
   }
 }
 
-/** Project-relative paths git sees as changed or untracked under the root (ignored files are left out). */
-async function changedPaths(root: string, prefix: string): Promise<string[] | null> {
+/**
+ * Project-relative paths git sees as changed or untracked under the root (ignored files are left out). `fresh` marks the
+ * untracked (new) ones, so a bound can keep modified tracked files ahead of new ones.
+ */
+async function changedPaths(root: string, prefix: string): Promise<Array<{ file: string; fresh: boolean }> | null> {
   const stdout = await git(root, ['status', '--porcelain=v1', '-uall', '-z', '--', '.']);
   if (stdout === null) return null;
   const entries = stdout.split('\0').filter(Boolean);
-  const paths: string[] = [];
+  const paths: Array<{ file: string; fresh: boolean }> = [];
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index]!;
     const status = entry.slice(0, 2);
     const repoPath = entry.slice(3);
-    if (repoPath.startsWith(prefix)) paths.push(repoPath.slice(prefix.length));
+    if (repoPath.startsWith(prefix)) paths.push({ file: repoPath.slice(prefix.length), fresh: status === '??' });
     // A rename or copy is followed by its source path, which counts as changed too (it is gone).
     if (status.includes('R') || status.includes('C')) {
       const source = entries[index + 1];
-      if (source?.startsWith(prefix)) paths.push(source.slice(prefix.length));
+      if (source?.startsWith(prefix)) paths.push({ file: source.slice(prefix.length), fresh: false });
       index += 1;
     }
   }
-  return paths.filter((file) => file && !file.endsWith('/'));
+  return paths.filter((entry) => entry.file && !entry.file.endsWith('/'));
 }
 
 function tracked(file: string): boolean {
   return !isAgentScratchPath(file) && !file.startsWith('.agent/') && !file.startsWith('.codoptic');
 }
 
-/** Taken before a foreground command; null outside a git repository or when too much is already changed. */
+/** Taken before a foreground command; null outside a git repository. */
 export async function snapshotBeforeShell(ctx: CodeAgentContext, options: { commits?: boolean } = {}): Promise<ShellSnapshot | null> {
   // Where the project sits in its repository does not change during a run: asked once per root.
   let prefix = prefixes.get(ctx.root);
@@ -76,12 +84,16 @@ export async function snapshotBeforeShell(ctx: CodeAgentContext, options: { comm
     prefixes.set(ctx.root, prefix);
   }
   if (prefix === null) return null;
-  const paths = await changedPaths(ctx.root, prefix);
-  if (!paths || paths.length > MAX_TRACKED_PATHS) return null;
+  const entries = await changedPaths(ctx.root, prefix);
+  if (!entries) return null;
+  const candidates = entries.filter((entry) => tracked(entry.file));
+  const picked = [...candidates.filter((entry) => !entry.fresh).slice(0, MAX_TRACKED_PATHS), ...candidates.filter((entry) => entry.fresh).slice(0, MAX_TRACKED_PATHS)];
+  const pickedSet = new Set(picked.map((entry) => entry.file));
+  const uncaptured = new Set(candidates.map((entry) => entry.file).filter((file) => !pickedSet.has(file)));
   const dirty = new Map<string, string | null>();
-  for (const file of paths) if (tracked(file)) dirty.set(file, await safeReadTextFile(ctx.root, file));
+  for (const { file } of picked) dirty.set(file, await safeReadTextFile(ctx.root, file));
   const head = options.commits ? (await git(ctx.root, ['rev-parse', '--verify', 'HEAD']))?.trim() : undefined;
-  return { prefix, dirty, ...(head ? { head } : {}) };
+  return { prefix, dirty, uncaptured, ...(head ? { head } : {}) };
 }
 
 async function exists(root: string, file: string): Promise<boolean> {
@@ -97,11 +109,16 @@ async function committedText(root: string, prefix: string, file: string, at = 'H
  * Records in the ledger every file the command changed, and returns their paths. A file the ledger already holds keeps
  * its before-state from earlier in the run; one the command put back as it was at the start leaves the ledger. Binary and oversized files are left out, as the edit tools leave them.
  */
-export async function recordShellChanges(ctx: CodeAgentContext, before: ShellSnapshot): Promise<{ changed: string[]; restored: string[]; keptForOthers: TakenOut[] }> {
+export async function recordShellChanges(ctx: CodeAgentContext, before: ShellSnapshot): Promise<{ changed: string[]; restored: string[]; keptForOthers: TakenOut[]; untracked: number }> {
   const after = await changedPaths(ctx.root, before.prefix);
-  if (!after || after.length > MAX_TRACKED_PATHS) return { changed: [], restored: [], keptForOthers: [] };
+  if (!after) return { changed: [], restored: [], keptForOthers: [], untracked: 0 };
   const committed = before.head ? ((await git(ctx.root, ['diff', '--name-only', '--no-renames', '-z', before.head, 'HEAD', '--', '.'])) ?? '').split('\0').filter((file) => file.startsWith(before.prefix)).map((file) => file.slice(before.prefix.length)) : [];
-  const candidates = new Set([...after, ...committed, ...before.dirty.keys()].filter((file) => file && tracked(file)));
+  // Modified tracked files first, then the files already dirty before the command, then new files: the bound below drops new files first.
+  const all = new Set([...after.filter((entry) => !entry.fresh).map((entry) => entry.file), ...before.dirty.keys(), ...committed, ...after.map((entry) => entry.file)].filter((file) => file && tracked(file)));
+  const usable = [...all].filter((file) => !before.uncaptured.has(file));
+  const candidates = usable.slice(0, MAX_TRACKED_PATHS);
+  // Paths that cannot be recorded: changed before the command but not read, or past the bound.
+  const untracked = all.size - candidates.length;
   const recorded: string[] = [];
   const restored: string[] = [];
   const keptForOthers: TakenOut[] = [];
@@ -157,5 +174,5 @@ export async function recordShellChanges(ctx: CodeAgentContext, before: ShellSna
     ctx.syntaxDrafts?.delete(file);
     await ctx.emitRuntime(!present ? 'file.deleted' : previous === null && !existing ? 'file.created' : 'file.updated', { path: file, source: 'shell' });
   }
-  return { changed: recorded.sort(), restored: restored.sort(), keptForOthers };
+  return { changed: recorded.sort(), restored: restored.sort(), keptForOthers, untracked };
 }
