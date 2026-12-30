@@ -1746,7 +1746,7 @@ export function AgentPanel({
         ) : null}
         <div className="rounded-2xl border border-ink-600 bg-ink-900 px-3 pb-1.5 pt-2.5 shadow-[0_6px_24px_rgba(0,0,0,0.12)] focus-within:border-accent focus-within:ring-1 focus-within:ring-accent">
           <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />
-          <PointingTray items={pointing.items} notice={pointing.notice} onRemove={pointing.remove} onNote={pointing.updateNote} />
+          <PointingTray items={pointing.items} notice={pointing.notice} offer={pointing.offer} onRemove={pointing.remove} onNote={pointing.updateNote} />
           <div className="empty:hidden [&>div]:mb-2"><FileTray items={documents.items} error={documents.error} busy={documents.busy} onRemove={documents.remove} /></div>
           {followUpsShown && (
             <div role="group" aria-label="Suggested next messages" className="mb-2 flex flex-wrap gap-2">

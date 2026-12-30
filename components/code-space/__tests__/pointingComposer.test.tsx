@@ -54,4 +54,20 @@ describe('PointingTray', () => {
     const el = mount(<PointingTray items={[]} notice="Share the preview tab first. In your browser, open the tab, click the Codoptic button and choose Let Codoptic use this tab." onRemove={() => undefined} onNote={() => undefined} />);
     expect(el.querySelector('[role="status"]')?.textContent).toMatch(/Share the preview tab first/);
   });
+
+  it('offers to open the app in one click when the offer is there, and the click reaches it', () => {
+    const onOpen = vi.fn();
+    const el = mount(<PointingTray items={[]} notice="Share the preview tab first." offer={{ label: 'Open the preview', onClick: onOpen }} onRemove={() => undefined} onNote={() => undefined} />);
+    const button = [...el.querySelectorAll('button')].find((b) => b.textContent === 'Open the preview') as HTMLButtonElement;
+    expect(button).toBeTruthy();
+    act(() => button.click());
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the offer without a notice, and nothing at all when there is neither', () => {
+    const el = mount(<PointingTray items={[]} notice={null} offer={{ label: 'Open the preview', onClick: () => undefined }} onRemove={() => undefined} onNote={() => undefined} />);
+    expect(el.textContent).toContain('Open the preview');
+    act(() => root?.render(<PointingTray items={[]} notice={null} offer={null} onRemove={() => undefined} onNote={() => undefined} />));
+    expect(container?.textContent).toBe('');
+  });
 });

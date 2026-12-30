@@ -4,8 +4,11 @@ import { Crosshair, Pencil, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { IconButton } from '@/components/ui';
 import { PICTURE_MAX_COUNT } from '@/lib/code-space/images/pictures';
-import { POINT_NOTE_MAX, pointedImages, withPointed, type Pointed } from '@/lib/code-space/pointing/format';
+import { NO_ADDRESS_MESSAGE, POINT_NOTE_MAX, pointedImages, withPointed, type Pointed } from '@/lib/code-space/pointing/format';
 import { addChip, loadPointed, removeChip, savePointed, updateNote } from '@/lib/code-space/pointing/chips';
+
+/** The line when no tab is shared, as the server words it (kept here for the offer). */
+const NO_TAB_NOTICE = 'Share the preview tab first. In your browser, open the tab, click the Codoptic button and choose Let Codoptic use this tab.';
 
 /** How often the composer asks Codoptic for the picks made since it last asked. */
 const TAKE_EVERY_MS = 600;
@@ -28,12 +31,15 @@ export function usePointingDraft(sessionId: string | undefined) {
   const [items, setItems] = useState<Pointed[]>(() => loadPointed(key));
   const [pointing, setPointing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  /** The app's address, when the server knows it and no tab is shared yet: the line offers to open it. */
+  const [origin, setOrigin] = useState<string | null>(null);
   const cursor = useRef(0);
   // A different conversation brings its own chips back, rather than the last one's.
   if (owner !== key) {
     setOwner(key);
     setItems(loadPointed(key));
     setNotice(null);
+    setOrigin(null);
   }
   useEffect(() => savePointed(key, items), [key, items]);
 
@@ -59,7 +65,14 @@ export function usePointingDraft(sessionId: string | undefined) {
 
   const start = async () => {
     const tabs = await post<TabsReply>({ do: 'tabs' }).catch((): TabsReply => ({ status: 'failed', message: 'Codoptic could not reach the browser. Try again.' }));
-    if (tabs.status !== 'ok' || !tabs.tabs) return setNotice(tabs.message ?? 'Share the preview tab first.');
+    if (tabs.status !== 'ok' || !tabs.tabs) {
+      if (tabs.status !== 'noTab') return setNotice(tabs.message ?? 'Share the preview tab first.');
+      // No tab is shared: say what to do, and offer to open the app when the server has said where it is.
+      const known = await post<{ origin?: string | null }>({ do: 'preview' }).catch(() => ({ origin: null }));
+      setOrigin(known.origin ?? null);
+      return setNotice(known.origin ? (tabs.message ?? NO_TAB_NOTICE) : NO_ADDRESS_MESSAGE);
+    }
+    setOrigin(null);
     const tab = tabs.tabs.find((t) => t.local) ?? tabs.tabs[0]!;
     const started = await post<{ ok?: boolean; error?: string }>({ do: 'start', tabId: tab.tabId });
     if (started.error) return setNotice(started.error);
@@ -67,15 +80,25 @@ export function usePointingDraft(sessionId: string | undefined) {
     setNotice(`Pointing at ${tab.host}. Click an element. Press Escape to finish.`);
     setPointing(true);
   };
+  /** Opens the app's address in a tab Codoptic may use. The person still presses Point to start on it. */
+  const openPreview = async () => {
+    const opened = await post<{ ok?: boolean; host?: string; error?: string }>({ do: 'open' }).catch(() => ({ error: 'Codoptic could not reach the browser. Try again.' }));
+    if (opened.error || !opened.ok) return setNotice(opened.error ?? 'The browser did not open the preview.');
+    setOrigin(null);
+    setNotice(`Opened ${opened.host} in a Codoptic tab. Press Point at the preview to start.`);
+  };
   const stop = async () => {
     setPointing(false);
     setNotice(null);
+    setOrigin(null);
     await post({ do: 'stop' }).catch(() => undefined);
   };
 
   return {
     items,
     notice,
+    /** The one-click line under the message box: open the app when its address is known. */
+    offer: origin ? { label: 'Open the preview', onClick: () => void openPreview() } : null,
     pointing,
     start,
     stop,
@@ -142,8 +165,8 @@ function ChipView({ item, onRemove, onNote }: { item: Pointed; onRemove: (id: st
 }
 
 /** The points waiting for the next message, each with its note, and one line about pointing when there is something to say. */
-export function PointingTray({ items, notice, onRemove, onNote }: { items: Pointed[]; notice: string | null; onRemove: (id: string) => void; onNote: (id: string, note: string) => void }) {
-  if (!items.length && !notice) return null;
+export function PointingTray({ items, notice, offer, onRemove, onNote }: { items: Pointed[]; notice: string | null; offer?: { label: string; onClick: () => void } | null; onRemove: (id: string) => void; onNote: (id: string, note: string) => void }) {
+  if (!items.length && !notice && !offer) return null;
   return (
     <div data-pointing-tray className="mb-2 flex min-w-0 flex-col gap-2">
       {items.length ? (
@@ -151,7 +174,12 @@ export function PointingTray({ items, notice, onRemove, onNote }: { items: Point
           {items.map((item) => <ChipView key={item.id} item={item} onRemove={onRemove} onNote={onNote} />)}
         </ul>
       ) : null}
-      {notice ? <p role="status" className="text-[13px] leading-[18px] text-ink-400">{notice}</p> : null}
+      {notice || offer ? (
+        <p role="status" className="flex flex-wrap items-center gap-x-3 text-[13px] leading-[18px] text-ink-400">
+          {notice}
+          {offer ? <button type="button" onClick={offer.onClick} title="Open the app's address in a tab Codoptic may use" className="rounded-md border border-ink-600 px-2 py-0.5 text-ink-100 hover:bg-ink-800">{offer.label}</button> : null}
+        </p>
+      ) : null}
     </div>
   );
 }
