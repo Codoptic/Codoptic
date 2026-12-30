@@ -46,6 +46,12 @@ const OUTAGE_WAITS_MIN = [1, 2, 5, 10, 15, 30];
 /** Minutes of one outage after which the person is told once. The run never gives up on its own: it then tries once an hour. */
 const LONG_OUTAGE_MIN = 360;
 const LONG_OUTAGE_WAIT_MIN = 60;
+/**
+ * The longest of those waits when no key has the model just now (a 404). Being refused costs nothing and such a model comes and goes
+ * within minutes, so half an hour between tries loses work: one run lost 93 of its 105 minutes that way (31 Dec 2026). It is as long
+ * as the key pool skips a key that answered 404.
+ */
+const MODEL_MISSING_WAIT_MIN = 5;
 /** Waits before the check is asked again when every model answered something unusable. Free models have such spells (26 Dec 2026). */
 const UNUSABLE_WAITS_MIN = [1, 5];
 
@@ -144,7 +150,8 @@ export async function throughOutages<T>(work: () => Promise<T>, again: () => Pro
         told = true;
         await tellLong?.(waited < 60 ? `The model provider cannot answer (${shortFailure(error)}). The work goes on by itself when it can.` : `The model provider has not answered for ${Math.round(waited / 60)} hours (${shortFailure(error)}). The work goes on by itself when it can.`).catch(() => undefined);
       }
-      const minutes = long ? LONG_OUTAGE_WAIT_MIN : OUTAGE_WAITS_MIN[Math.min(failures, OUTAGE_WAITS_MIN.length - 1)]!;
+      const usual = OUTAGE_WAITS_MIN[Math.min(failures, OUTAGE_WAITS_MIN.length - 1)]!;
+      const minutes = long ? LONG_OUTAGE_WAIT_MIN : providerFailureKind(error) === 'model_missing' ? Math.min(usual, MODEL_MISSING_WAIT_MIN) : usual;
       failures += 1;
       waited += minutes;
       const title = `The model provider cannot answer (${shortFailure(error)}). Trying again in ${minutes} min.`;

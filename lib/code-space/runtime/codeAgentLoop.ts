@@ -3093,8 +3093,10 @@ export function transientTurnWait(err: unknown, retriesSoFar: number, maxStatedW
 }
 
 export function shortFailure(err: unknown): string {
-  const message = err instanceof Error ? err.message : String(err);
-  return message.replace(/\s+/g, ' ').slice(0, 120);
+  const message = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim();
+  if (message.length <= 160) return message;
+  // Ends at a whole word, so a cut advice does not read as a broken one ("Use a").
+  return `${message.slice(0, 159).replace(/\s+\S*$/, '')}…`;
 }
 
 export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
