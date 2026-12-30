@@ -12,6 +12,7 @@ import { resumeGoals } from '../goalResume';
 import { goalDir, goalFromRequest, goalTimeLeft, loadGoal, loadRun, updateGoal } from '../goalStore';
 import { loadSessionThread } from '../sessionThreadStore';
 import { loadJournal } from '../loopJournal/store';
+import { LONG_WORK_TURNS } from '../run/codeMode';
 import { STAGES } from '../loopJournal/journal';
 
 // Goal mode: the person sets a finish condition, and a separate model decides whether it holds each time the agent stops.
@@ -31,6 +32,12 @@ const turn = (partial: Partial<AssistantTurn>): AssistantTurn => ({ text: '', to
 const call = (name: string, input: Record<string, unknown>) => turn({ toolCalls: [{ id: `${name}-${Math.random()}`, name, input }] });
 const done = (summary = 'Done.') => call('attempt_completion', { success: true, completedOriginalRequest: true, summary });
 const declare = () => call('declare_work', { kind: 'other' });
+/** Enough turns of work for an ordinary run to become a mission. */
+const longReads = async () => {
+  await writeFile(path.join(root, 'README.md'), Array.from({ length: LONG_WORK_TURNS }, (_, at) => `line ${at + 1}\n`).join(''));
+  return Array.from({ length: LONG_WORK_TURNS }, (_, at) => call('read_file', { path: 'README.md', startLine: at + 1 }));
+};
+const longWrites = () => Array.from({ length: LONG_WORK_TURNS }, (_, at) => write(`f${at + 1}.txt`, `${at + 1}\n`));
 
 const verdict = (met: boolean, reason: string) => call('goal_verdict', { unmet: met ? [] : [1], reason });
 const write = (file: string, content: string) => call('create_files', { files: [{ path: file, content, reason: 'x' }] });
@@ -193,9 +200,8 @@ describe('a run with a goal', () => {
   }, 40_000);
 
   it('turns long research with no file changes into a mission and keeps going until the check says it is met', async () => {
-    const read = (line: number) => call('read_file', { path: 'README.md', startLine: line });
     const seen = script(
-      [read(1), read(2), read(3), read(4), read(5), read(6), read(7), read(8), done('The README is read.'), done('The README is still the same.')],
+      [...(await longReads()), done('The README is read.'), done('The README is still the same.')],
       [verdict(false, 'The README has not been summarised.'), verdict(true, 'The README was read and summarised.')],
     );
     await new AgentRuntime().run(request('study the README until you can summarise it'), () => undefined);
@@ -208,9 +214,8 @@ describe('a run with a goal', () => {
   }, 40_000);
 
   it('turns long unattended work into a mission and keeps going until the check says it is met', async () => {
-    const read = (line: number) => call('read_file', { path: 'README.md', startLine: line });
     const seen = script(
-      [read(1), read(2), read(3), read(4), read(5), read(6), read(7), read(8), done('The README is read.'), done('The README is still the same.')],
+      [...(await longReads()), done('The README is read.'), done('The README is still the same.')],
       [verdict(false, 'The README has not been summarised.'), verdict(true, 'The README was read and summarised.')],
     );
     await new AgentRuntime().run(request('study the README until you can summarise it', { unattended: true }), () => undefined);
@@ -224,9 +229,8 @@ describe('a run with a goal', () => {
     const seen = script(
       [
         declare(),
-        write('a.txt', '1\n'), write('b.txt', '2\n'), write('c.txt', '3\n'), write('d.txt', '4\n'),
-        write('e.txt', '5\n'), write('f.txt', '6\n'), write('g.txt', '7\n'), write('h.txt', '8\n'),
-        done('Eight files written.'),
+        ...longWrites(),
+        done('The files are written.'),
         write('i.txt', 'good\n'), done('The last file is written.'),
       ],
       [verdict(false, 'i.txt is missing.'), verdict(true, 'i.txt is there.')],
@@ -243,19 +247,18 @@ describe('a run with a goal', () => {
     const seen = script(
       [
         declare(),
-        write('a.txt', '1\n'), write('b.txt', '2\n'), write('c.txt', '3\n'), write('d.txt', '4\n'),
-        write('e.txt', '5\n'), write('f.txt', '6\n'), write('g.txt', '7\n'), write('h.txt', '8\n'),
-        done('Eight files written.'),
+        ...longWrites(),
+        done('The files are written.'),
       ],
-      [verdict(true, 'All eight are there.')],
+      [verdict(true, 'All of them are there.')],
     );
-    await new AgentRuntime().run(request('write the eight files'), () => undefined);
+    await new AgentRuntime().run(request('write the files'), () => undefined);
     expect((await loadGoal('s-goal'))!.status).toBe('met');
     const shown = String(seen.judge[0]!.at(-1)!.content);
     const evidence = shown.slice(shown.indexOf('Evidence, oldest first:'));
     expect(evidence).toContain('create_files');
-    expect(evidence).toContain('a.txt');
-    expect(evidence).toContain('h.txt');
+    expect(evidence).toContain('f1.txt');
+    expect(evidence).toContain(`f${LONG_WORK_TURNS}.txt`);
   }, 40_000);
 
   it('can begin as an ordinary run: the agent starts a mission, and the run goes on until it is met', async () => {
