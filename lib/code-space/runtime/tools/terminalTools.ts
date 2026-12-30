@@ -7,7 +7,8 @@ import { type ToolCall } from '@/lib/agent/providers';
 import { existsSync, promises as fs } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { redactTerminalOutput, type TerminalCommand } from '../terminalPolicy';
-import { clampCommandTimeout, type TerminalRunResult } from '../terminalRunner';
+import { clampCommandTimeout, stripAnsi, type TerminalRunResult } from '../terminalRunner';
+import { collapseCarriageReturns } from '../liveOutput';
 import { isRecognisedCheckCommand, ranNoTests } from '../checkCommands';
 import { relatedTestsLine } from '../testSelection';
 import { changedStateHash, checkCacheKey, lookupCheck, markCheckUnsure, storeCheck } from '../checkCache';
@@ -48,7 +49,7 @@ import {
   disposePtySession,
 } from '../ptySessionManager';
 import { CodeAgentContext, ToolExecutionResult } from './context';
-import { MAX_TOOL_OUTPUT, clip, str } from './shared';
+import { MAX_TOOL_OUTPUT, str } from './shared';
 import type { ToolHost } from './host';
 import { isInsideReal } from '../realPath';
 import { noteRunCommand } from '../loopJournal/evidence';
@@ -968,6 +969,14 @@ export async function terminalWrite(
   return { content: `Wrote ${data.length} byte(s) to ${sessionId}.` };
 }
 
+/**
+ * A terminal's text as the model reads it: colour codes out, a progress line that rewrites itself shows its last frame, and
+ * secrets redacted. The person's own terminal view is not changed by this.
+ */
+function terminalTextForModel(raw: string): string {
+  return redactTerminalOutput(collapseCarriageReturns(stripAnsi(raw)));
+}
+
 export async function terminalRead(
   host: ToolHost,
   call: ToolCall,
@@ -985,15 +994,14 @@ export async function terminalRead(
     projectRoot: ctx.root,
     runId: ctx.runId,
     kind: 'terminal_log',
-    content: snapshot.output,
+    content: terminalTextForModel(snapshot.output),
     summary: `PTY ${sessionId}: ${snapshot.exited ? 'exited' : 'running'}`,
   });
   ctx.artifacts.set(artifact.artifactId, artifact);
   ctx.contextLedger?.addArtifact('terminal', artifact);
+  const text = terminalTextForModel(snapshot.output);
   return {
-    content: clip(
-      `sessionId: ${sessionId}\nstatus: ${snapshot.exited ? `exited (${snapshot.exitCode ?? 'unknown'})` : 'running'}\nartifactId: ${artifact.artifactId}\n\n${snapshot.output || '(no output yet)'}`,
-    ),
+    content: `sessionId: ${sessionId}\nstatus: ${snapshot.exited ? `exited (${snapshot.exitCode ?? 'unknown'})` : 'running'}\nartifactId: ${artifact.artifactId}\n\n${clipHeadTail(text || '(no output yet)', MAX_TOOL_OUTPUT, artifact.artifactId)}`,
   };
 }
 
@@ -1016,15 +1024,14 @@ export async function terminalWait(
     projectRoot: ctx.root,
     runId: ctx.runId,
     kind: 'terminal_log',
-    content: snapshot.output,
+    content: terminalTextForModel(snapshot.output),
     summary: `PTY wait ${sessionId}: ${snapshot.matched ? 'matched' : snapshot.exited ? 'exited' : 'timeout'}`,
   });
   ctx.artifacts.set(artifact.artifactId, artifact);
   ctx.contextLedger?.addArtifact('terminal', artifact);
+  const text = terminalTextForModel(snapshot.output);
   return {
-    content: clip(
-      `sessionId: ${sessionId}\nmatched: ${snapshot.matched}\nexited: ${snapshot.exited}\nexitCode: ${snapshot.exitCode ?? 'n/a'}\nartifactId: ${artifact.artifactId}\n\n${snapshot.output || '(no output)'}`,
-    ),
+    content: `sessionId: ${sessionId}\nmatched: ${snapshot.matched}\nexited: ${snapshot.exited}\nexitCode: ${snapshot.exitCode ?? 'n/a'}\nartifactId: ${artifact.artifactId}\n\n${clipHeadTail(text || '(no output)', MAX_TOOL_OUTPUT, artifact.artifactId)}`,
     isError: !snapshot.matched && !snapshot.exited,
     recoverable: true,
   };
