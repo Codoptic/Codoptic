@@ -166,6 +166,42 @@ Change two.
     expect(apartFake.calls[0]!.request.ownedFiles).toEqual(['src/a.ts']);
     expect(apartFake.calls[0]!.request.role).toBe('implementer');
   });
+
+  it('starts a writing step from the branch of the writing step it needs', async () => {
+    const chain = workflowOf(`${HEAD}
+## edit-one
+- mode: write
+- files: src/a.ts
+Change one.
+
+## edit-two
+- mode: write
+- files: src/a.ts
+- needs: edit-one
+Change two, on top of change one.
+
+## look
+- needs: edit-two
+- check: review: a.ts is right
+Read a.ts and say whether it is right.
+`);
+    const chainFake = fakeRunner(async (step) => {
+      if (step === 'edit-one') return { success: true, summary: 'Changed a.ts.', branch: 'codoptic/helper-one' };
+      if (step === '?') return { success: true, summary: 'PASS: a.ts is right.' };
+      return { success: true, summary: 'Changed a.ts again.', branch: 'codoptic/helper-two' };
+    });
+    await runWorkflow({ workflow: chain, inputs: { target: 'x' }, runner: chainFake.runner, runsDir, maxParallel: 4 });
+    const second = chainFake.calls.find((call) => call.step === 'edit-two')!;
+    expect(second.request.baseBranch).toBe('codoptic/helper-one');
+    expect(chainFake.calls.find((call) => call.step === 'edit-one')!.request.baseBranch).toBeUndefined();
+    // A read-only step that needs a writer reads a copy with that writer's work, not the project folder before the merge.
+    const look = chainFake.calls.find((call) => call.step === 'look')!;
+    expect(look.request.isolation).toBe('worktree');
+    expect(look.request.baseBranch).toBe('codoptic/helper-two');
+    // The review of that step reads the same copy: the check must see the same work the step did.
+    const verdict = chainFake.calls.find((call) => call.request.role === 'critic')!;
+    expect(verdict.request.baseBranch).toBe('codoptic/helper-two');
+  });
 });
 
 describe('per-item steps', () => {

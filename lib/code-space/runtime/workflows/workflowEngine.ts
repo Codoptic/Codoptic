@@ -286,6 +286,16 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     return false;
   };
 
+  // A writing step builds on the branch of the writing step it needs (the last one that made a branch), so its copy has that work.
+  const baseBranchOf = (node: Node): string | undefined => {
+    let base: string | undefined;
+    for (const name of node.step.needs) {
+      const earlier = dep(name);
+      if (earlier?.step.mode === 'write' && earlier.branch) base = earlier.branch;
+    }
+    return base;
+  };
+
   const attemptStep = async (node: Node, prompt: string): Promise<Attempt> => {
     const writes = node.step.mode === 'write';
     let reply: HelperReply;
@@ -295,6 +305,9 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
         task: prompt,
         readOnly: !writes,
         ...(writes ? { isolation: 'worktree' as const, ownedFiles: node.step.files ?? [], approveWrites: true } : {}),
+        // A read-only step that needs a writer reads a copy with that writer's work, since the merge happens at the end of the run.
+        ...(!writes && baseBranchOf(node) ? { isolation: 'worktree' as const } : {}),
+        ...(baseBranchOf(node) ? { baseBranch: baseBranchOf(node) } : {}),
         ...(signal ? { signal } : {}),
       });
     } catch (error) {
@@ -311,7 +324,9 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     if (node.step.check.kind === 'review') {
       let verdict: HelperReply;
       try {
-        verdict = await runner.spawn({ role: 'critic', task: reviewPrompt(node.step.id, node.step.check.what, text), readOnly: true, ...(signal ? { signal } : {}) });
+        // The review reads the same copy the step read, so it sees the work the step made.
+        const base = baseBranchOf(node);
+        verdict = await runner.spawn({ role: 'critic', task: reviewPrompt(node.step.id, node.step.check.what, text), readOnly: true, ...(base ? { isolation: 'worktree' as const, baseBranch: base } : {}), ...(signal ? { signal } : {}) });
       } catch (error) {
         return { ok: false, reason: `Failed: the check could not run: ${error instanceof Error ? error.message : String(error)}`, ...typedFailure(undefined, error) };
       }

@@ -107,6 +107,8 @@ export interface SubagentSpawnRequest {
   ownedFiles?: string[];
   /** A writer's edits wait for the person's approval even under Review each change (workflow write steps). */
   approveWrites?: boolean;
+  /** A branch the copy starts from (a writing step's branch, when it builds on an earlier writing step). The last commit when unset. */
+  baseBranch?: string;
   /** Material the helper starts with, after its task. Kept out of the run's events, which record the task. */
   reference?: string;
   /** Stops this helper alone, such as a package that reached its wall-clock limit. The run's own Stop always applies. */
@@ -1392,11 +1394,12 @@ export class SubagentRunner implements HelperControls {
     const tools = resolveRoleTools(role, readOnly, request.allowedTools, request.disallowedTools, Boolean(ownedFiles));
     // An isolated helper works in its own worktree. It is made first, so a repository that cannot make one is said so
     // before any model call is spent.
-    const isolated = request.isolation === 'worktree' && !readOnly && !request.root;
+    // A read-only helper may be given a copy too (a workflow's read step after a writing step): it has no edits, so its copy is removed when it ends.
+    const isolated = request.isolation === 'worktree' && !request.root;
     let isolation: HelperFolder | null = null;
     if (isolated) {
       const id = `helper-${this.parentCtx.runId.replace(/[^A-Za-z0-9]/g, '').slice(0, 16)}-${this.spawned}-${Date.now().toString(36)}`;
-      const made = addWorktree(this.parentCtx.root, id);
+      const made = addWorktree(this.parentCtx.root, id, request.baseBranch ?? 'HEAD');
       if (!made.ok) {
         return {
           role,
