@@ -329,6 +329,22 @@ describe('research_status and research_report', () => {
     expect(result.text).toContain('running');
   });
 
+  it('in a goal, waits for the report instead of being asked again and again, and lists pages that may be opened', async () => {
+    const page = { title: 'Cool roofs', address: 'https://listed.example/roofs' } as ResearchRecord['sources'][number];
+    let asks = 0;
+    const port: ResearchPort = { ...fakeResearch({ abcdef012345: { status: 'complete', sources: [page] } }).port, running: async () => (asks += 1) < 2 };
+    const status = workTools({ folder, research: port, code: fakeCode().port, statusWaitMs: 60 }).find((tool) => tool.spec.name === 'research_status')!;
+    const result = await status.run({ id: 'abcdef012345' }, { ...ctx, via: 'goal' });
+    expect(result.text).toContain('complete');
+    expect(result.addresses).toEqual(['https://listed.example/roofs']);
+    // Stop ends the wait at once.
+    const stop = new AbortController();
+    stop.abort();
+    await expect(run(tools({ ...port, running: async () => true }).research_status!, { id: 'abcdef012345' })).resolves.toBeDefined();
+    const stopped = await workTools({ folder, research: { ...port, running: async () => true }, code: fakeCode().port, statusWaitMs: 60 }).find((tool) => tool.spec.name === 'research_status')!.run({ id: 'abcdef012345' }, { ...ctx, via: 'goal', signal: stop.signal });
+    expect(stopped.failed).toBe(true);
+  });
+
   it('fails for an unknown report', async () => {
     expect((await run(tools(fakeResearch(records).port).research_status!, { id: 'ffffffffffff' })).failed).toBe(true);
   });

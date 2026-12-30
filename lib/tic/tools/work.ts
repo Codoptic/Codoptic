@@ -45,7 +45,7 @@ export interface CodePort {
 export interface WorkDeps {
   /** Tic's own folder. Defaults to CODOPTIC_TIC_FILES, then ~/Tic. */
   folder?: string;
-  research?: ResearchPort;
+  research?: ResearchPort; /** How long research_status waits for a running report in a goal. Tests set it low. */ statusWaitMs?: number;
   code?: CodePort;
 }
 
@@ -534,18 +534,29 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
       },
     },
     {
-      spec: spec('research_status', 'Say whether a research report is still running, and how it stands.', { id: prop('The report id.') }, ['id']),
+      spec: spec('research_status', 'Say whether a research report is still running, how it stands, and the pages it has found so far. In a goal it waits up to two minutes for the report to finish, so one call is enough: do other work first if there is any.', { id: prop('The report id.') }, ['id']),
       describe: (input) => ({ kind: 'read', target: text(input.id) }),
-      async run(input) {
+      async run(input, context) {
         try {
           const id = text(input.id, 40);
-          const record = await research.record(id);
+          let record = await research.record(id);
           if (!record) return failed(`There is no research report with id ${id}.`);
-          const live = await research.running(id);
+          let live = await research.running(id);
+          // Asked every few seconds, "is it done?" spends a goal's turns on nothing. The wait ends early with the report or a Stop.
+          const until = Date.now() + (context?.via === 'goal' ? deps.statusWaitMs ?? 120_000 : 0);
+          while (live && Date.now() < until) {
+            await new Promise((resolve) => setTimeout(resolve, Math.min(2_000, Math.max(1, until - Date.now()))));
+            context?.signal?.throwIfAborted();
+            live = await research.running(id);
+          }
+          record = (await research.record(id)) ?? record;
           const state = live ? 'running' : record.status;
           const lines = [`Research ${id} · ${state}${record.stopped ? ' (stopped; what was found is kept)' : ''}`, `Sources: ${record.sources.length}`];
           if (record.error) lines.push(`Note: ${record.error}`);
-          return { text: lines.join('\n'), untrusted: true };
+          // The pages found are of use before the report is written: each can be opened as listed.
+          const pages = record.sources.filter((source) => /^https?:/i.test(source.address ?? '')).slice(0, 30);
+          lines.push(...pages.map((source) => `- ${source.title}\n  ${source.address}`));
+          return { text: lines.join('\n'), untrusted: true, addresses: pages.map((source) => source.address) };
         } catch (error) {
           return problem(error);
         }
