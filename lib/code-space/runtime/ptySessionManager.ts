@@ -26,6 +26,8 @@ export interface PtySession {
   lastOutputAt: number;
   /** The input typed since the last completed command, so a command sent in pieces is judged whole. */
   typed: TypedInput;
+  /** Output length when the last write arrived. A wait matches only output after it. */
+  writeMark?: number;
   /** The last input number a phone sent. A repeat is not written again. */
   phoneInputSeq: number;
   listeners: Set<(event: PtyOutputEvent) => void>;
@@ -181,6 +183,7 @@ export function writePtySession(sessionId: string, data: string): boolean {
   if (!session) return false;
   session.lastInputAt = Date.now();
   session.typed = foldTerminalInput(session.typed, data).state;
+  session.writeMark = session.outputEnd;
   session.pty.write(data);
   return true;
 }
@@ -231,6 +234,12 @@ export function attachPtyOutput(
   };
 }
 
+/** The buffered output from `mark` on. A mark that the buffer has already cut back past means all of what is kept is newer. */
+function outputSince(session: PtySession, mark: number): string {
+  const all = bufferText(session);
+  return mark <= session.outputBase ? all : all.slice(mark - session.outputBase);
+}
+
 export async function waitForPtySession(
   sessionId: string,
   options: { pattern?: string; timeoutMs?: number; pollMs?: number } = {},
@@ -239,10 +248,14 @@ export async function waitForPtySession(
   const timeoutMs = options.timeoutMs ?? 30_000;
   const pollMs = options.pollMs ?? 250;
   const pattern = options.pattern;
+  const session = sessionMap().get(sessionId);
+  if (!session) return null;
+  const startEnd = session.outputEnd;
   while (Date.now() - startedAt < timeoutMs) {
     const snapshot = readPtySession(sessionId, 24_000);
     if (!snapshot) return null;
-    const matched = pattern ? safeTest(pattern, 'i', snapshot.output) : snapshot.exited;
+    // Output printed before the last write is the reply to an earlier command, not this one.
+    const matched = pattern ? safeTest(pattern, 'i', outputSince(session, session.writeMark ?? startEnd)) : snapshot.exited;
     if (matched || snapshot.exited) return { ...snapshot, matched };
     await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
