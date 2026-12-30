@@ -189,3 +189,18 @@ describe('neighbouring slides differ', () => {
     expect(avoidRepeat(plans, undefined).map((p) => p.layout)).toEqual(['slide-section', 'slide-colour-edge']);
   });
 });
+
+describe('a title longer than a layout takes', () => {
+  it('keeps the Codesign deck and moves the whole title into the words, not the whole deck to the fallback writer', async () => {
+    const long = 'Ein sehr langer deutscher Titel für eine Folie über Gartenkosten im Jahr 2027 und das Wasser';
+    const doc: DocumentModel = { kind: 'deck', title: 'Garten (invented)', theme: 'editorial', pages: [
+      { title: 'Garten (invented)', blocks: [{ type: 'text', text: 'Invented cover' }] },
+      { title: long, blocks: [{ type: 'text', text: 'Die Beete kosten mehr als erwartet.' }] },
+    ] };
+    const r = await codesignSlides(doc, new Map());
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.notes.join(' ')).not.toContain('not used');
+    expect((await slideXml(r.bytes)).includes(long)).toBe(true);
+  }, 240_000);
+});

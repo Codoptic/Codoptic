@@ -74,13 +74,30 @@ function leftOutLines(page: Page, content: unknown): string[] {
 
 const initials = (name: string): string => name.split(/\s+/).map((w) => w[0] ?? '').join('').slice(0, 3).toUpperCase();
 
+/** The longest title a slide layout takes, in characters (the shortest title field among the slide layouts is 58). */
+const TITLE_MAX = 50;
+
+/** The title, or its first words within TITLE_MAX characters. */
+export function fitTitle(title: string): string {
+  if (title.length <= TITLE_MAX) return title;
+  let out = '';
+  for (const word of title.split(/\s+/)) {
+    const next = out ? `${out} ${word}` : word;
+    if (next.length > TITLE_MAX) break;
+    out = next;
+  }
+  return out || title.slice(0, TITLE_MAX);
+}
+
 /** Candidate layouts for one slide, most wanted first. The first one that fills with the page's words is used. */
 function slidePlans(page: Page, index: number, deckTitle: string, picture?: string): Plan[] {
   const blocks = page.blocks;
-  const title = page.title || deckTitle;
+  const fullTitle = page.title || deckTitle;
+  // A title longer than a layout takes is cut at a word, and the whole title stays on the page as its first words.
+  const title = fitTitle(fullTitle);
   const list = first(blocks, 'bullets');
-  // The words a generic layout can carry: the text blocks, then the list items, so no list is lost when it does not fit a list layout.
-  const words = [...texts(blocks), ...(list?.items ?? [])];
+  // The words a generic layout can carry: the title when it was cut, the text blocks, then the list items, so nothing is lost.
+  const words = [...(title === fullTitle ? [] : [fullTitle]), ...texts(blocks), ...(list?.items ?? [])];
   // A chart layout takes three to eight points. A chart with fewer keeps its figures as words, and the reply says so.
   const small = first(blocks, 'chart');
   if (small && small.series[0] && small.categories.length < 3) words.push(...small.categories.map((c, i) => `${c}: ${small.series[0]!.values[i] ?? ''}`));
