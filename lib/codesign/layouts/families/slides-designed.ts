@@ -169,7 +169,7 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       ]);
       return root(c, [
         c.text('kicker', 'label', { colour: colour('accent') }),
-        c.text('title', 'heading'),
+        c.text('title', 'title'),
         region('figure-row', { display: 'flex', 'flex-direction': 'row', gap: px(56), flex: '1 1 auto', 'min-height': '0', 'align-items': 'flex-end' }, [
           region('chart-wrap', { flex: '2 1 0', display: 'flex', 'align-items': 'flex-end', 'min-width': '0' }, [chart]),
           side,
@@ -203,7 +203,7 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
         ]));
       });
       const grid = el('steps', 'div', { display: 'grid', 'grid-template-columns': `repeat(${n}, minmax(0, 1fr))`, 'grid-template-rows': 'auto auto', 'column-gap': px(40) }, cells);
-      return root(c, [c.text('title', 'heading'), body('row', [grid])], { gap: 40 });
+      return root(c, [c.text('title', 'title'), body('row', [grid])], { gap: 40 });
     },
   }),
 

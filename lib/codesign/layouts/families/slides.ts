@@ -122,7 +122,7 @@ export const SLIDE_LAYOUTS: Layout[] = [
       const table = c.table('table', { id: 'table', extra: { 'max-width': '100%', 'font-size': 'inherit' } });
       return root(c, [
         c.text('kicker', 'label', { colour: colour('accent') }),
-        c.text('title', 'heading'),
+        c.text('title', 'title'),
         group('table-wrap', { flex: '1 1 auto', display: 'flex', 'flex-direction': 'column', 'justify-content': 'center', 'min-height': '0' }, [table]),
         foot('foot', c.text('source', 'small', { colour: colour('muted') })),
       ], { justify: 'flex-start', gap: 28 });
@@ -155,7 +155,7 @@ export const SLIDE_LAYOUTS: Layout[] = [
       });
       return root(c, [
         c.text('kicker', 'label', { colour: colour('accent') }),
-        c.text('title', 'heading'),
+        c.text('title', 'title'),
         people.length
           ? group('people', { display: 'grid', 'grid-template-columns': `repeat(${columns}, minmax(0, 1fr))`, 'grid-auto-rows': '1fr', gap: px(c.size.gutter * 2), flex: '1 1 auto', 'min-height': '0' }, cards)
           : undefined,
