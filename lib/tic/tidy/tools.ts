@@ -41,6 +41,7 @@ export function tidyTools(deps: TidyDeps = {}): TicTool[] {
       folder: prop('The folder: Downloads, Desktop, Documents, or a path inside the home folder.'),
       leave_out: { type: 'array', items: { type: 'string' }, description: 'Optional. Groups to leave as they are, such as "Photos".' },
       depth: { type: 'integer', minimum: 0, maximum: 3, description: 'Optional. How many folders deep to sort files inside subfolders that stay put. 0 by default.' },
+      duplicates: { type: 'string', enum: ['folder', 'trash'], description: 'Optional. Where exact duplicates go: "folder" (the default, a _Duplicates folder) or "trash" (the Mac Trash, never emptied here).' },
     }, ['folder']),
   };
   const plan: TicTool = {
@@ -52,7 +53,8 @@ export function tidyTools(deps: TidyDeps = {}): TicTool[] {
       try {
         const leaveOut = Array.isArray(input.leave_out) ? input.leave_out.map((item) => text(item, 40)).filter(Boolean) : text(input.leave_out, 40) ? [text(input.leave_out, 40)] : [];
         const depth = Math.min(3, Math.max(0, Math.floor(Number(input.depth) || 0)));
-        const { plan: made } = await planFolder(resolved.root, { now: now(), home, hash: true, leaveOut, depth });
+        const duplicatesTo = input.duplicates === 'trash' ? 'trash' : 'folder';
+        const { plan: made } = await planFolder(resolved.root, { now: now(), home, hash: true, leaveOut, depth, duplicatesTo });
         await savePlan(made);
         return { text: `${made.summary}\n\nPlan ${made.id}. Show it to the person; apply it with tidy_apply only after a yes.`, private: true };
       } catch (error) {
@@ -84,7 +86,8 @@ export function tidyTools(deps: TidyDeps = {}): TicTool[] {
       if (!found) return failed('No tidy plan with that id. Plan the folder again.');
       try {
         const report = await applyPlan(id, { now: now() });
-        const text = tidyCardText({ folder: path.basename(found.root), moved: report.moved, left: report.skipped });
+        const trashed = [...found.duplicates].filter((move) => move.toAbsolute).length;
+        const text = tidyCardText({ folder: path.basename(found.root), moved: report.moved, left: report.skipped, trashed });
         return { text, choices: { ...PUT_BACK_CHOICES, options: [...PUT_BACK_CHOICES.options] }, private: true };
       } catch (error) {
         return problem(error);

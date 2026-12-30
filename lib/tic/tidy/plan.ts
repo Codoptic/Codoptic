@@ -2,6 +2,7 @@
  * The tidy plan, worked out from a list of files. Pure: no disk access here, so the same rules are tested on thousands of
  * names at once. The caller supplies what the disk knows (which names are taken, which files have the same content).
  */
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { DUPLICATES_FOLDER, GROUPS, groupOf, type Group } from './classify';
 
@@ -35,6 +36,8 @@ export interface PlannedMove {
   /** A whole subfolder moved as one item. Its `digest` must still match when the move runs. */
   isDir?: boolean;
   digest?: string;
+  /** Where it goes outside the folder, when that is the Trash. Otherwise `to` is inside the folder. */
+  toAbsolute?: string;
 }
 
 /** A loose subfolder, already looked at. `why` says it stays; otherwise it moves to `group`. */
@@ -77,6 +80,10 @@ export interface PlanOptions {
   leaveOut?: string[];
   /** Loose subfolders, decided by the caller. */
   folders?: FolderItem[];
+  /** Where duplicates go: a folder inside the one tidied (the default), or the Mac's Trash, which is never emptied here. */
+  duplicatesTo?: 'folder' | 'trash';
+  /** The Trash folder, when duplicates go there. Its names are made unique here so nothing is replaced. */
+  trashDir?: string;
   /** Whether a path under the folder is already taken (relative, with `/`). */
   taken?: (relative: string) => boolean;
   /** The content hash of a file, when it was worked out for same-size files. Left out, no duplicates are found. */
@@ -106,6 +113,21 @@ export function fitName(name: string): { name: string; shortened: boolean } {
     kept += segment;
   }
   return { name: kept.trimEnd() + ext, shortened: true };
+}
+
+/** A name in the Trash that is not there yet, so a file put there never replaces another. */
+function uniqueInTrash(trashDir: string, name: string, reserved: Set<string>): string {
+  const ext = path.extname(name);
+  const stem = ext ? name.slice(0, -ext.length) : name;
+  let candidate = name;
+  let counter = 2;
+  const taken = (value: string) => reserved.has(value.toLowerCase()) || existsSync(path.join(trashDir, value));
+  while (taken(candidate)) {
+    candidate = `${stem} ${counter}${ext}`;
+    counter += 1;
+  }
+  reserved.add(candidate.toLowerCase());
+  return candidate;
 }
 
 /** A name that does not clash, by adding " (2)", " (3)" before the extension. */
@@ -174,6 +196,7 @@ export function buildPlan(options: PlanOptions): Plan {
   }
 
   const reserved = new Set<string>();
+  const trashNames = new Set<string>();
   const moves: PlannedMove[] = [];
   const duplicates: PlannedMove[] = [];
   const ordered = [...candidates].sort((a, b) => (a.group === b.group ? a.file.name.localeCompare(b.file.name) : GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group)));
@@ -184,9 +207,12 @@ export function buildPlan(options: PlanOptions): Plan {
     const fitted = fitName(file.name);
     const placed = freeName(folder, fitted.name, taken, reserved);
     const reasons = [fitted.shortened ? 'Name shortened to fit' : '', placed.renamed ?? ''].filter(Boolean).join('; ');
+    const toTrash = isCopy && options.duplicatesTo === 'trash' && options.trashDir;
+    const trashName = toTrash ? uniqueInTrash(options.trashDir!, placed.name, trashNames) : undefined;
     const move: PlannedMove = {
       from: `${inside}${file.name}`,
-      to: `${folder}/${placed.name}`,
+      to: trashName ? `${trashName}` : `${folder}/${placed.name}`,
+      ...(trashName ? { toAbsolute: path.join(options.trashDir!, trashName) } : {}),
       group: isCopy ? 'Duplicates' : group,
       size: file.size,
       mtimeMs: file.mtimeMs,
@@ -226,7 +252,7 @@ export function buildPlan(options: PlanOptions): Plan {
   const renamed = [...moves, ...duplicates].filter((move) => move.renamed).length;
   const leftLines = leftAlone.slice(0, 5).map((item) => `  "${short(item.name)}": ${item.why}`);
   const summary = [
-    `Plan for ${path.basename(options.root)}: ${moves.length} to move, ${duplicates.length} duplicates to ${DUPLICATES_FOLDER}, ${renamed} renamed, ${leftAlone.length} left alone.`,
+    `Plan for ${path.basename(options.root)}: ${moves.length} to move, ${duplicates.length} duplicates to ${options.duplicatesTo === 'trash' ? 'the Trash' : DUPLICATES_FOLDER}, ${renamed} renamed, ${leftAlone.length} left alone.`,
     ...groups.map((group) => `${group.name}: ${group.count} (e.g. ${group.examples.map((name) => `"${name}"`).join(', ')})`),
     ...(leftAlone.length ? [`Left alone: ${leftAlone.length}`, ...leftLines] : []),
   ].join('\n');

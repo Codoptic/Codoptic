@@ -102,15 +102,16 @@ async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks:
   for (const [index, move] of stepsOf(plan).entries()) {
     if (finished.has(index)) continue;
     const src = path.join(plan.root, move.from);
-    const dst = path.join(plan.root, move.to);
+    const dst = move.toAbsolute ?? path.join(plan.root, move.to);
     const why = await refusal(src, dst, move, now);
     if (why) {
       await appendEntry(runId, { t: 'skip', i: index, name: move.from, why });
       continue;
     }
-    const made = await makeFolders(plan.root, path.dirname(move.to));
+    const made = move.toAbsolute ? [] : await makeFolders(plan.root, path.dirname(move.to));
+    if (move.toAbsolute) await mkdir(path.dirname(move.toAbsolute), { recursive: true });
     // The step is written before it happens, so a crash after this line is found and finished later.
-    await appendEntry(runId, { t: 'intent', i: index, from: move.from, to: move.to, size: move.size, mtimeMs: move.mtimeMs, made, ...(move.isDir ? { isDir: true, digest: move.digest } : {}) });
+    await appendEntry(runId, { t: 'intent', i: index, from: move.from, to: move.to, size: move.size, mtimeMs: move.mtimeMs, made, ...(move.isDir ? { isDir: true, digest: move.digest } : {}), ...(move.toAbsolute ? { toAbsolute: move.toAbsolute } : {}) });
     try {
       if (move.isDir) await rename(src, dst);
       else await addName(src, dst);
@@ -138,7 +139,7 @@ async function finishInterrupted(runId: string, plan: Plan, entries: JournalEntr
   for (const entry of entries) {
     if (entry.t !== 'intent' || settled.has(entry.i)) continue;
     const src = path.join(plan.root, entry.from);
-    const dst = path.join(plan.root, entry.to);
+    const dst = entry.toAbsolute ?? path.join(plan.root, entry.to);
     const srcInfo = await lstat(src).catch(() => null);
     const dstInfo = await lstat(dst).catch(() => null);
     if (entry.isDir) {
@@ -242,7 +243,7 @@ export async function undoRun(runId: string | undefined, hooks: { now?: number }
 
   for (const entry of [...intents].reverse()) {
     const src = path.join(plan.root, entry.from);
-    const dst = path.join(plan.root, entry.to);
+    const dst = entry.toAbsolute ?? path.join(plan.root, entry.to);
     const info = await lstat(dst).catch(() => null);
     if (entry.isDir) {
       if (!info) kept.push({ name: entry.from, why: 'Gone from its new place, so it cannot go back.' });

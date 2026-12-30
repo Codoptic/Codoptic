@@ -4,6 +4,7 @@
  */
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
+import os from 'node:os';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { newPlanId } from './journal';
@@ -24,6 +25,9 @@ export interface PlanFolderOptions {
   ignore?: string[];
   /** Plan files only: loose subfolders are not moved. */
   onlyFiles?: boolean;
+  /** Duplicates go to a folder inside the one tidied (default), or to the Trash in `trashDir`. */
+  duplicatesTo?: 'folder' | 'trash';
+  trashDir?: string;
 }
 
 /** Small files are read whole, which is quick; large ones are streamed so memory stays flat. */
@@ -90,6 +94,8 @@ export async function planFolder(root: string, options: PlanFolderOptions = {}):
     now,
     id: newPlanId(),
     leaveOut: options.leaveOut,
+    duplicatesTo: options.duplicatesTo,
+    trashDir: options.trashDir ?? path.join(options.home ?? os.homedir(), '.Trash'),
     taken: (relative) => existsSync(path.join(root, relative)),
     hash: (file) => digests.get(file.path),
   });
