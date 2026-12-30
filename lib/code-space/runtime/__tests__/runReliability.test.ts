@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -157,7 +157,9 @@ describe.skipIf(process.platform === 'win32')('a background job whose server die
   });
 
   it('is left alone, and kept on record, while the server that started it is running', async () => {
-    const { child, jobId } = await leftover((record) => { record.serverPid = process.ppid; });
+    // A record names its server by pid and start time, so both are that running program's.
+    const started = execFileSync('ps', ['-o', 'lstart=', '-p', String(process.ppid)], { env: { ...process.env, LC_ALL: 'C' } }).toString().trim();
+    const { child, jobId } = await leftover((record) => { record.serverPid = process.ppid; record.serverStarted = started; });
     expect(getBackgroundJob(jobId)).toBeUndefined();
     expect(alive(child.pid!)).toBe(true);
     startBackgroundJob('another');

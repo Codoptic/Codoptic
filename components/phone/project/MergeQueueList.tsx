@@ -26,11 +26,12 @@ export function MergeQueueList({ projectId }: { projectId: string }) {
 
   // Reads the saved queue (and what is being checked) from the Mac.
   const reload = useCallback(() => {
-    fetch(base(projectId), { cache: 'no-store' }).then((answer) => answer.json()).then((reply: { queue?: QueueState }) => {
+    fetch(base(projectId), { cache: 'no-store' }).then(async (answer) => {
+      const reply = (await answer.json()) as { ok?: boolean; queue?: QueueState };
       if (reply.queue) {
         setQueue(reply.queue);
         setReadFailed(false);
-      } else setReadFailed(true);
+      } else if (!answer.ok || reply.ok === false) setReadFailed(true);
     }).catch(() => setReadFailed(true));
   }, [projectId]);
 

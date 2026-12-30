@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getEventStore } from '@/lib/code-space/runtime';
 import { foldReplyMark } from '@/lib/code-space/replyMarks';
 import { REPLY_REASON_MAX } from '@/lib/code-space/core';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
 
@@ -20,7 +21,9 @@ export async function GET(_req: Request, { params: paramsPromise }: { params: Pr
 /** Keeps a Good, Bad or cleared mark as a run event, the same event the phone writes. A reason comes only with a bad mark. */
 export async function POST(req: Request, { params: paramsPromise }: { params: Promise<{ runId: string }> }) {
   const { runId } = await paramsPromise;
-  const parsed = RateSchema.safeParse(await req.json().catch(() => null));
+  const read = await readJsonBody(req, BODY_LIMITS.small);
+  if (!read.ok) return read.response;
+  const parsed = RateSchema.safeParse(read.value);
   if (!parsed.success) return NextResponse.json({ error: 'Choose good, bad or clear.' }, { status: 400 });
   const store = getEventStore();
   if (!(await store.list(runId)).length) return NextResponse.json({ error: 'That run is no longer here.' }, { status: 404 });

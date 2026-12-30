@@ -44,7 +44,7 @@ export function MergeQueuePanel({ projectRoot }: { projectRoot: string }) {
     if (reply.queue) {
       setQueue(reply.queue);
       setReadFailed(false);
-    } else if (name === 'list') setReadFailed(true);
+    } else if (name === 'list' && reply.ok === false) setReadFailed(true);
     setProgress(reply.progress ?? null);
     if ((name === 'next' || name === 'all') && reply.ok) {
       const done = `${reply.merged?.length ?? 0} merged, ${reply.held?.length ?? 0} held.`;
