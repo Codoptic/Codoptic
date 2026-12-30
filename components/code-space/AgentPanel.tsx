@@ -28,6 +28,8 @@ import { ModePicker, EffortPicker } from './RunSettings';
 import { EFFORT_LABELS, asEffortLevel, fitEffort, type EffortLevel } from '@/lib/agent/providers/effort';
 import { ReviewGateCard } from './ReviewGateCard';
 import { DiffView } from './DiffView';
+import { LineNotes } from './LineNotesPanel';
+import { withLineNotes } from './lineNotesStore';
 import type { DiffConfirmationState } from './workspace/types';
 import { MissionBoard } from './MissionBoard';
 import { type ConversationRow, ResumeDialog, compactConversation, HelpDialog, SkillsDialog, UsageDialog, AgentsDialog, HooksDialog, StatusDialog, EffortDialog, DoctorDialog, RecapDialog, SandboxDialog, KeybindingsDialog, DebugDialog, EvalReviewDialog } from './CommandDialogs';
@@ -1134,13 +1136,13 @@ export function AgentPanel({
       return;
     }
     if (isRunning && onSteer) {
-      sendSteer(value, mentions, now ? 'steer' : 'queue');
+      sendSteer(withLineNotes(value), mentions, now ? 'steer' : 'queue');
       return;
     }
     if (isRunning) return;
     // With no folder open there is nothing to run in. Keep the text in the box; the line above the box says what to do.
     if (!projectRootPath) return;
-    onSubmitPrompt(value, mentions, { images: pictures.toRequest(), files: documents.toRequest(), ownCopy: projectBar?.ownCopy?.on, ...(projectBar?.ownCopy?.on && projectBar.ownCopy.from ? { copyFrom: projectBar.ownCopy.from } : {}) });
+    onSubmitPrompt(withLineNotes(value), mentions, { images: pictures.toRequest(), files: documents.toRequest(), ownCopy: projectBar?.ownCopy?.on, ...(projectBar?.ownCopy?.on && projectBar.ownCopy.from ? { copyFrom: projectBar.ownCopy.from } : {}) });
     pictures.clear();
     documents.clear();
     setPrompt('');
@@ -1663,6 +1665,7 @@ export function AgentPanel({
               <Button icon={FolderInput} tone="go" onClick={projectBar.onOpenFolder}>Open a folder</Button>
             </div>
           )}
+          <LineNotes />
           <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); if (nextValue.trim()) spendFollowUps(); }} onSubmit={(nextValue, nextMentions, options) => { spendFollowUps(); send(nextValue, nextMentions, options?.now); }} mentionIndex={effectiveIndex} serverResources={serverResources} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? (touchKeyboard() ? 'Message the agent. It reads this after its current step. Send now interrupts the step.' : 'Message the agent. It reads this after its current step. ⌘↵ sends it now.') : 'Describe the change. @ adds a file, / shows commands and skills'} onFiles={attach} />
           {voice.state === 'idle' && voice.problem && <p role="alert" className="px-1 pt-1 text-[13px] leading-[18px] text-danger">{voice.problem}</p>}
           <div className="ui-fit -mx-1.5 mt-1 flex items-center">
@@ -1683,7 +1686,7 @@ export function AgentPanel({
               {voice.state === 'idle' && <IconButton icon={Mic} label="Speak instead of typing" tip="Speak. The recording goes to a speech service." shortcut="⌥V" onClick={voice.start} />}
               {isRunning && <IconButton icon={Square} label="Stop the agent run" tip="Stop" tone="stop" className="mr-3" onClick={askStop} />}
               {voice.state !== 'idle' ? null : isRunning && onSteer && prompt.trim() ? (
-                <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" label="Send now, without waiting for the agent's current step" tip="Send now" shortcut="⌘↵" onClick={() => sendSteer(prompt.trim(), promptMentions, 'steer')} />
+                <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" label="Send now, without waiting for the agent's current step" tip="Send now" shortcut="⌘↵" onClick={() => sendSteer(withLineNotes(prompt.trim()), promptMentions, 'steer')} />
               ) : isRunning ? null : (
                 <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" type="submit" label="Send" shortcut="↵" disabled={!prompt.trim()} />
               )}
