@@ -83,9 +83,13 @@ async function drainDraftSaveQueue(): Promise<void> {
       _pendingDraftSnapshot = null;
       try {
         await saveDraft(snapshot);
+        // A later save that works clears the warning.
+        if (useDiagramStore.getState().draftSaveFailed) useDiagramStore.setState({ draftSaveFailed: false });
       } catch (err) {
         // Root Cause vs Logic: refreshes were outrunning the old debounce window, so we now persist the latest snapshot immediately and keep going even if one IndexedDB write fails.
         console.warn('[DraftCache] Failed to save draft:', err);
+        // The person must see this too: the toolbar shows "Not saved" until a save works again.
+        useDiagramStore.setState({ draftSaveFailed: true });
       }
     }
   })().finally(() => {
@@ -291,6 +295,11 @@ interface State {
   stopAgent: () => void;
   setMultiLayer: (output: MultiLayerOutput | null) => void;
   setActiveLayer: (name: string) => void;
+  /** A note about the last Split Layer, e.g. how many arrows between parts were not drawn. Null when there is none. */
+  splitNotice: string | null;
+  /** True while the last draft autosave failed in this browser. Cleared by the next save that works. */
+  draftSaveFailed: boolean;
+  setSplitNotice: (notice: string | null) => void;
   setQuickMode: (enabled: boolean) => void;
   setMaxMode: (enabled: boolean) => void;
   setInstructionMode: (enabled: boolean) => void;
@@ -388,6 +397,8 @@ export const useDiagramStore = create<State>()(
       _getState = get;
       return {
       mode: 'editor',
+      splitNotice: null,
+      draftSaveFailed: false,
       theme: 'dark',
       evidenceVisible: readEvidenceVisible(),
       setEvidenceVisible: (visible) => {
@@ -644,6 +655,7 @@ export const useDiagramStore = create<State>()(
         writeUiPreference('activeLayer', name);
         set({ activeLayer: name });
       },
+      setSplitNotice: (notice) => set({ splitNotice: notice }),
       addSubLayers: (subLayers) =>
         set((state) => {
           const now = Date.now();
