@@ -20,6 +20,10 @@ export interface WorkflowStepView {
   /** The failure reason, cut to one sentence. Set only when the step failed. */
   reason?: string;
   startedAt?: number;
+  /** What the step made, in one sentence, when the run recorded it. */
+  made?: string;
+  /** The model the step ran on, when the run recorded it. Shown only when present. */
+  model?: string;
 }
 
 export type WorkflowRunStatus = 'running' | 'waiting' | 'done' | 'failed' | 'stopped' | 'paused_limit' | 'refused' | 'interrupted';
@@ -94,7 +98,7 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
     list.sort((a, b) => a.createdAt - b.createdAt);
     const started = list.find((item) => item.type === 'workflow.started');
     const declared = Array.isArray(started?.payload.steps) ? (started!.payload.steps as Array<{ id: string }>).map((step) => step.id) : [];
-    const nodeStates = new Map<string, Map<string, { state: string; detail?: string; at?: number }>>();
+    const nodeStates = new Map<string, Map<string, { state: string; detail?: string; at?: number; model?: string }>>();
     const order: string[] = [...declared];
     let waiting: WorkflowRunView['waiting'];
     let finished: Parsed | undefined;
@@ -109,7 +113,7 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
         const step = stepOfNode(node);
         if (!order.includes(step)) order.push(step);
         const map = nodeStates.get(step) ?? new Map();
-        map.set(node, { state: String(item.payload.state ?? ''), detail: typeof item.payload.detail === 'string' ? item.payload.detail : undefined, at: Number(item.payload.at ?? item.createdAt) });
+        map.set(node, { state: String(item.payload.state ?? ''), detail: typeof item.payload.detail === 'string' ? item.payload.detail : undefined, at: Number(item.payload.at ?? item.createdAt), model: typeof item.payload.model === 'string' ? item.payload.model : undefined });
         nodeStates.set(step, map);
         waiting = undefined;
       }
@@ -128,12 +132,16 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
       else if (states.length && states.every((value) => value === 'done' || value === 'reused')) state = 'done';
       else if (states.some((value) => value === 'skipped')) state = 'skipped';
       const startedAt = nodes.reduce<number | undefined>((best, [, value]) => (value.at !== undefined && (best === undefined || value.at < best) ? value.at : best), undefined);
+      const doneDetail = nodes.map(([, value]) => value.detail).find((detail) => typeof detail === 'string' && detail.length > 0 && state === 'done');
+      const model = nodes.map(([, value]) => value.model).find((item) => typeof item === 'string' && item.length > 0);
       return {
         id,
         state,
         ...(total > 0 ? { items: { done: doneItems, total } } : {}),
         ...(failedNode ? { reason: firstSentence(failedNode[1].detail ?? 'This step failed.') } : {}),
         ...(startedAt !== undefined ? { startedAt } : {}),
+        ...(doneDetail ? { made: firstSentence(doneDetail) } : {}),
+        ...(model ? { model } : {}),
       };
     });
 

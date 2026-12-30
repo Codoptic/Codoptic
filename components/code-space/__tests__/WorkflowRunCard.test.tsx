@@ -117,4 +117,15 @@ describe('WorkflowRunCard', () => {
     expect(onSend).toHaveBeenCalledWith('/redo-workflow wf-run-1', 'Put back research-question');
     vi.unstubAllGlobals();
   });
+
+  it('says in words what each step made, the state and the wait, with the model under details', () => {
+    const el = render(run({ steps: [{ id: 'gather', state: 'done', made: 'Found three sources.', model: 'a-small-model' }, { id: 'write-up', state: 'pending' }], current: 'write-up', waiting: { ms: 60_000, detail: 'The limit resets soon.' } }));
+    expect(el.textContent).toContain('Gather');
+    expect(el.textContent).toContain('Found three sources.');
+    expect(el.textContent).toContain('Waiting for a model limit to reset');
+    expect(el.textContent).not.toContain('model a-small-model');
+    act(() => button(el, 'Show details')!.click());
+    expect(el.textContent).toContain('model a-small-model');
+    expect(button(el, 'Hide details')!.getAttribute('aria-expanded')).toBe('true');
+  });
 });

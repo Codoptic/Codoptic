@@ -84,4 +84,16 @@ describe('the run card view', () => {
     expect(interruptedMessage([started()])).not.toMatch(/Send the task again/);
     expect(interruptedMessage([{ id: 'x', type: 'run.created', payload: {}, createdAt: 1 }])).toMatch(/Send the task again/);
   });
+
+  it('shows what a finished step made and its model when the run recorded them, and nothing when it did not', () => {
+    const events = [
+      started(),
+      ev('workflow.step', { node: 'gather', step: 'gather', state: 'done', at: 1100, detail: 'Found three sources. More follows.', model: 'a-small-model' }, 1100),
+      step('write-up', 'done', 1200),
+    ];
+    const [run] = foldWorkflowRuns(events, { live: true });
+    expect(run!.steps[0]).toMatchObject({ id: 'gather', made: 'Found three sources.', model: 'a-small-model' });
+    expect(run!.steps[1]).not.toHaveProperty('made');
+    expect(run!.steps[1]).not.toHaveProperty('model');
+  });
 });
