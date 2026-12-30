@@ -36,6 +36,11 @@ async function settle(sessionId: string, status: GoalStatus, note: string | unde
   if (goal && goal.runId === runId) await emitRuntime('goal.updated', goalView(goal));
 }
 
+/** Ends the rest or outage wait the goal was in, so a restart does not go on waiting for one that is over. */
+async function clearWait(sessionId: string, runId: string): Promise<void> {
+  await updateGoal(sessionId, (current) => { if (current.runId === runId) current.wait = undefined; }).catch(() => undefined);
+}
+
 /** Waits between tries while the provider cannot answer, in minutes, up to half an hour; the last one repeats. */
 const OUTAGE_WAITS_MIN = [1, 2, 5, 10, 15, 30];
 /** Minutes of one outage after which the person is told once. The run never gives up on its own: it then tries once an hour. */
@@ -381,11 +386,15 @@ export async function driveToGoal(input: {
           waited += minutes;
           // Kept on the goal, so a page opened later says why it is quiet and that nothing is asked of the person.
           const waiting = await updateGoal(goal.sessionId, (current) => {
-            if (current.runId === ctx.runId) current.note = `Waiting for the independent check: ${full ? 'the model provider is full' : 'it ran out of time'}. It tries again by itself in ${minutes} min.`;
+            if (current.runId !== ctx.runId) return;
+            current.note = `Waiting for the independent check: ${full ? 'the model provider is full' : 'it ran out of time'}. It tries again by itself in ${minutes} min.`;
+            // Kept with the note, so a restart during the wait finishes it (goalResume.ts).
+            current.wait = { from: Date.now(), until: Date.now() + minutes * (input.waitUnitMs ?? 60_000) };
           });
           if (waiting && waiting.runId === ctx.runId) await ctx.emitRuntime('goal.updated', goalView(waiting));
           await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:goal`, title: `The independent check was refused. Trying again in ${minutes} min.`, phase: 'goal_check', status: 'warning', createdAt: Date.now() } });
           await abortableSleep(minutes * (input.waitUnitMs ?? 60_000), signal ?? new AbortController().signal).catch(() => undefined);
+          await clearWait(goal.sessionId, ctx.runId);
           if (signal?.aborted) return { ...result, stopReason: 'aborted' };
           second = await runCheck(true);
           if (signal?.aborted) return { ...result, stopReason: 'aborted' };
@@ -451,6 +460,7 @@ export async function driveToGoal(input: {
       if (checked.met) current.status = 'met';
       current.stall = stuck ? { mark, idle: 0, rests: rests + 1, giveUps } : { mark, idle, rests, giveUps };
       current.note = stuck ? `It is not getting further, so it rests ${restMin} minutes and then tries another way.` : undefined;
+      current.wait = stuck ? { from: Date.now(), until: Date.now() + restMin * (input.waitUnitMs ?? 60_000) } : undefined;
     });
     await ctx.mission?.round({ met: checked.met, unmet: checked.unmet, reason: checked.reason });
     const shown = ctx.mission ? await loadGoal(goal.sessionId) : record;
@@ -466,6 +476,7 @@ export async function driveToGoal(input: {
       idle = 0;
       await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:goal`, title: `Not getting further. Trying another way in ${restMin} min.`, phase: 'goal_check', status: 'warning', createdAt: Date.now() } });
       await abortableSleep(restMin * (input.waitUnitMs ?? 60_000), signal ?? new AbortController().signal).catch(() => undefined);
+      await clearWait(goal.sessionId, ctx.runId);
       if (signal?.aborted) return { ...result, stopReason: 'aborted' };
       // Its rounds were spent on one approach; the next one is checked afresh.
       if (ctx.independent) ctx.independent.rounds = 0;

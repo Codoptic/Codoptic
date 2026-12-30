@@ -13,7 +13,7 @@ import { keepAwake } from '@/lib/power/keepAwake';
 import { closeGoalRun, closeRunRecord } from './run/goalDriver';
 import { isOutage } from './goalJudge';
 import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
-import { createGoal, createRun, DEFAULT_GOAL_HOURS, withoutGoal, goalFromRequest, goalView, loadGoal, loadRun, updateGoal, updateOwnRecord, updateRun, type GoalRecord } from './goalStore';
+import { checkpointRunTime, createGoal, createRun, DEFAULT_GOAL_HOURS, withoutGoal, goalFromRequest, goalView, loadGoal, loadRun, startRunClock, updateGoal, updateOwnRecord, updateRun, type GoalRecord } from './goalStore';
 import { requestMcpServerApproval, unapprovedMcpServers } from './mcp/approvalPrompt';
 import { guardPath } from '@/lib/security/pathGuard';
 import { normalizeCodeSpaceAgentMode, type CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
@@ -120,7 +120,7 @@ async function openGoal(request: AgentRuntimeRequest, root: string, runId: strin
     goal.status = 'active';
     goal.note = undefined;
     goal.runId = runId;
-    goal.runStartedAt = Date.now();
+    startRunClock(goal);
   });
 }
 
@@ -158,6 +158,8 @@ function goalHeartbeat(record: GoalRecord): () => void {
     void updateOwnRecord(record, (current) => {
       // The second turn starting means the first one finished: this run is getting somewhere.
       if (turns >= 2) current.restartsWithoutProgress = 0;
+      // The time worked so far goes into the stored total, so a reader of the record sees it (the clock keeps running).
+      checkpointRunTime(current);
     }).catch(() => undefined);
   };
 }

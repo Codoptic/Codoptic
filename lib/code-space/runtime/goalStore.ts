@@ -53,6 +53,8 @@ export interface GoalRecord {
   usedMs: number;
   /** When the current run began, and when it was last known to be working. */
   runStartedAt?: number;
+  /** The rest or outage wait the run is in, from when it began to when it ends. Kept so a restart finishes the rest it interrupted. */
+  wait?: { from: number; until: number };
   runId?: string;
   checks: GoalCheck[];
   checkCount: number;
@@ -97,6 +99,7 @@ const RecordSchema = z.object({
   maxMs: z.number(),
   usedMs: z.number(),
   runStartedAt: z.number().optional(),
+  wait: z.object({ from: z.number(), until: z.number() }).optional(),
   runId: z.string().optional(),
   checks: z.array(z.object({ at: z.number(), met: z.boolean(), reason: z.string() })),
   checkCount: z.number(),
@@ -270,12 +273,26 @@ export function goalTimeLeft(goal: GoalRecord, now = Date.now()): number {
 export function closeRunTime(goal: GoalRecord, until = Date.now()): void {
   if (goal.runStartedAt) goal.usedMs += workedSince(goal.runStartedAt, until);
   goal.runStartedAt = undefined;
+  goal.wait = undefined;
+}
+
+/** Starts the clock of a run. A clock still open is closed at its last mark first: the time after that mark was not known to be worked. */
+export function startRunClock(goal: GoalRecord, now = Date.now()): void {
+  if (goal.runStartedAt) closeRunTime(goal, goal.updatedAt);
+  goal.runStartedAt = now;
+}
+
+/** Writes the time worked so far into the total, and keeps the clock running from `now`. Used on each heartbeat, so a stored record shows the time worked. */
+export function checkpointRunTime(goal: GoalRecord, now = Date.now()): void {
+  if (!goal.runStartedAt) return;
+  closeRunTime(goal, now);
+  goal.runStartedAt = now;
 }
 
 /** What the page and the run's events carry: the record without the stored request. */
 export function goalView(goal: GoalRecord) {
   return {
-    condition: goal.condition, status: goal.status, note: goal.note, maxMs: goal.maxMs, usedMs: goal.maxMs - goalTimeLeft(goal),
+    condition: goal.condition, status: goal.status, note: goal.note, maxMs: goal.maxMs, usedMs: Math.min(goal.maxMs, goal.maxMs - goalTimeLeft(goal)),
     checkCount: goal.checkCount, lastCheck: goal.checks.at(-1), runId: goal.runId, updatedAt: goal.updatedAt,
     ...(goal.mission ? { mission: missionView(goal.checklist ?? [], goal.mission) } : {}),
   };

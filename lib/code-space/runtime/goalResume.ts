@@ -3,7 +3,7 @@ import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { askedFor, RESTART_HEADING } from '@/lib/code-space/clarificationAnswers';
 import { AgentRuntime } from './agentRuntime';
 import { takeLostJobsReport } from './backgroundJobs';
-import { closeRunTime, goalTimeLeft, listGoals, updateOwnRecord, type GoalRecord } from './goalStore';
+import { closeRunTime, goalTimeLeft, listGoals, loadGoal, updateOwnRecord, type GoalRecord } from './goalStore';
 import { isPaused } from './pauseSwitch';
 import { takeRestoredApprovals, type ParkedToolCall } from './pendingToolApproval';
 import { getRunAbortSignal } from './runAbortRegistry';
@@ -16,6 +16,9 @@ import { loadSessionThread } from './sessionThreadStore';
 
 /** Restarts in a row that never completed a turn before a run is left for the person: whatever stops it is not chance. */
 export const MAX_RESTARTS_WITHOUT_PROGRESS = 2;
+
+/** How often a rest that a restart interrupted checks whether the person has stopped the goal. */
+const REST_LOOK_MS = 30_000;
 
 const RESUME_MESSAGE =
   `${RESTART_HEADING} Carry on from where you were. A command or edit that was in progress may or may not have finished, and a file you were writing may be incomplete. Check what is on disk before you run anything again.`;
@@ -30,7 +33,12 @@ export async function resumeGoals(startedBefore: number, run: (goal: GoalRecord,
   if (isPaused()) return [];
   const started: string[] = [];
   for (const goal of await listGoals()) {
-    if (goal.status !== 'active' || goal.updatedAt >= startedBefore) continue;
+    if (goal.updatedAt >= startedBefore) continue;
+    if (goal.status !== 'active') {
+      // A clock a run left open when the server stopped (a goal met, waiting or asleep): closed at its last mark.
+      if (goal.runStartedAt || goal.wait) await updateOwnRecord(goal, (record) => closeRunTime(record, record.updatedAt)).catch(() => undefined);
+      continue;
+    }
     // A run this process is still driving was not cut off; that happens when the switch is turned off after a pause.
     if (goal.runId && isRunLive(goal.runId)) continue;
     const unanswered = goal.runId ? takeRestoredApprovals(goal.runId) : [];
@@ -40,7 +48,17 @@ export async function resumeGoals(startedBefore: number, run: (goal: GoalRecord,
     const next = await updateOwnRecord(goal, (record) => {
       // The last mark is the last time it was known to be working; the time the server was down is not counted.
       const worked = Math.max(record.updatedAt, cutOff?.updatedAt ?? 0);
-      closeRunTime(record, worked);
+      const wait = record.wait;
+      if (wait) {
+        // A rest or outage wait counts as it did while the server lived, up to its planned end. Time after that was not waited.
+        closeRunTime(record, wait.from);
+        record.runStartedAt = wait.from;
+        closeRunTime(record, Math.min(Date.now(), wait.until));
+        // The rest that is still to come is waited out after the restart (finishRestWait).
+        if (wait.until > Date.now()) record.wait = wait;
+      } else {
+        closeRunTime(record, worked);
+      }
       // Credited once: a restart marks the record, so a run that then cannot start is not taken for the one that worked.
       if (cutOff && cutOff.turns >= 2 && worked > record.updatedAt) record.restartsWithoutProgress = 0;
       if (goalTimeLeft(record) <= 0) {
@@ -78,7 +96,7 @@ export async function resumeGoals(startedBefore: number, run: (goal: GoalRecord,
       }).catch(() => undefined);
     }
     started.push(goal.sessionId);
-    void run(next, unanswered).catch((error: unknown) => {
+    void restThenRun(next, unanswered, run).catch((error: unknown) => {
       console.error('[goal] could not start again', error instanceof Error ? error.message : error);
       void updateOwnRecord(next, (record) => {
         if (record.status !== 'active') return;
@@ -88,6 +106,33 @@ export async function resumeGoals(startedBefore: number, run: (goal: GoalRecord,
     });
   }
   return started;
+}
+
+/** Waits out the rest a restart interrupted, then runs the goal again. Nothing runs if the person stopped the goal during the rest. */
+async function restThenRun(goal: GoalRecord, unanswered: ParkedToolCall[], run: (goal: GoalRecord, unanswered: ParkedToolCall[]) => Promise<void>): Promise<void> {
+  const fresh = await finishRestWait(goal);
+  if (fresh) await run(fresh, unanswered);
+}
+
+/**
+ * Waits out the rest that a stopped server interrupted. The rest counts while it runs, as it did while the server lived. A person
+ * stopping the goal ends it early. Null when the goal was stopped, or replaced by another, during the rest.
+ */
+async function finishRestWait(goal: GoalRecord): Promise<GoalRecord | null> {
+  const wait = goal.wait;
+  if (!wait) return goal;
+  const ours = (record: GoalRecord) => record.runId === goal.runId;
+  await updateOwnRecord(goal, (record) => { if (ours(record)) record.runStartedAt = Date.now(); });
+  for (let left = wait.until - Date.now(); left > 0; left = wait.until - Date.now()) {
+    await new Promise((resolve) => setTimeout(resolve, Math.min(left, REST_LOOK_MS)));
+    const current = await loadGoal(goal.sessionId);
+    if (!current || current.status !== 'active' || !ours(current)) {
+      await updateOwnRecord(goal, (record) => { if (ours(record)) closeRunTime(record); }).catch(() => undefined);
+      return null;
+    }
+  }
+  const closed = await updateOwnRecord(goal, (record) => { if (ours(record)) closeRunTime(record, wait.until); });
+  return closed && ours(closed) ? closed : null;
 }
 
 function isRunLive(runId: string): boolean {
