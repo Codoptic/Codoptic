@@ -31,6 +31,12 @@ function isAbsent(v: unknown): boolean {
   return false;
 }
 
+/** A figure or price starts with its number, after an optional lead-in, sign, currency or country code: "$45 per 100", "from $9", "A$120", "10,000+". "per 100" does not. */
+const FIGURE_RE = /^(?:(?:[Ff]rom|[Uu]p to|[Aa]bout|[Oo]ver|[Uu]nder|[Oo]nly)\s+)?(?:[A-Z]{1,3}(?=\s?[$€£¥\d]))?\s?[^A-Za-z\d\s]{0,2}\s?\d/;
+/** What a price may say in words. */
+const PRICE_WORDS_RE = /^(free|included|no charge|sold out|poa|price on (request|application)|ask us)$/i;
+const isFigure = (s: string) => FIGURE_RE.test(s.trim()) || PRICE_WORDS_RE.test(s.trim());
+
 /** Zod schema for one slot. Messages name the slot and say what to change. */
 function slotSchema(slot: SlotSpec): z.ZodType {
   switch (slot.kind) {
@@ -62,6 +68,7 @@ function slotSchema(slot: SlotSpec): z.ZodType {
         value: z.string({ error: `${slot.name} needs a value, such as "14" or "$2.4m".` }).trim().min(1, { error: `${slot.name} has an empty value.` }).superRefine((s, ctx) => {
           const cap = capacityAt(slot.max, MAX_STEPS);
           if (s.length > cap) ctx.addIssue({ code: 'custom', message: `${slot.name} value is ${s.length} characters. Cut ${s.length - cap} characters (the most is ${cap}).` });
+          if (slot.numeric && !isFigure(s)) ctx.addIssue({ code: 'custom', message: `${slot.name} value "${s}" is not a figure. Give a figure such as 12 or $12.50 in value, and the words in label.` });
         }),
         label: z.string({ error: `${slot.name} needs a label.` }).trim().min(1, { error: `${slot.name} needs a label.` }).max(slot.labelMax, { error: `${slot.name} label is over ${slot.labelMax} characters. Cut the label.` }),
       });
@@ -78,12 +85,22 @@ function slotSchema(slot: SlotSpec): z.ZodType {
     case 'chart':
       return z.object({
         kind: z.enum(['bars', 'line', 'donut'], { error: `${slot.name} kind must be "bars", "line" or "donut".` }),
-        labels: z.array(z.string().trim().min(1).max(18, { error: `${slot.name} labels must be 18 characters or fewer.` }), { error: `${slot.name} labels must be a list.` }),
+        labels: z.array(z.string().trim().min(1).max(18, { error: `${slot.name} labels must be 18 characters or fewer.` }).superRefine((l, ctx) => {
+          // A label is a word or a year. A number, percentage or amount belongs in values, never in the label.
+          if (!/[a-zA-Z]/.test(l) && !/^\d{4}$/.test(l)) ctx.addIssue({ code: 'custom', message: `${slot.name} label "${l}" is a value, not a label. Put numbers in values and words in labels.` });
+        }), { error: `${slot.name} labels must be a list.` }),
         values: z.array(z.number({ error: `${slot.name} values must be numbers.` }).finite().min(0, { error: `${slot.name} values cannot be negative.` })),
         unit: z.string().max(4).optional(),
         title: z.string().trim().min(1).max(40, { error: `${slot.name} title must be 40 characters or fewer.` }).optional(),
         series: z.array(z.object({ name: z.string().trim().min(1).max(18), values: z.array(z.number().finite().min(0)) })).optional(),
       }).superRefine((c, ctx) => {
+        // Two unlike figures are not a chart. A bar or line chart needs three values of one measure; a donut needs a whole to show parts of.
+        if ((c.kind === 'bars' || c.kind === 'line') && c.values.length < 3) {
+          ctx.addIssue({ code: 'custom', message: `${slot.name} needs three or more values of the same measure. Show two figures as figures instead.` });
+        }
+        if (c.kind === 'donut' && (c.values.length < 2 || c.values.reduce((sum, v) => sum + v, 0) <= 0)) {
+          ctx.addIssue({ code: 'custom', message: `${slot.name} is a donut, so it needs parts of a whole: at least two values that add up to more than zero.` });
+        }
         for (const [si, sr] of (c.series ?? []).entries()) if (sr.values.length !== c.labels.length) ctx.addIssue({ code: 'custom', message: `${slot.name} series ${si + 1} has ${sr.values.length} values for ${c.labels.length} labels.` });
         if (c.labels.length !== c.values.length) ctx.addIssue({ code: 'custom', message: `${slot.name} has ${c.labels.length} labels and ${c.values.length} values. Make them the same length.` });
         if (c.values.length < slot.points[0] || c.values.length > slot.points[1]) {
@@ -102,6 +119,8 @@ function slotSchema(slot: SlotSpec): z.ZodType {
       }).superRefine((t, ctx) => {
         const cap = capacityAt(slot.max, MAX_STEPS);
         t.rows.forEach((r, ri) => {
+          const price = slot.priceColumn === undefined ? undefined : r[slot.priceColumn];
+          if (price !== undefined && !isFigure(price)) ctx.addIssue({ code: 'custom', message: `${slot.name} row ${ri + 1} has "${price}" where the price goes. Give a price such as $12.50 or $45 per 100.` });
           if (r.length !== t.columns.length) ctx.addIssue({ code: 'custom', message: `${slot.name} row ${ri + 1} has ${r.length} cells; the table has ${t.columns.length} columns. Make them match.` });
           r.forEach((cell, ci) => {
             if (cell.length > cap) ctx.addIssue({ code: 'custom', message: `${slot.name} row ${ri + 1} cell ${ci + 1} is ${cell.length} characters. Cut ${cell.length - cap} characters (the most is ${cap}).` });
@@ -131,6 +150,14 @@ function describeSlots(layout: Layout): string {
 }
 
 /** Slots that a measurer found too big at their step: `extra` gives the step each one must use at least. */
+/** Repeated spaces, tabs and line breaks become one space, in every string of a slot: words, list items, figure labels, chart labels. */
+export function squeezeSpaces<T>(value: T): T {
+  if (typeof value === 'string') return value.replace(/\s+/g, ' ').trim() as T;
+  if (Array.isArray(value)) return value.map((v) => squeezeSpaces(v)) as T;
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, squeezeSpaces(v)])) as T;
+  return value;
+}
+
 export function fillLayout(layoutId: string, input: FillInput, extra: Record<string, number> = {}): FillResult {
   const layout = findLayout(layoutId);
   if (!layout) return { ok: false, layout: layoutId, errors: [`There is no layout "${layoutId}". Use one of: ${layoutIds().join(', ')}.`] };
@@ -151,7 +178,7 @@ export function fillLayout(layoutId: string, input: FillInput, extra: Record<str
       errors.push(`"${key}" is not a slot of ${layout.id}. The slots are: ${describeSlots(layout)}.`);
       continue;
     }
-    if (!isAbsent(value)) content[key] = value;
+    if (!isAbsent(value)) content[key] = squeezeSpaces(value);
   }
 
   const omitted: string[] = [];

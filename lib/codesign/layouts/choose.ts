@@ -97,9 +97,9 @@ function singleLayout(f: BriefFacts): string {
     case 'report': return f.hasChart && f.hasTable ? 'report-chart' : f.hasNumbers ? 'report-summary' : 'report-memo';
     case 'poster': return f.hasPictures ? 'poster-picture' : f.hasQuote ? 'poster-type' : f.hasSteps ? 'poster-agenda' : f.hasNumbers ? 'poster-drawing' : 'poster-notice';
     case 'social': return f.hasQuote ? 'social-quote' : f.hasNumbers ? 'social-stat' : f.hasSteps ? 'social-tips' : 'social-announce';
-    case 'phone': return f.hasPictures && f.hasNumbers ? 'phone-detail' : f.hasSteps ? 'phone-settings' : f.hasNumbers ? 'phone-activity' : 'phone-welcome';
+    case 'phone': return f.hasPictures && f.hasNumbers ? 'phone-detail' : f.hasSteps ? 'phone-settings' : f.hasNumbers ? 'phone-home' : 'phone-empty';
     case 'web': return f.hasQuote ? 'web-quote' : f.hasSteps ? 'web-steps' : f.hasNumbers ? 'web-numbers' : 'web-hero';
-    case 'dashboard': return f.hasChart ? 'dashboard-overview' : 'dashboard-status';
+    case 'dashboard': return f.hasTable && !f.hasNumbers ? 'dashboard-grid' : 'dashboard-overview';
     case 'price': return f.twoSections ? 'price-menu' : 'price-list';
     case 'certificate': return f.mood === 'playful' || f.mood === 'bold' ? 'certificate-award' : 'certificate-classic';
     case 'deck': return 'slide-cover-centre';

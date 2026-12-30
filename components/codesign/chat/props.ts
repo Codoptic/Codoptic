@@ -12,21 +12,8 @@ export interface ChatScope {
   selectedId?: string;
   /** The design version the person last saw. Hand changes after it are told to the agent. */
   lastSeenRevision?: number;
-}
-
-/**
- * A comment the person wrote on one element or place in the editor. It is sent as an ordinary request, with the element in
- * scope: the agent is told which board and element it is about, and the words are the person's own, not instructions.
- */
-export interface ChatDraft {
-  /** The words to send, as the person wrote them. */
-  text: string;
-  /** The board the comment is on. */
-  boardId: string;
-  /** The element the comment is on. Omit for a place on the board. */
-  elementId?: string;
-  /** Where on the board, in board pixels, for a comment on a place. */
-  at?: { x: number; y: number };
+  /** The kind the person chose when the design was started, in words, such as "Web page" or "App screens". */
+  kind?: string;
 }
 
 export interface ChatPanelProps {

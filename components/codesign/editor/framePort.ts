@@ -10,6 +10,8 @@ export interface ChannelLike { port1: MessagePort; port2: MessagePort }
 export interface FrameLink {
   /** The element under a point of the board, in board pixels, or null. */
   hitTest(x: number, y: number): Promise<string | null>;
+  /** The character offset in an element's words under a point, or null when the point is not on its words. */
+  caretAt(id: string, x: number, y: number): Promise<number | null>;
   /** Sends a checked message to the frame. Anything the rules refuse is not sent. */
   send(message: HostMessage): boolean;
   /** True once the frame has answered on the port. */
@@ -34,6 +36,7 @@ export function openFrameLink(
   let timer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
   const waiting = new Map<number, (id: string | null) => void>();
+  const waitingCaret = new Map<number, (offset: number | null) => void>();
 
   const offer = () => {
     timer = null;
@@ -48,6 +51,12 @@ export function openFrameLink(
         return;
       }
       if (channel.port1 !== port) return;
+      if (message.type === 'at') {
+        const done = waitingCaret.get(message.seq);
+        waitingCaret.delete(message.seq);
+        done?.(message.offset);
+        return;
+      }
       if (message.type === 'under') {
         const done = waiting.get(message.seq);
         waiting.delete(message.seq);
@@ -64,6 +73,7 @@ export function openFrameLink(
     port?.close();
     port = null;
     waiting.clear();
+    waitingCaret.clear();
     tries = 0;
     offer();
   };
@@ -89,6 +99,21 @@ export function openFrameLink(
         waiting.set(current, (id) => {
           clearTimeout(timeout);
           resolve(id);
+        });
+      });
+    },
+    caretAt(id, x, y) {
+      if (!port) return Promise.resolve(null);
+      const current = ++seq;
+      if (!send({ v: 1, type: 'caret', seq: current, id, x, y })) return Promise.resolve(null);
+      return new Promise((resolve) => {
+        const timeout = setTimeout(() => {
+          waitingCaret.delete(current);
+          resolve(null);
+        }, answerMs);
+        waitingCaret.set(current, (offset) => {
+          clearTimeout(timeout);
+          resolve(offset);
         });
       });
     },

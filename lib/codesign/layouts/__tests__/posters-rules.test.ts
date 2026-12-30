@@ -12,6 +12,7 @@ import { LAYOUTS } from '../catalogue';
 import { fillLayout } from '../fill';
 import { themeTokens } from '../build';
 import { themeById } from '../themes';
+import { STORY_BOTTOM, STORY_TOP } from '../families/social';
 import { SCALES, SIZES } from '../scale';
 import type { Layout, SizeKey } from '../types';
 import { sampleContent } from './samples';
@@ -68,6 +69,21 @@ function textSizes(root: DesignElement): Array<{ id: string; size: number; caps:
   };
   walk(root);
   return out;
+}
+
+/**
+ * Share of the usable area that the content's bounding box covers. A story's usable area is the board without its top
+ * and bottom safe zones, which the app draws over, so the story rule is measured there; every other board uses the whole board.
+ */
+function coverage(boxes: Array<{ x: number; y: number; w: number; h: number }>, board: { w: number; h: number }, zone: { top: number; bottom: number } = { top: 0, bottom: 0 }): number {
+  const x0 = Math.min(...boxes.map((b) => b.x));
+  const y0 = Math.min(...boxes.map((b) => b.y));
+  const x1 = Math.max(...boxes.map((b) => b.x + b.w));
+  const y1 = Math.max(...boxes.map((b) => b.y + b.h));
+  const top = zone.top;
+  const bottom = board.h - zone.bottom;
+  const clipped = Math.max(0, Math.min(y1, bottom) - Math.max(y0, top));
+  return ((x1 - x0) * clipped) / (board.w * (bottom - top));
 }
 
 function fillFor(l: Layout, size: SizeKey, variant: (typeof VARIANTS)[number]) {
@@ -133,14 +149,31 @@ describe('poster and social rules: measured coverage in Chromium', () => {
           const leaves = leafIds(r.root);
           const boxes = Object.entries(drawn.boxes.boxes).filter(([id]) => leaves.has(id));
           expect(boxes.length, 'measured boxes').toBeGreaterThan(0);
-          const x0 = Math.min(...boxes.map(([, b]) => b.x));
-          const y0 = Math.min(...boxes.map(([, b]) => b.y));
-          const x1 = Math.max(...boxes.map(([, b]) => b.x + b.w));
-          const y1 = Math.max(...boxes.map(([, b]) => b.y + b.h));
-          const ratio = ((x1 - x0) * (y1 - y0)) / (r.w * r.h);
+          const zone = size === 'story' ? { top: STORY_TOP, bottom: STORY_BOTTOM } : undefined;
+          const ratio = coverage(boxes.map(([, b]) => b), { w: r.w, h: r.h }, zone);
           expect(ratio, `${l.id} ${size} ${variant} covers ${(ratio * 100).toFixed(0)}%`).toBeGreaterThanOrEqual(COVER_MIN);
         });
       }
     }
   }
+});
+
+describe('poster and social rules: the coverage measure', () => {
+  const story = { w: 1080, h: 1920 };
+  const zone = { top: STORY_TOP, bottom: STORY_BOTTOM };
+
+  it('counts a story against its usable area, so a full-width block that fills it passes', () => {
+    const fill = [{ x: 88, y: STORY_TOP, w: 904, h: story.h - STORY_TOP - STORY_BOTTOM }];
+    expect(coverage(fill, story, zone)).toBeGreaterThanOrEqual(COVER_MIN);
+  });
+
+  it('still fails a story with one small line of text', () => {
+    const oneLine = [{ x: 88, y: 900, w: 420, h: 36 }];
+    expect(coverage(oneLine, story, zone)).toBeLessThan(COVER_MIN);
+  });
+
+  it('ignores words that sit in a story safe zone once they are clipped to the usable area', () => {
+    const inSafeZone = [{ x: 88, y: 0, w: 904, h: STORY_TOP }];
+    expect(coverage(inSafeZone, story, zone)).toBe(0);
+  });
 });

@@ -974,7 +974,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
       properties: {
         kind: { type: 'string', enum: ['bug_fix', 'feature', 'refactor', 'docs', 'other'] },
         requirements: { type: 'array', items: { type: 'string' } },
-        reproduce: { type: 'string', description: 'The command that reproduces the bug, exactly as you will run it.' },
+        reproduce: { type: 'string', description: 'The command that reproduces the bug, exactly as you will run it. It exits non-zero while the bug is there: a test or an assertion, not a print.' },
         notReproducedBecause: { type: 'string' },
       },
     },

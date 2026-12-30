@@ -4,9 +4,10 @@
  * They use the drawing parts (icons, sparklines) and the theme's colour tokens only. Every optional region closes
  * up when its words are missing, through group().
  */
-import { el, colour, group, px, stack, token } from '../build';
+import { el, colour, group, px, stack, token, words as roleWords } from '../build';
 import type { ChartData, Layout } from '../types';
 import { icon, placeholder, sparkline } from '../parts';
+import { fitSize } from '../parts-posters';
 import { bar, body, defineLayout, root } from './common';
 import type { DesignElement } from '../../types';
 
@@ -31,16 +32,17 @@ function inColour(e: DesignElement | undefined, colourValue: string): DesignElem
 export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
   defineLayout({
     id: 'slide-colour-edge', family: 'slide', sizes: [...sizes], defaultSize: 'slide', density: 'open', ground: 'split',
-    purpose: 'Opening or section slide: a block of colour covers the left two fifths and the title runs across its edge.',
+    purpose: 'Opening or section slide: a block of colour covers the left two fifths, with the title beside it.',
     avoidWhen: 'The title is longer than 32 characters, or the slide has a table or chart to show.',
     slots: [
       { kind: 'text', name: 'kicker', required: false, hint: 'A short label on the colour, such as the event or team.', max: 32 },
-      { kind: 'text', name: 'title', required: true, hint: 'The title, up to 32 characters. It runs across the colour edge.', max: 32 },
+      { kind: 'text', name: 'title', required: true, hint: 'The title, up to 32 characters. It sits beside the colour block.', max: 32 },
       { kind: 'text', name: 'lead', required: false, hint: 'One line under the title, up to 120 characters.', max: 120 },
       { kind: 'text', name: 'meta', required: false, hint: 'Date, presenter or place, in a few words.', max: 60 },
     ],
     build(c) {
-      // The colour block is always drawn, even with no words on it, because the title edge depends on it.
+      // The colour block is always drawn, even with no words on it. The title sits beside it, never across its edge, so no
+      // paper patch can cover the panel.
       const fieldWords = [
         c.text('kicker', 'label', { colour: colour('on-accent') }),
         c.text('meta', 'small', { colour: colour('on-accent') }),
@@ -65,10 +67,17 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       { kind: 'text', name: 'caption', required: false, hint: 'A small caption under the word, up to 80 characters.', max: 80 },
     ],
     build(c) {
+      // The word is as large as the width allows (about 0.6 em a letter), or 62% of the height, whichever is smaller. It sits
+      // at the optical centre of the free height, so a short word fills the slide rather than hanging from the top.
+      const word = String(c.content.word ?? '');
+      const byWidth = Math.floor((c.size.w - 2 * M) / (Math.max(1, word.length) * 0.6));
+      // The word's line is 1.12 em with the display padding, and the caption and kicker take about 80 px of the height.
+      const byHeight = Math.floor((c.size.h - 2 * M - 80) / 1.44);
+      const size = Math.max(120, Math.min(480, byWidth, byHeight));
       return root(c, [
         c.text('kicker', 'label', { colour: colour('accent') }),
-        region('word', { 'white-space': 'nowrap' }, [
-          c.text('word', 'hero', { extra: { 'font-size': px(220), 'line-height': '1.12', 'white-space': 'nowrap' } }),
+        region('word-block', { flex: '1 1 auto', display: 'flex', 'flex-direction': 'column', 'justify-content': 'center', 'align-items': 'center', 'min-height': '0' }, [
+          c.text('word', 'hero', { extra: { 'font-size': px(size), 'line-height': '1.12', 'white-space': 'nowrap' } }),
         ]),
         region('foot', { display: 'flex', 'justify-content': 'flex-end' }, [c.text('caption', 'small', { colour: colour('muted'), align: 'right' })]),
       ], { justify: 'space-between' });
@@ -111,15 +120,45 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       { kind: 'picture', name: 'tall', required: false, hint: 'The tall card: a picture. Give it alt text.' },
     ],
     build(c) {
-      const card = (id: string, children: Array<DesignElement | undefined | false | null>, extra: Record<string, string> = {}) =>
-        region(id, { background: colour('surface'), 'border-radius': px(c.theme.radius.lg), padding: px(M * 0.5), 'box-sizing': 'border-box', display: 'flex', 'flex-direction': 'column', 'justify-content': 'space-between', 'min-height': '0', overflow: 'hidden', ...extra }, children);
-      const large = card('large', [c.text('large', 'heading')], { 'grid-column': '1 / span 2', 'grid-row': '1' });
-      const smallA = card('small-a', [c.text('small_a', 'body')], { 'grid-column': '3', 'grid-row': '1' });
-      const smallB = card('small-b', [c.text('small_b', 'body')], { 'grid-column': '1', 'grid-row': '2' });
-      const tall = region('tall', { 'grid-column': '2 / span 2', 'grid-row': '2', 'min-height': '0', display: 'flex', 'border-radius': px(c.theme.radius.lg), overflow: 'hidden' }, [c.picture('tall', { id: 'tall-pic' })]);
-      const grid = region('grid', { display: 'grid', 'grid-template-columns': 'minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr)', 'grid-template-rows': 'minmax(0, 1fr) minmax(0, 1fr)', gap: px(c.size.gutter), flex: '1 1 auto', 'min-height': '0' }, [
-        large, smallA, smallB, tall,
-      ]);
+      // The grid follows the cards that are there: one card takes the whole area, two split it, three fill it with the
+      // large card across the top; four are the uneven grid. A missing card never leaves an empty cell.
+      const names = (['large', 'small_a', 'small_b', 'tall'] as const).filter((n) => c.has(n));
+      const n = names.length;
+      const pad = px(M * 0.5);
+      const card = (id: string, children: Array<DesignElement | undefined | false | null>, place: Record<string, string>, justify = 'space-between') =>
+        region(id, { background: colour('surface'), 'border-radius': px(c.theme.radius.lg), padding: pad, 'box-sizing': 'border-box', display: 'flex', 'flex-direction': 'column', 'justify-content': justify, 'min-height': '0', overflow: 'hidden', ...place }, children);
+      const at = (column: string, row = '1'): Record<string, string> => ({ 'grid-column': column, 'grid-row': row });
+      // Where each present card sits, by how many there are.
+      const places: Record<string, Record<string, string>> = n === 1
+        ? { [names[0]!]: at('1', '1') }
+        : n === 2
+          ? { [names[0]!]: at('1', '1'), [names[1]!]: at('2', '1') }
+          : n === 3
+            ? { [names[0]!]: at('1 / span 2', '1'), [names[1]!]: at('3', '1'), [names[2]!]: at('1 / span 3', '2') }
+            : { large: at('1 / span 2', '1'), small_a: at('3', '1'), small_b: at('1', '2'), tall: at('2 / span 2', '2') };
+      // The large card's words are set to fit its own cell: large when it is the only card, the heading size when it shares.
+      const gap = c.size.gutter;
+      const gridW = c.size.w - 2 * M;
+      // The title may wrap to two lines, so the cards are sized for that, never for the one-line case.
+      const gridH = c.size.h - 2 * M - c.scale.title.size * 1.05 * 2 - 36;
+      const rowH = n <= 2 ? gridH : (gridH - gap) / 2;
+      const largeW = n === 1 ? gridW : n === 2 ? (gridW - gap) * (1.4 / 2.4) : (gridW - 2 * gap) * (2.4 / 3.4) + gap;
+      const largeText = String(c.content.large ?? '');
+      const pad2 = M; // the card's padding on both sides
+      const largeSize = n === 1
+        ? fitSize(largeText, largeW - pad2, gridH - pad2, c.scale.title.size, 1.44)
+        : fitSize(largeText, largeW - pad2, rowH - pad2, c.scale.heading.size, 1.6);
+      const cards: DesignElement[] = [];
+      for (const name of names) {
+        const place = places[name]!;
+        if (name === 'large') cards.push(card('card-large', [c.text('large', n === 1 ? 'title' : 'heading', { extra: { 'font-size': px(largeSize), 'line-height': n === 1 ? '1.12' : '1.15' } })], place, n === 1 ? 'center' : 'space-between')!);
+        if (name === 'small_a') cards.push(card('card-small-a', [c.text('small_a', 'body')], place)!);
+        if (name === 'small_b') cards.push(card('card-small-b', [c.text('small_b', 'body')], place)!);
+        if (name === 'tall') cards.push(region('tall', { ...place, 'min-height': '0', display: 'flex', 'border-radius': px(c.theme.radius.lg), overflow: 'hidden' }, [c.picture('tall', { id: 'tall-pic' })])!);
+      }
+      const columns = n === 1 ? 'minmax(0, 1fr)' : n === 2 ? 'minmax(0, 1.4fr) minmax(0, 1fr)' : 'minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr)';
+      const rows = n <= 2 ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) minmax(0, 1fr)';
+      const grid = region('grid', { display: 'grid', 'grid-template-columns': columns, 'grid-template-rows': rows, gap: px(c.size.gutter), flex: '1 1 auto', 'min-height': '0' }, cards);
       return root(c, [c.text('title', 'title'), grid], { gap: 36 });
     },
   }),
@@ -130,20 +169,41 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
     avoidWhen: 'There are two numbers to compare, or the trend has fewer than three points.',
     slots: [
       { kind: 'text', name: 'kicker', required: false, hint: 'A label above the number.', max: 32 },
-      { kind: 'figure', name: 'figure', required: true, hint: 'The number and its label, such as value "+38%" and label "repeat orders".', max: 8, labelMax: 40 },
+      { kind: 'figure', name: 'figure', numeric: true, required: true, hint: 'The number and its label, such as value "+38%" and label "repeat orders".', max: 8, labelMax: 40 },
       { kind: 'text', name: 'takeaway', required: false, hint: 'What the number means, up to 120 characters.', max: 120 },
       { kind: 'chart', name: 'trend', required: false, hint: 'Monthly values for the sparkline, three to twelve points.', points: [3, 12] },
     ],
     build(c) {
       const trend = c.content.trend as ChartData | undefined;
-      const spark = trend ? sparkline('spark', trend.values, 1136, 110, { colourName: 'accent-3', weight: 6 }) : undefined;
+      const fig = c.has('figure') ? (c.content.figure as { value: string; label: string }) : undefined;
+      const takeaway = c.has('takeaway');
+      // With a takeaway, the figure sits beside what it means and the trend is a shorter line under both, so the figure keeps
+      // most of the slide. Without one, the figure is the slide and the trend sits under it.
+      const sparkH = takeaway ? 84 : 110;
+      const spark = trend ? sparkline('spark', trend.values, 1136, sparkH, { colourName: 'accent-3', weight: 6 }) : undefined;
+      // A display figure carries 0.16 em above and below it, and a 1.15 line, so its height is budgeted at 1.47 em.
+      const colW = takeaway ? (c.size.w - 2 * M) * 0.6 : c.size.w - 2 * M;
+      const maxH = c.size.h * (takeaway ? 0.42 : trend ? 0.4 : 0.6);
+      const vSize = fig ? fitSize(fig.value, colW, maxH, c.scale.figure.size, 1.47) : 0;
+      const figureEls = fig ? [
+        roleWords('figure-value', 'figure', fig.value, c.theme, c.scale, 0, { colour: colour('paper'), extra: { 'font-size': px(vSize), 'line-height': '1.15', 'flex-shrink': '0' } }),
+        roleWords('figure-label', 'lead', fig.label, c.theme, c.scale, 0, { colour: colour('paper') }),
+      ] : [];
+      const kicker = c.text('kicker', 'label', { colour: colour('paper') });
+      const trendEl = spark ? region('trend', { display: 'flex', 'flex-shrink': '0' }, [spark]) : undefined;
+      if (takeaway) {
+        const figureCol = region('figure-block', { flex: '1 1 0', display: 'flex', 'flex-direction': 'column', 'justify-content': 'center', gap: px(12), 'min-width': '0' }, figureEls);
+        const note = region('note-block', { flex: '0 0 34%', display: 'flex', 'flex-direction': 'column', 'justify-content': 'flex-end', 'min-width': '0' }, [c.text('takeaway', 'body', { colour: colour('paper') })]);
+        return root(c, [
+          kicker,
+          region('figure-row', { display: 'flex', 'flex-direction': 'row', gap: px(c.size.gutter * 1.5), 'align-items': 'center', flex: '1 1 auto', 'min-height': '0' }, [figureCol, note]),
+          trendEl,
+        ], { paper: 'ink', ink: 'paper', justify: 'space-between' });
+      }
       return root(c, [
-        c.text('kicker', 'label', { colour: colour('accent-3') }),
-        body('figure-block', [
-          ...c.figures('figure', { colour: colour('accent-3'), labelColour: colour('paper'), labelRole: 'lead' }),
-          c.text('takeaway', 'lead', { colour: colour('paper') }),
-        ], { gap: px(28), 'justify-content': 'center' }),
-        spark ? region('trend', { display: 'flex', 'flex-shrink': '0' }, [spark]) : undefined,
+        kicker,
+        body('figure-block', figureEls, { gap: px(28), 'justify-content': 'center' }),
+        trendEl,
       ], { paper: 'ink', ink: 'paper', justify: 'space-between' });
     },
   }),
@@ -305,18 +365,21 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       { kind: 'figure', name: 'facts', required: true, hint: 'Four to six facts: value up to 8 characters, label up to 40.', max: 8, labelMax: 40, items: [4, 6] },
     ],
     build(c) {
-      const cells = c.figures('facts', { role: 'title', labelRole: 'small', colour: colour('ink'), labelColour: colour('muted') });
+      // Four facts take the heading role. Five or six share the same height in two rows, so each value takes the lead role and
+      // stays inside its tile in every theme, rather than rising over the tile's edge.
+      const many = ((c.content['facts'] as unknown[] | undefined)?.length ?? 0) >= 5;
+      const cells = c.figures('facts', { role: many ? 'lead' : 'heading', labelRole: 'small', colour: colour('ink'), labelColour: colour('muted') });
       const n = cells.length;
       const columns = n === 4 ? 2 : 3;
       const tiles = cells.map((f, i) => region(`fact-${i}`, {
-        background: colour('surface'), 'border-radius': px(c.theme.radius.lg), padding: px(24), 'box-sizing': 'border-box',
+        background: colour('surface'), 'border-radius': px(c.theme.radius.lg), padding: px(20), 'box-sizing': 'border-box',
         display: 'flex', 'flex-direction': 'column', 'justify-content': 'flex-end', 'min-height': '0', 'min-width': '0',
         ...(n === 5 && i === 4 ? { 'grid-column': 'span 2' } : {}),
       }, [f])).filter((t): t is DesignElement => Boolean(t));
       return root(c, [
         c.text('kicker', 'label', { colour: colour('accent') }),
         c.text('title', 'heading'),
-        region('wall', { display: 'grid', 'grid-template-columns': `repeat(${columns}, minmax(0, 1fr))`, 'grid-auto-rows': '1fr', gap: px(c.size.gutter), flex: '1 1 auto', 'min-height': '0' }, tiles),
+        region('wall', { display: 'grid', 'grid-template-columns': `repeat(${columns}, minmax(0, 1fr))`, 'grid-auto-rows': 'minmax(0, 1fr)', gap: px(c.size.gutter), flex: '1 1 auto', 'min-height': '0' }, tiles),
       ], { gap: 40 });
     },
   }),

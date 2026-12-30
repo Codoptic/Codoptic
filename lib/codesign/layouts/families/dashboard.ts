@@ -17,6 +17,8 @@ const card = (c: BuildCtx, extra: Record<string, string> = {}) => ({
 const FILL = { width: 640, height: 160, fill: true } as const;
 /** The overview's charts are shorter, so the chart cards keep their padding (and the x labels clear the card edge) and the table fits the screen. */
 const OVERVIEW_FILL = { width: 640, height: 136, fill: true } as const;
+/** The overview's charts when no table sits under them: they take the room the screen has left. */
+const OVERVIEW_TALL = { width: 640, height: 400, fill: true } as const;
 
 export const DASHBOARD_LAYOUTS: Layout[] = [
   defineLayout({
@@ -25,7 +27,7 @@ export const DASHBOARD_LAYOUTS: Layout[] = [
     avoidWhen: 'There is no series of numbers to chart (use dashboard-grid), or there are more than four key figures.',
     slots: [
       { kind: 'text', name: 'dash_title', required: true, hint: 'The dashboard title, up to 50 characters.', max: 50, role: 'heading' },
-      { kind: 'figure', name: 'dash_kpis', required: true, hint: 'Four key figures: value up to 10 characters, label up to 36.', max: 10, labelMax: 36, items: [4, 4] },
+      { kind: 'figure', name: 'dash_kpis', numeric: true, required: true, hint: 'Four key figures: value up to 10 characters, label up to 36.', max: 10, labelMax: 36, items: [4, 4] },
       { kind: 'chart', name: 'dash_trend', required: true, hint: 'A line chart of 6 to 12 points, with a second series. Give it a title up to 40 characters saying what it shows. Labels up to 18 characters; the unit is a short symbol.', points: [6, 12] },
       { kind: 'chart', name: 'dash_bars', required: false, hint: 'A bar chart of 4 to 8 points, with a title up to 40 characters, labels up to 18 characters.', points: [4, 8] },
       { kind: 'table', name: 'dash_table', required: false, hint: 'A table of 3 to 4 columns and 3 to 5 rows, each cell up to 24 characters.', columns: [3, 4], rows: [3, 5], max: 24 },
@@ -33,15 +35,19 @@ export const DASHBOARD_LAYOUTS: Layout[] = [
     build(c) {
       const kpis = c.figures('dash_kpis', { role: 'heading', labelRole: 'small', colour: colour('ink'), labelColour: colour('muted') });
       const kpiRow = group('kpis', grid('repeat(4, minmax(0, 1fr))', 24), kpis.map((k) => withStyle(k, card(c)) as DesignElement));
-      const trendEl = c.has('dash_trend') ? trendChart('dash-trend', c.content['dash_trend'] as never, c.theme, c.size, OVERVIEW_FILL) : undefined;
-      const bars = c.has('dash_bars') ? trendChart('dash-bars', c.content['dash_bars'] as never, c.theme, c.size, { ...OVERVIEW_FILL, width: 420 }) : undefined;
+      // The charts take the height the screen has left: a tall pair when there is no table below them, a shorter pair when there is.
       const table = c.table('dash_table', { id: 'dash-table' });
+      const chartHeight = table ? OVERVIEW_FILL.height : OVERVIEW_TALL.height;
+      const trendEl = c.has('dash_trend') ? trendChart('dash-trend', c.content['dash_trend'] as never, c.theme, c.size, { ...OVERVIEW_FILL, height: chartHeight }) : undefined;
+      const bars = c.has('dash_bars') ? trendChart('dash-bars', c.content['dash_bars'] as never, c.theme, c.size, { ...OVERVIEW_FILL, width: 420, height: chartHeight }) : undefined;
+      // A card with no chart in it is left out, so the other chart takes the full width.
+      const trendCard = group('trend-card', card(c, { flex: bars ? '1.7 1 0' : '1 1 0' }), [trendEl]);
       return root(c, [
         c.text('dash_title', 'heading'),
         kpiRow,
         line('charts', [
-          group('trend-card', card(c, { flex: '1.7 1 0' }), [trendEl]),
-          group('bars-card', card(c, { flex: '1 1 0' }), [bars]),
+          trendCard,
+          bars ? group('bars-card', card(c, { flex: '1 1 0' }), [bars]) : undefined,
         ], 24, { 'align-items': 'stretch' }),
         table ? group('table-card', card(c), [table]) : undefined,
       ], { pad: [36, 96], justify: 'flex-start', gap: 20 });
@@ -54,7 +60,7 @@ export const DASHBOARD_LAYOUTS: Layout[] = [
     avoidWhen: 'The screen shows several metrics at once (use dashboard-overview), or there is no series to chart.',
     slots: [
       { kind: 'text', name: 'metric_title', required: true, hint: 'The name of the metric, up to 50 characters.', max: 50, role: 'heading' },
-      { kind: 'figure', name: 'metric_now', required: true, hint: 'The current value: value up to 10 characters, label up to 36 (for example the period).', max: 10, labelMax: 36 },
+      { kind: 'figure', name: 'metric_now', numeric: true, required: true, hint: 'The current value: value up to 10 characters, label up to 36 (for example the period).', max: 10, labelMax: 36 },
       { kind: 'chart', name: 'metric_trend', required: true, hint: 'A line chart of 6 to 12 points, with a comparison series and a title up to 40 characters. Labels up to 18 characters; the unit is a short symbol.', points: [6, 12] },
       { kind: 'text', name: 'metric_note', required: false, hint: 'A short note on what the chart shows, up to 160 characters.', max: 160, role: 'body' },
     ],
@@ -79,7 +85,7 @@ export const DASHBOARD_LAYOUTS: Layout[] = [
     avoidWhen: 'The chart is not the centre of the screen (use dashboard-overview), or there are more than four key figures.',
     slots: [
       { kind: 'text', name: 'split_title', required: true, hint: 'The dashboard title, up to 50 characters.', max: 50, role: 'heading' },
-      { kind: 'figure', name: 'split_kpis', required: true, hint: 'Three or four key figures: value up to 10 characters, label up to 36.', max: 10, labelMax: 36, items: [3, 4] },
+      { kind: 'figure', name: 'split_kpis', numeric: true, required: true, hint: 'Three or four key figures: value up to 10 characters, label up to 36.', max: 10, labelMax: 36, items: [3, 4] },
       { kind: 'chart', name: 'split_trend', required: true, hint: 'A line chart of 6 to 12 points, with a second series and a title up to 40 characters. Labels up to 18 characters.', points: [6, 12] },
       { kind: 'table', name: 'split_table', required: false, hint: 'A table of 3 to 4 columns and 3 to 5 rows, each cell up to 24 characters.', columns: [3, 4], rows: [3, 5], max: 24 },
     ],

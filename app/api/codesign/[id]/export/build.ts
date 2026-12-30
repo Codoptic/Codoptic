@@ -5,7 +5,7 @@ import { designHtml } from '@/lib/codesign/export/html';
 import { exportPdf } from '@/lib/codesign/export/pdf';
 import { exportBoardImage } from '@/lib/codesign/export/raster';
 import { exportPptx } from '@/lib/codesign/export/pptx';
-import { readAsset } from '@/lib/codesign/store';
+import { loadDesignPictures } from '@/lib/codesign/look/pictures-of';
 import type { Design } from '@/lib/codesign/types';
 import { countWord, exportFileName, exportNotes, formatById, sizeGroups, sizeSplitNote, type ExportFormatId } from '@/components/codesign/export/formats';
 
@@ -16,17 +16,9 @@ export interface BuiltExport {
   notes: string[];
 }
 
-const PICTURE_TYPES = /^image\/(png|jpeg|gif|webp)$/;
-
 /** The design's pictures as data addresses, so an export needs no network. Fonts and other files are not loaded here. */
 export async function loadAssetUrls(designId: string, design: Design): Promise<Record<string, string>> {
-  const out: Record<string, string> = {};
-  for (const [assetId, asset] of Object.entries(design.assets)) {
-    if (!PICTURE_TYPES.test(asset.mime)) continue;
-    const read = await readAsset(designId, assetId);
-    if (read) out[assetId] = `data:${read.mime};base64,${read.bytes.toString('base64')}`;
-  }
-  return out;
+  return (await loadDesignPictures({ ...design, id: designId })).urls;
 }
 
 /** Names that do not clash inside one ZIP: a second "Home" becomes "Home (2)". */
@@ -39,17 +31,6 @@ function uniqueNames(names: string[]): string[] {
     const dot = name.lastIndexOf('.');
     return `${name.slice(0, dot)} (${count})${name.slice(dot)}`;
   });
-}
-
-/**
- * A web page opened on a phone: it needs a viewport tag or the phone lays it out at desktop width, each board takes the phone
- * width on a narrow screen (the design's own boards are not changed; only the written page), and each element gets a real id
- * next to its data-cid so an in-page link such as #menu can reach it.
- */
-export function fitToPhone(html: string): string {
-  const rule = '<style>@media (max-width: 800px){section[data-board],section[data-board] > :first-child{width:100%!important;max-width:100%!important}}</style>';
-  const withIds = html.replace(/data-cid="([A-Za-z0-9_-]{1,64})"/g, (match, id: string) => `id="${id}" ${match}`);
-  return withIds.replace('</head>', `<meta name="viewport" content="width=device-width, initial-scale=1">${rule}</head>`);
 }
 
 export interface BuildInput {
@@ -67,7 +48,7 @@ export async function buildExport({ design, format, boardIds, assets, browser }:
   const single = boardIds.length === 1;
 
   if (format === 'html') {
-    return { bytes: Buffer.from(fitToPhone(designHtml(design, boardIds, { assets, title: design.title })), 'utf8'), filename: exportFileName(design.title, spec.extension), mime: spec.mime, notes: [] };
+    return { bytes: Buffer.from(designHtml(design, boardIds, { assets, title: design.title }), 'utf8'), filename: exportFileName(design.title, spec.extension), mime: spec.mime, notes: [] };
   }
 
   if (format === 'pptx') {

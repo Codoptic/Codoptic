@@ -19,6 +19,7 @@ export const TicSettingsSchema = z.object({
   whatsapp: z.object({ on: z.boolean(), jid: z.string().max(80).optional() }).strict().optional(),
   slack: z.object({ on: z.boolean(), userId: z.string().max(40).optional(), teamId: z.string().max(40).optional(), dmChannel: z.string().max(40).optional(), botUserId: z.string().max(40).optional() }).strict().optional(),
   email: z.object({ on: z.boolean(), address: z.string().max(200).optional() }).strict().optional(),
+  meetingPrep: z.object({ on: z.boolean(), minutesBefore: z.number().int().min(5).max(120) }).strict().optional(),
   apple: z.object({ on: z.boolean() }).strict().optional(),
   google: z.object({ on: z.boolean() }).strict().optional(),
   mac: z.object({ on: z.boolean() }).strict().optional(),

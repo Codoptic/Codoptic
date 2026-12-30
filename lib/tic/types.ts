@@ -44,6 +44,10 @@ export interface TicFile {
   path: string;
   mime: string;
   name: string;
+  /** The picture job that made this file, so its card can show the job's line: Try again, Change it, Use it. */
+  job?: string;
+  /** The picture this one is a new version of: the job that made the first picture of the message. */
+  from?: string;
   /** Bytes, when the tool that made the file knows them. */
   size?: number;
 }
@@ -226,7 +230,7 @@ export interface PolicyRule {
 }
 
 /** Kinds a person may write a rule for: every kind but the built-in refusals. */
-export type RuleKind = Exclude<ActionKind, 'never'>;
+export type RuleKind = Exclude<ActionKind, 'never' | 'move'>;
 
 /** Most rules a person may keep. */
 export const POLICY_MAX = 50;
@@ -274,6 +278,8 @@ export interface TicSettings {
   /** Slack: who is paired (Slack user and workspace ids), the direct-message channel to them, and the bot's own user id. */
   slack?: { on: boolean; userId?: string; teamId?: string; dmChannel?: string; botUserId?: string };
   email?: { on: boolean; address?: string };
+  /** A short preparation note offered before a meeting from the calendar; off when unset. */
+  meetingPrep?: { on: boolean; minutesBefore: number };
   apple?: { on: boolean };
   google?: { on: boolean };
   /** The read-only research digest: off when unset or null. Topics are the person's own words; only they are searched. */
@@ -385,7 +391,12 @@ export interface RoutineRun {
 /** A mail watch reads one account's recent mail for a sender and/or subject. `tic` is Tic's own mailbox. */
 export type MailSource = { kind: 'mail'; account: 'gmail' | 'apple' | 'tic'; sender?: string; subject?: string };
 /** A page watch hashes the readable text of one public address the person gave. */
-export type WatchSource = MailSource | { kind: 'page'; url: string };
+export type WatchSource =
+  | MailSource
+  | { kind: 'page'; url: string; partFrom?: string; partTo?: string }
+  | { kind: 'number'; url: string; label: string; below?: number; above?: number }
+  | { kind: 'folder'; path: string; groups?: string[] }
+  | { kind: 'calendar'; days: number };
 
 /**
  * A watch: checked on a timer by code, never by a model. Only a new match wakes Tic, once per new thing. Stored in the
@@ -416,4 +427,17 @@ export interface Watch {
   held?: string[];
   /** Mail watches hold the person's mail, so a model that reads them must run on this Mac. */
   private?: boolean;
+  /** A number watch's value at the last check, as the page writes it, and as a number. */
+  lastValue?: string;
+  lastRaw?: string;
+  /** The decimal mark of a number watch, decided at its first reading and kept. */
+  decimal?: '.' | ',';
+  /** A folder watch: files seen but not yet steady, with the time each was first seen. */
+  pending?: Record<string, number>;
+  /** A calendar watch: the event lines at the last check, so a removed event can be named. */
+  snapshot?: string[];
+  /** True once the person has been told about the current run of failures, so it is said once. */
+  failureTold?: boolean;
+  /** Counts the reports this watch has made: a new report gets the next number, and a retry of the same report keeps it. */
+  reportSeq?: number;
 }

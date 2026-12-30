@@ -134,7 +134,7 @@ export const POSTER_LAYOUTS: Layout[] = [
         const placeSize = fitSize(String(c.content.place ?? ''), innerW, innerH, c.scale.title.size, 1.15);
         const timeSize = fitSize(String(c.content.time ?? ''), innerW, innerH, c.scale.title.size, 1.15);
         const stacked = [
-          block('date-block', 'accent-2', 'on-accent-2', 'hourglass', [c.text('date', 'title', { colour: colour('on-accent-2'), extra: { 'font-size': px(dateSize), 'line-height': '1.05' } })]),
+          block('date-block', 'accent-2', 'on-accent-2', 'calendar', [c.text('date', 'title', { colour: colour('on-accent-2'), extra: { 'font-size': px(dateSize), 'line-height': '1.05' } })]),
           block('place-block', 'accent-3', 'on-accent-3', 'map', [c.text('place', 'heading', { colour: colour('on-accent-3'), extra: { 'font-size': px(placeSize), 'line-height': '1.15' } })]),
           block('time-block', 'surface', 'ink', 'bell', [c.text('time', 'heading', { colour: colour('ink'), extra: { 'font-size': px(timeSize), 'line-height': '1.15' } })]),
         ];
@@ -143,7 +143,7 @@ export const POSTER_LAYOUTS: Layout[] = [
         return root(c, [c.text('kicker', 'label', { colour: colour('accent') }), group('grid', row(c.size.gutter * 0.5, { flex: '1 1 auto', 'min-height': '0' }), [titleBlock, side]), cta], { justify: 'space-between' });
       }
       const title = block('title-block', 'accent', 'on-accent', 'ticket', [c.text('title', c.size.key === 'poster-wide' ? 'lead' : 'heading', { colour: colour('on-accent') })], { 'grid-column': '1 / span 2' });
-      const date = block('date-block', 'accent-2', 'on-accent-2', 'hourglass', [c.text('date', 'heading', { colour: colour('on-accent-2') })]);
+      const date = block('date-block', 'accent-2', 'on-accent-2', 'calendar', [c.text('date', 'heading', { colour: colour('on-accent-2') })]);
       const place = block('place-block', 'accent-3', 'on-accent-3', 'map', [c.text('place', 'body', { colour: colour('on-accent-3') })]);
       const time = block('time-block', 'surface', 'ink', 'bell', [c.text('time', 'body', { colour: colour('ink') })], { 'grid-column': '1 / span 2' });
       const grid = group('grid', {

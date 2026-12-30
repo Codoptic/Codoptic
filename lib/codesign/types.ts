@@ -63,6 +63,16 @@ export interface DesignElement {
 
 export type DesignNode = DesignElement | { text: string };
 
+/** The words and choices a layout board was filled with. */
+export interface FillRecord {
+  layout: string;
+  theme: string;
+  size: string;
+  content: Record<string, unknown>;
+  /** Slots whose words are sample words the brief did not give. Listed once for the person to check. */
+  samples?: string[];
+}
+
 export interface Board {
   id: string;
   name: string;
@@ -79,6 +89,8 @@ export interface Board {
   locked?: boolean;
   /** Speaker notes on a slide. */
   notes?: string;
+  /** How a board built from a layout was filled: the layout, theme, size and words. Kept so a layout switch keeps the words. */
+  fill?: FillRecord;
   guides?: Guide[];
 }
 
@@ -250,7 +262,7 @@ export interface BoardBoxes {
 }
 
 export interface Finding {
-  rule: 'overflow' | 'outside' | 'overlap' | 'contrast' | 'small-text' | 'small-target' | 'placeholder' | 'stray-value' | 'empty' | 'font' | 'image' | 'link' | 'composition' | 'spacing' | 'footer-name' | 'covered' | 'word-split' | 'clipped';
+  rule: 'overflow' | 'outside' | 'overlap' | 'contrast' | 'small-text' | 'small-target' | 'placeholder' | 'stray-value' | 'empty' | 'font' | 'image' | 'link' | 'composition' | 'spacing' | 'footer-name' | 'covered' | 'edge' | 'word-split' | 'clipped' | 'empty-page';
   level: 'fault' | 'advice';
   board: string;
   element?: string;

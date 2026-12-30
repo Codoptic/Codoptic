@@ -1,4 +1,5 @@
 import { grantFingerprint } from '../agents/scope';
+import { labelOfEnd, localZone, resolveAgreementEnd } from '../agents/agreementEnd';
 import { readSchedule } from '../agents/scheduleWords';
 import { readThread } from '../store';
 /**
@@ -11,6 +12,7 @@ import { describeAgent } from '../agents/shareAgent';
 import { keepVersion } from '../agents/agentStore';
 import { addHandled, handledKeys } from '../agents/handled';
 import { putAgent } from '../agents/agentRoutine';
+import { setAgentPaused } from '../agents/agentActions';
 import { AGENT_BASIC_TOOLS } from '../agents/toolLimit';
 import { GRANTABLE_SEND_TOOLS } from '../agents/sendScope';
 import { loadGrants, newGrant, revokeGrant, saveGrants } from '../agents/grants';
@@ -42,11 +44,11 @@ export interface AgentToolDeps {
   allTools?: () => TicTool[];
   /** Runs one example through the real loop with the given tools (see agents/tryRun.ts). Supplied by the app. */
   runExample?: (instruction: string, tools: TicTool[], isPrivate: boolean) => Promise<string>;
+  /** The clock and the person's time zone for an agreement's end. Tests set both; the app leaves them out. */
+  now?: () => number;
+  zone?: () => string;
 }
 
-const DAY = 86_400_000;
-const DEFAULT_END_DAYS = 90;
-const MAX_END_DAYS = 365;
 
 async function findAgent(name: string): Promise<{ tic: TicProfile; agent: AgentFile } | null> {
   const wanted = name.trim().toLowerCase();
@@ -61,18 +63,27 @@ async function findAgent(name: string): Promise<{ tic: TicProfile; agent: AgentF
 
 const fail = (message: string): ToolOutcome => ({ text: message, failed: true });
 
+/** The agent the request names, or else the agent this chat belongs to: a small model need not repeat the name in its own chat. */
+async function agentFor(input: Record<string, unknown>, context: ToolContext): Promise<{ tic: TicProfile; agent: AgentFile } | null> {
+  const named = agentNameOf(input);
+  if (named) return findAgent(named);
+  const own = (await listTics()).find((tic) => tic.id === context.ticId && tic.agent);
+  return own ? findAgent(own.name) : null;
+}
+
 const agentNameOf = (input: Record<string, unknown>) => text(input.name, 80);
 
 /** One plain-words paragraph for the person: what it does, when, who it may email, what it will never do, what is missing. */
 function summaryLines(agent: AgentFile, connected: readonly string[]): string {
   const summary = describeAgent(agent, connected);
+  // Blank lines between blocks: a single line break makes a chat renderer glue “Never:” onto the last bullet.
   return [
     `${agent.name}: ${summary.does}`,
     `When: ${summary.when}.`,
-    ...summary.touches.map((line) => `- ${line}`),
+    summary.touches.map((line) => `- ${line}`).join('\n'),
     `Never: ${summary.never.join('; ')}.`,
-    ...summary.cannotYet.map((line) => `Not yet: ${line}.`),
-  ].join('\n');
+    summary.cannotYet.map((line) => `Not yet: ${line}.`).join('\n'),
+  ].filter((block) => block.length > 0).join('\n\n');
 }
 
 /**
@@ -143,15 +154,15 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
       await putAgent(tic.id, { ...stripped(draft.agent), paused: true });
       const questions = draft.questions.length ? `\n\nTo make it right: ${draft.questions.join(' ')}` : '';
       const note = draft.source === 'template' ? '\n\nThe draft is a plain one, because the answer could not be checked. Say “change …” to refine it.' : '';
-      return { text: `${summaryLines(saved, deps.connected())}${questions}${note}\n\nSaved and paused. Say “try it”, “change …” or “agree” next.`, private: context.private === true };
+      return { text: `${summaryLines(saved, deps.connected())}${questions}${note}\n\nSaved and paused. Pick what to do next.`, private: context.private === true, choices: draftChoices(saved) };
     },
   };
 
   const tryIt: TicTool = {
-    spec: { name: 'try_agent', description: 'Run an agent on its examples to see whether it gives the expected results. Nothing is sent or changed.', inputSchema: object({ name: { type: 'string', maxLength: 80 } }, ['name']) },
+    spec: { name: 'try_agent', description: 'Try an agent on its examples, to see if it gives the expected results. Use when asked to try, test or check it. Nothing is sent or changed. The name is optional in the agent’s own chat.', inputSchema: object({ name: { type: 'string', maxLength: 80 } }, []) },
     describe: () => ({ kind: 'read', preview: 'Try an agent on its examples. Nothing is sent or changed.' }),
     async run(input, context) {
-      const found = await findAgent(agentNameOf(input));
+      const found = await agentFor(input, context);
       if (!found) return fail('No agent has that name.');
       if (!found.agent.examples.length) return fail('This agent has no examples yet, so there is nothing to check it against.');
       // The model chooses its own calls through the real loop. Each call goes through the rehearsal's recorder: a read runs, anything else is only recorded as would do.
@@ -170,10 +181,10 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
   };
 
   const change: TicTool = {
-    spec: { name: 'change_agent', description: 'Change an agent in words, such as "make it weekly" or "stop it reading newsletters". The earlier version is kept.', inputSchema: object({ name: { type: 'string', maxLength: 80 }, change: { type: 'string', maxLength: 1000 } }, ['name', 'change']) },
+    spec: { name: 'change_agent', description: 'Change an agent in words, such as "make it weekly" or "stop it reading newsletters". The earlier version is kept. The name is optional in the agent’s own chat.', inputSchema: object({ name: { type: 'string', maxLength: 80 }, change: { type: 'string', maxLength: 1000 } }, ['change']) },
     describe: () => ({ kind: 'change', preview: 'Change an agent. Its earlier version is kept.' }),
     async run(input, context) {
-      const found = await findAgent(agentNameOf(input));
+      const found = await agentFor(input, context);
       if (!found) return fail('No agent has that name.');
       const wanted = text(input.change, 1000);
       if (!wanted) return fail('Say what to change.');
@@ -186,35 +197,51 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
     },
   };
 
+  const clock = () => deps.now?.() ?? Date.now();
+  const zone = () => deps.zone?.() ?? localZone();
   const agree: TicTool = {
-    spec: { name: 'agree_agent', description: 'Agree that an agent may email named people, up to a daily count, until an end date. Always asks first.', inputSchema: object({ name: { type: 'string', maxLength: 80 }, people: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 10 }, daily: { type: 'number' }, days: { type: 'number' } }, ['name', 'people']) },
+    spec: { name: 'agree_agent', description: 'Agree that an agent may email named people, up to a daily count, until a last day. Always asks first.', inputSchema: object({ name: { type: 'string', maxLength: 80 }, people: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 10 }, daily: { type: 'number' }, until: { type: 'string', maxLength: 10 }, days: { type: 'number' } }, ['name', 'people']) },
     describe: (input) => {
       const people = Array.isArray(input.people) ? input.people.filter((item): item is string => typeof item === 'string').map((item) => item.toLowerCase()) : [];
-      const days = typeof input.days === 'number' ? Math.min(Math.max(Math.round(input.days), 1), MAX_END_DAYS) : DEFAULT_END_DAYS;
       const daily = typeof input.daily === 'number' ? Math.round(input.daily) : 1;
-      const until = new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
-      return { kind: 'share', once: true, target: people.join(', '), preview: `Agree that ${text(input.name, 80) || 'this agent'} may email ${people.join(', ') || 'nobody yet'}, up to ${daily} a day, until ${until}. It asks again if its instructions, tools or people change. Take it back any time.` };
+      // Nobody named: there is nothing to agree to, so no yes card; run() refuses with the same words.
+      if (!people.length) return { kind: 'read', preview: 'Name the people it may email first.' };
+      const end = resolveAgreementEnd(input, clock(), zone());
+      if (!end.ok) return { kind: 'read', preview: end.why };
+      return { kind: 'share', once: true, target: people.join(', '), preview: `Agree that ${text(input.name, 80) || 'this agent'} may email ${people.join(', ')}, up to ${daily} a day, until ${end.label}. It asks again if its instructions, tools or people change. Take it back any time.` };
     },
-    async run(input) {
-      const found = await findAgent(agentNameOf(input));
+    async run(input, context) {
+      const found = await agentFor(input, context);
       if (!found) return fail('No agent has that name.');
       if (!found.agent.tools.some((tool) => GRANTABLE_SEND_TOOLS.has(tool))) return fail('This agent has no way to email yet. Connect your mail first.');
       const people = Array.isArray(input.people) ? input.people.filter((item): item is string => typeof item === 'string') : [];
+      if (!people.length) return fail('Name the people it may email first.');
       const daily = typeof input.daily === 'number' ? Math.round(input.daily) : Math.min(1, found.agent.limits.sendsPerDay);
-      const days = typeof input.days === 'number' ? Math.min(Math.max(Math.round(input.days), 1), MAX_END_DAYS) : DEFAULT_END_DAYS;
-      const now = Date.now();
+      const end = resolveAgreementEnd(input, clock(), zone());
+      if (!end.ok) return fail(end.why);
+      const now = clock();
       const fingerprint = await grantFingerprint(found.tic.id, found.agent, found.tic.about ?? '');
-      const made = newGrant(found.agent, { id: newId('grant'), tic: found.tic.id, channel: 'email', recipients: people, dailyCap: daily, endsAt: now + days * DAY, now, about: found.tic.about ?? '', fingerprint });
+      const made = newGrant(found.agent, { id: newId('grant'), tic: found.tic.id, channel: 'email', recipients: people, dailyCap: daily, endsAt: end.endsAt, now, about: found.tic.about ?? '', fingerprint });
       if (!made.ok) return fail(made.reason);
       const grants = (await loadGrants(found.tic.id)).map((grant) => (grant.revokedAt === undefined ? revokeGrant(grant, now) : grant));
       await saveGrants(found.tic.id, [...grants, made.grant]);
       await putAgent(found.tic.id, { ...stripped(found.agent), paused: false });
-      const until = new Date(made.grant.endsAt).toISOString().slice(0, 10);
-      return { text: `Agreed. ${found.agent.name} may email ${made.grant.recipients.join(', ')}, up to ${made.grant.dailyCap} a day, until ${until}. Take it back any time. Changing its instructions, tools or people asks again.` };
+      return { text: `Agreed. ${found.agent.name} may email ${made.grant.recipients.join(', ')}, up to ${made.grant.dailyCap} a day, until ${labelOfEnd(made.grant.endsAt, zone())}. Take it back any time. Changing its instructions, tools or people asks again.` };
     },
   };
 
-  return [make, tryIt, change, agree, markHandled, listHandled];
+  const start: TicTool = {
+    spec: { name: 'start_agent', description: 'Turn an agent on, so it runs on its schedule. Use when asked to turn it on, start it or resume it. Any email still needs its agreement.', inputSchema: object({ name: { type: 'string', maxLength: 80 } }, []) },
+    describe: () => ({ kind: 'routine', preview: 'Turn an agent on, so it runs on its schedule.' }),
+    async run(input, context) {
+      const found = await agentFor(input, context);
+      if (!found) return fail('No agent has that name.');
+      await setAgentPaused(found.tic.id, false);
+      return { text: `${found.agent.name} is on. It runs on its schedule, and any email still needs your agreement.` };
+    },
+  };
+
+  return [make, tryIt, change, agree, start, markHandled, listHandled];
 }
 
 function stripped(agent: AgentFile): Omit<AgentFile, 'name'> {
@@ -222,3 +249,13 @@ function stripped(agent: AgentFile): Omit<AgentFile, 'name'> {
   return spec;
 }
 
+
+/**
+ * The tap-to-pick next steps under a drafted agent. Each names the agent: a tap sends its words into the chat it was made
+ * in, which may hold other agents too. Agreeing to send is offered only when the agent can send.
+ */
+export function draftChoices(agent: AgentFile): { options: string[]; multi: boolean } {
+  const sends = agent.limits.sendsPerDay > 0 || agent.sendsTo.length > 0;
+  const name = agent.name;
+  return { options: [`Try ${name}`, `Change ${name}`, ...(sends ? [`Agree who ${name} may email`] : []), `Turn on ${name}`], multi: false };
+}

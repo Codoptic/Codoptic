@@ -66,6 +66,7 @@ const SHORT: Record<string, string> = {
   'web-faq': 'two to four questions',
   'web-cta': 'closing band, one button',
   'web-footer': 'name, link columns, legal line',
+  'web-page': 'whole page, all sections',
   'web-steps': 'three to five numbered steps',
   'dashboard-overview': 'figures, charts, table',
   'dashboard-metric': 'one metric in depth',
@@ -90,8 +91,8 @@ export function toolLines(): string[] {
 
 export const TOOL_DESCRIPTION = [
   "Build a board: pick a layout, fill its slots with words. Never write HTML.",
-  "fill(layout, theme, size?, content): text: string; list: string[]; figure: {value,label}[]; chart: {kind:'bars'|'line'|'donut',labels,values}; table: {columns,rows}; picture: {asset,alt}.",
+  "fill(layout, theme, size?, content): text; list; figure: {value,label}[]; chart: {kind:'bars'|'line'|'donut',labels,values}; table: {columns,rows}; picture: {asset,alt}.",
   "Leave out an optional slot. Over-long text is refused with the count to cut.",
-  "Use only the user's words and numbers. Invent nothing.",
+  "Use only the user's words and numbers.",
   ...toolLines(),
 ].join("\n");

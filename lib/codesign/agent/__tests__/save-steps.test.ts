@@ -126,4 +126,54 @@ describe('saves are made as the turn goes (j) and re-read before each save (l)',
     const said = events.find((e) => e.type === 'tool' && e.name === 'write_board');
     expect(said && 'summary' in said ? said.summary : '').toContain(added[0]!.id);
   });
+
+  it('refuses a board that carries a bracketed placeholder, and adds nothing', async () => {
+    const id = await savedApp();
+    const before = (await readDesign(id))!;
+    const stream = playing([
+      { calls: [call('c1', 'write_board', { name: 'Price', kind: 'document', width: 600, height: 800, html: '<p>Price [PLACEHOLDER: monthly]</p>' })] },
+      { text: 'Done.' },
+    ]);
+    const events: AgentEvent[] = [];
+    await runAgentTurn(id, { message: 'a price page' }, (e) => events.push(e), undefined, stream);
+    const after = (await readDesign(id))!;
+    expect(after.boards.length).toBe(before.boards.length);
+    const tool = events.find((e) => e.type === 'tool' && e.name === 'write_board');
+    expect(tool && 'ok' in tool ? tool.ok : true).toBe(false);
+  });
+
+  it('a model that refuses pictures is run again without them, and the turn still saves', async () => {
+    const id = await savedApp();
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    let calls = 0;
+    const stream: TurnStream = async function* (messages) {
+      if (messages.some((m) => (m.images?.length ?? 0) > 0)) throw new Error('HTTP 400: Received multimodal data but multimodal processing is not enabled.');
+      calls++;
+      if (calls === 1) {
+        yield { type: 'final', turn: { text: '', toolCalls: [call('c1', 'set_tokens', { tokens: { 'colour-accent': '#345678' } })], stopReason: 'tool_use' } } as ChatWithToolsStreamEvent;
+        return;
+      }
+      yield { type: 'final', turn: { text: 'Done.', toolCalls: [], stopReason: 'end_turn' } } as ChatWithToolsStreamEvent;
+    };
+    const outcome = await runAgentTurn(id, { message: 'use this picture', attachments: [{ name: 'ref.png', data: png }] }, () => {}, undefined, stream);
+    expect(outcome.reason).toBe('answered');
+    expect(tokenValue(await readDesign(id), 'colour-accent')).toBe('#345678');
+    expect((outcome.refusals ?? []).join(' ')).toMatch(/could not see the attached picture/);
+  });
+
+  it("a board written with the page's own style keeps that look on its root", async () => {
+    const id = await savedApp();
+    const before = (await readDesign(id))!;
+    const page = '<style>body{background:#0b1d2a;padding:24px;margin:0}</style><h1>Night</h1>';
+    const stream = playing([
+      { calls: [call('c1', 'write_board', { name: 'Dark', kind: 'slide', width: 960, height: 540, html: page })] },
+      { text: 'Done.' },
+    ]);
+    await runAgentTurn(id, { message: 'a dark slide' }, () => {}, undefined, stream);
+    const after = (await readDesign(id))!;
+    const added = after.boards.find((b) => !before.boards.some((o) => o.id === b.id));
+    expect(added).toBeDefined();
+    expect(added!.root.style['background-color']).toBe('rgb(11, 29, 42)');
+    expect(added!.root.style['padding-left']).toBe('24px');
+  }, 60_000);
 });

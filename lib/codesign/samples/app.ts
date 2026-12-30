@@ -71,7 +71,7 @@ export const app: SampleDesign = {
 <div data-cid="a2-root" class="screen">
   <a data-cid="a2-back" class="back" href="#today">Back</a>
   <h1 data-cid="a2-name" class="pname">Sourdough, large</h1>
-  <p data-cid="a2-price" class="price">[PLACEHOLDER: price]</p>
+  <p data-cid="a2-price" class="price">$6.50</p>
   <p data-cid="a2-lbl1" class="lbl">Slice</p>
   <div data-cid="a2-chips" class="chips">
     <a data-cid="a2-c1" class="chip chsel" href="#slice">Sliced</a>
@@ -94,7 +94,7 @@ export const app: SampleDesign = {
 <div data-cid="a3-root" class="screen">
   <a data-cid="a3-back" class="back" href="#order">Back</a>
   <h1 data-cid="a3-title" class="pname">Confirm pickup</h1>
-  <div data-cid="a3-r1" class="row" style="flex-wrap:wrap;gap:8px"><span data-cid="a3-r1a">Sourdough, large</span><span data-cid="a3-r1b" class="rv">[PLACEHOLDER: price]</span></div>
+  <div data-cid="a3-r1" class="row" style="flex-wrap:wrap;gap:8px"><span data-cid="a3-r1a">Sourdough, large</span><span data-cid="a3-r1b" class="rv">$6.50</span></div>
   <div data-cid="a3-r2" class="row"><span data-cid="a3-r2a">Pickup</span><span data-cid="a3-r2b" class="rv">Harbour Lane, 07:40</span></div>
   <div data-cid="a3-r3" class="row"><span data-cid="a3-r3a">Paid with</span><span data-cid="a3-r3b" class="rv">Saved card</span></div>
   <p data-cid="a3-note" class="note">You can change the time until 20:00 the night before.</p>

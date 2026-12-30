@@ -101,4 +101,12 @@ describe('an agent made, tried, changed and agreed in chat', () => {
     const refused = await named(tools, 'agree_agent').run({ name: 'Weekly numbers', people: ['stranger@example.net'], daily: 1, days: 30 }, ctx);
     expect(refused).toMatchObject({ failed: true });
   });
+
+  it('shows no yes card for an agreement with nobody named, and refuses it', async () => {
+    const agree = named(tools, 'agree_agent');
+    const card = agree.describe({ name: 'Weekly numbers', people: [], daily: 1, days: 30 });
+    expect(card.kind).not.toBe('share');
+    const refused = await agree.run({ name: 'Weekly numbers', people: [], daily: 1, days: 30 }, ctx);
+    expect(refused).toMatchObject({ failed: true });
+  });
 });

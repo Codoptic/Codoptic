@@ -47,14 +47,18 @@ export function panBy(view: View, delta: { dx: number; dy: number }): View {
  * Fits a world rectangle inside the viewport with `padding` pixels around it, centred. It does not zoom above 100 per cent
  * unless `enlarge` is set, so a small board is not blown up by a plain Fit.
  */
-export function fitRect(rect: Rect, viewport: Size, padding: number, options: { enlarge?: boolean } = {}): View {
+export function fitRect(rect: Rect, viewport: Size, padding: number, options: { enlarge?: boolean; topRoom?: number } = {}): View {
+  // topRoom keeps the top of the screen clear, for a board's name that sits above it.
+  const top = options.topRoom ?? 0;
   const availW = Math.max(1, viewport.w - padding * 2);
-  const availH = Math.max(1, viewport.h - padding * 2);
+  const availH = Math.max(1, viewport.h - padding * 2 - top);
   const fitted = Math.min(availW / Math.max(1, rect.w), availH / Math.max(1, rect.h));
   const zoom = clampZoom(options.enlarge ? fitted : Math.min(1, fitted));
   const cx = rect.x + rect.w / 2;
   const cy = rect.y + rect.h / 2;
-  return { x: cx - viewport.w / 2 / zoom, y: cy - viewport.h / 2 / zoom, zoom };
+  // The middle of the space below topRoom, so the rect sits centred there.
+  const midY = (top + viewport.h) / 2;
+  return { x: cx - viewport.w / 2 / zoom, y: cy - midY / zoom, zoom };
 }
 
 export interface WheelInput {

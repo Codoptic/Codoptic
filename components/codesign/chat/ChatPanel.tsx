@@ -95,7 +95,7 @@ export function ChatPanel({ designId, scope, onTurnDone, draft: offered }: ChatP
   }
 
   return (
-    <section aria-label="Design chat" className="flex h-full flex-col gap-3">
+    <section aria-label="Codesign chat" className="flex h-full flex-col gap-3">
       <ol className="flex-1 space-y-2 overflow-y-auto" aria-live="polite">
         {lines.map((line, i) => (
           <li key={i} className={isProblem(line) ? 'text-red-700' : undefined}>

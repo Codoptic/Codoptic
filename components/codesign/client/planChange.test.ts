@@ -16,6 +16,11 @@ describe('planChange', () => {
     expect(plan.request).toEqual({ base: design.revision, by: 'person', ops: plan.applied, label: 'Renamed the design', requestId: 'req-1' });
   });
 
+  it('passes a merge key on, so one drag or one run of arrow presses is one History step', () => {
+    const plan = planChange(design, [rename], 'req-3', 'Moved', 'drag:prop-x:1');
+    expect(plan.ok && plan.request.merge).toBe('drag:prop-x:1');
+  });
+
   it('refuses a change that does not fit, with the reason and no request to send', () => {
     const plan = planChange(design, [{ op: 'board.remove', board: 'missing' }], 'req-2', 'Removed');
     expect(plan.ok).toBe(false);

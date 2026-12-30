@@ -110,6 +110,8 @@ export interface FigureSlot {
   /** Characters of the number itself, at the largest size. The label has its own limit. */
   max: number;
   labelMax: number;
+  /** The value is a figure or a price: a number, with an optional sign, currency or unit. Words are refused in it. */
+  numeric?: boolean;
   /** One figure, or a row of this many (2 to 6). */
   items?: [number, number];
 }
@@ -135,6 +137,8 @@ export interface TableSlot {
   rows: [number, number];
   /** Characters per cell. */
   max: number;
+  /** The column (from 0) that holds a price: words with no price in them are refused there. */
+  priceColumn?: number;
 }
 export type SlotSpec = TextSlot | ListSlot | FigureSlot | PictureSlot | ChartSlot | TableSlot;
 

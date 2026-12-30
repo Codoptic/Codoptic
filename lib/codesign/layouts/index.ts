@@ -23,6 +23,7 @@
 export { LAYOUTS, findLayout, layoutIds, layoutsOf } from './catalogue';
 export { THEMES, themeById } from './themes';
 export { SIZES, SCALES, sizeOf } from './scale';
+export { sizeFromWords } from './size-words';
 export { fillLayout, stepFor, longestFor } from './fill';
 export type { FillInput } from './fill';
 export { choose, layoutOf } from './choose';

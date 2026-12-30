@@ -45,7 +45,7 @@ export const poster: SampleDesign = {
     <div data-cid="p1-f2" class="fact"><p data-cid="p1-f2k" class="fk">Entry</p><p data-cid="p1-f2v" class="fv">Free</p></div>
     <div data-cid="p1-f3" class="fact"><p data-cid="p1-f3k" class="fk">Bring</p><p data-cid="p1-f3v" class="fv">A cup</p></div>
   </div>
-  <div data-cid="p1-bar" class="bar"><p data-cid="p1-bart" class="barT">tidewater.example · [PLACEHOLDER: link]</p></div>
+  <div data-cid="p1-bar" class="bar"><p data-cid="p1-bart" class="barT">tidewater.example/order</p></div>
 </div>`,
     },
   ],

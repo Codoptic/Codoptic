@@ -22,6 +22,8 @@ const MODELS = [
   { label: 'freerouter', providerId: 'freerouter' as const, model: undefined },
   { label: 'nvidia-nemotron', providerId: 'nvidia' as const, model: 'nvidia/nemotron-3-ultra-550b-a55b' },
 ];
+/** The NVIDIA model that reads pictures. The text model above answers "multimodal processing is not enabled" to a picture. */
+const NVIDIA_VISION = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
 
 /** A plain 64 by 64 PNG: a sky-blue field with a sand-coloured band, as a stand-in reference photo. */
 function referencePng(): Buffer {
@@ -62,7 +64,7 @@ async function runBrief(model: (typeof MODELS)[number], brief: LiveBrief, dir: s
   const input = {
     message: brief.text,
     providerId: model.providerId,
-    model: model.model,
+    model: brief.picture && model.providerId === 'nvidia' ? NVIDIA_VISION : model.model,
     attachments: brief.picture ? [{ name: 'reference.png', data: referencePng().toString('base64') }] : undefined,
   };
   let error: string | undefined;
@@ -88,10 +90,12 @@ async function runBrief(model: (typeof MODELS)[number], brief: LiveBrief, dir: s
   }
   const tools = log.filter((l) => l.event.type === 'tool');
   const repairRounds = result ? Object.values(result.repair).reduce((n, r) => n + r.rounds, 0) : 0;
+  const firstBoard = log.find((l) => l.event.type === 'tool' && l.event.name === 'fill_board' && l.event.ok);
   const meta = {
     model: model.label,
     brief: brief.slug,
     seconds,
+    secondsToFirstBoard: firstBoard ? Math.round(firstBoard.at / 1000) : null,
     reason: result?.turn.reason ?? 'error',
     error: error ?? result?.turn.message ?? (result?.turn.reason === 'error' ? (log.map((l) => l.event).findLast((e) => e.type === 'done' && e.reason === 'error') as { message?: string } | undefined)?.message : undefined),
     changedDesign: result?.turn.saved?.ok === true,

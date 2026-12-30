@@ -9,6 +9,8 @@ import { MEDIA_TAGS, advice, directTextOf, fault, label, measuredVisits, round, 
 export const EMPTY_BAND_SHARE = 0.15;
 /** Content that stops above this share of the slide height leaves its lower part empty. */
 export const CONTENT_FLOOR_SHARE = 0.7;
+/** Posters and social pictures: content should reach this far down the board unless it is composed to sit high. */
+export const FILL_FLOOR_SHARE = 0.55;
 /** A label and the heading under it: the gap should be at least this share of the label's own size. Scaled to the label, so a big number with a small label above it is not a false alarm. */
 export const LABEL_GAP_SHARE = 0.5;
 /** Never less than this many px, whatever the label size. */
@@ -45,7 +47,17 @@ export function emptyBands(board: Board, items: Array<{ top: number; bottom: num
 export function composition(ctx: Ctx): Finding[] {
   const out: Finding[] = [];
   for (const board of ctx.boards) {
-    if (board.kind !== 'slide' || board.fluid) continue;
+    if (board.fluid) continue;
+    // Posters and social pictures are checked for how far down they are used, below; slides keep the stricter floor here.
+    if (board.kind === 'poster' || board.kind === 'social') {
+      const used = measuredVisits(ctx, board).filter(({ visit, box }) => visit.el !== board.root && isContent(visit) && !isWholeBoard(box, board));
+      const low = used.length ? Math.max(...used.map(({ box }) => box.y + box.h)) : 0;
+      if (used.length && low < FILL_FLOOR_SHARE * board.h) {
+        out.push(advice(board, 'composition', `${board.name}'s content stops at ${round(low)} px, ${Math.round((100 * low) / board.h)}% of the way down. Less than ${Math.round(FILL_FLOOR_SHARE * 100)}% of a ${board.kind} is used: scale it up, or compose it to sit high on purpose.`));
+      }
+      continue;
+    }
+    if (board.kind !== 'slide') continue;
     const visits = measuredVisits(ctx, board).filter(({ visit, box }) => visit.el !== board.root && isContent(visit) && !isWholeBoard(box, board) && !isFooter(visit, box, board));
     if (visits.length === 0) continue;
     const items = visits.map(({ box }) => ({ top: box.y, bottom: box.y + box.h }));
@@ -59,6 +71,41 @@ export function composition(ctx: Ctx): Finding[] {
     }
     if (bottom < CONTENT_FLOOR_SHARE * board.h) {
       out.push(advice(board, 'composition', `${board.name}'s content stops at ${round(bottom)} px, ${Math.round((100 * bottom) / board.h)}% of the way down, and the rest of the slide is empty. Scale the content up or move it lower.`));
+    }
+  }
+  return out;
+}
+
+/**
+ * The largest empty band of a board, as a share of its height, that each kind may have on purpose. Set by looking at every
+ * layout with its least content: a centred cover, a quote or a phone's "Order placed" may breathe, and a short phone list ends
+ * where its rows end. A report, a price list or a dashboard with a third of its height blank looks unfinished.
+ */
+export const EMPTY_PAGE_SHARE: Record<Board['kind'], number> = { poster: 0.5, social: 0.42, free: 0.4, slide: 0.45, screen: 0.5, document: 0.28 };
+/** A wide screen is a dashboard or a web page: it has no thumb zone to leave free. */
+const WIDE_SCREEN_SHARE = 0.25;
+
+/**
+ * A board whose words and pictures leave one band of empty height larger than its kind allows: a blank lower half, a
+ * phone screen with a number and nothing under it, or rows set far apart. The band runs from the top edge, the bottom edge
+ * or the footer to the nearest content. Fix it by growing the type, the rows or the picture, or by grouping the content.
+ */
+export function emptyPage(ctx: Ctx): Finding[] {
+  const out: Finding[] = [];
+  for (const board of ctx.boards) {
+    if (board.fluid) continue;
+    const used = measuredVisits(ctx, board).filter(({ visit, box }) => visit.el !== board.root && isContent(visit) && !isWholeBoard(box, board));
+    const footers = used.filter(({ visit, box }) => isFooter(visit, box, board));
+    const body = used.filter((u) => !footers.includes(u));
+    if (body.length === 0) continue;
+    const stop = footers.length ? Math.min(...footers.map(({ box }) => box.y)) : board.h;
+    const items = body.map(({ box }) => ({ top: box.y, bottom: box.y + box.h }));
+    const [band] = emptyBands({ ...board, h: stop }, items);
+    if (!band) continue;
+    const gap = band.to - band.from;
+    const limit = board.kind === 'screen' && board.w > board.h ? WIDE_SCREEN_SHARE : EMPTY_PAGE_SHARE[board.kind];
+    if (gap > limit * board.h) {
+      out.push(fault(board, 'empty-page', `${board.name} has ${round(gap)} px of empty space from ${round(band.from)} to ${round(band.to)} px, ${Math.round((100 * gap) / board.h)}% of the ${board.kind}. A ${board.kind} may leave at most ${Math.round(limit * 100)}% empty in one band: grow the type, rows or picture, or group the content.`));
     }
   }
   return out;

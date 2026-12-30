@@ -12,6 +12,7 @@ import { parseColour, resolveColour, toHex } from '../checks/colour';
 import { designHtml } from './html';
 import { officeFontDesign } from './officeFonts';
 import { addNativeChart } from './nativeChart';
+import { loadDesignPictures } from '../look/pictures-of';
 
 export interface PptxPicture {
   board: string;
@@ -38,6 +39,8 @@ const PT_PER_PX = 0.75;
 export async function exportPptx(source: Design, boardIds: string[], options: PptxOptions = {}): Promise<{ bytes: Buffer; report: PptxReport }> {
   // One font per role, so the measured boxes and the drawn file use the same names.
   const design = officeFontDesign(source);
+  // The design's own pictures are read from the store when the caller passes none.
+  const assets = options.assets ?? (await loadDesignPictures(source)).urls;
   const owned = options.browser ? undefined : await openBrowser();
   const browser = options.browser ?? owned!;
   const report: PptxReport = { slides: 0, textBoxes: 0, shapes: 0, charts: 0, pictures: [] };
@@ -53,7 +56,7 @@ export async function exportPptx(source: Design, boardIds: string[], options: Pp
       if (board.notes) slide.addNotes(board.notes);
       const page = await browser.newPage({ viewport: { width: Math.round(board.w), height: Math.round(board.h) } });
       try {
-        await page.setContent(designHtml(design, [id], { assets: options.assets }), { waitUntil: 'load' });
+        await page.setContent(designHtml(design, [id], { assets }), { waitUntil: 'load' });
         await settlePage(page);
         const measured = (await page.evaluate(MEASURE_IN_PAGE)) as BoardBoxes['boxes'];
         const inTable = new Set<string>();
@@ -74,7 +77,7 @@ export async function exportPptx(source: Design, boardIds: string[], options: Pp
             markCells(visit.el, inTable);
             continue;
           }
-          await placeElement({ design, board: id, visit, box, page, slide, pptx, report, assets: options.assets ?? {} });
+          await placeElement({ design, board: id, visit, box, page, slide, pptx, report, assets });
         }
       } finally {
         await page.close();

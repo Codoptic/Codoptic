@@ -505,7 +505,7 @@ export function ToolGroup({
                     </button>
                   ) : null}
                 </div>
-                {call.jobId ? <div className="mt-1"><PictureProgress jobId={call.jobId} onChangeIt={onPictureChange} onUse={onPictureUse} /></div> : null}
+                {call.jobId ? <div className="mt-1"><PictureProgress jobId={call.jobId} variant="row" onChangeIt={onPictureChange} onUse={onPictureUse} /></div> : null}
                 {call.picturePath && rootPath ? (
                   <figure className="mt-1 overflow-hidden rounded-lg border border-ink-700 bg-ink-900">
                     {/* The picture is read from the project through the assets route; the file is never run. */}

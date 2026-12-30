@@ -6,6 +6,7 @@
 import { chromium, type Browser, type Page } from 'playwright';
 import type { BoardBoxes, Design } from '../types';
 import { previewDocument, type PreviewOptions } from '../preview';
+import { loadDesignPictures, missingPicturesOf } from './pictures-of';
 
 /** A fluid board is drawn in a viewport this tall; its picture is cut to the content height. */
 export const FLUID_VIEWPORT_H = 2400;
@@ -25,6 +26,8 @@ export interface DrawResult {
   height: number;
   /** Text element id -> ids of the elements the browser draws on top of its words (its own hit test). */
   covers: Record<string, string[]>;
+  /** Pictures this board uses that could not be read from the store. They are not drawn in their place. */
+  missingPictures: string[];
 }
 
 /** Headless Chromium. Playwright's own build first; the installed Chrome when that is missing. */
@@ -51,12 +54,16 @@ export async function settlePage(page: Page): Promise<void> {
 export async function drawBoard(design: Design, boardId: string, options: DrawOptions = {}): Promise<DrawResult> {
   const board = design.boards.find((b) => b.id === boardId);
   if (!board) throw new Error(`There is no board "${boardId}".`);
+  // The design's own pictures come from the store here, so no caller has to pass them. Explicit assets win.
+  const pictures = await loadDesignPictures(design);
+  const assets = { ...pictures.urls, ...(options.assets ?? {}) };
+  const missingPictures = missingPicturesOf(design, boardId, pictures.failed);
   const owned = options.browser ? undefined : await openBrowser();
   const browser = options.browser ?? owned!;
   try {
     const page = await browser.newPage({ viewport: { width: Math.round(board.w), height: board.fluid ? FLUID_VIEWPORT_H : Math.round(board.h) }, deviceScaleFactor: 1 });
     try {
-      const html = previewDocument(design, boardId, { assets: options.assets });
+      const html = previewDocument(design, boardId, { assets });
       await page.setContent(html, { waitUntil: 'load' });
       // Fonts and pictures load after the page does; measuring before they arrive gives the wrong widths and grey boxes.
       await page.evaluate(async () => {
@@ -69,7 +76,7 @@ export async function drawBoard(design: Design, boardId: string, options: DrawOp
       const cut = board.fluid ? Math.max(1, Math.min(height, FLUID_VIEWPORT_H)) : Math.round(board.h);
       const covers = (await page.evaluate(COVER_IN_PAGE)) as Record<string, string[]>;
       const png = options.picture ? await page.screenshot({ type: 'png', clip: { x: 0, y: 0, width: Math.round(board.w), height: cut } }) : undefined;
-      return { boxes, png, height, covers };
+      return { boxes, png, height, covers, missingPictures };
     } finally {
       await page.close();
     }

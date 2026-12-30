@@ -38,6 +38,10 @@ export function CodesignHome() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    document.title = 'Codesign · Codoptic';
+  }, []);
+
   const blank = async (sizeId: string) => {
     setBlankError(null);
     const made = await createBlank(sizeId);
@@ -57,7 +61,7 @@ export function CodesignHome() {
   return (
     <main className="flex min-h-0 flex-1 flex-col gap-6 overflow-auto p-4 md:gap-8 md:p-8">
       <header>
-        <h1 className="text-sm font-medium uppercase tracking-wide text-ink-400">Design</h1>
+        <h1 className="text-sm font-medium uppercase tracking-wide text-ink-400">Codesign</h1>
       </header>
 
       <PromptBox

@@ -8,7 +8,8 @@ import { clipped, overflow, outside, overlap, wordSplit } from './geometry';
 import { contrast, font, smallText } from './text';
 import { smallTarget } from './targets';
 import { empty, image, link, placeholder, strayValue } from './content';
-import { composition, covered, footerName, spacing } from './layout';
+import { edge } from './edge';
+import { composition, covered, emptyPage, footerName, spacing } from './layout';
 
 export { minTextPx } from './text';
 export { overlapShare } from './geometry';
@@ -30,9 +31,11 @@ export const RULES: Array<{ rule: Finding['rule']; run: (ctx: Ctx) => Finding[] 
   { rule: 'image', run: image },
   { rule: 'link', run: link },
   { rule: 'composition', run: composition },
+  { rule: 'empty-page', run: emptyPage },
   { rule: 'spacing', run: spacing },
   { rule: 'footer-name', run: footerName },
   { rule: 'covered', run: covered },
+  { rule: 'edge', run: edge },
   { rule: 'word-split', run: wordSplit },
 ];
 

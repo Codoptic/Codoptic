@@ -22,6 +22,7 @@ import { readSettings, saveSettings } from '../settings';
 import { ticFolder } from '../store';
 import type { Entry } from '../types';
 import { shared } from '../shared';
+import { pictureForReply, recordSentPicture, replyContext } from '../pictureReplies';
 
 export const EMAIL_ACCOUNT = 'tic-email-password';
 /** How many addresses the person may name as their own. */
@@ -128,7 +129,7 @@ export interface MailClient {
 }
 
 export interface MailTransport {
-  sendMail(message: { from: string; to: string; subject: string; text: string; html: string; inReplyTo?: string; references?: string; headers: Record<string, string>; attachments?: Array<{ filename: string; content: Buffer; contentType: string }> }): Promise<{ response?: string }>;
+  sendMail(message: { from: string; to: string; subject: string; text: string; html: string; inReplyTo?: string; references?: string; headers: Record<string, string>; attachments?: Array<{ filename: string; content: Buffer; contentType: string }> }): Promise<{ response?: string; messageId?: string }>;
   verify(): Promise<unknown>;
   close(): void;
 }
@@ -370,11 +371,14 @@ async function handleMessage(ticId: string, client: MailClient, config: Stored, 
     }
   }
   if (skipped.length) words = `${words}\n\nNot read (Tic reads up to ${MAX_MAIL_FILES} files a mail, each under 4 MB, of kinds it reads): ${skipped.join(', ')}.`;
+  // A reply to a picture Tic mailed is about that picture: Tic is told which one, beside the person's words.
+  const inReplyTo = headers.find((header) => header.name === 'in-reply-to')?.value.match(/<[^<>\s]{1,300}>/)?.[0];
+  const about = await pictureForReply(ticId, 'email', sender.toLowerCase(), inReplyTo);
 
   // The words of an attached file are as untrusted as a forward: anybody can have written them. The shared rule marks them.
   const facts = { private: true, ...attachedFacts(words), ...(quoted || forwarded ? { untrusted: true } : {}) };
   // A stop or a change of direction is read now, so the next check is not held up by a reply still being made.
-  const handled = await channelMessage(ticId, words, 'email', facts, { sayFailure: true }, deps.ask);
+  const handled = await channelMessage(ticId, words, 'email', facts, { sayFailure: true, ...(about ? { about: replyContext(about) } : {}) }, deps.ask);
   if (handled.text) await sendAnswer(ticId, config, sender, headers, handled.text, deps, runtime);
   if (!handled.reply) return;
   track(handled.reply.then(async (entry: Entry | null) => {
@@ -720,7 +724,7 @@ async function smtpTransport(config: MailConfig, password: string): Promise<Mail
 }
 
 /** A checked file as a mail attachment to the owner. The caller has already checked the size. */
-export async function sendFileToOwnerEmail(ticId: string, file: { file: { name: string }; bytes: Buffer; mime: string }, options: Partial<EmailDeps> = {}): Promise<boolean> {
+export async function sendFileToOwnerEmail(ticId: string, file: { file: { name: string; path: string }; bytes: Buffer; mime: string }, options: Partial<EmailDeps> = {}): Promise<boolean> {
   const deps = withDeps(options);
   const stored = await readStored(ticId);
   const password = stored ? await deps.keychain.get(EMAIL_ACCOUNT).catch(() => null) : null;
@@ -729,7 +733,7 @@ export async function sendFileToOwnerEmail(ticId: string, file: { file: { name: 
   try {
     const transport = await deps.transport(config, password);
     try {
-      await transport.sendMail({
+      const info = await transport.sendMail({
         from: config.address,
         to: config.ownerAddresses[0]!,
         subject: cleanLine(`Tic: ${file.file.name}`, 200) || 'Tic file',
@@ -738,6 +742,9 @@ export async function sendFileToOwnerEmail(ticId: string, file: { file: { name: 
         attachments: [{ filename: file.file.name, content: file.bytes, contentType: file.mime }],
         headers: { 'Auto-Submitted': 'auto-generated' },
       });
+      // The Message-ID the mail went out with: a reply that names it in In-Reply-To is about this picture.
+      const id = info?.messageId?.match(/<[^<>\s]{1,300}>/)?.[0];
+      if (id) await recordSentPicture(ticId, { channel: 'email', chat: config.ownerAddresses[0]!.toLowerCase(), messageId: id, path: file.file.path, name: file.file.name }).catch(() => undefined);
     } finally {
       transport.close();
     }

@@ -4,6 +4,17 @@ import { newRequestId } from '../client/planChange';
 import { BLANK_SIZES, blankBoard, kindChoice, kindOps, resolveKind, titleFromPrompt, type BlankSize } from './homeModel';
 
 export const OFFER_KEY = (id: string) => `codesign.offer.${id}`;
+/** The kind the person chose in the home box, in words (such as "Web page"), kept for the design's chat. */
+export const OFFER_KIND_KEY = (id: string) => `codesign.offerKind.${id}`;
+
+/** The kind the home box chose for a design, in words, or undefined when none was chosen or storage is blocked. */
+export function offeredKind(id: string): string | undefined {
+  try {
+    return sessionStorage.getItem(OFFER_KIND_KEY(id)) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export type Outcome<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
@@ -45,6 +56,8 @@ export async function createFromBox(input: { prompt: string; kind: string; files
   }
   try {
     sessionStorage.setItem(OFFER_KEY(design.id), prompt);
+    // Web page and app screens are both screen boards, so the chosen kind travels to the agent in words as well.
+    if (kind !== 'auto') sessionStorage.setItem(OFFER_KIND_KEY(design.id), kindChoice(kind).label);
   } catch {
     // A blocked store: the editor opens without the words, and the person can type them again.
   }

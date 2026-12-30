@@ -33,7 +33,7 @@ const isAction = (name: string) => ACTION_TOOLS.has(name) || name.startsWith('mc
 /** A completion held for open items is sent back this many times; after that the run finishes as needs review. */
 export const MAX_COMPLETION_HOLDS = 2;
 const DECLARE_FIRST =
-  'Call declare_work with kind and requirements: each separate thing the request asks for, one checkable line each, including anything you will not be able to do. For a bug fix also give reproduce, the command that shows the bug, run it and let it fail before you edit, or say notReproducedBecause.';
+  'Call declare_work with kind and requirements: each separate thing the request asks for, one checkable line each, including anything you will not be able to do. For a bug fix also give reproduce, a command that exits non-zero while the bug is there (a test or an assertion, not a print), run it and let it fail before you edit, or say notReproducedBecause.';
 const COMMANDS_KEPT = 200;
 const BROWSER_RUNS_KEPT = 50;
 /** A saved ledger older than this belongs to earlier work and is not picked up again. */
@@ -405,14 +405,19 @@ export class WorkTracker {
    * The gate before a bug fix's first source edit: held once, with the way on in the text. Returns the hold, or null to let
    * the edit through.
    */
-  editHold(name: string, editedPaths: string[]): string | null {
+  editHold(name: string, editedPaths: string[], message = ''): string | null {
     const s = this.state;
     // Changing code that exists is where the kind of work matters: a bug has to be seen failing before it is fixed. New files are
     // not held, because their text would have to be sent again; their requirements are asked for at completion.
     if (EDIT_TOOLS.has(name) && name !== 'create_files' && !this.declared() && !s.declarationAsked && editedPaths.some((file) => !isTestPath(file) && !isNonCode(file))) {
       s.declarationAsked = true;
       this.save();
-      return `Held once: declare the work first. ${DECLARE_FIRST} Then send this edit again; it goes through.`;
+      // A run may have been given a question or a greeting. Before the first change is the moment to look at the words again.
+      const asked = message.trim().slice(0, 1_000);
+      const wanted = asked
+        ? `The person's message: "${asked}"\nIf that message, read with the conversation before it, asks for no change to the files, do not edit: call attempt_completion with the answer, and name what you noticed. If it does ask for this change: `
+        : '';
+      return `Held once: declare the work first. ${wanted}${DECLARE_FIRST} Then send this edit again; it goes through.`;
     }
     if (!EDIT_TOOLS.has(name) || s.contract.taskKind !== 'bug_fix' || s.editHeld || s.notReproducedBecause) return null;
     if (this.reproductionFailed()) return null;

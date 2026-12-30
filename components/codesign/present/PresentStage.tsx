@@ -3,11 +3,13 @@
 import { ChevronLeft, ChevronRight, Maximize2, MonitorSmartphone, StickyNote, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { previewDocument } from '@/lib/codesign/preview';
+import { reflowCss } from '@/lib/codesign/export/reflow';
 import { openFrameLink, type FrameLink } from '../editor/framePort';
 import type { Board, Design } from '@/lib/codesign/types';
 import {
   DEVICE_FRAME_MAX_W,
   PRESENT_WIDTHS,
+  BAR_ZONE,
   clickCommand,
   fitScale,
   fluidDesign,
@@ -75,15 +77,16 @@ export function PresentStage({ design, mode, assets, onExit }: { design: Design;
   const pad = framed ? BEZEL * 2 : 0;
   // A web page fits the width and scrolls inside the frame; slides and screens fit the whole board.
   const scale = mode === 'web' ? Math.min(1, Math.max(1, box.w) / shownW) : fitScale(shownW + pad, (current?.h ?? 1) + pad, Math.max(1, box.w), Math.max(1, box.h));
-  const shownH = mode === 'web' ? Math.max(current?.h ?? 1, Math.max(1, box.h) / scale) : current?.h ?? 1;
+  // A web page is as tall as the stage shows; the page scrolls inside the frame, so nothing runs under the bars.
+  const shownH = mode === 'web' ? Math.max(1, box.h) / scale : current?.h ?? 1;
 
   // The frame's document changes only when the board does. A named state is sent to the frame, so the view keeps its place.
   const boardKey = current?.id ?? '';
   const srcDoc = useMemo(() => {
     if (!boardKey) return '';
     const html = previewDocument(mode === 'web' ? fluidDesign(design, boardKey) : design, boardKey, { assets });
-    // A web page shorter than the frame shows the stage behind it, not a white band.
-    return mode === 'web' ? html.replace('</head>', '<style>html, body { background: transparent; }</style></head>') : html;
+    // A web page shorter than the frame shows the stage behind it, not a white band. It reflows for a phone width as an export does.
+    return mode === 'web' ? html.replace('</head>', `<style>html, body { background: transparent; }${reflowCss('body', fluidDesign(design, boardKey).boards.find((b) => b.id === boardKey)?.root)}</style></head>`) : html;
   }, [design, boardKey, assets, mode]);
 
   // The box the board fits in, read again when the window changes size.
@@ -226,7 +229,8 @@ export function PresentStage({ design, mode, assets, onExit }: { design: Design;
       data-present-stage=""
       className="fixed inset-0 z-50 overflow-hidden bg-[#0b0b0d] text-[#eceef2]"
     >
-      <div ref={stage} className="absolute inset-0 flex items-center justify-center">
+      {/* The board sits between the two bars, with a gap under each bar, so the bars never cover the design or its own tab bar. */}
+      <div ref={stage} className={`absolute inset-x-0 flex justify-center overflow-hidden ${mode === 'web' ? 'items-start' : 'items-center'}`} style={{ top: BAR_ZONE, bottom: BAR_ZONE }}>
         {current ? (
           <div
             className={framed ? 'rounded-[44px] border border-[#3a3d46] bg-[#2a2c33] shadow-2xl' : 'shadow-2xl'}

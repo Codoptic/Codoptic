@@ -207,7 +207,7 @@ export const WEB_LAYOUTS: Layout[] = [
     avoidWhen: 'There are no numbers to show, or a figure needs more than 8 characters.',
     slots: [
       { kind: 'text', name: 'numbers_title', required: false, hint: 'A short heading above the figures, up to 60 characters.', max: 60, role: 'heading' },
-      { kind: 'figure', name: 'numbers_items', required: true, hint: 'Three or four figures: value up to 8 characters, label up to 40.', max: 8, labelMax: 40, items: [3, 4] },
+      { kind: 'figure', name: 'numbers_items', numeric: true, required: true, hint: 'Three or four figures: value up to 8 characters, label up to 40.', max: 8, labelMax: 40, items: [3, 4] },
     ],
     build(c) {
       const figures = c.figures('numbers_items', { role: 'title', labelRole: 'body', colour: colour('on-accent'), labelColour: colour('on-accent') });

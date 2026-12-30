@@ -17,6 +17,11 @@ function PresentRoute({ id }: { id: string }) {
   const [assets, setAssets] = useState<Record<string, string>>({});
   const [failed, setFailed] = useState(false);
 
+  // The window's title names the product and the design, not a bare word.
+  useEffect(() => {
+    if (design) document.title = `${design.title} · Codesign`;
+  }, [design]);
+
   useEffect(() => {
     let live = true;
     getDesign(id)
