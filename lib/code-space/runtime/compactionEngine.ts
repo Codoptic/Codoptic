@@ -647,6 +647,19 @@ export function estimateThreadTokens(messages: ChatMessage[]): number {
   return Math.ceil(chars / 4);
 }
 
+/**
+ * Largest prompt, in tokens, that old tool output is left to grow to before it is shortened. The window alone sets the
+ * compaction level, and a 1M-token model's level is far above where a long run's prompt stays, so nothing was ever
+ * shortened (a run's prompt reached 350k-395k tokens with no trim). Shortening only replaces stale result text; the
+ * request, recent turns and pinned file contents stay.
+ */
+export const TOOL_OUTPUT_TRIM_TOKENS = 200_000;
+
+/** The level at which old tool output is shortened: the compaction level, or the fixed trim level when that is lower. */
+export function toolOutputTrimThresholdTokens(compactThreshold: number): number {
+  return Math.min(compactThreshold, TOOL_OUTPUT_TRIM_TOKENS);
+}
+
 /** Token level that triggers a summary compaction; old tool output is wiped from 60% of it. */
 export function compactThresholdTokens(env: Record<string, string | undefined> = process.env, model?: string): number {
   const raw = Number(env.CODE_SPACE_COMPACT_TOKENS);

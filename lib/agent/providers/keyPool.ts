@@ -388,7 +388,8 @@ export class KeyPool {
       // others. Benching the key instead made the rescue to another model on the same gateway wait 10 s for it.
       // A rung the provider already passed over (blockModel) keeps the time it was given.
       if ((outcome.error as { rungFailed?: boolean } | undefined)?.rungFailed) return;
-      slot.modelBlocks.set(model, now + MODEL_BLOCK_MS);
+      // A provider can give a longer time for a model it knows its gateway does not have (openaiCompatibleProvider).
+      slot.modelBlocks.set(model, now + ((outcome.error as { modelBlockMs?: number } | undefined)?.modelBlockMs ?? MODEL_BLOCK_MS));
       rememberSlot(slot, now);
       return;
     }
