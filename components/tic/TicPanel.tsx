@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { Dialog, Segmented } from '@/components/ui';
 import { ActivityPanel } from './ActivityPanel';
 import { ConnectionsPanel } from './ConnectionsPanel';
@@ -51,6 +52,12 @@ export interface TicPanelProps {
 /** Tasks, routines, memory and settings for one Tic. A dialog: a centred one on a wide screen, a sheet on a phone. */
 export function TicPanel({ tab, onTab, onClose, view, working, live, act, onNewTic, mac, onExport, onShowHow, onExample }: TicPanelProps) {
   const tic = view.tic;
+  // The clock the panel reads, kept in state so it is not read during render; it is refreshed every 30 seconds.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
   const open = view.tasks.filter((task) => task.status !== 'done').length;
   return (
     <Dialog title={tic.name} description={`What ${tic.name} keeps for you.`} onClose={onClose} width={640}>
@@ -66,11 +73,11 @@ export function TicPanel({ tab, onTab, onClose, view, working, live, act, onNewT
         <UndoNotice undo={view.memoryUndo} onUndo={(token) => void act({ do: 'memory.undo', tic: tic.id, token })} />
         {tab === 'tasks' && <TasksPanel tic={tic} tasks={view.tasks} live={live} act={act} />}
         {tab === 'routines' && <RoutinesPanel tic={tic} routines={view.routines} watches={view.watches} history={view.history} channels={view.channels} research={view.settings.research ?? null} briefPreferences={view.briefPreferences} live={live} act={act} />}
-        {tab === 'watching' && <WatchingPanel tic={tic} view={view.watching} now={Date.now()} live={live} act={act} onExample={(text) => onExample?.(text)} />}
+        {tab === 'watching' && <WatchingPanel tic={tic} view={view.watching} now={now} live={live} act={act} onExample={(text) => onExample?.(text)} />}
         {tab === 'memory' && <MemoryPanel tic={tic} memory={view.memory} live={live} act={act} onExport={onExport} />}
         {tab === 'skills' && <SkillsPanel tic={tic} skills={view.skills} live={live} act={act} onShowHow={onShowHow} />}
         {tab === 'usage' && <UsagePanel usage={view.usage} />}
-        {tab === 'activity' && <ActivityPanel rows={view.activity} now={Date.now()} live={working} queued={view.queued} approvals={view.approvals} recent={view.recent} />}
+        {tab === 'activity' && <ActivityPanel rows={view.activity} now={now} live={working} queued={view.queued} approvals={view.approvals} recent={view.recent} />}
         {tab === 'settings' && (
           <>
             <SettingsPanel tic={tic} settings={view.settings} live={live} act={act} onNewTic={onNewTic} />
