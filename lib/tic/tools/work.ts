@@ -16,6 +16,7 @@ import type { ModelLabel } from '@/lib/research/model';
 import type { ResearchRecord } from '@/lib/research/types';
 import { guardPath } from '@/lib/security/pathGuard';
 import { object, text, type TicTool, type ToolAction, type ToolOutcome } from '../tool';
+import { startResearchJob } from '../researchJob';
 
 export interface ProjectRef {
   name: string;
@@ -27,6 +28,8 @@ export interface ResearchPort {
   start(question: string): Promise<{ id: string }>;
   record(id: string): Promise<ResearchRecord | null>;
   running(id: string): Promise<boolean>;
+  /** Asks a running report to stop; what was found is kept. */
+  stop?(id: string): unknown;
 }
 
 export interface CodePort {
@@ -61,6 +64,10 @@ const spec = (name: string, description: string, properties: Record<string, unkn
 });
 
 const liveResearch: ResearchPort = {
+  stop(id) {
+    void import('@/lib/research/runs').then(({ stopRun }) => stopRun(id));
+    return true;
+  },
   async start(question) {
     const [{ startResearch }, { liveSearchAndRead, modelFromSession }, { cloudSession }] = await Promise.all([
       import('@/lib/research/runs'),
@@ -292,12 +299,19 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
       spec: spec('deep_research', 'Start a deep research report on the web, in the background. It can take a while: check it with research_status and read it with research_report.', { question: prop('The question to research.') }, ['question']),
       // Always a reach: the question goes out to the web, and this tool cannot tell here whether the conversation holds private data.
       describe: (input) => ({ kind: 'reach', target: text(input.question, 2_000), preview: text(input.question, 2_000) }),
-      async run(input) {
+      async run(input, context) {
         try {
           const question = text(input.question, 2_000);
           if (!question) return failed('Give the question to research.');
+          // The report is started as before; it is then a job, so it runs beside the chat and can be asked about or stopped by name.
           const { id } = await research.start(question);
-          return { text: `Started research ${id} on the web. Check it with research_status; read it with research_report.` };
+          const job = await startResearchJob(context.ticId, question, {
+            start: async () => ({ id }),
+            running: (reportId) => research.running(reportId),
+            record: (reportId) => research.record(reportId),
+            stop: (reportId) => research.stop?.(reportId),
+          }, { researchId: id });
+          return { text: `Started research ${id} on the web as “${job.name}”. It runs beside our chat. Ask how far it is, or read it with research_report.` };
         } catch (error) {
           return problem(error);
         }
