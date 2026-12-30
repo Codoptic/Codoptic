@@ -806,7 +806,7 @@ export function convertMermaid(source: string): MermaidResult {
     } else {
       const word = BLOCK_DIAGRAMS.exec(clean)?.[1] ?? clean.slice(0, 20);
       throw new MermaidImportError(
-        `The Mermaid diagram type "${word}" is not supported yet. Supported types are flowchart, graph and sequenceDiagram.`,
+        `The Mermaid diagram type "${word}" is not supported yet. You can import flowchart, graph and sequenceDiagram. To use this one, draw it in the editor, or redraw it as one of those and import that.`,
       );
     }
   }

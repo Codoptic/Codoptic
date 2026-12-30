@@ -148,6 +148,16 @@ describe('openDiagramText: empty and large files', () => {
     expect(errorOf(() => openDiagramText(big, 'big.txt'))).toMatch(/larger than 2 MB/);
   });
 
+  it('gives the same clear message for an unsupported Mermaid kind in a file that is not named as Mermaid', () => {
+    const pie = 'pie title Pets\n"Dogs" : 386\n"Cats" : 85';
+    for (const [text, name] of [[pie, 'pets.txt'], [pie, 'pets'], ['```mermaid\npie title Pets\n```', 'notes.md']] as const) {
+      const message = errorOf(() => openDiagramText(text, name));
+      expect(message).toContain('"pie" is not supported yet');
+      expect(message).toContain('flowchart, graph and sequenceDiagram');
+      expect(message).toContain('draw it in the editor');
+    }
+  });
+
   it('throws an OpenFileError type for user-facing problems', () => {
     expect(() => openDiagramText('', 'empty.txt')).toThrow(OpenFileError);
   });

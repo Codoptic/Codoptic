@@ -2,6 +2,15 @@ import { describe, it, expect } from 'vitest';
 import { compile } from '../../dsl/compiler';
 import { convertMermaid, dslName, dslQuote, labelText, MermaidImportError, splitStatements } from '../mermaid';
 
+const errorOf = (fn: () => unknown): string => {
+  try {
+    fn();
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+  return 'no error';
+};
+
 /** The converted DSL must pass the app's own compiler: no error diagnostics. */
 function errorsOf(dsl: string): string[] {
   return compile(dsl)
@@ -130,6 +139,11 @@ describe('convertMermaid: flowchart', () => {
   it('gives an error for a diagram type it does not support', () => {
     expect(() => convertMermaid('pie title Pets\n"Dogs" : 386')).toThrow(MermaidImportError);
     expect(() => convertMermaid('pie title Pets')).toThrow(/"pie" is not supported/);
+  });
+
+  it('says what can be imported and what to do instead, when the diagram type is not supported', () => {
+    const message = errorOf(() => convertMermaid('classDiagram\nA <|-- B'));
+    expect(message).toBe('The Mermaid diagram type "classDiagram" is not supported yet. You can import flowchart, graph and sequenceDiagram. To use this one, draw it in the editor, or redraw it as one of those and import that.');
   });
 
   it('gives an error for empty input and for a header with nothing to draw', () => {

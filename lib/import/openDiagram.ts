@@ -27,6 +27,9 @@ export type OpenedDiagram =
 // The whole header, so a diagram whose first node is called `graph` or `flowchart` still opens as this language.
 const MERMAID_HEADER = /^(?:(?:flowchart|graph)(?:\s+(?:TB|TD|BT|RL|LR))?\s*(?:;.*)?|sequenceDiagram\b.*)$/;
 const MERMAID_FENCE = /```mermaid[^\n]*\n([\s\S]*?)```/g;
+// Other Mermaid diagram types. They are not imported, but a file of one is still read as Mermaid, so the person gets the reason
+// rather than a list of DSL errors.
+const MERMAID_OTHER_HEADER = /^(?:pie|classDiagram|stateDiagram(?:-v2)?|erDiagram|gantt|journey|gitGraph|mindmap|timeline|quadrantChart|requirementDiagram|C4\w*|sankey-beta|xychart-beta|block-beta|packet-beta|kanban|architecture-beta)(?=$|[\s;:])/;
 
 function fromMermaidIssues(issues: MermaidIssue[], lineOffset: number): OpenNotice[] {
   return issues.map((issue) => ({
@@ -111,7 +114,7 @@ export function openDiagramText(text: string, fileName: string): OpenedDiagram {
   }
 
   const firstLine = normalised.split('\n').find((l) => l.trim() !== '') ?? '';
-  if (lower.endsWith('.mmd') || lower.endsWith('.mermaid') || MERMAID_HEADER.test(firstLine.trim())) {
+  if (lower.endsWith('.mmd') || lower.endsWith('.mermaid') || MERMAID_HEADER.test(firstLine.trim()) || MERMAID_OTHER_HEADER.test(firstLine.trim())) {
     return openMermaidText(normalised, 0);
   }
 
