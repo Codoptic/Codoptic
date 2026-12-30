@@ -14,7 +14,7 @@ import { useStore } from 'zustand';
 import { useShortcutLabel } from './useShortcutLabel';
 import { Undo2, Redo2, Maximize2, ZoomIn, ZoomOut, X } from 'lucide-react';
 import { IconButton } from '@/components/ui';
-import { FIT_PAD, MAX_SCALE, MIN_SCALE, fitViewport, keepCentre, unionBox, zoomAbout, type Box } from './canvasView';
+import { FIT_PAD, MAX_SCALE, MIN_SCALE, fitViewport, keepCentre, openingViewport, unionBox, zoomAbout, type Box } from './canvasView';
 import { beginHistoryGesture, endHistoryGesture, flushDraftSave, stepHistory, useDiagramStore } from '@/lib/state/store';
 import { compile } from '@/lib/dsl/compiler';
 import { runLayout } from '@/lib/layout/strategies';
@@ -384,6 +384,20 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
     fitRef.current = fitView;
   });
 
+  /** A document's first view: its first group at a readable size. The Fit button still shows the whole picture. */
+  const openView = useCallback(() => {
+    if (!frame || !wrapperRef.current) return;
+    const w = wrapperRef.current.clientWidth;
+    const h = wrapperRef.current.clientHeight;
+    if (w === 0 || h === 0) return;
+    const firstGroup = layoutRef.current?.groups.values().next().value ?? null;
+    setViewport(openingViewport(frame, { w, h }, firstGroup));
+  }, [frame]);
+  const openRef = useRef(openView);
+  useEffect(() => {
+    openRef.current = openView;
+  });
+
   // Opening a document frames it. After that the view is the reader's: once they pan or zoom, an edit leaves it alone.
   const documentKey = useDiagramStore((s) => `${s.activeProjectId ?? ''}\u0000${s.activeLayer}`);
   const viewMoved = useRef(false);
@@ -392,7 +406,7 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
   useEffect(() => {
     if (!scene) return;
     const frameId = requestAnimationFrame(() => {
-      if (!viewMoved.current) fitRef.current();
+      if (!viewMoved.current) openRef.current();
     });
     return () => cancelAnimationFrame(frameId);
     // eslint-disable-next-line react-hooks/exhaustive-deps

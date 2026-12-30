@@ -246,6 +246,28 @@ describe('AgentPanel', () => {
     expect(onOpenDiffFile).toHaveBeenCalledWith('src/example.ts');
   });
 
+  it('leaves Keep and Undo to the Keep these changes card while that card is on screen, and keeps the file diff', () => {
+    const unifiedDiff = '@@ -1 +1 @@\n-a\n+b';
+    const pendingDiffs = [
+      {
+        diffId: 'd1',
+        filePath: 'src/example.ts',
+        oldContent: 'a',
+        newContent: 'b',
+        unifiedDiff,
+        hunks: splitUnifiedDiffIntoHunks(unifiedDiff, 'a', 'b'),
+        hunkStatus: {},
+      },
+    ];
+    const diffConfirmation = { files: [{ path: 'src/example.ts' }], unifiedDiff } as unknown as React.ComponentProps<typeof AgentPanel>['diffConfirmation'];
+    const { container } = renderPanel(vi.fn(), { pendingDiffs, executionPolicy: 'manual' as CodeSpaceExecutionPolicy, diffConfirmation, onDiffDecision: vi.fn() });
+    expect(container.textContent).toContain('Keep these changes?');
+    expect(container.textContent).toContain('example.ts');
+    expect(container.querySelector('button[aria-label="Keep the change to example.ts"]')).toBeNull();
+    expect(container.querySelector('button[aria-label="Undo the change to example.ts"]')).toBeNull();
+    expect(container.textContent).toContain('Show the change');
+  });
+
   it('renders pending changes inline with patch counts and review controls', () => {
     const unifiedDiff = '@@ -1 +1 @@\n-a\n+b';
     const pendingDiffs = [
