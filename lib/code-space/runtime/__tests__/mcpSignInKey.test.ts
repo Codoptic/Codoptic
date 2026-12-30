@@ -77,3 +77,15 @@ describe('sign-in keys for a person-list server', () => {
     expect((await store.read('secret:docs')).secret).toBe('kept-value');
   });
 });
+
+describe('the sign-in the Plugins page reads', () => {
+  it('finds a folder sign-in for the same address when there is no person-wide one, and reads nothing else', async () => {
+    const { signInKeyOf } = await import('../mcp/signInKey');
+    const spec = personal();
+    expect(await signInKeyOf(store, spec)).toBe(personSignInKey('docs'));
+    await store.update(tokenKey(rootA, 'docs'), { tokens: { access_token: 'x', token_type: 'Bearer' }, serverUrl: url });
+    expect(await signInKeyOf(store, spec)).toBe(tokenKey(rootA, 'docs'));
+    await store.update(tokenKey(rootB, 'docs'), { tokens: { access_token: 'y', token_type: 'Bearer' }, serverUrl: 'https://other.example.test/mcp' });
+    expect(await signInKeyOf(store, spec)).toBe(tokenKey(rootA, 'docs'));
+  });
+});

@@ -101,7 +101,7 @@ async function setState(ctx: PluginContext, id: string, state: AppState, says?: 
  * Records a listing: the tools with their kinds and pins; the first listing after Connect is what the person approved, so it is pinned.
  * A later difference is not accepted here: it asks until the person sees it on the page (permission).
  */
-async function recordListing(ctx: PluginContext, spec: McpServerSpec, result: ListResult, signInSaysText?: string): Promise<void> {
+async function recordListing(ctx: PluginContext, spec: McpServerSpec, result: ListResult, options: { hadSignIn: boolean; signInSaysText?: string }): Promise<void> {
   const id = spec.name;
   const fingerprint = mcpServerFingerprint(spec);
   if (result.ok) {
@@ -124,12 +124,11 @@ async function recordListing(ctx: PluginContext, spec: McpServerSpec, result: Li
     }, ctx.paths.stateFile);
     return;
   }
-  const store = storeOf(ctx);
   const prior = (await readState(ctx.paths.stateFile)).apps[id];
   const kept = { tools: prior?.tools ?? [], rejected: prior?.rejected ?? 0, checkedAt: clockOf(ctx) };
   if (result.signIn) {
-    const signedIn = Boolean((await store.read(await signInKeyOf(store, spec))).tokens);
-    const says = signInSaysText ?? (signedIn ? 'Your sign-in has ended. Press Reconnect.' : 'Not signed in yet. Press Reconnect.');
+    const signedIn = options.hadSignIn;
+    const says = options.signInSaysText ?? (signedIn ? 'Your sign-in has ended. Press Reconnect.' : 'Not signed in yet. Press Reconnect.');
     await updateState((state) => {
       state.apps[id] = { ...kept, state: signedIn ? 'expired' : 'failed', says };
     }, ctx.paths.stateFile);
@@ -140,10 +139,22 @@ async function recordListing(ctx: PluginContext, spec: McpServerSpec, result: Li
   }, ctx.paths.stateFile);
 }
 
+/**
+ * Lists the app once. Whether a sign-in was stored is read before the listing: a server that refuses a dead sign-in also clears it,
+ * so the answer after the listing cannot tell an expired sign-in from one that was never made.
+ */
+async function listOnce(ctx: PluginContext, spec: McpServerSpec): Promise<{ result: ListResult; hadSignIn: boolean }> {
+  const store = storeOf(ctx);
+  const hadSignIn = spec.transport === 'http' && Boolean((await store.read(await signInKeyOf(store, spec))).tokens);
+  const result = await listApp(spec, { store, ...(ctx.fetch ? { fetch: ctx.fetch } : {}) });
+  return { result, hadSignIn };
+}
+
 /** Lists the app now and records what it said. */
 async function checkNow(ctx: PluginContext, spec: McpServerSpec): Promise<void> {
-  const result = await listApp(spec, { store: storeOf(ctx), ...(ctx.fetch ? { fetch: ctx.fetch } : {}) });
-  await recordListing(ctx, spec, result, spec.transport === 'http' && catalogueApp(spec.name)?.signIn === 'key' ? 'The key was refused. Press Reconnect after you enter a new one.' : undefined);
+  const { result, hadSignIn } = await listOnce(ctx, spec);
+  const keyRefused = spec.transport === 'http' && catalogueApp(spec.name)?.signIn === 'key' ? 'The key was refused. Press Reconnect after you enter a new one.' : undefined;
+  await recordListing(ctx, spec, result, { hadSignIn, ...(keyRefused ? { signInSaysText: keyRefused } : {}) });
 }
 
 async function approve(spec: McpServerSpec): Promise<void> {
@@ -192,9 +203,9 @@ async function settleSignIn(ctx: PluginContext, id: string, outcome: SignInOutco
 /** Connects a saved app: a browser sign-in when the app needs one, otherwise a listing. */
 async function connectSaved(ctx: PluginContext, spec: McpServerSpec, signIn: boolean): Promise<PluginAnswer> {
   if (signIn && spec.transport === 'http') return startSignIn(ctx, spec);
-  const result = await listApp(spec, { store: storeOf(ctx), ...(ctx.fetch ? { fetch: ctx.fetch } : {}) });
+  const { result, hadSignIn } = await listOnce(ctx, spec);
   if (!result.ok && result.signIn && spec.transport === 'http') return startSignIn(ctx, spec);
-  await recordListing(ctx, spec, result);
+  await recordListing(ctx, spec, result, { hadSignIn });
   return answer(ctx);
 }
 

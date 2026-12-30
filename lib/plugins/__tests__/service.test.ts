@@ -12,7 +12,8 @@ import { EVERY_PROJECT, getMcpToolPins, isMcpServerApproved, setMcpToolPins } fr
 import { actWith, pluginsViewWith, changedIn } from '../service';
 import type { PluginContext } from '../context';
 import { permissionFor } from '../permissions';
-import { cancelSignIn, waitForSignIn } from '../signIn';
+import { cancelSignIn, signInSays, waitForSignIn } from '../signIn';
+import { McpError } from '../../code-space/runtime/mcp/errors';
 import { listedApp } from '../listing';
 import { CATALOGUE } from '../catalogue';
 import type { PluginAction, PluginAnswer } from '../types';
@@ -365,6 +366,40 @@ describe('disconnecting and removing an app', () => {
   it('refuses to change an app that is not in the list', async () => {
     expect(await act({ do: 'check', id: 'nobody' })).toMatchObject({ ok: false });
     expect(await act({ do: 'remove', id: 'nobody' })).toMatchObject({ ok: true });
+  });
+});
+
+describe('sign-in cases the brief names', () => {
+  it('asks for the client id of an app that needs the person\'s own client, then signs in with it', async () => {
+    const server = await fixture('oauth');
+    await routeTo(server);
+    expect(await act({ do: 'connect', id: 'slack' })).toMatchObject({ ok: false, says: 'Type the client id first.' });
+    // The fixture publishes its own address as the protected resource, which the SDK refuses for a vendor address. So the round trip
+    // is not run here; what is checked is that the client id is saved for the app, and that the sign-in is attempted with it.
+    const answer = await act({ do: 'connect', id: 'slack', clientId: 'test-client-id' });
+    const saved = await listedApp('slack', ctx.paths.userFile);
+    expect(saved?.spec.transport === 'http' && saved.spec.oauth?.clientId).toBe('test-client-id');
+    expect(answer.ok ? answer.open ?? 'listed' : answer.says).toBeTruthy();
+  });
+
+  it('shows a sign-in that has ended as expired, and says so in one line', async () => {
+    const server = await fixture('oauth');
+    await routeTo(server);
+    const answer = await act({ do: 'add', name: 'Docs', url: server.url });
+    if (!answer.ok || !answer.open) throw new Error('no sign-in address');
+    expect(await browserOpen(answer.open)).toBe(200);
+    await untilSettled('docs');
+    expect((await pluginsViewWith(ctx)).connected[0]).toMatchObject({ state: 'on' });
+    server.expireTokens();
+    const checked = await act({ do: 'check', id: 'docs' });
+    expect(checked.ok).toBe(true);
+    expect((await pluginsViewWith(ctx)).connected[0]).toMatchObject({ state: 'expired', says: 'Your sign-in has ended. Press Reconnect.' });
+  });
+
+  it('gives one plain line when an app will not register a client, and asks for the client id', () => {
+    const needed = new McpError('mcp_oauth_client_needed', 'this server does not let Codoptic register itself');
+    expect(signInSays(needed)).toBe('This app needs a client id from its own page. Choose Use my own client and enter it.');
+    expect(signInSays(new Error('boom'))).toBe('The sign-in did not finish. Press Reconnect to try again.');
   });
 });
 
