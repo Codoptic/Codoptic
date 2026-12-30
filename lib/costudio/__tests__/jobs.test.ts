@@ -125,8 +125,10 @@ describe('still jobs', () => {
     const { project, shotIds } = await filmWithShots(2);
     const hold = gate();
     let signalSeen = false;
+    let makerStarted = false;
     const queue = new JobQueue(
       env(async (signal) => {
+        makerStarted = true;
         signal.addEventListener('abort', () => (signalSeen = true));
         await hold.promise;
         return { ok: true, bytes: png, by: 'test:fake' };
@@ -136,7 +138,7 @@ describe('still jobs', () => {
     const running = await queue.enqueue('still', project.id, { shot: shotIds[0], by: 'person' });
     const waiting = await queue.enqueue('still', project.id, { shot: shotIds[1], by: 'person' });
     if (!('id' in running) || !('id' in waiting)) throw new Error('enqueue failed');
-    await waitFor(async () => (await queue.get(running.id))?.state === 'running');
+    await waitFor(() => makerStarted);
     await queue.stop(waiting.id);
     await queue.stop(running.id);
     expect((await queue.get(waiting.id))!.state).toBe('stopped');

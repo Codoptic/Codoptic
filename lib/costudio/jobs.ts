@@ -218,6 +218,7 @@ export class JobQueue {
     if (!shot) return { ok: false, says: 'The shot is gone.' };
     const format = job.format ?? '16:9';
     await ctx.says('Making the picture.', 0.5);
+    if (ctx.signal.aborted) return { ok: false, says: 'Stopped.' };
     const made = await this.env.still(ctx.signal, { project, shot, format });
     if (!made.ok) return { ok: false, says: made.says };
     if (ctx.signal.aborted) return { ok: false, says: 'Stopped.' };
