@@ -1,0 +1,119 @@
+/**
+ * What is kept on this Mac for a tidy-up: the plan the person said yes to, and a journal of each step written before the step
+ * happens. The journal is append-only lines, so a crash leaves a readable trail that a later run can finish or undo.
+ * Everything is under the Codoptic state folder (CODOPTIC_STATE_DIR moves it for tests).
+ */
+import { randomBytes } from 'node:crypto';
+import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import type { Plan } from './plan';
+
+export type RunStatus = 'applying' | 'applied' | 'partly-undone' | 'undone';
+
+export interface RunMeta {
+  runId: string;
+  planId: string;
+  root: string;
+  status: RunStatus;
+  startedAt: number;
+  /** Set when the run has finished applying. Undo counts its days from here. */
+  appliedAt?: number;
+}
+
+export type JournalEntry =
+  | { t: 'intent'; i: number; from: string; to: string; size: number; mtimeMs: number; made: string[] }
+  | { t: 'done'; i: number }
+  | { t: 'skip'; i: number; name: string; why: string }
+  | { t: 'undone'; i: number };
+
+export function tidyDir(): string {
+  return path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic'), 'tic', 'tidy');
+}
+
+const PLAN_ID = /^[0-9a-f]{8}$/;
+const RUN_ID = /^[0-9]{15}-[0-9a-f]{6}$/;
+const plansDir = () => path.join(tidyDir(), 'plans');
+const runsDir = () => path.join(tidyDir(), 'runs');
+
+export const newPlanId = (): string => randomBytes(4).toString('hex');
+export const newRunId = (now: number): string => `${String(now).padStart(15, '0')}-${randomBytes(3).toString('hex')}`;
+
+async function ensure(dir: string): Promise<void> {
+  await mkdir(dir, { recursive: true });
+}
+
+/** Writes a file all at once: a temporary name first, then a rename, so a crash never leaves half a file. */
+async function writeWhole(file: string, content: string): Promise<void> {
+  await ensure(path.dirname(file));
+  const temp = `${file}.${randomBytes(3).toString('hex')}.tmp`;
+  await writeFile(temp, content);
+  await rename(temp, file);
+}
+
+export async function savePlan(plan: Plan): Promise<void> {
+  if (!PLAN_ID.test(plan.id)) throw new Error('The plan has no valid id.');
+  await writeWhole(path.join(plansDir(), `${plan.id}.json`), JSON.stringify(plan));
+}
+
+export async function loadPlan(id: string): Promise<Plan | undefined> {
+  if (!PLAN_ID.test(id)) return undefined;
+  const text = await readFile(path.join(plansDir(), `${id}.json`), 'utf8').catch(() => undefined);
+  return text === undefined ? undefined : (JSON.parse(text) as Plan);
+}
+
+/** The run that applied a plan, when one has. A plan is applied once; an interrupted run is finished, not started again. */
+export async function runOfPlan(planId: string): Promise<string | undefined> {
+  if (!PLAN_ID.test(planId)) return undefined;
+  return readFile(path.join(plansDir(), `${planId}.run`), 'utf8').then((text) => text.trim(), () => undefined);
+}
+
+export async function linkPlanToRun(planId: string, runId: string): Promise<void> {
+  await writeWhole(path.join(plansDir(), `${planId}.run`), runId);
+}
+
+export async function writeMeta(meta: RunMeta): Promise<void> {
+  if (!RUN_ID.test(meta.runId)) throw new Error('The run has no valid id.');
+  await writeWhole(path.join(runsDir(), `${meta.runId}.meta.json`), JSON.stringify(meta));
+}
+
+export async function readMeta(runId: string): Promise<RunMeta | undefined> {
+  if (!RUN_ID.test(runId)) return undefined;
+  const text = await readFile(path.join(runsDir(), `${runId}.meta.json`), 'utf8').catch(() => undefined);
+  return text === undefined ? undefined : (JSON.parse(text) as RunMeta);
+}
+
+export async function appendEntry(runId: string, entry: JournalEntry): Promise<void> {
+  await ensure(runsDir());
+  await appendFile(path.join(runsDir(), `${runId}.jsonl`), `${JSON.stringify(entry)}\n`);
+}
+
+export async function readEntries(runId: string): Promise<JournalEntry[]> {
+  const text = await readFile(path.join(runsDir(), `${runId}.jsonl`), 'utf8').catch(() => '');
+  const entries: JournalEntry[] = [];
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      entries.push(JSON.parse(line) as JournalEntry);
+    } catch {
+      // A line cut short by a crash is the one step that did not get written: it is ignored, and its file is checked as it is.
+    }
+  }
+  return entries;
+}
+
+/** The run most recently started, which is what "undo that" means when no run is named. */
+export async function setLastRun(runId: string): Promise<void> {
+  await writeWhole(path.join(tidyDir(), 'last.json'), JSON.stringify({ runId }));
+}
+
+export async function lastRunId(): Promise<string | undefined> {
+  const text = await readFile(path.join(tidyDir(), 'last.json'), 'utf8').catch(() => undefined);
+  if (text === undefined) return undefined;
+  try {
+    const { runId } = JSON.parse(text) as { runId?: unknown };
+    return typeof runId === 'string' && RUN_ID.test(runId) ? runId : undefined;
+  } catch {
+    return undefined;
+  }
+}
