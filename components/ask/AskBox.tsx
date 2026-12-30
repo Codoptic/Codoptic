@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useReducer, useRef, useState } from 'react';
-import { buildSend, initialState, reduce, type AskFolder, type AskState } from '@/lib/ask-key/askState';
+import { buildSend, initialState, reduce, sentLink, type AskFolder, type AskState } from '@/lib/ask-key/askState';
 
 /** The ask box page: one text box, Tic or Code, Return sends. Loaded in the small floating box and in a browser tab. */
 interface Project { id: string; name: string; rootPath: string }
@@ -37,9 +37,8 @@ export function AskBox() {
       const message = typeof answer?.error === 'string' ? answer.error : answer?.error?.message;
       return void dispatch({ type: 'failed', reason: 'refused', message });
     }
-    // Tic answers at once. A Code run streams, so the page reads only until the run has started, and lets the rest go on.
-    if (state.mode === 'code') await response.body?.cancel().catch(() => undefined);
-    dispatch({ type: 'sent', link: state.mode === 'tic' ? '/tic' : '/code-space' });
+    // Tic answers at once. A Code run is started on the server and goes on by itself, so the page does not hold the answer.
+    dispatch({ type: 'sent', link: sentLink({ mode: state.mode, sessionId: sessionId.current, tic }) });
   };
 
   return (

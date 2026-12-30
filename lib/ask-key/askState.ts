@@ -57,16 +57,16 @@ export function buildSend(input: { mode: AskMode; text: string; tic?: string; fo
     return { url: '/api/tic', method: 'POST', body: { do: 'say', tic: input.tic, text } };
   }
   if (!input.folder) throw new Error('Choose a folder first.');
+  // The same route the phone and the MCP use: the run goes on after the box lets go, and shows in Code Space's list.
   return {
-    url: '/api/code-space/agent',
+    url: '/api/code-space/runs/start',
     method: 'POST',
-    body: {
-      sessionId: input.sessionId ?? 'ask-box',
-      projectRoot: input.folder.root,
-      projectName: input.folder.name,
-      messages: [{ role: 'user', content: text }],
-      openTabs: [],
-      mode: 'code',
-    },
+    body: { projectRoot: input.folder.root, prompt: text, mode: 'code', ...(input.sessionId ? { sessionId: input.sessionId } : {}) },
   };
+}
+
+/** The address behind "Open the full conversation": the Code conversation the run wrote into, or the Tic that heard the words. */
+export function sentLink(input: { mode: AskMode; sessionId?: string; tic?: string }): string {
+  if (input.mode === 'code') return `/code-space?session=${encodeURIComponent(input.sessionId ?? '')}`;
+  return input.tic ? `/tic?tic=${encodeURIComponent(input.tic)}` : '/tic';
 }

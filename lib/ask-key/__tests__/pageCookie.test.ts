@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 // fetch's Request drops the Host header, which a real server always sends, so the headers are set on the request directly.
-function request(url: string, headers: Record<string, string>, init: RequestInit = {}): NextRequest {
+function request(url: string, headers: Record<string, string>, init: ConstructorParameters<typeof NextRequest>[1] = {}): NextRequest {
   const req = new NextRequest(url, init);
   Object.defineProperty(req, 'headers', { value: new Headers(headers) });
   return req;

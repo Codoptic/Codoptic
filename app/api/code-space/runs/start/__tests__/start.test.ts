@@ -35,6 +35,15 @@ describe('POST /api/code-space/runs/start', () => {
     expect(started).toHaveBeenCalledWith(expect.objectContaining({ projectRoot: project, prompt: 'Add a test for the parser', mode: 'code' }));
   });
 
+  it('passes on the conversation a follow-up joins, and refuses an id that is not a plain word', async () => {
+    const response = await post({ ...valid(), sessionId: 'sess_follow_1' });
+    expect(response.status).toBe(201);
+    expect(started).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess_follow_1' }));
+    started.mockClear();
+    expect((await post({ ...valid(), sessionId: 'has a space and ../' })).status).toBe(400);
+    expect(started).not.toHaveBeenCalled();
+  });
+
   it('refuses an autonomy or an unknown setting from the caller, rather than silently ignoring it', async () => {
     for (const extra of [{ autonomy: 'full_access_local' }, { scaleProfile: 'full_access_local' }, { apiKey: 'sk-x' }]) {
       const response = await post({ ...valid(), ...extra });

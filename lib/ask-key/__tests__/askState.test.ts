@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildSend, initialState, reduce, type AskState } from '../askState';
+import { buildSend, initialState, reduce, sentLink, type AskState } from '../askState';
 
 describe('the ask page states', () => {
   it('starts idle on Tic, with nothing sent', () => {
@@ -45,12 +45,21 @@ describe('the send path', () => {
 
   it('starts a Code run in the chosen folder and not in any other', () => {
     const send = buildSend({ mode: 'code', text: 'fix tests', folder: { id: 'p1', name: 'app', root: '/work/app' }, sessionId: 'sess_1' });
-    expect(send.url).toBe('/api/code-space/agent');
-    expect(send.body).toMatchObject({ projectRoot: '/work/app', projectName: 'app', sessionId: 'sess_1', mode: 'code', messages: [{ role: 'user', content: 'fix tests' }] });
+    // The same route the phone and the MCP use, so the run goes on after the box lets go and shows in Code Space.
+    expect(send.url).toBe('/api/code-space/runs/start');
+    expect(send.body).toEqual({ projectRoot: '/work/app', prompt: 'fix tests', mode: 'code', sessionId: 'sess_1' });
   });
 
   it('refuses a Code send with no folder, and a Tic send with no Tic id', () => {
     expect(() => buildSend({ mode: 'code', text: 'x', folder: null, sessionId: 's' })).toThrow(/folder/);
     expect(() => buildSend({ mode: 'tic', text: 'x', tic: '' })).toThrow(/Tic/);
+  });
+});
+
+describe('the link after a send', () => {
+  it('opens the very conversation a Code send went to, and the Tic that got the words', () => {
+    expect(sentLink({ mode: 'code', sessionId: 'sess_1' })).toBe('/code-space?session=sess_1');
+    expect(sentLink({ mode: 'tic', tic: 'tic_1' })).toBe('/tic?tic=tic_1');
+    expect(sentLink({ mode: 'tic', tic: '' })).toBe('/tic');
   });
 });

@@ -33,6 +33,8 @@ const StartBody = z
     copyFrom: z.string().trim().min(1).max(200).optional(),
     /** Another coding agent on this Mac that does the work. */
     agent: RunAgentSchema.optional(),
+    /** The conversation to write into, so a follow-up joins it. A new one when missing. */
+    sessionId: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/, { message: 'The conversation id is not valid.' }).optional(),
   })
   .strict()
   .refine((value) => !value.agent || value.mode === 'code', { message: 'Another agent works in mode code.', path: ['agent'] })
@@ -59,6 +61,7 @@ export async function POST(req: Request) {
     ownCopy: parsed.data.ownCopy,
     copyFrom: parsed.data.copyFrom,
     agent: parsed.data.agent,
+    sessionId: parsed.data.sessionId,
   });
   // Busy is not a fault: a caller can wait and try again, which a 500 does not tell it. A busy git project can also start
   // its own copy, which the caller is told it may do.
