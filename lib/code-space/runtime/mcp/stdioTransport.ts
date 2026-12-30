@@ -138,13 +138,35 @@ export class StdioProcessTransport implements Transport {
 
   async close(): Promise<void> {
     const child = this.child;
-    if (!child || this.exited) return;
+    if (!child) return;
+    // The server may have exited while helpers it started live on in its group, so the group is signalled even then.
     this.signal('SIGTERM');
-    const deadline = Date.now() + KILL_GRACE_MS;
-    while (!this.exited && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
-    if (!this.exited) this.signal('SIGKILL');
-    for (let waited = 0; !this.exited && waited < 2000; waited += 25) await new Promise((resolve) => setTimeout(resolve, 25));
+    await this.waitForGroup(KILL_GRACE_MS);
+    if (this.groupAlive()) this.signal('SIGKILL');
+    await this.waitForGroup(2000);
     child.stdin?.destroy();
+  }
+
+  /** Waits until the server and its group have gone, or the time is up. */
+  private async waitForGroup(ms: number): Promise<void> {
+    const deadline = Date.now() + ms;
+    while ((!this.exited || this.groupAlive()) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+
+  /**
+   * Whether any process is still in the server's group. The group id is the server's pid: the kernel does not hand that pid to a
+   * new process while the group has members, so a live group here is the server's own.
+   */
+  private groupAlive(): boolean {
+    const pid = this.child?.pid;
+    if (!pid) return false;
+    if (process.platform === 'win32') return !this.exited;
+    try {
+      process.kill(-pid, 0);
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'EPERM';
+    }
   }
 
   private signal(name: NodeJS.Signals): void {

@@ -93,6 +93,17 @@ describe('files a shell command changes', () => {
   });
 });
 
+describe('a command in a folder with many changed paths', () => {
+  // More changed paths than the record holds at once used to record nothing at all, so a real edit to a tracked file was lost.
+  it('still records a tracked edit, and says how many paths are not tracked', async () => {
+    const ctx = makeContext();
+    for (let i = 0; i < 450; i += 1) await writeFile(path.join(tmpDir, `gen-${i}.txt`), 'x\n');
+    const result = await new ToolExecutor().execute(run("printf 'module.exports = 5;\\n' > kept.js"), ctx);
+    expect(ctx.ledger.get('kept.js')?.afterContent).toBe('module.exports = 5;\n');
+    expect(result.content).toMatch(/\d+ changed paths are not tracked/);
+  });
+});
+
 describe('a pipe whose earlier stage fails', () => {
   it('reports every stage exit code, so `npm test | head` cannot pass as a success', async () => {
     const ctx = makeContext();

@@ -15,6 +15,8 @@ export interface BackgroundJob {
   pidStarted?: string;
   /** The server process that started the job. Several servers can share one state folder. */
   serverPid?: number;
+  /** When that server process started, as ps reports it: a pid alone may since belong to another program. */
+  serverStarted?: string;
   command: string;
   /** The run that started the job; a job is listed and stopped by its own run only. */
   runId?: string;
@@ -105,12 +107,27 @@ function isAlive(pid: number): boolean {
   }
 }
 
-/** True when a server that is still running started this job, so it is not ours to keep, mark or stop. */
-function ownedByAnotherServer(record: BackgroundJob): boolean {
-  return record.serverPid !== undefined && record.serverPid !== process.pid && isAlive(record.serverPid);
+const PS_OPTIONS = { env: { ...process.env, LC_ALL: 'C' }, timeout: 2_000 };
+
+/** When a process started, as ps reports it, or null when that cannot be read. */
+function processStarted(pid: number): string | null {
+  try {
+    return String(execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { ...PS_OPTIONS, stdio: ['ignore', 'pipe', 'ignore'] })).trim() || null;
+  } catch {
+    return null;
+  }
 }
 
-const PS_OPTIONS = { env: { ...process.env, LC_ALL: 'C' }, timeout: 2_000 };
+/**
+ * True when a server that is still running started this job, so it is not ours to keep, mark or stop. A pid the dead server had
+ * may now belong to another program (the system reuses pids), so a record that names the server's start time counts only for
+ * that same process.
+ */
+function ownedByAnotherServer(record: BackgroundJob): boolean {
+  if (record.serverPid === undefined || record.serverPid === process.pid || !isAlive(record.serverPid)) return false;
+  if (record.serverStarted === undefined || process.platform === 'win32') return true;
+  return processStarted(record.serverPid) === record.serverStarted;
+}
 
 /** Records the process a job runs in, so a later server can stop it if this one dies first. */
 export function recordJobProcess(jobId: string, pid: number): void {
@@ -208,6 +225,14 @@ export function resetBackgroundJobs(): void {
   jobs.clear();
 }
 
+let ownStart: string | null | undefined;
+/** When this server process started, read once. */
+function ownServerStarted(): string | undefined {
+  if (process.platform === 'win32') return undefined;
+  ownStart ??= processStarted(process.pid);
+  return ownStart ?? undefined;
+}
+
 export function startBackgroundJob(command: string, pid?: number, runId?: string): BackgroundJob {
   const job: BackgroundJob = {
     jobId: `job:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`,
@@ -215,6 +240,7 @@ export function startBackgroundJob(command: string, pid?: number, runId?: string
     command,
     runId,
     serverPid: process.pid,
+    serverStarted: ownServerStarted(),
     startedAt: Date.now(),
     output: '',
     done: false,
