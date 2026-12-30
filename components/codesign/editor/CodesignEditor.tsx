@@ -10,7 +10,10 @@ import { useDesign, type Sync } from '../client/useDesign';
 import { newRequestId } from '../client/planChange';
 import { pageBounds } from '../canvas/visible';
 import { fitRect, MAX_ZOOM, MIN_ZOOM, zoomAt, zoomTo, type View } from '../canvas/viewport';
-import { Canvas } from './Canvas';
+import { Canvas, type Boxes, type ElementSelection } from './Canvas';
+import type { BoxReport } from '@/lib/codesign/preview';
+import { findElement, moveStyle, parentOf } from './elements';
+import { levelUp } from '../canvas/selection';
 import { actionFor, editActionFor, nudgeFor } from './shortcuts';
 import { alignOps, distributeOps, duplicateBoard, nudgeOps, type AlignMode } from '../canvas/arrange';
 
@@ -33,6 +36,10 @@ export function CodesignEditor({ id }: { id: string }) {
   const [selected, setSelected] = useState<string[]>([]);
   const [panHeld, setPanHeld] = useState(false);
   const [fitted, setFitted] = useState(false);
+  const [elSel, setElSel] = useState<ElementSelection | null>(null);
+  const [boxes, setBoxes] = useState<Boxes>({});
+  const [editing, setEditing] = useState<{ board: string; id: string } | null>(null);
+  const onBoxes = useCallback((board: string, b: Record<string, BoxReport>) => setBoxes((prev) => ({ ...prev, [board]: b })), []);
 
   const page = pageId ?? design?.pages[0]?.id ?? null;
   const clipboard = useRef<Board[]>([]);
@@ -50,7 +57,28 @@ export function CodesignEditor({ id }: { id: string }) {
     setSelected(ids);
   };
 
+  const elementsChosen = elSel && design ? (design.boards.find((b) => b.id === elSel.board)?.root ? elSel : null) : null;
+
+  const nudgeElements = (dx: number, dy: number) => {
+    if (!elementsChosen || !design) return;
+    const board = design.boards.find((b) => b.id === elementsChosen.board);
+    if (!board) return;
+    const ops: DesignOp[] = [];
+    for (const id of elementsChosen.ids) {
+      const el = findElement(board.root, id);
+      if (el && !el.locked) ops.push({ op: 'style', board: board.id, id, set: moveStyle(el.style, dx, dy) });
+    }
+    if (ops.length) act(ops, 'Nudged an element');
+  };
+
   const deleteSelected = () => {
+    if (elementsChosen && design) {
+      const board = design.boards.find((b) => b.id === elementsChosen.board);
+      const ops: DesignOp[] = board ? elementsChosen.ids.filter((id) => board.root.id !== id && parentOf(board.root, id)).map((id) => ({ op: 'remove' as const, board: board.id, id })) : [];
+      if (ops.length) act(ops, ops.length === 1 ? 'Deleted an element' : `Deleted ${ops.length} elements`);
+      setElSel(null);
+      return;
+    }
     if (!chosen.length) return;
     act(chosen.map((b) => ({ op: 'board.remove' as const, board: b.id })), chosen.length === 1 ? 'Deleted a board' : `Deleted ${chosen.length} boards`);
     setSelected([]);
@@ -125,13 +153,23 @@ export function CodesignEditor({ id }: { id: string }) {
         else pasteBoards();
         return;
       }
-      if (nudge && chosen.length) {
+      if (nudge && (chosen.length || elementsChosen)) {
         e.preventDefault();
-        nudgeSelected(nudge.dx, nudge.dy);
+        if (elementsChosen) nudgeElements(nudge.dx, nudge.dy);
+        else nudgeSelected(nudge.dx, nudge.dy);
         return;
       }
       if (e.key === 'Escape' && !inField) {
-        setSelected([]);
+        if (elSel && design) {
+          const board = design.boards.find((b) => b.id === elSel.board);
+          const first = elSel.ids[0];
+          const up = board && first ? levelUp(board.root, first) : null;
+          if (up && board && up !== board.root.id) setElSel({ board: board.id, ids: [up] });
+          else {
+            setElSel(null);
+            if (board) setSelected([board.id]);
+          }
+        } else setSelected([]);
         return;
       }
       const action = actionFor(keyInput);
@@ -166,7 +204,7 @@ export function CodesignEditor({ id }: { id: string }) {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
     };
-  }, [fit, redo, size, undo, chosen, panHeld]);
+  }, [fit, redo, size, undo, chosen, panHeld, elSel, design]);
 
   if (sync === 'missing') {
     return (
@@ -256,11 +294,17 @@ export function CodesignEditor({ id }: { id: string }) {
         pageId={page}
         view={view}
         onView={setView}
-        selected={selected}
-        onSelect={(ids, shift) => setSelected((cur) => (shift ? [...cur.filter((i) => !ids.includes(i)), ...ids.filter((i) => !cur.includes(i))] : ids))}
+        boardSel={selected}
+        onBoardSel={(ids, shift) => setSelected((cur) => (shift ? [...cur.filter((i) => !ids.includes(i)), ...ids.filter((i) => !cur.includes(i))] : ids))}
+        elSel={elSel}
+        onElSel={setElSel}
+        boxes={boxes}
+        onBoxes={onBoxes}
         onAct={(ops: DesignOp[], label) => act(ops, label)}
         panHeld={panHeld}
         onSize={onSize}
+        editing={editing}
+        onEditing={setEditing}
       />
       <footer className="flex items-center justify-between border-t border-ink-800 px-3 py-1 text-xs text-ink-400">
         <span role="status">{SYNC_TEXT[sync]}</span>

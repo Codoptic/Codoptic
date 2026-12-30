@@ -1,57 +1,70 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import type { Board, CanvasNote, Design, DesignOp } from '@/lib/codesign/types';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import type { Board, CanvasNote, Design, DesignElement, DesignOp } from '@/lib/codesign/types';
+import type { BoxReport } from '@/lib/codesign/preview';
 import { boardSrcdoc } from '../canvas/boardSrcdoc';
-import { resizeOps } from '../canvas/arrange';
 import { boardScreenRect, pageBounds, visibleBoards } from '../canvas/visible';
 import { gapsTo, snapMove, type Gap, type Guide } from '../canvas/snap';
 import { panBy, worldToScreen, wheelToView, type View } from '../canvas/viewport';
+import { openFrameLink, type FrameLink } from './framePort';
+import { findElement, isTextual, moveStyle, parentOf, reorderIndex, resizeStyle, textOf } from './elements';
+import { TextEditor } from './TextEditor';
 
 const MARGIN = 240;
 const SNAP_PX = 6;
+
+export type Boxes = Record<string, Record<string, BoxReport>>;
+export interface ElementSelection { board: string; ids: string[] }
 
 interface Props {
   design: Design;
   pageId: string;
   view: View;
   onView: (view: View) => void;
-  selected: string[];
-  onSelect: (ids: string[], shift: boolean) => void;
+  boardSel: string[];
+  onBoardSel: (ids: string[], shift: boolean) => void;
+  elSel: ElementSelection | null;
+  onElSel: (sel: ElementSelection | null) => void;
+  boxes: Boxes;
+  onBoxes: (board: string, boxes: Record<string, BoxReport>) => void;
   onAct: (ops: DesignOp[], label: string) => void;
   panHeld: boolean;
   onSize: (size: { w: number; h: number }) => void;
+  editing: { board: string; id: string } | null;
+  onEditing: (edit: { board: string; id: string } | null) => void;
 }
 
+/** A pointer press that is still being decided: the board, and where it started. */
 type Drag =
   | { kind: 'pan'; x: number; y: number; view: View }
-  | { kind: 'move'; x: number; y: number; zoom: number; ids: string[] }
-  | { kind: 'resize'; id: string; x: number; y: number; zoom: number };
+  | { kind: 'boards'; x: number; y: number; zoom: number; ids: string[] }
+  | { kind: 'elements'; x: number; y: number; zoom: number; board: string; ids: string[]; start: Record<string, BoxReport>; layout: boolean }
+  | { kind: 'resize'; x: number; y: number; zoom: number; board: string; id: string; start: BoxReport };
 
-/** What a drag shows while it runs: the offset, the size change, and the snapping guides and distances. */
-interface Live {
-  dx: number;
-  dy: number;
-  dw: number;
-  dh: number;
-  guides: Guide[];
-  gaps: Gap[];
-}
-
+interface Live { dx: number; dy: number; dw: number; dh: number; guides: Guide[]; gaps: Gap[] }
 const NO_LIVE: Live = { dx: 0, dy: 0, dw: 0, dh: 0, guides: [], gaps: [] };
 
 /**
- * The endless canvas. Boards are sandboxed frames with pointer events off, so every click and drag comes to the host, which
- * draws the selection, the snapping guides and the distances. Boards outside the window are not mounted at all.
+ * The endless canvas. Each board is a sandboxed frame with pointer events off; a press on its overlay asks the frame which
+ * element is under the pointer. Moves are sent live to the frame and saved as one step on release. Boards outside the window
+ * are not mounted.
  */
-export function Canvas({ design, pageId, view, onView, selected, onSelect, onAct, panHeld, onSize }: Props) {
+export function Canvas(props: Props) {
+  const { design, pageId, view, onView, boardSel, onBoardSel, elSel, onElSel, boxes, onBoxes, onAct, panHeld, onSize, editing, onEditing } = props;
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
   const [live, setLive] = useState<Live | null>(null);
-  // Kept in state, not read from the ref, so what is drawn follows the drag as it runs.
   const [active, setActive] = useState<Drag | null>(null);
   const drag = useRef<Drag | null>(null);
   const liveRef = useRef<Live | null>(null);
+  const links = useRef(new Map<string, FrameLink>());
+  const frameEls = useRef(new Map<string, HTMLIFrameElement>());
+  const pressed = useRef(0);
+  const onBoxesRef = useRef(onBoxes);
+  useEffect(() => {
+    onBoxesRef.current = onBoxes;
+  }, [onBoxes]);
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -68,7 +81,6 @@ export function Canvas({ design, pageId, view, onView, selected, onSelect, onAct
     return () => observer.disconnect();
   }, [onSize]);
 
-  // Wheel and pinch need passive false so the page itself does not scroll or zoom.
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -81,11 +93,50 @@ export function Canvas({ design, pageId, view, onView, selected, onSelect, onAct
     return () => el.removeEventListener('wheel', wheel);
   }, [view, onView]);
 
+  // Each mounted frame gets one port. A frame that unmounts (it scrolled out of view) loses its port; one that comes back gets a new one.
+  useEffect(() => {
+    const root = box.current;
+    if (!root) return;
+    const present = new Set<string>();
+    root.querySelectorAll<HTMLIFrameElement>('iframe[data-frame]').forEach((el) => {
+      const id = el.dataset.frame!;
+      present.add(id);
+      if (frameEls.current.get(id) === el) return;
+      links.current.get(id)?.dispose();
+      frameEls.current.set(id, el);
+      links.current.set(id, openFrameLink(el, (m) => {
+        if (m.type === 'boxes') onBoxesRef.current(m.board, m.boxes);
+      }));
+    });
+    for (const id of [...links.current.keys()]) {
+      if (!present.has(id)) {
+        links.current.get(id)?.dispose();
+        links.current.delete(id);
+        frameEls.current.delete(id);
+      }
+    }
+  });
+
+  useEffect(() => {
+    const map = links.current;
+    return () => {
+      for (const link of map.values()) link.dispose();
+      map.clear();
+    };
+  }, []);
+
+  /** The board's document, rebuilt only when the board or its tokens change, so its frame is not reloaded for other edits. */
+  // Rebuilt only when the design changes, not during a drag, so a frame is reloaded only when its board really changed.
+  const docs = useMemo(() => new Map(design.boards.map((b) => [b.id, boardSrcdoc(design, b.id)])), [design]);
+  const docOf = (board: Board) => docs.get(board.id) ?? '';
+
   const boards = design.boards.filter((b) => b.page === pageId);
   const shown = visibleBoards(boards, view, size, MARGIN);
   const notes = design.notes.filter((n) => n.page === pageId);
-  const chosen = boards.filter((b) => selected.includes(b.id));
-  const single = chosen.length === 1 && !chosen[0]!.locked ? chosen[0]! : null;
+  const chosen = boards.filter((b) => boardSel.includes(b.id));
+  const singleBoard = chosen.length === 1 && !chosen[0]!.locked && !elSel ? chosen[0]! : null;
+  const elBoard = elSel ? boards.find((b) => b.id === elSel.board) ?? null : null;
+  const singleEl = elBoard && elSel && elSel.ids.length === 1 ? elSel.ids[0]! : null;
 
   const startPan = (e: ReactPointerEvent) => {
     drag.current = { kind: 'pan', x: e.clientX, y: e.clientY, view };
@@ -94,31 +145,76 @@ export function Canvas({ design, pageId, view, onView, selected, onSelect, onAct
 
   const onBackground = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button === 1 || panHeld || e.button === 0) {
-      if (e.button === 0 && !panHeld) onSelect([], false);
+      if (e.button === 0 && !panHeld) {
+        onBoardSel([], false);
+        onElSel(null);
+      }
       startPan(e);
     }
   };
 
-  const onBoardDown = (e: ReactPointerEvent, board: Board) => {
+  /** A press on a board: ask the frame what is under the pointer, then select it and start the matching drag. */
+  const onBoardDown = (e: ReactPointerEvent<HTMLDivElement>, board: Board) => {
     if (e.button !== 0 || panHeld) return;
     e.stopPropagation();
-    onSelect([board.id], e.shiftKey);
-    if (board.locked) return;
-    // Dragging a selected board moves the whole selection; dragging an unselected one moves only it.
-    const ids = selected.includes(board.id) ? selected : [board.id];
-    const started: Drag = { kind: 'move', x: e.clientX, y: e.clientY, zoom: view.zoom, ids };
-    drag.current = started;
-    setActive(started);
+    const token = ++pressed.current;
+    const r = e.currentTarget.getBoundingClientRect();
+    const px = (e.clientX - r.left) / view.zoom;
+    const py = (e.clientY - r.top) / view.zoom;
+    const { clientX: x0, clientY: y0, shiftKey } = e;
+    const zoom = view.zoom;
     e.currentTarget.setPointerCapture(e.pointerId);
+    void links.current.get(board.id)?.hitTest(px, py).then((hit) => {
+      if (pressed.current !== token) return;
+      const element = hit && hit !== board.root.id ? findElement(board.root, hit) : null;
+      if (!element) {
+        if (!shiftKey) onElSel(null);
+        onBoardSel(shiftKey ? [...new Set([...boardSel, board.id])] : [board.id], shiftKey);
+        if (board.locked) return;
+        drag.current = { kind: 'boards', x: x0, y: y0, zoom, ids: shiftKey ? [...new Set([...boardSel, board.id])] : [board.id] };
+        setActive(drag.current);
+        return;
+      }
+      onBoardSel([], false);
+      let ids: string[];
+      if (shiftKey && elSel?.board === board.id) {
+        ids = elSel.ids.includes(element.id) ? elSel.ids.filter((i) => i !== element.id) : [...elSel.ids, element.id];
+      } else if (elSel?.board === board.id && elSel.ids.includes(element.id)) {
+        ids = elSel.ids;
+      } else {
+        ids = [element.id];
+      }
+      if (!ids.length) return onElSel(null);
+      onElSel({ board: board.id, ids });
+      const movable = ids.filter((id) => !findElement(board.root, id)?.locked);
+      if (!movable.length) return;
+      const start: Record<string, BoxReport> = {};
+      for (const id of movable) {
+        const b = boxes[board.id]?.[id];
+        if (b) start[id] = b;
+      }
+      const parent = parentOf(board.root, element.id);
+      const layout = Boolean(parent && /flex|grid/.test(parent.style.display ?? ''));
+      drag.current = { kind: 'elements', x: x0, y: y0, zoom, board: board.id, ids: movable, start, layout };
+      setActive(drag.current);
+    });
   };
 
-  const onHandleDown = (e: ReactPointerEvent, board: Board) => {
+  const onDoubleClick = (board: Board) => {
+    if (elSel?.board === board.id && elSel.ids.length === 1) {
+      const el = findElement(board.root, elSel.ids[0]!);
+      if (el && isTextual(el)) onEditing({ board: board.id, id: el.id });
+    }
+  };
+
+  const onHandleDown = (e: ReactPointerEvent, boardId: string, id: string) => {
     e.stopPropagation();
-    const started: Drag = { kind: 'resize', id: board.id, x: e.clientX, y: e.clientY, zoom: view.zoom };
-    drag.current = started;
-    setActive(started);
+    const start = boxes[boardId]?.[id];
+    if (!start) return;
+    drag.current = { kind: 'resize', x: e.clientX, y: e.clientY, zoom: view.zoom, board: boardId, id, start };
     liveRef.current = NO_LIVE;
     setLive(NO_LIVE);
+    setActive(drag.current);
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
@@ -135,19 +231,46 @@ export function Canvas({ design, pageId, view, onView, selected, onSelect, onAct
       const next: Live = { dx: 0, dy: 0, dw: dx, dh: dy, guides: [], gaps: [] };
       liveRef.current = next;
       setLive(next);
+      const style = resizeStyle(d.start.w + dx, d.start.h + dy);
+      links.current.get(d.board)?.send({ v: 1, type: 'set', id: d.id, style });
       return;
     }
-    // Move: snap the group's box to the other boards on the page, and show the distances to the nearest neighbours.
-    const moving = design.boards.filter((b) => d.ids.includes(b.id));
-    const others = boards.filter((b) => !d.ids.includes(b.id));
-    const group = pageBounds(moving);
-    if (!group) return;
-    const raw = { x: group.x + dx, y: group.y + dy, w: group.w, h: group.h };
-    const snapped = snapMove(raw, others, SNAP_PX / d.zoom);
-    const placed = { ...raw, x: raw.x + snapped.dx, y: raw.y + snapped.dy };
-    const next: Live = { dx: dx + snapped.dx, dy: dy + snapped.dy, dw: 0, dh: 0, guides: snapped.guides, gaps: gapsTo(placed, others) };
+    if (d.kind === 'boards') {
+      const moving = design.boards.filter((b) => d.ids.includes(b.id));
+      const others = boards.filter((b) => !d.ids.includes(b.id));
+      const group = pageBounds(moving);
+      if (!group) return;
+      const raw = { x: group.x + dx, y: group.y + dy, w: group.w, h: group.h };
+      const snapped = snapMove(raw, others, SNAP_PX / d.zoom);
+      const next: Live = { dx: dx + snapped.dx, dy: dy + snapped.dy, dw: 0, dh: 0, guides: snapped.guides, gaps: gapsTo({ ...raw, x: raw.x + snapped.dx, y: raw.y + snapped.dy }, others) };
+      liveRef.current = next;
+      setLive(next);
+      return;
+    }
+    // Elements: snap the selected group's box against the other elements of the board; move live in the frame.
+    const boardObj = design.boards.find((b) => b.id === d.board);
+    if (!boardObj) return;
+    const starts = Object.values(d.start);
+    if (!starts.length) return;
+    const left = Math.min(...starts.map((s) => s.x));
+    const top = Math.min(...starts.map((s) => s.y));
+    const right = Math.max(...starts.map((s) => s.x + s.w));
+    const bottom = Math.max(...starts.map((s) => s.y + s.h));
+    const group = { x: left + dx, y: top + dy, w: right - left, h: bottom - top };
+    const others = Object.entries(boxes[d.board] ?? {}).filter(([id]) => !d.ids.includes(id) && id !== boardObj.root.id).map(([, b]) => b);
+    const snapped = d.layout ? { dx: 0, dy: 0, guides: [] as Guide[] } : snapMove(group, others, SNAP_PX / d.zoom);
+    const ox = dx + snapped.dx;
+    const oy = dy + snapped.dy;
+    const next: Live = { dx: ox, dy: oy, dw: 0, dh: 0, guides: snapped.guides, gaps: gapsTo({ ...group, x: group.x + snapped.dx, y: group.y + snapped.dy }, others) };
     liveRef.current = next;
     setLive(next);
+    if (!d.layout) {
+      for (const id of d.ids) {
+        const el = findElement(boardObj.root, id);
+        if (!el) continue;
+        links.current.get(d.board)?.send({ v: 1, type: 'set', id, style: moveStyle(el.style, ox, oy) });
+      }
+    }
   };
 
   const onUp = () => {
@@ -158,7 +281,7 @@ export function Canvas({ design, pageId, view, onView, selected, onSelect, onAct
     setLive(null);
     setActive(null);
     if (!d || d.kind === 'pan' || !l) return;
-    if (d.kind === 'move') {
+    if (d.kind === 'boards') {
       const ops: DesignOp[] = [];
       for (const id of d.ids) {
         const b = design.boards.find((x) => x.id === id);
@@ -170,18 +293,55 @@ export function Canvas({ design, pageId, view, onView, selected, onSelect, onAct
       if (ops.length) onAct(ops, ops.length === 1 ? 'Moved a board' : `Moved ${ops.length} boards`);
       return;
     }
-    if (single && single.id === d.id) {
-      const ops = resizeOps(single, Math.round(l.dw), Math.round(l.dh));
-      if (ops.length) onAct(ops, `Resized “${single.name}”`);
+    const boardObj = design.boards.find((b) => b.id === d.board && (d.kind !== 'resize' || b.id === d.board));
+    if (!boardObj) return;
+    if (d.kind === 'resize') {
+      const style = resizeStyle(d.start.w + l.dw, d.start.h + l.dh);
+      onAct([{ op: 'style', board: d.board, id: d.id, set: style }], 'Resized an element');
+      return;
     }
+    // Elements. A move inside a row, column or grid reorders instead of moving the element out of its place.
+    if (Math.abs(l.dx) < 0.5 && Math.abs(l.dy) < 0.5) {
+      for (const id of d.ids) links.current.get(d.board)?.send({ v: 1, type: 'set', id, style: { transform: '' } });
+      return;
+    }
+    const ops: DesignOp[] = [];
+    if (d.layout && d.ids.length === 1) {
+      const id = d.ids[0]!;
+      const parent = parentOf(boardObj.root, id);
+      if (parent) {
+        const horizontal = !/column/.test(parent.style['flex-direction'] ?? '');
+        const siblings = parent.children.filter((c): c is DesignElement => 'tag' in c && c.id !== id);
+        const centres = siblings.map((s) => {
+          const r = boxes[d.board]?.[s.id];
+          if (!r) return NaN;
+          return horizontal ? r.x + r.w / 2 : r.y + r.h / 2;
+        });
+        const start = d.start[id];
+        if (start) {
+          const drop = horizontal ? start.x + start.w / 2 + l.dx : start.y + start.h / 2 + l.dy;
+          const index = reorderIndex(centres.filter((c) => !Number.isNaN(c)), drop);
+          ops.push({ op: 'move', board: d.board, id, at: { parent: parent.id, index } });
+        }
+      }
+    } else {
+      for (const id of d.ids) {
+        const el = findElement(boardObj.root, id);
+        if (!el) continue;
+        ops.push({ op: 'style', board: d.board, id, set: moveStyle(el.style, Math.round(l.dx), Math.round(l.dy)) });
+      }
+    }
+    if (ops.length) onAct(ops, ops.length === 1 && ops[0]!.op === 'move' ? 'Reordered an element' : ops.length === 1 ? 'Moved an element' : `Moved ${ops.length} elements`);
   };
 
   useEffect(() => {
-    // Releasing outside the canvas still ends the drag.
     const up = () => onUp();
     window.addEventListener('pointerup', up);
     return () => window.removeEventListener('pointerup', up);
   });
+
+  const editingEl = editing ? findElement(design.boards.find((b) => b.id === editing.board)?.root ?? { id: '', tag: 'div', style: {}, children: [] }, editing.id) : null;
+  const editingBoard = editing ? design.boards.find((b) => b.id === editing.board) : null;
 
   return (
     <div
@@ -195,38 +355,63 @@ export function Canvas({ design, pageId, view, onView, selected, onSelect, onAct
       style={{ backgroundImage: 'radial-gradient(circle, var(--ink-700, #2a2f3a) 1px, transparent 1px)', backgroundSize: `${24 * view.zoom}px ${24 * view.zoom}px`, backgroundPosition: `${-view.x * view.zoom}px ${-view.y * view.zoom}px` }}
     >
       {shown.map((board) => {
-        const moving = live && active?.kind === 'move' && active.ids.includes(board.id) ? live : null;
-        const resizing = live && active?.kind === 'resize' && active.id === board.id ? live : null;
-        const shownBoard = { ...board, x: board.x + (moving?.dx ?? 0), y: board.y + (moving?.dy ?? 0), w: board.w + (resizing?.dw ?? 0), h: board.h + (resizing?.dh ?? 0) };
+        const moving = live && active?.kind === 'elements' && active.board === board.id ? live : null;
+        const boardMove = live && active?.kind === 'boards' && active.ids.includes(board.id) ? live : null;
+        const shownBoard = { ...board, x: board.x + (boardMove?.dx ?? 0), y: board.y + (boardMove?.dy ?? 0) };
         const r = boardScreenRect(shownBoard, view);
-        const isSelected = selected.includes(board.id);
+        const isSelected = boardSel.includes(board.id);
+        const sel = elSel?.board === board.id ? elSel : null;
         return (
           <div key={board.id} data-board={board.id} className="absolute" style={{ left: r.x, top: r.y, width: r.w, height: r.h }}>
             <div className="absolute -top-6 left-0 whitespace-nowrap text-xs text-ink-400" aria-hidden>{board.name}{board.locked ? ' · locked' : ''}</div>
             <iframe
+              data-frame={board.id}
               title={board.name}
               sandbox="allow-scripts"
-              srcDoc={boardSrcdoc(design, board.id)}
+              srcDoc={docOf(board)}
               tabIndex={-1}
               className="pointer-events-none absolute left-0 top-0 origin-top-left border-0 bg-white"
-              style={{ width: shownBoard.w, height: shownBoard.h, transform: `scale(${view.zoom})` }}
+              style={{ width: board.w, height: board.h, transform: `scale(${view.zoom})` }}
             />
             <div
               role="button"
               tabIndex={0}
-              aria-label={`Select ${board.name}`}
+              aria-label={`Board ${board.name}`}
               aria-pressed={isSelected}
               onPointerDown={(e) => onBoardDown(e, board)}
+              onDoubleClick={() => onDoubleClick(board)}
               className={`absolute inset-0 ${isSelected ? 'outline outline-2 -outline-offset-2 outline-accent' : 'hover:outline hover:outline-1 hover:-outline-offset-1 hover:outline-ink-500'}`}
             />
-            {single && single.id === board.id ? (
+            {sel ? sel.ids.map((id) => {
+              const b = boxes[board.id]?.[id];
+              if (!b) return null;
+              const offset = moving && sel.ids.includes(id) ? { x: moving.dx, y: moving.dy } : { x: 0, y: 0 };
+              const grow = moving === null && active?.kind === 'resize' && active.id === id ? { w: live?.dw ?? 0, h: live?.dh ?? 0 } : { w: 0, h: 0 };
+              const at = worldToScreen(view, { x: shownBoard.x + b.x + offset.x, y: shownBoard.y + b.y + offset.y });
+              const handle = singleEl === id && !findElement(board.root, id)?.locked;
+              return (
+                <div key={id} data-element={id} className="pointer-events-none absolute outline outline-1 outline-accent" style={{ left: at.x, top: at.y, width: (b.w + grow.w) * view.zoom, height: (b.h + grow.h) * view.zoom }}>
+                  {handle ? (
+                    <div
+                      role="slider"
+                      aria-label="Resize element"
+                      aria-valuenow={Math.round(b.w + grow.w)}
+                      aria-valuetext={`${Math.round(b.w + grow.w)} by ${Math.round(b.h + grow.h)}`}
+                      tabIndex={0}
+                      onPointerDown={(e) => onHandleDown(e, board.id, id)}
+                      className="pointer-events-auto absolute -bottom-1.5 -right-1.5 h-3 w-3 cursor-nwse-resize rounded-sm border border-accent bg-ink-950"
+                    />
+                  ) : null}
+                </div>
+              );
+            }) : null}
+            {singleBoard && singleBoard.id === board.id ? (
               <div
                 role="slider"
                 aria-label={`Resize ${board.name}`}
-                aria-valuenow={Math.round(shownBoard.w)}
-                aria-valuetext={`${Math.round(shownBoard.w)} by ${Math.round(shownBoard.h)}`}
+                aria-valuenow={Math.round(board.w)}
+                aria-valuetext={`${Math.round(board.w)} by ${Math.round(board.h)}`}
                 tabIndex={0}
-                onPointerDown={(e) => onHandleDown(e, board)}
                 className="absolute -bottom-1.5 -right-1.5 h-3 w-3 cursor-nwse-resize rounded-sm border border-accent bg-ink-950"
               />
             ) : null}
@@ -235,6 +420,19 @@ export function Canvas({ design, pageId, view, onView, selected, onSelect, onAct
       })}
       {live?.guides.map((g, i) => <GuideLine key={`${g.axis}-${i}`} guide={g} view={view} />)}
       {live?.gaps.map((g) => <GapLabel key={g.side} gap={g} />)}
+      {editingEl && editingBoard && editing && boxes[editingBoard.id]?.[editing.id] ? (
+        <TextEditor
+          key={`${editing.board}-${editing.id}`}
+          text={textOf(editingEl)}
+          at={worldToScreen(view, { x: editingBoard.x + boxes[editingBoard.id]![editing.id]!.x, y: editingBoard.y + boxes[editingBoard.id]![editing.id]!.y })}
+          size={{ w: boxes[editingBoard.id]![editing.id]!.w * view.zoom, h: boxes[editingBoard.id]![editing.id]!.h * view.zoom }}
+          onCommit={(text) => {
+            onEditing(null);
+            if (text !== textOf(editingEl)) onAct([{ op: 'text', board: editingBoard.id, id: editing.id, text }], 'Edited the words');
+          }}
+          onCancel={() => onEditing(null)}
+        />
+      ) : null}
       {notes.map((note) => (
         <NoteView key={note.id} note={note} view={view} />
       ))}
@@ -254,7 +452,6 @@ function GuideLine({ guide, view }: { guide: Guide; view: View }) {
   return <div aria-hidden className="pointer-events-none absolute h-px bg-accent" style={{ left: at.x, top: at.y, width: end.x - at.x }} />;
 }
 
-/** The distance to the nearest neighbour on one side, in pixels of the canvas. */
 function GapLabel({ gap }: { gap: Gap }) {
   return (
     <div aria-hidden className="pointer-events-none absolute rounded bg-accent px-1 text-[11px] leading-4 text-ink-950" style={{ left: 8, top: 8 }}>
@@ -267,11 +464,7 @@ function GapLabel({ gap }: { gap: Gap }) {
 function NoteView({ note, view }: { note: CanvasNote; view: View }) {
   const at = worldToScreen(view, { x: note.x, y: note.y });
   return (
-    <div
-      data-note={note.id}
-      className="absolute origin-top-left overflow-hidden rounded-md bg-yellow-200 p-2 text-sm text-ink-950 shadow"
-      style={{ left: at.x, top: at.y, width: note.w, height: note.h, transform: `scale(${view.zoom})` }}
-    >
+    <div data-note={note.id} className="absolute origin-top-left overflow-hidden rounded-md bg-yellow-200 p-2 text-sm text-ink-950 shadow" style={{ left: at.x, top: at.y, width: note.w, height: note.h, transform: `scale(${view.zoom})` }}>
       {note.text}
     </div>
   );
