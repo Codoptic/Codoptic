@@ -325,6 +325,8 @@ export interface CodeAgentContext {
   stoppedWrite?: CodeAgentContext['longWrite'];
   /** Files whose plain-text write stopped without its end line. Named on later writes until each is added to. */
   unfinishedFiles?: Set<string>;
+  /** Files whose text did not come as plain replies, with how often a call without the text was turned back since. Such a file is sent with its text. */
+  textInCall?: Map<string, number>;
   /**
    * File text from plain replies whose file was never named. It becomes the start of the next file create_files makes
    * without content, so a whole reply is not lost for a missing path line (re-bench sys19: 77,000 characters).

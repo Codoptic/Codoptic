@@ -220,6 +220,8 @@ const CUT_OFF_NOTE_START = 'Your last reply reached the output limit';
 const MAX_QUIET_LONG_WRITE_REPLIES = 4;
 /** A part with neither protocol line, shorter than this, is a remark about the file and not a part of it. */
 const FILE_PART_FLOOR = 600;
+/** A first reply shorter than this says nothing about the file either ("ok", a stray full stop). */
+const NO_ATTEMPT_CHARS = 12;
 
 class SteerPreempt extends Error {}
 
@@ -1538,7 +1540,7 @@ export class CodeAgentLoop {
       ctx.stoppedWrite = { ...write, replies: 0, remarks: 0 };
       (ctx.unfinishedFiles ??= new Set()).add(write.path);
       const holds = ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '';
-      notes.push(`${write.path} holds ${holds.length.toLocaleString('en-AU')} characters and was never marked finished. Your tools are back: read its end, then add what is missing with create_files append: true.${write.queue?.length ? ` Not written yet: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`);
+      notes.push(`${write.path} holds ${holds.length.toLocaleString('en-AU')} characters and was never marked finished. Your tools are back: ${plainWriteFailed(ctx, write.path, holds)}${write.queue?.length ? ` Not written yet: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`);
       return;
     }
     if (text.trim()) write.remarks = 0;
@@ -1546,6 +1548,8 @@ export class CodeAgentLoop {
     // the file (re-bench sysC12: "Let me write content to it now" became the first lines of a module).
     // A file being rewritten gets one more such reply: taking a remark would replace the whole file with it.
     if (!carried && write.path && (write.replies === 1 || (rewriting && write.replies === 2)) && !started && !finished && !cut && text.trim() && !text.split('\n').some((line) => line.trim() === LONG_WRITE_START)) {
+      // A word or two is no attempt at the file, so it counts towards giving the tools back.
+      if (text.trim().length < NO_ATTEMPT_CHARS) write.remarks = (write.remarks ?? 0) + 1;
       notes.push(`Nothing was written: that reply had neither the ${LONG_WRITE_START} line nor the ${LONG_WRITE_END} line. ${longWriteStartNote(write.path, write.queue?.map((file) => file.path), write.replace, holding)}`);
       return;
     }
@@ -1676,7 +1680,7 @@ export class CodeAgentLoop {
             ? `Nothing was added to ${write.path}. Your tools are back.`
             : finishedHere
             ? `${write.path} is written: ${holds.length.toLocaleString('en-AU')} characters, ${lines} lines, over ${write.replies} replies. Your tools are back.${leftOut}${broken}${write.replies > 1 && isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`
-            : `${write.path} has had ${write.quiet} replies in a row that added nothing, without ${LONG_WRITE_END}, so writing it stopped at ${lines} lines. Your tools are back: read its end, and add what is missing with create_files append: true.${isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`,
+            : `${write.path} has had ${write.quiet} replies in a row that added nothing, without ${LONG_WRITE_END}, so writing it stopped at ${lines} lines. Your tools are back: ${plainWriteFailed(ctx, write.path, holds)}${isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`,
       );
       return;
     }
@@ -2574,7 +2578,8 @@ export class CodeAgentLoop {
     // Under a gateway deadline a file's text goes in plain replies, not in the tool call: the upstream sends a tool call only
     // once it is complete, so one cut off at the deadline is lost whole (sysC2: 14 calls, 120,536 tokens, about 2,800 s).
     if (!REPLY_DEADLINE_MS[opts.session.id]) return specs;
-    return specs.map((spec) => (spec.name === 'create_files' ? deadlineCreateFilesSpec(spec) : spec));
+    // A file whose text did not come as plain replies is sent with its text, so the field for it is back until it has been.
+    return ctx.textInCall?.size ? specs : specs.map((spec) => (spec.name === 'create_files' ? deadlineCreateFilesSpec(spec) : spec));
   }
 }
 
@@ -2646,6 +2651,17 @@ function deadlineCreateFilesSpec(spec: ToolSpec): ToolSpec {
       },
     },
   };
+}
+
+/**
+ * A file whose text did not come as plain replies: the next call for it carries the text itself. Told to list it without its text once
+ * more, a model did so seven times over seven minutes, each time leaving the file as it was (31 Dec 2026).
+ */
+function plainWriteFailed(ctx: CodeAgentContext, filePath: string, holds: string): string {
+  (ctx.textInCall ??= new Map()).set(filePath, 0);
+  return holds
+    ? 'read its end, then send what is missing in one create_files call, in content, with append: true.'
+    : 'send its text in one create_files call, in content.';
 }
 
 /** What to tell the model when a finished file does not parse: where, and to fix those lines rather than write it again. */
