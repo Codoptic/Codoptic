@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  linkWhatsApp, sendToOwn, sendWhatsAppToOwner, startWhatsApp, unlinkWhatsApp, whatsappStatus,
+  linkWhatsApp, sendFileToOwnerWhatsApp, sendToOwn, sendWhatsAppToOwner, startWhatsApp, unlinkWhatsApp, whatsappStatus,
   type WhatsAppDeps, type WhatsAppLink, type WhatsAppSocket,
 } from '../channels/whatsapp';
 import { settleOpen } from '../openMessages';
@@ -463,5 +463,33 @@ describe('stop and change of direction on WhatsApp', () => {
     } finally {
       endTurn(tic, running, 'stopped');
     }
+  });
+});
+
+describe('pictures on WhatsApp', () => {
+  const picture = { file: { name: 'fox.png', path: 'images/fox.png' }, bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47]), mime: 'image/png' };
+  // The words a reply carries when it quotes a message: the quoted message's id is its stanzaId.
+  const quoting = (id: string, body: string, stanzaId: string) => message(id, OWN, { extendedTextMessage: { text: body, contextInfo: { stanzaId } } });
+
+  it('a reply quoting a picture Tic sent reaches Tic with the picture named', async () => {
+    const { deps, sockets, asks } = makeDeps();
+    const tic = await connectedTic(deps, sockets);
+    expect(await sendFileToOwnerWhatsApp(tic, picture)).toBe(true);
+    await until(() => sockets[0]!.sent.length === 1);
+    const sentId = sockets[0]!.sent[0]!.messageId!;
+    await upsert(sockets[0]!, [quoting('m2', 'make it darker', sentId)]);
+    await until(() => asks.length === 1);
+    expect(asks[0]!.text).toContain('images/fox.png');
+    expect(asks[0]!.text).toMatch(/make it darker$/);
+  });
+
+  it('a message with no quote is about the last picture sent to the chat, within a day', async () => {
+    const { deps, sockets, asks } = makeDeps();
+    const tic = await connectedTic(deps, sockets);
+    await sendFileToOwnerWhatsApp(tic, picture);
+    await until(() => sockets[0]!.sent.length === 1);
+    await upsert(sockets[0]!, [text('m3', 'again, but brighter')]);
+    await until(() => asks.length === 1);
+    expect(asks[0]!.text).toContain('images/fox.png');
   });
 });
