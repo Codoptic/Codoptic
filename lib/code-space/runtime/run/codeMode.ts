@@ -702,8 +702,9 @@ async function runCode(
       ) + skillHint(prompt, ctx.diskSkills ?? diskSkills),
       prompt,
     );
-    loop.setMemoryBlock(formatMemoryContext(memoryContext));
+    // The mark is taken before the memory is added: the person's message must be the last one when it is recorded.
     recordTurnMark(holder, loop, options.resumed, request.messages.filter((message) => message.role === 'user').length, runId);
+    loop.setMemoryBlock(formatMemoryContext(memoryContext));
   }
   // The pictures the person attached to this message (checked against the model by the runtime before this point).
   loop.attachUserImages(request.images ?? []);

@@ -790,8 +790,9 @@ export class CodeAgentLoop {
       this.messages[stale] = message;
       return;
     }
-    const brief = this.messages.findIndex((item, index) => index > 0 && item.role === 'user' && !item.harness);
-    this.messages.splice(brief > 0 ? brief + 1 : 1, 0, message);
+    // Added at the end, never in the middle: a block placed earlier would move every later message, and the turn marks
+    // of a saved conversation point at those positions.
+    this.messages.push(message);
   }
 
   /** Replace the thread with a previously exported one. */
