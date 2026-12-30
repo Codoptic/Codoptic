@@ -15,8 +15,6 @@ import {
   decide,
   extractUrl,
   freeRouterConfigured,
-  generateImage,
-  IMAGE_MODELS,
   ocrDocument,
   embed,
   rerank,
@@ -27,8 +25,9 @@ import { assertPublicUrl } from '@/lib/research/publicUrl';
 import { RESEARCH_TOOL_SPECS, runDeepResearchTool, runResearchFollowup, runResearchReport } from '@/lib/research/tools';
 import { SearchUnavailableError, searchWeb } from '@/lib/search/webSearch';
 import { anyOwnSearchKey, readDuckDuckGoEnabled, type OwnSearchProvider } from '@/lib/search/store';
-import { listRepositoryFiles, normalizeContextPath, resolveWorkspacePath } from './repoMap';
+import { listRepositoryFiles, resolveWorkspacePath } from './repoMap';
 import type { CodeAgentContext, ToolExecutionResult } from './toolExecutor';
+import { IMAGE_GEN_MODEL_IDS, runImageGen } from './imageGenTool';
 
 const MAX_OUTPUT = 12_000;
 
@@ -106,15 +105,18 @@ export const FREE_ROUTER_TOOL_SPECS: ToolSpec[] = [
     inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
   },
   {
-    name: 'generate_image',
-    description: 'Generate a JPEG image from a text prompt and save it in the workspace (for placeholders, icons, illustrations). Writes a file, so it follows the edit approval policy.',
+    name: 'image_gen',
+    description:
+      'Make a picture from words (generate) or change pictures you give (edit), and save it in the workspace as PNG, JPEG or WebP. Use for placeholders, icons, illustrations, or a picture to edit. Writes a file, so it follows the edit approval policy.',
     inputSchema: {
       type: 'object',
       properties: {
-        prompt: { type: 'string' },
-        path: { type: 'string', description: 'Workspace path ending in .jpg or .jpeg.' },
-        model: { type: 'string', enum: [...IMAGE_MODELS] },
-        size: { type: 'string', description: 'FLUX.2 only, e.g. 1024x768.' },
+        prompt: { type: 'string', description: 'What the picture shows. Max 4000 characters.' },
+        path: { type: 'string', description: 'Workspace path ending in .png, .jpg, .jpeg or .webp. The extension is corrected to match the picture.' },
+        model: { type: 'string', enum: [...IMAGE_GEN_MODEL_IDS], description: 'Optional. Leave out to use the best free or local model.' },
+        size: { type: 'string', description: 'Optional, e.g. 1024x768.' },
+        count: { type: 'number', description: '1 to 4 pictures. With more than one, the names get -1, -2.' },
+        reference_paths: { type: 'array', items: { type: 'string' }, description: 'Up to 8 workspace pictures to edit or copy the style of.' },
       },
       required: ['prompt', 'path'],
     },
@@ -149,7 +151,7 @@ export async function executeFreeRouterTool(call: ToolCall, ctx: CodeAgentContex
   // Deep research and its follow-up search and read with the person's own keys too; only the quick engine needs FreeRouter.
   const researchWithoutFreeRouter = ownSearch && (call.name === 'research_followup' || (call.name === 'deep_research' && call.input.engine !== 'quick'));
   // A stored report is read on this machine, so it needs no FreeRouter.
-  if (call.name !== 'semantic_search' && call.name !== 'research_report' && !freeRouterConfigured() && !searchWithoutFreeRouter && !researchWithoutFreeRouter) {
+  if (call.name !== 'semantic_search' && call.name !== 'research_report' && call.name !== 'image_gen' && call.name !== 'generate_image' && !freeRouterConfigured() && !searchWithoutFreeRouter && !researchWithoutFreeRouter) {
     return { content: `${call.name} needs FreeRouter. Set FREE_ROUTER_API_KEY in .env.local.`, isError: true, recoverable: false };
   }
   const opts = { signal: ctx.signal };
@@ -172,8 +174,9 @@ export async function executeFreeRouterTool(call: ToolCall, ctx: CodeAgentContex
         return await runAnalyzeImage(call, ctx, opts);
       case 'ocr_document':
         return await runOcr(call, ctx, host, opts);
+      case 'image_gen':
       case 'generate_image':
-        return await runGenerateImage(call, ctx, host, opts);
+        return await runImageGen(call, ctx, (c, x, n) => host.gate(c, x, n));
       case 'decide':
         return await runDecide(call, opts);
       default:
@@ -520,28 +523,6 @@ async function runOcr(call: ToolCall, ctx: CodeAgentContext, host: FreeRouterToo
   const res = await ocrDocument({ bytes: new Uint8Array(bytes), filename: path.basename(abs), mime }, opts);
   const failed = res.failed_pages.length ? `\n\nFailed pages: ${res.failed_pages.map((p) => `${p.page} (${p.reason})`).join(', ')}` : '';
   return finish(ctx, host, 'large_file', `# OCR: ${rel} (${res.page_count} pages)\n\n${res.markdown || '(no text found)'}${failed}`, `ocr_document: ${rel}`);
-}
-
-async function runGenerateImage(call: ToolCall, ctx: CodeAgentContext, host: FreeRouterToolHost, opts: Opts): Promise<ToolExecutionResult> {
-  const prompt = str(call.input.prompt).trim();
-  const rel = normalizeContextPath(str(call.input.path));
-  if (!prompt || !rel) return { content: 'generate_image requires "prompt" and "path".', isError: true, recoverable: true };
-  if (!/\.jpe?g$/i.test(rel)) return { content: 'generate_image writes JPEG; use a .jpg or .jpeg path.', isError: true, recoverable: true };
-  const parentRel = path.posix.dirname(rel);
-  const parentAbs = await resolveWorkspacePath(ctx.root, parentRel === '.' ? '' : parentRel, { allowMissing: true });
-  // Resolve the file itself too: an existing leaf symlink pointing outside the project must not be written through.
-  const targetAbs = await resolveWorkspacePath(ctx.root, rel, { allowMissing: true });
-  if (!parentAbs || !targetAbs) return { content: `generate_image path escapes the workspace: ${rel}`, isError: true, recoverable: true };
-  const blocked = await host.gate(call, ctx, 'generate_image');
-  if (blocked) return blocked;
-  const model = (IMAGE_MODELS as readonly string[]).includes(str(call.input.model)) ? (str(call.input.model) as (typeof IMAGE_MODELS)[number]) : undefined;
-  const image = await generateImage({ prompt, model, size: str(call.input.size) || undefined }, opts);
-  const target = targetAbs;
-  await fs.mkdir(parentAbs, { recursive: true });
-  const bytes = Buffer.from(image.b64, 'base64');
-  await fs.writeFile(target, bytes);
-  await ctx.emitRuntime('file.created', { path: rel, bytes: bytes.byteLength, generatedBy: image.model });
-  return { content: `Saved ${bytes.byteLength} byte JPEG to ${rel} (${image.model}).` };
 }
 
 async function runDecide(call: ToolCall, opts: Opts): Promise<ToolExecutionResult> {
