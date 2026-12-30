@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { findLayout } from '../../layouts';
-import { factsNotGiven, figuresGiven, figuresNeeded, makesClaims } from '../figures';
+import { factsNotGiven, figuresGiven, figuresNeeded, makesClaims, needsQuote, onlyGivenPeople } from '../figures';
 import { checkPlan } from '../plan';
 
 const BRIEF = 'I need a 5-slide pitch deck for Brightwell Labs, a seed-stage company making soil sensors for orchards. We raised $2.4m, we have 14 paying farms and we are raising the next round.';
@@ -27,6 +27,21 @@ describe('figures a brief gives and a layout needs', () => {
   });
 });
 
+describe('people and quotations nobody gave', () => {
+  it('writes Name for a person who is not in the brief and keeps one who is', () => {
+    const people = [{ value: 'Maya Chen', label: 'CEO' }, { value: 'Dana Okafor', label: 'CTO' }];
+    expect(onlyGivenPeople({ title: 'Team', people }, 'Our CTO is Dana Okafor.')).toEqual({ title: 'Team', people: [{ value: 'Name', label: 'CEO' }, people[1]] });
+    expect(onlyGivenPeople({ title: 'Team' }, '')).toEqual({ title: 'Team' });
+  });
+
+  it('finds a quotation layout unfit only when the brief quotes nobody', () => {
+    const quote = findLayout('web-quote')!;
+    expect(needsQuote(quote, 'Landing page for a dog walker')).toBe(true);
+    expect(needsQuote(quote, 'Landing page. A client said they never miss a visit.')).toBe(false);
+    expect(needsQuote(findLayout('web-hero')!, 'Landing page')).toBe(false);
+  });
+});
+
 describe('planning with the brief at hand', () => {
   const plan = (kind: string, layout: string, given?: string) => checkPlan({ kind, title: 'T', boards: [{ name: 'Home', purpose: 'Say why people trust us', layout }] }, { given });
 
@@ -34,7 +49,17 @@ describe('planning with the brief at hand', () => {
     const out = plan('web', 'web-numbers', 'Landing page for a dog walker. Insured walkers.');
     if (!out.ok) throw new Error(out.errors.join());
     expect(figuresNeeded(findLayout(out.plan.boards[0]!.layout)!)).toBe(0);
-    expect(out.notes.join(' ')).toContain('needs figures the brief does not give');
+    expect(out.notes.join(' ')).toContain('needs figures or a quotation the brief does not give');
+  });
+
+  it('sets a one-page report that is a few key figures as a page of figures, not of text', () => {
+    const brief = 'One-page quarterly report for the board. Q3 deposits up 6%, loan arrears at 2.1%, a new branch opens in March. Keep it plain, A4, one page.';
+    const page = (out: ReturnType<typeof plan>) => (out.ok ? out.plan.boards[0]!.layout : out.errors.join());
+    expect(page(plan('report', 'report-text', brief))).toBe('report-summary');
+    // A brief with a story to tell, one with no figures, and one where nothing is known of the brief keep the text page.
+    expect(page(plan('report', 'report-text', `${brief} ${'The board asked how the branch was chosen and we explain it here. '.repeat(10)}`))).toBe('report-text');
+    expect(page(plan('report', 'report-text', 'A one-page report on how we chose the new branch.'))).toBe('report-text');
+    expect(page(plan('report', 'report-text'))).toBe('report-text');
   });
 
   it('keeps it when the brief gives them, when there is no brief to read, and for kinds made of figures', () => {

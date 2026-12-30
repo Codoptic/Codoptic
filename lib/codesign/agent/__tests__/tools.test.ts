@@ -68,7 +68,33 @@ describe('read_outline and read_board', () => {
   });
 });
 
+describe('place_picture', () => {
+  it('names the places for a picture when the id is a guess, or says the board has none', async () => {
+    const bare = fakePort(design());
+    const none = await runTool('place_picture', { board: 'b1', id: 'picture', asset: 'a1' }, bare.port);
+    expect(none).toMatchObject({ isError: true, text: expect.stringContaining('It has no place for a picture') });
+    const d = design();
+    d.boards[0]!.root.children.push(el('hero-img', 'img'));
+    const held = await runTool('place_picture', { board: 'b1', id: 'picture', asset: 'a1' }, fakePort(d).port);
+    expect(held).toMatchObject({ isError: true, text: expect.stringContaining('Its picture place is hero-img.') });
+    expect(bare.requests).toEqual([]);
+  });
+});
+
 describe('change_elements', () => {
+  it('says at once which facts are not in the person\u2019s words, on a board that makes claims', async () => {
+    const d = design();
+    d.boards[0]!.fill = { layout: 'web-hero', theme: 'cobalt', size: 'desktop', content: {} };
+    const { port } = fakePort(d);
+    const change = (text: string, given?: string) => runTool('change_elements', { board: 'b1', changes: [{ id: 'title', text }] }, { ...port, given: given === undefined ? undefined : () => given });
+    expect((await change('Trusted by 4,500 growers', 'A landing page for growers')).text).toContain('Not in the person\'s words: 4,500');
+    expect((await change('Trusted by 4,500 growers', 'We have 4,500 growers')).text).not.toContain('Not in the person');
+    expect((await change('Trusted by growers', 'A landing page')).text).not.toContain('Not in the person');
+    expect((await change('Trusted by 4,500 growers')).text).not.toContain('Not in the person');
+    d.boards[0]!.fill.layout = 'dashboard-overview';
+    expect((await change('4,500 orders', 'A dashboard')).text).not.toContain('Not in the person');
+  });
+
   it('turns each change into operations and applies them as one request', async () => {
     const { port, requests } = fakePort(design());
     const out = await runTool('change_elements', {

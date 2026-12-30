@@ -9,7 +9,7 @@ import type { BriefFacts } from '../layouts';
 import type { Family, Mood, SizeKey } from '../layouts';
 import { nearestLayout, nearestTheme } from './nearest';
 import { groupCampaigns } from './campaign';
-import { figuresGiven, figuresNeeded, makesClaims } from './figures';
+import { figuresGiven, figuresNeeded, makesClaims, needsQuote, pageForFigures } from './figures';
 
 export const PLAN_KINDS = ['deck', 'report', 'poster', 'social', 'phone', 'web', 'dashboard', 'price', 'certificate'] as const;
 export type PlanKind = (typeof PLAN_KINDS)[number];
@@ -98,8 +98,9 @@ export function checkPlan(input: Record<string, unknown>, opts: { hasPicture?: b
   }
 
   // With the brief at hand, a layout that must show more figures than the brief gives is not used: its writer would make them up.
-  const figures = opts.given === undefined || !makesClaims(kind) ? Infinity : figuresGiven(opts.given);
-  const tooMany = layoutsOf(family).filter((l) => figuresNeeded(l) > figures).map((l) => l.id);
+  // The same goes for a layout that is a quotation, when the brief quotes nobody.
+  const given = makesClaims(kind) ? opts.given : undefined;
+  const tooMany = given === undefined ? [] : layoutsOf(family).filter((l) => figuresNeeded(l) > figuresGiven(given) || needsQuote(l, given)).map((l) => l.id);
 
   const boards: PlanBoard[] = [];
   rawBoards.forEach((raw, i) => {
@@ -123,6 +124,11 @@ export function checkPlan(input: Record<string, unknown>, opts: { hasPicture?: b
       notes.push(`Board ${n}: ${standInNote(stood)}`);
       layoutId = stood.id;
     }
+    const summary = given === undefined ? undefined : pageForFigures(layoutId, kind, rawBoards.length, given);
+    if (summary) {
+      notes.push(`Board ${n}: the brief is a few key figures, so ${summary} sets them large in place of ${layoutId}.`);
+      layoutId = summary;
+    }
     // A layout that is unknown, or from another family, is replaced by the nearest one of the family for this board. Never refused.
     let layout = findLayout(layoutId);
     let substituted = false;
@@ -134,7 +140,7 @@ export function checkPlan(input: Record<string, unknown>, opts: { hasPicture?: b
       substituted = true;
     } else if (tooMany.includes(layout.id)) {
       const plain = nearestLayout({ family, purpose: `${name} ${purpose}`, avoid, suggested: hint, size: named }) as typeof layout;
-      notes.push(`Board ${n}: ${layout.id} needs figures the brief does not give, so ${plain?.id} is used.`);
+      notes.push(`Board ${n}: ${layout.id} needs figures or a quotation the brief does not give, so ${plain?.id} is used.`);
       layout = plain;
       substituted = true;
     } else if (avoid.includes(layout.id)) {
