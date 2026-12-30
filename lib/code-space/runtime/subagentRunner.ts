@@ -1228,7 +1228,11 @@ export class SubagentRunner implements HelperControls {
     // for another's claim ends when it is released, or when the helper is stopped first.
     if (files.length) {
       const label = `helper ${helper.id} (${helper.role}) of run ${this.parentCtx.runId}`;
-      if (!(await claimFiles(this.parentCtx.root, holder, label, files, opts.signal))) return this.notStarted(helper);
+      // Stopped while queued: nothing ran, so the helper is free again. Left busy, it could never be continued (refused as "still running").
+      if (!(await claimFiles(this.parentCtx.root, holder, label, files, opts.signal))) {
+        helper.busy = false;
+        return this.notStarted(helper);
+      }
     }
     this.startClock(helper.id);
     let timedOut = false;
