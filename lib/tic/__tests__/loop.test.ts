@@ -1,7 +1,7 @@
 /** The approval mechanics and the loop's own limits: exact arguments, silence, answers, restarts and the step cap. */
 import { describe, expect, it, vi } from 'vitest';
 import { goalPrompt } from '../goal';
-import { answerApproval, MAX_STEPS, runTic } from '../loop';
+import { answerApproval, GOAL_STEPS, MAX_STEPS, runTic } from '../loop';
 import { firstTic, readState, readThread, updateState } from '../store';
 import { call, clock, DAY, MINUTE, makeTool, Run, scripted, standardTools, turn, useStateDir } from './adversary-harness';
 
@@ -202,6 +202,15 @@ describe('the step cap', () => {
     const endless = scripted(() => turn('', [call(`r${(n += 1)}`, 'mail_search', {})]));
     await runTic(id, { text: 'loop', via: 'phone' }, deps(tools, endless.model, t.now));
     expect(endless.seen).toHaveLength(MAX_STEPS);
+  });
+
+  it('keeps its tools to the last step of a goal, which goes on in its next turn', async () => {
+    const { id, t, tools } = await setup();
+    let n = 0;
+    const endless = scripted(() => turn('', [call(`r${(n += 1)}`, 'mail_search', {})]));
+    await runTic(id, { text: 'Keep working until: “the mail is sorted”.', via: 'goal' }, deps(tools, endless.model, t.now));
+    expect(endless.seen).toHaveLength(GOAL_STEPS);
+    expect(endless.seen.at(-1)!.tools.length).toBeGreaterThan(0);
   });
 
   it('ends a turn that used all its steps with words: the last step is words only', async () => {

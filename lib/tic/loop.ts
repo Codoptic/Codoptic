@@ -2,6 +2,7 @@
  * Tic's turn: take what arrived, let the model work with the tools, and judge every action before it runs. Anything that
  * needs the person's yes is kept with its exact arguments and runs only when they give it.
  */
+import { unsavedNote } from './unsaved';
 import { FailureStreak } from './toolFailures';
 import { nextMidnight } from './usage';
 import { grantCheckFor, runCountingSend } from './agents/grantRun';
@@ -31,6 +32,8 @@ const inShort = (preview: string): string => {
 };
 
 export const MAX_STEPS = 16;
+/** A goal's turn is longer: 16 steps cut its work off in the middle and took its tools away every few minutes (trial, 31 Dec 2026). */
+export const GOAL_STEPS = 40;
 
 /** A model that may read this: `private` sends it only to a model on this Mac. */
 export type TicModel = (messages: ChatMessage[], tools: ToolSpec[], facts: { private: boolean }, signal?: AbortSignal) => Promise<AssistantTurn>;
@@ -198,9 +201,10 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
   let held: Choices | undefined;
   /** The same tool failure in a row, counted over this turn. */
   const failures = new FailureStreak();
-  for (let step = 0; step < MAX_STEPS; step += 1) {
-    // The last call of the turn may only speak, so a turn that runs out of steps still ends with words.
-    if (step === MAX_STEPS - 1) wordsOnly = true;
+  const most = via === 'goal' ? GOAL_STEPS : MAX_STEPS;
+  for (let step = 0; step < most; step += 1) {
+    // The last call of the turn may only speak, so a turn that runs out of steps still ends with words. A goal goes on in its next turn, so it keeps its tools.
+    if (step === most - 1 && via !== 'goal') wordsOnly = true;
     signal?.throwIfAborted();
     const thread = await readThread(ticId);
     // Messages added after this read are taken in at the next step (see the end of a step below).
@@ -249,7 +253,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
       // A reply with no words gets one more step that may only speak.
       if (personStarted && !wordsOnly && !turn.text.trim()) { wordsOnly = true; continue; }
       // A message the person added while this step ran is answered before the turn ends.
-      if (personStarted && step < MAX_STEPS - 2 && (await readThread(ticId)).slice(readLen).some((entry) => entry.role === 'you')) continue;
+      if (personStarted && step < most - 2 && (await readThread(ticId)).slice(readLen).some((entry) => entry.role === 'you')) continue;
       return personStarted ? endWords(ticId, last, askedYes, signal) : last;
     }
     let waiting = false;
@@ -263,8 +267,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
         stepEnd(ticId, call.id, value.failed === true);
         return saved;
       };
-      const most = call.name === 'file_read' ? READS_PER_STEP : CALLS_PER_STEP;
-      if (index >= most) { await reply({ text: `Not run: only ${most} steps at a time. Ask for the rest next.`, failed: true }); continue; }
+      const atOnce = call.name === 'file_read' ? READS_PER_STEP : CALLS_PER_STEP;
+      if (index >= atOnce) { await reply({ text: `Not run: only ${atOnce} steps at a time. Ask for the rest next.`, failed: true }); continue; }
       if (!tool) { await reply({ text: twice.has(call.name) ? `Two tools are called ${call.name}, so neither is used.` : `There is no tool called ${call.name}.`, failed: true }); continue; }
       // A tool that cannot say what it would do is treated as the most careful kind.
       const nowFacts = factsOf(segment(await readThread(ticId)));
@@ -297,6 +301,10 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
         let hint: string | undefined;
         if (outcome.failed) hint = failures.note(call.name, outcome.text);
         else failures.success(call.name);
+        if (!hint && !outcome.failed && via === 'goal' && READS_AN_ADDRESS.has(call.name)) {
+          const thread = await readThread(ticId);
+          hint = unsavedNote(thread.findLast((entry) => entry.role === 'you' && entry.via === 'goal')?.text ?? '', thread, READS_AN_ADDRESS) ?? undefined;
+        }
         await reply(hint ? { ...outcome, text: `${outcome.text}\n${hint}` } : outcome);
         // Files go to the channel the request came from; the app shows them in the chat itself.
         if (outcome.files?.length) await deliverFiles(ticId, via, outcome.files).catch(() => undefined);
@@ -305,7 +313,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     // A question with its choices is complete: another reply would only say it twice.
     if (!waiting && turn.text.trim() && turn.toolCalls.every((call) => call.name === 'offer_choices') && last?.choices) return last;
     // With something waiting, one more step lets it say so, and no further.
-    if (waiting) { wordsOnly = true; askedYes = true; step = Math.max(step, MAX_STEPS - 2); }
+    if (waiting) { wordsOnly = true; askedYes = true; step = Math.max(step, most - 2); }
   }
   return personStarted ? endWords(ticId, last, askedYes, signal) : last;
 }
