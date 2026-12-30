@@ -22,6 +22,7 @@ import { RULE_KINDS } from './policy';
 import { busy, changed, currentTurn, endTurn, liveDelta, liveOf, settleText, recentRunsOf, type RunOutcome, standAsideFor, setWaiting, startTurn, stopTurn, type LiveSnapshot, type LiveTurn, type RunRecord } from './live';
 import { isStopWords } from './channelWords';
 import { answerJobWords, jobWords } from './jobWords';
+import { recoverJobs } from './jobs';
 import { sendToChannel, settleReply, waitForReply } from './channelReplies';
 import { conversationEntries, conversationGroups, pastConversations, visibleEntries, type PastConversation } from './conversations';
 import { browserTools } from './tools/browser';
@@ -980,6 +981,8 @@ export function resumeQueue(ticId: string): Promise<void> {
 export async function startTic(): Promise<void> {
   const tic = await firstTic();
   await recoverHands().catch(() => undefined);
+  // Jobs left running by the last process are marked lost, so the list says so instead of showing them as going on.
+  await Promise.all((await listTics()).map((item) => recoverJobs(item.id).catch(() => undefined)));
   await syncBuiltInRoutines(tic.id);
   await startTicScheduler(runRoutine);
   startWatchScheduler(liveWatchDeps(wakeWatch));
