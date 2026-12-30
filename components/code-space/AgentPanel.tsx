@@ -1739,7 +1739,7 @@ export function AgentPanel({
             onDismiss={() => setSlashDismissed(true)}
           />
         ) : null}
-        <div className="rounded-2xl border border-ink-600 bg-ink-900 px-3 pb-1.5 pt-2.5 shadow-[0_6px_24px_rgba(0,0,0,0.12)] focus-within:border-accent">
+        <div className="rounded-2xl border border-ink-600 bg-ink-900 px-3 pb-1.5 pt-2.5 shadow-[0_6px_24px_rgba(0,0,0,0.12)] focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/70">
           <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />
           <div className="empty:hidden [&>div]:mb-2"><FileTray items={documents.items} error={documents.error} busy={documents.busy} onRemove={documents.remove} /></div>
           {followUpsShown && (
