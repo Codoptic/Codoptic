@@ -13,6 +13,8 @@ export interface TicProfile {
   /** How the person wants it to behave, in their words. */
   about: string;
   createdAt: number;
+  /** A throwaway Tic a try runs in: hidden from the list, never scheduled, swept when left behind. */
+  temporary?: boolean;
   /** Set when this Tic is an agent: its instructions, tools, limits and examples. Paused stops its sends at once. */
   agent?: AgentSpec & { paused?: boolean; pausedReason?: string; routineIds?: string[]; routineId?: string };
 }

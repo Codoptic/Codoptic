@@ -1,3 +1,4 @@
+import { isVisibleTic, sweepTryRuns } from './agents/tryRun';
 /** What the screens and channels use: one place that puts Tic's model, tools and records together. */
 import { ensureLocalModel, LOCAL_PORT } from './localServer';
 import { attachedFacts, TIC_MESSAGE_CHARS } from './attachments';
@@ -710,7 +711,7 @@ export async function ticView(wanted?: string): Promise<TicView> {
   const groups = conversationGroups(thread);
   const current = groups.at(-1) ?? [];
   return {
-    tics, agents: await allAgentCards(knownToolNames()), connections: await listConnections(), tic, settings, routines, watches, history, busy: busy(tic.id), live: liveOf(tic.id), recent: recentRunsOf(tic.id), private: factsOf(segment(thread)).private,
+    tics: tics.filter(isVisibleTic), agents: await allAgentCards(knownToolNames()), connections: await listConnections(), tic, settings, routines, watches, history, busy: busy(tic.id), live: liveOf(tic.id), recent: recentRunsOf(tic.id), private: factsOf(segment(thread)).private,
     incognito: factsOf(segment(thread)).incognito, policy: state.policy ?? [], toolNames: knownToolNames(), briefPreferences: preferences, memoryUndo: currentUndo(tic.id),
     activity: (await readAudit(tic.id, 50)).slice().reverse(),
     // Tool results stay on the Mac's disk; the screen gets what was said and what is waiting. Only the current conversation
@@ -1012,6 +1013,8 @@ export async function startTic(): Promise<void> {
   // Jobs left running by the last process are marked lost, so the list says so instead of showing them as going on.
   await Promise.all((await listTics()).map((item) => recoverJobs(item.id).catch(() => undefined)));
   await syncBuiltInRoutines(tic.id);
+  // A throwaway Tic a crash left behind is removed at start, before any run.
+  await sweepTryRuns().catch(() => undefined);
   await startTicScheduler(runRoutine);
   startWatchScheduler(liveWatchDeps(wakeWatch));
   const settings = await readSettings(tic.id);
