@@ -1,3 +1,4 @@
+import type { AgentSpec } from './agents/agentFile';
 import type { AssistantTurn } from '@/lib/agent/providers/types';
 import type { Timing } from '@/lib/code-space/runtime/schedules/timing';
 import type { ActionKind, StandingRule } from './policy';
@@ -12,6 +13,10 @@ export interface TicProfile {
   /** How the person wants it to behave, in their words. */
   about: string;
   createdAt: number;
+  /** A throwaway Tic a try runs in: hidden from the list, never scheduled, swept when left behind. */
+  temporary?: boolean;
+  /** Set when this Tic is an agent: its instructions, tools, limits and examples. Paused stops its sends at once. */
+  agent?: AgentSpec & { paused?: boolean; pausedReason?: string; routineIds?: string[]; routineId?: string };
 }
 
 /** Where a message came from, or what woke Tic. 'tic' is a task another Tic of the person's handed over: its words are that Tic's, never the person's. */
@@ -39,6 +44,10 @@ export interface TicFile {
   path: string;
   mime: string;
   name: string;
+  /** The picture job that made this file, so its card can show the job's line: Try again, Change it, Use it. */
+  job?: string;
+  /** The picture this one is a new version of: the job that made the first picture of the message. */
+  from?: string;
   /** Bytes, when the tool that made the file knows them. */
   size?: number;
 }
@@ -247,6 +256,8 @@ export interface TicState {
   queue?: Queued[];
   /** Tasks this Tic handed to another of the person's Tics that have not come back yet. Ended exactly once. */
   handsOut?: HandOut[];
+  /** Files Tic made, by full path, with whether the conversation that made them was private. Reading one keeps that mark. */
+  madeFiles?: Record<string, { private: boolean }>;
 }
 
 export interface TicSettings {
@@ -332,6 +343,8 @@ export interface Routine {
   nextAt: number | null;
   /** Failures in a row. */
   failures: number;
+  /** The slot this run was due for, set when the scheduler starts it. Keys what an agent sends in this run. */
+  occurrence?: number;
   /** Written while the conversation held private data, so running it uses the model on this Mac. */
   private?: boolean;
   /** Where the result goes; unset means every channel set up. */

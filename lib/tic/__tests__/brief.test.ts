@@ -7,7 +7,8 @@ import type { AssistantTurn } from '@/lib/agent/providers/types';
 import { briefFacts } from '../routines';
 import { saveSettings } from '../settings';
 import { runRoutine } from '../service';
-import { firstTic, readThread } from '../store';
+import { firstTic, listTics, readThread, saveTic } from '../store';
+import { blankAgent } from '../agents/agentFile';
 import type { ToolContext, TicTool, ToolOutcome } from '../tool';
 import type { Routine } from '../types';
 
@@ -152,5 +153,16 @@ describe('the brief run', () => {
     const entry = (await readThread(ticId)).find((item) => item.text === 'Give the morning brief.');
     expect(entry).toBeDefined();
     expect((await readThread(ticId)).some((item) => item.text.includes('Gathered by Codoptic'))).toBe(false);
+  });
+
+  it('keeps the words of another routine when the Tic is an agent, and tells only the agent’s own runs the time', async () => {
+    const tic = (await listTics()).find((item) => item.id === ticId)!;
+    const { name: _name, ...agent } = blankAgent({ name: 'Invoices', purpose: 'Chase invoices.', instructions: 'Check the invoices.' });
+    await saveTic({ ...tic, agent: { ...agent, routineIds: ['agent-own'], paused: false } });
+    await runRoutine(ticId, { ...brief(), id: 'someone-else', kind: 'routine', instruction: 'Water the plants.' });
+    await runRoutine(ticId, { ...brief(), id: 'agent-own', kind: 'routine', instruction: 'Check the invoices.' });
+    const texts = (await readThread(ticId)).map((item) => item.text);
+    expect(texts).toContain('Water the plants.');
+    expect(texts.find((text) => text.startsWith('Check the invoices.'))).toContain('This run is at ');
   });
 });

@@ -696,8 +696,15 @@ describe('image_gen', () => {
     const result = await run('image_gen', { prompt: 'a hero', path: 'public/img/hero.jpg' });
     expect(bodyOf(fetchMock)).toEqual({ model: 'cloudflare/flux-1-schnell', prompt: 'a hero', steps: 4 });
     expect(await readFile(path.join(root, 'public/img/hero.jpg'))).toEqual(JPEG);
-    expect(result).toEqual({ content: 'Saved public/img/hero.jpg (cloudflare/flux-1-schnell).' });
+    expect(result).toEqual({ content: 'Saved public/img/hero.jpg (cloudflare/flux-1-schnell).', saved: ['public/img/hero.jpg'] });
     expect(runtimeEvents).toEqual([['file.created', expect.objectContaining({ path: 'public/img/hero.jpg', bytes: JPEG.length, generatedBy: 'cloudflare/flux-1-schnell' })]]);
+  });
+
+  it('names the picture from the request when the path is a folder, and takes the format from the bytes', async () => {
+    stubFetch(() => json({ data: [{ b64_json: b64 }] }));
+    const result = await run('image_gen', { prompt: 'A fox in the snow', path: 'public/img/' });
+    expect(result).toEqual({ content: 'Saved public/img/a-fox-in-the-snow.jpg (cloudflare/flux-1-schnell). The extension was changed to match the picture bytes.', saved: ['public/img/a-fox-in-the-snow.jpg'] });
+    expect(await readFile(path.join(root, 'public/img/a-fox-in-the-snow.jpg'))).toEqual(JPEG);
   });
 
   it('still accepts the old name generate_image', async () => {

@@ -15,6 +15,8 @@
  */
 import { TEST_COMMANDS } from '../agent-bench/external';
 import { spawn } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
 import type { Frame } from './trace';
 
 export type Product = 'claude' | 'codex';
@@ -157,7 +159,7 @@ export function competitorArgs(product: Product, prompt: string): { command: str
     };
   }
   return {
-    command: '/Users/liamle/.local/bin/codex',
+    command: path.join(os.homedir(), '.local/bin/codex'),
     args: ['exec', '-m', 'gpt-6-luna', '--json', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'workspace-write', '--ignore-user-config', prompt],
   };
 }

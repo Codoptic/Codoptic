@@ -5,6 +5,7 @@
  * exhaust." Only mutating/command tools spend a tool budget, and only when someone set one.
  */
 const READ_ONLY_TOOLS = new Set([
+  'read_document',
   'wait_subagents',
   'compile_diagram',
   'record_verdict',

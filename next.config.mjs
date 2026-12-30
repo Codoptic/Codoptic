@@ -1,12 +1,15 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // The build checks the types of what it ships. Tests and scripts are checked by `npm run typecheck`, which CI runs first; checking
+  // them here as well took over 2 GB of memory, more than Node allows itself on a machine with 8 GB.
+  typescript: { tsconfigPath: 'tsconfig.build.json' },
   // The idle Next.js dev badge sat over the autonomy chip at 390 px (QA pass 3 QA-10). Errors and Insights still show.
   devIndicators: false,
   transpilePackages: ['@xterm/xterm', '@xterm/addon-fit'],
   // node-pty is a native addon, and the tree-sitter package ships WASM files it reads by path: load both from
-  // node_modules at runtime instead of bundling them.
-  serverExternalPackages: ['@resvg/resvg-js', '@lydell/node-pty', '@vscode/tree-sitter-wasm', 'unpdf', 'quickjs-emscripten-core', '@jitl/quickjs-wasmfile-release-asyncify', 'nodemailer', 'imapflow', 'ws', 'baileys'],
+  // node_modules at runtime instead of bundling them. unzipper names an optional AWS package that is not installed, which stops a bundler.
+  serverExternalPackages: ['@resvg/resvg-js', '@lydell/node-pty', '@vscode/tree-sitter-wasm', 'unpdf', 'quickjs-emscripten-core', '@jitl/quickjs-wasmfile-release-asyncify', 'nodemailer', 'imapflow', 'ws', 'baileys', 'exceljs', 'unzipper'],
   experimental: {
     serverActions: { bodySizeLimit: '32mb' },
   },

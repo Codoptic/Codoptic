@@ -50,7 +50,7 @@ function memorySection(memory: readonly MemoryItem[]): string[] {
 
 function conversationSection(entries: readonly Entry[], privateChat: boolean): string[] {
   if (privateChat) return ['The current chat is private, so it is not in this export.'];
-  const messages = entries.filter((entry) => (entry.role === 'you' || entry.role === 'tic' || entry.role === 'note') && entry.text.trim());
+  const messages = entries.filter((entry) => (entry.role === 'you' || entry.role === 'tic' || entry.role === 'note') && (entry.shown ?? entry.text).trim());
   if (messages.length === 0) return ['There is no conversation to export yet.'];
   return messages.flatMap((entry) => {
     const who = entry.role === 'you' ? 'You' : entry.role === 'tic' ? 'Tic' : 'Note';
