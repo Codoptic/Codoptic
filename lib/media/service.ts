@@ -47,7 +47,7 @@ export async function planImage(input: ImageInput, owner: JobOwner, deps: Runner
     if (bytes.byteLength > MAX_REFERENCE_BYTES) return { ok: false, error: 'A reference picture is larger than 10 MB.' };
     if (!sniffImage(bytes)) return { ok: false, error: 'A reference is not a PNG, JPEG, WebP or GIF picture.' };
   }
-  const screen = screenPrompt(prompt);
+  const screen = screenPrompt(prompt, { references: references.length + (input.mask ? 1 : 0) });
   if (!screen.ok) return { ok: false, error: screen.reason };
   const route = chooseRoute({ op, references, count, model: input.model }, deps.availability);
   if ('error' in route) return { ok: false, error: route.error };
