@@ -15,7 +15,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { processShared } from '@/lib/processShared';
 import { childEnv } from './childEnv';
-import { defaultRunnerDeps, LocalRunner, runnerScriptPath } from './localRunner';
+import { defaultRunnerDeps, LocalRunner } from './localRunner';
+import { materialiseRunnerScript } from './runnerScript';
 import { mediaRoot } from './store';
 
 /** Stands in for a local address when this Mac's own set up is ready: the runner asks for the live address when a picture is made. */
@@ -28,7 +29,7 @@ export function localEndpointFor(settings: { localEndpoint?: string }): string {
 
 /** The one runner of this app, shared by every copy of the modules (see processShared). */
 export function localRunner(): LocalRunner {
-  return processShared('media.localRunner', () => new LocalRunner(defaultRunnerDeps(pythonOf(venvOf()), runnerScriptPath(), modelFolder)));
+  return processShared('media.localRunner', () => new LocalRunner(defaultRunnerDeps(pythonOf(venvOf()), materialiseRunnerScript(path.join(mediaRoot(), 'local-runner')), modelFolder)));
 }
 
 export const MFLUX_VERSION = '0.25.0';

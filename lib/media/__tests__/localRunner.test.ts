@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { LocalRunner, runnerScriptPath, type RunnerChild, type RunnerDeps } from '../localRunner';
+import { LocalRunner, type RunnerChild, type RunnerDeps } from '../localRunner';
 
 class FakeChild implements RunnerChild {
   exited = false;
@@ -159,22 +159,5 @@ describe('the local picture runner', () => {
     await h.runner.stop();
     expect(h.children[0]!.kills).toEqual(['SIGTERM', 'SIGKILL']);
     expect(h.runner.status().state).toBe('stopped');
-  });
-});
-describe('finding the runner script', () => {
-  it('finds it from another folder, as a built copy started elsewhere would', () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), 'runner-script-'));
-    try {
-      mkdirSync(path.join(root, 'lib', 'media'), { recursive: true });
-      writeFileSync(path.join(root, 'lib', 'media', 'zimageRunner.py'), '');
-      const elsewhere = path.join(root, 'build', 'server');
-      mkdirSync(elsewhere, { recursive: true });
-      expect(runnerScriptPath({ env: {}, cwd: elsewhere, entry: path.join(elsewhere, 'server.js') })).toBe(path.join(root, 'lib', 'media', 'zimageRunner.py'));
-      const custom = path.join(root, 'custom.py');
-      writeFileSync(custom, '');
-      expect(runnerScriptPath({ env: { CODOPTIC_ZIMAGE_RUNNER: custom }, cwd: elsewhere })).toBe(custom);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
   });
 });
