@@ -41,15 +41,22 @@ export async function loopJournalTool(call: ToolCall, ctx: CodeAgentContext): Pr
         now,
       );
       if (!result.ok) return result;
-      journal.rounds = result.value.journal.rounds;
+      // Revalidate is decided at once, by the same rules as "decide": a model that never asked went on into round after round.
+      const decided = result.value.entry.stage === 'Revalidate' ? decideRound(result.value.journal, now) : null;
+      journal.rounds = (decided?.ok ? decided.value.journal : result.value.journal).rounds;
       journal.updatedAt = now;
       return result;
     });
     if (!outcome.ok) return refuse(outcome.reason);
     const { entry, round } = outcome.value;
     const shown = entry.evidence.length ? entry.evidence.map((item) => `${item.command} exited ${item.exitCode ?? 'with no status'}`).join('; ') : 'none needed';
-    const answer = nextAnswer(await loadJournal(sessionId, now), now);
-    return { content: `Recorded ${entry.stage} in round ${round}. Evidence attached from the run: ${shown}. ${answer.text}` };
+    const journal = await loadJournal(sessionId, now);
+    const recorded = `Recorded ${entry.stage} in round ${round}. Evidence attached from the run: ${shown}.`;
+    const before = journal.rounds.find((item) => item.n === round - 1);
+    const reminder = entry.stage === 'Investigate' && before?.decision === 'complete' ? ` Round ${before.n} already passed: go on only if there is new work, otherwise call attempt_completion.` : '';
+    const done = entry.stage === 'Revalidate' ? journal.rounds.find((item) => item.n === round) : undefined;
+    if (done?.decision && done.decision !== 'complete') return { content: `${recorded} ${done.decisionNote}` };
+    return { content: `${recorded}${reminder} ${nextAnswer(journal, now).text}` };
   }
   if (action === 'decide') {
     const outcome = await changeJournal(sessionId, async (journal: Journal) => {

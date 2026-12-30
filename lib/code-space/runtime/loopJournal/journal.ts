@@ -98,6 +98,9 @@ export interface NextAnswer {
 export function nextAnswer(journal: Journal, now: number): NextAnswer {
   const round = openRound(journal, now);
   const stage = dueStage(round) ?? 'Investigate';
+  const last = journal.rounds.at(-1);
+  // A passed round is the end. Told to start the next one, a model recorded 28 rounds of "nothing left" (30 Dec 2026).
+  if (last && last.decision === 'complete' && round !== last) return { round: round.n, stage, text: `Round ${last.n} is complete, so the journal needs nothing more: call attempt_completion now. Start round ${round.n} only for new work.` };
   const text = stage === 'Investigate' && round.entries.length === 0
     ? `Round ${round.n}: start with Investigate. Record what you read and what the checks show now.`
     : `Round ${round.n}: record ${stage} next.`;

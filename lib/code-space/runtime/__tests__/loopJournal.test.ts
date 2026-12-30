@@ -179,6 +179,23 @@ describe('the tool, on disk', () => {
     expect((await loadJournal(SESSION)).rounds[0]!.entries).toHaveLength(1);
   });
 
+  it('decides at Revalidate and says to finish, so a passed round does not lead into another for ever', async () => {
+    let last = '';
+    for (const stage of STAGES) {
+      noteRunCommand(SESSION, 'npm test', 0, Date.now());
+      const extra = stage === 'Revalidate' ? { acceptance: 'pass', open: 0 } : { findings: 0 };
+      last = (await call({ do: 'record', stage, summary: summary(stage), ...extra })).content;
+    }
+    expect(last).toMatch(/Round 1 is complete/);
+    expect(last).toMatch(/call attempt_completion/);
+    expect(last).not.toMatch(/Round 2: start with Investigate/);
+    expect((await loadJournal(SESSION)).rounds[0]!.decision).toBe('complete');
+    expect((await call({ do: 'next' })).content).toMatch(/call attempt_completion/);
+    // A new round is still allowed for new work, with a plain reminder that the last one passed.
+    const again = await call({ do: 'record', stage: 'Investigate', summary: summary('Investigate') });
+    expect(again.content).toMatch(/Round 1 already passed/);
+  });
+
   it('decide through the tool refuses before a Revalidate', async () => {
     const out = await call({ do: 'decide' });
     expect(out.isError).toBe(true);
