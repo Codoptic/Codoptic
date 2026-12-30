@@ -1,0 +1,157 @@
+'use client';
+
+import { Crosshair, Pencil, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { IconButton } from '@/components/ui';
+import { PICTURE_MAX_COUNT } from '@/lib/code-space/images/pictures';
+import { POINT_NOTE_MAX, pointedImages, withPointed, type Pointed } from '@/lib/code-space/pointing/format';
+import { addChip, loadPointed, removeChip, savePointed, updateNote } from '@/lib/code-space/pointing/chips';
+
+/** How often the composer asks Codoptic for the picks made since it last asked. */
+const TAKE_EVERY_MS = 600;
+
+/** The shared tabs, or why there are none (the server's answer to "tabs"). */
+type TabsReply = { status: string; tabs?: Array<{ tabId: number; local: boolean; host: string }>; message?: string };
+
+async function post<T>(body: Record<string, unknown>): Promise<T> {
+  const res = await fetch('/api/code-space/point', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  return (await res.json()) as T;
+}
+
+/**
+ * The points for the message box of one conversation: starts and stops the picker on the shared preview tab, collects each
+ * pick as it comes, and keeps the chips with the draft. What is sent is built by withPointed and pointedImages.
+ */
+export function usePointingDraft(sessionId: string | undefined) {
+  const key = sessionId ?? '';
+  const [owner, setOwner] = useState(key);
+  const [items, setItems] = useState<Pointed[]>(() => loadPointed(key));
+  const [pointing, setPointing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const cursor = useRef(0);
+  // A different conversation brings its own chips back, rather than the last one's.
+  if (owner !== key) {
+    setOwner(key);
+    setItems(loadPointed(key));
+    setNotice(null);
+  }
+  useEffect(() => savePointed(key, items), [key, items]);
+
+  useEffect(() => {
+    if (!pointing) return;
+    const timer = setInterval(() => {
+      void post<{ picks?: Pointed[]; next?: number; ended?: string | null; error?: string }>({ do: 'take', cursor: cursor.current }).then((taken) => {
+        if (taken.error) return;
+        cursor.current = taken.next ?? cursor.current;
+        for (const pick of taken.picks ?? []) setItems((now) => {
+          const added = addChip(now, pick);
+          if (added.full) setNotice('Eight points is the most. Send these first.');
+          return added.items;
+        });
+        if (taken.ended) {
+          setPointing(false);
+          setNotice(taken.ended === 'closed' || taken.ended === 'bridge' ? 'Pointing stopped: the tab or the browser link went away.' : null);
+        }
+      }).catch(() => undefined);
+    }, TAKE_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [pointing]);
+
+  const start = async () => {
+    const tabs = await post<TabsReply>({ do: 'tabs' }).catch((): TabsReply => ({ status: 'failed', message: 'Codoptic could not reach the browser. Try again.' }));
+    if (tabs.status !== 'ok' || !tabs.tabs) return setNotice(tabs.message ?? 'Share the preview tab first.');
+    const tab = tabs.tabs.find((t) => t.local) ?? tabs.tabs[0]!;
+    const started = await post<{ ok?: boolean; error?: string }>({ do: 'start', tabId: tab.tabId });
+    if (started.error) return setNotice(started.error);
+    cursor.current = 0;
+    setNotice(`Pointing at ${tab.host}. Click an element. Press Escape to finish.`);
+    setPointing(true);
+  };
+  const stop = async () => {
+    setPointing(false);
+    setNotice(null);
+    await post({ do: 'stop' }).catch(() => undefined);
+  };
+
+  return {
+    items,
+    notice,
+    pointing,
+    start,
+    stop,
+    remove: (id: string) => setItems((now) => removeChip(now, id)),
+    updateNote: (id: string, note: string) => setItems((now) => updateNote(now, id, note)),
+    clear: () => setItems([]),
+    /** The pictures of the points that still fit beside `attached` pictures the person chose. */
+    images: (attached = 0) => pointedImages(items, PICTURE_MAX_COUNT - attached),
+    /** The message with the points after it, as it is sent. */
+    text: (message: string) => withPointed(message, items),
+  };
+}
+
+/** The button by the composer. Pressed again, it finishes pointing. */
+export function PointingButton({ pointing, disabled, onStart, onStop }: { pointing: boolean; disabled: boolean; onStart: () => void; onStop: () => void }) {
+  return (
+    <IconButton
+      icon={Crosshair}
+      label="Point at the preview"
+      tip={pointing ? 'Finish pointing' : 'Point at the preview'}
+      pressed={pointing}
+      disabled={disabled}
+      onClick={pointing ? onStop : onStart}
+    />
+  );
+}
+
+function ChipView({ item, onRemove, onNote }: { item: Pointed; onRemove: (id: string) => void; onNote: (id: string, note: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(item.note);
+  const label = `${item.tag}${item.name ? ` “${item.name}”` : ''}`;
+  const named = item.name || item.tag;
+  return (
+    <li className="relative flex max-w-[260px] min-w-0 gap-2 rounded-lg border border-ink-700 bg-ink-850 p-1.5">
+      {item.picture ? (
+        <img src={`data:${item.picture.mediaType};base64,${item.picture.data}`} alt={`Picture of ${label}`} className="h-14 w-16 shrink-0 rounded object-cover object-top" />
+      ) : (
+        <span className="flex h-14 w-16 shrink-0 items-center justify-center rounded bg-ink-900 text-[11px] text-ink-400">No picture</span>
+      )}
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[12px] font-medium text-ink-200">{label}</p>
+        {editing ? (
+          <form onSubmit={(event) => { event.preventDefault(); onNote(item.id, draft.trim().slice(0, POINT_NOTE_MAX)); setEditing(false); }} className="mt-0.5 flex gap-1">
+            <input aria-label={`Note for ${label}`} value={draft} maxLength={POINT_NOTE_MAX} onChange={(event) => setDraft(event.target.value)} className="min-w-0 flex-1 rounded border border-ink-600 bg-ink-900 px-1.5 text-[12px] text-ink-100" />
+            <button type="submit" className="rounded px-1.5 text-[12px] text-ink-100 hover:bg-ink-800">Save</button>
+          </form>
+        ) : (
+          <p className="truncate text-[12px] text-ink-300">{item.note || 'No note'}</p>
+        )}
+        <details className="mt-0.5 text-[11px] text-ink-400">
+          <summary className="cursor-pointer select-none">Details</summary>
+          <p className="break-all">{item.url}</p>
+          <p className="break-all">{item.selector} ({item.selectorKind})</p>
+          <p>{Math.round(item.box.width)}×{Math.round(item.box.height)}</p>
+          {item.source ? <p>{[item.source.component, item.source.file && `${item.source.file}${item.source.line ? `:${item.source.line}` : ''}`].filter(Boolean).join(' in ')} ({item.source.likely ? 'likely' : 'exact'})</p> : null}
+        </details>
+      </div>
+      <div className="flex shrink-0 flex-col gap-0.5">
+        <button type="button" onClick={() => { setDraft(item.note); setEditing((v) => !v); }} aria-label={`Edit note: ${named}`} className="flex h-6 w-6 items-center justify-center rounded text-ink-400 hover:text-ink-100"><Pencil size={13} aria-hidden /></button>
+        <button type="button" onClick={() => onRemove(item.id)} aria-label={`Remove point: ${named}`} className="flex h-6 w-6 items-center justify-center rounded text-ink-400 hover:text-danger"><X size={13} aria-hidden /></button>
+      </div>
+    </li>
+  );
+}
+
+/** The points waiting for the next message, each with its note, and one line about pointing when there is something to say. */
+export function PointingTray({ items, notice, onRemove, onNote }: { items: Pointed[]; notice: string | null; onRemove: (id: string) => void; onNote: (id: string, note: string) => void }) {
+  if (!items.length && !notice) return null;
+  return (
+    <div data-pointing-tray className="mb-2 flex min-w-0 flex-col gap-2">
+      {items.length ? (
+        <ul aria-label="Points for this message" className="flex flex-wrap gap-2">
+          {items.map((item) => <ChipView key={item.id} item={item} onRemove={onRemove} onNote={onNote} />)}
+        </ul>
+      ) : null}
+      {notice ? <p role="status" className="text-[13px] leading-[18px] text-ink-400">{notice}</p> : null}
+    </div>
+  );
+}

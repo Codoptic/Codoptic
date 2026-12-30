@@ -42,6 +42,7 @@ import { needsStopAsk } from '@/components/shared/stopRule';
 import { formatDuration } from '@/lib/code-space/runInfo';
 import { touchKeyboard, FileMentionInput, type MessageBox } from './FileMentionInput';
 import { PictureButton, PictureTray } from './pictures/PictureTray';
+import { PointingButton, PointingTray, usePointingDraft } from './pointing/PointingComposer';
 import { AttachedFiles } from '@/components/shared/AttachedFiles';
 import { isPictureFile, usePictureDraft, type DraftPicture } from './pictures/pictureDraft';
 import { FileButton, FileTray, useFileDraft } from '@/components/phone/FileDraft';
@@ -689,6 +690,8 @@ export function AgentPanel({
   /** Dropped or pasted files: pictures are shrunk and previewed, the rest go as they are. */
   const pictureDraft = usePictureDraft();
   const pictures = pictureDraft;
+  /** Points at the preview, waiting in the message box as chips. */
+  const pointing = usePointingDraft(session?.id);
   /** Change it: the words go back into the message box, with the picture attached. What was typed stays. */
   const changeWithPicture = (job: JobView, file: File) => {
     messageBox.current?.insertText(job.prompt);
@@ -1181,7 +1184,7 @@ export function AgentPanel({
   /** The one way out of the message box, for Enter and for the button. */
   const send = (text: string, mentions: SelectedMention[], now = false) => {
     const value = text.trim();
-    if (!value) return;
+    if (!value && !pointing.items.length) return;
     const app = parseAppCommand(value, ownCommandNames);
     if (app) return runAppCommand(app.name, app.rest);
     const audit = parseAuditCommand(value);
@@ -1208,14 +1211,16 @@ export function AgentPanel({
       return;
     }
     if (isRunning && onSteer) {
-      sendSteer(withLineNotes(value), mentions, now ? 'steer' : 'queue');
+      sendSteer(pointing.text(withLineNotes(value)), mentions, now ? 'steer' : 'queue');
+      pointing.clear();
       return;
     }
     if (isRunning) return;
     // With no folder open there is nothing to run in. Keep the text in the box; the line above the box says what to do.
     if (!projectRootPath) return;
-    onSubmitPrompt(withLineNotes(value), mentions, { images: pictures.toRequest(), files: documents.toRequest(), ownCopy: projectBar?.ownCopy?.on, ...(projectBar?.ownCopy?.on && projectBar.ownCopy.from ? { copyFrom: projectBar.ownCopy.from } : {}) });
+    onSubmitPrompt(pointing.text(withLineNotes(value)), mentions, { images: [...pictures.toRequest(), ...pointing.images(pictures.items.length)], files: documents.toRequest(), ownCopy: projectBar?.ownCopy?.on, ...(projectBar?.ownCopy?.on && projectBar.ownCopy.from ? { copyFrom: projectBar.ownCopy.from } : {}) });
     pictures.clear();
+    pointing.clear();
     documents.clear();
     setPrompt('');
     setPromptMentions([]);
@@ -1741,6 +1746,7 @@ export function AgentPanel({
         ) : null}
         <div className="rounded-2xl border border-ink-600 bg-ink-900 px-3 pb-1.5 pt-2.5 shadow-[0_6px_24px_rgba(0,0,0,0.12)] focus-within:border-accent focus-within:ring-1 focus-within:ring-accent">
           <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />
+          <PointingTray items={pointing.items} notice={pointing.notice} onRemove={pointing.remove} onNote={pointing.updateNote} />
           <div className="empty:hidden [&>div]:mb-2"><FileTray items={documents.items} error={documents.error} busy={documents.busy} onRemove={documents.remove} /></div>
           {followUpsShown && (
             <div role="group" aria-label="Suggested next messages" className="mb-2 flex flex-wrap gap-2">
@@ -1761,6 +1767,7 @@ export function AgentPanel({
           <div className="ui-fit -mx-1.5 mt-1 flex items-center">
             {voice.state !== 'idle' ? <VoiceBar voice={voice} /> : <>
             <PictureButton busy={pictures.busy} disabled={isRunning} count={pictures.items.length} onAdd={(files) => void pictures.add(files)} />
+            <PointingButton pointing={pointing.pointing} disabled={false} onStart={() => void pointing.start()} onStop={() => void pointing.stop()} />
             <FileButton busy={documents.busy} disabled={isRunning} count={documents.items.length} onAdd={attach} />
             <ModePicker value={agentMode} disabled={isRunning} onChange={onAgentModeChange} />
             {/* Locked while a run works, so in a narrow box they give their room to Stop and Send now. */}
@@ -1776,9 +1783,9 @@ export function AgentPanel({
               {voice.state === 'idle' && <IconButton icon={Mic} label="Speak instead of typing" tip="Speak. The recording goes to a speech service." shortcut="⌥V" onClick={voice.start} />}
               {isRunning && <IconButton icon={Square} label="Stop the agent run" tip="Stop" tone="stop" className="mr-3" onClick={askStop} />}
               {voice.state !== 'idle' ? null : isRunning && onSteer && prompt.trim() ? (
-                <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" label="Send now, without waiting for the agent's current step" tip="Send now" shortcut="⌘↵" onClick={() => sendSteer(withLineNotes(prompt.trim()), promptMentions, 'steer')} />
+                <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" label="Send now, without waiting for the agent's current step" tip="Send now" shortcut="⌘↵" onClick={() => sendSteer(pointing.text(withLineNotes(prompt.trim())), promptMentions, 'steer')} />
               ) : isRunning ? null : (
-                <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" type="submit" label="Send" shortcut="↵" disabled={!prompt.trim()} />
+                <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" type="submit" label="Send" shortcut="↵" disabled={!prompt.trim() && !pointing.items.length} />
               )}
             </span>
           </div>

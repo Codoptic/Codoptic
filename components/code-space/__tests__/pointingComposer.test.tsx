@@ -1,0 +1,57 @@
+/** The composer's part of "Point at the preview": the chips, their notice, and that Send carries the chips to the model. */
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PointingButton, PointingTray } from '../pointing/PointingComposer';
+import type { Pointed } from '@/lib/code-space/pointing/format';
+
+let container: HTMLDivElement | null = null;
+let root: Root | null = null;
+afterEach(() => {
+  act(() => root?.unmount());
+  container?.remove();
+  container = null;
+  root = null;
+});
+function mount(node: React.ReactElement) {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  act(() => root?.render(node));
+  return container;
+}
+
+const CHIP: Pointed = {
+  id: 'p1', note: 'make this bigger', tag: 'button', role: 'button', name: 'Save', text: 'Save', selector: '#save', selectorKind: 'id',
+  box: { x: 1, y: 2, width: 3, height: 4 }, styles: {}, url: 'http://localhost:5173/', title: '', source: null,
+  picture: { mediaType: 'image/jpeg', data: '/9j/AA==' },
+};
+
+describe('PointingButton', () => {
+  it('is a small button named for what it does, and starts pointing when pressed', () => {
+    const onStart = vi.fn();
+    const el = mount(<PointingButton pointing={false} disabled={false} onStart={onStart} onStop={() => undefined} />);
+    const button = el.querySelector('button[aria-label="Point at the preview"]') as HTMLButtonElement;
+    expect(button).not.toBeNull();
+    act(() => button.click());
+    expect(onStart).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('PointingTray', () => {
+  it('shows each chip with its element name and note, and removes one when asked', () => {
+    const onRemove = vi.fn();
+    const el = mount(<PointingTray items={[CHIP]} notice={null} onRemove={onRemove} onNote={() => undefined} />);
+    expect(el.textContent).toContain('button “Save”');
+    expect(el.textContent).toContain('make this bigger');
+    const img = el.querySelector('img') as HTMLImageElement;
+    expect(img.src).toContain('data:image/jpeg;base64,/9j/AA==');
+    act(() => (el.querySelector('button[aria-label="Remove point: Save"]') as HTMLButtonElement).click());
+    expect(onRemove).toHaveBeenCalledWith('p1');
+  });
+
+  it('says what to do in one line when no preview is shared', () => {
+    const el = mount(<PointingTray items={[]} notice="Share the preview tab first. In your browser, open the tab, click the Codoptic button and choose Let Codoptic use this tab." onRemove={() => undefined} onNote={() => undefined} />);
+    expect(el.querySelector('[role="status"]')?.textContent).toMatch(/Share the preview tab first/);
+  });
+});
