@@ -253,21 +253,28 @@ export async function addMemoryProposal(root: string, input: { runId: string; pa
 }
 
 /**
- * Approved lessons as plain lines for a later run's context, oldest first, within the size limit. The newest that fit are
- * kept: a lesson too long for what is left is skipped, and older ones that fit still count.
+ * Approved lessons as plain lines for a later run's context, oldest first, within the size limit. Lessons that share a word
+ * with the request come first, then the newest. A lesson too long for what is left is skipped, and older ones still count.
  */
-export async function approvedLessonLines(root: string): Promise<string[]> {
+export async function approvedLessonLines(root: string, request = ''): Promise<string[]> {
   const store = await readLearningStore(root);
-  const lines: string[] = [];
+  const terms = Array.from(new Set(request.toLowerCase().split(/[^\p{L}\p{N}_-]+/u).filter((term) => term.length > 2)));
+  const candidates = store.lessons
+    .map((lesson, index) => {
+      const line = cleanText(lesson.text, MAX_LESSON_CHARS);
+      const matches = terms.filter((term) => line.toLowerCase().includes(term)).length;
+      return { index, line, matches };
+    })
+    .filter((item) => item.line)
+    .sort((a, b) => b.matches - a.matches || b.index - a.index);
+  const kept: Array<{ index: number; line: string }> = [];
   let size = 0;
-  for (const lesson of [...store.lessons].reverse()) {
-    const line = cleanText(lesson.text, MAX_LESSON_CHARS);
-    if (!line) continue;
-    if (size + line.length > MAX_LESSON_CONTEXT_CHARS) continue;
-    lines.push(line);
-    size += line.length;
+  for (const item of candidates) {
+    if (size + item.line.length > MAX_LESSON_CONTEXT_CHARS) continue;
+    kept.push(item);
+    size += item.line.length;
   }
-  return lines.reverse();
+  return kept.sort((a, b) => a.index - b.index).map((item) => item.line);
 }
 
 export async function updateLesson(root: string, lessonId: string, text: string): Promise<{ ok: true } | { ok: false; reason: string }> {

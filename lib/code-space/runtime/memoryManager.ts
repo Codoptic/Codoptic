@@ -139,8 +139,8 @@ export class MemoryManager {
     return {
       entries: picked,
       recommendedFiles: RECOMMENDED_MEMORY_FILES.map((file) => `${PROJECT_MEMORY_DIR}/${file}`),
-      // Lessons are always offered: they are few, bounded and approved, and relevance ranking would drop them.
-      lessons: await approvedLessonLines(root),
+      // Lessons are always offered: they are few, bounded and approved. Those that share a word with the request come first.
+      lessons: await approvedLessonLines(root, prompt),
       budget: { usedChars, budgetChars: MEMORY_BUDGET_CHARS },
     };
   }

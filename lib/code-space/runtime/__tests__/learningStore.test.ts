@@ -221,6 +221,17 @@ describe('approved lessons in later runs', () => {
     expect(lines.join('').length).toBeLessThanOrEqual(MAX_LESSON_CONTEXT_CHARS);
   });
 
+  it('puts lessons that match the request first, within the size limit, still oldest first', async () => {
+    const matching = { id: 'pnpm', text: `Use pnpm in this repo. ${'p'.repeat(252)}`, runId: 'r', createdAt: 0, updatedAt: 0 };
+    const newer = Array.from({ length: 7 }, (_, index) => ({ id: `n${index}`, text: `Long ${index} ${'y'.repeat(281)}`, runId: 'r', createdAt: index + 1, updatedAt: index + 1 }));
+    await mkdir(path.dirname(learningStorePath(root)), { recursive: true });
+    await writeFile(learningStorePath(root), JSON.stringify({ proposals: [], lessons: [matching, ...newer], rejected: [] }));
+    const lines = await approvedLessonLines(root, 'run the pnpm install step');
+    expect(lines[0]).toContain('Use pnpm in this repo.');
+    expect(lines.at(-1)).toContain('Long 6');
+    expect(lines.join('').length).toBeLessThanOrEqual(MAX_LESSON_CONTEXT_CHARS);
+  });
+
   it('is shown to later runs as notes that do not override the person', async () => {
     await mkdir(path.dirname(learningStorePath(root)), { recursive: true });
     await writeFile(learningStorePath(root), JSON.stringify({ proposals: [], lessons: [{ id: 'l1', text: 'Use pnpm in this repo.', runId: 'r', createdAt: 1, updatedAt: 1 }], rejected: [] }));
