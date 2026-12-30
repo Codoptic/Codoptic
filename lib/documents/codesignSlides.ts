@@ -137,7 +137,8 @@ function slidePlans(page: Page, index: number, deckTitle: string, picture?: stri
   if (list) plans.push({ layout: 'slide-agenda-rows', content: { title, items: list.items } });
   if (picture) plans.push({ layout: 'slide-picture-band', content: { picture: { asset: picture, alt: title }, kicker: '', title, lead: words.join('\n') } });
   plans.push({ layout: 'slide-colour-edge', content: { kicker: '', title, lead: words.join('\n'), meta: '' } });
-  plans.push({ layout: 'slide-section', content: { index: String(index + 1), title, lead: words.join('\n') } });
+  // A section divider's large number sits over its title, so a title longer than the divider's 40 characters is not put there.
+  if (title.length <= 40) plans.push({ layout: 'slide-section', content: { index: String(index + 1), title, lead: words.join('\n') } });
   return plans;
 }
 

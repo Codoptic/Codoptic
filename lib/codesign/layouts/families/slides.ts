@@ -119,6 +119,11 @@ export const SLIDE_LAYOUTS: Layout[] = [
       { kind: 'text', name: 'source', required: false, hint: 'Where the numbers come from. Leave it out if it repeats the title.', max: 60 },
     ],
     build(c) {
+      const titleText = String(c.content.title ?? '');
+      const titleStyle = c.scale.title;
+      const usable = c.size.w - 2 * c.size.margin;
+      const lines = Math.min(3, Math.max(1, Math.ceil((titleText.length * 0.55 * titleStyle.size) / usable)));
+      const titleBox = c.text('title', 'title', { extra: { 'min-height': px(lines * titleStyle.size * titleStyle.line) } });
       const table = c.table('table', { id: 'table', dense: true, extra: { 'max-width': '100%', 'font-size': 'inherit' } });
       // A source that repeats the title (or is the title) is left out, so the caption does not say the title twice.
       const title = String(c.content.title ?? '').trim().toLowerCase();
@@ -126,7 +131,8 @@ export const SLIDE_LAYOUTS: Layout[] = [
       const repeats = source.length > 0 && title.length > 0 && (title.includes(source) || source.includes(title));
       return root(c, [
         c.text('kicker', 'label', { colour: colour('accent') }),
-        c.text('title', 'title'),
+        // The title keeps the height of the lines it may take, so the table starts below them even when the words wrap further than the browser drew them.
+        titleBox,
         group('table-wrap', { flex: '1 1 auto', display: 'flex', 'flex-direction': 'column', 'justify-content': 'center', 'min-height': '0' }, [table]),
         ...(repeats ? [] : [foot('foot', c.text('source', 'small', { colour: colour('muted') }))]),
       ], { justify: 'flex-start', gap: 28 });

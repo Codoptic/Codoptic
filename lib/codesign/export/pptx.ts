@@ -235,7 +235,8 @@ async function placeElement(a: PlaceArgs): Promise<void> {
     const colour = (box.colour ? parseColour(box.colour) : undefined) ?? resolveColour(el.style.color, a.design.tokens) ?? [0, 0, 0];
     const family = firstFamily(box.font);
     const size = box.size ?? 16;
-    const lineHeight = box.lines && box.lines > 0 ? (box.h / box.lines) * PT_PER_PX : undefined;
+    // The spacing is the element's own line height, not the box height: a box given room for more lines keeps its spacing.
+    const lineHeight = lineHeightPx(te.style['line-height'], size) * PT_PER_PX || undefined;
     // A one-line box gets a little room and no wrapping, so a wider fallback font keeps its line instead of breaking it.
     const single = box.lines === 1;
     const grown = single ? growWidth(pos, alignOf(te)) : widenBy(pos, 0.03, alignOf(te));
@@ -340,6 +341,14 @@ function ruleOf(el: DesignElement, design: Design): { edge: 'top' | 'bottom'; wi
     return { edge, width: Math.max(1, Number(m[1])), colour: toHex(rgb).slice(1) };
   }
   return undefined;
+}
+
+/** A line height in px: a unitless multiple of the size, or px. Zero when the design sets none. */
+function lineHeightPx(value: string | undefined, size: number): number {
+  if (!value || value === 'normal') return 0;
+  const m = /^(\d+(?:\.\d+)?)(px)?$/.exec(value.trim());
+  if (!m) return 0;
+  return m[2] ? Number(m[1]) : Number(m[1]) * size;
 }
 
 /** Letter spacing in pt, when the design sets it in px or em. */
