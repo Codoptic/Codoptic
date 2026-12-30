@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest';
+import { foldWorkflowRuns, type WorkflowEventLike } from '../workflowView';
+
+let seq = 0;
+function ev(type: string, payload: Record<string, unknown>, at: number): WorkflowEventLike {
+  seq += 1;
+  return { id: `e${seq}`, type, payload: { workflowRunId: 'wf-run-1', workflow: 'research-question', ...payload }, createdAt: at };
+}
+
+const started = (at = 1000) => ev('workflow.started', { steps: [{ id: 'gather' }, { id: 'write-up' }, { id: 'check-claims' }] }, at);
+const step = (node: string, state: string, at: number, detail?: string) => ev('workflow.step', { node, step: node.replace(/\.\d+$/, ''), state, at, ...(detail ? { detail } : {}) }, at);
+
+describe('the run card view', () => {
+  it('shows steps in order with their state, the running step and the first unfinished step', () => {
+    const [run] = foldWorkflowRuns([started(), step('gather', 'running', 1100), step('gather', 'done', 1200), step('write-up', 'running', 1300)], { live: true });
+    expect(run!.steps.map((s) => [s.id, s.state])).toEqual([['gather', 'done'], ['write-up', 'running'], ['check-claims', 'pending']]);
+    expect(run!.current).toBe('write-up');
+    expect(run!.resumeFrom).toBe('write-up');
+    expect(run!.status).toBe('running');
+  });
+
+  it('counts the items of a per-item step and reports a failed step with one sentence', () => {
+    const events = [
+      started(),
+      step('gather', 'done', 1100),
+      step('write-up', 'done', 1200),
+      step('write-up.0', 'done', 1210),
+      step('write-up.1', 'failed', 1220, 'The model stopped mid-answer. Retry after a moment. Then more.'),
+    ];
+    const [run] = foldWorkflowRuns(events, { live: false });
+    const writeUp = run!.steps.find((s) => s.id === 'write-up')!;
+    expect(writeUp.state).toBe('failed');
+    expect(writeUp.items).toEqual({ done: 1, total: 2 });
+    expect(writeUp.reason).toBe('The model stopped mid-answer.');
+    expect(run!.failure).toEqual({ step: 'write-up', reason: 'The model stopped mid-answer.' });
+    expect(run!.status).toBe('interrupted');
+  });
+
+  it('takes the end from the finish event, with merged and held branches', () => {
+    const finish = ev('workflow.finished', { status: 'done', merged: ['a'], held: [{ node: 'b', branch: 'x', reason: 'conflict' }], summary: 'ok' }, 2000);
+    const [run] = foldWorkflowRuns([started(), step('gather', 'done', 1100), finish], { live: false });
+    expect(run!.status).toBe('done');
+    expect(run!.merged).toEqual(['a']);
+    expect(run!.held).toEqual([{ node: 'b', branch: 'x', reason: 'conflict' }]);
+    expect(run!.resumeFrom).toBeUndefined();
+    expect(run!.endedAt).toBe(2000);
+  });
+
+  it('shows a model-limit wait with its reason, and goes back to running when the work resumes', () => {
+    const wait = ev('workflow.waiting', { ms: 60_000, detail: 'Rate limit reached. Resets soon.' }, 1500);
+    const [waiting] = foldWorkflowRuns([started(), wait], { live: true });
+    expect(waiting!.status).toBe('waiting');
+    expect(waiting!.waiting).toEqual({ ms: 60_000, detail: 'Rate limit reached.' });
+    const [resumed] = foldWorkflowRuns([started(), wait, step('gather', 'running', 1600)], { live: true });
+    expect(resumed!.status).toBe('running');
+    expect(resumed!.waiting).toBeUndefined();
+  });
+
+  it('keeps one card per run, in order, and ignores a repeated event', () => {
+    const first = step('gather', 'done', 1100);
+    const other = ev('workflow.started', { workflowRunId: 'wf-run-2', steps: [{ id: 'one' }] }, 3000);
+    const runs = foldWorkflowRuns([started(), first, first, other], { live: false });
+    expect(runs.map((r) => r.runId)).toEqual(['wf-run-1', 'wf-run-2']);
+    expect(runs[0]!.steps.find((s) => s.id === 'gather')!.state).toBe('done');
+  });
+});

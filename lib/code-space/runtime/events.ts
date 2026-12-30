@@ -78,6 +78,11 @@ export type AgentEventType =
   | 'review.comment.created'
   | 'review.completed'
   | 'subagent.plan.created'
+  /** A saved workflow's run: started, each step's state, a wait for a model limit, and the end (lib/code-space/runtime/workflows). */
+  | 'workflow.started'
+  | 'workflow.step'
+  | 'workflow.waiting'
+  | 'workflow.finished'
   | 'subagent.started'
   | 'subagent.queued'
   | 'subagent.message'

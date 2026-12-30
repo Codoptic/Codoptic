@@ -53,6 +53,7 @@ import { describeRunStatus, OFFLINE_RUNNING_TEXT, SLOW_REPLY_MS } from './worksp
 import { useOffline } from './workspace/useOffline';
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import { PlanLink } from './PlanLink';
+import { WorkflowRunCard } from './WorkflowRunCard';
 import { markConversationReviewed, ReviewFixLinks } from './ReviewFixLinks';
 import { StudyCards } from '@/components/reverse/StudyCards';
 import { PlanRevisionPanel } from './PlanRevisionPanel';
@@ -1409,6 +1410,10 @@ export function AgentPanel({
 
     if (item.kind === 'validation_summary') {
       return <CheckLine key={item.id} status={item.status} command={item.command} output={item.output} at={item.createdAt} />;
+    }
+
+    if (item.kind === 'workflow_run') {
+      return <WorkflowRunCard key={item.id} run={item.run} disabled={isRunning} onStop={askStop} onSend={(text) => onSubmitPrompt(text, [])} />;
     }
 
     return (
