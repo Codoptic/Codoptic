@@ -165,6 +165,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     if (step === MAX_STEPS - 1) wordsOnly = true;
     signal?.throwIfAborted();
     const thread = await readThread(ticId);
+    // Messages added after this read are taken in at the next step (see the end of a step below).
+    const readLen = thread.length;
     const talk = segment(thread);
     const window = recent(talk);
     const facts = factsOf(talk);
@@ -206,6 +208,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     if (!turn.toolCalls.length) {
       // A reply with no words gets one more step that may only speak.
       if (personStarted && !wordsOnly && !turn.text.trim()) { wordsOnly = true; continue; }
+      // A message the person added while this step ran is answered before the turn ends.
+      if (personStarted && step < MAX_STEPS - 2 && (await readThread(ticId)).slice(readLen).some((entry) => entry.role === 'you')) continue;
       return personStarted ? endWords(ticId, last, askedYes, signal) : last;
     }
     let waiting = false;

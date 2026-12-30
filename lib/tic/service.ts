@@ -20,7 +20,11 @@ import { rateReply, type RateResult } from './feedback';
 import { readSettings, saveSettings, type TicSettingsChange } from './settings';
 import { appendEntry, firstTic, listTics, newId, purgeEndedPrivate, readState, readThread, setEntryDigest, updateState } from './store';
 import { RULE_KINDS } from './policy';
-import { busy, changed, endTurn, liveDelta, liveOf, settleText, recentRunsOf, type RunOutcome, standAsideFor, setWaiting, startTurn, stopTurn, type LiveSnapshot, type LiveTurn, type RunRecord } from './live';
+import { busy, changed, currentTurn, endTurn, liveDelta, liveOf, settleText, recentRunsOf, type RunOutcome, standAsideFor, setWaiting, startTurn, stopTurn, type LiveSnapshot, type LiveTurn, type RunRecord } from './live';
+import { isStopWords } from './channelWords';
+import { answerJobWords, jobWords } from './jobWords';
+import { recoverJobs } from './jobs';
+import { sendToChannel, settleReply, waitForReply } from './channelReplies';
 import { conversationEntries, conversationGroups, pastConversations, visibleEntries, type PastConversation } from './conversations';
 import { browserTools } from './tools/browser';
 import { computerTools } from './tools/computer';
@@ -28,7 +32,7 @@ import { coreTools } from './tools/core';
 import { learnedChannel } from './learnedRoute';
 import { workTools } from './tools/work';
 import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './watches';
-import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandOut, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
+import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandOut, type ReplyTo, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
 import type { WatchNotice } from './watches';
 import { pushToPhones } from '@/lib/remote/push';
 import { readRemote } from '@/lib/remote/store';
@@ -198,7 +202,7 @@ async function turn<T>(ticId: string, via: Via, work: (signal: AbortSignal) => P
     if (live.controller.signal.aborted) {
       outcome = live.redirected ? 'redirected' : 'stopped';
       if (live.aside) stoodAside.add(ticId);
-      else await stoppedNote(ticId, live.startedAt, live.redirected).catch(() => undefined);
+      else if (!live.merged) await stoppedNote(ticId, live.startedAt, live.redirected).catch(() => undefined);
     } else {
       outcome = 'failed';
       const why = error instanceof NoLocalModel ? error.message : plainWords(error instanceof Error ? error.message : undefined, "I couldn't finish that. Try again in a moment.");
@@ -354,7 +358,13 @@ async function drain(ticId: string): Promise<void> {
     }
     const prepared = await deps(ticId);
     // A queued message with files keeps their flags: it was written with them, and the queue does not hold them.
-    await turn(ticId, next.via, (signal) => runTic(ticId, { text: next.text, via: next.via, ...attachedFacts(next.text), ...(next.skill ? { skill: next.skill } : {}), ...(next.interrupted ? { interrupted: next.interrupted } : {}), ...(next.clientId ? { clientId: next.clientId } : {}) }, prepared, signal));
+    const report: { outcome?: RunOutcome } = {};
+    const reply = await turn(ticId, next.via, (signal) => runTic(ticId, { text: next.text, via: next.via, ...attachedFacts(next.text), ...(next.skill ? { skill: next.skill } : {}), ...(next.interrupted ? { interrupted: next.interrupted } : {}), ...(next.clientId ? { clientId: next.clientId } : {}) }, prepared, signal), report);
+    // A chat channel waiting for this message gets its reply; a stop gives nothing, and a failure gives the usual line.
+    const entry = reply ?? (report.outcome === 'failed' ? { id: newId('e'), at: Date.now(), role: 'tic' as const, text: COULD_NOT_ANSWER, failed: true } : null);
+    const waiting = next.waitId ? settleReply(next.waitId, entry) : false;
+    // No channel is waiting (for example, after a restart): the reply goes back to the chat the message came from.
+    if (!waiting && next.replyTo && entry?.text) await sendToChannel(ticId, next.replyTo, entry.text).catch(() => false);
     await learnLater(ticId);
   }
 }
@@ -464,9 +474,87 @@ export async function stop(ticId: string): Promise<string[]> {
   // A waiting hand-off is never handed back to the composer: its asking chat is told it was not done.
   for (const item of waiting) {
     if (item.handed) await settleHand(item.handed.from, item.handed.id, notDone(item.handed, 'It was stopped before it started.'), { private: item.handed.private, untrusted: false });
+    if (item.waitId) settleReply(item.waitId, null);
   }
   stopTurn(ticId);
   return waiting.filter((item) => !item.handed).map((item) => item.text);
+}
+
+/**
+ * What a stop says, in plain words: what the run had already done (from the log), the step that was running, and what was
+ * dropped from the queue. It never says the log is empty; a person reads this, not a list of rows.
+ */
+async function stopLine(ticId: string, since: number, dropped: number, running?: string): Promise<string> {
+  const done = [...new Set((await readAudit(ticId, 200)).filter((row) => row.at >= since && row.ok)
+    .map((row) => `${row.tool.replace(/_/g, ' ')}${row.target ? ` (${row.target})` : ''}`))];
+  const doing = running?.replace(/_/g, ' ');
+  const droppedText = dropped ? ` ${dropped} waiting ${dropped === 1 ? 'message was' : 'messages were'} dropped.` : '';
+  if (done.length) return `Stopped. Done before the stop: ${done.join('; ')}.${doing ? ` I was in the middle of ${doing}.` : ''}${droppedText} The rest was not finished.`;
+  return `Stopped. ${doing ? `I was in the middle of ${doing}, and hadn't` : "I hadn't"} finished anything yet.${droppedText}`;
+}
+
+/** Words that change the work itself. Any other message while Tic is busy is added to what it is doing, not a replacement. */
+const REPLACES = /^\s*(actually|instead|forget (that|it)|scratch that|change of plan|no,? wait|no,? instead)\b/i;
+/** Messages that arrive this soon after the first, before Tic has done any step, are answered together. */
+const BURST_MS = 2_000;
+/** The words a channel sent to start the turn that is running, so a merged message can carry them. */
+const opening = shared('service.opening', () => new Map<string, { text: string; at: number }>());
+
+/**
+ * A chat channel's message, sent without waiting in the channel. Idle: it is asked as normal. Busy: a stop word stops the run
+ * and says what was done; a message that replaces the work changes direction, and its reply comes back on `reply`; a message
+ * sent within two seconds, before Tic has done a step, is merged with the first into one run; any other message is added to
+ * what Tic is doing and read at its next step, and the channel is told it was noted.
+ */
+export async function channelMessage(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { sayFailure?: boolean; replyTo?: ReplyTo } = {}, askNow: typeof ask = ask): Promise<{ text?: string; reply?: Promise<Entry | null> }> {
+  const words = message.trim().slice(0, TIC_MESSAGE_CHARS);
+  // Questions about jobs and stopping one by name are answered here, from the list, with no model turn.
+  const asked = jobWords(message);
+  if (asked) return { text: await answerJobWords(ticId, asked) };
+  if (!busy(ticId) || (await readSettings(ticId)).paused) {
+    opening.set(ticId, { text: words, at: Date.now() });
+    return { reply: askNow(ticId, message, via, facts, options) };
+  }
+  if (isStopWords(message)) {
+    const live = currentTurn(ticId);
+    const since = live?.startedAt ?? Date.now();
+    const running = live?.steps.find((step) => !step.done)?.tool;
+    const dropped = (await readState(ticId)).queue?.length ?? 0;
+    await stop(ticId);
+    return { text: await stopLine(ticId, since, dropped, running) };
+  }
+  const live = currentTurn(ticId);
+  const first = opening.get(ticId);
+  const replaces = REPLACES.test(words);
+  if (!replaces && live && live.steps.length === 0 && Date.now() - live.startedAt < BURST_MS && first && first.at >= live.startedAt - 50) {
+    opening.delete(ticId);
+    return queueWords(ticId, `${first.text}\n${words}`, via, { merge: true, replyTo: options.replyTo });
+  }
+  if (!replaces) {
+    await appendEntry(ticId, { role: facts.untrusted ? 'note' : 'you', text: words, via, ...(facts.untrusted ? { untrusted: true } : {}), ...(facts.private ? { private: true } : {}) });
+    return { text: 'Noted. I will take it in with what I am doing.' };
+  }
+  return queueWords(ticId, words, via, { replyTo: options.replyTo });
+}
+
+/** Puts a message next in line ahead of the run that is going, and stops that run. `merge` keeps its note out of the thread. */
+async function queueWords(ticId: string, words: string, via: Via, { merge = false, replyTo }: { merge?: boolean; replyTo?: ReplyTo }): Promise<{ text?: string; reply?: Promise<Entry | null> }> {
+  const waitId = newId('w');
+  const reply = waitForReply(waitId);
+  try {
+    await updateState(ticId, (state) => {
+      const queue = state.queue ?? [];
+      if (queue.length >= QUEUE_MAX) throw new Error(`Tic already has ${QUEUE_MAX} messages waiting. Let them run first.`);
+      state.queue = [{ id: newId('q'), text: words, at: Date.now(), via, redirect: true, waitId, ...(replyTo ? { replyTo } : {}) }, ...queue];
+    });
+  } catch (error) {
+    settleReply(waitId, null);
+    return { text: error instanceof Error ? error.message : 'Tic could not take that message just now.' };
+  }
+  stopTurn(ticId, { redirect: true, merge });
+  // The turn may have ended while this was being saved, with nothing left to run it.
+  if (!busy(ticId)) afterTurn(ticId);
+  return merge ? { reply } : { text: 'Got it, changing direction.', reply };
 }
 
 /**
@@ -885,9 +973,17 @@ async function toChannels(ticId: string, title: string, message: string, notice:
 }
 
 /** Once, when the server starts. */
+/** Runs the queued messages again, for example after a restart. Each one's reply goes to the chat it came from. */
+export function resumeQueue(ticId: string): Promise<void> {
+  afterTurn(ticId);
+  return Promise.resolve();
+}
+
 export async function startTic(): Promise<void> {
   const tic = await firstTic();
   await recoverHands().catch(() => undefined);
+  // Jobs left running by the last process are marked lost, so the list says so instead of showing them as going on.
+  await Promise.all((await listTics()).map((item) => recoverJobs(item.id).catch(() => undefined)));
   await syncBuiltInRoutines(tic.id);
   await startTicScheduler(runRoutine);
   startWatchScheduler(liveWatchDeps(wakeWatch));
