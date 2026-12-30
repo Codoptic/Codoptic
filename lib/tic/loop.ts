@@ -157,6 +157,8 @@ async function perform(ticId: string, tool: TicTool, input: Record<string, unkno
 const ids = (state: TicState) => new Set([...state.memory, ...state.tasks].map((item) => item.id));
 /** Calls taken from one reply; a model that asks for more is told to send the rest after. */
 const CALLS_PER_STEP = 10;
+/** Files read at once. Reading back 120 files ten at a time cost twelve replies, and most calls of each were refused (trial, 31 Dec 2026). */
+const READS_PER_STEP = 200;
 
 /** The model works until it answers without asking for a tool. */
 async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal): Promise<Entry | null> {
@@ -241,7 +243,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
         stepEnd(ticId, call.id, value.failed === true);
         return saved;
       };
-      if (index >= CALLS_PER_STEP) { await reply({ text: `Not run: only ${CALLS_PER_STEP} steps at a time. Ask for the rest next.`, failed: true }); continue; }
+      const most = call.name === 'file_read' ? READS_PER_STEP : CALLS_PER_STEP;
+      if (index >= most) { await reply({ text: `Not run: only ${most} steps at a time. Ask for the rest next.`, failed: true }); continue; }
       if (!tool) { await reply({ text: twice.has(call.name) ? `Two tools are called ${call.name}, so neither is used.` : `There is no tool called ${call.name}.`, failed: true }); continue; }
       // A tool that cannot say what it would do is treated as the most careful kind.
       const nowFacts = factsOf(segment(await readThread(ticId)));

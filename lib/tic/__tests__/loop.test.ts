@@ -60,6 +60,19 @@ describe('an approval runs exactly what was shown', () => {
   });
 });
 
+describe('how much one reply may do', () => {
+  it('reads back many files at once, and still holds other tools to ten', async () => {
+    const seen: Run[] = [];
+    const reader = makeTool('file_read', 'read', seen);
+    const other = makeTool('look_up', 'read', seen);
+    const { id, t, tools } = await setup([reader, other]);
+    const many = (name: string) => Array.from({ length: 40 }, (_, n) => call(`${name}${n}`, name, { path: `l/${n}.txt` }));
+    await runTic(id, { text: 'check them all', via: 'phone' }, deps(tools, scripted([turn('', many('file_read')), turn('', many('look_up')), turn('All right.')]).model, t.now));
+    const ran = (name: string) => seen.filter((item) => item.tool === name).length;
+    expect([ran('file_read'), ran('look_up')]).toEqual([40, 10]);
+  });
+});
+
 describe('silence and repeated answers', () => {
   it('lapses after thirty minutes, and a late yes runs nothing', async () => {
     const { id, runs, t, tools } = await setup();
