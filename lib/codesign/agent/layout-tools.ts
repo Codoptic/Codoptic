@@ -130,7 +130,8 @@ export async function fillBoardTool(input: Record<string, unknown>, port: ToolPo
   const size = (text(input.size) || undefined) as SizeKey | undefined;
   const filled = await fillBoardContent({ layout: layout.id, theme, size, content }, port.measureFilled ? (f) => port.measureFilled!(f) : undefined);
   if (!filled.ok) return err(`${filled.errors.join('\n')}\nSend this board again with only those slots changed.`);
-  const tokens = tokenOps(d, filled.tokens, false);
+  // A design with no boards has only its starting tokens, so its first board sets the look. After that a clash is refused.
+  const tokens = tokenOps(d, filled.tokens, d.boards.length === 0);
   if (tokens.clash) return err(`This design already has another look (token ${tokens.clash} differs). Use the theme ${d.boards.find((b) => b.fill)?.fill?.theme ?? 'the design uses'}, or change the look of every board with switch_layout and a theme.`);
   const name = text(input.name) || layout.id;
   const id = port.newId();

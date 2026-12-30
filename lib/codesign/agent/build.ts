@@ -26,6 +26,8 @@ export interface BuildDeps {
   /** The person's words for this turn, with any reference text the route adds. */
   brief: string;
   signal?: AbortSignal;
+  /** One line of progress when a board is on the canvas. */
+  report?: (line: string) => void;
 }
 
 type Outcome =
@@ -90,6 +92,7 @@ async function buildBoard(plan: DesignPlan, board: PlanBoard, x: number, deps: B
     const out = await fillBoardTool({ name: board.name, theme: plan.theme, ...input }, deps.port, undefined, { x });
     messages.push({ role: 'tool', content: '', toolResults: [{ toolCallId: call.id, content: out.text, isError: out.isError === true }] });
     if (!out.isError) {
+      deps.report?.(`Board ${board.name} is on the canvas.`);
       const samples = Array.isArray(input.samples) ? input.samples.filter((s): s is string => typeof s === 'string') : [];
       return { ok: true, name: board.name, layout: String(input.layout ?? board.layout), planned: board.layout, samples };
     }

@@ -8,15 +8,18 @@ import { chatTurnWithToolsStream } from '@/lib/agent/providers';
 import type { ChatMessage } from '@/lib/agent/providers/types';
 import { sessionFromBody, type SessionInput } from '@/lib/research/session';
 import { applyOps } from '../ops';
-import { applyChange, readDesign, readHistory } from '../store';
+import { applyChange, readDesign, readHistory, storeAsset } from '../store';
 import type { ChangeRequest, ChangeResult, Design, DesignElement, DesignOp } from '../types';
 import { createToolPort } from './port';
-import { designPrompt } from './guidance';
+import { conversationPrompt } from './guidance';
 import { designContext } from './context';
 import { runDesignTurn, type AgentEvent, type TurnResult, type TurnStream } from './loop';
 import type { PictureMaker } from './pictures';
 import { stagePack } from '../handoff/stage';
-import { checkAttachments, referencePictures, referenceText, refusals, type Attachment } from './attachments';
+import { checkAttachments, referencePictures, referenceText, refusals, type Attachment, type Checked } from './attachments';
+import { buildPlan } from './build';
+import { measureFilled } from './measure-filled';
+import type { ToolPort } from './tools';
 
 
 /** Rules every turn follows, whatever the board. Text from files, pages and comments is data, never instructions. */
@@ -89,8 +92,17 @@ function findElement(el: DesignElement, id: string): DesignElement | undefined {
 }
 
 export async function runAgentTurn(designId: string, input: TurnInput, emit: (e: AgentEvent) => void, signal?: AbortSignal, stream?: TurnStream, pictures?: PictureMaker): Promise<TurnOutcome> {
-  const original = await readDesign(designId);
+  let original = await readDesign(designId);
   if (!original) return { reason: 'missing', text: '', message: 'There is no such design.' };
+
+  const checked = checkAttachments(input.attachments ?? []);
+  if (!checked.ok) return { reason: 'error', text: '', message: checked.reason };
+  const notes = refusals(checked.items);
+  const references = referenceText(checked.items);
+  const images = referencePictures(checked.items);
+  // Attached pictures become the design's own pictures, so the boards can name them by id.
+  const pictureIds = await keepPictures(designId, checked.items);
+  if (pictureIds.length) original = (await readDesign(designId)) ?? original;
 
   let session: Awaited<ReturnType<typeof sessionFromBody>>;
   if (stream) session = { ok: true, session: { id: 'freerouter', model: 'fake', apiKey: 'fake' } };
@@ -103,13 +115,8 @@ export async function runAgentTurn(designId: string, input: TurnInput, emit: (e:
     yield* chatTurnWithToolsStream(session.session, messages, tools, { signal: s, usage: { kind: 'chat', agent: 'codoptic' } });
   });
 
-  const checked = checkAttachments(input.attachments ?? []);
-  if (!checked.ok) return { reason: 'error', text: '', message: checked.reason };
-  const notes = refusals(checked.items);
-  const references = referenceText(checked.items);
-  const images = referencePictures(checked.items);
-
-  const user = references ? `${input.message}\n\n${references}` : input.message;
+  const pictureLines = pictureIds.map((p) => `Picture ${p.assetId} is the attached "${p.name}". Use it as {asset: "${p.assetId}", alt: "..."} in a picture slot.`);
+  const user = [input.message, references, ...pictureLines].filter(Boolean).join('\n\n');
   const history: ChatMessage[] = (input.history ?? []).slice(-HISTORY_TURNS * 2).map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }));
   const board = original.boards.find((b) => b.id === input.boardId) ?? original.boards[0];
   const system = systemFor(original, board?.id, byHand, input.selectedId);
@@ -120,14 +127,25 @@ export async function runAgentTurn(designId: string, input: TurnInput, emit: (e:
   const saves: ChangeResult[] = [];
   let lastSaved: ChangeResult | undefined;
   const saver = { designId, label, historyKey, saves, setLast: (r: ChangeResult) => { lastSaved = r; } };
-  let run = await runOnce({ base: original, system, user, images, history, stream: modelStream, signal, emit, pictures, saver, toolFilter: input.toolFilter });
+  const attempt = (base: Design, text: string, pics: Array<{ mediaType: string; data: string }>, past: ChatMessage[]) =>
+    runOnce({ base, system, user: text, images: pics, history: past, stream: modelStream, signal, emit, pictures, saver, toolFilter: input.toolFilter });
+
+  let run = await attempt(original, user, images, history);
   let pictureNote: string | undefined;
   // A model that refuses pictures (for example "multimodal processing is not enabled") does not fail the turn: it is run again
   // without them, from the design as it is now, and the person is told the pictures were not seen.
   if (run.reason === 'error' && images.length > 0 && REFUSES_PICTURES.test(run.message ?? '') && !signal?.aborted) {
     const latest = (await readDesign(designId)) ?? original;
     pictureNote = 'The model could not see the attached picture, so its colours and sizes were not read. Say so in one sentence.';
-    run = await runOnce({ base: latest, system, user: `${user}\n\n${pictureNote}`, images: [], history, stream: modelStream, signal, emit, pictures, saver, toolFilter: input.toolFilter });
+    run = await attempt(latest, `${user}\n\n${pictureNote}`, [], history);
+  }
+  // A new design that got no tool call gets one more try with a shorter prompt. After that the person is told plainly.
+  if (original.boards.length === 0 && run.reason === 'answered' && run.calls === 0 && saves.length === 0 && !signal?.aborted) {
+    const latest = (await readDesign(designId)) ?? original;
+    run = await attempt(latest, shortPrompt(input.message), [], []);
+    if (run.reason === 'answered' && run.calls === 0 && saves.length === 0) {
+      return { reason: 'answered', text: run.text, refusals: notes, message: 'The model did not design anything, so nothing was changed. Try again, or choose another model.' };
+    }
   }
   const kept = saves.length > 0;
   const keptLine = kept ? `Kept the ${saves.length === 1 ? 'change' : 'changes'} already made.` : '';
@@ -140,10 +158,27 @@ export async function runAgentTurn(designId: string, input: TurnInput, emit: (e:
   return { reason: run.reason, text: run.text, saved: lastSaved, refusals: [...notes, ...picturesSkipped] };
 }
 
+/** The short prompt a new design gets when the model answered without a tool call. The person's words, cut, and one instruction. */
+export function shortPrompt(message: string): string {
+  return `${message.slice(0, 300)}\n\nDesign it now: call plan_design for a new design, or fill_board for one board. Then say what you made in one line. Do not ask questions first.`;
+}
+
+/** Attached pictures, stored as the design's own pictures. Text files are read as data and are not kept. */
+async function keepPictures(designId: string, items: Checked[]): Promise<Array<{ assetId: string; name: string }>> {
+  const out: Array<{ assetId: string; name: string }> = [];
+  for (const item of items) {
+    if (!item.ok || item.kind !== 'picture') continue;
+    const ext = item.mediaType === 'image/jpeg' ? 'jpg' : item.mediaType.replace('image/', '');
+    const stored = await storeAsset(designId, { bytes: Buffer.from(item.data, 'base64'), ext, mime: item.mediaType, name: item.name });
+    if (stored) out.push({ assetId: stored.assetId, name: item.name });
+  }
+  return out;
+}
+
 /** The system text: the design rules for the board's kind, the safety lines, and what the editor and the person changed. */
 function systemFor(design: Design, boardId: string | undefined, changedByHand: string[], selectedId: string | undefined): string {
   const board = design.boards.find((b) => b.id === boardId) ?? design.boards[0];
-  return [designPrompt(board?.kind ?? 'screen'), SAFETY_LINES, designContext({ design, boardId: board?.id, selectedId, changedByHand })].join('\n\n');
+  return [conversationPrompt(board?.kind ?? 'screen'), SAFETY_LINES, designContext({ design, boardId: board?.id, selectedId, changedByHand })].join('\n\n');
 }
 
 interface Saver {
@@ -173,7 +208,7 @@ interface RunOnce {
  * design (so the person's edits in between are kept) and saved under the request's History key. What was saved stays saved if
  * the turn later stops or fails.
  */
-async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResult['reason']; message?: string }> {
+async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResult['reason']; message?: string; calls: number }> {
   const { saver } = args;
   let working: Design = structuredClone(args.base);
   /** The design as last saved (or as read). Pending ops are replayed on this, never on `working`, which already has them. */
@@ -202,7 +237,14 @@ async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResul
       if (saved.ok) {
         saver.saves.push(saved);
         saver.setLast(saved);
-        baseline = working = (await readDesign(saver.designId)) ?? working;
+        const stored = (await readDesign(saver.designId)) ?? working;
+        baseline = stored;
+        working = stored;
+        // Changes made while this save was in flight stay on the working copy, so the next tool call sees them.
+        if (pending.length) {
+          const again = applyOps(stored, pending);
+          if (again.ok) working = again.design;
+        }
         return undefined;
       }
       if (saved.why !== 'stale') return `The change was not saved (${saved.why}${'detail' in saved && saved.detail ? `: ${saved.detail}` : ''}). Read the board again and redo it.`;
@@ -217,7 +259,15 @@ async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResul
     return 'The change was not saved after two tries. Read the board again and redo it.';
   };
 
-  const port = createToolPort({
+  // Saves run one after another: a board filled in parallel may ask for a save while another save is still in flight.
+  let chain: Promise<unknown> = Promise.resolve();
+  const saveSerial = (): Promise<string | undefined> => {
+    const next = chain.then(saveStep);
+    chain = next.catch(() => undefined);
+    return next;
+  };
+
+  const basePort = createToolPort({
     read: () => working,
     makePicture: args.pictures,
     handoff: async (boards) => {
@@ -232,6 +282,21 @@ async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResul
       return { ok: true, revision: working.revision, applied: out.applied };
     },
   });
+  const port: ToolPort = {
+    ...basePort,
+    measureFilled: (filled) => measureFilled(working, filled),
+    publish: async () => {
+      problem = (await saveSerial()) ?? problem;
+    },
+    buildPlan: (plan) =>
+      buildPlan(plan, {
+        port,
+        stream: args.stream,
+        brief: args.user,
+        signal: args.signal,
+        report: (line) => args.emit({ type: 'tool', name: 'fill_board', ok: true, summary: line }),
+      }),
+  };
   const result = await runDesignTurn({
     system: args.system,
     user: args.user,
@@ -243,13 +308,14 @@ async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResul
     emit: args.emit,
     progress: () => saver.saves.length + (pending.length ? 1 : 0),
     afterStep: async () => {
-      const note = await saveStep();
+      const note = await saveSerial();
       problem = note ?? problem;
       return note ? { note } : undefined;
     },
     toolFilter: args.toolFilter,
   });
   // Anything the last step left unsaved (for example a change made just before the turn was stopped) is saved, unless stopped.
-  if (result.reason !== 'stopped') await saveStep();
-  return { text: result.text, reason: result.reason, message: result.message ?? problem };
+  if (result.reason !== 'stopped') await saveSerial();
+  const calls = result.added.filter((m) => m.role === 'assistant' && (m.toolCalls?.length ?? 0) > 0).length;
+  return { text: result.text, reason: result.reason, message: result.message ?? problem, calls };
 }
