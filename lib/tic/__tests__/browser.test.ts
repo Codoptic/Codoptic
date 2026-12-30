@@ -1,6 +1,6 @@
 // @vitest-environment node
-import { existsSync, readdirSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from '@playwright/test';
@@ -11,6 +11,8 @@ import { safeFileName, uploadFile } from '../tools/browserFiles';
 import { changeLine } from '../tools/browserForm';
 import type { TicTool, ToolAction } from '../tool';
 
+// Tic keeps a trail under its state folder: this file writes to a temporary one, never to the person's.
+process.env.CODOPTIC_STATE_DIR = mkdtempSync(path.join(os.tmpdir(), 'tic-state-'));
 const ctx = { ticId: 't1', via: 'mac' as const };
 const tool = (tools: TicTool[], name: string) => {
   const found = tools.find((item) => item.spec.name === name);
@@ -849,5 +851,42 @@ describe('Tic browser: one yes for a form with lists, tick boxes and radio butto
     expect(outcome.failed).toBe(true);
     expect(outcome.text).toContain('Not typed: e3, e1');
     expect(window.calls).toEqual([]);
+  });
+});
+
+describe('Tic browser: a long task leaves a trail that a restart can read back', () => {
+  let stateDir: string;
+  let previous: string | undefined;
+  beforeEach(async () => {
+    previous = process.env.CODOPTIC_STATE_DIR;
+    stateDir = await mkdtemp(path.join(os.tmpdir(), 'tic-trail-'));
+    process.env.CODOPTIC_STATE_DIR = stateDir;
+  });
+  afterEach(async () => {
+    if (previous === undefined) delete process.env.CODOPTIC_STATE_DIR;
+    else process.env.CODOPTIC_STATE_DIR = previous;
+    await rm(stateDir, { recursive: true, force: true });
+  });
+
+  it('records each step without the words typed, and shows the trail to a new window after a restart', async () => {
+    const window = fakeWindow('https://forms.example/apply', 'Apply', [
+      { ref: 'e1', tag: 'input', role: 'textbox', name: 'Email', inputType: 'email' },
+      { ref: 'e2', tag: 'button', role: 'button', name: 'Next', inForm: false },
+    ]);
+    const launch: Launch = async () => ({ page: window.page, close: () => window.close() });
+    const tools = browserTools({ launch });
+    await tool(tools, 'browse_read').run({}, ctx);
+    const fill = tool(tools, 'browse_fill');
+    const action = await fill.assess!({ ref: 'e1', text: 'ada-secret@example.com' });
+    await fill.run({ ref: 'e1', text: 'ada-secret@example.com' }, { ...ctx, seen: action.seen });
+    // A restart: a new process would have new tools and a new window, but the same conversation.
+    const restarted = browserTools({ launch: async () => ({ page: window.page, close: () => window.close() }) });
+    const read = await tool(restarted, 'browse_read').run({}, ctx);
+    expect(read.text).toContain('Earlier in this task');
+    expect(read.text).toContain('typed into "Email"');
+    expect(read.text).toContain('forms.example/apply');
+    expect(read.text).not.toContain('ada-secret');
+    const stored = await readFile(path.join(stateDir, 'tic', 'browser-trail', 't1.json'), 'utf8');
+    expect(stored).not.toContain('ada-secret');
   });
 });

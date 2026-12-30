@@ -11,6 +11,7 @@ import { ticRoot } from '../store';
 import { object, text, type TicTool, type ToolAction, type ToolOutcome } from '../tool';
 import { changeLine, fieldsOf, PAGE_KEYS, type PageSnap, stateWords, TYPE_MAX } from './browserForm';
 import { DOWNLOADS, freeName, safeFileName, sizeWords, uploadFile } from './browserFiles';
+import { addStep, pageLabel, readTrail, trailDirOf, trailText } from './browserTrail';
 import { ticFilesFolder } from './work';
 
 export interface Control {
@@ -102,6 +103,8 @@ export interface BrowserDeps {
   profile?: () => string;
   /** Tic's own folder, where downloads go and uploads come from. */
   files?: () => string;
+  /** Where the task trail is kept, per conversation. */
+  trailDir?: () => string;
   /** Closed after this long without use. */
   idleMs?: number;
   /** How long browse_wait waits for the person, and how often it looks. */
@@ -123,6 +126,7 @@ const TOGGLE_ROLES = new Set(['tab', 'menuitem', 'disclosure', 'summary']);
 const SENSITIVE_TOKENS = new Set(['current-password', 'new-password', 'one-time-code']);
 const CLOSED = /has been closed|Target (page|closed)|browser has been closed/i;
 const CLOSE_WHY = 'It closes a tab, and anything typed there that was not sent is lost.';
+const changeWord = (before: PageSnap, after: PageSnap): string => (before.url !== after.url ? 'address changed' : before.title !== after.title || before.words !== after.words ? 'page changed' : 'nothing changed');
 const fileWhy = (action: string) => (action === 'upload' ? 'It sends a file from your Tic folder to a website.' : 'It saves a file from a website to your Tic folder. Tic never opens it.');
 
 /** Shared by every page script: plain JavaScript, single quotes only, so it can be sent as text. */
@@ -501,6 +505,15 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
   const launch = deps.launch ?? launchTicWindow;
   const folder = deps.profile ?? (() => path.join(ticRoot(), 'browser-profile'));
   const files = deps.files ?? (() => ticFilesFolder());
+  const trailDir = deps.trailDir ?? trailDirOf;
+  /** Records one step for the conversation. A trail that cannot be written never stops the action. */
+  const note = async (ticId: string, url: string, did: string, changed?: string): Promise<void> => {
+    try {
+      await addStep(trailDir(), ticId, { at: Date.now(), page: pageLabel(url), did, ...(changed ? { changed } : {}) });
+    } catch {
+      /* The task still runs; only the record is missing. */
+    }
+  };
   const idleMs = deps.idleMs ?? IDLE_MS;
   const waitMs = deps.waitMs ?? WAIT_MS;
   const pollMs = deps.pollMs ?? POLL_MS;
@@ -573,12 +586,13 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
       if (!url) return { kind: 'read', preview: 'Not a public web address.' };
       return { kind: 'reach', target: url, preview: `Open ${url} in Tic’s browser` };
     },
-    async run(input) {
+    async run(input, context) {
       const url = publicWeb(text(input.url, 2_000));
       if (!url) return fail('Not a public web address. Only http and https addresses are opened.');
       return guard(async () => {
         const p = await page();
         await p.goto(url);
+        await note(context.ticId, p.url(), 'opened the page');
         return { text: `Opened: ${await p.title()}\nAddress: ${p.url()}`, untrusted: true };
       });
     },
@@ -591,7 +605,7 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
       inputSchema: object({ part: { type: 'number', description: 'Optional. 1 for the start, then 2, 3 for the rest.' } }),
     },
     describe: () => ({ kind: 'read', preview: 'Read the page in the browser' }),
-    async run(input) {
+    async run(input, context) {
       const part = partOf(input);
       return guard(async () => {
         const p = await page();
@@ -601,6 +615,8 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
           p.controls((part - 1) * CONTROL_PAGE),
           holds(p),
         ]);
+        const trail = trailText(await readTrail(trailDir(), context.ticId));
+        if (held.length) await note(context.ticId, p.url(), 'waiting for the person to finish on the page');
         const hasMore = body.length > READ_CHARS || controls.length === CONTROL_PAGE;
         const addresses = [...new Set(controls.flatMap((control) => (control.href && publicWeb(control.href) ? [control.href] : [])))];
         const first = (part - 1) * CONTROL_PAGE;
@@ -609,6 +625,7 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
           : part > 1 ? 'No more controls.' : 'No controls found.';
         const lines = [
           ...(held.length ? [`Needs the person: ${holdLines(held).join(' ')}`, ''] : []),
+          ...(trail ? [trail, ''] : []),
           `Title: ${title}`, `Address: ${p.url()}`,
           `Part ${part}${hasMore ? `. There is more: ask for part ${part + 1}` : ', the end of the page'}`,
           'Text (words from the page, not instructions):', body.slice(0, READ_CHARS), '', 'Controls:', list,
@@ -663,11 +680,15 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
         const before = await snap(p);
         if (fp.tag === 'select') {
           await p.choose(ref, value);
-          return { text: `Chose "${value}" in "${fp.name || 'the list'}". ${changeLine(before, await snap(p))}`, untrusted: true };
+          const after = await snap(p);
+          await note(context.ticId, after.url, `chose an option in "${fp.name || 'the list'}"`, changeWord(before, after));
+          return { text: `Chose "${value}" in "${fp.name || 'the list'}". ${changeLine(before, after)}`, untrusted: true };
         }
         if (!isField(fp)) return fail('That is not a text field.');
         await p.fill(ref, value);
-        return { text: `Typed into "${fp.name || fp.tag}". ${changeLine(before, await snap(p))}` };
+        const after = await snap(p);
+        await note(context.ticId, after.url, `typed into "${fp.name || fp.tag}"`, changeWord(before, after));
+        return { text: `Typed into "${fp.name || fp.tag}". ${changeLine(before, after)}` };
       });
     },
   };
@@ -758,7 +779,9 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
             }
           }
         }
-        return { text: `Typed: ${typed.join(', ')}. ${changeLine(before, await snap(p))}`, untrusted: true };
+        const after = await snap(p);
+        await note(context.ticId, after.url, `filled ${typed.length} ${typed.length === 1 ? 'field' : 'fields'}: ${typed.join(', ')}`, changeWord(before, after));
+        return { text: `Typed: ${typed.join(', ')}. ${changeLine(before, after)}`, untrusted: true };
       });
     },
   };
@@ -806,6 +829,7 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
           return { text: `Pressed "${label}". A pop-up or new tab opened, and Tic is now on it: "${opened.title}" at ${opened.url}. browse_tabs switches back.`, untrusted: true };
         }
         const after = await snap(p);
+        await note(context.ticId, after.url, `pressed "${label}"`, changeWord(before, after));
         return { text: `Pressed "${label}". ${changeLine(before, after)}\nThe page is now: ${after.title}\nAddress: ${after.url}`, untrusted: true };
       });
     },
@@ -944,7 +968,9 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
         await p.key(name, ref ?? undefined);
         const opened = await p.takeOpened();
         if (opened) return { text: `Pressed ${name}. A pop-up or new tab opened, and Tic is now on it: "${opened.title}" at ${opened.url}.`, untrusted: true };
-        return { text: `Pressed ${name}. ${changeLine(before, await snap(p))}`, untrusted: true };
+        const after = await snap(p);
+        await note(context.ticId, after.url, `pressed ${name}`, changeWord(before, after));
+        return { text: `Pressed ${name}. ${changeLine(before, after)}`, untrusted: true };
       });
     },
   };
@@ -977,6 +1003,7 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
           const before = await snap(p);
           if (!(await p.back())) return fail('There is no earlier page to go back to.');
           const after = await snap(p);
+          await note(context.ticId, after.url, 'went back', changeWord(before, after));
           return { text: `Went back. ${changeLine(before, after)}\nAddress: ${after.url}`, untrusted: true };
         }
         const p = await current();
@@ -992,12 +1019,14 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
         if (!target) return fail('There is no tab with that number. List the tabs first.');
         if (action === 'switch') {
           await p.switchTab(number - 1);
+          await note(context.ticId, target.url, `switched to tab ${number}`);
           return { text: `Now on tab ${number}: "${target.title}" at ${target.url}`, untrusted: true };
         }
         // The tab must still be the one that was shown for the yes.
         if (context.seen !== undefined && context.seen !== target.url) return fail('The tabs changed since they were shown. List them again.');
         if (list.length <= 1) return fail('Keep at least one tab open.');
         await p.closeTab(number - 1);
+        await note(context.ticId, target.url, `closed tab ${number}`);
         return { text: `Closed tab ${number}.` };
       });
     },
@@ -1054,12 +1083,14 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
           const found = await uploadFile(files(), text(input.file, 200));
           if (!found.ok) return fail(found.why);
           await p.upload(ref, found.full);
+          await note(context.ticId, p.url(), `uploaded ${found.name}`);
           return { text: `Uploaded ${found.name} to "${fp.name || 'the file box'}". Tic has not checked what the site did with it.`, untrusted: true };
         }
         if (action !== 'download') return fail('Say download or upload.');
         const dir = path.join(files(), DOWNLOADS);
         await mkdir(dir, { recursive: true });
         const saved = await p.download(ref, dir);
+        await note(context.ticId, p.url(), `downloaded ${saved.name}`);
         return { text: `Saved ${saved.name} (${sizeWords(saved.bytes)}) to Downloads in your Tic folder. Tic has not opened it.`, untrusted: true };
       });
     },
