@@ -106,8 +106,29 @@ async function buildBoard(plan: DesignPlan, board: PlanBoard, x: number, deps: B
   if (lastFailure && !deps.signal?.aborted) {
     const nearby = await drawNearby(plan, board, x, lastFailure, deps);
     if (nearby) return nearby;
+    // Last resort: the refused chart values become sample numbers, so the board is still drawn, and the chart is named as samples.
+    const fixed = sampleChartValues(lastFailure.content);
+    if (fixed.names.length) {
+      const out = await fillBoardTool({ name: board.name, layout: lastFailure.layout, theme: plan.theme, content: fixed.content, samples: fixed.names }, deps.port, undefined, { x });
+      if (!out.isError) return { ok: true, name: board.name, layout: lastFailure.layout, planned: board.layout, samples: fixed.names };
+    }
   }
   return { ok: false, name: board.name, error: lastError.split('\n')[0] ?? lastError };
+}
+
+/** Chart slots whose values are not all numbers get sample numbers, one per label. Returns the new content and the slots changed. */
+export function sampleChartValues(content: Record<string, unknown>): { content: Record<string, unknown>; names: string[] } {
+  const out: Record<string, unknown> = { ...content };
+  const names: string[] = [];
+  for (const [key, value] of Object.entries(content)) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const chart = value as { labels?: unknown; values?: unknown };
+    if (!Array.isArray(chart.labels) || !Array.isArray(chart.values)) continue;
+    if (chart.values.every((v) => typeof v === 'number')) continue;
+    out[key] = { ...chart, values: chart.labels.map((_, i) => (i + 1) * 10) };
+    names.push(key);
+  }
+  return { content: out, names };
 }
 
 async function drawNearby(plan: DesignPlan, board: PlanBoard, x: number, failed: { layout: string; content: Record<string, unknown> }, deps: BuildDeps): Promise<Outcome | undefined> {

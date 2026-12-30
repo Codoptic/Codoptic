@@ -166,3 +166,20 @@ describe('building a plan fills its boards side by side', () => {
     expect(peak).toBeGreaterThan(1);
   });
 });
+
+describe('a board whose chart words are refused is still drawn, with its chart named as samples', () => {
+  it('draws the dashboard with sample numbers in the refused chart and names it', async () => {
+    const dash: DesignPlan = { kind: 'dashboard', title: 'Cobalt Logistics', theme: 'paper-serif', boards: [{ name: 'Dashboard', purpose: 'Dispatches per hour', layout: 'dashboard-overview', size: 'screen' }] } as unknown as DesignPlan;
+    const { port, state } = memoryPort();
+    const badChart = (): Record<string, unknown> => {
+      const content = typical('dashboard-overview') as Record<string, unknown>;
+      const trend = content.dash_trend as { labels: string[]; values: unknown[] };
+      return { ...content, dash_trend: { ...trend, values: trend.labels.map(() => 'many') } };
+    };
+    const { stream } = workers((name) => [fill(`bad-${name}`, name, 'dashboard-overview', badChart())]);
+    const summary = await buildPlan(dash, { port, stream, brief: 'Dispatches per hour for Cobalt Logistics' });
+    expect(state.design.boards.map((b) => b.name)).toEqual(['Dashboard']);
+    expect(summary).toMatch(/Built 1 of 1 boards/);
+    expect(summary).toMatch(/dash_trend/);
+  });
+});
