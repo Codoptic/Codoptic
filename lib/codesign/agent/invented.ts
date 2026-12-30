@@ -4,7 +4,7 @@
  * named in the reply. Derived forms of a given fact are not samples: "+6%" from "up 6%", "Fri 12 June" from "Friday 12 June",
  * "$2.4m" from "2.4 million". Counts such as 01, 02 and page numbers are not facts. Pure.
  */
-import type { Design } from '../types';
+import type { Design, DesignElement } from '../types';
 import { directTextOf, walkVisible } from '../checks/context';
 
 export type FactKind = 'figure' | 'date' | 'time' | 'email' | 'web' | 'address' | 'quote' | 'name' | 'source';
@@ -32,6 +32,12 @@ const MONTH = '(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?
 const DAY_FIRST = new RegExp(`(?<!\\w)(\\d{1,2})(?:st|nd|rd|th)?\\s+${MONTH}\\b`, 'g');
 const MONTH_FIRST = new RegExp(`(?<!\\w)${MONTH}\\s+(\\d{1,2})(?:st|nd|rd|th)?(?!\\w)`, 'g');
 const TIME = /(?<![\w:])(\d{1,2})(?::(\d{2}))?\s?([AaPp])\.?[Mm]\b\.?/g;
+/** A day of the week. Alone it is a deadline or a date the words must give; beside a date, the date is the fact. */
+const WEEKDAY = /(?<!\w)(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)(?!\w)/gi;
+/** "by tomorrow", "before today": a deadline the words must give. */
+const DEADLINE = /(?<!\w)(by|before|until|due)\s+(today|tomorrow|tonight)(?!\w)/gi;
+/** What a number counts, when it stands beside its number in another element: "5 days", "100% insured". */
+const COUNT_UNIT = /^(?:%|per cent|percent|(?:days?|weeks?|months?|years?|hours?|minutes?|nights?|people|guests|spots?|seats?|places?|times?|customers?|clients?|members?|stores?|locations?|growers?|farms?)(?!\w))/i;
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 const WEB = /(?<![\w@.])(?:https?:\/\/)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com\.au|com|net|org|io|co|au|nz|dev|app|example|test))(?![\w-])(?:\/\S*)?/gi;
 const ADDRESS = /\b\d{1,5}[A-Za-z]?\s+(?:[A-Z][\w'’-]*\s+){1,3}(?:Street|St|Road|Rd|Avenue|Ave|Lane|Ln|Drive|Dr|Close|Court|Ct|Place|Pl|Way|Terrace|Parade|Highway|Hwy|Crescent|Cres)\b/g;
@@ -128,6 +134,8 @@ export function factsIn(text: string, opts: FactOpts = {}): Fact[] {
   take(ADDRESS, (m) => ({ kind: 'address', shown: m[0], key: `addr:${norm(m[0])}`, norm: norm(m[0]) }));
   take(DAY_FIRST, (m) => ({ kind: 'date', shown: m[0], key: `d${MONTH_INDEX[m[2]!.slice(0, 3).toLowerCase()]}-${Number(m[1])}`, norm: norm(m[0]) }));
   take(MONTH_FIRST, (m) => ({ kind: 'date', shown: m[0], key: `d${MONTH_INDEX[m[1]!.slice(0, 3).toLowerCase()]}-${Number(m[2])}`, norm: norm(m[0]) }));
+  take(DEADLINE, (m) => ({ kind: 'date', shown: m[0], key: `dl:${m[2]!.toLowerCase()}`, norm: norm(m[0]) }));
+  if (!out.some((f) => f.kind === 'date')) take(WEEKDAY, (m) => ({ kind: 'date', shown: m[0], key: `wd:${m[1]!.toLowerCase()}`, norm: norm(m[0]) }));
   take(TIME, (m) => {
     const minutes = ((Number(m[1]) % 12) + (/p/i.test(m[3]!) ? 12 : 0)) * 60 + Number(m[2] ?? 0);
     return { kind: 'time', shown: m[0].trim(), key: `t${minutes}`, norm: norm(m[0]) };
@@ -173,7 +181,20 @@ function figure(m: RegExpMatchArray, rest: string, whole: string): Fact | undefi
 /** What the given words hold: keys for the figure-like kinds, and their text for the kinds that must appear as written. */
 export function givenSet(given: string): { keys: Set<string>; text: string } {
   const keys = new Set(factsIn(given, { plain: true }).map((f) => f.key).filter((k) => k !== ''));
+  // A weekday the words give counts, even beside a date the words also give.
+  for (const m of given.matchAll(WEEKDAY)) keys.add(`wd:${m[1]!.toLowerCase()}`);
   return { keys, text: norm(given) };
+}
+
+/** A bare number in its own element, read with the unit that follows it in the parent: "5" then " days a week" is 5 days. */
+export function loneCountIn(el: DesignElement, parent: DesignElement | undefined): Fact | undefined {
+  const own = directTextOf(el).trim();
+  if (!parent || !/^\d{1,2}$/.test(own) || EXEMPT_ELEMENT.test(el.name ?? '')) return undefined;
+  const after = directTextOf(parent).trim();
+  const unit = COUNT_UNIT.exec(after)?.[0];
+  if (!unit) return undefined;
+  const pct = unit.startsWith('%') || /per cent|percent/i.test(unit);
+  return { kind: 'figure', shown: pct ? `${own}%` : `${own} ${unit}`, key: pct ? `${Number(own)}%` : `${Number(own)}`, norm: norm(`${own} ${unit}`) };
 }
 
 export function isGiven(fact: Fact, given: { keys: Set<string>; text: string }): boolean {
@@ -191,9 +212,11 @@ export function inventedFacts(design: Design, given: string): Sample[] {
       if (!text) continue;
       const label = `${visit.el.name ?? ''} ${board.name}`;
       // A slot of a role: its whole words must be given, or each figure in them. Otherwise its words are a sample.
+      const lone = loneCountIn(visit.el, visit.ancestors[visit.ancestors.length - 1]);
       const facts = [
         ...factsIn(text, { name: visit.el.name, label, quote: visit.el.tag === 'blockquote' }).filter((f) => !isGiven(f, set)),
         ...roleSampleIn(text, visit.el.name, set),
+        ...(lone && !isGiven(lone, set) ? [lone] : []),
       ];
       if (facts.length === 0) continue;
       out.push({ boardId: board.id, boardName: board.name, elementId: visit.el.id, marked: visit.el.attrs?.['data-sample'] !== undefined, facts });

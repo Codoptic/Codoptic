@@ -8,7 +8,9 @@ import type { AssistantTurn, ChatMessage, ToolCall } from '@/lib/agent/providers
 import { findLayout, layoutsOf, SIZES } from '../layouts';
 import type { Layout, SizeKey } from '../layouts';
 import { describeLayout, remapContent } from './fill';
+import { applySharedWords, sharedWordsFrom } from './campaign';
 import { fillBoardTool } from './layout-tools';
+import { mapSlotNames } from './slot-names';
 import type { DesignPlan, PlanBoard, SharedWords } from './plan';
 import { providerTools, type TurnStream } from './loop';
 import type { ToolPort } from './tools';
@@ -31,7 +33,7 @@ export interface BuildDeps {
 }
 
 type Outcome =
-  | { ok: true; name: string; layout: string; planned: string; samples: string[] }
+  | { ok: true; name: string; layout: string; planned: string; samples: string[]; words?: SharedWords }
   | { ok: false; name: string; error: string };
 
 /** Fills every planned board and returns the summary the main model reads. Never throws: a board that fails is named in the summary. */
@@ -39,14 +41,33 @@ export async function buildPlan(plan: DesignPlan, deps: BuildDeps): Promise<stri
   const d = deps.port.read();
   const positions = plannedPositions(plan.boards, d.boards.reduce((right, b) => Math.max(right, b.x + b.w), 0), d.boards.length > 0);
   const results: Outcome[] = new Array(plan.boards.length);
-  let next = 0;
-  const lane = async () => {
-    while (next < plan.boards.length && !deps.signal?.aborted) {
-      const i = next++;
-      results[i] = await buildBoard(plan, plan.boards[i]!, positions[i]!, deps);
-    }
+  // Without shared words in the plan, the first board of each campaign is written first; its words then go to the rest of it.
+  const openers = new Map<string, number>();
+  plan.boards.forEach((b, i) => { if (b.campaign && !plan.words && !openers.has(b.campaign)) openers.set(b.campaign, i); });
+  const isOpener = (i: number) => !plan.words && (!plan.boards[i]!.campaign || openers.get(plan.boards[i]!.campaign!) === i);
+  const runAll = async (indexes: number[], planFor: (i: number) => DesignPlan) => {
+    let next = 0;
+    const lane = async () => {
+      while (next < indexes.length && !deps.signal?.aborted) {
+        const i = indexes[next++]!;
+        results[i] = await buildBoard(planFor(i), plan.boards[i]!, positions[i]!, deps);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(BUILD_CONCURRENCY, indexes.length) }, lane));
   };
-  await Promise.all(Array.from({ length: Math.min(BUILD_CONCURRENCY, plan.boards.length) }, lane));
+  const first = plan.boards.map((_, i) => i).filter(isOpener);
+  await runAll(first, () => plan);
+  const words = new Map<string, SharedWords>();
+  for (const i of first) {
+    const r = results[i];
+    const campaign = plan.boards[i]!.campaign;
+    if (campaign && r?.ok && r.words && !words.has(campaign)) words.set(campaign, r.words);
+  }
+  const rest = plan.boards.map((_, i) => i).filter((i) => !isOpener(i));
+  await runAll(rest, (i) => {
+    const shared = plan.boards[i]!.campaign ? words.get(plan.boards[i]!.campaign!) : undefined;
+    return shared ? { ...plan, words: shared } : plan;
+  });
   return summarise(plan, results.filter((r): r is Outcome => r !== undefined));
 }
 
@@ -89,14 +110,19 @@ async function buildBoard(plan: DesignPlan, board: PlanBoard, x: number, deps: B
     }
     const input = (call.input ?? {}) as Record<string, unknown>;
     messages.push({ role: 'assistant', content: turn.text, toolCalls: [call] });
+    // A board of a campaign takes the campaign's words in code, cut to fit its slots, so the sizes say the same thing.
+    const layout = findLayout(board.layout);
+    const given = input.content && typeof input.content === 'object' && !Array.isArray(input.content) ? (input.content as Record<string, unknown>) : undefined;
+    const content = layout && given && plan.words && board.campaign ? applySharedWords(layout, given, plan.words) : input.content;
     // The plan decides the board; its writer gives only the words. Writers used to name and lay out the board themselves, and
     // three of five each made the cover of the deck they had read about (31 Dec 2026).
-    const out = await fillBoardTool({ content: input.content, samples: input.samples, name: board.name, layout: board.layout, size: board.size, theme: plan.theme }, deps.port, undefined, { x });
+    const out = await fillBoardTool({ content, samples: input.samples, name: board.name, layout: board.layout, size: board.size, theme: plan.theme }, deps.port, undefined, { x });
     messages.push({ role: 'tool', content: '', toolResults: [{ toolCallId: call.id, content: out.text, isError: out.isError === true }] });
     if (!out.isError) {
       deps.report?.(`Board ${board.name} is on the canvas.`);
       const samples = Array.isArray(input.samples) ? input.samples.filter((s): s is string => typeof s === 'string') : [];
-      return { ok: true, name: board.name, layout: board.layout, planned: board.layout, samples };
+      const words = layout && given ? sharedWordsFrom(layout, mapSlotNames(layout, given).content) : undefined;
+      return { ok: true, name: board.name, layout: board.layout, planned: board.layout, samples, words };
     }
     lastError = out.text;
     if (input.content && typeof input.content === 'object' && !Array.isArray(input.content)) {

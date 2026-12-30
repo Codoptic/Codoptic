@@ -4,9 +4,11 @@
  * Layouts left out are chosen by choose(), the same chooser the library uses, so the model is never asked to set the rhythm.
  */
 import { layoutWithoutPicture, standInNote } from '../layouts/pictureless';
-import { choose, findLayout, layoutsOf, sizeFromWords, themeById, THEMES } from '../layouts';
+import { choose, findLayout, sizeFromWords, themeById } from '../layouts';
 import type { BriefFacts } from '../layouts';
 import type { Family, Mood, SizeKey } from '../layouts';
+import { nearestLayout, nearestTheme } from './nearest';
+import { groupCampaigns } from './campaign';
 
 export const PLAN_KINDS = ['deck', 'report', 'poster', 'social', 'phone', 'web', 'dashboard', 'price', 'certificate'] as const;
 export type PlanKind = (typeof PLAN_KINDS)[number];
@@ -84,10 +86,13 @@ export function checkPlan(input: Record<string, unknown>, opts: { hasPicture?: b
   const suggested = choose(facts);
   const family = FAMILY_OF[kind];
 
+  // A theme the library does not hold is replaced by the nearest one, or the chooser's, and noted. Never refused.
   let theme = text(input.theme);
-  if (theme) {
-    if (!themeById(theme)) errors.push(`There is no theme "${theme}". Use one of: ${THEMES.map((t) => t.id).join(', ')}, or leave theme out.`);
-  } else {
+  if (theme && !themeById(theme)) {
+    const near = nearestTheme(theme) ?? suggested.theme;
+    notes.push(`There is no theme "${theme}", so ${near} is used.`);
+    theme = near;
+  } else if (!theme) {
     theme = suggested.theme;
   }
 
@@ -99,10 +104,12 @@ export function checkPlan(input: Record<string, unknown>, opts: { hasPicture?: b
     if (!name) errors.push(`Board ${n} needs a name. Give it a short name in the words of the brief.`);
     if (!purpose) errors.push(`Board ${n} needs a purpose: one line on the one thing it says.`);
 
+    const named = sizeFromWords(`${name} ${purpose}`);
+    const hint = (kind === 'deck' ? suggested.steps[i] : suggested.steps[0])?.layout;
+    const prev = boards[boards.length - 1]?.layout;
     let layoutId = text(raw.layout);
     if (!layoutId) {
-      const step = kind === 'deck' ? suggested.steps[i] : suggested.steps[0];
-      layoutId = step?.layout ?? '';
+      layoutId = hint ?? '';
       notes.push(`Board ${n} has no layout, so the library chose ${layoutId}.`);
     }
     // With no picture in the design and none that can be made, a picture layout is replaced by one that needs no picture.
@@ -111,18 +118,29 @@ export function checkPlan(input: Record<string, unknown>, opts: { hasPicture?: b
       notes.push(`Board ${n}: ${standInNote(stood)}`);
       layoutId = stood.id;
     }
-    const layout = findLayout(layoutId);
-    if (!layout) {
-      errors.push(`Board ${n} has the layout "${layoutId}", which is not in the library. Use one of: ${layoutsOf(family).map((l) => l.id).join(', ')}.`);
-      return;
+    // A layout that is unknown, or from another family, is replaced by the nearest one of the family for this board. Never refused.
+    let layout = findLayout(layoutId);
+    let substituted = false;
+    const avoid = kind === 'deck' && prev ? [prev] : [];
+    if (!layout || layout.family !== family) {
+      const why = !layout ? `${layoutId} is not in the library` : `${layout.id} is a ${layout.family} layout, and a ${kind} board needs a ${family} layout`;
+      layout = nearestLayout({ family, purpose: `${name} ${purpose}`, avoid, suggested: hint, size: named }) as typeof layout;
+      notes.push(`Board ${n}: ${why}, so ${layout?.id} is used.`);
+      substituted = true;
+    } else if (avoid.includes(layout.id)) {
+      // A deck never repeats a layout back to back: another of the family is chosen in code.
+      const other = nearestLayout({ family, purpose: `${name} ${purpose}`, avoid, suggested: hint, size: named }) as typeof layout;
+      notes.push(`Board ${n} uses ${layout.id}, the same layout as board ${i}, so ${other?.id} is used.`);
+      layout = other;
+      substituted = true;
     }
-    if (layout.family !== family) {
-      errors.push(`Board ${n} uses ${layout.id}, which is a ${layout.family} layout; a ${kind} board needs a ${family} layout: ${layoutsOf(family).map((l) => l.id).join(', ')}.`);
+    if (!layout) {
+      errors.push(`Board ${n} has no layout in the family ${family}. Change kind.`);
       return;
     }
     // A size the words name ("LinkedIn banner") decides the board's size when the layout comes in it. Otherwise the explicit size, then the default.
-    const explicit = (text(raw.size) || layout.defaultSize) as SizeKey;
-    const named = sizeFromWords(`${name} ${purpose}`);
+    const requested = (text(raw.size) || layout.defaultSize) as SizeKey;
+    const explicit = substituted && !layout.sizes.includes(requested) ? layout.defaultSize : requested;
     const size = named && layout.sizes.includes(named) && layout.sizes.includes(explicit) ? named : explicit;
     if (!layout.sizes.includes(size)) {
       errors.push(`Board ${n}: ${layout.id} comes in ${layout.sizes.join(', ')}, not "${size}". Change size.`);
@@ -132,19 +150,12 @@ export function checkPlan(input: Record<string, unknown>, opts: { hasPicture?: b
     boards.push({ name: name || `Board ${n}`, purpose, layout: layout.id, size, ...(campaign ? { campaign } : {}) });
   });
 
-  if (kind === 'deck') {
-    boards.forEach((b, i) => {
-      const prev = boards[i - 1];
-      if (prev && prev.layout === b.layout) {
-        const other = layoutsOf('slide').find((l) => l.id !== b.layout && l.id !== prev.layout && l.density !== findLayout(prev.layout)?.density);
-        errors.push(`Board ${i + 1} uses the same layout as board ${i}, ${b.layout}. Change the layout of board ${i + 1}${other ? `, for example to ${other.id}` : ''}.`);
-      }
-    });
-  }
   if (errors.length > 0) return { ok: false, errors };
+  // Sizes of one thing in a social plan share a campaign, even when the model names none.
+  const grouped = groupCampaigns(boards, kind);
   return {
     ok: true,
     notes,
-    plan: { kind, title, audience: text(input.audience) || undefined, mood: mood || undefined, theme, boards, ...(sharedWordsOf(input.words) ? { words: sharedWordsOf(input.words) } : {}) },
+    plan: { kind, title, audience: text(input.audience) || undefined, mood: mood || undefined, theme, boards: grouped, ...(sharedWordsOf(input.words) ? { words: sharedWordsOf(input.words) } : {}) },
   };
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { checkPlan } from '../plan';
+import { findLayout, themeById } from '../../layouts';
 
 const deck = {
   kind: 'deck',
@@ -37,21 +38,15 @@ describe('plan_design checks a plan before any board is drawn', () => {
     expect(typeof r.plan.theme).toBe('string');
   });
 
-  it('names the field to change when a layout id does not exist', () => {
-    const r = checkPlan({ ...deck, boards: [{ ...deck.boards[0], layout: 'slide-cover-fancy' }] });
-    expect(r.ok).toBe(false);
-    if (r.ok) return;
-    expect(r.errors.join('\n')).toMatch(/Board 1.*layout.*slide-cover-fancy.*Use one of/);
-  });
-
-  it('refuses a layout from another family, and lists the family it must come from', () => {
+  it('swaps a layout from another family for the nearest one of the right family, and notes it', () => {
     const r = checkPlan({ ...deck, boards: [{ name: 'Flyer', purpose: 'Jazz night', layout: 'poster-notice' }] });
-    expect(r.ok).toBe(false);
-    if (r.ok) return;
-    expect(r.errors.join('\n')).toMatch(/poster-notice, which is a poster layout.*slide layout/);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(findLayout(r.plan.boards[0]!.layout)?.family).toBe('slide');
+    expect(r.notes.join('\n')).toMatch(/Board 1: poster-notice is a poster layout.*so .* is used/);
   });
 
-  it('refuses the same layout twice in a row on a deck, and suggests another', () => {
+  it('gives a deck another layout instead of refusing the same one twice in a row', () => {
     const r = checkPlan({
       ...deck,
       boards: [
@@ -59,9 +54,47 @@ describe('plan_design checks a plan before any board is drawn', () => {
         { name: 'B', purpose: 'Two', layout: 'slide-giant-word' },
       ],
     });
-    expect(r.ok).toBe(false);
-    if (r.ok) return;
-    expect(r.errors.join('\n')).toMatch(/Board 2 uses the same layout as board 1/);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.boards[1]!.layout).not.toBe('slide-giant-word');
+    expect(findLayout(r.plan.boards[1]!.layout)?.family).toBe('slide');
+    expect(r.notes.join('\n')).toMatch(/Board 2 uses slide-giant-word, the same layout as board 1/);
+  });
+
+  it('uses the nearest social layout when a social plan names a slide layout, and never refuses it', () => {
+    const r = checkPlan({
+      kind: 'social',
+      title: 'Ember Roast',
+      boards: [{ name: 'Winter blend', purpose: 'Winter blend, now in store', layout: 'slide-cover-bleed' }],
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(findLayout(r.plan.boards[0]!.layout)?.family).toBe('social');
+    expect(r.notes.join('\n')).toMatch(/slide-cover-bleed is a slide layout/);
+  });
+
+  it('replaces an unknown layout id with the nearest layout of the family, and notes it', () => {
+    const r = checkPlan({ ...deck, boards: [{ ...deck.boards[0], layout: 'slide-cover-fancy' }] });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(findLayout(r.plan.boards[0]!.layout)?.family).toBe('slide');
+    expect(r.notes.join('\n')).toMatch(/Board 1: slide-cover-fancy is not in the library/);
+  });
+
+  it('uses the nearest known theme when the name shares a word with one, and notes it', () => {
+    const r = checkPlan({ ...deck, theme: 'neon' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(themeById(r.plan.theme)).toBeDefined();
+    expect(r.notes.join('\n')).toMatch(/There is no theme "neon", so .* is used/);
+  });
+
+  it('uses the chooser theme when no word of an unknown theme matches, and never refuses', () => {
+    const r = checkPlan({ ...deck, theme: 'juniper-pet-care' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(themeById(r.plan.theme)).toBeDefined();
+    expect(r.notes.join('\n')).toMatch(/There is no theme "juniper-pet-care"/);
   });
 
   it('asks for a purpose and a name on every board', () => {
@@ -93,8 +126,7 @@ describe('plan_design checks a plan before any board is drawn', () => {
     expect(noTitle.ok).toBe(false);
     if (!noTitle.ok) expect(noTitle.errors.join('\n')).toMatch(/title is missing/);
     const badTheme = checkPlan({ ...deck, theme: 'neon-nope' });
-    expect(badTheme.ok).toBe(false);
-    if (!badTheme.ok) expect(badTheme.errors.join('\n')).toMatch(/There is no theme "neon-nope"/);
+    expect(badTheme.ok).toBe(true);
   });
 
   it('keeps the plan to twenty boards at most', () => {

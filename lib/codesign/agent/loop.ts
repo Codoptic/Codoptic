@@ -16,6 +16,9 @@ export const MAX_IDLE_STEPS = 3;
 /** Idle steps allowed in a row while the plan still owes boards, as a multiple of MAX_IDLE_STEPS. */
 export const OWED_IDLE_FACTOR = 4;
 
+/** The provider's stream breaking off part way: the same request may well answer on a second ask. */
+const BROKEN_STREAM = /upstream stream ended before completion|stream ended before completion/i;
+
 export type TurnStream = (messages: ChatMessage[], tools: ProviderToolSpec[], signal?: AbortSignal) => AsyncIterable<ChatWithToolsStreamEvent>;
 
 export type AgentEvent =
@@ -67,6 +70,7 @@ export async function runDesignTurn(args: TurnArgs): Promise<TurnResult> {
   const added: ChatMessage[] = [{ role: 'user', content: args.user, ...(args.images?.length ? { images: args.images } : {}) }];
   const messages: ChatMessage[] = [{ role: 'system', content: args.system }, ...(args.history ?? []), ...added];
   let said = '';
+  const drawn = () => (args.progress?.() ?? 0) > 0;
   let idle = 0;
   let lastSig = '';
   const tools = providerTools(args.toolFilter);
@@ -75,18 +79,31 @@ export async function runDesignTurn(args: TurnArgs): Promise<TurnResult> {
     if (args.signal?.aborted) return finish('stopped', said, added, emit);
     const before = args.progress?.() ?? 0;
     let turn: AssistantTurn | undefined;
-    try {
-      for await (const event of args.stream(messages, tools, args.signal)) {
-        if (event.type === 'text_delta') {
-          said += event.delta;
-          emit({ type: 'text', delta: event.delta });
-        } else if (event.type === 'final') {
-          turn = event.turn;
+    let failure: string | undefined;
+    // A stream that breaks off after boards were drawn is asked once more for this step. A second break ends the turn normally,
+    // with the boards already saved as its reply; the reply is built from what was saved.
+    for (let ask = 1; ask <= 2; ask += 1) {
+      turn = undefined;
+      try {
+        for await (const event of args.stream(messages, tools, args.signal)) {
+          if (event.type === 'text_delta') {
+            said += event.delta;
+            emit({ type: 'text', delta: event.delta });
+          } else if (event.type === 'final') {
+            turn = event.turn;
+          }
         }
+        failure = undefined;
+        break;
+      } catch (err) {
+        if (args.signal?.aborted) return finish('stopped', said, added, emit);
+        failure = err instanceof Error ? err.message : 'The model did not answer.';
+        if (!(drawn() && BROKEN_STREAM.test(failure))) break;
       }
-    } catch (err) {
-      if (args.signal?.aborted) return finish('stopped', said, added, emit);
-      return finish('error', said, added, emit, err instanceof Error ? err.message : 'The model did not answer.');
+    }
+    if (failure !== undefined) {
+      if (drawn() && BROKEN_STREAM.test(failure)) return finish('answered', said, added, emit);
+      return finish('error', said, added, emit, failure);
     }
     if (args.signal?.aborted) return finish('stopped', said, added, emit);
     if (!turn) return finish('error', said, added, emit, 'The model ended without an answer.');

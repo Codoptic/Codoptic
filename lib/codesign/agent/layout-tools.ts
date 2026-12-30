@@ -9,6 +9,7 @@ import type { BriefFacts, FillOk, Family, SizeKey } from '../layouts';
 import type { Board, ChangeRequest, Design, DesignOp, Token } from '../types';
 import { boardFromFill, contentOfBoard, fillBoardContent, remapContent } from './fill';
 import { checkPlan, PLAN_KINDS, PLAN_MOODS, MAX_PLAN_BOARDS } from './plan';
+import { mapSlotNames } from './slot-names';
 import type { ToolOutput, ToolPort, ToolSpec } from './tools';
 
 const sizeNames = ['slide', 'page', 'page-landscape', 'poster', 'square', 'story', 'wide', 'phone', 'web', 'screen'];
@@ -137,7 +138,9 @@ export async function fillBoardTool(input: Record<string, unknown>, port: ToolPo
   if (!input.content || typeof input.content !== 'object' || Array.isArray(input.content)) {
     return err(`content must be an object that maps slot names to words, numbers or pictures. The slots of ${layout.id} are in its description. Send the board again.`);
   }
-  const picked = withoutMissingPictures(d, input.content as Record<string, unknown>);
+  // A slot name the layout does not have is mapped to its one free slot, or left out with a note. Never refused for its name.
+  const names = mapSlotNames(layout, input.content as Record<string, unknown>);
+  const picked = withoutMissingPictures(d, names.content);
   const content = picked.content;
   const theme = themeFor(text(input.theme), d, layout.family);
   // A size named in the words ("LinkedIn banner") decides the size when the call gives none, if the layout comes in it.
@@ -157,9 +160,10 @@ export async function fillBoardTool(input: Record<string, unknown>, port: ToolPo
   await port.publish?.();
   const left = filled.omitted.length ? ` Left out: ${filled.omitted.join(', ')}.` : '';
   const pictureNote = picked.left.length ? ` Left out the picture: ${picked.left.join('; ')}.` : '';
+  const slotNote = names.notes.length ? ` ${names.notes.join(' ')}` : '';
   const sampleNote = samples?.length ? ` Sample words in: ${samples.join(', ')}.` : '';
   const standNote = stood.from ? ` ${standInNote(stood)}` : '';
-  return { text: `Added ${id} "${name}" as ${filled.kind} ${filled.w}×${filled.h} with ${layout.id}.${standNote}${left}${pictureNote}${sampleNote}` };
+  return { text: `Added ${id} "${name}" as ${filled.kind} ${filled.w}×${filled.h} with ${layout.id}.${standNote}${left}${pictureNote}${sampleNote}${slotNote}` };
 }
 
 export async function switchLayoutTool(input: Record<string, unknown>, port: ToolPort, d: Design = port.read()): Promise<ToolOutput> {
