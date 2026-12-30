@@ -299,7 +299,8 @@ function toMemoryEntry(memoryPath: string, rawContent: string, score: number, re
 
 function scoreMemory(entry: MemoryEntry, terms: string[]): MemoryEntry {
   const haystack = `${entry.path}\n${entry.title}\n${entry.content}`.toLowerCase();
-  let score = isRecommendedMemory(entry.path) ? 10 : 0;
+  // A recommended file ranks below any file that matches the request, so it only fills the places nothing else takes.
+  let score = isRecommendedMemory(entry.path) ? 1 : 0;
   const reasons = new Set(entry.reasons);
   for (const term of terms) {
     if (!haystack.includes(term)) continue;
