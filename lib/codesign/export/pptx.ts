@@ -10,6 +10,7 @@ import type { BoardBoxes, Design, DesignElement } from '../types';
 import { directTextOf, isElement, walkVisible, type Visit } from '../checks/context';
 import { parseColour, resolveColour, toHex } from '../checks/colour';
 import { designHtml } from './html';
+import { officeFontDesign } from './officeFonts';
 import { addNativeChart } from './nativeChart';
 
 export interface PptxPicture {
@@ -34,7 +35,9 @@ export interface PptxOptions {
 const PX_PER_INCH = 96;
 const PT_PER_PX = 0.75;
 
-export async function exportPptx(design: Design, boardIds: string[], options: PptxOptions = {}): Promise<{ bytes: Buffer; report: PptxReport }> {
+export async function exportPptx(source: Design, boardIds: string[], options: PptxOptions = {}): Promise<{ bytes: Buffer; report: PptxReport }> {
+  // One font per role, so the measured boxes and the drawn file use the same names.
+  const design = officeFontDesign(source);
   const owned = options.browser ? undefined : await openBrowser();
   const browser = options.browser ?? owned!;
   const report: PptxReport = { slides: 0, textBoxes: 0, shapes: 0, charts: 0, pictures: [] };
@@ -234,7 +237,7 @@ async function placeElement(a: PlaceArgs): Promise<void> {
     const lineHeight = box.lines && box.lines > 0 ? (box.h / box.lines) * PT_PER_PX : undefined;
     // A one-line box gets a little room and no wrapping, so a wider fallback font keeps its line instead of breaking it.
     const single = box.lines === 1;
-    const grown = single ? growWidth(pos, alignOf(te)) : pos;
+    const grown = single ? growWidth(pos, alignOf(te)) : widenBy(pos, 0.03, alignOf(te));
     slide.addText(te.style['text-transform'] === 'uppercase' ? text.toUpperCase() : text, {
       ...grown,
       fontFace: family,
@@ -268,6 +271,14 @@ function inheritedView(visit: Visit): DesignElement {
     }
   }
   return { ...visit.el, style };
+}
+
+/** Widens a box by a share of its width, keeping its alignment edge where it was: spare room for the other engine's letter widths. */
+function widenBy(pos: { x: number; y: number; w: number; h: number }, share: number, align: string | undefined): typeof pos {
+  const extra = pos.w * share;
+  if (align === 'right') return { ...pos, x: pos.x - extra, w: pos.w + extra };
+  if (align === 'center') return { ...pos, x: pos.x - extra / 2, w: pos.w + extra };
+  return { ...pos, w: pos.w + extra };
 }
 
 /** Widens a one-line box by 8%, keeping its alignment edge where it was. */
