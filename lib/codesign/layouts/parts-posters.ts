@@ -87,7 +87,7 @@ export type Motif = (typeof MOTIFS)[number];
 type Adder = (s: Shape, key: string, paint: Style) => void;
 
 const solid = (name: string): Style => ({ fill: colour(name) });
-const line = (name: string, width: number): Style => ({ fill: 'none', stroke: colour(name), 'stroke-width': String(width), 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+const line = (name: string, width: number): Style => ({ fill: 'none', stroke: colour(name), 'stroke-width': String(width), 'stroke-linecap': 'round' });
 
 /** Each drawing on a 1000 by 1000 grid: a few large shapes in theme colours, with no words and no gradients. */
 const DRAWINGS: Record<Motif, (add: Adder) => void> = {
