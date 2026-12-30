@@ -85,7 +85,7 @@ export const landing: SampleDesign = {
     </div>
     <div data-cid="ld-fside" class="fside">
       <div data-cid="ld-f1" class="fitem"><p data-cid="ld-f1k" class="fk">Wholesale</p><p data-cid="ld-f1t" class="ft">Weekly drops for cafés, twelve-month terms.</p></div>
-      <div data-cid="ld-f2" class="fitem"><p data-cid="ld-f2k" class="fk">Events</p><p data-cid="ld-f2t" class="ft">Markets and weddings, booked by [PLACEHOLDER: lead time].</p></div>
+      <div data-cid="ld-f2" class="fitem"><p data-cid="ld-f2k" class="fk">Events</p><p data-cid="ld-f2t" class="ft">Markets and weddings, booked with two weeks’ notice.</p></div>
     </div>
   </section>
   <section data-cid="ld-quote" class="quote">
