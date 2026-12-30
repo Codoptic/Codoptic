@@ -504,7 +504,8 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
       async run() {
         try {
           const projects = await code.projects();
-          if (!projects.length) return { text: 'No projects yet.', private: true };
+          // An empty list names nothing, so it holds nothing of the person's. A list of names is private.
+          if (!projects.length) return { text: 'No projects yet.', private: false };
           return { text: projects.map((project) => `- ${project.name} (${project.rootPath})`).join('\n'), private: true };
         } catch (error) {
           return problem(error);

@@ -390,6 +390,13 @@ describe('code_task', () => {
 });
 
 describe('code_status and list_projects', () => {
+  it('an empty project list holds nothing of the person\'s, so it does not make the conversation private', async () => {
+    const code = fakeCode([]);
+    const result = await run(tools(undefined, code.port).list_projects!, {});
+    expect(result.text).toBe('No projects yet.');
+    expect(result.private).toBe(false);
+  });
+
   it('shows a run and marks it private and untrusted', async () => {
     const code = fakeCode([], { run_9: { state: 'waiting', note: 'Needs a yes', answer: 'Done the header.' } });
     const result = await run(tools(undefined, code.port).code_status!, { runId: 'run_9' });
