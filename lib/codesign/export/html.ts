@@ -5,6 +5,7 @@
 import { cssValueProblem, ID_RE } from '../allow';
 import { writeHtml } from '../html';
 import type { Design } from '../types';
+import { reflowCss } from './reflow';
 
 const TOKEN_NAME_RE = /^[a-z][a-z0-9-]{0,60}$/;
 
@@ -28,6 +29,11 @@ export function tokenCss(design: Design): string {
     .join(' ');
 }
 
+/** Each element gets a real id next to its data-cid, so an in-page link such as #menu reaches it in the written file. */
+export function withElementIds(html: string): string {
+  return html.replace(/data-cid="([A-Za-z0-9_-]{1,64})"/g, (match, id: string) => `id="${id}" ${match}`);
+}
+
 export function designHtml(design: Design, boardIds: string[], options: DocumentOptions = {}): string {
   const assets: Record<string, string> = {};
   for (const [id, url] of Object.entries(options.assets ?? {})) {
@@ -36,20 +42,27 @@ export function designHtml(design: Design, boardIds: string[], options: Document
   const sections = boardIds.map((id, index) => {
     const board = design.boards.find((b) => b.id === id);
     if (!board) throw new Error(`There is no board "${id}".`);
-    const size = board.fluid ? '' : `height:${board.h}px;`;
+    // A web page (fluid) fills the browser's width and grows in height; other boards keep their size.
+    const size = board.fluid ? 'width:100%;' : `width:${board.w}px;height:${board.h}px;`;
     // A break before each board after the first, so printing never leaves an empty page at the end.
     const brk = options.paged && index > 0 ? 'break-before:page;' : '';
-    const body = writeHtml(board.root, { asset: (aid) => assets[aid] });
-    return `<section data-board="${board.id}" style="position:relative;overflow:hidden;width:${board.w}px;${size}${brk}">\n${body}\n</section>`;
+    const body = withElementIds(writeHtml(board.root, { asset: (aid) => assets[aid] }));
+    return `<section data-board="${board.id}"${board.fluid ? ' data-web=""' : ''} style="position:relative;overflow:hidden;${size}${brk}">\n${body}\n</section>`;
   });
+  // A web page on a phone needs a viewport tag, or the phone lays it out at desktop width.
+  const web = boardIds.some((id) => design.boards.find((b) => b.id === id)?.fluid);
+  const phone = web ? '<meta name="viewport" content="width=device-width, initial-scale=1">' : '';
+  const reflow = web ? `<style>${reflowCss('section[data-web]')}</style>` : '';
   const title = (options.title ?? design.title).replace(/[<>&"]/g, '');
   return [
     '<!doctype html>',
     '<html lang="en"><head><meta charset="utf-8">',
     `<meta http-equiv="Content-Security-Policy" content="${OFFLINE_CSP}">`,
     '<meta name="referrer" content="no-referrer">',
+    phone,
     `<title>${title}</title>`,
     `<style>:root { ${tokenCss(design)} } html, body { margin: 0; }${options.clearBackground ? ' html, body, section[data-board], section[data-board] > :first-child { background: transparent !important; }' : ''}</style>`,
+    reflow,
     '</head><body>',
     ...sections,
     '</body></html>',
