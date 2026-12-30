@@ -21,4 +21,9 @@ export interface ChatPanelProps {
   scope: () => ChatScope;
   /** Called after each turn ends, whatever the outcome, so the editor can reload the design and the preview. */
   onTurnDone?: () => void;
+  /**
+   * Words to put in the message box, never sent by themselves. A new `nonce` puts `text` in the box again, so the same
+   * words can be offered twice ("Fix it", a comment). The person edits and sends.
+   */
+  draft?: { text: string; nonce: number };
 }

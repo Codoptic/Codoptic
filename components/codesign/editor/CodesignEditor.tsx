@@ -11,7 +11,8 @@ import { newRequestId } from '../client/planChange';
 import { pageBounds } from '../canvas/visible';
 import { fitRect, MAX_ZOOM, MIN_ZOOM, zoomAt, zoomTo, type View } from '../canvas/viewport';
 import { Canvas, type Boxes, type ElementSelection } from './Canvas';
-import { SidePanel, type PanelTab } from './SidePanel';
+import { SidePanel } from './SidePanel';
+import type { HeaderItem } from './headerItems';
 import type { BoxReport } from '@/lib/codesign/preview';
 import { findElement, moveStyle, parentOf } from './elements';
 import { levelUp } from '../canvas/selection';
@@ -38,7 +39,8 @@ export function CodesignEditor({ id }: { id: string }) {
   const [panHeld, setPanHeld] = useState(false);
   const [fitted, setFitted] = useState(false);
   const [elSel, setElSel] = useState<ElementSelection | null>(null);
-  const [panel, setPanel] = useState<PanelTab | null>(null);
+  const [panel, setPanel] = useState<string | null>(null);
+  const [draftText, setDraftText] = useState<{ text: string; nonce: number } | undefined>(undefined);
   const [boxes, setBoxes] = useState<Boxes>({});
   const [editing, setEditing] = useState<{ board: string; id: string } | null>(null);
   const onBoxes = useCallback((board: string, b: Record<string, BoxReport>) => setBoxes((prev) => ({ ...prev, [board]: b })), []);
@@ -221,6 +223,17 @@ export function CodesignEditor({ id }: { id: string }) {
   }
 
   const zoomPercent = Math.round(view.zoom * 100);
+  const headerItems: HeaderItem[] = [
+    { id: 'undo', label: 'Take back', shortcut: '⌘Z', icon: Undo2, run: undo },
+    { id: 'redo', label: 'Put back', shortcut: '⇧⌘Z', icon: Redo2, run: redo },
+    { id: 'note', label: 'Add a sticky note', icon: StickyNote, text: 'Note', run: addNote },
+    { id: 'panel', label: panel ? 'Hide the panel' : 'Show the panel', icon: PanelRight, pressed: panel !== null, run: () => setPanel((p) => (p ? null : 'chat')) },
+    { id: 'zoom-out', label: 'Zoom out', shortcut: '-', icon: Minus, disabled: view.zoom <= MIN_ZOOM, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 0.8)) },
+    { id: 'zoom', label: 'Zoom', text: `${zoomPercent}%`, readout: true },
+    { id: 'zoom-in', label: 'Zoom in', shortcut: '+', icon: Plus, disabled: view.zoom >= MAX_ZOOM, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1.25)) },
+    { id: 'fit', label: 'Fit the page', shortcut: '⇧1', icon: Maximize2, text: 'Fit', run: fit },
+    { id: 'actual', label: '100 per cent', shortcut: '⇧0', text: '100%', run: () => setView((v) => zoomTo(v, size, 1)) },
+  ];
   return (
     <section aria-label={design.title} className="flex min-h-0 flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-2 border-b border-ink-800 px-3 py-2">
@@ -239,29 +252,18 @@ export function CodesignEditor({ id }: { id: string }) {
           </Tooltip>
         </nav>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
-          <Tooltip text="Take back" shortcut="⌘Z">
-            <button type="button" onClick={undo} aria-label="Take back" className={BUTTON}><Undo2 size={16} strokeWidth={1.8} aria-hidden /></button>
-          </Tooltip>
-          <Tooltip text="Put back" shortcut="⇧⌘Z">
-            <button type="button" onClick={redo} aria-label="Put back" className={BUTTON}><Redo2 size={16} strokeWidth={1.8} aria-hidden /></button>
-          </Tooltip>
-          <Tooltip text="Add a sticky note">
-            <button type="button" onClick={addNote} className={BUTTON}><StickyNote size={16} strokeWidth={1.8} aria-hidden />Note</button>
-            <IconButton label={panel ? 'Hide the panel' : 'Show the panel'} icon={PanelRight} onClick={() => setPanel((p) => (p ? null : 'chat'))} />
-          </Tooltip>
-          <Tooltip text="Zoom out" shortcut="-">
-            <button type="button" onClick={() => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 0.8))} aria-label="Zoom out" disabled={view.zoom <= MIN_ZOOM} className={BUTTON}><Minus size={16} strokeWidth={1.8} aria-hidden /></button>
-          </Tooltip>
-          <span className="w-12 text-center text-xs tabular-nums text-ink-300" aria-live="polite">{zoomPercent}%</span>
-          <Tooltip text="Zoom in" shortcut="+">
-            <button type="button" onClick={() => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1.25))} aria-label="Zoom in" disabled={view.zoom >= MAX_ZOOM} className={BUTTON}><Plus size={16} strokeWidth={1.8} aria-hidden /></button>
-          </Tooltip>
-          <Tooltip text="Fit the page" shortcut="⇧1">
-            <button type="button" onClick={fit} className={BUTTON}><Maximize2 size={16} strokeWidth={1.8} aria-hidden />Fit</button>
-          </Tooltip>
-          <Tooltip text="100 per cent" shortcut="⇧0">
-            <button type="button" onClick={() => setView((v) => zoomTo(v, size, 1))} className={BUTTON}>100%</button>
-          </Tooltip>
+          {headerItems.map((item) =>
+            item.readout ? (
+              <span key={item.id} className="w-12 text-center text-xs tabular-nums text-ink-300" aria-live="polite">{item.text}</span>
+            ) : (
+              <Tooltip key={item.id} text={item.label} shortcut={item.shortcut}>
+                <button type="button" onClick={item.run} disabled={item.disabled} aria-label={item.label} aria-pressed={item.pressed} className={BUTTON}>
+                  {item.icon ? <item.icon size={16} strokeWidth={1.8} aria-hidden /> : null}
+                  {item.text}
+                </button>
+              </Tooltip>
+            ),
+          )}
         </div>
       </header>
       {chosen.length > 0 ? (
@@ -318,14 +320,16 @@ export function CodesignEditor({ id }: { id: string }) {
               design={design}
               tab={panel}
               onTab={setPanel}
-              boardId={selected[0] ?? null}
-              elementId={elSel?.ids[0] ?? null}
-              boxes={boxes}
-              onSelect={(board, element) => {
+              board={selected[0] ?? null}
+              selected={elSel?.ids ?? []}
+              measured={boxes}
+              select={(board, element) => {
                 setSelected([board]);
                 setElSel(element ? { board, ids: [element] } : null);
               }}
-              onApply={(ops, label) => act(ops, label)}
+              apply={(ops, label) => act(ops, label)}
+              draftText={draftText}
+              draft={(text) => setDraftText({ text, nonce: Date.now() })}
               onClose={() => setPanel(null)}
             />
           </div>
