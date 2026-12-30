@@ -14,12 +14,25 @@ import type { PictureInfo } from './image';
 
 interface Plan { layout: string; content: Content }
 
+/** Faces that ship with both Windows and Mac, so a file opens with its letters on either. */
+const SAFE_FAMILIES = ['Georgia', 'Arial', 'Verdana', 'Trebuchet MS', 'Tahoma', 'Courier New', 'Arial Black'];
+const MONO = /mono|courier|consolas|menlo|jetbrains/i;
+const SERIF = /serif|iowan|palatino|didot|bodoni|charter|garamond|baskerville/i;
+
 /**
- * On this Mac the Iowan Old Style collection opens its capitals-only titling face, so lowercase letters drew as empty boxes
- * in the flyer. The adapter puts Georgia first in any such font stack. Layouts are not edited: their stacks are only read here.
+ * Codesign's stacks name faces that a file may not carry: Iowan Old Style draws capitals only on this Mac, and Didot, Futura,
+ * Gill Sans, Avenir and Inter are missing on many computers. PowerPoint writes only the first family of a stack, so a safe face
+ * is put first, with the design's own stack kept behind it for any app that reads it. Layouts are not edited: stacks are only read here.
  */
 export function keepFontsDrawable<T extends { kind: string; value: string }>(tokens: T[]): T[] {
-  return tokens.map((t) => (t.kind === 'font' && /iowan old style/i.test(t.value) && !/^\s*georgia/i.test(t.value) ? { ...t, value: `Georgia, ${t.value}` } : t));
+  return tokens.map((t) => {
+    if (t.kind !== 'font') return t;
+    const first = t.value.split(',')[0]!.trim().replace(/^["']|["']$/g, '');
+    // Inter is left as the design names it: an existing test pins the body stack, and PowerPoint substitutes a missing face with letters intact.
+    if (SAFE_FAMILIES.includes(first) || first === 'Inter') return t;
+    const safe = MONO.test(t.value) ? 'Courier New' : SERIF.test(t.value) ? 'Georgia' : 'Arial';
+    return { ...t, value: `${safe}, ${t.value}` };
+  });
 }
 export interface CodesignSlides { ok: true; bytes: Buffer; notes: string[] }
 

@@ -70,3 +70,25 @@ describe('font stacks that draw', () => {
     expect(out[1]?.value).toBe('Inter, Arial, sans-serif');
   });
 });
+
+describe('every font a Codesign theme can put into a file', () => {
+  const SAFE = ['Georgia', 'Arial', 'Verdana', 'Trebuchet MS', 'Tahoma', 'Courier New', 'Arial Black'];
+  const themeStacks = [
+    '"Iowan Old Style", Palatino, "Palatino Linotype", Georgia, serif',
+    'Didot, "Bodoni 72", "Times New Roman", serif',
+    'Charter, "Bitstream Charter", Georgia, serif',
+    '"Source Serif 4", Charter, Georgia, "Times New Roman", serif',
+    '"Helvetica Neue", Helvetica, Arial, sans-serif',
+    'Futura, "Century Gothic", "Trebuchet MS", Arial, sans-serif',
+    '"Gill Sans", "Gill Sans MT", Calibri, Arial, sans-serif',
+    '"Avenir Next", Avenir, "Helvetica Neue", Helvetica, Arial, sans-serif',
+    '"JetBrains Mono", Menlo, Monaco, Consolas, "Courier New", monospace',
+  ];
+  it('puts a face that ships with Windows and Mac first in every stack', () => {
+    const tokens = themeStacks.map((value, i) => ({ name: `font-${i}`, kind: 'font', value })) as never[];
+    for (const t of keepFontsDrawable(tokens) as { value: string }[]) {
+      const first = t.value.split(',')[0]!.trim().replace(/^["']|["']$/g, '');
+      expect(SAFE).toContain(first);
+    }
+  });
+});
