@@ -21,7 +21,6 @@ import { convertAction, editAction, readAction } from './fileActions';
 export interface MakeDocumentOutcome {
   text: string;
   failed?: boolean;
-  failed?: boolean;
   /** Set by read: the person's own file was read, so it is private. */
   private?: boolean;
   untrusted?: boolean;
