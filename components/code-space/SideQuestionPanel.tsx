@@ -4,6 +4,7 @@ import { ArrowUp, Check, CornerUpRight, Eraser, MessageCircleQuestion, MessageSq
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { IconButton } from '@/components/ui';
+import { matchesShortcut } from '@/lib/code-space/client/shortcuts';
 import { parseSideFrames, type SideStreamEvent } from '@/lib/code-space/sideQuestionStream';
 import { useDiagramStore } from '@/lib/state/store';
 import { resolveApiKey, resolveModel } from './workspace/runProvider';
@@ -61,7 +62,7 @@ export function SideQuestionPanel({ runId, sessionId, projectRoot, asked = null 
   // The same key as a side chat in Claude. It opens the question box, or closes it when the box already has the caret.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== ';' || !(event.metaKey || event.ctrlKey) || event.repeat) return;
+      if (!matchesShortcut('side-question', event) || event.repeat) return;
       event.preventDefault();
       if (document.activeElement === box.current && box.current) return setOpen(false);
       setOpen(true);
