@@ -181,9 +181,10 @@ describe('hashing for duplicates', () => {
     const past = new Date('2026-01-01T00:00:00Z');
     for (const name of ['one.pdf', 'copy of one.pdf', 'other.pdf']) await utimes(path.join(root, name), past, past);
     const result = await planFolder(root, { now: NOW, home: '/Users/nobody-here', hash: true });
-    // The first name in order is kept; "copy of one.pdf" sorts before "one.pdf", so the plain one is the duplicate.
-    expect(result.plan.duplicates.map((move) => move.from)).toEqual(['one.pdf']);
-    expect(result.plan.moves.map((move) => move.from)).toEqual(['copy of one.pdf', 'other.pdf']);
+    // A name with no copy mark is kept: "copy of one.pdf" is the duplicate, whatever the order of the names.
+    expect(result.plan.duplicates.map((move) => move.from)).toEqual(['copy of one.pdf']);
+    expect(result.plan.duplicates[0]!.keptAs).toBe('one.pdf');
+    expect(result.plan.moves.map((move) => move.from)).toEqual(['one.pdf', 'other.pdf']);
   });
 });
 

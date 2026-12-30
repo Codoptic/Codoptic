@@ -84,8 +84,8 @@ describe('a whole tidy-up, end to end, in a temporary folder', () => {
     expect(finished.failed).toBeFalsy();
     expect(finished.text).toMatch(/Tidied \d+ files? in Downloads/);
     expect(await readdir(path.join(downloads, 'Invoices and receipts'))).toEqual(['Invoice 4411.pdf']);
-    // The first name in order is kept, so "notes.md" is the duplicate sent to the Trash.
-    expect(await readdir(path.join(home, '.Trash'))).toEqual(['notes.md']);
+    // "copy of notes.md" carries a copy mark, so it is the duplicate sent to the Trash and "notes.md" stays.
+    expect(await readdir(path.join(home, '.Trash'))).toEqual(['copy of notes.md']);
 
     // Put it back: every file returns, and the bytes match the snapshot taken before the tidy-up.
     const undone = await undoRun(await lastRunId());

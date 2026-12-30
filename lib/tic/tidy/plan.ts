@@ -38,6 +38,15 @@ export interface PlannedMove {
   digest?: string;
   /** Where it goes outside the folder, when that is the Trash. Otherwise `to` is inside the folder. */
   toAbsolute?: string;
+  /** For a duplicate: the file kept in its place, relative to the folder, and its content hash when planned. */
+  keptAs?: string;
+  keptDigest?: string;
+}
+
+/** A name that marks a copy: "copy of x", "x copy", "x (1)" or "x 2". */
+export function copyMarkOf(name: string): boolean {
+  const stem = name.replace(/\.[^./]+$/, '');
+  return /^copy of /i.test(stem) || /\scopy( \d+)?$/i.test(stem) || /\s\(\d+\)$/.test(stem) || /\s\d+$/.test(stem);
 }
 
 /** A loose subfolder, already looked at. `why` says it stays; otherwise it moves to `group`. */
@@ -176,7 +185,7 @@ export function buildPlan(options: PlanOptions): Plan {
   }
 
   // Exact duplicates: same size first (cheap), then same content. The first name in order stays where it is sorted.
-  const duplicatePaths = new Set<string>();
+  const duplicatePaths = new Map<string, { kept: Scanned; digest: string }>();
   if (options.hash) {
     const bySize = new Map<number, Scanned[]>();
     for (const { file } of candidates) bySize.set(file.size, [...(bySize.get(file.size) ?? []), file]);
@@ -187,10 +196,12 @@ export function buildPlan(options: PlanOptions): Plan {
         const digest = options.hash(file);
         if (digest) byHash.set(digest, [...(byHash.get(digest) ?? []), file]);
       }
-      for (const same of byHash.values()) {
+      for (const [digest, same] of byHash.entries()) {
         if (same.length < 2) continue;
-        const ordered = [...same].sort((a, b) => a.name.localeCompare(b.name));
-        for (const copy of ordered.slice(1)) duplicatePaths.add(copy.path);
+        // The kept file has no copy mark, then is the oldest, then comes first by name.
+        const ordered = [...same].sort((a, b) => Number(copyMarkOf(a.name)) - Number(copyMarkOf(b.name)) || a.mtimeMs - b.mtimeMs || a.name.localeCompare(b.name));
+        const kept = ordered[0]!;
+        for (const copy of ordered.slice(1)) duplicatePaths.set(copy.path, { kept, digest });
       }
     }
   }
@@ -201,7 +212,8 @@ export function buildPlan(options: PlanOptions): Plan {
   const duplicates: PlannedMove[] = [];
   const ordered = [...candidates].sort((a, b) => (a.group === b.group ? a.file.name.localeCompare(b.file.name) : GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group)));
   for (const { file, group } of ordered) {
-    const isCopy = duplicatePaths.has(file.path);
+    const dup = duplicatePaths.get(file.path);
+    const isCopy = dup !== undefined;
     const inside = file.folder ? `${file.folder}/` : '';
     const folder = isCopy ? `${inside}${DUPLICATES_FOLDER}` : `${inside}${group}`;
     const fitted = fitName(file.name);
@@ -213,6 +225,7 @@ export function buildPlan(options: PlanOptions): Plan {
       from: `${inside}${file.name}`,
       to: trashName ? `${trashName}` : `${folder}/${placed.name}`,
       ...(trashName ? { toAbsolute: path.join(options.trashDir!, trashName) } : {}),
+      ...(dup ? { keptAs: path.relative(options.root, dup.kept.path), keptDigest: dup.digest } : {}),
       group: isCopy ? 'Duplicates' : group,
       size: file.size,
       mtimeMs: file.mtimeMs,

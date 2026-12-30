@@ -23,7 +23,8 @@ export interface RunMeta {
 
 export type JournalEntry =
   | { t: 'intent'; i: number; from: string; to: string; size: number; mtimeMs: number; made: string[]; isDir?: boolean; digest?: string; toAbsolute?: string }
-  | { t: 'done'; i: number }
+  /** The new name's size and time, once the step is done: undo compares with these, since a copy's time is kept only to the second. */
+  | { t: 'done'; i: number; size?: number; mtimeMs?: number }
   | { t: 'skip'; i: number; name: string; why: string }
   | { t: 'undone'; i: number };
 
