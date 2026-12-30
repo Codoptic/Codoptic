@@ -69,7 +69,7 @@ function walk(el: DesignElement, visit: (el: DesignElement) => void): void {
 }
 
 /** The asset ids the board uses, in its styles or as a picture. */
-function assetIdsOf(root: DesignElement): Set<string> {
+export function assetIdsOf(root: DesignElement): Set<string> {
   const ids = new Set<string>();
   walk(root, (el) => {
     for (const value of Object.values(el.style)) for (const id of assetIdsIn(value)) ids.add(id);

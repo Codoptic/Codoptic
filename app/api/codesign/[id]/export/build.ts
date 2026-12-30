@@ -5,7 +5,7 @@ import { designHtml } from '@/lib/codesign/export/html';
 import { exportPdf } from '@/lib/codesign/export/pdf';
 import { exportBoardImage } from '@/lib/codesign/export/raster';
 import { exportPptx } from '@/lib/codesign/export/pptx';
-import { readAsset } from '@/lib/codesign/store';
+import { loadDesignPictures } from '@/lib/codesign/look/pictures-of';
 import type { Design } from '@/lib/codesign/types';
 import { countWord, exportFileName, exportNotes, formatById, sizeGroups, sizeSplitNote, type ExportFormatId } from '@/components/codesign/export/formats';
 
@@ -16,17 +16,9 @@ export interface BuiltExport {
   notes: string[];
 }
 
-const PICTURE_TYPES = /^image\/(png|jpeg|gif|webp)$/;
-
 /** The design's pictures as data addresses, so an export needs no network. Fonts and other files are not loaded here. */
 export async function loadAssetUrls(designId: string, design: Design): Promise<Record<string, string>> {
-  const out: Record<string, string> = {};
-  for (const [assetId, asset] of Object.entries(design.assets)) {
-    if (!PICTURE_TYPES.test(asset.mime)) continue;
-    const read = await readAsset(designId, assetId);
-    if (read) out[assetId] = `data:${read.mime};base64,${read.bytes.toString('base64')}`;
-  }
-  return out;
+  return (await loadDesignPictures({ ...design, id: designId })).urls;
 }
 
 /** Names that do not clash inside one ZIP: a second "Home" becomes "Home (2)". */

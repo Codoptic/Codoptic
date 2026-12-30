@@ -6,6 +6,7 @@ import type { Browser } from 'playwright';
 import { FLUID_VIEWPORT_H, closeBrowser, openBrowser, settlePage } from '../look/draw';
 import type { Design } from '../types';
 import { designHtml } from './html';
+import { loadDesignPictures } from '../look/pictures-of';
 
 export interface PdfFile {
   name: string;
@@ -19,6 +20,8 @@ export interface PdfOptions {
 }
 
 export async function exportPdf(design: Design, boardIds: string[], options: PdfOptions = {}): Promise<PdfFile[]> {
+  // The design's own pictures are read from the store when the caller passes none.
+  const assets = options.assets ?? (await loadDesignPictures(design)).urls;
   const groups = new Map<string, { w: number; h: number; ids: string[] }>();
   for (const id of boardIds) {
     const board = design.boards.find((b) => b.id === id);
@@ -35,7 +38,7 @@ export async function exportPdf(design: Design, boardIds: string[], options: Pdf
     for (const [index, group] of [...groups.values()].entries()) {
       const page = await browser.newPage({ viewport: { width: group.w, height: group.h } });
       try {
-        await page.setContent(designHtml(design, group.ids, { assets: options.assets, paged: true }), { waitUntil: 'load' });
+        await page.setContent(designHtml(design, group.ids, { assets, paged: true }), { waitUntil: 'load' });
         await settlePage(page);
         const bytes = await page.pdf({ width: `${group.w}px`, height: `${group.h}px`, printBackground: true, margin: { top: '0', right: '0', bottom: '0', left: '0' }, preferCSSPageSize: false });
         const suffix = groups.size > 1 ? ` (${group.w}x${group.h}, ${index + 1})` : '';

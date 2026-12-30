@@ -1,7 +1,7 @@
 import { checkDesign } from '../checks';
 import type { BoardBoxes, Design, Finding } from '../types';
 
-export type DrawnBoard = BoardBoxes & { covers?: Record<string, string[]> };
+export type DrawnBoard = BoardBoxes & { covers?: Record<string, string[]>; missingPictures?: string[] };
 
 /** Rounds the agent may be asked for one board. */
 export const MAX_LOOK_ROUNDS = 3;
@@ -52,7 +52,14 @@ export async function lookAndFix(ports: LookPorts, boardId: string): Promise<Loo
     const boxes = await ports.draw(design);
     const covers = boxes.covers ? { [boxes.board]: boxes.covers } : undefined;
     const findings = actionableFindings(checkDesign({ design, measured: [boxes], covers }).filter((f) => f.board === boardId));
-    const faults = findings.filter((f) => f.level === 'fault');
+    // A picture the store could not read is a fault here, so repair must fix or replace it rather than leave a grey box.
+    const missing: Finding[] = (boxes.missingPictures ?? []).map((assetId) => ({
+      rule: 'image' as const,
+      level: 'fault' as const,
+      board: boardId,
+      text: `A picture (${assetId}) could not be read from the design, so nothing is drawn in its place. Replace it or remove it.`,
+    }));
+    const faults = [...findings.filter((f) => f.level === 'fault'), ...missing];
     const advice = findings.filter((f) => f.level === 'advice');
     const ids = design.boards.map((b) => b.id);
     if (previous) {

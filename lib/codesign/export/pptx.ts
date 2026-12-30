@@ -10,6 +10,7 @@ import type { BoardBoxes, Design, DesignElement } from '../types';
 import { directTextOf, isElement, walkVisible, type Visit } from '../checks/context';
 import { parseColour, resolveColour, toHex } from '../checks/colour';
 import { designHtml } from './html';
+import { loadDesignPictures } from '../look/pictures-of';
 
 export interface PptxPicture {
   board: string;
@@ -33,6 +34,8 @@ const PX_PER_INCH = 96;
 const PT_PER_PX = 0.75;
 
 export async function exportPptx(design: Design, boardIds: string[], options: PptxOptions = {}): Promise<{ bytes: Buffer; report: PptxReport }> {
+  // The design's own pictures are read from the store when the caller passes none.
+  const assets = options.assets ?? (await loadDesignPictures(design)).urls;
   const owned = options.browser ? undefined : await openBrowser();
   const browser = options.browser ?? owned!;
   const report: PptxReport = { slides: 0, textBoxes: 0, shapes: 0, pictures: [] };
@@ -48,13 +51,13 @@ export async function exportPptx(design: Design, boardIds: string[], options: Pp
       if (board.notes) slide.addNotes(board.notes);
       const page = await browser.newPage({ viewport: { width: Math.round(board.w), height: Math.round(board.h) } });
       try {
-        await page.setContent(designHtml(design, [id], { assets: options.assets }), { waitUntil: 'load' });
+        await page.setContent(designHtml(design, [id], { assets }), { waitUntil: 'load' });
         await settlePage(page);
         const measured = (await page.evaluate(MEASURE_IN_PAGE)) as BoardBoxes['boxes'];
         for (const visit of walkVisible(board.root)) {
           const box = measured[visit.el.id];
           if (!box) continue;
-          await placeElement({ design, board: id, visit, box, page, slide, pptx, report, assets: options.assets ?? {} });
+          await placeElement({ design, board: id, visit, box, page, slide, pptx, report, assets });
         }
       } finally {
         await page.close();

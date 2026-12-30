@@ -49,7 +49,7 @@ export async function repairBoards(designId: string, boardIds: string[], options
           read: () => current as Design,
           draw: async (design) => {
             const r = await drawBoard(design, boardId, { browser });
-            return { ...r.boxes, covers: r.covers };
+            return { ...r.boxes, covers: r.covers, missingPictures: r.missingPictures };
           },
           revert: async () => {
             // Only the repair's own changes go back. An undo would remove the whole History step, which holds the request's work too.
