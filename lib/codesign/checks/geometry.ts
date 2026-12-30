@@ -5,6 +5,18 @@ import { MEDIA_TAGS, TEXT_TAGS, fault, label, measuredVisits, round, textOf, typ
 const TOLERANCE = 1;
 
 /** Text whose words need more room than its box: the box is smaller than its scrolling content. */
+/** A word split across two lines. Its letters must never break in the middle, whatever the width. */
+export function wordSplit(ctx: Ctx): Finding[] {
+  const out: Finding[] = [];
+  for (const board of ctx.boards) {
+    for (const { visit, box } of measuredVisits(ctx, board)) {
+      if (!textOf(visit.el) || !box.broken?.length) continue;
+      out.push(fault(board, 'word-split', `${label(visit.el)} breaks the word "${box.broken[0]}" across two lines.`, visit.el.id));
+    }
+  }
+  return out;
+}
+
 export function overflow(ctx: Ctx): Finding[] {
   const out: Finding[] = [];
   for (const board of ctx.boards) {

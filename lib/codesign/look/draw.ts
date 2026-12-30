@@ -148,6 +148,19 @@ export const MEASURE_IN_PAGE = `(() => {
     range.selectNodeContents(e);
     const tops = new Set();
     for (const rr of range.getClientRects()) if (rr.height > 0) tops.add(Math.round(rr.top));
+    // A word whose letters land on two lines is broken mid-word ("Openin" / "g hours"). A whole word moved to the next line stays on one.
+    const broken = [];
+    for (const node of e.childNodes) {
+      if (node.nodeType !== 3) continue;
+      for (const m of node.data.matchAll(/\\S+/g)) {
+        const wr = document.createRange();
+        wr.setStart(node, m.index);
+        wr.setEnd(node, m.index + m[0].length);
+        const tops = [];
+        for (const q of wr.getClientRects()) if (q.height > 0) tops.push(q.top);
+        if (tops.length && Math.max(...tops) - Math.min(...tops) > size * 0.5) broken.push(m[0]);
+      }
+    }
     out[e.dataset.cid] = {
       x: r.left - origin.left,
       y: r.top - origin.top,
@@ -156,6 +169,7 @@ export const MEASURE_IN_PAGE = `(() => {
       scrollW: e.scrollWidth,
       scrollH: e.scrollHeight,
       lines: tops.size,
+      broken,
       font: drawnFamily(cs.fontFamily, size),
       size,
       colour: cs.color,

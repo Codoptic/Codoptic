@@ -4,7 +4,7 @@
  */
 import type { BoardBoxes, Design, Finding } from '../types';
 import { buildCtx, type Ctx } from './context';
-import { overflow, outside, overlap } from './geometry';
+import { overflow, outside, overlap, wordSplit } from './geometry';
 import { contrast, font, smallText } from './text';
 import { smallTarget } from './targets';
 import { empty, image, link, placeholder, strayValue } from './content';
@@ -32,6 +32,7 @@ export const RULES: Array<{ rule: Finding['rule']; run: (ctx: Ctx) => Finding[] 
   { rule: 'spacing', run: spacing },
   { rule: 'footer-name', run: footerName },
   { rule: 'covered', run: covered },
+  { rule: 'word-split', run: wordSplit },
 ];
 
 export interface CheckInput {
