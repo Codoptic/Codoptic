@@ -42,6 +42,24 @@ export function fitViewport(frame: Box, size: Size): View {
   };
 }
 
+/** The smallest zoom at which a document's labels are read at once when it opens. */
+export const READABLE_SCALE = 0.75;
+
+/**
+ * The view a document opens at: on its first group, at a size its labels can be read at. Fit still shows everything.
+ * With no group, it is the whole picture.
+ */
+export function openingViewport(frame: Box, size: Size, firstGroup: Box | null): View {
+  if (!firstGroup) return fitViewport(frame, size);
+  const fit = fitViewport(firstGroup, size).scale;
+  const scale = Math.min(MAX_SCALE, Math.max(READABLE_SCALE, fit));
+  return {
+    x: size.w / 2 - (firstGroup.x + firstGroup.width / 2) * scale,
+    y: size.h / 2 - (firstGroup.y + firstGroup.height / 2) * scale,
+    scale,
+  };
+}
+
 /** Zooms about a point on screen, so the picture under that point stays under it. */
 export function zoomAbout(view: View, nextScale: number, anchor: { x: number; y: number }): View {
   const scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, nextScale));
