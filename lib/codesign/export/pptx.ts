@@ -51,9 +51,17 @@ export async function exportPptx(design: Design, boardIds: string[], options: Pp
         await page.setContent(designHtml(design, [id], { assets: options.assets }), { waitUntil: 'load' });
         await settlePage(page);
         const measured = (await page.evaluate(MEASURE_IN_PAGE)) as BoardBoxes['boxes'];
+        const inTable = new Set<string>();
         for (const visit of walkVisible(board.root)) {
+          if (inTable.has(visit.el.id)) continue;
           const box = measured[visit.el.id];
           if (!box) continue;
+          if (visit.el.tag === 'table') {
+            // A table is one native PowerPoint table, so its cells are edited there and not placed again as text.
+            writeNativeTable(slide, visit.el, measured, design, report);
+            markCells(visit.el, inTable);
+            continue;
+          }
           await placeElement({ design, board: id, visit, box, page, slide, pptx, report, assets: options.assets ?? {} });
         }
       } finally {
@@ -68,6 +76,60 @@ export async function exportPptx(design: Design, boardIds: string[], options: Pp
 }
 
 type Box = BoardBoxes['boxes'][string];
+
+/** The words inside an element, in order. */
+function wordsOf(el: DesignElement): string {
+  return el.children.map((c) => (isElement(c) ? wordsOf(c) : c.text)).join('');
+}
+
+/** Every element inside a table, so the walk does not place its cells a second time. */
+function markCells(el: DesignElement, into: Set<string>): void {
+  for (const c of el.children) if (isElement(c)) {
+    into.add(c.id);
+    markCells(c, into);
+  }
+}
+
+/**
+ * Writes a table as a native PowerPoint table: each column keeps its measured width, each row its measured height, text
+ * columns read left and figure columns right, and the header is bold with a rule under it.
+ */
+function writeNativeTable(slide: PptxGenJS.Slide, table: DesignElement, measured: BoardBoxes['boxes'], design: Design, report: PptxReport): void {
+  const rowEls = table.children.filter(isElement).flatMap((sec) => sec.children.filter(isElement));
+  const cellsOf = (row: DesignElement) => row.children.filter(isElement);
+  const firstRow = rowEls[0] ? cellsOf(rowEls[0]) : [];
+  const colW = firstRow.map((c) => (measured[c.id]?.w ?? 0) / PX_PER_INCH);
+  const boxOf = measured[table.id];
+  const rowH = rowEls.map((r) => (measured[r.id]?.h ?? (boxOf?.h ?? 0) / Math.max(1, rowEls.length)) / PX_PER_INCH);
+  const rows = rowEls.map((row) =>
+    cellsOf(row).map((cell) => {
+      const header = cell.tag === 'th';
+      const colour = resolveColour(cell.style.color, design.tokens) ?? [0, 0, 0];
+      const rule = ruleOf(cell, design);
+      return {
+        text: wordsOf(cell),
+        options: {
+          bold: header,
+          color: toHex(colour).slice(1),
+          fontFace: firstFamily(cell.style['font-family']),
+          fontSize: Math.round(parseFloat(cell.style['font-size'] ?? '16') * PT_PER_PX * 10) / 10,
+          align: (cell.style['text-align'] === 'right' ? 'right' : 'left') as 'left' | 'right',
+          valign: 'middle' as const,
+          border: [
+            { type: 'none' as const },
+            { type: 'none' as const },
+            { type: 'solid' as const, pt: 0.75, color: rule?.colour ?? '000000' },
+            { type: 'none' as const },
+          ],
+          margin: [4, 4, 4, 0] as [number, number, number, number],
+        },
+      };
+    }),
+  );
+  if (!boxOf || colW.length === 0) return;
+  slide.addTable(rows as PptxGenJS.TableRow[], { x: boxOf.x / PX_PER_INCH, y: boxOf.y / PX_PER_INCH, colW, rowH });
+  report.shapes += 1;
+}
 
 interface PlaceArgs {
   design: Design;

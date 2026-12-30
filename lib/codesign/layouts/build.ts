@@ -176,13 +176,18 @@ export function formatValue(v: number, unit?: string): string {
 }
 
 /** A plain table: header row in the label style, rows separated by hairlines. Every cell is words, nothing is a picture. */
+/** A figure: an optional sign or currency, digits, and optional separators, unit or percent sign. */
+const FIGURE = /^[\s$€£¥+\-−(]*\d[\d,.\s%)]*[kKmM]?\s*$/;
+
 export function table(id: string, data: TableData, theme: Theme, size: SizeSpec, step: number, o: TableOpts = {}): DesignElement {
   const scale = SCALES[size.scale];
   const body = roleAt(scale, 'body', step);
   const label = roleAt(scale, 'label', 0);
+  // A column of figures reads right, with its header; a column of words reads left. Room above and below keeps a rule off the words.
+  const figureColumn = (i: number) => data.rows.length > 0 && data.rows.every((r) => FIGURE.test(String(r[i] ?? '')));
   const cell = (tag: 'th' | 'td', text: string, i: number, rowIndex: number, header: boolean): DesignElement => el(`${id}-${rowIndex}-${i}`, tag, {
-    'text-align': i === 0 ? 'left' : 'right',
-    padding: `${px(size.gutter * 0.4)} ${px(size.gutter * 0.5)} ${px(size.gutter * 0.4)} 0`,
+    'text-align': figureColumn(i) ? 'right' : 'left',
+    padding: `${px(size.gutter * 0.7)} ${px(size.gutter * 0.5)} ${px(size.gutter * 0.7)} 0`,
     'border-bottom': `${px(header ? theme.weight.rule : theme.weight.hairline)} solid ${header ? colour('ink') : colour('line')}`,
     'vertical-align': 'top',
     ...(header ? {

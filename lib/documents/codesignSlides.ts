@@ -169,7 +169,8 @@ function titleLines(title: string): [string, string, string] {
   const take = (limit: number): string => {
     let out = '';
     while (words.length) {
-      const next = out ? `${out} ${words[0]}` : words[0];
+      const word = words[0] ?? '';
+      const next = out ? `${out} ${word}` : word;
       if (out && next.length > limit) break;
       out = next;
       words.shift();
