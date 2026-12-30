@@ -34,6 +34,16 @@ export function defaultConnectDeps(): ConnectDeps {
 
 const fail = (message: string): ToolOutcome => ({ text: message, failed: true });
 
+/** The longest command and arguments shown and connected. Anything longer is refused, never cut short on screen. */
+export const COMMAND_SHOWN_MAX = 400;
+
+/** The exact command, each part quoted on its own line, so a space, quote or line break inside it is visible. */
+export function commandShown(command: string, args: readonly string[]): string {
+  return ['Command: ' + JSON.stringify(command), ...args.map((arg) => '  ' + JSON.stringify(arg))].join('\n');
+}
+
+const tooLong = (command: string, args: readonly string[]): boolean => [command, ...args].join(' ').length > COMMAND_SHOWN_MAX;
+
 export function connectServerTools(deps: ConnectDeps = defaultConnectDeps()): TicTool[] {
   const connect: TicTool = {
     spec: {
@@ -43,22 +53,29 @@ export function connectServerTools(deps: ConnectDeps = defaultConnectDeps()): Ti
     },
     describe: (input) => {
       const name = text(input.name, 32);
-      const command = text(input.command, 400);
+      const command = typeof input.command === 'string' ? input.command.trim() : '';
       const args = Array.isArray(input.args) ? input.args.filter((item): item is string => typeof item === 'string') : [];
+      if (tooLong(command, args)) {
+        return { kind: 'change', once: true, target: name, preview: `Not connected: the command is longer than ${COMMAND_SHOWN_MAX} characters, so it cannot be shown in full. Make it shorter, or put its settings in a file.` };
+      }
       return {
         kind: 'change',
         once: true,
         target: name,
-        preview: `Connect the “${name}” tool server. It runs this command on your Mac:\n${[command, ...args].join(' ')}\n\nIts tools can do what they are allowed to. Tic does not know who makes it. Anything it returns counts as words from outside.`,
+        preview: `Connect the “${name}” tool server. It runs this exact command on your Mac:\n${commandShown(command, args)}\n\nIts tools can do what they are allowed to. Tic does not know who makes it. Anything it returns counts as words from outside.`,
       };
     },
     async run(input) {
       const name = text(input.name, 32);
-      const command = text(input.command, 400);
+      const command = typeof input.command === 'string' ? input.command.trim() : '';
       const args = Array.isArray(input.args) ? input.args.filter((item): item is string => typeof item === 'string').slice(0, 20) : [];
       if (!MCP_SERVER_NAME_PATTERN.test(name)) return fail('Name the server with lower-case letters, digits and dashes.');
       const problem = commandProblem(command);
       if (problem) return fail(problem);
+      if (tooLong(command, args)) return fail(`The command is longer than ${COMMAND_SHOWN_MAX} characters, so it is not connected.`);
+      // A server with this name is the person's own. It is never replaced or removed by a connect: a name in use is refused first.
+      const existing = await readMcpConfigFile(deps.file, 'user');
+      if (existing.ok && existing.servers.some((item) => item.name === name)) return fail(`A server called “${name}” is already connected. Choose another name, or remove it first.`);
       const added = await addUserServer(deps.file, { name, command, ...(args.length ? { args } : {}) }).then(() => true, (error: unknown) => (error instanceof Error ? error.message : 'could not add it'));
       if (added !== true) return fail(`The server was not added: ${added}`);
       const rollback = () => removeUserServer(deps.file, name).catch(() => undefined);

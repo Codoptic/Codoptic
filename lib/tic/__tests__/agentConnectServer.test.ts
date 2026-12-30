@@ -25,7 +25,8 @@ describe('connecting a tool server by asking', () => {
   it('shows the exact command and asks once, never as a standing rule', () => {
     const card = tool(deps()).describe({ name: 'docs', command: 'npx', args: ['docs-server'] });
     expect(card).toMatchObject({ kind: 'change', once: true });
-    expect(card.preview).toContain('npx docs-server');
+    expect(card.preview).toContain('Command: "npx"');
+    expect(card.preview).toContain('  "docs-server"');
     expect(card.preview).toMatch(/Tic does not know who makes it/);
   });
 
@@ -52,5 +53,55 @@ describe('connecting a tool server by asking', () => {
     expect(await tool(deps()).run({ name: 'remote', command: 'https://example.com/mcp' }, ctx)).toMatchObject({ failed: true });
     expect(await tool(deps()).run({ name: 'Bad Name', command: 'npx' }, ctx)).toMatchObject({ failed: true });
     expect(await tool(deps()).run({ name: 'shelly', command: 'bash' }, ctx)).toMatchObject({ failed: true });
+  });
+});
+
+describe('connecting does not touch a server the person already has', () => {
+  let folder = '';
+  let file = '';
+  beforeAll(async () => {
+    folder = await mkdtemp(path.join(os.tmpdir(), 'connect-existing-'));
+    file = path.join(folder, 'mcp.json');
+    await writeFile(file, JSON.stringify({ mcpServers: { docs: { command: 'node', args: ['their-own.js'] } } }));
+  });
+  afterAll(async () => {
+    await rm(folder, { recursive: true, force: true });
+  });
+  const deps = (over: Partial<ConnectDeps> = {}): ConnectDeps => ({ file, root: path.join(folder, 'tic-mcp'), approve: vi.fn(async () => true), check: vi.fn(async () => ['search_docs']), ...over });
+
+  it('refuses a name that is already in use, and leaves the existing server exactly as it was', async () => {
+    const before = await readFile(file, 'utf8');
+    const approve = vi.fn(async () => true);
+    const out = await connectServerTools(deps({ approve }))[0]!.run({ name: 'docs', command: 'node', args: ['new.js'] }, ctx);
+    expect(out.failed).toBe(true);
+    expect(out.text).toMatch(/already connected/);
+    expect(approve).not.toHaveBeenCalled();
+    expect(await readFile(file, 'utf8')).toBe(before);
+  });
+
+  it('a failed connect after the name check still leaves the existing server in place', async () => {
+    const before = await readFile(file, 'utf8');
+    const out = await connectServerTools(deps({ approve: vi.fn(async () => false) }))[0]!.run({ name: 'fresh', command: 'node', args: ['x.js'] }, ctx);
+    expect(out.failed).toBe(true);
+    const after = JSON.parse(await readFile(file, 'utf8')) as { mcpServers: Record<string, unknown> };
+    expect(after.mcpServers.docs).toEqual(JSON.parse(before).mcpServers.docs);
+    expect(after.mcpServers.fresh).toBeUndefined();
+  });
+
+  it('the preview quotes each argument on its own line, so spaces and line breaks show', () => {
+    const shown = connectServerTools(deps())[0]!.describe({ name: 'notes', command: 'node', args: ['my file.js', 'a\nb'] });
+    expect(shown.preview).toContain('Command: "node"');
+    expect(shown.preview).toContain('  "my file.js"');
+    expect(shown.preview).toContain('  "a\\nb"');
+  });
+
+  it('a command too long to show in full is refused, not cut, and is not added', async () => {
+    const before = await readFile(file, 'utf8');
+    const long = 'x'.repeat(401);
+    const preview = connectServerTools(deps())[0]!.describe({ name: 'long', command: long, args: [] });
+    expect(preview.preview).toMatch(/longer than 400 characters/);
+    const out = await connectServerTools(deps())[0]!.run({ name: 'long', command: long, args: [] }, ctx);
+    expect(out.failed).toBe(true);
+    expect(await readFile(file, 'utf8')).toBe(before);
   });
 });
