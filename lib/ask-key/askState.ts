@@ -15,6 +15,10 @@ export interface AskState {
   draft: string;
   error: string | null;
   sent: { link: string } | null;
+  /** The Code conversation the last send went to. */
+  conversation: string | null;
+  /** The next Code send joins `conversation`: the person chose Follow up. A plain new message starts a new conversation. */
+  followUp: boolean;
 }
 
 export type AskEvent =
@@ -22,10 +26,11 @@ export type AskEvent =
   | { type: 'mode'; mode: AskMode }
   | { type: 'folder'; folder: AskFolder | null }
   | { type: 'send' }
-  | { type: 'sent'; link: string }
+  | { type: 'follow'; on: boolean }
+  | { type: 'sent'; link: string; conversation?: string }
   | { type: 'failed'; reason: 'offline' | 'refused'; message?: string };
 
-export const initialState = (): AskState => ({ phase: 'idle', mode: 'tic', folder: null, draft: '', error: null, sent: null });
+export const initialState = (): AskState => ({ phase: 'idle', mode: 'tic', folder: null, draft: '', error: null, sent: null, conversation: null, followUp: false });
 
 export const OFFLINE_WORDS = 'Codoptic is not running. Open Codoptic, then send again. Your words are still here.';
 export const REFUSED_WORDS = 'That did not send. Your words are still here.';
@@ -40,7 +45,8 @@ export function reduce(state: AskState, event: AskEvent): AskState {
       if (state.mode === 'code' && !state.folder) return { ...state, error: 'Choose a folder first.' };
       return { ...state, phase: 'sending', error: null };
     }
-    case 'sent': return { ...state, phase: 'sent', draft: '', error: null, sent: { link: event.link } };
+    case 'follow': return { ...state, followUp: event.on && state.conversation !== null };
+    case 'sent': return { ...state, phase: 'sent', draft: '', error: null, sent: { link: event.link }, conversation: event.conversation ?? state.conversation, followUp: false };
     case 'failed': return event.reason === 'offline'
       ? { ...state, phase: 'offline', error: OFFLINE_WORDS }
       : { ...state, phase: 'error', error: event.message ?? REFUSED_WORDS };
@@ -69,4 +75,9 @@ export function buildSend(input: { mode: AskMode; text: string; tic?: string; fo
 export function sentLink(input: { mode: AskMode; sessionId?: string; tic?: string }): string {
   if (input.mode === 'code') return `/code-space?session=${encodeURIComponent(input.sessionId ?? '')}`;
   return input.tic ? `/tic?tic=${encodeURIComponent(input.tic)}` : '/tic';
+}
+
+/** The conversation id a send uses: the last one only when Follow up was chosen, otherwise the fresh id the page made for this task. */
+export function sessionForSend(state: AskState, fresh: string): string {
+  return state.mode === 'code' && state.followUp && state.conversation ? state.conversation : fresh;
 }

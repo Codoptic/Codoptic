@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { buildSend, initialState, reduce, sentLink, type AskState } from '../askState';
+import { buildSend, initialState, reduce, sentLink, sessionForSend, type AskState } from '../askState';
 
 describe('the ask page states', () => {
   it('starts idle on Tic, with nothing sent', () => {
-    expect(initialState()).toEqual({ phase: 'idle', mode: 'tic', folder: null, draft: '', error: null, sent: null });
+    expect(initialState()).toEqual({ phase: 'idle', mode: 'tic', folder: null, draft: '', error: null, sent: null, conversation: null, followUp: false });
   });
 
   it('shows Codoptic is not running in plain words when the page cannot reach the app', () => {
@@ -61,5 +61,28 @@ describe('the link after a send', () => {
     expect(sentLink({ mode: 'code', sessionId: 'sess_1' })).toBe('/code-space?session=sess_1');
     expect(sentLink({ mode: 'tic', tic: 'tic_1' })).toBe('/tic?tic=tic_1');
     expect(sentLink({ mode: 'tic', tic: '' })).toBe('/tic');
+  });
+});
+
+describe('one conversation per task', () => {
+  const folder = { id: 'p1', name: 'app', root: '/work/app' };
+
+  it('starts a new conversation for each new task, and joins the last one only after Follow up', () => {
+    let s: AskState = { ...initialState(), mode: 'code', folder, draft: 'first task' };
+    expect(sessionForSend(s, 'new_a')).toBe('new_a');
+    s = reduce(s, { type: 'send' });
+    s = reduce(s, { type: 'sent', link: '/code-space?session=new_a', conversation: 'new_a' });
+    s = reduce(s, { type: 'edit', text: 'an unrelated task' });
+    expect(sessionForSend(s, 'new_b')).toBe('new_b');
+    s = reduce(s, { type: 'follow', on: true });
+    expect(s.followUp).toBe(true);
+    expect(sessionForSend(s, 'new_c')).toBe('new_a');
+    s = reduce(s, { type: 'sent', link: '/code-space?session=new_a', conversation: 'new_a' });
+    expect(s.followUp).toBe(false);
+    expect(sessionForSend(s, 'new_d')).toBe('new_d');
+  });
+
+  it('offers no Follow up until a Code send has gone', () => {
+    expect(reduce(initialState(), { type: 'follow', on: true }).followUp).toBe(false);
   });
 });

@@ -1,19 +1,17 @@
 'use client';
 
 import { useEffect, useReducer, useRef, useState } from 'react';
-import { buildSend, initialState, reduce, sentLink, type AskFolder, type AskState } from '@/lib/ask-key/askState';
+import { buildSend, initialState, reduce, sentLink, sessionForSend, type AskFolder, type AskState } from '@/lib/ask-key/askState';
 
 /** The ask box page: one text box, Tic or Code, Return sends. Loaded in the small floating box and in a browser tab. */
 interface Project { id: string; name: string; rootPath: string }
 
 export function AskBox() {
   const [state, dispatch] = useReducer(reduce, undefined, initialState);
-  const [tic, setTic] = useTicId();
-  const [projects, setProjects] = useProjects();
+  const [tic] = useTicId();
+  const [projects] = useProjects();
   const field = useRef<HTMLTextAreaElement>(null);
-  const sessionId = useRef<string>('');
   useEffect(() => { field.current?.focus(); }, []);
-  useEffect(() => { sessionId.current = crypto.randomUUID(); }, []);
   useEffect(() => {
     const first = projects[0];
     if (state.mode !== 'code' || state.folder || !first) return;
@@ -24,9 +22,11 @@ export function AskBox() {
     if (state.phase === 'sending' || state.draft.trim() === '') return;
     if (state.mode === 'code' && !state.folder) return void dispatch({ type: 'send' });
     dispatch({ type: 'send' });
+    // One conversation per task: a fresh id, unless the person chose Follow up for this send.
+    const sessionId = sessionForSend(state, crypto.randomUUID());
     let request;
     try {
-      request = buildSend({ mode: state.mode, text: state.draft, tic, folder: state.folder, sessionId: sessionId.current });
+      request = buildSend({ mode: state.mode, text: state.draft, tic, folder: state.folder, sessionId });
     } catch (error) {
       return void dispatch({ type: 'failed', reason: 'refused', message: error instanceof Error ? error.message : undefined });
     }
@@ -38,7 +38,7 @@ export function AskBox() {
       return void dispatch({ type: 'failed', reason: 'refused', message });
     }
     // Tic answers at once. A Code run is started on the server and goes on by itself, so the page does not hold the answer.
-    dispatch({ type: 'sent', link: sentLink({ mode: state.mode, sessionId: sessionId.current, tic }) });
+    dispatch({ type: 'sent', link: sentLink({ mode: state.mode, sessionId, tic }), conversation: sessionId });
   };
 
   return (
@@ -72,6 +72,11 @@ export function AskBox() {
         placeholder={state.mode === 'tic' ? 'Ask Tic, or tell it what to do' : 'Describe the change for Code'}
         className="min-h-0 flex-1 resize-none rounded-md border border-ink-700 bg-ink-800 p-3 text-[15px] leading-6 outline-none focus:border-accent"
       />
+      {state.mode === 'code' && state.conversation && (
+        <button type="button" aria-pressed={state.followUp} onClick={() => dispatch({ type: 'follow', on: !state.followUp })} className="ui-target self-start rounded-md border border-ink-700 px-3 py-1 text-[13px] text-ink-200" title="Send the next message into the conversation you just used">
+          {state.followUp ? 'Following up: next message joins that conversation' : 'Follow up in the same conversation'}
+        </button>
+      )}
       <Status state={state} />
     </main>
   );
