@@ -4,6 +4,7 @@ import { Check, LoaderCircle, Square, TriangleAlert } from 'lucide-react';
 import { Words } from '@/components/phone/parts';
 import { Face, type FaceLook, type FaceState } from './Face';
 import { toolWords, VIA_WORDS } from './labels';
+import { groupLabel, groupSteps } from './stepGroups';
 import type { LiveTurn } from './liveTypes';
 
 export interface LiveReplyProps {
@@ -37,16 +38,31 @@ function StepIcon({ status }: { status: StepStatus }) {
   return <Check size={16} aria-hidden className="shrink-0 text-accent-cool" />;
 }
 
-/** The steps of one run, in order: what each is in plain words, and where it stands. */
+/** The steps of one run, in order. Steps of one kind in a row are one line with a count that opens to the steps. */
 export function StepList({ steps, label }: { steps: StepView[]; label: string }) {
+  const groups = groupSteps(steps);
   return (
     <ol aria-label={label} className="space-y-1.5">
-      {steps.map((step, index) => (
-        <li key={step.id ?? `${index}-${step.tool}`} className="flex items-center gap-2 text-[15px] leading-6 text-ink-300">
-          <StepIcon status={step.status} />
-          <span className="min-w-0 flex-1 break-words">
-            {toolWords(step.tool)}, {STEP_WORDS[step.status]}
-          </span>
+      {groups.map((group, index) => (
+        <li key={`${index}-${group.tool}`} className="text-[15px] leading-6 text-ink-300">
+          {group.count === 1 ? (
+            <div className="flex items-center gap-2">
+              <StepIcon status={group.status} />
+              <span className="min-w-0 flex-1 break-words">{groupLabel(group)}</span>
+            </div>
+          ) : (
+            <details>
+              <summary className="flex cursor-pointer items-center gap-2 rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+                <StepIcon status={group.status} />
+                <span className="min-w-0 flex-1 break-words">{groupLabel(group)}</span>
+              </summary>
+              <ol aria-label={`${toolWords(group.tool)} steps`} className="mt-1 space-y-1 pl-7 text-[13px] leading-5 text-ink-400">
+                {group.steps.map((step, position) => (
+                  <li key={step.id ?? position}>{STEP_WORDS[step.status]}</li>
+                ))}
+              </ol>
+            </details>
+          )}
         </li>
       ))}
     </ol>

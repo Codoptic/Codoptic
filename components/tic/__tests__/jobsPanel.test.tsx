@@ -57,4 +57,21 @@ describe('the jobs page', () => {
     expect(calls).toEqual([{ do: 'job.continue', tic: 'tic_a', id: 'job_3' }]);
     view.unmount();
   });
+
+  it('a result is written as Markdown: no raw backticks show', () => {
+    const jobs: TicJobView[] = [{ ...base, id: 'job_5', name: '120 ledgers and a report', state: 'stopped', progress: 'Stopped.', summary: 'Stopped. 110 files were written. See `trial/report.md`.', canContinue: false }];
+    const view = render(jobs, vi.fn(async () => ({ ok: true })));
+    expect(view.host.textContent).toContain('Stopped. 110 files were written.');
+    expect(view.host.textContent).not.toContain('`');
+    expect(view.host.querySelector('code')?.textContent).toBe('trial/report.md');
+    view.unmount();
+  });
+
+  it('a running goal shows its count from the folder, not a turn number', () => {
+    const jobs: TicJobView[] = [{ ...base, id: 'job_6', name: '120 ledgers and a report', kind: 'goal', state: 'running', progress: '64 of 120 ledgers written. Working on the next.', canContinue: false }];
+    const view = render(jobs, vi.fn(async () => ({ ok: true })));
+    expect(view.host.textContent).toContain('64 of 120 ledgers written.');
+    expect(view.host.textContent).not.toContain('Turn 1');
+    view.unmount();
+  });
 });
