@@ -45,7 +45,8 @@ export type PickedPlan = { ok: true; planId: string } | { ok: false; text: strin
 export async function pickPlan(input: { plan?: unknown; folder?: unknown }, home: string): Promise<PickedPlan> {
   if (typeof input.plan === 'string' && input.plan) return { ok: true, planId: input.plan };
   const all = await indexedPlans();
-  const waiting = all.filter((item) => !item.applied).map((item) => item.entry);
+  // Plans waiting for a yes, and runs a restart cut off: Finish resumes those.
+  const waiting = all.filter((item) => !item.applied || item.cutOff).map((item) => item.entry);
   const names = folderNames(waiting, home);
   const folder = typeof input.folder === 'string' ? input.folder.trim().toLowerCase().replace(/\/+$/, '') : '';
   const anyApplied = all.some((item) => item.applied);
@@ -70,7 +71,7 @@ export async function pickPlan(input: { plan?: unknown; folder?: unknown }, home
 
 /** The name a plan's button shows, from the waiting plans as they are now. */
 export async function nameOfPlan(planId: string, home: string): Promise<string> {
-  const waiting = (await indexedPlans()).filter((item) => !item.applied).map((item) => item.entry);
+  const waiting = (await indexedPlans()).filter((item) => !item.applied || item.cutOff).map((item) => item.entry);
   const found = waiting.find((entry) => entry.planId === planId);
   return found ? (folderNames(waiting, home).get(planId) ?? path.basename(found.root)) : '';
 }

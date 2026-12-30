@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { applyPlan, type ApplyHooks } from '../tidy/apply';
 import { createKeepTidy, runKeepTidyDue } from '../tidy/keepTidy';
 import { tidyTools } from '../tidy/tools';
 import type { TicTool, ToolContext, ToolOutcome } from '../tool';
@@ -142,6 +143,24 @@ describe('Tidy up applies the plan for the folder the button names', () => {
     expect(applied.text).toMatch(/Tidied 1 file in Downloads/);
     expect(await exists(path.join(work, 'Brief.docx'))).toBe(false);
     expect(await exists(path.join(downloads, 'setup.dmg'))).toBe(true);
+  });
+
+  it('Finish resumes a tidy-up that was cut off, by the folder name the restart message gives', async () => {
+    await plan('Desktop');
+    const planned = (await import('../tidy/journal')).indexedPlans;
+    const [only] = (await planned()).filter((item) => !item.applied);
+    // The run stops after its first move, as a restart would cut it off.
+    const hooks: ApplyHooks = { beforeMove: async (index) => { if (index === 1) throw Object.assign(new Error('stopped'), { code: 'STOP' }); } };
+    await expect(applyPlan(only!.entry.planId, hooks)).rejects.toThrow('stopped');
+    const movedBefore = (await readdir(desktop)).length;
+
+    const finished = await apply({ folder: 'Desktop' });
+
+    expect(finished.failed).toBeFalsy();
+    expect(finished.text).not.toMatch(/already done/);
+    expect(finished.text).toMatch(/Tidied 1 file in Desktop|Tidied \d+ files? in Desktop/);
+    expect(await readdir(desktop)).not.toEqual(expect.arrayContaining(['Screenshot 1.png', 'Notes.txt']));
+    expect(movedBefore).toBeGreaterThan(0);
   });
 
   it('the tools a small model sees name the folder, and never a plan number', () => {

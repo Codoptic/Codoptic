@@ -180,14 +180,22 @@ export function listPlanForFolder(planId: string, root: string, madeAt: number):
   });
 }
 
-/** Every plan listed, with whether a run has applied it. */
-export async function indexedPlans(): Promise<{ entry: IndexedPlan; applied: boolean }[]> {
-  return Promise.all((await readIndex()).map(async (entry) => ({ entry, applied: (await runOfPlan(entry.planId)) !== undefined })));
+/**
+ * Every plan listed, with whether a run has applied it. A run a restart cut off is still applying: it is open, so Finish can resume it.
+ */
+export async function indexedPlans(): Promise<{ entry: IndexedPlan; applied: boolean; cutOff: boolean }[]> {
+  return Promise.all(
+    (await readIndex()).map(async (entry) => {
+      const runId = await runOfPlan(entry.planId);
+      const cutOff = runId !== undefined && (await readMeta(runId))?.status === 'applying';
+      return { entry, applied: runId !== undefined, cutOff };
+    }),
+  );
 }
 
 /** The plan most recently made that no run has applied, or undefined. Tests and the one-plan case use it; the buttons name a folder. */
 export async function lastPlanId(): Promise<string | undefined> {
-  const waiting = (await indexedPlans()).filter((item) => !item.applied).sort((a, b) => b.entry.madeAt - a.entry.madeAt);
+  const waiting = (await indexedPlans()).filter((item) => !item.applied || item.cutOff).sort((a, b) => b.entry.madeAt - a.entry.madeAt);
   return waiting[0]?.entry.planId;
 }
 
