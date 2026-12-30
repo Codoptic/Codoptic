@@ -73,6 +73,7 @@ import { FileTree } from './FileTree';
 import { ChangesPane, fileChanges } from './ChangesPane';
 import { KeybindingsDialog } from './CommandDialogs';
 import { useShortcutSheet } from './useShortcutSheet';
+import { matchesShortcut } from '@/lib/code-space/client/shortcuts';
 import { DetailsPane } from './DetailsPane';
 import { TasksPane } from './TasksPane';
 import { useTasks } from './useTasks';
@@ -727,30 +728,25 @@ export function CodeSpaceWorkspace() {
 
   const { saveActiveFile } = editor;
   useEffect(() => {
+    // Each key is looked up in the shared list (lib/code-space/client/shortcuts.ts), which the shortcuts sheet also reads.
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      const mod = event.metaKey || event.ctrlKey;
-      if (!mod) {
-        if (event.key === 'Escape') {
-          setModalOpen(false);
-          setDrawerOpen(false);
-        }
-        return;
-      }
-      const key = event.key.toLowerCase();
-      if (key === 'b') {
+      if (matchesShortcut('close-overlays', event)) {
+        setModalOpen(false);
+        setDrawerOpen(false);
+      } else if (matchesShortcut('toggle-conversations', event)) {
         event.preventDefault();
         toggleSessions();
-      } else if (key === 'i') {
+      } else if (matchesShortcut('toggle-changes', event)) {
         event.preventDefault();
         setRightVisible(!rightVisible);
-      } else if (key === 's') {
+      } else if (matchesShortcut('save-file', event)) {
         event.preventDefault();
         void saveActiveFile();
-      } else if (key === '\\') {
+      } else if (matchesShortcut('toggle-terminal', event)) {
         event.preventDefault();
         setBottomActiveTab('terminal');
         showWork('terminal');
-      } else if (key === 't' && event.ctrlKey && !event.metaKey && !event.altKey) {
+      } else if (matchesShortcut('toggle-tasks', event)) {
         event.preventDefault();
         if (rightVisible && workTab === 'tasks') setRightVisible(false);
         else showWork('tasks');
@@ -1189,6 +1185,7 @@ export function CodeSpaceWorkspace() {
           aria-modal="true"
           aria-label="Conversations"
           onKeyDown={(event) => {
+            // shortcut-exempt: this drawer's own close key, read only while the drawer has focus
             if (event.key === 'Escape') setDrawerOpen(false);
           }}
           className="absolute inset-0 z-40 flex bg-[rgb(8_9_14/0.6)]"

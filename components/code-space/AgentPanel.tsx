@@ -30,6 +30,7 @@ import { ReviewGateCard } from './ReviewGateCard';
 import { DiffView } from './DiffView';
 import { LineNotes } from './LineNotesPanel';
 import { withLineNotes } from './lineNotesStore';
+import { matchesShortcut } from '@/lib/code-space/client/shortcuts';
 import type { DiffConfirmationState } from './workspace/types';
 import { MissionBoard } from './MissionBoard';
 import { type ConversationRow, ResumeDialog, compactConversation, HelpDialog, SkillsDialog, UsageDialog, AgentsDialog, HooksDialog, StatusDialog, EffortDialog, DoctorDialog, RecapDialog, SandboxDialog, KeybindingsDialog, DebugDialog, EvalReviewDialog } from './CommandDialogs';
@@ -734,7 +735,7 @@ export function AgentPanel({
   useEffect(() => {
     if (!paneActive) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.code !== 'KeyV' || !event.altKey || event.metaKey || event.ctrlKey || event.repeat || !voiceKey) return;
+      if (!matchesShortcut('voice', event) || event.repeat || !voiceKey) return;
       event.preventDefault();
       voiceKey();
     };
@@ -746,7 +747,7 @@ export function AgentPanel({
   useEffect(() => {
     if (!paneActive) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (!matchesShortcut('stop-run', event) || event.repeat) return;
       if (commandDialog || document.querySelector('dialog[open]') || document.querySelector('[role="listbox"]')) return;
       if (isRunning) {
         event.preventDefault();
@@ -769,7 +770,7 @@ export function AgentPanel({
   useEffect(() => {
     if (!paneActive) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() !== 'b' || !event.ctrlKey || event.metaKey || event.altKey || event.repeat || !isRunning) return;
+      if (!matchesShortcut('background-command', event) || event.repeat || !isRunning) return;
       const runId = session?.runCursor?.runId;
       if (!runId) return;
       event.preventDefault();
