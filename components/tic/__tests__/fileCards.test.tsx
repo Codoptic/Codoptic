@@ -154,4 +154,20 @@ describe('file cards', () => {
     expect(host.querySelector('img[alt="fox.png"]')).not.toBeNull();
     expect(host.querySelector('[aria-label="Show the earlier version fox-2.png"]')).not.toBeNull();
   });
+
+  it('a picture whose job is gone shows the picture alone: no Try again, no Change it', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => (String(url).includes('/api/pictures/jobs/')
+      ? new Response(JSON.stringify({ error: { code: 'not_found' } }), { status: 404 })
+      : new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), { status: 200 })));
+    try {
+      act(() => root.render(<FileCards files={[{ path: 'images/fox.png', mime: 'image/png', name: 'fox.png', job: 'job_gone001' }]} />));
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+      expect(host.querySelector('img[alt="fox.png"]')).not.toBeNull();
+      const labels = [...host.querySelectorAll('button')].map((b) => b.textContent?.trim());
+      expect(labels).not.toContain('Try again');
+      expect(labels.some((label) => label?.startsWith('Change it'))).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
