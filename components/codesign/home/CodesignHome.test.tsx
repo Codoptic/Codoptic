@@ -36,7 +36,7 @@ it('asks what to design in one large box, with the kinds and examples, before an
   expect(box.querySelector('h2')?.textContent).toBe('What would you like to design?');
   expect(box.querySelector('textarea')).not.toBeNull();
   const labels = [...box.querySelectorAll('input[type="radio"]')].map((i) => i.closest('label')?.textContent);
-  expect(labels).toEqual(['Slides', 'Document', 'Web page', 'App screens', 'Poster', 'Social picture']);
+  expect(labels).toEqual(['Auto', 'Slides', 'Document', 'Web page', 'App screens', 'Poster', 'Social picture']);
   expect(box.textContent).toContain('Or start from an example');
   expect(box.textContent).toContain('Designs you make here are kept on this Mac');
   await act(async () => root.unmount());
@@ -47,7 +47,7 @@ it('fills the box from an example and keeps the example kind', async () => {
   const root = createRoot(box);
   await act(async () => root.render(<CodesignHome />));
   await flush();
-  const example = [...box.querySelectorAll('button')].find((b) => b.textContent?.startsWith('A pitch deck')) as HTMLButtonElement;
+  const example = [...box.querySelectorAll('button')].find((b) => b.getAttribute('aria-label')?.includes('A pitch deck')) as HTMLButtonElement;
   await act(async () => example.click());
   expect((box.querySelector('textarea') as HTMLTextAreaElement).value).toContain('A pitch deck');
   expect((box.querySelector('input[value="slide"]') as HTMLInputElement).checked).toBe(true);
@@ -84,6 +84,8 @@ it('starts a blank phone-sized design and opens it', async () => {
   const root = createRoot(box);
   await act(async () => root.render(<CodesignHome />));
   await flush();
+  const blankToggle = [...box.querySelectorAll('button')].find((b) => b.textContent === 'Blank') as HTMLButtonElement;
+  await act(async () => blankToggle.click());
   const phone = [...box.querySelectorAll('button')].find((b) => b.textContent?.includes('Phone')) as HTMLButtonElement;
   await act(async () => phone.click());
   await flush();

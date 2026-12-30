@@ -3,7 +3,7 @@
 import { Paperclip, Send, X } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 import { createFromBox } from './homeClient';
-import { DEFAULT_KIND, EXAMPLES, KIND_CHOICES, kindChoice } from './homeModel';
+import { KIND_CHOICES, kindChoice } from './homeModel';
 
 export interface SystemChoice {
   id: string;
@@ -12,10 +12,22 @@ export interface SystemChoice {
 
 const ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml,font/woff2,video/mp4,video/webm';
 
-/** The one large box on the home page: say what to design, pick the kind, attach files, then start. */
-export function PromptBox({ systems, onStarted }: { systems: SystemChoice[]; onStarted: (id: string) => void }) {
-  const [prompt, setPrompt] = useState('');
-  const [kind, setKind] = useState(DEFAULT_KIND);
+/** The one large box on the home page: say what to design, pick the kind, attach files, then start. The page holds the words and the kind. */
+export function PromptBox({
+  prompt,
+  onPrompt,
+  kind,
+  onKind,
+  systems,
+  onStarted,
+}: {
+  prompt: string;
+  onPrompt: (text: string) => void;
+  kind: string;
+  onKind: (id: string) => void;
+  systems: SystemChoice[];
+  onStarted: (id: string) => void;
+}) {
   const [files, setFiles] = useState<File[]>([]);
   const [system, setSystem] = useState('');
   const [busy, setBusy] = useState(false);
@@ -55,20 +67,20 @@ export function PromptBox({ systems, onStarted }: { systems: SystemChoice[]; onS
       <textarea
         id={`${headingId}-box`}
         value={prompt}
-        onChange={(e) => setPrompt(e.target.value)}
+        onChange={(e) => onPrompt(e.target.value)}
         onKeyDown={onKey}
-        rows={4}
+        rows={3}
         maxLength={4000}
         placeholder="A pitch deck of eight slides for a coffee subscription, with a bold accent colour…"
         className="min-h-28 w-full resize-y rounded-xl border border-ink-700 bg-ink-950 p-4 text-base leading-6 text-ink-100 placeholder:text-ink-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
       />
 
-      <fieldset className="grid gap-2">
-        <legend className="mb-1 text-sm text-ink-300">Kind</legend>
+      <fieldset className="grid gap-1">
+        <legend className="mb-1 text-xs text-ink-400">Kind: Auto works it out from your words</legend>
         <div className="flex flex-wrap gap-2">
           {KIND_CHOICES.map((k) => (
             <label key={k.id} title={k.hint} className={`inline-flex min-h-11 cursor-pointer items-center rounded-full border px-4 text-sm focus-within:outline focus-within:outline-2 focus-within:outline-accent ${kind === k.id ? 'border-accent bg-accent/15 text-ink-100' : 'border-ink-700 text-ink-300 hover:border-ink-500'}`}>
-              <input type="radio" name={kindName} value={k.id} checked={kind === k.id} onChange={() => setKind(k.id)} className="sr-only" />
+              <input type="radio" name={kindName} value={k.id} checked={kind === k.id} onChange={() => onKind(k.id)} className="sr-only" />
               {k.label}
             </label>
           ))}
@@ -111,21 +123,6 @@ export function PromptBox({ systems, onStarted }: { systems: SystemChoice[]; onS
             </li>
           ))}
         </ul>
-      ) : null}
-
-      {!prompt.trim() ? (
-        <div className="grid gap-2">
-          <p className="text-sm text-ink-400">Or start from an example</p>
-          <ul className="flex flex-wrap gap-2">
-            {EXAMPLES.map((e) => (
-              <li key={e.text}>
-                <button type="button" onClick={() => { setPrompt(e.text); setKind(e.kind); }} className="min-h-11 rounded-lg border border-ink-800 px-3 py-2 text-left text-sm text-ink-300 hover:border-ink-600 hover:text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-                  {e.text}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
       ) : null}
 
       {notice ? <p role="status" className="text-sm text-ink-300">{notice}</p> : null}
