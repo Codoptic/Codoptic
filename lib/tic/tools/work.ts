@@ -187,6 +187,9 @@ async function walk(root: string, parts: string[]): Promise<Found> {
 }
 
 /** A path the person or the model gave, as a path inside the Tic folder. Absolute paths and any `..` are refused outright. */
+/** Marks a delete that was judged with no file at its name. */
+const NOTHING_THERE = 'nothing there';
+
 export async function locate(root: string, input: unknown, allowRoot = false): Promise<Found> {
   const raw = typeof input === 'string' ? input.trim() : '';
   if (!raw) return allowRoot ? { ok: true, value: { full: root, parts: [] } } : refuse('Give the file name in path, such as trial/ledgers/ledger-01.txt.');
@@ -389,10 +392,18 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
     {
       spec: spec('file_delete', 'Delete a file in Tic\'s own folder. A copy is kept under .versions, so it can be put back.', { path: prop('The file inside the Tic folder.') }, ['path']),
       describe: (input) => ({ kind: 'delete', target: text(input.path), preview: `Delete ${text(input.path)} from your Tic folder. A copy is kept under ${VERSIONS}.` }),
-      async run(input) {
+      // A name with nothing behind it is answered at once. An unattended goal asked for a yes to delete four files that never existed,
+      // and waited on it until someone came. `run` deletes nothing on this reading, even if the file has appeared since.
+      async assess(input) {
+        const where = await locate(folder, input.path);
+        const there = where.ok ? await lstat(where.value.full).then(() => true, (error: NodeJS.ErrnoException) => error.code !== 'ENOENT') : false;
+        return there ? this.describe(input) : { kind: 'read', target: text(input.path), preview: `Look for ${text(input.path)} in your Tic folder.`, seen: NOTHING_THERE };
+      },
+      async run(input, context) {
         try {
           const where = await locate(folder, input.path);
           if (!where.ok) return failed(where.why);
+          if (context?.seen === NOTHING_THERE) return failed('There is no file with that name in your Tic folder, so there is nothing to delete. Go on with the work.');
           const { full, parts } = where.value;
           const info = await lstat(full).catch(() => null);
           if (!info) return failed('There is no file with that name in your Tic folder.');

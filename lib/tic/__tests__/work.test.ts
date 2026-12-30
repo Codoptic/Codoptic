@@ -173,6 +173,18 @@ describe('Tic folder: writes, versions and deletes', () => {
     expect(await readFile(path.join(folder, '.versions', versions[0]!), 'utf8')).toBe('one');
   });
 
+  it('answers a delete of a file that is not there at once, and asks only for one that is', async () => {
+    const t = tools();
+    expect(await t.file_delete!.assess!({ path: 'trial/add_item' })).toMatchObject({ kind: 'read', seen: 'nothing there' });
+    expect(await t.file_delete!.assess!({ path: '../x' })).toMatchObject({ kind: 'read' });
+    await run(t.file_write!, { path: 'real.txt', content: 'x' });
+    expect(await t.file_delete!.assess!({ path: 'real.txt' })).toMatchObject({ kind: 'delete', target: 'real.txt' });
+    // The file came after it was judged as missing: nobody was asked, so it stays.
+    const late = await t.file_delete!.run({ path: 'real.txt' }, { ticId: 'x', via: 'app', seen: 'nothing there' } as never);
+    expect(late).toMatchObject({ failed: true, text: expect.stringMatching(/nothing to delete/) });
+    expect((await run(t.file_read!, { path: 'real.txt' })).failed).toBeFalsy();
+  });
+
   it('keeps a copy when it deletes a file', async () => {
     const t = tools();
     await run(t.file_write!, { path: 'gone.txt', content: 'bye' });
