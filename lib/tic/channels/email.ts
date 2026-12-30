@@ -16,6 +16,8 @@ import { answersAlert, isAutomatic, parseHeaders, replyText, senderAddress, with
 import { markdownMailWithPictures } from '@/lib/outbound/email';
 import type { MessageStructureObject } from 'imapflow';
 import { ask, channelMessage } from '../service';
+import { attachedFacts, composeMessage } from '../attachments';
+import { TIC_FILE_BYTES_MAX } from '@/components/tic/attachFormat';
 import { readSettings, saveSettings } from '../settings';
 import { ticFolder } from '../store';
 import type { Entry } from '../types';
@@ -250,6 +252,58 @@ function hasInlineForward(text: string): boolean {
   );
 }
 
+const ATTACHABLE = /\.(pdf|txt|md|markdown|csv|json|log|docx|xlsx|pptx|png|jpe?g|webp|gif)$/i;
+
+/** The attachment parts of a message that Tic reads: named, of a kind it accepts, and small enough. */
+function attachedPartsOf(node: MessageStructureObject | undefined): Array<{ part: string; name: string; size?: number }> {
+  if (!node) return [];
+  const own: Array<{ part: string; name: string; size?: number }> = [];
+  const name = node.dispositionParameters?.filename ?? node.parameters?.name;
+  if (node.part && name && ATTACHABLE.test(name) && (node.disposition === 'attachment' || node.dispositionParameters?.filename)) own.push({ part: node.part, name, ...(typeof node.size === 'number' ? { size: node.size } : {}) });
+  return [...own, ...(node.childNodes ?? []).flatMap(attachedPartsOf)];
+}
+
+/** At most this many files are read from one mail, and their declared sizes add up to at most this many bytes. */
+export const MAX_MAIL_FILES = 10;
+const MAIL_FILES_BYTES_MAX = 16 * 1024 * 1024;
+
+/**
+ * The attachments of one mail, downloaded as they came, for the message to carry. The plan is made from the mail's own
+ * structure before anything is downloaded: a part past the count, the total, or the size limit is skipped and said so.
+ */
+async function readAttachments(client: MailClient, message: MailMessage): Promise<{ refs: Array<{ name: string; data: string }>; skipped: string[] }> {
+  const refs: Array<{ name: string; data: string }> = [];
+  const skipped: string[] = [];
+  const planned: Array<{ part: string; name: string }> = [];
+  let declared = 0;
+  for (const { part, name, size } of attachedPartsOf(message.bodyStructure)) {
+    const declaredSize = size ?? 0;
+    if (planned.length >= MAX_MAIL_FILES || declaredSize > TIC_FILE_BYTES_MAX || declared + declaredSize > MAIL_FILES_BYTES_MAX) {
+      skipped.push(name);
+      continue;
+    }
+    declared += declaredSize;
+    planned.push({ part, name });
+  }
+  for (const { part, name } of planned) {
+    const download = await client.download(String(message.uid), part, { uid: true, maxBytes: TIC_FILE_BYTES_MAX }).catch(() => ({ content: false as const }));
+    if (!download.content) {
+      skipped.push(name);
+      continue;
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of download.content) {
+      size += chunk.length;
+      if (size > TIC_FILE_BYTES_MAX) break;
+      chunks.push(Buffer.from(chunk));
+    }
+    if (size > TIC_FILE_BYTES_MAX) skipped.push(name);
+    else refs.push({ name, data: Buffer.concat(chunks).toString('base64') });
+  }
+  return { refs, skipped };
+}
+
 async function readPlainText(client: MailClient, message: MailMessage): Promise<string> {
   const part = plainTextPart(message.bodyStructure);
   if (!part) return '';
@@ -297,18 +351,30 @@ async function handleMessage(ticId: string, client: MailClient, config: Stored, 
   if (!provenByProvider(headers, { ownerAddress: sender, imapHost: config.imapHost })) return void (runtime.counts.unverified += 1);
 
   runtime.counts.fromOwner += 1;
+  // The hourly limit is checked before the body or any attachment is downloaded, so a held mail costs no download.
+  if (repliesInLastHour(runtime, deps.now()) >= REPLIES_PER_HOUR) return void (runtime.counts.held += 1);
   const text = await readPlainText(client, message).catch(() => '');
   const own = replyText(text);
   // A quoted part is what the reply text cut off; a forwarded part is a whole message inside this one.
   const quoted = own !== text.replace(/\r\n/g, '\n').trim();
   const forwarded = hasForwardedNode(message.bodyStructure) || hasInlineForward(text);
-  if (!own) return;
+  const { refs, skipped } = await readAttachments(client, message).catch(() => ({ refs: [], skipped: [] as string[] }));
+  if (!own && !refs.length) return;
+  // The files go into the message as the chat's own files do, so Tic reads them and can send a changed copy back.
+  let words = own;
+  if (refs.length) {
+    try {
+      words = (await composeMessage(ticId, own, refs, { via: 'email' })).text;
+    } catch (error) {
+      words = `${own}\n\n${error instanceof Error ? error.message : 'The attached files could not be read.'}`;
+    }
+  }
+  if (skipped.length) words = `${words}\n\nNot read (Tic reads up to ${MAX_MAIL_FILES} files a mail, each under 4 MB, of kinds it reads): ${skipped.join(', ')}.`;
 
-  if (repliesInLastHour(runtime, deps.now()) >= REPLIES_PER_HOUR) return void (runtime.counts.held += 1);
-
-  const facts = quoted || forwarded ? { private: true, untrusted: true } : { private: true };
+  // The words of an attached file are as untrusted as a forward: anybody can have written them. The shared rule marks them.
+  const facts = { private: true, ...attachedFacts(words), ...(quoted || forwarded ? { untrusted: true } : {}) };
   // A stop or a change of direction is read now, so the next check is not held up by a reply still being made.
-  const handled = await channelMessage(ticId, own, 'email', facts, { sayFailure: true }, deps.ask);
+  const handled = await channelMessage(ticId, words, 'email', facts, { sayFailure: true }, deps.ask);
   if (handled.text) await sendAnswer(ticId, config, sender, headers, handled.text, deps, runtime);
   if (!handled.reply) return;
   track(handled.reply.then(async (entry: Entry | null) => {

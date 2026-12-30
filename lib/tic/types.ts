@@ -247,6 +247,8 @@ export interface TicState {
   queue?: Queued[];
   /** Tasks this Tic handed to another of the person's Tics that have not come back yet. Ended exactly once. */
   handsOut?: HandOut[];
+  /** Files Tic made, by full path, with whether the conversation that made them was private. Reading one keeps that mark. */
+  madeFiles?: Record<string, { private: boolean }>;
 }
 
 export interface TicSettings {

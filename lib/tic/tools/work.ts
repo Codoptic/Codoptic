@@ -141,7 +141,7 @@ async function walk(root: string, parts: string[]): Promise<Found> {
 }
 
 /** A path the person or the model gave, as a path inside the Tic folder. Absolute paths and any `..` are refused outright. */
-async function locate(root: string, input: unknown, allowRoot = false): Promise<Found> {
+export async function locate(root: string, input: unknown, allowRoot = false): Promise<Found> {
   const raw = typeof input === 'string' ? input.trim() : '';
   if (!raw) return allowRoot ? { ok: true, value: { full: root, parts: [] } } : refuse('Give a file name inside your Tic folder.');
   if (raw.includes('\0') || path.isAbsolute(raw) || raw.startsWith('~') || raw.startsWith('\\') || /^[a-z]:/i.test(raw)) {
