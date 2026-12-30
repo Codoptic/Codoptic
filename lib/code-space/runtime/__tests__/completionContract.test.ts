@@ -62,7 +62,7 @@ async function run(script: Array<Partial<AssistantTurn>>, requireCompletionCall 
   return { users, summary: result.summary, calls: call, success: result.success, results };
 }
 
-const TURNED_BACK = /Your reply called no tool, so nothing was done/;
+const TURNED_BACK = /Your reply called no tool, so (?:the run is still open|nothing was done)/;
 
 describe('a reply that calls no tool, when the run must finish through attempt_completion', () => {
   const list = turn({ toolCalls: [{ id: 'l1', name: 'list_files', input: { path: '.' } }] });
@@ -98,6 +98,30 @@ describe('a reply that calls no tool, when the run must finish through attempt_c
   it('resets the count once a tool runs', async () => {
     const { users } = await run([narrate, narrate, list, narrate, narrate, narrate]);
     expect(users.filter((text) => TURNED_BACK.test(text))).toHaveLength(4);
+  });
+});
+
+// Asked to "Reply with the single word ready. Do not use any tool.", a free model answered "ready" in 3 s. The note then said that
+// nothing was done and that its next reply must be a tool call, so it looked for work, changed a file nobody had named and ran for 75 s.
+describe('the note that sends a reply back', () => {
+  const answer = turn({ stopReason: 'end_turn', text: 'ready' });
+  const note = (users: string[]) => users.find((text) => /called no tool/.test(text)) ?? '';
+
+  it('quotes the message and lets an answer that covers it finish the run, with nothing else done', async () => {
+    const { users } = await run([answer, turn({ toolCalls: [{ id: 'd1', name: 'attempt_completion', input: { summary: 'ready' } }] })]);
+    expect(note(users)).toContain('"build a CLI"');
+    expect(note(users)).toMatch(/already gives everything .* asks for, call attempt_completion now with that same answer/);
+    expect(note(users)).toMatch(/Change no file and run no command it does not ask for/);
+  });
+
+  it('does not say that nothing was done, which sent a model looking for work', async () => {
+    const { users } = await run([answer]);
+    expect(users.join('\n')).not.toMatch(/nothing was done/);
+  });
+
+  it('still asks for the work when the message asks for work', async () => {
+    const { users } = await run([turn({ stopReason: 'end_turn', text: 'Let me write the CLI.' })]);
+    expect(note(users)).toMatch(/asks for work that is not done yet, do it now with your tools/);
   });
 });
 

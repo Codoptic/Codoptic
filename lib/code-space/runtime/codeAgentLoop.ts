@@ -1374,13 +1374,24 @@ export class CodeAgentLoop {
           // The next reply is asked for as a tool call, so the same text is not sent back again.
           this.mustAct = true;
           const finish = opts.finalTool?.name ?? 'attempt_completion';
+          const asked = (ctx.userRequest ?? opts.task ?? '').trim().slice(0, 1_000);
           this.messages.push({
             role: 'user',
             harness: 'note',
             content: [
-              'Your reply called no tool, so nothing was done and the run has not finished.',
-              'Your next reply must be a tool call: if work remains, make it now with your tools, and keep any text to one short sentence.',
-              `If the task is finished, call ${finish} with your summary; for a question, put the full answer in the summary.`,
+              // The run cannot tell an answer from a narrated next step, so the note names both. Saying that nothing was done made a model
+              // that had answered look for work: asked for one word, it changed a file nobody had named (30 Dec probe).
+              ...(ctx.isSubagent
+                ? [
+                    'Your reply called no tool, so nothing was done and the run has not finished.',
+                    'Your next reply must be a tool call: if work remains, make it now with your tools, and keep any text to one short sentence.',
+                    `If the task is finished, call ${finish} with your summary; for a question, put the full answer in the summary.`,
+                  ]
+                : [
+                    `Your reply called no tool, so the run is still open.${asked ? ` The person's message: "${asked}"` : ''}`,
+                    `If your reply already gives everything ${asked ? 'that message' : 'the request'} asks for, call ${finish} now with that same answer as the summary. Change no file and run no command it does not ask for.`,
+                    'If it asks for work that is not done yet, do it now with your tools, and keep any text to one short sentence.',
+                  ]),
               // Helpers report to the main agent; they do not ask the person.
               ctx.isSubagent
                 ? `If you are blocked, call ${finish} with success false and say what is missing.`
