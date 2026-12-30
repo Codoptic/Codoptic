@@ -61,7 +61,7 @@ describe('WorkflowRunCard', () => {
 
   it('does not say Failed twice in the line under the run', () => {
     const el = render(run({ status: 'failed', steps: [{ id: 'gather', state: 'done' }, { id: 'write-up', state: 'failed', reason: 'Failed: `node check.mjs` fails' }], failure: { step: 'write-up', reason: 'Failed: `node check.mjs` fails' } }));
-    expect(el.textContent).toContain('Failed at write-up: `node check.mjs` fails');
+    expect(el.textContent).toContain('Failed at write-up: node check.mjs fails');
     expect(el.textContent).not.toContain('Failed: Failed');
     expect(el.textContent).not.toContain('Failed at write-up: Failed:');
   });
@@ -93,6 +93,13 @@ describe('WorkflowRunCard', () => {
     } finally {
       picker.remove();
     }
+  });
+
+  // The failure reason names the check in backticks for the log; the card is plain text, so the marks are not shown to the person.
+  it('shows a failure reason without raw backticks, and keeps the command words', () => {
+    const el = render(run({ status: 'failed', current: undefined, failure: { step: 'check-claims', reason: 'Failed: `npm test` fails' }, steps: [{ id: 'check-claims', state: 'failed', reason: 'Failed: `npm test` fails' }] }));
+    expect(el.textContent).not.toContain('`');
+    expect(el.textContent).toContain('npm test fails');
   });
 
   it('sends Resume once, then shows it is busy so a second press does nothing', () => {

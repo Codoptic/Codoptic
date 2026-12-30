@@ -145,7 +145,7 @@ export function WorkflowRunCard({
       {run.waiting?.kind === 'model_missing' && (
         <div className="mt-2">
           <p className="text-warning">
-            {run.waiting.detail}
+            {plainWords(run.waiting.detail)}
             {run.waiting.long ? '' : ` It tries again in ${Math.round(run.waiting.ms / 60_000)} min.`}
           </p>
           {/* Opens the same model menu as the control under the message box (and /model). The run keeps the model it started with, so a new choice takes effect on the next message. */}
@@ -156,7 +156,7 @@ export function WorkflowRunCard({
       )}
       {run.waiting && run.waiting.kind !== 'model_missing' && (
         <p className="mt-2 text-warning">
-          Waiting {duration(run.waiting.ms)} for a model limit to reset. {run.waiting.detail}
+          Waiting {duration(run.waiting.ms)} for a model limit to reset. {plainWords(run.waiting.detail)}
         </p>
       )}
 
@@ -180,7 +180,7 @@ export function WorkflowRunCard({
 
       {run.failure && (
         <p className="mt-3 text-danger">
-          Failed at {run.failure.step}: {run.failure.reason.replace(/^Failed: /, '')}
+          Failed at {run.failure.step}: {plainWords(run.failure.reason.replace(/^Failed: /, ''))}
         </p>
       )}
       {run.failure && <p className="mt-1 text-ink-300">You can run again from {plainStepName(run.failure.step)}, or stop here and change the step.</p>}
@@ -191,7 +191,7 @@ export function WorkflowRunCard({
           {run.merged.length > 0 && <p className="text-ink-300">The project’s checks passed on these changes.</p>}
           {run.held.map((item) => (
             <p key={`${item.node}-${item.branch}`} className="text-warning">
-              Not merged: {plainStepName(item.node)}. {item.reason}
+              Not merged: {plainStepName(item.node)}. {plainWords(item.reason)}
             </p>
           ))}
         </div>
@@ -231,6 +231,11 @@ export function WorkflowRunCard({
   );
 }
 
+/** Reasons are written with the command in backticks for the log. The card is plain text, so the marks are dropped here. */
+export function plainWords(text: string): string {
+  return text.replace(/`/g, '');
+}
+
 /** The composer's model menu, opened as its own control opens it. */
 function openModelMenu(): void {
   document.querySelector<HTMLButtonElement>('[data-model-picker]')?.click();
@@ -261,7 +266,7 @@ function StepRow({ step, current, waitingForLimit, showDetails, canRerun, disabl
           ))}
         </span>
       )}
-      {step.reason && <span className="basis-full pl-6 text-danger">{step.reason}</span>}
+      {step.reason && <span className="basis-full pl-6 text-danger">{plainWords(step.reason)}</span>}
       {step.waitingCommand && (
         <span className="flex basis-full flex-wrap items-center gap-2 pl-6">
           <span className="text-warning">Waiting for your OK to run {step.waitingCommand}.</span>
