@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { IconButton } from '@/components/ui/Button';
-import { Code2, Download, Play, MessageSquare, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ChevronLeft, ChevronRight, CircleQuestionMark, ClipboardPaste, Copy, Frame, Lock, LayoutGrid, Maximize2, Minus, Plus, Redo2, StickyNote, Trash2, Type, Undo2, Unlock } from 'lucide-react';
+import { Code2, Download, Play, MessageSquare, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ChevronLeft, ChevronRight, CircleQuestionMark, ClipboardPaste, Copy, Frame, Lock, LayoutGrid, Maximize2, Minus, Plus, Redo2, StickyNote, Trash2, Undo2, Unlock } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from '@/components/ui';
 import type { Board, DesignElement, DesignOp } from '@/lib/codesign/types';
@@ -474,7 +474,9 @@ export function CodesignEditor({ id }: { id: string }) {
       }
       if (insertMenuFor(keyInput) && !panHeld) {
         e.preventDefault();
-        document.querySelector<HTMLButtonElement>('[data-insert-trigger]')?.click();
+        // Two Insert buttons exist, one per layout: the key opens the one that is on screen.
+        const triggers = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-insert-trigger]'));
+        (triggers.find((t) => t.offsetParent !== null) ?? triggers[0])?.click();
         return;
       }
       const insert = insertFor(keyInput);
@@ -600,11 +602,11 @@ export function CodesignEditor({ id }: { id: string }) {
   const barLocked = elementsChosen ? elLocked : chosen.every((b) => b.locked);
 
   const zoomPercent = Math.round(view.zoom * 100);
+  const insertItems = insertMenuItems({ text: () => insertKind('text'), rectangle: () => insertKind('rectangle'), circle: () => insertKind('circle'), line: () => insertKind('line'), arrow: () => insertKind('arrow'), picture: inserts.choosePicture, icon: inserts.openIcons, chart: inserts.placeChart, table: inserts.placeTable });
   const headerItems: HeaderItem[] = [
     { id: 'undo', label: canUndo ? 'Take back' : 'Nothing to take back yet', shortcut: '⌘Z', icon: Undo2, disabled: !canUndo, run: undo },
     { id: 'redo', label: canRedo ? 'Put back' : 'Nothing to put back yet', shortcut: '⇧⌘Z', icon: Redo2, disabled: !canRedo, run: redo },
     { id: 'note', label: 'Add a sticky note', icon: StickyNote, text: 'Note', desktopOnly: true, run: addNote },
-    { id: 'add-text', label: 'Add text', shortcut: 'T', icon: Type, run: () => insertKind('text'), desktopOnly: true },
     { id: 'add-board', label: 'Add a board', icon: Frame, run: addBoard, desktopOnly: true },
     ...(design.boards.filter((b) => b.page === page).length > 4 ? [{ id: 'wrap', label: 'Arrange the boards in rows', icon: LayoutGrid, run: wrapBoards, desktopOnly: true }] : []),
     { id: 'keys', label: 'Keys', shortcut: '?', icon: CircleQuestionMark, desktopOnly: true, run: () => setHelp(true) },
@@ -636,7 +638,7 @@ export function CodesignEditor({ id }: { id: string }) {
           </Tooltip>
         </nav>
         <div className="ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-1">
-          <span className="hidden lg:inline-flex"><InsertMenu items={insertMenuItems({ text: () => insertKind('text'), rectangle: () => insertKind('rectangle'), circle: () => insertKind('circle'), line: () => insertKind('line'), arrow: () => insertKind('arrow'), picture: inserts.choosePicture, icon: inserts.openIcons, chart: inserts.placeChart, table: inserts.placeTable })} /></span>
+          <span className="hidden md:inline-flex"><InsertMenu items={insertItems} /></span>
           {headerItems.map((item) =>
             item.readout ? (
               <span key={item.id} className={`w-12 text-center text-xs tabular-nums text-ink-300 ${item.desktopOnly ? 'hidden lg:inline' : ''}`}>{item.text}</span>
@@ -664,6 +666,7 @@ export function CodesignEditor({ id }: { id: string }) {
           <button type="button" onClick={addPage} className={BUTTON} aria-label="Add a page">+</button>
         </nav>
         <div className="ml-auto flex shrink-0 items-center gap-1">
+          <InsertMenu items={insertItems} />
           {headerItems.filter((item) => PHONE_TOOLBAR.has(item.id)).map((item) => (
             <button key={item.id} type="button" onClick={item.run} disabled={item.disabled} aria-label={item.label} className={BUTTON}>
               {item.icon ? <item.icon size={16} strokeWidth={1.8} aria-hidden /> : null}
