@@ -29,7 +29,7 @@ function writeTable(slide: PptxGenJS.Slide, block: Extract<Block, { type: 'table
     y: box.y,
     w: box.w,
     fontFace: theme.fonts.body,
-    fontSize: theme.scale.body - 2,
+    fontSize: theme.scale.body,
     border: { type: 'solid', pt: 0.5, color: hex(theme.colors.rule) },
     valign: 'middle',
   });

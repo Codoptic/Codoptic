@@ -90,8 +90,8 @@ function blockSize(block: Block, theme: Theme): number {
   if (block.type === 'heading') return theme.scale.heading;
   if (block.type === 'quote') return theme.scale.heading + 4;
   if (block.type === 'stat') return theme.scale.display;
-  if (block.type === 'table') return theme.scale.body - 2;
-  if (block.type === 'bullets') return theme.scale.body + 4;
+  if (block.type === 'table') return theme.scale.body;
+  if (block.type === 'bullets') return theme.scale.body + 8;
   return theme.scale.body;
 }
 
@@ -183,7 +183,7 @@ export function pageBoxes(page: Page, index: number, theme: Theme, slideW = SLID
       const stats = ofType('stat');
       const cardW = (W - 0.6) / 3;
       stats.slice(0, 3).forEach(([block, index], i) => {
-        boxes.push({ role: 'stat', block: index, x: m + i * (cardW + 0.3), y: 2.4, w: cardW, h: 2.8, size: theme.scale.display, text: blockText(block) });
+        boxes.push({ role: 'stat', block: index, x: m + i * (cardW + 0.3), y: 2.4, w: cardW, h: 2.8, size: theme.scale.title + 8, text: blockText(block) });
       });
       boxes.push(...stack(rest('stat'), m, 5.6, W, bottom, theme));
       break;
@@ -284,7 +284,6 @@ export function posterBoxes(page: Page, theme: Theme, format: PosterFormat): { w
     pictures.slice(0, 1).forEach(([block, index]) => boxes.push({ role: 'image', block: index, x: m, y, w: W, h: slotH, size: 0, text: block.type === 'image' ? block.alt : '' }));
     y += slotH + 0.3;
   }
-  const bodyBottom = bandY - 0.4;
   const body = all.filter(([b]) => b.type !== 'image');
   for (const [block, index] of body) {
     const size = Math.round((block.type === 'bullets' ? theme.scale.body + 6 : theme.scale.body + 2) * scale);
@@ -295,9 +294,10 @@ export function posterBoxes(page: Page, theme: Theme, format: PosterFormat): { w
   }
   if (bandH) {
     boxes.push({ role: 'panel', x: 0, y: bandY, w, h: bandH, size: 0, text: '', tone: 'accent' });
-    const bandSize = Math.round(theme.scale.heading * scale);
-    if (format.date) boxes.push({ role: 'kicker', x: m, y: bandY + 0.35, w: W * 0.5, h: 0.9, size: bandSize, text: format.date, tone: 'onAccent', bold: true });
-    if (format.place) boxes.push({ role: 'kicker', x: m + W * 0.5, y: bandY + 0.35, w: W * 0.5, h: 0.9, size: bandSize, text: format.place, tone: 'onAccent', align: 'right' });
+    const bandSize = Math.round(theme.scale.body * scale);
+    const bandTextH = bandH - 0.5;
+    if (format.date) boxes.push({ role: 'kicker', x: m, y: bandY + 0.25, w: W * 0.5, h: bandTextH, size: bandSize, text: format.date, tone: 'onAccent', bold: true });
+    if (format.place) boxes.push({ role: 'kicker', x: m + W * 0.5, y: bandY + 0.25, w: W * 0.5, h: bandTextH, size: bandSize, text: format.place, tone: 'onAccent', align: 'right' });
   }
   return { w, h, boxes };
 }
