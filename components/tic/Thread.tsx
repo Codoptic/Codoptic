@@ -69,6 +69,7 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
               tryAgain={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.via !== 'checkin' && entry.via !== 'routine' && entry.via !== 'goal' && at === newestTic ? lastYou : null}
               saveable={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.canSave === true}
               choices={choices}
+              between={entry.via === 'goal' && entries.slice(at + 1).find((later) => later.role === 'you' || (later.role === 'tic' && later.text))?.role === 'tic'}
             />{entry.files?.length ? <FileCards files={entry.files} onUse={actions.onUseFile} onPictureChange={actions.onPictureChange} onPictureUse={actions.onPictureUse} /> : null}</>}
           </li>
         );
@@ -77,7 +78,8 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
   );
 }
 
-function Bubble({ entry, outsideFrom, tryAgain, saveable, choices, ...actions }: ThreadActions & { entry: ChoiceEntry; outsideFrom: boolean; tryAgain: string | null; saveable: boolean; choices: Choices | null }) {
+/** `between`: a step on the way to a goal, with more after it. It is the end that is worth marking or keeping, so a step has Copy only. */
+function Bubble({ entry, outsideFrom, tryAgain, saveable, choices, between, ...actions }: ThreadActions & { entry: ChoiceEntry; outsideFrom: boolean; tryAgain: string | null; saveable: boolean; choices: Choices | null; between: boolean }) {
   // A message with files is written as a note for the model, but the person sent it: it is shown as their own words.
   const parts = entry.role === 'tic' ? null : splitAttachedText(entry.text);
   const attached = parts?.attached === true;
@@ -131,19 +133,19 @@ function Bubble({ entry, outsideFrom, tryAgain, saveable, choices, ...actions }:
           <div className="flex flex-wrap items-center">
             <CopyButton text={words} label={yours ? 'Copy message' : 'Copy reply'} />
             {yours && actions.onEdit && !attached && <IconButton icon={Pencil} label="Edit this message" tip="Edit" tone="change" className="!h-11 !w-11" onClick={() => actions.onEdit?.(words)} />}
-            {!yours && <ReadAloud text={words} />}
+            {!yours && !between && <ReadAloud text={words} />}
             {!yours && tryAgain && actions.onRetry && (
               <IconButton icon={RotateCw} label="Try again" tip="Try again" tone="warn" className="!h-11 !w-11" onClick={() => actions.onRetry?.(tryAgain)} />
             )}
             {!yours && entry.offer === 'record' && actions.onStartRecording && (
               <button type="button" onClick={() => actions.onStartRecording?.()} className="mt-2 min-h-11 rounded-xl border border-ink-600 px-3 text-[15px] text-ink-100">Show Tic how</button>
             )}
-            {saveable && actions.onSaveSkill && (
+            {saveable && !between && actions.onSaveSkill && (
               <IconButton icon={BookmarkPlus} label="Save as a skill" tip="Save as a skill" tone="plain" className="!h-11 !w-11" busy={actions.savingSkill === entry.id} onClick={() => actions.onSaveSkill?.(entry.id)} />
             )}
           </div>
         )}
-        {!yours && !actions.readOnly && actions.onRate && (
+        {!yours && !between && !actions.readOnly && actions.onRate && (
           <Rating feedback={entry.feedback} brief={entry.digest === 'brief'} onRate={(rating, reason) => actions.onRate?.(entry.id, rating, reason)} />
         )}
       </div>
