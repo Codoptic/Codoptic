@@ -7,7 +7,10 @@ import path from 'node:path';
 import { listRoutines } from '../routines';
 import { routineIdsOf } from './agentRoutine';
 import { readVersion } from './agentStore';
-import { startWords } from './words';
+import { clockWords, startWords } from './words';
+import { readRoutineHistory } from '../routines';
+import { readSettings } from '../settings';
+import { watchStartState } from './watchStart';
 import { resolveAgentSkills, type AgentSkillView } from './agentSkills';
 import { listTics, ticFolder } from '../store';
 import type { TicProfile } from '../types';
@@ -40,7 +43,26 @@ export interface AgentCard {
   file: string;
   /** Earlier versions kept under history, newest first, each with what it did in plain words. */
   versions: Array<{ version: number; does: string }>;
+  /** The last runs, newest first, with what happened (ran, held, skipped, missed, failed) and any note. */
+  runs: Array<{ at: number; outcome: string; note?: string }>;
+  /** Set when the next run falls in quiet hours: the time the hold ends, in words, e.g. "7:00 am". */
+  nextHeld?: string;
+  /** Watch starts still waiting, and those that failed every try with the reason. */
+  watchStarts: { waiting: number; failed: Array<{ watch: string; reason: string }> };
 }
+
+const minutesOf = (hhmm: string): number => {
+  const [h = 0, m = 0] = hhmm.split(':').map(Number);
+  return h * 60 + m;
+};
+/** True when a time of day (local) falls inside a quiet span, which may run past midnight. */
+const inQuietSpan = (at: number, from: string, to: string): boolean => {
+  const date = new Date(at);
+  const minute = date.getHours() * 60 + date.getMinutes();
+  const start = minutesOf(from);
+  const end = minutesOf(to);
+  return start <= end ? minute >= start && minute < end : minute >= start || minute < end;
+};
 
 export async function agentCardsOf(tics: TicProfile[], connected: readonly string[], now = Date.now()): Promise<AgentCard[]> {
   const cards: AgentCard[] = [];
@@ -50,6 +72,11 @@ export async function agentCardsOf(tics: TicProfile[], connected: readonly strin
     const routines = await listRoutines(tic.id);
     const owned = routines.filter((item) => routineIdsOf(spec).includes(item.id));
     const nextAt = owned.map((item) => item.nextAt).filter((at): at is number => typeof at === 'number').sort((a, b) => a - b)[0] ?? null;
+    const ownIds = new Set(owned.map((item) => item.id));
+    const runs = (await readRoutineHistory(tic.id, 200)).filter((run) => ownIds.has(run.routineId)).slice(0, 5).map((run) => ({ at: run.at, outcome: run.outcome, ...(run.note ? { note: run.note } : {}) }));
+    const quiet = (await readSettings(tic.id)).quiet;
+    const nextHeld = nextAt !== null && quiet && inQuietSpan(nextAt, quiet.from, quiet.to) ? clockWords(quiet.to) : undefined;
+    const watchStarts = await watchStartState(tic.id);
     const grants = (await loadGrants(tic.id)).filter((grant) => grant.revokedAt === undefined && grant.endsAt > now);
     const grant = grants.at(-1);
     const today = dayKeyOf(now);
@@ -67,6 +94,9 @@ export async function agentCardsOf(tics: TicProfile[], connected: readonly strin
       skills: (await resolveAgentSkills(tic.id, agent)).views,
       routineIds: owned.map((item) => item.id),
       nextRunAt: nextAt,
+      runs,
+      ...(nextHeld ? { nextHeld } : {}),
+      watchStarts,
       agreement: grant ? { recipients: grant.recipients, dailyCap: grant.dailyCap, usedToday: grant.days[today] ?? 0, endsAt: grant.endsAt } : null,
       needs,
       log: (grant?.log ?? []).slice(-10).reverse().map((entry) => ({ at: entry.at, to: entry.to, ref: entry.ref, status: entry.status, undo: entry.undo })),

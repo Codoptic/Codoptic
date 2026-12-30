@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowLeft, Download, Pause, Play, Plus, Upload } from 'lucide-react';
+import { ArrowLeft, Download, Pause, Pencil, Play, Plus, Undo2, Upload, Zap } from 'lucide-react';
 import { useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
 import { importAgent } from '@/lib/tic/agents/shareAgent';
@@ -35,6 +35,14 @@ async function runAll(ids: string[], ticId: string, run: (action: Parameters<Act
 
 const dateOf = (value: number) => new Date(value).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' });
 const timeOf = (value: number) => new Date(value).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' });
+const RUN_WORDS: Record<string, string> = { ran: 'ran', held: 'held by quiet hours', skipped: 'skipped', missed: 'missed (the Mac was off or asleep)', failed: 'failed' };
+/** The next run in plain words, with the hold when quiet hours keep it: "Next: 7:00 am, held by quiet hours". */
+export function nextWords(agent: Pick<AgentCard, 'paused' | 'nextRunAt' | 'nextHeld'>): string {
+  if (agent.paused) return 'Paused: no run is due.';
+  if (agent.nextHeld) return `Next: ${agent.nextHeld}, held by quiet hours`;
+  if (agent.nextRunAt === null) return 'No run is scheduled. It runs when you ask.';
+  return `Next: ${dateOf(agent.nextRunAt)}, ${timeOf(agent.nextRunAt)}`;
+}
 
 /** The Agents list, one agent's page, and import with review. Every change is an action the server checks. */
 export function AgentsPanel({ ticId, agents, live, act, onWrite, connections = [] }: AgentsPanelProps & { connections?: ConnectionView[] }) {
@@ -67,6 +75,7 @@ export function AgentsPanel({ ticId, agents, live, act, onWrite, connections = [
                 <span className="mt-1 block text-[13px] text-ink-300">
                   {agent.when}
                   {agent.agreement ? ` · sent today ${agent.agreement.usedToday} of ${agent.agreement.dailyCap}` : ''}
+                  {!agent.paused && agent.when !== 'Only when you ask' ? ` · ${nextWords(agent)}` : ''}
                 </span>
               </button>
             </li>
@@ -127,11 +136,33 @@ function AgentPage({ agent, live, act, onWrite, onBack }: { agent: AgentCard; li
             {agent.agreement.recipients.join(', ')}. Sent today {agent.agreement.usedToday} of {agent.agreement.dailyCap}. Until {dateOf(agent.agreement.endsAt)}.
           </p>
         ) : (
-          <p className="text-[14px] leading-6 text-ink-300">Nobody yet. Say “agree” in chat to agree who it may email.</p>
+          <div className="space-y-2">
+            <p className="text-[14px] leading-6 text-ink-300">Nobody yet. Agree who it may email in chat.</p>
+            <Button filled tone="go" className="min-h-11" disabled={!live} title="Puts “agree” in the message box for you to send" onClick={() => onWrite('agree')}>Say “agree” in chat</Button>
+          </div>
         )}
       </section>
       <section aria-labelledby="agent-log" className="space-y-2">
         <h4 id="agent-log" className="text-[13px] font-semibold uppercase tracking-wide text-ink-300">What it did</h4>
+        <p className="text-[14px] leading-6 text-ink-200">{nextWords(agent)}</p>
+        {agent.watchStarts.failed.map((item, index) => (
+          <p key={`failed-${index}`} className="text-[14px] leading-6 text-ink-200">A watch start from {item.watch} failed after three tries: {item.reason}. It was not run.</p>
+        ))}
+        {agent.watchStarts.waiting > 0 && (
+          <p className="text-[14px] leading-6 text-ink-300">{agent.watchStarts.waiting} new {agent.watchStarts.waiting === 1 ? 'thing is' : 'things are'} waiting for a watch run.</p>
+        )}
+        {agent.runs.length === 0 ? (
+          <p className="text-[14px] text-ink-300">No runs yet.</p>
+        ) : (
+          <ul aria-label="Last runs" className="space-y-1">
+            {agent.runs.map((run, index) => (
+              <li key={`${run.at}-${index}`} className="text-[14px] leading-6 text-ink-200">
+                {dateOf(run.at)} {timeOf(run.at)} · {RUN_WORDS[run.outcome] ?? run.outcome}
+                {run.note && <span className="block text-[13px] text-ink-300">{run.note}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
         {agent.log.length === 0 ? (
           <p className="text-[14px] text-ink-300">Nothing sent yet.</p>
         ) : (
@@ -163,13 +194,13 @@ function AgentPage({ agent, live, act, onWrite, onBack }: { agent: AgentCard; li
           {agent.paused ? 'Resume' : 'Pause'}
         </Button>
         {agent.routineIds.length > 0 && (
-          <Button filled className="min-h-11" disabled={!live} title="Run it now, as its schedule would" onClick={() => void runAll(agent.routineIds, agent.ticId, run)}>Run now</Button>
+          <Button icon={Zap} filled className="min-h-11" disabled={!live} title="Run it now, as its schedule would" onClick={() => void runAll(agent.routineIds, agent.ticId, run)}>Run now</Button>
         )}
         {agent.agreement && (
-          <Button filled className="min-h-11" disabled={!live} title="Nothing is sent under the agreement after this" onClick={() => void run({ do: 'agent.takeBack', tic: agent.ticId }, 'The agreement is taken back. Its next send will ask.')}>Take back the agreement</Button>
+          <Button icon={Undo2} filled className="min-h-11" disabled={!live} title="Nothing is sent under the agreement after this" onClick={() => void run({ do: 'agent.takeBack', tic: agent.ticId }, 'The agreement is taken back. Its next send will ask.')}>Take back the agreement</Button>
         )}
         <Button icon={Download} filled className="min-h-11" onClick={download}>Export</Button>
-        <Button filled className="min-h-11" disabled={!live} title="Puts a change in the message box for you to finish. Nothing is sent." onClick={() => onWrite(`Change ${agent.name}: `)}>Change</Button>
+        <Button icon={Pencil} filled className="min-h-11" disabled={!live} title="Puts a change in the message box for you to finish. Nothing is sent." onClick={() => onWrite(`Change ${agent.name}: `)}>Change</Button>
       </div>
       {message && <p role="status" className="text-[14px] text-ink-200">{message}</p>}
     </div>
