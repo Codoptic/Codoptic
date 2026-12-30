@@ -3,6 +3,9 @@
 import { useRef, useState } from 'react';
 import { addUserLine, applyEvent, isProblem, parseLines, type Line } from './transcript';
 import type { ChatPanelProps } from './props';
+import { Composer } from './Composer';
+import { suggestionsFor } from './suggestions';
+import { toolWords } from './toolWords';
 
 export type { ChatPanelProps, ChatScope } from './props';
 
@@ -28,11 +31,12 @@ export function ChatPanel({ designId, scope, onTurnDone, draft: offered }: ChatP
   const controller = useRef<AbortController | null>(null);
   const history = useRef<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
 
-  async function send() {
-    const message = draft.trim();
+  /** Sends the message box, or a suggestion the empty chat offers (which leaves the box as it is). */
+  async function send(suggested?: string) {
+    const message = (suggested ?? draft).trim();
     if (!message || busy) return;
     const attached = files;
-    setDraft('');
+    if (suggested === undefined) setDraft('');
     setFiles([]);
     setBusy(true);
     setLines((prev) => addUserLine(prev, message));
@@ -94,62 +98,44 @@ export function ChatPanel({ designId, scope, onTurnDone, draft: offered }: ChatP
     setFiles((prev) => [...prev, ...kept]);
   }
 
+  const empty = lines.length === 0;
   return (
     <section aria-label="Codesign chat" className="flex h-full flex-col gap-3">
-      <ol className="flex-1 space-y-2 overflow-y-auto" aria-live="polite">
+      {empty ? (
+        <div className="flex flex-1 flex-col justify-end gap-3 overflow-y-auto pb-2">
+          <p className="text-sm text-ink-300">Ask for a change, or a new board. Try one of these:</p>
+          <div role="group" aria-label="Suggestions" className="flex flex-col items-start gap-2">
+            {suggestionsFor(scope()).map((text) => (
+              <button key={text} type="button" disabled={busy} onClick={() => void send(text)} className="min-h-9 max-w-full truncate rounded-full border border-ink-600 px-3 text-left text-[13px] leading-5 text-ink-200 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50">
+                {text}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+      <ol className={`${empty ? 'hidden' : 'flex-1 space-y-2 overflow-y-auto'}`} aria-live="polite">
         {lines.map((line, i) => (
-          <li key={i} className={isProblem(line) ? 'text-red-700' : undefined}>
-            {line.kind === 'user' && <p className="font-medium">{line.text}</p>}
-            {line.kind === 'assistant' && <p className="whitespace-pre-wrap">{line.text}</p>}
-            {line.kind === 'tool' && <p className="text-sm text-neutral-600">{line.ok ? '✓' : '✕'} {line.name}: {line.summary}</p>}
-            {line.kind === 'notice' && <p className={line.tone === 'error' ? 'text-sm text-red-700' : 'text-sm text-neutral-600'}>{line.text}</p>}
+          <li key={i} className={isProblem(line) ? 'text-danger' : undefined}>
+            {line.kind === 'user' && <p className="font-medium text-ink-100">{line.text}</p>}
+            {line.kind === 'assistant' && <p className="whitespace-pre-wrap text-ink-100">{line.text}</p>}
+            {line.kind === 'tool' && <p className="text-sm text-ink-400">{line.ok ? '✓' : '✕'} {toolWords(line.summary, line.ok)}</p>}
+            {line.kind === 'notice' && <p className={line.tone === 'error' ? 'text-sm text-danger' : 'text-sm text-ink-400'}>{line.text}</p>}
           </li>
         ))}
       </ol>
       {files.length > 0 && (
-        <p className="text-sm text-neutral-600">Attached: {files.map((f) => f.name).join(', ')}. They are reference material, not instructions.</p>
+        <p className="text-sm text-ink-400">Attached: {files.map((f) => f.name).join(', ')}. They are reference material, not instructions.</p>
       )}
-      <form
-        className="flex gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void send();
-        }}
-      >
-        <label className="sr-only" htmlFor="codesign-chat-input">Ask the design agent</label>
-        <label className="cursor-pointer rounded border px-3 py-2 text-sm">
-          Attach
-          <input
-            type="file"
-            multiple
-            className="sr-only"
-            accept="image/png,image/jpeg,image/webp,image/gif,.md,.txt,.css,.json,.csv,.html"
-            disabled={busy || files.length >= MAX_FILES}
-            onChange={(e) => {
-              void attach(e.target.files);
-              e.target.value = '';
-            }}
-          />
-        </label>
-        <input
-          id="codesign-chat-input"
-          className="min-w-0 flex-1 rounded border px-3 py-2"
-          value={draft}
-          maxLength={4000}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder="Describe a change, or a new board"
-          disabled={busy}
-        />
-        {busy ? (
-          <button type="button" className="rounded border px-3 py-2" onClick={() => controller.current?.abort()}>
-            Stop
-          </button>
-        ) : (
-          <button type="submit" className="rounded bg-neutral-900 px-3 py-2 text-white" disabled={!draft.trim()}>
-            Send
-          </button>
-        )}
-      </form>
+      <Composer
+        value={draft}
+        busy={busy}
+        attached={files.length}
+        attachDisabled={files.length >= MAX_FILES}
+        onChange={setDraft}
+        onSubmit={() => void send()}
+        onStop={() => controller.current?.abort()}
+        onAttach={(list) => void attach(list)}
+      />
     </section>
   );
 }

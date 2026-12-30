@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DesignElement } from '@/lib/codesign/types';
-import { alignOf, alignSet, boldSet, isBold, isTextElement, listElement, listOn } from './textStyle';
+import { alignOf, alignSet, boldSet, isBold, isItalic, isTextElement, italicSet, listElement, listOn, resetTextSet } from './textStyle';
 
 const para: DesignElement = { id: 't', tag: 'p', style: { 'font-size': '16px' }, children: [{ text: 'Four bags' }] };
 
@@ -45,5 +45,19 @@ describe('text bar rules', () => {
     expect(plain.style['list-style-type']).toBeUndefined();
     expect(plain.children).toEqual([{ text: 'Four bags' }]);
     expect(listElement(bullet, 'numbered').tag).toBe('ol');
+  });
+});
+
+describe('italic and reset', () => {
+  it('turns italic on and back off, one property each', () => {
+    expect(italicSet({})).toEqual({ 'font-style': 'italic' });
+    expect(isItalic({ 'font-style': 'italic' })).toBe(true);
+    expect(italicSet({ 'font-style': 'italic' })).toEqual({ 'font-style': 'normal' });
+  });
+
+  it('clears the text choices made by hand, and no others', () => {
+    const cleared = resetTextSet();
+    expect(Object.keys(cleared).sort()).toEqual(['color', 'font-family', 'font-size', 'font-style', 'font-weight', 'line-height', 'text-align']);
+    expect(Object.values(cleared).every((v) => v === '')).toBe(true);
   });
 });
