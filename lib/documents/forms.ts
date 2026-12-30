@@ -40,9 +40,9 @@ function bodyOf(doc: DocumentModel, theme: Theme, pictures: Map<string, PictureI
 function letter(doc: DocumentModel, theme: Theme, pictures: Map<string, PictureInfo>): (Paragraph | Table)[] {
   const d = doc.letter ?? {};
   const out: (Paragraph | Table)[] = [];
-  // The signer's name prints once, under the closing. The sender block keeps the role and address, and the role is not
-  // repeated under the signature when it is already at the top.
-  const sender = (d.from?.length ? d.from : doc.author ? [doc.author] : []).filter((l) => l !== d.signer);
+  // The sender block starts with the sender's name, then the role and address. The name may appear again under the
+  // closing, and the role is not repeated under the signature when it is already at the top.
+  const sender = d.from?.length ? d.from : doc.author ? [doc.author] : [];
   const roleAtTop = !!d.signerRole && sender.includes(d.signerRole);
   sender.forEach((l, i) => out.push(line(l, theme, { bold: i === 0, after: i === sender.length - 1 ? 280 : 0 })));
   if (d.date) out.push(line(d.date, theme, { after: 280 }));
@@ -59,12 +59,24 @@ function letter(doc: DocumentModel, theme: Theme, pictures: Map<string, PictureI
   return out;
 }
 
+/** A decision: a bold label, then the decision, set close under its item. */
+function decisionLine(text: string, theme: Theme): Paragraph {
+  const rest = text.replace(/^Decision:\s*/, '');
+  return new Paragraph({ spacing: { before: 60, after: 160 }, children: [
+    new TextRun({ text: 'Decision: ', bold: true, font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) }),
+    new TextRun({ text: rest, font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) }),
+  ] });
+}
+
 function minutes(doc: DocumentModel, theme: Theme, pictures: Map<string, PictureInfo>): (Paragraph | Table)[] {
   const m = doc.minutes ?? {};
   const none = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
   const rule = { style: BorderStyle.SINGLE, size: 4, color: hex(theme.colors.rule) };
   const meta = [['Meeting', m.meeting], ['Date', m.date], ['Place', m.place], ['Next meeting', m.nextMeeting]].filter((r): r is [string, string] => Boolean(r[1]));
-  const out: (Paragraph | Table)[] = [new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun({ text: doc.title })] })];
+  // The title uses the same bold title style as the other Word files, set on the run so it does not fall back to the
+  // library's default Title, which is lighter and larger.
+  const title = new Paragraph({ heading: HeadingLevel.TITLE, spacing: { after: 240 }, children: [new TextRun({ text: doc.title, font: theme.fonts.heading, size: theme.scale.display * 2, bold: true, color: hex(theme.colors.ink) })] });
+  const out: (Paragraph | Table)[] = [title];
   if (meta.length) {
     out.push(new Table({
       width: { size: 100, type: WidthType.PERCENTAGE },
@@ -83,8 +95,14 @@ function minutes(doc: DocumentModel, theme: Theme, pictures: Map<string, Picture
   for (const page of doc.pages ?? []) {
     if (page.title) out.push(sectionHeading(page.title, theme));
     page.blocks.forEach((b, i) => {
-      out.push(...blockParagraphs(b, theme, pictures, page.blocks[i + 1]));
-      if (b.type !== 'table') out.push(gap());
+      const next = page.blocks[i + 1];
+      if (b.type === 'text' && /^Decision:/.test(b.text)) {
+        out.push(decisionLine(b.text, theme));
+        return;
+      }
+      out.push(...blockParagraphs(b, theme, pictures, next));
+      // No spacer before a decision: it sits close under the item it decides.
+      if (b.type !== 'table' && !(next?.type === 'text' && /^Decision:/.test(next.text))) out.push(gap());
     });
   }
   return out;
