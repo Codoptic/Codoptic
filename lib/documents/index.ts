@@ -10,6 +10,8 @@ import { loadDeckPictures, writeDeck } from './pptx';
 import { writeReport } from './docx';
 import { writeSheetBook } from './xlsx';
 import { loadPicture, type PictureInfo } from './image';
+import { chartPng } from './chartSvg';
+import { themeFor } from './themes';
 
 export { validateDocument, type DocumentModel } from './model';
 export { checkDocument, type CheckReport, type Finding } from './check';
@@ -44,7 +46,18 @@ export async function freshPath(folder: string, name: string, ext: string): Prom
 /** Writes the bytes of a validated document, with its picture data already loaded. */
 export async function encode(doc: DocumentModel, pictures: Map<string, PictureInfo>): Promise<{ kind: FileKind; bytes: Buffer }> {
   if (doc.kind === 'sheet') return { kind: 'xlsx', bytes: await writeSheetBook(doc) };
-  if (doc.kind === 'report') return { kind: 'docx', bytes: await writeReport(doc, pictures) };
+  if (doc.kind === 'report') {
+    // Each chart is drawn in the theme as a picture for Word, keyed the way the Word writer looks it up.
+    const withCharts = new Map(pictures);
+    const theme = themeFor(doc.theme);
+    for (const page of doc.pages ?? [])
+      for (const block of page.blocks) {
+        if (block.type !== 'chart') continue;
+        const drawn = chartPng(block, theme);
+        withCharts.set(`chart:${block.title ?? ''}:${block.categories.join('|')}`, { type: 'png', ...drawn });
+      }
+    return { kind: 'docx', bytes: await writeReport(doc, withCharts) };
+  }
   return { kind: 'pptx', bytes: await writeDeck(doc, pictures) };
 }
 

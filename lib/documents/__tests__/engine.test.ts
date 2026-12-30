@@ -171,7 +171,8 @@ describe('writing files', () => {
     expect(doc).toContain('<w:tbl>');
     expect(doc).toContain('Heading1');
     expect(parts['word/footer1.xml'] ?? Object.values(parts).join('')).toContain('PAGE');
-    expect(doc).toContain('Contents');
+    // A three-page report has no contents list: that starts at four pages.
+    expect(doc).not.toContain('>Contents<');
   });
 
   it('writes a budget sheet with formulas, a frozen header and a print area', async () => {
@@ -233,5 +234,23 @@ describe('writing files', () => {
     const inkRun = /<a:r><a:rPr[^>]*><a:solidFill><a:srgbClr val="E6EDF3"\/><\/a:solidFill>[\s\S]*?<a:t>\u2022/;
     expect(xml).toMatch(inkRun);
     expect(xml).not.toContain('<a:buChar');
+  });
+
+  it('draws a report chart as a themed picture with a caption, not as a second table', async () => {
+    const report: DocumentModel = {
+      kind: 'report',
+      title: 'Spend',
+      theme: 'field',
+      pages: [{ title: 'Spend', blocks: [{ type: 'chart', kind: 'bar', title: 'Spend by quarter', categories: ['Q1', 'Q2'], series: [{ name: 'Spend', values: [3000, 4200] }] }] }],
+    };
+    const folder = await mkdtemp(path.join(dir, 'chart-report-'));
+    const result = await createDocument(report, folder, 'Spend');
+    expect(result.ok).toBe(true);
+    const parts = await entries(result.path!);
+    const doc = parts['word/document.xml'] ?? '';
+    expect(doc).toContain('<w:drawing>');
+    expect(doc).toContain('Figure: Spend by quarter');
+    expect(doc).not.toContain('<w:tbl>');
+    expect(Object.keys(parts).some((p) => p.startsWith('word/media/'))).toBe(true);
   });
 });

@@ -5,6 +5,7 @@
  */
 import {
   AlignmentType,
+  BorderStyle,
   Document,
   Footer,
   Header,
@@ -34,6 +35,9 @@ function para(text: string, theme: Theme, opts: { size?: number; bold?: boolean;
   });
 }
 
+/** Figures read right-aligned: units, signs, separators and percentages count as figures. */
+export const isFigure = (text: string): boolean => /^[-+(]?[$€£]?\d[\d,. ]*%?\)?$/.test(text.trim());
+
 function table(block: Extract<Block, { type: 'table' }>, theme: Theme): Table {
   const cell = (text: string, header: boolean) =>
     new TableCell({
@@ -41,12 +45,16 @@ function table(block: Extract<Block, { type: 'table' }>, theme: Theme): Table {
       margins: { top: 60, bottom: 60, left: 100, right: 100 },
       children: [
         new Paragraph({
+          alignment: !header && isFigure(text) ? AlignmentType.RIGHT : AlignmentType.LEFT,
           children: [new TextRun({ text, font: theme.fonts.body, size: (theme.scale.body - 2) * 2, bold: header, color: hex(header ? theme.colors.onAccent : theme.colors.ink) })],
         }),
       ],
     });
+  const rule = { style: BorderStyle.SINGLE, size: 4, color: hex(theme.colors.rule) };
+  const none = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
   return new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
+    borders: { top: rule, bottom: rule, left: none, right: none, insideHorizontal: rule, insideVertical: none },
     rows: [
       new TableRow({ tableHeader: true, children: block.header.map((h) => cell(h, true)) }),
       ...block.rows.map((row) => new TableRow({ children: row.map((c) => cell(String(c), false)) })),
@@ -75,12 +83,17 @@ function blockParagraphs(block: Block, theme: Theme, pictures: Map<string, Pictu
     case 'table':
       return [...(block.caption ? [para(block.caption, theme, { size: theme.scale.caption, italic: true, color: theme.colors.muted })] : []), table(block, theme), new Paragraph({ children: [] })];
     case 'chart': {
-      const head = ['', ...block.series.map((s) => s.name)];
-      const data = block.categories.map((c, i) => [c, ...block.series.map((s) => String(s.values[i]))]);
+      // Word has no native chart here: the chart is drawn in the theme as a picture, with a caption and alt text.
+      const picture = pictures.get(`chart:${block.title ?? ''}:${block.categories.join('|')}`);
+      if (!picture) return [];
+      const width = 6.2;
+      const fit = fitInside(picture.width, picture.height, width, 4.6);
       return [
-        para(`Chart: ${block.title ?? block.series.map((s) => s.name).join(', ')}`, theme, { size: theme.scale.caption, italic: true, color: theme.colors.muted }),
-        table({ type: 'table', header: head, rows: data }, theme),
-        new Paragraph({ children: [] }),
+        new Paragraph({
+          keepNext: true,
+          children: [new ImageRun({ type: 'png', data: picture.data, transformation: { width: Math.round(fit.w * 96), height: Math.round(fit.h * 96) }, altText: { name: block.title ?? 'Chart', description: `Chart: ${block.categories.join(', ')}`, title: block.title ?? 'Chart' } })],
+        }),
+        para(block.title ? `Figure: ${block.title}` : 'Figure', theme, { size: theme.scale.caption, italic: true, color: theme.colors.muted }),
       ];
     }
     case 'image': {
@@ -103,16 +116,18 @@ export async function writeReport(doc: DocumentModel, pictures: Map<string, Pict
   const pages = doc.pages ?? [];
   const children: (Paragraph | Table)[] = [];
   const headings = pages.filter((p) => p.title).map((p) => p.title as string);
+  // A contents list only from four pages: shorter reports go straight to the content.
 
   children.push(new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun({ text: doc.title })] }));
-  if (headings.length >= 3) {
+  const withContents = pages.length >= 4 && headings.length >= 3;
+  if (withContents) {
     children.push(new Paragraph({ heading: HeadingLevel.HEADING_2, children: [new TextRun({ text: 'Contents' })] }));
     headings.forEach((h, i) => children.push(para(`${i + 1}. ${h}`, theme)));
   }
   pages.forEach((page, i) => {
     // Each page starts on a new sheet through the heading, not through an empty paragraph with a break in it.
-    if (page.title) children.push(new Paragraph({ heading: HeadingLevel.HEADING_1, pageBreakBefore: i > 0 || headings.length >= 3, children: [new TextRun({ text: page.title })] }));
-    else if (i > 0 || headings.length >= 3) children.push(new Paragraph({ pageBreakBefore: true, children: [] }));
+    if (page.title) children.push(new Paragraph({ heading: HeadingLevel.HEADING_1, pageBreakBefore: i > 0 || withContents, children: [new TextRun({ text: page.title })] }));
+    else if (i > 0 || withContents) children.push(new Paragraph({ pageBreakBefore: true, children: [] }));
     for (const block of page.blocks) children.push(...blockParagraphs(block, theme, pictures));
   });
 
