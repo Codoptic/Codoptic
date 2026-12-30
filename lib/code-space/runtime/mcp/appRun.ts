@@ -113,9 +113,9 @@ export class AppRun {
     for (const id of ids) this.suggested.add(id);
   }
 
-  gateFor(name: string, autonomy: AutonomyLevel): AppGate {
+  gateFor(name: string, autonomy: AutonomyLevel, readOnlyMode = false): AppGate {
     const rule = this.rules.get(name);
-    return gateAppTool(rule, autonomy, Boolean(rule && this.signedOut().has(rule.server)));
+    return gateAppTool(rule, autonomy, Boolean(rule && this.signedOut().has(rule.server)), readOnlyMode);
   }
 
   /** Not listed, found or run: a tool the Plugins page blocks, or an app switched off for the agent. */

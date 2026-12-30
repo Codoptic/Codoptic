@@ -47,12 +47,20 @@ describe('gateAppTool: what an app tool may do without asking', () => {
     expect(gate.message).toContain('switched off for the coding agent');
   });
 
-  it('plan and ask modes run read tools only', () => {
-    expect(gateAppTool(rule({ answer: answer({ permission: 'ask', kind: 'read' }) }), 'suggest_only', NO_SIGN_IN).action).toBe('run');
-    const write = gateAppTool(rule({ answer: answer({ permission: 'allow', kind: 'write' }) }), 'suggest_only', NO_SIGN_IN);
-    expect(write.action).toBe('refuse');
-    expect(write.refused).toBe('mode');
-    expect(gateAppTool(rule({ answer: answer({ permission: 'allow', kind: 'delete' }) }), 'suggest_only', NO_SIGN_IN).action).toBe('refuse');
+  it('plan and ask modes only read: an allowed read runs, an ask read asks, and a change is refused', () => {
+    const inPlan = (over: Parameters<typeof answer>[0]) => gateAppTool(rule({ answer: answer(over) }), 'suggest_only', NO_SIGN_IN, true);
+    expect(inPlan({ permission: 'allow', kind: 'read' }).action).toBe('run');
+    expect(inPlan({ permission: 'ask', kind: 'read' }).action).toBe('ask');
+    expect(inPlan({ permission: 'allow', kind: 'write' })).toMatchObject({ action: 'refuse', refused: 'mode' });
+    expect(inPlan({ permission: 'allow', kind: 'delete' }).action).toBe('refuse');
+  });
+
+  it('a Code run that reviews each change asks before an app is changed, even when the page allows it', () => {
+    const inReview = (over: Parameters<typeof answer>[0]) => gateAppTool(rule({ answer: answer(over) }), 'suggest_only', NO_SIGN_IN);
+    expect(inReview({ permission: 'allow', kind: 'read' }).action).toBe('run');
+    expect(inReview({ permission: 'allow', kind: 'write' }).action).toBe('ask');
+    expect(inReview({ permission: 'allow', kind: 'delete', alwaysAsks: true }).action).toBe('ask_every_time');
+    expect(inReview({ permission: 'block', kind: 'write' }).action).toBe('refuse');
   });
 
   it('full access runs what it runs today, including delete and money tools', () => {
@@ -65,7 +73,7 @@ describe('gateAppTool: what an app tool may do without asking', () => {
 
   it('a helper keeps the same rule: its own autonomy is what counts, so it is never wider', () => {
     // A helper runs at suggest_only when its parent is in Plan: only reads run, whatever the app allows.
-    expect(gateAppTool(rule({ answer: answer({ permission: 'allow', kind: 'write' }) }), 'suggest_only', NO_SIGN_IN).action).toBe('refuse');
+    expect(gateAppTool(rule({ answer: answer({ permission: 'allow', kind: 'write' }) }), 'suggest_only', NO_SIGN_IN, true).action).toBe('refuse');
   });
 
   it('an app whose sign-in ended is refused without another call, and the refusal says not to retry', () => {

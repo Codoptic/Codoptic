@@ -111,13 +111,26 @@ describe('a project server keeps today\'s rule', () => {
   });
 });
 
-describe('plan mode runs only reads', () => {
-  it('refuses a write app tool in plan mode', async () => {
+describe('a tool that changes an app, when the run does not change things by itself', () => {
+  const writeRule: AppToolRule = { ...allowRule, tool: 'drop_project', answer: { permission: 'allow', alwaysAsks: false, kind: 'write', known: true } };
+
+  it('is refused in plan mode, with no card', async () => {
     const park = vi.spyOn(ToolExecutor.prototype, 'parkApproval');
-    const writeRule: AppToolRule = { ...allowRule, tool: 'drop_project', answer: { permission: 'allow', alwaysAsks: false, kind: 'write', known: true } };
-    const result = await new ToolExecutor().execute(call(DELETE), ctxWith({ autonomy: 'suggest_only', rules: [writeRule] }));
+    const { invoke, mcp } = fakeMcp();
+    const result = await new ToolExecutor().execute(call(DELETE), { ...ctxWith({ autonomy: 'suggest_only', rules: [writeRule], mcp }), permissionMode: 'plan' });
+    expect(result.isError).toBe(true);
     expect(park).not.toHaveBeenCalled();
-    expect(result.refused).toBe('mode');
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('asks first in a Code run that reviews each change', async () => {
+    const park = vi.spyOn(ToolExecutor.prototype, 'parkApproval').mockResolvedValue({ content: 'waiting for you', isError: true });
+    const { invoke, mcp } = fakeMcp();
+    const result = await new ToolExecutor().execute(call(DELETE), ctxWith({ autonomy: 'suggest_only', rules: [writeRule], mcp }));
+    expect(park).toHaveBeenCalledTimes(1);
+    expect(result.content).toBe('waiting for you');
+    expect(invoke).not.toHaveBeenCalled();
+    park.mockRestore();
   });
 });
 
@@ -147,8 +160,8 @@ describe('an expired sign-in', () => {
 describe('a helper never gets a wider rule than its own autonomy', () => {
   it('refuses a write app tool for a helper at suggest_only, even when the app allows it', async () => {
     const writeRule: AppToolRule = { ...allowRule, tool: 'drop_project', answer: { permission: 'allow', alwaysAsks: false, kind: 'write', known: true } };
-    const result = await new ToolExecutor().execute(call(DELETE), ctxWith({ autonomy: 'suggest_only', rules: [writeRule] }));
-    expect(result.isError).toBe(true);
+    const result = await new ToolExecutor().execute(call(DELETE), { ...ctxWith({ autonomy: 'suggest_only', rules: [writeRule] }), isSubagent: true });
+    expect(result.refused).toBe('mode');
   });
 });
 

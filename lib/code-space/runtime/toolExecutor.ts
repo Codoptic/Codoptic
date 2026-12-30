@@ -678,13 +678,13 @@ export class ToolExecutor implements ToolHost {
               });
             }
             // An app on the person's list: the Plugins page's answer decides (mcp/appRun.ts). Any other server keeps the rule below.
-            const app = ctx.appRun?.gateFor(call.name, ctx.autonomy);
+            const app = ctx.appRun?.gateFor(call.name, ctx.autonomy, ctx.permissionMode === 'plan' || ctx.permissionMode === 'ask' || ctx.isSubagent === true);
             if (app && app.action !== 'today') {
               if (app.action === 'refuse')
                 return { refused: app.refused ?? 'needs_approval', content: app.message ?? app.reason, isError: true, recoverable: app.recoverable ?? false };
               // Asked every time: no remembered rule lifts it, and it offers no "always allow" (parkApproval skips both).
-              if (app.action === 'ask_every_time') {
-                const parked = await this.parkApproval(call, ctx, call.name, app.reason, { everyTime: true });
+              if (app.action !== 'run') {
+                const parked = await this.parkApproval(call, ctx, call.name, app.reason, app.action === 'ask_every_time' ? { everyTime: true } : undefined);
                 if (parked) return parked;
               }
               return signInAfterCall(ctx, call.name, await invokeMcp(this, call, ctx));

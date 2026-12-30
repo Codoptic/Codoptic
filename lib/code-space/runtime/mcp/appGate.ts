@@ -37,9 +37,9 @@ const TODAY: AppGate = { action: 'today', reason: 'Approval as set for this run.
 
 /**
  * The permission of one app tool for this call. Pure: the caller passes the answer it read at the start of the run and the
- * run's autonomy. A helper passes its own autonomy, which is never wider than its parent's, so it gets the same rule or less.
+ * run's autonomy; readOnlyMode is true in Plan and Ask, and for a helper that only reads. A helper passes its own autonomy, which is never wider than its parent's, so it gets the same rule or less.
  */
-export function gateAppTool(rule: AppToolRule | undefined, autonomy: AutonomyLevel, signedOut: boolean): AppGate {
+export function gateAppTool(rule: AppToolRule | undefined, autonomy: AutonomyLevel, signedOut: boolean, readOnlyMode = false): AppGate {
   if (!rule) return TODAY;
   const name = `mcp__${rule.server}__${rule.tool}`;
   if (signedOut) {
@@ -69,16 +69,19 @@ export function gateAppTool(rule: AppToolRule | undefined, autonomy: AutonomyLev
       recoverable: false,
     };
   }
-  // Plan and Ask only read: a read tool runs, anything that changes or deletes is refused for the mode.
+  // Review each change: an allowed read runs, and everything else is put to the person first. Plan and Ask only read.
   if (autonomy === 'suggest_only') {
-    if (answer.kind === 'read') return { action: 'run', reason: 'Plan and Ask modes allow reading.' };
-    return {
-      action: 'refuse',
-      reason: 'Plan and Ask modes allow only reading.',
-      refused: 'mode',
-      message: `${name} changes things, and Plan and Ask modes allow only reading. Do not retry it here.`,
-      recoverable: false,
-    };
+    if (answer.kind === 'read') return answer.permission === 'allow' && answer.known ? { action: 'run', reason: 'Allowed on the Plugins page.' } : { action: 'ask', reason: 'The Plugins page asks before this app is read.' };
+    if (readOnlyMode) {
+      return {
+        action: 'refuse',
+        reason: 'Plan and Ask modes allow only reading.',
+        refused: 'mode',
+        message: `${name} changes things, and Plan and Ask modes allow only reading. Do not retry it here.`,
+        recoverable: false,
+      };
+    }
+    return answer.alwaysAsks ? { action: 'ask_every_time', reason: 'This tool always asks: it deletes for good or moves money.' } : { action: 'ask', reason: 'You review each change, so this asks first.' };
   }
   // Full access runs what it runs today: the owner's own choice, so nothing asks.
   if (autonomy === 'full_access_local') return { action: 'run', reason: 'Full access runs this without asking.' };
