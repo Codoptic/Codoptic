@@ -139,6 +139,8 @@ export interface ChartData {
   labels: string[];
   values: number[];
   unit?: string;
+  /** Optional extra series for a line chart, each the same length as labels. Two or more get a legend. */
+  series?: Array<{ name: string; values: number[] }>;
 }
 export interface TableData {
   columns: string[];
