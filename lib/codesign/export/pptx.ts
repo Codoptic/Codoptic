@@ -105,6 +105,35 @@ function textLinesOf(el: DesignElement): string {
     .join('\n');
 }
 
+/**
+ * Letters that need an East Asian face: Kana, Han and the CJK marks, then Hangul. Each is given a face that ships with Windows Office
+ * (Yu Gothic for Japanese and Chinese, Malgun Gothic for Korean). Yu Gothic is used rather than Hiragino Sans because one face name is
+ * written per run, and Office on Windows has Yu Gothic; a Mac falls back to its own Japanese face.
+ */
+const EAST_ASIAN = /([\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]+|[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]+)/;
+const EAST_ASIAN_FACE = (run: string): string => (/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/.test(run) ? 'Malgun Gothic' : 'Yu Gothic');
+
+/**
+ * The words of a line as runs, so each run of East Asian letters has its own face and the Latin words keep the design's face. Undefined
+ * when the text has no such letters, so the words are written as one run as before. Each line ends with a break.
+ */
+export function eastAsianRuns(text: string, family: string | undefined): PptxGenJS.TextProps[] | undefined {
+  if (!EAST_ASIAN.test(text)) return undefined;
+  const runs: PptxGenJS.TextProps[] = [];
+  const lines = text.split('\n');
+  lines.forEach((line, li) => {
+    const parts = line.split(EAST_ASIAN).filter((part) => part.length > 0);
+    parts.forEach((part, pi) => {
+      const last = pi === parts.length - 1;
+      const east = EAST_ASIAN.test(part) && part.match(EAST_ASIAN)?.[0] === part;
+      const fontFace = east ? EAST_ASIAN_FACE(part) : family;
+      runs.push({ text: part, options: { fontFace, ...(last && li < lines.length - 1 ? { breakLine: true } : {}) } });
+    });
+    if (parts.length === 0 && li < lines.length - 1) runs.push({ text: '', options: { breakLine: true } });
+  });
+  return runs;
+}
+
 /** The words inside an element, in order. */
 function wordsOf(el: DesignElement): string {
   return el.children.map((c) => (isElement(c) ? wordsOf(c) : c.text)).join('');
@@ -159,7 +188,7 @@ function writeNativeTable(slide: PptxGenJS.Slide, table: DesignElement, measured
       const colour = (box?.colour ? parseColour(box.colour) : undefined) ?? resolveColour(cell.style.color, design.tokens) ?? [0, 0, 0];
       const rule = ruleOf(cell, design);
       return {
-        text: wordsOf(cell),
+        text: eastAsianRuns(wordsOf(cell), firstFamily(box?.font ?? cell.style['font-family'])) ?? wordsOf(cell),
         options: {
           bold: header,
           color: toHex(colour).slice(1),
@@ -245,7 +274,9 @@ async function placeElement(a: PlaceArgs): Promise<void> {
     // A one-line box gets a little room and no wrapping, so a wider fallback font keeps its line instead of breaking it.
     const single = box.lines === 1;
     const grown = single ? growWidth(pos, alignOf(te)) : widenBy(pos, 0.03, alignOf(te));
-    slide.addText(te.style['text-transform'] === 'uppercase' ? text.toUpperCase() : text, {
+    const words = te.style['text-transform'] === 'uppercase' ? text.toUpperCase() : text;
+    const runs = eastAsianRuns(words, family);
+    slide.addText(runs ?? words, {
       ...grown,
       fontFace: family,
       fontSize: Math.round(size * PT_PER_PX * 10) / 10,
