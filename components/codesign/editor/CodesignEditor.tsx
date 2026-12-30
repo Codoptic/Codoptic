@@ -238,7 +238,7 @@ export function CodesignEditor({ id }: { id: string }) {
             <button type="button" onClick={addPage} className={BUTTON} aria-label="Add a page">+</button>
           </Tooltip>
         </nav>
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
           <Tooltip text="Take back" shortcut="⌘Z">
             <button type="button" onClick={undo} aria-label="Take back" className={BUTTON}><Undo2 size={16} strokeWidth={1.8} aria-hidden /></button>
           </Tooltip>
