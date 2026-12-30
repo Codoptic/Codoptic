@@ -97,17 +97,17 @@ function DocumentCard({ file, page, onUse }: { file: TicFile; page?: TicFile; on
         // eslint-disable-next-line @next/next/no-img-element -- the first-page picture, served by Tic's own route
         <img src={ticFileUrl(page)} alt={`First page of ${file.name}`} className="max-h-60 w-full rounded-t-lg object-contain" />
       )}
-      <div className="flex items-center gap-3 px-3 py-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
         <FileText size={22} aria-hidden className="shrink-0 text-ink-400" />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-40">
           <p className="truncate text-[13px] text-ink-100">{file.name}</p>
           <p className="text-[12px] text-ink-400">{[kindOf(file.mime, file.name), size].filter(Boolean).join(', ')}</p>
         </div>
         {!phone && (
-          <button type="button" onClick={open} className="inline-flex items-center gap-1 rounded px-2 py-1 text-[12px] hover:bg-raised"><ExternalLink size={13} aria-hidden />Open</button>
+          <button type="button" onClick={open} className="inline-flex items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-[12px] hover:bg-raised"><ExternalLink size={13} aria-hidden />Open</button>
         )}
-        {onUse && <button type="button" onClick={() => onUse(file)} className="rounded px-2 py-1 text-[12px] hover:bg-raised">Use in a message</button>}
-        <a href={url} download={file.name} className="inline-flex items-center gap-1 rounded px-2 py-1 text-[12px] hover:bg-raised"><Download size={13} aria-hidden />Save</a>
+        {onUse && <button type="button" onClick={() => onUse(file)} className="whitespace-nowrap rounded px-2 py-1 text-[12px] hover:bg-raised">Use in a message</button>}
+        <a href={url} download={file.name} className="inline-flex items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-[12px] hover:bg-raised"><Download size={13} aria-hidden />Save</a>
       </div>
       {note && <p role="status" className="px-3 pb-2 text-[12px] text-ink-400">{note}</p>}
     </div>
