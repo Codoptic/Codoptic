@@ -17,7 +17,7 @@ export interface ChangeEntry {
   /** The event's id now (for an add) or the id it had (for a removal). */
   eventId: string;
   /** For a removal: the copy taken before it was removed. */
-  copy?: Record<string, string>;
+  copy?: Record<string, unknown>;
   /** For an add: how the event looked when Tic added it. */
   fingerprint?: string;
   /** Guests were invited by this change: their notice cannot be taken back. */

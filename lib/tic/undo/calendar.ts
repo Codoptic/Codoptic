@@ -54,7 +54,8 @@ export function withCalendarUndo(ticId: string, tools: TicTool[], deps: Calendar
           const outcome = await tool.run(input, context);
           if (outcome.failed || !copy) return outcome;
           await recordChange(ticId, { kind: 'calendar_removed', eventId: id, copy: { ...copy }, invited: false, at: now(), label: copy.title || 'event' });
-          return { ...outcome, text: `${outcome.text} Reply Undo to add it back for ${CHANGE_UNDO_DAYS} days; it gets a new id.` };
+          const repeat = copy.recurring ? ' It repeated: every repeat is gone, and Tic cannot bring them back.' : '';
+          return { ...outcome, text: `${outcome.text}${repeat} Reply Undo to add it back for ${CHANGE_UNDO_DAYS} days; it gets a new id.` };
         },
       };
     }
@@ -97,10 +98,19 @@ export function withCalendarUndo(ticId: string, tools: TicTool[], deps: Calendar
       const addBack = byNameOf(tools, 'calendar_add');
       if (!addBack || !change.copy) return { text: 'Calendar adding is not connected.', failed: true, private: true };
       const copy = change.copy;
-      const outcome = await addBack.run({ title: copy.title, start: copy.start, end: copy.end, location: copy.location, notes: copy.notes, invitees: [] }, context);
+      const text = (key: string) => String(copy[key] ?? '');
+      const calendar = text('calendar');
+      const outcome = await addBack.run({ title: text('title'), start: text('start'), end: text('end'), location: text('location'), notes: text('notes'), invitees: [], calendar }, context);
       if (outcome.failed) return outcome;
       await setChangeState(ticId, change.id, 'undone');
-      return { text: `Added “${copy.title}” back to the calendar. It has a new id.`, private: true };
+      // Plainly, what does not come back: guests are not re-invited, alerts are not kept, and repeats are not rebuilt.
+      const guests = Array.isArray(copy.attendees) ? (copy.attendees as string[]) : [];
+      const lost = [
+        guests.length ? `the guests (${guests.join(', ')}), who are not invited again` : '',
+        'the alerts',
+        copy.recurring ? 'the repeats, so only this one date is back' : '',
+      ].filter(Boolean);
+      return { text: `Added “${text('title')}” back to your ${calendar || 'default'} calendar. It has a new id. Not put back: ${lost.join('; ')}.`, private: true };
     },
   };
 

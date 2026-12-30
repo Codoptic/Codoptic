@@ -43,6 +43,7 @@ const schemas = {
     location: z.string().trim().max(300).optional(),
     notes: z.string().max(5000).optional(),
     invitees: z.array(address).max(50).optional(),
+    calendar: line(200).optional(),
   }).strict().refine((v) => Date.parse(v.end) > Date.parse(v.start), { message: 'The end must be after the start.', path: ['end'] }),
   id: z.object({ id: line(500) }).strict(),
   reminderAdd: z.object({ title: line(300), due: iso.optional(), notes: z.string().max(5000).optional() }).strict(),
@@ -74,8 +75,10 @@ const SCRIPTS = {
   const props = {summary: a.title, startDate: new Date(a.start), endDate: new Date(a.end)};
   if (a.location) props.location = a.location;
   if (a.notes) props.description = a.notes;
+  const target = a.calendar ? cal.calendars.byName(a.calendar) : cal.defaultCalendar();
+  if (a.calendar && !target.exists()) return JSON.stringify({error: 'no-calendar'});
   const ev = cal.Event(props);
-  cal.defaultCalendar().events.push(ev);
+  target.events.push(ev);
   const result = {id: ev.uid(), invitesAdded: true};
   try {
     for (const email of a.invitees || []) ev.attendees.push(cal.Attendee({emailAddress: email}));
@@ -89,7 +92,12 @@ const SCRIPTS = {
   const a = JSON.parse(argv[0]);
   for (const c of Application('Calendar').calendars()) {
     const found = c.events.whose({uid: a.id})();
-    if (found.length) return JSON.stringify({id: a.id, title: found[0].summary() || '', start: found[0].startDate().toISOString(), end: found[0].endDate().toISOString(), location: found[0].location() || '', notes: (found[0].description() || '').slice(0, 5000), calendar: c.name()});
+    if (found.length) {
+      let guests = [];
+      try { guests = found[0].attendees().map(function (x) { return x.emailAddress(); }); } catch (error) { guests = []; }
+      let repeats = false;
+      try { repeats = !!found[0].recurrence(); } catch (error) { repeats = false; }
+      return JSON.stringify({id: a.id, title: found[0].summary() || '', start: found[0].startDate().toISOString(), end: found[0].endDate().toISOString(), location: found[0].location() || '', notes: (found[0].description() || '').slice(0, 5000), calendar: c.name(), attendees: guests, recurring: repeats});
   }
   return JSON.stringify({});
 }`,
@@ -230,13 +238,17 @@ export interface CalendarSnapshot {
   location: string;
   notes: string;
   calendar: string;
+  /** Guests' addresses, as the event had them. They are not put back by an undo. */
+  attendees: string[];
+  /** Whether the event repeats. Deleting it removes every repeat. */
+  recurring: boolean;
 }
 
 /** The event as it is in Calendar now, or undefined when no event has that id. */
 export async function calendarSnapshot(id: string, runner: JxaRunner = runOsascript): Promise<CalendarSnapshot | undefined> {
   const found = (await callApp(runner, SCRIPTS.calendarFind, { id })) as Partial<CalendarSnapshot>;
   if (!found.title && !found.start) return undefined;
-  return { id, title: found.title ?? '', start: found.start ?? '', end: found.end ?? '', location: found.location ?? '', notes: found.notes ?? '', calendar: found.calendar ?? '' };
+  return { id, title: found.title ?? '', start: found.start ?? '', end: found.end ?? '', location: found.location ?? '', notes: found.notes ?? '', calendar: found.calendar ?? '', attendees: found.attendees ?? [], recurring: found.recurring === true };
 }
 
 /** A reminder as it is now, completed or not, or undefined when no reminder has that id. */
@@ -360,7 +372,8 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
       },
       app: 'Calendar',
       async run(data, run, ctx) {
-        const result = (await callApp(run, SCRIPTS.calendarAdd, data, ctx.signal)) as { id: string; invitesAdded: boolean };
+        const result = (await callApp(run, SCRIPTS.calendarAdd, data, ctx.signal)) as { id?: string; invitesAdded?: boolean; error?: string };
+        if (result.error === 'no-calendar') return { text: `The calendar “${data.calendar ?? ''}” is not there any more, so the event was not added.`, failed: true, private: true };
         const invites = data.invitees?.length ? (result.invitesAdded ? ' Invitations were sent.' : ' The event is saved, but the invitations could not be added.') : '';
         return { text: `Added “${data.title}” to the calendar (id ${result.id}).${invites}`, private: true };
       },
@@ -373,8 +386,10 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
       schema: schemas.id,
       describe: (data) => ({ kind: 'delete', preview: data ? `Delete calendar event ${data.id}. It cannot be undone by Tic.` : undefined }),
       async detail(data, run) {
-        const found = (await callApp(run, SCRIPTS.calendarFind, data)) as { title?: string; start?: string; calendar?: string };
-        return found.start ? `Delete “${found.title}”, ${local(found.start)}, from your ${found.calendar} calendar. Tic cannot bring it back.` : undefined;
+        const found = (await callApp(run, SCRIPTS.calendarFind, data)) as { title?: string; start?: string; calendar?: string; recurring?: boolean };
+        if (!found.start) return undefined;
+        const repeat = found.recurring ? ' It repeats: deleting it removes every repeat, and Tic cannot bring the repeats back.' : '';
+        return `Delete “${found.title}”, ${local(found.start)}, from your ${found.calendar} calendar.${repeat} Tic cannot bring it back.`;
       },
       app: 'Calendar',
       async run(data, run, ctx) {

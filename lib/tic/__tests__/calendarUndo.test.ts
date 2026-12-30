@@ -10,7 +10,7 @@ import type { TicTool, ToolContext } from '../tool';
 const TIC = 'tic_undo01';
 const ctx: ToolContext = { ticId: TIC, via: 'phone' };
 const dirs: string[] = [];
-let events: Map<string, Record<string, string>>;
+let events: Map<string, Record<string, unknown>>;
 let counter: number;
 let base: TicTool[];
 let tools: TicTool[];
@@ -20,9 +20,10 @@ let clock: number;
 const fakeCalendar: JxaRunner = async (script, args) => {
   const input = JSON.parse(args[0] ?? '{}') as Record<string, string>;
   if (script.includes('cal.Event(props)')) {
+    if (input.calendar === 'Gone') return JSON.stringify({ error: 'no-calendar' });
     counter += 1;
     const id = `EV${counter}`;
-    events.set(id, { title: input.title ?? '', start: input.start ?? '', end: input.end ?? '', location: input.location ?? '', notes: input.notes ?? '', calendar: 'Work' });
+    events.set(id, { title: input.title ?? '', start: input.start ?? '', end: input.end ?? '', location: input.location ?? '', notes: input.notes ?? '', calendar: input.calendar || 'Work' });
     return JSON.stringify({ id, invitesAdded: true });
   }
   if (script.includes("Application('Calendar').delete(found[0])")) {
@@ -32,8 +33,9 @@ const fakeCalendar: JxaRunner = async (script, args) => {
     return JSON.stringify({ deleted: true, title: found.title });
   }
   const found = events.get(input.id ?? '');
-  return JSON.stringify(found ? { ...found } : {});
+  return JSON.stringify(found ? { id: input.id, ...found } : {});
 };
+
 
 const tool = (name: string) => tools.find((item) => item.spec.name === name)!;
 
@@ -47,7 +49,7 @@ beforeEach(async () => {
   base = appleTools(true, fakeCalendar);
   tools = withCalendarUndo(TIC, base, { snapshot: async (id) => {
     const found = events.get(id);
-    return found ? { id, title: found.title ?? '', start: found.start ?? '', end: found.end ?? '', location: found.location ?? '', notes: found.notes ?? '', calendar: found.calendar ?? '' } : undefined;
+    return found ? { id, title: String(found.title ?? ''), start: String(found.start ?? ''), end: String(found.end ?? ''), location: String(found.location ?? ''), notes: String(found.notes ?? ''), calendar: String(found.calendar ?? ''), attendees: (found.attendees as string[] | undefined) ?? [], recurring: found.recurring === true } : undefined;
   }, now: () => clock });
 });
 afterEach(async () => {
@@ -118,5 +120,41 @@ describe('calendar undo', () => {
     expect(names).toContain('calendar_undo');
     const reminderDone = tools.find((item) => item.spec.name === 'reminder_done')!;
     expect(reminderDone.spec.description).not.toMatch(/undo/i);
+  });
+});
+
+describe('putting a removed event back, and what cannot come back', () => {
+  it('puts it back in its own calendar, and says what did not come back', async () => {
+    await addEvent({ title: 'Family dinner', calendar: undefined });
+    events.set('EV1', { ...events.get('EV1')!, calendar: 'Family', attendees: ['sam@example.com'], recurring: false });
+    await tools.find((item) => item.spec.name === 'calendar_delete')!.run({ id: 'EV1' }, ctx);
+    expect(events.size).toBe(0);
+    const back = await tool('calendar_undo').run({}, ctx);
+    expect(back.failed).toBeFalsy();
+    const [restored] = [...events.values()];
+    expect(restored).toMatchObject({ title: 'Family dinner', calendar: 'Family' });
+    expect(back.text).toMatch(/back to your Family calendar/);
+    expect(back.text).toMatch(/Not put back: the guests \(sam@example\.com\), who are not invited again; the alerts/);
+  });
+
+  it('says plainly when the calendar is gone, and leaves the change open', async () => {
+    await addEvent();
+    events.set('EV1', { ...events.get('EV1')!, calendar: 'Gone' });
+    await tools.find((item) => item.spec.name === 'calendar_delete')!.run({ id: 'EV1' }, ctx);
+    // The calendar named in the copy is no longer there, so nothing is added to another one.
+    const result = await tool('calendar_undo').run({}, ctx);
+    expect(result.failed).toBe(true);
+    expect(result.text).toMatch(/is not there any more, so the event was not added/);
+    expect(events.size).toBe(0);
+  });
+
+  it('warns before removing a repeating event, and says the repeats cannot come back', async () => {
+    await addEvent();
+    events.set('EV1', { ...events.get('EV1')!, recurring: true });
+    const deleteTool = tools.find((item) => item.spec.name === 'calendar_delete')!;
+    const detail = await deleteTool.detail!({ id: 'EV1' });
+    expect(detail).toMatch(/It repeats: deleting it removes every repeat, and Tic cannot bring the repeats back/);
+    const done = await deleteTool.run({ id: 'EV1' }, ctx);
+    expect(done.text).toMatch(/every repeat is gone/);
   });
 });
