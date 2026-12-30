@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { IconButton } from '@/components/ui';
 import { Face, type FaceLook, type FaceState } from './Face';
 import { echoes, heardWords, initialTurn, speakable, turnReducer } from './voiceTurn';
+import { addLevel, looksSteady, newLevelStats, type LevelStats } from '@/lib/speech/steadySound';
 
 export interface VoiceModeProps {
   /** Turns the recording into words: the existing cloud transcription. */
@@ -70,6 +71,8 @@ interface Mic {
   measured: boolean;
   /** Opened because the person seemed to speak over Tic. */
   afterInterrupt: boolean;
+  /** How steady the loud sound was, to tell a tone or hum from speech before anything is sent. */
+  levels: LevelStats;
 }
 
 function speechVoice(): SpeechSynthesis | null {
@@ -164,7 +167,15 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
     dispatch({ type: 'false-alarm' });
   }, []);
 
-  const transcribeNow = useCallback(async (recording: Blob) => {
+  /** Nothing to send: the sound was not speech. Listens again quietly, or counts as a false alarm when Tic was being spoken over. */
+  const heardNoSpeech = useCallback(() => {
+    if (spokenOver.current !== null) return falseAlarm();
+    dispatch({ type: 'quiet' });
+  }, [falseAlarm]);
+
+  const transcribeNow = useCallback(async (recording: Blob, steady: boolean) => {
+    // A steady tone or hum is never sent to the model: it is not speech.
+    if (steady) return heardNoSpeech();
     const controller = new AbortController();
     transcribing.current = controller;
     try {
@@ -177,6 +188,8 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
         return;
       }
       if (!data.ok || typeof data.text !== 'string') throw new Error('not transcribed');
+      // Empty text means the model, after its own confidence check, heard no speech: listen again quietly.
+      if (data.text.trim() === '') return heardNoSpeech();
       const words = heardWords(data.text);
       const said = spokenOver.current;
       if (said !== null && (!words || echoes(words, said))) return falseAlarm();
@@ -187,7 +200,7 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
       setSpeechProblem(true);
       dispatch({ type: 'transcribe-failed', note: 'Those words could not be read. Try again.' });
     }
-  }, [falseAlarm]);
+  }, [falseAlarm, heardNoSpeech]);
 
   /** The turn is over: the recording is kept, the microphone is closed, and the words are read. */
   const endTurn = useCallback((current: Mic) => {
@@ -206,7 +219,8 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
       current.recorder.stop();
     });
     dispatch({ type: 'pause' });
-    void finished.then((recording) => transcribeNow(recording));
+    const steady = looksSteady(current.levels);
+    void finished.then((recording) => transcribeNow(recording, steady));
   }, [transcribeNow]);
 
   const openMic = useCallback(async () => {
@@ -232,7 +246,7 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
       return;
     }
     const now = Date.now();
-    const current: Mic = { stream, recorder, ctx: null, timer: null, chunks: [], type: recorder.mimeType || type || 'audio/webm', startedAt: now, lastLoud: now, heard: false, measured: false, afterInterrupt: spokenOver.current !== null };
+    const current: Mic = { stream, recorder, ctx: null, timer: null, chunks: [], type: recorder.mimeType || type || 'audio/webm', startedAt: now, lastLoud: now, heard: false, measured: false, afterInterrupt: spokenOver.current !== null, levels: newLevelStats() };
     recorder.ondataavailable = (event) => {
       if (event.data.size > 0) current.chunks.push(event.data);
     };
@@ -256,6 +270,7 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
         if (loud > SPEECH_LEVEL) {
           current.heard = true;
           current.lastLoud = at;
+          addLevel(current.levels, loud, at);
           dispatch({ type: 'speech' });
         }
         if (current.afterInterrupt && !current.heard && at - current.startedAt >= FALSE_ALARM_MS) return falseAlarm();
