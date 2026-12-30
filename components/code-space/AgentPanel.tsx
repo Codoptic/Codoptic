@@ -217,6 +217,9 @@ interface AgentPanelProps {
   projectRootPath?: string;
   /** Folder and branch switching under the message box. */
   projectBar?: Omit<ProjectBarProps, 'locked'>;
+  /** Folders opened lately, with the conversation each was left on. Shown on the start screen when no folder is open. */
+  startFolders?: ReadonlyArray<{ path: string; name: string; conversation?: string }>;
+  onOpenStartFolder?: (path: string) => void;
 }
 
 /**
@@ -618,6 +621,8 @@ export function AgentPanel({
   filePaths = [],
   projectRootPath,
   projectBar,
+  startFolders = [],
+  onOpenStartFolder,
 }: AgentPanelProps) {
   // The other agents are asked only once the agent list is opened or one is chosen, so a plain conversation starts no program.
   const [agentsWanted, setAgentsWanted] = useState(false);
@@ -1507,9 +1512,22 @@ export function AgentPanel({
               {!projectRootPath && projectBar && (
                 <div className="mt-5">
                   <Button icon={FolderInput} tone="go" filled onClick={projectBar.onOpenFolder}>Open a folder</Button>
-                  {projectBar.projects.length > 0 && (
+                  {startFolders.length > 0 && onOpenStartFolder && (
+                    <ul aria-label="Recent folders" className="mt-4 max-w-md">
+                      {startFolders.slice(0, 8).map((folder) => (
+                        <li key={folder.path}>
+                          <button type="button" onClick={() => onOpenStartFolder(folder.path)} title={folder.path} className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-2 text-left hover:bg-ink-800">
+                            <Folder size={18} aria-hidden className="shrink-0 text-accent-warm" />
+                            <span className="shrink-0 text-ink-100">{folder.name}</span>
+                            <span className="min-w-0 truncate text-[13px] text-ink-400">{folder.conversation ? `Last: ${folder.conversation}` : 'No conversation yet'}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {projectBar.projects.filter((project) => !startFolders.some((folder) => folder.path === project.rootPath)).length > 0 && (
                     <ul aria-label="Your projects" className="mt-4 max-w-md">
-                      {projectBar.projects.slice(0, 5).map((project) => (
+                      {projectBar.projects.filter((project) => !startFolders.some((folder) => folder.path === project.rootPath)).slice(0, 5).map((project) => (
                         <li key={project.id}>
                           <button type="button" onClick={() => projectBar.onSelectProject(project.id)} className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-2 text-left hover:bg-ink-800">
                             <Folder size={18} aria-hidden className="shrink-0 text-accent-warm" />

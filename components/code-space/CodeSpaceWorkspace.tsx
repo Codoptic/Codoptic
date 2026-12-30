@@ -74,6 +74,9 @@ import { ChangesPane, fileChanges } from './ChangesPane';
 import { KeybindingsDialog } from './CommandDialogs';
 import { useShortcutSheet } from './useShortcutSheet';
 import { matchesShortcut } from '@/lib/code-space/client/shortcuts';
+import { browserStore, folderName } from '@/lib/code-space/client/recentFolders';
+import { lastConversationOf, rememberConversation } from '@/lib/code-space/client/lastConversation';
+import { projectIdForRoot } from '@/lib/code-space/core';
 import { DetailsPane } from './DetailsPane';
 import { TasksPane } from './TasksPane';
 import { useTasks } from './useTasks';
@@ -264,6 +267,11 @@ export function CodeSpaceWorkspace() {
     setError,
   });
   const folderBrowser = useFolderBrowser({ localPath, openLocalProject: projectActions.openLocalProject, request, setError });
+  // The start screen's recent folders, each with the conversation it was left on.
+  const startFolders = folderBrowser.recent.map((folder) => {
+    const id = lastConversationOf(projectIdForRoot(folder.path), sessions, browserStore());
+    return { path: folder.path, name: folderName(folder.path), conversation: sessions.find((session) => session.id === id)?.title };
+  });
   const shortcuts = useShortcutSheet();
 
   // Motivation vs Logic: The @ mention picker needs every project file/folder available, not
@@ -414,6 +422,13 @@ export function CodeSpaceWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSessionId, split, sessions, sessionsHydrated]);
 
+  // Each folder remembers the conversation open in it.
+  const activeSessionKey = activeSession?.id ?? null;
+  useEffect(() => {
+    if (activeSessionKey && activeProjectId) rememberConversation(activeProjectId, activeSessionKey, browserStore());
+  }, [activeSessionKey, activeProjectId]);
+
+
   // ---- preferences + hydration ------------------------------------------------------------------
 
   useEffect(() => {
@@ -490,6 +505,22 @@ export function CodeSpaceWorkspace() {
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Opening a folder returns to the conversation left open there, or the newest one, rather than an empty start screen.
+  // It runs once per folder, so a conversation the person starts afterwards is not undone.
+  const settledFolder = useRef<string | null>(null);
+  useEffect(() => {
+    if (!sessionsHydrated || !preferencesRead) return;
+    if (!activeProjectId) {
+      settledFolder.current = null;
+      return;
+    }
+    if (settledFolder.current === activeProjectId) return;
+    settledFolder.current = activeProjectId;
+    if (activeSessionKey && sessions.some((session) => session.id === activeSessionKey && session.projectId === activeProjectId)) return;
+    setActiveSessionId(lastConversationOf(activeProjectId, sessions, browserStore()));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeProjectId, sessionsHydrated, preferencesRead]);
 
   const changeCount = useMemo(() => fileChanges(pendingDiffs, agentChangesets).length, [pendingDiffs, agentChangesets]);
   const rightVisible = rightChoice ?? (!narrow && (changeCount > 0 || activeTab !== null));
@@ -1083,6 +1114,8 @@ export function CodeSpaceWorkspace() {
           projectKnowledgeGraph={borrowed ? null : activeProjectKnowledgeGraph}
           activeProjectName={paneProject?.name}
           projectRootPath={paneProject?.rootPath ?? undefined}
+          startFolders={startFolders}
+          onOpenStartFolder={(path) => void folderBrowser.openRecent(path)}
           projectBar={{ projects, activeProject: paneProject, onSelectProject: paneActive ? setActiveProjectId : () => undefined, onOpenFolder: folderBrowser.openBrowser, onBranchSwitched: () => void afterBranchSwitch(), ownCopy: activeProject?.git ? { on: ownCopyOn, onChange: setOwnCopy, from: copyFrom, onFromChange: setCopyFromDraft } : undefined }}
           isRunning={paneActive ? agentRunning : agentRun.isRunningFor(paneSession?.id)}
           reattached={paneActive ? sessionReattached : !!paneSession && agentRun.reattachedSessionIds.includes(paneSession.id)}
