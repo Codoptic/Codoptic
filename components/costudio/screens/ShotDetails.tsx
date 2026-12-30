@@ -1,0 +1,155 @@
+'use client';
+
+import { ImagePlus, RefreshCw } from 'lucide-react';
+import { useId, useRef } from 'react';
+import { CUTS, MOVES, TITLE_PLACES, type Cut, type Job, type Move, type Shot, type ShotFields, type Take } from '@/lib/costudio/types';
+import { assetUrl } from '../api';
+import { lengthNote } from '../model/timing';
+import { chosenStill, pictureState } from '../model/shotState';
+import { CommitText } from './Commit';
+
+export interface ShotDetailsProps {
+  shot: Shot;
+  number: number;
+  wordsPerMinute: number;
+  jobs: Job[];
+  onSet: (fields: ShotFields) => void;
+  onMakePicture: () => void;
+  onUseTake: (take: string, kind: 'still' | 'clip') => void;
+  onUpload: (file: File) => void;
+}
+
+const MOVE_NAMES: Record<Move, string> = { hold: 'Still', push_in: 'Move in', pull_out: 'Move out', pan_left: 'Pan left', pan_right: 'Pan right', tilt_up: 'Tilt up', tilt_down: 'Tilt down' };
+const CUT_NAMES: Record<Cut, string> = { cut: 'Cut', crossfade: 'Crossfade', fade_black: 'Fade from black' };
+const PLACE_NAMES: Record<(typeof TITLE_PLACES)[number], string> = { centre: 'Middle', lower: 'Lower third', upper: 'Top' };
+
+/** Small moving examples of each camera move, so the person sees what the words mean. No motion when the system asks for less. */
+const SAMPLE_CSS = `
+@keyframes costudio-move-in { from { transform: scale(1) } to { transform: scale(1.25) } }
+@keyframes costudio-move-out { from { transform: scale(1.25) } to { transform: scale(1) } }
+@keyframes costudio-pan-left { from { transform: translateX(6%) } to { transform: translateX(-6%) } }
+@keyframes costudio-pan-right { from { transform: translateX(-6%) } to { transform: translateX(6%) } }
+@keyframes costudio-tilt-up { from { transform: translateY(6%) } to { transform: translateY(-6%) } }
+@keyframes costudio-tilt-down { from { transform: translateY(-6%) } to { transform: translateY(6%) } }
+.costudio-sample { animation: 2.4s ease-in-out infinite alternate both; }
+@media (prefers-reduced-motion: reduce) { .costudio-sample { animation: none; } }`;
+const SAMPLE_ANIMATION: Record<Move, string> = { hold: 'none', push_in: 'costudio-move-in', pull_out: 'costudio-move-out', pan_left: 'costudio-pan-left', pan_right: 'costudio-pan-right', tilt_up: 'costudio-tilt-up', tilt_down: 'costudio-tilt-down' };
+
+const SECTION = 'grid gap-2';
+const LABEL = 'text-xs font-medium uppercase tracking-wide text-ink-400';
+
+/** One shot's details: its picture and its words, the spoken line against its length, the title, the camera, the cut, and its takes. */
+export function ShotDetails(props: ShotDetailsProps) {
+  const { shot, number, wordsPerMinute, jobs, onSet } = props;
+  const picture = pictureState(shot, jobs);
+  const note = lengthNote(shot, wordsPerMinute);
+  const chosen = chosenStill(shot);
+  const picker = useRef<HTMLInputElement>(null);
+  const moveName = useId();
+  const cutName = useId();
+  const titleLabel = useId();
+
+  return (
+    <div className="grid gap-5">
+      <style>{SAMPLE_CSS}</style>
+      <header className="grid gap-1">
+        <p className={LABEL}>Shot {number}</p>
+        <CommitText label="Shot name" value={shot.name} onCommit={(name) => onSet({ name })} />
+      </header>
+
+      <section className={SECTION} aria-label="Picture">
+        <p className={LABEL}>Picture words</p>
+        <CommitText multiline label="What the picture shows" value={shot.picture} onCommit={(picture) => onSet({ picture })} placeholder="Subject, place, light, framing. No words to be drawn." />
+        <p className={`text-xs ${picture.state === 'failed' ? 'text-red-300' : picture.state === 'older' ? 'text-accent-warm' : 'text-ink-400'}`}>{picture.says}</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={props.onMakePicture} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-ink-600 px-3 text-sm text-ink-100 hover:border-ink-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:min-h-9">
+            <RefreshCw size={16} strokeWidth={1.8} aria-hidden />New picture
+          </button>
+          <button type="button" onClick={() => picker.current?.click()} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-ink-600 px-3 text-sm text-ink-100 hover:border-ink-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:min-h-9">
+            <ImagePlus size={16} strokeWidth={1.8} aria-hidden />Upload a picture
+          </button>
+          <input ref={picker} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) props.onUpload(f); e.target.value = ''; }} />
+        </div>
+      </section>
+
+      <section className={SECTION} aria-label="Takes">
+        <p className={LABEL}>Takes ({shot.takes.length})</p>
+        {shot.takes.length === 0 ? <p className="text-sm text-ink-400">No takes yet. A new picture adds one here.</p> : null}
+        <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 md:flex-wrap">
+          {shot.takes.map((t: Take) => {
+            const on = chosen?.id === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                data-take={t.id}
+                aria-pressed={on}
+                aria-label={`Take made ${new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} by ${t.by}`}
+                onClick={() => props.onUseTake(t.id, 'still')}
+                className={`relative h-16 w-28 shrink-0 overflow-hidden rounded-md border bg-ink-900 bg-cover bg-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${on ? 'border-accent ring-2 ring-accent/40' : 'border-ink-700 hover:border-ink-500'}`}
+                style={{ backgroundImage: `url("${assetUrl(t.asset)}")` }}
+              >
+                {on ? <span className="absolute bottom-0.5 right-0.5 rounded bg-accent px-1 text-[10px] font-semibold text-ink-950">In film</span> : null}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className={SECTION} aria-label="Spoken line">
+        <p className={LABEL}>Spoken line</p>
+        <CommitText multiline label="What is said over this shot" value={shot.line} onCommit={(line) => onSet({ line })} placeholder="The narrator's words, or leave empty." />
+        <p className={`text-xs ${note ? 'text-accent-warm' : 'text-ink-400'}`} role="status">{note ?? `Fits in ${shot.seconds} s`}</p>
+      </section>
+
+      <section className={SECTION} aria-label="Title">
+        <p className={LABEL} id={titleLabel}>Title</p>
+        <CommitText label="Title on this shot" value={shot.title?.text ?? ''} onCommit={(text) => onSet({ title: text.trim() ? { text: text.trim(), place: shot.title?.place ?? 'lower' } : null })} placeholder="No title" />
+        <div role="radiogroup" aria-labelledby={titleLabel} className="flex flex-wrap gap-1">
+          {TITLE_PLACES.map((p) => (
+            <label key={p} className={`inline-flex min-h-11 items-center rounded-md px-2.5 text-xs md:min-h-8 ${shot.title?.place === p ? 'bg-accent/15 text-accent' : 'text-ink-300 hover:bg-ink-800'} focus-within:outline focus-within:outline-2 focus-within:outline-accent`}>
+              <input type="radio" name="place" value={p} checked={shot.title?.place === p} disabled={!shot.title} onChange={() => shot.title && onSet({ title: { ...shot.title, place: p } })} className="sr-only" />
+              {PLACE_NAMES[p]}
+            </label>
+          ))}
+        </div>
+      </section>
+
+      <section className={SECTION} aria-label="Length">
+        <p className={LABEL}>Length</p>
+        <div className="flex items-center gap-2">
+          <button type="button" aria-label="Shorter by a second" disabled={shot.seconds <= 1} onClick={() => onSet({ seconds: Math.max(1, shot.seconds - 1) })} className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-ink-700 text-ink-100 disabled:opacity-40 md:h-9 md:w-9">−</button>
+          <span className="w-16 text-center text-sm tabular-nums text-ink-100">{shot.seconds} s</span>
+          <button type="button" aria-label="Longer by a second" disabled={shot.seconds >= 20} onClick={() => onSet({ seconds: Math.min(20, shot.seconds + 1) })} className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-ink-700 text-ink-100 disabled:opacity-40 md:h-9 md:w-9">+</button>
+        </div>
+      </section>
+
+      <section className={SECTION} aria-labelledby={moveName}>
+        <p className={LABEL} id={moveName}>Camera</p>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {MOVES.map((m) => (
+            <label key={m} className={`grid cursor-pointer gap-1 rounded-lg border p-1.5 text-xs focus-within:outline focus-within:outline-2 focus-within:outline-accent ${shot.move === m ? 'border-accent text-ink-100' : 'border-ink-700 text-ink-300 hover:border-ink-500'}`}>
+              <input type="radio" name="move" value={m} checked={shot.move === m} onChange={() => onSet({ move: m })} className="sr-only" />
+              <span className="grid aspect-video place-items-center overflow-hidden rounded bg-ink-800">
+                <span className="costudio-sample block h-[70%] w-[70%] rounded-sm bg-ink-600" style={{ animationName: SAMPLE_ANIMATION[m] === 'none' ? undefined : SAMPLE_ANIMATION[m], animationDuration: SAMPLE_ANIMATION[m] === 'none' ? undefined : '2.4s' }} aria-hidden />
+              </span>
+              <span className="truncate">{MOVE_NAMES[m]}</span>
+            </label>
+          ))}
+        </div>
+      </section>
+
+      <section className={SECTION} aria-labelledby={cutName}>
+        <p className={LABEL} id={cutName}>How the shot begins</p>
+        <div className="flex flex-wrap gap-1">
+          {CUTS.map((c) => (
+            <label key={c} className={`inline-flex min-h-11 items-center rounded-md px-2.5 text-sm md:min-h-8 ${shot.cut === c ? 'bg-accent/15 text-accent' : 'text-ink-300 hover:bg-ink-800'} focus-within:outline focus-within:outline-2 focus-within:outline-accent`}>
+              <input type="radio" name="cut" value={c} checked={shot.cut === c} onChange={() => onSet({ cut: c })} className="sr-only" />
+              {CUT_NAMES[c]}
+            </label>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
