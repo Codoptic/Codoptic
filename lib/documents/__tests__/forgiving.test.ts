@@ -84,4 +84,12 @@ describe('make_document takes what a small model sends, read as the names it mea
     const out = forgiveDocument(doc) as { pages: { blocks: { type: string; text?: string }[] }[] };
     expect(out.pages[0].blocks.map((b) => b.text ?? b.type)).toEqual(['Invented words.']);
   });
+
+  it('starts a new page only after a page that is at least about 60% full', () => {
+    const short = { title: 'A', blocks: [{ type: 'text', text: 'Invented words.' }] };
+    const long = { title: 'B', blocks: Array.from({ length: 30 }, (_, i) => ({ type: 'text', text: `Invented paragraph ${i} with a fair number of words to fill the page properly, and then a few more words.` })) };
+    const doc = { kind: 'report', title: 'Breaks', theme: 'plain', pages: [short, { title: 'C', newPage: true, blocks: [{ type: 'text', text: 'Next.' }] }, long, { title: 'D', newPage: true, blocks: [{ type: 'text', text: 'Last.' }] }] };
+    const out = forgiveDocument(doc) as { pages: { newPage?: boolean }[] };
+    expect(out.pages.map((p) => p.newPage)).toEqual([undefined, undefined, undefined, true]);
+  });
 });

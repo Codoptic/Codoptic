@@ -77,6 +77,29 @@ function forgiveSheet(sheet: unknown, index = 0): unknown {
   return out;
 }
 
+/** About how full a page is, from its text: roughly 46 lines of 90 characters, headings and table rows counted too. */
+function pageFill(page: unknown): number {
+  if (!isObject(page) || !Array.isArray(page.blocks)) return 0;
+  let lines = 0;
+  for (const block of page.blocks as Loose[]) {
+    if (!isObject(block)) continue;
+    const texts = [block.text, ...(Array.isArray(block.items) ? block.items : []), ...(Array.isArray(block.rows) ? block.rows.map((r) => (Array.isArray(r) ? r.join(' ') : r)) : [])];
+    for (const t of texts) if (typeof t === 'string') lines += Math.max(1, Math.ceil(t.length / 90)) + (block.type === 'heading' ? 1 : 0.4);
+    if (block.type === 'chart' || block.type === 'image') lines += 14;
+  }
+  return lines / 46;
+}
+
+/** A new section starts a new page only when the page before is at least about 60% full; otherwise it flows on. */
+function settlePageBreaks(pages: unknown[]): unknown[] {
+  return pages.map((page, i) => {
+    if (i === 0 || !isObject(page) || page.newPage !== true) return page;
+    if (pageFill(pages[i - 1]) >= 0.6) return page;
+    const { newPage: _drop, ...rest } = page;
+    return rest;
+  });
+}
+
 /** The first page's leading headings that only repeat the document title (or start with it) are dropped: the title is drawn once. */
 function dropTitleEcho(page: unknown, title: unknown): unknown {
   if (!isObject(page) || !Array.isArray(page.blocks) || typeof title !== 'string' || !title.trim()) return page;
@@ -108,7 +131,8 @@ export function forgiveDocument(input: unknown): unknown {
   if (!isObject(doc)) return doc;
   const out: Loose = { ...doc };
   if (Array.isArray(doc.pages)) {
-    out.pages = doc.pages.map((page, i) => (i === 0 ? dropTitleEcho(forgivePage(page), doc.title) : forgivePage(page)));
+    const pages = doc.pages.map((page, i) => (i === 0 ? dropTitleEcho(forgivePage(page), doc.title) : forgivePage(page)));
+    out.pages = settlePageBreaks(pages);
   }
   if (Array.isArray(doc.sheets)) out.sheets = doc.sheets.map((sheet, i) => forgiveSheet(sheet, i));
   // A sheet document sent with its columns and rows at the top level: they become its one sheet.
