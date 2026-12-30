@@ -704,6 +704,8 @@ export class CodeAgentLoop {
 
   /** Replies in a row that called no tool and were sent back (requireCompletionCall). Reset by any tool call. */
   private textOnlyTurnBacks = 0;
+  /** This turn's calls answer the note that sent a reply without a tool call back. */
+  private answersNote = false;
 
   /** When the person last wrote, in this run. A run that goes on by itself (a wake, a restart) starts without a word from them. */
   private personSpokeAt?: number;
@@ -1428,6 +1430,7 @@ export class CodeAgentLoop {
         };
       }
 
+      this.answersNote = this.textOnlyTurnBacks > 0;
       this.textOnlyTurnBacks = 0;
       this.failureTurnBacks = 0;
       this.longTalks = 0;
@@ -2068,7 +2071,8 @@ export class CodeAgentLoop {
           // Root Cause vs Logic: every Code run can edit, so a completion with no edits was always
           // rejected, including the answer to a plain question; the model then ended with bare text and
           // the run was reported as blocked. Ask once (it may have forgotten the edit), then accept.
-          if (success && canMutateSource && changedNothing && !this.noEditCompletionQuestioned) {
+          // The note after a reply without a tool call asked the same, so a finish call right after it is the answer to that.
+          if (success && canMutateSource && changedNothing && !this.noEditCompletionQuestioned && !this.answersNote) {
             this.noEditCompletionQuestioned = true;
             toolResults.push({
               toolCallId: call.id,
@@ -2336,7 +2340,7 @@ export class CodeAgentLoop {
     } else if (repeatGuard.check(call.name, call.input) === 'block') {
       repeatBlocked = true;
       result = { content: repeatBlockedMessage(call.name, repeatGuard.blockedNear), isError: true, recoverable: true };
-    } else if ((workHold = ctx.work?.editHold(call.name, changedBeforeRun(ctx, pathsOfCall(call.name, call.input))) ?? null) !== null) {
+    } else if ((workHold = ctx.work?.editHold(call.name, changedBeforeRun(ctx, pathsOfCall(call.name, call.input)), ctx.isSubagent ? '' : ctx.userRequest ?? opts.task) ?? null) !== null) {
       result = { content: workHold, isError: true, recoverable: true };
     } else if (opts.budget.refusal(call.name) || (mutating && !isCommandTool(call.name) && ctx.parentMutationBudgetExhausted?.())) {
       result = { content: opts.budget.refusal(call.name) ?? 'The run has used up its changes. Finish with the current state and exact blockers.', isError: true };
@@ -2959,6 +2963,8 @@ export async function buildCodeSeedMessage(
     autonomyGuidance,
     autonomyGuidance ? '' : undefined,
     sufficiencyBlock,
+    '',
+    'When the task asks for no change to the files (a greeting, a question, an opinion, a review), answer it and change nothing; say what you noticed, and leave the fixing to the person. What follows is for a task that asks for a change.',
     '',
     'Definition of Done for this implementation run:',
     formatWorkflowDodMarkdown(),

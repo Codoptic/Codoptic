@@ -196,6 +196,22 @@ describe('WorkTracker: bug-fix reproduction gate', () => {
     expect(tracker.completionHold(true)).toBeNull();
   });
 
+  // Asked "Hi! What can you help me with here?", a free model read the project, saw a bug, and was told here to declare "each separate
+  // thing the request asks for". It declared the bug fix nobody had asked for and changed the file, on every try (31 Dec 2026).
+  it('shows the message at the first edit, and the way out when it asks for no change', async () => {
+    const tracker = await WorkTracker.open(null, 's', createImplementationContract('Hi! What can you help me with here?'));
+    const hold = tracker.editHold('edit_file', ['src/a.ts'], 'Hi! What can you help me with here?') ?? '';
+    expect(hold).toContain('"Hi! What can you help me with here?"');
+    expect(hold).toMatch(/asks for no change to the files, do not edit: call attempt_completion with the answer, and name what you noticed/);
+    expect(hold).toMatch(/declare_work/);
+    expect(tracker.editHold('edit_file', ['src/a.ts'], 'Hi! What can you help me with here?')).toBeNull();
+  });
+
+  it('asks for a reproduction that fails by its exit code, because a print passes whatever it shows', async () => {
+    const tracker = await WorkTracker.open(null, 's', createImplementationContract('Fix it'));
+    expect(tracker.editHold('edit_file', ['src/a.ts'])).toMatch(/exits non-zero while the bug is there/);
+  });
+
   it('holds the first change to existing code once until the work is declared, and lets a new file or a test through', async () => {
     const tracker = await WorkTracker.open(null, 's', createImplementationContract('Fix it'));
     expect(tracker.editHold('create_files', ['src/new.ts'])).toBeNull();

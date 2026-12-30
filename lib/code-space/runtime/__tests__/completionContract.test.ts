@@ -119,6 +119,19 @@ describe('the note that sends a reply back', () => {
     expect(users.join('\n')).not.toMatch(/nothing was done/);
   });
 
+  it('is the only question an unchanged run gets: the finish call after it is accepted at once', async () => {
+    const { calls, results, success } = await run([answer, turn({ toolCalls: [{ id: 'd1', name: 'attempt_completion', input: { success: true, summary: 'ready', completedOriginalRequest: true } }] })]);
+    expect(results.join('\n')).not.toMatch(/No files were changed in this run/);
+    expect(calls).toBe(2);
+    expect(success).toBe(true);
+  });
+
+  it('does not stand in for that question once the model has gone on working', async () => {
+    const list = turn({ toolCalls: [{ id: 'l1', name: 'list_files', input: { path: '.' } }] });
+    const { results } = await run([answer, list, turn({ toolCalls: [{ id: 'd1', name: 'attempt_completion', input: { success: true, summary: 'ready', completedOriginalRequest: true } }] })]);
+    expect(results.join('\n')).toMatch(/No files were changed in this run/);
+  });
+
   it('still asks for the work when the message asks for work', async () => {
     const { users } = await run([turn({ stopReason: 'end_turn', text: 'Let me write the CLI.' })]);
     expect(note(users)).toMatch(/asks for work that is not done yet, do it now with your tools/);
