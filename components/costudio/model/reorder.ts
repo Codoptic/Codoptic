@@ -1,6 +1,5 @@
 /** Where an item goes when it is dropped or moved to `to`, kept inside the list. */
-export function moveIndex(from: number, to: number, length: number): number {
-  void from;
+export function moveIndex(_from: number, to: number, length: number): number {
   return Math.min(Math.max(to, 0), Math.max(length - 1, 0));
 }
 
