@@ -7,6 +7,8 @@ import { EXTENSION, MAX_OUTPUT_BYTES, outputFormatOf, sniffImage } from './sniff
 import { JobStore, type JobRecord, type JobOwner } from './store';
 import type { Estimate, ImageRequest, MediaProvider, ProviderAdapter, ProviderCall, Tier } from './types';
 import { BadProviderReply, ProviderRefusal } from './types';
+import { MANAGED_LOCAL } from './localSetup';
+import type { Lease } from './localRunner';
 
 /** Two picture jobs at once. A third waits for a slot. */
 export const MAX_CONCURRENT_JOBS = 2;
@@ -17,6 +19,10 @@ export interface RunnerDeps {
   fetch?: typeof fetch;
   keyOf(provider: MediaProvider): string;
   baseUrlOf(provider: MediaProvider): string;
+  /** Starts this Mac's picture program if needed and holds it until the lease is done. Used when baseUrlOf gives MANAGED_LOCAL. */
+  ensureLocal?: () => Promise<Lease>;
+  /** Ends this Mac's picture program, so Stop on a local picture really stops the making of it. */
+  stopLocal?: () => Promise<void>;
 }
 
 const controllers = new Map<string, AbortController>();
@@ -99,6 +105,7 @@ export async function cancelJob(deps: RunnerDeps, id: string): Promise<JobRecord
   const job = await requireJob(deps, id);
   if (['done', 'failed', 'refused', 'cancelled', 'interrupted'].includes(job.status)) return job;
   controllers.get(id)?.abort();
+  if (job.provider === 'local' && deps.stopLocal) await deps.stopLocal();
   const note = job.sentAt && job.tier === 'paid' ? ' The provider may still bill for the picture already requested.' : '';
   const next: JobRecord = { ...job, status: 'cancelled', progress: 'Cancelled.', error: `Cancelled.${note}`.trim(), updatedAt: now() };
   await deps.store.save(next);
@@ -110,12 +117,18 @@ export async function cancelJob(deps: RunnerDeps, id: string): Promise<JobRecord
  * job cannot, because the provider may already have billed the first attempt.
  */
 export async function retryJob(deps: RunnerDeps, id: string): Promise<JobRecord> {
+  await prepareRetry(deps, id);
+  return runJob(deps, id);
+}
+
+/** Puts a cut-off free or local job back in the queue, and returns it, without making the picture. */
+export async function prepareRetry(deps: RunnerDeps, id: string): Promise<JobRecord> {
   const job = await requireJob(deps, id);
   if (job.status !== 'interrupted') throw new Error(`Job ${id} was not cut off, so there is nothing to try again.`);
   if (job.tier === 'paid') throw new Error('A paid picture is not sent again automatically: the provider may have billed the first attempt. Make a new picture to pay again.');
   const next: JobRecord = { ...job, status: 'queued', progress: 'Trying again.', error: undefined, sentAt: undefined, updatedAt: now() };
   await deps.store.save(next);
-  return runJob(deps, id);
+  return next;
 }
 
 /**
@@ -127,6 +140,7 @@ export async function runJob(deps: RunnerDeps, id: string): Promise<JobRecord> {
   if (job.status !== 'queued') return job;
   const controller = new AbortController();
   controllers.set(id, controller);
+  await deps.store.save({ ...job, progress: 'Waiting for its turn.', updatedAt: now() });
   await slots.take();
   try {
     if (controller.signal.aborted) return requireJob(deps, id);
@@ -154,13 +168,34 @@ function withinApproval(job: JobRecord): boolean {
 
 async function execute(deps: RunnerDeps, job: JobRecord, req: ImageRequest, signal: AbortSignal): Promise<JobRecord> {
   const adapter = deps.adapters?.[job.provider] ?? ADAPTERS[job.provider];
-  const call: ProviderCall = { apiKey: deps.keyOf(job.provider), baseUrl: deps.baseUrlOf(job.provider), signal, fetch: deps.fetch ?? fetch };
   const model = MODELS.find((m) => m.id === job.model);
   if (!model) return failJob(deps, job, `There is no picture model called ${job.model}.`, 'failed');
-  let running: JobRecord = { ...job, status: 'running', progress: 'Waiting for the picture.', sentAt: now(), updatedAt: now() };
+  let baseUrl = deps.baseUrlOf(job.provider);
+  let apiKey = deps.keyOf(job.provider);
+  let lease: Lease | null = null;
+  if (baseUrl === MANAGED_LOCAL) {
+    try {
+      await deps.store.save({ ...job, progress: 'Starting the picture program.', updatedAt: now() });
+      lease = deps.ensureLocal ? await deps.ensureLocal() : null;
+    } catch (failure) {
+      return failJob(deps, job, failure instanceof Error ? failure.message : 'The picture program could not start.', 'failed');
+    }
+    if (!lease) return failJob(deps, job, 'The picture program is not set up. Set it up under Pictures in Settings.', 'failed');
+    baseUrl = lease.url;
+    apiKey = lease.token;
+  }
+  const call: ProviderCall = { apiKey, baseUrl, signal, fetch: deps.fetch ?? fetch };
+  let running: JobRecord = { ...job, status: 'running', progress: 'Making the picture.', sentAt: now(), updatedAt: now() };
   await deps.store.save(running);
   try {
-    const pictures = await adapter.generate(model, req, call);
+    let pictures: Uint8Array[];
+    try {
+      await deps.store.save({ ...running, progress: 'Making the picture.', updatedAt: now() });
+      pictures = await adapter.generate(model, req, call);
+      await deps.store.save({ ...running, progress: 'Checking the picture.', updatedAt: now() });
+    } finally {
+      lease?.done();
+    }
     if (signal.aborted) return cancelledRecord(deps, running);
     const dir = deps.store.dir(job.id);
     const outputs: JobRecord['outputs'] = [];

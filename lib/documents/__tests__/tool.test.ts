@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { runMakeDocument, type PageLook } from '../tool';
+import { PNG } from 'pngjs';
+import { writeFile } from 'node:fs/promises';
+
+const MIME_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+const plan = {
+  kind: 'report',
+  title: 'Invented notes',
+  theme: 'editorial',
+  pages: [
+    { title: 'One', blocks: [{ type: 'text', text: 'First page of invented notes.' }] },
+    { title: 'Two', blocks: [{ type: 'text', text: 'Second page.' }] },
+  ],
+};
+
+describe('make_document', () => {
+  it('creates a file and returns it in files with its mime type', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
+    const out = await runMakeDocument({ action: 'create', name: 'Notes', document: plan }, folder, nothingDrawn);
+    expect(out.failed).toBeFalsy();
+    const file = out.files?.[0];
+    expect(out.files).toHaveLength(1);
+    expect(file?.name).toBe('Notes.docx');
+    expect(file?.mime).toBe('application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    expect((await readFile(file?.path ?? '')).length).toBeGreaterThan(1000);
+  });
+
+  it('gives a clear reason when the document is wrong', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
+    const out = await runMakeDocument({ action: 'create', name: 'Bad', document: { kind: 'report', title: 'x', theme: 'plain', pages: [] } }, folder);
+    expect(out.failed).toBe(true);
+    expect(out.text).toMatch(/at least one page/);
+    expect(out.files).toBeUndefined();
+  });
+
+  it('changes one page of an earlier file and keeps the first file', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
+    await runMakeDocument({ action: 'create', name: 'Notes', document: plan }, folder, nothingDrawn);
+    const out = await runMakeDocument({ action: 'change', name: 'Notes.docx', page: 2, replacement: { title: 'Two again', blocks: [{ type: 'text', text: 'Changed.' }] } }, folder);
+    expect(out.failed).toBeFalsy();
+    expect(out.files?.[0]?.name).toBe('Notes changed.docx');
+  }, 120_000);
+
+  it('refuses to change a file that was never made here', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
+    const out = await runMakeDocument({ action: 'change', name: '../secret.docx', page: 1, replacement: { blocks: [] } }, folder);
+    expect(out.failed).toBe(true);
+  });
+
+  it('checks without writing anything', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
+    const out = await runMakeDocument({ action: 'check', document: plan }, folder);
+    expect(out.failed).toBeFalsy();
+    expect(out.text).toMatch(/Nothing was saved/);
+    expect(out.files).toBeUndefined();
+  });
+
+  it('attaches a picture of page one with the file when one can be drawn', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
+    const out = await runMakeDocument({ action: 'create', name: 'Notes', document: plan }, folder, await fixedLook(folder, [0.08, 0.2, 0.84, 0.6]));
+    expect(out.files?.map((f) => f.mime)).toEqual([MIME_DOCX, 'image/png']);
+    expect(out.text).toMatch(/Look 1 of 3: no empty lower areas/);
+  });
+
+  it('names the page and the fault when a drawn page has an empty lower area, and attaches that page', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
+    const deck = { kind: 'deck', title: 'Invented deck', theme: 'plain', pages: [{ title: 'Why now', blocks: [{ type: 'bullets', items: ['One', 'Two'] }] }] };
+    const out = await runMakeDocument({ action: 'create', name: 'Deck', document: deck }, folder, await fixedLook(folder, [0.08, 0.1, 0.5, 0.12]));
+    expect(out.text).toMatch(/Look 1 of 3 found: page 1: the lower/);
+    expect(out.text).toMatch(/Fix these with a change to each named page/);
+    // The file, the first page, and the flagged second page.
+    expect(out.files?.map((f) => f.mime)).toEqual(['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'image/png', 'image/png']);
+  });
+
+  it('hands over after three looks at one file and draws no more', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
+    const look = await fixedLook(folder, [0.08, 0.1, 0.5, 0.12]);
+    const deck = { kind: 'deck', title: 'Invented deck', theme: 'plain', pages: [{ title: 'One', blocks: [{ type: 'bullets', items: ['A', 'B'] }] }, { title: 'Two', blocks: [{ type: 'bullets', items: ['C', 'D'] }] }] };
+    await runMakeDocument({ action: 'create', name: 'Deck', document: deck }, folder, look);
+    const second = await runMakeDocument({ action: 'change', name: 'Deck.pptx', page: 2, replacement: { title: 'Two', blocks: [{ type: 'text', text: 'Again.' }] } }, folder, look);
+    expect(second.text).toMatch(/Look 2 of 3/);
+    const third = await runMakeDocument({ action: 'change', name: 'Deck.pptx', page: 2, replacement: { title: 'Two', blocks: [{ type: 'text', text: 'Third.' }] } }, folder, look);
+    expect(third.text).toMatch(/Look 3 of 3 found.*last look/);
+    const fourth = await runMakeDocument({ action: 'change', name: 'Deck.pptx', page: 2, replacement: { title: 'Two', blocks: [{ type: 'text', text: 'Fourth.' }] } }, folder, look);
+    expect(fourth.text).toMatch(/already. Hand it over/);
+  });
+});
+
+const nothingDrawn: PageLook = async () => ({ pictures: [], partial: 'LibreOffice is not installed' });
+
+/** Writes one picture of the given ink (fractions of the page) per page and returns the look that gives them back. */
+async function fixedLook(folder: string, rect: [number, number, number, number]): Promise<PageLook> {
+  return async () => {
+    const png = new PNG({ width: 300, height: 200 });
+    png.data.fill(255);
+    const [fx, fy, fw, fh] = rect;
+    for (let y = Math.floor(fy * 200); y < Math.floor((fy + fh) * 200); y++)
+      for (let x = Math.floor(fx * 300); x < Math.floor((fx + fw) * 300); x++) {
+        const i = (y * 300 + x) * 4;
+        png.data[i] = 0;
+        png.data[i + 1] = 0;
+        png.data[i + 2] = 0;
+      }
+    const picture = path.join(folder, `page-${Date.now()}-${Math.random().toString(36).slice(2)}.png`);
+    await writeFile(picture, PNG.sync.write(png));
+    return { pictures: [picture, picture] };
+  };
+}

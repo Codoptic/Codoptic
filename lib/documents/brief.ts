@@ -1,0 +1,92 @@
+/**
+ * A one-page brief: the title, one lead sentence across the top, then two columns. The left column holds the words,
+ * the right holds the figures and tables. It is a layout of its own, not a report cut short.
+ */
+import { Document, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType, BorderStyle, AlignmentType, Footer, PageNumber, HeightRule, ShadingType } from 'docx';
+import type { Block, DocumentModel } from './model';
+import { themeFor, type Theme } from './themes';
+import { blockParagraphs, hex, para } from './docx';
+import type { PictureInfo } from './image';
+
+const TWIPS = 1440;
+/** The page's blocks, split: the first text is the lead; words go left, a stat right, and tables or pictures across the page. */
+export function splitBrief(blocks: Block[]): { lead?: string; left: Block[]; right: Block[]; wide: Block[] } {
+  const leadIndex = blocks.findIndex((b) => b.type === 'text');
+  const lead = leadIndex >= 0 ? (blocks[leadIndex] as { text: string }).text : undefined;
+  const rest = blocks.filter((_, i) => i !== leadIndex);
+  const WIDE: Block['type'][] = ['table', 'chart', 'image'];
+  return {
+    lead,
+    left: rest.filter((b) => !WIDE.includes(b.type) && b.type !== 'stat'),
+    right: rest.filter((b) => b.type === 'stat'),
+    wide: rest.filter((b) => WIDE.includes(b.type)),
+  };
+}
+
+function column(blocks: Block[], theme: Theme, pictures: Map<string, PictureInfo>, widthPct: number): TableCell {
+  const children = blocks.flatMap((b, i) => blockParagraphs(b, theme, pictures, blocks[i + 1]));
+  return new TableCell({
+    width: { size: widthPct, type: WidthType.PERCENTAGE },
+    margins: { top: 0, bottom: 0, left: 0, right: 280 },
+    children: children.length ? (children as (Paragraph | Table)[]) : [new Paragraph({ children: [] })],
+  });
+}
+
+export async function writeBrief(doc: DocumentModel, pictures: Map<string, PictureInfo>): Promise<Buffer> {
+  // A brief is read at a larger size than a report, so one page holds its words and figures at a readable size.
+  const base = themeFor(doc.theme);
+  const theme: Theme = { ...base, scale: { ...base.scale, body: base.scale.body + 2 } };
+  const page = doc.pages?.[0];
+  const parts = splitBrief(page?.blocks ?? []);
+  const margin = Math.round(theme.margin * TWIPS);
+  const top: Paragraph[] = [
+    new Paragraph({ spacing: { after: 120 }, children: [new TextRun({ text: doc.title, font: theme.fonts.heading, size: theme.scale.title * 2, bold: true, color: hex(theme.colors.ink) })] }),
+  ];
+  if (page?.title) top.push(para(page.title, theme, { size: theme.scale.caption, color: theme.colors.muted, after: 200 }));
+  if (parts.lead) top.push(new Paragraph({ spacing: { after: 360 }, children: [new TextRun({ text: parts.lead, font: theme.fonts.heading, size: (theme.scale.heading + 6) * 2, color: hex(theme.colors.accent) })] }));
+  const none = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
+  // The two columns fill the page down to the foot band, so the page is used from top to bottom.
+  const usable = 11.69 - 2 * theme.margin;
+  const notes = page?.notes?.trim();
+  const topHeight = 3.3;
+  const bandHeight = notes ? 1.1 : 0;
+  // The columns take their height; a full-width row holds any table, and it fills what is left above the band.
+  const columnsHeight = Math.max(2.4, (usable - topHeight - bandHeight) * 0.45);
+  const wideHeight = Math.max(1.5, usable - topHeight - bandHeight - columnsHeight - 0.2);
+  const rows = [new TableRow({
+    children: [column(parts.left, theme, pictures, 56), column(parts.right, theme, pictures, 44)],
+  })];
+  if (parts.wide.length) {
+    const wideBlocks = parts.wide.flatMap((b, i) => blockParagraphs(b, theme, pictures, parts.wide[i + 1]));
+    rows.push(new TableRow({
+      height: { value: Math.round(wideHeight * TWIPS), rule: HeightRule.ATLEAST },
+      children: [new TableCell({ columnSpan: 2, width: { size: 100, type: WidthType.PERCENTAGE }, margins: { top: 0, bottom: 0, left: 0, right: 0 }, children: wideBlocks as (Paragraph | Table)[] })],
+    }));
+  }
+  if (notes) {
+    rows.push(new TableRow({ children: [new TableCell({
+      columnSpan: 2,
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      shading: { type: ShadingType.CLEAR, color: 'auto', fill: hex(theme.colors.surface) },
+      margins: { top: 200, bottom: 200, left: 240, right: 240 },
+      children: [new Paragraph({ children: [new TextRun({ text: notes, font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) })] })],
+    })] }));
+  }
+  const detail = new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    borders: { top: none, bottom: none, left: none, right: none, insideHorizontal: none, insideVertical: none },
+    rows,
+  });
+  const footer = new Footer({ children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ children: [PageNumber.CURRENT], size: theme.scale.caption * 2, color: hex(theme.colors.muted), font: theme.fonts.body })] })] });
+  const document = new Document({
+    creator: doc.author ?? 'Codoptic',
+    title: doc.title,
+    styles: { default: { document: { run: { font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) } } } },
+    sections: [{
+      properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: margin, bottom: margin, left: margin, right: margin } } },
+      footers: { default: footer },
+      children: [...top, detail],
+    }],
+  });
+  return Buffer.from(await Packer.toBuffer(document));
+}
