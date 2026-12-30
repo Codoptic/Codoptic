@@ -10,7 +10,8 @@ import { parseWorkflow, type Workflow } from '../workflowFormat';
 
 // A fake helper runner: each call is recorded, and a script decides what the helper says. No model, no network.
 
-type Script = (step: string, request: SubagentSpawnRequest, attempt: number) => (Partial<SubagentResult> & { limit?: LimitSignal }) | Promise<Partial<SubagentResult> & { limit?: LimitSignal }>;
+type Reply = Partial<SubagentResult> & { limit?: LimitSignal; failure?: { kind: string; retryAfterMs?: number; message?: string } };
+type Script = (step: string, request: SubagentSpawnRequest, attempt: number) => Reply | Promise<Reply>;
 
 function fakeRunner(script: Script = () => ({})) {
   const calls: Array<{ step: string; request: SubagentSpawnRequest }> = [];
@@ -437,6 +438,33 @@ Do the second thing.
     expect(outcome.status).toBe('done');
     expect(waits).toEqual([4_000]);
     expect(fake.steps()).toEqual(['first', 'first', 'first', 'second']);
+  });
+
+  it('reads the helper\'s typed failure: a rate limit waits for its stated reset', async () => {
+    const wf = workflowOf(`${HEAD}
+## only
+Do it.
+`);
+    let calls = 0;
+    const fake = fakeRunner(() => {
+      calls += 1;
+      return calls <= 2 ? { success: false, summary: 'Failed: the request was refused', failure: { kind: 'rate_limit', retryAfterMs: 4_000 } } : {};
+    });
+    const waits: number[] = [];
+    const outcome = await runWorkflowToEnd({ workflow: wf, inputs: { target: 'x' }, runner: fake.runner, runsDir }, { sleep: async () => {}, onWait: (ms) => waits.push(ms) });
+    expect(outcome.status).toBe('done');
+    expect(waits).toEqual([4_000]);
+  });
+
+  it('does not match words when a typed failure exists: an outage that mentions a quota is retried once and fails, not paused', async () => {
+    const wf = workflowOf(`${HEAD}
+## only
+Do it.
+`);
+    const fake = fakeRunner(() => ({ success: false, summary: 'Failed: quota text in the message', failure: { kind: 'upstream', message: 'quota' } }));
+    const outcome = await runWorkflowToEnd({ workflow: wf, inputs: { target: 'x' }, runner: fake.runner, runsDir }, { sleep: async () => {}, onWait: () => {} });
+    expect(fake.callsFor('only')).toBe(2);
+    expect(outcome.status).toBe('failed');
   });
 
   it('a limit with no stated reset stays paused for the person to resume, and nothing waits', async () => {

@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import type { SubagentResult, SubagentSpawnRequest } from '../subagentRunner';
 import type { Workflow, WorkflowStep } from './workflowFormat';
 import { isLimit, isRetryable, parseList, renderPrompt, reviewPrompt, verdictOf } from './workflowPrompt';
-import type { LimitSignal } from './workflowLimits';
+import { limitFromError, type LimitSignal } from './workflowLimits';
+import { providerFailureKind } from '@/lib/agent/providers/retry';
 import { mergeWorkBranches, type MergeDeps, type MergeEnd } from './workflowMerge';
 import { loadRun, newRunId, saveNode, saveRun, type NodeRecord, type RunRecord, type RunStatus, type StepMeta } from './workflowStore';
 
@@ -16,7 +17,7 @@ import { loadRun, newRunId, saveNode, saveRun, type NodeRecord, type RunRecord, 
 /** The one thing the engine needs from the helper system. `SubagentRunner` satisfies it. */
 export interface WorkflowHelperRunner {
   /** A typed `limit` says the provider limited the call and when it resets. A plain failure carries none. */
-  spawn(request: SubagentSpawnRequest): Promise<SubagentResult & { limit?: LimitSignal }>;
+  spawn(request: SubagentSpawnRequest): Promise<HelperReply>;
 }
 
 export type NodeEventState = 'running' | 'retrying' | 'done' | 'reused' | 'failed' | 'skipped' | 'stopped';
@@ -95,7 +96,27 @@ interface Node {
   detail?: string;
 }
 
-type Attempt = { ok: true; result: string; list?: unknown[]; branch?: string; changedFiles?: string[] } | { ok: false; reason: string; limit?: LimitSignal };
+/** A helper's reply. `failure` is the helper's typed failure (its provider kind and any stated wait), when it failed for good. */
+export type HelperReply = SubagentResult & { limit?: LimitSignal; failure?: { kind: string; retryAfterMs?: number; message?: string } };
+
+/**
+ * What a failed helper says about itself, from its typed failure or a thrown error's fields. `typed` is true when a provider kind
+ * was read: then the reason's words are not matched. A limit carries its stated reset; an outage is retried once.
+ */
+interface TypedFailure { typed: boolean; limit?: LimitSignal; retryable: boolean }
+function typedFailure(reply: HelperReply | undefined, error?: unknown): TypedFailure {
+  if (reply?.limit) return { typed: true, limit: reply.limit, retryable: false };
+  const failure = reply?.failure;
+  const kind = failure && failure.kind !== 'error' ? failure.kind : error !== undefined ? providerFailureKind(error) : undefined;
+  if (kind === undefined) return { typed: false, retryable: false };
+  const retryAfterMs = failure?.retryAfterMs ?? (error as { retryAfterMs?: unknown } | undefined)?.retryAfterMs;
+  const limit = error !== undefined ? limitFromError(error) : undefined;
+  const isLimit = kind === 'rate_limit' || kind === 'gateway_limit';
+  const signal: LimitSignal | undefined = limit ?? (isLimit ? { kind, ...(typeof retryAfterMs === 'number' && retryAfterMs >= 0 ? { waitMs: retryAfterMs } : {}) } : undefined);
+  return { typed: true, ...(signal ? { limit: signal } : {}), retryable: kind === 'upstream' || kind === 'no_first_token' };
+}
+
+type Attempt = { ok: true; result: string; list?: unknown[]; branch?: string; changedFiles?: string[] } | ({ ok: false; reason: string } & Partial<TypedFailure>);
 
 const hashOf = (value: unknown): string => createHash('sha256').update(stable(value)).digest('hex');
 
@@ -267,7 +288,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
 
   const attemptStep = async (node: Node, prompt: string): Promise<Attempt> => {
     const writes = node.step.mode === 'write';
-    let reply: SubagentResult & { limit?: LimitSignal };
+    let reply: HelperReply;
     try {
       reply = await runner.spawn({
         role: writes ? 'implementer' : 'explorer',
@@ -277,9 +298,9 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
         ...(signal ? { signal } : {}),
       });
     } catch (error) {
-      return { ok: false, reason: `Failed: ${error instanceof Error ? error.message : String(error)}` };
+      return { ok: false, reason: `Failed: ${error instanceof Error ? error.message : String(error)}`, ...typedFailure(undefined, error) };
     }
-    if (!reply.success) return { ok: false, reason: reply.summary || 'Failed: no reason was given', ...(reply.limit ? { limit: reply.limit } : {}) };
+    if (!reply.success) return { ok: false, reason: reply.summary || 'Failed: no reason was given', ...typedFailure(reply) };
     const text = reply.summary ?? '';
     let list: unknown[] | undefined;
     if (node.step.check.kind === 'list') {
@@ -288,13 +309,13 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       list = parsed;
     } else if (!text.trim()) return { ok: false, reason: 'Failed: the helper returned no result' };
     if (node.step.check.kind === 'review') {
-      let verdict: SubagentResult & { limit?: LimitSignal };
+      let verdict: HelperReply;
       try {
         verdict = await runner.spawn({ role: 'critic', task: reviewPrompt(node.step.id, node.step.check.what, text), readOnly: true, ...(signal ? { signal } : {}) });
       } catch (error) {
-        return { ok: false, reason: `Failed: the check could not run: ${error instanceof Error ? error.message : String(error)}` };
+        return { ok: false, reason: `Failed: the check could not run: ${error instanceof Error ? error.message : String(error)}`, ...typedFailure(undefined, error) };
       }
-      if (!verdict.success) return { ok: false, reason: verdict.summary || 'Failed: the check could not run' };
+      if (!verdict.success) return { ok: false, reason: verdict.summary || 'Failed: the check could not run', ...typedFailure(verdict) };
       const judged = verdictOf(verdict.summary ?? '');
       if (!judged.pass) return { ok: false, reason: `Failed: the check did not pass: ${judged.reason}` };
     }
@@ -317,7 +338,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     ran += 1;
     const prompt = promptFor(node);
     let attempt = await attemptStep(node, prompt);
-    if (!attempt.ok && (attempt.limit || isRetryable(attempt.reason)) && !signal?.aborted) {
+    if (!attempt.ok && (attempt.limit || attempt.retryable || (!attempt.typed && isRetryable(attempt.reason))) && !signal?.aborted) {
       emit(node, 'retrying', attempt.reason);
       attempt = await attemptStep(node, prompt);
     }
@@ -334,7 +355,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       node.detail = attempt.reason;
       save(node, 'stopped');
       emit(node, 'stopped', attempt.reason);
-    } else if (attempt.limit || isLimit(attempt.reason)) {
+    } else if (attempt.limit || (!attempt.typed && isLimit(attempt.reason))) {
       // Left waiting, not failed: Resume starts it, and what depends on it, from here.
       node.state = 'waiting';
       node.detail = `paused by a limit: ${attempt.reason}`;

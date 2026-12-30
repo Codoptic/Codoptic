@@ -51,7 +51,7 @@ function request(content: string) {
     projectName: 'wf-chat',
     messages: [{ role: 'user' as const, content }],
     model: 'fake-model',
-    providerId: 'openai',
+    providerId: 'openai' as const,
     apiKey: 'sk-test-not-real',
     openTabs: [],
     mode: 'code' as const,
@@ -85,7 +85,7 @@ describe('a saved workflow started from chat', () => {
   it('runs /research-question end to end with real helpers, saves each step, and ends with the final message', async () => {
     fakeModel();
     const events: AgentSSEEvent[] = [];
-    await new AgentRuntime().run(request('/research-question where are tokens issued'), (event) => events.push(event));
+    await new AgentRuntime().run(request('/research-question where are tokens issued'), (event) => { events.push(event); });
 
     const runtimeTypes = events.filter((event) => event.type === 'structured_event').map((event) => (event as { event: { type: string; payload: unknown } }).event);
     const types = runtimeTypes.map((event) => event.type);
@@ -109,14 +109,14 @@ describe('a saved workflow started from chat', () => {
   it('a missing input asks one question and ends the run; the next message fills it and the run starts', async () => {
     fakeModel();
     const first: AgentSSEEvent[] = [];
-    await new AgentRuntime().run(request('/research-question'), (event) => first.push(event));
+    await new AgentRuntime().run(request('/research-question'), (event) => { first.push(event); });
     const question = (first.find((event) => event.type === 'agent_done') as { summary: string }).summary;
     expect(question).toContain('What question should /research-question use?');
     expect(mockedTurn).not.toHaveBeenCalled();
 
     const second: AgentSSEEvent[] = [];
     const next = { ...request('how are sessions kept'), messages: [{ role: 'user' as const, content: '/research-question' }, { role: 'assistant' as const, content: question }, { role: 'user' as const, content: 'how are sessions kept' }] };
-    await new AgentRuntime().run(next, (event) => second.push(event));
+    await new AgentRuntime().run(next, (event) => { second.push(event); });
     const final = second.filter((event) => event.type === 'agent_done').at(-1) as { summary: string };
     expect(final.summary).toContain('Workflow /research-question: done.');
   }, 60_000);
@@ -130,7 +130,7 @@ describe('a saved workflow started from chat', () => {
       if (step === 'write-up') controller.abort();
     });
     const first: AgentSSEEvent[] = [];
-    await new AgentRuntime().run(request('/research-question where are tokens issued'), (event) => first.push(event), controller.signal);
+    await new AgentRuntime().run(request('/research-question where are tokens issued'), (event) => { first.push(event); }, controller.signal);
     const started = first.flatMap((event) => (event.type === 'structured_event' ? [(event as { event: { type: string; payload: unknown } }).event] : [])).find((event) => event.type === 'workflow.started')!;
     const runId = (started.payload as { workflowRunId: string }).workflowRunId;
     expect(first.some((event) => event.type === 'structured_event' && (event as { event: { type: string } }).event.type === 'run.cancelled')).toBe(true);
@@ -141,7 +141,7 @@ describe('a saved workflow started from chat', () => {
     const stepsAgain: string[] = [];
     fakeModel((step) => stepsAgain.push(step));
     const second: AgentSSEEvent[] = [];
-    await new AgentRuntime().run(request(`/research-question run=${runId}`), (event) => second.push(event));
+    await new AgentRuntime().run(request(`/research-question run=${runId}`), (event) => { second.push(event); });
     expect(stepsAgain).not.toContain('gather');
     expect(stepsAgain).toEqual(expect.arrayContaining(['write-up', 'check-claims']));
     const final = second.filter((event) => event.type === 'agent_done').at(-1) as { summary: string };
