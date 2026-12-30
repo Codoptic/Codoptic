@@ -3,7 +3,7 @@ import type { AssistantTurn, ChatMessage, ChatWithToolsStreamEvent, ToolCall } f
 import type { ChangeRequest, ChangeResult, Design } from '../../types';
 import { findLayout } from '../../layouts';
 import { sampleContent } from '../../layouts/__tests__/samples';
-import { buildPlan, MAX_BUILD_ATTEMPTS } from '../build';
+import { buildPlan, MAX_BUILD_ATTEMPTS, workerSystem } from '../build';
 import type { DesignPlan } from '../plan';
 import type { TurnStream } from '../loop';
 import type { ToolPort } from '../tools';
@@ -87,6 +87,25 @@ describe('building a plan fills its boards side by side', () => {
     const xs = state.design.boards.map((b) => b.x);
     expect(xs).toEqual([...xs].sort((a, b) => a - b));
     expect(state.saves).toBe(4);
+  });
+
+  it('keeps the planned name, layout and size, whatever a writer sends', async () => {
+    const { port, state } = memoryPort();
+    const { stream } = workers((name) => {
+      const b = plan.boards.find((x) => x.name === name)!;
+      // What real writers did: each named its board Cover and laid it out as one.
+      return [fill(`c-${name}`, 'Cover', 'slide-cover-centre', typical(b.layout), { size: 'slide' })];
+    });
+    await buildPlan(plan, { port, stream, brief: 'Seed deck' });
+    expect(state.design.boards.map((b) => [b.name, b.fill?.layout])).toEqual(plan.boards.map((b) => [b.name, b.layout]));
+  });
+
+  it('tells a writer what its board is for, what the others say, and that writing is wanted but facts are not made up', () => {
+    const system = workerSystem(plan, plan.boards[1]!);
+    expect(system).toContain('Frost takes fruit before anyone sees it');
+    expect(system).toContain('"Traction" (Fourteen paying farms)');
+    expect(system).toContain('Fill every slot this board can use');
+    expect(system).toContain('comes only from the brief');
   });
 
   it('retries only the board whose words were refused, and shows the model the slot to change', async () => {
