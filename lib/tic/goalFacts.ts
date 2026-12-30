@@ -7,7 +7,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { countOf } from './goalCount';
 import { groupProblem } from './goalGroups';
-import { quoteProblem, type ReadPage } from './goalQuotes';
+import { quoteProblem, samePageProblem, type ReadPage } from './goalQuotes';
 
 export interface FactCheck {
   /** True when every fact the finish line asks for holds. */
@@ -255,6 +255,8 @@ export async function checkFacts(condition: string, folder: string, pages?: () =
     const full = dir ? inside(folder, dir) : null;
     const misquoted = full && pages && progress.done >= progress.total ? await quoteProblem(condition, full, await pages()) : null;
     if (misquoted) problems.push(misquoted);
+    const samePage = full && progress.done >= progress.total ? await samePageProblem(condition, full) : null;
+    if (samePage) problems.push(samePage);
   }
   if (count && reports.size) {
     const wanted = Number(count[1]);

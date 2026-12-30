@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { checkFacts, progressOf } from '../goalFacts';
-import { quoteProblem } from '../goalQuotes';
+import { quoteProblem, samePageProblem } from '../goalQuotes';
 
 const GOAL = 'trial/sources holds 3 notes, source-01.md to source-03.md, each about a different web page. Each note has a line “URL: <address>” and a line “Quote: <one sentence copied word for word from the page>”. And trial/report.md answers the question.';
 const page = (text: string) => ({ tool: 'fetch_page', text });
@@ -34,6 +34,16 @@ describe('a range of files', () => {
   it('still leaves out a file of another kind that the finish line names', async () => {
     await writeFile(path.join(folder, 'trial', 'sources', 'index.md'), 'All of them.\n');
     expect(await progressOf(`${GOAL} And trial/sources/index.md lists them.`, folder)).toMatchObject({ done: 3 });
+  });
+});
+
+describe('a different page each', () => {
+  it('names two notes about the same page, only when the finish line asks for different ones', async () => {
+    await writeFile(path.join(folder, 'trial', 'sources', 'source-03.md'), 'URL: http://www.pages.example/1/\nQuote: Something else.\n');
+    const dir = path.join(folder, 'trial', 'sources');
+    expect(await samePageProblem(GOAL, dir)).toContain('source-01.md and source-03.md are about the same page');
+    expect((await checkFacts(GOAL, folder)).ok).toBe(false);
+    expect(await samePageProblem('trial/sources holds 3 notes on street trees', dir)).toBeNull();
   });
 });
 

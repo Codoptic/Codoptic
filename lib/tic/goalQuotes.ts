@@ -21,6 +21,24 @@ const plain = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[^
 /** Tic's own files and its own earlier words prove nothing about a page. */
 const fromOutside = (page: ReadPage) => !/^(?:file_|search_history$|remember|recall|make_document)/u.test(page.tool);
 
+const ASKS_DIFFERENT = /\b(?:different|separate|distinct|unique)\s+(?:[\w-]+\s+){0,2}?(?:pages?|sources?|sites?|websites?|articles?|links?|addresses|urls?)\b/iu;
+
+/** Two notes about the same page, when the finish line asks for a different one each. Null when it does not ask, or none are. */
+export async function samePageProblem(condition: string, folder: string): Promise<string | null> {
+  if (!ASKS_DIFFERENT.test(condition)) return null;
+  const names = (await readdir(folder).catch(() => [] as string[])).filter((name) => /\.(?:md|txt)$/iu.test(name)).sort();
+  const at = new Map<string, { address: string; names: string[] }>();
+  for (const name of names) {
+    const address = ADDRESS.exec(await readFile(path.join(folder, name), 'utf8').catch(() => ''))?.[1];
+    if (!address) continue;
+    const key = address.toLowerCase().replace(/^https?:\/\/(?:www\.)?/u, '').replace(/#.*$/u, '').replace(/\/$/u, '');
+    at.set(key, { address, names: [...(at.get(key)?.names ?? []), name] });
+  }
+  const twice = [...at.values()].filter((item) => item.names.length > 1);
+  if (!twice.length) return null;
+  return `${twice.slice(0, SHOWN).map((item) => `${item.names.join(' and ')} are about the same page (${item.address})`).join('; ')}. Keep one and write the others about pages not used yet.`;
+}
+
 /** What is wrong with the quotes in a folder's notes, in plain words, or null. Null too when the finish line asks for none. */
 export async function quoteProblem(condition: string, folder: string, pages: readonly ReadPage[]): Promise<string | null> {
   if (!ASKS_EXACT.test(condition)) return null;
