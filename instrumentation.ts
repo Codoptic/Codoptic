@@ -61,6 +61,10 @@ export async function register(): Promise<void> {
   // Scheduled runs: what fell due while the server was off is caught up or marked missed, then one timer sleeps to the next due time.
   const { startScheduler } = await import('@/lib/code-space/runtime/schedules/scheduler');
   await startScheduler().catch((error: unknown) => console.error('[schedule] start failed', error));
+  // Start work from issues: each project switched on is looked at every few minutes; the ledger on disk keeps restarts from starting twice.
+  const { startDelivery } = await import('@/lib/code-space/runtime/delivery/loop');
+  const { realLoopDeps } = await import('@/lib/code-space/runtime/delivery/production');
+  startDelivery(realLoopDeps());
   // Tic's brief, check-ins and routines: what fell due while the server was off runs once or is marked missed.
   const { startTic } = await import('@/lib/tic/service');
   await startTic().catch((error: unknown) => console.error('[tic] start failed', error));

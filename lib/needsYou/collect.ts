@@ -1,3 +1,4 @@
+import { deliveryNeeds } from '@/lib/code-space/runtime/delivery/needs';
 import { createHash } from 'node:crypto';
 import { toolWords } from '@/components/tic/labels';
 import { listReviews, type CodeReview } from '@/lib/code-space/runtime/codeReview';
@@ -83,6 +84,7 @@ export async function needsYou({ phone = false, now = Date.now() }: { phone?: bo
     read('Merge queue', mergeNeeds),
     read('Research', reportItems),
     read('Reviews and audits', () => reviewItems(now)),
+    read('Issues', deliveryNeeds),
   ]);
   const dismissed = await dismissedMap();
   const view = groupNeeds(items, dismissed);
