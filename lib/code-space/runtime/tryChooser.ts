@@ -19,8 +19,8 @@ export type JudgeFn = (first: string, second: string, points: string[]) => Promi
 
 export interface CheckOutcome {
   name: string;
-  /** Passed on the unchanged code. */
-  before: boolean;
+  /** Passed on the unchanged code. Null when the check could not run there: then a pass here is not a fix. */
+  before: boolean | null;
   /** Passes on this try's copy. */
   after: boolean;
 }
@@ -84,6 +84,8 @@ interface Scored {
   regressions: CheckOutcome[];
   fixed: number;
   penalties: string[];
+  /** Files outside the request that only this try changed: a tie-breaker, never a reason to stop it passing. */
+  unrelated: number;
   broke: number;
   reproFails: boolean;
   reasons: string[];
@@ -109,15 +111,15 @@ function agreedBreaks(candidates: TryEvidence[], tests: NewTest[]): Map<number, 
 function score(ev: TryEvidence, broke: number): Scored {
   const candidate = ev.done && ev.filesChanged.length > 0;
   const noChecks = ev.checks.length === 0;
-  const regressions = ev.checks.filter((check) => check.before && !check.after);
-  const fixed = ev.checks.filter((check) => !check.before && check.after).length;
+  const regressions = ev.checks.filter((check) => check.before === true && !check.after);
+  const fixed = ev.checks.filter((check) => check.before === false && check.after).length;
   const reproFails = ev.reproduction === 'still_fails';
   const penalties: string[] = [];
   if (ev.deletedTests) penalties.push('deletes or weakens tests');
-  if (ev.unrelatedFiles.length) penalties.push(`changes files the request does not name: ${ev.unrelatedFiles.slice(0, 3).join(', ')}`);
   if (noChecks && !ev.ownVerified) penalties.push('finished without its checks');
+  const unrelated = ev.unrelatedFiles.length;
   // A check that failed before and still fails is an old failure: it passes this test neither way, but it is not held against the try.
-  const green = noChecks ? ev.ownVerified : ev.checks.every((check) => check.after || !check.before);
+  const green = noChecks ? ev.ownVerified : ev.checks.every((check) => check.after || check.before === false);
   const progress = noChecks ? ev.ownVerified : fixed > 0 || ev.checks.every((check) => check.after);
   const passes = candidate && broke === 0 && regressions.length === 0 && penalties.length === 0 && green && progress && !reproFails;
 
@@ -126,13 +128,14 @@ function score(ev: TryEvidence, broke: number): Scored {
   else if (!ev.filesChanged.length) reasons.push('changed no files');
   if (regressions.length) reasons.push(`breaks ${plural(regressions.length, 'check')} that passed before: ${regressions.map((item) => item.name).join(', ')}`);
   reasons.push(...penalties);
+  if (unrelated) reasons.push(`also changes files the request does not name: ${ev.unrelatedFiles.slice(0, 3).join(', ')}`);
   if (broke) reasons.push(`fails ${plural(broke, 'test')} that the other tries agree on`);
   if (reproFails) reasons.push('does not fix the reported fault');
   const failingNow = ev.checks.filter((check) => !check.after).map((item) => item.name);
   if (candidate && !passes && failingNow.length) reasons.push(`fails: ${failingNow.join(', ')}`);
 
   return {
-    ev, candidate, passes, regressions, fixed, penalties, broke, reproFails, reasons,
+    ev, candidate, passes, regressions, fixed, penalties, unrelated, broke, reproFails, reasons,
     keys: [passes ? 0 : candidate ? 1 : 2, regressions.length, penalties.length, -fixed, broke, reproFails ? 1 : 0],
   };
 }
@@ -169,7 +172,8 @@ export async function chooseTry(tries: TryEvidence[], tests: NewTest[], options:
   const candidates = tries.filter((item) => item.done && item.filesChanged.length > 0);
   const broke = agreedBreaks(candidates, tests);
   const scored = tries.map((ev) => score(ev, broke.get(ev.index) ?? 0));
-  const bySize = (a: Scored, b: Scored) => a.ev.changedLines - b.ev.changedLines || a.ev.filesChanged.length - b.ev.filesChanged.length || a.ev.index - b.ev.index;
+  // (e): the smallest change. Files outside the request come first as a tie-breaker, so a helper file never stops a try passing.
+  const bySize = (a: Scored, b: Scored) => a.unrelated - b.unrelated || a.ev.changedLines - b.ev.changedLines || a.ev.filesChanged.length - b.ev.filesChanged.length || a.ev.index - b.ev.index;
   const compareKeys = (a: Scored, b: Scored) => {
     for (let i = 0; i < a.keys.length; i++) if (a.keys[i] !== b.keys[i]) return a.keys[i]! - b.keys[i]!;
     return 0;
@@ -184,7 +188,8 @@ export async function chooseTry(tries: TryEvidence[], tests: NewTest[], options:
     let end = start + 1;
     while (end < scored.length && scored[start]!.candidate && scored[end]!.candidate && sameKeys(scored[start]!.keys, scored[end]!.keys)) end++;
     const group = scored.slice(start, end);
-    if (group.length > 1 && options.judge) {
+    // The judge decides only between tries that pass: where none passes, nothing is kept and the judge would only reorder the display.
+    if (group.length > 1 && options.judge && group[0]!.passes) {
       let champion = group[0]!;
       for (const challenger of group.slice(1)) {
         const result = await duel(champion, challenger, options.judge, options.points, random);

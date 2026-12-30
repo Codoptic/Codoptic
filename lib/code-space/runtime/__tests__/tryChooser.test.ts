@@ -49,10 +49,16 @@ describe('penalties: deleting or weakening tests, unrelated files, finishing wit
     expect(choice.ranking.find((item) => item.index === 0)!.reasons.join(' ')).toMatch(/deletes or weakens tests/);
   });
 
-  it('ranks down a try that changes files the request does not name', async () => {
-    const choice = await chooseTry([clean(0, { unrelatedFiles: ['package.json'] }), clean(1)], [], noJudge);
+  it('does not stop a try from passing because it adds a file the request does not name; that only breaks a tie, and the reason says so', async () => {
+    const choice = await chooseTry([clean(0, { unrelatedFiles: ['helper.js'], changedLines: 2 }), clean(1, { changedLines: 9 })], [], noJudge);
+    expect(choice.ranking.find((item) => item.index === 0)!.passes).toBe(true);
     expect(choice.winner).toBe(1);
-    expect(choice.ranking.find((item) => item.index === 0)!.reasons.join(' ')).toMatch(/changes files the request does not name: package.json/);
+    expect(choice.ranking.find((item) => item.index === 0)!.reasons.join(' ')).toMatch(/changes files the request does not name: helper.js/);
+  });
+
+  it('keeps a single try that adds a helper file', async () => {
+    const choice = await chooseTry([clean(0, { unrelatedFiles: ['helper.js'] })], [], noJudge);
+    expect(choice.winner).toBe(0);
   });
 
   it('ranks down a try that finished without its checks', async () => {
@@ -145,5 +151,29 @@ describe('(e) the smallest change that meets the points', () => {
     const choice = await chooseTry([clean(0, { done: false }), clean(1, { changedLines: 99 })], [], noJudge);
     expect(choice.winner).toBe(1);
     expect(choice.ranking.at(-1)!.index).toBe(0);
+  });
+});
+
+describe('a check that could not run on the unchanged code', () => {
+  it('earns no credit for a fix: a pass after, with no result before, is not a fix', async () => {
+    const unknown: CheckOutcome[] = [{ name: 'lint', before: null, after: true }];
+    const proven: CheckOutcome[] = [{ name: 'lint', before: false, after: true }];
+    const choice = await chooseTry([clean(0, { checks: unknown }), clean(1, { checks: proven })], [], noJudge);
+    expect(choice.winner).toBe(1);
+  });
+});
+
+describe('the judge is asked only about tries that pass', () => {
+  it('is not asked about two tries that both fail', async () => {
+    let asked = 0;
+    const failing: CheckOutcome[] = [{ name: 'test', before: true, after: false }];
+    await chooseTry([clean(0, { checks: failing }), clean(1, { checks: failing })], [], {
+      points: noJudge.points,
+      judge: async () => {
+        asked++;
+        return 'first';
+      },
+    });
+    expect(asked).toBe(0);
   });
 });
