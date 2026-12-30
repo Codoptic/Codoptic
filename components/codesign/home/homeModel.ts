@@ -153,3 +153,19 @@ export function examplePictureUrl(kind: string): string | null {
   const sample = exampleSample(kind);
   return sample ? `/api/codesign/examples/${sample}` : null;
 }
+
+/**
+ * When a design was last edited, in plain words: today, yesterday, then "3 days ago" for the rest of the week, then the date.
+ * Days are counted on the calendar, so a design edited at 11pm last night is yesterday, whatever the hour is now.
+ */
+export function editedWords(updatedAt: number, now: number): string {
+  const day = (t: number) => {
+    const d = new Date(t);
+    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000;
+  };
+  const days = Math.round(day(now) - day(updatedAt));
+  if (days <= 0) return 'edited today';
+  if (days === 1) return 'edited yesterday';
+  if (days < 7) return `edited ${days} days ago`;
+  return `edited ${new Date(updatedAt).toLocaleDateString('en-AU')}`;
+}

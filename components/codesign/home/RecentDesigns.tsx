@@ -6,7 +6,7 @@ import { useEffect, useId, useState } from 'react';
 import type { DesignSummary } from '@/lib/codesign/store';
 import { duplicateDesign, renameDesign, restoreDesign, thumbUrl, trashDesign } from './homeClient';
 import { CardPicture } from './CardPicture';
-import { filterDesigns } from './homeModel';
+import { editedWords, filterDesigns } from './homeModel';
 
 const UNDO_MS = 8000;
 
@@ -94,7 +94,7 @@ export function RecentDesigns({ designs, onChanged }: { designs: DesignSummary[]
                 ) : (
                   <Link href={`/codesign/${d.id}`} className="min-w-0 flex-1 py-2">
                     <span className="block truncate text-sm font-medium text-ink-100">{d.title}</span>
-                    <span className="block text-xs text-ink-400">{d.boards} {d.boards === 1 ? 'board' : 'boards'} · edited {new Date(d.updatedAt).toLocaleDateString('en-AU')}</span>
+                    <span className="block text-xs text-ink-400">{d.boards} {d.boards === 1 ? 'board' : 'boards'} · {editedWords(d.updatedAt, Date.now())}</span>
                   </Link>
                 )}
                 <button type="button" aria-label={`Actions for ${d.title}`} aria-haspopup="menu" aria-expanded={menuFor === d.id} onClick={() => setMenuFor(menuFor === d.id ? null : d.id)} className="inline-flex h-11 w-11 items-center justify-center rounded-md text-ink-300 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
