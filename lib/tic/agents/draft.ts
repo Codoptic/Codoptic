@@ -24,7 +24,7 @@ export interface Draft {
 const ask = (sentence: string, connected: readonly string[]) => [
   'Draft an agent for the person. Answer with one JSON object only, with keys:',
   '"name" (short), "purpose" (one line), "instructions" (plain steps), "tools" (array of tool names from this list only: ' + connected.join(', ') + '),',
-  '"starts" (array: "asked", "daily HH:MM", "weekdays HH:MM", "watch <name>", "message <channel>"), "sends_to" (array of email addresses the person named),',
+  '"starts" (array: "asked", "daily HH:MM", "weekdays HH:MM", "weekly DAY HH:MM" (days like mon or mon,wed), "every N minutes" (5 or more), "every N hours", "once YYYY-MM-DDTHH:MM", "watch <name>", "message <channel>"; a schedule the person asked for must be here, never left as "asked"), "sends_to" (array of email addresses the person named),',
   '"sends_per_day" (number, 0 unless it sends), "examples" (up to 3 objects {"input","expected"}), "questions" (up to 2 questions, only if the answer would change the result).',
   'The person said:', sentence,
 ].join('\n');
