@@ -14,5 +14,5 @@ export const listDesigns = () => call<{ designs: DesignSummary[] }>('');
 export const createDesign = (input: { title?: string; kind: string }) => call<{ design: Design }>('', { method: 'POST', body: JSON.stringify(input) });
 export const getDesign = (id: string) => call<{ design: Design } | { error: string }>(`/${id}`);
 export const sendChange = (id: string, request: ChangeRequest) => call<ChangeResult>(`/${id}/change`, { method: 'POST', body: JSON.stringify(request) });
-export const undo = (id: string, requestId: string) => call<ChangeResult>(`/${id}/undo`, { method: 'POST', body: JSON.stringify({ requestId }) });
-export const redo = (id: string, requestId: string) => call<ChangeResult>(`/${id}/redo`, { method: 'POST', body: JSON.stringify({ requestId }) });
+export const undo = (id: string, requestId: string) => call<ChangeResult>(`/${id}/undo`, { method: 'POST', body: JSON.stringify({ who: 'person', requestId }) });
+export const redo = (id: string, requestId: string) => call<ChangeResult>(`/${id}/redo`, { method: 'POST', body: JSON.stringify({ who: 'person', requestId }) });
