@@ -707,6 +707,21 @@ export class CodeAgentLoop {
   /** This turn's calls answer the note that sent a reply without a tool call back. */
   private answersNote = false;
 
+  /** Nothing was changed yet and the person has not written since the run began, so their first message is what counts. */
+  private stillFirstMessage(ctx: CodeAgentContext): boolean {
+    const untouched = ctx.ledger.size === 0 && ctx.proposedFiles.size === 0 && (ctx.createdDirectories?.size ?? 0) === 0 && !ctx.copiedFiles?.size;
+    return !ctx.isSubagent && untouched && (this.personSpokeAt ?? 0) <= (ctx.runStartedAt ?? 0);
+  }
+
+  private async changeWanted(ctx: CodeAgentContext, files: string[]): Promise<boolean> {
+    return !ctx.changeJudge || !this.stillFirstMessage(ctx) || ctx.changeJudge.wanted(files);
+  }
+
+  private async isTheAnswer(turn: AssistantTurn, ctx: CodeAgentContext): Promise<boolean> {
+    if (!ctx.changeJudge || turn.stopReason !== 'end_turn' || !turn.text.trim() || !this.stillFirstMessage(ctx)) return false;
+    return ctx.changeJudge.answered(turn.text);
+  }
+
   /** When the person last wrote, in this run. A run that goes on by itself (a wake, a restart) starts without a word from them. */
   private personSpokeAt?: number;
   /** The run was already sent back once although the person wrote after the round was decided. */
@@ -1366,7 +1381,10 @@ export class CodeAgentLoop {
         // ("Now I have the picture. Let me write SPEC.md.") and stop, and the run used to end there having written nothing (re-bench r1,
         // writer-score phase A: 13 reads, 247 s, empty SPEC.md). Structural, not a phrase match: any such reply goes back. The main run
         // gets two send-backs in a row; a helper is sent back until it finishes or its turns run out, so a long helper task is not ended by narrated next steps.
+        // Unless it is the answer: nothing was changed, the person asked for no change, and the reply gives what they asked.
+        const answered = await this.isTheAnswer(turn, ctx);
         if (
+          !answered &&
           opts.requireCompletionCall &&
           (turn.stopReason === 'end_turn' || turn.stopReason === 'max_tokens' || (!turn.text.trim() && turn.stopReason !== 'refusal')) &&
           (ctx.isSubagent || this.textOnlyTurnBacks < 2) &&
@@ -1424,7 +1442,7 @@ export class CodeAgentLoop {
           completed: false,
           // A reply with no text and no tool call is not a finished answer; nor is one that ends a run which must finish
           // through attempt_completion (it was sent back twice and still called no tool).
-          success: turn.stopReason === 'end_turn' && Boolean(turn.text.trim()) && !opts.requireCompletionCall,
+          success: answered || (turn.stopReason === 'end_turn' && Boolean(turn.text.trim()) && !opts.requireCompletionCall),
           summary: turn.text ? this.withRefusedNote(turn.text) : 'The model ended its turn without calling a tool or producing a summary.',
           stopReason: 'provider_end',
         };
@@ -2340,6 +2358,13 @@ export class CodeAgentLoop {
     } else if (repeatGuard.check(call.name, call.input) === 'block') {
       repeatBlocked = true;
       result = { content: repeatBlockedMessage(call.name, repeatGuard.blockedNear), isError: true, recoverable: true };
+    } else if (EDIT_TOOLS.has(call.name) && !(await this.changeWanted(ctx, pathsOfCall(call.name, call.input)))) {
+      const asked = (ctx.userRequest ?? '').trim().slice(0, 1_000);
+      result = {
+        content: `Not changed: the person's message asks for no change to the files. Their message: "${asked}"\nAnswer it with attempt_completion. If you noticed something worth changing, name it there and offer to do it; the person decides.`,
+        isError: true,
+        recoverable: true,
+      };
     } else if ((workHold = ctx.work?.editHold(call.name, changedBeforeRun(ctx, pathsOfCall(call.name, call.input)), ctx.isSubagent ? '' : ctx.userRequest ?? opts.task) ?? null) !== null) {
       result = { content: workHold, isError: true, recoverable: true };
     } else if (opts.budget.refusal(call.name) || (mutating && !isCommandTool(call.name) && ctx.parentMutationBudgetExhausted?.())) {

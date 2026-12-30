@@ -9,6 +9,9 @@ import { AgentRuntime } from '../agentRuntime';
 import { cancelWake } from '../wakes/dispatcher';
 import { listWakes, loadWake } from '../wakes/store';
 
+// The model's replies here are a fixed list, with none for the question whether the person asked for a change. They did.
+vi.mock('@/lib/code-space/runtime/changeAsked', () => ({ changeJudge: () => ({ wanted: async () => true, answered: async () => false }) }));
+
 vi.mock('@/lib/agent/providers', () => {
   const chatTurnWithTools = vi.fn();
   return { chatTurnWithTools, chatTurnWithToolsStream: async function* (...args: unknown[]) { yield { type: 'final', turn: await chatTurnWithTools(...args) }; } };
