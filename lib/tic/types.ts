@@ -39,6 +39,8 @@ export interface TicFile {
   path: string;
   mime: string;
   name: string;
+  /** The picture job that made this file, so its card can show the job's line: Try again, Change it, Use it. */
+  job?: string;
   /** Bytes, when the tool that made the file knows them. */
   size?: number;
 }

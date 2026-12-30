@@ -10,9 +10,12 @@ import { chooseRoute, type Availability } from '@/lib/media/catalog';
 import { recordRunPictures } from '@/lib/media/runPictures';
 import { approveJob, prepareRetry, requireJob, runJob, type RunnerDeps } from '@/lib/media/runner';
 import { planImage } from '@/lib/media/service';
-import { EXTENSION, outputFormatOf } from '@/lib/media/sniff';
+import { EXTENSION, MIME, outputFormatOf } from '@/lib/media/sniff';
+import type { TicFile, Via } from '@/lib/tic/types';
 import type { JobRecord, JobStore } from '@/lib/media/store';
 import { ticFilesFolder } from '@/lib/tic/tools/work';
+import { patchEntry, readThread } from '@/lib/tic/store';
+import { deliverFiles } from '@/lib/tic/deliverFiles';
 
 export type PictureDeps = RunnerDeps & { availability: Availability; monthlyPaidCapUsd?: number };
 
@@ -29,13 +32,17 @@ export async function tryAgain(deps: PictureDeps, previous: JobRecord): Promise<
   const references: Uint8Array[] = [];
   for (const name of previous.inputs) references.push(new Uint8Array(await readFile(path.join(dir, name))));
   const mask = previous.mask ? new Uint8Array(await readFile(path.join(dir, previous.mask))) : undefined;
+  // A private chat is never sent out: its try again takes a local model, whatever the first picture used.
+  const privateChat = previous.destination?.kind === 'tic' && previous.destination.private === true;
+  const local = { key: () => '', localEndpoint: deps.availability.localEndpoint };
   const planned = await planImage(
-    { prompt: previous.prompt, op: previous.op, count: previous.count, size: previous.size, format: previous.format, model: previous.model, references, mask },
+    { prompt: previous.prompt, op: previous.op, count: previous.count, size: previous.size, format: previous.format, model: privateChat ? undefined : previous.model, references, mask },
     previous.owner,
-    deps,
+    privateChat ? { ...deps, availability: local } : deps,
   );
   if (!planned.ok) throw new Error(planned.error);
-  const job: JobRecord = { ...planned.planned.job, destination: previous.destination };
+  const destination = previous.destination ? { ...previous.destination, ...(previous.destination.kind === 'tic' ? { from: previous.id } : {}) } : undefined;
+  const job: JobRecord = { ...planned.planned.job, destination };
   await deps.store.save(job);
   if (planned.planned.route.needsApproval) return { job, needsApproval: true };
   startInBackground(deps, job.id);
@@ -62,11 +69,13 @@ export async function retryInBackground(deps: PictureDeps, id: string): Promise<
  * for its run; a Tic picture goes to Tic's folder under the job's own name. A failure is kept on the job.
  */
 export async function deliver(store: JobStore, job: JobRecord): Promise<JobRecord> {
-  if (job.status !== 'done' || !job.destination) return job;
+  if (job.status !== 'done' || !job.destination || job.delivered) return job;
   try {
     if (job.destination.kind === 'code') await saveInProject(job, job.destination);
-    else await saveInTic(job);
-    return job;
+    else await saveInTic(job, job.destination);
+    const saved: JobRecord = { ...job, delivered: true };
+    await store.save(saved);
+    return saved;
   } catch (error) {
     const message = error instanceof Error ? error.message : 'the picture could not be saved';
     const next: JobRecord = { ...job, error: `The picture was made, but it was not saved: ${message}` };
@@ -99,15 +108,32 @@ async function saveInProject(job: JobRecord, dest: Extract<NonNullable<JobRecord
   }
 }
 
-async function saveInTic(job: JobRecord): Promise<void> {
+/**
+ * Saves a Tic picture in Tic's folder and adds it to the message it was made again from, as the next version. The channel the
+ * request came from gets the picture too, unless the chat is private.
+ */
+async function saveInTic(job: JobRecord, dest: Extract<NonNullable<JobRecord['destination']>, { kind: 'tic' }>): Promise<void> {
   const folder = ticFilesFolder();
   await mkdir(path.join(folder, 'images'), { recursive: true, mode: 0o700 });
   for (const [index, output] of job.outputs.entries()) {
     const bytes = new Uint8Array(await readFile(output.file));
     const type = outputFormatOf(bytes);
     if (!type) throw new Error('the picture bytes do not match a PNG, JPEG or WebP');
-    await writeFile(path.join(folder, 'images', `${job.id}-${index + 1}.${EXTENSION[type]}`), bytes, { mode: 0o600 });
+    const rel = `images/${job.id}-${index + 1}.${EXTENSION[type]}`;
+    await writeFile(path.join(folder, rel), bytes, { mode: 0o600 });
+    const file = { path: rel, mime: MIME[type], name: path.posix.basename(rel), size: bytes.length, job: job.id };
+    if (dest.from) await addVersion(dest.ticId, dest.from, file);
+    if (dest.via && !dest.private) await deliverFiles(dest.ticId, dest.via as Via, [file], folder).catch(() => undefined);
   }
+}
+
+/** Puts the new version on the message that holds the picture it was made from. */
+async function addVersion(ticId: string, fromJob: string, file: TicFile): Promise<void> {
+  const holder = (await readThread(ticId)).find((entry) => entry.files?.some((item) => item.job === fromJob));
+  if (!holder) throw new Error('the message that held the first picture is gone');
+  await patchEntry(ticId, holder.id, (entry) => {
+    entry.files = [...(entry.files ?? []), file];
+  });
 }
 
 export { chooseRoute };

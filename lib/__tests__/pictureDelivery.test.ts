@@ -11,6 +11,7 @@ import { JobStore, type JobRecord } from '@/lib/media/store';
 import type { ImageRequest, ProviderCall } from '@/lib/media/types';
 import { findRunPicture } from '@/lib/media/runPictures';
 import { approveAndStart, deliver, tryAgain } from '../pictureDelivery';
+import { appendEntry, readThread } from '@/lib/tic/store';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 73, 72, 68, 82]);
 let root: string;
@@ -87,7 +88,7 @@ async function waitForDone(store: JobStore, id: string): Promise<JobRecord> {
 describe('try again', () => {
   it('answers at once with the new job, while the picture is still being made', async () => {
     const store = new JobStore(path.join(root, 'state', 'media'));
-    const previous = await previousJob(store, { kind: 'tic' });
+    const previous = await previousJob(store, { kind: 'tic', ticId: 'tic-x' });
     const result = await tryAgain(deps(store, true), previous);
     expect(result.needsApproval).toBe(false);
     expect(result.job.id).not.toBe(previous.id);
@@ -111,7 +112,7 @@ describe('try again', () => {
 
   it('a paid try again shows its cost and waits for a yes, and does not send anything by itself', async () => {
     const store = new JobStore(path.join(root, 'state', 'media'));
-    const previous = await previousJob(store, { kind: 'tic' }, paidModel.id);
+    const previous = await previousJob(store, { kind: 'tic', ticId: 'tic-x' }, paidModel.id);
     const result = await tryAgain(deps(store, false), previous);
     expect(result.needsApproval).toBe(true);
     expect(result.job.status).toBe('needs_approval');
@@ -126,11 +127,39 @@ describe('try again', () => {
 
   it('a Tic picture made again is saved in the Tic folder under the new job name', async () => {
     const store = new JobStore(path.join(root, 'state', 'media'));
-    const previous = await previousJob(store, { kind: 'tic' });
+    const previous = await previousJob(store, { kind: 'tic', ticId: 'tic-x' });
     const result = await tryAgain(deps(store, false), previous);
     const done = await waitForDone(store, result.job.id);
     await deliver(store, done);
     expect(existsSync(path.join(root, 'tic', 'images', `${done.id}-1.png`))).toBe(true);
+  });
+});
+
+describe('Tic pictures', () => {
+  it('a picture made again is added to its message as the next version, with its own file card', async () => {
+    const store = new JobStore(path.join(root, 'state', 'media'));
+    const ticId = 'tic-versions';
+    const first = await previousJob(store, { kind: 'tic', ticId });
+    const entry = await appendEntry(ticId, { role: 'tool', text: '', files: [{ path: `images/${first.id}-1.png`, mime: 'image/png', name: `${first.id}-1.png`, job: first.id }] });
+    const result = await tryAgain(deps(store, false), first);
+    // The background run saves the version once it is made: the test waits for that, and does not save it a second time.
+    let files: string[] = [];
+    for (let i = 0; i < 200 && files.length < 2; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      files = ((await readThread(ticId)).find((item) => item.id === entry.id)?.files ?? []).map((file) => file.job ?? '');
+    }
+    expect(files).toEqual([first.id, result.job.id]);
+    expect((await store.load(result.job.id))?.delivered).toBe(true);
+  });
+
+  it('a private chat is tried again with a local model, even when the first picture was paid', async () => {
+    const store = new JobStore(path.join(root, 'state', 'media'));
+    const previous = await previousJob(store, { kind: 'tic', ticId: 'tic-private', private: true }, paidModel.id);
+    const result = await tryAgain(deps(store, false), previous);
+    expect(result.job.tier).toBe('local');
+    expect(result.job.model).toBe(localModel.id);
+    expect(result.needsApproval).toBe(false);
+    await waitForDone(store, result.job.id);
   });
 });
 
