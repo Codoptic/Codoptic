@@ -82,6 +82,7 @@ describe('building a plan fills its boards side by side', () => {
     });
     const summary = await buildPlan(plan, { port, stream, brief: 'Seed deck for Brightwell Labs' });
     expect(summary).toMatch(/Built 4 of 4 boards/);
+    expect(summary).toMatch(/already on the canvas.*do not fill them again/is);
     expect(state.design.boards.map((b) => b.name)).toEqual(['Cover', 'Problem', 'Traction', 'Ask']);
     const xs = state.design.boards.map((b) => b.x);
     expect(xs).toEqual([...xs].sort((a, b) => a - b));

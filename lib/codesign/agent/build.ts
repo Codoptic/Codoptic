@@ -148,6 +148,7 @@ function workerSystem(plan: DesignPlan, board: PlanBoard): string {
 function summarise(plan: DesignPlan, results: Outcome[]): string {
   const ok = results.filter((r): r is Extract<Outcome, { ok: true }> => r.ok);
   const lines = [`Built ${ok.length} of ${plan.boards.length} boards for "${plan.title}": ${ok.map((r) => r.name).join(', ') || 'none'}.`];
+  if (ok.length) lines.push('These boards are already on the canvas. Do not fill them again. Change one with change_elements or switch_layout.');
   for (const r of ok) {
     if (r.layout !== r.planned) lines.push(`${r.name} was drawn with ${r.layout} instead of ${r.planned}, because the planned layout did not fit its words.`);
   }
