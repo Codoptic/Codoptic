@@ -345,6 +345,22 @@ describe.skipIf(!CHROMIUM)('Tic browser on real headless Chromium, on a local pa
     }
   }, 90_000);
 
+  it('reads what a press shows, when the page draws it a moment later without loading', async () => {
+    const page = `<!doctype html><title>App</title><button onclick="setTimeout(() => { document.querySelector('p').textContent = 'The second view' }, 700)">Next</button><p>The first view</p>`;
+    let real: PageDriver | undefined;
+    const launch: Launch = async (dir) => {
+      const context = await chromium.launchPersistentContext(dir, { headless: true, executablePath: CHROMIUM });
+      const tab = context.pages()[0] ?? (await context.newPage());
+      await tab.goto(`data:text/html,${encodeURIComponent(page)}`);
+      real = playwrightPage(tab);
+      return { page: real, close: () => context.close() };
+    };
+    const tools = browserTools({ launch, profile: () => profile });
+    const read = await tool(tools, 'browse_read').run({}, ctx);
+    await real!.click(/\[(e\d+)\] button: "Next"/.exec(read.text)![1]!);
+    expect((await tool(tools, 'browse_read').run({}, ctx)).text).toContain('The second view');
+  }, 90_000);
+
   it('types into a text field on a real page with no sign-in, then reads it back', async () => {
     const page = `<!doctype html><title>Search</title><form><input id="q" type="text" aria-label="Find things"><button>Go</button></form>`;
     const launch: Launch = async (dir) => {

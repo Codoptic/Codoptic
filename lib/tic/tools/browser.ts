@@ -224,6 +224,22 @@ const TEXT_SCRIPT = (max: number) => `(() => {
   return text.slice(0, ${max});
 })()`;
 
+/** How long a page may keep drawing after it was opened or pressed before it is read anyway. */
+const SETTLE_MS = 5_000;
+const SETTLE_STEP_MS = 500;
+
+/** Single-page apps draw after the load event and change views without one: wait until the words stop changing. */
+async function settle(page: Page): Promise<void> {
+  const until = Date.now() + SETTLE_MS;
+  let before = -1;
+  while (Date.now() < until) {
+    await page.waitForTimeout(SETTLE_STEP_MS);
+    const size = Number(await page.evaluate('document.body ? document.body.innerText.length : 0').catch(() => -1));
+    if (size > 0 && size === before) return;
+    before = size;
+  }
+}
+
 /** A real Playwright page. Exercised by the one test that runs headless Chromium. */
 export function playwrightPage(page: Page): PageDriver {
   const locate = (ref: string) => page.locator(`[data-tic-ref="${ref}"]`).first();
@@ -233,6 +249,7 @@ export function playwrightPage(page: Page): PageDriver {
     title: () => page.title(),
     goto: async (url) => {
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+      await settle(page);
     },
     visibleText: async (max) => String(await page.evaluate(TEXT_SCRIPT(Math.trunc(max)))),
     controls: async () => (await page.evaluate(CONTROLS_SCRIPT)) as Control[],
@@ -241,8 +258,13 @@ export function playwrightPage(page: Page): PageDriver {
       await locate(ref).fill(value, { timeout: 10_000 });
     },
     click: async (ref) => {
+      const before = page.url();
+      const link = await locate(ref).evaluate((el) => el.closest('a[href]') !== null, undefined, { timeout: 10_000 }).catch(() => false);
       await locate(ref).click({ timeout: 10_000 });
       await page.waitForLoadState('domcontentloaded', { timeout: 5_000 }).catch(() => undefined);
+      // A link in a single-page app changes the address a moment after the press.
+      if (link) await page.waitForURL((now) => now.href !== before, { timeout: SETTLE_MS }).catch(() => undefined);
+      await settle(page);
     },
   };
 }
