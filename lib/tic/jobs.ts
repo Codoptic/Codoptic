@@ -137,7 +137,7 @@ async function execute(ticId: string, jobId: string, spec: JobSpec): Promise<voi
   controllers.set(jobId, controller);
   if (spec.holds) holders.set(holdKey(ticId, spec.holds), { jobId, name: spec.name });
   if (spec.holds) await patch(ticId, jobId, { state: 'running', progress: 'Working.' });
-  let outcome: JobOutcome & { state: JobState };
+  let outcome: { state: JobState; summary: string };
   try {
     const result = await spec.run({
       signal: controller.signal,
