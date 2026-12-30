@@ -33,6 +33,8 @@ interface StoredEntry {
   secret?: string;
   /** The scope a 403 insufficient_scope asked for. Set until the next sign-in succeeds. */
   askedScope?: string;
+  /** The address the sign-in was made for. A folder sign-in is moved over only for the same address (signInKey.ts). */
+  serverUrl?: string;
 }
 
 export function mcpTokenStorePath(): string {
@@ -72,6 +74,11 @@ export class TokenStore {
 
   backend(): 'keychain' | 'file' {
     return this.keyProvider ? 'keychain' : 'file';
+  }
+
+  /** Every key held, for a sweep that removes a server's sign-ins. Secrets are keys too; a caller matches only the form it wants. */
+  async keys(): Promise<string[]> {
+    return Object.keys(await this.readAll());
   }
 
   async read(key: string): Promise<StoredEntry> {

@@ -3,6 +3,7 @@ import { mcpServerFingerprint } from '../mcpApproval';
 import { loadMcpServers } from './configFile';
 import { createPinnedFetch } from './ssrf';
 import { defaultTokenStore, startLoopbackAuthorization, TokenStore, tokenKey, unionScopes, type LoopbackAuthorization } from './oauth';
+import { signInKeyFor } from './signInKey';
 import { signOutOfServer, type SignOutResult } from './oauthSignOut';
 import type { FetchLike } from '@modelcontextprotocol/client';
 
@@ -38,13 +39,15 @@ export async function startRemoteConnect(options: RemoteConnectOptions): Promise
     return { ok: false, reason: 'not_approved', message: 'Approve this server in the configuration card before connecting it.' };
   }
 
-  const key = tokenKey(options.root, spec.name);
   const store = options.store ?? defaultTokenStore();
+  const key = await signInKeyFor(store, options.root, spec);
   pending.get(key)?.cancel();
   pending.delete(key);
   try {
     // The scope asked for is the configured one plus any a 403 asked for since the last sign-in.
     const asked = (await store.read(key)).askedScope;
+    // The address the sign-in is for: a folder sign-in is moved over only for the same address (signInKey.ts).
+    await store.update(key, { serverUrl: spec.url });
     const authorization = await startLoopbackAuthorization({
       serverUrl: spec.url,
       store,
@@ -81,11 +84,11 @@ export type RemoteSignOutResult =
  */
 export async function signOutRemote(options: { root: string; serverName: string; userFile?: string; store?: TokenStore; fetchFn?: FetchLike }): Promise<RemoteSignOutResult> {
   const store = options.store ?? defaultTokenStore();
-  const key = tokenKey(options.root, options.serverName);
-  pending.get(key)?.cancel();
-  pending.delete(key);
   const { servers } = await loadMcpServers(options.root, options.userFile);
   const spec = servers.find((server) => server.name === options.serverName);
+  const key = spec ? await signInKeyFor(store, options.root, spec) : tokenKey(options.root, options.serverName);
+  pending.get(key)?.cancel();
+  pending.delete(key);
   if (!spec) {
     await store.clear(key);
     return { ok: false, reason: 'unknown_server', message: 'That server is no longer configured. Its stored sign-in was removed here; nothing was revoked at the server.' };
