@@ -19,6 +19,7 @@ export function tidyCardText(input: { folder: string; moved: number; left: Skipp
     for (const item of input.left.slice(0, SHOWN)) lines.push(`- "${item.name}": ${item.why}`);
     if (input.left.length > SHOWN) lines.push(`- and ${input.left.length - SHOWN} more`);
   }
+  if (input.left.length) lines.push('');
   lines.push(`Changed files stay where they are. Reply **${PUT_BACK}** to undo this for ${UNDO_DAYS} days; a file changed since it moved is left where it is.`);
   return lines.join('\n');
 }

@@ -263,11 +263,13 @@ export function buildPlan(options: PlanOptions): Plan {
   if (duplicates.length) groups.push({ name: 'Duplicates', count: duplicates.length, examples: duplicates.slice(0, EXAMPLES).map((move) => short(move.from)) });
 
   const renamed = [...moves, ...duplicates].filter((move) => move.renamed).length;
-  const leftLines = leftAlone.slice(0, 5).map((item) => `  "${short(item.name)}": ${item.why}`);
+  // A list in Markdown, with a blank line before it, so each group reads on its own line in the chat.
+  const leftLines = leftAlone.slice(0, 5).map((item) => `- "${short(item.name)}": ${item.why}`);
   const summary = [
     `Plan for ${path.basename(options.root)}: ${moves.length} to move, ${duplicates.length} duplicates to ${options.duplicatesTo === 'trash' ? 'the Trash' : DUPLICATES_FOLDER}, ${renamed} renamed, ${leftAlone.length} left alone.`,
-    ...groups.map((group) => `${group.name}: ${group.count} (e.g. ${group.examples.map((name) => `"${name}"`).join(', ')})`),
-    ...(leftAlone.length ? [`Left alone: ${leftAlone.length}`, ...leftLines] : []),
+    '',
+    ...groups.map((group) => `- ${group.name}: ${group.count} (e.g. ${group.examples.map((name) => `"${name}"`).join(', ')})`),
+    ...(leftAlone.length ? ['', `Left alone: ${leftAlone.length}`, ...leftLines] : []),
   ].join('\n');
 
   return {
