@@ -69,6 +69,11 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
       const response = await fetch(urlFor(pickedRef.current ?? viewRef.current?.tic.id), { cache: 'no-store' });
       if (response.status === 401) { unauthorised.current?.(); setError('Unlock Codoptic to go on.'); return null; }
       const body = (await response.json().catch(() => null)) as TicLiveView | null;
+      // The phone gateway refuses a page that did not come from the phone link (403 wrong_origin): say where the link is, not that Tic is silent.
+      if (response.status === 403 && (body as unknown as { error?: { code?: unknown } } | null)?.error?.code === 'wrong_origin') {
+        setError('This page opens from the link on your phone. Open Codoptic on your phone, then go to Settings, Phone to find it.');
+        return null;
+      }
       if (!response.ok || !body || !body.tic) { setError('Tic did not answer. Trying again.'); return null; }
       // A newer read has started: this answer is out of date.
       if (mine !== seq.current) return null;
