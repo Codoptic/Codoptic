@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -86,20 +86,38 @@ describe('markPreExistingFailures', () => {
     expect(await readFile(path.join(root, 'new.ts'), 'utf8')).toBe('created\n');
   });
 
+  const noTests = '> node --test\n\nℹ tests 0\nℹ pass 0\nℹ fail 0';
+  const runNone = (changes: Map<string, LedgerEntry>, before = noTests) => markPreExistingFailures({ root, results: [result('failed', noTests)], commands: [build], ledger: changes, runCommand: async () => result('passed', before) });
+  const commitOriginals = () => {
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'ignore' });
+    writeFileSync(path.join(root, 'a.ts'), 'before\n');
+    rmSync(path.join(root, 'new.ts'));
+    git('init');
+    git('add', 'a.ts');
+    git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-m', 'originals');
+    writeFileSync(path.join(root, 'a.ts'), 'after\n');
+    writeFileSync(path.join(root, 'new.ts'), 'created\n');
+  };
+
   it('does not block on a test command that ran no tests before the run either', async () => {
-    const none = '> node --test\n\nℹ tests 0\nℹ pass 0\nℹ fail 0';
-    const run = (changes: Map<string, LedgerEntry>) => markPreExistingFailures({ root, results: [result('failed', none)], commands: [build], ledger: changes, runCommand: async () => result('passed', none) });
-    // With changes it compares against the files as they were; with none, the files are as they were.
-    for (const changes of [ledger(), new Map<string, LedgerEntry>()]) {
-      const out = await run(changes);
-      expect(out[0]).toMatchObject({ status: 'skipped', preExisting: true });
-      expect(out[0]!.output).toContain('ran no tests');
-    }
+    commitOriginals();
+    const out = await runNone(ledger());
+    expect(out[0]).toMatchObject({ status: 'skipped', preExisting: true });
+    expect(out[0]!.output).toContain('ran no tests');
   });
 
   it('still blocks when the tests ran before the run and none run now', async () => {
-    const out = await markPreExistingFailures({ root, results: [result('failed', 'ℹ tests 0\nℹ fail 0')], commands: [build], ledger: ledger(), runCommand: async () => result('passed', 'ℹ tests 3\nℹ pass 3\nℹ fail 0') });
-    expect(out[0]).toMatchObject({ status: 'failed' });
+    commitOriginals();
+    expect((await runNone(ledger(), 'ℹ tests 3\nℹ pass 3\nℹ fail 0'))[0]).toMatchObject({ status: 'failed' });
+  });
+
+  it('still blocks when something was changed behind the ledger, or git cannot say', async () => {
+    // No repository: nothing shows whether a shell command removed the tests.
+    expect((await runNone(ledger()))[0]).toMatchObject({ status: 'failed' });
+    commitOriginals();
+    writeFileSync(path.join(root, 'deleted-or-written-by-a-shell-command.ts'), 'x\n');
+    expect((await runNone(ledger()))[0]).toMatchObject({ status: 'failed' });
+    expect((await runNone(new Map()))[0]).toMatchObject({ status: 'failed' });
   });
 
   it('keeps a failure the run caused', async () => {

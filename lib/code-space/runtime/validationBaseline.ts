@@ -150,20 +150,19 @@ export async function markPreExistingFailures(input: {
   signal?: AbortSignal;
 }): Promise<ValidationRunResult[]> {
   const failed = input.results.filter((result) => result.status === 'failed');
-  if (!failed.length || input.signal?.aborted) return input.results;
-  // Nothing was changed, so the files are as they were before the run.
-  if (!input.ledger.size) return input.results.map((result) => (result.status === 'failed' && ranNothing(result) ? showsNothing(result) : result));
+  if (!failed.length || !input.ledger.size || input.signal?.aborted) return input.results;
   const display = (command: TerminalCommand) => [command.command, ...command.args].join(' ');
   const byDisplay = new Map(input.commands.map((command) => [display(command), command] as const));
   const cache = input.cache ?? new Map<string, ValidationRunResult>();
   const missing = failed.filter((result) => !cache.has(result.command) && byDisplay.has(result.command));
+  const ledgerPaths = new Set(Array.from(input.ledger.keys()).map((file) => file.replace(/\\/g, '/')));
+  const outsideLedger = (file: string) => !ledgerPaths.has(file) && !file.startsWith('.agent/') && !file.startsWith('.codoptic/missions/');
   if (missing.length) {
     try {
       await recoverInterruptedBaseline(input.root);
       // Changes made through the shell are not in the ledger and would not be put back: no faithful baseline exists.
       const changed = await gitChangedPaths(input.root);
-      const ledgerPaths = new Set(Array.from(input.ledger.keys()).map((file) => file.replace(/\\/g, '/')));
-      if (changed && changed.some((file) => !ledgerPaths.has(file) && !file.startsWith('.agent/') && !file.startsWith('.codoptic/missions/'))) return input.results;
+      if (changed && changed.some(outsideLedger)) return input.results;
       const restore = await restoreOriginals(input.root, input.ledger);
       try {
         for (const result of missing) {
@@ -178,10 +177,14 @@ export async function markPreExistingFailures(input: {
       return input.results;
     }
   }
+  // "No tests before either" lets a check through, so it needs git to say that no shell command removed any behind the ledger.
+  const empty = failed.some((result) => ranNothing(result) && cache.has(result.command) && ranNothing(cache.get(result.command)!));
+  const changed = empty ? await gitChangedPaths(input.root) : null;
+  const comparable = changed !== null && !changed.some(outsideLedger);
   return input.results.map((result) => {
     const baseline = result.status === 'failed' ? cache.get(result.command) : undefined;
     if (!baseline) return result;
-    if (ranNothing(result) && ranNothing(baseline)) return showsNothing(result);
+    if (comparable && ranNothing(result) && ranNothing(baseline)) return showsNothing(result);
     if (!sameFailureAsBaseline(result, baseline)) return baseline.status === 'failed' ? { ...result, outputBefore: baseline.output ?? '' } : result;
     return {
       ...result,
