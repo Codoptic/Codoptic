@@ -16,12 +16,16 @@ export interface TrailStep {
   did: string;
   /** What changed on the page after it: the address, the words, or nothing. */
   changed?: string;
+  /** Made while the conversation held private data: shown again only while it does, so no outside model reads it later. */
+  private?: true;
 }
 
 /** Steps kept per conversation, and steps and characters shown to the model. */
 export const TRAIL_KEEP = 40;
 const SHOWN_STEPS = 12;
 const SHOWN_CHARS = 1_200;
+/** Older steps belong to another task. */
+const SAME_TASK_MS = 12 * 3_600_000;
 
 export const trailDirOf = (): string => path.join(ticRoot(), 'browser-trail');
 
@@ -66,7 +70,8 @@ export function addStep(dir: string, ticId: string, step: TrailStep): Promise<vo
 }
 
 /** The newest steps that fit, oldest first, in plain words. Empty when there are none. */
-export function trailText(steps: TrailStep[]): string {
+export function trailText(all: TrailStep[], facts: { private: boolean }, now = Date.now()): string {
+  const steps = all.filter((step) => now - step.at < SAME_TASK_MS && (facts.private || !step.private));
   if (!steps.length) return '';
   const lines = steps.slice(-SHOWN_STEPS).map((step) => `- ${new Date(step.at).toISOString().slice(11, 16)} ${step.page}: ${step.did}${step.changed ? ` (${step.changed})` : ''}`);
   while (lines.length > 1 && lines.join('\n').length > SHOWN_CHARS) lines.shift();

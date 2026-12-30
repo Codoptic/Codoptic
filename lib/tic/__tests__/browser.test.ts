@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from '@playwright/test';
@@ -888,5 +888,35 @@ describe('Tic browser: a long task leaves a trail that a restart can read back',
     expect(read.text).not.toContain('ada-secret');
     const stored = await readFile(path.join(stateDir, 'tic', 'browser-trail', 't1.json'), 'utf8');
     expect(stored).not.toContain('ada-secret');
+  });
+
+  const nextButton = () => {
+    const window = fakeWindow('https://clinic.example/results', 'Results', [{ ref: 'e2', tag: 'button', role: 'button', name: 'Next', inForm: false }]);
+    return browserTools({ launch: async () => ({ page: window.page, close: () => window.close() }) });
+  };
+  const press = async (tools: ReturnType<typeof browserTools>, context: typeof ctx & { private?: boolean; incognito?: boolean }) => {
+    await tool(tools, 'browse_read').run({}, context);
+    const click = tool(tools, 'browse_click');
+    const action = await click.assess!({ ref: 'e2' });
+    await click.run({ ref: 'e2' }, { ...context, seen: action.seen });
+  };
+
+  it('leaves no trail behind from a private chat', async () => {
+    await press(nextButton(), { ...ctx, private: true, incognito: true });
+    await expect(readFile(path.join(stateDir, 'tic', 'browser-trail', 't1.json'), 'utf8')).rejects.toThrow();
+  });
+
+  it('shows steps from a conversation with private data only while the conversation still holds it', async () => {
+    const tools = nextButton();
+    await press(tools, { ...ctx, private: true });
+    expect((await tool(tools, 'browse_read').run({}, { ...ctx, private: true })).text).toContain('Earlier in this task');
+    expect((await tool(tools, 'browse_read').run({}, ctx)).text).not.toContain('Earlier in this task');
+  });
+
+  it('does not take steps from another day for this task', async () => {
+    const dir = path.join(stateDir, 'tic', 'browser-trail');
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 't1.json'), JSON.stringify([{ at: Date.now() - 26 * 3_600_000, page: 'old.example/', did: 'pressed "Old"' }]));
+    expect((await tool(nextButton(), 'browse_read').run({}, ctx)).text).not.toContain('old.example');
   });
 });
