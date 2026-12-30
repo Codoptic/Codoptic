@@ -148,7 +148,8 @@ export function WorkflowRunCard({
             {plainWords(run.waiting.detail)}
             {run.waiting.long ? '' : ` It tries again in ${Math.round(run.waiting.ms / 60_000)} min.`}
           </p>
-          {/* Opens the same model menu as the control under the message box (and /model). The run keeps the model it started with, so a new choice takes effect on the next message. */}
+          {/* The run keeps the model it started with. Resume is a new message, so it takes the model chosen in the menu. */}
+          <p className="text-ink-300">To switch now, change the model, then press Stop and Resume. Finished steps are kept.</p>
           <button type="button" onClick={openModelMenu} className={`${SMALL} mt-1`}>
             Change model
           </button>
