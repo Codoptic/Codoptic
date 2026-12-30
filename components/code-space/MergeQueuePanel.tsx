@@ -37,9 +37,14 @@ export function MergeQueuePanel({ projectRoot }: { projectRoot: string }) {
   // Which run was asked for, until its answer comes back. Kept apart from `busy`: a run takes minutes, and pausing it, taking a
   // copy out or changing the order has to stay possible meanwhile.
   const [running, setRunning] = useState<'next' | 'all' | null>(null);
+  // The queue could not be read from the Mac: the section says so, with Try again, rather than vanishing.
+  const [readFailed, setReadFailed] = useState(false);
 
   const apply = useCallback((reply: Reply, name: string) => {
-    if (reply.queue) setQueue(reply.queue);
+    if (reply.queue) {
+      setQueue(reply.queue);
+      setReadFailed(false);
+    } else if (name === 'list') setReadFailed(true);
     setProgress(reply.progress ?? null);
     if ((name === 'next' || name === 'all') && reply.ok) {
       const done = `${reply.merged?.length ?? 0} merged, ${reply.held?.length ?? 0} held.`;
@@ -57,7 +62,8 @@ export function MergeQueuePanel({ projectRoot }: { projectRoot: string }) {
     const told = () => { if (name !== 'list') window.dispatchEvent(new CustomEvent(MERGE_QUEUE_CHANGED, { detail: me })); };
     const answer = ask(projectRoot, body);
     if (isRun) window.setTimeout(told, 300);
-    const reply = await answer.catch(() => ({ ok: false, reason: 'Your Mac did not answer. Nothing was changed.' }) as Reply);
+    // A dropped connection does not say the change failed: a merge may still be running on the Mac.
+    const reply = await answer.catch(() => ({ ok: false, reason: isRun ? 'No answer from your Mac. It may still be merging. Check the queue before you merge again.' : 'No answer from your Mac. Check the connection, then look at the queue.' }) as Reply);
     if (isRun) setRunning(null);
     else if (name !== 'list') setBusy(null);
     apply(reply, name);
@@ -80,13 +86,22 @@ export function MergeQueuePanel({ projectRoot }: { projectRoot: string }) {
     return () => window.clearInterval(timer);
   }, [checking, act]);
 
-  if (!queue || queue.items.length === 0) return null;
+  const TEXT = 'inline-flex min-h-9 items-center rounded-lg border border-ink-600 px-3 text-[13px] font-medium text-ink-100 hover:bg-ink-800 disabled:opacity-50';
+  const retry = readFailed ? (
+    <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-warn">
+      <span>The queue could not be read.</span>
+      <button type="button" className={TEXT} onClick={() => void act('list', { action: 'list' })}>Try again</button>
+    </div>
+  ) : null;
+  if (!queue || queue.items.length === 0) {
+    if (!readFailed) return null;
+    return <section aria-label="Merge queue" className="min-w-0 rounded-lg border border-ink-700 bg-ink-900 px-3 py-2.5 text-[13px] leading-5 text-ink-200"><p className="font-medium text-ink-100">Merge queue</p>{retry}</section>;
+  }
   const items = queue.items.filter((item) => item.status !== 'merged');
   const merged = queue.items.filter((item) => item.status === 'merged');
   // A run started from another window or the phone counts too.
   const going = Boolean(checking);
   const waiting = items.filter((item) => item.status === 'waiting');
-  const TEXT = 'inline-flex min-h-9 items-center rounded-lg border border-ink-600 px-3 text-[13px] font-medium text-ink-100 hover:bg-ink-800 disabled:opacity-50';
 
   return (
     <section aria-label="Merge queue" className="min-w-0 rounded-lg border border-ink-700 bg-ink-900 px-3 py-2.5 text-[13px] leading-5 text-ink-200">
@@ -103,6 +118,7 @@ export function MergeQueuePanel({ projectRoot }: { projectRoot: string }) {
           <button type="button" className={TEXT} onClick={() => void act('stop', { action: 'stop' })}>Stop</button>
         </div>
       )}
+      {retry}
       {queue.paused && <p className="mt-1 text-ink-300">Paused. Nothing starts until you resume.</p>}
       {queue.waitingFor && <p role="status" className="mt-1 break-words text-warn">The queue waits. {queue.waitingFor} Commit or put them aside, then merge again.</p>}
       <ol className="mt-2 space-y-1.5">

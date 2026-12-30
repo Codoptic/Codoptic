@@ -51,12 +51,16 @@ export function ConflictScreen({ projectRoot, target, title, onClose, onMerged }
   const [reply, setReply] = useState<Reply | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [choices, setChoices] = useState<Record<string, Array<Choice | undefined>>>({});
-  const [editing, setEditing] = useState<{ path: string; index: number; text: string } | null>(null);
+  const [editing, setEditing] = useState<{ path: string; index: number; text: string; start: string } | null>(null);
+  // Closing with a hand edit that is not saved asks first, as PromptDialog does.
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [preview, setPreview] = useState<Reply['preview'] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   // Files saved on this screen, so the agent warning can say how many of the person's choices it will not use.
   const [settled, setSettled] = useState<string[]>([]);
+  // Why the conflicts could not be read, with Try again beside it.
+  const [readError, setReadError] = useState<string | null>(null);
 
   const apply = useCallback((next: Reply) => {
     setReply(next);
@@ -78,8 +82,10 @@ export function ConflictScreen({ projectRoot, target, title, onClose, onMerged }
 
   const readState = useCallback(async () => {
     const first = await run('state', { action: 'state' });
-    if (first.ok) apply(first);
-    else setNote(first.reason ?? 'The conflicts could not be read.');
+    if (first.ok) {
+      setReadError(null);
+      apply(first);
+    } else setReadError(first.reason ?? 'The conflicts could not be read.');
   }, [run, apply]);
 
   // Read once as the screen opens; the actions below apply their own replies.
@@ -91,6 +97,9 @@ export function ConflictScreen({ projectRoot, target, title, onClose, onMerged }
   const picked = current ? choices[current.path] ?? [] : [];
   const pickedCount = picked.filter(Boolean).length;
   const allPicked = current ? current.conflicts > 0 && pickedCount >= current.conflicts : false;
+
+  const handEdited = (editing !== null && editing.text !== editing.start) || Object.values(choices).some((row) => row.some((choice) => choice?.pick === 'manual'));
+  const dismiss = () => (handEdited ? setConfirmDiscard(true) : onClose());
 
   const pick = (path: string, index: number, choice: Choice | undefined) => {
     setPreview(null);
@@ -132,6 +141,8 @@ export function ConflictScreen({ projectRoot, target, title, onClose, onMerged }
   };
 
   const cancel = async () => {
+    // Files saved here are put back with the rest of the merge, so say so before it goes.
+    if (settled.length > 0 && !window.confirm(`Cancel the merge? The ${settled.length === 1 ? 'file' : `${settled.length} files`} you saved here will be undone.`)) return;
     const next = await run('cancel', { action: 'cancel' });
     if (next.ok) onMerged(next.note ?? 'Cancelled.');
     else setNote(next.reason ?? 'Nothing was cancelled.');
@@ -149,7 +160,13 @@ export function ConflictScreen({ projectRoot, target, title, onClose, onMerged }
     else setNote(next.reason ?? 'Nothing was sent.');
   };
 
-  const actions = (
+  const actions = confirmDiscard ? (
+    <div className="flex w-full flex-wrap items-center gap-2">
+      <Button onClick={() => setConfirmDiscard(false)}>Keep editing</Button>
+      <span className="flex-1" />
+      <Button tone="stop" filled onClick={onClose}>Discard</Button>
+    </div>
+  ) : (
     <div className="flex w-full flex-wrap items-center gap-2">
       <Button icon={Undo2} tone="stop" disabled={busy !== null} busy={busy === 'cancel'} onClick={() => void cancel()}>Cancel the merge</Button>
       {target.kind === 'copy' && (
@@ -163,8 +180,15 @@ export function ConflictScreen({ projectRoot, target, title, onClose, onMerged }
   );
 
   return (
-    <Dialog title={title} description={reply?.operation === 'rebase' ? 'A rebase is open. Each commit is settled in turn.' : 'Settle each conflict, save each file, then finish.'} onClose={onClose} actions={actions} width={980}>
-      {!reply && <p className={`${WORD} text-ink-400`}>Reading the conflicts</p>}
+    <Dialog title={title} description={reply?.operation === 'rebase' ? 'A rebase is open. Each commit is settled in turn.' : 'Settle each conflict, save each file, then finish.'} onClose={dismiss} actions={actions} width={980}>
+      {confirmDiscard && <p role="alert" className={`${WORD} mb-3 text-danger`}>Discard what you typed?</p>}
+      {!reply && !readError && <p className={`${WORD} text-ink-400`}>Reading the conflicts</p>}
+      {!reply && readError && (
+        <div role="alert" className="mb-3 space-y-2">
+          <p className={`${WORD} text-warn`}>{readError}</p>
+          <Button busy={busy === 'state'} onClick={() => void readState()}>Try again</Button>
+        </div>
+      )}
       {reply && reply.operation === null && <p className={`${WORD} text-ink-300`}>No merge is open here, so there is nothing to settle.</p>}
       {reply?.operation && files.length === 0 && <p className={`${WORD} text-ink-300`}>No file is in conflict now. Finish the merge to commit it.</p>}
       {note && <p role="status" className={`${WORD} mb-3 break-words text-warn`}>{note}</p>}
@@ -214,7 +238,7 @@ export function ConflictScreen({ projectRoot, target, title, onClose, onMerged }
                       <button type="button" aria-pressed={chosen?.pick === 'ours'} className={`${CHOICE} ${chosen?.pick === 'ours' ? CHOSEN : ''}`} onClick={() => pick(current.path, index, { pick: 'ours' })}>Use ours</button>
                       <button type="button" aria-pressed={chosen?.pick === 'theirs'} className={`${CHOICE} ${chosen?.pick === 'theirs' ? CHOSEN : ''}`} onClick={() => pick(current.path, index, { pick: 'theirs' })}>Use theirs</button>
                       <button type="button" aria-pressed={chosen?.pick === 'both'} className={`${CHOICE} ${chosen?.pick === 'both' ? CHOSEN : ''}`} onClick={() => pick(current.path, index, { pick: 'both' })}>Both</button>
-                      <button type="button" className={CHOICE} onClick={() => setEditing({ path: current.path, index, text: [block.ours, block.theirs].filter(Boolean).join('\n') })}>Edit by hand</button>
+                      <button type="button" className={CHOICE} onClick={() => { const seed = [block.ours, block.theirs].filter(Boolean).join('\n'); setEditing({ path: current.path, index, text: seed, start: seed }); }}>Edit by hand</button>
                     </div>
                   )}
                 </div>

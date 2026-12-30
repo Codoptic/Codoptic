@@ -15,6 +15,8 @@ export function MergeQueueList({ projectId }: { projectId: string }) {
   const [note, setNote] = useState<string | null>(null);
   const [settling, setSettling] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
+  // The queue could not be read from the Mac: say so with Try again, rather than hiding the section.
+  const [readFailed, setReadFailed] = useState(false);
 
   const apply = useCallback((reply: { queue?: QueueState; reason?: string; merged?: string[]; held?: string[]; ok?: boolean }, name: string) => {
     if (reply.queue) setQueue(reply.queue);
@@ -22,38 +24,56 @@ export function MergeQueueList({ projectId }: { projectId: string }) {
     else setNote(reply.reason ?? null);
   }, []);
 
-  const act = useCallback(async (name: string, body: Record<string, unknown>) => {
-    setBusy(name);
-    const answer = await fetch(base(projectId), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
-    const reply = answer ? await answer.json().catch(() => ({ ok: false, reason: 'Your Mac did not answer clearly.' })) : { ok: false, reason: 'No answer from your Mac. Nothing was changed; check the connection.' };
-    setBusy(null);
-    apply(reply, name);
-  }, [projectId, apply]);
-
   // Reads the saved queue (and what is being checked) from the Mac.
   const reload = useCallback(() => {
     fetch(base(projectId), { cache: 'no-store' }).then((answer) => answer.json()).then((reply: { queue?: QueueState }) => {
-      if (reply.queue) setQueue(reply.queue);
-    }).catch(() => undefined);
+      if (reply.queue) {
+        setQueue(reply.queue);
+        setReadFailed(false);
+      } else setReadFailed(true);
+    }).catch(() => setReadFailed(true));
   }, [projectId]);
 
+  const act = useCallback(async (name: string, body: Record<string, unknown>) => {
+    setBusy(name);
+    const answer = await fetch(base(projectId), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+    // A dropped connection does not say the change failed: a merge may still be running on the Mac.
+    const mayStillRun = name === 'run' || name === 'all';
+    const reply = answer
+      ? await answer.json().catch(() => ({ ok: false, reason: 'Your Mac did not answer clearly.' }))
+      : { ok: false, reason: mayStillRun ? 'No answer from your Mac. It may still be merging. Check the queue before you merge again.' : 'No answer from your Mac. Check the connection, then look at the queue.' };
+    setBusy(null);
+    apply(reply, name);
+    if (!answer) reload();
+  }, [projectId, apply, reload]);
+
+  useEffect(() => { reload(); }, [reload]);
+  // While a check runs, read again so the list shows it finish. Keyed on whether one runs, so each read does not start another.
+  const running = queue?.items.some((item) => item.status === 'running') ?? false;
   useEffect(() => {
-    reload();
-    // While a check runs, read again so the list shows it finish.
-    const running = queue?.items.some((item) => item.status === 'running');
     if (!running) return undefined;
     const timer = window.setInterval(reload, 3000);
     return () => window.clearInterval(timer);
-  }, [reload, queue]);
+  }, [reload, running]);
 
   const items = queue?.items.filter((item) => item.status !== 'merged') ?? [];
-  if (!queue || queue.items.length === 0) return null;
-  const waiting = items.filter((item) => item.status === 'waiting').length;
   const SMALL = 'inline-flex min-h-11 items-center rounded-lg border border-ink-600 px-3 text-[14px] font-medium text-ink-100 active:bg-ink-800 disabled:opacity-50';
+  const retry = readFailed ? (
+    <div role="alert" className="mt-1 flex flex-wrap items-center gap-2 text-warn">
+      <span>The queue could not be read.</span>
+      <button type="button" className={SMALL} onClick={reload}>Try again</button>
+    </div>
+  ) : null;
+  if (!queue || queue.items.length === 0) {
+    if (!readFailed) return null;
+    return <section aria-label="Merge queue" className="rounded-xl border border-ink-700 bg-ink-900 px-3 py-3 text-[14px] text-ink-200"><p className="font-semibold text-ink-100">Merge queue</p>{retry}</section>;
+  }
+  const waiting = items.filter((item) => item.status === 'waiting').length;
 
   return (
     <section aria-label="Merge queue" className="rounded-xl border border-ink-700 bg-ink-900 px-3 py-3 text-[14px] text-ink-200">
       <p className="font-semibold text-ink-100">Merge queue</p>
+      {retry}
       {queue.paused && <p className="mt-1 text-ink-300">Paused. Nothing starts until you resume.</p>}
       {queue.waitingFor && <p className="mt-1 break-words text-warn">The queue waits. {queue.waitingFor} Commit or put them aside, then merge again.</p>}
       <ol className="mt-2 space-y-2">
@@ -83,7 +103,7 @@ export function MergeQueueList({ projectId }: { projectId: string }) {
         <Button className="min-h-11" disabled={busy !== null || queue.paused || waiting === 0} busy={busy === 'all'} onClick={() => void act('all', { action: 'run', mode: 'all' })}>Merge all that pass</Button>
       </div>
       <button type="button" className={`${SMALL} mt-2 w-full justify-center`} disabled={busy !== null} onClick={() => void act('pause', { action: queue.paused ? 'resume' : 'pause' })}>{queue.paused ? 'Resume the queue' : 'Pause the queue'}</button>
-      {busy === null && queue.items.some((item) => item.status === 'running') && <button type="button" className={`${SMALL} mt-2 w-full justify-center`} onClick={() => void act('stop', { action: 'stop' })}>Stop the check</button>}
+      {running && <button type="button" className={`${SMALL} mt-2 w-full justify-center`} disabled={busy === 'stop'} onClick={() => void act('stop', { action: 'stop' })}>Stop the check</button>}
       {note && <p role="status" className="mt-2 break-words text-ink-200">{note}</p>}
       {settling && <ConflictSheet projectId={projectId} sessionId={settling} onClose={() => setSettling(null)} onDone={(said) => { setSettling(null); setNote(said); reload(); }} />}
     </section>

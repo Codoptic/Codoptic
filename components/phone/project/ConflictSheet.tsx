@@ -38,7 +38,11 @@ export function ConflictSheet({ projectId, sessionId, onClose, onDone }: { proje
   const [choices, setChoices] = useState<Record<string, Array<Choice | undefined>>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ path: string; index: number; text: string } | null>(null);
+  const [editing, setEditing] = useState<{ path: string; index: number; text: string; start: string } | null>(null);
+  // Files saved on this sheet, so Cancel can say they will be undone. Closing with an unsaved hand edit asks first.
+  const [settled, setSettled] = useState<string[]>([]);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [readError, setReadError] = useState<string | null>(null);
 
   const apply = useCallback((next: Reply) => {
     setReply(next);
@@ -55,8 +59,10 @@ export function ConflictSheet({ projectId, sessionId, onClose, onDone }: { proje
 
   const readState = useCallback(async () => {
     const first = await run('state', { action: 'state' });
-    if (first.ok) apply(first);
-    else setNote(first.reason ?? 'The conflicts could not be read.');
+    if (first.ok) {
+      setReadError(null);
+      apply(first);
+    } else setReadError(first.reason ?? 'The conflicts could not be read.');
   }, [run, apply]);
 
   useEffect(() => void readState(), [readState]);
@@ -66,6 +72,9 @@ export function ConflictSheet({ projectId, sessionId, onClose, onDone }: { proje
   const labels = reply?.labels ?? { ours: 'your side', theirs: 'the other side' };
   const picked = current ? choices[current.path] ?? [] : [];
   const allPicked = current ? current.conflicts > 0 && picked.filter(Boolean).length >= current.conflicts : false;
+
+  const handEdited = (editing !== null && editing.text !== editing.start) || Object.values(choices).some((row) => row.some((choice) => choice?.pick === 'manual'));
+  const dismiss = () => (handEdited ? setConfirmDiscard(true) : onClose());
 
   const pick = (path: string, index: number, choice: Choice | undefined) => {
     setChoices((all) => {
@@ -81,6 +90,7 @@ export function ConflictSheet({ projectId, sessionId, onClose, onDone }: { proje
       setChoices((all) => ({ ...all, [file.path]: [] }));
       setNote(next.reason ?? `${file.path} changed on disk, so it was reloaded. Nothing was overwritten.`);
     } else if (next.ok) {
+      setSettled((done) => (done.includes(file.path) ? done : [...done, file.path]));
       setChoices((all) => ({ ...all, [file.path]: [] }));
       setNote(null);
     } else setNote(next.reason ?? 'The file was not saved.');
@@ -97,12 +107,18 @@ export function ConflictSheet({ projectId, sessionId, onClose, onDone }: { proje
   };
 
   const cancel = async () => {
+    if (settled.length > 0 && !window.confirm(`Cancel the merge? The ${settled.length === 1 ? 'file' : `${settled.length} files`} you saved here will be undone.`)) return;
     const next = await run('cancel', { action: 'cancel' });
     if (next.ok) onDone(next.note ?? 'Cancelled.');
     else setNote(next.reason ?? 'Nothing was cancelled.');
   };
 
-  const actions = (
+  const actions = confirmDiscard ? (
+    <div className="flex w-full flex-col gap-2">
+      <Button tone="stop" filled className="min-h-11 w-full" onClick={onClose}>Discard</Button>
+      <Button className="min-h-11 w-full" onClick={() => setConfirmDiscard(false)}>Keep editing</Button>
+    </div>
+  ) : (
     <div className="flex w-full flex-col gap-2">
       <Button icon={CheckCheck} tone="go" filled className="min-h-12 w-full !text-base" disabled={busy !== null || files.length > 0 || !reply?.operation} busy={busy === 'continue'} onClick={() => void finish()}>
         {files.length > 0 ? `${files.length} ${files.length === 1 ? 'file' : 'files'} left to settle` : 'Finish the merge'}
@@ -114,8 +130,15 @@ export function ConflictSheet({ projectId, sessionId, onClose, onDone }: { proje
   );
 
   return (
-    <Dialog title="Settle the conflicts" description={reply?.operation === 'rebase' ? 'A rebase is open on your Mac.' : 'Each file is saved on your Mac when you save it.'} onClose={onClose} actions={actions} width={420}>
-      {!reply && <p className="text-[14px] text-ink-400">Reading the conflicts</p>}
+    <Dialog title="Settle the conflicts" description={reply?.operation === 'rebase' ? 'A rebase is open on your Mac.' : 'Each file is saved on your Mac when you save it.'} onClose={dismiss} actions={actions} width={420}>
+      {confirmDiscard && <p role="alert" className="mb-3 text-[14px] text-danger">Discard what you typed?</p>}
+      {!reply && !readError && <p className="text-[14px] text-ink-400">Reading the conflicts</p>}
+      {!reply && readError && (
+        <div role="alert" className="mb-3 space-y-2">
+          <p className="text-[14px] text-warn">{readError}</p>
+          <Button className="min-h-11" busy={busy === 'state'} onClick={() => void readState()}>Try again</Button>
+        </div>
+      )}
       {reply && reply.operation === null && <p className="text-[14px] text-ink-300">No merge is open here, so there is nothing to settle.</p>}
       {note && <p role="status" className="mb-3 break-words text-[14px] text-warn">{note}</p>}
       {files.length > 0 && current && (
@@ -150,7 +173,7 @@ export function ConflictSheet({ projectId, sessionId, onClose, onDone }: { proje
                     <button type="button" aria-pressed={chosen?.pick === 'ours'} className={`${CHOICE} ${chosen?.pick === 'ours' ? CHOSEN : ''}`} onClick={() => pick(current.path, index, { pick: 'ours' })}>Use ours</button>
                     <button type="button" aria-pressed={chosen?.pick === 'theirs'} className={`${CHOICE} ${chosen?.pick === 'theirs' ? CHOSEN : ''}`} onClick={() => pick(current.path, index, { pick: 'theirs' })}>Use theirs</button>
                     <button type="button" aria-pressed={chosen?.pick === 'both'} className={`${CHOICE} ${chosen?.pick === 'both' ? CHOSEN : ''}`} onClick={() => pick(current.path, index, { pick: 'both' })}>Both</button>
-                    <button type="button" className={CHOICE} onClick={() => setEditing({ path: current.path, index, text: [block.ours, block.theirs].filter(Boolean).join('\n') })}>Edit by hand</button>
+                    <button type="button" className={CHOICE} onClick={() => { const seed = [block.ours, block.theirs].filter(Boolean).join('\n'); setEditing({ path: current.path, index, text: seed, start: seed }); }}>Edit by hand</button>
                   </div>
                 )}
               </div>
