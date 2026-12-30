@@ -26,6 +26,38 @@ export function fitSize(text: string, width: number, sizes: number[], lines = 3)
   return sizes.find((s) => Math.ceil((text.length * GLYPH_EM * s) / width) <= lines && longest * GLYPH_EM * s <= width) ?? sizes[sizes.length - 1]!;
 }
 
+/**
+ * How many lines `text` sets at `size` in `width`: words are packed greedily and never broken, and each character counts as
+ * `em` em. Used only to pick a size that fits, so it errs on the wide side.
+ */
+export function linesOf(text: string, width: number, size: number, em = GLYPH_EM): number {
+  const words_ = text.trim().split(/\s+/).filter(Boolean);
+  if (words_.length === 0) return 0;
+  const per = Math.max(1, Math.floor(width / (size * em)));
+  let lines = 1;
+  let cur = 0;
+  for (const word of words_) {
+    const need = cur === 0 ? word.length : cur + 1 + word.length;
+    if (need > per && cur > 0) {
+      lines += 1;
+      cur = word.length;
+    } else cur = need;
+  }
+  return lines;
+}
+
+/**
+ * The largest size from the list at which `text` sets in at most `maxLines` lines in `width`, and its lines take no more than
+ * `maxH` at `lineHeight`. The last size is the floor. Used where a block must also fit the height the page leaves it.
+ */
+export function fitBox(text: string, width: number, sizes: number[], maxH: number, lineHeight: number, maxLines = Infinity, em = GLYPH_EM): number {
+  return sizes.find((s) => {
+    // The same count fitSize has always used: the characters, at `em` em each, over the width.
+    const n = Math.ceil((text.length * em * s) / width);
+    return n <= maxLines && n * s * lineHeight <= maxH;
+  }) ?? sizes[sizes.length - 1]!;
+}
+
 /** Title sizes for the pages that carry little text: a short title is set large, a long one steps down to fit three lines. */
 const DISPLAY_TITLE = [160, 144, 128, 112, 96, 80, 64, 56, 48, 44, 40, 36, 32, 28];
 
@@ -37,7 +69,7 @@ const sized = (s: number): TextOpts => ({ extra: { 'font-size': px(s) } });
  * and the label below. The bars are one SVG, so the chart reads as a picture that fills its space, and it takes the height
  * it is given or the room left on the page.
  */
-function printBars(c: BuildCtx, name: string, height?: number): DesignElement | undefined {
+function printBars(c: BuildCtx, name: string, height?: number, minH = 240): DesignElement | undefined {
   const data = c.content[name] as ChartData | undefined;
   if (!data) return undefined;
   const n = data.values.length;
@@ -55,7 +87,7 @@ function printBars(c: BuildCtx, name: string, height?: number): DesignElement | 
   const values = data.values.map((v) => `${v}${data.unit ? ` ${data.unit}` : ''}`);
   const chart = el('chart', 'div', {
     display: 'flex', 'flex-direction': 'column', gap: px(G), width: '100%', 'box-sizing': 'border-box',
-    ...(height ? { height: px(height), flex: '0 0 auto' } : { flex: '1 1 0', 'min-height': px(240) }),
+    ...(height ? { height: px(height), flex: '0 0 auto' } : { flex: '1 1 0', 'min-height': px(minH) }),
   }, [
     bank('chart-values', 'lead', values, 'ink', 600),
     el('chart-bars', 'svg', { width: '100%', flex: '1 1 0', 'min-height': '0', display: 'block' }, bars, { viewBox: '0 0 100 100', preserveAspectRatio: 'none' }),
@@ -96,8 +128,9 @@ function reportTable(c: BuildCtx, id: string, data: TableData, step: number): De
   const cell = (tag: 'th' | 'td', text: string, i: number, key: string, header: boolean): DesignElement => {
     const left = i === 0 ? '0' : px(G * 2);
     const right = i === last ? '0' : px(G * 2);
-    const top = header ? '0' : px(G * 5);
-    const bottom = header ? px(G * 2) : px(G * 5);
+    const rowPad = data.rows.length > 12 ? G * 2 : data.rows.length > 4 ? G * 3 : G * 5;
+    const top = header ? '0' : px(rowPad);
+    const bottom = header ? px(G * 2) : px(rowPad);
     const style: Style = header ? {
       'font-family': token('font-sans'), 'font-size': px(labelRole.size), 'font-weight': '600', color: colour('muted'),
       'text-transform': 'uppercase', 'letter-spacing': '0.1em',
@@ -138,6 +171,39 @@ const RUNNING_SLOTS = [
   { kind: 'text' as const, name: 'page_no', required: false, hint: 'The page number, such as "2".', max: 4, role: 'small' as const },
 ];
 
+/**
+ * The price menu's rows and title sized to the page. Rows keep their padding while the page allows; then the padding steps
+ * down to the smallest, then the row type steps down to 14 px (the body minimum), and the title takes the largest size that
+ * still fits beside them. Display faces count at 0.66 em a character, 1.25 em a line and 0.32 em of padding (see build.ts).
+ */
+function menuFit(c: BuildCtx, sides: Array<Array<{ value: string; label: string }>>, size: number, pad: number, headingSize: number, titleSizes: number[]): { rowSize: number; rowPad: number; titleSize: number } {
+  const m = c.size.margin;
+  const title = String(c.content.title ?? '');
+  const titleW = c.size.w - 2 * m;
+  const avail = c.size.h - 2 * m - 150;
+  const sideW = (c.size.w - 2 * m - c.size.gutter * 3) / 2;
+  // A row's label wraps in the room its price leaves, so a long label takes two lines.
+  const rowsH = (rows: Array<{ value: string; label: string }>, rs: number, p: number) => rows.reduce((h, r) => {
+    const valueW = r.value.length * rs * 0.55 + G * 2;
+    return h + Math.max(1, linesOf(r.label, sideW - valueW, rs, 0.55)) * rs * (28 / 18) + 2 * p + 1;
+  }, 0);
+  const fits = (t: number, rs: number, p: number) => {
+    const head = 21 + G * 2 + linesOf(title, titleW, t, 0.66) * t * 1.25 + 0.32 * t;
+    const sections = Math.max(...sides.map((rows) => headingSize * 1.57 + G * 2 + rowsH(rows, rs, p)));
+    return head + G * 8 + sections <= avail;
+  };
+  const combos: Array<[number, number]> = [
+    ...[pad, G * 3, G * 2, G].filter((p, i, all) => p <= pad && all.indexOf(p) === i).map((p): [number, number] => [p, size]),
+    ...[20, 16, 14].filter((s) => s < size).map((s): [number, number] => [G, s]),
+  ];
+  for (const [p, rs] of combos) {
+    const t = titleSizes.find((ts) => fits(ts, rs, p));
+    if (t !== undefined) return { rowSize: rs, rowPad: p, titleSize: t };
+  }
+  const [p, rs] = combos[combos.length - 1]!;
+  return { rowSize: rs, rowPad: p, titleSize: titleSizes[titleSizes.length - 1]! };
+}
+
 export const PRINT_LAYOUTS = [
   defineLayout({
     id: 'report-cover', family: 'report', sizes: ['page'], defaultSize: 'page', density: 'open',
@@ -152,13 +218,13 @@ export const PRINT_LAYOUTS = [
     build(c) {
       const m = c.size.margin;
       const onField = (e: DesignElement | undefined) => (e ? withStyle(e, { color: colour('on-accent') }) : undefined);
-      const titleSize = fitSize(String(c.content.title ?? ''), c.size.w - 2 * m, [160, 144, 128, 112, 96, 80, 64, 56], 5);
+      const titleSize = fitBox(String(c.content.title ?? ''), c.size.w - 2 * m, [160, 144, 128, 112, 96, 80, 64, 56], c.size.h * 0.5, 1.28, 5);
       // The panel is the full page. The title, its rule, the subtitle and the date form one group at the optical centre, and the
       // kicker waits at the top. With no date or kicker the group still sits in the middle, so no band of colour is left bare.
       const main = group('cover-main', { display: 'flex', 'flex-direction': 'column', gap: px(G * 4), margin: 'auto 0' }, [
         onField(c.text('title', 'hero', { colour: colour('on-accent'), extra: { 'font-size': px(titleSize) } })),
         bar('cover-rule', '96px', c.theme.weight.rule, 'on-accent'),
-        onField(c.text('subtitle', 'lead', { colour: colour('on-accent'), extra: { 'font-size': px(fitSize(String(c.content.subtitle ?? ''), c.size.w - 2 * m, [40, 36, 32, 28, 24, 20, 18], 5)) } })),
+        onField(c.text('subtitle', 'lead', { colour: colour('on-accent'), extra: { 'font-size': px(fitBox(String(c.content.subtitle ?? ''), c.size.w - 2 * m, [40, 36, 32, 28, 24, 20, 18], c.size.h * 0.2, 1.75, 5)) } })),
         onField(c.text('meta', 'small', { colour: colour('on-accent') })),
       ]);
       const field = el('field', 'div', {
@@ -229,7 +295,7 @@ export const PRINT_LAYOUTS = [
       // Two short paragraphs are set as a reading text at a size that fills the page without a pull quote.
       const paras = c.list('paragraphs', paraCount > 3 ? 'body' : 'lead', paraCount > 3 ? { colour: colour('ink') } : { colour: colour('ink'), extra: { 'font-size': px(wide ? 26 : 20), 'line-height': '1.45' } });
       const half = Math.ceil(paras.length / 2);
-      const pullSize = fitSize(String(c.content.pull ?? ''), c.size.w - 2 * c.size.margin - G * 3, [96, 88, 80, 72, 64, 56, 48, 40, 36, 32, 28, 24]);
+      const pullSize = fitBox(String(c.content.pull ?? ''), c.size.w - 2 * c.size.margin - G * 3, [96, 88, 80, 72, 64, 56, 48, 40, 36, 32, 28, 24], c.size.h * 0.3, 1.46, 3, 0.6);
       const pull = c.text('pull', 'quote', { colour: colour('accent'), extra: { 'font-size': px(pullSize) } });
       const pullBlock = pull ? group('pull', { 'border-left': `${px(4)} solid ${colour('accent')}`, 'padding-left': px(G * 3), 'box-sizing': 'border-box' }, [pull]) : undefined;
       const text = wide
@@ -243,8 +309,8 @@ export const PRINT_LAYOUTS = [
       const inner = c.size.w - 2 * c.size.margin;
       const opening = wide && !pullBlock;
       const titleSize = opening
-        ? fitSize(String(c.content.title ?? ''), inner, [160, 144, 128, 112, 96, 80, 72, 64, 56, 48, 44, 40, 36, 32, 28], 3)
-        : fitSize(String(c.content.title ?? ''), inner, [128, 112, 96, 80, 72, 64, 56, 48, 44, 40, 36, 32, 28]);
+        ? fitBox(String(c.content.title ?? ''), inner, [160, 144, 128, 112, 96, 80, 72, 64, 56, 48, 44, 40, 36, 32, 28], c.size.h * 0.6, 1.25, 3)
+        : fitBox(String(c.content.title ?? ''), inner, [128, 112, 96, 80, 72, 64, 56, 48, 44, 40, 36, 32, 28], c.size.h * 0.2, 1.25, 3, 0.6);
       return root(c, [
         col('head', [label(c, 'kicker'), c.text('title', 'title', sized(titleSize)), c.text('lead', opening ? 'quote' : 'lead', { colour: colour('muted') })], G),
         body('story', [opening ? group('story-rule', { 'border-top': `${px(c.theme.weight.rule)} solid ${colour('ink')}`, 'padding-top': px(G * 4) }, [text]) : text, pullBlock], { 'justify-content': opening ? 'flex-end' : 'flex-start', gap: px(G * 6), 'padding-top': px(G * 4) }),
@@ -272,7 +338,7 @@ export const PRINT_LAYOUTS = [
       return root(c, [
         col('head', [label(c, 'kicker'), c.text('title', 'title', sized(titleSize)), c.text('lead', 'lead', { colour: colour('muted') })], G),
         group('visual', { display: 'flex', 'flex-direction': 'column', flex: '1 1 auto', gap: px(G * 6), 'min-height': '0' }, [
-          printBars(c, 'chart'),
+          printBars(c, 'chart', undefined, table ? 160 : 240),
           table,
         ]),
         group('note', {}, [c.text('note', 'small', { colour: colour('muted') })]),
@@ -298,7 +364,7 @@ export const PRINT_LAYOUTS = [
       // stretched across the page. Few columns take the largest type.
       const data = c.content.table as TableData | undefined;
       const few = (data?.rows.length ?? 0) <= 4;
-      const grown = data ? reportTable(c, 'table', data, data.columns.length <= 3 ? -4 : -3) : undefined;
+      const grown = data ? reportTable(c, 'table', data, (data.rows.length > 12 ? 0 : data.columns.length <= 3 ? -4 : -3)) : undefined;
       const titleSize = fitSize(String(c.content.title ?? ''), c.size.w - 2 * c.size.margin, few ? [112, 104, 96, 88, 80, 72, 64, 56, 48] : [48, 44, 40, 36, 32, 28], 2);
       return root(c, [
         col('head', [label(c, 'kicker'), c.text('title', 'title', sized(titleSize)), c.text('lead', 'lead', { colour: colour('muted') })], G),
@@ -415,7 +481,7 @@ export const PRINT_LAYOUTS = [
         body('list', [
           col('head', [label(c, 'kicker'), c.text('title', 'title', sized(fitSize(String(c.content.title ?? ''), c.size.w - 2 * c.size.margin, few ? [160, 144, 128, 112, 96, 80, 64, 56] : [56, 48, 40, 32], 2)))], G * 2),
           group('rows', { display: 'flex', 'flex-direction': 'row', gap: px(c.size.gutter * 2) }, cols),
-        ], { 'justify-content': 'center', gap: px(few ? G * 12 : G * 8) }),
+        ], { 'justify-content': 'center', gap: px(few ? G * 12 : n > 16 ? G * 5 : G * 8) }),
         group('price-note', {}, [c.text('price_note', 'small', { colour: colour('muted') })]),
         runningFoot(c),
       ], { justify: 'flex-start', gap: G * 4 });
@@ -442,8 +508,12 @@ export const PRINT_LAYOUTS = [
       const few = n <= 3;
       const size = few ? 40 : n <= 5 ? 20 : 16;
       const pad = few ? G * 6 : n <= 5 ? G * 3 : G * 2;
+      const sides = ['left_rows', 'right_rows'].map((k) => (Array.isArray(c.content[k]) ? (c.content[k] as Array<{ value: string; label: string }>) : []));
+      const { rowSize, rowPad, titleSize } = menuFit(c, sides, size, pad, few ? 36 : 28, few ? [112, 104, 96, 88, 80, 72] : [72, 64, 56, 48, 44, 40, 36, 32, 28]);
       const section = (prefix: 'left' | 'right') => {
         const items = (c.content[`${prefix}_rows`] as Array<{ value: string; label: string }> | undefined) ?? [];
+        const size = rowSize;
+        const pad = rowPad;
         const rows = items.map((f, i) => group(`${prefix}-row-${i}`, {
           display: 'flex', 'flex-direction': 'row', 'justify-content': 'space-between', 'align-items': 'baseline', gap: px(G * 2),
           flex: '0 0 auto', 'padding': `${px(pad)} 0`, 'border-bottom': `${c.theme.weight.hairline}px solid ${colour('line')}`, 'box-sizing': 'border-box',
@@ -458,7 +528,7 @@ export const PRINT_LAYOUTS = [
       };
       return root(c, [
         body('menu', [
-          col('head', [label(c, 'kicker'), c.text('title', 'title', sized(fitSize(String(c.content.title ?? ''), c.size.w - 2 * c.size.margin, few ? [112, 104, 96, 88, 80, 72] : [72, 64, 56, 48, 44, 40, 36, 32, 28], 2)))], G * 2),
+          col('head', [label(c, 'kicker'), c.text('title', 'title', sized(titleSize))], G * 2),
           line('sections', [section('left'), section('right')], c.size.gutter * 3, { 'align-items': 'flex-start', width: '100%' }),
         ], { 'justify-content': 'center', gap: px(G * 8) }),
         runningFoot(c),
@@ -481,8 +551,8 @@ export const PRINT_LAYOUTS = [
     ],
     build(c) {
       const inner = c.size.w - 2 * c.size.margin;
-      const nameSize = fitSize(String(c.content.name ?? ''), inner, c.size.w > c.size.h ? [128, 112, 96, 80, 64] : [144, 128, 112, 96, 80, 64], 2);
-      const titleSize = fitSize(String(c.content.title ?? ''), inner, [56, 48, 40, 32], 2);
+      const nameSize = fitBox(String(c.content.name ?? ''), inner, c.size.w > c.size.h ? [128, 112, 96, 80, 64] : [144, 128, 112, 96, 80, 64], c.size.h * 0.3, 1.25, 2, 0.6);
+      const titleSize = fitBox(String(c.content.title ?? ''), inner, [56, 48, 40, 32], c.size.h * 0.1, 1.25, 2, 0.6);
       const frame = { border: `${c.theme.weight.rule}px solid ${colour('accent')}`, outline: `${c.theme.weight.hairline}px solid ${colour('accent')}`, 'outline-offset': px(10) };
       const sign = (id: string, top: DesignElement | undefined, below: DesignElement | undefined) => col(id, [top, below], G, { flex: '1 1 0' });
       // The seal is a ring with a dot in it, drawn in code: the mark a certificate is given with.
@@ -526,8 +596,8 @@ export const PRINT_LAYOUTS = [
     build(c) {
       const m = c.size.margin;
       const inner = c.size.w - 2 * m;
-      const nameSize = fitSize(String(c.content.name ?? ''), inner, c.size.w > c.size.h ? [128, 112, 96, 80, 64] : [144, 128, 112, 96, 80, 64], 2);
-      const titleSize = fitSize(String(c.content.title ?? ''), inner, [56, 48, 40, 32, 28], 2);
+      const nameSize = fitBox(String(c.content.name ?? ''), inner, c.size.w > c.size.h ? [128, 112, 96, 80, 64] : [144, 128, 112, 96, 80, 64], c.size.h * 0.22, 1.25, 2, 0.6);
+      const titleSize = fitBox(String(c.content.title ?? ''), inner, [56, 48, 40, 32, 28], c.size.h * 0.1, 1.25, 2, 0.6);
       const sign = line('signer', [
         col('date-col', [c.text('date', 'body')], G / 2, { flex: '1 1 0' }),
         col('sign-col', [c.text('signatory', 'body'), c.text('signatory_role', 'small', { colour: colour('muted') })], G / 2, { flex: '1 1 0' }),
