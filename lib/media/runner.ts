@@ -21,6 +21,8 @@ export interface RunnerDeps {
   baseUrlOf(provider: MediaProvider): string;
   /** Starts this Mac's picture program if needed and holds it until the lease is done. Used when baseUrlOf gives MANAGED_LOCAL. */
   ensureLocal?: () => Promise<Lease>;
+  /** Ends this Mac's picture program, so Stop on a local picture really stops the making of it. */
+  stopLocal?: () => Promise<void>;
 }
 
 const controllers = new Map<string, AbortController>();
@@ -103,6 +105,7 @@ export async function cancelJob(deps: RunnerDeps, id: string): Promise<JobRecord
   const job = await requireJob(deps, id);
   if (['done', 'failed', 'refused', 'cancelled', 'interrupted'].includes(job.status)) return job;
   controllers.get(id)?.abort();
+  if (job.provider === 'local' && deps.stopLocal) await deps.stopLocal();
   const note = job.sentAt && job.tier === 'paid' ? ' The provider may still bill for the picture already requested.' : '';
   const next: JobRecord = { ...job, status: 'cancelled', progress: 'Cancelled.', error: `Cancelled.${note}`.trim(), updatedAt: now() };
   await deps.store.save(next);
@@ -131,6 +134,7 @@ export async function runJob(deps: RunnerDeps, id: string): Promise<JobRecord> {
   if (job.status !== 'queued') return job;
   const controller = new AbortController();
   controllers.set(id, controller);
+  await deps.store.save({ ...job, progress: 'Waiting for its turn.', updatedAt: now() });
   await slots.take();
   try {
     if (controller.signal.aborted) return requireJob(deps, id);
@@ -165,6 +169,7 @@ async function execute(deps: RunnerDeps, job: JobRecord, req: ImageRequest, sign
   let lease: Lease | null = null;
   if (baseUrl === MANAGED_LOCAL) {
     try {
+      await deps.store.save({ ...job, progress: 'Starting the picture program.', updatedAt: now() });
       lease = deps.ensureLocal ? await deps.ensureLocal() : null;
     } catch (failure) {
       return failJob(deps, job, failure instanceof Error ? failure.message : 'The picture program could not start.', 'failed');
@@ -174,12 +179,14 @@ async function execute(deps: RunnerDeps, job: JobRecord, req: ImageRequest, sign
     apiKey = lease.token;
   }
   const call: ProviderCall = { apiKey, baseUrl, signal, fetch: deps.fetch ?? fetch };
-  let running: JobRecord = { ...job, status: 'running', progress: 'Waiting for the picture.', sentAt: now(), updatedAt: now() };
+  let running: JobRecord = { ...job, status: 'running', progress: 'Making the picture.', sentAt: now(), updatedAt: now() };
   await deps.store.save(running);
   try {
     let pictures: Uint8Array[];
     try {
+      await deps.store.save({ ...running, progress: 'Making the picture.', updatedAt: now() });
       pictures = await adapter.generate(model, req, call);
+      await deps.store.save({ ...running, progress: 'Checking the picture.', updatedAt: now() });
     } finally {
       lease?.done();
     }
