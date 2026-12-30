@@ -24,7 +24,7 @@ import { RULE_KINDS } from './policy';
 import { busy, changed, currentTurn, endTurn, liveDelta, liveOf, settleText, recentRunsOf, type RunOutcome, standAsideFor, setWaiting, startTurn, stopTurn, type LiveSnapshot, type LiveTurn, type RunRecord } from './live';
 import { isStopWords } from './channelWords';
 import { answerJobWords, jobWords } from './jobWords';
-import { jobViews, listJobs, recoverJobs, registerRestart, startJob, shortName, saveGoal, type Job, type TicJobView } from './jobs';
+import { jobViews, listJobs, recoverJobs, registerRestart, startJob, saveGoal, type Job, type TicJobView } from './jobs';
 import { DEFAULT_GOAL_HOURS, DEFAULT_GOAL_TURNS, extendGoal, goalBudgetsOf, goalName, goalOutcomeWords, goalSession, parseDecision, resumeGoalState, runGoal, waitForGoalAnswer, answerGoal, type GoalState } from './goal';
 import { judgeGoal } from '@/lib/code-space/runtime/goalJudge';
 import { setGoalExtender, setGoalStarter } from './jobWords';
@@ -913,7 +913,7 @@ export async function startGoal(ticId: string, condition: string, options: { res
         }),
         turn: async (prompt, signal) => {
           turnNo += 1;
-          await run.progress(`Turn ${turnNo}: working towards “${shortName(condition)}”.`);
+          await run.progress(`Turn ${turnNo}: working towards “${goalName(condition)}”.`);
           const since = Date.now();
           // The turn's privacy is not fixed at the start: the conversation's own facts decide each model call, as in chat.
           const reply = await backgroundTurn(ticId, { id: `goal_${run.id}`, kind: 'routine', instruction: prompt, private: false }, null, {}, signal);

@@ -198,7 +198,7 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
     {
       spec: spec('file_list', 'List the files and folders in Tic\'s own folder, or in one folder inside it.', { path: prop('Optional. A folder inside the Tic folder. Leave out for the top.') }),
       describe: (input) => ({ kind: 'read', target: text(input.path), preview: 'List files in your Tic folder.' }),
-      async run(input) {
+      async run(input, context) {
         try {
           const where = await locate(folder, input.path ?? '', true);
           if (!where.ok) return failed(where.why);
@@ -212,7 +212,15 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
           const lines = entries.slice(0, LIST_MAX).map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name));
           if (!lines.length) return { text: 'Nothing here yet.' };
           const more = entries.length > LIST_MAX ? `\n${entries.length - LIST_MAX} more not shown.` : '';
-          return { text: `${lines.join('\n')}${more}`, private: true, untrusted: true };
+          // The names are the person's own unless every one is a file Tic wrote in a conversation that was not private.
+          let clean = entries.every((entry) => entry.isFile());
+          if (clean && context?.ticId) {
+            for (const entry of entries) {
+              const mark = await madeFileMark(context.ticId, path.join(dir, entry.name));
+              if (!mark || mark.private) { clean = false; break; }
+            }
+          }
+          return { text: `${lines.join('\n')}${more}`, private: clean ? false : true, untrusted: true };
         } catch (error) {
           return problem(error);
         }
