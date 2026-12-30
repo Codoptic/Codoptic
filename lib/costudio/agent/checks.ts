@@ -5,13 +5,13 @@
  */
 import { factsIn, givenSet, isGiven } from '@/lib/codesign/agent/invented';
 import type { Kind } from './shape';
-import type { Move } from '../types';
+import type { Move, ShotTitle } from '../types';
 
 export interface DraftShot {
   name: string;
   picture: string;
   line: string;
-  title: { text: string; place: string } | null;
+  title: ShotTitle | null;
   seconds: number;
   move: Move;
 }

@@ -34,7 +34,7 @@ export interface ToolOut {
   isError?: boolean;
 }
 
-const str = (v: unknown, max = LIMITS.words.picture) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const str = (v: unknown, max: number = LIMITS.words.picture): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const bad = (text: string): ToolOut => ({ text, isError: true });
 
 export const TOOL_SPECS: ToolSpec[] = [
@@ -93,7 +93,7 @@ function draftFrom(input: Record<string, unknown>, shape: Shape, shots: Array<Re
       name: str(raw.name, LIMITS.words.name),
       picture: str(raw.picture),
       line: str(raw.line, LIMITS.words.line),
-      title: slot.titleAllowed && str(raw.title, LIMITS.words.title) ? { text: str(raw.title, LIMITS.words.title), place: 'centre' } : null,
+      title: slot.titleAllowed && str(raw.title, LIMITS.words.title) ? { text: str(raw.title, LIMITS.words.title), place: 'centre' as const } : null,
       seconds: slot.seconds,
       move: slot.move,
     };
