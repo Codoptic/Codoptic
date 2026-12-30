@@ -42,6 +42,15 @@ export interface SheetColumn {
 
 export type Cell = string | number | { formula: string };
 
+/** A chart drawn on the sheet from its own cells: labels from one column, values from one or more columns. */
+export interface SheetChart {
+  kind: 'bar' | 'line';
+  title?: string;
+  /** Column numbers, counted from 0 (0 is the first column). */
+  labels: number;
+  values: number[];
+}
+
 export interface Sheet {
   name: string;
   /** A title written above the header. Formula references count from the header row, as the model shows them. */
@@ -49,6 +58,7 @@ export interface Sheet {
   columns: SheetColumn[];
   rows: Cell[][];
   freezeHeader?: boolean;
+  chart?: SheetChart;
 }
 
 export const POSTER_SIZES = ['A4', 'A3', 'square'] as const;
@@ -194,6 +204,14 @@ export function validateDocument(input: unknown): ValidResult {
         if (!isObject(s) || !str(s.name) || !s.name.trim() || s.name.length > 31) return void errors.push(`sheet ${i + 1}: needs a name up to 31 characters`);
         if (!Array.isArray(s.columns) || s.columns.length === 0) return void errors.push(`sheet "${s.name}": needs columns`);
         if (!Array.isArray(s.rows)) return void errors.push(`sheet "${s.name}": needs rows`);
+        if (s.chart !== undefined) {
+          const ch = s.chart as Record<string, unknown>;
+          const cols = (s.columns as unknown[]).length;
+          const colOk = (n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as number) < cols;
+          if (!isObject(s.chart) || !['bar', 'line'].includes(ch.kind as string)) errors.push(`sheet "${s.name}": chart kind must be bar or line`);
+          else if (!colOk(ch.labels) || !Array.isArray(ch.values) || ch.values.length === 0 || !ch.values.every(colOk))
+            errors.push(`sheet "${s.name}": chart labels and values must be column numbers from 0 to ${cols - 1}`);
+        }
         s.rows.forEach((row: unknown, r) => {
           if (!Array.isArray(row)) return void errors.push(`sheet "${s.name}" row ${r + 1}: must be a list of cells`);
           row.forEach((cell: unknown, c) => {

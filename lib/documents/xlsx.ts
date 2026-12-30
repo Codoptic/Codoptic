@@ -6,6 +6,7 @@
 import ExcelJS from 'exceljs';
 import type { DocumentModel, Sheet } from './model';
 import { themeFor, type Theme } from './themes';
+import { addSheetCharts } from './xlsxChart';
 
 const hex = (c: string): string => c.replace('#', '');
 const FORMATS: Record<string, string> = { currency: '"$"#,##0.00', number: '#,##0.##', percent: '0.0%', text: '@' };
@@ -22,7 +23,22 @@ export function columnLetter(n: number): string {
   return s;
 }
 
-function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme): void {
+/**
+ * Moves the rows of a formula down by the title rows of the sheet each reference points at. The model counts rows from
+ * each sheet's header, so a reference to a titled sheet moves down one row. Function names are not references.
+ */
+export function shiftFormula(formula: string, ownOffset: number, offsets: Map<string, number>): string {
+  const cell = '\\$?[A-Z]{1,3}\\$?\\d+';
+  const ref = new RegExp(`((?:'[^']+'|[A-Za-z_][A-Za-z0-9_]*)!)?(?<![A-Za-z0-9_$])(${cell})(?::(${cell}))?(?![\\d(])`, 'g');
+  return formula.replace(ref, (_m, sheetPart: string | undefined, first: string, second: string | undefined) => {
+    const name = sheetPart ? sheetPart.slice(0, -1).replace(/^'|'$/g, '') : undefined;
+    const offset = name !== undefined ? (offsets.get(name) ?? 0) : ownOffset;
+    const moved = (c: string) => c.replace(/(\$?[A-Z]{1,3}\$?)(\d+)/, (_x, col: string, row: string) => `${col}${Number(row) + offset}`);
+    return `${sheetPart ?? ''}${moved(first)}${second ? `:${moved(second)}` : ''}`;
+  });
+}
+
+function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme, offsets: Map<string, number>): void {
   const ws = wb.addWorksheet(sheet.name);
   const cols = sheet.columns.length;
   ws.columns = sheet.columns.map((c, i) => {
@@ -39,7 +55,7 @@ function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme): void {
     const titleRow = ws.getRow(1);
     titleRow.font = { name: theme.fonts.heading, bold: true, size: theme.scale.heading, color: { argb: 'FF' + hex(theme.colors.ink) } };
   }
-  const shift = (formula: string) => formula.replace(/(\$?[A-Z]{1,3}\$?)(\d+)/g, (_m, col: string, row: string) => `${col}${Number(row) + offset}`);
+  const shift = (formula: string) => shiftFormula(formula, offset, offsets);
   const header = ws.getRow(1 + offset);
   header.font = { name: theme.fonts.body, bold: true, size: theme.scale.body - 2, color: { argb: 'FF' + hex(theme.colors.onAccent) } };
   header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + hex(theme.colors.accent) } };
@@ -81,7 +97,9 @@ export async function writeSheetBook(doc: DocumentModel): Promise<Buffer> {
   wb.creator = doc.author ?? 'Codoptic';
   wb.title = doc.title;
   wb.calcProperties = { fullCalcOnLoad: true };
-  for (const sheet of doc.sheets ?? []) writeSheet(wb, sheet, theme);
-  const out = await wb.xlsx.writeBuffer();
-  return Buffer.from(out as ArrayBuffer);
+  const offsets = new Map((doc.sheets ?? []).map((s) => [s.name, s.title ? 1 : 0] as const));
+  for (const sheet of doc.sheets ?? []) writeSheet(wb, sheet, theme, offsets);
+  const out = Buffer.from((await wb.xlsx.writeBuffer()) as ArrayBuffer);
+  // Charts are added to the finished package, from the sheet's own cells.
+  return addSheetCharts(out, doc);
 }
