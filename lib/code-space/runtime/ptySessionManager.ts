@@ -4,6 +4,7 @@ import * as pty from '@lydell/node-pty';
 import os from 'node:os';
 import { ensureRunTempDir } from './runTempDir';
 import { safeTest } from './safeRegex';
+import { emptyTypedInput, foldTerminalInput, type TypedInput } from './terminalInput';
 
 export interface PtySession {
   id: string;
@@ -23,6 +24,8 @@ export interface PtySession {
   outputEnd: number;
   lastInputAt: number;
   lastOutputAt: number;
+  /** The input typed since the last completed command, so a command sent in pieces is judged whole. */
+  typed: TypedInput;
   /** The last input number a phone sent. A repeat is not written again. */
   phoneInputSeq: number;
   listeners: Set<(event: PtyOutputEvent) => void>;
@@ -126,6 +129,7 @@ export function createPtySession(rootPath: string, cols = 80, rows = 24, ownerRu
     outputEnd: 0,
     lastInputAt: now,
     lastOutputAt: now,
+    typed: emptyTypedInput(),
     phoneInputSeq: 0,
     listeners: new Set(),
   };
@@ -176,6 +180,7 @@ export function writePtySession(sessionId: string, data: string): boolean {
   const session = getPtySession(sessionId);
   if (!session) return false;
   session.lastInputAt = Date.now();
+  session.typed = foldTerminalInput(session.typed, data).state;
   session.pty.write(data);
   return true;
 }

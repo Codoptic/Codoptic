@@ -41,6 +41,7 @@ import { clipHeadTail } from '../outputClip';
 import {
   createPtySession,
   writePtySession,
+  getPtySession,
   readPtySession,
   waitForPtySession,
   signalPtySession,
@@ -51,6 +52,7 @@ import { MAX_TOOL_OUTPUT, clip, str } from './shared';
 import type { ToolHost } from './host';
 import { isInsideReal } from '../realPath';
 import { noteRunCommand } from '../loopJournal/evidence';
+import { foldTerminalInput } from '../terminalInput';
 
 function tempDirOption(runId: string | undefined): { tempDir?: string } {
   const tempDir = ensureRunTempDir(runId);
@@ -902,7 +904,18 @@ export async function terminalWrite(
   // Text written into a live shell runs as commands, so it gets the same judgement as run_command
   // (audit: terminal_write skipped the shell policy, the circuit breaker and the overwrite guard).
   const cwd = ctx.shellCwd ?? ctx.root;
-  for (const line of data.split(/\r\n|\r|\n/).map((item) => item.trim()).filter(Boolean)) {
+  const session = getPtySession(sessionId);
+  if (!session) return { content: `Unknown terminal session: ${sessionId}`, isError: true, recoverable: true };
+  // Each line is judged as the shell will read it: the text typed since the last command, with what completes it.
+  for (const { text: line, known } of foldTerminalInput(session.typed, data).completed) {
+    // An empty line runs nothing; only an unknown one (keys whose effect is not modelled) needs the ask path.
+    if (!line.trim()) {
+      if (!known && ctx.autonomy !== 'full_access_local') {
+        const parked = await host.parkApproval(call, ctx, 'terminal_write', 'the line typed so far cannot be read from the keys sent');
+        if (parked) return parked;
+      }
+      continue;
+    }
     const judged = decideShellCommand(line, { root: ctx.root, cwd, sandboxActive: sandboxEnabled(), ...tempDirOption(ctx.runId) });
     if (judged.verdict === 'deny') {
       return {
@@ -928,6 +941,11 @@ export async function terminalWrite(
         'terminal_write',
         `${unresolvedInput.join(', ')} is a write target whose path depends on a variable or a substitution, so where it lands cannot be checked`,
       );
+      if (parked) return parked;
+    }
+    // A line whose text cannot be known (history recall, completion, a cursor move) is not taken to be safe.
+    if (!known && ctx.autonomy !== 'full_access_local') {
+      const parked = await host.parkApproval(call, ctx, 'terminal_write', `the line typed so far cannot be read from the keys sent (${line.slice(0, 80)})`);
       if (parked) return parked;
     }
     if (judged.verdict === 'ask' && (judged.secrets || ctx.autonomy !== 'full_access_local')) {
