@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Project } from '@/lib/costudio/types';
 import { useFilm, type FilmView } from './useFilm';
+import { markOwnRequest } from './ownRequests';
 
 const api = vi.hoisted(() => ({
   readFilm: vi.fn(),
@@ -75,5 +76,28 @@ it('keeps the change and shows Offline when the network is down, then sends it w
   await flush();
   expect(api.change).toHaveBeenCalledTimes(2);
   expect(view!.sync).toBe('ready');
+  root.unmount();
+});
+
+it('takes a change from another window and says so, but not a change this window made', async () => {
+  let listener: ((e: { type: string; rev: number; requestId: string }) => void) | null = null;
+  api.subscribe.mockImplementation((_id: string, fn: never) => {
+    listener = fn;
+    return () => {};
+  });
+  api.readFilm.mockResolvedValueOnce({ project: project(1), jobs: [] }).mockResolvedValueOnce({ project: project(3, 'Elsewhere'), jobs: [] });
+  const root = createRoot(box);
+  await act(async () => root.render(<Probe />));
+  await flush();
+  await act(async () => listener!({ type: 'change', rev: 2, requestId: 'someone-else' }));
+  await flush();
+  expect(view!.project?.title).toBe('Elsewhere');
+  expect(view!.notice).toBe('Changed in another window. The latest version is shown.');
+
+  markOwnRequest('plan-1');
+  api.readFilm.mockClear();
+  await act(async () => listener!({ type: 'change', rev: 4, requestId: 'plan-1' }));
+  await flush();
+  expect(api.readFilm).not.toHaveBeenCalled();
   root.unmount();
 });

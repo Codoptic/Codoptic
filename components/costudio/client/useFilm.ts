@@ -10,6 +10,7 @@ import type { Job, Op, Project } from '@/lib/costudio/types';
 import { change, history, readFilm, redo as redoOnServer, subscribe, undo as undoOnServer, type ChangeResult, type FilmEvent } from '../api';
 import { applyOps } from '../model/applyOps';
 import { drainQueue, type SendResult } from '../model/syncQueue';
+import { isOwnRequest, markOwnRequest } from './ownRequests';
 
 export type Sync = 'loading' | 'ready' | 'saving' | 'offline' | 'missing';
 
@@ -48,7 +49,6 @@ export function useFilm(id: string): FilmView {
   const serverRev = useRef(0);
   const queue = useRef<Queued[]>([]);
   const draining = useRef(false);
-  const own = useRef(new Set<string>());
 
   const show = useCallback((next: Project) => {
     latest.current = next;
@@ -138,7 +138,7 @@ export function useFilm(id: string): FilmView {
         setJobsState((prev) => [...prev.filter((j) => j.id !== e.job.id), e.job]);
         return;
       }
-      if (own.current.has(e.requestId)) return;
+      if (isOwnRequest(e.requestId)) return;
       if (queue.current.length > 0) return;
       if (e.rev > serverRev.current) {
         void reload().then(() => setNotice(OUTSIDE));
@@ -161,7 +161,7 @@ export function useFilm(id: string): FilmView {
     }
     show(applied.project);
     const requestId = newId();
-    own.current.add(requestId);
+    markOwnRequest(requestId);
     queue.current.push({ kind: 'change', ops, requestId, label });
     void drain();
     return true;
@@ -169,7 +169,7 @@ export function useFilm(id: string): FilmView {
 
   const step = useCallback((kind: 'undo' | 'redo') => {
     const requestId = newId();
-    own.current.add(requestId);
+    markOwnRequest(requestId);
     queue.current.push({ kind, requestId });
     void drain();
   }, [drain]);

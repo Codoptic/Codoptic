@@ -8,6 +8,7 @@ import { IconButton } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui';
 import { assetUrl, environment, exportFilm, makePicture, uploadAsset } from '../api';
 import { useFilm, type Sync } from '../client/useFilm';
+import { markOwnRequest } from '../client/ownRequests';
 import { Player } from '../player/Player';
 import { shortcutFor } from '../model/shortcuts';
 import { CommitText } from './Commit';
@@ -107,7 +108,9 @@ export function Editor({ id }: { id: string }) {
   };
 
   const pictureFor = async (shotId: string) => {
-    const r = await makePicture(id, shotId, `picture-${Date.now().toString(36)}`);
+    const requestId = `picture-${Date.now().toString(36)}`;
+    markOwnRequest(requestId);
+    const r = await makePicture(id, shotId, requestId);
     if (!r.ok) setNote(r.detail ?? 'Could not start the picture.');
   };
 
@@ -120,6 +123,7 @@ export function Editor({ id }: { id: string }) {
 
   const startExport = async (choice: { formats: Format[]; draft: boolean }) => {
     const requestId = `export-${Date.now().toString(36)}`;
+    markOwnRequest(requestId);
     const r = await exportFilm(id, { ...choice, requestId });
     setExportIds(r.jobs.map((j) => j.id));
     film.setJobs((prev: Job[]) => [...prev.filter((j) => !r.jobs.some((n) => n.id === j.id)), ...r.jobs]);
@@ -146,7 +150,7 @@ export function Editor({ id }: { id: string }) {
         <ArrowLeft size={18} strokeWidth={1.8} aria-hidden />
       </Link>
       <div className="min-w-0 flex-1">
-        <CommitText label="Film title" value={project.title} onCommit={(title) => film.act([{ op: 'set', fields: { title } }], 'Rename the film')} className="text-sm font-semibold" />
+        <CommitText bare label="Film title" value={project.title} onCommit={(title) => film.act([{ op: 'set', fields: { title } }], 'Rename the film')} className="text-sm font-semibold" />
       </div>
       <span role="status" aria-live="polite" className={`hidden shrink-0 text-xs sm:inline ${film.sync === 'offline' ? 'text-accent-warm' : 'text-ink-400'}`}>
         {SYNC_LINE[film.sync]}

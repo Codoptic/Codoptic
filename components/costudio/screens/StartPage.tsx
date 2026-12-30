@@ -7,6 +7,7 @@ import { useEffect, useId, useState } from 'react';
 import { FORMATS, type Format } from '@/lib/costudio/types';
 import { createFilm, listFilms, listTrash, plan, restoreFilm, assetUrl, type FilmSummary } from '../api';
 import { DEFAULT_LENGTH, LENGTH_PRESETS, formatLabel, parseSeconds } from '../model/format';
+import { markOwnRequest } from '../client/ownRequests';
 
 /** Starts a film in the words people use. Each one fills the sentence box and can be changed before Make film. */
 const EXAMPLES = ['A product in 30 seconds, for people who work from home', 'A story about a first day at a new school', 'How to make coffee at home, in 60 seconds', 'A promise to a town, told by its baker'];
@@ -41,6 +42,7 @@ export function StartPage() {
     setError(null);
     try {
       const made = await createFilm({ idea: idea.trim(), seconds: seconds.seconds, formats: FORMATS.filter((f) => shapes.includes(f)) });
+      markOwnRequest(`plan-${made.id}`);
       await plan(made.id, `plan-${made.id}`);
       router.push(`/costudio/${made.id}`);
     } catch {
