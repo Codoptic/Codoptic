@@ -710,6 +710,39 @@ await page.waitForTimeout(2500);
   check('speech: a change is said in words in the live line', /Added rectangle/.test(said), said);
 }
 
+// Text in place: the caret goes where the double-click was; a paste keeps the words only; Escape keeps the change in one Undo step.
+{
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('t');
+  const seed = page.getByLabel('Words of the selected element');
+  await seed.waitFor({ timeout: 60000 });
+  await seed.fill('Hello design');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(2500);
+  const words = async () => (await frame().locator('body').innerText()).replace(/\s+/g, ' ');
+  const t = await page.locator('[data-element]').first().boundingBox();
+  await page.mouse.dblclick(t.x + 8, t.y + t.height / 2);
+  const field = page.getByLabel('Words of the selected element');
+  await field.waitFor({ timeout: 60000 });
+  await page.waitForTimeout(600);
+  const caret = await field.evaluate((ta) => ({ start: ta.selectionStart, end: ta.selectionEnd, len: ta.value.length }));
+  check('caret: a double-click at the start of the words puts the caret there, not at the end', caret.start === caret.end && caret.start <= 2 && caret.len === 12, JSON.stringify(caret));
+  await field.evaluate((ta) => {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', 'Pa\u200bste\tthis');
+    ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  const pasted = await field.inputValue();
+  check('paste: keeps the words and drops the hidden character and the tab', pasted.includes('Paste this') && !pasted.includes('\u200b') && !pasted.includes('\t'), JSON.stringify(pasted));
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(3000);
+  check('escape: Escape keeps the change', (await words()).includes('Paste this'), await words());
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(3000);
+  const back = await words();
+  check('escape: one Undo takes the whole change back', back.includes('Hello design') && !back.includes('Paste this'), back);
+}
+
 // Deck: five slides open on the first, large, with the next peeking in; a phone opens fitted to the width; the view is kept.
 const deckId = await page.evaluate(async () => {
   const made = await (await fetch('/api/codesign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'slide', title: 'E2E deck' }) })).json();

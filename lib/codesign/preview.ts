@@ -165,6 +165,8 @@ export interface BoxReport {
 export type FrameMessage =
   | { v: 1; type: 'ready' }
   | { v: 1; type: 'under'; seq: number; id: string | null }
+  /** The character offset in an element's words under a point, or null when the point is not on its words. */
+  | { v: 1; type: 'at'; seq: number; offset: number | null }
   | { v: 1; type: 'press'; id: string; do: 'go' | 'back' | 'set' | 'open'; board?: string; state?: string; value?: string; href?: string }
   | { v: 1; type: 'boxes'; board: string; revision: number; boxes: Record<string, BoxReport> };
 
@@ -172,6 +174,7 @@ export type HostMessage =
   | { v: 1; type: 'init' }
   | { v: 1; type: 'set'; id: string; style?: Record<string, string>; text?: string }
   | { v: 1; type: 'point'; seq: number; x: number; y: number }
+  | { v: 1; type: 'caret'; seq: number; id: string; x: number; y: number }
   | { v: 1; type: 'state'; name: string; value: string }
   | { v: 1; type: 'play'; on: boolean }
   | { v: 1; type: 'asset'; id: string; mime: string; bytes: ArrayBuffer };
@@ -197,6 +200,10 @@ export function checkFrameMessage(data: unknown): FrameMessage | null {
   switch (m.type) {
     case 'ready':
       return only(m, ['v', 'type']) ? { v: 1, type: 'ready' } : null;
+    case 'at':
+      if (!only(m, ['v', 'type', 'seq', 'offset']) || !numOk(m.seq, 0, 1e9)) return null;
+      if (!(m.offset === null || (numOk(m.offset, 0, 1e6) && Number.isInteger(m.offset)))) return null;
+      return { v: 1, type: 'at', seq: m.seq, offset: m.offset as number | null };
     case 'under':
       if (!only(m, ['v', 'type', 'seq', 'id']) || !numOk(m.seq, 0, 1e9) || !(m.id === null || idOk(m.id))) return null;
       return { v: 1, type: 'under', seq: m.seq, id: m.id ?? null };
@@ -242,6 +249,8 @@ export function checkHostMessage(data: unknown): HostMessage | null {
       if (m.style !== undefined && !styleOk(m.style)) return null;
       return m as unknown as HostMessage;
     }
+    case 'caret':
+      return only(m, ['v', 'type', 'seq', 'id', 'x', 'y']) && numOk(m.seq, 0, 1e9) && idOk(m.id) && numOk(m.x, -1e5, 1e5) && numOk(m.y, -1e5, 1e5) ? (m as unknown as HostMessage) : null;
     case 'point':
       return only(m, ['v', 'type', 'seq', 'x', 'y']) && numOk(m.seq, 0, 1e9) && numOk(m.x, -1e5, 1e5) && numOk(m.y, -1e5, 1e5) ? (m as unknown as HostMessage) : null;
     case 'state':

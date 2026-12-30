@@ -52,6 +52,18 @@ describe('openFrameLink', () => {
     await expect(hit).resolves.toBe('title');
   });
 
+  it('resolves a caret request with the character offset the frame reports for the same sequence number', async () => {
+    const f = fakeFrame();
+    const c = fakeChannel();
+    const link = openFrameLink(f.frame, () => {}, () => c.channel, 400, 10_000);
+    c.reply({ v: 1, type: 'ready' });
+    const caret = link.caretAt('title', 10, 20);
+    const sent = c.sent[0] as { type: string; seq: number; id: string; x: number; y: number };
+    expect(sent).toEqual({ v: 1, type: 'caret', seq: sent.seq, id: 'title', x: 10, y: 20 });
+    c.reply({ v: 1, type: 'at', seq: sent.seq, offset: 5 });
+    await expect(caret).resolves.toBe(5);
+  });
+
   it('resolves a hit test as nothing when the frame does not answer in time', async () => {
     const f = fakeFrame();
     const c = fakeChannel();

@@ -75,7 +75,7 @@ export function CodesignEditor({ id }: { id: string }) {
   }, [hold]);
   const [draftText, setDraftText] = useState<{ text: string; nonce: number } | undefined>(undefined);
   const [boxes, setBoxes] = useState<Boxes>({});
-  const [editing, setEditing] = useState<{ board: string; id: string } | null>(null);
+  const [editing, setEditing] = useState<{ board: string; id: string; caret?: number } | null>(null);
   /** The board whose name is being typed in the bar, if any. */
   const [renaming, setRenaming] = useState<string | null>(null);
   useEffect(() => {
