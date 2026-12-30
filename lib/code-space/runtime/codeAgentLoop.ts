@@ -624,6 +624,13 @@ export class CodeAgentLoop {
   private sentPrompt?: PromptSnapshot;
   private lastPrompt?: PromptSnapshot;
   private lastTurnStats: { ms: number; firstOutputMs?: number; reasoningChars: number; textChars: number; provider?: string; model?: string } = { ms: 0, reasoningChars: 0, textChars: 0 };
+  /** The model that answered each turn, in order, without repeats: what a helper's result reports as the models it ran on. */
+  private servedModelList: string[] = [];
+
+  /** The models that answered this run's turns, in the order they first answered. */
+  servedModels(): string[] {
+    return [...new Set(this.servedModelList)];
+  }
   /** Existing test files the model has been reminded about, so the reminder comes once per file. */
   private testEditsNoted = new Set<string>();
   /** Calls the run asked for and was refused (blocked, rejected, unanswered). The final summary is checked against it (QA pass 3 QA-06). */
@@ -1824,6 +1831,8 @@ export class CodeAgentLoop {
     }
     if (!finalTurn) throw new Error('Provider stream ended without a final assistant turn.');
     this.lastAttemptMs = Date.now() - attemptStartedAt;
+    const answeredBy = answered?.servedBy ?? answered?.model;
+    if (answeredBy) this.servedModelList.push(answeredBy);
     this.lastTurnStats = {
       ms: Date.now() - startedAt,
       firstOutputMs: firstOutputAt === undefined ? undefined : firstOutputAt - startedAt,

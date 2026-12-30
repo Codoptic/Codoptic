@@ -169,6 +169,8 @@ export interface SubagentResult {
   helperId?: string;
   /** A background start: the summary says what was started, and there is no report yet. */
   background?: boolean;
+  /** The models that answered this helper's turns, in order. The model asked for may not be the one that answered (a free alias). */
+  models?: string[];
 }
 
 const AUTONOMY_RANK: Record<string, number> = {
@@ -1717,6 +1719,7 @@ export class SubagentRunner implements HelperControls {
       ...(handoff?.branch ? { branch: handoff.branch, changedFiles: handoff.files } : {}),
       ...(result.stopReason === 'stalled' ? { stalled: true } : {}),
       ...(continuable ? { helperId: helper.id } : {}),
+      ...(loop.servedModels().length ? { models: loop.servedModels() } : {}),
     };
   }
 }
