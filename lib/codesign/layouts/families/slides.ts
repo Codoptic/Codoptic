@@ -140,7 +140,7 @@ export const SLIDE_LAYOUTS: Layout[] = [
 
   defineLayout({
     id: 'slide-team', family: 'slide', sizes: [...sizes], defaultSize: 'slide', density: 'open', ground: 'paper',
-    purpose: 'Two to four people, each with an initial badge, a name and a role, filling the board in one row or a two-by-two grid.',
+    purpose: 'Two to four people, each with an initial badge, a name and a role, in one row.',
     avoidWhen: 'There are more than four people (use a table), or the slide is about the product.',
     slots: [
       { kind: 'text', name: 'kicker', required: false, hint: 'A label above the title.', max: 32 },
@@ -149,12 +149,14 @@ export const SLIDE_LAYOUTS: Layout[] = [
     ],
     build(c) {
       const people = (c.content.people as Array<{ value: string; label: string }> | undefined) ?? [];
-      const columns = people.length === 4 ? 2 : Math.max(1, people.length);
+      // Always one row: two rows of badges, names and roles are taller than a slide.
+      const columns = Math.max(1, people.length);
+      const badgeSize = people.length === 4 ? 160 : 200;
       const cards = people.map((p, i) => {
         // The initials come from the name the caller gave, so nothing is invented.
         const initials = p.value.split(/\s+/).map((w) => w.charAt(0)).slice(0, 2).join('').toUpperCase();
         const badge = el(`person-${i}-badge`, 'div', {
-          width: px(200), height: px(200), 'border-radius': px(999), background: colour('accent'), color: colour('on-accent'),
+          width: px(badgeSize), height: px(badgeSize), 'border-radius': px(999), background: colour('accent'), color: colour('on-accent'),
           display: 'flex', 'align-items': 'center', 'justify-content': 'center', 'flex-shrink': '0',
           'font-family': token('font-display'), 'font-size': px(c.scale.title.size * 0.8), 'font-weight': '600',
         }, [{ text: initials }]);
