@@ -11,7 +11,6 @@ import { bar, body, defineLayout, root } from './common';
 import type { DesignElement } from '../../types';
 
 const sizes = ['slide'] as const;
-const W = 1280;
 const M = 64;
 
 /** A container that closes up when all of its children are missing. */
