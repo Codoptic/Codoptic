@@ -57,7 +57,7 @@ describe('import', () => {
     expect(outcome.review.grants).toEqual([]);
     expect(outcome.review.status).toBe('draft');
     expect(outcome.review.agent.ends).toBe('');
-    expect(outcome.review.asks).toEqual(expect.arrayContaining([expect.stringContaining('mail.read'), expect.stringContaining('Starts by itself')]));
+    expect(outcome.review.asks).toEqual(expect.arrayContaining([expect.stringContaining('Mail read'), expect.stringContaining('Starts by itself')]));
   });
 
   it('flags a hidden instruction in the purpose and does not follow it', () => {

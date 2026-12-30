@@ -61,7 +61,7 @@ export function importAgent(text: string): ImportOutcome {
   const agent = parsed.agent;
   const flags = [...new Set(sentences(`${agent.purpose}\n${agent.instructions}\n${agent.examples.map((e) => `${e.input} ${e.expected}`).join('\n')}`).filter((line) => DIRECTIVE.test(line)))];
   const asks: string[] = [];
-  if (agent.tools.length) asks.push(`Uses ${agent.tools.length} tool${agent.tools.length === 1 ? '' : 's'}: ${agent.tools.join(', ')}`);
+  if (agent.tools.length) asks.push(`Uses ${agent.tools.length} tool${agent.tools.length === 1 ? '' : 's'}: ${agent.tools.map(toolWords).join(', ')}`);
   if (agent.servers.length) asks.push(`Connects to ${agent.servers.join(', ')}`);
   if (agent.sendsTo.length) asks.push(`Asks to send to ${agent.sendsTo.length} named ${agent.sendsTo.length === 1 ? 'person' : 'people'}, which needs your agreement`);
   if (agent.starts.some((start) => start !== 'asked')) asks.push(`Starts by itself: ${agent.starts.filter((start) => start !== 'asked').join(', ')}`);
