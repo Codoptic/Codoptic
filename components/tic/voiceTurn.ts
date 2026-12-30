@@ -48,6 +48,8 @@ export interface TurnState {
   spoken: string;
   /** What Tic had said when the person spoke over it or pressed stop. Sent with their next words, once, so the model knows what was heard. */
   interrupted: string | null;
+  /** The sentences still unread when the person spoke over Tic, read after all if nobody did. */
+  cut: string[];
 }
 
 export type TurnEvent =
@@ -67,6 +69,8 @@ export type TurnEvent =
   | { type: 'stop' }
   /** The person spoke over Tic while it was being read. */
   | { type: 'interrupt' }
+  /** Nobody spoke after all: the microphone had heard Tic. */
+  | { type: 'false-alarm' }
   | { type: 'waiting'; on: boolean }
   | { type: 'mute'; on: boolean }
   | { type: 'tap' }
@@ -93,6 +97,7 @@ export function initialTurn(): TurnState {
     note: null,
     spoken: '',
     interrupted: null,
+    cut: [],
   };
 }
 
@@ -126,6 +131,15 @@ export function speakable(text: string): string {
 /** What a speech model wrote for sounds, such as "[music]", removed. Empty when nothing was said. */
 export function heardWords(text: string): string {
   return text.replace(/\[[^\]]*\]/g, ' ').replace(/^\s*\([^)]*\)\s*$/, '').replace(/\s+/g, ' ').trim();
+}
+
+const wordsOf = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
+
+/** True when what was heard is Tic's own words coming back through the microphone. */
+export function echoes(heard: string, said: string): boolean {
+  const words = wordsOf(heard);
+  const known = new Set(wordsOf(said));
+  return words.length >= 3 && words.filter((word) => known.has(word)).length >= words.length * 0.8;
 }
 
 /** What the person has heard of the reply: the sentences read, and the one being read when they spoke over it. */
@@ -190,6 +204,7 @@ export function turnReducer(s: TurnState, event: TurnEvent): TurnState {
         readChars: 0,
         silenced: false,
         spoken: '',
+        cut: [],
         note: null,
       };
 
@@ -239,7 +254,20 @@ export function turnReducer(s: TurnState, event: TurnEvent): TurnState {
     case 'interrupt':
       // The person spoke over the reply: it stops here, and their words are listened for at once.
       if (s.phase !== 'speaking') return s;
-      return { ...s, phase: 'listening', queue: [], silenced: true, heard: true, interrupted: heardSoFar(s), note: null };
+      return { ...s, phase: 'listening', queue: [], cut: s.queue, silenced: true, heard: true, interrupted: heardSoFar(s), note: null };
+
+    case 'false-alarm':
+      if (s.interrupted === null || (s.phase !== 'listening' && s.phase !== 'thinking') || s.sending) return s;
+      return {
+        ...s,
+        phase: s.cut.length ? 'speaking' : 'listening',
+        queue: s.cut,
+        cut: [],
+        silenced: false,
+        interrupted: null,
+        heard: false,
+        note: 'Tic may have heard itself, so speaking over it is now off. Tap the face to stop it.',
+      };
 
     case 'waiting':
       if (event.on) return { ...s, phase: 'waiting', heard: false, queue: [APPROVAL_LINE], waitingBlock: true };

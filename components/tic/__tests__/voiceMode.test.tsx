@@ -347,6 +347,44 @@ afterEach(() => {
   Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
 });
 
+describe('VoiceMode: Tic heard through the loudspeakers', () => {
+  async function reading() {
+    await render();
+    await sayTurn();
+    await update({ liveText: 'You have two open tasks today. ' });
+    expect(status()).toBe('Speaking');
+  }
+
+  it('is not stopped by its own voice at the level it had from the start', async () => {
+    level = 0;
+    await reading();
+    level = 0.12;
+    await time(2500);
+    expect(status()).toBe('Speaking');
+  });
+
+  it('reads on, with speaking over off, when an interruption turns out to be nobody', async () => {
+    await reading();
+    await time(900);
+    level = 0.3;
+    await time(600);
+    expect(status()).toBe('Listening');
+    level = 0;
+    await time(3500);
+    expect(status()).toBe('Speaking');
+    expect(said()).toEqual(['You have two open tasks today.', 'You have two open tasks today.']);
+    expect(note()).toContain('may have heard itself');
+    expect(button('Speaking over Tic stops it: off')).toBeTruthy();
+    expect(say).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes on to the next turn when the browser never reports the end of a sentence', async () => {
+    await reading();
+    await time(20_000);
+    expect(status()).toBe('Thinking');
+  });
+});
+
 describe('VoiceMode', () => {
   it('opens as a dialog that listens, with a labelled close button', async () => {
     await render();

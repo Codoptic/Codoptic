@@ -5,7 +5,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { microphoneProblem, type Transcribe } from '@/components/code-space/voice/useVoiceInput';
 import { IconButton } from '@/components/ui';
 import { Face, type FaceLook, type FaceState } from './Face';
-import { heardWords, initialTurn, speakable, turnReducer } from './voiceTurn';
+import { echoes, heardWords, initialTurn, speakable, turnReducer } from './voiceTurn';
 
 export interface VoiceModeProps {
   /** Turns the recording into words: the existing cloud transcription. */
@@ -37,10 +37,21 @@ const METER_MS = 50;
 /** Speaking over Tic counts only when the sound stays above this level for BARGE_MS: a cough is shorter, and Tic's own voice is weaker after echo cancellation. */
 const BARGE_LEVEL = 0.05;
 const BARGE_MS = 400;
+/**
+ * System speech does not pass through the browser's echo cancellation, so through loudspeakers the microphone hears Tic. The
+ * first moment of speech sets how loud that is, and only a clearly louder sound counts.
+ */
+const ECHO_SAMPLE_MS = 700;
+const OVER_ECHO = 1.8;
+/** After an interruption, this long with no speech means nobody spoke. */
+const FALSE_ALARM_MS = 3000;
 /** Saved on this Mac: on by default. */
 const BARGE_KEY = 'codoptic.tic.interruptBySpeech';
 /** If the browser has not started a sentence by then, it needs a tap (iOS). */
 const SPEAK_START_MS = 3000;
+/** A browser can drop a sentence's end: then it counts as read after this long, far more than it takes to say. */
+const SPEAK_END_MS = 5000;
+const SPEAK_END_MS_PER_CHAR = 150;
 const RECORDING_TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
 
 /** One open microphone: the recorder, its level meter and what it has taken in so far. */
@@ -56,6 +67,8 @@ interface Mic {
   heard: boolean;
   /** False when the sound level cannot be read: then only the 60 s cap ends a turn. */
   measured: boolean;
+  /** Opened because the person seemed to speak over Tic. */
+  afterInterrupt: boolean;
 }
 
 function speechVoice(): SpeechSynthesis | null {
@@ -101,10 +114,17 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
   /** The token of the sentence being read, or null when nothing is. */
   const speakingFor = useRef<number | null>(null);
   const token = useRef(0);
+  /** The sentence being read: some browsers never report the end of one that nothing holds. */
+  const utteranceHeld = useRef<SpeechSynthesisUtterance | null>(null);
+  /** What Tic was saying when it was spoken over, until the next listen has dealt with it. */
+  const spokenOver = useRef<string | null>(null);
   const replyId = useRef<string | null>(null);
+  /** The words being read now and before them, to tell Tic's own voice from the person's. */
+  const sentenceNow = useRef('');
 
   useEffect(() => {
     latest.current = { transcribe, say, onClose };
+    sentenceNow.current = [s.spoken, s.queue[0]].filter(Boolean).join(' ');
   });
 
   const cancelSpeech = useCallback(() => {
@@ -134,6 +154,13 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
     transcribing.current = null;
   }, [dropMic, cancelSpeech]);
 
+  /** The microphone heard Tic, not the person: speaking over it goes off for this sheet and the reply is read on. */
+  const falseAlarm = useCallback(() => {
+    spokenOver.current = null;
+    setBargeIn(false);
+    dispatch({ type: 'false-alarm' });
+  }, []);
+
   const transcribeNow = useCallback(async (recording: Blob) => {
     const controller = new AbortController();
     transcribing.current = controller;
@@ -142,12 +169,15 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
       if (controller.signal.aborted) return;
       if (!data.ok || typeof data.text !== 'string') throw new Error('not transcribed');
       const words = heardWords(data.text);
+      const said = spokenOver.current;
+      if (said !== null && (!words || echoes(words, said))) return falseAlarm();
+      spokenOver.current = null;
       dispatch(words ? { type: 'heard', words } : { type: 'nothing-heard' });
     } catch {
       if (controller.signal.aborted) return;
       dispatch({ type: 'transcribe-failed', note: 'Those words could not be read. Try again.' });
     }
-  }, []);
+  }, [falseAlarm]);
 
   /** The turn is over: the recording is kept, the microphone is closed, and the words are read. */
   const endTurn = useCallback((current: Mic) => {
@@ -191,7 +221,7 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
       return;
     }
     const now = Date.now();
-    const current: Mic = { stream, recorder, ctx: null, timer: null, chunks: [], type: recorder.mimeType || type || 'audio/webm', startedAt: now, lastLoud: now, heard: false, measured: false };
+    const current: Mic = { stream, recorder, ctx: null, timer: null, chunks: [], type: recorder.mimeType || type || 'audio/webm', startedAt: now, lastLoud: now, heard: false, measured: false, afterInterrupt: spokenOver.current !== null };
     recorder.ondataavailable = (event) => {
       if (event.data.size > 0) current.chunks.push(event.data);
     };
@@ -217,6 +247,7 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
           current.lastLoud = at;
           dispatch({ type: 'speech' });
         }
+        if (current.afterInterrupt && !current.heard && at - current.startedAt >= FALSE_ALARM_MS) return falseAlarm();
         if (current.heard && current.measured && at - current.lastLoud >= QUIET_MS) return endTurn(current);
         if (at - current.startedAt >= CAP_MS) {
           // A turn with no speech in it is not sent: start the recording again.
@@ -232,7 +263,7 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
       dispatch({ type: 'note', note: 'The sound level cannot be read here, so a turn ends after 60 seconds.' });
     }
     recorder.start(1000);
-  }, [endTurn]);
+  }, [endTurn, falseAlarm]);
 
   // Start once. On iOS the first listen waits for a tap.
   useEffect(() => {
@@ -298,18 +329,26 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
         ctx.createMediaStreamSource(got).connect(analyser);
         const wave = new Float32Array(analyser.fftSize);
         let since: number | null = null;
+        let echo = 0;
+        const opened = Date.now();
         timer = setInterval(() => {
           analyser.getFloatTimeDomainData(wave);
           let sum = 0;
           for (const value of wave) sum += value * value;
           const at = Date.now();
-          if (Math.sqrt(sum / wave.length) <= BARGE_LEVEL) {
+          const loud = Math.sqrt(sum / wave.length);
+          if (at - opened < ECHO_SAMPLE_MS) {
+            echo = Math.max(echo, loud);
+            return;
+          }
+          if (loud <= Math.max(BARGE_LEVEL, echo * OVER_ECHO)) {
             since = null;
             return;
           }
           since ??= at;
           if (at - since >= BARGE_MS) {
             cancelSpeech();
+            spokenOver.current = sentenceNow.current;
             dispatch({ type: 'interrupt' });
           }
         }, METER_MS);
@@ -369,7 +408,14 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
       return;
     }
     const utterance = new SpeechSynthesisUtterance(text);
+    utteranceHeld.current = utterance;
     let started = false;
+    let overrun: number | undefined;
+    const ended = () => {
+      window.clearTimeout(watch);
+      window.clearTimeout(overrun);
+      finish();
+    };
     const watch = window.setTimeout(() => {
       if (token.current !== mine || started) return;
       cancelSpeech();
@@ -378,14 +424,19 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
     utterance.onstart = () => {
       started = true;
       window.clearTimeout(watch);
+      overrun = window.setTimeout(() => {
+        if (token.current !== mine) return;
+        voice.cancel();
+        ended();
+      }, SPEAK_END_MS + text.length * SPEAK_END_MS_PER_CHAR);
     };
-    utterance.onend = () => {
-      window.clearTimeout(watch);
-      finish();
-    };
-    utterance.onerror = () => {
-      window.clearTimeout(watch);
-      finish();
+    utterance.onend = ended;
+    utterance.onerror = (event?: { error?: string }) => {
+      // Cancelling is how a sentence is stopped on purpose; anything else means the person heard nothing.
+      if (token.current === mine && event?.error && event.error !== 'interrupted' && event.error !== 'canceled') {
+        dispatch({ type: 'note', note: 'This browser could not read that aloud. The words are on screen.' });
+      }
+      ended();
     };
     voice.speak(utterance);
   }, [s.phase, s.queue, cancelSpeech]);
