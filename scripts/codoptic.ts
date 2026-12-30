@@ -11,10 +11,11 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EXIT, USAGE, parseExecArgs, parseSessionsArgs, runExec } from '../lib/code-space/cli/exec';
+import { EXIT, USAGE, parseExecArgs, parseSessionsArgs, runExec, type ExecOptions } from '../lib/code-space/cli/exec';
 import { createInProcessFetch } from '../lib/code-space/cli/inProcessFetch';
 import { formatSessions, lastRunFor, lastSessionFor, listSessions, rememberSession, sessionsFilePath } from '../lib/code-space/cli/lastSession';
 import { parseRewindArgs, runRewind } from '../lib/code-space/cli/rewind';
+import { TERMINAL_COMMANDS, runTerminalCommand } from '../lib/code-space/cli/runTerminal';
 import { grantWorkspaceTrust } from '../lib/code-space/runtime/workspaceTrust';
 import { resolveEvalCreds } from './agent-eval/lib/env';
 import { authHeaders } from './agent-eval/lib/token';
@@ -56,9 +57,41 @@ async function serveDiagrams(args: string[]): Promise<number> {
   return EXIT.ok;
 }
 
+/** Continues a finished conversation with one prompt, as `codoptic exec --session` does, with the provider credentials of this checkout. */
+async function continueConversation(request: { sessionId: string; projectRoot: string; mode: string; prompt: string }, baseUrl: string): Promise<number> {
+  let creds;
+  try {
+    creds = resolveEvalCreds(REPO_ROOT, process.env.CODOPTIC_PROVIDER ?? 'freerouter');
+  } catch (error) {
+    console.error(`codoptic: ${error instanceof Error ? error.message : String(error)}`);
+    return EXIT.usage;
+  }
+  const mode = request.mode === 'ask' || request.mode === 'plan' ? request.mode : 'code';
+  const options: ExecOptions = {
+    prompt: request.prompt, cwd: request.projectRoot, mode, outputFormat: 'text', baseUrl, sessionId: request.sessionId, continueLast: false, sessionNamed: true,
+    maxToolCalls: undefined, timeoutSeconds: 1800, onApproval: 'fail', verbose: false, trustWorkspace: false, noServer: false, extraDirs: [], worktree: false,
+  };
+  let finishedRun = '';
+  const code = await runExec(options, {
+    fetch,
+    onRun: (info) => void (finishedRun = info.runId),
+    now: Date.now,
+    stdout: (text) => void process.stdout.write(text),
+    stderr: (text) => void process.stderr.write(text),
+    headers: () => authHeaders(),
+    creds,
+  });
+  if (code !== EXIT.connection && code !== EXIT.usage) await rememberSession(sessionsFilePath(), options.cwd, options.sessionId, Date.now(), options.prompt, finishedRun);
+  return code;
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   if (command === 'mcp') return serveDiagrams(rest);
+  if (command && (TERMINAL_COMMANDS as readonly string[]).includes(command)) {
+    pointAtCheckoutToken();
+    return runTerminalCommand(command, { argv: rest, env: process.env, cwd: process.cwd(), stdin: process.stdin, stdout: process.stdout, stderr: process.stderr, fetch, headers: () => authHeaders(), readStdin, continueConversation });
+  }
   if (!command || command === '-h' || command === '--help') {
     console.log(USAGE);
     return command ? EXIT.ok : EXIT.usage;
@@ -92,7 +125,7 @@ async function main(argv: string[]): Promise<number> {
     return runRewind(rewind, { fetch, headers: () => authHeaders(), stdout: (text) => void process.stdout.write(text), stderr: (text) => void process.stderr.write(text) });
   }
   if (command !== 'exec') {
-    console.error(`codoptic: unknown command "${command}". The available commands are: exec, sessions, rewind.`);
+    console.error(`codoptic: unknown command "${command}". The available commands are: exec, sessions, rewind, runs, follow, send, answer, stop, approve, decline, completion, mcp.`);
     return EXIT.usage;
   }
   const stdin = rest.includes('-') ? await readStdin() : undefined;
