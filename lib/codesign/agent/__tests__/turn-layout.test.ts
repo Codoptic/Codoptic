@@ -72,7 +72,8 @@ describe('a turn that starts from nothing', () => {
     const outcome = await run(made.id, { attachments: [{ name: 'photo.png', data: PNG_1PX }] }, stream);
     expect(outcome.saved?.ok).toBe(true);
     expect(outcome.refusals?.join(' ')).toMatch(/could not see the attached picture/);
-    expect(mainMessages).toHaveLength(4);
+    // Five calls, not four: the brief's name, Brightwell Labs, is on no board, so the one repair pass asks for it (brief-facts).
+    expect(mainMessages).toHaveLength(5);
     const after = await readDesign(made.id);
     expect(after?.boards.map((b) => b.name)).toEqual(['Cover']);
     expect(after?.boards[0]?.fill?.layout).toBe('poster-notice');

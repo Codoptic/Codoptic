@@ -6,7 +6,7 @@
  */
 import type { Design } from '../types';
 import { directTextOf, walkVisible } from '../checks/context';
-import { factsIn, givenSet, norm, plainList, type Fact } from './invented';
+import { factsIn, givenSet, inventedFacts, norm, plainList, type Fact } from './invented';
 
 /** A count of what is drawn, which the person gives to say how many: "5-slide", "3 pages", "4 boards". */
 const DRAWN_COUNT = /(?<!\w)\d+\s?-?\s?(?:slides?|pages?|boards?|screens?|sections?|posts?|tiles?|panels?|cards?)(?!\w)/gi;
@@ -60,9 +60,23 @@ export function missingBriefFacts(design: Design, given: string): string[] {
   return facts.filter((fact) => (fact.key ? !held.keys.has(fact.key) : !held.text.includes(fact.norm))).map((fact) => fact.shown);
 }
 
-/** The one repair pass: the facts the brief gives that no board holds, and the one instruction. */
-export function factRepairPrompt(facts: string[]): string {
-  return `The brief gives these facts, and no board holds them yet: ${plainList(facts)}. Put each one on a board, in a text or figure slot that fits it, and change nothing else. Do not add other figures. If no slot can hold one, say so in one line.`;
+/** The claims on the boards that the brief does not hold: the sentences that make them, shown as the claim words. */
+export function unsupportedClaims(design: Design, given: string, boardIds?: ReadonlySet<string>): string[] {
+  const boards = boardIds ? design.boards.filter((b) => boardIds.has(b.id)) : design.boards;
+  const out: string[] = [];
+  for (const sample of inventedFacts({ ...design, boards }, given)) {
+    for (const fact of sample.facts) if (fact.kind === 'claim' && !out.includes(fact.shown)) out.push(fact.shown);
+  }
+  return out;
+}
+
+/** The one repair pass: the facts the brief gives that no board holds, the claims it does not back, and one instruction. */
+export function factRepairPrompt(facts: string[], claims: string[] = []): string {
+  const parts: string[] = [];
+  if (facts.length) parts.push(`The brief gives these facts, and no board holds them yet: ${plainList(facts)}. Put each one on a board, in a text or figure slot that fits it.`);
+  if (claims.length) parts.push(`These claims on the boards are not in the brief: ${plainList(claims)}. Rewrite each sentence that makes one so it says only what the brief supports, or leave that sentence out. Do not invent a figure or a result to replace it.`);
+  parts.push('Change nothing else. Do not add other figures. If no slot can hold a fact, say so in one line.');
+  return parts.join(' ');
 }
 
 /** The reply's line for facts still off the boards, in plain words. Empty when every fact is held. */

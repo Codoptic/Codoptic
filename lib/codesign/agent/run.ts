@@ -19,7 +19,7 @@ import { stagePack } from '../handoff/stage';
 import { checkAttachments, referencePictures, referenceText, refusals, type Attachment, type Checked } from './attachments';
 import { buildPlan, plannedPositions } from './build';
 import { inventedFacts, samplesLine, type Sample } from './invented';
-import { factRepairPrompt, missingBriefFacts, notHeldLine } from './brief-facts';
+import { factRepairPrompt, missingBriefFacts, notHeldLine, unsupportedClaims } from './brief-facts';
 import { turnChanges, turnReply } from './reply';
 import type { DesignPlan } from './plan';
 import { measureBoardBoxes, measureFilled } from './measure-filled';
@@ -198,11 +198,15 @@ async function runTurn(designId: string, input: TurnInput, emit: (e: AgentEvent)
       return { reason: 'answered', text: run.text, refusals: notes, message: 'The model did not design anything, so nothing was changed. Try again, or choose another model.' };
     }
   }
-  // One repair pass when the brief gives facts that no board holds: the model is told which, once.
+  // One repair pass when the brief gives facts that no board holds, or a changed board makes a claim it does not back.
   if (run.reason === 'answered' && saves.length > 0 && !signal?.aborted) {
     const latest = (await readDesign(designId)) ?? original;
-    const held = missingBriefFacts(latest, givenWords(input));
-    if (held.length) run = await attempt(latest, factRepairPrompt(held), [], []);
+    const given = givenWords(input);
+    const was = new Map(original.boards.map((b) => [b.id, JSON.stringify(b)]));
+    const changed = new Set(latest.boards.filter((b) => was.get(b.id) !== JSON.stringify(b)).map((b) => b.id));
+    const held = missingBriefFacts(latest, given);
+    const claims = unsupportedClaims(latest, given, changed);
+    if (held.length || claims.length) run = await attempt(latest, factRepairPrompt(held, claims), [], []);
   }
   const kept = saves.length > 0;
   const keptLine = kept ? `Kept the ${saves.length === 1 ? 'change' : 'changes'} already made.` : '';
