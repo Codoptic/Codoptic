@@ -206,6 +206,8 @@ export interface CodeSpaceMessage {
     feedback?: ReplyFeedback;
     /** Up to three suggested next messages the finished reply named. Pressing one only fills the message box. */
     followUps?: string[];
+    /** The request never left this device (no network), so the agent did not get it. The person can retry it once. */
+    notSent?: boolean;
   };
 }
 

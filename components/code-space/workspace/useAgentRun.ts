@@ -393,6 +393,8 @@ export function useAgentRun(params: UseAgentRunParams) {
         readError: readAgentErrorResponse,
         abortedBuildMessage: buildPlanPath ? 'Build was aborted before completion.' : undefined,
         labels: AGENT_STREAM_LABELS,
+        // The request never left the device: keep the person's message, marked for a Retry, instead of a raw network error.
+        onNotSent: () => deps.updateSessionMessage(sessionWithPrompt.id, userMessage.id, (message) => ({ ...message, metadata: { ...message.metadata, notSent: true } })),
         openInitial: (signal) =>
           fetch('/api/code-space/agent', {
             method: 'POST',

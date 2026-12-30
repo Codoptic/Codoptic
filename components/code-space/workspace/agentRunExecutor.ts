@@ -2,6 +2,7 @@ import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { streamWithReconnect, type ReconnectPolicy } from '@/lib/code-space/client/streamReconnect';
 import { isOffline, waitForOnline, waitForWake } from '@/lib/code-space/client/networkWake';
 import { isAbortError } from '@/lib/code-space/client/fetchWithTimeout';
+import { isNetworkFailure } from '@/lib/code-space/client/networkError';
 import { handleAgentEvent, normalizeStreamPayload, type AgentEventDeps, type RunEventState } from './agentEvents';
 import type { RunLifecycle } from './runLifecycle';
 import { nowId } from './helpers';
@@ -74,6 +75,8 @@ export interface ExecuteRunStreamParams {
   waitForWake?: (signal: AbortSignal) => Promise<void>;
   isOffline?: () => boolean;
   waitForOnline?: (signal: AbortSignal) => Promise<void>;
+  /** The first request failed before it reached the server (offline): the message is kept, not sent, and no run started. */
+  onNotSent?: () => void;
 }
 
 /** Drives one agent/validation stream to completion: reconnect on drop, classify the ending, settle the run. */
@@ -156,6 +159,10 @@ export async function executeRunStream(params: ExecuteRunStreamParams): Promise<
       lifecycle.interruptRun(INTERRUPTED_NOTICE);
     } else if (isAbortError(err)) {
       if (lifecycle.isCurrent()) lifecycle.failRun(params.abortedBuildMessage ?? labels.aborted);
+    } else if (err instanceof Error && !params.getRunId() && isNetworkFailure(err)) {
+      // No run was made, so nothing was sent: the message is kept for a Retry, with no error line and no second send.
+      params.onNotSent?.();
+      lifecycle.failRun('');
     } else if (err instanceof Error) {
       lifecycle.failRun(err.message);
     }

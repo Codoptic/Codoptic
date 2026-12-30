@@ -7,8 +7,13 @@ const NETWORK_FAILURE = /^(failed to fetch|load failed|fetch failed|network requ
 
 export const CONNECTION_LOST_MESSAGE = 'The connection to Codoptic was lost. It reconnects on its own, so try again in a moment.';
 
+/** True when the browser could not send the request at all (no network, or the server could not be reached). */
+export function isNetworkFailure(error: unknown): boolean {
+  return error instanceof TypeError && NETWORK_FAILURE.test(error.message.trim());
+}
+
 export function describeNetworkError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof Error && error.name === 'AbortError') return message;
-  return error instanceof TypeError && NETWORK_FAILURE.test(message.trim()) ? CONNECTION_LOST_MESSAGE : message;
+  return isNetworkFailure(error) ? CONNECTION_LOST_MESSAGE : message;
 }

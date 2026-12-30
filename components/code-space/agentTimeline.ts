@@ -9,7 +9,7 @@ import { isRunLimitMessage } from '@/lib/code-space/runLimitMessage';
 import type { RunEvidence } from '@/lib/code-space/agent/runEvidence';
 
 export type AgentTimelineItem =
-  | { id: string; kind: 'user_prompt'; content: string; files?: AttachedFile[]; messageId: string; createdAt: number }
+  | { id: string; kind: 'user_prompt'; content: string; files?: AttachedFile[]; messageId: string; createdAt: number; /** The request never reached the agent: offer a Retry. */ notSent?: boolean }
   | { id: string; kind: 'assistant_text'; content: string; createdAt: number; /** The chat message this text came from, when it is one (used by Branch from here). */ messageId?: string }
   | { id: string; kind: 'status_summary'; text: string; status?: AgentRunFeedEntry['status']; createdAt: number }
   | {
@@ -166,7 +166,7 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
       previousAssistantText = '';
       const { text, files: listed } = splitAttached(message.content);
       const files = message.metadata?.attachments ?? listed;
-      items.push({ id: `message:${message.id}`, kind: 'user_prompt', content: text, ...(files.length ? { files } : {}), messageId: message.id, createdAt: message.createdAt });
+      items.push({ id: `message:${message.id}`, kind: 'user_prompt', content: text, ...(files.length ? { files } : {}), ...(message.metadata?.notSent ? { notSent: true } : {}), messageId: message.id, createdAt: message.createdAt });
       continue;
     }
     pushAssistantText(`message:${message.id}`, message.content, message.createdAt, message.id);

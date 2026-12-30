@@ -1139,6 +1139,14 @@ export function CodeSpaceWorkspace() {
           onRemoveQueued={agentRun.handleRemoveQueued}
           onClarifyingAnswersChange={handleClarifyingAnswersChange}
           onEditPrompt={(messageId) => void handleEditPrompt(messageId)}
+          onRetryNotSent={(messageId) => {
+            // The earlier copy is taken out first, so the retry is the only copy the agent receives.
+            const retried = paneSession ?? activeSession;
+            const message = retried?.messages.find((item) => item.id === messageId && item.metadata?.notSent);
+            if (!retried || !message) return;
+            patchSession(retried.id, (current) => ({ ...current, messages: current.messages.filter((item) => item.id !== messageId), updatedAt: Date.now() }));
+            void agentRun.handleRunAgent(message.content, [], {});
+          }}
           onBranchFromMessage={(messageId, name) => void handleBranchFromMessage(messageId, activeSession, name)}
           onRateReply={(messageId, feedback) => {
             const rated = paneSession ?? activeSession;

@@ -177,6 +177,8 @@ interface AgentPanelProps {
   reattached?: boolean;
   onClarifyingAnswersChange?: React.Dispatch<SetStateAction<Record<string, string[]>>>;
   onEditPrompt: (messageId: string) => void;
+  /** Send a message again that never reached the agent (offline). Only offered for such a message. */
+  onRetryNotSent?: (messageId: string) => void;
   /** Start a new conversation from this message (see planBranch for which messages allow it). */
   onBranchFromMessage?: (messageId: string, name?: string) => void;
   /** Marks a finished reply good or bad (null clears it). A bad reason is saved with the reply and never applied on its own. */
@@ -585,6 +587,7 @@ export function AgentPanel({
   reattached = false,
   onClarifyingAnswersChange,
   onEditPrompt,
+  onRetryNotSent,
   onBranchFromMessage,
   onRateReply,
   onCancelRun,
@@ -1207,6 +1210,12 @@ export function AgentPanel({
               />
             </LongText>
           </div>
+          {item.notSent && (
+            <div role="status" className="mt-1 flex flex-wrap items-center justify-end gap-2 text-[13px] text-warn">
+              <span>You are offline. Your message is kept.</span>
+              <button type="button" disabled={isRunning || !onRetryNotSent} onClick={() => onRetryNotSent?.(item.messageId)} className="inline-flex min-h-9 items-center rounded-lg border border-ink-600 px-3 text-[13px] font-medium text-ink-100 hover:bg-ink-800 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">Retry</button>
+            </div>
+          )}
           <div className="mt-0.5 flex justify-end">
             <IconButton icon={copiedMessageId === item.messageId ? Check : Copy} label="Copy prompt" tip={copiedMessageId === item.messageId ? 'Copied' : 'Copy'} size="sm" onClick={() => void handleCopyPrompt(syntheticMessage)} />
             <IconButton icon={Undo2} label="Edit this message" tip="Edit and start again from here" size="sm" disabled={isRunning} onClick={() => onEditPrompt(item.messageId)} />
