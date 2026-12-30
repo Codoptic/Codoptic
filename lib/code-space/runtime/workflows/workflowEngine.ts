@@ -404,7 +404,16 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       return { ok: false, reason: `Failed: ${error instanceof Error ? error.message : String(error)}`, ...typedFailure(undefined, error) };
     }
     if (!reply.success && reply.stalled && reply.branch) return stalledAttempt(node, reply);
-    if (!reply.success) return { ok: false, reason: reply.summary || 'Failed: no reason was given', branch: reply.branch, ...(reply.models ? { models: reply.models } : {}), ...typedFailure(reply) };
+    if (!reply.success) {
+      const failure: Attempt = { ok: false, reason: reply.summary || 'Failed: no reason was given', branch: reply.branch, ...(reply.models ? { models: reply.models } : {}), ...typedFailure(reply) };
+      // A helper that gave up after editing still gets the step's one repair try, when its command check fails. A limit is not a failed check.
+      if (!writes || repaired || !reply.branch || node.step.check.kind !== 'command' || failure.limit || signal?.aborted) return failure;
+      const commands = node.step.check.commands;
+      const verdict = await checkStep(node.name, reply.branch, commands);
+      if (verdict.ok || verdict.approval) return failure;
+      emit(node, 'retrying', verdict.reason, { command: verdict.command ?? commands[0] ?? '', lines: verdict.lines ?? [] });
+      return attemptWith(node, repairPrompt(prompt, verdict.command ?? commands[0] ?? '', verdict.lines ?? []), reply.branch, true);
+    }
     const text = reply.summary ?? '';
     let list: unknown[] | undefined;
     if (node.step.check.kind === 'list') {
