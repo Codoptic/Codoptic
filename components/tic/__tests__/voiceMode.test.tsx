@@ -433,11 +433,20 @@ describe('VoiceMode', () => {
   });
 
   it('shows a note when transcription fails, and listens again', async () => {
-    transcribe.mockImplementationOnce(async () => ({ ok: false, error: 'down' }));
+    transcribe.mockImplementationOnce(async () => ({ ok: false }));
     await render();
     await sayTurn();
     expect(note()).toBe('Those words could not be read. Try again.');
     expect(status()).toBe('Listening');
+    expect(say).not.toHaveBeenCalled();
+  });
+
+  it('shows the speech service\'s own words, with a link to the speech setting', async () => {
+    transcribe.mockImplementationOnce(async () => ({ ok: false, error: 'Speech on this Mac is not set up yet.' }));
+    await render();
+    await sayTurn();
+    expect(note()).toBe('Speech on this Mac is not set up yet.');
+    expect(container?.querySelector('a[href="/settings#speech"]')?.textContent).toMatch(/speech/i);
     expect(say).not.toHaveBeenCalled();
   });
 

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { audioType, MAX_AUDIO_BYTES, transcribe } from '@/lib/agent/freerouter/transcribe';
+import { audioType, localSpeechMessage, MAX_AUDIO_BYTES, transcribe } from '@/lib/agent/freerouter/transcribe';
 import { notThePhone, phoneCaller } from '@/lib/remote/gate';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
@@ -19,6 +19,8 @@ export async function POST(req: Request) {
     const { text } = await transcribe({ bytes: Buffer.from(parsed.data.data, 'base64'), mime }, { signal: req.signal, timeoutMs: 45_000 });
     return Response.json({ text: text.trim() });
   } catch (error) {
+    const local = localSpeechMessage(error);
+    if (local) return Response.json({ error: local }, { status: 503 });
     console.error('[phone transcribe] failed', (error as { status?: number }).status ?? '', error instanceof Error ? error.name : '');
     return Response.json({ error: 'The speech service could not be reached. Your recording is kept, so you can try again.' }, { status: 502 });
   }
