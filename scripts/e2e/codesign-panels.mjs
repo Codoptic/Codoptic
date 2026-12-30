@@ -117,6 +117,75 @@ check('tokens: Custom value detaches the font to a plain value', !/^var\(/.test(
 await page.screenshot({ path: join(shots, 'properties-1440-dark-tokens.png') });
 
 
+// Layers: names, follow the canvas, hide, lock, rename, keyboard moves, drag, and the picture.
+await page.getByRole('tab', { name: 'Layers' }).click();
+const tree = page.getByRole('tree', { name: /^Layers of/ });
+await tree.waitFor({ timeout: 60000 });
+const layerRows = tree.getByRole('treeitem');
+const rowCount = await layerRows.count();
+check('layers: the board is listed as a tree of named elements', rowCount > 10, `${rowCount} rows`);
+const rowNames = await layerRows.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+check('layers: names are words or box kinds a person knows', rowNames.some((n) => n === 'Row' || n === 'Picture' || n === 'Column') && rowNames.some((n) => /Bread|Tidewater|Order/.test(n ?? '')), rowNames.slice(0, 6).join(' | '));
+// Clicking a row selects that element on the canvas.
+const navRow = layerRows.nth(1);
+const navName = await navRow.getAttribute('aria-label');
+const navId = await navRow.getAttribute('data-layer');
+await navRow.click();
+await page.waitForTimeout(800);
+check('layers: a click in the list selects the element on the canvas', (await page.locator(`[data-element="${navId}"]`).count()) === 1, navName ?? '');
+// Hide it: the canvas no longer shows it. Show it again.
+const navHide = navRow.getByRole('button', { name: `Hide ${navName}` });
+await navHide.click();
+await page.waitForTimeout(2500);
+const hiddenNow = await frame.locator(`[data-cid="${navId}"]`).isVisible().catch(() => false);
+check('hide: a hidden element is not drawn on the board', !hiddenNow);
+await navRow.getByRole('button', { name: `Show ${navName}` }).click();
+await page.waitForTimeout(2500);
+check('hide: showing it again draws it', await frame.locator(`[data-cid="${navId}"]`).isVisible().catch(() => false));
+// Lock, then unlock.
+await navRow.getByRole('button', { name: `Lock ${navName}` }).click();
+await page.waitForTimeout(2000);
+check('lock: the element is locked in the design', findEl((await getDesign(page)).boards[0].root, (n) => n.id === navId)?.locked === true);
+await navRow.getByRole('button', { name: `Unlock ${navName}` }).click();
+await page.waitForTimeout(2000);
+// Rename with F2.
+await navRow.focus();
+await page.keyboard.press('F2');
+await page.getByLabel(`New name for ${navName}`).fill('Top bar');
+await page.keyboard.press('Enter');
+await page.waitForTimeout(2500);
+check('rename: F2 renames the element, and the list shows the name', findEl((await getDesign(page)).boards[0].root, (n) => n.id === navId)?.name === 'Top bar' && (await layerRows.nth(1).getAttribute('aria-label')) === 'Top bar');
+// Keyboard move: Alt+Down moves the second element below the third, one Take back puts it back.
+const before = (await getDesign(page)).boards[0].root.children.filter((c) => c.tag).map((c) => c.id);
+await navRow.focus();
+await page.keyboard.press('Alt+ArrowDown');
+await page.waitForTimeout(2500);
+const after = (await getDesign(page)).boards[0].root.children.filter((c) => c.tag).map((c) => c.id);
+check('move: Alt+Down moves an element below its next sibling', after[0] === before[1] && after[1] === before[0], `${before.slice(0, 2).join(',')} -> ${after.slice(0, 2).join(',')}`);
+await page.getByRole('button', { name: 'Take back' }).click();
+await page.waitForTimeout(2500);
+const restored = (await getDesign(page)).boards[0].root.children.filter((c) => c.tag).map((c) => c.id);
+check('move: one Take back puts the order back', JSON.stringify(restored) === JSON.stringify(before));
+// Drag: drag the third top-level row onto the top edge of the first.
+// Top-level rows only (level 2 in the tree); the list is depth-first, so index them by level.
+const topIdx = await layerRows.evaluateAll((els) => els.map((e, i) => (e.getAttribute('aria-level') === '2' ? i : -1)).filter((i) => i >= 0));
+// Two rows that are both in the visible part of the list: the second top-level element onto the top edge of the first.
+const rowA = layerRows.nth(topIdx[0]);
+const rowB = layerRows.nth(topIdx[1]);
+await rowB.dragTo(rowA, { targetPosition: { x: 40, y: 4 } });
+await page.waitForTimeout(2500);
+const dragged = (await getDesign(page)).boards[0].root.children.filter((c) => c.tag).map((c) => c.id);
+check('drag: dropping a row on the top edge of another moves it before that one', dragged[0] === before[1] && dragged[1] === before[0], `order is now ${dragged.slice(0, 2).join(',')}`);
+await page.getByRole('button', { name: 'Take back' }).click();
+await page.waitForTimeout(2500);
+// Multi-select with Command: two rows are both selected.
+await layerRows.nth(topIdx[0]).click();
+await layerRows.nth(topIdx[1]).click({ modifiers: ['Meta'] });
+await page.waitForTimeout(800);
+const selectedRows = await tree.locator('[aria-selected="true"]').count();
+check('multi-select: Command-click adds a row to the selection', selectedRows === 2, `${selectedRows} selected`);
+await page.screenshot({ path: join(shots, 'layers-1440-dark.png') });
+
 // Tokens: changing a colour token changes the board on the canvas; one Take back puts it back.
 await page.getByRole('tab', { name: 'Tokens' }).click();
 const accentInput = page.getByLabel('Value of colour-accent');
