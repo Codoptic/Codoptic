@@ -192,7 +192,7 @@ export function SpeechSettings() {
           <section aria-labelledby="speech-models" className="space-y-3">
             <h3 id="speech-models" className="text-sm font-medium text-ink-100">Model</h3>
             <p className="text-[13px] leading-5 text-ink-400">
-              {settings?.model ? `Using ${settings.model}.` : 'No model is chosen. Codoptic uses the small model from Set up, when it is downloaded.'}
+              {settings?.model ? `Using ${settings.model}.` : 'No model is chosen. Codoptic uses one found on this Mac, a turbo one first, or else the small model from Set up.'}
             </p>
             <label className="block text-[13px] text-ink-300">
               Another folder to look in

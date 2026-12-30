@@ -20,7 +20,8 @@ export interface WorkerLaunch {
 /** Starts the worker process. Injected, so tests can use a fake one. */
 export type Launch = (launch: WorkerLaunch) => ChildProcess;
 
-export const spawnWorker: Launch = (launch) => spawn(launch.command, launch.args, { stdio: ['pipe', 'pipe', 'pipe'] });
+/** Transcribing never downloads a model: only Set up, which the person starts, may. */
+export const spawnWorker: Launch = (launch) => spawn(launch.command, launch.args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, HF_HUB_OFFLINE: '1' } });
 
 export const NOT_SET_UP = 'Speech on this Mac is not set up yet. Open Settings, choose Speech, then choose Set up.';
 const READY_MS = 240_000;

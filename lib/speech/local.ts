@@ -2,7 +2,8 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { processShared } from '@/lib/processShared';
-import { backendForThisMac, findFfmpeg, SMALL_MODEL, venvPython, whisperDir, workerScript } from './paths';
+import { findModels } from './discover';
+import { backendForThisMac, findFfmpeg, SMALL_MODEL, venvPython, whisperDir, workerScript, type Backend } from './paths';
 import { readSpeechSettings } from './settings';
 import { LocalSpeechError, NOT_SET_UP, SpeechWorker } from './worker';
 
@@ -23,8 +24,7 @@ export async function transcribeOnMac(recording: { bytes: Uint8Array; mime: stri
   if (!existsSync(script)) throw new LocalSpeechError('failed', 'The speech worker file is missing from the Codoptic folder. Reinstall Codoptic.');
 
   const backend = backendForThisMac();
-  const chosen = readSpeechSettings().model;
-  const model = chosen ?? SMALL_MODEL[backend].repo;
+  const model = readSpeechSettings().model ?? (await foundModel(backend)) ?? SMALL_MODEL[backend].repo;
   const tempRoot = path.join(whisperDir(), 'tmp');
   await mkdir(tempRoot, { recursive: true });
   const folder = await mkdtemp(path.join(tempRoot, 'rec-'));
@@ -41,6 +41,12 @@ export async function transcribeOnMac(recording: { bytes: Uint8Array; mime: stri
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
+}
+
+/** With no model chosen: one already on this Mac, a turbo one first because it is quick and accurate. */
+async function foundModel(backend: Backend): Promise<string | null> {
+  const { usable } = await findModels({ backend });
+  return (usable.find((model) => /turbo/i.test(model.name)) ?? usable[0])?.path ?? null;
 }
 
 export function stopLocalSpeech(): void {
