@@ -28,9 +28,18 @@ export function recent(entries: readonly Entry[], budget = CONTEXT_CHARS): Entry
   let used = 0;
   let start = entries.length;
   while (start > 0 && used + size(entries[start - 1]!) <= budget) used += size(entries[--start]!);
-  while (start < entries.length && entries[start]!.role !== 'you' && entries[start]!.role !== 'note') start += 1;
-  // One entry longer than the whole budget still has to be read.
-  return start < entries.length ? entries.slice(start) : entries.slice(entries.findLastIndex((entry) => entry.role === 'you' || entry.role === 'note'));
+  let cut = start;
+  while (cut < entries.length && entries[cut]!.role !== 'you' && entries[cut]!.role !== 'note') cut += 1;
+  if (cut < entries.length) return entries.slice(cut);
+  // No person's line fits after the budget: a long chain of tool calls with no new message. Cut at the first entry that is
+  // not a result, so each kept result keeps its call and the window stays within the budget.
+  cut = start;
+  while (cut < entries.length && entries[cut]!.role === 'tool') cut += 1;
+  if (cut < entries.length) return entries.slice(cut);
+  // One entry longer than the whole budget still has to be read, with the call it answers.
+  let last = entries.length - 1;
+  while (last > 0 && entries[last]!.role === 'tool') last -= 1;
+  return entries.slice(Math.max(0, last));
 }
 
 const ADDRESS = /https?:\/\/[^\s<>"'`)\]]+/g;
