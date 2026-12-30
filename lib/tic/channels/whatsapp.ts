@@ -399,12 +399,18 @@ async function deliverReply(ticId: string, link: Link, deps: WhatsAppDeps, repli
   await sendApprovals(ticId, link, deps, started);
 }
 
+/**
+ * Messages open when the last process ended are said to be cut off, once, as soon as WhatsApp connects (openMessages.ts).
+ * Queued ones are answered as usual, and are not reported.
+ */
+async function reportCutOffOnce(ticId: string, link: Link, deps: WhatsAppDeps): Promise<void> {
+  const cutOff = await takeCutOff(ticId, 'whatsapp', (key) => queuedOpenKey(ticId, key)).catch(() => []);
+  for (const cut of cutOff) await sendText(ticId, link, deps, INTERRUPTED).catch(() => false);
+}
+
 /** Handles a batch from the library. Only the owner's own chat is read; anything else is dropped before it is looked at. */
 async function onMessages(ticId: string, link: Link, upsert: Upsert, deps: WhatsAppDeps): Promise<void> {
   const linkedAt = (await readJsonFile<{ at: number }>(linkedFile(ticId)))?.at ?? 0;
-  // Messages open when the last process ended are said to be cut off, once (openMessages.ts); queued ones are answered as usual.
-  const cutOff = await takeCutOff(ticId, 'whatsapp', (key) => queuedOpenKey(ticId, key)).catch(() => []);
-  for (let index = 0; index < cutOff.length; index += 1) await sendText(ticId, link, deps, INTERRUPTED).catch(() => false);
   for (const message of upsert.messages ?? []) {
     const remote = message.key?.remoteJid;
     const id = message.key?.id;
@@ -477,8 +483,10 @@ function connectionOnce(ticId: string, sock: WhatsAppSocket, creds: Creds, dir: 
         // Usable only once the switch is saved, so the first answer is not refused for want of it.
         void saveSettings(ticId, { whatsapp: { on: true, jid } }).then(() => {
           if (settled) return;
-          links.set(ticId, { sock, jid, selfIds });
+          const link = { sock, jid, selfIds };
+          links.set(ticId, link);
           setStatus(ticId, { state: 'running', qr: undefined, lastError: undefined });
+          void reportCutOffOnce(ticId, link, deps);
         }).catch(() => setStatus(ticId, { state: 'offline', lastError: 'Tic could not save the WhatsApp settings. Tic will keep trying.' }));
       }
       if (update.connection === 'close') finish(update.lastDisconnect?.error?.output?.statusCode ?? 0);

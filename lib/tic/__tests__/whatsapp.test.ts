@@ -375,6 +375,22 @@ describe('answers', () => {
     await until(() => sockets[0]!.texts().some((item) => item.includes('Tic restarted')));
     expect(asks).toHaveLength(0);
   });
+
+  it('says a message cut off by a restart as soon as WhatsApp connects, without waiting for a new message', async () => {
+    const { deps, sockets } = makeDeps();
+    const tic = newTic();
+    await mkdir(ticFolder(tic), { recursive: true });
+    await writeFile(path.join(ticFolder(tic), 'open-messages.json'), JSON.stringify({ open: [{ key: 'wa:m7', channel: 'whatsapp', target: OWN, at: 1 }] }));
+    await saveCredentials(path.join(stateDir, 'whatsapp'), { registered: true, me: { id: OWN_DEVICE, lid: OWN_LID } });
+    stops.push(startWhatsApp(tic, deps));
+    await until(() => sockets.length === 1);
+    sockets[0]!.emit('connection.update', { connection: 'open' });
+    await until(() => sockets[0]!.texts().some((item) => item.includes('Tic restarted')));
+    // Said once: a later message does not repeat it.
+    await upsert(sockets[0]!, [text('m8', 'hello')]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(sockets[0]!.texts().filter((item) => item.includes('Tic restarted'))).toHaveLength(1);
+  });
 });
 
 describe('approvals by reply', () => {
