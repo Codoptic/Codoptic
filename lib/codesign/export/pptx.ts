@@ -154,15 +154,17 @@ function writeNativeTable(slide: PptxGenJS.Slide, table: DesignElement, measured
   const rows = rowEls.map((row) =>
     cellsOf(row).map((cell) => {
       const header = cell.tag === 'th';
-      const colour = resolveColour(cell.style.color, design.tokens) ?? [0, 0, 0];
+      // The measured font, size and colour are the ones the browser drew, with the font resolved to its one Office name.
+      const box = measured[cell.id];
+      const colour = (box?.colour ? parseColour(box.colour) : undefined) ?? resolveColour(cell.style.color, design.tokens) ?? [0, 0, 0];
       const rule = ruleOf(cell, design);
       return {
         text: wordsOf(cell),
         options: {
           bold: header,
           color: toHex(colour).slice(1),
-          fontFace: firstFamily(cell.style['font-family']),
-          fontSize: Math.round(parseFloat(cell.style['font-size'] ?? '16') * PT_PER_PX * 10) / 10,
+          fontFace: firstFamily(box?.font ?? cell.style['font-family']),
+          fontSize: Math.round((box?.size ?? parseFloat(cell.style['font-size'] ?? '16')) * PT_PER_PX * 10) / 10,
           align: (cell.style['text-align'] === 'right' ? 'right' : 'left') as 'left' | 'right',
           valign: 'middle' as const,
           // Each column after the first keeps a gap on its left, so a figure column does not touch the next one.

@@ -189,12 +189,16 @@ const FIGURE = /^[\s$€£¥+\-−(]*\d[\d,.\s%)]*[kKmM]?\s*$/;
 
 export function table(id: string, data: TableData, theme: Theme, size: SizeSpec, step: number, o: TableOpts = {}): DesignElement {
   const scale = SCALES[size.scale];
-  // A dense table (up to ten rows under a title on one slide) uses 16 px type (12 pt) and 14 px above and below each row.
-  const body = o.dense ? { ...roleAt(scale, 'body', step), size: 16, line: 1.25 } : roleAt(scale, 'body', step);
-  const rowPad = o.dense ? 14 : size.gutter * 0.7;
+  // A dense table (up to ten rows under a title on one slide) is 14 pt for up to eight rows and 12 pt for more (o.bodySize), with 10 px above and below each row.
+  const body = o.dense ? { ...roleAt(scale, 'body', step), size: o.bodySize ?? 16, line: 1.25 } : roleAt(scale, 'body', step);
+  const rowPad = o.dense ? 10 : size.gutter * 0.7;
   const label = roleAt(scale, 'label', 0);
   // A column of figures reads right, with its header; a column of words reads left. Room above and below keeps a rule off the words.
-  const figureColumn = (i: number) => data.rows.length > 0 && data.rows.every((r) => FIGURE.test(String(r[i] ?? '')));
+  // An empty cell does not decide the column: a figure column with one blank figure still reads right.
+  const figureColumn = (i: number) => {
+    const values = data.rows.map((r) => String(r[i] ?? '').trim()).filter(Boolean);
+    return values.length > 0 && values.every((v) => FIGURE.test(v));
+  };
   const cell = (tag: 'th' | 'td', text: string, i: number, rowIndex: number, header: boolean): DesignElement => el(`${id}-${rowIndex}-${i}`, tag, {
     'text-align': figureColumn(i) ? 'right' : 'left',
     // Each column after the first has room on its left, so a figure column never touches the next column.

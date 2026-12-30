@@ -124,7 +124,9 @@ export const SLIDE_LAYOUTS: Layout[] = [
       const usable = c.size.w - 2 * c.size.margin;
       const lines = Math.min(3, Math.max(1, Math.ceil((titleText.length * 0.55 * titleStyle.size) / usable)));
       const titleBox = c.text('title', 'title', { extra: { 'min-height': px(lines * titleStyle.size * titleStyle.line) } });
-      const table = c.table('table', { id: 'table', dense: true, extra: { 'max-width': '100%', 'font-size': 'inherit' } });
+      // Up to eight rows read at 14 pt (18.67 px); nine or more at 12 pt (16 px), so ten rows fit beneath a one-line title.
+      const rowCount = (c.content.table as { rows?: unknown[] } | undefined)?.rows?.length ?? 0;
+      const table = c.table('table', { id: 'table', dense: true, bodySize: rowCount >= 9 ? 16 : 18.67, extra: { 'max-width': '100%', 'font-size': 'inherit' } });
       // A source that repeats the title (or is the title) is left out, so the caption does not say the title twice.
       const title = String(c.content.title ?? '').trim().toLowerCase();
       const source = String(c.content.source ?? '').trim().toLowerCase();

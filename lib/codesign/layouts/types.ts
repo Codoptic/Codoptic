@@ -242,6 +242,8 @@ export interface TableOpts {
   id?: string;
   /** Smaller type and tight rows, so up to ten rows fit beneath a title. */
   dense?: boolean;
+  /** Body type in px for a dense table. Missing, it is 16 px (12 pt). */
+  bodySize?: number;
 }
 
 export interface FillOk {
