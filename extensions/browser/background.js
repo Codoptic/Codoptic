@@ -2,8 +2,9 @@
  * Carries out what Codoptic on this computer asks, only in tabs of the "Codoptic" group. It talks to one program,
  * the local Codoptic helper the browser starts for this extension alone; web pages and other extensions cannot reach it.
  */
-importScripts('redact.js');
+importScripts('redact.js', 'pointPicture.js', 'pointCollect.js');
 const rules = self.CodopticRedact;
+const PICK_PICTURE_MAX = 400_000;
 const HOST = 'com.codoptic.bridge';
 const GROUP = 'Codoptic';
 /** Several runs share the group, so this only stops one that opens tabs without end. */
@@ -36,6 +37,8 @@ const queues = new Map();
 /** The one tab being recorded for "Show Tic how": its timer, and the address of the page it is on. */
 const RECORD_MS = 10 * 60_000;
 const recording = new Map();
+/** The one tab being pointed at, with Codoptic: where its window is, for the picture. */
+const pointing = new Map();
 function inTurn(tabId, work) {
   const mine = (queues.get(tabId) ?? Promise.resolve()).then(work, work);
   queues.set(tabId, mine.catch(() => undefined));
@@ -127,7 +130,7 @@ chrome.tabs.onCreated.addListener(async (tab) => {
   expected.delete(by);
   await adopt(tab);
 });
-chrome.tabs.onRemoved.addListener((tabId) => { popups.delete(tabId); for (const kept of [downloads, choosers, answers, hands, asking, openedBy, expected, dialogs, logs, queues]) kept.delete(tabId); });
+chrome.tabs.onRemoved.addListener((tabId) => { if (pointing.delete(tabId)) port?.postMessage({ event: 'pointStopped', tabId, why: 'closed' }); popups.delete(tabId); for (const kept of [downloads, choosers, answers, hands, asking, openedBy, expected, dialogs, logs, queues]) kept.delete(tabId); });
 /** The tab, if it is still in the group and shows a web page. Everything that touches a page goes through here. */
 async function mine(tabId) {
   const tab = (await ours()).find((t) => t.id === tabId);
@@ -561,6 +564,25 @@ const methods = {
       return { ok: true };
     });
   },
+  /**
+   * "Point at the preview": a picker drawn over one shared tab. The page keeps its clicks; each pick comes to Codoptic as its
+   * own event with a picture. Only a tab in the Codoptic group can be pointed at (mine refuses the rest).
+   */
+  async point({ tabId, on = true }) {
+    const tab = await mine(tabId);
+    if (!on) return stopPointing(tabId, 'asked');
+    if ([...pointing.keys()].some((id) => id !== tabId)) throw fail('busy', 'Codoptic is already pointing at another tab. Finish that one first.');
+    pointing.set(tabId, { windowId: tab.windowId, frames: [] });
+    try {
+      await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, files: ['redact.js', 'pointCollect.js', 'pointer.js'] });
+    } catch {
+      pointing.delete(tabId);
+      throw fail('failed', 'This page does not let Codoptic point at it. Try a page with a web address.');
+    }
+    const entry = pointing.get(tabId);
+    if (entry) entry.frames = await sameSiteFrames(tabId, tab.url).catch(() => []);
+    return { ok: true, url: brief(tab).url };
+  },
   /** Brings the tab to the front of the person's browser. */
   async reveal({ tabId }) {
     const tab = await mine(tabId);
@@ -656,6 +678,88 @@ const methods = {
   async ping() { return { ok: true, paused: await paused() }; },
 };
 
+/**
+ * The frames of the tab that are on the same site as the page: only they get the picker. Found by asking every frame its origin,
+ * so a frame from another site never has our script put into it. Returns their frame ids.
+ */
+async function sameSiteFrames(tabId, pageUrl) {
+  const origin = new URL(pageUrl).origin;
+  const probes = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => location.origin }).catch(() => []);
+  const ids = probes.filter((probe) => probe.frameId !== 0 && probe.result === origin).map((probe) => probe.frameId);
+  if (ids.length) await chrome.scripting.executeScript({ target: { tabId, frameIds: ids }, files: ['redact.js', 'pointCollect.js', 'pointer.js'] }).catch(() => undefined);
+  return ids;
+}
+
+/** The frame steps a pick came through, checked: at most ten, each a finite place. */
+function stepsOf(raw) {
+  return (Array.isArray(raw?.frames) ? raw.frames : []).slice(0, 10).filter((s) => s && Number.isFinite(s.left) && Number.isFinite(s.top));
+}
+
+/** A pick, checked again here, with its picture taken from the visible tab, then sent on. The end of pointing is passed on too. */
+async function pointed(tabId, raw) {
+  if (raw?.kind === 'ended') return stopPointing(tabId, 'ended');
+  if (raw?.kind === 'notice') return void port?.postMessage({ event: 'pointNotice', tabId, why: String(raw.why ?? '') });
+  const pick = self.CodopticPoint.cleanPick(raw);
+  if (!pick) return;
+  if (await paused()) return void stopPointing(tabId, 'paused');
+  const { windowId } = pointing.get(tabId) ?? {};
+  // A pick from a frame is in that frame's own page: moved into the top window, where the picture is taken.
+  const steps = stepsOf(raw);
+  if (steps.length) {
+    pick.box = self.CodopticPicture.toTopBox(pick.box, steps);
+    pick.blanks = pick.blanks.map((b) => self.CodopticPicture.toTopBox(b, steps));
+  }
+  const picture = await pictureOf(tabId, windowId, pick).catch(() => null);
+  const { vw: _vw, vh: _vh, dpr: _dpr, blanks: _blanks, ...kept } = pick;
+  port?.postMessage({ event: 'point', tabId, pick: { ...kept, picture } });
+}
+
+/**
+ * The picked area of the tab, as a JPEG with private fields blanked. The browser only shows the tab it is showing, so a tab
+ * in the background has no picture: null, and the pick goes without one. The picker is hidden while the picture is taken.
+ */
+async function pictureOf(tabId, windowId, pick) {
+  const tab = await chrome.tabs.get(tabId);
+  if (!tab.active || windowId === undefined || !pick.vw || !pick.vh) return null;
+  const view = { width: pick.vw, height: pick.vh };
+  const region = self.CodopticPicture.pictureRegion(pick.box, view);
+  if (!region.width || !region.height) return null;
+  const frames = pointing.get(tabId)?.frames ?? [];
+  const overlay = (show) => chrome.scripting.executeScript({ target: { tabId, frameIds: [0, ...frames] }, func: (on) => (on ? globalThis.__codopticPointer?.showOverlay() : globalThis.__codopticPointer?.hideOverlay()), args: [show] }).catch(() => undefined);
+  await overlay(false);
+  let shown;
+  try { shown = await chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 80 }); }
+  finally { await overlay(true); }
+  const bitmap = await createImageBitmap(await (await fetch(shown)).blob());
+  // Each axis has its own scale: the capture is the visible page at the device pixel ratio, so a picture is cut where the element is.
+  const cut = self.CodopticPicture.cutIn(region, view, { width: bitmap.width, height: bitmap.height });
+  const k = Math.min(1, 900 / Math.max(cut.w, cut.h, 1));
+  const canvas = new OffscreenCanvas(Math.max(1, Math.round(cut.w * k)), Math.max(1, Math.round(cut.h * k)));
+  const context = canvas.getContext('2d');
+  context.drawImage(bitmap, cut.x, cut.y, cut.w, cut.h, 0, 0, canvas.width, canvas.height);
+  context.fillStyle = '#1f2937';
+  for (const b of self.CodopticPicture.blankRegions(pick.blanks, region, cut.sx * k, cut.sy * k)) context.fillRect(b.x, b.y, b.width, b.height);
+  bitmap.close?.();
+  const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.72 });
+  if (blob.size > PICK_PICTURE_MAX) return null;
+  return { mediaType: 'image/jpeg', data: base64(new Uint8Array(await blob.arrayBuffer())) };
+}
+function base64(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+/** Stops the picker in a tab, if it is pointing, and tells Codoptic why. */
+async function stopPointing(tabId, why) {
+  const entry = pointing.get(tabId);
+  if (!entry) return { ok: true };
+  pointing.delete(tabId);
+  await chrome.scripting.executeScript({ target: { tabId, frameIds: [0, ...(entry.frames ?? [])] }, func: () => globalThis.__codopticPointer?.stop() }).catch(() => undefined);
+  port?.postMessage({ event: 'pointStopped', tabId, why });
+  return { ok: true };
+}
+
 /** One step to Codoptic, after the rules have checked it here as well. */
 function sendStep(tabId, raw) {
   const step = rules.cleanStep(raw);
@@ -675,7 +779,7 @@ async function stopRecording(tabId, why) {
 
 async function run(method, params) {
   if (!Object.hasOwn(methods, method)) throw fail('unknown', 'This extension is older than Codoptic. Update it in Settings.');
-  const ending = ['ping', 'rest', 'reload'].includes(method) || ((method === 'cast' || method === 'record') && !params.on);
+  const ending = ['ping', 'rest', 'reload'].includes(method) || ((method === 'cast' || method === 'record') && !params.on) || (method === 'point' && !params.on);
   if (!ending && (await paused())) throw fail('paused', 'The person paused Codoptic in this browser. Do not try again until they resume it.');
   return methods[method](params);
 }
@@ -683,6 +787,7 @@ async function run(method, params) {
 async function setPaused(on) {
   await chrome.storage.local.set({ paused: on });
   if (on) for (const id of [...recording.keys()]) await stopRecording(id, 'paused');
+  if (on) for (const id of [...pointing.keys()]) await stopPointing(id, 'paused');
   if (on) for (const id of [...attached]) await release(id);
   badge();
   port?.postMessage({ event: 'paused', paused: on });
@@ -691,6 +796,13 @@ async function setPaused(on) {
 // Only this extension's own pop-up can send these: no page is allowed to message it.
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   // A recorded click, choice or field change from the page's own top frame. Nothing else from a page is taken.
+  // A pick or the end of pointing, from the picker in the page's top frame of a tab being pointed at. Nothing else is taken.
+  if (message && message.codopticPoint !== undefined) {
+    const tabId = sender.tab?.id;
+    const frames = pointing.get(tabId)?.frames ?? [];
+    if (tabId !== undefined && (sender.frameId === 0 || frames.includes(sender.frameId)) && pointing.has(tabId)) void pointed(tabId, message.codopticPoint);
+    return false;
+  }
   if (message && message.codopticRecord !== undefined) {
     const tabId = sender.tab?.id;
     if (tabId !== undefined && sender.frameId === 0 && recording.has(tabId)) sendStep(tabId, message.codopticRecord);
@@ -740,6 +852,10 @@ chrome.tabs.onUpdated.addListener(async (id, changed, tab) => {
     was.address = address;
     sendStep(id, { kind: 'page', address });
   }
+});
+// Leaving the page (a new address, or a reload) ends pointing: the picker does not follow the person to the next page.
+chrome.tabs.onUpdated.addListener((id, changed) => {
+  if (changed.status === 'loading' && pointing.has(id)) void stopPointing(id, 'left');
 });
 chrome.alarms.create('connect', { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener(connect);
