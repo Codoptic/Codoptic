@@ -53,20 +53,21 @@ function deps(result: 'started' | 'busy' | 'gone' | 'needs_key' = 'started') {
 }
 
 describe('long timers', () => {
-  it('does not fire at once for a wait of ninety days', async () => {
+  it('does not fire at once for a wait of ninety days', () => {
+    // The clock is stepped without awaiting: the timers look every half minute, so awaiting each look took over 30 s on a busy Mac.
     vi.useFakeTimers();
     try {
       const fired = vi.fn();
       const day = 86_400_000;
       afterLong(90 * day, fired);
-      await vi.advanceTimersByTimeAsync(89 * day);
+      vi.advanceTimersByTime(89 * day);
       expect(fired).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(day);
+      vi.advanceTimersByTime(day);
       expect(fired).toHaveBeenCalledTimes(1);
       const signal = longTimeout(40 * day);
-      await vi.advanceTimersByTimeAsync(39 * day);
+      vi.advanceTimersByTime(39 * day);
       expect(signal.aborted).toBe(false);
-      await vi.advanceTimersByTimeAsync(day);
+      vi.advanceTimersByTime(day);
       expect((signal.reason as Error).name).toBe('TimeoutError');
     } finally {
       vi.useRealTimers();

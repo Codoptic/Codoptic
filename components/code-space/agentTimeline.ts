@@ -7,6 +7,7 @@ import { countDiffLines } from './diffHunks';
 import { agentDisplayDedupeKey, agentMessageText, sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { isRunLimitMessage } from '@/lib/code-space/runLimitMessage';
 import type { RunEvidence } from '@/lib/code-space/agent/runEvidence';
+import { foldWorkflowRuns, type WorkflowRunView } from '@/lib/code-space/runtime/workflows/workflowView';
 
 export type AgentTimelineItem =
   | { id: string; kind: 'user_prompt'; content: string; files?: AttachedFile[]; messageId: string; createdAt: number; /** The request never reached the agent: offer a Retry. */ notSent?: boolean; notSentReason?: 'offline' | 'unreachable' }
@@ -39,6 +40,7 @@ export type AgentTimelineItem =
     }
   | { id: string; kind: 'file_group'; count: number; files: string[]; createdAt: number }
   | { id: string; kind: 'review_gate'; count: number; createdAt: number }
+  | { id: string; kind: 'workflow_run'; run: WorkflowRunView; createdAt: number }
   | { id: string; kind: 'validation_summary'; command: string; status: 'passed' | 'failed' | 'skipped'; output?: string; createdAt: number }
   /** `ownCopyPrompt`: the refused request, which its own copy can run instead. */
   | { id: string; kind: 'error'; text: string; ownCopyPrompt?: string; createdAt: number }
@@ -246,8 +248,15 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
     });
   }
 
+  // A saved workflow's run: one card, placed where the run started.
+  for (const run of foldWorkflowRuns(session.workflowEvents ?? [], { live: LIVE_STATUSES.has(session.status) })) {
+    items.push({ id: `workflow:${run.runId}`, kind: 'workflow_run', run, createdAt: run.startedAt });
+  }
+
   return foldEvidence(items.sort((a, b) => a.createdAt - b.createdAt || orderRank(a.kind) - orderRank(b.kind)));
 }
+
+const LIVE_STATUSES = new Set<CodeSpaceAgentSession['status']>(['planning', 'applying', 'checking', 'running']);
 
 /** The live view shows the pages as they are used. Afterwards their pictures are one line, not a screenful of cards. */
 function foldEvidence(items: AgentTimelineItem[]): AgentTimelineItem[] {
@@ -543,6 +552,8 @@ function orderRank(kind: AgentTimelineItem['kind']): number {
       return 7;
     case 'run_details':
       return 8;
+    case 'workflow_run':
+      return 2;
   }
 }
 
