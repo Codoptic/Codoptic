@@ -27,10 +27,14 @@ import { fitInside, type PictureInfo } from './image';
 
 const hex = (c: string): string => c.replace('#', '');
 const TWIPS_PER_INCH = 1440;
+/** A4 width in inches, and the text width between the theme's margins. Nothing is drawn wider than this. */
+const PAGE_WIDTH_IN = 11906 / TWIPS_PER_INCH;
+export const textWidthIn = (theme: Theme): number => PAGE_WIDTH_IN - 2 * theme.margin;
 
-function para(text: string, theme: Theme, opts: { size?: number; bold?: boolean; italic?: boolean; color?: string } = {}): Paragraph {
+function para(text: string, theme: Theme, opts: { size?: number; bold?: boolean; italic?: boolean; color?: string; keepNext?: boolean; before?: number; after?: number } = {}): Paragraph {
   return new Paragraph({
-    spacing: { after: 140 },
+    ...(opts.keepNext ? { keepNext: true } : {}),
+    spacing: { before: opts.before ?? 0, after: opts.after ?? 140 },
     children: [new TextRun({ text, font: theme.fonts.body, size: (opts.size ?? theme.scale.body) * 2, bold: opts.bold, italics: opts.italic, color: hex(opts.color ?? theme.colors.ink) })],
   });
 }
@@ -41,12 +45,14 @@ export const isFigure = (text: string): boolean => /^[-+(]?[$€£]?\d[\d,. ]*%?
 function table(block: Extract<Block, { type: 'table' }>, theme: Theme): Table {
   // A column of figures reads right, and its header sits over the figures.
   const figureColumn = (i: number) => block.rows.length > 0 && block.rows.every((r) => isFigure(String(r[i] ?? '')));
-  const cell = (text: string, header: boolean, column: number) =>
+  // Cells keep their words off the rules: side padding, and more on the right of a figure column so figures do not touch the next column.
+  const cell = (text: string, header: boolean, column: number, last: boolean) =>
     new TableCell({
       shading: header ? { type: ShadingType.CLEAR, color: 'auto', fill: hex(theme.colors.accent) } : undefined,
-      margins: { top: 60, bottom: 60, left: 100, right: 100 },
+      margins: { top: 80, bottom: 80, left: 140, right: figureColumn(column) ? 220 : 140 },
       children: [
         new Paragraph({
+          ...(last ? {} : { keepNext: true }),
           alignment: (header ? figureColumn(column) : isFigure(text)) ? AlignmentType.RIGHT : AlignmentType.LEFT,
           children: [new TextRun({ text, font: theme.fonts.body, size: (theme.scale.body - 2) * 2, bold: header, color: hex(header ? theme.colors.onAccent : theme.colors.ink) })],
         }),
@@ -58,41 +64,45 @@ function table(block: Extract<Block, { type: 'table' }>, theme: Theme): Table {
     width: { size: 100, type: WidthType.PERCENTAGE },
     borders: { top: rule, bottom: rule, left: none, right: none, insideHorizontal: rule, insideVertical: none },
     rows: [
-      new TableRow({ tableHeader: true, children: block.header.map((h, i) => cell(h, true, i)) }),
-      ...block.rows.map((row) => new TableRow({ children: row.map((c, i) => cell(String(c), false, i)) })),
+      new TableRow({ tableHeader: true, cantSplit: true, children: block.header.map((h, i) => cell(h, true, i, false)) }),
+      ...block.rows.map((row, r) => new TableRow({ cantSplit: true, children: row.map((c, i) => cell(String(c), false, i, r === block.rows.length - 1)) })),
     ],
   });
 }
 
-function blockParagraphs(block: Block, theme: Theme, pictures: Map<string, PictureInfo>): (Paragraph | Table)[] {
+function blockParagraphs(block: Block, theme: Theme, pictures: Map<string, PictureInfo>, next?: Block): (Paragraph | Table)[] {
+  // A line that introduces a list, a table, a figure or a quote stays on the page with what follows it.
+  const introduces = next !== undefined && next.type !== 'text' && next.type !== 'heading';
   switch (block.type) {
     case 'heading': {
       const level = block.level ?? 2;
       return [new Paragraph({ heading: level === 1 ? HeadingLevel.HEADING_1 : level === 3 ? HeadingLevel.HEADING_3 : HeadingLevel.HEADING_2, children: [new TextRun({ text: block.text })] })];
     }
     case 'text':
-      return [para(block.text, theme)];
+      return [para(block.text, theme, { keepNext: introduces, after: introduces ? 100 : 140 })];
     case 'quote':
-      return [new Paragraph({ indent: { left: 720 }, spacing: { after: 160 }, children: [new TextRun({ text: `\u201C${block.text}\u201D`, italics: true, font: theme.fonts.heading, size: (theme.scale.heading) * 2, color: hex(theme.colors.accent) })] }),
-        ...(block.by ? [para(`\u2014 ${block.by}`, theme, { color: theme.colors.muted })] : [])];
+      // Room above and below, the quote with its speaker on the next line, and both kept together.
+      return [new Paragraph({ keepNext: true, indent: { left: 720 }, spacing: { before: 280, after: 80 }, children: [new TextRun({ text: `\u201C${block.text}\u201D`, italics: true, font: theme.fonts.heading, size: (theme.scale.heading) * 2, color: hex(theme.colors.accent) })] }),
+        ...(block.by ? [new Paragraph({ indent: { left: 720 }, spacing: { after: 240 }, children: [new TextRun({ text: `\u2014 ${block.by}`, font: theme.fonts.body, size: theme.scale.caption * 2, color: hex(theme.colors.muted) })] })] : [])];
     case 'bullets':
-      return block.items.map((t) => new Paragraph({ bullet: { level: 0 }, spacing: { after: 80 }, children: [new TextRun({ text: t, font: theme.fonts.body, size: theme.scale.body * 2 })] }));
+      // Items stay together, and the list keeps with what follows; the last item closes the run.
+      return block.items.map((t, i) => new Paragraph({ bullet: { level: 0 }, ...(i < block.items.length - 1 ? { keepNext: true } : {}), spacing: { before: i === 0 ? 60 : 0, after: 80 }, children: [new TextRun({ text: t, font: theme.fonts.body, size: theme.scale.body * 2 })] }));
     case 'stat':
       return [
         new Paragraph({ spacing: { after: 40 }, children: [new TextRun({ text: block.value, bold: true, font: theme.fonts.heading, size: theme.scale.heading * 2, color: hex(theme.colors.accent) })] }),
         para(block.label, theme, { color: theme.colors.muted }),
       ];
     case 'table':
-      return [...(block.caption ? [para(block.caption, theme, { size: theme.scale.caption, italic: true, color: theme.colors.muted })] : []), table(block, theme), new Paragraph({ children: [] })];
+      return [...(block.caption ? [para(block.caption, theme, { size: theme.scale.caption, italic: true, color: theme.colors.muted, keepNext: true, after: 80 })] : []), table(block, theme), new Paragraph({ children: [], spacing: { after: 160 } })];
     case 'chart': {
       // Word has no native chart here: the chart is drawn in the theme as a picture, with a caption and alt text.
       const picture = pictures.get(`chart:${block.title ?? ''}:${block.categories.join('|')}`);
       if (!picture) return [];
-      const width = 6.2;
-      const fit = fitInside(picture.width, picture.height, width, 4.6);
+      const fit = fitInside(picture.width, picture.height, Math.min(6.2, textWidthIn(theme)), 4.6);
       return [
         new Paragraph({
           keepNext: true,
+          spacing: { before: 120, after: 60 },
           children: [new ImageRun({ type: 'png', data: picture.data, transformation: { width: Math.round(fit.w * 96), height: Math.round(fit.h * 96) }, altText: { name: block.title ?? 'Chart', description: `Chart: ${block.categories.join(', ')}`, title: block.title ?? 'Chart' } })],
         }),
         para(block.title ? `Figure: ${block.title}` : 'Figure', theme, { size: theme.scale.caption, italic: true, color: theme.colors.muted }),
@@ -101,7 +111,7 @@ function blockParagraphs(block: Block, theme: Theme, pictures: Map<string, Pictu
     case 'image': {
       const pic = pictures.get(block.path);
       if (!pic) return [];
-      const width = Math.min(6.2, block.width ?? 5);
+      const width = Math.min(6.2, block.width ?? 5, textWidthIn(theme));
       const fit = fitInside(pic.width, pic.height, width, 6.5);
       return [
         new Paragraph({
@@ -133,7 +143,7 @@ export async function writeReport(doc: DocumentModel, pictures: Map<string, Pict
     const newPage = page.newPage === true && i > 0;
     if (page.title) children.push(new Paragraph({ heading: HeadingLevel.HEADING_1, ...(newPage ? { pageBreakBefore: true } : {}), children: [new TextRun({ text: page.title })] }));
     else if (newPage) children.push(new Paragraph({ pageBreakBefore: true, children: [] }));
-    for (const block of page.blocks) children.push(...blockParagraphs(block, theme, pictures));
+    page.blocks.forEach((block, b) => children.push(...blockParagraphs(block, theme, pictures, page.blocks[b + 1])));
   });
 
   const document = new Document({
