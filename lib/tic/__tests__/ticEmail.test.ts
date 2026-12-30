@@ -316,6 +316,18 @@ describe('Tic mailbox: loops and automatic mail', () => {
     expect((await emailStatus(ticId, box.deps)).counts.held).toBe(1);
   });
 
+  it('writes a plain line back to the owner when Tic could not answer', async () => {
+    const box = fakeBox();
+    await setUp(box);
+    // Only a channel that asks for it is told of a failure in words; a stop still gives no answer at all.
+    box.deps.ask = (async (_tic: string, _text: string, _via: string, _facts: unknown, options?: { sayFailure?: boolean }) =>
+      options?.sayFailure ? ({ id: 'f', at: 0, role: 'tic', text: 'Tic could not answer just now. Try again in a moment.', failed: true } satisfies Entry) : null) as unknown as typeof ask;
+    box.messages.push(raw(2));
+    await checkAgain(box);
+    expect(box.sent).toHaveLength(1);
+    expect(JSON.stringify(box.sent[0])).toContain('Tic could not answer just now');
+  });
+
   it('counts a reply the mail server refused as failed and says so in status', async () => {
     const box = fakeBox();
     await setUp(box);

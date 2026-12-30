@@ -405,3 +405,76 @@ describe('pairing by the code alone', () => {
     expect(String(next.telegram.of('sendMessage')[0]!.body.text)).toContain('Paired');
   });
 });
+
+describe('replies and updates that go wrong', () => {
+  it('waits for Telegram to say when to try again, and sends the rest of a long reply', async () => {
+    const long = `${'a'.repeat(4000)} ${'b'.repeat(300)}`;
+    let refused = false;
+    const telegram = servingBatches([[privateMessage(1, OWNER, 'hi')]], (method, body) => {
+      if (method !== 'sendMessage' || !String(body.text).includes('bbb')) return undefined;
+      if (refused) return undefined;
+      refused = true;
+      return fail(429, 'Too Many Requests: retry after 2', { parameters: { retry_after: 2 } });
+    });
+    const sleeps: number[] = [];
+    const d = deps({ telegram, ask: async () => ({ id: 'e2', at: 1, role: 'tic', text: long }), sleep: async (ms) => { sleeps.push(ms); } });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => telegram.of('sendMessage').length >= 3);
+    expect(sleeps).toContain(2000);
+    expect(telegram.of('sendMessage').at(-1)!.body.text).toContain('bbb');
+  });
+
+  it('tells the owner when a long reply could not be finished', async () => {
+    const long = `${'a'.repeat(4000)} ${'b'.repeat(300)}`;
+    const telegram = servingBatches([[privateMessage(1, OWNER, 'hi')]], (method, body) => {
+      if (method === 'sendMessage' && String(body.text).includes('bbb')) return fail(429, 'Too Many Requests', { parameters: { retry_after: 1 } });
+      return undefined;
+    });
+    const d = deps({ telegram, ask: async () => ({ id: 'e2', at: 1, role: 'tic', text: long }), sleep: async () => undefined });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('cut short')));
+  });
+
+  it('does not answer an update twice when Telegram delivers it again', async () => {
+    const update = privateMessage(10, OWNER, 'remind me');
+    const { d, telegram } = await runBatches([[update], [update]]);
+    expect(d.asks).toHaveLength(1);
+    expect(telegram.of('sendMessage')).toHaveLength(1);
+  });
+
+  it('tells the owner when a message could not be handled, and moves on to the next', async () => {
+    const { telegram } = await runBatches([[privateMessage(1, OWNER, 'hi')]], { ask: async () => { throw new Error('boom'); } });
+    await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('could not be handled')));
+  });
+});
+
+describe('Forget from Telegram can be undone', () => {
+  it('offers Undo after Forget, and puts the fact back when the owner presses it', async () => {
+    const { appendEntry, readState, updateState } = await import('../store');
+    await updateState(TIC, (state) => { state.memory.push({ id: 'm_trains', text: 'You prefer trains', at: 1, origin: 'tic' }); });
+    await appendEntry(TIC, { role: 'tic', text: 'Noted.', learned: [{ id: 'm_trains', text: 'You prefer trains', from: ['e1'] }] });
+    const press = (id: string, data: string) => ({ update_id: id === 'f' ? 60 : 61, callback_query: { id, from: { id: OWNER }, data, message: { chat: { id: OWNER, type: 'private' }, message_id: 1 } } });
+    const telegram = fakeTelegram((method, _body, call) => {
+      if (method === 'getMe') return ok({ id: 1, is_bot: true, username: 'tic_test_bot' });
+      if (method === 'getUpdates') {
+        if (call === 1) return ok([press('f', 'lk:m_trains:f')]);
+        // Telegram delivers the Undo press once the Undo button has been sent.
+        const undo = telegram.of('sendMessage').flatMap((call) => call.body.reply_markup?.inline_keyboard?.[0] ?? []).find((button: { callback_data?: string }) => String(button.callback_data).startsWith('mu:'));
+        if (call === 2 && undo) return ok([press('u', undo.callback_data)]);
+        return call < 3 ? ok([]) : 'hang';
+      }
+      return ok({});
+    });
+    const d = deps({ telegram });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => telegram.of('answerCallbackQuery').some((call) => call.body.callback_query_id === 'u'));
+    expect((await readState(TIC)).memory.map((item) => item.text)).toEqual(['You prefer trains']);
+    expect(telegram.of('answerCallbackQuery').find((call) => call.body.callback_query_id === 'u')!.body.text).toBe('Put back');
+  });
+});

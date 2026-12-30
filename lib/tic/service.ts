@@ -144,6 +144,7 @@ export async function notify(ticId: string, title: string, body: string, notice:
   await pushToPhones({ title, body: body.slice(0, 160), path: '/phone?tab=tic', tag: `tic-${ticId}` }).catch(() => 0);
 }
 
+const COULD_NOT_ANSWER = 'Tic could not answer just now. Try again in a moment.';
 const PAUSED_ANSWER = 'Tic is paused. Unpause it to carry on.';
 const PAUSED_REPLY = 'Tic is paused, so it is not answering. Unpause it on the Mac to carry on.';
 const HOUR_MS = 60 * 60_000;
@@ -176,7 +177,7 @@ async function stoppedNote(ticId: string, since: number, redirected: boolean): P
 }
 
 /** One turn: the live state, the stop button and the error note. Only ever run inside inSlot. */
-async function turn<T>(ticId: string, via: Via, work: (signal: AbortSignal) => Promise<T>): Promise<T | null> {
+async function turn<T>(ticId: string, via: Via, work: (signal: AbortSignal) => Promise<T>, report?: { outcome?: RunOutcome }): Promise<T | null> {
   const live: LiveTurn = startTurn(ticId, via);
   let outcome: RunOutcome = 'done';
   try {
@@ -193,6 +194,7 @@ async function turn<T>(ticId: string, via: Via, work: (signal: AbortSignal) => P
     }
     return null;
   } finally {
+    if (report) report.outcome = outcome;
     endTurn(ticId, live, outcome);
   }
 }
@@ -315,8 +317,9 @@ export async function recoverHands(): Promise<void> {
       await settleHand(tic.id, hand.id, `Codoptic restarted before ${hand.toName} finished, so the task may not have been done: ${hand.task.slice(0, 200)}.`, { private: hand.private, untrusted: false });
     }
   }
+  // Messages queued while a turn ran were in memory only before; any still waiting is run (drain stops at pause).
   for (const tic of tics) {
-    if ((await readState(tic.id)).queue?.some((item) => item.handed)) afterTurn(tic.id);
+    if ((await readState(tic.id)).queue?.length) afterTurn(tic.id);
   }
 }
 
@@ -404,14 +407,18 @@ export async function unqueue(ticId: string, id: string): Promise<void> {
 }
 
 /** A message answered before this returns: what channels send back. */
-export async function ask(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { preferences?: string[] } = {}): Promise<Entry | null> {
+export async function ask(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { preferences?: string[]; sayFailure?: boolean } = {}): Promise<Entry | null> {
   if ((await readSettings(ticId)).paused) return pausedReply(ticId);
   return inSlot(ticId, async () => {
-    const reply = await turn(ticId, via, async (signal) => runTic(ticId, { text: message.slice(0, 20_000), via, ...facts }, { ...(await deps(ticId)), ...(options.preferences?.length ? { briefPreferences: options.preferences } : {}) }, signal));
+    const report: { outcome?: RunOutcome } = {};
+    const reply = await turn(ticId, via, async (signal) => runTic(ticId, { text: message.slice(0, 20_000), via, ...facts }, { ...(await deps(ticId)), ...(options.preferences?.length ? { briefPreferences: options.preferences } : {}) }, signal), report);
     afterTurn(ticId);
     await learnLater(ticId).catch(() => undefined);
     // Telegram and mail have no buttons, so the options are written out there.
     if (reply?.choices) return { ...reply, text: `${reply.text}\n\n${reply.choices.options.map((option) => `- ${option}`).join('\n')}` };
+    // A chat channel asks to be told in words when the model failed, so the person is not left with nothing. A stop or a change
+    // of direction is not a failure: the owner chose it, so it stays null. Other callers keep null for any failure.
+    if (!reply && options.sayFailure && report.outcome === 'failed') return { id: newId('e'), at: Date.now(), role: 'tic', text: COULD_NOT_ANSWER, failed: true };
     return reply;
   });
 }
@@ -767,8 +774,8 @@ export const runRoutine: RunRoutine = async (ticId, routine) => {
 async function deliver(ticId: string, title: string, message: string, notice: Notice, channel: RoutineChannel = 'all'): Promise<string | undefined> {
   if (channel === 'all') {
     await notify(ticId, title, message, notice);
-    await toChannels(ticId, title, message, notice);
-    return undefined;
+    const notes = await toChannels(ticId, title, message, notice);
+    return notes.length ? notes.join(' ') : undefined;
   }
   if (channel === 'app') return undefined;
   const settings = await readSettings(ticId);
@@ -813,14 +820,28 @@ async function wakeWatch(ticId: string, notice: WatchNotice): Promise<void> {
   await toChannels(ticId, notice.title, body, 'routine');
 }
 
-/** What Tic says unprompted also goes to the chat channels the person turned on, if its switch is on. */
-async function toChannels(ticId: string, title: string, message: string, notice: Notice): Promise<void> {
+/**
+ * What Tic says unprompted also goes to the chat channels the person turned on, if its switch is on. Returns a note for each
+ * channel that did not take it, in the same words a single named channel uses, so 'all' and one channel report alike.
+ */
+async function toChannels(ticId: string, title: string, message: string, notice: Notice): Promise<string[]> {
   const settings = await readSettings(ticId);
-  if (!allowedBy(settings, notice)) return;
+  if (!allowedBy(settings, notice)) return [];
+  const notes: string[] = [];
   // Loaded when used: each channel also calls back into this file.
-  if (settings.telegram?.on) await (await import('./channels/telegram')).sendToOwner(ticId, `${title}\n\n${message}`).catch(() => false);
-  if (settings.slack?.on && settings.slack.userId) await (await import('./channels/slack')).sendSlackToOwner(ticId, `${title}\n\n${message}`).catch(() => false);
-  if (settings.email?.on) await (await import('./channels/email')).sendEmailToOwner(ticId, title, message).catch(() => false);
+  if (settings.telegram?.on) {
+    const sent = await (await import('./channels/telegram')).sendToOwner(ticId, `${title}\n\n${message}`).catch(() => false);
+    if (!sent) notes.push('Telegram did not take it, so it stayed in the app.');
+  }
+  if (settings.slack?.on && settings.slack.userId) {
+    const sent = await (await import('./channels/slack')).sendSlackToOwner(ticId, `${title}\n\n${message}`).catch(() => false);
+    if (!sent) notes.push('Slack did not take it, so it stayed in the app.');
+  }
+  if (settings.email?.on) {
+    const sent = await (await import('./channels/email')).sendEmailToOwner(ticId, title, message).catch(() => false);
+    if (!sent) notes.push('Email did not take it, so it stayed in the app.');
+  }
+  return notes;
 }
 
 /** Once, when the server starts. */

@@ -97,6 +97,14 @@ describe('a routine result goes where its channel points', () => {
     expect(hooks.telegram).not.toHaveBeenCalled();
   });
 
+  it('says the same thing when a chat channel fails under "all" as it does when that channel is named', async () => {
+    await saveSettings(ticId, { telegram: { on: true } });
+    hooks.telegram.mockResolvedValueOnce(false);
+    expect(await runRoutine(ticId, routine())).toEqual({ outcome: 'ran', note: 'Telegram did not take it, so it stayed in the app.' });
+    hooks.telegram.mockResolvedValueOnce(false);
+    expect(await runRoutine(ticId, routine({ channel: 'telegram' }))).toEqual({ outcome: 'ran', note: 'Telegram did not take it, so it stayed in the app.' });
+  });
+
   it('keeps the old behaviour when no channel is chosen: the phone and every chat channel set up', async () => {
     await saveSettings(ticId, { telegram: { on: true } });
     expect(await runRoutine(ticId, routine())).toEqual({ outcome: 'ran' });

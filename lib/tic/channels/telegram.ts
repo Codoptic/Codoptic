@@ -12,6 +12,7 @@ import { literalBlock, splitFormatted, telegramMessage, withoutFormatting, type 
 import { messagePieces, type MessagePiece } from '@/lib/outbound/diagramImage';
 import { ask, answer as answerApproval } from '../service';
 import { forgetLearned, keepLearned } from '../learn';
+import { currentUndo, offerUndo, undoMemory } from '../memoryUndo';
 import { readSettings, saveSettings } from '../settings';
 import { readState, ticFolder } from '../store';
 import type { Approval, LearnedFact } from '../types';
@@ -146,6 +147,12 @@ async function callApi<T>(deps: TelegramDeps, token: string, method: string, bod
 
 const pairingFile = (ticId: string) => path.join(ticFolder(ticId), 'telegram-pairing.json');
 const offsetFile = (ticId: string) => path.join(ticFolder(ticId), 'telegram-offset.json');
+const seenFile = (ticId: string) => path.join(ticFolder(ticId), 'telegram-seen.json');
+/** How many handled update ids are remembered, so a replayed update is not answered twice. */
+const SEEN_KEPT = 200;
+/** A piece that fails for a slow-down or a dropped connection is tried again this many times in all. */
+const SEND_TRIES = 3;
+const SEND_WAIT_MS = 2_000;
 
 async function readJsonFile<T>(file: string): Promise<T | null> {
   try {
@@ -244,6 +251,7 @@ export async function removeTelegram(ticId: string, options: Partial<TelegramDep
   await saveSettings(ticId, { telegram: { on: false } });
   await rm(pairingFile(ticId), { force: true });
   await rm(offsetFile(ticId), { force: true });
+  await rm(seenFile(ticId), { force: true });
   statusByTic.delete(ticId);
 }
 
@@ -295,7 +303,10 @@ async function sendText(deps: TelegramDeps, token: string, chatId: number, messa
 async function sendFormatted(deps: TelegramDeps, token: string, chatId: number, message: Formatted, replyMarkup: unknown): Promise<boolean> {
   const parts = splitFormatted(message);
   for (let i = 0; i < parts.length; i++) {
-    if (!(await sendPiece(deps, token, chatId, parts[i]!, i === parts.length - 1 ? replyMarkup : undefined))) return false;
+    if (await sendPiece(deps, token, chatId, parts[i]!, i === parts.length - 1 ? replyMarkup : undefined)) continue;
+    // A reply that stops part way is said so in words, rather than left to look finished.
+    if (i > 0) await callApi(deps, token, 'sendMessage', { chat_id: chatId, text: 'Tic’s reply was cut short. Ask again for the rest.' }).catch(() => null);
+    return false;
   }
   return true;
 }
@@ -323,7 +334,12 @@ async function sendPiece(deps: TelegramDeps, token: string, chatId: number, piec
     disable_web_page_preview: true,
     ...(markup ? { reply_markup: markup } : {}),
   }).catch(() => null);
-  const result = await send(piece.text, piece.entities, replyMarkup);
+  let result = await send(piece.text, piece.entities, replyMarkup);
+  // A slow-down (429), a server error or a dropped connection is not the words' fault: wait, then try the same piece again.
+  for (let attempt = 1; !result?.ok && attempt < SEND_TRIES && (!result || result.code === 429 || result.code >= 500); attempt++) {
+    await deps.sleep(result && !result.ok && result.retryAfter ? result.retryAfter * 1000 : SEND_WAIT_MS * attempt);
+    result = await send(piece.text, piece.entities, replyMarkup);
+  }
   if (result?.ok) return true;
   // Telegram answers 400 when it cannot take the formatting. The words still go, without it.
   if (!piece.entities.length || result?.code !== 400) return false;
@@ -428,7 +444,8 @@ async function handleMessage(ticId: string, token: string, message: TelegramMess
   }
 
   const started = deps.now();
-  const reply = await deps.ask(ticId, body, 'telegram', facts);
+  // Told in words when the model fails, so the owner is not left with nothing; a Stop they pressed stays silent.
+  const reply = await deps.ask(ticId, body, 'telegram', facts, { sayFailure: true });
   if (reply?.text) await sendText(deps, token, chatId, reply.text);
 
   // Approvals asked for by this reply, sent with buttons so the person can answer here.
@@ -448,13 +465,35 @@ async function handleCallback(ticId: string, token: string, query: CallbackQuery
   const learnedMatch = /^lk:([A-Za-z0-9_-]{1,80}):([kf])$/.exec(query.data ?? '');
   if (learnedMatch) {
     const factId = learnedMatch[1] ?? '';
-    const done = await (learnedMatch[2] === 'k' ? keepLearned(ticId, factId) : forgetLearned(ticId, factId)).then(
+    let removed: Awaited<ReturnType<typeof forgetLearned>> = null;
+    const done = await (async () => {
+      if (learnedMatch[2] === 'k') await keepLearned(ticId, factId);
+      else removed = await forgetLearned(ticId, factId);
+    })().then(
       () => ({ ok: true as const }),
       (error: unknown) => ({ ok: false as const, why: error instanceof Error ? error.message : 'It could not be done.' }),
     );
     await callApi(deps, token, 'answerCallbackQuery', {
       callback_query_id: query.id,
       text: done.ok ? (learnedMatch[2] === 'k' ? 'Kept' : 'Forgotten') : done.why.slice(0, 180),
+    }).catch(() => null);
+    // The app offers Undo for a forgotten fact; Telegram has buttons, so the same Undo is sent under the words.
+    const taken = removed as Awaited<ReturnType<typeof forgetLearned>>;
+    if (done.ok && taken) {
+      offerUndo(ticId, { kind: 'forgotten', item: taken.item, learned: taken.learned }, `Forgot “${taken.item.text}”`);
+      const undoToken = currentUndo(ticId)?.token;
+      if (undoToken) {
+        await sendText(deps, token, owner, literalBlock('Forgotten:', taken.item.text), { inline_keyboard: [[{ text: 'Undo', callback_data: `mu:${undoToken}` }]] });
+      }
+    }
+    return;
+  }
+  const undoMatch = /^mu:([a-f0-9]{32})$/.exec(query.data ?? '');
+  if (undoMatch) {
+    const result = await undoMemory(ticId, undoMatch[1] ?? '');
+    await callApi(deps, token, 'answerCallbackQuery', {
+      callback_query_id: query.id,
+      text: result.ok ? 'Put back' : result.why.slice(0, 180),
     }).catch(() => null);
     return;
   }
@@ -465,6 +504,21 @@ async function handleCallback(ticId: string, token: string, query: CallbackQuery
     callback_query_id: query.id,
     text: result.ok ? (match[2] === 'y' ? 'Approved. Tic is doing it now.' : 'Declined. Tic will not do it.') : (result.why ?? 'That was already answered.').slice(0, 180),
   }).catch(() => null);
+}
+
+/** Remembers an update before it is handled. False when it was handled already, so a replay does nothing. */
+async function claimUpdate(ticId: string, updateId: number): Promise<boolean> {
+  const seen = (await readJsonFile<{ ids: number[] }>(seenFile(ticId)))?.ids ?? [];
+  if (seen.includes(updateId)) return false;
+  await writeJsonFile(seenFile(ticId), { ids: [...seen, updateId].slice(-SEEN_KEPT) });
+  return true;
+}
+
+/** Tells the owner, in their own chat, that a message could not be handled, so no message goes unanswered in silence. */
+async function sayUnhandled(ticId: string, token: string, update: Update, deps: TelegramDeps): Promise<void> {
+  const chatId = update.message?.chat.id ?? update.callback_query?.message?.chat.id;
+  if (chatId === undefined || (await readSettings(ticId)).telegram?.chatId !== chatId) return;
+  await sendText(deps, token, chatId, 'That message could not be handled. Send it again in a moment.').catch(() => false);
 }
 
 async function readOffset(ticId: string): Promise<number> {
@@ -523,14 +577,18 @@ async function pollLoop(ticId: string, deps: TelegramDeps, signal: AbortSignal):
       statusByTic.set(ticId, { ...statusByTic.get(ticId), state: 'running', lastError: undefined });
       for (const update of res.result) {
         if (signal.aborted) return;
-        try {
-          if (update.message) await handleMessage(ticId, token, update.message, deps);
-          else if (update.callback_query) await handleCallback(ticId, token, update.callback_query, deps);
-        } catch (error) {
-          // One bad update must not stop the others; the error text is kept short and never shows the token.
-          fail('running', `A message could not be handled: ${(error instanceof Error ? error.message : 'unknown error').slice(0, 120)}`);
+        // Claimed before it is handled: a restart in the middle of a turn then skips it, rather than answering it twice.
+        if (await claimUpdate(ticId, update.update_id)) {
+          try {
+            if (update.message) await handleMessage(ticId, token, update.message, deps);
+            else if (update.callback_query) await handleCallback(ticId, token, update.callback_query, deps);
+          } catch (error) {
+            // One bad update must not stop the others; the error text is kept short and never shows the token.
+            fail('running', `A message could not be handled: ${(error instanceof Error ? error.message : 'unknown error').slice(0, 120)}`);
+            await sayUnhandled(ticId, token, update, deps).catch(() => undefined);
+          }
         }
-        // Moves past the update once it is handled, so a restart does not answer it twice.
+        // Moves past the update once it is handled, so a restart does not fetch it again.
         await writeJsonFile(offsetFile(ticId), { offset: update.update_id + 1 });
       }
     } catch (error) {

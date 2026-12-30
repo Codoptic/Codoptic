@@ -85,9 +85,11 @@ describe('what Tic sends on Telegram', () => {
   });
 
   it('does not send twice for other failures, and reports a plain send that fails too', async () => {
-    const limited = setup(() => fail(429, 'Too Many Requests'));
+    // A slow-down is tried again as the same formatted words (never a plain copy), then the owner is told it did not arrive.
+    const limited = setup(() => fail(429, 'Too Many Requests'), { sleep: async () => undefined });
     expect(await sendToOwner(TIC, '**x**', limited.deps)).toBe(false);
-    expect(limited.sent).toHaveLength(1);
+    expect(limited.sent).toHaveLength(3);
+    expect(limited.sent.every((body) => body.entities?.length === 1)).toBe(true);
     const refused = setup(() => fail(400, 'Bad Request: chat not found'));
     expect(await sendToOwner(TIC, '**x**', refused.deps)).toBe(false);
     expect(refused.sent).toHaveLength(2);
