@@ -112,9 +112,13 @@ function AgentPage({ agent, live, act, onWrite, onBack }: { agent: AgentCard; li
         <h4 id="agent-does" className="text-[13px] font-semibold uppercase tracking-wide text-ink-300">What it does</h4>
         <p className="text-[15px] leading-6 text-ink-100">{agent.summary.does}</p>
         <p className="text-[14px] leading-6 text-ink-300">When: {agent.when}</p>
-        <ul className="list-disc space-y-1 pl-5 text-[14px] leading-6 text-ink-200">
-          {agent.summary.touches.map((line) => <li key={line}>{line}</li>)}
-        </ul>
+        {agent.summary.touches.length === 1 ? (
+          <p className="text-[14px] leading-6 text-ink-200">{agent.summary.touches[0]}</p>
+        ) : (
+          <ul className="list-disc space-y-1 pl-5 text-[14px] leading-6 text-ink-200">
+            {agent.summary.touches.map((line) => <li key={line}>{line}</li>)}
+          </ul>
+        )}
         <p className="text-[14px] leading-6 text-ink-300">{neverSentence(agent.summary.never)}</p>
         {agent.summary.cannotYet.map((line) => <p key={line} className="text-[14px] leading-6 text-warn">{line}.</p>)}
         {agent.needs.map((line) => <p key={line} className="text-[14px] leading-6 text-warn">{line}.</p>)}
@@ -193,6 +197,7 @@ function AgentPage({ agent, live, act, onWrite, onBack }: { agent: AgentCard; li
         <Button icon={agent.paused ? Play : Pause} filled tone={agent.paused ? 'go' : 'plain'} className="min-h-11" disabled={!live} title={agent.paused ? 'Start it again on its schedule' : 'Stop its schedule and its sends'} onClick={() => void run({ do: 'agent.pause', tic: agent.ticId, paused: !agent.paused }, agent.paused ? 'Resumed.' : 'Paused. It will not run or send until you resume it.')}>
           {agent.paused ? 'Resume' : 'Pause'}
         </Button>
+        <Button icon={Play} filled className="min-h-11" disabled={!live} title="Puts a request to try it on its examples in the message box. Nothing is sent or changed." onClick={() => onWrite(`Try ${agent.name}`)}>Try it</Button>
         {agent.routineIds.length > 0 && (
           <Button icon={Zap} filled className="min-h-11" disabled={!live} title="Run it now, as its schedule would" onClick={() => void runAll(agent.routineIds, agent.ticId, run)}>Run now</Button>
         )}

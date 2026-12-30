@@ -66,13 +66,14 @@ const agentNameOf = (input: Record<string, unknown>) => text(input.name, 80);
 /** One plain-words paragraph for the person: what it does, when, who it may email, what it will never do, what is missing. */
 function summaryLines(agent: AgentFile, connected: readonly string[]): string {
   const summary = describeAgent(agent, connected);
+  // Blank lines between blocks: a single line break makes a chat renderer glue “Never:” onto the last bullet.
   return [
     `${agent.name}: ${summary.does}`,
     `When: ${summary.when}.`,
-    ...summary.touches.map((line) => `- ${line}`),
+    summary.touches.map((line) => `- ${line}`).join('\n'),
     `Never: ${summary.never.join('; ')}.`,
-    ...summary.cannotYet.map((line) => `Not yet: ${line}.`),
-  ].join('\n');
+    summary.cannotYet.map((line) => `Not yet: ${line}.`).join('\n'),
+  ].filter((block) => block.length > 0).join('\n\n');
 }
 
 /**
