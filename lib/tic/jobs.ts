@@ -4,7 +4,7 @@
  * marked lost and says so. A job that needs the browser, a screen or a file waits while another one holds it.
  */
 import type { GoalState } from './goal';
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { sendToChannel } from './channelReplies';
@@ -45,6 +45,8 @@ export interface Job {
   goal?: GoalState;
   /** Set by a restart: its chat has not yet been told what became of this job. Cleared when it is told, once. */
   pendingNotice?: boolean;
+  /** When the chat was told about the restart. A bare "continue" acts only while nothing from Tic came after it. */
+  noticedAt?: number;
 }
 
 export interface JobRun {
@@ -97,7 +99,7 @@ export function registerRestart(kind: JobKind, restart: Restart): void {
 const controllers = shared('jobs.controllers', () => new Map<string, AbortController>());
 const pending = shared('jobs.pending', () => new Map<string, { ticId: string; work: Promise<void> }>());
 const holders = shared('jobs.holders', () => new Map<string, { jobId: string; name: string }>());
-const queues = shared('jobs.queues', () => new Map<string, Array<{ jobId: string; start: () => void }>>());
+const queues = shared('jobs.queues', () => new Map<string, Array<{ jobId: string; name: string; start: () => void }>>());
 const chains = shared('jobs.chains', () => new Map<string, Promise<unknown>>());
 /** Jobs this process has started and not yet ended (running or waiting), and what is waiting for each to end. */
 const active = shared('jobs.active', () => new Set<string>());
@@ -121,12 +123,35 @@ export function waitForJobEnd(jobId: string): Promise<void> {
 const fileOf = (ticId: string) => path.join(ticFolder(ticId), 'jobs.json');
 
 async function readJobs(ticId: string): Promise<Job[]> {
+  const file = fileOf(ticId);
+  let raw: string;
   try {
-    const parsed = JSON.parse(await readFile(fileOf(ticId), 'utf8')) as { jobs?: Job[] };
-    return parsed.jobs ?? [];
+    raw = await readFile(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  try {
+    const parsed = JSON.parse(raw) as { jobs?: unknown };
+    if (parsed.jobs !== undefined && !Array.isArray(parsed.jobs)) throw new Error('jobs is not a list');
+    return (parsed.jobs as Job[] | undefined) ?? [];
   } catch {
+    // Kept aside, not overwritten: the next save would otherwise write an empty list over what was there.
+    const aside = `${file}.corrupt-${Date.now()}`;
+    await rename(file, aside).catch(() => undefined);
+    console.warn(`Tic’s jobs file could not be read. It is kept at ${aside}, and the list starts empty.`);
     return [];
   }
+}
+
+/** Finished jobs kept in the list; a running, waiting or lost job is always kept. */
+const FINISHED_KEPT = 50;
+
+function pruned(jobs: Job[]): Job[] {
+  const finished = jobs.filter((job) => job.state === 'done' || job.state === 'failed' || job.state === 'stopped');
+  if (finished.length <= FINISHED_KEPT) return jobs;
+  const keep = new Set([...finished].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, FINISHED_KEPT).map((job) => job.id));
+  return jobs.filter((job) => !finished.includes(job) || keep.has(job.id));
 }
 
 /** Every change to the list runs after the one before it, so two jobs never overwrite each other's record. */
@@ -135,7 +160,7 @@ async function updateJobs<T>(ticId: string, change: (jobs: Job[]) => T): Promise
     const jobs = await readJobs(ticId);
     const result = change(jobs);
     await mkdir(ticFolder(ticId), { recursive: true });
-    await writeFileAtomic(fileOf(ticId), JSON.stringify({ jobs }, null, 2), 0o600);
+    await writeFileAtomic(fileOf(ticId), JSON.stringify({ jobs: pruned(jobs) }, null, 2), 0o600);
     return result;
   });
   chains.set(ticId, run.catch(() => undefined));
@@ -156,7 +181,9 @@ export async function listJobs(ticId: string): Promise<Job[]> {
 }
 
 export async function startJob(ticId: string, spec: JobSpec): Promise<Job> {
-  const holder = spec.holds ? holders.get(holdKey(ticId, spec.holds)) : undefined;
+  const key = spec.holds ? holdKey(ticId, spec.holds) : undefined;
+  // The check and the claim (or the queue) happen in this one synchronous step, so no other job can slip in between them.
+  const holder = key ? holders.get(key) : undefined;
   const now = Date.now();
   const job: Job = {
     id: newId('job'),
@@ -174,8 +201,20 @@ export async function startJob(ticId: string, spec: JobSpec): Promise<Job> {
     ...(spec.channel ? { channel: spec.channel } : {}),
     ...(spec.holds ? { holds: spec.holds } : {}),
   };
-  await updateJobs(ticId, (jobs) => { jobs.push(job); });
+  const saved = updateJobs(ticId, (jobs) => { jobs.push(job); });
   active.add(job.id);
+  const start = () => {
+    const work = saved.then(() => execute(ticId, job.id, spec));
+    pending.set(job.id, { ticId, work });
+    void work.finally(() => pending.delete(job.id));
+  };
+  if (key && holder) {
+    queues.set(key, [...(queues.get(key) ?? []), { jobId: job.id, name: spec.name, start }]);
+  } else {
+    if (key) holders.set(key, { jobId: job.id, name: spec.name });
+    start();
+  }
+  await saved;
   if (spec.channel) {
     // A chat that can edit shows the job in one message from here on; any other chat is told it started.
     const shownAtStart = await startProgress(ticId, job.id, spec.channel, spec.thread, progressWords(spec.name, job.progress)).catch(() => false);
@@ -184,27 +223,17 @@ export async function startJob(ticId: string, spec: JobSpec): Promise<Job> {
       await sendToChannel(ticId, spec.channel, `Started ${spec.name}. ${note} Ask “how far is it?” any time.`).catch(() => false);
     }
   }
-  const start = () => {
-    const work = execute(ticId, job.id, spec);
-    pending.set(job.id, { ticId, work });
-    void work.finally(() => pending.delete(job.id));
-  };
-  if (holder && spec.holds) {
-    const key = holdKey(ticId, spec.holds);
-    queues.set(key, [...(queues.get(key) ?? []), { jobId: job.id, start }]);
-  } else {
-    start();
-  }
   return job;
 }
 
 async function execute(ticId: string, jobId: string, spec: JobSpec): Promise<void> {
   const controller = new AbortController();
   controllers.set(jobId, controller);
-  if (spec.holds) holders.set(holdKey(ticId, spec.holds), { jobId, name: spec.name });
   if (spec.holds) await patch(ticId, jobId, { state: 'running', progress: 'Working.' });
   let outcome: { state: JobState; summary: string };
   try {
+    // Stopped while its hold was being saved: the run never begins, so it cannot wait on an abort that has already happened.
+    if (controller.signal.aborted) throw new Error('Stopped before it began.');
     const result = await spec.run({
       id: jobId,
       signal: controller.signal,
@@ -226,9 +255,16 @@ async function execute(ticId: string, jobId: string, spec: JobSpec): Promise<voi
   markEnded(jobId);
   if (spec.holds) {
     const key = holdKey(ticId, spec.holds);
-    if (holders.get(key)?.jobId === jobId) holders.delete(key);
-    const next = (queues.get(key) ?? []).shift();
-    if (next) next.start();
+    if (holders.get(key)?.jobId === jobId) {
+      // The hold passes to the next job in the same step, so a job added meanwhile never finds it free and then queues behind nothing.
+      const next = (queues.get(key) ?? []).shift();
+      if (next) {
+        holders.set(key, { jobId: next.jobId, name: next.name });
+        next.start();
+      } else {
+        holders.delete(key);
+      }
+    }
   }
   if (spec.channel) {
     // The progress message ends as one short line (an edit makes no notification); the result is a new message, sent as usual.
@@ -314,6 +350,7 @@ export async function takeJobNotices(ticId: string, channel: ReplyTo['channel'])
     for (const job of jobs) {
       if (!job.pendingNotice || job.channel?.channel !== channel) continue;
       job.pendingNotice = false;
+      job.noticedAt = Date.now();
       out.push({ job: { ...job }, ...noticeWords(job) });
     }
     return out;
