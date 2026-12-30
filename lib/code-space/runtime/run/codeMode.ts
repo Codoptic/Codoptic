@@ -513,7 +513,7 @@ async function runCode(
     .catch(() => []);
   ctx.customAgents = customAgents;
   // Helpers that an earlier process of this run started are read from its events, so their ids are not reused.
-  const subagentRunner = new SubagentRunner(ctx, session, request.projectName, { loadEvents: (id) => getEventStore().list(id, 0) });
+  const subagentRunner = new SubagentRunner(ctx, session, request.projectName, { loadEvents: (id) => getEventStore().list(id, 0), resuming: options.resumed === true });
   ctx.spawnSubagent = (subRequest) => subagentRunner.spawn(subRequest);
   ctx.planBuildList = (started) => planBuildList(session, { root: ctx.root, request: ctx.userRequest ?? '', started, read: ctx.readFiles }, signal, (usage) => ctx.spendMeter?.record(usage));
   ctx.persistWorkGraph = async (packages) => {

@@ -1718,6 +1718,7 @@ export class CodeAgentLoop {
             ...turnEffort(ctx, this.skipThinking),
             ...(ctx.longWrite?.path ? { begin: `${LONG_WRITE_START}\n` } : {}),
       })) {
+        ctx.noteModelActivity?.();
         if (event.type === 'status') {
           if (firstOutputAt === undefined) attemptStartedAt = Date.now();
           await ctx.emit({
