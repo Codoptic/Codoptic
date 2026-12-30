@@ -19,7 +19,7 @@ import type { ask } from '../service';
 import { parseHeaders } from '@/lib/alerts/replies';
 import { endTurn, startTurn } from '../live';
 import { readSettings } from '../settings';
-import { ticFolder } from '../store';
+import { readThread, ticFolder } from '../store';
 import type { Entry } from '../types';
 
 const OWNER = 'owner@example.com';
@@ -770,16 +770,17 @@ describe('pictures by email', () => {
     box.messages.push(raw(2, { extra: ['In-Reply-To: <tic-1@example.com>'] }, 'make it darker'));
     await checkAgain(box);
     expect(box.asked).toHaveLength(1);
-    expect(box.asked[0]!.text).toContain('images/fox.png');
-    expect(box.asked[0]!.text).toMatch(/make it darker$/);
+    expect((await readThread(ticId)).find((entry) => entry.role === 'note' && entry.shown === '')?.text).toContain('images/fox.png');
+    expect(box.asked[0]!.text.trim()).toMatch(/^make it darker$/m);
+    expect(box.asked[0]!.text).not.toContain('images/fox.png');
   });
 
-  it('a mail with no In-Reply-To is about the last picture mailed to the owner, within a day', async () => {
+  it('a mail that is no reply arrives exactly as it was typed, also after a picture', async () => {
     const box = fakeBox();
     await setUp(box);
     await sendFileToOwnerEmail(ticId, picture, box.deps);
     box.messages.push(raw(3, {}, 'again, but brighter'));
     await checkAgain(box);
-    expect(box.asked[0]!.text).toContain('images/fox.png');
+    expect(box.asked[0]!.text).not.toContain('images/fox.png');
   });
 });

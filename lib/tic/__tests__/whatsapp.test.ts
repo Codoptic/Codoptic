@@ -12,7 +12,7 @@ import { credentialFiles, decodeCredentials, encodeCredentials, keyStore, loadCr
 import { WHATSAPP_PIECE } from '../channels/whatsappFormat';
 import { endTurn, startTurn } from '../live';
 import { readSettings, saveSettings } from '../settings';
-import { ticFolder } from '../store';
+import { readThread, ticFolder } from '../store';
 import type { Entry } from '../types';
 
 const OWN = '61400000000@s.whatsapp.net';
@@ -479,17 +479,18 @@ describe('pictures on WhatsApp', () => {
     const sentId = sockets[0]!.sent[0]!.messageId!;
     await upsert(sockets[0]!, [quoting('m2', 'make it darker', sentId)]);
     await until(() => asks.length === 1);
-    expect(asks[0]!.text).toContain('images/fox.png');
-    expect(asks[0]!.text).toMatch(/make it darker$/);
+    expect((await readThread(tic)).find((entry) => entry.role === 'note' && entry.shown === '')?.text).toContain('images/fox.png');
+    expect(asks[0]!.text.trim()).toMatch(/^make it darker$/m);
+    expect(asks[0]!.text).not.toContain('images/fox.png');
   });
 
-  it('a message with no quote is about the last picture sent to the chat, within a day', async () => {
+  it('a message with no quote arrives exactly as it was typed, also after a picture', async () => {
     const { deps, sockets, asks } = makeDeps();
     const tic = await connectedTic(deps, sockets);
     await sendFileToOwnerWhatsApp(tic, picture);
     await until(() => sockets[0]!.sent.length === 1);
     await upsert(sockets[0]!, [text('m3', 'again, but brighter')]);
     await until(() => asks.length === 1);
-    expect(asks[0]!.text).toContain('images/fox.png');
+    expect(asks[0]!.text).not.toContain('images/fox.png');
   });
 });

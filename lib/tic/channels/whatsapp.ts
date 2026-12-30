@@ -393,12 +393,10 @@ async function answerMessage(ticId: string, link: Link, message: WAMessage, deps
     }
   }
 
-  // A reply that quotes a picture Tic sent, or a message after one, is about that picture: Tic is told which one.
-  const quoted = quotedIdOf(content);
-  const about = await pictureForReply(ticId, 'whatsapp', bare(message.key?.remoteJid ?? ''), quoted);
-  if (about) body = `${replyContext(about, quoted !== undefined)}\n${body}`;
+  // A reply that quotes a picture Tic sent is about that picture: Tic is told which one, beside the person's words.
+  const about = await pictureForReply(ticId, 'whatsapp', bare(message.key?.remoteJid ?? ''), quotedIdOf(content));
   // A stop or a change of direction is read now; the reply is sent when it is ready.
-  const handled = await channelMessage(ticId, body.slice(0, 20_000), 'whatsapp', facts, { sayFailure: true, openKey: `wa:${message.key?.id}` }, deps.ask);
+  const handled = await channelMessage(ticId, body.slice(0, 20_000), 'whatsapp', facts, { sayFailure: true, openKey: `wa:${message.key?.id}`, ...(about ? { about: replyContext(about) } : {}) }, deps.ask);
   if (handled.text) await sendText(ticId, link, deps, handled.text);
   if (!handled.reply) return undefined;
   return { delivery: deliverReply(ticId, link, deps, handled.reply, started) };

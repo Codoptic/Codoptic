@@ -658,7 +658,7 @@ function startProgress(deps: SlackDeps, token: string, ticId: string, channel: s
 /** Set when a reply is still being made after the event was dispatched: the event is closed once it is sent. */
 interface Hold { delivery?: Promise<void> }
 
-async function answerOwner(ticId: string, token: string, sourceDeps: SlackDeps, armed: Armed, job: { channel: string; threadTs?: string; shared: boolean; text: string; files: SlackFile[]; untrusted: boolean; openKey?: string }): Promise<Hold | undefined> {
+async function answerOwner(ticId: string, token: string, sourceDeps: SlackDeps, armed: Armed, job: { channel: string; threadTs?: string; shared: boolean; text: string; files: SlackFile[]; untrusted: boolean; openKey?: string; about?: string }): Promise<Hold | undefined> {
   // Every send in this answer goes through the gate, so a switched-off or re-paired Slack posts nothing more.
   const deps: SlackDeps = { ...sourceDeps, gate: () => stillArmed(sourceDeps, ticId, armed) };
   const placeholder = await post(deps, token, ticId, job.channel, WORKING, job.threadTs ? { thread_ts: job.threadTs } : {});
@@ -683,7 +683,7 @@ async function answerOwner(ticId: string, token: string, sourceDeps: SlackDeps, 
   // The model is not called at all once Slack has been switched off: no answer is written that cannot be sent.
   if (!(await deps.gate!())) return;
   // A stop or a change of direction is read now. The reply is sent when it is ready, so the next event is not held up.
-  const handled = await channelMessage(ticId, body.slice(0, 20_000), 'slack', facts, { openKey: job.openKey }, deps.ask);
+  const handled = await channelMessage(ticId, body.slice(0, 20_000), 'slack', facts, { openKey: job.openKey, ...(job.about ? { about: job.about } : {}) }, deps.ask);
   let waitingNote = placeholder;
   if (handled.text) {
     if (placeholder) await update(deps, token, ticId, job.channel, placeholder, handled.text);
@@ -805,16 +805,16 @@ async function handleEvent(ticId: string, token: string, payload: EventsPayload,
     return;
   }
 
-  const typed = (event.text ?? '').replace(/^\s*<@[A-Z0-9]+>\s*/, '').trim();
-  // A reply in the thread of a picture Tic sent, or a message after one, is about that picture: Tic is told which one.
+  const text = (event.text ?? '').replace(/^\s*<@[A-Z0-9]+>\s*/, '').trim();
+  // A reply in the thread of a picture Tic sent is about that picture: Tic is told which one, beside the person's words.
   const about = await pictureForReply(ticId, 'slack', event.channel, event.thread_ts);
-  const text = about ? `${replyContext(about, event.thread_ts !== undefined)}\n${typed}` : typed;
   hold.delivery = (await answerOwner(ticId, token, deps, armed, {
     openKey: `sl:${payload.event_id ?? `${event.channel}:${event.ts}`}`,
     channel: event.channel,
     threadTs: shared ? event.thread_ts ?? event.ts : undefined,
     shared,
     text,
+    ...(about ? { about: replyContext(about) } : {}),
     files: event.files ?? [],
     untrusted: !!event.attachments?.length,
   }))?.delivery;

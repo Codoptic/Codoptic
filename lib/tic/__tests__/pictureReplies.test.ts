@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { pictureForReply, recordSentPicture, replyContext } from '../pictureReplies';
 
 const TIC = 'tic_replies';
-const DAY = 24 * 60 * 60 * 1000;
 const sent = (chat: string, messageId: string, file: string, at: number) => ({ channel: 'telegram', chat, messageId, path: `images/${file}`, name: file, at });
 let stateDir: string;
 let previous: string | undefined;
@@ -29,33 +28,25 @@ describe('pictures sent to a chat', () => {
     const now = Date.now();
     await recordSentPicture(TIC, sent('4242', '77', 'fox.png', now - 1000));
     await recordSentPicture(TIC, sent('4242', '78', 'owl.png', now));
-    const found = await pictureForReply(TIC, 'telegram', '4242', '77', now);
+    const found = await pictureForReply(TIC, 'telegram', '4242', '77');
     expect(found?.path).toBe('images/fox.png');
   });
 
-  it('without a reply, uses the last picture sent to that chat within a day', async () => {
-    const now = Date.now();
-    await recordSentPicture(TIC, sent('4242', '77', 'fox.png', now - 60_000));
-    await recordSentPicture(TIC, sent('4242', '78', 'owl.png', now - 30_000));
-    expect((await pictureForReply(TIC, 'telegram', '4242', undefined, now))?.path).toBe('images/owl.png');
-  });
-
-  it('after a day, a picture is no longer the one a message without a reply means', async () => {
-    const now = Date.now();
-    await recordSentPicture(TIC, sent('4242', '77', 'fox.png', now - DAY - 1000));
-    expect(await pictureForReply(TIC, 'telegram', '4242', undefined, now)).toBeUndefined();
+  it('says nothing about a message that is no reply', async () => {
+    await recordSentPicture(TIC, sent('4242', '78', 'owl.png', Date.now()));
+    expect(await pictureForReply(TIC, 'telegram', '4242', undefined)).toBeUndefined();
   });
 
   it('never uses a picture sent to another chat', async () => {
     const now = Date.now();
     await recordSentPicture(TIC, sent('9999', '77', 'fox.png', now));
-    expect(await pictureForReply(TIC, 'telegram', '4242', undefined, now)).toBeUndefined();
-    expect(await pictureForReply(TIC, 'telegram', '4242', '77', now)).toBeUndefined();
+    expect(await pictureForReply(TIC, 'telegram', '4242', undefined)).toBeUndefined();
+    expect(await pictureForReply(TIC, 'telegram', '4242', '77')).toBeUndefined();
   });
 
-  it('tells Tic which picture the words are about, as a line before them', () => {
-    const line = replyContext({ path: 'images/fox.png', name: 'fox.png' }, true);
+  it('tells Tic which picture the words are about', () => {
+    const line = replyContext({ path: 'images/fox.png' });
     expect(line).toContain('images/fox.png');
-    expect(line).toContain('replying to');
+    expect(line).toContain('replies to');
   });
 });

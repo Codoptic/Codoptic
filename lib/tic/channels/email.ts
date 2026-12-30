@@ -371,15 +371,14 @@ async function handleMessage(ticId: string, client: MailClient, config: Stored, 
     }
   }
   if (skipped.length) words = `${words}\n\nNot read (Tic reads up to ${MAX_MAIL_FILES} files a mail, each under 4 MB, of kinds it reads): ${skipped.join(', ')}.`;
-  // A reply that names a picture Tic mailed, or a mail after one, is about that picture: Tic is told which one.
+  // A reply to a picture Tic mailed is about that picture: Tic is told which one, beside the person's words.
   const inReplyTo = headers.find((header) => header.name === 'in-reply-to')?.value.match(/<[^<>\s]{1,300}>/)?.[0];
   const about = await pictureForReply(ticId, 'email', sender.toLowerCase(), inReplyTo);
-  if (about) words = `${replyContext(about, inReplyTo !== undefined)}\n${words}`;
 
   // The words of an attached file are as untrusted as a forward: anybody can have written them. The shared rule marks them.
   const facts = { private: true, ...attachedFacts(words), ...(quoted || forwarded ? { untrusted: true } : {}) };
   // A stop or a change of direction is read now, so the next check is not held up by a reply still being made.
-  const handled = await channelMessage(ticId, words, 'email', facts, { sayFailure: true }, deps.ask);
+  const handled = await channelMessage(ticId, words, 'email', facts, { sayFailure: true, ...(about ? { about: replyContext(about) } : {}) }, deps.ask);
   if (handled.text) await sendAnswer(ticId, config, sender, headers, handled.text, deps, runtime);
   if (!handled.reply) return;
   track(handled.reply.then(async (entry: Entry | null) => {

@@ -12,7 +12,7 @@ import {
 import { settleOpen } from '../openMessages';
 import { endTurn, startTurn } from '../live';
 import { readSettings, saveSettings } from '../settings';
-import { updateState } from '../store';
+import { readThread, updateState } from '../store';
 import type { Approval, Entry } from '../types';
 
 const TIC = 'tic_test';
@@ -960,11 +960,12 @@ describe('pictures on Slack', () => {
     const ts = [...server.shares.values()][0]!.ts;
     server.send(messageEvent({ text: 'make it darker', thread_ts: ts }));
     await vi.waitFor(() => expect(asked).toHaveLength(1), { timeout: 4000 });
-    expect(asked[0]!.text).toContain('images/fox.png');
-    expect(asked[0]!.text).toMatch(/make it darker$/);
+    expect((await readThread(TIC)).find((entry) => entry.role === 'note' && entry.shown === '')?.text).toContain('images/fox.png');
+    expect(asked[0]!.text.trim()).toMatch(/^make it darker$/m);
+    expect(asked[0]!.text).not.toContain('images/fox.png');
   });
 
-  it('a direct message with no thread is about the last picture sent there, within a day', async () => {
+  it('a message outside the thread arrives exactly as it was typed, also after a picture', async () => {
     const { deps, asked } = makeDeps();
     await pairOwner();
     connect(deps);
@@ -972,6 +973,6 @@ describe('pictures on Slack', () => {
     await sendFileToOwnerSlack(TIC, picture, deps);
     server.send(messageEvent({ text: 'again, but brighter' }));
     await vi.waitFor(() => expect(asked).toHaveLength(1), { timeout: 4000 });
-    expect(asked[0]!.text).toContain('images/fox.png');
+    expect(asked[0]!.text).not.toContain('images/fox.png');
   });
 });

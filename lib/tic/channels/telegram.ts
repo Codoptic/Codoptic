@@ -496,14 +496,13 @@ async function handleMessage(ticId: string, token: string, message: TelegramMess
       return undefined;
     }
   }
-  // A reply to a picture, or a message after one, is about that picture: Tic is told which one, in words.
+  // A reply to a picture is about that picture: Tic is told which one, beside the person's words.
   const replied = message.reply_to_message?.message_id;
   const about = await pictureForReply(ticId, 'telegram', String(chatId), replied === undefined ? undefined : String(replied));
-  if (about) body = `${replyContext(about, replied !== undefined)}\n${body}`;
 
   const started = deps.now();
   // Not awaited here: while Tic works, a stop or a change of direction is read as soon as it arrives.
-  const handled = await channelMessage(ticId, body, 'telegram', facts, { sayFailure: true, replyTo: { channel: 'telegram', target: String(chatId) }, openKey: key }, deps.ask);
+  const handled = await channelMessage(ticId, body, 'telegram', facts, { sayFailure: true, replyTo: { channel: 'telegram', target: String(chatId) }, openKey: key, ...(about ? { about: replyContext(about) } : {}) }, deps.ask);
   if (handled.text) await sendText(deps, token, chatId, handled.text);
   if (!handled.reply) return undefined;
   return { delivery: deliverReply(ticId, token, chatId, handled.reply, started, deps) };
