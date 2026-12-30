@@ -15,10 +15,19 @@ export interface ListedApp {
 
 export const defaultUserFile = (): string => USER_MCP_FILE();
 
+function sameAddress(a: string, b: string): boolean {
+  try {
+    return new URL(a).href === new URL(b).href;
+  } catch {
+    return false;
+  }
+}
+
 export function catalogueOf(spec: McpServerSpec): CatalogueApp | null {
   const app = catalogueApp(spec.name);
   if (!app) return null;
-  if (spec.transport === 'http') return app.url !== undefined && app.url === spec.url ? app : null;
+  // Addresses are compared as parsed: the list's own entry is normalised (a trailing slash on the origin), the catalogue's is not.
+  if (spec.transport === 'http') return app.url !== undefined && sameAddress(app.url, spec.url) ? app : null;
   const program = app.command;
   if (!program || spec.transport !== 'stdio') return null;
   return program.program === spec.command && JSON.stringify(program.args) === JSON.stringify(spec.args ?? []) ? app : null;
