@@ -1,0 +1,389 @@
+import { createHash } from 'node:crypto';
+import type { SubagentResult, SubagentSpawnRequest } from '../subagentRunner';
+import type { Workflow, WorkflowStep } from './workflowFormat';
+import { isLimit, isRetryable, parseList, renderPrompt, reviewPrompt, verdictOf } from './workflowPrompt';
+import { loadRun, newRunId, saveNode, saveRun, type NodeRecord, type RunRecord, type RunStatus, type StepMeta } from './workflowStore';
+
+/**
+ * Runs a saved workflow through the helpers Codoptic already has: every step is one call to `runner.spawn`, the same
+ * call a helper started by the model makes. Steps that do not depend on each other run at once, up to a limit. Steps that
+ * may change the same file never run at once. Each finished step is saved, keyed by a hash of its definition, its inputs
+ * and the keys of the steps it used, so a resume reuses exactly the results that are still valid.
+ */
+
+/** The one thing the engine needs from the helper system. `SubagentRunner` satisfies it. */
+export interface WorkflowHelperRunner {
+  spawn(request: SubagentSpawnRequest): Promise<SubagentResult>;
+}
+
+export type NodeEventState = 'running' | 'retrying' | 'done' | 'reused' | 'failed' | 'skipped' | 'stopped';
+
+export interface WorkflowEvent {
+  runId: string;
+  node: string;
+  state: NodeEventState;
+  detail?: string;
+}
+
+export interface WorkflowOptions {
+  workflow: Workflow;
+  /** Values for the workflow's inputs, by name. Undeclared names are ignored. */
+  inputs: Record<string, string>;
+  runner: WorkflowHelperRunner;
+  /** The folder of this project's runs. */
+  runsDir: string;
+  /** A new run's id. Ignored when resuming. */
+  runId?: string;
+  /** Continue this earlier run from the first step that is not finished. */
+  resume?: string;
+  /** Stops the run: helpers already running are cancelled, and nothing new starts. */
+  signal?: AbortSignal;
+  /** Steps running at once, from 1 to 8. Default 4. */
+  maxParallel?: number;
+  onEvent?: (event: WorkflowEvent) => void;
+}
+
+export interface NodeOutcome {
+  node: string;
+  state: 'done' | 'failed' | 'skipped' | 'stopped' | 'pending';
+  detail?: string;
+}
+
+export interface WorkflowOutcome {
+  runId: string;
+  status: RunStatus | 'refused';
+  reason?: string;
+  nodes: NodeOutcome[];
+  /** Steps a helper ran in this call. */
+  ran: number;
+  /** Steps whose saved result was reused. */
+  reused: number;
+}
+
+type NodeState = 'waiting' | 'running' | 'done' | 'failed' | 'skipped' | 'stopped';
+
+interface Node {
+  name: string;
+  step: WorkflowStep;
+  /** Set for an item of a per-item step. */
+  index?: number;
+  item?: unknown;
+  /** The per-item step this item belongs to. */
+  group?: string;
+  /** For a per-item step: its items, once the list it repeats over is known. */
+  children: string[];
+  expanded: boolean;
+  state: NodeState;
+  key?: string;
+  result?: string;
+  list?: unknown[];
+  branch?: string;
+  changedFiles?: string[];
+  detail?: string;
+}
+
+type Attempt = { ok: true; result: string; list?: unknown[]; branch?: string; changedFiles?: string[] } | { ok: false; reason: string };
+
+const hashOf = (value: unknown): string => createHash('sha256').update(stable(value)).digest('hex');
+
+function stable(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value as Record<string, unknown>).sort().map((key) => `${JSON.stringify(key)}:${stable((value as Record<string, unknown>)[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
+/** Two writers clash when either has no file list (it may change anything) or their lists share a file or a folder. */
+export function filesOverlap(a: string[] | undefined, b: string[] | undefined): boolean {
+  if (!a || !b) return true;
+  return a.some((file) => b.some((other) => file === other || file.startsWith(`${other}/`) || other.startsWith(`${file}/`)));
+}
+
+function stepsMeta(workflow: Workflow): StepMeta[] {
+  return workflow.steps.map((step) => ({
+    id: step.id,
+    needs: step.needs,
+    ...(step.each ? { each: step.each } : {}),
+    mode: step.mode,
+    ...(step.files ? { files: step.files } : {}),
+    check: step.check,
+    does: step.does,
+    inputs: step.inputs,
+  }));
+}
+
+function refused(runId: string, reason: string): WorkflowOutcome {
+  return { runId, status: 'refused', reason, nodes: [], ran: 0, reused: 0 };
+}
+
+const clampParallel = (value: number | undefined): number => Math.max(1, Math.min(8, Math.floor(value ?? 4)));
+
+export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOutcome> {
+  const { workflow, runner, runsDir, signal, onEvent } = options;
+  const maxParallel = clampParallel(options.maxParallel);
+  let runId: string;
+  let run: RunRecord;
+  let prior = new Map<string, NodeRecord>();
+
+  if (options.resume !== undefined) {
+    const loaded = loadRun(runsDir, options.resume);
+    if (!loaded) return refused(options.resume, `there is no run ${options.resume} to resume`);
+    if (loaded.run.workflow !== workflow.name) return refused(options.resume, `run ${options.resume} belongs to the workflow "${loaded.run.workflow}", not "${workflow.name}"`);
+    runId = loaded.run.runId;
+    prior = loaded.nodes;
+    run = { ...loaded.run, status: 'running', steps: stepsMeta(workflow) };
+  } else {
+    runId = options.runId ?? newRunId();
+    const missing = workflow.inputs.find((input) => input.required && !(options.inputs[input.name] ?? '').trim());
+    if (missing) return refused(runId, `input "${missing.name}" is required`);
+    const inputs: Record<string, string> = {};
+    for (const input of workflow.inputs) if (options.inputs[input.name] !== undefined) inputs[input.name] = options.inputs[input.name]!;
+    run = { runId, workflow: workflow.name, inputs, status: 'running', startedAt: Date.now(), updatedAt: Date.now(), steps: stepsMeta(workflow) };
+  }
+  saveRun(runsDir, run);
+
+  const nodes = new Map<string, Node>();
+  for (const step of workflow.steps) {
+    nodes.set(step.id, { name: step.id, step, children: [], expanded: false, state: 'waiting' });
+  }
+  const running = new Map<string, Promise<void>>();
+  let paused = false;
+  let ran = 0;
+  let reused = 0;
+  const emit = (node: Node, state: NodeEventState, detail?: string) => onEvent?.({ runId, node: node.name, state, ...(detail ? { detail } : {}) });
+  const dep = (name: string): Node | undefined => nodes.get(name);
+
+  /** The key of a finished node or group: the step definition, its inputs, its item and the keys of what it waited for. */
+  const keyOf = (node: Node): string => {
+    const inputs = Object.fromEntries(node.step.inputs.map((name) => [name, run.inputs[name] ?? '']));
+    const definition = { id: node.step.id, needs: node.step.needs, each: node.step.each ?? null, mode: node.step.mode, files: node.step.files ?? null, check: node.step.check, does: node.step.does, inputs };
+    return hashOf({ definition, item: node.item === undefined ? null : node.item, deps: node.step.needs.map((name) => dep(name)?.key ?? '') });
+  };
+
+  const save = (node: Node, state: 'done' | 'failed' | 'stopped' | 'skipped') => {
+    const record: NodeRecord = {
+      node: node.name,
+      step: node.step.id,
+      key: node.key ?? '',
+      state,
+      finishedAt: Date.now(),
+      ...(node.result !== undefined ? { result: node.result } : {}),
+      ...(node.list ? { list: node.list } : {}),
+      ...(node.branch ? { branch: node.branch } : {}),
+      ...(node.changedFiles ? { changedFiles: node.changedFiles } : {}),
+      ...(node.detail ? { detail: node.detail } : {}),
+    };
+    saveNode(runsDir, runId, record);
+  };
+
+  const refreshGroup = (group: Node) => {
+    if (!group.expanded || group.state !== 'running') return;
+    const kids = group.children.map((name) => nodes.get(name)!);
+    if (kids.some((kid) => kid.state === 'waiting' || kid.state === 'running')) return;
+    if (kids.some((kid) => kid.state === 'failed' || kid.state === 'skipped')) {
+      group.state = 'failed';
+      group.detail = kids.find((kid) => kid.state === 'failed')?.detail ?? 'an item did not finish';
+    } else if (kids.some((kid) => kid.state === 'stopped')) group.state = 'stopped';
+    else {
+      group.state = 'done';
+      group.result = kids.map((kid) => kid.result ?? '').join('\n\n');
+    }
+    group.key = hashOf(kids.map((kid) => kid.key ?? ''));
+  };
+
+  /** A step waiting on a step that failed or was skipped is skipped too. A stopped or paused step leaves its dependants waiting. */
+  const skipBlocked = (): boolean => {
+    let changed = false;
+    for (const node of nodes.values()) {
+      if (node.state !== 'waiting') continue;
+      const blocker = node.step.needs.find((name) => dep(name)?.state === 'failed' || dep(name)?.state === 'skipped');
+      if (!blocker) continue;
+      node.state = 'skipped';
+      node.detail = `needs ${blocker}, which did not finish`;
+      save(node, 'skipped');
+      emit(node, 'skipped', node.detail);
+      changed = true;
+    }
+    return changed;
+  };
+
+  /** A per-item step whose list is ready gets one node per item. */
+  const expandReady = (): boolean => {
+    let changed = false;
+    for (const group of [...nodes.values()]) {
+      if (!group.step.each || group.expanded || group.state !== 'waiting') continue;
+      if (!group.step.needs.every((name) => dep(name)?.state === 'done')) continue;
+      const list = dep(group.step.each)?.list ?? [];
+      group.expanded = true;
+      group.state = 'running';
+      list.forEach((item, index) => {
+        const name = `${group.name}.${index}`;
+        nodes.set(name, { name, step: group.step, index, item, group: group.name, children: [], expanded: false, state: 'waiting' });
+        group.children.push(name);
+      });
+      refreshGroup(group);
+      changed = true;
+    }
+    return changed;
+  };
+
+  const conflicts = (node: Node): boolean => {
+    if (node.step.mode !== 'write') return false;
+    for (const name of running.keys()) {
+      const other = nodes.get(name)!;
+      if (other.step.mode === 'write' && filesOverlap(node.step.files, other.step.files)) return true;
+    }
+    return false;
+  };
+
+  const attemptStep = async (node: Node, prompt: string): Promise<Attempt> => {
+    const writes = node.step.mode === 'write';
+    let reply: SubagentResult;
+    try {
+      reply = await runner.spawn({
+        role: writes ? 'implementer' : 'explorer',
+        task: prompt,
+        readOnly: !writes,
+        ...(writes ? { isolation: 'worktree' as const, ownedFiles: node.step.files ?? [] } : {}),
+        ...(signal ? { signal } : {}),
+      });
+    } catch (error) {
+      return { ok: false, reason: `Failed: ${error instanceof Error ? error.message : String(error)}` };
+    }
+    if (!reply.success) return { ok: false, reason: reply.summary || 'Failed: no reason was given' };
+    const text = reply.summary ?? '';
+    let list: unknown[] | undefined;
+    if (node.step.check.kind === 'list') {
+      const parsed = parseList(text);
+      if (!parsed) return { ok: false, reason: 'Failed: the step did not return a JSON list (up to 200 items)' };
+      list = parsed;
+    } else if (!text.trim()) return { ok: false, reason: 'Failed: the helper returned no result' };
+    if (node.step.check.kind === 'review') {
+      let verdict: SubagentResult;
+      try {
+        verdict = await runner.spawn({ role: 'critic', task: reviewPrompt(node.step.id, node.step.check.what, text), readOnly: true, ...(signal ? { signal } : {}) });
+      } catch (error) {
+        return { ok: false, reason: `Failed: the check could not run: ${error instanceof Error ? error.message : String(error)}` };
+      }
+      if (!verdict.success) return { ok: false, reason: verdict.summary || 'Failed: the check could not run' };
+      const judged = verdictOf(verdict.summary ?? '');
+      if (!judged.pass) return { ok: false, reason: `Failed: the check did not pass: ${judged.reason}` };
+    }
+    return { ok: true, result: text, ...(list ? { list } : {}), ...(reply.branch ? { branch: reply.branch } : {}), ...(reply.changedFiles ? { changedFiles: reply.changedFiles } : {}) };
+  };
+
+  const promptFor = (node: Node): string => {
+    const results: Record<string, string> = {};
+    for (const name of node.step.results) results[name] = dep(name)?.result ?? '';
+    const group = node.group ? dep(node.group) : undefined;
+    return renderPrompt({
+      step: node.step,
+      inputs: run.inputs,
+      results,
+      ...(node.group !== undefined ? { item: { value: node.item, index: node.index ?? 0, total: group?.children.length ?? 0 } } : {}),
+    });
+  };
+
+  const execute = async (node: Node): Promise<void> => {
+    ran += 1;
+    const prompt = promptFor(node);
+    let attempt = await attemptStep(node, prompt);
+    if (!attempt.ok && isRetryable(attempt.reason) && !signal?.aborted) {
+      emit(node, 'retrying', attempt.reason);
+      attempt = await attemptStep(node, prompt);
+    }
+    if (attempt.ok) {
+      node.state = 'done';
+      node.result = attempt.result;
+      node.list = attempt.list;
+      node.branch = attempt.branch;
+      node.changedFiles = attempt.changedFiles;
+      save(node, 'done');
+      emit(node, 'done');
+    } else if (signal?.aborted) {
+      node.state = 'stopped';
+      node.detail = attempt.reason;
+      save(node, 'stopped');
+      emit(node, 'stopped', attempt.reason);
+    } else if (isLimit(attempt.reason)) {
+      // Left waiting, not failed: Resume starts it, and what depends on it, from here.
+      node.state = 'waiting';
+      node.detail = `paused by a limit: ${attempt.reason}`;
+      paused = true;
+      emit(node, 'stopped', node.detail);
+    } else {
+      node.state = 'failed';
+      node.detail = attempt.reason;
+      save(node, 'failed');
+      emit(node, 'failed', attempt.reason);
+    }
+    if (node.group) refreshGroup(dep(node.group)!);
+  };
+
+  /** Starts ready steps up to the limit. Returns true when a finished step was reused, so the caller looks again. */
+  const startReady = (): boolean => {
+    let reusedAny = false;
+    for (const node of nodes.values()) {
+      if (running.size >= maxParallel || paused || signal?.aborted) break;
+      if (node.state !== 'waiting' || (node.step.each && !node.group)) continue;
+      if (!node.step.needs.every((name) => dep(name)?.state === 'done')) continue;
+      node.key = keyOf(node);
+      const saved = prior.get(node.name);
+      if (saved && saved.state === 'done' && saved.key === node.key) {
+        node.state = 'done';
+        node.result = saved.result;
+        node.list = saved.list;
+        node.branch = saved.branch;
+        node.changedFiles = saved.changedFiles;
+        reused += 1;
+        if (node.group) refreshGroup(dep(node.group)!);
+        emit(node, 'reused');
+        reusedAny = true;
+        continue;
+      }
+      if (conflicts(node)) continue;
+      node.state = 'running';
+      emit(node, 'running');
+      const started = execute(node).finally(() => running.delete(node.name));
+      running.set(node.name, started);
+    }
+    return reusedAny;
+  };
+
+  const stopWaiting = () => {
+    for (const node of nodes.values()) {
+      if (node.state !== 'waiting') continue;
+      node.state = 'stopped';
+      node.detail = 'stopped before it started';
+      save(node, 'stopped');
+      emit(node, 'stopped', node.detail);
+    }
+  };
+
+  for (;;) {
+    if (signal?.aborted) stopWaiting();
+    let changed = true;
+    while (changed) {
+      changed = skipBlocked();
+      if (expandReady()) changed = true;
+      if (startReady()) changed = true;
+    }
+    if (running.size === 0) break;
+    await Promise.race([...running.values()]);
+  }
+  for (const group of nodes.values()) if (group.step.each && !group.group) refreshGroup(group);
+
+  const settled = [...nodes.values()].every((node) => node.state === 'done');
+  const failed = [...nodes.values()].some((node) => node.state === 'failed' || node.state === 'skipped');
+  const status: RunStatus = settled ? 'done' : signal?.aborted ? 'stopped' : paused ? 'paused_limit' : failed ? 'failed' : 'stopped';
+  run.status = status;
+  saveRun(runsDir, run);
+
+  const outcome: NodeOutcome[] = [...nodes.values()].map((node) => ({
+    node: node.name,
+    state: node.state === 'waiting' || node.state === 'running' ? 'pending' : node.state,
+    ...(node.detail ? { detail: node.detail } : {}),
+  }));
+  return { runId, status, nodes: outcome, ran, reused };
+}
