@@ -21,7 +21,7 @@ import { appendEntry, firstTic, listTics, newId, purgeEndedPrivate, readState, r
 import { RULE_KINDS } from './policy';
 import { busy, changed, currentTurn, endTurn, liveDelta, liveOf, settleText, recentRunsOf, type RunOutcome, standAsideFor, setWaiting, startTurn, stopTurn, type LiveSnapshot, type LiveTurn, type RunRecord } from './live';
 import { isStopWords } from './channelWords';
-import { settleReply, waitForReply } from './channelReplies';
+import { sendToChannel, settleReply, waitForReply } from './channelReplies';
 import { conversationEntries, conversationGroups, pastConversations, visibleEntries, type PastConversation } from './conversations';
 import { browserTools } from './tools/browser';
 import { computerTools } from './tools/computer';
@@ -29,7 +29,7 @@ import { coreTools } from './tools/core';
 import { learnedChannel } from './learnedRoute';
 import { workTools } from './tools/work';
 import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './watches';
-import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandOut, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
+import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandOut, type ReplyTo, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
 import type { WatchNotice } from './watches';
 import { pushToPhones } from '@/lib/remote/push';
 import { readRemote } from '@/lib/remote/store';
@@ -358,7 +358,10 @@ async function drain(ticId: string): Promise<void> {
     const report: { outcome?: RunOutcome } = {};
     const reply = await turn(ticId, next.via, (signal) => runTic(ticId, { text: next.text, via: next.via, ...attachedFacts(next.text), ...(next.skill ? { skill: next.skill } : {}), ...(next.interrupted ? { interrupted: next.interrupted } : {}), ...(next.clientId ? { clientId: next.clientId } : {}) }, prepared, signal), report);
     // A chat channel waiting for this message gets its reply; a stop gives nothing, and a failure gives the usual line.
-    if (next.waitId) settleReply(next.waitId, reply ?? (report.outcome === 'failed' ? { id: newId('e'), at: Date.now(), role: 'tic', text: COULD_NOT_ANSWER, failed: true } : null));
+    const entry = reply ?? (report.outcome === 'failed' ? { id: newId('e'), at: Date.now(), role: 'tic' as const, text: COULD_NOT_ANSWER, failed: true } : null);
+    const waiting = next.waitId ? settleReply(next.waitId, entry) : false;
+    // No channel is waiting (for example, after a restart): the reply goes back to the chat the message came from.
+    if (!waiting && next.replyTo && entry?.text) await sendToChannel(ticId, next.replyTo, entry.text).catch(() => false);
     await learnLater(ticId);
   }
 }
@@ -496,7 +499,7 @@ const opening = shared('service.opening', () => new Map<string, { text: string; 
  * sent within two seconds, before Tic has done a step, is merged with the first into one run; any other message is added to
  * what Tic is doing and read at its next step, and the channel is told it was noted.
  */
-export async function channelMessage(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { sayFailure?: boolean } = {}, askNow: typeof ask = ask): Promise<{ text?: string; reply?: Promise<Entry | null> }> {
+export async function channelMessage(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { sayFailure?: boolean; replyTo?: ReplyTo } = {}, askNow: typeof ask = ask): Promise<{ text?: string; reply?: Promise<Entry | null> }> {
   const words = message.trim().slice(0, TIC_MESSAGE_CHARS);
   if (!busy(ticId) || (await readSettings(ticId)).paused) {
     opening.set(ticId, { text: words, at: Date.now() });
@@ -513,24 +516,24 @@ export async function channelMessage(ticId: string, message: string, via: Via, f
   const replaces = REPLACES.test(words);
   if (!replaces && live && live.steps.length === 0 && Date.now() - live.startedAt < BURST_MS && first && first.at >= live.startedAt - 50) {
     opening.delete(ticId);
-    return queueWords(ticId, `${first.text}\n${words}`, via, { merge: true });
+    return queueWords(ticId, `${first.text}\n${words}`, via, { merge: true, replyTo: options.replyTo });
   }
   if (!replaces) {
     await appendEntry(ticId, { role: facts.untrusted ? 'note' : 'you', text: words, via, ...(facts.untrusted ? { untrusted: true } : {}), ...(facts.private ? { private: true } : {}) });
     return { text: 'Noted. I will take it in with what I am doing.' };
   }
-  return queueWords(ticId, words, via, {});
+  return queueWords(ticId, words, via, { replyTo: options.replyTo });
 }
 
 /** Puts a message next in line ahead of the run that is going, and stops that run. `merge` keeps its note out of the thread. */
-async function queueWords(ticId: string, words: string, via: Via, { merge = false }: { merge?: boolean }): Promise<{ text?: string; reply?: Promise<Entry | null> }> {
+async function queueWords(ticId: string, words: string, via: Via, { merge = false, replyTo }: { merge?: boolean; replyTo?: ReplyTo }): Promise<{ text?: string; reply?: Promise<Entry | null> }> {
   const waitId = newId('w');
   const reply = waitForReply(waitId);
   try {
     await updateState(ticId, (state) => {
       const queue = state.queue ?? [];
       if (queue.length >= QUEUE_MAX) throw new Error(`Tic already has ${QUEUE_MAX} messages waiting. Let them run first.`);
-      state.queue = [{ id: newId('q'), text: words, at: Date.now(), via, redirect: true, waitId }, ...queue];
+      state.queue = [{ id: newId('q'), text: words, at: Date.now(), via, redirect: true, waitId, ...(replyTo ? { replyTo } : {}) }, ...queue];
     });
   } catch (error) {
     settleReply(waitId, null);
@@ -958,6 +961,12 @@ async function toChannels(ticId: string, title: string, message: string, notice:
 }
 
 /** Once, when the server starts. */
+/** Runs the queued messages again, for example after a restart. Each one's reply goes to the chat it came from. */
+export function resumeQueue(ticId: string): Promise<void> {
+  afterTurn(ticId);
+  return Promise.resolve();
+}
+
 export async function startTic(): Promise<void> {
   const tic = await firstTic();
   await recoverHands().catch(() => undefined);

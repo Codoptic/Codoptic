@@ -19,6 +19,7 @@ import { readState, ticFolder } from '../store';
 import type { Approval, LearnedFact } from '../types';
 import { takeMedia, type FileRef, type MediaDeps, type PhotoSize } from './telegramMedia';
 import { shared } from '../shared';
+import { registerChannelSender } from '../channelReplies';
 
 const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
 
@@ -463,7 +464,7 @@ async function handleMessage(ticId: string, token: string, message: TelegramMess
 
   const started = deps.now();
   // Not awaited here: while Tic works, a stop or a change of direction is read as soon as it arrives.
-  const handled = await channelMessage(ticId, body, 'telegram', facts, { sayFailure: true }, deps.ask);
+  const handled = await channelMessage(ticId, body, 'telegram', facts, { sayFailure: true, replyTo: { channel: 'telegram', target: String(chatId) } }, deps.ask);
   if (handled.text) await sendText(deps, token, chatId, handled.text);
   if (!handled.reply) return undefined;
   return { delivery: deliverReply(ticId, token, chatId, handled.reply, started, deps) };
@@ -624,6 +625,8 @@ async function pollLoop(ticId: string, deps: TelegramDeps, signal: AbortSignal):
     pollers.delete(ticId);
     return;
   }
+  // A reply to a message queued before a restart goes back to its chat through this poller.
+  registerChannelSender('telegram', ticId, (target, text) => sendText(deps, token, Number(target), text).then(() => undefined));
   const me = await callApi<TelegramUser>(deps, token, 'getMe', {}, signal).catch(() => null);
   if (signal.aborted) return;
   if (me?.ok) statusByTic.set(ticId, { state: 'running', username: me.result.username });

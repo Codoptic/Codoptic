@@ -3,8 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AssistantTurn } from '@/lib/agent/providers/types';
 import { ticView } from '../api';
 import { busy } from '../live';
-import { channelMessage, say } from '../service';
-import { firstTic, readState, readThread } from '../store';
+import { channelMessage, resumeQueue, say } from '../service';
+import { registerChannelSender } from '../channelReplies';
+import { firstTic, readState, readThread, updateState } from '../store';
 import { turn, useStateDir } from './adversary-harness';
 
 type Run = (input: { messages: unknown[]; tools: { name: string }[]; signal?: AbortSignal }) => Promise<AssistantTurn>;
@@ -142,5 +143,20 @@ describe('messages that arrive together', () => {
     await expect(first2.reply).resolves.toBeNull();
     const thread = await readThread(tic.id);
     expect(thread.some((entry) => entry.text.startsWith('Changed direction.'))).toBe(false);
+  });
+});
+
+describe('a queued message after a restart', () => {
+  it('still sends its reply to the chat it came from, though nothing is waiting for it in memory', async () => {
+    const tic = await firstTic();
+    hooks.run = async () => turn('Done after restart.');
+    const sent: Array<{ target: string; text: string }> = [];
+    registerChannelSender('telegram', tic.id, async (target, text) => void sent.push({ target, text }));
+    await updateState(tic.id, (state) => {
+      state.queue = [{ id: 'q_restart', text: 'Book the table', at: Date.now(), via: 'telegram', replyTo: { channel: 'telegram', target: '4242' } }];
+    });
+    await resumeQueue(tic.id);
+    await until(() => sent.length === 1, 10_000, 'reply sent to the channel');
+    expect(sent[0]).toEqual({ target: '4242', text: 'Done after restart.' });
   });
 });
