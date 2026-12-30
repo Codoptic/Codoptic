@@ -130,7 +130,7 @@ export function PictureProgress({ jobId, onChangeIt, onUse }: PictureProgressPro
     return (
       <div role="status" aria-live="polite" className="flex flex-wrap items-center gap-2 text-[13px] text-ink-400">
         <span className="min-w-0 flex-1">{job.progress} <span className="tabular-nums">{job.seconds} s</span></span>
-        <Button icon={Square} tone="stop" filled busy={busy} onClick={() => void stop()} className="min-h-[44px] md:min-h-9">Stop</Button>
+        <Button icon={Square} tone="plain" filled busy={busy} onClick={() => void stop()} className="min-h-[44px] md:min-h-9">Stop</Button>
         {note ? <span role="status">{note}</span> : null}
       </div>
     );
@@ -147,10 +147,10 @@ export function PictureProgress({ jobId, onChangeIt, onUse }: PictureProgressPro
           <Button icon={RotateCcw} tone="plain" filled busy={busy} onClick={() => void again()} className="min-h-[44px] md:min-h-9">Try again</Button>
         ) : null}
         {done && onChangeIt ? (
-          <Button icon={Pencil} tone="change" filled onClick={() => void attach(onChangeIt)} className="min-h-[44px] md:min-h-9">Change it</Button>
+          <Button icon={Pencil} tone="plain" filled onClick={() => void attach(onChangeIt)} className="min-h-[44px] md:min-h-9">Change it</Button>
         ) : null}
         {done && onUse ? (
-          <Button icon={Check} tone="good" filled onClick={() => void attach(onUse)} className="min-h-[44px] md:min-h-9">Use it</Button>
+          <Button icon={Check} tone="plain" filled onClick={() => void attach(onUse)} className="min-h-[44px] md:min-h-9">Use it</Button>
         ) : null}
       </div>
       {note ? <p role="status" className="text-[13px] text-danger">{note}</p> : null}
