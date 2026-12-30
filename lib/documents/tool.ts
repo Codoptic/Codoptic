@@ -6,6 +6,7 @@
  * Look and fix: after a create or a change, the pages are drawn and measured. The reply names what is wrong on which
  * page and attaches the pictures of those pages. The agent fixes one page with `change`. Three looks at most per file.
  */
+import { sidecarPath } from './sidecar';
 import path from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createDocument, changePage, checkDocument, validateDocument, MIME, type FileKind } from './index';
@@ -47,7 +48,7 @@ const fail = (text: string): MakeDocumentOutcome => ({ text, failed: true });
 
 /** Says which requested faces the render drew as something else. Empty when the render drew them as asked. */
 async function fontsNote(file: string, outDir: string): Promise<string> {
-  const theme = await readFile(`${file}.model.json`, 'utf8').then((t) => (JSON.parse(t) as { theme?: string }).theme ?? 'plain', () => 'plain');
+  const theme = await readFile(sidecarPath(file, 'model'), 'utf8').then((t) => (JSON.parse(t) as { theme?: string }).theme ?? 'plain', () => 'plain');
   const faces = [...new Set(Object.values(themeFor(theme as Parameters<typeof themeFor>[0]).fonts))];
   const pdf = await readFile(path.join(outDir, 'render.pdf')).catch(() => undefined);
   if (!pdf) return '';
@@ -58,7 +59,7 @@ async function fontsNote(file: string, outDir: string): Promise<string> {
 
 /** The document kind saved beside a file: deck, report, sheet or poster. */
 async function docKindOf(file: string): Promise<string> {
-  return JSON.parse(await readFile(`${file}.model.json`, 'utf8')).kind as string;
+  return JSON.parse(await readFile(sidecarPath(file, 'model'), 'utf8')).kind as string;
 }
 
 export function describeAction(input: Record<string, unknown>): string {
@@ -84,7 +85,7 @@ export const drawAllPages: PageLook = async (file, outDir, expectedPages) => {
 /** The look count lives beside the file, so a change to a page continues the count of its file. */
 async function looksSoFar(file: string): Promise<number> {
   try {
-    const raw = JSON.parse(await readFile(`${file}.looks.json`, 'utf8')) as { looks?: unknown };
+    const raw = JSON.parse(await readFile(sidecarPath(file, 'looks'), 'utf8')) as { looks?: unknown };
     return typeof raw.looks === 'number' ? raw.looks : 0;
   } catch {
     return 0;
@@ -92,7 +93,7 @@ async function looksSoFar(file: string): Promise<number> {
 }
 
 async function recordLooks(file: string, looks: number): Promise<void> {
-  await writeFile(`${file}.looks.json`, JSON.stringify({ looks }));
+  await writeFile(sidecarPath(file, 'looks'), JSON.stringify({ looks }));
 }
 
 interface LookReport {
@@ -169,12 +170,12 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const pageNumber = Number(input.page);
     if (!name || !Number.isInteger(pageNumber)) return fail('Name the file and the page number to change.');
     const file = path.join(folder, name);
-    const exists = await readFile(`${file}.model.json`).then(() => true, () => false);
+    const exists = await readFile(sidecarPath(file, 'model')).then(() => true, () => false);
     if (!exists) return fail(`No document called ${name} was made in this folder.`);
     const result = await changePage(file, pageNumber, input.replacement);
     if (!result.ok || !result.path || !result.kind) return fail(`The page was not changed. ${(result.errors ?? []).join('; ')}`);
     const looks = await looksSoFar(file);
-    const pages = (await readFile(`${result.path}.model.json`, 'utf8').then((t) => (JSON.parse(t) as { pages?: unknown[] }).pages?.length ?? 1, () => 1));
+    const pages = (await readFile(sidecarPath(result.path!, 'model'), 'utf8').then((t) => (JSON.parse(t) as { pages?: unknown[] }).pages?.length ?? 1, () => 1));
     const seen = await lookAt(result.path, await docKindOf(file), pages, folder, look, file, looks);
     return { text: `Changed page ${pageNumber}. Saved as ${path.basename(result.path)}; the first file is unchanged. ${seen.text}`, files: [outcomeFile(result.path, result.kind), ...seen.files] };
   }

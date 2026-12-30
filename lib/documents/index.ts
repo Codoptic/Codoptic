@@ -2,6 +2,7 @@
  * The document engine: one entry point that validates a content model, runs the checks, and writes the file in the
  * format its kind needs. The model is kept beside the file so a later change can rewrite one page from it.
  */
+import { sidecarPath } from './sidecar';
 import { mkdir, mkdtemp, readFile, rm, writeFile, access } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,6 +13,7 @@ import { writeSlides } from './slides';
 import { writeReport, wantsContents } from './docx';
 import { writeBrief } from './brief';
 import { writeForm } from './forms';
+import { documentIsRightToLeft, rightToLeftDocx, rightToLeftXlsx } from './rtl';
 import { headingPages, pdfPageTexts } from './contents';
 import { renderToPdf } from './render';
 import { writeSheetBook } from './xlsx';
@@ -64,6 +66,15 @@ export async function freshPath(folder: string, name: string, ext: string): Prom
 
 /** Writes the bytes of a validated document, with its picture data already loaded. */
 export async function encode(doc: DocumentModel, pictures: Map<string, PictureInfo>, contentsPages?: (number | undefined)[]): Promise<{ kind: FileKind; bytes: Buffer }> {
+  const result = await encodeAs(doc, pictures, contentsPages);
+  // A document written mostly in Arabic or Hebrew is set right to left as a whole.
+  if (!documentIsRightToLeft(doc)) return result;
+  if (result.kind === 'docx') return { kind: 'docx', bytes: await rightToLeftDocx(result.bytes) };
+  if (result.kind === 'xlsx') return { kind: 'xlsx', bytes: await rightToLeftXlsx(result.bytes) };
+  return result;
+}
+
+async function encodeAs(doc: DocumentModel, pictures: Map<string, PictureInfo>, contentsPages?: (number | undefined)[]): Promise<{ kind: FileKind; bytes: Buffer }> {
   if (doc.kind === 'sheet') return { kind: 'xlsx', bytes: await writeSheetBook(doc) };
   if (doc.kind === 'report') {
     // Each chart is drawn in the theme as a picture for Word, keyed the way the Word writer looks it up.
@@ -140,13 +151,13 @@ export async function createDocument(input: unknown, folder: string, name: strin
   await mkdir(folder, { recursive: true });
   const file = await freshPath(folder, safeName(name), kind);
   await writeFile(file, bytes, { flag: 'wx' });
-  await writeFile(`${file}.model.json`, JSON.stringify(doc, null, 2), { flag: 'wx' });
+  await writeFile(sidecarPath(file, 'model'), JSON.stringify(doc, null, 2), { flag: 'wx' });
   return { ok: true, path: file, kind, report, pictureErrors: [] };
 }
 
 /** Changes one page of a saved document. The other pages come from the saved model unchanged. */
 export async function changePage(filePath: string, pageNumber: number, replacement: unknown): Promise<CreateResult> {
-  const saved = JSON.parse(await readFile(`${filePath}.model.json`, 'utf8')) as DocumentModel;
+  const saved = JSON.parse(await readFile(sidecarPath(filePath, 'model'), 'utf8')) as DocumentModel;
   if (!saved.pages || pageNumber < 1 || pageNumber > saved.pages.length) return { ok: false, errors: [`there is no page ${pageNumber}`] };
   const next = structuredClone(saved);
   next.pages![pageNumber - 1] = replacement as NonNullable<DocumentModel['pages']>[number];

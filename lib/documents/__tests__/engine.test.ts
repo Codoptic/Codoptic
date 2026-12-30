@@ -1,3 +1,4 @@
+import { sidecarPath } from '../sidecar';
 import { describe, expect, it, beforeAll } from 'vitest';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -214,7 +215,7 @@ describe('writing files', () => {
     const first = await createDocument(deck, folder, 'Plan');
     const changed = await changePage(first.path!, 2, { title: 'Why now (revised)', blocks: [{ type: 'text', text: 'Waitlist is now 52 households.' }] });
     expect(changed.ok).toBe(true);
-    const model = JSON.parse(await readFile(`${changed.path}.model.json`, 'utf8')) as DocumentModel;
+    const model = JSON.parse(await readFile(sidecarPath(changed.path!, 'model'), 'utf8')) as DocumentModel;
     expect(model.pages?.[1]?.title).toBe('Why now (revised)');
     expect(model.pages?.[3]?.title).toBe('Spend by quarter');
     expect(changed.path).not.toBe(first.path);
