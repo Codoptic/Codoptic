@@ -281,6 +281,17 @@ export async function sendToOwner(ticId: string, text: string, options: Partial<
   return sendText(deps, token, chatId, text);
 }
 
+/**
+ * Shows "typing" in the chat until the returned function is called. Telegram clears it after 5 seconds, so it is sent again
+ * every 4. A failed call is ignored: the typing sign is only a sign.
+ */
+function showTyping(deps: TelegramDeps, token: string, chatId: number): () => void {
+  const send = () => void callApi(deps, token, 'sendChatAction', { chat_id: chatId, action: 'typing' }).catch(() => null);
+  send();
+  const timer = setInterval(send, 4_000);
+  return () => clearInterval(timer);
+}
+
 /** A string is read as Markdown. Words that are not Markdown, such as a file name in a refusal, are given ready-made. */
 async function sendText(deps: TelegramDeps, token: string, chatId: number, message: string | Formatted, replyMarkup?: unknown): Promise<boolean> {
   // A diagram that can be drawn goes as a picture, in its place in the words; one that cannot stays as its source.
@@ -445,9 +456,14 @@ async function handleMessage(ticId: string, token: string, message: TelegramMess
   }
 
   const started = deps.now();
-  // Told in words when the model fails, so the owner is not left with nothing; a Stop they pressed stays silent.
-  const reply = await deps.ask(ticId, body, 'telegram', facts, { sayFailure: true });
-  if (reply?.text) await sendText(deps, token, chatId, reply.text);
+  const typing = showTyping(deps, token, chatId);
+  try {
+    // Told in words when the model fails, so the owner is not left with nothing; a Stop they pressed stays silent.
+    const reply = await deps.ask(ticId, body, 'telegram', facts, { sayFailure: true });
+    if (reply?.text) await sendText(deps, token, chatId, reply.text);
+  } finally {
+    typing();
+  }
 
   // Approvals asked for by this reply, sent with buttons so the person can answer here.
   const state = await readState(ticId);

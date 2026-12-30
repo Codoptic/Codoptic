@@ -309,6 +309,35 @@ describe('buttons after an answer on Telegram', () => {
   });
 });
 
+describe('typing on Telegram', () => {
+  it('shows typing when a message is taken, again every 4 seconds, and stops once the reply is sent', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      let taken = false;
+      const telegram = servingBatches([[privateMessage(1, OWNER, 'hello')]]);
+      const d = deps({ telegram, ask: async () => { taken = true; await gate; return { id: 'e2', at: 2, role: 'tic', text: 'Hi.' }; } });
+      await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+      await d.keychain.set('tic-telegram-bot-token', TOKEN);
+      stops.push(startTelegram(TIC, d));
+      await until(() => taken);
+      const typing = () => telegram.of('sendChatAction');
+      expect(typing()).toHaveLength(1);
+      expect(typing()[0]!.body).toMatchObject({ chat_id: OWNER, action: 'typing' });
+      vi.advanceTimersByTime(4_000);
+      expect(typing()).toHaveLength(2);
+      release();
+      await until(() => telegram.of('sendMessage').some((call) => call.body.text === 'Hi.'));
+      const after = typing().length;
+      vi.advanceTimersByTime(12_000);
+      expect(typing()).toHaveLength(after);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('token and status', () => {
   it('rejects a malformed token without calling Telegram', async () => {
     const telegram = fakeTelegram();
