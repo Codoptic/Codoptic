@@ -142,7 +142,8 @@ describe('writing files', () => {
   it('writes a deck with native slides, a chart, a table, notes and a picture', async () => {
     const withPicture: DocumentModel = { ...deck, pages: [...deck.pages!, { title: 'Picture', blocks: [{ type: 'image', path: picture, alt: 'Grey test square' }] }] };
     const folder = await mkdtemp(path.join(dir, 'deck-'));
-    const result = await createDocument(withPicture, folder, 'Garden plan');
+    // Speaker notes and a native chart are the slide writer's: this test pins that writer. Codesign decks are in codesignSlides.test.ts.
+    const result = await createDocument(withPicture, folder, 'Garden plan', 'slides');
     expect(result.ok).toBe(true);
     const parts = await entries(result.path!);
     const slides = Object.keys(parts).filter((p) => /^ppt\/slides\/slide\d+\.xml$/.test(p));
@@ -231,7 +232,8 @@ describe('writing files', () => {
       pages: [{ title: 'Open day', blocks: [{ type: 'bullets', items: ['Free tours', 'Seed swap'] }] }],
     };
     const folder = await mkdtemp(path.join(dir, 'bullet-'));
-    const result = await createDocument(poster, folder, 'Poster');
+    // The bullet marks are the slide writer's; a flyer drawn with Codesign layouts is in codesignSlides.test.ts.
+    const result = await createDocument(poster, folder, 'Poster', 'slides');
     expect(result.ok).toBe(true);
     const xml = (await entries(result.path!))['ppt/slides/slide1.xml'] ?? '';
     const inkRun = /<a:r><a:rPr[^>]*><a:solidFill><a:srgbClr val="E6EDF3"\/><\/a:solidFill>[\s\S]*?<a:t>\u2022/;

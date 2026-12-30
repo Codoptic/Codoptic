@@ -1,0 +1,136 @@
+/**
+ * Decks and flyers drawn with Codesign's layouts. Each page is matched to a layout by what it holds (a table, a chart, a
+ * figure, a quote, a list, a picture, or words), the layout is filled with the page's own words and figures, and the
+ * boards are exported to an editable PowerPoint file. The design lives in memory for the export only: nothing is saved
+ * to the Codesign store. A page no layout can take is drawn as the simplest layout that fits and named in the notes.
+ */
+import type { Block, DocumentModel, Page } from './model';
+import { choose, fillLayout, type FillOk, type Mood, type SizeKey } from '../codesign/layouts/index';
+import type { Content } from '../codesign/layouts/types';
+import { exportPptx } from '../codesign/export/pptx';
+import { closeBrowser, openBrowser } from '../codesign/look/draw';
+import type { Board, Design, Token } from '../codesign/types';
+import type { PictureInfo } from './image';
+
+interface Plan { layout: string; content: Content }
+export interface CodesignSlides { ok: true; bytes: Buffer; notes: string[] }
+
+const MOOD: Record<string, Mood> = { editorial: 'serious', night: 'bold', signal: 'bold', field: 'calm', plain: 'calm' };
+const DARK = new Set(['night']);
+
+const texts = (blocks: Block[]): string[] => blocks.flatMap((b) => (b.type === 'text' ? [b.text] : []));
+const first = <T extends Block['type']>(blocks: Block[], type: T) => blocks.find((b): b is Extract<Block, { type: T }> => b.type === type);
+const initials = (name: string): string => name.split(/\s+/).map((w) => w[0] ?? '').join('').slice(0, 3).toUpperCase();
+
+/** Candidate layouts for one slide, most wanted first. The first one that fills with the page's words is used. */
+function slidePlans(page: Page, index: number, deckTitle: string, picture?: string): Plan[] {
+  const blocks = page.blocks;
+  const title = page.title || deckTitle;
+  const list = first(blocks, 'bullets');
+  // The words a generic layout can carry: the text blocks, then the list items, so no list is lost when it does not fit a list layout.
+  const words = [...texts(blocks), ...(list?.items ?? [])];
+  // A chart layout takes three to eight points. A chart with fewer keeps its figures as words, and the reply says so.
+  const small = first(blocks, 'chart');
+  if (small && small.series[0] && small.categories.length < 3) words.push(...small.categories.map((c, i) => `${c}: ${small.series[0]!.values[i] ?? ''}`));
+  const table = first(blocks, 'table');
+  const chart = first(blocks, 'chart');
+  const stat = first(blocks, 'stat');
+  const quote = first(blocks, 'quote');
+  const plans: Plan[] = [];
+  if (index === 0) plans.push({ layout: 'slide-cover-centre', content: { title: page.title || deckTitle, subtitle: words[0] ?? '', meta: words[1] ?? '' } });
+  if (table) plans.push({ layout: 'slide-table', content: { title, table: { columns: table.header, rows: table.rows.map((r) => r.map(String)) }, source: words.at(-1) ?? '' } });
+  if (chart && chart.series[0] && chart.categories.length >= 3) plans.push({ layout: 'slide-chart-hero', content: { title, chart: { kind: chart.kind === 'line' ? 'line' : chart.kind === 'pie' ? 'donut' : 'bars', labels: chart.categories, values: chart.series[0].values }, takeaway: words[0] ?? '', source: '' } });
+  if (stat) plans.push({ layout: 'slide-dark-metric', content: { figure: { value: stat.value, label: stat.label }, takeaway: words[0] ?? '' } });
+  if (quote?.by) plans.push({ layout: 'slide-quote-initials', content: { quote: quote.text, initials: initials(quote.by), name: quote.by, role: '' } });
+  if (list) plans.push({ layout: 'slide-agenda-rows', content: { title, items: list.items } });
+  if (picture) plans.push({ layout: 'slide-picture-band', content: { picture: { asset: picture, alt: title }, kicker: '', title, lead: words.join(' ') } });
+  plans.push({ layout: 'slide-colour-edge', content: { kicker: '', title, lead: words.join(' '), meta: '' } });
+  plans.push({ layout: 'slide-section', content: { index: String(index + 1), title, lead: words.join(' ') } });
+  return plans;
+}
+
+/** Candidate layouts for a flyer: a figure, a list, or a quote, whichever the words give. */
+function posterPlans(doc: DocumentModel, page: Page): Plan[] {
+  const stat = first(page.blocks, 'stat');
+  const list = first(page.blocks, 'bullets');
+  const words = [...texts(page.blocks), ...(list?.items ?? [])];
+  const plans: Plan[] = [];
+  if (stat) plans.push({ layout: 'poster-offer', content: { kicker: '', figure: { value: stat.value, label: stat.label }, title: doc.title, body: texts(page.blocks).join(' '), cta: texts(page.blocks).at(-1) ?? '', footer: '' } });
+  if (list) plans.push({ layout: 'poster-agenda', content: { kicker: '', title: doc.title, items: list.items, footer: '' } });
+  plans.push({ layout: 'poster-quote', content: { kicker: '', quote: words.join(' ') || doc.title, attribution: '', role: '' } });
+  plans.push({ layout: 'poster-quote', content: { kicker: '', quote: words[0] ?? doc.title, attribution: '', role: '' } });
+  return plans;
+}
+
+/** Fills the first candidate that fits. Returns undefined and the reasons when none fits. */
+function fillFirst(plans: Plan[], theme: string, size: SizeKey): { ok: FillOk } | { errors: string[] } {
+  const errors: string[] = [];
+  for (const plan of plans) {
+    const res = fillLayout(plan.layout, { theme, size, content: plan.content });
+    if (res.ok) return { ok: res };
+    errors.push(`${plan.layout}: ${res.errors.join(' ')}`);
+  }
+  return { errors };
+}
+
+/** A picture the document holds, as a design asset id and its data address, for the export. */
+function pictureAssets(pictures: Map<string, PictureInfo>): { ids: Map<string, string>; assets: Design['assets']; urls: Record<string, string> } {
+  const ids = new Map<string, string>();
+  const assets: Design['assets'] = {};
+  const urls: Record<string, string> = {};
+  let n = 0;
+  for (const [path, info] of pictures) {
+    n++;
+    const id = `picture-${n}`;
+    const mime = info.type === 'png' ? 'image/png' : 'image/jpeg';
+    ids.set(path, id);
+    assets[id] = { file: id, mime, name: id, w: info.width, h: info.height };
+    urls[id] = `data:${mime};base64,${info.data.toString('base64')}`;
+  }
+  return { ids, assets, urls };
+}
+
+/** Draws a deck or a flyer through Codesign's layouts and exports it as an editable PowerPoint file. */
+export async function codesignSlides(doc: DocumentModel, pictures: Map<string, PictureInfo>): Promise<CodesignSlides | { ok: false; errors: string[] }> {
+  const pages = doc.pages ?? [];
+  if (pages.length === 0) return { ok: false, errors: ['there are no pages to draw'] };
+  const poster = doc.kind === 'poster';
+  const size: SizeKey = poster ? 'poster' : 'slide';
+  const picked = choose({ kind: poster ? 'poster' : 'deck', slides: pages.length, title: doc.title, mood: MOOD[doc.theme] ?? 'calm', dark: DARK.has(doc.theme) });
+  const theme = picked.theme;
+  const { ids, assets, urls } = pictureAssets(pictures);
+  const boards: Board[] = [];
+  const tokens = new Map<string, Token>();
+  const notes: string[] = [];
+  let x = 0;
+  for (const [i, page] of pages.entries()) {
+    const picture = page.blocks.map((b) => (b.type === 'image' ? ids.get(b.path) : undefined)).find(Boolean);
+    const plans = poster ? posterPlans(doc, page) : slidePlans(page, i, doc.title, picture);
+    const filled = fillFirst(plans, theme, size);
+    if (!('ok' in filled)) return { ok: false, errors: [`page ${i + 1} would not fit any layout. ${filled.errors.join(' ')}`] };
+    const res = filled.ok;
+    if (res.layout !== plans[0]!.layout) notes.push(`Page ${i + 1} is drawn as ${res.layout}: the first choice did not fit its words.`);
+    // A table, chart, figure or quote is not carried by the generic layouts: it is named, not dropped without a word.
+    const generic = res.layout === 'slide-colour-edge' || res.layout === 'slide-section' || res.layout === 'poster-quote';
+    const kept = page.blocks.filter((b) => ['table', 'chart', 'stat', 'quote'].includes(b.type) && !(b.type === 'chart' && b.categories.length < 3)).map((b) => b.type);
+    if (generic && kept.length) notes.push(`Page ${i + 1}: the ${[...new Set(kept)].join(' and ')} did not fit a layout and is not on the page. Check it.`);
+    for (const t of res.tokens) tokens.set(t.name, t);
+    boards.push({ id: `board-${i + 1}`, name: page.title || `Page ${i + 1}`, page: 'page-1', kind: res.kind, x, y: 0, w: res.w, h: res.h, root: res.root, fluid: res.fluid });
+    x += res.w + 80;
+  }
+  const now = Date.now();
+  const design: Design = {
+    format: 1, id: 'export', title: doc.title, revision: 0, pages: [{ id: 'page-1', name: 'Page 1' }], boards, notes: [],
+    tokens: [...tokens.values()], tweaks: [], states: {}, components: [], comments: [], assets, createdAt: now, updatedAt: now,
+  };
+  let browser;
+  try {
+    browser = await openBrowser();
+    const { bytes } = await exportPptx(design, boards.map((b) => b.id), { assets: urls, browser });
+    return { ok: true, bytes, notes };
+  } catch (error) {
+    return { ok: false, errors: [`the layouts could not be exported: ${error instanceof Error ? error.message : String(error)}`] };
+  } finally {
+    await closeBrowser(browser).catch(() => undefined);
+  }
+}

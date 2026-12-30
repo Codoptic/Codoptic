@@ -7,9 +7,10 @@ import { mkdir, mkdtemp, readFile, rm, writeFile, access } from 'node:fs/promise
 import os from 'node:os';
 import path from 'node:path';
 import { validateDocument, type DocumentModel } from './model';
-import { checkDocument, type CheckReport } from './check';
+import { checkDocument, NON_BLOCKING, type CheckReport } from './check';
 import { loadDeckPictures } from './pptx';
 import { writeSlides } from './slides';
+import { codesignSlides } from './codesignSlides';
 import { writeReport, wantsContents } from './docx';
 import { writeBrief } from './brief';
 import { writeForm } from './forms';
@@ -65,17 +66,17 @@ export async function freshPath(folder: string, name: string, ext: string): Prom
 }
 
 /** Writes the bytes of a validated document, with its picture data already loaded. */
-export async function encode(doc: DocumentModel, pictures: Map<string, PictureInfo>, contentsPages?: (number | undefined)[]): Promise<{ kind: FileKind; bytes: Buffer }> {
-  const result = await encodeAs(doc, pictures, contentsPages);
+export async function encode(doc: DocumentModel, pictures: Map<string, PictureInfo>, contentsPages?: (number | undefined)[], deckDrawer?: DeckDrawer): Promise<{ kind: FileKind; bytes: Buffer; notes?: string[] }> {
+  const result = await encodeAs(doc, pictures, contentsPages, deckDrawer);
   // A document written mostly in Arabic or Hebrew is set right to left as a whole.
   if (!documentIsRightToLeft(doc)) return result;
-  if (result.kind === 'docx') return { kind: 'docx', bytes: await rightToLeftDocx(result.bytes) };
-  if (result.kind === 'xlsx') return { kind: 'xlsx', bytes: await rightToLeftXlsx(result.bytes) };
-  if (result.kind === 'pptx') return { kind: 'pptx', bytes: await rightToLeftPptx(result.bytes) };
+  if (result.kind === 'docx') return { ...result, bytes: await rightToLeftDocx(result.bytes) };
+  if (result.kind === 'xlsx') return { ...result, bytes: await rightToLeftXlsx(result.bytes) };
+  if (result.kind === 'pptx') return { ...result, bytes: await rightToLeftPptx(result.bytes) };
   return result;
 }
 
-async function encodeAs(doc: DocumentModel, pictures: Map<string, PictureInfo>, contentsPages?: (number | undefined)[]): Promise<{ kind: FileKind; bytes: Buffer }> {
+async function encodeAs(doc: DocumentModel, pictures: Map<string, PictureInfo>, contentsPages?: (number | undefined)[], deckDrawer?: DeckDrawer): Promise<{ kind: FileKind; bytes: Buffer; notes?: string[] }> {
   if (doc.kind === 'sheet') return { kind: 'xlsx', bytes: await writeSheetBook(doc) };
   if (doc.kind === 'report') {
     // Each chart is drawn in the theme as a picture for Word, keyed the way the Word writer looks it up.
@@ -92,8 +93,19 @@ async function encodeAs(doc: DocumentModel, pictures: Map<string, PictureInfo>, 
     if (doc.form === 'brief') return { kind: 'docx', bytes: await writeBrief(doc, withCharts) };
     return { kind: 'docx', bytes: await writeReport(doc, withCharts, contentsPages) };
   }
-  return { kind: 'pptx', bytes: await writeSlides(documentIsRightToLeft(doc) ? mirrorTableColumns(doc) : doc, pictures) };
+  // A deck or a flyer is drawn with Codesign's layouts when it can be; the older slide writer is the fallback, and the reply says so.
+  const slidesDoc = documentIsRightToLeft(doc) ? mirrorTableColumns(doc) : doc;
+  // Codesign's layouts do not yet set right-to-left decks, so those keep the slide writer.
+  if (deckDrawer !== 'slides' && !documentIsRightToLeft(doc)) {
+    const drawn = await codesignSlides(slidesDoc, pictures);
+    if (drawn.ok) return { kind: 'pptx', bytes: drawn.bytes, notes: drawn.notes };
+    return { kind: 'pptx', bytes: await writeSlides(slidesDoc, pictures), notes: [`Codesign layouts were not used: ${drawn.errors.join('; ')}`] };
+  }
+  return { kind: 'pptx', bytes: await writeSlides(slidesDoc, pictures) };
 }
+
+/** `slides` draws a deck or flyer with the older slide writer instead of Codesign's layouts (for tests of that writer). */
+export type DeckDrawer = 'codesign' | 'slides';
 
 export interface CreateResult {
   ok: boolean;
@@ -103,6 +115,8 @@ export interface CreateResult {
   report?: CheckReport;
   /** Picture files that could not be used. They are left out and named here. */
   pictureErrors?: string[];
+  /** What the drawing could not do as asked, in plain words: a page drawn more simply, or a fallback writer used. */
+  notes?: string[];
 }
 
 /** The text of each drawn page of a Word file, or undefined when it cannot be drawn here. */
@@ -140,12 +154,15 @@ async function withContentsNumbers(doc: DocumentModel, pictures: Map<string, Pic
 }
 
 /** Validate, check, write. A failed check still writes nothing: the agent gets the findings and fixes the model. */
-export async function createDocument(input: unknown, folder: string, name: string): Promise<CreateResult> {
+export async function createDocument(input: unknown, folder: string, name: string, deckDrawer?: DeckDrawer): Promise<CreateResult> {
   const valid = validateDocument(input);
   if (!valid.ok) return { ok: false, errors: valid.errors };
   const doc = valid.document;
   const report = checkDocument(doc);
-  if (!report.ok) return { ok: false, errors: report.findings.map((f) => `${f.where}: ${f.check}: ${f.detail}`), report };
+  // A deck or flyer is drawn by Codesign's layouts, which check their own fit. The old slide boxes do not describe that page.
+  const boxChecks = ['overlap', 'overflow', 'outside'];
+  const blocking = report.findings.filter((f) => !NON_BLOCKING.includes(f.check) && !((doc.kind === 'deck' || doc.kind === 'poster') && boxChecks.includes(f.check)));
+  if (blocking.length) return { ok: false, errors: blocking.map((f) => `${f.where}: ${f.check}: ${f.detail}`), report };
   const pictureErrors: string[] = [];
   const pictures = new Map<string, PictureInfo>();
   for (const page of doc.pages ?? [])
@@ -156,14 +173,14 @@ export async function createDocument(input: unknown, folder: string, name: strin
       else pictures.set(block.path, loaded);
     }
   if (pictureErrors.length) return { ok: false, errors: pictureErrors, report };
-  const { kind, bytes: first } = await encode(doc, pictures);
+  const { kind, bytes: first, notes } = await encode(doc, pictures, undefined, deckDrawer);
   // A report's contents list depends on how many pages it draws, so it is decided from the render.
   const bytes = kind === 'docx' && wantsContents(doc) ? await withContentsNumbers(doc, pictures, first) : first;
   await mkdir(folder, { recursive: true });
   const file = await freshPath(folder, safeName(name), kind);
   await writeFile(file, bytes, { flag: 'wx' });
   await writeFile(sidecarPath(file, 'model'), JSON.stringify(doc, null, 2), { flag: 'wx' });
-  return { ok: true, path: file, kind, report, pictureErrors: [] };
+  return { ok: true, path: file, kind, report, pictureErrors: [], notes };
 }
 
 /**

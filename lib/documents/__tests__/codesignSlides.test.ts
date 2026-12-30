@@ -1,0 +1,62 @@
+import { describe, expect, it } from 'vitest';
+import { readFile } from 'node:fs/promises';
+import unzipper from 'unzipper';
+import { mkdtemp } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { codesignSlides } from '../codesignSlides';
+import { createDocument } from '../index';
+import type { DocumentModel } from '../model';
+import { findSoffice } from '../render';
+
+/** Invented deck: a cover, a table, a chart with a takeaway, a figure, a list and a quote. */
+const deck: DocumentModel = { kind: 'deck', title: 'Garden plan (invented)', theme: 'plain', pages: [
+  { title: 'Garden plan (invented)', blocks: [{ type: 'text', text: 'An invented plan for a shared garden' }] },
+  { title: 'Costs', blocks: [{ type: 'table', header: ['Item', 'Cost'], rows: [['Raised beds', '$7,200'], ['Water tank', '$2,400']] }] },
+  { title: 'Cost by item', blocks: [{ type: 'chart', kind: 'bar', categories: ['Beds', 'Tank'], series: [{ name: 'Cost', values: [7200, 2400] }] }, { type: 'text', text: 'Beds cost most.' }] },
+  { title: 'First year', blocks: [{ type: 'stat', value: '$12,400', label: 'Total first year' }, { type: 'text', text: 'Invented figure for the plan.' }] },
+  { title: 'Next steps', blocks: [{ type: 'bullets', items: ['Confirm the site', 'Order the tank'] }] },
+  { title: 'Words', blocks: [{ type: 'quote', text: 'Invented words of praise.', by: 'Invented Person' }] },
+] };
+
+const flyer: DocumentModel = { kind: 'poster', title: 'Open day (invented)', theme: 'plain', pages: [
+  { title: 'Open day (invented)', blocks: [{ type: 'text', text: 'Free entry at the invented community hall, Saturday 14 February.' }, { type: 'bullets', items: ['Tours at 10', 'Seedlings at noon'] }] },
+] };
+
+async function slideXml(file: Buffer): Promise<string> {
+  const zip = await unzipper.Open.buffer(file);
+  const slides = zip.files.filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f.path));
+  const parts = await Promise.all(slides.map((f) => f.buffer()));
+  return parts.map((b) => b.toString('utf8')).join('\n');
+}
+
+describe('a deck and a flyer drawn with Codesign layouts', () => {
+  it('draws each page with a layout and exports an editable PowerPoint file', async () => {
+    const r = await codesignSlides(deck, new Map());
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const xml = await slideXml(r.bytes);
+    // The words are text in the slides, not pictures: they can be edited in PowerPoint.
+    expect(xml).toContain('Raised beds');
+    expect(xml).toContain('$12,400');
+    expect(xml).toContain('Confirm the site');
+    expect(xml).toContain('Invented words of praise.');
+  }, 240_000);
+
+  it('draws a flyer as one poster board with its words as text', async () => {
+    const r = await codesignSlides(flyer, new Map());
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const xml = await slideXml(r.bytes);
+    expect(xml).toContain('Tours at 10');
+  }, 240_000);
+
+  it('is the file make_document writes for a deck when Codesign can draw it', async () => {
+    if (!(await findSoffice())) return;
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'deck-codesign-'));
+    const made = await createDocument(deck, dir, 'deck');
+    expect(made.ok).toBe(true);
+    const xml = await slideXml(await readFile(made.path!));
+    expect(xml).toContain('Raised beds');
+  }, 240_000);
+});

@@ -77,7 +77,8 @@ describe('composition: tables fill their space', () => {
   it('gives a short deck table rows of at least 0.6 in and text at the box size', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'table-fill-'));
     const page: Page = { title: 'Plan', blocks: [{ type: 'table', header: ['Crop', 'Beds'], rows: [['Tomatoes', 4], ['Beans', 3], ['Kale', 2], ['Herbs', 3]] }] };
-    const r = await createDocument({ kind: 'deck', title: 'Plan', theme: 'plain', pages: [page] }, dir, 'table-fill');
+    // The slide writer's own geometry is tested here; decks drawn with Codesign layouts are tested in codesignSlides.test.ts.
+    const r = await createDocument({ kind: 'deck', title: 'Plan', theme: 'plain', pages: [page] }, dir, 'table-fill', 'slides');
     const zip = await unzipper.Open.buffer(await readFile(r.path!));
     const xml = (await zip.files.find((f) => f.path === 'ppt/slides/slide1.xml')!.buffer()).toString('utf8');
     const heights = [...xml.matchAll(/<a:tr h="(\d+)"/g)].map((m) => Number(m[1]) / 914400);
@@ -91,7 +92,7 @@ describe('composition: points and timelines', () => {
   it('gives each point its own words and number, not the whole list', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'points-'));
     const doc: DocumentModel = { kind: 'deck', title: 'Four asks', theme: 'plain', pages: [{ title: 'Four asks', blocks: [{ type: 'bullets', items: ['Ask one', 'Ask two', 'Ask three'] }] }] };
-    const r = await createDocument(doc, dir, 'points');
+    const r = await createDocument(doc, dir, 'points', 'slides');
     const zip = await unzipper.Open.buffer(await readFile(r.path!));
     const xml = (await zip.files.find((f) => f.path === 'ppt/slides/slide1.xml')!.buffer()).toString('utf8');
     // Each point is drawn once: its own text appears, and the list's other items are not repeated in its box.
@@ -102,7 +103,7 @@ describe('composition: points and timelines', () => {
   it('draws timeline items as their own text, not as the parent list', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'timeline-'));
     const page: Page = { title: 'Plan', layout: 'timeline', blocks: [{ type: 'bullets', items: ['Survey', 'Build', 'Open'] }] };
-    const r = await createDocument({ kind: 'deck', title: 'Plan', theme: 'plain', pages: [page] }, dir, 'timeline');
+    const r = await createDocument({ kind: 'deck', title: 'Plan', theme: 'plain', pages: [page] }, dir, 'timeline', 'slides');
     const zip = await unzipper.Open.buffer(await readFile(r.path!));
     const xml = (await zip.files.find((f) => f.path === 'ppt/slides/slide1.xml')!.buffer()).toString('utf8');
     expect(xml.match(/Build/g)?.length ?? 0).toBe(1);
@@ -122,7 +123,7 @@ describe('composition: charts and tables', () => {
   it('draws a one-series chart in one colour, with no varied colours and light gridlines', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'chart-colour-'));
     const doc: DocumentModel = { kind: 'deck', title: 'Spend', theme: 'plain', pages: [{ title: 'Spend rises', blocks: [{ type: 'chart', kind: 'bar', categories: ['Q1', 'Q2', 'Q3', 'Q4'], series: [{ name: 'Spend', values: [3000, 4200, 3600, 1600] }] }] }] };
-    const r = await createDocument(doc, dir, 'chart');
+    const r = await createDocument(doc, dir, 'chart', 'slides');
     expect(r.ok).toBe(true);
     const zip = await unzipper.Open.buffer(await readFile(r.path!));
     const chart = await zip.files.find((f) => f.path === 'ppt/charts/chart1.xml')!.buffer();

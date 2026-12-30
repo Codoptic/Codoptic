@@ -223,7 +223,8 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     // The count is the one drawn in the look, so the reply never says more pages than the file has.
     const drawnSentence = seen.drawn > 0 ? `${path.basename(result.path)} with ${seen.drawn} ${seen.drawn === 1 ? 'page' : 'pages'}` : path.basename(result.path);
     const toCheck = model.checks?.length ? ` Check these: ${[...new Set(model.checks)].join('; ')}.` : '';
-    return { text: `Made ${drawnSentence}. Checks passed.${formulas}${advice}${toCheck} ${seen.text}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files };
+    const drawnNotes = result.notes?.length ? ` ${result.notes.join(' ')}` : '';
+    return { text: `Made ${drawnSentence}. Checks passed.${formulas}${advice}${toCheck}${drawnNotes} ${seen.text}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files };
   }
 
   if (action === 'change') {
