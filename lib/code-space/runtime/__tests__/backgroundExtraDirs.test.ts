@@ -10,7 +10,7 @@ describe('a background run_command gets the same folders and protections as a fo
   const extra = path.join(os.tmpdir(), 'codoptic-extra-dir-test');
 
   function build(autonomy: string) {
-    const runStreaming = vi.fn(() => new Promise(() => {}));
+    const runStreaming = vi.fn((..._args: unknown[]) => new Promise<never>(() => {}));
     const ctx = {
       root: process.cwd(),
       runId: undefined,
