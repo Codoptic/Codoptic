@@ -15,12 +15,19 @@ interface PreviewStep {
   files: string[];
 }
 
+/** A file the steps name, taken as an input: its plain name is what /command asks for, and its example is what it stands for. */
+interface PreviewInput {
+  name: string;
+  example: string;
+}
+
 const BUTTON = 'inline-flex min-h-11 items-center rounded-lg border border-ink-600 px-3 text-[13px] font-medium text-ink-100 hover:bg-ink-800 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent';
 const SMALL = 'inline-flex min-h-11 min-w-11 items-center justify-center rounded-md px-2 text-[14px] text-ink-300 hover:text-ink-100 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent';
 const FIELD = 'min-h-11 w-full min-w-0 rounded-md border border-ink-600 bg-ink-950 px-2 font-mono text-[13px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent';
 
 export function SaveWorkflowPreview({ projectRoot, runId, onDone }: { projectRoot: string; runId: string; onDone?: (name: string) => void }) {
   const [steps, setSteps] = useState<PreviewStep[] | null>(null);
+  const [inputs, setInputs] = useState<PreviewInput[]>([]);
   const [name, setName] = useState('');
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -28,11 +35,12 @@ export function SaveWorkflowPreview({ projectRoot, runId, onDone }: { projectRoo
   useEffect(() => {
     let cancelled = false;
     fetch(`/api/code-space/workflow-save?projectRoot=${encodeURIComponent(projectRoot)}&runId=${encodeURIComponent(runId)}`)
-      .then((response) => response.json() as Promise<{ ok: boolean; reason?: string; suggestedName?: string; steps?: PreviewStep[] }>)
+      .then((response) => response.json() as Promise<{ ok: boolean; reason?: string; suggestedName?: string; steps?: PreviewStep[]; inputs?: PreviewInput[] }>)
       .then((body) => {
         if (cancelled) return;
         if (body.ok && body.steps) {
           setSteps(body.steps);
+          setInputs(body.inputs ?? []);
           setName(body.suggestedName ?? '');
         } else setMessage({ tone: 'error', text: body.reason ?? 'The steps of this run could not be shown.' });
       })
@@ -54,6 +62,7 @@ export function SaveWorkflowPreview({ projectRoot, runId, onDone }: { projectRoo
     setSteps(next);
   };
   const rename = (index: number, id: string) => setSteps(steps.map((step, at) => (at === index ? { ...step, id } : step)));
+  const changeInput = (index: number, change: Partial<PreviewInput>) => setInputs(inputs.map((item, at) => (at === index ? { ...item, ...change } : item)));
 
   const save = async () => {
     setSaving(true);
@@ -61,7 +70,7 @@ export function SaveWorkflowPreview({ projectRoot, runId, onDone }: { projectRoo
     const response = await fetch('/api/code-space/workflow-save', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ projectRoot, runId, name, description: '', steps }),
+      body: JSON.stringify({ projectRoot, runId, name, description: '', steps, inputs }),
     }).catch(() => null);
     setSaving(false);
     const body = (await response?.json().catch(() => null)) as { ok?: boolean; reason?: string; message?: string } | null;
@@ -75,6 +84,19 @@ export function SaveWorkflowPreview({ projectRoot, runId, onDone }: { projectRoo
     <section aria-label="Save as a workflow" className="rounded-lg border border-ink-700 bg-ink-900 px-3 py-3 text-[13px] leading-5 text-ink-100">
       <label className="block text-ink-300" htmlFor={`wf-name-${runId}`}>Name for /command</label>
       <input id={`wf-name-${runId}`} value={name} onChange={(event) => setName(event.target.value)} className={`${FIELD} mt-1`} spellCheck={false} />
+      {inputs.length > 0 && (
+        <div className="mt-3">
+          <p className="text-ink-300">Inputs: each runs with the file given after its name, for example {inputs[0]!.name}=other/file.ts</p>
+          <ul className="mt-1 space-y-2">
+            {inputs.map((item, index) => (
+              <li key={index} className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-2">
+                <input aria-label={`Input name for ${item.example}`} value={item.name} onChange={(event) => changeInput(index, { name: event.target.value })} className={FIELD} spellCheck={false} />
+                <input aria-label={`Example file for ${item.name}`} value={item.example} onChange={(event) => changeInput(index, { example: event.target.value })} className={FIELD} spellCheck={false} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <p className="mt-3 text-ink-300">Steps, in the order they run:</p>
       <ol className="mt-1 space-y-2">
         {steps.map((step, index) => (

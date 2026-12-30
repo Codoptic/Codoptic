@@ -14,6 +14,8 @@ const Body = z.object({
   name: z.string().min(1).max(80),
   description: z.string().max(400).default(''),
   steps: z.array(z.object({ id: z.string().max(80), does: z.string().max(8_000), mode: z.enum(['read', 'write']), files: z.array(z.string().max(300)).max(50) })).max(50),
+  /** File names the steps name, as inputs: the name a person gives it, and the file it stands for. */
+  inputs: z.array(z.object({ name: z.string().max(40), example: z.string().max(300) })).max(8).default([]),
 });
 
 async function folderOf(projectRoot: string): Promise<string | null> {
@@ -41,7 +43,7 @@ export async function POST(req: Request) {
   if (!parsed.success) return Response.json({ ok: false, reason: 'The save request was not understood.' }, { status: 400 });
   const root = await folderOf(parsed.data.projectRoot);
   if (!root) return Response.json({ ok: false, reason: 'That project folder does not exist on this Mac.' }, { status: 400 });
-  const built = workflowTextFromPreview({ name: parsed.data.name, description: parsed.data.description || `Saved from a run of a helper task.`, steps: parsed.data.steps });
+  const built = workflowTextFromPreview({ name: parsed.data.name, description: parsed.data.description || `Saved from a run of a helper task.`, steps: parsed.data.steps, inputs: parsed.data.inputs });
   if (built.problems.length) return Response.json({ ok: false, reason: built.problems.join('; ') }, { status: 400 });
   const saved = await writeWorkflowKeepingTrust(root, () => saveWorkflowFile(root, parsed.data.name, built.text));
   if (!saved.ok) return Response.json({ ok: false, reason: saved.reason }, { status: 409 });
