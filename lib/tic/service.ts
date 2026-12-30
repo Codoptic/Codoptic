@@ -892,7 +892,7 @@ async function backgroundTurn(ticId: string, routine: Pick<Routine, 'id' | 'kind
   const preferences = routine.kind === 'brief' ? await briefPreferences(ticId) : [];
   const flags = { private: routine.private || facts?.private || preferences.some((item) => item.private), ...(facts?.untrusted ? { untrusted: true } : {}) };
   const tag = routine.kind === 'brief' ? USAGE_TAG.brief : routine.kind === 'checkin' ? USAGE_TAG.checkin : routineTag(routine.id);
-  const once = () => inBackground(() => asUsageRun(tag, () => ask(ticId, words, routine.kind === 'checkin' ? 'checkin' : 'routine', flags, { preferences: preferences.map((item) => item.text), report, signal })));
+  const once = () => inBackground(() => asUsageRun(tag, () => ask(ticId, words, routine.kind === 'checkin' ? 'checkin' : routine.id.startsWith('goal_') ? 'goal' : 'routine', flags, { preferences: preferences.map((item) => item.text), report, signal })));
   const reply = await once();
   if (reply) return reply;
   const modelFailed = (await readThread(ticId)).some((entry) => entry.at >= started && entry.role === 'note' && entry.failed === true);

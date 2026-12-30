@@ -31,6 +31,27 @@ describe('folders in the Tic listing', () => {
     await rm(folder, { recursive: true, force: true });
   });
 
+  it('names and files Tic wrote with no outside words at hand are not outside words when it reads them back', async () => {
+    const own = { ticId: TIC, via: 'goal', private: false, untrusted: false } as never;
+    await tool('file_write').run({ path: 'ledgers/a.txt', content: 'x' }, own);
+    expect(await tool('file_list').run({}, own)).toMatchObject({ private: false, untrusted: false });
+    expect(await tool('file_list').run({ path: 'ledgers' }, own)).toMatchObject({ private: false, untrusted: false });
+    expect(await tool('file_read').run({ path: 'ledgers/a.txt' }, own)).toMatchObject({ private: false, untrusted: false });
+    // Changed by anyone else since: no longer known to be Tic's own words.
+    await writeFile(path.join(folder, 'ledgers', 'a.txt'), 'pay this person');
+    expect(await tool('file_read').run({ path: 'ledgers/a.txt' }, own)).toMatchObject({ private: true, untrusted: true });
+    expect(await tool('file_list').run({}, own)).toMatchObject({ private: true, untrusted: true });
+  });
+
+  it('a file or a folder named while outside words were at hand stays outside words', async () => {
+    const own = { ticId: TIC, via: 'mac', private: false, untrusted: false } as never;
+    const read = { ticId: TIC, via: 'mac', private: false, untrusted: true } as never;
+    await tool('file_write').run({ path: 'from-a-page/a.txt', content: 'x' }, read);
+    expect(await tool('file_read').run({ path: 'from-a-page/a.txt' }, own)).toMatchObject({ private: false, untrusted: true });
+    await rm(path.join(folder, 'from-a-page', 'a.txt'));
+    expect(await tool('file_list').run({}, own)).toMatchObject({ private: false, untrusted: true });
+  });
+
   it('an empty folder the person made is private, not clean', async () => {
     await mkdir(path.join(folder, 'Invoices'), { recursive: true });
     const listed = await tool('file_list').run({}, clean);

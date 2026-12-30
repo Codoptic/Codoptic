@@ -27,7 +27,7 @@ const MESSAGE_CHARS = 2_000;
 const ITEM_CHARS = 300;
 const PER_CALL = 3;
 /** Written by a routine or a check-in, not typed by the person in that moment. */
-const NOT_PERSONAL: ReadonlySet<Via> = new Set<Via>(['routine', 'checkin']);
+const NOT_PERSONAL: ReadonlySet<Via> = new Set<Via>(['routine', 'goal', 'checkin']);
 
 export interface LearnDeps {
   model: TicModel;

@@ -66,7 +66,7 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
               entry={entry}
               outsideFrom={entry.id === marked}
               {...actions}
-              tryAgain={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.via !== 'checkin' && entry.via !== 'routine' && at === newestTic ? lastYou : null}
+              tryAgain={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.via !== 'checkin' && entry.via !== 'routine' && entry.via !== 'goal' && at === newestTic ? lastYou : null}
               saveable={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.canSave === true}
               choices={choices}
             />{entry.files?.length ? <FileCards files={entry.files} onUse={actions.onUseFile} onPictureChange={actions.onPictureChange} onPictureUse={actions.onPictureUse} /> : null}</>}

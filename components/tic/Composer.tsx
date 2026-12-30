@@ -99,7 +99,7 @@ export const Composer = forwardRef<RichInputHandle, ComposerProps>(function Comp
               enterKeyHint="send"
               label={`Message to ${name}`}
               testId="tic-editor"
-              placeholder={live ? (busy ? `Add to the queue for ${name}` : `Tell ${name} what you need`) : 'Waiting for your Mac'}
+              placeholder={live ? (busy ? 'Queue a message' : `Tell ${name} what you need`) : 'Waiting for your Mac'}
               disabled={!live}
               className="max-h-40 min-h-11 w-full overflow-y-auto py-2.5 text-base leading-6 text-ink-100 sm:text-[15px]"
             />

@@ -100,7 +100,7 @@ export async function lapseApprovals(ticId: string, now = Date.now()): Promise<A
 async function request(ticId: string, tool: TicTool, call: ToolCall, action: ToolAction, why: string, canRemember: boolean, via: Via, deps: TicDeps): Promise<void> {
   const now = deps.now?.() ?? Date.now();
   const digest = actionDigest(tool.spec.name, call.input);
-  const away = via === 'routine' || via === 'checkin';
+  const away = via === 'routine' || via === 'goal' || via === 'checkin';
   const to = call.input.to;
   const recipients = Array.isArray(to) && to.length > 1 && to.every((item) => typeof item === 'string') ? (to as string[]) : undefined;
   const detail = await tool.detail?.(call.input).catch(() => undefined);
@@ -175,7 +175,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
   /** Something was put to the person for a yes during this turn. */
   let askedYes = false;
   // A turn the person started must end with words; a routine or a hand-off from another Tic is left as it is.
-  const personStarted = via !== 'routine' && via !== 'checkin' && via !== 'tic';
+  const personStarted = via !== 'routine' && via !== 'goal' && via !== 'checkin' && via !== 'tic';
   /** Choices offered before the question was written: they go on the next words. */
   let held: Choices | undefined;
   /** The same tool failure in a row, counted over this turn. */

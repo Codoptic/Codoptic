@@ -134,14 +134,17 @@ const liveCode: CodePort = {
  * True when every entry is Tic's own: each folder was created by Tic (its mark matches this very folder), each file is a clean
  * file Tic wrote, at any depth, up to a bound. Over the bound it is not known, so private.
  */
-async function allCleanTicFiles(ticId: string, dir: string, entries: Dirent[]): Promise<boolean> {
+async function allCleanTicFiles(ticId: string, dir: string, entries: Dirent[]): Promise<{ clean: boolean; outside: boolean }> {
   const MAX_FILES = 500;
   let seen = 0;
+  let outside = false;
   const walk = async (folderPath: string, items: Dirent[]): Promise<boolean> => {
     for (const item of items) {
       const full = path.join(folderPath, item.name);
       if (item.isDirectory()) {
-        if (!(await madeFolderMark(ticId, full))) return false;
+        const mark = await madeFolderMark(ticId, full);
+        if (!mark) return false;
+        if (mark.outside) outside = true;
         const inside = await readdir(full, { withFileTypes: true }).catch(() => null);
         if (!inside) return false;
         if (!(await walk(full, inside))) return false;
@@ -150,13 +153,16 @@ async function allCleanTicFiles(ticId: string, dir: string, entries: Dirent[]): 
         if (seen > MAX_FILES) return false;
         const mark = await madeFileMark(ticId, full);
         if (!mark || mark.private) return false;
+        if (mark.outside) outside = true;
       } else {
         return false;
       }
     }
     return true;
   };
-  return walk(dir, entries);
+  const clean = await walk(dir, entries);
+  // Names Tic chose itself, with no outside words at hand, are not outside words: reading them back must not make a goal stop to ask.
+  return { clean, outside: outside || !clean };
 }
 
 export function ticFilesFolder(folder?: string): string {
@@ -208,7 +214,7 @@ export async function locate(root: string, input: unknown, allowRoot = false): P
  * Creates a folder inside Tic's folder. The folders it creates are recorded as Tic's own, unless the conversation is private,
  * so a later listing can tell them from folders the person made.
  */
-export async function ensureTicFolder(ticId: string | undefined, root: string, dir: string, isPrivate: boolean): Promise<void> {
+export async function ensureTicFolder(ticId: string | undefined, root: string, dir: string, isPrivate: boolean, outside = true): Promise<void> {
   const missing: string[] = [];
   let current = path.resolve(dir);
   const top = path.resolve(root);
@@ -217,7 +223,7 @@ export async function ensureTicFolder(ticId: string | undefined, root: string, d
     current = path.dirname(current);
   }
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  if (ticId && !isPrivate) for (const created of missing) await markMadeFolder(ticId, created);
+  if (ticId && !isPrivate) for (const created of missing) await markMadeFolder(ticId, created, outside);
 }
 
 /** Keeps the old copy of a file under .versions before it is replaced or deleted. Returns where the copy went. */
@@ -314,9 +320,9 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
       if (existing && !existing.isFile()) return failed('That name is a folder, so Tic cannot write it.');
       let kept: string | null = null;
       if (existing) kept = await keepVersion(folder, parts, full, context?.ticId, context?.private === true);
-      await ensureTicFolder(context?.ticId, folder, path.dirname(full), context?.private === true);
+      await ensureTicFolder(context?.ticId, folder, path.dirname(full), context?.private === true, context?.untrusted !== false);
       await writeFileAtomic(full, input.content, 0o600);
-      if (context?.ticId) await markMadeFile(context.ticId, full, { private: context.private === true });
+      if (context?.ticId) await markMadeFile(context.ticId, full, { private: context.private === true, outside: context.untrusted !== false });
       return { text: `Saved ${parts.join('/')}.${kept ? ` The old copy is kept at ${kept}.` : ''}` };
     } catch (error) {
       return problem(error);
@@ -335,7 +341,7 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
       const cut = body.length > TEXT_MAX_CHARS ? `\n\n[Cut at ${TEXT_MAX_CHARS} characters.]` : '';
       // A file Tic wrote keeps the mark of the conversation it was written in; any other file is the person's own: private.
       const mark = context?.ticId ? await madeFileMark(context.ticId, where.value.full) : null;
-      return { text: `${body.slice(0, TEXT_MAX_CHARS)}${cut}`, private: mark ? mark.private : true, untrusted: true };
+      return { text: `${body.slice(0, TEXT_MAX_CHARS)}${cut}`, private: mark ? mark.private : true, untrusted: mark ? mark.outside : true };
     } catch (error) {
       return problem(error);
     }
@@ -376,8 +382,8 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
           // The names are the person's own unless every one is a file Tic wrote in a conversation that was not private.
           // A folder counts as Tic's own only when every file inside it, at any depth, has a clean mark.
           // Without a conversation id the names cannot be shown as clean, so the listing is private.
-          const clean = context?.ticId ? await allCleanTicFiles(context.ticId, dir, entries) : false;
-          return { text: `${lines.join('\n')}${more}`, private: clean ? false : true, untrusted: true };
+          const names = context?.ticId ? await allCleanTicFiles(context.ticId, dir, entries) : { clean: false, outside: true };
+          return { text: `${lines.join('\n')}${more}`, private: !names.clean, untrusted: names.outside };
         } catch (error) {
           return problem(error);
         }

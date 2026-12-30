@@ -129,7 +129,7 @@ export function imageTools(deps: ImageToolDeps = {}): TicTool[] {
       const imagesDir = path.join(folder, 'images');
       const existed = existsSync(imagesDir);
       await mkdir(imagesDir, { recursive: true, mode: 0o700 });
-      if (!existed && !privateChat) await markMadeFolder(context.ticId, imagesDir);
+      if (!existed && !privateChat) await markMadeFolder(context.ticId, imagesDir, context.untrusted !== false);
       const files: TicFile[] = [];
       for (const [index, output] of job.outputs.entries()) {
         const bytes = new Uint8Array(await readFile(output.file));
@@ -138,7 +138,7 @@ export function imageTools(deps: ImageToolDeps = {}): TicTool[] {
         const rel = path.posix.join('images', `${job.id}-${index + 1}.${EXTENSION[type]}`);
         await writeFile(path.join(folder, rel), bytes, { mode: 0o600 });
         // A picture Tic made keeps the mark of the conversation it was made in (its prompt may hold private words).
-        await markMadeFile(context.ticId, path.join(folder, rel), { private: privateChat });
+        await markMadeFile(context.ticId, path.join(folder, rel), { private: privateChat, outside: context.untrusted !== false });
         saved.push(rel);
         files.push({ path: rel, mime: MIME[type], name: path.posix.basename(rel), size: bytes.length, job: job.id });
       }

@@ -66,7 +66,7 @@ describe('Tic picture tool', () => {
     const fetchMock = vi.fn(async (..._args: unknown[]) => new Response(JSON.stringify({ data: [{ b64_json: JPEG.toString('base64') }] }), { status: 200, headers: { 'content-type': 'application/json' } }));
     const outcome = await tool(fetchMock as unknown as typeof fetch).run({ prompt: 'a fox' }, ctx({ private: true }));
     const rel = outcome.files![0]!.path;
-    expect(await madeFileMark('t1', path.join(folder, rel))).toEqual({ private: true });
+    expect(await madeFileMark('t1', path.join(folder, rel))).toEqual({ private: true, outside: true });
   });
 
   it('asks for a paid picture with the model and an unknown cost shown', async () => {

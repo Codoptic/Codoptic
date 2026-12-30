@@ -20,7 +20,7 @@ export interface TicProfile {
 }
 
 /** Where a message came from, or what woke Tic. 'tic' is a task another Tic of the person's handed over: its words are that Tic's, never the person's. */
-export type Via = 'phone' | 'mac' | 'telegram' | 'slack' | 'whatsapp' | 'email' | 'routine' | 'checkin' | 'tic';
+export type Via = 'phone' | 'mac' | 'telegram' | 'slack' | 'whatsapp' | 'email' | 'routine' | 'goal' | 'checkin' | 'tic';
 
 /** Where a handed-over task came from, and the Tics it has passed through (the first is where it began). */
 export interface HandedFrom {
@@ -247,9 +247,10 @@ export interface HandOut {
 
 export interface TicState {
   /** Files Tic wrote, by path: the mark of the conversation each was written in, and a hash of it as written (no hash: unknown, so private). */
-  madeFiles?: Record<string, { private: boolean; hash?: string }>;
+  /** `outside: false` says no outside words were in that conversation; left out (an older record), the file is taken to hold some. */
+  madeFiles?: Record<string, { private: boolean; outside?: boolean; hash?: string }>;
   /** Folders Tic created in a conversation that was not private: inode and birth time, to tell them from a folder made again. */
-  madeFolders?: Record<string, { ino: number; birth: number }>;
+  madeFolders?: Record<string, { ino: number; birth: number; outside?: boolean }>;
   memory: MemoryItem[];
   tasks: Task[];
   rules: StandingRule[];
