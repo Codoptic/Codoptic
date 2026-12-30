@@ -4,6 +4,7 @@ import { call, scripted, turn, useStateDir } from './adversary-harness';
 import { learnFrom, type LearnDeps } from '../learn';
 import { currentUndo, offerReplaced } from '../memoryUndo';
 import { performTicAction } from '../api';
+import { coreTools } from '../tools/core';
 import { appendEntry, firstTic, readState, updateState } from '../store';
 import type { MemoryItem } from '../types';
 
@@ -88,24 +89,53 @@ describe('a newer fact about the same thing replaces the older one', () => {
     expect(active((await readState(id)).memory)).toEqual(['The dentist is on Tuesday', 'The dentist is on Thursday']);
   });
 
-  it('never replaces a fact the person typed', async () => {
-    const id = await setup();
-    await updateState(id, (state) => { state.memory.push({ id: 'm_typed', text: 'The dentist is on Tuesday', at: 1, origin: 'tic', typed: true }); });
-    await appendEntry(id, { role: 'you', text: 'The dentist moved to Thursday.', via: 'mac' });
+  it('corrects a fact the person typed or kept, because the correction is in their own words too', async () => {
+    for (const extra of [{ origin: 'tic', typed: true }, { origin: 'you' }] as const) {
+      const id = await setup();
+      await updateState(id, (state) => { state.memory = [{ id: 'm_own', text: 'The dentist is on Tuesday', at: 1, ...extra }]; });
+      await appendEntry(id, { role: 'you', text: 'The dentist moved to Thursday.', via: 'mac' });
 
-    await learnFrom(id, deps(scripted([learnedTurn(['The dentist is on Thursday'], [{ item: 'The dentist is on Thursday', id: 'm_typed' }])]).model));
+      await learnFrom(id, deps(scripted([learnedTurn(['The dentist is on Thursday'], [{ item: 'The dentist is on Thursday', id: 'm_own' }])]).model));
 
-    expect(active((await readState(id)).memory)).toEqual(['The dentist is on Tuesday', 'The dentist is on Thursday']);
+      expect(active((await readState(id)).memory)).toEqual(['The dentist is on Thursday']);
+      expect(currentUndo(id)?.label).toContain('Replaced “The dentist is on Tuesday”');
+    }
   });
 
-  it('never replaces a fact the person kept or changed', async () => {
+  it('leaves a fact of the person’s own alone when the new one is about something else', async () => {
     const id = await setup();
-    await updateState(id, (state) => { state.memory.push({ id: 'm_kept', text: 'The dentist is on Tuesday', at: 1, origin: 'you' }); });
+    await updateState(id, (state) => { state.memory = [{ id: 'm_own', text: 'My sister lives in Perth', at: 1, origin: 'you' }]; });
     await appendEntry(id, { role: 'you', text: 'The dentist moved to Thursday.', via: 'mac' });
 
-    await learnFrom(id, deps(scripted([learnedTurn(['The dentist is on Thursday'], [{ item: 'The dentist is on Thursday', id: 'm_kept' }])]).model));
+    await learnFrom(id, deps(scripted([learnedTurn(['The dentist is on Thursday'], [{ item: 'The dentist is on Thursday', id: 'm_own' }])]).model));
 
+    expect(active((await readState(id)).memory)).toEqual(['My sister lives in Perth', 'The dentist is on Thursday']);
+  });
+
+  it('can be put back long after the Undo has gone, and then the newer fact is the history', async () => {
+    const id = await setup();
+    await updateState(id, (state) => { state.memory = [{ id: 'm_old', text: 'The dentist is on Tuesday', at: 1, origin: 'tic', replacedBy: 'm_new' }, { id: 'm_new', text: 'The dentist is on Thursday', at: 2, origin: 'tic' }]; });
+
+    expect(await performTicAction({ do: 'memory.restore', tic: id, id: 'm_old' }, 'mac')).toMatchObject({ ok: true });
+
+    const { memory } = await readState(id);
+    expect(active(memory)).toEqual(['The dentist is on Tuesday']);
+    expect(memory.find((item) => item.id === 'm_new')?.replacedBy).toBe('m_old');
+  });
+
+  it('is replaced when Tic is asked to remember the correction, but never on outside words', async () => {
+    const remember = coreTools().find((tool) => tool.spec.name === 'remember')!;
+    const id = await setup();
+    const fresh = () => updateState(id, (state) => { state.memory = [{ id: 'm_old', text: 'The dentist is on Tuesday', at: 1, origin: 'tic', typed: true }]; });
+    const input = { text: 'The dentist is on Thursday', replaces: 'the dentist is on tuesday' };
+
+    await fresh();
+    await remember.run(input, { ticId: id, via: 'mac', untrusted: true });
     expect(active((await readState(id)).memory)).toEqual(['The dentist is on Tuesday', 'The dentist is on Thursday']);
+
+    await fresh();
+    expect((await remember.run(input, { ticId: id, via: 'mac' })).text).toContain('takes the place of');
+    expect(active((await readState(id)).memory)).toEqual(['The dentist is on Thursday']);
   });
 
   it('keeps a private fact private: a private fact replaces only a private one', async () => {

@@ -29,7 +29,7 @@ export function MemoryPanel({ tic, memory, live, act, onExport }: { tic: TicProf
 
 /** Where the memory came from, in the person's words. What Tic read elsewhere waits for a Keep. */
 function originWords(item: MemoryItem): string {
-  if (item.replacedBy) return 'Replaced · kept as history, not used';
+  if (item.replacedBy) return 'Replaced · not used';
   if (item.origin === 'you') return 'Confirmed · You told Tic';
   if (item.origin === 'outside') return 'Tic read this in words someone else wrote';
   const noted = item.private ? 'Tic noted this from your mail, messages or files' : 'Tic noted this from a conversation';
@@ -65,6 +65,14 @@ function MemoryRow({ tic, item, newer, live, act }: { tic: TicProfile; item: Mem
     if (!reply.ok) setProblem(reply.error);
   };
 
+  // An older fact is put back in use; the one that took its place becomes the history.
+  const restore = async () => {
+    setBusy(true);
+    const reply = await act({ do: 'memory.restore', tic: tic.id, id: item.id });
+    setBusy(false);
+    if (!reply.ok) setProblem(reply.error);
+  };
+
   return (
     <li className={`rounded-2xl border border-ink-700 p-3.5 ${item.replacedBy ? 'opacity-70' : ''}`}>
       {editing ? (
@@ -86,7 +94,12 @@ function MemoryRow({ tic, item, newer, live, act }: { tic: TicProfile; item: Mem
               <span>{originWords(item)}</span>
               {item.private && <span className="inline-flex items-center gap-1"><Lock size={12} aria-hidden />Only read on this Mac</span>}
             </p>
-            {item.replacedBy && <p className="mt-1 text-[13px] leading-5 text-ink-400">{newer ? `Replaced: now “${newer.text}”` : 'Replaced by a newer fact'}</p>}
+            {item.replacedBy && (
+              <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                <p className="min-w-0 text-[13px] leading-5 text-ink-400">{newer ? `Now: “${newer.text}”` : 'A newer fact took its place'}</p>
+                <Button className="min-h-11" busy={busy} disabled={!live} aria-label={`Use again: ${item.text}`} onClick={() => void restore()}>Use again</Button>
+              </div>
+            )}
             {item.origin === 'outside' && !item.replacedBy && (
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[13px] leading-5 text-ink-300">Tic ignores it until you keep it.</span>

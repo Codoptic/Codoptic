@@ -14,8 +14,18 @@ const SMALL_WORDS: ReadonlySet<string> = new Set([
   'so', 'if', 'but', 'from', 'by', 'how', 'will', 'should', 'would', 'could', 'there', 'their', 'our', 'we',
 ]);
 
-/** The words that count when matching a fact to a message: three or more letters, without the small words. */
-export const wordsOf = (text: string): Set<string> => new Set(text.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length >= 3 && !SMALL_WORDS.has(word)));
+/**
+ * The words that count when matching a fact to a message, in any alphabet: three or more letters (one in scripts that write a word
+ * in a sign or two), without the small words and without a plural or possessive s, so "dentists" finds "dentist".
+ */
+export const wordsOf = (text: string): Set<string> => new Set(
+  (text.toLowerCase().match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[\p{L}\p{N}\p{M}]+/gu) ?? [])
+    .filter((word) => (word.length >= 3 || /[^\p{Script=Latin}\p{N}]/u.test(word)) && !SMALL_WORDS.has(word))
+    .map((word) => (/^[a-z]{4,}s$/.test(word) && !word.endsWith('ss') ? word.slice(0, -1) : word)),
+);
+
+/** A word found in no more facts than this tells which fact a message is about: "dentist" does, "report" may not. */
+const RARE = 3;
 
 /** Characters one fact takes in the prompt: its line, a dash, a space and a line break. */
 const lineSize = (item: MemoryItem) => item.text.length + 3;
@@ -30,11 +40,14 @@ export interface PickedMemory {
 /** Ranks memory for one message and keeps what fits in the budget. */
 export function pickMemory(items: readonly MemoryItem[], message: string, budget = MEMORY_CHARS): PickedMemory {
   const asked = wordsOf(message);
-  const ranked = items.map((item) => {
-    const shared = [...wordsOf(item.text)].filter((word) => asked.has(word)).length;
+  const facts = items.map((item) => ({ item, shared: [...wordsOf(item.text)].filter((word) => asked.has(word)) }));
+  const spread = new Map<string, number>();
+  for (const { shared } of facts) for (const word of shared) spread.set(word, (spread.get(word) ?? 0) + 1);
+  const ranked = facts.map(({ item, shared }) => {
     const own = item.origin === 'you' || item.typed === true;
-    // Two shared words: the message is clearly about this fact. One: it is related. None: only the person's own facts go first.
-    const rank = shared >= 2 ? 0 : own ? 1 : shared >= 1 ? 2 : 3;
+    // Two shared words, or one that few facts have: the message is clearly about this fact. One common word: it is related.
+    const about = shared.length >= 2 || shared.some((word) => spread.get(word)! <= RARE);
+    const rank = about ? 0 : own ? 1 : shared.length ? 2 : 3;
     return { item, rank };
   });
   ranked.sort((a, b) => a.rank - b.rank || b.item.at - a.item.at);

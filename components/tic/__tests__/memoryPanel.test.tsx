@@ -37,6 +37,7 @@ describe('MemoryPanel', () => {
   });
 
   it('shows a replaced fact as history, with the newer fact it gave way to, and no Change or Keep', async () => {
+    const sent: unknown[] = [];
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -49,17 +50,19 @@ describe('MemoryPanel', () => {
             { id: 'm2', text: 'The dentist is on Thursday', at: 2, origin: 'tic' },
           ]}
           live
-          act={async () => ({ ok: true })}
+          act={async (action) => { sent.push(action); return { ok: true }; }}
           onExport={() => undefined}
         />,
       );
     });
     const rows = container.querySelectorAll('li');
-    expect(rows[0]!.textContent).toContain('Replaced · kept as history, not used');
-    expect(rows[0]!.textContent).toContain('Replaced: now “The dentist is on Thursday”');
+    expect(rows[0]!.textContent).toContain('Replaced · not used');
+    expect(rows[0]!.textContent).toContain('Now: “The dentist is on Thursday”');
     expect(rows[0]!.querySelector('[aria-label="Change: The dentist is on Tuesday"]')).toBeNull();
     expect(rows[0]!.querySelector('[aria-label="Keep: The dentist is on Tuesday"]')).toBeNull();
     expect(rows[0]!.querySelector('[aria-label="Forget: The dentist is on Tuesday"]')).not.toBeNull();
     expect(rows[1]!.textContent).not.toContain('Replaced');
+    await act(async () => { rows[0]!.querySelector<HTMLButtonElement>('[aria-label="Use again: The dentist is on Tuesday"]')!.click(); });
+    expect(sent).toEqual([{ do: 'memory.restore', tic: 'tic_1', id: 'm1' }]);
   });
 });

@@ -15,6 +15,7 @@ import { keptThread } from './conversations';
 import { inTurn, newId, patchEntry, readState, readThread, ticFolder, updateState } from './store';
 import type { Entry, LearnedFact, MemoryItem, Replacement, TicState, Via } from './types';
 import { shared } from './shared';
+import { wordsOf } from './memoryPick';
 
 /** How long after the last call before learning runs: a burst of messages is read once. */
 export const LEARN_DELAY_MS = 90_000;
@@ -230,7 +231,8 @@ function correctionsOf(raw: unknown): z.infer<typeof Replace>[] {
 
 /**
  * Marks the older facts that the new ones correct. The model names the older fact; code checks it. Only a fact the model was
- * shown, that Tic noted itself, that the person never wrote or kept, and that is as private as the new one, is replaced.
+ * shown, and that is as private as the new one, is replaced. What is learned comes from the person's own words, so it may correct a
+ * fact they typed or kept, but only when the two share a word that names the subject. The change is shown, and can be taken back.
  * Each older fact is replaced at most once.
  */
 function replaceOlder(state: TicState, added: MemoryItem[], corrections: z.infer<typeof Replace>[], items: string[], shown: ReadonlySet<string>, privateNow: boolean): Replacement[] {
@@ -241,7 +243,7 @@ function replaceOlder(state: TicState, added: MemoryItem[], corrections: z.infer
     const fresh = added.find((item) => norm(item.text) === wanted);
     const old = state.memory.find((item) => item.id === correction.id);
     if (!fresh || !old || taken.has(old.id)) continue;
-    const usable = shown.has(old.id) && !old.replacedBy && old.origin === 'tic' && old.typed !== true && Boolean(old.private) === privateNow && norm(old.text) !== norm(fresh.text);
+    const usable = shown.has(old.id) && !old.replacedBy && old.origin !== 'outside' && (old.origin === 'tic' && !old.typed || sameSubject(old.text, fresh.text)) && Boolean(old.private) === privateNow && norm(old.text) !== norm(fresh.text);
     if (!usable) continue;
     taken.add(old.id);
     old.replacedBy = fresh.id;
@@ -249,6 +251,9 @@ function replaceOlder(state: TicState, added: MemoryItem[], corrections: z.infer
   }
   return found;
 }
+
+/** True when two facts share a word that says what they are about. */
+export const sameSubject = (a: string, b: string): boolean => { const words = wordsOf(b); return [...wordsOf(a)].some((word) => words.has(word)); };
 
 /** Puts the facts under the first reply after the message they came from, or under the latest reply when none has come yet. */
 async function showUnderReply(ticId: string, afterId: string, facts: LearnedFact[]): Promise<void> {

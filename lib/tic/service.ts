@@ -836,6 +836,14 @@ export const confirmMemory = (ticId: string, id: string) => updateState(ticId, (
   const item = state.memory.find((entry) => entry.id === id);
   if (item) item.origin = 'you';
 });
+/** Puts a replaced fact back in use. The fact that took its place becomes the history, so the two never both count. */
+export const restoreMemory = (ticId: string, id: string) => updateState(ticId, (state) => {
+  const item = state.memory.find((entry) => entry.id === id);
+  if (!item?.replacedBy) return;
+  const newer = state.memory.find((entry) => entry.id === item.replacedBy);
+  delete item.replacedBy;
+  if (newer) newer.replacedBy = item.id;
+});
 export const removeRule = (ticId: string, tool: string, target: string) => updateState(ticId, (state) => { state.rules = state.rules.filter((rule) => rule.tool !== tool || rule.target !== target); });
 /** Only the person marks a task done. */
 export const finishTask = (ticId: string, id: string, done: boolean) => updateState(ticId, (state) => {

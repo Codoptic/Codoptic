@@ -54,6 +54,15 @@ describe('the memory budget', () => {
     expect(sizeOf(shown)).toBeLessThanOrEqual(MEMORY_CHARS);
   });
 
+  it('finds a fact by one telling word, in any alphabet, before the person’s own facts fill the budget', () => {
+    const own = Array.from({ length: 60 }, (_, index) => fact(index + 300, `Own preference ${index} about meeting notes and agendas ${'y'.repeat(40)}`, { origin: 'you' }));
+    const memory = [fact(1, 'The dentist is on Thursday'), fact(2, 'Бабушка живёт в Перте'), fact(3, '祖母は京都に住んでいる'), ...own];
+
+    expect(pickMemory(memory, 'when do I see the dentists?').shown[0]!.id).toBe('m1');
+    expect(pickMemory(memory, 'где живёт бабушка?').shown[0]!.id).toBe('m2');
+    expect(pickMemory(memory, '祖母はどこ?').shown[0]!.id).toBe('m3');
+  });
+
   it('leaves out nothing and says nothing when everything fits', () => {
     const { shown, left } = pickMemory([fact(1, 'Sam likes tea')], 'hi');
 

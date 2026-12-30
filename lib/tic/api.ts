@@ -9,7 +9,7 @@ import { startExample } from './agents/gallery';
 import { defaultConnectDeps } from './tools/connectServer';
 import { defaultTokenStore } from '@/lib/code-space/runtime/mcp/oauth';
 import { clearBriefPreferences, createRoutine, removeRoutine, runRoutineNow, setRoutineChannel, setRoutineEnabled } from './routines';
-import { addPolicy, answer, changeSettings, confirmMemory, draftHowTo, draftRecordedHowTo, editMemory, finishTask, forgetMemory, rateTic, redirect, removePolicy, removeRule, removeTask, runRoutine, say, startFresh, stop, ticConversation, ticExport, ticView, unqueue } from './service';
+import { addPolicy, answer, changeSettings, confirmMemory, draftHowTo, draftRecordedHowTo, editMemory, finishTask, forgetMemory, rateTic, redirect, restoreMemory, removePolicy, removeRule, removeTask, runRoutine, say, startFresh, stop, ticConversation, ticExport, ticView, unqueue } from './service';
 import { RULE_KINDS } from './policy';
 import { TicSettingsSchema } from './settings';
 import { AttachmentRefSchema, composeMessage, discardStaged } from './attachments';
@@ -52,6 +52,7 @@ export const TicActionSchema = z.discriminatedUnion('do', [
   z.object({ do: z.literal('memory.forget'), tic: id, id }).strict(),
   z.object({ do: z.literal('memory.edit'), tic: id, id, text: z.string().trim().min(1).max(2_000) }).strict(),
   z.object({ do: z.literal('memory.confirm'), tic: id, id }).strict(),
+  z.object({ do: z.literal('memory.restore'), tic: id, id }).strict(),
   // Takes back the latest change to memory, by the token the view offered. Only that token, never a memory id.
   z.object({ do: z.literal('memory.undo'), tic: id, token: z.string().regex(/^[a-f0-9]{32}$/) }).strict(),
   // A fact Tic learned from the person's words: kept (confirmed) or forgotten (removed, and not learned again from its messages).
@@ -146,6 +147,7 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
       case 'memory.forget': await forgetMemory(action.tic, action.id); return { ok: true };
       case 'memory.edit': await editMemory(action.tic, action.id, action.text); return { ok: true };
       case 'memory.confirm': await confirmMemory(action.tic, action.id); return { ok: true };
+      case 'memory.restore': await restoreMemory(action.tic, action.id); return { ok: true };
       case 'memory.undo': {
         const undone = await undoMemory(action.tic, action.token);
         return undone.ok ? { ok: true } : { ok: false, error: undone.why };
