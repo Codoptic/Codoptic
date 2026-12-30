@@ -46,6 +46,18 @@ describe('findMatches', () => {
     expect(styleHits[0]!.after).toBe('#abcdef');
   });
 
+  it('finds a font by name in styles and in font tokens, and matches only the font name', () => {
+    const d = design();
+    const board = d.boards[0]!;
+    const el = board.root.children.find((c): c is DesignElement => 'tag' in c)!;
+    const lit: Design = { ...d, boards: [{ ...board, root: { ...board.root, children: board.root.children.map((c) => (c === el ? { ...el, style: { ...el.style, 'font-family': 'Courier New, monospace' } } : c)) } }, ...d.boards.slice(1)] };
+    const hits = findMatches(lit, { kind: 'font', query: 'courier', replacement: 'Georgia', matchCase: false });
+    expect(hits.some((h) => h.prop === 'font-family' && h.before.includes('Courier'))).toBe(true);
+    expect(hits.some((h) => h.token && h.token.startsWith('font'))).toBe(true);
+    // A colour token is never a font match, even when its value looks like a name.
+    expect(findMatches(lit, { kind: 'font', query: 'Tidewater', replacement: 'x', matchCase: false }).length).toBe(0);
+  });
+
   it('returns nothing for an empty search', () => {
     expect(findMatches(design(), { kind: 'text', query: '', replacement: 'x', matchCase: false })).toEqual([]);
   });

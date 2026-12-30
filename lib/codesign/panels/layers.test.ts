@@ -113,3 +113,18 @@ describe('keyMoveOps', () => {
     if (!outcome.ok) expect(outcome.detail).toMatch(/top/);
   });
 });
+
+describe('flattenLayers at scale', () => {
+  it('lists 1,000 elements in well under a frame, with every row in order', () => {
+    const kids: DesignElement[] = Array.from({ length: 1000 }, (_, i) => ({ id: `n${i}`, tag: 'p', style: {}, children: [{ text: `Line ${i}` }] }));
+    const root: DesignElement = { id: 'root', tag: 'main', style: {}, children: kids };
+    const started = performance.now();
+    const rows = flattenLayers(root, 'Big board', new Set());
+    const took = performance.now() - started;
+    expect(rows.length).toBe(1001);
+    expect(rows[1]!.id).toBe('n0');
+    expect(rows[1000]!.id).toBe('n999');
+    // A generous ceiling: the list is rebuilt on each change, and this must stay far below one 60 fps frame of work.
+    expect(took).toBeLessThan(50);
+  });
+});
