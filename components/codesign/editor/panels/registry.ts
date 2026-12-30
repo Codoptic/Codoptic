@@ -12,6 +12,7 @@ import { PropertiesTab } from '@/components/codesign/panels/PropertiesTab';
 import { TokensTab } from '@/components/codesign/panels/TokensTab';
 import { LayersTab } from '@/components/codesign/panels/LayersTab';
 import { HistoryTab } from '@/components/codesign/panels/HistoryTab';
+import { CommentsTab } from '@/components/codesign/panels/CommentsTab';
 
 export const PANELS: PanelDef[] = [
   { id: 'chat', label: 'Chat', icon: MessageSquare, component: ChatTab },
@@ -19,6 +20,7 @@ export const PANELS: PanelDef[] = [
   { id: 'tokens', label: 'Tokens', icon: Palette, component: TokensTab },
   { id: 'layers', label: 'Layers', icon: Layers, component: LayersTab },
   { id: 'history', label: 'History', icon: History, component: HistoryTab },
+  { id: 'comments', label: 'Comments', icon: MessageSquare, component: CommentsTab },
   { id: 'checks', label: 'Checks', icon: CheckCircle2, component: ChecksTab },
   { id: 'handoff', label: 'Hand to Code', icon: Send, component: HandoffTab },
   { id: 'system', label: 'Import', icon: Upload, component: ImportTab },

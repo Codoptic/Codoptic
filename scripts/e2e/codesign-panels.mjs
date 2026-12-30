@@ -238,6 +238,41 @@ const headingUndone = findEl((await getDesign(page)).boards[0].root, (n) => n.id
 check('history: that step can be taken back', headingUndone === headingBefore, `${headingUndone}`);
 await page.screenshot({ path: join(shots, 'history-1440-dark.png') });
 
+// Comments: add, reply, resolve, reopen, and send to the chat as a draft (words to read first, not a change).
+await page.getByRole('tab', { name: 'Layers' }).click();
+await page.getByRole('treeitem', { name: /^Bread that is ready/ }).first().click();
+await page.getByRole('tab', { name: 'Comments' }).click();
+await page.getByLabel('New comment').fill('Check this line height on phones');
+await page.getByRole('button', { name: 'Add comment', exact: true }).click();
+await page.waitForTimeout(2000);
+const commentItem = page.getByRole('list', { name: 'Comments on this board' }).getByRole('listitem').first();
+check('comments: a comment on the selected element is added and listed', (await commentItem.textContent())?.includes('Check this line height on phones') === true);
+check('comments: it names the element it is pinned to by its text', (await commentItem.textContent())?.includes('Bread that is ready') === true, (await commentItem.textContent())?.slice(0, 80));
+await commentItem.getByRole('button', { name: 'Reply', exact: true }).click();
+await page.getByLabel('Reply', { exact: true }).fill('Agreed, I will check it');
+await page.getByRole('button', { name: 'Send reply', exact: true }).click();
+await page.waitForTimeout(2000);
+check('comments: a reply is added under the comment', (await page.getByRole('list', { name: 'Comments on this board' }).textContent())?.includes('Agreed, I will check it') === true);
+await page.getByRole('list', { name: 'Comments on this board' }).getByRole('listitem').first().getByRole('button', { name: 'Resolve', exact: true }).click();
+await page.waitForTimeout(2000);
+check('comments: resolving hides the comment until it is shown', (await page.getByRole('list', { name: 'Comments on this board' }).textContent())?.includes('Check this line height') !== true);
+await page.getByRole('button', { name: 'Show resolved', exact: true }).click();
+await page.waitForTimeout(800);
+const resolvedItem = page.getByRole('list', { name: 'Comments on this board' }).getByRole('listitem').first();
+check('comments: a resolved comment shows as resolved', (await resolvedItem.textContent())?.includes('resolved') === true);
+await resolvedItem.getByRole('button', { name: 'Reopen', exact: true }).click();
+await page.waitForTimeout(2000);
+await page.getByRole('list', { name: 'Comments on this board' }).getByRole('listitem').first().getByRole('button', { name: 'Send to chat', exact: true }).click();
+await page.waitForTimeout(800);
+await page.getByRole('tab', { name: 'Comments' }).click();
+await page.waitForTimeout(800);
+await page.screenshot({ path: join(shots, 'comments-1440-dark.png') });
+await page.getByRole('tab', { name: 'Chat' }).click();
+await page.waitForTimeout(800);
+const chatDraft = await page.locator('#codesign-chat-input').inputValue();
+check('comments: sending to the chat puts the words in the message box, quoted', chatDraft.includes('"Check this line height on phones"'), chatDraft.slice(0, 80));
+await page.screenshot({ path: join(shots, 'comments-1440-dark-chat.png') });
+
 // Tokens: changing a colour token changes the board on the canvas; one Take back puts it back.
 await page.getByRole('tab', { name: 'Tokens' }).click();
 const accentInput = page.getByLabel('Value of colour-accent');
@@ -289,6 +324,9 @@ await light.page.getByRole('tab', { name: 'History' }).click();
 await light.page.getByRole('list', { name: 'Steps' }).waitFor({ timeout: 60000 });
 await light.page.waitForTimeout(800);
 await light.page.screenshot({ path: join(shots, 'history-1440-light.png') });
+await light.page.getByRole('tab', { name: 'Comments' }).click();
+await light.page.getByRole('list', { name: 'Comments on this board' }).waitFor({ timeout: 60000 });
+await light.page.screenshot({ path: join(shots, 'comments-1440-light.png') });
 await light.context.close();
 
 await browser.close();
