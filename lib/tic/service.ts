@@ -1,3 +1,4 @@
+import { isVisibleTic, sweepTryRuns } from './agents/tryRun';
 /** What the screens and channels use: one place that puts Tic's model, tools and records together. */
 import { ensureLocalModel, LOCAL_PORT } from './localServer';
 import { attachedFacts, TIC_MESSAGE_CHARS } from './attachments';
@@ -13,6 +14,17 @@ import { handoffTools, MAX_HANDS } from './tools/handoff';
 import { imageTools } from './tools/image';
 import { cloudSession, inBackground, localSession, NoLocalModel, ticModel } from './model';
 import { answerApproval, lapseApprovals, runTic, type TicDeps } from './loop';
+import { agentTools } from './tools/agents';
+import { allAgentCards, type AgentCard } from './agents/agentView';
+import { pauseAgentForFailures } from './agents/failurePause';
+import { withHandled } from './agents/handled';
+import { withSkills } from './agents/agentSkills';
+import { runExampleThroughLoop } from './agents/tryRun';
+import { inOccurrence } from './agents/occurrence';
+import { isAgentRun } from './agents/scope';
+import { connectServerTools } from './tools/connectServer';
+import { findServerTools } from './tools/findServer';
+import { listConnections, type ConnectionView } from './connectors/connections';
 import { briefFacts, type BriefFacts, briefPreferences, listRoutines, readRoutineHistory, RETRY_WAIT, routineTools, setBriefPreference, setStreakAlert, startTicScheduler, syncBuiltInRoutines, FAILURE_LIMIT, type RunRoutine } from './routines';
 import { runResearch } from './research';
 import { createResearchKit } from './tools/research';
@@ -64,7 +76,7 @@ function serverTools(): Promise<TicTool[]> {
 
 /** Every tool name a person may write a rule for. Built the same way as the tools Tic is given, without the tool servers. */
 export function knownToolNames(): string[] {
-  const all = [...coreTools(), ...routineTools(), ...appleTools(true), ...googleTools(true), ...workTools(), ...browserTools(), ...computerTools(true), ...watchTools(), ...imageTools()];
+  const all = [...coreTools(), ...routineTools(), ...appleTools(true), ...googleTools(true), ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(true), ...watchTools(), ...imageTools()];
   return [...new Set(all.map((tool) => tool.spec.name))].sort();
 }
 
@@ -114,12 +126,16 @@ async function toChannelsLearned(ticId: string, facts: LearnedFact[]): Promise<v
   if (channel === 'slack') await (await import('./channels/slack')).sendLearnedToOwner(ticId, facts).catch(() => false);
 }
 
+/** A plain question to the Tic's model, for agent drafting. Private conversations stay on this Mac, as every reply does. */
+const askAgentModel = (settings: TicSettings) => async (prompt: string, context: { private: boolean }) => (await modelFor(settings)([{ role: 'user', content: prompt }], [], { private: context.private })).text;
+
 async function deps(ticId: string): Promise<TicDeps> {
   const settings = await readSettings(ticId);
+  const tools: TicTool[] = [...coreTools(), ...routineTools(), ...appleTools(settings.apple?.on === true), ...googleTools(settings.google?.on === true),
+      ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...handoffTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames, allTools: () => tools, runExample: (instruction, exampleTools, isPrivate) => runExampleThroughLoop({ instruction, tools: exampleTools, model: modelFor(settings), private: isPrivate }) }), ...connectServerTools(), ...(await serverTools())];
   return {
     tokensToday: ticTokensToday,
-    tools: [...coreTools(), ...routineTools(), ...appleTools(settings.apple?.on === true), ...googleTools(settings.google?.on === true),
-      ...workTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...handoffTools(), ...(await serverTools())],
+    tools,
     model: modelFor(settings, {
       onDelta: (delta) => liveDelta(ticId, delta),
       onRetry: () => settleText(ticId),
@@ -628,6 +644,10 @@ export async function ticUsage(ticId: string, now = new Date()): Promise<TicUsag
 
 export interface TicView {
   tics: TicProfile[];
+  /** Every agent on the person's Tics: its plain summary, schedule, agreement and what it did. */
+  agents: AgentCard[];
+  /** The tool servers the person has connected, app-wide. */
+  connections: ConnectionView[];
   tic: TicProfile;
   entries: ViewEntry[];
   /** The person's saved how-tos, oldest first. */
@@ -692,7 +712,7 @@ export async function ticView(wanted?: string): Promise<TicView> {
   const groups = conversationGroups(thread);
   const current = groups.at(-1) ?? [];
   return {
-    tics, tic, settings, routines, watches, history, busy: busy(tic.id), live: liveOf(tic.id), recent: recentRunsOf(tic.id), private: factsOf(segment(thread)).private,
+    tics: tics.filter(isVisibleTic), agents: await allAgentCards(knownToolNames()), connections: await listConnections(), tic, settings, routines, watches, history, busy: busy(tic.id), live: liveOf(tic.id), recent: recentRunsOf(tic.id), private: factsOf(segment(thread)).private,
     incognito: factsOf(segment(thread)).incognito, policy: state.policy ?? [], toolNames: knownToolNames(), briefPreferences: preferences, memoryUndo: currentUndo(tic.id),
     activity: (await readAudit(tic.id, 50)).slice().reverse(),
     // Tool results stay on the Mac's disk; the screen gets what was said and what is waiting. Only the current conversation
@@ -819,7 +839,10 @@ async function finishCheckin(ticId: string, routine: Routine, reply: Entry, star
  */
 async function backgroundTurn(ticId: string, routine: Routine, facts: BriefFacts | null, report: { outcome?: RunOutcome }): Promise<Entry | null> {
   const started = Date.now();
-  const words = facts ? `${routine.instruction}\n\n${facts.text}` : routine.kind === 'checkin' ? `${routine.instruction}\n\n${CHECKIN_ENDING}` : routine.instruction;
+  const base = facts ? `${routine.instruction}\n\n${facts.text}` : routine.kind === 'checkin' ? `${routine.instruction}\n\n${CHECKIN_ENDING}` : routine.instruction;
+  // Only the agent's own runs get the time, its how-tos and what it already handled. Any other routine keeps its own words.
+  const agent = (await listTics()).find((item) => item.id === ticId)?.agent;
+  const words = agent && isAgentRun(ticId, agent) ? await withSkills(ticId, await withHandled(ticId, base)) : base;
   // A brief gets the person's preferences from its own list for this run only: they are not written into the thread.
   const preferences = routine.kind === 'brief' ? await briefPreferences(ticId) : [];
   const flags = { private: routine.private || facts?.private || preferences.some((item) => item.private), ...(facts?.untrusted ? { untrusted: true } : {}) };
@@ -856,7 +879,10 @@ async function runResearchDigest(ticId: string, routine: Routine): Promise<{ out
   return { outcome: 'ran', ...(note ? { note } : {}) };
 }
 
-export const runRoutine: RunRoutine = async (ticId, routine) => {
+/** Every run is one occurrence: its due time (or the start time, for a run started by hand). Sends are kept per occurrence. */
+export const runRoutine: RunRoutine = (ticId, routine) => inOccurrence(routine.occurrence ?? Date.now(), () => runRoutineBody(ticId, routine), routine.id);
+
+async function runRoutineBody(ticId: string, routine: Routine): Promise<{ outcome: RoutineRun['outcome']; note?: string }> {
   if ((await readSettings(ticId)).paused) return { outcome: 'skipped', note: 'Paused by you.' };
   if (routine.kind === 'research') return runResearchDigest(ticId, routine);
   if (routine.kind === 'reminder') {
@@ -930,6 +956,8 @@ async function alertStreak(ticId: string, routine: Routine, reason: string): Pro
   const body = `Failed ${FAILURE_LIMIT} times in a row and was turned off. Last reason: ${reason}`;
   await notify(ticId, title, body, 'routine');
   await toChannels(ticId, title, body, 'routine');
+  // An agent's schedule that failed three times in a row also pauses the agent, and keeps the reason.
+  await pauseAgentForFailures(ticId, routine.id, reason).catch(() => undefined);
 }
 setStreakAlert(alertStreak);
 
@@ -987,6 +1015,8 @@ export async function startTic(): Promise<void> {
   // Jobs left running by the last process are marked lost, so the list says so instead of showing them as going on.
   await Promise.all((await listTics()).map((item) => recoverJobs(item.id).catch(() => undefined)));
   await syncBuiltInRoutines(tic.id);
+  // A throwaway Tic a crash left behind is removed at start, before any run.
+  await sweepTryRuns().catch(() => undefined);
   await startTicScheduler(runRoutine);
   startWatchScheduler(liveWatchDeps(wakeWatch));
   const settings = await readSettings(tic.id);

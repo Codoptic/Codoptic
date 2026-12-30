@@ -24,6 +24,8 @@ export interface ToolAction {
 export interface ToolOutcome {
   text: string;
   failed?: boolean;
+  /** Set only when the send certainly did not leave. Gives its agreed count back; left out means it may have gone. */
+  notSent?: boolean;
   private?: boolean;
   untrusted?: boolean;
   addresses?: string[];
