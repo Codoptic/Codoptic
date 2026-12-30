@@ -66,6 +66,15 @@ type Owned = { ino: number };
 
 const execFileAsync = promisify(execFile);
 
+/** Tests only: called before each journal write, so a test can make one fail the way a full disk would. */
+export const testHooks: { beforeJournalWrite?: () => void } = {};
+
+/** Every journal line goes through here, so a failed write is the same for every step. */
+async function write(runId: string, entry: JournalEntry): Promise<void> {
+  testHooks.beforeJournalWrite?.();
+  await appendEntry(runId, entry);
+}
+
 /** What a file looked like when it was last looked at: its inode, size and times. */
 type Seen = { ino: number; size: number; mtimeMs: number; ctimeMs: number };
 const seenOf = (info: { ino: number; size: number; mtimeMs: number; ctimeMs: number }): Seen => ({ ino: info.ino, size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs });
@@ -78,6 +87,15 @@ async function unchanged(file: string, seen: Seen | undefined): Promise<boolean>
   if (!seen) return false;
   const info = await lstat(file).catch(() => null);
   return !!info && info.ino === seen.ino && info.size === seen.size && info.mtimeMs === seen.mtimeMs && info.ctimeMs === seen.ctimeMs;
+}
+
+/**
+ * The one way a file's name is removed on a failed or half-done step: only when the other name, `keep`, still exists and holds the
+ * same bytes. Without that, the bytes could be left nowhere, so nothing is removed.
+ */
+async function removeOwnKeeping(name: string, owned: Owned, keep: string): Promise<boolean> {
+  if (!(await sameContent(name, keep).catch(() => false))) return false;
+  return removeOwn(name, owned);
 }
 
 /** Removes a name only when it is still the file this call created. Never removes anything else. */
@@ -94,7 +112,7 @@ async function removeOwn(file: string, owned: Owned): Promise<boolean> {
  * call opens with 'wx', which refuses to touch anything already there. `claim.owned` is set only once this call has created
  * the name, so a failure never takes back a file that someone else put there.
  */
-async function addName(from: string, to: string, copyOnly: boolean, claim: { owned?: Owned }): Promise<void> {
+async function addName(from: string, to: string, copyOnly: boolean, claim: { owned?: Owned }, temp: string): Promise<void> {
   try {
     if (copyOnly) throw Object.assign(new Error('links not used'), { code: 'EXDEV' });
     await link(from, to);
@@ -102,7 +120,7 @@ async function addName(from: string, to: string, copyOnly: boolean, claim: { own
   } catch (error) {
     const code = codeOf(error);
     if (!NO_LINK.has(code)) throw error;
-    await copyNamed(from, to, claim);
+    await copyNamed(from, to, temp, claim);
   }
 }
 
@@ -111,9 +129,8 @@ async function addName(from: string, to: string, copyOnly: boolean, claim: { own
  * The copy is made under a temporary name beside the destination, and that name is then taken with a hard link, which refuses to
  * replace anything. So a half copy never sits under the final name, and a name somebody else took is never overwritten.
  */
-async function copyNamed(from: string, to: string, claim: { owned?: Owned }): Promise<void> {
+async function copyNamed(from: string, to: string, temp: string, claim: { owned?: Owned }): Promise<void> {
   const before = await lstat(from);
-  const temp = path.join(path.dirname(to), `.tic-copy-${randomBytes(6).toString('hex')}`);
   let tempIno: number | undefined;
   let linked = false;
   try {
@@ -130,7 +147,7 @@ async function copyNamed(from: string, to: string, claim: { owned?: Owned }): Pr
     linked = true;
     claim.owned = { ino: made.ino };
   } finally {
-    if (tempIno !== undefined) await removeOwn(temp, { ino: tempIno });
+    if (tempIno !== undefined) await removeOwnKeeping(temp, { ino: tempIno }, linked ? to : from);
     if (!linked) claim.owned = undefined;
   }
 }
@@ -199,6 +216,34 @@ async function freeSpot(root: string, name: string): Promise<string> {
 /** The steps of a plan in the order they run: the moves, then the duplicates. */
 const stepsOf = (plan: Plan): PlannedMove[] => [...plan.moves, ...plan.duplicates];
 
+const TEMP_NAME = /^\.tic-copy-[0-9a-f]{12}$/;
+
+/**
+ * A temporary name for a copy, beside `dst`. It is written to the journal before the copy starts, so a crash mid-copy can be
+ * cleaned up by that exact name later.
+ */
+async function tempFor(runId: string, index: number, dst: string, original: string): Promise<string> {
+  const temp = path.join(path.dirname(dst), `.tic-copy-${randomBytes(6).toString('hex')}`);
+  await write(runId, { t: 'temp', i: index, name: temp, folder: path.dirname(dst), original });
+  return temp;
+}
+
+/**
+ * Removes a copy a crash left under its temporary name. Only the name the journal recorded is touched, and only in the folder it
+ * recorded, and only while the original it was copied from or to still exists. A link to the final name is not harmed: the
+ * final name keeps the file.
+ */
+async function removeLeftoverCopies(entries: JournalEntry[]): Promise<void> {
+  for (const entry of entries) {
+    if (entry.t !== 'temp') continue;
+    if (path.dirname(entry.name) !== entry.folder || !TEMP_NAME.test(path.basename(entry.name))) continue;
+    const original = await lstat(entry.original).catch(() => null);
+    if (!original?.isFile()) continue;
+    const leftover = await lstat(entry.name).catch(() => null);
+    if (leftover?.isFile()) await unlink(entry.name).catch(() => undefined);
+  }
+}
+
 /** Each step once, in order. `finished` lists the steps already done or skipped by an earlier call. */
 async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks: ApplyHooks): Promise<{ moved: number; trashFellBack: number }> {
   const now = hooks.now ?? Date.now();
@@ -221,7 +266,7 @@ async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks:
     };
     try {
       if (hooks.stillWanted && !(await hooks.stillWanted())) {
-        await appendEntry(runId, { t: 'skip', i: index, name: move.from, why: 'Stopped during the run, so left as it is.' });
+        await write(runId, { t: 'skip', i: index, name: move.from, why: 'Stopped during the run, so left as it is.' });
         continue;
       }
       const src = path.join(plan.root, move.from);
@@ -230,7 +275,7 @@ async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks:
       let dst = toAbs ?? path.join(plan.root, toRel);
       const why = await refusal(plan.root, src, dst, move, now, movedTo);
       if (why) {
-        await appendEntry(runId, { t: 'skip', i: index, name: move.from, why });
+        await write(runId, { t: 'skip', i: index, name: move.from, why });
         continue;
       }
       let made: string[] = [];
@@ -241,10 +286,10 @@ async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks:
       }
       // The step is written before it happens, so a crash after this line is found and finished later.
       const intent = (): JournalEntry => ({ t: 'intent', i: index, from: move.from, to: toRel, size: move.size, mtimeMs: move.mtimeMs, made, ...(move.isDir ? { isDir: true, digest: move.digest } : {}), ...(toAbs ? { toAbsolute: toAbs } : {}) });
-      await appendEntry(runId, intent());
+      await write(runId, intent());
       intentWritten = true;
       await hook(() => hooks.beforeMove?.(index, dst));
-      let attempt = await tryName(src, dst, move.isDir === true, hooks.copyOnly === true);
+      let attempt = await tryName(src, dst, move.isDir === true, hooks.copyOnly === true, move.isDir ? '' : await tempFor(runId, index, dst, src));
       if (!attempt.ok && toAbs && REFUSED.has(attempt.code)) {
         // The Mac's Trash refused Tic (no permission): the duplicate goes to _Duplicates instead, and the report says so.
         await dropFolders(plan.root, made);
@@ -252,16 +297,16 @@ async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks:
         toRel = `${DUPLICATES_FOLDER}/${await freeSpot(plan.root, path.basename(move.to))}`;
         dst = path.join(plan.root, toRel);
         made = await makeFolders(plan.root, DUPLICATES_FOLDER);
-        await appendEntry(runId, intent());
-        attempt = await tryName(src, dst, move.isDir === true, hooks.copyOnly === true);
+        await write(runId, intent());
+        attempt = await tryName(src, dst, move.isDir === true, hooks.copyOnly === true, move.isDir ? '' : await tempFor(runId, index, dst, src));
         trashFellBack += 1;
       }
       if (!attempt.ok) {
         if (attempt.code === 'EEXIST') {
-          await appendEntry(runId, { t: 'skip', i: index, name: move.from, why: 'A file with that name is now in the folder, so it stays where it is.' });
+          await write(runId, { t: 'skip', i: index, name: move.from, why: 'A file with that name is now in the folder, so it stays where it is.' });
         } else {
           await dropFolders(plan.root, made);
-          await appendEntry(runId, { t: 'skip', i: index, name: move.from, why: `macOS would not let Tic move it (${attempt.code}), so it stays where it is.` });
+          await write(runId, { t: 'skip', i: index, name: move.from, why: `macOS would not let Tic move it (${attempt.code}), so it stays where it is.` });
         }
         continue;
       }
@@ -275,34 +320,35 @@ async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks:
         const same = await sameContent(src, dst).catch(() => false);
         if (same && !(await unchanged(src, srcSeen))) {
           await dropFolders(plan.root, made);
-          const undone = own ? await removeOwn(dst, own) : false;
-          await appendEntry(runId, { t: 'skip', i: index, name: move.from, why: undone ? 'Changed while it was being copied, so it stays where it is.' : 'Changed while it was being copied, and Tic could not take its copy back. Check the new file and delete it if it is not wanted.' });
+          const undone = own ? await removeOwnKeeping(dst, own, src) : false;
+          await write(runId, { t: 'skip', i: index, name: move.from, why: undone ? 'Changed while it was being copied, so it stays where it is.' : 'Changed while it was being copied, and Tic could not take its copy back. Check the new file and delete it if it is not wanted.' });
           continue;
         }
         if (!same) {
-          const undone = own ? await removeOwn(dst, own) : false;
+          const undone = own ? await removeOwnKeeping(dst, own, src) : false;
           await dropFolders(plan.root, made);
-          await appendEntry(runId, { t: 'skip', i: index, name: move.from, why: undone ? 'The copy did not match the file, so the original was kept.' : 'The copy did not match the file, and Tic could not take the copy back. Check the new file and delete it if it is not wanted.' });
+          await write(runId, { t: 'skip', i: index, name: move.from, why: undone ? 'The copy did not match the file, so the original was kept.' : 'The copy did not match the file, and Tic could not take the copy back. Check the new file and delete it if it is not wanted.' });
           continue;
         }
         await hook(() => hooks.afterLink?.(index));
         // The last look before the original goes: anything saved since the look above is kept, and the copy is taken back.
         if (!(await unchanged(src, srcSeen))) {
-          const undone = own ? await removeOwn(dst, own) : false;
+          const undone = own ? await removeOwnKeeping(dst, own, src) : false;
           await dropFolders(plan.root, made);
-          await appendEntry(runId, { t: 'skip', i: index, name: move.from, why: undone ? 'Changed while it was being copied, so it stays where it is.' : 'Changed while it was being copied, and Tic could not take its copy back. Check the new file and delete it if it is not wanted.' });
+          await write(runId, { t: 'skip', i: index, name: move.from, why: undone ? 'Changed while it was being copied, so it stays where it is.' : 'Changed while it was being copied, and Tic could not take its copy back. Check the new file and delete it if it is not wanted.' });
           continue;
         }
         try {
+          if (!(await sameContent(dst, src).catch(() => false))) throw Object.assign(new Error('copy changed'), { code: 'CHANGED' });
           await unlink(src);
         } catch (error) {
-          const undone = own ? await removeOwn(dst, own) : false;
+          const undone = own ? await removeOwnKeeping(dst, own, src) : false;
           await dropFolders(plan.root, made);
-          await appendEntry(runId, { t: 'skip', i: index, name: move.from, why: `macOS would not let Tic remove the original (${codeOf(error)}), so ${undone ? 'the copy was taken back and the file stays where it is' : 'the file is in two places: check the new copy and delete it if it is not wanted'}.` });
+          await write(runId, { t: 'skip', i: index, name: move.from, why: `macOS would not let Tic remove the original (${codeOf(error)}), so ${undone ? 'the copy was taken back and the file stays where it is' : 'the file is in two places: check the new copy and delete it if it is not wanted'}.` });
           continue;
         }
       }
-      await appendEntry(runId, { t: 'done', i: index, ...(stamp ? { size: stamp.size, mtimeMs: stamp.mtimeMs } : {}) });
+      await write(runId, { t: 'done', i: index, ...(stamp ? { size: stamp.size, mtimeMs: stamp.mtimeMs } : {}) });
       moved += 1;
       await hook(() => hooks.afterStep?.(moved));
     } catch (error) {
@@ -312,7 +358,7 @@ async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks:
       const why = intentWritten
         ? `Something went wrong while moving it (${code}), so it may be in two places: check both before you delete anything.`
         : `Could not be prepared (${code}), so it stays where it is.`;
-      await appendEntry(runId, { t: 'skip', i: index, name: move.from, why });
+      await write(runId, { t: 'skip', i: index, name: move.from, why });
     }
   }
   return { moved, trashFellBack };
@@ -324,7 +370,7 @@ type Attempt = { ok: true; owned?: Owned } | { ok: false; code: string };
  * Takes the new name. A folder's name is claimed first with mkdir, which fails if anything is there, so the rename can only
  * fill the empty folder Tic just made. A failed claim is undone only when this call made it.
  */
-async function tryName(src: string, dst: string, isDir: boolean, copyOnly = false): Promise<Attempt> {
+async function tryName(src: string, dst: string, isDir: boolean, copyOnly: boolean, temp: string): Promise<Attempt> {
   const claim: { owned?: Owned } = {};
   try {
     if (isDir) {
@@ -337,11 +383,11 @@ async function tryName(src: string, dst: string, isDir: boolean, copyOnly = fals
         throw error;
       }
     } else {
-      await addName(src, dst, copyOnly, claim);
+      await addName(src, dst, copyOnly, claim, temp);
     }
     return { ok: true, owned: claim.owned };
   } catch (error) {
-    if (claim.owned && !isDir) await removeOwn(dst, claim.owned);
+    if (claim.owned && !isDir) await removeOwnKeeping(dst, claim.owned, src);
     return { ok: false, code: codeOf(error) };
   }
 }
@@ -368,12 +414,12 @@ async function finishInterrupted(runId: string, plan: Plan, entries: JournalEntr
     if (entry.isDir) {
       // A folder moves in one step, so it is either at the old name or the new one.
       const digestOk = dstInfo?.isDirectory() && (await walkSubtree(dst)).digest === entry.digest;
-      if (!srcInfo && digestOk) await appendEntry(runId, { t: 'done', i: entry.i });
+      if (!srcInfo && digestOk) await write(runId, { t: 'done', i: entry.i });
       else if (srcInfo && !dstInfo && (await walkSubtree(src)).digest === entry.digest) {
-        const moved = await tryName(src, dst, true);
-        if (moved.ok) await appendEntry(runId, { t: 'done', i: entry.i });
-        else await appendEntry(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: `macOS would not let Tic move it (${moved.code}), so it stays where it is.` });
-      } else await appendEntry(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: 'Changed or gone during an interrupted run, so left as it is.' });
+        const moved = await tryName(src, dst, true, false, '');
+        if (moved.ok) await write(runId, { t: 'done', i: entry.i });
+        else await write(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: `macOS would not let Tic move it (${moved.code}), so it stays where it is.` });
+      } else await write(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: 'Changed or gone during an interrupted run, so left as it is.' });
       finished += 1;
       continue;
     }
@@ -381,37 +427,37 @@ async function finishInterrupted(runId: string, plan: Plan, entries: JournalEntr
     // A copy's time may differ from the original's, so a copy is judged by its size and its bytes when the original is still there.
     const dstMatches = dstInfo !== null && dstInfo.isFile() && dstInfo.size === entry.size && (srcInfo ? await sameContent(src, dst).catch(() => false) : true);
     if (!srcInfo && dstMatches) {
-      await appendEntry(runId, { t: 'done', i: entry.i, size: dstInfo!.size, mtimeMs: dstInfo!.mtimeMs });
+      await write(runId, { t: 'done', i: entry.i, size: dstInfo!.size, mtimeMs: dstInfo!.mtimeMs });
     } else if (srcMatches && !dstInfo) {
       // The step never reached the new name: it is made now.
-      const made = await tryName(src, dst, false);
+      const made = await tryName(src, dst, false, false, await tempFor(runId, entry.i, dst, src));
       if (made.ok) {
         // The copy just made is compared with the original, and the original is looked at again right before it goes.
         const srcSeen = await lstat(src).then(seenOf, () => undefined);
         const copied = await sameContent(src, dst).catch(() => false);
         if (!copied || !(await unchanged(src, srcSeen))) {
-          const undone = made.owned ? await removeOwn(dst, made.owned) : false;
-          await appendEntry(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: undone ? 'Changed while it was being copied, so it stays where it is.' : 'Changed while it was being copied, and Tic could not take its copy back. Check the new file and delete it if it is not wanted.' });
+          const undone = made.owned ? await removeOwnKeeping(dst, made.owned, src) : false;
+          await write(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: undone ? 'Changed while it was being copied, so it stays where it is.' : 'Changed while it was being copied, and Tic could not take its copy back. Check the new file and delete it if it is not wanted.' });
         } else {
           const info = await lstat(dst);
-          if (await unlink(src).then(() => true, () => false)) await appendEntry(runId, { t: 'done', i: entry.i, size: info.size, mtimeMs: info.mtimeMs });
+          if (await unlink(src).then(() => true, () => false)) await write(runId, { t: 'done', i: entry.i, size: info.size, mtimeMs: info.mtimeMs });
           // The original could not go, so both names hold the file: recorded as it is, and nothing more is removed.
-          else await appendEntry(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: 'The file is in two places: the copy is made, but the original could not be removed. Check the new copy and delete it if it is not wanted.' });
+          else await write(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: 'The file is in two places: the copy is made, but the original could not be removed. Check the new copy and delete it if it is not wanted.' });
         }
-      } else await appendEntry(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: `macOS would not let Tic move it (${made.code}), so it stays where it is.` });
+      } else await write(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: `macOS would not let Tic move it (${made.code}), so it stays where it is.` });
     } else if (srcMatches && dstMatches) {
       // Both names hold the same file: the copy is complete, so the old name goes.
       if (!(await unchanged(src, srcInfo ? seenOf(srcInfo) : undefined))) {
-        await appendEntry(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: 'Changed during an interrupted run, so both names are left as they are: check them before you delete anything.' });
-      } else if (await unlink(src).then(() => true, () => false)) await appendEntry(runId, { t: 'done', i: entry.i, size: dstInfo!.size, mtimeMs: dstInfo!.mtimeMs });
-      else await appendEntry(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: 'The file is in two places: the copy is complete, but the original could not be removed. Check the new copy and delete it if it is not wanted.' });
+        await write(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: 'Changed during an interrupted run, so both names are left as they are: check them before you delete anything.' });
+      } else if (await unlink(src).then(() => true, () => false)) await write(runId, { t: 'done', i: entry.i, size: dstInfo!.size, mtimeMs: dstInfo!.mtimeMs });
+      else await write(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: 'The file is in two places: the copy is complete, but the original could not be removed. Check the new copy and delete it if it is not wanted.' });
     } else {
-      await appendEntry(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: 'Changed or gone during an interrupted run, so left as it is.' });
+      await write(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: 'Changed or gone during an interrupted run, so left as it is.' });
     }
     finished += 1;
     } catch (error) {
       // An entry that cannot be read or finished is recorded with its reason; the others are still finished.
-      await appendEntry(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: `Could not be finished (${codeOf(error)}), so it stays where it is.` });
+      await write(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: `Could not be finished (${codeOf(error)}), so it stays where it is.` });
     }
   }
   return finished;
@@ -455,6 +501,7 @@ export async function resumeRun(runId: string, hooks: ApplyHooks = {}): Promise<
   if (!meta) throw new Error('No tidy-up with that name.');
   const plan = await loadPlan(meta.planId);
   if (!plan) throw new Error('The plan for this tidy-up is gone, so it cannot be finished.');
+  await removeLeftoverCopies(await readEntries(runId));
   const repaired = await finishInterrupted(runId, plan, await readEntries(runId));
   const finished = new Set((await readEntries(runId)).filter((entry) => entry.t === 'done' || entry.t === 'skip').map((entry) => entry.i));
   const now = hooks.now ?? Date.now();
@@ -475,6 +522,7 @@ export async function undoRun(runId: string | undefined, hooks: { now?: number }
   const plan = await loadPlan(meta.planId);
   if (!plan) throw new Error('The plan for this tidy-up is gone, so it cannot be put back.');
 
+  await removeLeftoverCopies(await readEntries(id));
   if (meta.status === 'applying') await finishInterrupted(id, plan, await readEntries(id));
   const entries = await readEntries(id);
   const undone = new Set(entries.filter((entry) => entry.t === 'undone').map((entry) => entry.i));
@@ -498,15 +546,23 @@ export async function undoRun(runId: string | undefined, hooks: { now?: number }
         else if (await exists(src)) kept.push({ name: entry.from, why: 'Something has taken its old place, so it stays where it is.' });
         else {
           const made = await makeFolders(plan.root, path.dirname(entry.from));
-          const back = await tryName(dst, src, true);
+          const back = await tryName(dst, src, true, false, '');
           if (!back.ok) throw Object.assign(new Error('folder'), { code: back.code });
-          await appendEntry(id, { t: 'undone', i: entry.i });
+          await write(id, { t: 'undone', i: entry.i });
           restored += 1;
           madeFolders.push(...entry.made, ...made);
         }
         continue;
       }
       if (!info) {
+        // The name is empty and the old name holds the file: an earlier undo put it back but its journal line was lost.
+        const back = await lstat(src).catch(() => null);
+        if (back?.isFile() && sameAs(back, stamp.size, stamp.mtimeMs)) {
+          await write(id, { t: 'undone', i: entry.i });
+          restored += 1;
+          madeFolders.push(...entry.made);
+          continue;
+        }
         kept.push({ name: entry.from, why: 'Gone from its new place, so it cannot go back.' });
         continue;
       }
@@ -520,7 +576,7 @@ export async function undoRun(runId: string | undefined, hooks: { now?: number }
       }
       // The old folder may be gone: it is made again, and removed later if the undo leaves it empty.
       const made = await makeFolders(plan.root, path.dirname(entry.from));
-      const back = await tryName(dst, src, false);
+      const back = await tryName(dst, src, false, false, await tempFor(id, entry.i, src, dst));
       if (!back.ok) throw Object.assign(new Error('copy'), { code: back.code });
       copyOwned = back.owned;
       // Looked at after the new name is made (which itself changes the inode's times), then again right before the moved file goes.
@@ -532,13 +588,13 @@ export async function undoRun(runId: string | undefined, hooks: { now?: number }
       } catch (error) {
         throw Object.assign(new Error('locked'), { code: codeOf(error), cleanup: true });
       }
-      await appendEntry(id, { t: 'undone', i: entry.i });
+      await write(id, { t: 'undone', i: entry.i });
       restored += 1;
       madeFolders.push(...entry.made, ...made);
     } catch (error) {
       const err = error as Error & { code?: string; cleanup?: boolean };
       // Our own new copy is taken back, so nothing is left in two places; the original stays where it is.
-      if (copyOwned) await removeOwn(src, copyOwned);
+      if (copyOwned) await removeOwnKeeping(src, copyOwned, dst);
       const why = err.cleanup ? `macOS would not let Tic remove the copy it made (${err.code}), so the file stays where it is.` : err.code === 'CHANGED' ? 'Changed since Tic moved it, so left where it is.' : `Could not be put back (${err.code ?? err.message}), so it stays where it is.`;
       kept.push({ name: entry.from, why });
     }

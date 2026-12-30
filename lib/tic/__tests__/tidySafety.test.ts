@@ -121,9 +121,16 @@ describe('a save to the original between the compare and the unlink is kept', ()
       });
       expect(await readFile(src, 'utf8')).toBe('SAVED WHILE THE MOVE WAS RUNNING');
       expect(report.moved).toBe(0);
-      expect(report.skipped.map((item) => item.why).join(' ')).toMatch(/Changed while it was being copied, so it stays where it is/);
       const names = await readdir(downloads);
-      expect(names.filter((name) => name.includes('Invoice 3'))).toEqual(['Invoice 3.pdf']);
+      expect(names.filter((name) => name.includes('Invoice 3')).sort()).toEqual(['Invoice 3.pdf']);
+      if (copyOnly) {
+        // A separate copy holds the old bytes, which exist nowhere else once the original is saved over: it is kept and named.
+        expect(report.skipped.map((item) => item.why).join(' ')).toMatch(/Changed while it was being copied, and Tic could not take its copy back/);
+        expect(await readFile(path.join(downloads, 'Invoices and receipts', 'Invoice 3.pdf'), 'utf8')).toBe('the original invoice');
+      } else {
+        // A hard link shares the original's bytes, so the save reached both names and the extra name is taken back.
+        expect(report.skipped.map((item) => item.why).join(' ')).toMatch(/Changed while it was being copied, so it stays where it is/);
+      }
     });
   }
 });

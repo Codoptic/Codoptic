@@ -26,6 +26,8 @@ export type JournalEntry =
   /** The new name's size and time, once the step is done: undo compares with these, since a copy's time is kept only to the second. */
   | { t: 'done'; i: number; size?: number; mtimeMs?: number }
   | { t: 'skip'; i: number; name: string; why: string }
+  /** A temporary name a copy is made under, written before the copy starts. `original` is the file it copies from or to. */
+  | { t: 'temp'; i: number; name: string; folder: string; original: string }
   | { t: 'undone'; i: number };
 
 export function tidyDir(): string {
