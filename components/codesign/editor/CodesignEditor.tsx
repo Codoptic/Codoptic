@@ -508,20 +508,20 @@ export function CodesignEditor({ id }: { id: string }) {
   const headerItems: HeaderItem[] = [
     { id: 'undo', label: 'Take back', shortcut: '⌘Z', icon: Undo2, run: undo },
     { id: 'redo', label: 'Put back', shortcut: '⇧⌘Z', icon: Redo2, run: redo },
-    { id: 'note', label: 'Add a sticky note', icon: StickyNote, text: 'Note', run: addNote },
+    { id: 'note', label: 'Add a sticky note', icon: StickyNote, text: 'Note', desktopOnly: true, run: addNote },
     { id: 'add-text', label: 'Add text', shortcut: 'T', icon: Type, run: () => insertKind('text'), desktopOnly: true },
     { id: 'add-rectangle', label: 'Add a rectangle', shortcut: 'R', icon: Square, run: () => insertKind('rectangle'), desktopOnly: true },
     { id: 'add-circle', label: 'Add a circle', shortcut: 'O', icon: CircleIcon, run: () => insertKind('circle'), desktopOnly: true },
     { id: 'add-line', label: 'Add a line', shortcut: 'L', icon: Slash, run: () => insertKind('line'), desktopOnly: true },
     { id: 'add-board', label: 'Add a board', icon: Frame, run: addBoard, desktopOnly: true },
     ...(design.boards.filter((b) => b.page === page).length > 4 ? [{ id: 'wrap', label: 'Arrange the boards in rows', icon: LayoutGrid, run: wrapBoards, desktopOnly: true }] : []),
-    { id: 'keys', label: 'Keys', shortcut: '?', icon: CircleQuestionMark, run: () => setHelp(true) },
-    { id: 'panel', label: panel ? 'Hide the panel' : 'Show the panel', icon: PanelRight, pressed: panel !== null, run: () => setPanel((p) => (p ? null : 'chat')) },
-    { id: 'zoom-out', label: 'Zoom out', shortcut: '-', icon: Minus, disabled: view.zoom <= MIN_ZOOM, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 0.8)) },
-    { id: 'zoom', label: 'Zoom', text: `${zoomPercent}%`, readout: true },
-    { id: 'zoom-in', label: 'Zoom in', shortcut: '+', icon: Plus, disabled: view.zoom >= MAX_ZOOM, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1.25)) },
+    { id: 'keys', label: 'Keys', shortcut: '?', icon: CircleQuestionMark, desktopOnly: true, run: () => setHelp(true) },
+    { id: 'panel', label: panel ? 'Hide the panel' : 'Show the panel', icon: PanelRight, pressed: panel !== null, desktopOnly: true, run: () => setPanel((p) => (p ? null : 'chat')) },
+    { id: 'zoom-out', label: 'Zoom out', shortcut: '-', icon: Minus, disabled: view.zoom <= MIN_ZOOM, desktopOnly: true, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 0.8)) },
+    { id: 'zoom', label: 'Zoom', text: `${zoomPercent}%`, readout: true, desktopOnly: true },
+    { id: 'zoom-in', label: 'Zoom in', shortcut: '+', icon: Plus, disabled: view.zoom >= MAX_ZOOM, desktopOnly: true, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1.25)) },
     { id: 'fit', label: 'Fit the page', shortcut: '⇧1', icon: Maximize2, text: 'Fit', run: fit },
-    { id: 'actual', label: '100 per cent', shortcut: '⇧0', text: '100%', run: () => setView((v) => zoomTo(v, size, 1)) },
+    { id: 'actual', label: '100 per cent', shortcut: '⇧0', text: '100%', desktopOnly: true, run: () => setView((v) => zoomTo(v, size, 1)) },
   ];
   return (
     <section aria-label={design.title} className="flex min-h-0 flex-1 flex-col">
@@ -543,7 +543,7 @@ export function CodesignEditor({ id }: { id: string }) {
         <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
           {headerItems.map((item) =>
             item.readout ? (
-              <span key={item.id} className="w-12 text-center text-xs tabular-nums text-ink-300" aria-live="polite">{item.text}</span>
+              <span key={item.id} className={`w-12 text-center text-xs tabular-nums text-ink-300 ${item.desktopOnly ? 'hidden md:inline' : ''}`}>{item.text}</span>
             ) : (
               <Tooltip key={item.id} text={item.label} shortcut={item.shortcut}>
                 <button type="button" onClick={item.run} disabled={item.disabled} aria-label={item.label} aria-pressed={item.pressed} className={`${BUTTON} ${item.desktopOnly ? 'hidden md:inline-flex' : ''}`}>
@@ -638,6 +638,7 @@ export function CodesignEditor({ id }: { id: string }) {
       <footer className="flex items-center justify-between border-t border-ink-800 px-3 py-1 text-xs text-ink-400">
         <span role="status">{SYNC_TEXT[sync]}</span>
         <span className="sr-only" aria-live="polite">{said}</span>
+        <span className="md:hidden">Full toolbar needs a larger screen</span>
         <span>{(() => { const n = design.boards.filter((b) => b.page === page).length; return `${n} ${n === 1 ? 'board' : 'boards'}`; })()}</span>
       </footer>
       {help ? <HelpSheet onClose={() => setHelp(false)} /> : null}

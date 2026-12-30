@@ -731,7 +731,7 @@ await page.waitForTimeout(2000);
   const bg = await page.locator('[data-testid="canvas"]').evaluate((n) => getComputedStyle(n).backgroundColor);
   check('canvas: the ground is a grey of its own in the theme, not the page white', bg !== 'rgb(255, 255, 255)', bg);
 }
-const zoomText = () => page.locator('[aria-live="polite"]').first().innerText();
+const zoomText = () => page.getByText(/^\d+%$/).first().innerText();
 await page.keyboard.press('-');
 await page.waitForTimeout(800);
 const zoomed = await zoomText();
