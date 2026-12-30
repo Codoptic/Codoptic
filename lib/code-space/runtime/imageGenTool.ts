@@ -108,6 +108,7 @@ export async function runImageGen(call: ToolCall, ctx: CodeAgentContext, gate: I
       return fail(`${name}: the model or the cost changed after you were asked, so nothing was sent. Ask again.`);
     }
     await approveJob(runner, again.planned.job.id, route.estimate.totalUsd);
+    await ctx.emit({ type: 'tool_job', tool: name, jobId: again.planned.job.id });
     const approved = await runJob(runner, again.planned.job.id);
     return finishWrites(approved, targetRel, ctx, name, format);
   }
@@ -118,6 +119,7 @@ export async function runImageGen(call: ToolCall, ctx: CodeAgentContext, gate: I
     return blocked;
   }
 
+  await ctx.emit({ type: 'tool_job', tool: name, jobId: planned.planned.job.id });
   const job = await startIfFree(planned.planned, runner);
   return finishWrites(job, targetRel, ctx, name, format);
 }

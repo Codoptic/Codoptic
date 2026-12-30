@@ -93,6 +93,8 @@ export interface CodeSpaceToolCall {
   undo?: CodeSpaceUndo;
   /** Project files this call saved as pictures. */
   saved?: string[];
+  /** The picture job this call started, for its progress line. */
+  jobId?: string;
   createdAt: number;
   updatedAt: number;
 }

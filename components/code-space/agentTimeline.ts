@@ -60,6 +60,8 @@ export interface AgentToolLine {
   filePath?: string;
   /** The picture an image tool saved in the project, shown as a card in the chat. */
   picturePath?: string;
+  /** The picture job an image tool started: its line shows what is happening, with Stop. */
+  jobId?: string;
   /** A stored research report this step wrote. */
   reportHref?: string;
   /** Pictures a tool server returned, by their id in the attachment store: shown small on the line; each opens larger. */
@@ -383,6 +385,7 @@ export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number
     ...(call.undo ? { undo: call.undo } : {}),
     filePath: call.name === 'read_file' && path ? path : undefined,
     ...(picturePath ? { picturePath } : {}),
+    ...(PICTURE_TOOLS.has(call.name) && call.jobId ? { jobId: call.jobId } : {}),
   };
 }
 

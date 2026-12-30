@@ -37,10 +37,10 @@ function slowLocal(store: JobStore, stopLocal: () => Promise<void>, seen: string
         generate: (_m: unknown, _r: unknown, call: ProviderCall) =>
           new Promise<Uint8Array[]>((_resolve, reject) => {
             seen.push('making');
-            call.signal.addEventListener('abort', () => reject(new Error('stopped')));
+            call.signal!.addEventListener('abort', () => reject(new Error('stopped')));
           }),
       },
-    } as RunnerDeps['adapters'],
+    } as unknown as RunnerDeps['adapters'],
   };
 }
 
@@ -64,7 +64,7 @@ describe('the picture line', () => {
             return [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d])];
           },
         },
-      } as RunnerDeps['adapters'],
+      } as unknown as RunnerDeps['adapters'],
     };
     const job = await createJob(deps, req, { model, tier: 'local', needsApproval: false, estimate: { count: 1, currency: 'USD', totalUsd: 0, basis: 'on this Mac' } }, 'code');
     await runJob(deps, job.id);

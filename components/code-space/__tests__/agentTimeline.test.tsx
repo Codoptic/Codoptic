@@ -392,4 +392,10 @@ describe('a picture the image tool saved', () => {
     expect(describeToolCall(call({ saved: ['notes/run.sh'] })).picturePath).toBeUndefined();
     expect(describeToolCall(call({ saved: undefined, output: 'Saved images/fox.png (model).' })).picturePath).toBeUndefined();
   });
+
+  it('gives the line of a picture call the job it started, so the chat can show its progress', async () => {
+    const { describeToolCall } = await import('../agentTimeline');
+    expect(describeToolCall(call({ jobId: 'job1234567', status: 'running' })).jobId).toBe('job1234567');
+    expect(describeToolCall(call({ name: 'read_file', jobId: 'job1234567' })).jobId).toBeUndefined();
+  });
 });

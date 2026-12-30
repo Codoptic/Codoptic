@@ -8,7 +8,7 @@ import { JobStore } from './store';
 import type { MediaProvider } from './types';
 
 export interface PicturesDeps extends RunnerDeps {
-  monthlyPaidCapUsd: number | null;
+  monthlyPaidCapUsd?: number;
   availability: Availability;
 }
 
@@ -21,7 +21,7 @@ export async function picturesDeps(): Promise<PicturesDeps> {
     baseUrlOf: (provider: MediaProvider) => (provider === 'local' ? localEndpointFor(settings) : ''),
     ensureLocal: () => localRunner().acquire(),
     stopLocal: () => localRunner().stop(),
-    monthlyPaidCapUsd: settings.monthlyPaidCapUsd,
+    monthlyPaidCapUsd: settings.monthlyPaidCapUsd ?? undefined,
     availability: { key, localEndpoint: localEndpointFor(settings) },
   };
 }

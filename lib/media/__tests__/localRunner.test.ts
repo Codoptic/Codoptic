@@ -16,7 +16,7 @@ class FakeChild implements RunnerChild {
     if (signal === 'SIGKILL' || (signal === 'SIGTERM' && this.exitsOnTerm)) this.exit(signal === 'SIGKILL' ? null : 0);
     return true;
   }
-  on(_event: 'exit' | 'error', cb: (code: number | null) => void): void { this.cbs.push(cb); }
+  on(_event: 'exit' | 'error', cb: (arg: never) => void): void { this.cbs.push(cb as unknown as (code: number | null) => void); }
   exit(code: number | null): void {
     if (this.exited) return;
     this.exited = true;

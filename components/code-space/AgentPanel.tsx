@@ -98,6 +98,7 @@ import { planBranch } from './workspace/branchConversation';
 import { useRegisterPaletteCommands } from '@/components/command-palette/CommandPaletteProvider';
 import { BranchBanner } from './BranchBanner';
 import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
+import { PictureProgress } from '@/components/media/PictureProgress';
 
 /** Built in, so it is offered in every project. The server reads it from the message (goalStore.ts). */
 const GOAL_COMMAND: SlashCommand = { name: 'goal', description: 'Keep working until a separate check says this is true', argumentHint: '<finish condition>', origin: 'app' };
@@ -499,6 +500,7 @@ export function ToolGroup({
                     </button>
                   ) : null}
                 </div>
+                {call.jobId ? <div className="mt-1"><PictureProgress jobId={call.jobId} /></div> : null}
                 {call.picturePath && rootPath ? (
                   <figure className="mt-1 overflow-hidden rounded-lg border border-ink-700 bg-ink-900">
                     {/* The picture is read from the project through the assets route; the file is never run. */}

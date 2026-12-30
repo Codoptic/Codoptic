@@ -49,6 +49,8 @@ export interface RunEventState {
   liveAssistantMessageId: string | null;
   liveReasoningMessageId: string | null;
   liveToolMessageIds: Map<string, string>;
+  /** The running call of each tool name, so a tool_job event finds its call. */
+  runningToolIds: Map<string, string>;
   buildValidationFailed: boolean;
   malformedCount: number;
   assistantDeltas: DeltaCoalescer;
@@ -67,6 +69,7 @@ export function createRunEventState(
     liveAssistantMessageId: null,
     liveReasoningMessageId: null,
     liveToolMessageIds: new Map(),
+    runningToolIds: new Map(),
     buildValidationFailed: false,
     malformedCount: 0,
     assistantDeltas: createDeltaCoalescer((text) => {
@@ -553,6 +556,7 @@ export function handleAgentEvent(event: AgentSSEEvent, deps: AgentEventDeps, sta
         content: `Started ${event.tool}: ${stringifyPreview(event.input)}`,
         createdAt: Date.now(),
       });
+      state.runningToolIds.set(event.tool, event.toolCallId);
       deps.upsertSessionToolCall(deps.sessionId, {
         id: event.toolCallId,
         name: event.tool,
@@ -591,6 +595,11 @@ export function handleAgentEvent(event: AgentSSEEvent, deps: AgentEventDeps, sta
         ...(event.undo ? { undo: event.undo } : {}),
         ...(event.saved ? { saved: event.saved } : {}),
       });
+      return;
+    }
+    case 'tool_job': {
+      const callId = state.runningToolIds.get(event.tool);
+      if (callId) deps.upsertSessionToolCall(deps.sessionId, { id: callId, name: event.tool, status: 'running', summary: 'Making a picture', jobId: event.jobId });
       return;
     }
     case 'text_delta':
