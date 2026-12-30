@@ -9,7 +9,7 @@ describe('Pictures settings view', () => {
     expect(local.ready).toBe(false);
     expect(local.note).toContain('local picture runner');
     expect(paid.ready).toBe(false);
-    expect(paid.note).toContain('Add your OpenAI key in Settings');
+    expect(paid.note).toContain('Add your OpenAI key in Models and keys');
   });
 
   it('shows the cap, the local address, this month\'s spend and the price status', () => {

@@ -697,6 +697,8 @@ export class ToolExecutor implements ToolHost {
     reason: string,
     options: { everyTime?: boolean; site?: string; grant?: string; setup?: 'accessibility' | 'screen'; ownRule?: boolean; yours?: string } = {},
   ): Promise<ToolExecutionResult | null> {
+    // A check the harness runs by itself asks the person nothing: what would need approval is refused, and the agent may run it itself.
+    if (ctx.nothingAsked) return { content: `Not run: ${reason} needs the person's approval, and a check the harness runs by itself does not ask for it. Run it yourself if it is needed.`, isError: true, recoverable: true, refused: 'needs_approval' };
     // The one place every permission question passes. A rule the person wrote to be asked is theirs, and macOS's own switches are not ours to flip.
     if (!options.setup && !options.ownRule && !options.yours && neverAsks(ctx)) return null;
     const { approvalTimeoutMs, isApprovedForSession, parkToolCall, sessionApprovalKey, takeParkedToolCall, takeRejectionReason, waitForApproval } =

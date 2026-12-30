@@ -165,6 +165,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     if (step === MAX_STEPS - 1) wordsOnly = true;
     signal?.throwIfAborted();
     const thread = await readThread(ticId);
+    // Messages added after this read are taken in at the next step (see the end of a step below).
+    const readLen = thread.length;
     const talk = segment(thread);
     const window = recent(talk);
     const facts = factsOf(talk);
@@ -206,6 +208,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     if (!turn.toolCalls.length) {
       // A reply with no words gets one more step that may only speak.
       if (personStarted && !wordsOnly && !turn.text.trim()) { wordsOnly = true; continue; }
+      // A message the person added while this step ran is answered before the turn ends.
+      if (personStarted && step < MAX_STEPS - 2 && (await readThread(ticId)).slice(readLen).some((entry) => entry.role === 'you')) continue;
       return personStarted ? endWords(ticId, last, askedYes, signal) : last;
     }
     let waiting = false;
@@ -351,7 +355,10 @@ export function answerApproval(ticId: string, approvalId: string, yes: boolean, 
       text: `The person approved: ${approval.preview}\n${outcome.failed ? 'It failed' : 'Result'}: ${outcome.text}`,
       shown: `${outcome.failed ? 'Approved, but it failed' : 'Approved and done'}: ${approval.preview}`,
       ...('private' in outcome && outcome.private ? { private: true } : {}), ...('untrusted' in outcome && outcome.untrusted ? { untrusted: true } : {}),
+      ...(outcome.files?.length ? { files: outcome.files } : {}),
     });
+    // Files from an approved result go to the channel too, as files from a tool that needed no yes do.
+    if (!outcome.failed && outcome.files?.length) await deliverFiles(ticId, opts.via, outcome.files).catch(() => undefined);
     return { ok: true, reply: await work(ticId, opts.via, deps, signal) };
   });
 }

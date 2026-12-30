@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { matchesShortcut } from '@/lib/code-space/client/shortcuts';
 
 interface KeyPress {
   key: string;
@@ -12,7 +13,7 @@ interface KeyPress {
 
 /** Whether a key press is a plain question mark, outside any text box, so the sheet may open. */
 export function isQuestionMarkPress(event: KeyPress): boolean {
-  if (event.key !== '?' || event.metaKey || event.ctrlKey || event.altKey) return false;
+  if (!matchesShortcut('shortcut-sheet', event)) return false;
   const target = event.target as { tagName?: string; isContentEditable?: boolean } | null;
   if (!target) return true;
   const typing = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable === true;

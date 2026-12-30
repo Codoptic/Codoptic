@@ -39,6 +39,8 @@ export interface TicFile {
   path: string;
   mime: string;
   name: string;
+  /** Bytes, when the tool that made the file knows them. */
+  size?: number;
 }
 
 export interface Entry {
@@ -111,6 +113,12 @@ export interface Choices {
 }
 
 /** A message the person sent while Tic was busy. It runs when the turn ends. */
+/** A chat the reply can be sent back to: the channel and that channel's own id for the chat. */
+export interface ReplyTo {
+  channel: 'telegram' | 'whatsapp' | 'slack' | 'email';
+  target: string;
+}
+
 export interface Queued {
   id: string;
   text: string;
@@ -122,6 +130,12 @@ export interface Queued {
   handed?: HandedFrom;
   /** Sent by "Change direction": it runs next, ahead of the others. */
   redirect?: boolean;
+  /** A chat channel waiting for this message's reply, held in memory: see channelReplies.ts. */
+  waitId?: string;
+  /** Where the reply goes when no channel is waiting for it, such as after a restart. Kept with the queue. */
+  replyTo?: ReplyTo;
+  /** The open message this came from; it is closed once answered (see openMessages.ts). */
+  openKey?: string;
   /** The how-to chosen for this message, copied when it was sent. */
   skill?: SkillRef;
   /** What Tic had read aloud before the person spoke over it, copied when it was sent. */

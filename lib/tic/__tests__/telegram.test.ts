@@ -2,7 +2,9 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { settleOpen } from '../openMessages';
 import { adoptEnvToken, removeTelegram, saveTelegramToken, sendLearnedToOwner, sendToOwner, splitForTelegram, startPairing, startTelegram, telegramStatus, type TelegramDeps } from '../channels/telegram';
+import { endTurn, startTurn } from '../live';
 import { readSettings, saveSettings } from '../settings';
 import { ticFolder } from '../store';
 import type { Approval, Entry } from '../types';
@@ -25,6 +27,8 @@ beforeEach(async () => {
 afterEach(async () => {
   stops.forEach((stop) => stop());
   stops = [];
+  // Replies still being made write their last lines before the folder is taken away.
+  await settleOpen();
   if (previousStateDir === undefined) delete process.env.CODOPTIC_STATE_DIR;
   else process.env.CODOPTIC_STATE_DIR = previousStateDir;
   await rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
@@ -568,7 +572,9 @@ describe('replies and updates that go wrong', () => {
     const { join } = await import('node:path');
     const { ticFolder } = await import('../store');
     await mkdir(ticFolder(TIC), { recursive: true });
-    await writeFile(join(ticFolder(TIC), 'telegram-seen.json'), JSON.stringify({ ids: [10], open: 10 }));
+    await writeFile(join(ticFolder(TIC), 'telegram-seen.json'), JSON.stringify({ ids: [10] }));
+    // The message was open when the last process ended: it is in the shared open list (openMessages.ts).
+    await writeFile(join(ticFolder(TIC), 'open-messages.json'), JSON.stringify({ open: [{ key: 'tg:10', channel: 'telegram', target: String(OWNER), at: 1 }] }));
     const { d, telegram } = await runBatches([[privateMessage(10, OWNER, 'remind me')]]);
     await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('Tic restarted')));
     expect(d.asks).toHaveLength(0);
@@ -628,6 +634,24 @@ describe('sending a file to the owner', () => {
       expect(telegram.of('sendDocument')[0]?.body.document).toMatch(/^file:/);
     } finally {
       await rm(folder, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('stop and change of direction on Telegram', () => {
+  it('answers a stop word at once while Tic is working, and does not wait behind the reply in progress', async () => {
+    const telegram = servingBatches([[privateMessage(1, OWNER, 'Draft the note for Sam')], [privateMessage(2, OWNER, 'stop')]]);
+    const d = deps({ telegram });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    const running = startTurn(TIC, 'mac');
+    try {
+      stops.push(startTelegram(TIC, d));
+      await until(() => telegram.of('sendMessage').some((call) => /^Stopped\./.test(String(call.body.text))));
+      expect(telegram.of('sendMessage').some((call) => call.body.text === 'Noted. I will take it in with what I am doing.')).toBe(true);
+      expect(d.asks).toHaveLength(0);
+    } finally {
+      endTurn(TIC, running, 'stopped');
     }
   });
 });
