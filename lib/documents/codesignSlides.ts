@@ -13,6 +13,14 @@ import type { Board, Design, Token } from '../codesign/types';
 import type { PictureInfo } from './image';
 
 interface Plan { layout: string; content: Content }
+
+/**
+ * On this Mac the Iowan Old Style collection opens its capitals-only titling face, so lowercase letters drew as empty boxes
+ * in the flyer. The adapter puts Georgia first in any such font stack. Layouts are not edited: their stacks are only read here.
+ */
+export function keepFontsDrawable<T extends { kind: string; value: string }>(tokens: T[]): T[] {
+  return tokens.map((t) => (t.kind === 'font' && /iowan old style/i.test(t.value) && !/^\s*georgia/i.test(t.value) ? { ...t, value: `Georgia, ${t.value}` } : t));
+}
 export interface CodesignSlides { ok: true; bytes: Buffer; notes: string[] }
 
 const MOOD: Record<string, Mood> = { editorial: 'serious', night: 'bold', signal: 'bold', field: 'calm', plain: 'calm' };
@@ -121,7 +129,7 @@ export async function codesignSlides(doc: DocumentModel, pictures: Map<string, P
   const now = Date.now();
   const design: Design = {
     format: 1, id: 'export', title: doc.title, revision: 0, pages: [{ id: 'page-1', name: 'Page 1' }], boards, notes: [],
-    tokens: [...tokens.values()], tweaks: [], states: {}, components: [], comments: [], assets, createdAt: now, updatedAt: now,
+    tokens: keepFontsDrawable([...tokens.values()]), tweaks: [], states: {}, components: [], comments: [], assets, createdAt: now, updatedAt: now,
   };
   let browser;
   try {

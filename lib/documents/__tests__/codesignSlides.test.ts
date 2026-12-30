@@ -1,3 +1,4 @@
+import { keepFontsDrawable } from '../codesignSlides';
 import { describe, expect, it } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import unzipper from 'unzipper';
@@ -59,4 +60,13 @@ describe('a deck and a flyer drawn with Codesign layouts', () => {
     const xml = await slideXml(await readFile(made.path!));
     expect(xml).toContain('Raised beds');
   }, 240_000);
+});
+
+describe('font stacks that draw', () => {
+  it('puts Georgia before Iowan Old Style, whose titling face on this Mac has no lowercase letters', () => {
+    const tokens = [{ name: 'font-display', kind: 'font', value: '"Iowan Old Style", Palatino, serif' }, { name: 'font-body', kind: 'font', value: 'Inter, Arial, sans-serif' }] as never[];
+    const out = keepFontsDrawable(tokens) as { name: string; value: string }[];
+    expect(out[0]?.value.startsWith('Georgia')).toBe(true);
+    expect(out[1]?.value).toBe('Inter, Arial, sans-serif');
+  });
 });
