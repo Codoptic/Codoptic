@@ -146,7 +146,7 @@ function checkElement(value: unknown, depth = 1): DesignElement {
   for (const [prop, val] of Object.entries(el.style)) {
     need(CSS_NAME_RE.test(prop) && CSS_PROPS.has(prop), `The style "${prop}" is not allowed.`);
     need(typeof val === 'string', `The style "${prop}" must be text.`);
-    const problem = cssValueProblem(val as string);
+    const problem = cssValueProblem(val as string, prop);
     need(!problem, `The style "${prop}": ${problem}`);
   }
   if (el.attrs !== undefined) {
@@ -514,7 +514,7 @@ class Draft {
     for (const [prop, val] of Object.entries(op.set)) {
       need(CSS_NAME_RE.test(prop) && CSS_PROPS.has(prop), `The style "${prop}" is not allowed.`);
       need(typeof val === 'string', `The style "${prop}" must be text.`);
-      const problem = cssValueProblem(val);
+      const problem = cssValueProblem(val, prop);
       need(!problem, `The style "${prop}": ${problem}`);
       inverse[prop] = before.style[prop] ?? '';
     }
