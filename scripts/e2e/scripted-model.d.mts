@@ -8,4 +8,4 @@ export interface ScriptedModel {
   close: () => Promise<void>;
 }
 
-export function startScriptedModel(options?: { port?: number; host?: string; steps?: object[] }): Promise<ScriptedModel>;
+export function startScriptedModel(options?: { port?: number; host?: string; steps?: object[]; dump?: string }): Promise<ScriptedModel>;
