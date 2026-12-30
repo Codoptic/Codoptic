@@ -138,3 +138,57 @@ describe('a channel hears a job start and finish', () => {
     expect(sent).toHaveLength(2);
   });
 });
+
+const RESTART_TIC = 'tic_test_restart';
+
+async function writeJobs(ticId: string, jobs: unknown[]): Promise<void> {
+  await mkdir(ticFolder(ticId), { recursive: true });
+  await writeFile(path.join(ticFolder(ticId), 'jobs.json'), JSON.stringify({ jobs }));
+}
+
+const savedJob = (over: Record<string, unknown>) => ({ id: 'job_x', name: 'Solar tariffs', kind: 'research', state: 'running', progress: 'Reading sources for report rep_1.', startedAt: 1, updatedAt: 2, trail: [], ...over });
+
+describe('after a restart, a saved job says what it got to', () => {
+  it('a research job cut off by a restart says what it had got to, and offers Continue by its name', async () => {
+    await writeJobs(RESTART_TIC, [savedJob({ id: 'job_r1', request: 'What are the solar tariffs in Queensland?', safe: true, recordId: 'rep_1' })]);
+    await recoverJobs(RESTART_TIC);
+    const [job] = await listJobs(RESTART_TIC);
+    expect(job).toMatchObject({ id: 'job_r1', state: 'lost' });
+    expect(job!.progress).toBe('Tic stopped before this finished. It had got as far as: Reading sources for report rep_1. Say “continue Solar tariffs” to start it again.');
+  });
+
+  it('a job that changed something is not run again on its own: it says the outcome is not known and asks', async () => {
+    await writeJobs(RESTART_TIC, [savedJob({ id: 'job_t1', name: 'Invoice reminders', kind: 'task', progress: 'Sending the invoice reminders.', safe: false })]);
+    await recoverJobs(RESTART_TIC);
+    const job = (await listJobs(RESTART_TIC)).find((item) => item.id === 'job_t1');
+    expect(job).toMatchObject({ state: 'lost' });
+    expect(job!.progress).toContain('not known');
+    expect(job!.progress).toContain('Tell me if you want it started again.');
+  });
+
+  it('a research report that finished while Tic was down is marked done from its record, not lost', async () => {
+    await writeJobs(RESTART_TIC, [savedJob({ id: 'job_r2', name: 'Battery prices', request: 'Battery prices in 2026?', safe: true, recordId: 'rep_2' })]);
+    const summary = 'Research “Battery prices” is ready: 4 sources. Open the full report with research_report and id rep_2.';
+    await recoverJobs(RESTART_TIC, async () => ({ state: 'done', summary }));
+    const job = (await listJobs(RESTART_TIC)).find((item) => item.id === 'job_r2');
+    expect(job).toMatchObject({ state: 'done', summary, progress: summary });
+  });
+});
+
+describe('Continue starts a safe job again, and never one that changed something', () => {
+  it('starts a lost research job again from its saved question, and refuses a job that changed something', async () => {
+    const { answerJobWords } = await import('../jobWords');
+    const { registerRestart } = await import('../jobs');
+    registerRestart('research', (ticId, job) => startJob(ticId, { name: job.name, kind: 'research', request: job.request, safe: true, run: gated().run }));
+    await writeJobs(RESTART_TIC, [savedJob({ id: 'job_c1', name: 'Grid storage', request: 'Grid storage costs?', safe: true, state: 'lost', progress: 'Tic stopped before this finished.' }), savedJob({ id: 'job_c2', name: 'Invoice reminders', kind: 'task', safe: false, state: 'lost', progress: 'x' })]);
+    expect(await answerJobWords(RESTART_TIC, { kind: 'continue', name: 'Grid storage' })).toContain('Started “Grid storage” again');
+    expect((await listJobs(RESTART_TIC)).some((item) => item.name === 'Grid storage' && ['running', 'waiting'].includes(item.state))).toBe(true);
+    expect(await answerJobWords(RESTART_TIC, { kind: 'continue', name: 'Invoice reminders' })).toContain('changed something');
+    expect((await listJobs(RESTART_TIC)).filter((item) => item.name === 'Invoice reminders')).toHaveLength(1);
+  });
+
+  it('leaves a message alone when no lost job has the words, so it goes to the model', async () => {
+    const { answerJobWords } = await import('../jobWords');
+    expect(await answerJobWords(RESTART_TIC, { kind: 'continue', name: 'the draft essay' })).toBeNull();
+  });
+});

@@ -63,7 +63,7 @@ const spec = (name: string, description: string, properties: Record<string, unkn
   inputSchema: object(properties, required),
 });
 
-const liveResearch: ResearchPort = {
+export const liveResearch: ResearchPort = {
   stop(id) {
     void import('@/lib/research/runs').then(({ stopRun }) => stopRun(id));
     return true;

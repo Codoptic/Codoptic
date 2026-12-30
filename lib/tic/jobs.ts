@@ -31,12 +31,19 @@ export interface Job {
   startedAt: number;
   updatedAt: number;
   trail: TrailStep[];
+  /** What the person asked for, saved so the job can be started again after a restart. */
+  request?: string;
+  /** True only when running again from the start changes nothing outside Tic. Set by the job that knows; false when unsure. */
+  safe?: boolean;
+  /** The id of the record this job watches, such as a research report, so a restart can read its outcome. */
+  recordId?: string;
 }
 
 export interface JobRun {
   signal: AbortSignal;
   progress(line: string): Promise<void>;
   trail(step: Omit<TrailStep, 'at'>): Promise<void>;
+  record(recordId: string): Promise<void>;
 }
 
 export interface JobOutcome { state: 'done' | 'failed'; summary: string }
@@ -47,11 +54,28 @@ export interface JobSpec {
   thread?: string;
   channel?: ReplyTo;
   holds?: JobHold;
+  request?: string;
+  safe?: boolean;
   run: (run: JobRun) => Promise<JobOutcome>;
 }
 
 const TRAIL_MAX = 50;
 const LOST = 'Tic stopped before this finished. Ask again to start it.';
+
+/** What a person is told about a job cut off by a restart. Jobs saved before "safe" existed keep the plain line. */
+function lostWords(job: Job): string {
+  if (job.safe === undefined) return LOST;
+  const got = job.progress.replace(/\.?$/u, '.');
+  if (job.safe) return `Tic stopped before this finished. It had got as far as: ${got} Say “continue ${job.name}” to start it again.`;
+  return `Tic stopped before this finished, and what it changed is not known, so it has not run again. It had got as far as: ${got} Tell me if you want it started again.`;
+}
+
+/** Starts a lost job again from what was saved. Registered per kind by the code that knows how to run it. */
+export type Restart = (ticId: string, job: Job) => Promise<Job>;
+const restarters = shared('jobs.restarters', () => new Map<JobKind, Restart>());
+export function registerRestart(kind: JobKind, restart: Restart): void {
+  restarters.set(kind, restart);
+}
 
 /** Jobs running in this process, by id, and the run each one is waiting on. */
 const controllers = shared('jobs.controllers', () => new Map<string, AbortController>());
@@ -109,6 +133,8 @@ export async function startJob(ticId: string, spec: JobSpec): Promise<Job> {
     startedAt: now,
     updatedAt: now,
     trail: [],
+    safe: spec.safe ?? false,
+    ...(spec.request ? { request: spec.request } : {}),
     ...(spec.thread ? { thread: spec.thread } : {}),
     ...(spec.channel ? { channel: spec.channel } : {}),
     ...(spec.holds ? { holds: spec.holds } : {}),
@@ -143,6 +169,7 @@ async function execute(ticId: string, jobId: string, spec: JobSpec): Promise<voi
       signal: controller.signal,
       progress: (line) => patch(ticId, jobId, { progress: line.slice(0, 200) }),
       trail: (step) => appendTrail(ticId, jobId, step),
+      record: (recordId) => patch(ticId, jobId, { recordId }),
     });
     outcome = controller.signal.aborted ? { state: 'stopped', summary: 'Stopped.' } : result;
   } catch (error) {
@@ -185,20 +212,47 @@ export async function readTrail(ticId: string, jobId: string): Promise<TrailStep
   return (await readJobs(ticId)).find((item) => item.id === jobId)?.trail ?? [];
 }
 
-/** At start-up: a job left running or waiting by a previous process is marked lost, and the list says so. */
-export async function recoverJobs(ticId: string): Promise<Job[]> {
+/**
+ * At start-up: a job left running or waiting by a previous process is marked lost, and the list says what it had got to. When
+ * `outcome` can read the record the job watches and it has finished, the job takes that outcome instead: nothing is run again.
+ */
+export async function recoverJobs(ticId: string, outcome?: (job: Job) => Promise<JobOutcome | null>): Promise<Job[]> {
+  const orphans = (await readJobs(ticId)).filter((job) => (job.state === 'running' || job.state === 'waiting') && !controllers.has(job.id) && !pending.has(job.id));
+  const finished = new Map<string, JobOutcome>();
+  for (const job of orphans) {
+    const found = job.recordId && outcome ? await outcome(job).catch(() => null) : null;
+    if (found) finished.set(job.id, found);
+  }
   return updateJobs(ticId, (jobs) => {
-    const lost: Job[] = [];
+    const changed: Job[] = [];
     for (const job of jobs) {
       if ((job.state === 'running' || job.state === 'waiting') && !controllers.has(job.id) && !pending.has(job.id)) {
-        job.state = 'lost';
-        job.progress = LOST;
+        const done = finished.get(job.id);
+        if (done) {
+          job.state = done.state;
+          job.summary = done.summary;
+          job.progress = done.summary;
+        } else {
+          job.state = 'lost';
+          job.progress = lostWords(job);
+        }
         job.updatedAt = Date.now();
-        lost.push({ ...job });
+        changed.push({ ...job });
       }
     }
-    return lost;
+    return changed;
   });
+}
+
+export type ContinueResult = { started: Job } | { refused: 'changed' | 'no-request' | 'no-restart' };
+
+/** Starts a lost job again from its saved request. Refused when it changed something (its outcome is not known) or cannot be rebuilt. */
+export async function continueJob(ticId: string, job: Job): Promise<ContinueResult> {
+  if (job.safe === false) return { refused: 'changed' };
+  if (!job.request || job.safe !== true) return { refused: 'no-request' };
+  const restart = restarters.get(job.kind);
+  if (!restart) return { refused: 'no-restart' };
+  return { started: await restart(ticId, job) };
 }
 
 /** Test and shutdown helper: waits until the jobs of this Tic have finished, including ones started by a finish. */

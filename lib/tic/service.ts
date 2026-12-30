@@ -23,7 +23,7 @@ import { RULE_KINDS } from './policy';
 import { busy, changed, currentTurn, endTurn, liveDelta, liveOf, settleText, recentRunsOf, type RunOutcome, standAsideFor, setWaiting, startTurn, stopTurn, type LiveSnapshot, type LiveTurn, type RunRecord } from './live';
 import { isStopWords } from './channelWords';
 import { answerJobWords, jobWords } from './jobWords';
-import { recoverJobs } from './jobs';
+import { recoverJobs, registerRestart } from './jobs';
 import { closeOpen } from './openMessages';
 import { sendToChannel, settleReply, waitForReply } from './channelReplies';
 import { conversationEntries, conversationGroups, pastConversations, visibleEntries, type PastConversation } from './conversations';
@@ -512,7 +512,10 @@ export async function channelMessage(ticId: string, message: string, via: Via, f
   const words = message.trim().slice(0, TIC_MESSAGE_CHARS);
   // Questions about jobs and stopping one by name are answered here, from the list, with no model turn.
   const asked = jobWords(message);
-  if (asked) return { text: await answerJobWords(ticId, asked) };
+  if (asked) {
+    const text = await answerJobWords(ticId, asked);
+    if (text !== null) return { text };
+  }
   if (!busy(ticId) || (await readSettings(ticId)).paused) {
     opening.set(ticId, { text: words, at: Date.now() });
     return { reply: askNow(ticId, message, via, facts, options) };
@@ -984,8 +987,13 @@ export function resumeQueue(ticId: string): Promise<void> {
 export async function startTic(): Promise<void> {
   const tic = await firstTic();
   await recoverHands().catch(() => undefined);
-  // Jobs left running by the last process are marked lost, so the list says so instead of showing them as going on.
-  await Promise.all((await listTics()).map((item) => recoverJobs(item.id).catch(() => undefined)));
+  // Jobs left running by the last process: a research report that finished takes its outcome; the rest are marked lost, with what
+  // they had got to, and a Continue starts a safe one again (jobs.ts).
+  const { liveResearch } = await import('./tools/work');
+  const { researchOutcome, startResearchJob } = await import('./researchJob');
+  const researchPort = { start: (question: string) => liveResearch.start(question), running: (id: string) => liveResearch.running(id), record: (id: string) => liveResearch.record(id), stop: (id: string) => liveResearch.stop?.(id) };
+  registerRestart('research', (ticId, job) => startResearchJob(ticId, job.request ?? job.name, researchPort, { ...(job.channel ? { channel: job.channel } : {}), ...(job.thread ? { thread: job.thread } : {}) }));
+  await Promise.all((await listTics()).map((item) => recoverJobs(item.id, researchOutcome(researchPort)).catch(() => undefined)));
   await syncBuiltInRoutines(tic.id);
   await startTicScheduler(runRoutine);
   startWatchScheduler(liveWatchDeps(wakeWatch));
