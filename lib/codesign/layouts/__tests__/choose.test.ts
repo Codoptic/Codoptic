@@ -105,6 +105,7 @@ describe('the tool description', () => {
   });
 
   it('lists every layout id once', () => {
-    for (const l of LAYOUTS) expect(TOOL_DESCRIPTION.split(`- ${l.id}:`).length - 1, l.id).toBe(1);
+    const ids = TOOL_DESCRIPTION.split('\n').map((line) => line.split(':')[0]);
+    for (const l of LAYOUTS) expect(ids.filter((id) => id === l.id).length, l.id).toBe(1);
   });
 });
