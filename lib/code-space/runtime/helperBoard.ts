@@ -132,6 +132,7 @@ export function frameSubagentResult(result: SubagentResult): ToolExecutionResult
       `<subagent_output role="${result.role}">`,
       framedSummary,
       '</subagent_output>',
+      ...(result.footer ? [result.footer] : []),
     ].join('\n'),
     isError: !result.success,
   };
