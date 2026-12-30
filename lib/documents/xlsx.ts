@@ -30,20 +30,28 @@ function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme): void {
     const longest = [c.header, ...sheet.rows.map((r) => (typeof r[i] === 'object' ? '0000000000' : String(r[i] ?? '')))].reduce((n, t) => Math.max(n, t.length), 0);
     return { header: c.header, width: c.width ?? Math.max(12, Math.min(48, Math.ceil(longest * 1.25) + 2)) };
   });
-  const header = ws.getRow(1);
+  // A title takes row 1; the header moves to row 2. Formulas in the model count from the header, so they shift down too.
+  const offset = sheet.title ? 1 : 0;
+  if (sheet.title) {
+    ws.spliceRows(1, 0, [sheet.title]);
+    const titleRow = ws.getRow(1);
+    titleRow.font = { name: theme.fonts.heading, bold: true, size: theme.scale.heading, color: { argb: 'FF' + hex(theme.colors.ink) } };
+  }
+  const shift = (formula: string) => formula.replace(/(\$?[A-Z]{1,3}\$?)(\d+)/g, (_m, col: string, row: string) => `${col}${Number(row) + offset}`);
+  const header = ws.getRow(1 + offset);
   header.font = { name: theme.fonts.body, bold: true, size: theme.scale.body - 2, color: { argb: 'FF' + hex(theme.colors.onAccent) } };
   header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + hex(theme.colors.accent) } };
   // A header over a figure column sits right, like the figures under it.
   sheet.columns.forEach((c, i) => {
     if (c.format && c.format !== 'text') header.getCell(i + 1).alignment = { horizontal: 'right' };
   });
-  // A total row is one that sums something, or whose first cell says Total: bold, with a line above it.
-  const isTotal = (row: (typeof sheet.rows)[number]) => row.some((c) => typeof c === 'object') || /^total\b/i.test(String(row[0] ?? ''));
+  // A total row is the one named Total: bold, with a line above it.
+  const isTotal = (row: (typeof sheet.rows)[number]) => /^total\b/i.test(String(row[0] ?? ''));
   const INPUT_FILL = 'FFFFF2CC';
   sheet.rows.forEach((row) => {
     const total = isTotal(row);
     const r = ws.addRow(
-      row.map((cell) => (typeof cell === 'object' ? { formula: cell.formula.replace(/^=/, '') } : cell)),
+      row.map((cell) => (typeof cell === 'object' ? { formula: shift(cell.formula.replace(/^=/, '')) } : cell)),
     );
     r.font = { name: theme.fonts.body, size: theme.scale.body - 2, bold: total, color: { argb: 'FF' + hex(theme.colors.ink) } };
     if (total) r.eachCell((cell) => (cell.border = { top: { style: 'thin', color: { argb: 'FF' + hex(theme.colors.ink) } } }));
@@ -57,12 +65,12 @@ function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme): void {
     const fmt = c.format ? FORMATS[c.format] : undefined;
     if (!fmt) return;
     ws.getColumn(i + 1).eachCell((cell, rowNumber) => {
-      if (rowNumber > 1) cell.numFmt = fmt;
+      if (rowNumber > 1 + offset) cell.numFmt = fmt;
     });
   });
-  if (sheet.freezeHeader !== false) ws.views = [{ state: 'frozen', ySplit: 1, xSplit: 0 }];
+  if (sheet.freezeHeader !== false) ws.views = [{ state: 'frozen', ySplit: 1 + offset, xSplit: 0 }];
   // Printed, the sheet is one page wide; long sheets run down onto more pages.
-  ws.pageSetup = { ...ws.pageSetup, printArea: `A1:${columnLetter(cols)}${Math.max(1, sheet.rows.length + 1)}`, fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+  ws.pageSetup = { ...ws.pageSetup, printArea: `A1:${columnLetter(cols)}${Math.max(1, sheet.rows.length + 1 + offset)}`, fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
 }
 
 export async function writeSheetBook(doc: DocumentModel): Promise<Buffer> {

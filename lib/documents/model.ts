@@ -44,6 +44,8 @@ export type Cell = string | number | { formula: string };
 
 export interface Sheet {
   name: string;
+  /** A title written above the header. Formula references count from the header row, as the model shows them. */
+  title?: string;
   columns: SheetColumn[];
   rows: Cell[][];
   freezeHeader?: boolean;
