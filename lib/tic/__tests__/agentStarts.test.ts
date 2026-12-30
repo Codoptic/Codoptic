@@ -66,4 +66,9 @@ describe('an agent keeps one routine per timing', () => {
     expect((await listRoutines(tic.id)).filter((item) => item.title.startsWith('Agent:'))).toHaveLength(0);
     expect((await listTics()).find((item) => item.id === tic.id)?.agent?.routineIds).toEqual([]);
   });
+
+  it('every few minutes is a start too, never less than the scheduler allows', () => {
+    expect(timingsFor(['every 15 minutes'])).toEqual([{ kind: 'every', minutes: 15 }]);
+    expect(timingsFor(['every 1 minute'])).toEqual([{ kind: 'every', minutes: 5 }]);
+  });
 });

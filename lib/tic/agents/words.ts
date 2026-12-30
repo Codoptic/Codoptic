@@ -51,6 +51,8 @@ export function startWords(start: string): string {
   }
   const every = /^every (\d{1,3}) hours?$/.exec(start);
   if (every) return Number(every[1]) === 1 ? 'Every hour' : `Every ${every[1]} hours`;
+  const minutes = /^every (\d{1,4}) minutes?$/.exec(start);
+  if (minutes) return `Every ${minutes[1]} minutes`;
   const once = /^once (\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})$/.exec(start);
   if (once) {
     const month = MONTHS[Number(once[2]) - 1];

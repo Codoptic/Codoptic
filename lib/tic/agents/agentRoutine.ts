@@ -5,7 +5,7 @@
  */
 import { createRoutine, listRoutines, removeRoutine, setRoutineEnabled, updateRoutine } from '../routines';
 import { listTics, setTicAgent } from '../store';
-import { TimingSchema, type Timing } from '@/lib/code-space/runtime/schedules/timing';
+import { MIN_EVERY_MINUTES, TimingSchema, type Timing } from '@/lib/code-space/runtime/schedules/timing';
 import type { TicProfile } from '../types';
 import type { AgentSpec } from './agentFile';
 
@@ -28,6 +28,8 @@ export function timingsFor(start: string): Timing[] {
   }
   const every = /^every (\d{1,3}) hours?$/.exec(start);
   if (every) return [{ kind: 'every', minutes: Number(every[1]) * 60 }];
+  const minutes = /^every (\d{1,4}) minutes?$/.exec(start);
+  if (minutes) return [{ kind: 'every', minutes: Math.max(MIN_EVERY_MINUTES, Number(minutes[1])) }];
   const once = /^once (\d{4}-\d{2}-\d{2}T\d{2}:\d{2})$/.exec(start);
   if (once) return [{ kind: 'once', at: once[1] as string }];
   return [];

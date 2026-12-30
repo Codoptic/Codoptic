@@ -18,7 +18,7 @@ export const AGENT_VERSION_MAX = 10_000;
 const NAME_OF_THING = /^[a-z][a-z0-9_.:-]{0,63}$/;
 const ADDRESS = /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+$/;
 /** The one grammar for when an agent starts. Shared by the file reader, the draft and the routine timings. */
-export const START = /^(asked|weekdays \d{2}:\d{2}|daily \d{2}:\d{2}|weekly (?:(?:mon|tue|wed|thu|fri|sat|sun)(?:,(?:mon|tue|wed|thu|fri|sat|sun))* )?\d{2}:\d{2}|every \d{1,3} hours?|once \d{4}-\d{2}-\d{2}T\d{2}:\d{2}|watch [\w .:-]{1,60}|message [\w .:-]{1,40})$/;
+export const START = /^(asked|weekdays \d{2}:\d{2}|daily \d{2}:\d{2}|weekly (?:(?:mon|tue|wed|thu|fri|sat|sun)(?:,(?:mon|tue|wed|thu|fri|sat|sun))* )?\d{2}:\d{2}|every \d{1,3} hours?|every \d{1,4} minutes?|once \d{4}-\d{2}-\d{2}T\d{2}:\d{2}|watch [\w .:-]{1,60}|message [\w .:-]{1,40})$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export interface AgentExample {
