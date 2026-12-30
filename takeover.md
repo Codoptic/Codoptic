@@ -14,17 +14,20 @@ CI is started by hand, once for each large batch, to save the free GitHub quota 
 `gh workflow run CI --repo Codoptic/Codoptic --ref main`
 
 ## A. Waiting on the user
-- **Slack:** create the app from the manifest shown in Tic, Settings, Slack; paste the bot token and the app-level token; then send Tic the pairing code.
-- **Browser extension:** reload it on the extensions page to get 1.5.2.
+- **Browser extension:** reload it on the extensions page to get 1.5.2, then share a tab with it. The demonstration recorder needs that.
+- **Voice:** talk to Tic and speak over its reply, since the fix.
 - FreeRouter's Vercel deployment answers 402 (billing). Cursor and Grok Build sign-in. Trying Tic on the phone.
+- Slack is on hold: the user has no Slack account.
 
 ## B. Open work
-1. Try Slack, the demonstration recorder and voice talk-over for real, once the user has set them up.
-2. Prove one run longer than two hours, and a mission that spans a restart and a provider outage.
-3. Run `fretboard-guards` three times (`re-bench.ts run --spec-from cmp1-pooled`). Target: 116 of 122 within 45 minutes.
-4. The goal judge has accepted work with faults (MusicXML: "met" at 15 of 21 outside checks).
-5. One store for Good and Bad marks: the Mac keeps them in the browser, the phone in the run's events.
-6. A plain message for Mermaid diagram kinds that cannot be imported.
+1. Run `fretboard-guards` again on the current build (`re-bench.ts run --spec-from cmp1-pooled`). Last score 74 of 122; target 116 within 45 minutes.
+2. Repeat the comparison tasks two more times (`scripts/agent-bench/external.ts` for the other agents). One run each cannot separate agents one task apart.
+3. "Add caching." is edited without asking, although the prompt says to ask. OpenCode on the same model asked.
+4. A fix that said to touch nothing else still got a test file.
+5. Codoptic is slower than OpenCode on the same free model. Find which steps cost the most.
+6. Talk mode: the speech model turned a plain tone into "Thank you.", so noise could send Tic words nobody said.
+7. Gaps 2 and 7 to 9 in `reports/Agent harness gaps December 2026.md` (approvals that wait for ever, compaction handoff, prompts in piped commands, the retry header).
+8. Compaction still writes a no-match search as failed. Cosmetic.
 
 ### Older items, not checked
 - Making or editing agents from `/agents`; `/rename <name>` and `/branch <name>` with the name given.

@@ -1,8 +1,8 @@
 # Handoff: Codoptic session record
 
-_Written: 29 December 2026, about 22:45 (UTC+11). Covers 28 to 29 December. Next actions are in [takeover.md](takeover.md)._
+_Updated: 30 December 2026, late evening (UTC+11). Covers 28 to 30 December. Next actions are in [takeover.md](takeover.md)._
 
-**Start here:** CI on `main` passes, and the build of code commit `6c3e80bc` is live on port 3230. The long goal from 28 December (below) is **not complete**. Read `takeover.md` and continue from its first item.
+**Start here:** CI on `main` passes for code commit `36b15255`, and that build is live on port 3230. The long goal from 28 December (below) is **not complete**. Read `takeover.md` and continue from its first item.
 
 ## 1. Goal and scope
 
@@ -47,6 +47,12 @@ The user's words, condensed. Contract: `.goal-loop/harness-horizon-contract.md` 
 | 29 Dec, late | Orbyn ideas, Tic extras, Code Space features | Build all that were offered, with a well-structured flow and no added friction |
 | 29 Dec, late | When CI runs | By hand, once for each large batch, to save the free quota |
 | 29 Dec, late | Old branches, worktree, container, stray files | Deleted; main checkout updated |
+| 30 Dec | Slack | No Slack account: compare with OpenClaw and Hermes instead of trying it |
+| 30 Dec | WhatsApp | Link the user's own number; the ban risk was accepted |
+| 30 Dec | Local speech | `mlx-whisper` installed under `~/.codoptic`, using a model already on the Mac |
+| 30 Dec | Commands reading key folders, network on | Leave as is |
+| 30 Dec | Automatic goals | After 20 model turns, not 8 |
+| 30 Dec | Helper cap, token budget | Neither |
 
 Decisions taken by the agent during the CI work (not put to the user):
 - CI stays on Node 22, because the README promises Node 22.13 or newer. The code and test config were fixed to suit it.
@@ -71,15 +77,30 @@ Decisions taken by the agent during the CI work (not put to the user):
 **Behaviour changes to know**
 - Pausing the merge queue stops a copy before its merge. Package scripts with risky text ask first. Fixes started from the Runs board without a level only propose changes.
 
+**Later on 30 December**
+- **Tic:** WhatsApp through Baileys (own number only), local Whisper, and talk mode that speaks and can be interrupted.
+- **Completion checks:** a point the independent check left open needs a line that a run really printed. Only points the request asks for send the agent back (`askedPoints` in `goalJudge.ts`). A no-tests check does not block when there were none before, if git confirms it.
+- **Loop journal:** a round is decided at Revalidate, and a passed round says to finish.
+- **Goals and helpers:** goal time survives restarts and waits; helper folders with ignored output are kept; queued writers can be stopped.
+- **Tools:** no-match searches are not failures; finished but invalid arguments are called invalid, not cut off; a note after eight failed calls in a row.
+
 ### Measured
+- Comparison with other agents, one run each on 15 tasks: OpenCode (free model) 14, Claude Code on Haiku 14, Codex on gpt-6-luna 13, Codoptic 13 (12 before the fixes), Codex (free model) 12. Median time for Codoptic fell from 319 s to 143 s; OpenCode took 85 s. Times are rough: the Mac was busy.
+- `fretboard-guards`: 60, 30 and 20 of 122, then 74 after a fix for stuck helpers. Target 116. Not run since.
+- A long run met its goal after about 3 hours on free models, across a 10-minute outage and a restart. Its work was not checked independently.
 - `goal-long3` graded on a copy: 123 of 199 (best before 102, Claude Code 180). The user chose not to resume it.
 - Helper follow-up after a server restart, free model: answered from memory, no second read of the file.
 
 ### Not verified
-- Slack against the real service; the demonstration recorder in a real browser; talking over Tic by voice; Good and Bad marks are not shared between Mac and phone.
+- Slack against the real service; the demonstration recorder in a real browser; talking over Tic by voice since its fix; approvals, photos and voice notes over WhatsApp.
 - The benefit of the new independent-check prompt: 4 of 4 right answers passed and 2 of 2 wrong ones were caught, but rate limits spoiled the comparison with the old version.
 
 ## 5. Failed attempts and traps
+- Asked for a list of which points a request asks for, the free model kept invented ones. Asked about one point at a time, it was steady. Replay a new model check on recorded cases before relying on it.
+- Shell edits are not in the run's ledger, so an empty ledger does not mean nothing changed.
+- Tests for `mission/` live in `mission/__tests__/`, not in `runtime/__tests__/`. Run both.
+- A test server's token file changes at start: send one request, then read it.
+- A write nobody waits for must work out its folder once, at the start. In tests the folder changes under it, and the clean-up then fails the whole file (GitHub CI, 30 December).
 - `ubuntu-latest` moved to 26.04 and broke the Chromium install.
 - Linux `ps` reports processor time in whole seconds. A short sampling window in a test reads a busy process as idle.
 - A test that overflows an output buffer only slightly passes or fails with pipe chunk size. Overflow by more than head plus tail.
