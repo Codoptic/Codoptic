@@ -3,17 +3,21 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui';
 import type { ConnectionView } from '@/lib/tic/connectors/connections';
+import { serversChanged } from '@/lib/tic/agents/agreementForm';
 import type { Act } from './shared';
 
 /** The servers and plugins the agent may use, chosen by name. Each keeps its own approval rule for every call. */
 export function AgentServers({ ticId, current, connections, live, act }: { ticId: string; current: string[]; connections: ConnectionView[]; live: boolean; act: Act }) {
+  const [saved, setSaved] = useState<string[]>(current);
   const [picked, setPicked] = useState<string[]>(current);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
+  const changed = serversChanged(saved, picked);
   const toggle = (name: string) => setPicked((now) => (now.includes(name) ? now.filter((item) => item !== name) : [...now, name]));
   const save = async () => {
     setSaving(true);
     const reply = await act({ do: 'agent.servers', tic: ticId, servers: picked });
+    if (reply.ok) setSaved(picked);
     setMessage(reply.ok ? 'Saved. Any agreement for this agent asks again.' : (reply as { error?: string }).error ?? 'Not saved.');
     setSaving(false);
   };
@@ -35,7 +39,7 @@ export function AgentServers({ ticId, current, connections, live, act }: { ticId
       )}
       {connections.length > 0 && (
         <div className="flex flex-wrap items-center gap-3">
-          <Button filled className="min-h-11" disabled={!live || saving} onClick={() => void save()}>Save servers</Button>
+          {changed && <Button filled className="min-h-11" disabled={!live || saving} onClick={() => void save()}>Save servers</Button>}
           {message && <p role="status" className="text-[13px] text-ink-300">{message}</p>}
         </div>
       )}

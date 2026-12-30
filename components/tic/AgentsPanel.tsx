@@ -144,12 +144,12 @@ function AgentPage({ agent, live, act, onWrite, onBack, connections }: { agent: 
         <h4 id="agent-sends" className="text-[13px] font-semibold uppercase tracking-wide text-ink-300">Who it may email</h4>
         {agent.agreement ? (
           <p className="text-[14px] leading-6 text-ink-200">
-            {agent.agreement.recipients.join(', ')}. Sent today {agent.agreement.usedToday} of {agent.agreement.dailyCap}. Until {dateOf(agent.agreement.endsAt)}.
+            {agent.agreement.recipients.join(', ')}. Sent today {agent.agreement.usedToday} of {agent.agreement.dailyCap}. Until {agent.agreement.endsLabel}.
           </p>
         ) : (
           <div className="space-y-2">
             <p className="text-[14px] leading-6 text-ink-300">Nobody yet. Choose who it may email, then send the request in chat.</p>
-            <ChooseRecipients agentName={agent.name} live={live} onWrite={onWrite} />
+            <ChooseRecipients agentName={agent.name} live={live} dailyMax={agent.dailyMax} onWrite={onWrite} />
           </div>
         )}
       </section>
