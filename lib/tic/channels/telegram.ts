@@ -10,7 +10,8 @@ import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { SecretKeychain } from '@/lib/code-space/runtime/mcp/keychain';
 import { literalBlock, splitFormatted, telegramMessage, withoutFormatting, type Formatted } from '@/lib/outbound/telegram';
 import { messagePieces, type MessagePiece } from '@/lib/outbound/diagramImage';
-import { ask, answer as answerApproval } from '../service';
+import { ask, answer as answerApproval, channelMessage } from '../service';
+import type { Entry } from '../types';
 import { forgetLearned, keepLearned } from '../learn';
 import { currentUndo, offerUndo, undoMemory } from '../memoryUndo';
 import { readSettings, saveSettings } from '../settings';
@@ -422,21 +423,26 @@ async function tryPairing(ticId: string, token: string, message: TelegramMessage
   else if (verdict === 'expired') await sendText(deps, token, chatId, 'That code has run out. Start pairing again in the app.');
 }
 
-async function handleMessage(ticId: string, token: string, message: TelegramMessage, deps: TelegramDeps): Promise<void> {
-  if (message.chat.type !== 'private') return;
+/** A reply still being made. The poll loop does not wait for it, so a stop sent meanwhile is read at once. */
+interface Delivery { delivery: Promise<void> }
+/** Updates whose reply is still being made in this process, keyed by Tic and update id. */
+const inFlight = shared('telegram.inFlight', () => new Set<string>());
+
+async function handleMessage(ticId: string, token: string, message: TelegramMessage, deps: TelegramDeps): Promise<Delivery | undefined> {
+  if (message.chat.type !== 'private') return undefined;
   const chatId = message.chat.id;
   const owner = (await readSettings(ticId)).telegram?.chatId;
 
-  if (owner === undefined) return tryPairing(ticId, token, message, deps, false);
+  if (owner === undefined) { await tryPairing(ticId, token, message, deps, false); return undefined; }
   // Any other chat is ignored silently, except that a valid code from it can take over the owner chat.
-  if (owner !== chatId) return tryPairing(ticId, token, message, deps, true);
+  if (owner !== chatId) { await tryPairing(ticId, token, message, deps, true); return undefined; }
 
   // A forwarded message or an attachment's caption is words someone else wrote.
   const forwarded = !!(message.forward_date || message.forward_origin || message.forward_from);
   const media = await takeMedia(token, message, forwarded, { ticId, fetch: deps.fetch, ...deps.media });
   if (media.kind === 'reply') {
     await sendText(deps, token, chatId, { text: media.text, entities: [] });
-    return;
+    return undefined;
   }
 
   let body: string;
@@ -451,16 +457,25 @@ async function handleMessage(ticId: string, token: string, message: TelegramMess
     facts = forwarded || fromCaption ? { untrusted: true } : {};
     if (!body) {
       await sendText(deps, token, chatId, 'I can read text, photos, PDFs, text files and voice notes. Other kinds of message are not read yet.');
-      return;
+      return undefined;
     }
   }
 
   const started = deps.now();
+  // Not awaited here: while Tic works, a stop or a change of direction is read as soon as it arrives.
+  const handled = await channelMessage(ticId, body, 'telegram', facts, { sayFailure: true }, deps.ask);
+  if (handled.text) await sendText(deps, token, chatId, handled.text);
+  if (!handled.reply) return undefined;
+  return { delivery: deliverReply(ticId, token, chatId, handled.reply, started, deps) };
+}
+
+/** Sends the reply when it is ready, with typing shown meanwhile, then the buttons for any approvals it asked for. */
+async function deliverReply(ticId: string, token: string, chatId: number, reply: Promise<Entry | null>, started: number, deps: TelegramDeps): Promise<void> {
   const typing = showTyping(deps, token, chatId);
   try {
     // Told in words when the model fails, so the owner is not left with nothing; a Stop they pressed stays silent.
-    const reply = await deps.ask(ticId, body, 'telegram', facts, { sayFailure: true });
-    if (reply?.text) await sendText(deps, token, chatId, reply.text);
+    const entry = await reply;
+    if (entry?.text) await sendText(deps, token, chatId, entry.text);
   } finally {
     typing();
   }
@@ -631,18 +646,30 @@ async function pollLoop(ticId: string, deps: TelegramDeps, signal: AbortSignal):
       for (const update of res.result) {
         if (signal.aborted) return;
         // Claimed before it is handled: a restart in the middle of a turn then skips it, rather than answering it twice.
+        // Still being answered in this process: a second delivery of it is skipped, not reported as interrupted.
+        const flightKey = `${ticId}:${update.update_id}`;
+        if (inFlight.has(flightKey)) continue;
         const claim = await claimUpdate(ticId, update.update_id);
         if (claim === 'interrupted') await sayUnhandled(ticId, token, update, deps, 'Tic restarted while working on your last message. Send it again if you still need it.').catch(() => undefined);
         if (claim === 'new') {
+          let delivery: Promise<void> | undefined;
           try {
-            if (update.message) await handleMessage(ticId, token, update.message, deps);
+            if (update.message) delivery = (await handleMessage(ticId, token, update.message, deps))?.delivery;
             else if (update.callback_query) await handleCallback(ticId, token, update.callback_query, deps);
           } catch (error) {
             // One bad update must not stop the others; the error text is kept short and never shows the token.
             fail('running', `A message could not be handled: ${(error instanceof Error ? error.message : 'unknown error').slice(0, 120)}`);
             await sayUnhandled(ticId, token, update, deps).catch(() => undefined);
           }
-          await closeUpdate(ticId);
+          // A reply still being made closes the update when it is sent, so a restart in the meantime reports it as interrupted.
+          if (delivery) {
+            inFlight.add(flightKey);
+            // A reply that failed is said to the owner, as an unhandled message is.
+            void delivery
+              .catch(() => sayUnhandled(ticId, token, update, deps).catch(() => undefined))
+              .then(() => closeUpdate(ticId))
+              .finally(() => inFlight.delete(flightKey));
+          } else await closeUpdate(ticId);
         }
         // Moves past the update once it is handled, so a restart does not fetch it again.
         await writeJsonFile(offsetFile(ticId), { offset: update.update_id + 1 });

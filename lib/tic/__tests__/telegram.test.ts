@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { adoptEnvToken, removeTelegram, saveTelegramToken, sendLearnedToOwner, sendToOwner, splitForTelegram, startPairing, startTelegram, telegramStatus, type TelegramDeps } from '../channels/telegram';
+import { endTurn, startTurn } from '../live';
 import { readSettings, saveSettings } from '../settings';
 import { ticFolder } from '../store';
 import type { Approval, Entry } from '../types';
@@ -604,5 +605,23 @@ describe('Forget from Telegram can be undone', () => {
     await until(() => telegram.of('answerCallbackQuery').some((call) => call.body.callback_query_id === 'u'));
     expect((await readState(TIC)).memory.map((item) => item.text)).toEqual(['You prefer trains']);
     expect(telegram.of('answerCallbackQuery').find((call) => call.body.callback_query_id === 'u')!.body.text).toBe('Put back');
+  });
+});
+
+describe('stop and change of direction on Telegram', () => {
+  it('answers a stop word at once while Tic is working, and does not wait behind the reply in progress', async () => {
+    const telegram = servingBatches([[privateMessage(1, OWNER, 'Draft the note for Sam')], [privateMessage(2, OWNER, 'stop')]]);
+    const d = deps({ telegram });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    const running = startTurn(TIC, 'mac');
+    try {
+      stops.push(startTelegram(TIC, d));
+      await until(() => telegram.of('sendMessage').some((call) => /^Stopped\./.test(String(call.body.text))));
+      expect(telegram.of('sendMessage').some((call) => call.body.text === 'Got it, changing direction.')).toBe(true);
+      expect(d.asks).toHaveLength(0);
+    } finally {
+      endTurn(TIC, running, 'stopped');
+    }
   });
 });
