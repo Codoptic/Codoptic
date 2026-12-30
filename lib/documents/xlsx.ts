@@ -87,8 +87,18 @@ function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme, offsets: M
     });
   });
   if (sheet.freezeHeader !== false) ws.views = [{ state: 'frozen', ySplit: 1 + offset, xSplit: 0 }];
-  // Printed, the sheet is one page wide; long sheets run down onto more pages.
-  ws.pageSetup = { ...ws.pageSetup, printArea: `A1:${columnLetter(cols)}${Math.max(1, sheet.rows.length + 1 + offset)}`, fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+  // Print direction and scale: a narrow sheet is portrait and enlarged to fill the width (up to 160%); a wide one is
+  // landscape and fitted to one page wide, so long sheets run down onto more pages. A chart sits below the table.
+  const tableIn = ws.columns.reduce((sum, c) => sum + ((Number(c.width) || 12) * 7 + 5) / 96, 0);
+  const contentIn = Math.max(tableIn, sheet.chart ? 5.5 : 0);
+  const landscape = contentIn > 6.9;
+  const available = landscape ? 10.3 : 6.9;
+  const printArea = `A1:${columnLetter(cols)}${Math.max(1, sheet.rows.length + 1 + offset)}`;
+  if (contentIn <= available) {
+    ws.pageSetup = { ...ws.pageSetup, printArea, orientation: landscape ? 'landscape' : 'portrait', scale: Math.min(160, Math.floor((available / contentIn) * 100)), fitToPage: false };
+  } else {
+    ws.pageSetup = { ...ws.pageSetup, printArea, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+  }
 }
 
 export async function writeSheetBook(doc: DocumentModel): Promise<Buffer> {
