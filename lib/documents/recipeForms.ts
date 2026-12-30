@@ -2,7 +2,7 @@
  * Recipes for meeting minutes, invoices, quotes and project plans. Each takes named fields and draws a report. Totals
  * are worked out here in cents. A field nobody gave is left out, and the reply lists it once under "Check these".
  */
-import type { DocumentModel, Page, Block, Cell } from './model';
+import type { DocumentModel, Page, Block } from './model';
 import type { ThemeName } from './themes';
 import { clean, itemsOf, linesOf, money, numberOf, paragraphsOf, partyLines, textBlock, type Loose, type RecipeResult } from './recipeFields';
 
@@ -55,8 +55,8 @@ function minutesRecipe(r: Loose, theme: ThemeName): RecipeResult {
 }
 
 /** Priced lines: an amount in cents for each line that has a description and a price; the others are counted and left out. */
-function pricedLines(value: unknown): { lines: { description: Cell; quantity: Cell; unit: Cell; cents: number }[]; left: number } {
-  const lines: { description: Cell; quantity: Cell; unit: Cell; cents: number }[] = [];
+function pricedLines(value: unknown): { lines: { description: string; quantity: string; unit: string; cents: number }[]; left: number } {
+  const lines: { description: string; quantity: string; unit: string; cents: number }[] = [];
   let left = 0;
   for (const item of itemsOf(value)) {
     const description = clean(item.description);
@@ -74,11 +74,11 @@ function pricedLines(value: unknown): { lines: { description: Cell; quantity: Ce
 }
 
 /** The price table: the lines, then the subtotal, the tax when there is a rate, and the total. Figures are text, so they print as dollars. */
-function priceTable(lines: ReturnType<typeof pricedLines>['lines'], taxName: string, rate: number | undefined): { rows: Cell[][]; total: number } {
+function priceTable(lines: ReturnType<typeof pricedLines>['lines'], taxName: string, rate: number | undefined): { rows: (string | number)[][]; total: number } {
   const subtotal = lines.reduce((sum, l) => sum + l.cents, 0);
   const tax = rate !== undefined ? Math.round((subtotal * rate) / 100) : undefined;
   const total = subtotal + (tax ?? 0);
-  const rows: Cell[][] = lines.map((l) => [l.description, l.quantity, l.unit, money(l.cents)]);
+  const rows: (string | number)[][] = lines.map((l) => [l.description, l.quantity, l.unit, money(l.cents)]);
   rows.push(['Subtotal', '', '', money(subtotal)]);
   if (tax !== undefined) rows.push([`${taxName} (${rate}%)`, '', '', money(tax)]);
   rows.push(['Total', '', '', money(total)]);
