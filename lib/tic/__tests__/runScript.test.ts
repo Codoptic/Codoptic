@@ -63,15 +63,17 @@ describe('run_script: the parts that need no sandbox', () => {
     expect(interpreterPrefixOf('/usr/bin/python3', '/Users/someone')).toBe('/usr');
     expect(interpreterPrefixOf('/bin/sh', '/Users/someone')).toBe('/bin');
     expect(interpreterFor('python', () => false)).toBeUndefined();
-    expect(interpreterFor('python', (file) => file === '/usr/bin/python3')).toEqual({ command: '/usr/bin/python3', args: ['-I', '-B'] });
+    expect(interpreterFor('python', (file) => file === '/opt/homebrew/bin/python3')).toEqual({ command: '/opt/homebrew/bin/python3', args: ['-I', '-B'] });
+    // Without Apple's tools this one is a stub that opens an install window.
+    expect(interpreterFor('python', (file) => file === '/usr/bin/python3')).toBeUndefined();
   });
 
   it('uses the private Python environment and npm folder for a script when packages were installed for it', () => {
     const base = { command: '/usr/bin/python3', args: ['-I', '-B'] };
-    const venv = path.join(folder, 'packages', 'python', 'venv', 'bin', 'python');
+    const venv = path.join(folder, 'python', 'venv', 'bin', 'python');
     expect(withPackages(folder, 'python', base, (file) => file === venv)).toEqual({ ...base, command: venv });
     expect(withPackages(folder, 'python', base, () => false)).toEqual(base);
-    const modules = path.join(folder, 'packages', 'npm', 'node_modules');
+    const modules = path.join(folder, 'npm', 'node_modules');
     expect(withPackages(folder, 'javascript', { command: 'node', args: [] }, (file) => file === modules)).toEqual({ command: 'node', args: [], env: { NODE_PATH: modules } });
   });
 
@@ -209,16 +211,23 @@ describe.skipIf(!SANDBOX)('run_script: the real Mac sandbox (sandbox-exec, this 
     }
   });
 
-  it('loads a package from Tic’s private npm folder, and nothing else from outside', async () => {
-    const modules = path.join(folder, 'packages', 'npm', 'node_modules', 'probe-pkg');
+  it('loads a package from the private npm folder, and cannot change what is there', async () => {
+    const packages = path.join(outside, 'packages');
+    const modules = path.join(packages, 'npm', 'node_modules', 'probe-pkg');
     await mkdir(modules, { recursive: true });
     await writeFile(path.join(modules, 'index.js'), 'module.exports = { value: 42 };');
-    const interpreter = { ...interpreterFor('javascript', existsSync)!, env: { NODE_PATH: path.join(folder, 'packages', 'npm', 'node_modules') } };
+    const interpreter = { ...interpreterFor('javascript', existsSync)!, env: { NODE_PATH: path.join(packages, 'npm', 'node_modules') } };
     const file = path.join(folder, 'uses-package.js');
-    await writeFile(file, "console.log(require('probe-pkg').value);");
-    const result = await runSandboxed({ interpreter, folder, file, seconds: 20 });
+    await writeFile(file, `console.log(require('probe-pkg').value); try { require('fs').writeFileSync(${JSON.stringify(path.join(modules, 'index.js'))}, 'planted'); console.log('CHANGED'); } catch (e) { console.log(e.code); }`);
+    const result = await runSandboxed({ interpreter, folder, file, packages, seconds: 20 });
     expect(result.code).toBe(0);
-    expect(result.stdout.trim()).toBe('42');
+    expect(result.stdout.trim().split('\n')).toEqual(['42', 'EPERM']);
+  });
+
+  it('cannot read the clipboard or reach the Mac’s other services', async () => {
+    // Only how much came back is printed, never the words.
+    const result = await scriptRun('python', 'import subprocess\nr = subprocess.run(["/usr/bin/pbpaste"], capture_output=True)\nprint(len(r.stdout), r.returncode != 0)');
+    expect(result.stdout.trim()).toBe('0 True');
   });
 
   it('stops a script that runs past its time', async () => {

@@ -3,8 +3,9 @@
  * address (assertPublicUrl, and the pinned fetch that connects only to a checked address). The file is kept as bytes: its type is
  * read from its first bytes, programs and scripts are refused, and nothing is opened or run. A partial file resumes after a break.
  */
+import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdir, readFile, rename, rm, stat, statfs } from 'node:fs/promises';
+import { mkdir, open, rename, rm, stat, statfs } from 'node:fs/promises';
 import path from 'node:path';
 import { assertPublicUrl } from '@/lib/research/publicUrl';
 import { createPinnedFetch } from '@/lib/code-space/runtime/mcp/ssrf';
@@ -39,6 +40,9 @@ const liveFree = async (dir: string) => {
   const info = await statfs(dir);
   return Number(info.bavail) * Number(info.bsize);
 };
+
+/** Where an unfinished download waits. It carries a mark of its address, so another address under the same name never adds to its bytes. */
+export const partOf = (target: string, url: string): string => `${target}.${createHash('sha256').update(url).digest('hex').slice(0, 10)}.part`;
 
 /** A file name a download may take: plain letters, digits, dots, dashes, spaces. No folders, no leading dot. */
 export function safeName(value: string): string | undefined {
@@ -114,7 +118,7 @@ export async function downloadFile(input: { url: string; name: string; root: str
   const target = path.join(dir, name);
   if (active.has(target)) return { ok: false, why: 'That file is already downloading.' };
   active.add(target);
-  const part = `${target}.part`;
+  const part = partOf(target, input.url);
   try {
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const existing = (await stat(part).catch(() => null))?.size ?? 0;
@@ -169,7 +173,16 @@ export async function downloadFile(input: { url: string; name: string; root: str
 
 /** Checks the bytes of a finished part, then keeps it under its name (or a numbered one when the name is taken). */
 async function finish(part: string, target: string, name: string, bytes: number, resumed: boolean, root: string): Promise<DownloadOutcome> {
-  const head = await readFile(part).then((all) => all.subarray(0, HEAD_BYTES)).catch(() => new Uint8Array());
+  // Only the first bytes are read: the file may be two gigabytes.
+  const head = await (async () => {
+    const handle = await open(part, 'r');
+    try {
+      const { buffer, bytesRead } = await handle.read(Buffer.alloc(HEAD_BYTES), 0, HEAD_BYTES, 0);
+      return buffer.subarray(0, bytesRead);
+    } finally {
+      await handle.close();
+    }
+  })().catch(() => new Uint8Array());
   const verdict = sniffType(head, name);
   if ('refuse' in verdict) {
     await rm(part, { force: true });

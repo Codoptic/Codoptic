@@ -89,6 +89,8 @@ export const WAITING_FOR_MODEL = 'Not done yet: this needs the person’s yes on
 
 /** Tools that only read the page at an address. In a goal, an address no search or page listed is turned back rather than asked about. */
 const READS_AN_ADDRESS = new Set(['fetch_page', 'browse_open']);
+/** The same once private data is in view: a goal waited hours for a yes to open one public page (31 Dec 2026). A search would ask too, so it is not suggested. */
+export const UNLISTED_PRIVATE = 'Not opened: this conversation holds private data, so only an address a result or page listed, exactly as listed, may be opened. Go on with the pages and files you have, or pick another listed address. Do not ask the person.';
 export const UNLISTED_ADDRESS = 'Not opened: no search result or page listed this address in this conversation. Copy an address exactly as a result shows it, or search again and pick from the new results. Do not ask the person.';
 
 async function profile(ticId: string) {
@@ -289,10 +291,11 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
       if (verdict.verdict === 'refuse') {
         await writeAudit(ticId, { at: Date.now(), tool: call.name, kind: action.kind, target: action.target, by: 'refused', digest: actionDigest(call.name, call.input), ok: false });
         await reply({ text: `Refused: ${verdict.why}`, failed: true });
-      } else if (verdict.verdict === 'ask' && via === 'goal' && nowFacts.untrusted && !nowFacts.private && action.kind === 'reach' && !action.sends && READS_AN_ADDRESS.has(call.name)) {
+      } else if (verdict.verdict === 'ask' && via === 'goal' && nowFacts.untrusted && action.kind === 'reach' && !action.sends && READS_AN_ADDRESS.has(call.name)) {
         // Nobody may be there to answer for hours, and a page the search listed does as well. The address is not opened.
         await writeAudit(ticId, { at: Date.now(), tool: call.name, kind: action.kind, target: action.target, by: 'refused', digest: actionDigest(call.name, call.input), ok: false });
-        await reply({ text: `${UNLISTED_ADDRESS}${failures.note(call.name, UNLISTED_ADDRESS) ? ' Search for the page by its title.' : ''}`, failed: true });
+        const unlisted = nowFacts.private ? UNLISTED_PRIVATE : UNLISTED_ADDRESS;
+        await reply({ text: `${unlisted}${failures.note(call.name, unlisted) && !nowFacts.private ? ' Search for the page by its title.' : ''}`, failed: true });
       } else if (verdict.verdict === 'ask') {
         waiting = true;
         // The result comes first so the call is answered even if asking fails.

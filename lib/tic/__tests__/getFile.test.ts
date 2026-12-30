@@ -1,8 +1,8 @@
-import { mkdtemp, readFile, rm, stat, writeFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat, writeFile, mkdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { downloadFile, sniffType, safeName, DOWNLOAD_MAX_BYTES, type Fetcher } from '../download/getFile';
+import { downloadFile, partOf, sniffType, safeName, DOWNLOAD_MAX_BYTES, type Fetcher } from '../download/getFile';
 import { downloadTools } from '../tools/download';
 import { madeFileMark } from '../store';
 import { useStateDir } from './adversary-harness';
@@ -52,7 +52,7 @@ describe('get_file: what is kept, by its bytes', () => {
     const unknown = server([fileReply(Buffer.from([0x00, 0x01, 0x02, 0xff]))]);
     expect(await downloadFile({ url: 'https://files.example/c', name: 'data.dat', root }, { get: unknown.get, freeBytes: ROOM })).toMatchObject({ ok: false });
     await expect(stat(path.join(root, 'downloads', 'notes.txt'))).rejects.toThrow();
-    await expect(stat(path.join(root, 'downloads', 'notes.txt.part'))).rejects.toThrow();
+    expect((await readdir(path.join(root, 'downloads'))).filter((name) => name.endsWith('.part'))).toEqual([]);
   });
 
   it('refuses programs by their name even when the bytes look like a picture', async () => {
@@ -102,7 +102,7 @@ describe('get_file: the address and the size', () => {
   it('refuses a file over two gigabytes before any of it is written', async () => {
     const { get } = server([() => new Response(null, { status: 200, headers: { 'content-length': String(DOWNLOAD_MAX_BYTES + 1) } })]);
     expect(await downloadFile({ url: 'https://files.example/big', name: 'big.zip', root }, { get, freeBytes: ROOM })).toMatchObject({ ok: false, why: expect.stringMatching(/2 GB/) });
-    await expect(stat(path.join(root, 'downloads', 'big.zip.part'))).rejects.toThrow();
+    expect((await readdir(path.join(root, 'downloads')).catch(() => [])).filter((name) => name.endsWith('.part'))).toEqual([]);
   });
 
   it('refuses when the disk has no room for it', async () => {
@@ -119,13 +119,21 @@ describe('get_file: the address and the size', () => {
 describe('get_file: restart, resume, stop and two at once', () => {
   it('resumes a partial file after a break, asking only for the rest', async () => {
     await mkdir(path.join(root, 'downloads'), { recursive: true });
-    await writeFile(path.join(root, 'downloads', 'big.pdf.part'), PDF.subarray(0, 100));
+    await writeFile(partOf(path.join(root, 'downloads', 'big.pdf'), 'https://files.example/big'), PDF.subarray(0, 100));
     const rest = PDF.subarray(100);
     const { get, asked } = server([() => new Response(new Uint8Array(rest), { status: 206, headers: { 'content-range': `bytes 100-${PDF.length - 1}/${PDF.length}` } })]);
     const outcome = await downloadFile({ url: 'https://files.example/big', name: 'big.pdf', root }, { get, freeBytes: ROOM });
     expect(outcome).toMatchObject({ ok: true, resumed: true, bytes: PDF.length });
     expect(asked[0]!.headers.range).toBe('bytes=100-');
     expect(await readFile(path.join(root, 'downloads', 'big.pdf'))).toEqual(PDF);
+  });
+
+  it('never joins a part from one address to a file from another', async () => {
+    await mkdir(path.join(root, 'downloads'), { recursive: true });
+    await writeFile(partOf(path.join(root, 'downloads', 'big.pdf'), 'https://files.example/first'), PDF.subarray(0, 100));
+    const { get, asked } = server([fileReply(PDF)]);
+    expect(await downloadFile({ url: 'https://files.example/second', name: 'big.pdf', root }, { get, freeBytes: ROOM })).toMatchObject({ ok: true, resumed: false, bytes: PDF.length });
+    expect(asked[0]!.headers.range).toBeUndefined();
   });
 
   it('keeps the part when Stop is pressed, so the next try resumes it', async () => {

@@ -35,6 +35,8 @@ export interface RunInput {
   /** The saved script file (inside the folder). */
   file: string;
   home?: string;
+  /** The installed packages, which the script may read and never change. */
+  packages?: string;
   seconds: number;
   memoryBytes?: number;
   signal?: AbortSignal;
@@ -53,7 +55,8 @@ export interface RunResult {
 /** The name of the interpreter this Mac has for a language, or undefined when none is found. */
 export function interpreterFor(language: 'python' | 'javascript', exists: (file: string) => boolean): Interpreter | undefined {
   if (language === 'javascript') return { command: process.execPath, args: ['--max-old-space-size=768'] };
-  const found = ['/usr/bin/python3', '/opt/homebrew/bin/python3', '/usr/local/bin/python3'].find(exists);
+  // Not /usr/bin/python3: without Apple's command line tools it is a stub that opens an install window.
+  const found = ['/opt/homebrew/bin/python3', '/usr/local/bin/python3', '/Library/Developer/CommandLineTools/usr/bin/python3'].find(exists);
   return found ? { command: found, args: ['-I', '-B'] } : undefined;
 }
 
@@ -68,11 +71,11 @@ function keep(current: string, chunk: string, max: number): { text: string; cut:
   return next.length > max ? { text: next.slice(0, max), cut: true } : { text: next, cut: false };
 }
 
-/** Resident memory of a process in bytes, or undefined when it has already ended. */
-async function residentBytes(pid: number): Promise<number | undefined> {
+/** Resident memory of everything in a process group in bytes, or undefined when it has already ended. */
+async function residentBytes(group: number): Promise<number | undefined> {
   try {
-    const { stdout } = await execFileAsync('ps', ['-o', 'rss=', '-p', String(pid)]);
-    const kb = Number(stdout.trim());
+    const { stdout } = await execFileAsync('ps', ['-axo', 'pgid=,rss=']);
+    const kb = stdout.split('\n').map((line) => line.trim().split(/\s+/u).map(Number)).reduce((sum, [pgid, rss]) => (pgid === group ? sum + (rss ?? 0) : sum), 0);
     return Number.isFinite(kb) && kb > 0 ? kb * 1024 : undefined;
   } catch {
     return undefined;
@@ -83,7 +86,7 @@ async function residentBytes(pid: number): Promise<number | undefined> {
 export async function runSandboxed(input: RunInput): Promise<RunResult> {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'tic-run-'));
   try {
-    const profile = buildScriptProfile({ folder: input.folder, tmp, interpreterPrefix: interpreterPrefixOf(input.interpreter.command, input.home ?? os.homedir()) });
+    const profile = buildScriptProfile({ folder: input.folder, tmp, interpreterPrefix: interpreterPrefixOf(input.interpreter.command, input.home ?? os.homedir()), packages: input.packages });
     const { command, args } = sandboxedCommand(input.interpreter, profile, input.file);
     const env: Record<string, string> = { PATH: SAFE_PATH, HOME: tmp, TMPDIR: tmp, LANG: 'en_AU.UTF-8', PYTHONDONTWRITEBYTECODE: '1', PYTHONNOUSERSITE: '1', ...(input.interpreter.env ?? {}) };
     return await new Promise<RunResult>((resolve) => {

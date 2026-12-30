@@ -4,9 +4,8 @@
  * those names.
  */
 import type { ToolSpec } from '@/lib/agent/providers/types';
-import { addPackages, installSoftware, parseSpecs, registryOf, splitNames, type Exec } from '../packages/install';
+import { addPackages, installSoftware, packagesFolder, parseSpecs, registryOf, splitNames, type Exec } from '../packages/install';
 import { object, text, type TicTool, type ToolAction, type ToolOutcome } from '../tool';
-import { ticFilesFolder } from './work';
 
 export interface InstallDeps {
   folder?: string;
@@ -31,7 +30,7 @@ export const liveExec: Exec = async (command, args, options) => {
 };
 
 export function installTools(deps: InstallDeps = {}): TicTool[] {
-  const folder = ticFilesFolder(deps.folder);
+  const folder = deps.folder ?? packagesFolder();
   const exec = deps.exec ?? liveExec;
   const packageSpec: ToolSpec = {
     name: 'add_package',
@@ -64,14 +63,14 @@ export function installTools(deps: InstallDeps = {}): TicTool[] {
           preview: `Install ${parsed.specs.join(', ')} for scripts, from ${registryOf(language)}. Nothing in them runs while they install.`,
         };
       },
-      async run(input): Promise<ToolOutcome> {
+      async run(input, context): Promise<ToolOutcome> {
         const language = /^(py|python|python3)$/iu.test(text(input.language, 20)) ? 'python' : /^(js|node|npm|javascript)$/iu.test(text(input.language, 20)) ? 'javascript' : undefined;
         if (!language) return failed('Say python or javascript.');
         const parsed = parseSpecs(language, splitNames(input.names));
         if ('error' in parsed) return failed(parsed.error);
-        const done = await addPackages({ language, specs: parsed, folder, exec, python: deps.python, npm: deps.npm });
+        const done = await addPackages({ language, specs: parsed, folder, exec, python: deps.python, npm: deps.npm, signal: context?.signal });
         if (!done.ok) return failed(done.why);
-        return { text: `Installed ${parsed.specs.join(', ')} for scripts. Exact versions are in packages/pins.txt: ${done.pins.length} lines.` };
+        return { text: `Installed ${parsed.specs.join(', ')} for scripts. ${done.pins.length} packages are there now, each at a fixed version.` };
       },
     },
     {
@@ -81,8 +80,8 @@ export function installTools(deps: InstallDeps = {}): TicTool[] {
         const command = `brew install ${input.cask === true ? '--cask ' : ''}${name}`;
         return { kind: 'reach', target: 'Homebrew', installs: true, asked: { kind: 'install', items: [name], reversible: true }, preview: `Run: ${command}` };
       },
-      async run(input): Promise<ToolOutcome> {
-        const done = await installSoftware({ name: text(input.name, 80), cask: input.cask === true, exec, brew: deps.brew });
+      async run(input, context): Promise<ToolOutcome> {
+        const done = await installSoftware({ name: text(input.name, 80), cask: input.cask === true, exec, brew: deps.brew, signal: context?.signal });
         if (!done.ok) return failed(done.why);
         return { text: `Ran ${done.command}. It is installed.` };
       },

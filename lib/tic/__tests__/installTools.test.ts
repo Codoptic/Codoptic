@@ -67,9 +67,9 @@ describe('add_package: how it installs', () => {
     const install = calls.find((item) => item.args.includes('install'))!;
     expect(install.args).toEqual(expect.arrayContaining(['--isolated', '--only-binary', ':all:', '--index-url', 'https://pypi.org/simple', 'pandas']));
     expect(install.env.PIP_CONFIG_FILE).toBe('/dev/null');
-    expect(install.command.endsWith(path.join('packages', 'python', 'venv', 'bin', 'python'))).toBe(true);
+    expect(install.command.endsWith(path.join('python', 'venv', 'bin', 'python'))).toBe(true);
     expect(install.env.HOME?.startsWith(folder)).toBe(true);
-    expect(await readFile(path.join(folder, 'packages', 'pins.txt'), 'utf8')).toBe('python pandas==2.2.2\npython numpy==1.26.4\n');
+    expect(await readFile(path.join(folder, 'pins.txt'), 'utf8')).toBe('python pandas==2.2.2\npython numpy==1.26.4\n');
     expect(calls.flatMap((item) => [item.command, ...item.args]).join(' ')).not.toMatch(/sudo|curl|\|/u);
   });
 
@@ -86,7 +86,7 @@ describe('add_package: how it installs', () => {
     expect(done).toEqual({ ok: true, pins: ['lodash@4.17.21'] });
     const install = calls[0]!;
     expect(install.args).toEqual(expect.arrayContaining(['--ignore-scripts', '--save-exact', '--registry', 'https://registry.npmjs.org/', 'lodash']));
-    expect(await readFile(path.join(folder, 'packages', 'pins.txt'), 'utf8')).toBe('npm lodash@4.17.21\n');
+    expect(await readFile(path.join(folder, 'pins.txt'), 'utf8')).toBe('npm lodash@4.17.21\n');
   });
 
   it('says so and keeps the pins when an install does not finish', async () => {

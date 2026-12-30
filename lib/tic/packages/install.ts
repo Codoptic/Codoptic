@@ -7,6 +7,7 @@
  */
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { interpreterFor } from '../script/run';
 
@@ -15,6 +16,13 @@ export type Exec = (command: string, args: string[], options: { cwd: string; env
 export const PYPI_INDEX = 'https://pypi.org/simple';
 export const NPM_REGISTRY = 'https://registry.npmjs.org/';
 const MAX_NAMES = 20;
+
+/**
+ * Where packages are kept: Codoptic's own state folder, never Tic's folder. Tic and its scripts can write in Tic's folder, and an
+ * install runs the private Python outside the sandbox, so a file planted beside it there would run with the person's own rights.
+ */
+export const packagesFolder = (): string => path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic'), 'tic-packages');
+
 const INSTALL_MS = 10 * 60_000;
 const BREW_MS = 30 * 60_000;
 const SAFE_PATH = '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin';
@@ -65,7 +73,7 @@ async function firstExisting(candidates: string[]): Promise<string | undefined> 
 }
 
 async function pinsFile(folder: string): Promise<string> {
-  return path.join(folder, 'packages', 'pins.txt');
+  return path.join(folder, 'pins.txt');
 }
 
 /** Rewrites one language's section of the pins file, keeping the other's. */
@@ -78,16 +86,16 @@ async function writePins(folder: string, language: 'python' | 'javascript', line
 
 /** A minimal environment for an install: no keys, no proxy, and a home folder of its own. */
 function envFor(folder: string): Record<string, string> {
-  return { PATH: SAFE_PATH, HOME: path.join(folder, 'packages'), TMPDIR: path.join(folder, 'packages'), LANG: 'en_AU.UTF-8', PIP_CONFIG_FILE: '/dev/null', NPM_CONFIG_USERCONFIG: path.join(folder, 'packages', 'npmrc') };
+  return { PATH: SAFE_PATH, HOME: folder, TMPDIR: folder, LANG: 'en_AU.UTF-8', PIP_CONFIG_FILE: '/dev/null', NPM_CONFIG_USERCONFIG: path.join(folder, 'npmrc') };
 }
 
-/** Installs Python or npm packages into private folders under the Tic folder, and pins their versions. */
+/** Installs Python or npm packages into private folders under `folder` (packagesFolder), and pins their versions. */
 export async function addPackages(input: { language: 'python' | 'javascript'; specs: ParsedSpecs; folder: string; exec: Exec; signal?: AbortSignal; python?: string; npm?: string }): Promise<{ ok: true; pins: string[] } | { ok: false; why: string }> {
   const key = `${input.folder}:${input.language}`;
   if (running.has(key)) return { ok: false, why: 'Packages for that language are already being installed. Try again when that finishes.' };
   running.add(key);
   try {
-    const packages = path.join(input.folder, 'packages');
+    const packages = input.folder;
     await mkdir(packages, { recursive: true, mode: 0o700 });
     const env = envFor(input.folder);
     const options = { cwd: packages, env, timeoutMs: INSTALL_MS, signal: input.signal };

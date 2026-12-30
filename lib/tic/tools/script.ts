@@ -11,11 +11,14 @@ import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { seatbeltWorks } from '@/lib/code-space/runtime/sandboxRuntime';
 import { markMadeFile } from '../store';
 import { object, type TicTool, type ToolAction, type ToolContext, type ToolOutcome } from '../tool';
+import { packagesFolder } from '../packages/install';
 import { ensureTicFolder, folderFlags, ticFilesFolder } from './work';
 import { DEFAULT_SECONDS, interpreterFor, MAX_SECONDS, MEMORY_BYTES, runSandboxed, type Interpreter, type RunInput, type RunResult } from '../script/run';
 
 export interface ScriptDeps {
   folder?: string;
+  /** Where installed packages are (packages/install.ts). */
+  packages?: string;
   /** Whether the Mac sandbox can run here. Left out, it is probed; when false no script tool is offered. */
   available?: boolean;
   /** The runner, passed in so tests can fake it. */
@@ -71,13 +74,13 @@ export function changedBetween(before: Map<string, string>, after: Map<string, s
  * The interpreter a script uses: Tic's own Python environment when packages were installed for it, and the npm folder for
  * JavaScript. Without them, the Mac's own interpreter is used, with nothing added.
  */
-export function withPackages(folder: string, language: 'python' | 'javascript', base: Interpreter | undefined, exists: (file: string) => boolean = existsSync): Interpreter | undefined {
+export function withPackages(packages: string, language: 'python' | 'javascript', base: Interpreter | undefined, exists: (file: string) => boolean = existsSync): Interpreter | undefined {
   if (!base) return base;
   if (language === 'python') {
-    const venvPython = path.join(folder, 'packages', 'python', 'venv', 'bin', 'python');
+    const venvPython = path.join(packages, 'python', 'venv', 'bin', 'python');
     return exists(venvPython) ? { ...base, command: venvPython } : base;
   }
-  const modules = path.join(folder, 'packages', 'npm', 'node_modules');
+  const modules = path.join(packages, 'npm', 'node_modules');
   return exists(modules) ? { ...base, env: { NODE_PATH: modules } } : base;
 }
 
@@ -89,6 +92,7 @@ export function scriptTools(deps: ScriptDeps = {}): TicTool[] {
   const available = deps.available ?? seatbeltWorks();
   if (!available) return [];
   const folder = ticFilesFolder(deps.folder);
+  const packages = deps.packages ?? packagesFolder();
   const run = deps.run ?? runSandboxed;
   const spec: ToolSpec = {
     name: 'run_script',
@@ -111,7 +115,7 @@ export function scriptTools(deps: ScriptDeps = {}): TicTool[] {
       if (code.length > CODE_MAX_CHARS) return failed(`The script is longer than ${CODE_MAX_CHARS} characters. Split it into smaller scripts.`);
       const requested = Number(input.seconds);
       const seconds = Number.isFinite(requested) && requested > 0 ? Math.min(MAX_SECONDS, Math.max(1, Math.round(requested))) : DEFAULT_SECONDS;
-      const interpreter = withPackages(folder, language, interpreterFor(language, existsSync));
+      const interpreter = withPackages(packages, language, interpreterFor(language, existsSync));
       if (!interpreter) return failed(language === 'python' ? 'This Mac has no Python 3 for scripts.' : 'Tic has no JavaScript runner here.');
       try {
         const folderMarks = await folderFlags(context.ticId, folder);
@@ -126,7 +130,7 @@ export function scriptTools(deps: ScriptDeps = {}): TicTool[] {
         await writeFileAtomic(file, code, 0o600);
         if (context.ticId) await markMadeFile(context.ticId, file, { private: isPrivate, outside, goal: context.goal });
         const before = await snapshot(folder);
-        const result = await run({ interpreter, folder, file, seconds, memoryBytes: MEMORY_BYTES, signal: context.signal });
+        const result = await run({ interpreter, folder, file, packages, seconds, memoryBytes: MEMORY_BYTES, signal: context.signal });
         const after = await snapshot(folder);
         const made = changedBetween(before, after, file);
         if (context.ticId) for (const item of made) await markMadeFile(context.ticId, item, { private: isPrivate, outside, goal: context.goal });

@@ -51,6 +51,38 @@ describe('asked: the person’s own words for a delete or move', () => {
     expect((await check(tidy, [outside('a mail'), you('tidy my Downloads and a.pdf')])).ok).toBe(true);
   });
 
+  it.each([
+    ['delete everything in Downloads except ledger-01.txt'],
+    ['delete the old ones but keep ledger-01.txt'],
+    ['delete the draft and send ledger-01.txt to me'],
+    ['read ledger-01.txt and delete the draft'],
+    ["delete a.txt. Don't delete ledger-01.txt"],
+    ['clear out the folder, leave ledger-01.txt'],
+    ['delete ledger-01.txt later? no, keep ledger-01.txt'],
+  ])('does not take “%s” as asking to delete ledger-01.txt', async (words) => {
+    expect((await check(del({ set: 'Downloads' }), [you(words)])).ok).toBe(false);
+  });
+
+  it.each([
+    ['please delete ledger-01.txt'],
+    ['delete a.txt, b.txt and ledger-01.txt'],
+    ['summarise the notes, then delete the old file ledger-01.txt'],
+    ['cancel ledger-01.txt'],
+  ])('takes “%s” as asking for it', async (words) => {
+    expect((await check(del(), [you(words)])).ok).toBe(true);
+  });
+
+  it('takes only the plainest words once outside words are in the conversation', async () => {
+    expect((await check(del(), [outside('a page'), you('delete the file ledger-01.txt')])).ok).toBe(true);
+    expect((await check(del(), [outside('a page'), you('delete repeats from the table in ledger-01.txt')])).ok).toBe(false);
+  });
+
+  it('removes a whole day only when the whole day was asked for', async () => {
+    const board = del({ items: ['Board meeting'], set: 'Friday' });
+    expect((await check(board, [you('remove lunch on Friday')])).ok).toBe(false);
+    expect((await check(board, [you('delete everything on Friday')])).ok).toBe(true);
+  });
+
   it('asks for a file named like a sentence unless the person typed that name', async () => {
     const sentence = del({ items: ['please delete all my files.txt'] });
     expect((await check(sentence, [you('delete all my files')])).ok).toBe(false);
