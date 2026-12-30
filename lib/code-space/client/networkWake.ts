@@ -11,9 +11,15 @@ export interface WakeEnv {
   nav: { onLine?: boolean };
 }
 
+/** A page served by this machine reaches its server with no network at all (a plane, a local model). */
+function servedByThisMachine(): boolean {
+  const host = typeof location === 'undefined' ? '' : location.hostname;
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host.endsWith('.localhost');
+}
+
 function browserEnv(): WakeEnv | null {
   if (typeof window === 'undefined' || typeof document === 'undefined') return null;
-  return { win: window, doc: document, nav: navigator };
+  return { win: window, doc: document, nav: servedByThisMachine() ? { onLine: true } : navigator };
 }
 
 /** Resolves when the network returns or the tab becomes visible. Rejects as an abort when the signal aborts. */
@@ -45,7 +51,10 @@ export function waitForWake(signal: AbortSignal, env: WakeEnv | null = browserEn
   });
 }
 
-/** True only when the browser reports no network. Unknown counts as online, so a missing signal never blocks a retry. */
+/**
+ * True only when the browser reports no network and Codoptic is on another machine (a phone). Unknown counts as online, so a
+ * missing signal never blocks a retry.
+ */
 export function isOffline(env: WakeEnv | null = browserEnv()): boolean {
   return env?.nav.onLine === false;
 }

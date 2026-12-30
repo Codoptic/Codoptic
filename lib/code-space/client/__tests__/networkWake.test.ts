@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isOffline, waitForOnline, waitForWake, type WakeEnv } from '../networkWake';
 
 function makeEnv(onLine = true): { env: WakeEnv; win: EventTarget; doc: EventTarget & { visibilityState: string }; nav: { onLine: boolean } } {
@@ -53,5 +53,19 @@ describe('browser wake signals', () => {
   it('waitForOnline returns at once when already online', async () => {
     const { env } = makeEnv(true);
     await expect(waitForOnline(new AbortController().signal, env)).resolves.toBeUndefined();
+  });
+});
+
+describe('isOffline in a browser', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('takes no network as offline only for a page served by another machine', () => {
+    vi.stubGlobal('navigator', { onLine: false });
+    for (const hostname of ['localhost', '127.0.0.1', '[::1]']) {
+      vi.stubGlobal('location', { hostname });
+      expect(isOffline()).toBe(false);
+    }
+    vi.stubGlobal('location', { hostname: 'mac.example' });
+    expect(isOffline()).toBe(true);
   });
 });

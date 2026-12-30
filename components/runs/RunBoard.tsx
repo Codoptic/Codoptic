@@ -13,6 +13,7 @@ import { LearningPanel } from './LearningPanel';
 import { LoadingRows, StatePanel } from './StatePanel';
 import { readBoard, readProjects, type Board, type ProjectChoice } from './runsApi';
 import { RUN_FILTERS, clock, comparisonNeedsDecision, isFinished, isWorking, matchesFilter, matchesQuery, needsYou, reviewNeedsLook, type RunFilter } from './runsView';
+import { isOffline } from '@/lib/code-space/client/networkWake';
 
 /** How often the board is read while something is going on, and while nothing is. */
 const BUSY_MS = 3_000;
@@ -48,7 +49,7 @@ export function RunBoard() {
   const [projects, setProjects] = useState<ProjectChoice[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
-  const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
+  const [online, setOnline] = useState(() => !isOffline());
   const [filter, setFilter] = useState<RunFilter>('all');
   const [query, setQuery] = useState('');
   const [projectName, setProjectName] = useState('all');
@@ -99,7 +100,7 @@ export function RunBoard() {
       setOnline(true);
       refresh();
     };
-    const down = () => setOnline(false);
+    const down = () => setOnline(!isOffline());
     window.addEventListener('online', up);
     window.addEventListener('offline', down);
     return () => {
