@@ -133,8 +133,21 @@ await frame.getByRole('button', { name: 'Open home' }).click({ timeout: 60000 })
 await page.waitForTimeout(800);
 check('prototype: a press follows the link to the next screen', (await valueText()) === '2 of 2', String(await valueText()));
 await page.screenshot({ path: join(shots, 'present-prototype-1440-light.png') });
+// A person moves the pointer; the bars fade after two seconds without movement and return on movement.
+await page.mouse.move(400, 300);
+await page.mouse.move(420, 320);
 await page.getByRole('button', { name: 'Back', exact: true }).click();
 check('prototype: Back returns to the screen before', (await valueText()) === '1 of 2', String(await valueText()));
+// The bars fade after two seconds without movement and come back on movement.
+// Focus inside the bars keeps them shown for keyboard users; the check moves focus out first.
+await page.evaluate(() => document.activeElement?.blur());
+await page.waitForTimeout(2800);
+const barOpacity = () => page.locator('[role="progressbar"]').first().evaluate((el) => getComputedStyle(el.closest('[class*="transition-opacity"]')).opacity);
+check('bars: they fade after two seconds without movement', (await barOpacity()) === '0', `${await barOpacity()} focus=${await page.evaluate(() => document.activeElement?.tagName + ' ' + (document.activeElement?.getAttribute('aria-label') ?? ''))}`);
+await page.mouse.move(500, 360);
+await page.mouse.move(520, 380);
+await page.waitForTimeout(400);
+check('bars: they come back on movement', (await barOpacity()) === '1', await barOpacity());
 await page.keyboard.press('Escape');
 await page.waitForURL(new RegExp(`/codesign/${proto.id}$`), { timeout: 120000 });
 check('prototype: Escape leaves to the design', page.url().endsWith(`/codesign/${proto.id}`), page.url());

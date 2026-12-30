@@ -37,22 +37,30 @@ export function PresentStage({ design, mode, assets, onExit }: { design: Design;
   const [awake, setAwake] = useState(true);
   const [focusWithin, setFocusWithin] = useState(false);
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Focus can leave a removed control without a blur event, so the idle check asks where focus really is.
+  const idle = useCallback(() => {
+    setFocusWithin(Boolean(document.activeElement?.closest('[data-present-stage]')));
+    setAwake(false);
+  }, []);
   const wake = useCallback(() => {
     setAwake(true);
     if (idleTimer.current) clearTimeout(idleTimer.current);
-    idleTimer.current = setTimeout(() => setAwake(false), 2000);
-  }, []);
+    idleTimer.current = setTimeout(idle, 2000);
+  }, [idle]);
   useEffect(() => {
-    idleTimer.current = setTimeout(() => setAwake(false), 2000);
+    idleTimer.current = setTimeout(idle, 2000);
     const onMove = () => wake();
+    // A tap counts as movement too, so a phone shows the bars when someone taps the stage.
     window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerdown', onMove);
     window.addEventListener('keydown', onMove);
     return () => {
       window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerdown', onMove);
       window.removeEventListener('keydown', onMove);
       if (idleTimer.current) clearTimeout(idleTimer.current);
     };
-  }, [wake]);
+  }, [wake, idle]);
   const barsShown = awake || focusWithin;
   const stage = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -212,6 +220,7 @@ export function PresentStage({ design, mode, assets, onExit }: { design: Design;
       aria-label={`Presenting ${design.title}`}
       onFocus={() => { setFocusWithin(true); wake(); }}
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusWithin(false); }}
+      data-present-stage=""
       className="fixed inset-0 z-50 overflow-hidden bg-[#0b0b0d] text-[#eceef2]"
     >
       <div ref={stage} className="absolute inset-0 flex items-center justify-center">
