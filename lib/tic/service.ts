@@ -19,7 +19,7 @@ import { rateReply, type RateResult } from './feedback';
 import { readSettings, saveSettings, type TicSettingsChange } from './settings';
 import { appendEntry, firstTic, listTics, newId, purgeEndedPrivate, readState, readThread, setEntryDigest, updateState } from './store';
 import { RULE_KINDS } from './policy';
-import { busy, changed, endTurn, liveDelta, liveOf, recentRunsOf, type RunOutcome, startTurn, stopTurn, type LiveSnapshot, type LiveTurn, type RunRecord } from './live';
+import { busy, changed, endTurn, liveDelta, liveOf, settleText, recentRunsOf, type RunOutcome, startTurn, stopTurn, type LiveSnapshot, type LiveTurn, type RunRecord } from './live';
 import { conversationEntries, conversationGroups, pastConversations, visibleEntries, type PastConversation } from './conversations';
 import { browserTools } from './tools/browser';
 import { computerTools } from './tools/computer';
@@ -67,7 +67,7 @@ export function ticTokensToday(): number {
 }
 
 /** The model a Tic speaks with. Words are shown live only for a reply being written, never for background reading. */
-function modelFor(settings: TicSettings, onDelta?: (delta: string) => void) {
+function modelFor(settings: TicSettings, live?: { onDelta: (delta: string) => void; onRetry: () => void }) {
   return ticModel({
     local: async () => {
       const choice = { endpoint: settings.localEndpoint, model: settings.localModel };
@@ -77,7 +77,7 @@ function modelFor(settings: TicSettings, onDelta?: (delta: string) => void) {
       return (await ensureLocalModel()) ? localSession(choice) : null;
     },
     cloud: cloudSession,
-    ...(onDelta ? { onDelta } : {}),
+    ...(live ? { onDelta: live.onDelta, onRetry: live.onRetry } : {}),
   });
 }
 
@@ -108,7 +108,7 @@ async function deps(ticId: string): Promise<TicDeps> {
     tokensToday: ticTokensToday,
     tools: [...coreTools(), ...routineTools(), ...appleTools(settings.apple?.on === true), ...googleTools(settings.google?.on === true),
       ...workTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...handoffTools(), ...(await serverTools())],
-    model: modelFor(settings, (delta) => liveDelta(ticId, delta)),
+    model: modelFor(settings, { onDelta: (delta) => liveDelta(ticId, delta), onRetry: () => settleText(ticId) }),
     handoff: handoffFor(ticId, [ticId]),
     onWaiting: (id, approval) => void notify(id, 'Waiting for your yes', approval.preview, 'approval'),
   };
