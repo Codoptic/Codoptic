@@ -9,6 +9,7 @@ import { makeCtx, themeTokens } from './build';
 import { findLayout, layoutIds } from './catalogue';
 import { capacityAt, MAX_STEPS, SIZES, STEP_FACTOR } from './scale';
 import { THEMES, themeById } from './themes';
+import type { DesignElement, DesignNode } from '../types';
 import type { FillOk, FillResult, Layout, SizeKey, SlotSpec, TextSlot } from './types';
 
 export interface FillInput {
@@ -122,7 +123,8 @@ function describeSlots(layout: Layout): string {
   return layout.slots.map((s) => `${s.name} (${s.required ? 'required' : 'optional'})`).join(', ');
 }
 
-export function fillLayout(layoutId: string, input: FillInput): FillResult {
+/** Slots that a measurer found too big at their step: `extra` gives the step each one must use at least. */
+export function fillLayout(layoutId: string, input: FillInput, extra: Record<string, number> = {}): FillResult {
   const layout = findLayout(layoutId);
   if (!layout) return { ok: false, layout: layoutId, errors: [`There is no layout "${layoutId}". Use one of: ${layoutIds().join(', ')}.`] };
 
@@ -172,7 +174,7 @@ export function fillLayout(layoutId: string, input: FillInput): FillResult {
   for (const slot of layout.slots) {
     if (parsedContent[slot.name] === undefined) continue;
     const s = stepsOf(slot, parsedContent[slot.name]);
-    if (s !== undefined) steps[slot.name] = Math.max(0, s);
+    if (s !== undefined) steps[slot.name] = Math.min(MAX_STEPS, Math.max(0, s, extra[slot.name] ?? 0));
   }
 
   const spec = SIZES[size];
@@ -200,3 +202,91 @@ export function longestFor(slot: TextSlot): number {
 }
 
 export { STEP_FACTOR };
+
+/**
+ * The element ids that overflow their boxes once the board is drawn. The caller draws it (in a browser, with the real
+ * fonts or a stated fallback) and returns the ids of the elements whose text does not fit. Pure layouts never call it.
+ */
+export interface Overflow {
+  /** The element id that overflows. */
+  id: string;
+  /** The height the words need, in px, and the height of the box. */
+  need: number;
+  room: number;
+}
+export type Measure = (filled: FillOk) => Promise<Overflow[]>;
+
+/** The words an element shows, joined. Empty when the element is not found. */
+function wordsOf(node: DesignNode, id: string): string | undefined {
+  const find = (n: DesignNode): DesignElement | undefined => {
+    if (!('id' in n)) return undefined;
+    if (n.id === id) return n;
+    for (const child of n.children) {
+      const hit = find(child);
+      if (hit) return hit;
+    }
+    return undefined;
+  };
+  const hit = find(node);
+  if (!hit) return undefined;
+  const parts: string[] = [];
+  const collect = (n: DesignNode) => {
+    if ('text' in n) parts.push(n.text);
+    else for (const child of n.children) collect(child);
+  };
+  collect(hit);
+  return parts.join(' ');
+}
+
+/** The slot whose given words are these words, or the longest given words the element contains. Builders may give an element any id, so the words decide. */
+function slotOf(layout: Layout, input: FillInput, text: string | undefined): { slot: SlotSpec; value: string } | undefined {
+  if (!text) return undefined;
+  const shown = text.trim();
+  let best: { slot: SlotSpec; value: string } | undefined;
+  const consider = (slot: SlotSpec, value: string) => {
+    const v = value.trim();
+    if (!v) return;
+    if (v === shown) best = { slot, value: v };
+    else if (shown.includes(v) && (!best || (best.value !== shown && v.length > best.value.length))) best = { slot, value: v };
+  };
+  for (const slot of layout.slots) {
+    const given = input.content?.[slot.name];
+    if (typeof given === "string") consider(slot, given);
+    else if (Array.isArray(given)) for (const item of given) if (typeof item === "string") consider(slot, item);
+  }
+  return best;
+}
+
+/**
+ * Fills a layout, then measures it. Text that overflows its box steps down the type scale one step at a time, up to
+ * MAX_STEPS. A slot that still overflows at the smallest step is refused by name, so the model shortens that slot.
+ * Text is never cut: what the model wrote is what the board shows.
+ */
+export async function fillLayoutMeasured(layoutId: string, input: FillInput, measure: Measure): Promise<FillResult> {
+  const layout = findLayout(layoutId);
+  if (!layout) return fillLayout(layoutId, input);
+  const extra: Record<string, number> = {};
+  const limit = layout.slots.length * MAX_STEPS + 2;
+  for (let round = 0; round < limit; round += 1) {
+    const result = fillLayout(layoutId, input, extra);
+    if (!result.ok) return result;
+    const overflowing = await measure(result);
+    if (overflowing.length === 0) return result;
+    let stepped = false;
+    for (const { id, need, room } of overflowing) {
+      const found = slotOf(layout, input, wordsOf(result.root, id));
+      const slot = found?.slot;
+      if (!slot) return { ok: false, layout: layout.id, errors: [`${id} does not fit its box, and the layout has no slot for it. Shorten the text that ${layout.id} shows in ${id}.`] };
+      const now = result.steps[slot.name] ?? 0;
+      if (now >= MAX_STEPS) {
+        const length = found?.value.length ?? 0;
+        const cut = Math.min(length, Math.ceil(length * (1 - room / Math.max(need, 1))) + 1);
+        return { ok: false, layout: layout.id, errors: [`${slot.name} does not fit even at the smallest type size. Cut about ${cut} characters from it (it is ${length} characters now).`] };
+      }
+      extra[slot.name] = now + 1;
+      stepped = true;
+    }
+    if (!stepped) return result;
+  }
+  return { ok: false, layout: layout.id, errors: [`${layout.id} does not fit its box after every type step. Shorten the longest text.`] };
+}
