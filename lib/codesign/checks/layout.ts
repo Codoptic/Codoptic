@@ -76,6 +76,38 @@ export function composition(ctx: Ctx): Finding[] {
   return out;
 }
 
+/**
+ * The largest empty band of a board, as a share of its height, that each kind may have on purpose. A poster or a social
+ * picture may breathe; a report, price list, certificate or dashboard may not leave a third of its height blank.
+ */
+export const EMPTY_PAGE_SHARE: Record<Board['kind'], number> = { poster: 0.35, social: 0.35, free: 0.3, slide: 0.25, screen: 0.2, document: 0.15 };
+
+/**
+ * A board whose words and pictures leave one band of empty height larger than its kind allows: a blank lower half, a
+ * phone screen with a number and nothing under it, or rows set far apart. The band runs from the top edge, the bottom edge
+ * or the footer to the nearest content. Fix it by growing the type, the rows or the picture, or by grouping the content.
+ */
+export function emptyPage(ctx: Ctx): Finding[] {
+  const out: Finding[] = [];
+  for (const board of ctx.boards) {
+    if (board.fluid) continue;
+    const used = measuredVisits(ctx, board).filter(({ visit, box }) => visit.el !== board.root && isContent(visit) && !isWholeBoard(box, board));
+    const footers = used.filter(({ visit, box }) => isFooter(visit, box, board));
+    const body = used.filter((u) => !footers.includes(u));
+    if (body.length === 0) continue;
+    const stop = footers.length ? Math.min(...footers.map(({ box }) => box.y)) : board.h;
+    const items = body.map(({ box }) => ({ top: box.y, bottom: box.y + box.h }));
+    const [band] = emptyBands({ ...board, h: stop }, items);
+    if (!band) continue;
+    const gap = band.to - band.from;
+    const limit = EMPTY_PAGE_SHARE[board.kind];
+    if (gap > limit * board.h) {
+      out.push(fault(board, 'empty-page', `${board.name} has ${round(gap)} px of empty space from ${round(band.from)} to ${round(band.to)} px, ${Math.round((100 * gap) / board.h)}% of the ${board.kind}. A ${board.kind} may leave at most ${Math.round(limit * 100)}% empty in one band: grow the type, rows or picture, or group the content.`));
+    }
+  }
+  return out;
+}
+
 function isWholeBoard(box: Box, board: Board): boolean {
   return box.w >= board.w * 0.98 && box.h >= board.h * 0.98;
 }

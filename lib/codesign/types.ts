@@ -251,7 +251,7 @@ export interface BoardBoxes {
 }
 
 export interface Finding {
-  rule: 'overflow' | 'outside' | 'overlap' | 'contrast' | 'small-text' | 'small-target' | 'placeholder' | 'stray-value' | 'empty' | 'font' | 'image' | 'link' | 'composition' | 'spacing' | 'footer-name' | 'covered' | 'edge' | 'word-split' | 'clipped';
+  rule: 'overflow' | 'outside' | 'overlap' | 'contrast' | 'small-text' | 'small-target' | 'placeholder' | 'stray-value' | 'empty' | 'font' | 'image' | 'link' | 'composition' | 'spacing' | 'footer-name' | 'covered' | 'edge' | 'word-split' | 'clipped' | 'empty-page';
   level: 'fault' | 'advice';
   board: string;
   element?: string;
