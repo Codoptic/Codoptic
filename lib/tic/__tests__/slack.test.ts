@@ -662,8 +662,6 @@ describe('a job’s Stop button in the owner’s direct message', () => {
     await pairOwner();
     connect(deps);
     await until(() => server.connected);
-    // Running means Slack's hello arrived, so the socket is listening for the press and the job's message can be shown.
-    for (let i = 0; i < 300 && (await slackStatus(TIC, deps)).state !== 'running'; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
     const job = await startJob(TIC, {
       name: 'Office leases',
       kind: 'research',
