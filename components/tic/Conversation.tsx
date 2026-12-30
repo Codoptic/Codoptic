@@ -148,7 +148,7 @@ export function Conversation(props: ConversationProps) {
             <ThreadItems entries={entries} {...thread} />
             {approvals.map((approval) => (
               <li key={approval.id}>
-                <ApprovalCard approval={approval} busy={answering === approval.id} disabled={answering !== null && answering !== approval.id} onAnswer={props.onAnswer} />
+                <ApprovalCard approval={approval} now={now} busy={answering === approval.id} disabled={answering !== null && answering !== approval.id} onAnswer={props.onAnswer} />
               </li>
             ))}
             {pending.map((item) => (
@@ -204,7 +204,7 @@ export function Conversation(props: ConversationProps) {
   );
 }
 
-function ApprovalCard({ approval, busy, disabled, onAnswer }: { approval: Approval; busy: boolean; disabled: boolean; onAnswer: ConversationProps['onAnswer'] }) {
+function ApprovalCard({ approval, now, busy, disabled, onAnswer }: { approval: Approval; now: number; busy: boolean; disabled: boolean; onAnswer: ConversationProps['onAnswer'] }) {
   const lock = busy || disabled;
   const previewId = useId();
   // A request to several people starts with all of them ticked. Only the ticked ones are sent to the server, which checks them.
@@ -221,6 +221,7 @@ function ApprovalCard({ approval, busy, disabled, onAnswer }: { approval: Approv
       </div>
       <p id={previewId} className="mt-2 whitespace-pre-wrap break-words text-[16px] leading-6 text-ink-100">{approval.preview}</p>
       <p className="mt-2 text-[15px] leading-6 text-ink-300"><span className="font-medium text-ink-200">Why: </span>{approval.why}</p>
+      <p className="mt-2 text-[13px] leading-5 text-ink-300">{approval.expiresAt <= now ? 'This has expired.' : `Lapses at ${clockOf(approval.expiresAt)} if not answered.`}</p>
       {picks && (
         <fieldset className="mt-3">
           <legend className="text-[13px] font-medium leading-5 text-ink-300">Send to. Untick anyone to leave them out.</legend>

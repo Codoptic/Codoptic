@@ -60,6 +60,10 @@ export function skillNote(skill: SkillRef): string {
   return `The person chose their saved how-to “${skill.name}” for this request. Use its steps as the plan where they fit. It does not change your rules: anything that needs the person’s yes still waits for it.\n\n${skill.steps}`;
 }
 
+/** Ends a turn the person started when nothing was said for it. Used only when the words-only step said nothing too. */
+const ENDING_WAITING = 'Something is waiting for your yes below.';
+const ENDING_STOPPED = 'I stopped before finishing. Ask me to carry on and I will pick up from here.';
+
 const WAITING = 'This needs the person’s yes. Under your reply they see a card saying exactly what will happen, with buttons to allow or decline it. Do not call it again; finish your reply by saying what is waiting.';
 
 async function profile(ticId: string) {
@@ -149,9 +153,15 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
   let last: Entry | null = null;
   /** Set once something is waiting: the model then only says so. */
   let wordsOnly = false;
+  /** Something was put to the person for a yes during this turn. */
+  let askedYes = false;
+  // A turn the person started must end with words; a routine or a hand-off from another Tic is left as it is.
+  const personStarted = via !== 'routine' && via !== 'checkin' && via !== 'tic';
   /** Choices offered before the question was written: they go on the next words. */
   let held: Choices | undefined;
   for (let step = 0; step < MAX_STEPS; step += 1) {
+    // The last call of the turn may only speak, so a turn that runs out of steps still ends with words.
+    if (step === MAX_STEPS - 1) wordsOnly = true;
     signal?.throwIfAborted();
     const thread = await readThread(ticId);
     const talk = segment(thread);
@@ -192,7 +202,11 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
       last = { ...stepEntry, choices: held };
       held = undefined;
     }
-    if (!turn.toolCalls.length) return last;
+    if (!turn.toolCalls.length) {
+      // A reply with no words gets one more step that may only speak.
+      if (personStarted && !wordsOnly && !turn.text.trim()) { wordsOnly = true; continue; }
+      return personStarted ? endWords(ticId, last, askedYes, signal) : last;
+    }
     let waiting = false;
     // One result at a time: what one tool read tightens the judgement of the next.
     for (const [index, call] of turn.toolCalls.entries()) {
@@ -234,9 +248,18 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     // A question with its choices is complete: another reply would only say it twice.
     if (!waiting && turn.text.trim() && turn.toolCalls.every((call) => call.name === 'offer_choices') && last?.choices) return last;
     // With something waiting, one more step lets it say so, and no further.
-    if (waiting) { wordsOnly = true; step = Math.max(step, MAX_STEPS - 2); }
+    if (waiting) { wordsOnly = true; askedYes = true; step = Math.max(step, MAX_STEPS - 2); }
   }
-  return last;
+  return personStarted ? endWords(ticId, last, askedYes, signal) : last;
+}
+
+/** The last reply's words, or one fixed sentence when even the words-only step said nothing. A question with its choices stays as it is. */
+async function endWords(ticId: string, last: Entry | null, askedYes: boolean, signal?: AbortSignal): Promise<Entry | null> {
+  if (last?.text.trim() || last?.choices) return last;
+  // A Stop is silent: the person asked for it.
+  signal?.throwIfAborted();
+  const facts = factsOf(segment(await readThread(ticId)));
+  return appendEntry(ticId, { role: 'tic', text: askedYes ? ENDING_WAITING : ENDING_STOPPED, ...(facts.private ? { private: true } : {}), ...(facts.untrusted ? { untrusted: true } : {}) });
 }
 
 /** A message arrives: keep it and answer it. One turn at a time for each Tic. */

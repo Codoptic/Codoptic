@@ -286,7 +286,10 @@ function countFailure(ticId: string, id: string, row: RoutineRun): Promise<{ row
     const record = records.find((item) => item.id === id);
     if (!record) return { row, stopped: null };
     let stopped: { routine: Routine; reason: string } | null = null;
-    if (row.outcome !== 'failed') {
+    // A skipped run neither failed nor worked, so it leaves the streak of real failures as it is.
+    if (row.outcome === 'skipped') {
+      // nothing to count
+    } else if (row.outcome !== 'failed') {
       record.failures = 0;
       record.lastError = null;
       record.alerted = false;
