@@ -1,12 +1,31 @@
-import { describe, expect, it, beforeAll } from 'vitest';
+import { describe, expect, it, beforeAll, afterEach } from 'vitest';
 import { mkdtemp, readdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createDocument, changePage } from '../index';
-import { sidecarPath } from '../sidecar';
+import { sidecarPath, stateRoot } from '../sidecar';
 
-beforeAll(async () => {
-  process.env.CODOPTIC_DOCUMENT_STATE = await mkdtemp(path.join(os.tmpdir(), 'doc-state-'));
+const savedState = process.env.CODOPTIC_STATE_DIR;
+afterEach(() => {
+  if (savedState === undefined) delete process.env.CODOPTIC_STATE_DIR;
+  else process.env.CODOPTIC_STATE_DIR = savedState;
+});
+
+describe('where the document state lives', () => {
+  it('keeps it in a documents folder under CODOPTIC_STATE_DIR, like the rest of the app', () => {
+    process.env.CODOPTIC_STATE_DIR = '/tmp/state-for-test';
+    expect(stateRoot()).toBe(path.join('/tmp/state-for-test', 'documents'));
+  });
+
+  it('refuses to pick the real home folder when no state folder is set under test', () => {
+    delete process.env.CODOPTIC_STATE_DIR;
+    expect(() => stateRoot()).toThrow(/real home/);
+  });
+});
+
+beforeAll(() => {
+  // The test setup points CODOPTIC_STATE_DIR at a temporary folder; this test relies on it.
+  expect(process.env.CODOPTIC_STATE_DIR).toBeTruthy();
 });
 
 describe('the folder a person chose holds only the document', () => {
@@ -24,5 +43,6 @@ describe('the folder a person chose holds only the document', () => {
     expect(await readdir(folder)).toEqual(expect.arrayContaining(['Plan.docx']));
     expect((await readdir(folder)).filter((f) => f.endsWith('.json'))).toEqual([]);
     expect(sidecarPath(made.path!, 'model')).not.toContain(folder);
+    expect(sidecarPath(made.path!, 'model')).toContain(path.join(process.env.CODOPTIC_STATE_DIR!, 'documents'));
   }, 120_000);
 });
