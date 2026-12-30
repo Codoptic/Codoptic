@@ -14,8 +14,8 @@ export interface PanelProps {
   measured: Record<string, Record<string, BoxReport>>;
   /** Select a board, and optionally one element on it. */
   select: (board: string, element: string | null) => void;
-  /** Make one step in History from these operations. */
-  apply: (ops: DesignOp[], label: string) => void;
+  /** Make one step in History from these operations. `merge` joins a run of changes with the same key (one drag) into one step. */
+  apply: (ops: DesignOp[], label: string, merge?: string) => void;
   /** Put words in the chat's message box (not sent). */
   draft: (text: string) => void;
   /** The last words offered to the chat (see `draft`), with the nonce that makes a repeat land. */

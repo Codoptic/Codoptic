@@ -327,7 +327,7 @@ export function CodesignEditor({ id }: { id: string }) {
                 setSelected([board]);
                 setElSel(element ? { board, ids: [element] } : null);
               }}
-              apply={(ops, label) => act(ops, label)}
+              apply={(ops, label, merge) => act(ops, label, merge)}
               draftText={draftText}
               draft={(text) => setDraftText({ text, nonce: Date.now() })}
               onClose={() => setPanel(null)}

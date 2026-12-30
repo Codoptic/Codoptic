@@ -13,7 +13,7 @@ interface Props {
   selected: string[];
   measured: Record<string, Record<string, BoxReport>>;
   select: (board: string, element: string | null) => void;
-  apply: (ops: DesignOp[], label: string) => void;
+  apply: (ops: DesignOp[], label: string, merge?: string) => void;
   draftText?: { text: string; nonce: number };
   draft: (text: string) => void;
   onClose: () => void;
@@ -47,7 +47,7 @@ export function SidePanel(props: Props) {
                 type="button"
                 aria-selected={current.id === t.id}
                 onClick={() => onTab(t.id)}
-                className={`flex min-h-9 items-center gap-1 rounded-md px-2 text-sm md:min-h-0 ${current.id === t.id ? 'bg-ink-800 text-ink-100' : 'text-ink-400 hover:text-ink-100'}`}
+                className={`flex min-h-9 items-center gap-1 whitespace-nowrap rounded-md px-2 text-sm md:min-h-0 ${current.id === t.id ? 'bg-ink-800 text-ink-100' : 'text-ink-400 hover:text-ink-100'}`}
               >
                 <Icon size={14} strokeWidth={1.8} aria-hidden />
                 {t.label}
