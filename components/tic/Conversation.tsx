@@ -249,8 +249,8 @@ function ApprovalCard({ approval, now, busy, disabled, onAnswer }: { approval: A
         </fieldset>
       )}
       <div className="mt-4 flex flex-wrap gap-2">
-        <Button tone="good" filled icon={Check} className="min-h-11 flex-1 justify-center" busy={busy} disabled={disabled || chosen?.length === 0} onClick={() => onAnswer(approval, true, false, chosen)}>{approvalWords(approval).yes}</Button>
-        <Button tone="stop" icon={X} className="min-h-11 flex-1 justify-center" disabled={lock} onClick={() => onAnswer(approval, false, false)}>Decline</Button>
+        <Button tone="good" filled icon={Check} className="min-h-11 justify-center" busy={busy} disabled={disabled || chosen?.length === 0} onClick={() => onAnswer(approval, true, false, chosen)}>{approvalWords(approval).yes}</Button>
+        <Button tone="stop" icon={X} className="min-h-11 justify-center" disabled={lock} onClick={() => onAnswer(approval, false, false)}>Decline</Button>
         {approval.canRemember && (
           <Button tone="go" className="min-h-11 w-full justify-center" disabled={lock || !everyone} onClick={() => onAnswer(approval, true, true, chosen)}>
             <span className="min-w-0 truncate">{approval.target ? `Always for ${approval.target}` : 'Always for this'}</span>

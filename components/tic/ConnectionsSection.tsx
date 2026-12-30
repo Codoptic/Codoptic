@@ -30,6 +30,14 @@ export function ConnectionsSection({ ticId, connections, live, act, onWrite }: {
     setResults((prev) => ({ ...prev, [name]: reply.ok ? 'Token saved in the keychain. Test it to repair the connection.' : (reply as { error?: string }).error ?? 'The token was not saved.' }));
     setBusy(null);
   };
+  const signIn = async (name: string) => {
+    setBusy(name);
+    const reply = await act({ do: 'connection.signin', tic: ticId, name });
+    const url = (reply as { url?: string | null }).url;
+    if (reply.ok && url) window.open(url, '_blank', 'noopener,noreferrer');
+    setResults((prev) => ({ ...prev, [name]: reply.ok ? (reply as { text?: string }).text ?? '' : (reply as { error?: string }).error ?? 'Sign-in did not start. Check the server is turned on and approved.' }));
+    setBusy(null);
+  };
   const remove = async (name: string) => {
     setBusy(name);
     await act({ do: 'connection.remove', tic: ticId, name });
@@ -55,7 +63,7 @@ export function ConnectionsSection({ ticId, connections, live, act, onWrite }: {
               <p className="break-all text-[13px] text-ink-300" title={item.kind === 'remote' ? 'The address it talks to' : 'The program it runs on this Mac'}>
                 {item.kind === 'remote' ? 'Talks to' : 'Runs'} {item.where}
               </p>
-              {item.kind === 'remote' && <p className="text-[13px] text-ink-300">{item.needsToken ? 'Needs a token. Not usable until one is added.' : item.hasToken ? 'Token kept in the keychain.' : 'No token kept.'}</p>}
+              {item.kind === 'remote' && <p className="text-[13px] text-ink-300">{item.needsToken ? 'Needs sign-in or a password key. Not usable until one is added.' : item.hasToken ? 'Signed in. The key is kept safely on this Mac.' : 'Not signed in yet. Sign in below, or add a key.'}</p>}
               {results[item.name] && <p role="status" className="text-[14px] leading-6 text-ink-200">{results[item.name]}</p>}
               <div className="flex flex-wrap gap-2">
                 <Button filled className="min-h-11" disabled={!live || busy === item.name} onClick={() => void test(item.name)} title="Asks it which tools it offers. Changes nothing.">
@@ -66,10 +74,11 @@ export function ConnectionsSection({ ticId, connections, live, act, onWrite }: {
               {item.kind === 'remote' && (
                 <form className="flex flex-wrap items-end gap-2" autoComplete="off" onSubmit={(event) => { event.preventDefault(); void saveToken(item.name); }}>
                   <label className="min-w-0 flex-1 space-y-1 text-[13px] text-ink-300">
-                    <span>Token (typed here, kept in the keychain)</span>
+                    <span>Key (typed here, kept safely on this Mac)</span>
                     <input type="password" name={`token-${item.name}`} autoComplete="new-password" spellCheck={false} value={tokens[item.name] ?? ''} onChange={(event) => setTokens((prev) => ({ ...prev, [item.name]: event.target.value }))} className={`${field} w-full`} />
                   </label>
-                  <Button type="submit" filled className="min-h-11" disabled={!live || busy === item.name || !(tokens[item.name] ?? '').trim()}>Save token</Button>
+                  <Button type="submit" filled className="min-h-11" disabled={!live || busy === item.name || !(tokens[item.name] ?? '').trim()}>Save key</Button>
+                  <Button filled className="min-h-11" disabled={!live || busy === item.name} title="Opens the sign-in page in your browser. You sign in there yourself; Tic never sees your password." onClick={() => void signIn(item.name)}>Sign in</Button>
                 </form>
               )}
             </li>

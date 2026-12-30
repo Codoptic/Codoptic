@@ -15,7 +15,8 @@ import { resolveAgentSkills, type AgentSkillView } from './agentSkills';
 import { listTics, ticFolder } from '../store';
 import type { TicProfile } from '../types';
 import type { AgentFile } from './agentFile';
-import { loadGrants, type GrantEntry } from './grants';
+import { GRANT_DAILY_MAX, loadGrants, type GrantEntry } from './grants';
+import { labelOfEnd, localZone } from './agreementEnd';
 import { dayKeyOf } from './grantRun';
 import { describeAgent, exportAgent, type PlainSummary } from './shareAgent';
 import { GRANTABLE_SEND_TOOLS } from './sendScope';
@@ -26,6 +27,8 @@ export interface AgentCard {
   paused: boolean;
   /** The saved how-tos it may follow, and whether each is installed. */
   skills: AgentSkillView[];
+  /** Servers the agent may use, by name. */
+  servers: string[];
   /** Why it stopped by itself, such as three failures in a row. Empty when paused by the person. */
   pausedReason?: string;
   summary: PlainSummary;
@@ -35,7 +38,9 @@ export interface AgentCard {
   routineIds: string[];
   nextRunAt: number | null;
   /** Who it may send to, the daily count and what has been used today, and the end date. Null when nothing is agreed. */
-  agreement: { recipients: string[]; dailyCap: number; usedToday: number; endsAt: number } | null;
+  agreement: { recipients: string[]; dailyCap: number; usedToday: number; endsAt: number; endsLabel: string } | null;
+  /** The most sends a day the engine accepts for an agreement: the agent's own count, within the top limit. */
+  dailyMax: number;
   /** What the agent needs before it can send, in plain words. */
   needs: string[];
   log: Array<Pick<GrantEntry, 'at' | 'to' | 'ref' | 'status' | 'undo'>>;
@@ -92,12 +97,14 @@ export async function agentCardsOf(tics: TicProfile[], connected: readonly strin
       summary: describeAgent(agent, connected),
       when: agent.starts.filter((start) => start !== 'asked').map(startWords).join('; ') || 'Only when you ask',
       skills: (await resolveAgentSkills(tic.id, agent)).views,
+      servers: [...agent.servers],
       routineIds: owned.map((item) => item.id),
       nextRunAt: nextAt,
       runs,
       ...(nextHeld ? { nextHeld } : {}),
       watchStarts,
-      agreement: grant ? { recipients: grant.recipients, dailyCap: grant.dailyCap, usedToday: grant.days[today] ?? 0, endsAt: grant.endsAt } : null,
+      agreement: grant ? { recipients: grant.recipients, dailyCap: grant.dailyCap, usedToday: grant.days[today] ?? 0, endsAt: grant.endsAt, endsLabel: labelOfEnd(grant.endsAt, localZone()) } : null,
+      dailyMax: Math.min(GRANT_DAILY_MAX, agent.limits.sendsPerDay),
       needs,
       log: (grant?.log ?? []).slice(-10).reverse().map((entry) => ({ at: entry.at, to: entry.to, ref: entry.ref, status: entry.status, undo: entry.undo })),
       file: exportAgent(agent).text,

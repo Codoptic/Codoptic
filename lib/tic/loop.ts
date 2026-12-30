@@ -73,7 +73,11 @@ export function skillNote(skill: SkillRef): string {
 const ENDING_WAITING = 'Something is waiting for your yes below.';
 const ENDING_STOPPED = 'I stopped before finishing. Ask me to carry on and I will pick up from here.';
 
-const WAITING = 'This needs the person’s yes. Under your reply they see a card saying exactly what will happen, with buttons to allow or decline it. Do not call it again; finish your reply by saying what is waiting.';
+/** Shown to the person in chat while an action waits for a yes. Only the person sees it: it carries no instruction. */
+export const WAITING = 'Waiting for your yes. The card below says exactly what will happen, with buttons to allow or decline it.';
+
+/** The result the model gets for a call that waits. The person never sees it (a tool's words stay out of the chat). */
+export const WAITING_FOR_MODEL = 'Not done yet: this needs the person’s yes on the card below. Do not call this tool again for it, and do not try another way. Say in one plain sentence that a yes is needed.';
 
 async function profile(ticId: string) {
   const tic = (await listTics()).find((item) => item.id === ticId);
@@ -113,8 +117,8 @@ async function request(ticId: string, tool: TicTool, call: ToolCall, action: Too
     return true;
   });
   if (!added) return;
-  // The screen has the approval card, so this note is for the model only.
-  await appendEntry(ticId, { role: 'note', text: `Waiting for your yes: ${approval.preview}`, shown: '', approvalId: approval.id });
+  // The model is told not to repeat the request; the person sees only the plain sentence, beside the card.
+  await appendEntry(ticId, { role: 'note', text: `Waiting for the person’s yes: ${approval.preview}\nThe card shows it. Do not call the tool again for it.`, shown: WAITING, approvalId: approval.id });
   deps.onWaiting?.(ticId, approval);
 }
 
@@ -205,7 +209,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     const turn = await deps.model([{ role: 'system', content: system }, ...messagesOf(window)], wordsOnly ? [] : specs, { private: facts.private }, signal);
     signal?.throwIfAborted();
     if (wordsOnly) turn.toolCalls = [];
-    const stepEntry = await appendEntry(ticId, { role: 'tic', text: turn.text, ...(turn.toolCalls.length ? { toolCalls: turn.toolCalls } : {}), ...(facts.private ? { private: true } : {}), ...(facts.untrusted ? { untrusted: true } : {}) });
+    const stepEntry = await appendEntry(ticId, { role: 'tic', text: turn.toolCalls.some((call) => call.name === 'offer_choices') ? withoutChoiceLabel(turn.text) : turn.text, ...(turn.toolCalls.length ? { toolCalls: turn.toolCalls } : {}), ...(facts.private ? { private: true } : {}), ...(facts.untrusted ? { untrusted: true } : {}) });
     // The words are saved now, so the live copy is cleared: the same words never show twice.
     settleText(ticId);
     last = stepEntry;
@@ -246,7 +250,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
       } else if (verdict.verdict === 'ask') {
         waiting = true;
         // The result comes first so the call is answered even if asking fails.
-        await reply({ text: WAITING });
+        await reply({ text: WAITING_FOR_MODEL });
         // A private chat leaves nothing behind, so an approval it gives is for this once and is never remembered.
         await request(ticId, tool, call, action, verdict.why, verdict.canRemember && !nowFacts.incognito, via, deps);
       } else {
@@ -268,6 +272,11 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     if (waiting) { wordsOnly = true; askedYes = true; step = Math.max(step, MAX_STEPS - 2); }
   }
   return personStarted ? endWords(ticId, last, askedYes, signal) : last;
+}
+
+/** The buttons are the choices: a line the model wrote as a label for them ("Offering choices:") would show as text with nothing under it. */
+export function withoutChoiceLabel(text: string): string {
+  return text.replace(/\n*[ \t]*(?:offering|offers?|showing|choices|options)\s*(?:choices|options)?\s*:?\s*$/i, '').replace(/\s+$/, '');
 }
 
 /** The last reply's words, or one fixed sentence when even the words-only step said nothing. A question with its choices stays as it is. */

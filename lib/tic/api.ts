@@ -1,9 +1,11 @@
 /** Everything the Mac page and the phone can ask of Tic, checked in one place. */
 import { z } from 'zod';
 import { TimingSchema } from '@/lib/code-space/runtime/schedules/timing';
-import { importAgentFile, restoreAgentVersion, setAgentPaused, takeBackAgreement, dropAgent } from './agents/agentActions';
+import { importAgentFile, restoreAgentVersion, setAgentPaused, setAgentServers, takeBackAgreement, dropAgent } from './agents/agentActions';
 import { saveConnectionToken } from './connectors/remoteServer';
-import { removeConnection, testConnection } from './connectors/connections';
+import { listConnections, removeConnection, testConnection } from './connectors/connections';
+import { startSignIn } from './connectors/signIn';
+import { startExample } from './agents/gallery';
 import { defaultConnectDeps } from './tools/connectServer';
 import { defaultTokenStore } from '@/lib/code-space/runtime/mcp/oauth';
 import { clearBriefPreferences, createRoutine, removeRoutine, runRoutineNow, setRoutineChannel, setRoutineEnabled } from './routines';
@@ -76,6 +78,9 @@ export const TicActionSchema = z.discriminatedUnion('do', [
   // Connections belong to the person, not to one Tic. `tic` is the Tic whose screen sent it, and is not used.
   z.object({ do: z.literal('connection.token'), tic: id, name: z.string().min(1).max(40), token: z.string().min(1).max(4096) }).strict(),
   z.object({ do: z.literal('connection.test'), tic: id, name: z.string().min(1).max(40) }).strict(),
+  z.object({ do: z.literal('connection.signin'), tic: id, name: z.string().min(1).max(40) }).strict(),
+  z.object({ do: z.literal('agent.example'), tic: id, id: z.string().min(1).max(40) }).strict(),
+  z.object({ do: z.literal('agent.servers'), tic: id, servers: z.array(z.string().min(1).max(40)).max(10) }).strict(),
   z.object({ do: z.literal('connection.remove'), tic: id, name: z.string().min(1).max(40) }).strict(),
   z.object({ do: z.literal('agent.restore'), tic: id, version: z.number().int().min(1).max(100_000) }).strict(),
   // Clears one reason given for a thumbs-down on a morning brief, or all of them when no id is sent.
@@ -103,7 +108,7 @@ export const TicActionSchema = z.discriminatedUnion('do', [
 
 export type TicAction = z.infer<typeof TicActionSchema>;
 export type TicReply =
-  | { ok: true; tic?: string; queued?: boolean; returned?: string[]; draft?: SkillDraftView; recording?: RecordingView | null; note?: string; text?: string }
+  | { ok: true; tic?: string; queued?: boolean; returned?: string[]; draft?: SkillDraftView; recording?: RecordingView | null; note?: string; text?: string; url?: string | null }
   | { ok: false; error: string; code?: string; tabs?: SharedTab[] };
 
 /** A drafted how-to on its way to the screen: the words to check, and the flags that Keep will carry. */
@@ -169,6 +174,22 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
         const deps = defaultConnectDeps();
         const saved = await saveConnectionToken(deps.file, action.name, action.token, defaultTokenStore(), { approve: (name, fingerprint) => deps.approve(deps.root, name, fingerprint), check: (spec) => deps.check(spec, deps.root) });
         return saved.ok ? { ok: true, text: `It can use: ${(saved.tools ?? []).join(', ')}.` } : { ok: false, error: saved.reason };
+      }
+      case 'agent.servers': {
+        // Only servers already on the person's list, and turned on, can be named.
+        const known = (await listConnections()).map((item) => item.name);
+        const set = await setAgentServers(action.tic, action.servers, known);
+        return set.ok ? { ok: true, text: 'Saved. Any agreement for this agent asks again.' } : { ok: false, error: set.reason };
+      }
+      case 'agent.example': {
+        // Saved paused: starting an example turns nothing on and sends nothing.
+        const started = await startExample(action.id);
+        return started.ok ? { ok: true, text: `${started.name} is saved and paused. Try it, or change it in words.` } : { ok: false, error: started.reason };
+      }
+      case 'connection.signin': {
+        // Opens nothing here: the page address comes back, and the person opens it in their own browser.
+        const signed = await startSignIn(action.name);
+        return signed.ok ? { ok: true, text: signed.text, url: signed.url } : { ok: false, error: signed.reason };
       }
       case 'connection.test': {
         const tested = await testConnection(action.name);

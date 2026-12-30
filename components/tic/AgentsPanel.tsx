@@ -8,6 +8,9 @@ import type { AgentCard } from '@/lib/tic/agents/agentView';
 import { neverSentence } from '@/lib/tic/agents/words';
 import { EmptyNote, Heading, type Act } from './shared';
 import { ConnectionsSection } from './ConnectionsSection';
+import { AgentGallery } from './AgentGallery';
+import { ChooseRecipients } from './ChooseRecipients';
+import { AgentServers } from './AgentServers';
 import type { ConnectionView } from '@/lib/tic/connectors/connections';
 
 export interface AgentsPanelProps {
@@ -38,7 +41,7 @@ const timeOf = (value: number) => new Date(value).toLocaleTimeString('en-AU', { 
 const RUN_WORDS: Record<string, string> = { ran: 'ran', held: 'held by quiet hours', skipped: 'skipped', missed: 'missed (the Mac was off or asleep)', failed: 'failed' };
 /** The next run in plain words, with the hold when quiet hours keep it: "Next: 7:00 am, held by quiet hours". */
 export function nextWords(agent: Pick<AgentCard, 'paused' | 'nextRunAt' | 'nextHeld'>): string {
-  if (agent.paused) return 'Paused: no run is due.';
+  if (agent.paused) return 'Paused. It will not run until you resume.';
   if (agent.nextHeld) return `Next: ${agent.nextHeld}, held by quiet hours`;
   if (agent.nextRunAt === null) return 'No run is scheduled. It runs when you ask.';
   return `Next: ${dateOf(agent.nextRunAt)}, ${timeOf(agent.nextRunAt)}`;
@@ -50,7 +53,7 @@ export function AgentsPanel({ ticId, agents, live, act, onWrite, connections = [
   const [importing, setImporting] = useState(false);
   const open = agents.find((agent) => agent.ticId === openId);
   if (importing) return <ImportAgent ticId={ticId} act={act} live={live} onDone={() => setImporting(false)} />;
-  if (open) return <AgentPage agent={open} live={live} act={act} onWrite={onWrite} onBack={() => setOpenId(null)} />;
+  if (open) return <AgentPage agent={open} live={live} act={act} onWrite={onWrite} onBack={() => setOpenId(null)} connections={connections} />;
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -61,7 +64,10 @@ export function AgentsPanel({ ticId, agents, live, act, onWrite, connections = [
         </div>
       </div>
       {agents.length === 0 ? (
-        <EmptyNote>No agents yet. Try: “Make me an agent that sends the weekly numbers to these two people.”</EmptyNote>
+        <>
+          <EmptyNote>No agents yet. Try: “Make me an agent that sends the weekly numbers to these two people.”</EmptyNote>
+          <AgentGallery ticId={ticId} live={live} act={act} />
+        </>
       ) : (
         <ul aria-labelledby="agents-list" className="space-y-3">
           {agents.map((agent) => (
@@ -87,7 +93,7 @@ export function AgentsPanel({ ticId, agents, live, act, onWrite, connections = [
   );
 }
 
-function AgentPage({ agent, live, act, onWrite, onBack }: { agent: AgentCard; live: boolean; act: Act; onWrite: (text: string) => void; onBack: () => void }) {
+function AgentPage({ agent, live, act, onWrite, onBack, connections }: { agent: AgentCard; live: boolean; act: Act; onWrite: (text: string) => void; onBack: () => void; connections: ConnectionView[] }) {
   const [message, setMessage] = useState('');
   const run = async (action: Parameters<Act>[0], done: string) => {
     const reply = await act(action);
@@ -112,9 +118,13 @@ function AgentPage({ agent, live, act, onWrite, onBack }: { agent: AgentCard; li
         <h4 id="agent-does" className="text-[13px] font-semibold uppercase tracking-wide text-ink-300">What it does</h4>
         <p className="text-[15px] leading-6 text-ink-100">{agent.summary.does}</p>
         <p className="text-[14px] leading-6 text-ink-300">When: {agent.when}</p>
-        <ul className="list-disc space-y-1 pl-5 text-[14px] leading-6 text-ink-200">
-          {agent.summary.touches.map((line) => <li key={line}>{line}</li>)}
-        </ul>
+        {agent.summary.touches.length === 1 ? (
+          <p className="text-[14px] leading-6 text-ink-200">{agent.summary.touches[0]}</p>
+        ) : (
+          <ul className="list-disc space-y-1 pl-5 text-[14px] leading-6 text-ink-200">
+            {agent.summary.touches.map((line) => <li key={line}>{line}</li>)}
+          </ul>
+        )}
         <p className="text-[14px] leading-6 text-ink-300">{neverSentence(agent.summary.never)}</p>
         {agent.summary.cannotYet.map((line) => <p key={line} className="text-[14px] leading-6 text-warn">{line}.</p>)}
         {agent.needs.map((line) => <p key={line} className="text-[14px] leading-6 text-warn">{line}.</p>)}
@@ -130,15 +140,16 @@ function AgentPage({ agent, live, act, onWrite, onBack }: { agent: AgentCard; li
         </section>
       )}
       <section aria-labelledby="agent-sends" className="space-y-2">
+        <AgentServers ticId={agent.ticId} current={agent.servers} connections={connections} live={live} act={act} />
         <h4 id="agent-sends" className="text-[13px] font-semibold uppercase tracking-wide text-ink-300">Who it may email</h4>
         {agent.agreement ? (
           <p className="text-[14px] leading-6 text-ink-200">
-            {agent.agreement.recipients.join(', ')}. Sent today {agent.agreement.usedToday} of {agent.agreement.dailyCap}. Until {dateOf(agent.agreement.endsAt)}.
+            {agent.agreement.recipients.join(', ')}. Sent today {agent.agreement.usedToday} of {agent.agreement.dailyCap}. Until {agent.agreement.endsLabel}.
           </p>
         ) : (
           <div className="space-y-2">
-            <p className="text-[14px] leading-6 text-ink-300">Nobody yet. Agree who it may email in chat.</p>
-            <Button filled tone="go" className="min-h-11" disabled={!live} title="Puts “agree” in the message box for you to send" onClick={() => onWrite('agree')}>Say “agree” in chat</Button>
+            <p className="text-[14px] leading-6 text-ink-300">Nobody yet. Choose who it may email, then send the request in chat.</p>
+            <ChooseRecipients agentName={agent.name} live={live} dailyMax={agent.dailyMax} onWrite={onWrite} />
           </div>
         )}
       </section>
@@ -193,6 +204,7 @@ function AgentPage({ agent, live, act, onWrite, onBack }: { agent: AgentCard; li
         <Button icon={agent.paused ? Play : Pause} filled tone={agent.paused ? 'go' : 'plain'} className="min-h-11" disabled={!live} title={agent.paused ? 'Start it again on its schedule' : 'Stop its schedule and its sends'} onClick={() => void run({ do: 'agent.pause', tic: agent.ticId, paused: !agent.paused }, agent.paused ? 'Resumed.' : 'Paused. It will not run or send until you resume it.')}>
           {agent.paused ? 'Resume' : 'Pause'}
         </Button>
+        <Button icon={Play} filled className="min-h-11" disabled={!live} title="Puts a request to try it on its examples in the message box. Nothing is sent or changed." onClick={() => onWrite(`Try ${agent.name}`)}>Try it</Button>
         {agent.routineIds.length > 0 && (
           <Button icon={Zap} filled className="min-h-11" disabled={!live} title="Run it now, as its schedule would" onClick={() => void runAll(agent.routineIds, agent.ticId, run)}>Run now</Button>
         )}
