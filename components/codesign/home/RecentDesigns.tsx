@@ -5,6 +5,7 @@ import { MoreHorizontal, Search } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { DesignSummary } from '@/lib/codesign/store';
 import { duplicateDesign, renameDesign, restoreDesign, thumbUrl, trashDesign } from './homeClient';
+import { CardPicture } from './CardPicture';
 import { filterDesigns } from './homeModel';
 
 const UNDO_MS = 8000;
@@ -81,7 +82,7 @@ export function RecentDesigns({ designs, onChanged }: { designs: DesignSummary[]
           {shown.map((d) => (
             <li key={d.id} className="relative grid gap-2">
               <Link href={`/codesign/${d.id}`} className="group block overflow-hidden rounded-xl border border-ink-700 bg-ink-950 hover:border-ink-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-                <img src={thumbUrl(d.id, d.revision)} alt="" loading="lazy" className="aspect-[16/10] w-full object-cover object-top" />
+                <CardPicture src={thumbUrl(d.id, d.revision)} boards={d.boards} title={d.title} />
               </Link>
               <div className="flex items-start gap-2">
                 {renaming?.id === d.id ? (
