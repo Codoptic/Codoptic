@@ -25,6 +25,12 @@ export function comparable(text: string): string {
   return decode(text).normalize('NFKC').replace(/\s+/g, '').toLowerCase();
 }
 
+/**
+ * A cell whose words can be read back from the drawn page: Latin letters, figures, punctuation and signs. Han, kana and similar
+ * characters are often drawn with a fallback font whose text the PDF does not map back, so their cells are checked by position only.
+ */
+const READABLE = /^[\p{Script=Latin}\p{N}\p{P}\p{S}\s]*$/u;
+
 interface TableFrame {
   x: number;
   y: number;
@@ -76,11 +82,11 @@ export function checkTableFit(file: Uint8Array, pages: DrawnPage[]): DrawnIssue[
     for (const table of tablesOfSlide(text(`ppt/slides/slide${n}.xml`))) {
       const right = table.x + table.w > slideW + EDGE_TOLERANCE_PT;
       const bottom = table.y + table.h > slideH + EDGE_TOLERANCE_PT;
-      const missing = page ? table.cells.filter((c) => !drawn.includes(comparable(c))) : table.cells;
+      const missing = page ? table.cells.filter((c) => READABLE.test(c) && !drawn.includes(comparable(c))) : table.cells.filter((c) => READABLE.test(c));
       if (!right && !bottom && missing.length === 0) continue;
       const edge = right ? 'right' : 'bottom';
       const example = missing[0] ? `, for example "${missing[0].slice(0, 30)}"` : '';
-      const count = missing.length ? ` ${missing.length} cell${missing.length === 1 ? '' : 's'} are not on the slide${example}.` : '';
+      const count = missing.length ? ` ${missing.length === 1 ? 'One cell is' : `${missing.length} cells are`} not on the slide${example}.` : '';
       issues.push({ page: index + 1, kind: 'off-page', detail: `a table runs past the ${edge} edge of the slide.${count}` });
     }
   });

@@ -29,6 +29,16 @@ describe('the deck check and a table on its slide', () => {
     expect(issues.some((i) => i.kind === 'off-page' && /table/.test(i.detail))).toBe(true);
   }, 120_000);
 
+  it('does not fail a table whose words the PDF cannot read back, such as Han characters', async () => {
+    const pptx = new PptxGenJS();
+    pptx.defineLayout({ name: 'WIDE', width: 13.333, height: 7.5 });
+    pptx.layout = 'WIDE';
+    const slide = pptx.addSlide();
+    slide.addTable([[{ text: 'Supplier' }, { text: 'Trade' }], [{ text: '林 建設' }, { text: 'Paths' }]], { x: 0.5, y: 1.5, colW: [6, 4], rowH: 0.5, fontSize: 14, fontFace: 'Arial' });
+    const bytes = new Uint8Array((await pptx.write({ outputType: 'nodebuffer' })) as Buffer);
+    expect(await checkDrawnFile(bytes, 'han.pptx')).toEqual([]);
+  }, 120_000);
+
   it('passes a table that fits on its slide', async () => {
     const issues = await checkDrawnFile(await deckWithTable({ y: 1.5, colW: [6, 4], rows: 4 }), 'fits.pptx');
     expect(issues).toEqual([]);
