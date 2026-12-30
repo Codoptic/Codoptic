@@ -9,6 +9,7 @@ import { unified } from 'unified';
 import { keepIntrawordStarsLiteral } from '@/lib/markdown/literal';
 import { transformHtml } from '@/lib/markdown/html';
 import { markdownParts } from '@/lib/markdown/bounds';
+import { redactSecretText } from '@/lib/security/secrets';
 
 // One tilde means "about" far more often than it means struck out.
 const parser = unified().use(remarkParse).use(remarkGfm, { singleTilde: false });
@@ -131,27 +132,54 @@ export function plainInline(nodes: PhrasingContent[]): string {
   }).join('');
 }
 
-function plainBlock(node: RootContent): string {
+/** How a table is written: lined-up columns for a fixed-width letter, or one line per row for a phone. */
+type Tables = (table: Table) => string;
+const aligned: Tables = (table) => tableText(table, plainInline);
+
+function plainBlock(node: RootContent, tables: Tables): string {
   switch (node.type) {
     case 'paragraph': case 'heading': return plainInline(node.children);
-    case 'blockquote': return prefix(plainBlocks(node.children), '> ');
+    case 'blockquote': return prefix(plainBlocks(node.children, tables), '> ');
     case 'code': return `${node.lang === 'mermaid' ? `${MERMAID_LABEL}:\n` : ''}${prefix(node.value, '    ')}`;
     case 'list': return node.children.map((item, index) => {
       const mark = node.ordered ? `${(node.start ?? 1) + index}. ` : '- ';
       const check = item.checked === true ? '[x] ' : item.checked === false ? '[ ] ' : '';
-      const body = check + item.children.map(plainBlock).join(item.spread ? '\n\n' : '\n');
+      const body = check + item.children.map((child) => plainBlock(child, tables)).join(item.spread ? '\n\n' : '\n');
       return mark + body.replace(/\n(?!\n)/g, `\n${' '.repeat(mark.length)}`);
     }).join(node.spread ? '\n\n' : '\n');
-    case 'table': return tableText(node, plainInline);
+    case 'table': return tables(node);
     case 'thematicBreak': return '----------';
     case 'html': return node.value;
-    default: return 'children' in node ? plainBlocks(node.children as RootContent[]) : '';
+    default: return 'children' in node ? plainBlocks(node.children as RootContent[], tables) : '';
   }
 }
 
-const plainBlocks = (nodes: RootContent[]) => nodes.map(plainBlock).join('\n\n');
+const plainBlocks = (nodes: RootContent[], tables: Tables) => nodes.map((node) => plainBlock(node, tables)).join('\n\n');
 
 /** The words without their Markdown marks, readable as they are. */
 export function plainText(source: string): string {
-  return plainBlocks(parseMarkdown(source).children) || source;
+  return plainBlocks(parseMarkdown(source).children, aligned) || source;
+}
+
+/** A table row as "name: value", the first row naming the columns. */
+const tableLines: Tables = (table) => {
+  const [head, ...rows] = table.children.map((row) => row.children.map((cell) => plainInline(cell.children).replace(/\n/g, ' ')));
+  return (rows.length ? rows : [head!]).map((row) => row.map((value, column) => (rows.length && head![column] ? `${head![column]}: ${value}` : value)).join(', ')).join('\n');
+};
+
+/**
+ * The words for a phone notification: Markdown read, its marks removed, and each table row as "name: value". Secrets are
+ * removed before the Markdown is read and again after, so no mark can hide one.
+ */
+export function phoneText(source: string): string {
+  const clean = redactSecretText(source);
+  return redactSecretText(plainBlocks(parseMarkdown(clean).children, tableLines) || clean);
+}
+
+/** Cut to `most` characters at a word boundary, with an ellipsis. Run it only on text that is already redacted. */
+export function cutWords(text: string, most: number): string {
+  if (text.length <= most) return text;
+  const cut = text.slice(0, most - 1);
+  const space = cut.search(/\s\S*$/);
+  return `${space > most / 2 ? cut.slice(0, space) : cut}…`;
 }
