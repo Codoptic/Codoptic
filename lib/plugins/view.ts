@@ -107,3 +107,8 @@ export function toolGroups(tools: readonly AppTool[]): Array<{ kind: ToolKind; l
     .map((kind) => ({ kind, label: GROUP_LABELS[kind], tools: tools.filter((tool) => tool.kind === kind) }))
     .filter((group) => group.tools.length > 0);
 }
+
+/** The shortest of an app's example asks: the line that says what to try once it is on. */
+export function firstTry(app: Pick<CatalogueApp, 'tries'>): string | null {
+  return [...app.tries].sort((a, b) => a.length - b.length)[0] ?? null;
+}

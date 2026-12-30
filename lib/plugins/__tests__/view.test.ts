@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CATALOGUE } from '../catalogue';
 import type { AppTool, CatalogueApp } from '../types';
-import { choicesFor, editDistance, groupForAdd, monogram, needMark, searchApps, STATE_WORDS, tileTone, toolGroups } from '../view';
+import { choicesFor, editDistance, firstTry, groupForAdd, monogram, needMark, searchApps, STATE_WORDS, tileTone, toolGroups } from '../view';
 
 const app = (over: Partial<CatalogueApp>): CatalogueApp => ({ id: 'x', name: 'X', purpose: 'Does a thing.', category: 'Data', signIn: 'browser', tries: [], ...over });
 
@@ -101,5 +101,12 @@ describe('tools', () => {
   it('offers Allow, Ask and Block, but only Ask and Block for a tool that always asks', () => {
     expect(choicesFor(tool('a', 'read'))).toEqual(['allow', 'ask', 'block']);
     expect(choicesFor(tool('a', 'delete', true))).toEqual(['ask', 'block']);
+  });
+});
+
+describe('firstTry', () => {
+  it('gives the shortest example ask, so the line stays short', () => {
+    expect(firstTry(app({ tries: ['Make a branch to test this migration', 'Find my slowest queries'] }))).toBe('Find my slowest queries');
+    expect(firstTry(app({ tries: [] }))).toBeNull();
   });
 });
