@@ -5,7 +5,9 @@ import { ConnectSheet } from '../ConnectSheet';
 import { addAction } from '../AddByAddress';
 import { needsPolling } from '../usePlugins';
 import { CATALOGUE } from '@/lib/plugins/catalogue';
-import type { CatalogueApp, ConnectedApp } from '@/lib/plugins/types';
+import type { CatalogueApp, ConnectedApp, PluginAction, PluginAnswer } from '@/lib/plugins/types';
+
+type Run = (key: string, action: PluginAction) => Promise<PluginAnswer | null>;
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 HTMLDialogElement.prototype.showModal = function show() {
@@ -20,7 +22,7 @@ let container: HTMLDivElement | null = null;
 const byId = (id: string) => CATALOGUE.find((app) => app.id === id) as CatalogueApp;
 const button = (text: string) => Array.from(document.querySelectorAll('dialog button')).find((b) => b.textContent === text) as HTMLButtonElement | undefined;
 
-async function mount(app: CatalogueApp, run = vi.fn(async () => null), onOn = vi.fn()) {
+async function mount(app: CatalogueApp, run: Run = async () => null, onOn = vi.fn()) {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -56,7 +58,7 @@ describe('ConnectSheet', () => {
   it('after a press, says it waits for the page to finish the sign-in, with a link to open it again', async () => {
     vi.spyOn(window, 'open').mockReturnValue(null);
     const waiting: ConnectedApp = { id: 'aws', name: 'AWS', catalogue: byId('aws'), where: 'https://aws-mcp.us-east-1.api.aws/mcp', state: 'connecting', tools: [], defaults: { read: 'allow', write: 'ask' }, agents: { code: true, tic: true } };
-    const run = vi.fn(async () => ({ ok: true as const, open: 'https://aws.example/sign-in', view: { connected: [waiting], catalogue: CATALOGUE } }));
+    const run = vi.fn<Run>(async () => ({ ok: true, open: 'https://aws.example/sign-in', view: { connected: [waiting], catalogue: [...CATALOGUE] } }));
     await mount(byId('aws'), run);
     await act(async () => button('Connect')?.click());
     expect(document.body.textContent).toContain('Finish signing in on the page that opened.');
@@ -66,7 +68,7 @@ describe('ConnectSheet', () => {
 
   it('says the app is on with its first try once the service says so', async () => {
     const on: ConnectedApp = { id: 'neon', name: 'Neon', catalogue: byId('neon'), where: 'x', state: 'on', tools: [], defaults: { read: 'allow', write: 'ask' }, agents: { code: true, tic: true } };
-    const run = vi.fn(async () => ({ ok: true as const, view: { connected: [on], catalogue: CATALOGUE } }));
+    const run = vi.fn<Run>(async () => ({ ok: true, view: { connected: [on], catalogue: [...CATALOGUE] } }));
     const { onOn } = await mount(byId('neon'), run);
     await act(async () => button('Connect')?.click());
     expect(onOn).toHaveBeenCalledWith('Neon is on. Try: Find my slowest queries');

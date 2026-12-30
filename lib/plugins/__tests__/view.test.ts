@@ -53,7 +53,7 @@ describe('groupForAdd', () => {
     const grouped = groupForAdd(list);
     expect(grouped.popular.map((a) => a.id)).toEqual(['b']);
     expect(grouped.groups.map((g) => g.category)).toEqual(['Cloud and hosting', 'Data', 'Monitoring']);
-    expect(grouped.groups[0].apps.map((a) => a.id)).toEqual(['c']);
+    expect(grouped.groups[0]?.apps.map((a) => a.id)).toEqual(['c']);
   });
 
   it('covers the whole catalogue with no app twice', () => {
@@ -95,7 +95,7 @@ describe('tools', () => {
   it('groups tools as Reads, Changes and Deletes, and leaves out an empty group', () => {
     const groups = toolGroups([tool('a', 'read'), tool('b', 'delete'), tool('c', 'read')]);
     expect(groups.map((g) => g.label)).toEqual(['Reads', 'Deletes']);
-    expect(groups[0].tools.map((t) => t.name)).toEqual(['a', 'c']);
+    expect(groups[0]?.tools.map((t) => t.name)).toEqual(['a', 'c']);
   });
 
   it('offers Allow, Ask and Block, but only Ask and Block for a tool that always asks', () => {

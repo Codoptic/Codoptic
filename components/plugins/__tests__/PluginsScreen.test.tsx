@@ -28,7 +28,7 @@ const connected = (over: Partial<ConnectedApp>): ConnectedApp => ({
   ...over,
 });
 
-const view = (over: Partial<PluginsView> = {}): PluginsView => ({ connected: [connected({})], catalogue: CATALOGUE, ...over });
+const view = (over: Partial<PluginsView> = {}): PluginsView => ({ connected: [connected({})], catalogue: [...CATALOGUE], ...over });
 
 function fetchWith(answer: PluginsView | Record<string, unknown>, posts: unknown[] = []) {
   return vi.fn(async (_url: string, init?: RequestInit) => {
@@ -144,10 +144,10 @@ describe('PluginsScreen: the list', () => {
 describe('PluginsScreen: keyboard', () => {
   it('moves between cards with the arrow keys', async () => {
     const el = await render(fetchWith(view()));
-    const all = cards(el);
-    all[0].focus();
-    await act(async () => all[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
-    expect(document.activeElement).toBe(all[1]);
+    const [first, second] = cards(el);
+    first?.focus();
+    await act(async () => first?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
+    expect(document.activeElement).toBe(second);
   });
 });
 

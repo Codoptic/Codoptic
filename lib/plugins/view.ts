@@ -11,17 +11,20 @@ const words = (text: string) =>
 
 /** Optimal string alignment distance: one insert, delete, change or swap of two neighbours is one edit. */
 export function editDistance(a: string, b: string): number {
-  const rows = a.length + 1;
-  const cols = b.length + 1;
-  const d: number[][] = Array.from({ length: rows }, (_, i) => Array.from({ length: cols }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
-  for (let i = 1; i < rows; i++) {
-    for (let j = 1; j < cols; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+  let older: number[] = [];
+  let previous: number[] = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const row: number[] = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1;
+      let best = Math.min((previous[j] ?? 0) + 1, (row[j - 1] ?? 0) + 1, (previous[j - 1] ?? 0) + cost);
+      if (i > 1 && j > 1 && a.charAt(i - 1) === b.charAt(j - 2) && a.charAt(i - 2) === b.charAt(j - 1)) best = Math.min(best, (older[j - 2] ?? 0) + 1);
+      row.push(best);
     }
+    older = previous;
+    previous = row;
   }
-  return d[a.length][b.length];
+  return previous[b.length] ?? 0;
 }
 
 /** A word of four letters or more may be one slip out; a longer one may be two. Shorter words must match in full. */
@@ -69,7 +72,8 @@ const TILE_TONES = ['bg-accent/20 text-accent', 'bg-accent-cool/20 text-accent-c
 export function monogram(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return '?';
-  const letters = parts.length >= 2 ? [...parts[0]].slice(0, 1).concat([...parts[1]].slice(0, 1)) : [...parts[0]].slice(0, 2);
+  const [first = '', second = ''] = parts;
+  const letters = parts.length >= 2 ? [...first].slice(0, 1).concat([...second].slice(0, 1)) : [...first].slice(0, 2);
   return letters.join('').toUpperCase();
 }
 
@@ -77,7 +81,7 @@ export function monogram(name: string): string {
 export function tileTone(id: string): string {
   let hash = 0;
   for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  return TILE_TONES[hash % TILE_TONES.length];
+  return TILE_TONES[hash % TILE_TONES.length] ?? 'text-ink-100';
 }
 
 export const STATE_WORDS: Record<AppState, string> = { connecting: 'Signing in', on: 'On', expired: 'Sign in again', failed: 'Not answering', off: 'Off' };
