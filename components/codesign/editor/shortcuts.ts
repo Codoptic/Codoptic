@@ -76,3 +76,8 @@ export function boardJumpFor(e: KeyInput): 'next' | 'prev' | null {
   if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') return 'prev';
   return null;
 }
+
+/** A question mark opens the help sheet of keys. Not while typing. */
+export function helpFor(e: KeyInput): boolean {
+  return e.key === '?' && !e.inField && !e.metaKey && !e.ctrlKey && !e.altKey;
+}

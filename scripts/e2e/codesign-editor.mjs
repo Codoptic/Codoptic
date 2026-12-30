@@ -692,6 +692,24 @@ await page.keyboard.press('Enter');
 await page.waitForTimeout(3000);
 check('boards: Enter opens the name, and Enter saves the new name', (await boardsDesign()).boards[1]?.name === 'Checkout');
 
+// Help and speech: ? opens the list of keys, Escape closes it; each change is said in words in the live line.
+await page.locator('[data-testid="canvas"]').click({ position: { x: 30, y: 30 } });
+await page.keyboard.press('?');
+await page.getByRole('dialog').waitFor({ timeout: 30000 });
+{
+  const text = await page.getByRole('dialog').innerText();
+  check('help: ? opens the list of keys with the arrange and insert keys', /Group the selected elements/.test(text) && /Add text/.test(text), `${text.length} characters`);
+}
+await page.keyboard.press('Escape');
+await page.waitForTimeout(800);
+check('help: Escape closes the list of keys', (await page.getByRole('dialog').count()) === 0);
+await page.keyboard.press('r');
+await page.waitForTimeout(2500);
+{
+  const said = await page.locator('[aria-live="polite"]').evaluateAll((nodes) => nodes.map((n) => n.textContent).join(' | '));
+  check('speech: a change is said in words in the live line', /Added rectangle/.test(said), said);
+}
+
 // Pictures at three widths, both themes.
 for (const [w, h] of [[1440, 900], [1024, 768], [390, 844]]) {
   for (const scheme of ['light', 'dark']) {

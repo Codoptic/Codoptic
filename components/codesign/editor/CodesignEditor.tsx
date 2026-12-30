@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { PanelRight, ArrowLeft, Circle as CircleIcon, Frame, Maximize2, Minus, Plus, Redo2, Slash, Square, StickyNote, Type, Undo2 } from 'lucide-react';
+import { PanelRight, ArrowLeft, CircleQuestionMark, Circle as CircleIcon, Frame, Maximize2, Minus, Plus, Redo2, Slash, Square, StickyNote, Type, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from '@/components/ui';
 import type { Board, DesignElement, DesignOp } from '@/lib/codesign/types';
@@ -16,7 +16,8 @@ import type { HeaderItem } from './headerItems';
 import type { BoxReport } from '@/lib/codesign/preview';
 import { findElement, moveStyle, parentOf } from './elements';
 import { levelUp } from '../canvas/selection';
-import { actionFor, boardJumpFor, editActionFor, insertFor, nudgeFor, selectAllFor, type InsertKind } from './shortcuts';
+import { actionFor, boardJumpFor, editActionFor, helpFor, insertFor, nudgeFor, selectAllFor, type InsertKind } from './shortcuts';
+import { HelpSheet } from './HelpSheet';
 import { jumpTarget, KIND_NAME, newBoardFrom, nextBoardPlace } from '../canvas/boards';
 import { INSERT_LABEL, INSERT_SIZE, insertPoint, newElement } from './insertElement';
 import { alignOps, distributeOps, duplicateBoard, nudgeOps, type AlignMode } from '../canvas/arrange';
@@ -35,7 +36,22 @@ const SYNC_TEXT: Record<Sync, string> = {
 const BUTTON = 'inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-md px-2 text-sm text-ink-300 hover:bg-ink-800 hover:text-ink-100 disabled:opacity-40';
 
 export function CodesignEditor({ id }: { id: string }) {
-  const { design, sync, notice, clearNotice, act, undo, redo, hold } = useDesign(id);
+  const { design, sync, notice, clearNotice, act: actDesign, undo: undoDesign, redo: redoDesign, hold } = useDesign(id);
+  /** The last change or step, said in words for a screen reader and written in the footer's live line. */
+  const [said, setSaid] = useState('');
+  const act = (ops: DesignOp[], label: string) => {
+    setSaid(label);
+    actDesign(ops, label);
+  };
+  const undo = () => {
+    setSaid('Took back the last change');
+    undoDesign();
+  };
+  const redo = () => {
+    setSaid('Put back the change');
+    redoDesign();
+  };
+  const [help, setHelp] = useState(false);
   const [pageId, setPageId] = useState<string | null>(null);
   const [view, setView] = useState<View>({ x: 0, y: 0, zoom: 1 });
   const [size, setSize] = useState({ w: 800, h: 600 });
@@ -314,6 +330,11 @@ export function CodesignEditor({ id }: { id: string }) {
         else toggleLock();
         return;
       }
+      if (helpFor(keyInput)) {
+        e.preventDefault();
+        setHelp(true);
+        return;
+      }
       const jump = boardJumpFor(keyInput);
       if (jump && design && page) {
         e.preventDefault();
@@ -455,6 +476,7 @@ export function CodesignEditor({ id }: { id: string }) {
     { id: 'add-circle', label: 'Add a circle', shortcut: 'O', icon: CircleIcon, run: () => insertKind('circle') },
     { id: 'add-line', label: 'Add a line', shortcut: 'L', icon: Slash, run: () => insertKind('line') },
     { id: 'add-board', label: 'Add a board', icon: Frame, run: addBoard },
+    { id: 'keys', label: 'Keys', shortcut: '?', icon: CircleQuestionMark, run: () => setHelp(true) },
     { id: 'panel', label: panel ? 'Hide the panel' : 'Show the panel', icon: PanelRight, pressed: panel !== null, run: () => setPanel((p) => (p ? null : 'chat')) },
     { id: 'zoom-out', label: 'Zoom out', shortcut: '-', icon: Minus, disabled: view.zoom <= MIN_ZOOM, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 0.8)) },
     { id: 'zoom', label: 'Zoom', text: `${zoomPercent}%`, readout: true },
@@ -562,8 +584,10 @@ export function CodesignEditor({ id }: { id: string }) {
       </div>
       <footer className="flex items-center justify-between border-t border-ink-800 px-3 py-1 text-xs text-ink-400">
         <span role="status">{SYNC_TEXT[sync]}</span>
+        <span className="sr-only" aria-live="polite">{said}</span>
         <span>{(() => { const n = design.boards.filter((b) => b.page === page).length; return `${n} ${n === 1 ? 'board' : 'boards'}`; })()}</span>
       </footer>
+      {help ? <HelpSheet onClose={() => setHelp(false)} /> : null}
     </section>
   );
 }
