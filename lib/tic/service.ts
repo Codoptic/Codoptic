@@ -19,7 +19,7 @@ import { rateReply, type RateResult } from './feedback';
 import { readSettings, saveSettings, type TicSettingsChange } from './settings';
 import { appendEntry, firstTic, listTics, newId, purgeEndedPrivate, readState, readThread, setEntryDigest, updateState } from './store';
 import { RULE_KINDS } from './policy';
-import { busy, changed, endTurn, liveDelta, liveOf, settleText, recentRunsOf, type RunOutcome, standAsideFor, startTurn, stopTurn, type LiveSnapshot, type LiveTurn, type RunRecord } from './live';
+import { busy, changed, endTurn, liveDelta, liveOf, settleText, recentRunsOf, type RunOutcome, standAsideFor, setWaiting, startTurn, stopTurn, type LiveSnapshot, type LiveTurn, type RunRecord } from './live';
 import { conversationEntries, conversationGroups, pastConversations, visibleEntries, type PastConversation } from './conversations';
 import { browserTools } from './tools/browser';
 import { computerTools } from './tools/computer';
@@ -45,8 +45,8 @@ export { busy };
 export type { LiveSnapshot };
 
 /** Keeps a model Tic started from being stopped as idle while it is in use. */
-async function ensureRunning(endpoint = ''): Promise<void> {
-  if (endpoint.includes(`:${LOCAL_PORT}`)) await ensureLocalModel();
+async function ensureRunning(endpoint = '', onStart?: () => void): Promise<void> {
+  if (endpoint.includes(`:${LOCAL_PORT}`)) await ensureLocalModel(undefined, onStart);
 }
 
 /** Listing a tool server starts its program, so the list is kept for a few minutes. Each call still checks the tool again. */
@@ -68,14 +68,19 @@ export function ticTokensToday(): number {
 }
 
 /** The model a Tic speaks with. Words are shown live only for a reply being written, never for background reading. */
-function modelFor(settings: TicSettings, live?: { onDelta: (delta: string) => void; onRetry: () => void }) {
+function modelFor(settings: TicSettings, live?: { onDelta: (delta: string) => void; onRetry: () => void; onLoading: (loading: boolean) => void }) {
   return ticModel({
     local: async () => {
       const choice = { endpoint: settings.localEndpoint, model: settings.localModel };
       // A model already running is used as it is; otherwise the one installed here is started.
-      const running = await localSession(choice);
-      if (running) return (await ensureRunning(running.endpoint), running);
-      return (await ensureLocalModel()) ? localSession(choice) : null;
+      const starting = () => live?.onLoading(true);
+      try {
+        const running = await localSession(choice);
+        if (running) return (await ensureRunning(running.endpoint, starting), running);
+        return (await ensureLocalModel(undefined, starting)) ? await localSession(choice) : null;
+      } finally {
+        live?.onLoading(false);
+      }
     },
     cloud: cloudSession,
     ...(live ? { onDelta: live.onDelta, onRetry: live.onRetry } : {}),
@@ -109,7 +114,11 @@ async function deps(ticId: string): Promise<TicDeps> {
     tokensToday: ticTokensToday,
     tools: [...coreTools(), ...routineTools(), ...appleTools(settings.apple?.on === true), ...googleTools(settings.google?.on === true),
       ...workTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...handoffTools(), ...(await serverTools())],
-    model: modelFor(settings, { onDelta: (delta) => liveDelta(ticId, delta), onRetry: () => settleText(ticId) }),
+    model: modelFor(settings, {
+      onDelta: (delta) => liveDelta(ticId, delta),
+      onRetry: () => settleText(ticId),
+      onLoading: (loading) => setWaiting(ticId, loading ? 'Loading the model on this Mac. This first reply takes a minute or two.' : undefined),
+    }),
     handoff: handoffFor(ticId, [ticId]),
     onWaiting: (id, approval) => void notify(id, 'Waiting for your yes', approval.preview, 'approval'),
   };

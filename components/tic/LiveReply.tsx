@@ -68,7 +68,7 @@ export function LiveReply({ name, live, state, colour, look }: LiveReplyProps) {
       </span>
       <div className="min-w-0 max-w-[86%] flex-1 space-y-2">
         <div className="break-words rounded-2xl rounded-bl-md border border-ink-700 bg-ink-900 px-4 py-2.5 text-[16px] leading-6 text-ink-100">
-          {live.text ? <Words text={live.text} /> : <span className="text-ink-300">{working ? '' : `${name} is thinking.`}</span>}
+          {live.text ? <Words text={live.text} /> : <span className="text-ink-300">{working ? '' : live.waiting ?? `${name} is thinking.`}</span>}
           {live.text && <span aria-hidden className="ml-0.5 inline-block h-4 w-0.5 translate-y-[3px] bg-accent motion-safe:animate-pulse" />}
         </div>
         {(live.via || steps.length > 0) && (

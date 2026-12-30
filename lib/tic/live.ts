@@ -27,6 +27,8 @@ export interface LiveTurn {
   /** Words of the model reply being written now. Cleared when that reply is saved. */
   text: string;
   steps: LiveStep[];
+  /** Why nothing is showing yet, in words for the person, such as a model still loading. */
+  waiting?: string;
 }
 
 export interface LiveSnapshot {
@@ -35,6 +37,7 @@ export interface LiveSnapshot {
   text: string;
   steps: LiveStep[];
   startedAt: number;
+  waiting?: string;
 }
 
 export type RunOutcome = 'done' | 'stopped' | 'redirected' | 'failed';
@@ -158,6 +161,14 @@ export function standAsideFor(ticId: string, via: Via): void {
   turn.controller.abort();
 }
 
+/** Says why the running turn has nothing to show yet, or clears it. */
+export function setWaiting(ticId: string, waiting?: string): void {
+  const turn = turns.get(ticId);
+  if (!turn || turn.waiting === waiting) return;
+  turn.waiting = waiting;
+  changed(ticId);
+}
+
 export function liveDelta(ticId: string, text: string): void {
   const turn = turns.get(ticId);
   if (!turn || !text) return;
@@ -192,5 +203,5 @@ export function stepEnd(ticId: string, id: string, failed: boolean): void {
 
 export function liveOf(ticId: string): LiveSnapshot | null {
   const turn = turns.get(ticId);
-  return turn ? { turn: turn.id, via: turn.via, text: turn.text, steps: turn.steps.map((step) => ({ ...step })), startedAt: turn.startedAt } : null;
+  return turn ? { turn: turn.id, via: turn.via, text: turn.text, steps: turn.steps.map((step) => ({ ...step })), startedAt: turn.startedAt, ...(turn.waiting ? { waiting: turn.waiting } : {}) } : null;
 }

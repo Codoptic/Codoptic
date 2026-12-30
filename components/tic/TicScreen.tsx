@@ -430,7 +430,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
             />
           )}
           {recordOpen && (
-            <RecordDialog tic={tic} recording={view.recording ?? null} act={run} onDraft={(made) => { setRecordOpen(false); setDraftOf(made); }} onClose={() => setRecordOpen(false)} />
+            <RecordDialog tic={tic} recording={view.recording ?? null} act={act} onDraft={(made) => { setRecordOpen(false); setDraftOf(made); }} onClose={() => setRecordOpen(false)} />
           )}
         </>
       )}

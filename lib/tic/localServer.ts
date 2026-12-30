@@ -80,13 +80,14 @@ async function start(server: LocalServer): Promise<boolean> {
   return false;
 }
 
-/** True when a model answers on Tic's port, starting one if it must. */
-export async function ensureLocalModel(find: () => LocalServer | null = findLocalServer): Promise<boolean> {
+/** True when a model answers on Tic's port, starting one if it must. `onStart` is told when the person will have to wait for that. */
+export async function ensureLocalModel(find: () => LocalServer | null = findLocalServer, onStart?: () => void): Promise<boolean> {
   touch();
   if (await answers('127.0.0.1', LOCAL_PORT)) return true;
   if (process.env.CODOPTIC_TIC_NO_LOCAL_START === '1') return false;
   const server = find();
   if (!server) return false;
+  onStart?.();
   kept.starting ??= start(server).finally(() => { kept.starting = null; });
   const up = await kept.starting;
   touch();
