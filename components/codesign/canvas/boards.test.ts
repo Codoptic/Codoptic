@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Board } from '@/lib/codesign/types';
-import { jumpTarget, newBoardFrom, nextBoardPlace } from './boards';
+import { jumpTarget, newBoardFrom, nextBoardPlace, wrapRows } from './boards';
 
 const board = (id: string, x: number, y: number, w = 100, h = 100, extra: Partial<Board> = {}): Board =>
   ({ id, name: id, page: 'p1', kind: 'screen', x, y, w, h, root: { id: `${id}-root`, tag: 'div', style: {}, children: [] }, ...extra }) as Board;
@@ -36,5 +36,15 @@ describe('jumpTarget', () => {
   it('stays put at either end, and says so with null', () => {
     expect(jumpTarget(row, 'c', 'next')).toBeNull();
     expect(jumpTarget(row, 'a', 'prev')).toBeNull();
+  });
+});
+
+describe('wrapRows', () => {
+  it('lays boards in rows of four, from the first board’s place, with a gap', () => {
+    const five = Array.from({ length: 5 }, (_, i) => board(`b${i}`, i * 500, 0, 400, 300));
+    expect(wrapRows(five, 4, 48)).toEqual([
+      { id: 'b0', x: 0, y: 0 }, { id: 'b1', x: 448, y: 0 }, { id: 'b2', x: 896, y: 0 }, { id: 'b3', x: 1344, y: 0 },
+      { id: 'b4', x: 0, y: 348 },
+    ]);
   });
 });

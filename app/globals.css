@@ -36,6 +36,10 @@
   --ink-bg: rgb(var(--ink-950));
   --ink-panel: rgb(var(--ink-850));
   --ink-border: rgb(var(--ink-700));
+  /* The design canvas: a quiet ground of its own, and a board edge that is not part of the design. */
+  --canvas-bg: rgb(24 26 36);
+  --canvas-dot: rgb(44 48 60);
+  --board-edge: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 6px 18px rgba(0, 0, 0, 0.45);
   --ink-text: rgb(var(--ink-200));
   --canvas-grid: rgb(var(--ink-400) / 0.07);
   /* The backgrounds of added and removed lines. */
@@ -74,6 +78,10 @@
   --ink-bg: rgb(var(--ink-950));
   --ink-panel: rgb(var(--ink-850));
   --ink-border: rgb(var(--ink-700));
+  /* The design canvas: a quiet ground of its own, and a board edge that is not part of the design. */
+  --canvas-bg: rgb(228 231 238);
+  --canvas-dot: rgb(196 200 211);
+  --board-edge: 0 0 0 1px rgba(18, 20, 28, 0.14), 0 6px 18px rgba(18, 20, 28, 0.12);
   --ink-text: rgb(var(--ink-200));
   --canvas-grid: rgb(var(--ink-400) / 0.09);
   /* The backgrounds of added and removed lines. */

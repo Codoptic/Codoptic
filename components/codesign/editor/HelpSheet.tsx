@@ -12,7 +12,7 @@ export function HelpSheet({ onClose }: { onClose: () => void }) {
         {KEY_GROUPS.map((group) => (
           <section key={group.title} aria-label={group.title}>
             <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-ink-400">{group.title}</h3>
-            <dl className="grid grid-cols-[max-content_1fr] items-baseline gap-x-6 gap-y-2 text-sm">
+            <dl className="grid grid-cols-[10rem_1fr] items-baseline gap-x-6 gap-y-2 text-sm">
               {group.rows.map(([keys, text]) => (
                 <Fragment key={keys}>
                   <dt className="font-mono text-ink-100">{keys}</dt>

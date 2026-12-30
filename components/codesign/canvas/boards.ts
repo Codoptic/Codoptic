@@ -40,3 +40,16 @@ export function jumpTarget(boards: Board[], current: string, step: 'next' | 'pre
 
 /** What a new board is called, by its kind, as the templates name them. */
 export const KIND_NAME: Record<Board['kind'], string> = { screen: 'Screen', slide: 'Slide', document: 'Page', poster: 'Poster', social: 'Post', free: 'Board' };
+
+/** Boards laid out in rows of `perRow`, from the first board's place, with `gap` between them. Pure: the caller sends the moves. */
+export function wrapRows(boards: Board[], perRow: number, gap: number): Array<{ id: string; x: number; y: number }> {
+  if (boards.length === 0) return [];
+  const origin = boards[0]!;
+  const cellW = Math.max(...boards.map((b) => b.w)) + gap;
+  const cellH = Math.max(...boards.map((b) => b.h)) + gap;
+  return boards.map((b, i) => ({
+    id: b.id,
+    x: origin.x + (i % perRow) * cellW,
+    y: origin.y + Math.floor(i / perRow) * cellH,
+  }));
+}

@@ -581,8 +581,8 @@ export function Canvas(props: Props) {
       onPointerMove={onMove}
       onPointerUp={onUp}
       onPointerCancel={onUp}
-      className={`relative min-h-0 flex-1 touch-none overflow-hidden bg-ink-950 ${panHeld ? 'cursor-grab' : ''}`}
-      style={{ backgroundImage: 'radial-gradient(circle, var(--ink-700, #2a2f3a) 1px, transparent 1px)', backgroundSize: `${24 * view.zoom}px ${24 * view.zoom}px`, backgroundPosition: `${-view.x * view.zoom}px ${-view.y * view.zoom}px` }}
+      className={`relative min-h-0 flex-1 touch-none overflow-hidden ${panHeld ? 'cursor-grab' : ''}`}
+      style={{ backgroundColor: 'var(--canvas-bg)', backgroundImage: 'radial-gradient(circle, var(--canvas-dot) 1px, transparent 1px)', backgroundSize: `${24 * view.zoom}px ${24 * view.zoom}px`, backgroundPosition: `${-view.x * view.zoom}px ${-view.y * view.zoom}px` }}
     >
       {shown.map((board) => {
         const boardMove = live && active?.kind === 'boards' && active.ids.includes(board.id) ? live : null;
@@ -599,7 +599,7 @@ export function Canvas(props: Props) {
               srcDoc={docOf(board)}
               tabIndex={-1}
               className="pointer-events-none absolute left-0 top-0 origin-top-left border-0 bg-white"
-              style={{ width: board.w, height: board.h, transform: `scale(${view.zoom})`, boxShadow: "0 0 0 1px rgba(120, 120, 130, 0.55)" }}
+              style={{ width: board.w, height: board.h, transform: `scale(${view.zoom})`, boxShadow: 'var(--board-edge)' }}
             />
             <div
               role="button"

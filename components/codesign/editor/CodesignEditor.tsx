@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { PanelRight, ArrowLeft, CircleQuestionMark, Circle as CircleIcon, Frame, Maximize2, Minus, Plus, Redo2, Slash, Square, StickyNote, Type, Undo2 } from 'lucide-react';
+import { PanelRight, ArrowLeft, ChevronLeft, ChevronRight, CircleQuestionMark, Circle as CircleIcon, Frame, LayoutGrid, Maximize2, Minus, Plus, Redo2, Slash, Square, StickyNote, Type, Undo2 } from 'lucide-react';
+import { IconButton } from '@/components/ui/Button';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from '@/components/ui';
 import type { Board, DesignElement, DesignOp } from '@/lib/codesign/types';
@@ -18,7 +19,9 @@ import { findElement, moveStyle, parentOf } from './elements';
 import { levelUp } from '../canvas/selection';
 import { actionFor, boardJumpFor, editActionFor, helpFor, insertFor, nudgeFor, selectAllFor, type InsertKind } from './shortcuts';
 import { HelpSheet } from './HelpSheet';
-import { jumpTarget, KIND_NAME, newBoardFrom, nextBoardPlace } from '../canvas/boards';
+import { jumpTarget, KIND_NAME, newBoardFrom, nextBoardPlace, wrapRows } from '../canvas/boards';
+import { boardView, openingView } from '../canvas/openingView';
+import { loadView, saveView } from './savedView';
 import { INSERT_LABEL, INSERT_SIZE, insertPoint, newElement } from './insertElement';
 import { alignOps, distributeOps, duplicateBoard, nudgeOps, type AlignMode } from '../canvas/arrange';
 import { alignElementOps, distributeElementOps, duplicateElementOps, groupOps, lockOps, orderOps, ungroupOps, type ArrangeItem } from '../canvas/elementArrange';
@@ -32,6 +35,9 @@ const SYNC_TEXT: Record<Sync, string> = {
   offline: 'Offline. Changes wait here and are sent when the connection returns.',
   missing: 'This design is gone.',
 };
+
+/** Below this width the canvas is a phone: one board at a time, moved between with the board strip. */
+const PHONE_WIDTH = 640;
 
 const BUTTON = 'inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-md px-2 text-sm text-ink-300 hover:bg-ink-800 hover:text-ink-100 disabled:opacity-40';
 
@@ -239,13 +245,22 @@ export function CodesignEditor({ id }: { id: string }) {
     if (bounds) setView(fitRect(bounds, size, Math.round(Math.min(80, Math.min(size.w, size.h) * 0.08))));
   }, [design, page, size]);
 
-  // Fit once, after the canvas has measured itself, so the person sees the boards at a size that fits.
+  // Open once, after the canvas has measured itself: where the person left this design, else the page as it opens best.
+  // A phone opens on the first board fitted to the width. Changing page opens that page afresh.
+  const firstOpen = useRef(true);
   useEffect(() => {
     if (design && measured && !fitted) {
       setFitted(true);
-      fit();
+      const saved = firstOpen.current ? loadView(id) : null;
+      firstOpen.current = false;
+      const pageBoards = design.boards.filter((b) => b.page === page);
+      setView(openingView({ boards: pageBoards, viewport: size, saved, phone: size.w < PHONE_WIDTH }));
     }
-  }, [design, measured, fitted, fit]);
+  }, [design, measured, fitted, id, page, size]);
+  // Remember the view once it is open, so the next visit starts where this one stopped.
+  useEffect(() => {
+    if (fitted) saveView(id, view);
+  }, [fitted, id, view]);
 
   // A new element lands where the person is looking: centred on the middle of the view, on the board there, and selected.
   const insertKind = (kind: InsertKind) => {
@@ -284,6 +299,29 @@ export function CodesignEditor({ id }: { id: string }) {
     act([{ op: 'board.add', board: made }], `Added ${name}`);
     setSelected([id]);
     setElSel(null);
+  };
+
+  /** Lays the page's boards out in rows of four, as one change that Undo takes back. */
+  const wrapBoards = () => {
+    if (!design || !page) return;
+    const pageBoards = design.boards.filter((b) => b.page === page);
+    const ops: DesignOp[] = wrapRows(pageBoards, 4, 48).flatMap((at) => {
+      const b = pageBoards.find((x) => x.id === at.id)!;
+      return b.x === at.x && b.y === at.y ? [] : [{ op: 'board.set' as const, board: b.id, set: { x: at.x, y: at.y } }];
+    });
+    if (ops.length) act(ops, 'Arranged the boards in rows');
+  };
+
+  /** On a phone: moves to the previous or next board on the page, fitted to the width. */
+  const stepBoard = (step: 'next' | 'prev') => {
+    if (!design || !page) return;
+    const pageBoards = design.boards.filter((b) => b.page === page);
+    const at = pageBoards.findIndex((b) => b.id === (chosen[0]?.id ?? pageBoards[0]?.id));
+    const target = pageBoards[at + (step === 'next' ? 1 : -1)];
+    if (!target) return;
+    setSelected([target.id]);
+    setElSel(null);
+    setView(boardView(target, size, true));
   };
 
   const addPage = () => {
@@ -471,11 +509,12 @@ export function CodesignEditor({ id }: { id: string }) {
     { id: 'undo', label: 'Take back', shortcut: '⌘Z', icon: Undo2, run: undo },
     { id: 'redo', label: 'Put back', shortcut: '⇧⌘Z', icon: Redo2, run: redo },
     { id: 'note', label: 'Add a sticky note', icon: StickyNote, text: 'Note', run: addNote },
-    { id: 'add-text', label: 'Add text', shortcut: 'T', icon: Type, run: () => insertKind('text') },
-    { id: 'add-rectangle', label: 'Add a rectangle', shortcut: 'R', icon: Square, run: () => insertKind('rectangle') },
-    { id: 'add-circle', label: 'Add a circle', shortcut: 'O', icon: CircleIcon, run: () => insertKind('circle') },
-    { id: 'add-line', label: 'Add a line', shortcut: 'L', icon: Slash, run: () => insertKind('line') },
-    { id: 'add-board', label: 'Add a board', icon: Frame, run: addBoard },
+    { id: 'add-text', label: 'Add text', shortcut: 'T', icon: Type, run: () => insertKind('text'), desktopOnly: true },
+    { id: 'add-rectangle', label: 'Add a rectangle', shortcut: 'R', icon: Square, run: () => insertKind('rectangle'), desktopOnly: true },
+    { id: 'add-circle', label: 'Add a circle', shortcut: 'O', icon: CircleIcon, run: () => insertKind('circle'), desktopOnly: true },
+    { id: 'add-line', label: 'Add a line', shortcut: 'L', icon: Slash, run: () => insertKind('line'), desktopOnly: true },
+    { id: 'add-board', label: 'Add a board', icon: Frame, run: addBoard, desktopOnly: true },
+    ...(design.boards.filter((b) => b.page === page).length > 4 ? [{ id: 'wrap', label: 'Arrange the boards in rows', icon: LayoutGrid, run: wrapBoards, desktopOnly: true }] : []),
     { id: 'keys', label: 'Keys', shortcut: '?', icon: CircleQuestionMark, run: () => setHelp(true) },
     { id: 'panel', label: panel ? 'Hide the panel' : 'Show the panel', icon: PanelRight, pressed: panel !== null, run: () => setPanel((p) => (p ? null : 'chat')) },
     { id: 'zoom-out', label: 'Zoom out', shortcut: '-', icon: Minus, disabled: view.zoom <= MIN_ZOOM, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 0.8)) },
@@ -507,7 +546,7 @@ export function CodesignEditor({ id }: { id: string }) {
               <span key={item.id} className="w-12 text-center text-xs tabular-nums text-ink-300" aria-live="polite">{item.text}</span>
             ) : (
               <Tooltip key={item.id} text={item.label} shortcut={item.shortcut}>
-                <button type="button" onClick={item.run} disabled={item.disabled} aria-label={item.label} aria-pressed={item.pressed} className={BUTTON}>
+                <button type="button" onClick={item.run} disabled={item.disabled} aria-label={item.label} aria-pressed={item.pressed} className={`${BUTTON} ${item.desktopOnly ? 'hidden md:inline-flex' : ''}`}>
                   {item.icon ? <item.icon size={16} strokeWidth={1.8} aria-hidden /> : null}
                   {item.text}
                 </button>
@@ -563,6 +602,20 @@ export function CodesignEditor({ id }: { id: string }) {
             />
           </div>
         ) : null}
+        {size.w < PHONE_WIDTH && design.boards.some((b) => b.page === page) ? (() => {
+          const pageBoards = design.boards.filter((b) => b.page === page);
+          const current = pageBoards.find((b) => b.id === (chosen[0]?.id ?? pageBoards[0]?.id)) ?? pageBoards[0]!;
+          const at = pageBoards.indexOf(current);
+          return (
+            <nav aria-label="Boards" className="absolute bottom-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-md border border-ink-800 bg-ink-900 p-1 shadow-lg">
+              <IconButton size="sm" icon={ChevronLeft} label="Previous board" disabled={at <= 0} onClick={() => stepBoard('prev')} />
+              <button type="button" onClick={() => setView(boardView(current, size, true))} className="max-w-40 truncate px-2 text-sm text-ink-100">
+                {current.name} <span className="text-ink-400 tabular-nums">{at + 1} of {pageBoards.length}</span>
+              </button>
+              <IconButton size="sm" icon={ChevronRight} label="Next board" disabled={at >= pageBoards.length - 1} onClick={() => stepBoard('next')} />
+            </nav>
+          );
+        })() : null}
         <SelectionBar
           anchor={barAnchor}
           room={size}

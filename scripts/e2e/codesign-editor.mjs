@@ -710,6 +710,59 @@ await page.waitForTimeout(2500);
   check('speech: a change is said in words in the live line', /Added rectangle/.test(said), said);
 }
 
+// Deck: five slides open on the first, large, with the next peeking in; a phone opens fitted to the width; the view is kept.
+const deckId = await page.evaluate(async () => {
+  const made = await (await fetch('/api/codesign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'slide', title: 'E2E deck' }) })).json();
+  const d = made.design;
+  const first = d.boards[0];
+  const ops = [1, 2, 3, 4].map((i) => ({ op: 'board.add', board: { id: `slide-${i}`, name: `Slide ${i + 1}`, page: first.page, kind: 'slide', x: i * (first.w + 48), y: 0, w: first.w, h: first.h, root: { id: `root-${i}`, tag: 'div', style: { ...first.root.style }, children: [] } } }));
+  await fetch(`/api/codesign/${d.id}/change`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ base: d.revision, by: 'person', ops, requestId: 'deck-seed' }) });
+  return d.id;
+});
+await page.goto(`${base}/codesign/${deckId}`, { waitUntil: 'domcontentloaded', timeout: 300000 });
+await page.waitForSelector('[data-board]', { timeout: 300000 });
+await page.waitForTimeout(2000);
+{
+  const canvas = await page.locator('[data-testid="canvas"]').boundingBox();
+  const firstBoard = await page.locator('[data-board]').first().boundingBox();
+  const boards = await page.locator('[data-board]').all();
+  const second = boards.length > 1 ? await boards[1].boundingBox() : null;
+  check('deck: opens on the first slide large, with the next one showing at the edge', firstBoard.width >= canvas.width * 0.6 && second !== null && second.x < canvas.x + canvas.width, `first ${Math.round(firstBoard.width)}px, canvas ${Math.round(canvas.width)}px`);
+  const bg = await page.locator('[data-testid="canvas"]').evaluate((n) => getComputedStyle(n).backgroundColor);
+  check('canvas: the ground is a grey of its own in the theme, not the page white', bg !== 'rgb(255, 255, 255)', bg);
+}
+const zoomText = () => page.locator('[aria-live="polite"]').first().innerText();
+await page.keyboard.press('-');
+await page.waitForTimeout(800);
+const zoomed = await zoomText();
+await page.reload({ waitUntil: 'domcontentloaded', timeout: 300000 });
+await page.waitForSelector('[data-board]', { timeout: 300000 });
+await page.waitForTimeout(2000);
+check('view: the last view is kept when the design is opened again', (await zoomText()) === zoomed, `${zoomed} then ${await zoomText()}`);
+await page.getByLabel('Arrange the boards in rows').click();
+await page.waitForTimeout(3000);
+{
+  const d = await page.evaluate(async (d) => (await (await fetch(`/api/codesign/${d}`)).json()).design, deckId);
+  const rows = new Set(d.boards.map((b) => b.y)).size;
+  check('deck: Arrange in rows wraps five slides into two rows of four and one', rows === 2, `${rows} rows`);
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(2500);
+}
+const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: 'light' });
+await phone.goto(`${base}/codesign/${deckId}`, { waitUntil: 'domcontentloaded', timeout: 300000 });
+await phone.waitForSelector('[data-board]', { timeout: 300000 });
+await phone.waitForTimeout(2500);
+{
+  const pb = await phone.locator('[data-board]').first().boundingBox();
+  const hasNav = (await phone.getByLabel('Boards', { exact: true }).count()) === 1;
+  check('phone: opens on the first slide fitted to the width, with the board strip', Math.abs(pb.width - (390 - 32)) <= 3 && hasNav, `width ${Math.round(pb.width)}`);
+  await phone.getByLabel('Next board').click();
+  await phone.waitForTimeout(1500);
+  const text = await phone.getByLabel('Boards', { exact: true }).innerText();
+  check('phone: Next board moves to the second slide', /Slide 2|2 of 5/.test(text), text.replace(/\s+/g, ' '));
+}
+await phone.close();
+
 // Pictures at three widths, both themes.
 for (const [w, h] of [[1440, 900], [1024, 768], [390, 844]]) {
   for (const scheme of ['light', 'dark']) {

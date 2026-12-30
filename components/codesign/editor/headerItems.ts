@@ -17,4 +17,6 @@ export interface HeaderItem {
   run?: () => void;
   /** A plain readout with no action. */
   readout?: boolean;
+  /** Left out on a phone, where the finer tools are not shown. */
+  desktopOnly?: boolean;
 }
