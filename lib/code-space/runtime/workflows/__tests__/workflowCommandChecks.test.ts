@@ -207,6 +207,39 @@ describe('several check lines', () => {
   });
 });
 
+describe('a writing step that went quiet after its edit, with a command check', () => {
+  // The reply the helper runner gives for a stall: success false, stalled, the kept branch and the files it edited.
+  const stalled = (): Reply => ({ success: false, stalled: true, branch: 'codoptic/helper-quiet', changedFiles: ['src/a.ts'], summary: 'Stopped early: it edited src/a.ts. It went quiet after being asked to finish, so it was stopped.' });
+
+  it('is done, and says it ended early, when its command check passes on the kept branch', async () => {
+    const h = helpers(() => stalled());
+    const c = checksReturning(passed);
+    const events: WorkflowEvent[] = [];
+    const outcome = await runWorkflow(options({ check: 'npm test' }, h.runner, c.deps, events));
+    expect(outcome.status).toBe('done');
+    expect(c.copies[0]).toEqual({ ref: 'codoptic/helper-quiet', label: 'build' });
+    expect(outcome.nodes.find((node) => node.node === 'build')!.detail).toMatch(/ended early, check passed/);
+    expect(events.filter((event) => event.node === 'build').at(-1)).toMatchObject({ state: 'done' });
+    expect(h.forStep('build')).toHaveLength(1);
+  });
+
+  it('is failed, with its edits kept on the branch, when its command check fails: it is not finished and not repaired', async () => {
+    const h = helpers(() => stalled());
+    const c = checksReturning(failed(['FAIL src/a.test.ts']));
+    const events: WorkflowEvent[] = [];
+    const outcome = await runWorkflow(options({ check: 'npm test' }, h.runner, c.deps, events));
+    expect(outcome.status).toBe('failed');
+    const node = outcome.nodes.find((n) => n.node === 'build')!;
+    expect(node.state).toBe('failed');
+    expect(node.detail).toMatch(/Stopped early, and `npm test` fails/);
+    expect(node.detail).toMatch(/kept on branch codoptic\/helper-quiet/);
+    expect(h.forStep('build')).toHaveLength(1);
+    expect(events.filter((event) => event.node === 'build').some((event) => event.state === 'done')).toBe(false);
+    expect(events.filter((event) => event.node === 'build').at(-1)).toMatchObject({ state: 'failed', command: 'npm test', lines: ['FAIL src/a.test.ts'] });
+    expect(outcome.merge).toBeUndefined();
+  });
+});
+
 describe('a stalled or failed step run again', () => {
   it('starts again from its own branch, so its work is not thrown away', async () => {
     const h = helpers((_step, _request, attempt) => ({ branch: `codoptic/helper-${attempt}`, changedFiles: ['src/a.ts'] }));
