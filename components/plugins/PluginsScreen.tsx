@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Button, ErrorLine } from '@/components/ui';
 import { CATALOGUE } from '@/lib/plugins/catalogue';
 import type { CatalogueApp, ConnectedApp } from '@/lib/plugins/types';
-import { groupForAdd, searchApps } from '@/lib/plugins/view';
+import { groupForAdd, linkedApp, needsFirst, searchApps } from '@/lib/plugins/view';
 import { AddByAddress } from './AddByAddress';
 import { ConnectSheet } from './ConnectSheet';
 import { PluginCard } from './PluginCard';
@@ -51,13 +51,29 @@ export function PluginsScreen() {
     const byCategory = catalogue.filter((app) => !connectedIds.has(app.id) && (category === null || app.category === category));
     return searchApps(byCategory, query);
   }, [catalogue, category, query, connectedIds]);
-  const shownConnected = searchApps(
-    connected.filter((app) => category === null || app.catalogue?.category === category),
-    query,
+  // An app that is not answering, or needs a sign-in again, comes first in Connected.
+  const shownConnected = needsFirst(
+    searchApps(
+      connected.filter((app) => category === null || app.catalogue?.category === category),
+      query,
+    ),
   );
   const grouped = useMemo(() => groupForAdd(found), [found]);
   const categories = useMemo(() => Array.from(new Set(catalogue.map((app) => app.category))), [catalogue]);
   const detailApp = sheet?.kind === 'detail' ? connected.find((app) => app.id === sheet.id) : undefined;
+
+  // A link such as /plugins?app=sentry (from a chat card) opens that app once the list has loaded, then the address is tidied.
+  const linkHandled = useRef(false);
+  useEffect(() => {
+    if (!view || linkHandled.current) return;
+    linkHandled.current = true;
+    const id = linkedApp(window.location.search);
+    if (!id) return;
+    window.history.replaceState(window.history.state, '', window.location.pathname);
+    if (view.connected.some((app) => app.id === id)) setSheet({ kind: 'detail', id });
+    else if (view.catalogue.some((app) => app.id === id)) setSheet({ kind: 'connect', app: view.catalogue.find((app) => app.id === id) as CatalogueApp });
+    else setQuery(id);
+  }, [view]);
 
   const onConnected = (line: string | null) => {
     setSheet(null);
@@ -93,13 +109,16 @@ export function PluginsScreen() {
         />
       </label>
 
-      <div role="group" aria-label="Categories" className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 sm:flex-wrap sm:overflow-visible">
+      <div role="group" aria-label="Categories" className="-mx-1 flex flex-nowrap gap-1.5 overflow-x-auto px-1 pb-1 md:flex-wrap md:overflow-visible">
         {[null, ...categories].map((item) => (
           <button
             key={item ?? 'all'}
             type="button"
             aria-pressed={category === item}
-            onClick={() => setCategory(item)}
+            onClick={(event) => {
+              setCategory(item);
+              event.currentTarget.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
+            }}
             className={`ui-target min-h-9 shrink-0 rounded-full border px-3 text-[13px] transition-colors duration-150 ${category === item ? 'border-accent bg-accent/15 font-medium text-accent' : 'border-ink-600 text-ink-300 hover:bg-ink-800'}`}
           >
             {item ?? 'All'}

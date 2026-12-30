@@ -207,3 +207,61 @@ describe('PluginsScreen: connecting', () => {
     expect(el.querySelector('[role="status"]')?.textContent).toContain('Neon is on. Try: Find my slowest queries');
   });
 });
+
+describe('PluginsScreen: phone chips, links and order', () => {
+  const chips = (el: HTMLElement) => el.querySelector<HTMLElement>('[role="group"][aria-label="Categories"]') as HTMLElement;
+
+  afterEach(() => {
+    window.history.replaceState(null, '', '/');
+    Element.prototype.scrollIntoView = undefined as unknown as typeof Element.prototype.scrollIntoView;
+  });
+
+  it('keeps the category chips on one row that scrolls sideways below 768 px', async () => {
+    const el = await render(fetchWith(view()));
+    const row = chips(el).className.split(/\s+/);
+    expect(row).toEqual(expect.arrayContaining(['flex-nowrap', 'overflow-x-auto']));
+    expect(row).not.toContain('sm:flex-wrap');
+    expect(row).toContain('md:flex-wrap');
+  });
+
+  it('brings the chosen chip into view', async () => {
+    const seen: Element[] = [];
+    Element.prototype.scrollIntoView = function scroll() {
+      seen.push(this);
+    };
+    const el = await render(fetchWith(view()));
+    const chip = Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Monitoring') as HTMLElement;
+    await act(async () => chip.click());
+    expect(seen).toContain(chip);
+  });
+
+  it('opens the Connect sheet for the app a link names, and drops the link from the address', async () => {
+    window.history.replaceState(null, '', '/plugins?app=sentry');
+    await render(fetchWith(view({ connected: [] })));
+    expect(document.querySelector('dialog[open]')?.textContent).toContain('Connect Sentry');
+    expect(window.location.search).toBe('');
+  });
+
+  it('opens the detail of a connected app a link names', async () => {
+    window.history.replaceState(null, '', '/plugins?app=neon');
+    await render(fetchWith(view()));
+    expect(document.querySelector('dialog[open]')?.textContent).toContain('Try asking');
+    expect(window.location.search).toBe('');
+  });
+
+  it('fills the search with an unknown app a link names, and shows the page', async () => {
+    window.history.replaceState(null, '', '/plugins?app=zzqx');
+    const el = await render(fetchWith(view({ connected: [] })));
+    expect(document.querySelector('dialog[open]')).toBeNull();
+    expect(search(el).value).toBe('zzqx');
+    expect(window.location.search).toBe('');
+  });
+
+  it('puts an app that is not answering first in Connected', async () => {
+    const el = await render(
+      fetchWith(view({ connected: [connected({ id: 'sentry', name: 'Sentry', state: 'on', catalogue: null, where: 'https://mcp.sentry.dev/mcp' }), connected({ state: 'failed', says: 'Neon did not answer.' })] })),
+    );
+    const ids = cards(el).filter((card) => card.dataset.kind === 'connected').map((card) => card.dataset.id);
+    expect(ids).toEqual(['neon', 'sentry']);
+  });
+});
