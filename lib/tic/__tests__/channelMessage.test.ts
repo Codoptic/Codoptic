@@ -4,7 +4,7 @@ import type { AssistantTurn } from '@/lib/agent/providers/types';
 import { ticView } from '../api';
 import { busy } from '../live';
 import { channelMessage, say } from '../service';
-import { firstTic, readState } from '../store';
+import { firstTic, readState, readThread } from '../store';
 import { turn, useStateDir } from './adversary-harness';
 
 type Run = (input: { messages: unknown[]; tools: { name: string }[]; signal?: AbortSignal }) => Promise<AssistantTurn>;
@@ -68,14 +68,14 @@ describe('channelMessage while Tic is working', () => {
     expect((await ticView(tic.id)).recent[0]?.outcome).toBe('stopped');
   });
 
-  it('turns any other message into a change of direction and gives the channel its reply', async () => {
+  it('turns a message that replaces the work into a change of direction and gives the channel its reply', async () => {
     const tic = await firstTic();
     const started: string[] = [];
     const signals: AbortSignal[] = [];
     slowFirstRun(started, signals);
     await say(tic.id, 'FIRST-MSG wait', 'mac');
     await until(() => started.length === 1 && busy(tic.id), 10_000, 'first run started');
-    const outcome = await channelMessage(tic.id, "Don't stop. NOW-MSG switch to the invoice", 'telegram', {});
+    const outcome = await channelMessage(tic.id, 'Actually, NOW-MSG switch to the invoice', 'telegram', {});
     expect(outcome.text).toBe('Got it, changing direction.');
     expect(signals[0]?.aborted).toBe(true);
     await expect(outcome.reply).resolves.toMatchObject({ role: 'tic', text: 'Done with NOW-MSG.' });
@@ -87,5 +87,60 @@ describe('channelMessage while Tic is working', () => {
     const reply = await channelMessage(tic.id, 'stop', 'telegram', {}, {}, async () => ({ id: 'e9', at: 9, role: 'tic', text: 'Asked.' }));
     await expect(reply.reply).resolves.toMatchObject({ text: 'Asked.' });
     expect(reply.text).toBeUndefined();
+  });
+});
+
+describe('messages that arrive together', () => {
+  it('adds a message sent mid-turn to what Tic is doing, and the model reads it at its next step', async () => {
+    const tic = await firstTic();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const seen: string[] = [];
+    let calls = 0;
+    hooks.run = async ({ messages }) => {
+      calls += 1;
+      seen.push(JSON.stringify(messages));
+      if (calls === 1) { await gate; return turn('First look done.'); }
+      return turn('Checked both, ADD-MSG included.');
+    };
+    await say(tic.id, 'FIRST-MSG check my calendar', 'mac');
+    await until(() => calls === 1 && busy(tic.id), 10_000, 'first step started');
+    const added = await channelMessage(tic.id, 'ADD-MSG for Friday', 'telegram', {});
+    expect(added.text).toBe('Noted. I will take it in with what I am doing.');
+    expect(added.reply).toBeUndefined();
+    release();
+    await until(() => calls === 2 && !busy(tic.id), 10_000, 'second step ran');
+    expect(seen[1]).toContain('ADD-MSG for Friday');
+    expect((await readState(tic.id)).queue ?? []).toHaveLength(0);
+  });
+
+  it('replaces the work only when the message says so', async () => {
+    const tic = await firstTic();
+    const started: string[] = [];
+    const signals: AbortSignal[] = [];
+    slowFirstRun(started, signals);
+    await say(tic.id, 'FIRST-MSG wait', 'mac');
+    await until(() => started.length === 1 && busy(tic.id), 10_000, 'first run started');
+    const outcome = await channelMessage(tic.id, 'Actually, NOW-MSG do the invoice instead', 'telegram', {});
+    expect(outcome.text).toBe('Got it, changing direction.');
+    expect(signals[0]?.aborted).toBe(true);
+    await expect(outcome.reply).resolves.toMatchObject({ text: 'Done with NOW-MSG.' });
+  });
+
+  it('answers two messages sent within two seconds, before Tic has done anything, with one reply and no change of direction', async () => {
+    const tic = await firstTic();
+    const started: string[] = [];
+    const signals: AbortSignal[] = [];
+    slowFirstRun(started, signals);
+    const first = channelMessage(tic.id, 'FIRST-MSG hi', 'telegram', {});
+    await until(() => started.length === 1 && busy(tic.id), 10_000, 'first run started');
+    const second = await channelMessage(tic.id, 'NOW-MSG can you check my calendar', 'telegram', {});
+    expect(second.text).toBeUndefined();
+    await expect(first).resolves.toEqual({ reply: expect.any(Promise) });
+    await expect(second.reply).resolves.toMatchObject({ text: 'Done with NOW-MSG.' });
+    const first2 = await first;
+    await expect(first2.reply).resolves.toBeNull();
+    const thread = await readThread(tic.id);
+    expect(thread.some((entry) => entry.text.startsWith('Changed direction.'))).toBe(false);
   });
 });

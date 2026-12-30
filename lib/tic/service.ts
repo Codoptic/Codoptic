@@ -199,7 +199,7 @@ async function turn<T>(ticId: string, via: Via, work: (signal: AbortSignal) => P
     if (live.controller.signal.aborted) {
       outcome = live.redirected ? 'redirected' : 'stopped';
       if (live.aside) stoodAside.add(ticId);
-      else await stoppedNote(ticId, live.startedAt, live.redirected).catch(() => undefined);
+      else if (!live.merged) await stoppedNote(ticId, live.startedAt, live.redirected).catch(() => undefined);
     } else {
       outcome = 'failed';
       const why = error instanceof NoLocalModel ? error.message : plainWords(error instanceof Error ? error.message : undefined, "I couldn't finish that. Try again in a moment.");
@@ -483,22 +483,49 @@ async function stopLine(ticId: string, since: number, dropped: number): Promise<
   return `Stopped. ${doneText}${droppedText} The rest was not finished.`;
 }
 
+/** Words that change the work itself. Any other message while Tic is busy is added to what it is doing, not a replacement. */
+const REPLACES = /^\s*(actually|instead|forget (that|it)|scratch that|change of plan|no,? wait|no,? instead)\b/i;
+/** Messages that arrive this soon after the first, before Tic has done any step, are answered together. */
+const BURST_MS = 2_000;
+/** The words a channel sent to start the turn that is running, so a merged message can carry them. */
+const opening = shared('service.opening', () => new Map<string, { text: string; at: number }>());
+
 /**
- * A chat channel's message, sent without waiting in the channel. Idle: it is asked as normal, and the reply comes back when
- * it is ready. Busy: a stop word stops the run and returns what was done; any other message changes direction, and its
- * reply comes back on `reply` when that run ends. `askNow` is injected so a channel's own ask is used.
+ * A chat channel's message, sent without waiting in the channel. Idle: it is asked as normal. Busy: a stop word stops the run
+ * and says what was done; a message that replaces the work changes direction, and its reply comes back on `reply`; a message
+ * sent within two seconds, before Tic has done a step, is merged with the first into one run; any other message is added to
+ * what Tic is doing and read at its next step, and the channel is told it was noted.
  */
 export async function channelMessage(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { sayFailure?: boolean } = {}, askNow: typeof ask = ask): Promise<{ text?: string; reply?: Promise<Entry | null> }> {
-  if (!busy(ticId) || (await readSettings(ticId)).paused) return { reply: askNow(ticId, message, via, facts, options) };
+  const words = message.trim().slice(0, TIC_MESSAGE_CHARS);
+  if (!busy(ticId) || (await readSettings(ticId)).paused) {
+    opening.set(ticId, { text: words, at: Date.now() });
+    return { reply: askNow(ticId, message, via, facts, options) };
+  }
   if (isStopWords(message)) {
     const since = currentTurn(ticId)?.startedAt ?? Date.now();
     const dropped = (await readState(ticId)).queue?.length ?? 0;
     await stop(ticId);
     return { text: await stopLine(ticId, since, dropped) };
   }
+  const live = currentTurn(ticId);
+  const first = opening.get(ticId);
+  const replaces = REPLACES.test(words);
+  if (!replaces && live && live.steps.length === 0 && Date.now() - live.startedAt < BURST_MS && first && first.at >= live.startedAt - 50) {
+    opening.delete(ticId);
+    return queueWords(ticId, `${first.text}\n${words}`, via, { merge: true });
+  }
+  if (!replaces) {
+    await appendEntry(ticId, { role: facts.untrusted ? 'note' : 'you', text: words, via, ...(facts.untrusted ? { untrusted: true } : {}), ...(facts.private ? { private: true } : {}) });
+    return { text: 'Noted. I will take it in with what I am doing.' };
+  }
+  return queueWords(ticId, words, via, {});
+}
+
+/** Puts a message next in line ahead of the run that is going, and stops that run. `merge` keeps its note out of the thread. */
+async function queueWords(ticId: string, words: string, via: Via, { merge = false }: { merge?: boolean }): Promise<{ text?: string; reply?: Promise<Entry | null> }> {
   const waitId = newId('w');
   const reply = waitForReply(waitId);
-  const words = message.trim().slice(0, TIC_MESSAGE_CHARS);
   try {
     await updateState(ticId, (state) => {
       const queue = state.queue ?? [];
@@ -509,10 +536,10 @@ export async function channelMessage(ticId: string, message: string, via: Via, f
     settleReply(waitId, null);
     return { text: error instanceof Error ? error.message : 'Tic could not take that message just now.' };
   }
-  stopTurn(ticId, { redirect: true });
+  stopTurn(ticId, { redirect: true, merge });
   // The turn may have ended while this was being saved, with nothing left to run it.
   if (!busy(ticId)) afterTurn(ticId);
-  return { text: 'Got it, changing direction.', reply };
+  return merge ? { reply } : { text: 'Got it, changing direction.', reply };
 }
 
 /**

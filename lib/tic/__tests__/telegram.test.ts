@@ -618,7 +618,7 @@ describe('stop and change of direction on Telegram', () => {
     try {
       stops.push(startTelegram(TIC, d));
       await until(() => telegram.of('sendMessage').some((call) => /^Stopped\./.test(String(call.body.text))));
-      expect(telegram.of('sendMessage').some((call) => call.body.text === 'Got it, changing direction.')).toBe(true);
+      expect(telegram.of('sendMessage').some((call) => call.body.text === 'Noted. I will take it in with what I am doing.')).toBe(true);
       expect(d.asks).toHaveLength(0);
     } finally {
       endTurn(TIC, running, 'stopped');
