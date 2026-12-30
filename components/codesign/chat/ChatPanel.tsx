@@ -2,25 +2,14 @@
 
 import { useRef, useState } from 'react';
 import { addUserLine, applyEvent, isProblem, parseLines, type Line } from './transcript';
+import type { ChatPanelProps, ChatScope } from './props';
 
-export interface ChatScope {
-  boardId?: string;
-  selectedId?: string;
-  /** The design version the person last saw; hand changes since then are told to the agent. */
-  lastSeenRevision?: number;
-}
-
-export interface ChatPanelProps {
-  designId: string;
-  /** Read at the moment of each message, so the agent knows what is open and selected now. */
-  scope: () => ChatScope;
-  /** Called when a turn ends, so the editor can reload the design. */
-  onTurnDone?: () => void;
-}
+export type { ChatPanelProps, ChatScope } from './props';
 
 /** Turns the agent can see of this conversation: the last few messages, as words only. */
 const HISTORY_LIMIT = 12;
 
+/** The design chat. Props are documented in ./props.ts. */
 export function ChatPanel({ designId, scope, onTurnDone }: ChatPanelProps) {
   const [lines, setLines] = useState<Line[]>([]);
   const [draft, setDraft] = useState('');
