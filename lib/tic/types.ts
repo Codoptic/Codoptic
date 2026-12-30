@@ -34,6 +34,13 @@ export interface HandedFrom {
 
 export type ToolCall = AssistantTurn['toolCalls'][number];
 
+/** A file a tool result carries to the person. `path` is inside Tic's folder; the channel re-checks it before sending. */
+export interface TicFile {
+  path: string;
+  mime: string;
+  name: string;
+}
+
 export interface Entry {
   id: string;
   at: number;
@@ -45,6 +52,8 @@ export interface Entry {
   toolName?: string;
   /** A tool result that failed or was refused. */
   failed?: boolean;
+  /** Files the tool result carries, shown in the app and sent to the channel the request came from. */
+  files?: TicFile[];
   /** Holds the person's mail, messages, calendar, contacts or files. */
   private?: boolean;
   /** Tic offers a card in the conversation: "record" is the Show Tic how Start card. Set only by Tic's own fixed words. */

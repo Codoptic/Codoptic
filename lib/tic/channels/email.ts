@@ -126,7 +126,7 @@ export interface MailClient {
 }
 
 export interface MailTransport {
-  sendMail(message: { from: string; to: string; subject: string; text: string; html: string; inReplyTo?: string; references?: string; headers: Record<string, string> }): Promise<{ response?: string }>;
+  sendMail(message: { from: string; to: string; subject: string; text: string; html: string; inReplyTo?: string; references?: string; headers: Record<string, string>; attachments?: Array<{ filename: string; content: Buffer; contentType: string }> }): Promise<{ response?: string }>;
   verify(): Promise<unknown>;
   close(): void;
 }
@@ -630,4 +630,32 @@ async function smtpTransport(config: MailConfig, password: string): Promise<Mail
     socketTimeout: SEND_TIMEOUT_MS,
   });
   return transport as unknown as MailTransport;
+}
+
+/** A checked file as a mail attachment to the owner. The caller has already checked the size. */
+export async function sendFileToOwnerEmail(ticId: string, file: { file: { name: string }; bytes: Buffer; mime: string }, options: Partial<EmailDeps> = {}): Promise<boolean> {
+  const deps = withDeps(options);
+  const stored = await readStored(ticId);
+  const password = stored ? await deps.keychain.get(EMAIL_ACCOUNT).catch(() => null) : null;
+  if (!stored || !password) return false;
+  const config = toConfig(stored);
+  try {
+    const transport = await deps.transport(config, password);
+    try {
+      await transport.sendMail({
+        from: config.address,
+        to: config.ownerAddresses[0]!,
+        subject: cleanLine(`Tic: ${file.file.name}`, 200) || 'Tic file',
+        text: 'Tic sent a file. It is attached.',
+        html: '<p>Tic sent a file. It is attached.</p>',
+        attachments: [{ filename: file.file.name, content: file.bytes, contentType: file.mime }],
+        headers: { 'Auto-Submitted': 'auto-generated' },
+      });
+    } finally {
+      transport.close();
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
