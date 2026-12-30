@@ -7,7 +7,7 @@ import { picturesView } from '@/lib/media/view';
 import type { MediaProvider } from '@/lib/media/types';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { requestProblem } from '@/lib/security/requestProblem';
-import { localEndpointFor, localRunner } from '@/lib/media/localSetup';
+import { localEndpointFor } from '@/lib/media/localSetup';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

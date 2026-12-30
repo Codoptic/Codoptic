@@ -5,16 +5,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  buildLocalPlan, downloadedBytes, hfCacheDirOf, localSetupView, MFLUX_VERSION, planProblem, repoSizeBytes, resetLocalSetupForTests, startLocalSetup, stopLocalSetup, ZIMAGE_TURBO,
+  buildLocalPlan, clearSizeCacheForTests, downloadedBytes, hfCacheDirOf, localSetupView, MFLUX_VERSION, modelFolder, planProblem, repoSizeBytes, resetLocalSetupForTests, startLocalSetup, stopLocalSetup, variantFor, ZIMAGE_VARIANTS,
 } from '../localSetup';
 
-const GB = 1024 ** 3;
+const GB = 1e9;
 let root: string;
 beforeEach(() => {
   root = mkdtempSync(path.join(os.tmpdir(), 'media-setup-'));
   process.env.CODOPTIC_STATE_DIR = root;
   process.env.HF_HOME = path.join(root, 'hf');
   resetLocalSetupForTests();
+  clearSizeCacheForTests();
 });
 afterEach(() => {
   delete process.env.CODOPTIC_STATE_DIR;
@@ -33,10 +34,12 @@ describe('the plan shown before a yes', () => {
     const view = await localSetupView({ python: PY312, fetch: treeFetch as unknown as typeof fetch, freeBytes: roomy });
     expect(MFLUX_VERSION).toBe('0.25.0');
     expect(view.steps.find((s) => s.id === 'install')!.argv.join(' ')).toContain('mflux==0.25.0');
-    expect(view.model).toMatchObject({ repo: 'Tongyi-MAI/Z-Image-Turbo', licence: 'Apache-2.0', runtimeLicence: 'MIT' });
+    expect(view.model).toMatchObject({ upstream: 'Tongyi-MAI/Z-Image-Turbo', licence: 'Apache-2.0', runtimeLicence: 'MIT' });
+    expect(view.variant.repo).toBe('mflux-community/z-image-turbo-mflux-q8');
+    expect(view.variant.revision).toBe('4ccff28917346aa9daae49cd3c477cf5260a242c');
     expect(view.sizeBytes).toBe(12 * GB);
     expect(view.enoughSpace).toBe(true);
-    expect(String(treeFetch.mock.calls[0]?.[0])).toContain('/api/models/Tongyi-MAI/Z-Image-Turbo/tree/main');
+    expect(String(treeFetch.mock.calls[0]?.[0])).toContain('/api/models/mflux-community/z-image-turbo-mflux-q8/tree/main');
   });
 
   it('refuses to start when free space is too small, and says how much is needed', async () => {
@@ -79,8 +82,11 @@ describe('nothing runs without a yes', () => {
 
   it('runs the steps in order once approved, then marks the runner set up', async () => {
     const calls: string[] = [];
-    const run = vi.fn(async (argv: string[]) => {
+    const snapshot = path.join(root, 'snapshot');
+    mkdirSync(snapshot, { recursive: true });
+    const run = vi.fn(async (argv: string[], onLine: (line: string, from: 'out' | 'err') => void) => {
       calls.push(argv.join(' '));
+      if (argv.some((a) => a.includes('snapshot_download'))) onLine(snapshot, 'out');
       if (argv[1] === '-m' && argv[2] === 'venv') {
         mkdirSync(path.join(argv[3]!, 'bin'), { recursive: true });
         writeFileSync(path.join(argv[3]!, 'bin', 'python'), '');
@@ -93,6 +99,18 @@ describe('nothing runs without a yes', () => {
     expect(calls[2]).toContain('-m pip install mflux==0.25.0');
     expect(calls[3]).toContain('snapshot_download');
     expect((await localSetupView({ python: PY312, fetch: treeFetch as unknown as typeof fetch, freeBytes: roomy })).setUp).toBe(true);
+    expect(modelFolder()).toBe(snapshot);
+  });
+
+  it('chooses the 4-bit variant on a Mac with 16 GB or less, and the 8-bit one above', () => {
+    expect(variantFor(16 * 1024 ** 3).repo).toBe(ZIMAGE_VARIANTS.q4.repo);
+    expect(variantFor(32 * 1024 ** 3).repo).toBe(ZIMAGE_VARIANTS.q8.repo);
+  });
+
+  it('passes the pinned repo and commit to the download step as arguments, never inside the code text', () => {
+    const step = buildLocalPlan({ python: PY312 }, ZIMAGE_VARIANTS.q8).steps.find((s) => s.id === 'weights')!;
+    expect(step.argv).toEqual(expect.arrayContaining(['mflux-community/z-image-turbo-mflux-q8', '4ccff28917346aa9daae49cd3c477cf5260a242c']));
+    expect(step.argv[2]).not.toContain('mflux-community');
   });
 
   it('says in words which step failed, and does not mark it set up', async () => {
@@ -127,7 +145,7 @@ describe('progress and Stop', () => {
 
   it('Stop ends the step that is running, and a second yes carries on past the finished steps', async () => {
     const killed: string[] = [];
-    const run = vi.fn((argv: string[], _onLine: (l: string) => void, signal: AbortSignal) => {
+    const run = vi.fn((argv: string[], _onLine: (line: string, from: 'out' | 'err') => void, signal: AbortSignal) => {
       if (argv.some((a) => a.includes('snapshot_download'))) {
         return new Promise<number>((resolve) => {
           signal.addEventListener('abort', () => { killed.push('weights'); resolve(130); });
@@ -158,3 +176,34 @@ describe('the size', () => {
     expect(await repoSizeBytes('Tongyi-MAI/Z-Image-Turbo', treeFetch as unknown as typeof fetch)).toBe(12 * GB);
   });
 });
+
+describe('what the set up page reads and counts', () => {
+  it('reads the size from Hugging Face once an hour, not on every ask', async () => {
+    const fetcher = vi.fn(async (..._args: unknown[]) => new Response(JSON.stringify(TREE), { status: 200 }));
+    await repoSizeBytes('mflux-community/z-image-turbo-mflux-q8', fetcher as unknown as typeof fetch, 1_000);
+    await repoSizeBytes('mflux-community/z-image-turbo-mflux-q8', fetcher as unknown as typeof fetch, 1_000 + 30 * 60_000);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await repoSizeBytes('mflux-community/z-image-turbo-mflux-q8', fetcher as unknown as typeof fetch, 1_000 + 61 * 60_000);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('counts the blobs once, and not the snapshot links that point at them', () => {
+    const dir = hfCacheDirOf('mflux-community/z-image-turbo-mflux-q8');
+    mkdirSync(path.join(dir, 'blobs'), { recursive: true });
+    mkdirSync(path.join(dir, 'snapshots', 'abc'), { recursive: true });
+    writeFileSync(path.join(dir, 'blobs', 'one'), Buffer.alloc(1000));
+    writeFileSync(path.join(dir, 'snapshots', 'abc', 'model.safetensors'), Buffer.alloc(1000));
+    expect(downloadedBytes('mflux-community/z-image-turbo-mflux-q8')).toBe(1000);
+  });
+});
+
+describe('one picture program for the whole app', () => {
+  it('keeps the runner in the shared process state, so a second copy of the module cannot start a second program', async () => {
+    const { localRunner } = await import('../localSetup');
+    const first = localRunner();
+    expect(localRunner()).toBe(first);
+    const shared = (globalThis as Record<symbol, Map<string, unknown>>)[Symbol.for('codoptic.processShared')];
+    expect(shared?.get('media.localRunner')).toBe(first);
+  });
+});
+

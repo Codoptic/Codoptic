@@ -3,17 +3,19 @@
  * the free space, the licences and the Python needed. One yes runs it, Stop ends the step that is running, and a later yes carries
  * on past the steps that finished.
  *
- * Sources: mflux is pinned to 0.25.0 (PyPI), MIT, Python 3.11 or newer (both checked on PyPI today). The model is
- * Tongyi-MAI/Z-Image-Turbo, Apache-2.0 (Hugging Face API, checked today). mflux loads the full repository and quantises at load
- * (`quantize=8`, documented in mflux's README), so quantisation saves memory, not download size.
+ * What is downloaded is a community conversion, not the original: mflux-community/z-image-turbo-mflux-q8 (or -q4 on a Mac with
+ * 16 GB of memory or less), both Apache-2.0, made from Tongyi-MAI/Z-Image-Turbo (Apache-2.0) for mflux. The quantisation is
+ * stored in those weights, so no quantize flag is passed. Each is pinned to a commit. mflux is pinned to 0.25.0 (MIT, Python 3.11
+ * or newer). The sizes are read from Hugging Face when the plan is shown, never assumed here.
  */
-import { spawn } from 'node:child_process';
+import { spawn as nodeSpawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { statfs } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { processShared } from '@/lib/processShared';
-import { defaultRunnerDeps, LocalRunner, RUNNER_SCRIPT } from './localRunner';
+import { childEnv } from './childEnv';
+import { defaultRunnerDeps, LocalRunner, runnerScriptPath } from './localRunner';
 import { mediaRoot } from './store';
 
 /** Stands in for a local address when this Mac's own set up is ready: the runner asks for the live address when a picture is made. */
@@ -24,31 +26,47 @@ export function localEndpointFor(settings: { localEndpoint?: string }): string {
   return isLocalSetUp() ? MANAGED_LOCAL : settings.localEndpoint ?? '';
 }
 
-let runnerInstance: LocalRunner | null = null;
-/** The one runner of this app. Built on first use from the venv set up made. */
+/** The one runner of this app, shared by every copy of the modules (see processShared). */
 export function localRunner(): LocalRunner {
-  runnerInstance ??= new LocalRunner(defaultRunnerDeps(pythonOf(venvOf()), RUNNER_SCRIPT()));
-  return runnerInstance;
+  return processShared('media.localRunner', () => new LocalRunner(defaultRunnerDeps(pythonOf(venvOf()), runnerScriptPath(), modelFolder)));
 }
 
 export const MFLUX_VERSION = '0.25.0';
+
+/** Community conversions for mflux, published by mflux-community. Each is pinned to the commit checked when this was written. */
+export const ZIMAGE_VARIANTS = {
+  q8: { level: 'q8', repo: 'mflux-community/z-image-turbo-mflux-q8', revision: '4ccff28917346aa9daae49cd3c477cf5260a242c' },
+  q4: { level: 'q4', repo: 'mflux-community/z-image-turbo-mflux-q4', revision: 'f427e257d8e6ffa03edd4d9ac554a05809da456c' },
+} as const;
+export type ZImageVariant = (typeof ZIMAGE_VARIANTS)[keyof typeof ZIMAGE_VARIANTS];
+
+/** q4 on a Mac with 16 GB of memory or less, otherwise q8. */
+export function variantFor(totalMemoryBytes: number): ZImageVariant {
+  return totalMemoryBytes <= 16 * 1024 ** 3 ? ZIMAGE_VARIANTS.q4 : ZIMAGE_VARIANTS.q8;
+}
+
 export const ZIMAGE_TURBO = {
   id: 'local/z-image-turbo',
   label: 'Z-Image Turbo on this Mac',
-  repo: 'Tongyi-MAI/Z-Image-Turbo',
+  upstream: 'Tongyi-MAI/Z-Image-Turbo',
+  upstreamLicence: 'Apache-2.0',
+  community: 'a community conversion for mflux (mflux-community), made from the upstream model',
   licence: 'Apache-2.0',
   runtime: `mflux ${MFLUX_VERSION}`,
   runtimeLicence: 'MIT',
 } as const;
 
 /** Room kept free beyond the download itself, for the model cache and the pictures. */
-const SPARE_BYTES = 2 * 1024 ** 3;
-const GB = 1024 ** 3;
+const SPARE_BYTES = 2e9;
+/** Decimal gigabytes, as Finder and Hugging Face show them. */
+export const GB = 1e9;
+const SIZE_TTL_MS = 60 * 60_000;
 
 export type LocalStepId = 'venv' | 'pip' | 'install' | 'weights';
 export interface LocalStep { id: LocalStepId; label: string; argv: string[] }
-export interface LocalPlan { venv: string; steps: LocalStep[] }
-export type Runner = (argv: string[], onLine: (line: string) => void, signal: AbortSignal) => Promise<number>;
+export interface LocalPlan { venv: string; steps: LocalStep[]; variant: ZImageVariant }
+/** Called with each line the step prints; `from` says whether it came from stdout or stderr. */
+export type Runner = (argv: string[], onLine: (line: string, from: 'out' | 'err') => void, signal: AbortSignal) => Promise<number>;
 export type PythonInfo = { command: string; version: string };
 
 const FAILURE: Record<LocalStepId, string> = {
@@ -63,30 +81,63 @@ const venvOf = (): string => path.join(mediaRoot(), 'local-runner', 'venv');
 const pythonOf = (venv: string): string => path.join(venv, 'bin', 'python');
 const readyFile = (): string => path.join(mediaRoot(), 'local-runner', 'ready.json');
 
-export function buildLocalPlan(input: { python: { command: string } }): LocalPlan {
+interface Ready { model?: string; mflux?: string; repo?: string; revision?: string; snapshotPath?: string }
+function readReady(): Ready | null {
+  try {
+    return JSON.parse(readFileSync(readyFile(), 'utf8')) as Ready;
+  } catch {
+    return null;
+  }
+}
+
+/** The folder the set up fetched the model into, or null when the set up has not finished. */
+export function modelFolder(): string | null {
+  const ready = readReady();
+  return ready?.snapshotPath && existsSync(ready.snapshotPath) ? ready.snapshotPath : null;
+}
+
+export function buildLocalPlan(input: { python: { command: string } }, variant: ZImageVariant = variantFor(os.totalmem())): LocalPlan {
   const venv = venvOf();
   const py = pythonOf(venv);
   return {
     venv,
+    variant,
     steps: [
       { id: 'venv', label: `Make a Python environment in ${venv}`, argv: [input.python.command, '-m', 'venv', venv] },
       { id: 'pip', label: 'Update pip inside that environment', argv: [py, '-m', 'pip', 'install', '--upgrade', 'pip'] },
       { id: 'install', label: `Install mflux ${MFLUX_VERSION} (MIT licence) from PyPI`, argv: [py, '-m', 'pip', 'install', `mflux==${MFLUX_VERSION}`] },
       {
         id: 'weights',
-        label: `Download ${ZIMAGE_TURBO.repo} (Apache-2.0) from Hugging Face`,
-        argv: [py, '-c', `from huggingface_hub import snapshot_download; snapshot_download('${ZIMAGE_TURBO.repo}')`],
+        label: `Download ${variant.repo} at commit ${variant.revision.slice(0, 7)} (Apache-2.0), a community conversion of ${ZIMAGE_TURBO.upstream}`,
+        argv: [
+          py,
+          '-c',
+          'import sys; from huggingface_hub import snapshot_download; print(snapshot_download(repo_id=sys.argv[1], revision=sys.argv[2]))',
+          variant.repo,
+          variant.revision,
+        ],
       },
     ],
   };
 }
 
+const sizeCache = processShared('media.localSetupSize', () => new Map<string, { bytes: number; at: number }>());
+
+/** Forgets the sizes read so far. Tests use it; the app reads Hugging Face at most once an hour per repository. */
+export function clearSizeCacheForTests(): void {
+  sizeCache.clear();
+}
+
 /** The download size: the files of the repository, read from Hugging Face's tree listing. Throws when it cannot be read. */
-export async function repoSizeBytes(repo: string, fetcher: typeof fetch = fetch): Promise<number> {
+export async function repoSizeBytes(repo: string, fetcher: typeof fetch = fetch, now: number = Date.now()): Promise<number> {
+  const hit = sizeCache.get(repo);
+  if (hit && now - hit.at < SIZE_TTL_MS) return hit.bytes;
   const res = await fetcher(`https://huggingface.co/api/models/${repo}/tree/main?recursive=true`, { signal: AbortSignal.timeout(15_000) });
   if (!res.ok) throw new Error(`Hugging Face answered ${res.status}`);
   const tree = (await res.json()) as Array<{ type?: string; size?: number }>;
-  return tree.filter((item) => item.type === 'file').reduce((sum, item) => sum + (item.size ?? 0), 0);
+  const bytes = tree.filter((item) => item.type === 'file').reduce((sum, item) => sum + (item.size ?? 0), 0);
+  sizeCache.set(repo, { bytes, at: now });
+  return bytes;
 }
 
 export function hfCacheDirOf(repo: string): string {
@@ -94,7 +145,10 @@ export function hfCacheDirOf(repo: string): string {
   return path.join(home, 'hub', `models--${repo.replace('/', '--')}`);
 }
 
-/** Bytes already in the Hugging Face cache for this repository, partial files included. */
+/**
+ * Bytes already downloaded for this repository. Only the blobs folder is counted: each file is stored there once, and the
+ * snapshot folders hold links to those same blobs, so counting them too would count everything twice.
+ */
 export function downloadedBytes(repo: string): number {
   const walk = (dir: string): number => {
     if (!existsSync(dir)) return 0;
@@ -103,7 +157,7 @@ export function downloadedBytes(repo: string): number {
       return sum + (entry.isDirectory() ? walk(full) : statSync(full).size);
     }, 0);
   };
-  return walk(hfCacheDirOf(repo));
+  return walk(path.join(hfCacheDirOf(repo), 'blobs'));
 }
 
 /** Free bytes on the disk that holds the nearest existing folder. */
@@ -123,10 +177,13 @@ export interface PlanInput {
   python: PythonInfo;
   fetch?: typeof fetch;
   freeBytes?: () => Promise<number>;
+  /** Memory of this Mac, for choosing the variant. Defaults to the real figure. */
+  totalMemoryBytes?: number;
 }
 
 export interface LocalSetupView {
   model: typeof ZIMAGE_TURBO;
+  variant: ZImageVariant;
   steps: LocalStep[];
   sizeBytes: number | null;
   freeBytes: number;
@@ -145,8 +202,9 @@ interface LocalState {
   run: Promise<void> | null;
   abort: AbortController | null;
   done: Set<LocalStepId>;
+  snapshotPath: string | null;
 }
-const state = processShared('media.localSetup', (): LocalState => ({ status: 'idle', error: null, run: null, abort: null, done: new Set() }));
+const state = processShared('media.localSetup', (): LocalState => ({ status: 'idle', error: null, run: null, abort: null, done: new Set(), snapshotPath: null }));
 
 export function resetLocalSetupForTests(): void {
   state.status = 'idle';
@@ -154,15 +212,13 @@ export function resetLocalSetupForTests(): void {
   state.run = null;
   state.abort = null;
   state.done = new Set();
+  state.snapshotPath = null;
 }
 
 export function isLocalSetUp(): boolean {
   if (!existsSync(pythonOf(venvOf()))) return false;
-  try {
-    return (JSON.parse(readFileSync(readyFile(), 'utf8')) as { model?: string; mflux?: string }).model === ZIMAGE_TURBO.id;
-  } catch {
-    return false;
-  }
+  const ready = readReady();
+  return ready?.model === ZIMAGE_TURBO.id && modelFolder() !== null;
 }
 
 /** The one line that says why a yes is not possible now, or null when it is. */
@@ -174,17 +230,18 @@ export function planProblem(view: Pick<LocalSetupView, 'pythonOk' | 'pythonVersi
 }
 
 export async function localSetupView(input: PlanInput): Promise<LocalSetupView> {
-  const plan = buildLocalPlan(input);
-  const sizeBytes = await repoSizeBytes(ZIMAGE_TURBO.repo, input.fetch).catch(() => null);
+  const variant = variantFor(input.totalMemoryBytes ?? os.totalmem());
+  const sizeBytes = await repoSizeBytes(variant.repo, input.fetch).catch(() => null);
   const freeBytes = await (input.freeBytes ?? (() => freeBytesAt(mediaRoot())))();
   const enoughSpace = sizeBytes === null ? false : freeBytes >= sizeBytes + SPARE_BYTES;
   return {
     model: ZIMAGE_TURBO,
-    steps: plan.steps,
+    variant,
+    steps: buildLocalPlan(input, variant).steps,
     sizeBytes,
     freeBytes,
     enoughSpace,
-    downloadedBytes: downloadedBytes(ZIMAGE_TURBO.repo),
+    downloadedBytes: downloadedBytes(variant.repo),
     pythonVersion: input.python.version,
     pythonOk: pythonIsNewEnough(input.python.version),
     status: state.status,
@@ -193,21 +250,22 @@ export async function localSetupView(input: PlanInput): Promise<LocalSetupView> 
   };
 }
 
-/** The default runner: a real process, which Stop can end. Its output goes nowhere the person reads. */
+/** The default runner: a real process, which Stop can end. It gets only an allow-listed environment, never the API keys. */
 export const runStep: Runner = (argv, onLine, signal) =>
   new Promise((resolve) => {
     const [program = '', ...args] = argv;
-    const child = spawn(program, args, { env: { ...process.env, PYTHONUNBUFFERED: '1', PIP_DISABLE_PIP_VERSION_CHECK: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
-    const feed = (chunk: Buffer) => { for (const line of chunk.toString('utf8').split(/\r?\n/)) if (line.trim()) onLine(line.trim()); };
-    child.stdout.on('data', feed);
-    child.stderr.on('data', feed);
+    const child = nodeSpawn(program, args, { env: childEnv({ PIP_DISABLE_PIP_VERSION_CHECK: '1' }), stdio: ['ignore', 'pipe', 'pipe'] });
+    const feed = (from: 'out' | 'err') => (chunk: Buffer) => {
+      for (const line of chunk.toString('utf8').split(/\r?\n/)) if (line.trim()) onLine(line.trim(), from);
+    };
+    child.stdout.on('data', feed('out'));
+    child.stderr.on('data', feed('err'));
     const stopIt = () => { child.kill('SIGTERM'); setTimeout(() => child.kill('SIGKILL'), 5_000).unref(); };
     if (signal.aborted) stopIt();
     signal.addEventListener('abort', stopIt, { once: true });
     child.on('error', () => resolve(127));
     child.on('close', (code) => resolve(code ?? 1));
   });
-
 export interface StartInput extends PlanInput {
   approved: boolean;
   /** The size the person read in the plan. A different size now means the plan is out of date. */
@@ -223,7 +281,7 @@ export async function startLocalSetup(input: StartInput, opts: { run?: Runner; w
   if (problem) return { started: false, why: problem };
   if (input.approvedBytes !== view.sizeBytes) return { started: false, why: 'The download size has changed since you read the plan. Read it again before you say yes.' };
   const run = opts.run ?? runStep;
-  const plan = buildLocalPlan(input);
+  const plan = buildLocalPlan(input, view.variant);
   const abort = new AbortController();
   state.status = 'running';
   state.error = null;
@@ -232,14 +290,16 @@ export async function startLocalSetup(input: StartInput, opts: { run?: Runner; w
     for (const step of plan.steps) {
       if (abort.signal.aborted) break;
       if (state.done.has(step.id)) continue;
-      const code = await run(step.argv, () => undefined, abort.signal).catch(() => 1);
+      let lastOut = '';
+      const code = await run(step.argv, (line, from) => { if (from === 'out') lastOut = line; }, abort.signal).catch(() => 1);
       if (abort.signal.aborted) break;
-      if (code !== 0) {
+      if (code !== 0 || (step.id === 'weights' && !lastOut)) {
         state.status = 'failed';
         state.error = FAILURE[step.id];
         state.abort = null;
         return;
       }
+      if (step.id === 'weights') state.snapshotPath = lastOut;
       state.done.add(step.id);
     }
     if (abort.signal.aborted) {
@@ -249,7 +309,14 @@ export async function startLocalSetup(input: StartInput, opts: { run?: Runner; w
       return;
     }
     mkdirSync(path.dirname(readyFile()), { recursive: true });
-    writeFileSync(readyFile(), JSON.stringify({ model: ZIMAGE_TURBO.id, mflux: MFLUX_VERSION, checkedAt: new Date().toISOString() }));
+    const ready: Ready = {
+      model: ZIMAGE_TURBO.id,
+      mflux: MFLUX_VERSION,
+      repo: plan.variant.repo,
+      revision: plan.variant.revision,
+      snapshotPath: state.snapshotPath ?? undefined,
+    };
+    writeFileSync(readyFile(), JSON.stringify({ ...ready, checkedAt: new Date().toISOString() }));
     state.done = new Set();
     state.status = 'done';
     state.abort = null;
