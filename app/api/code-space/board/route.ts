@@ -1,4 +1,4 @@
-import { listComparisons } from '@/lib/code-space/runtime/compareRuns';
+import { listComparisons, resumeComparisons } from '@/lib/code-space/runtime/compareRuns';
 import { conversationNames, givenNames } from '@/lib/code-space/runtime/conversationList';
 import { listReviewViews } from '@/lib/code-space/runtime/reviewFix';
 import { listParkedToolCalls } from '@/lib/code-space/runtime/pendingToolApproval';
@@ -13,6 +13,8 @@ export const runtime = 'nodejs';
 /** Everything the run board shows: runs with what each waits for, comparisons and code reviews, newest first. */
 export async function GET() {
   const live = new Set(listActiveRuns().map((run) => run.runId));
+  // A choice a restart interrupted starts again from the saved results; it does not hold up the board.
+  void resumeComparisons().catch(() => undefined);
   const [runs, comparisons, reviews, wakes, titles] = await Promise.all([listRunRecords((id) => live.has(id)), listComparisons(), listReviewViews(), listWakes(), givenNames()]);
   const waits = new Map(wakes.map((wake) => [wake.sessionId, wakeView(wake)]));
   const carriedOn = wentOn(runs);

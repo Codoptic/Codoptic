@@ -85,6 +85,8 @@ import { VoiceBar } from './voice/VoiceBar';
 import Link from 'next/link';
 import { useDiagramStore } from '@/lib/state/store';
 import { parseReviewCommand, reviewSourceOf, type ReviewRequest } from '@/lib/code-space/client/reviewCommand';
+import { bestCostLine, parseBestCommand } from '@/lib/code-space/client/bestCommand';
+import { startBestTries } from '@/components/runs/bestOfTries';
 import { parseAuditCommand } from '@/lib/code-space/client/auditCommand';
 import { startAudit, startReview } from '@/components/runs/runsApi';
 import { getApiKey } from './workspace/helpers';
@@ -97,7 +99,8 @@ import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
 const GOAL_COMMAND: SlashCommand = { name: 'goal', description: 'Keep working until a separate check says this is true', argumentHint: '<finish condition>', origin: 'app' };
 
 const REVIEW_COMMAND: SlashCommand = { name: 'review', description: 'Reviewers check a change, then a checker rules on each finding', argumentHint: '[branch or #PR] [--base parent]', origin: 'app', aliases: ['code-review', 'security-review'] };
-const BUILT_IN: SlashCommand[] = [GOAL_COMMAND, REVIEW_COMMAND, ...APP_COMMANDS];
+const BEST_COMMAND: SlashCommand = { name: 'best', description: 'Several tries at the task; the evidence picks the best one', argumentHint: '[2-4] <task>', origin: 'app' };
+const BUILT_IN: SlashCommand[] = [GOAL_COMMAND, REVIEW_COMMAND, BEST_COMMAND, ...APP_COMMANDS];
 
 
 interface AgentPanelProps {
@@ -777,7 +780,7 @@ export function AgentPanel({
   const alone = !/\s/.test(prompt.trim());
   const goalTaken = /^\s*(?:\/\S+\s+)*\/goal\s/.test(prompt);
   const offeredCommands = useMemo(
-    () => slashCommands.filter((command) => (command === REVIEW_COMMAND ? slash?.leading && alone : command === GOAL_COMMAND ? slash?.leading && !goalTaken : command.origin === 'app' ? slash?.leading && alone : true)),
+    () => slashCommands.filter((command) => (command === REVIEW_COMMAND || command === BEST_COMMAND ? slash?.leading && alone : command === GOAL_COMMAND ? slash?.leading && !goalTaken : command.origin === 'app' ? slash?.leading && alone : true)),
     [slash?.leading, alone, goalTaken, slashCommands],
   );
   const showSlashPicker = slash !== null && !slashDismissed && slashLoaded && (filterCommands(offeredCommands, slash.query, slash.leading).length > 0 || (slash.query === '' && slash.leading));
@@ -790,11 +793,11 @@ export function AgentPanel({
     slashRootRequested.current = projectRootPath;
     void fetchCommands(projectRootPath).then((outcome) => {
       // The app's own commands work also when the project's could not be read.
-      const theirs = outcome.ok ? outcome.commands.filter((command) => command.name !== GOAL_COMMAND.name && command.name !== REVIEW_COMMAND.name) : [];
+      const theirs = outcome.ok ? outcome.commands.filter((command) => command.name !== GOAL_COMMAND.name && command.name !== REVIEW_COMMAND.name && command.name !== BEST_COMMAND.name) : [];
       const taken = new Set(theirs.filter((command) => command.origin !== 'skill').map((command) => command.name));
       const own = APP_COMMANDS.filter((command) => !taken.has(command.name));
       const names = new Set<string>(own.map((command) => command.name));
-      setSlashCatalog({ rootPath: projectRootPath, commands: [GOAL_COMMAND, REVIEW_COMMAND, ...own, ...theirs.filter((command) => !names.has(command.name))] });
+      setSlashCatalog({ rootPath: projectRootPath, commands: [GOAL_COMMAND, REVIEW_COMMAND, BEST_COMMAND, ...own, ...theirs.filter((command) => !names.has(command.name))] });
     });
   }, [projectRootPath]);
   useEffect(() => {
@@ -904,6 +907,17 @@ export function AgentPanel({
         setPromptMentions((current) => (current.length ? current : mentions));
         setSteerError(err instanceof Error ? err.message : String(err));
       });
+  };
+
+  // /best: the same task on several tries, the evidence chooses. Starts beside the conversation, like a review.
+  const bestAsked = useRef<string | null>(null);
+  const runBest = async (request: { tries: number; task: string }, root: string) => {
+    setPrompt('');
+    setPromptMentions([]);
+    setReviewNotice({ text: 'Starting the tries…' });
+    const started = await startBestTries({ projectRoot: root, projectName: root.split('/').filter(Boolean).pop() ?? root, task: request.task, tries: request.tries });
+    if (started.ok) setReviewNotice({ text: `Trying ${request.tries} ways. The best one is kept when they finish and it passes.`, done: true });
+    else setReviewNotice({ text: started.error, failed: true });
   };
 
   // A review runs beside the conversation, so it can start while the agent is working.
@@ -1131,6 +1145,18 @@ export function AgentPanel({
     const review = parseReviewCommand(value);
     if (review && projectRootPath) {
       void runReview(review, projectRootPath);
+      return;
+    }
+    const best = parseBestCommand(value);
+    if (best && projectRootPath) {
+      // Asked once with the cost; the same line sent again starts it.
+      if ('error' in best) return setReviewNotice({ text: best.error });
+      if (bestAsked.current !== value) {
+        bestAsked.current = value;
+        return setReviewNotice({ text: `${bestCostLine(best.tries)} Send it again to start.` });
+      }
+      bestAsked.current = null;
+      void runBest(best, projectRootPath);
       return;
     }
     if (isRunning && onSteer) {

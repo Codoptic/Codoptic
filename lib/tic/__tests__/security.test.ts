@@ -22,7 +22,7 @@ import { workTools } from '../tools/work';
 import { kindOfTool } from '../connectors/mcp';
 import type { TicAction } from '../api';
 import type { Approval } from '../types';
-import type { ToolContext } from '../tool';
+import type { TicTool, ToolContext } from '../tool';
 import { call, clock, makeTool, Run, scripted, standardTools, turn, useStateDir } from './adversary-harness';
 
 useStateDir();
@@ -93,6 +93,23 @@ describe('loop: private data and outside words', () => {
     await runTic(id, { text: 'look up the Acme quote', via: 'phone' }, { tools, model, now: () => Date.now() });
     expect(runs.map((run) => run.tool)).toEqual(['mac_apps']);
     expect((await readState(id)).approvals.some((item) => item.tool === 'web_search' && item.status === 'waiting')).toBe(true);
+  });
+
+  it('tells a task its conversation is private, so the approval can say the words leave this Mac', async () => {
+    const id = (await firstTic()).id;
+    const runs: Run[] = [];
+    const seen: Array<{ private?: boolean } | undefined> = [];
+    const coding: TicTool = {
+      ...makeTool('code_task', 'delete', runs),
+      assess: async (_input, facts) => {
+        seen.push(facts);
+        return { kind: 'delete', preview: 'Hand this task on' };
+      },
+    };
+    const tools = [makeTool('mac_apps', 'read', runs, { outcome: () => ({ text: 'Calendar, Mail', private: true }) }), coding];
+    const { model } = scripted([turn('', [call('c1', 'mac_apps')]), turn('', [call('c2', 'code_task', { project: 'Site', instruction: 'Fix it' })]), turn('Waiting for your yes.')]);
+    await runTic(id, { text: 'fix the site', via: 'phone' }, { tools, model, now: () => Date.now() });
+    expect(seen).toEqual([{ private: true }]);
   });
 
   it('a link listed by an untrusted page does not make a form fill free in a private conversation', async () => {
@@ -253,6 +270,17 @@ describe('a confirmed action is approved by its own tool call only', () => {
       inspect: async (ref) => (ref === 'e4' ? { ...fp } : null),
       fill: async () => undefined,
       click: async (ref) => { clicked.push(`${ref}:${fp.name}`); },
+      choose: async () => undefined,
+      setChecked: async () => undefined,
+      key: async () => undefined,
+      scroll: async () => ({ atEdge: false }),
+      back: async () => false,
+      takeOpened: async () => null,
+      tabs: async () => [],
+      switchTab: async () => undefined,
+      closeTab: async () => undefined,
+      download: async () => ({ name: 'file.pdf', bytes: 1 }),
+      upload: async () => undefined,
     };
     const tools = browserTools({ launch: async () => ({ page, close: async () => undefined }), idleMs: 60_000 });
     const byName = (name: string) => tools.find((tool) => tool.spec.name === name)!;
