@@ -138,7 +138,8 @@ export interface Design {
   components: Array<{ id: string; name: string; root: DesignElement }>;
   comments: Comment[];
   /** Files in the design's own folder, by id. Nothing is loaded from anywhere else. */
-  assets: Record<string, { file: string; mime: string; name: string; w?: number; h?: number }>;
+  /** `family`, `weight` and `style` apply to a font (woff2): the face the design names in font-family. */
+  assets: Record<string, { file: string; mime: string; name: string; w?: number; h?: number; family?: string; weight?: string; style?: string }>;
   createdAt: number;
   updatedAt: number;
 }

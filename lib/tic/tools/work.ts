@@ -16,6 +16,7 @@ import type { ModelLabel } from '@/lib/research/model';
 import type { ResearchRecord } from '@/lib/research/types';
 import { guardPath } from '@/lib/security/pathGuard';
 import { object, text, type TicTool, type ToolAction, type ToolOutcome } from '../tool';
+import { startResearchJob } from '../researchJob';
 
 export interface ProjectRef {
   name: string;
@@ -27,6 +28,8 @@ export interface ResearchPort {
   start(question: string): Promise<{ id: string }>;
   record(id: string): Promise<ResearchRecord | null>;
   running(id: string): Promise<boolean>;
+  /** Asks a running report to stop; what was found is kept. */
+  stop?(id: string): unknown;
 }
 
 export interface CodePort {
@@ -61,6 +64,10 @@ const spec = (name: string, description: string, properties: Record<string, unkn
 });
 
 const liveResearch: ResearchPort = {
+  stop(id) {
+    void import('@/lib/research/runs').then(({ stopRun }) => stopRun(id));
+    return true;
+  },
   async start(question) {
     const [{ startResearch }, { liveSearchAndRead, modelFromSession }, { cloudSession }] = await Promise.all([
       import('@/lib/research/runs'),
@@ -292,12 +299,19 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
       spec: spec('deep_research', 'Start a deep research report on the web, in the background. It can take a while: check it with research_status and read it with research_report.', { question: prop('The question to research.') }, ['question']),
       // Always a reach: the question goes out to the web, and this tool cannot tell here whether the conversation holds private data.
       describe: (input) => ({ kind: 'reach', target: text(input.question, 2_000), preview: text(input.question, 2_000) }),
-      async run(input) {
+      async run(input, context) {
         try {
           const question = text(input.question, 2_000);
           if (!question) return failed('Give the question to research.');
+          // The report is started as before; it is then a job, so it runs beside the chat and can be asked about or stopped by name.
           const { id } = await research.start(question);
-          return { text: `Started research ${id} on the web. Check it with research_status; read it with research_report.` };
+          const job = await startResearchJob(context.ticId, question, {
+            start: async () => ({ id }),
+            running: (reportId) => research.running(reportId),
+            record: (reportId) => research.record(reportId),
+            stop: (reportId) => research.stop?.(reportId),
+          }, { researchId: id });
+          return { text: `Started research ${id} on the web as “${job.name}”. It runs beside our chat. Ask how far it is, or read it with research_report.` };
         } catch (error) {
           return problem(error);
         }
@@ -354,18 +368,23 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
         target: text(input.project),
         preview: `Hand this task to the coding agent on the project ${text(input.project)}. It can change files and run commands.\n\n${text(input.instruction, INSTRUCTION_MAX)}`,
       }),
-      async assess(input) {
+      // `facts` says whether the conversation is private. When the loop does not say, the approval says the words leave this Mac.
+      async assess(input, facts?: { private?: boolean }) {
         const name = text(input.project);
-        const instruction = text(input.instruction, INSTRUCTION_MAX);
+        const instruction = text(input.instruction, INSTRUCTION_MAX + 1);
+        // A task longer than the cap is not handed on, so no words are sent that the person was not shown.
+        if (instruction.length > INSTRUCTION_MAX) return { kind: 'read', preview: `The task is longer than ${INSTRUCTION_MAX.toLocaleString('en-AU')} characters, so it is not handed on. Shorten it.` } satisfies ToolAction;
         const project = name ? await projectNamed(name).catch(() => undefined) : undefined;
         const where = project ? `the project ${project.name} (folder ${project.rootPath})` : `the project ${name} (no project with that name was found)`;
-        return { kind: 'delete', why: 'It can change your files and run commands.', target: project?.rootPath ?? name, preview: `Hand this task to the coding agent on ${where}. It can change files and run commands.\n\n${instruction}` } satisfies ToolAction;
+        const outside = facts?.private === false ? '' : ' The task’s words go to a model outside this Mac, because this conversation is private.';
+        return { kind: 'delete', why: 'It can change your files and run commands.', target: project?.rootPath ?? name, preview: `Hand this task to the coding agent on ${where}. It can change files and run commands.${outside}\n\n${instruction}` } satisfies ToolAction;
       },
       async run(input, context) {
         try {
           const name = text(input.project);
-          const instruction = text(input.instruction, INSTRUCTION_MAX);
+          const instruction = text(input.instruction, INSTRUCTION_MAX + 1);
           if (!name || !instruction) return failed('Give the project name and the instruction.');
+          if (instruction.length > INSTRUCTION_MAX) return failed(`The task is longer than ${INSTRUCTION_MAX.toLocaleString('en-AU')} characters. Shorten it.`);
           const project = await projectNamed(name);
           if (!project) return failed(`There is no project called ${name}. list_projects shows them.`);
           // Not Full Access: the same autonomy a scheduled run gets, which the start function sets itself.

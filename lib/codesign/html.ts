@@ -13,7 +13,7 @@
  */
 import { ATTR_NAME_RE, ATTR_SET, attrProblem, CANONICAL_TAG, CSS_NAME_RE, CSS_PROPS, cssValueProblem, ID_RE, TAG_SET } from './allow';
 import { LIMITS } from './ops';
-import type { DesignElement, DesignNode, ElementTag } from './types';
+import type { DesignElement, DesignNode } from './types';
 
 export interface Dropped {
   /** What was dropped, such as "<script>" or "onclick". */
@@ -283,7 +283,7 @@ function parseDeclarations(text: string, dropped: Dropped[], fromSheet = false):
       dropped.push({ what: name, reason: fromSheet ? 'That style property is not allowed, so it was removed.' : `The style "${name}" is not allowed, so it was removed.` });
       continue;
     }
-    const problem = cssValueProblem(value);
+    const problem = cssValueProblem(value, name);
     if (problem) {
       dropped.push({ what: `${name}: ${value.slice(0, 40)}`, reason: problem });
       continue;
@@ -499,16 +499,21 @@ export function writeHtml(root: DesignElement, options: WriteOptions = {}): stri
   const write = (el: DesignElement, depth: number): string => {
     const pad = '  '.repeat(depth);
     const attrs: string[] = [`data-cid="${escapeAttr(el.id)}"`];
-    const styles = Object.entries(el.style).map(([k, v]) => `${k}:${v}`);
+    // A picture used as a background is written as a variable the preview fills with the picture's address.
+    const styles = Object.entries(el.style).map(([k, v]) => `${k}:${options.asset ? v.replace(/asset\(([A-Za-z0-9_-]{1,64})\)/gi, 'var(--asset-$1)') : v}`);
     if (styles.length) attrs.push(`style="${escapeAttr(styles.join(';'))}"`);
     for (const [name, value] of Object.entries(el.attrs ?? {})) {
-      let out = value;
       if (name === 'src' && options.asset) {
+        // A picture is marked with its asset id, so the frame can give it its address when the bytes arrive.
         const m = /^asset:(.+)$/.exec(value);
-        const resolved = m ? options.asset(m[1]!) : undefined;
-        if (resolved !== undefined) out = resolved;
+        if (m) {
+          attrs.push(`data-asset="${escapeAttr(m[1]!)}"`);
+          const resolved = options.asset(m[1]!);
+          if (resolved !== undefined) attrs.push(`src="${escapeAttr(resolved)}"`);
+          continue;
+        }
       }
-      attrs.push(`${name}="${escapeAttr(out)}"`);
+      attrs.push(`${name}="${escapeAttr(value)}"`);
     }
     const open = `<${el.tag}${attrs.length ? ` ${attrs.join(' ')}` : ''}>`;
     if (VOID_OUT.has(el.tag) && el.children.length === 0) return open;

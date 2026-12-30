@@ -1,12 +1,20 @@
-import { NextResponse } from 'next/server';
-import { DESIGN_ID, readDesign } from '@/lib/codesign/store';
+import { notFound } from '@/lib/codesign/api';
+import { readDesign, trashDesign } from '@/lib/codesign/store';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 type Params = { params: Promise<{ id: string }> };
 
+/** One design, with its boards, pages, tokens and assets. */
 export async function GET(_req: Request, { params }: Params) {
   const { id } = await params;
-  if (!DESIGN_ID.test(id)) return NextResponse.json({ error: 'No such design.' }, { status: 404 });
   const design = await readDesign(id);
-  if (!design) return NextResponse.json({ error: 'No such design.' }, { status: 404 });
-  return NextResponse.json({ design });
+  return design ? Response.json({ design }) : notFound();
+}
+
+/** Moves a design to the trash. It can be restored from there. */
+export async function DELETE(_req: Request, { params }: Params) {
+  const { id } = await params;
+  return (await trashDesign(id)) ? Response.json({ ok: true }) : notFound();
 }

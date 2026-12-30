@@ -7,6 +7,13 @@ import type { RunIndexRecord } from '@/lib/code-space/runtime/runIndex';
 import { decide, type Action } from '../policy';
 import type { TicTool, ToolOutcome } from '../tool';
 import { workTools, type CodePort, type ResearchPort, type ProjectRef } from '../tools/work';
+import { listJobs, waitForJobs } from '../jobs';
+import { useStateDir } from './adversary-harness';
+
+// Jobs are written to a temporary state folder, never the Mac's own.
+useStateDir();
+// A job goes on after its tool has answered. Its last write must land before this test's folder is taken away.
+afterEach(() => waitForJobs(ctx.ticId));
 
 const ctx = { ticId: 'tic_test', via: 'phone' as const };
 
@@ -263,6 +270,13 @@ describe('deep_research', () => {
     expect(research.started).toEqual(['Solar rebates in NSW']);
   });
 
+  it('makes the report a job, so it runs beside the chat and the list shows it', async () => {
+    const research = fakeResearch();
+    await run(tools(research.port).deep_research!, { question: 'Solar rebates in NSW' });
+    const jobs = await listJobs(ctx.ticId);
+    expect(jobs.map((job) => [job.kind, job.name])).toEqual([['research', 'Solar rebates in NSW']]);
+  });
+
   it('refuses an empty question', async () => {
     const research = fakeResearch();
     expect((await run(tools(research.port).deep_research!, { question: '  ' })).failed).toBe(true);
@@ -331,6 +345,18 @@ describe('code_task', () => {
     expect(assessed.kind).toBe('delete');
     expect(assessed.preview).toContain('/work/site');
     expect(assessed.preview).toContain(instruction);
+  });
+
+  it('says the words leave this Mac only when the conversation is private', async () => {
+    const t = tools(undefined, fakeCode(projects).port);
+    const instruction = 'Fix the header';
+    const privateChat = await t.code_task!.assess!({ project: 'Site', instruction }, { private: true });
+    expect(privateChat.preview).toContain('The task’s words go to a model outside this Mac, because this conversation is private.');
+    const openChat = await t.code_task!.assess!({ project: 'Site', instruction }, { private: false });
+    expect(openChat.preview).not.toContain('outside this Mac');
+    // Without the flag, the approval keeps the warning: the safe reading.
+    const unknown = await t.code_task!.assess!({ project: 'Site', instruction });
+    expect(unknown.preview).toContain('outside this Mac');
   });
 
   it('starts a code run on the project in code mode, with no Full Access or copy settings', async () => {

@@ -1,8 +1,9 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { adoptEnvToken, removeTelegram, saveTelegramToken, sendLearnedToOwner, sendToOwner, splitForTelegram, startPairing, startTelegram, telegramStatus, type TelegramDeps } from '../channels/telegram';
+import { endTurn, startTurn } from '../live';
 import { readSettings, saveSettings } from '../settings';
 import { ticFolder } from '../store';
 import type { Approval, Entry } from '../types';
@@ -37,7 +38,7 @@ function fakeTelegram(reply: (method: string, body: Record<string, any>, call: n
   const calls: Call[] = [];
   const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
     const method = String(url).split('/').pop() ?? '';
-    const body = JSON.parse(String(init?.body ?? '{}'));
+    const body = init?.body instanceof FormData ? Object.fromEntries([...init.body.entries()].map(([k, v]) => [k, typeof v === 'string' ? v : `file:${(v as File).name}`])) : JSON.parse(String(init?.body ?? '{}'));
     calls.push({ method, body });
     const outcome = reply(method, body, calls.filter((call) => call.method === method).length);
     if (outcome !== 'hang') return outcome;
@@ -604,5 +605,48 @@ describe('Forget from Telegram can be undone', () => {
     await until(() => telegram.of('answerCallbackQuery').some((call) => call.body.callback_query_id === 'u'));
     expect((await readState(TIC)).memory.map((item) => item.text)).toEqual(['You prefer trains']);
     expect(telegram.of('answerCallbackQuery').find((call) => call.body.callback_query_id === 'u')!.body.text).toBe('Put back');
+  });
+});
+
+describe('sending a file to the owner', () => {
+  it('sends a picture as a photo, and another file as a document, to the paired chat', async () => {
+    const { checkTicFile } = await import('../files');
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'tic-tg-files-'));
+    try {
+      await writeFile(path.join(folder, 'fox.png'), Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'));
+      await writeFile(path.join(folder, 'notes.txt'), 'hello');
+      const telegram = fakeTelegram();
+      const d = deps({ telegram });
+      await d.keychain.set('tic-telegram-bot-token', TOKEN);
+      await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+      const photo = await checkTicFile({ path: path.join(folder, 'fox.png'), mime: 'image/png', name: 'fox.png' }, folder);
+      const doc = await checkTicFile({ path: path.join(folder, 'notes.txt'), mime: 'text/plain', name: 'notes.txt' }, folder);
+      const { sendFileToOwner } = await import('../channels/telegram');
+      expect(await sendFileToOwner(TIC, photo as Extract<typeof photo, { ok: true }>, d)).toBe(true);
+      expect(await sendFileToOwner(TIC, doc as Extract<typeof doc, { ok: true }>, d)).toBe(true);
+      expect(telegram.of('sendPhoto')[0]?.body.chat_id).toBe(String(OWNER));
+      expect(telegram.of('sendPhoto')[0]?.body.photo).toMatch(/^file:/);
+      expect(telegram.of('sendDocument')[0]?.body.document).toMatch(/^file:/);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('stop and change of direction on Telegram', () => {
+  it('answers a stop word at once while Tic is working, and does not wait behind the reply in progress', async () => {
+    const telegram = servingBatches([[privateMessage(1, OWNER, 'Draft the note for Sam')], [privateMessage(2, OWNER, 'stop')]]);
+    const d = deps({ telegram });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    const running = startTurn(TIC, 'mac');
+    try {
+      stops.push(startTelegram(TIC, d));
+      await until(() => telegram.of('sendMessage').some((call) => /^Stopped\./.test(String(call.body.text))));
+      expect(telegram.of('sendMessage').some((call) => call.body.text === 'Noted. I will take it in with what I am doing.')).toBe(true);
+      expect(d.asks).toHaveLength(0);
+    } finally {
+      endTurn(TIC, running, 'stopped');
+    }
   });
 });

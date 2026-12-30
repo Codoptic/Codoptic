@@ -1,21 +1,23 @@
-import { NextResponse } from 'next/server';
-import { applyChange, DESIGN_ID } from '@/lib/codesign/store';
-import type { ChangeRequest, ChangeResult } from '@/lib/codesign/types';
+import { ChangeBody, badRequest } from '@/lib/codesign/api';
+import { applyChange } from '@/lib/codesign/store';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
+import type { ChangeRequest, DesignOp } from '@/lib/codesign/types';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 type Params = { params: Promise<{ id: string }> };
 
-const STATUS: Record<string, number> = { gone: 404, locked: 409, invalid: 400, stale: 409 };
-
-/** One change: a list of operations, applied together or not at all. The body is checked for shape only; ops checks the rest. */
+/** Applies one change, all or nothing. A stale base is refused with the present design, so the sender can redo its change. */
 export async function POST(req: Request, { params }: Params) {
   const { id } = await params;
-  if (!DESIGN_ID.test(id)) return NextResponse.json({ error: 'No such design.' }, { status: 404 });
-  const body = (await req.json().catch(() => null)) as Partial<ChangeRequest> | null;
-  if (!body || !Array.isArray(body.ops) || typeof body.requestId !== 'string' || typeof body.base !== 'number') {
-    return NextResponse.json({ error: 'A change needs ops, base and requestId.' }, { status: 400 });
-  }
-  const request: ChangeRequest = { base: body.base, by: 'person', ops: body.ops, label: typeof body.label === 'string' ? body.label.slice(0, 200) : undefined, merge: typeof body.merge === 'string' ? body.merge.slice(0, 80) : undefined, requestId: body.requestId.slice(0, 80) };
-  const result: ChangeResult = await applyChange(id, request);
-  if (result.ok) return NextResponse.json(result);
-  return NextResponse.json(result, { status: STATUS[result.why] ?? 400 });
+  const read = await readJsonBody(req, BODY_LIMITS.content);
+  if (!read.ok) return read.response;
+  const parsed = ChangeBody.safeParse(read.value);
+  if (!parsed.success) return badRequest(parsed.error);
+  const request = { ...parsed.data, ops: parsed.data.ops as unknown as DesignOp[] } as ChangeRequest;
+  const result = await applyChange(id, request);
+  if (result.ok) return Response.json(result);
+  const status = result.why === 'stale' ? 409 : result.why === 'gone' ? 404 : 422;
+  return Response.json(result, { status });
 }
