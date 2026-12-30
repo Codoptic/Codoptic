@@ -19,7 +19,7 @@ vi.mock('../../cache/draftCache', () => ({
   saveGenerationRun,
 }));
 
-import { useDiagramStore, type MultiLayerOutput } from '../store';
+import { flushDraftSave, useDiagramStore, type MultiLayerOutput } from '../store';
 import {
   addStoredProject,
   getNextProjectName,
@@ -29,6 +29,19 @@ import {
   renameStoredProject,
 } from '../projectStorage';
 import { writeUiPreference } from '../uiPreferences';
+
+describe('draft autosave state', () => {
+  it('says the draft is not saved when a save fails, and clears it when a later save works', async () => {
+    useDiagramStore.setState({ draftSaveFailed: false });
+    saveDraft.mockRejectedValueOnce(new Error('The browser store is full.'));
+
+    await flushDraftSave();
+    expect(useDiagramStore.getState().draftSaveFailed).toBe(true);
+
+    await flushDraftSave();
+    expect(useDiagramStore.getState().draftSaveFailed).toBe(false);
+  });
+});
 
 describe('project tab loading', () => {
   const storage = new Map<string, string>();

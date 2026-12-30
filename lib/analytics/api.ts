@@ -65,7 +65,15 @@ const ForgetBody = z.strictObject({ before: Day });
 export function forgetBefore(body: unknown): Response {
   const parsed = ForgetBody.safeParse(body);
   if (!parsed.success) return Response.json({ error: { code: 'bad_day', message: parsed.error.issues[0]?.message ?? 'Check the date.' } }, { status: 400 });
-  return Response.json({ removed: forgetUsageBefore(parsed.data.before) });
+  const removed = forgetUsageBefore(parsed.data.before);
+  // Not open means nothing was deleted; say so rather than report "0 records removed".
+  if (removed === null) {
+    return Response.json(
+      { error: { code: 'usage_closed', message: 'The usage record is not open, so nothing was removed. Restart Codoptic and try again.' } },
+      { status: 409 },
+    );
+  }
+  return Response.json({ removed });
 }
 
 const Limits = z.strictObject({

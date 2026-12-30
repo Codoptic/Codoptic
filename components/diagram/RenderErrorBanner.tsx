@@ -46,6 +46,7 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
   const addSubLayers = useDiagramStore((s) => s.addSubLayers);
   const removeLayer = useDiagramStore((s) => s.removeLayer);
   const setActiveLayer = useDiagramStore((s) => s.setActiveLayer);
+  const setSplitNotice = useDiagramStore((s) => s.setSplitNotice);
   const clearOverrides = useDiagramStore((s) => s.clearOverrides);
   const [fixing, setFixing] = useState(false);
   const [fixStage, setFixStage] = useState('');
@@ -183,8 +184,13 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
           ? activeLayer
           : diagram.meta.title?.trim() || 'Layer';
 
-      const subLayers = splitDiagramIntoLayers(diagram, baseName);
-      if (subLayers.length === 0) return;
+      const result = splitDiagramIntoLayers(diagram, baseName);
+      const subLayers = result.layers;
+      if (subLayers.length === 0) {
+        // Say why, in the banner, and keep the diagram as it is.
+        setFixError(result.reason ?? 'The diagram could not be split.');
+        return;
+      }
 
       try {
         addSubLayers(subLayers);
@@ -192,6 +198,13 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
         setFixError(`The diagram could not be split. ${err instanceof Error ? err.message : String(err)}`);
         return;
       }
+
+      // Arrows whose ends ended up in different parts are not drawn; the person must be told, since the banner closes.
+      setSplitNotice(
+        result.droppedEdges > 0
+          ? `Split into ${subLayers.length} parts. ${result.droppedEdges} ${result.droppedEdges === 1 ? 'arrow' : 'arrows'} between parts ${result.droppedEdges === 1 ? 'is' : 'are'} not drawn. ${result.droppedEdges === 1 ? 'It is' : 'They are'} listed as comments at the end of each part.`
+          : null,
+      );
 
       // Remove the original (error-bearing) layer so it doesn't persist in the
       // tab bar. Only applies to named layers — the overview is never removed.

@@ -2,19 +2,30 @@
  * splitLayer.ts — splits a complex Diagram IR into multiple LayerDiagram objects,
  * each guaranteed to be within ELK's complexity limit.
  *
- * The split is structural (no AI call): top-level root elements are distributed
- * across partitions round-robin, and only intra-partition edges are kept in each
- * sub-diagram. Cross-partition connections that are dropped are recorded as DSL
- * comments (// cross-ref: …) at the end of each sub-layer so users and the AI
- * repair agent can understand dependencies across partitions.
+ * The split is structural (no AI call): top-level items are distributed across
+ * partitions round-robin, and only intra-partition edges are kept in each sub-diagram.
+ * When the diagram's top level is a single group, the split happens inside that group
+ * and each part keeps the group's frame around its share of the children.
+ * Cross-partition connections that are dropped are recorded as DSL comments
+ * (// cross-ref: …) at the end of each sub-layer, and counted in the result so the
+ * person can be told how many arrows are not drawn.
  *
  * Complexity constants are defined in lib/layout/constants.ts (single source of truth).
  */
 
 import { formatDiagram } from '../../dsl/formatter';
-import type { Diagram } from '../../ir/types';
+import type { Diagram, IREdge, IRGroup } from '../../ir/types';
 import type { LayerDiagram } from '../../state/projectStorage';
 import { ELK_COMPLEXITY_LIMIT, diagramComplexity } from '../../layout/constants';
+
+export interface SplitResult {
+  /** The parts, in order. Empty when the diagram could not be split. */
+  layers: LayerDiagram[];
+  /** Arrows that are not drawn in any part because their ends sit in different parts. */
+  droppedEdges: number;
+  /** Set only when `layers` is empty: what the person can do about it. */
+  reason?: string;
+}
 
 /**
  * Splits `diagram` into 2–10 sub-layer diagrams.
@@ -22,23 +33,30 @@ import { ELK_COMPLEXITY_LIMIT, diagramComplexity } from '../../layout/constants'
  *
  * @param diagram     The compiled IR (must have groups/nodes/edges populated).
  * @param baseLayerName  The display name of the current layer (e.g. "Frontend and UX Flow").
- * @returns           Array of LayerDiagram objects ready to be added to multiLayer.layers.
  */
-export function splitDiagramIntoLayers(
-  diagram: Diagram,
-  baseLayerName: string,
-): LayerDiagram[] {
-  const roots = diagram.roots;
+export function splitDiagramIntoLayers(diagram: Diagram, baseLayerName: string): SplitResult {
+  // ── Find the level to split at ─────────────────────────────────────────────
+  // A single top-level group holds everything, so split its children and keep the
+  // group as the frame of every part. Repeat while the level still has one item.
+  const chain: IRGroup[] = [];
+  let units = diagram.roots;
+  while (units.length === 1) {
+    const group = diagram.groups.find((g) => g.id === units[0]);
+    if (!group) break;
+    chain.push(group);
+    units = group.children;
+  }
 
-  if (roots.length < 2) {
-    // Nothing meaningful to split — return original as a single sub-layer
-    return [
-      {
-        name: `${baseLayerName} #1`,
-        description: `Sub-layer 1 of 1 — split from "${baseLayerName}"`,
-        dsl: formatDiagram(diagram),
-      },
-    ];
+  if (units.length === 0) {
+    return { layers: [], droppedEdges: 0, reason: 'The diagram is empty, so there is nothing to split.' };
+  }
+  if (units.length < 2) {
+    return {
+      layers: [],
+      droppedEdges: 0,
+      reason:
+        'The diagram has one item at its top level, so there is nothing to split apart. Group its contents into two or more groups, then split again.',
+    };
   }
 
   // ── Determine how many partitions we need ──────────────────────────────────
@@ -49,14 +67,13 @@ export function splitDiagramIntoLayers(
   // Fall back to a minimum of 2 even if the score is within limit — we're here
   // precisely because something is wrong and splitting was explicitly requested.
   const needed = Math.max(2, Math.ceil(complexityScore / ELK_COMPLEXITY_LIMIT));
-  // Clamp: at least 2, at most 10, never more partitions than roots
-  const k = Math.max(2, Math.min(10, needed, roots.length));
+  // Clamp: at least 2, at most 10, never more partitions than items at the split level
+  const k = Math.max(2, Math.min(10, needed, units.length));
 
-  // ── Round-robin assignment of roots → partitions ──────────────────────────
+  // ── Round-robin assignment of items → partitions ──────────────────────────
   const buckets: string[][] = Array.from({ length: k }, () => []);
-  roots.forEach((id, i) => { buckets[i % k]!.push(id); });
-
-  const nonEmpty = buckets.filter((b) => b.length > 0);
+  units.forEach((id, i) => { buckets[i % k]!.push(id); });
+  const partitions = buckets.filter((b) => b.length > 0);
 
   // ── Build ID → display name lookup (used for cross-ref comments) ─────────
   const nameById = new Map<string, string>([
@@ -64,37 +81,52 @@ export function splitDiagramIntoLayers(
     ...diagram.groups.map((g): [string, string] => [g.id, g.label ?? g.name]),
   ]);
 
+  const chainIds = new Set(chain.map((g) => g.id));
+
+  // Every id that belongs to each partition (its items and their descendants), and the edges it keeps.
+  const owned = partitions.map((rootIds) => {
+    const ids = new Set<string>();
+    for (const id of rootIds) collectDescendants(diagram, id, ids);
+    return ids;
+  });
+  const keptPerPart = owned.map((own) => {
+    const visible = (id: string) => own.has(id) || chainIds.has(id);
+    return diagram.edges.filter((e) => visible(e.source) && visible(e.target) && (own.has(e.source) || own.has(e.target)));
+  });
+  const keptEdges = new Set<IREdge>(keptPerPart.flat());
+  const droppedEdges = diagram.edges.filter((e) => !keptEdges.has(e)).length;
+
   // ── Build one LayerDiagram per partition ──────────────────────────────────
-  return nonEmpty.map((rootIds, idx) => {
+  const layers = partitions.map((rootIds, idx): LayerDiagram => {
+    const own = owned[idx]!;
     const rootSet = new Set(rootIds);
 
-    // Gather every descendant ID (groups + nodes) reachable from this partition
-    const allIds = new Set<string>();
-    for (const rootId of rootIds) {
-      collectDescendants(diagram, rootId, allIds);
-    }
+    // The split-level items keep their children; the frame groups above them keep only the path down to this part.
+    const groups = diagram.groups
+      .filter((g) => own.has(g.id) || chainIds.has(g.id))
+      .map((g): IRGroup => {
+        const depth = chain.findIndex((c) => c.id === g.id);
+        if (depth === -1) return g;
+        const children = depth === chain.length - 1 ? rootIds : [chain[depth + 1]!.id];
+        return { ...g, children };
+      });
 
-    // Construct a sub-Diagram that formatDiagram can serialise
     const subDiagram: Diagram = {
       meta: { ...diagram.meta },
-      groups: diagram.groups.filter((g) => allIds.has(g.id)),
-      nodes: diagram.nodes.filter((n) => allIds.has(n.id)),
-      // Only keep edges where BOTH endpoints are inside this partition
-      edges: diagram.edges.filter((e) => allIds.has(e.source) && allIds.has(e.target)),
-      // Preserve original root ordering, filtered to this partition's roots
-      roots: diagram.roots.filter((id) => rootSet.has(id)),
+      groups,
+      nodes: diagram.nodes.filter((n) => own.has(n.id)),
+      edges: keptPerPart[idx]!,
+      roots: chain.length > 0 ? [chain[0]!.id] : diagram.roots.filter((id) => rootSet.has(id)),
       diagnostics: [],
     };
 
     // ── Cross-partition edge annotations ──────────────────────────────────
-    // Dropped edges (those spanning this partition and another) are preserved as
-    // DSL comments. This allows users and the AI repair agent to understand the
-    // full dependency graph without re-examining the original diagram.
+    // Dropped edges that touch this part are preserved as DSL comments. This allows
+    // users and the AI repair agent to understand the full dependency graph.
     const crossRefLines: string[] = [];
     for (const e of diagram.edges) {
-      const srcIn = allIds.has(e.source);
-      const tgtIn = allIds.has(e.target);
-      if (srcIn === tgtIn) continue; // both inside or both outside — skip
+      if (keptPerPart[idx]!.includes(e)) continue;
+      if (!own.has(e.source) && !own.has(e.target)) continue;
       const srcName = nameById.get(e.source) ?? e.source;
       const tgtName = nameById.get(e.target) ?? e.target;
       crossRefLines.push(`// cross-ref: ${srcName} → ${tgtName} (other partition)`);
@@ -108,10 +140,12 @@ export function splitDiagramIntoLayers(
 
     return {
       name: `${baseLayerName} #${idx + 1}`,
-      description: `Part ${idx + 1} of ${nonEmpty.length} — split from "${baseLayerName}"`,
+      description: `Part ${idx + 1} of ${partitions.length} — split from "${baseLayerName}"`,
       dsl,
     };
   });
+
+  return { layers, droppedEdges };
 }
 
 /** Recursively collects the given node/group ID and all its descendants. */

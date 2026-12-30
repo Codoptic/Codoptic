@@ -140,12 +140,29 @@ function ProjectDialogContent({ onClose, projectName, onProjectNameChange, onSta
         setNameError(`A project called "${name}" already exists. Choose another name.`);
         return;
       }
-      if (result === 'renamed') await renameProjectVersions(projectName, name);
+      // The project itself is renamed at this point, so the screen must follow it even if its history cannot move.
+      let historyMoved = true;
+      let historyProblem = '';
+      if (result === 'renamed') {
+        try {
+          await renameProjectVersions(projectName, name);
+        } catch (err) {
+          historyMoved = false;
+          historyProblem = errorText(err);
+        }
+      }
       onProjectNameChange(name);
-      onStatus(
-        result === 'renamed' ? `Renamed the project to "${name}".` : `The project is now called "${name}". Save it to keep it.`,
-        'info',
-      );
+      if (!historyMoved) {
+        onStatus(
+          `Renamed the project to "${name}", but its version history could not be moved, so its earlier versions are still under "${projectName}". ${historyProblem}`,
+          'error',
+        );
+      } else {
+        onStatus(
+          result === 'renamed' ? `Renamed the project to "${name}".` : `The project is now called "${name}". Save it to keep it.`,
+          'info',
+        );
+      }
       setNameError(null);
       await refresh();
     } catch (err) {

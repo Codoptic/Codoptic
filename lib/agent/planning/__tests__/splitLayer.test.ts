@@ -14,28 +14,48 @@ function denseGroupsDsl(count: number): string {
 
 describe('splitDiagramIntoLayers', () => {
   it('returns the whole diagram as one sub-layer when there are no roots', () => {
-    const layers = splitDiagramIntoLayers(compile(''), 'Empty');
+    const { layers, reason } = splitDiagramIntoLayers(compile(''), 'Empty');
 
-    expect(layers).toHaveLength(1);
-    expect(layers[0]!.name).toBe('Empty #1');
-    expect(layers[0]!.description).toBe('Sub-layer 1 of 1 — split from "Empty"');
+    expect(layers).toEqual([]);
+    expect(reason).toMatch(/empty/i);
   });
 
-  it('returns a single sub-layer that keeps the original content when there is one root', () => {
-    const diagram = compile('Solo [color: blue] {\n  Inner [color: blue]\n}');
+  it('splits inside a single top-level group, keeping its frame in every part', () => {
+    const diagram = compile('Solo [color: blue] {\n  Inner A [color: blue]\n  Inner B [color: blue]\n}\nInner A > Inner B');
 
-    const layers = splitDiagramIntoLayers(diagram, 'Base');
+    const result = splitDiagramIntoLayers(diagram, 'Base');
 
-    expect(layers).toHaveLength(1);
-    const reparsed = compile(layers[0]!.dsl);
-    expect(reparsed.groups.map((g) => g.label ?? g.name)).toEqual(['Solo']);
-    expect(reparsed.nodes.map((n) => n.label ?? n.name)).toEqual(['Inner']);
+    expect(result.reason).toBeUndefined();
+    expect(result.layers).toHaveLength(2);
+    for (const layer of result.layers) {
+      const reparsed = compile(layer.dsl);
+      expect(reparsed.groups.map((g) => g.label ?? g.name)).toEqual(['Solo']);
+      expect(reparsed.nodes).toHaveLength(1);
+    }
+    expect(result.droppedEdges).toBe(1);
+  });
+
+  it('says why it cannot split a diagram whose top level is one node', () => {
+    const diagram = compile('Solo [color: blue]');
+
+    const result = splitDiagramIntoLayers(diagram, 'Base');
+
+    expect(result.layers).toEqual([]);
+    expect(result.reason).toMatch(/nothing to split/i);
+  });
+
+  it('reports how many arrows between parts were not drawn', () => {
+    const diagram = compile('Left [color: blue]\nRight [color: green]\nLeft > Right');
+
+    const result = splitDiagramIntoLayers(diagram, 'Pair');
+
+    expect(result.droppedEdges).toBe(1);
   });
 
   it('splits exactly two roots into two non-empty parts, one root each', () => {
     const diagram = compile('Left [color: blue]\nRight [color: green]\nLeft > Right');
 
-    const layers = splitDiagramIntoLayers(diagram, 'Pair');
+    const { layers } = splitDiagramIntoLayers(diagram, 'Pair');
 
     expect(layers.map((l) => l.name)).toEqual(['Pair #1', 'Pair #2']);
     expect(layers.map((l) => l.description)).toEqual([
@@ -48,7 +68,7 @@ describe('splitDiagramIntoLayers', () => {
   it('keeps only intra-partition edges and records the dropped ones as cross-references', () => {
     const diagram = compile('Left [color: blue]\nRight [color: green]\nLeft > Right');
 
-    const [first, second] = splitDiagramIntoLayers(diagram, 'Pair');
+    const [first, second] = splitDiagramIntoLayers(diagram, 'Pair').layers;
 
     expect(compile(first!.dsl).edges).toHaveLength(0);
     expect(compile(second!.dsl).edges).toHaveLength(0);
@@ -59,7 +79,7 @@ describe('splitDiagramIntoLayers', () => {
   it('keeps an edge whose endpoints share a partition', () => {
     const diagram = compile('A [color: blue]\nB [color: blue]\nC [color: blue]\nA > C\nB > C');
 
-    const layers = splitDiagramIntoLayers(diagram, 'Tri');
+    const { layers } = splitDiagramIntoLayers(diagram, 'Tri');
 
     // Round-robin over roots [A, B, C] with k = 2 puts A and C together, so A > C survives and B > C is dropped.
     const totalEdges = layers.reduce((sum, l) => sum + compile(l.dsl).edges.length, 0);
@@ -71,7 +91,7 @@ describe('splitDiagramIntoLayers', () => {
   it('splits a large diagram into at most 10 parts and places every root in exactly one part', () => {
     const diagram = compile(denseGroupsDsl(24));
 
-    const layers = splitDiagramIntoLayers(diagram, 'Big');
+    const { layers } = splitDiagramIntoLayers(diagram, 'Big');
 
     expect(layers.length).toBeGreaterThanOrEqual(2);
     expect(layers.length).toBeLessThanOrEqual(10);
@@ -85,7 +105,7 @@ describe('splitDiagramIntoLayers', () => {
   it('never produces more parts than there are roots', () => {
     const diagram = compile(denseGroupsDsl(3));
 
-    const layers = splitDiagramIntoLayers(diagram, 'Few');
+    const { layers } = splitDiagramIntoLayers(diagram, 'Few');
 
     expect(layers.length).toBeLessThanOrEqual(3);
   });
@@ -93,7 +113,7 @@ describe('splitDiagramIntoLayers', () => {
   it('keeps two roots that share a display name as separate parts', () => {
     const diagram = compile('Api [color: blue]\nApi [color: green]');
 
-    const layers = splitDiagramIntoLayers(diagram, 'Dup');
+    const { layers } = splitDiagramIntoLayers(diagram, 'Dup');
 
     expect(layers).toHaveLength(2);
     const roots = layers.map((l) => compile(l.dsl).roots.length);

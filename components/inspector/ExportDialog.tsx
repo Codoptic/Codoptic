@@ -88,8 +88,9 @@ export function ExportDialog({ open, onClose, diagramRef, dslText, instructionMa
     return diagramCount + codeCount + instructionCount;
   }, [diagramScope, hasInstructionContent, hasMultiLayer, includeCode, includeInstructions, multiLayer]);
 
-  const buildLayerSvg = async (name: string, dsl: string, currentSvg?: SVGSVGElement | null): Promise<string> => {
-    if (currentSvg && name === activeLayer) {
+  // `current` marks the layer on screen: its drawn picture is used as it is, so nothing is laid out again.
+  const buildLayerSvg = async (dsl: string, currentSvg?: SVGSVGElement | null, current = false): Promise<string> => {
+    if (currentSvg && current) {
       return serializeSvg(currentSvg, { includeBackground: true });
     }
 
@@ -102,21 +103,22 @@ export function ExportDialog({ open, onClose, diagramRef, dslText, instructionMa
     if (!dslText.trim()) throw new Error('There is nothing to export yet. Write some diagram text first.');
     const files: ExportFile[] = [];
     const currentSvg = diagramRef.current?.getSvg() ?? null;
-    const currentBase = hasMultiLayer ? slugify(activeLayer) : 'diagram';
+    // Layer names are compared raw: the slug is only for the file name.
+    const currentName = hasMultiLayer ? activeLayer : 'diagram';
 
     const diagramEntries =
       hasMultiLayer && diagramScope === 'all' && multiLayer
         ? [
-            { name: 'overview', dsl: multiLayer.overview.dsl },
-            ...multiLayer.layers.map((layer) => ({ name: layer.name, dsl: layer.dsl })),
+            { name: 'overview', dsl: multiLayer.overview.dsl, current: activeLayer === 'overview' },
+            ...multiLayer.layers.map((layer) => ({ name: layer.name, dsl: layer.dsl, current: layer.name === activeLayer })),
           ]
-        : [{ name: currentBase, dsl: dslText }];
+        : [{ name: currentName, dsl: dslText, current: true }];
 
     // One layout at a time: a timed-out layout stops the shared worker, which would fail the others too.
     const diagramTasks: ExportFile[] = [];
     for (const entry of diagramEntries) {
       diagramTasks.push(await (async (): Promise<ExportFile> => {
-        const svg = await buildLayerSvg(entry.name, entry.dsl, currentSvg);
+        const svg = await buildLayerSvg(entry.dsl, currentSvg, entry.current);
         if (diagramFormat === 'png') {
           return {
             name: `${slugify(entry.name)}.png`,
@@ -139,7 +141,7 @@ export function ExportDialog({ open, onClose, diagramRef, dslText, instructionMa
               { name: 'overview', dsl: multiLayer.overview.dsl },
               ...multiLayer.layers.map((layer) => ({ name: layer.name, dsl: layer.dsl })),
             ]
-          : [{ name: currentBase, dsl: dslText }];
+          : [{ name: currentName, dsl: dslText }];
 
       for (const entry of codeEntries) {
         const base = slugify(entry.name);

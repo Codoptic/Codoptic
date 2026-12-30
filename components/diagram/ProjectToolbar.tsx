@@ -9,7 +9,7 @@ import { ProjectDialog } from './ProjectDialog';
 import { VersionsDialog } from './VersionsDialog';
 import { downloadProject, saveProject } from '@/lib/state/persistence';
 import { buildProjectFile } from '@/lib/state/projectSnapshot';
-import { useDiagramStore } from '@/lib/state/store';
+import { flushDraftSave, useDiagramStore } from '@/lib/state/store';
 
 type Tone = 'info' | 'error';
 
@@ -102,6 +102,7 @@ export function ProjectToolbar({
   ];
 
   const evidenceVisible = useDiagramStore((s) => s.evidenceVisible);
+  const draftSaveFailed = useDiagramStore((s) => s.draftSaveFailed);
   const setEvidenceVisible = useDiagramStore((s) => s.setEvidenceVisible);
   const viewItems: MenuItem[] = [
     { id: 'evidence', label: 'Show source state', hint: 'A small icon on each box: linked, moved, removed or no source', icon: Link, checked: evidenceVisible, onSelect: () => setEvidenceVisible(!evidenceVisible) },
@@ -117,6 +118,17 @@ export function ProjectToolbar({
   return (
     <div role="toolbar" aria-label="Project actions" className="flex shrink-0 items-center gap-1">
       <IconButton icon={Save} label="Save project" shortcut={saveKey} tone="good" busy={busy} onClick={() => void save()} />
+      {draftSaveFailed && (
+        <button
+          type="button"
+          role="status"
+          onClick={() => void flushDraftSave()}
+          title="Your latest changes could not be saved in this browser. Click to try again."
+          className="min-h-8 rounded-md border border-danger/50 px-2 text-[13px] text-danger hover:bg-danger/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          Not saved
+        </button>
+      )}
       <Menu
         label="Export"
         items={exportItems}

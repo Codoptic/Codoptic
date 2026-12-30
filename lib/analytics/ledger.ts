@@ -566,12 +566,15 @@ export function usageRows(filter: UsageFilter): UsageRow[] {
   }));
 }
 
-/** Deletes the usage before a day (YYYY-MM-DD, that day not included). Only the caller asks, after the person confirms. */
-export function forgetUsageBefore(day: string): number {
+/**
+ * Deletes the usage before a day (YYYY-MM-DD, that day not included). Only the caller asks, after the person confirms.
+ * Returns null when the usage record is not open, so nothing was removed and the caller must say so.
+ */
+export function forgetUsageBefore(day: string): number | null {
   if (!DAY.test(day)) throw new Error('The day must be a date as YYYY-MM-DD.');
   flushUsage();
   const conn = open();
-  if (!conn) return 0;
+  if (!conn) return null;
   conn.exec('BEGIN IMMEDIATE');
   try {
     const entries = conn.prepare('DELETE FROM usage_entries WHERE day < ?').run(day);
