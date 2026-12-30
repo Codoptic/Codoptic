@@ -22,7 +22,7 @@ export function contrast(ctx: Ctx): Finding[] {
     for (const { visit, box } of measuredVisits(ctx, board)) {
       if (!TEXT_TAGS.has(visit.el.tag) || !textOf(visit.el)) continue;
       const fg = textColour(visit, box, ctx);
-      const bg = backgroundOf(visit, ctx);
+      const bg = backgroundOf(visit, board, ctx, box);
       if (!fg || !bg) continue;
       const ratio = contrastRatio(fg, bg);
       const large = isLarge(visit, box);
@@ -39,12 +39,25 @@ function textColour(visit: Visit, box: Box, ctx: Ctx): Rgb | undefined {
   return (box.colour ? parseColour(box.colour) : undefined) ?? resolveColour(visit.el.style.color, ctx.design.tokens);
 }
 
-/** The first solid colour from the element up to its board. A gradient, picture or unreadable value stops the search. */
-function backgroundOf(visit: Visit, ctx: Ctx): Rgb | undefined {
-  const chain = [visit.el, ...[...visit.ancestors].reverse()];
-  for (const el of chain) {
-    const value = el.style['background-color'] ?? el.style.background;
+/**
+ * The colour painted under the text: the nearest element, going back in paint order, that has a background and covers the
+ * middle of the text. That is its own background, then earlier siblings (a band drawn over the page), then its ancestors.
+ * A gradient, picture or unreadable value stops the search and the text is skipped.
+ */
+function backgroundOf(visit: Visit, board: Board, ctx: Ctx, box: Box): Rgb | undefined {
+  const order = ctx.visits.get(board.id) ?? [];
+  const boxes = ctx.measured.get(board.id);
+  const at = order.findIndex((v) => v.el === visit.el);
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2;
+  for (let i = at; i >= 0; i--) {
+    const candidate = order[i];
+    if (!candidate) continue;
+    const value = candidate.el.style['background-color'] ?? candidate.el.style.background;
     if (value === undefined || /^(transparent|none|inherit)$/i.test(value.trim())) continue;
+    const b = boxes?.get(candidate.el.id);
+    const covers = b ? cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h : candidate.el === visit.el || visit.ancestors.includes(candidate.el);
+    if (!covers) continue;
     return resolveColour(value, ctx.design.tokens);
   }
   return undefined;
@@ -83,7 +96,7 @@ export function font(ctx: Ctx): Finding[] {
   const families = new Set<string>();
   for (const board of ctx.boards) {
     for (const visit of ctx.visits.get(board.id) ?? []) {
-      const family = firstFamily(visit.el.style['font-family']);
+      const family = firstFamily(resolveFont(visit.el.style['font-family'], ctx));
       if (family) families.add(family.toLowerCase());
     }
   }
@@ -94,7 +107,7 @@ export function font(ctx: Ctx): Finding[] {
   for (const board of ctx.boards) {
     for (const { visit, box } of measuredVisits(ctx, board)) {
       if (!textOf(visit.el) || !box.font) continue;
-      const asked = firstFamily(visit.el.style['font-family']);
+      const asked = firstFamily(resolveFont(visit.el.style['font-family'], ctx));
       if (!asked) continue;
       if (!box.font.toLowerCase().includes(asked.toLowerCase())) {
         out.push(fault(board, 'font', `${label(visit.el)} asks for ${asked} but ${box.font} was drawn; the font did not load.`, visit.el.id));
@@ -102,6 +115,13 @@ export function font(ctx: Ctx): Finding[] {
     }
   }
   return out;
+}
+
+/** A font-family that names a token, such as var(--font-body), becomes the token's value. */
+function resolveFont(value: string | undefined, ctx: Ctx): string | undefined {
+  const ref = value ? /^var\(\s*--([a-z0-9-]+)\s*\)$/i.exec(value.trim()) : null;
+  if (!ref) return value;
+  return ctx.design.tokens.find((t) => t.name === ref[1])?.value ?? value;
 }
 
 function firstFamily(value: string | undefined): string | undefined {

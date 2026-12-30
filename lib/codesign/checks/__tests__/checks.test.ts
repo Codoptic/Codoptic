@@ -284,3 +284,32 @@ describe('link', () => {
     expect(checkDesign({ design: design([b]), measured: [m] }).some((f) => f.rule === 'link' && f.level === 'advice')).toBe(true);
   });
 });
+
+describe('token references in fonts and paint order', () => {
+  it('resolves a font token before comparing the family drawn', () => {
+    const { design: d, measured } = goodScreen();
+    d.tokens = [{ name: 'font-display', value: 'Inter', kind: 'font' }];
+    firstBoard(d).root.children = firstBoard(d).root.children.map((c) =>
+      'tag' in c && c.id === 'title' ? { ...c, style: { ...c.style, 'font-family': 'var(--font-display)' } } : c,
+    );
+    expect(checkDesign({ design: d, measured }).filter((f) => f.rule === 'font' && f.level === 'fault')).toEqual([]);
+  });
+
+  it('reads the colour behind text from a band painted over the page before it', () => {
+    const b = board('pb', 'slide', 1280, 720, [
+      el('band', 'div', [], { style: { background: '#1d1b18' } }),
+      el('kick', 'p', [txt('The decision')], { style: { color: '#f7f4ee' } }),
+    ]);
+    const m = measure('pb', { 'pb-root': box(0, 0, 1280, 720), band: box(0, 0, 1280, 720), kick: box(80, 72, 300, 24, { size: 18, colour: 'rgb(247, 244, 238)', font: 'Arial', lines: 1 }) });
+    expect(checkDesign({ design: design([b]), measured: [m] }).filter((f) => f.rule === 'contrast')).toEqual([]);
+  });
+
+  it('still reports low contrast when no band covers the text', () => {
+    const b = board('pc', 'slide', 1280, 720, [
+      el('band', 'div', [], { style: { background: '#1d1b18' } }),
+      el('kick', 'p', [txt('The decision')], { style: { color: '#f7f4ee' } }),
+    ]);
+    const m = measure('pc', { 'pc-root': box(0, 0, 1280, 720), band: box(0, 0, 200, 100), kick: box(80, 400, 300, 24, { size: 18, colour: 'rgb(247, 244, 238)', font: 'Arial', lines: 1 }) });
+    expect(checkDesign({ design: design([b]), measured: [m] }).some((f) => f.rule === 'contrast' && f.element === 'kick')).toBe(true);
+  });
+});
