@@ -11,25 +11,30 @@ const W = 'w:';
 
 /** The text of a paragraph, with tracked changes marked. `comments` collects comment ids anchored in it. */
 export function paragraphText(p: XmlElement, comments: Set<string> = new Set()): string {
-  let out = '';
+  // Segments of plain, inserted and deleted text. Neighbours with the same mark are joined, so a word Word split is shown whole.
+  const segments: { mark: '' | 'ins' | 'del'; text: string }[] = [];
+  const add = (mark: '' | 'ins' | 'del', text: string) => {
+    if (!text) return;
+    const last = segments[segments.length - 1];
+    if (last && last.mark === mark) last.text += text;
+    else segments.push({ mark, text });
+  };
   const walk = (el: XmlElement, mark: '' | 'ins' | 'del') => {
     for (const kid of el.children) {
       if (!('name' in kid)) continue;
-      if (kid.name === `${W}t` || kid.name === `${W}delText`) {
-        const text = textContent(kid);
-        out += mark ? `[${mark === 'ins' ? 'inserted' : 'deleted'}: ${text}]` : text;
-      } else if (kid.name === `${W}tab`) out += '\t';
-      else if (kid.name === `${W}br` || kid.name === `${W}cr`) out += '\n';
+      if (kid.name === `${W}t` || kid.name === `${W}delText`) add(mark, textContent(kid));
+      else if (kid.name === `${W}tab`) add(mark, '\t');
+      else if (kid.name === `${W}br` || kid.name === `${W}cr`) add(mark, '\n');
       else if (kid.name === `${W}commentRangeStart`) comments.add(attr(kid, `${W}id`) ?? '');
       else if (kid.name === `${W}ins`) walk(kid, 'ins');
       else if (kid.name === `${W}del`) walk(kid, 'del');
-      else if (kid.name === `${W}drawing` || kid.name === `${W}pict`) out += pictureName(kid);
+      else if (kid.name === `${W}drawing` || kid.name === `${W}pict`) add(mark, pictureName(kid));
       else if (kid.name === `${W}pPr`) continue;
       else walk(kid, mark);
     }
   };
   walk(p, '');
-  return out;
+  return segments.map((s) => (s.mark ? `[${s.mark === 'ins' ? 'inserted' : 'deleted'}: ${s.text}]` : s.text)).join('');
 }
 
 function pictureName(el: XmlElement): string {
@@ -70,6 +75,8 @@ export interface WordReading {
 export interface WordParagraph {
   index: number;
   p: XmlElement;
+  /** The element that holds the paragraph: the body, a cell or a content control. */
+  parent: XmlElement;
   table?: { table: number; row: number; col: number };
 }
 
@@ -79,13 +86,13 @@ export function wordParagraphs(doc: XmlElement): WordParagraph[] {
   let tIndex = 0;
   const walk = (el: XmlElement) => {
     for (const kid of childElements(el)) {
-      if (kid.name === `${W}p`) out.push({ index: out.length + 1, p: kid });
+      if (kid.name === `${W}p`) out.push({ index: out.length + 1, p: kid, parent: el });
       else if (kid.name === `${W}tbl`) {
         tIndex += 1;
         const table = tIndex;
         childElements(kid, `${W}tr`).forEach((row, r) => {
           childElements(row, `${W}tc`).forEach((cell, c) => {
-            for (const cp of childElements(cell, `${W}p`)) out.push({ index: out.length + 1, p: cp, table: { table, row: r + 1, col: c + 1 } });
+            for (const cp of childElements(cell, `${W}p`)) out.push({ index: out.length + 1, p: cp, parent: cell, table: { table, row: r + 1, col: c + 1 } });
           });
         });
       } else if (kid.name === `${W}sdt`) {

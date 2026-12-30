@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { readDocumentBytes, readDocumentFile, frameDocumentText } from '../read/index';
 import { readZip, writeZip } from '../office/zip';
 import { parseXml } from '../office/xml';
-import { DECK, REPORT, SHEET, makeFile, tempDir, writeBytes, zipOf } from './fixtures';
+import { makeFile, tempDir, writeBytes, zipOf } from './fixtures';
 
 describe('reading Word, PowerPoint and Excel', () => {
   it('reads a Word report with heading, paragraph, list and table locators', async () => {

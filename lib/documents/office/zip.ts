@@ -8,7 +8,7 @@
  */
 import { crc32, inflateRawSync, deflateRawSync } from 'node:zlib';
 
-export const ZIP_LIMITS = {
+export const ZIP_LIMITS: { maxEntries: number; maxBytes: number; maxEntryBytes: number; maxRatio: number; ratioCheckBytes: number } = {
   maxEntries: 2000,
   /** Total unpacked bytes across all entries. */
   maxBytes: 64 * 1024 * 1024,
@@ -18,7 +18,7 @@ export const ZIP_LIMITS = {
   maxRatio: 100,
   /** Ratios are checked only past this size, so tiny entries are not refused for compressing well. */
   ratioCheckBytes: 1024 * 1024,
-} as const;
+};
 
 export type ZipRefusal = 'damaged' | 'password' | 'unsafe' | 'too_big' | 'unsupported';
 export type ZipResult = { ok: true; entries: Map<string, Buffer> } | { ok: false; code: ZipRefusal; reason: string };
