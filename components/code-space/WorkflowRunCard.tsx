@@ -130,7 +130,7 @@ export function WorkflowRunCard({
   const done = run.steps.filter((step) => step.state === 'done').length;
   // A run that stopped with a command waiting for the person's OK says so, not only that it stopped.
   const waitsForOk = run.status === 'stopped' && run.steps.some((step) => step.waitingCommand);
-  const headline = undone ? 'Undone' : waitsForOk ? 'Waiting for your OK' : STATUS_WORDS[run.status];
+  const headline = undone ? 'Undone' : waitsForOk ? 'Waiting for your OK' : run.waiting?.kind === 'model_missing' ? 'Waiting for a model to be available' : STATUS_WORDS[run.status];
 
   return (
     <section aria-label={`Workflow /${run.workflow}`} className="min-w-0 max-w-full rounded-lg border border-ink-700 bg-ink-900 px-3 py-3 text-[13px] leading-5 text-ink-100">
@@ -141,7 +141,13 @@ export function WorkflowRunCard({
         </p>
       </header>
 
-      {run.waiting && (
+      {run.waiting?.kind === 'model_missing' && (
+        <p className="mt-2 text-warning">
+          {run.waiting.detail}{' '}
+          {run.waiting.long ? 'Check the model name, or use another model.' : `It tries again in ${Math.round(run.waiting.ms / 60_000)} min. Use another model, or Stop.`}
+        </p>
+      )}
+      {run.waiting && run.waiting.kind !== 'model_missing' && (
         <p className="mt-2 text-warning">
           Waiting {duration(run.waiting.ms)} for a model limit to reset. {run.waiting.detail}
         </p>

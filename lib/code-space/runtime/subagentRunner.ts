@@ -136,14 +136,18 @@ export interface HelperFailure {
   kind: string;
   retryAfterMs?: number;
   message: string;
+  /** The model a provider could not call, when it named one. */
+  model?: string;
 }
 
 /** A thrown error as a typed failure: the provider's kind, and the wait it asked for when it gave one. */
 export function failureOf(error: unknown): HelperFailure {
   const retryAfterMs = (error as { retryAfterMs?: unknown } | null)?.retryAfterMs;
+  const model = (error as { model?: unknown } | null)?.model;
   return {
     kind: providerFailureKind(error) ?? 'error',
     ...(typeof retryAfterMs === 'number' && retryAfterMs > 0 ? { retryAfterMs } : {}),
+    ...(typeof model === 'string' && model.length > 0 ? { model } : {}),
     message: error instanceof Error ? error.message : String(error),
   };
 }

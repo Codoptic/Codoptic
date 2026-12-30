@@ -71,6 +71,14 @@ describe('WorkflowRunCard', () => {
     expect(el.querySelector('[role="status"]')?.textContent).toContain('Waiting for your OK');
   });
 
+  it('says plainly that the model is not available just now, and when it tries again', () => {
+    const el = render(run({ status: 'waiting', waiting: { ms: 300_000, detail: 'The model fr-code is not available just now.', kind: 'model_missing', model: 'fr-code' } }));
+    expect(el.textContent).toContain('The model fr-code is not available just now.');
+    expect(el.textContent).toContain('tries again in 5 min');
+    expect(el.textContent).not.toContain('for a model limit to reset');
+    expect(button(el, 'Stop')).toBeDefined();
+  });
+
   it('sends Resume once, then shows it is busy so a second press does nothing', () => {
     const onSend = vi.fn();
     const el = render(run({ status: 'stopped', current: undefined, steps: [{ id: 'gather', state: 'done' }, { id: 'write-up', state: 'pending' }] }), { onSend });

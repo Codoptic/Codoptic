@@ -46,7 +46,8 @@ export interface WorkflowRunView {
   startedAt: number;
   endedAt?: number;
   /** A model limit wait: how long, and why, in one sentence. */
-  waiting?: { ms: number; detail: string };
+  /** A model limit wait, with the reason in plain words. `kind` is set for a model no key can call just now. */
+  waiting?: { ms: number; detail: string; kind?: 'model_missing'; model?: string; long?: boolean };
   /** The first failed step, named with its reason, for the card's one-line failure note. */
   failure?: { step: string; reason: string };
   merged: string[];
@@ -57,6 +58,12 @@ export interface WorkflowRunView {
 }
 
 const WORKFLOW_TYPES = new Set(['workflow.started', 'workflow.step', 'workflow.waiting', 'workflow.finished']);
+
+/** The first line of a model no key can call just now: which model, and whether it has been missing for six hours. */
+function missingModelLine(model: string | undefined, long: boolean): string {
+  const name = model ? `The model ${model}` : 'The model';
+  return long ? `${name} has not been available for six hours.` : `${name} is not available just now.`;
+}
 
 function firstSentence(text: string): string {
   const clean = text.replace(/\s+/g, ' ').trim();
@@ -110,7 +117,13 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
     let finished: Parsed | undefined;
     for (const item of list) {
       if (item.type === 'workflow.waiting') {
-        waiting = { ms: Number(item.payload.ms ?? 0), detail: firstSentence(String(item.payload.detail ?? 'Waiting for a model limit to reset.')) };
+        const missing = item.payload.kind === 'model_missing';
+        waiting = {
+          ms: Number(item.payload.ms ?? 0),
+          detail: missing ? missingModelLine(typeof item.payload.model === 'string' ? item.payload.model : undefined, item.payload.long === true) : firstSentence(String(item.payload.detail ?? 'Waiting for a model limit to reset.')),
+          ...(missing ? { kind: 'model_missing' as const, long: item.payload.long === true } : {}),
+          ...(typeof item.payload.model === 'string' ? { model: item.payload.model } : {}),
+        };
       } else if (item.type === 'workflow.finished') {
         finished = item;
         waiting = undefined;

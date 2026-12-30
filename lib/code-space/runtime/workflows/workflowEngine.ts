@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { SubagentResult, SubagentSpawnRequest } from '../subagentRunner';
 import type { Workflow, WorkflowStep } from './workflowFormat';
 import { isLimit, isRetryable, parseList, renderPrompt, reviewPrompt, verdictOf } from './workflowPrompt';
-import { limitFromError, type LimitSignal } from './workflowLimits';
+import { limitFromError, MODEL_MISSING_WAIT_MS, modelMissingWait, type LimitSignal } from './workflowLimits';
 import { withKeptWork } from '../helperOutcome';
 import { providerFailureKind } from '@/lib/agent/providers/retry';
 import { mergeWorkBranches, type MergeDeps, type MergeEnd } from './workflowMerge';
@@ -85,6 +85,8 @@ export interface WorkflowOutcome {
   merge?: MergeEnd;
   /** When paused by a limit that stated its reset: milliseconds until it. Undefined when it did not say. */
   resumeInMs?: number;
+  /** Set when the pause is a model no key can call just now: the model's name, when the error named it. */
+  resumeModel?: { model?: string };
   /** Steps a helper ran in this call. */
   ran: number;
   /** Steps whose saved result was reused. */
@@ -128,6 +130,11 @@ export type HelperReply = SubagentResult & { limit?: LimitSignal };
  * was read: then the reason's words are not matched. A limit carries its stated reset; an outage is retried once.
  */
 interface TypedFailure { typed: boolean; limit?: LimitSignal; retryable: boolean }
+/** What the card says for a model no key can call just now: which model, and when it tries again. */
+export function missingModelSentence(model?: string): string {
+  return `The model ${model ?? 'it chose'} is not available just now. The run tries again in 5 minutes.`;
+}
+
 function typedFailure(reply: HelperReply | undefined, error?: unknown): TypedFailure {
   if (reply?.limit) return { typed: true, limit: reply.limit, retryable: false };
   const failure = reply?.failure;
@@ -135,8 +142,11 @@ function typedFailure(reply: HelperReply | undefined, error?: unknown): TypedFai
   if (kind === undefined) return { typed: false, retryable: false };
   const retryAfterMs = failure?.retryAfterMs ?? (error as { retryAfterMs?: unknown } | undefined)?.retryAfterMs;
   const limit = error !== undefined ? limitFromError(error) : undefined;
-  const isLimit = kind === 'rate_limit' || kind === 'gateway_limit';
-  const signal: LimitSignal | undefined = limit ?? (isLimit ? { kind, ...(typeof retryAfterMs === 'number' && retryAfterMs >= 0 ? { waitMs: retryAfterMs } : {}) } : undefined);
+  const isLimit = kind === 'rate_limit' || kind === 'gateway_limit' || kind === 'model_missing';
+  // A model no key can call is a pause that resumes by itself, not a failure: the step waits, and the run says which model.
+  const fallbackWait = kind === 'model_missing' ? MODEL_MISSING_WAIT_MS : typeof retryAfterMs === 'number' && retryAfterMs >= 0 ? retryAfterMs : undefined;
+  const named = kind === 'model_missing' && failure?.model ? { model: failure.model } : {};
+  const signal: LimitSignal | undefined = limit ?? (isLimit ? { kind: kind as LimitSignal['kind'], ...(fallbackWait !== undefined ? { waitMs: fallbackWait } : {}), ...named } : undefined);
   return { typed: true, ...(signal ? { limit: signal } : {}), retryable: kind === 'upstream' || kind === 'no_first_token' };
 }
 
@@ -226,6 +236,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
   let paused = false;
   const approvals: Array<{ node: string; command: string; key: string }> = [];
   let resumeInMs: number | undefined;
+  let resumeModel: { model?: string } | undefined;
   let ran = 0;
   let reused = 0;
   /** The model the last step that ran on a model was answered by. */
@@ -539,10 +550,12 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     } else if (attempt.limit || (!attempt.typed && isLimit(attempt.reason))) {
       // Left waiting, not failed: Resume starts it, and what depends on it, from here.
       node.state = 'waiting';
-      node.detail = `paused by a limit: ${attempt.reason}`;
+      const missing = attempt.limit?.kind === 'model_missing';
+      node.detail = missing ? missingModelSentence(attempt.limit?.model) : `paused by a limit: ${attempt.reason}`;
       paused = true;
       const wait = attempt.limit?.waitMs;
       if (wait !== undefined) resumeInMs = resumeInMs === undefined ? wait : Math.min(resumeInMs, wait);
+      if (missing) resumeModel = { ...(attempt.limit?.model ? { model: attempt.limit.model } : {}) };
       emit(node, 'stopped', node.detail);
     } else {
       node.state = 'failed';
@@ -648,7 +661,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     state: node.state === 'waiting' || node.state === 'running' ? 'pending' : node.state,
     ...(node.detail ? { detail: node.detail } : {}),
   }));
-  return { runId, status, nodes: outcome, ran, reused, ...(merge ? { merge } : {}), ...(approvals.length ? { approvals } : {}), ...(status === 'paused_limit' && resumeInMs !== undefined ? { resumeInMs } : {}) };
+  return { runId, status, nodes: outcome, ran, reused, ...(merge ? { merge } : {}), ...(approvals.length ? { approvals } : {}), ...(status === 'paused_limit' && resumeInMs !== undefined ? { resumeInMs } : {}), ...(status === 'paused_limit' && resumeModel ? { resumeModel } : {}) };
 }
 
 export interface RunToEndOptions {
@@ -658,7 +671,9 @@ export interface RunToEndOptions {
   maxWaitMs?: number;
   /** Resumes allowed after limits in one go. Default 10. */
   maxResumes?: number;
-  onWait?: (ms: number) => void;
+  onWait?: (ms: number, info?: { kind: 'model_missing'; model?: string; long: boolean }) => void;
+  /** A model has been missing for six hours: told once, and the run tries hourly from then on. */
+  onLongOutage?: (info: { model?: string }) => void;
 }
 
 const defaultSleep = (ms: number, signal?: AbortSignal) =>
@@ -679,10 +694,26 @@ export async function runWorkflowToEnd(options: WorkflowOptions, end: RunToEndOp
   const maxWait = end.maxWaitMs ?? 6 * 60 * 60_000;
   const maxResumes = end.maxResumes ?? 10;
   let outcome = await runWorkflow(options);
-  for (let resumes = 0; outcome.status === 'paused_limit' && outcome.resumeInMs !== undefined && outcome.resumeInMs <= maxWait && resumes < maxResumes; resumes += 1) {
-    if (options.signal?.aborted) break;
-    end.onWait?.(outcome.resumeInMs);
-    await sleep(outcome.resumeInMs, options.signal);
+  let missingMs = 0;
+  let told = false;
+  let resumes = 0;
+  while (outcome.status === 'paused_limit' && outcome.resumeInMs !== undefined && !options.signal?.aborted) {
+    if (outcome.resumeModel) {
+      // A model no key can call comes back by itself: five minutes at a time, then hourly after six hours, and told once then.
+      const next = modelMissingWait(missingMs);
+      if (next.long && !told) {
+        told = true;
+        end.onLongOutage?.(outcome.resumeModel);
+      }
+      missingMs += next.waitMs;
+      end.onWait?.(next.waitMs, { kind: 'model_missing', ...outcome.resumeModel, long: next.long });
+      await sleep(next.waitMs, options.signal);
+    } else {
+      if (outcome.resumeInMs > maxWait || resumes >= maxResumes) break;
+      resumes += 1;
+      end.onWait?.(outcome.resumeInMs);
+      await sleep(outcome.resumeInMs, options.signal);
+    }
     if (options.signal?.aborted) break;
     outcome = await runWorkflow({ ...options, resume: outcome.runId });
   }

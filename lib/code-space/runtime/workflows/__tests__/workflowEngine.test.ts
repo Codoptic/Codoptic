@@ -492,6 +492,58 @@ Do it.
     expect(waits).toEqual([4_000]);
   });
 
+  it('a model no key can call waits five minutes and resumes by itself; steps already done are not run again', async () => {
+    const wf = workflowOf(`${HEAD}
+## first
+Do the first part.
+
+## second
+- needs: first
+Do the second part.
+`);
+    const fake = fakeRunner((step, _request, attempt) => {
+      if (step !== 'second') return {};
+      return attempt <= 2 ? { success: false, summary: 'Failed: no key can call it', failure: { kind: 'model_missing', message: '404' } } : {};
+    });
+    const waits: number[] = [];
+    const told: Array<{ kind: string }> = [];
+    const outcome = await runWorkflowToEnd({ workflow: wf, inputs: { target: 'x' }, runner: fake.runner, runsDir }, { sleep: async (ms) => { waits.push(ms); }, onWait: (_ms, info) => { if (info) told.push(info); } });
+    expect(outcome.status).toBe('done');
+    expect(waits).toEqual([300_000]);
+    expect(told).toEqual([expect.objectContaining({ kind: 'model_missing' })]);
+    expect(fake.callsFor('first')).toBe(1);
+    expect(fake.callsFor('second')).toBe(3);
+  });
+
+  it('names the model in the first pause, when the helper reports which model could not be called', async () => {
+    const wf = workflowOf(`${HEAD}
+## only
+Do it.
+`);
+    const fake = fakeRunner((_step, _request, attempt) => (attempt <= 2 ? { success: false, summary: 'Failed: no key can call fr-code', failure: { kind: 'model_missing', message: '404', model: 'fr-code' } } : {}));
+    const infos: Array<{ model?: string }> = [];
+    await runWorkflowToEnd({ workflow: wf, inputs: { target: 'x' }, runner: fake.runner, runsDir }, { sleep: async () => {}, onWait: (_ms, info) => { if (info) infos.push(info); } });
+    expect(infos[0]?.model).toBe('fr-code');
+  });
+
+  it('a model missing for six hours is told once, and the run then tries hourly', async () => {
+    const wf = workflowOf(`${HEAD}
+## only
+Do it.
+`);
+    const fake = fakeRunner((_step, _request, attempt) => (attempt <= 150 ? { success: false, summary: 'Failed: no key can call it', failure: { kind: 'model_missing', message: '404' } } : {}));
+    const waits: number[] = [];
+    let told = 0;
+    const outcome = await runWorkflowToEnd(
+      { workflow: wf, inputs: { target: 'x' }, runner: fake.runner, runsDir },
+      { sleep: async (ms) => { waits.push(ms); }, onWait: () => undefined, onLongOutage: () => { told += 1; } },
+    );
+    expect(outcome.status).toBe('done');
+    expect(told).toBe(1);
+    expect(waits.slice(0, 72).every((ms) => ms === 300_000)).toBe(true);
+    expect(waits.slice(72)).toEqual([3_600_000, 3_600_000, 3_600_000]);
+  });
+
   it('does not match words when a typed failure exists: an outage that mentions a quota is retried once and fails, not paused', async () => {
     const wf = workflowOf(`${HEAD}
 ## only

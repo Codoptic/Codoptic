@@ -44,6 +44,14 @@ describe('the run card view', () => {
     expect(writeUp.checkOutput).toEqual(['c', 'd', 'e', 'tidy/summary.md must contain SUMMARY-OK']);
   });
 
+  it('keeps that a model is not available just now, with the model and the wait, for the run card', () => {
+    const waiting = ev('workflow.waiting', { ms: 300_000, kind: 'model_missing', model: 'fr-code', detail: 'The model fr-code is not available just now. The run tries again in 5 minutes.' }, 1500);
+    const [run] = foldWorkflowRuns([started(), step('gather', 'done', 1100), waiting], { live: true });
+    expect(run!.status).toBe('waiting');
+    expect(run!.waiting).toMatchObject({ ms: 300_000, kind: 'model_missing', model: 'fr-code' });
+    expect(run!.waiting!.detail).toBe('The model fr-code is not available just now.');
+  });
+
   it('says a step is trying again, and why, while its check failed and a repair runs', () => {
     const events = [started(), step('gather', 'done', 1100), step('write-up', 'retrying', 1200, 'The check failed: tidy/a.md must contain SUMMARY-OK. Then more.')];
     const [run] = foldWorkflowRuns(events, { live: true });

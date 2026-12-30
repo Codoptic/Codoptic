@@ -77,8 +77,18 @@ export async function runWorkflowTurn(call: WorkflowRunCall, deps: WorkflowTurnD
     },
     {
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
-      onWait: (ms) => {
+      onWait: (ms, info) => {
+        if (info?.kind === 'model_missing') {
+          const detail = info.long
+            ? `The model ${info.model ?? 'it chose'} has not been available for six hours. Check the model name, or use another model. The run keeps trying hourly.`
+            : `The model ${info.model ?? 'it chose'} is not available just now. The run tries again in ${Math.round(ms / 60_000)} minutes.`;
+          void send('workflow.waiting', { ms, kind: 'model_missing', ...(info.model ? { model: info.model } : {}), detail });
+          return;
+        }
         void send('workflow.waiting', { ms, detail: `A model limit is in place. Waiting ${Math.ceil(ms / 1000)} seconds, then this run continues by itself.` });
+      },
+      onLongOutage: (info) => {
+        void send('workflow.waiting', { ms: 60 * 60_000, kind: 'model_missing', ...(info.model ? { model: info.model } : {}), long: true, detail: `The model ${info.model ?? 'it chose'} has not been available for six hours. Check the model name, or use another model. The run keeps trying hourly.` });
       },
     },
   );
