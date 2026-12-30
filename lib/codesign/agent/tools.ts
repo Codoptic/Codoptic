@@ -9,6 +9,7 @@ import { checkDesign } from '../checks';
 import { markerIn } from '../checks/content';
 import { fixPictures } from './pictures-fix';
 import { applyDefaults } from './defaults';
+import { tidyStyles } from './style-names';
 import { LAYOUT_TOOL_SPECS, fillBoardTool, planDesignTool, switchLayoutTool } from './layout-tools';
 import type { DesignPlan } from './plan';
 import type { Overflow } from '../layouts/fill';
@@ -197,6 +198,7 @@ function changeElements(input: Record<string, unknown>, port: ToolPort): ToolOut
   const ops: DesignOp[] = [];
   const problems: string[] = [];
   const touched: string[] = [];
+  const notes: string[] = [];
   for (const raw of changes) {
     const id = clean(text(raw.id));
     const found = findElement(board.root, id);
@@ -209,14 +211,20 @@ function changeElements(input: Record<string, unknown>, port: ToolPort): ToolOut
       problems.push(made.error);
       continue;
     }
+    notes.push(...made.notes);
+    if (made.ops.length === 0) continue;
     ops.push(...made.ops);
     touched.push(id);
   }
   if (problems.length) return { text: problems.join('\n'), isError: true };
-  if (ops.length === 0) return { text: 'Nothing to change: each change needs text, style, attrs, insert, move or remove.', isError: true };
+  if (ops.length === 0) {
+    const why = notes.length ? ` ${notes.join(' ')}` : '';
+    return { text: `Nothing to change: each change needs text, style, attrs, insert, move or remove.${why}`, isError: true };
+  }
 
   const res = port.apply(request(d, ops, `Changed ${touched.join(', ')}`, port));
-  if (res.ok) return { text: `Changed ${touched.length} element${touched.length === 1 ? '' : 's'} on ${board.id}: ${touched.join(', ')}.` };
+  const noted = notes.length ? ` ${notes.join(' ')}` : '';
+  if (res.ok) return { text: `Changed ${touched.length} element${touched.length === 1 ? '' : 's'} on ${board.id}: ${touched.join(', ')}.${noted}` };
   if (res.why === 'stale') {
     const now = res.design;
     const states = res.touched.map((id) => port.elementHtml(now, board.id, id) ?? `${id}: gone from the board`);
@@ -229,12 +237,17 @@ function changeElements(input: Record<string, unknown>, port: ToolPort): ToolOut
 }
 
 /** Turns one change into operations. Where an element goes is counted without the element itself, so a move inside its own parent lands where the words say. */
-function opsFor(boardId: string, id: string, found: Found, raw: Record<string, unknown>, d: Design, port: ToolPort): { ops: DesignOp[] } | { error: string } {
+function opsFor(boardId: string, id: string, found: Found, raw: Record<string, unknown>, d: Design, port: ToolPort): { ops: DesignOp[]; notes: string[] } | { error: string } {
   const ops: DesignOp[] = [];
+  const notes: string[] = [];
   const words = raw.text ?? raw.words;
   if (typeof words === 'string') ops.push({ op: 'text', board: boardId, id, text: words });
   const style = raw.style ?? raw.css;
-  if (style && typeof style === 'object') ops.push({ op: 'style', board: boardId, id, set: stringMap(style) });
+  if (style && typeof style === 'object') {
+    const tidy = tidyStyles(style as Record<string, unknown>);
+    notes.push(...tidy.notes.map((n) => `${id}: ${n}`));
+    if (Object.keys(tidy.set).length) ops.push({ op: 'style', board: boardId, id, set: tidy.set });
+  }
   if (raw.attrs && typeof raw.attrs === 'object') ops.push({ op: 'attrs', board: boardId, id, set: stringMap(raw.attrs) });
   if (raw.remove === true) ops.push({ op: 'remove', board: boardId, id });
   const move = raw.move && typeof raw.move === 'object' ? (raw.move as Record<string, unknown>) : undefined;
@@ -252,8 +265,9 @@ function opsFor(boardId: string, id: string, found: Found, raw: Record<string, u
     const index = indexBefore(findChildren(d, boardId, parent), clean(text(insert.before)));
     ops.push({ op: 'insert', board: boardId, at: index === undefined ? { parent } : { parent, index }, element: parsed.element });
   }
+  if (ops.length === 0 && notes.length) return { ops, notes };
   if (ops.length === 0) return { error: `Element ${id}: the change names nothing to do. Give text, style, attrs, insert, move or remove.` };
-  return { ops };
+  return { ops, notes };
 }
 
 function setTokens(input: Record<string, unknown>, port: ToolPort): ToolOutput {

@@ -135,6 +135,41 @@ describe('change_elements', () => {
   });
 });
 
+describe('change_elements forgives style names that are close, and drops the rest', () => {
+  it('writes a camel-case style as its CSS name, and applies it', async () => {
+    const { port, requests } = fakePort(design());
+    const out = await runTool('change_elements', { board: 'b1', changes: [{ id: 'title', style: { fontSize: '40px', color: '#222222' } }] }, port);
+    expect(out.isError).toBeFalsy();
+    expect(requests[0]?.ops).toEqual([{ op: 'style', board: 'b1', id: 'title', set: { 'font-size': '40px', color: '#222222' } }]);
+    expect(out.text).toMatch(/fontSize is written as font-size/);
+  });
+
+  it('drops a style that is not allowed with a note, and makes the rest of the change', async () => {
+    const { port, requests } = fakePort(design());
+    const out = await runTool('change_elements', {
+      board: 'b1',
+      changes: [
+        { id: 'title', style: { background: 'url(https://example.com/x.png)', color: '#222222' } },
+        { id: 'cta', text: 'Go' },
+      ],
+    }, port);
+    expect(out.isError).toBeFalsy();
+    expect(requests[0]?.ops).toEqual([
+      { op: 'style', board: 'b1', id: 'title', set: { color: '#222222' } },
+      { op: 'text', board: 'b1', id: 'cta', text: 'Go' },
+    ]);
+    expect(out.text).toMatch(/The style "background" is left out/);
+  });
+
+  it('refuses the change only when no style is left and nothing else changes', async () => {
+    const { port, requests } = fakePort(design());
+    const out = await runTool('change_elements', { board: 'b1', changes: [{ id: 'title', style: { background: 'url(https://example.com/x.png)' } }] }, port);
+    expect(out.isError).toBe(true);
+    expect(out.text).toMatch(/background/);
+    expect(requests).toHaveLength(0);
+  });
+});
+
 describe('write_board', () => {
   it('adds a board to the right of the others and names it', async () => {
     const { port, requests } = fakePort(design());
