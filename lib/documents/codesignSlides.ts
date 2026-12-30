@@ -66,10 +66,10 @@ function carriedText(content: unknown): string {
 }
 
 /** The lines of a page that the chosen layout does not carry. */
-function leftOutLines(page: Page, content: unknown): string[] {
+function leftOutLines(page: Page, content: unknown, extra: string[] = []): string[] {
   // Compared without case: a label style may set capitals, and the words are still on the page.
   const carried = carriedText(content).replace(/\s+/g, ' ').toLowerCase();
-  return givenLines(page).filter((line) => !carried.includes(line.replace(/\s+/g, ' ').toLowerCase()));
+  return [...givenLines(page), ...extra].filter((line) => !carried.includes(line.replace(/\s+/g, ' ').toLowerCase()));
 }
 
 const initials = (name: string): string => name.split(/\s+/).map((w) => w[0] ?? '').join('').slice(0, 3).toUpperCase();
@@ -198,7 +198,7 @@ export function avoidRepeat<T extends { layout: string }>(plans: T[], previous: 
  * Fills the first candidate that fits and keeps every line the page gives. A candidate that fits but leaves a line out is used
  * only when no candidate keeps them all. Returns the reasons when none fits.
  */
-function fillFirst(plans: Plan[], theme: string, size: SizeKey, page: Page): { ok: FillOk; content: Content } | { errors: string[] } {
+function fillFirst(plans: Plan[], theme: string, size: SizeKey, page: Page, extra: string[]): { ok: FillOk; content: Content } | { errors: string[] } {
   const errors: string[] = [];
   let fallback: { ok: FillOk; content: Content } | undefined;
   for (const plan of plans) {
@@ -207,7 +207,7 @@ function fillFirst(plans: Plan[], theme: string, size: SizeKey, page: Page): { o
       errors.push(`${plan.layout}: ${res.errors.join(' ')}`);
       continue;
     }
-    if (leftOutLines(page, plan.content).length === 0) return { ok: res, content: plan.content };
+    if (leftOutLines(page, plan.content, extra).length === 0) return { ok: res, content: plan.content };
     fallback ??= { ok: res, content: plan.content };
   }
   return fallback ?? { errors };
@@ -250,7 +250,8 @@ export async function codesignSlides(doc: DocumentModel, pictures: Map<string, P
     const { page, i, continued } = part;
     const picture = page.blocks.map((b) => (b.type === 'image' ? ids.get(b.path) : undefined)).find(Boolean);
     const plans = avoidRepeat(poster ? posterPlans(doc, page) : slidePlans(page, continued ? i + 1 : i, doc.title, picture), previousLayout);
-    const filled = fillFirst(plans, theme, size, page);
+    // A flyer's title is its document title: it must be carried too, so a layout that drops it is not chosen.
+    const filled = fillFirst(plans, theme, size, page, poster ? [doc.title] : []);
     if (!('ok' in filled)) return { ok: false, errors: [`page ${i + 1} would not fit any layout. ${filled.errors.join(' ')}`] };
     const res = filled.ok;
     const content = filled.content;
@@ -258,7 +259,7 @@ export async function codesignSlides(doc: DocumentModel, pictures: Map<string, P
     if (res.layout !== plans[0]!.layout) notes.push(`Page ${i + 1} is drawn as ${res.layout}: the first choice did not fit its words.`);
     if (picture && !res.layout.startsWith('slide-picture') && !res.layout.startsWith('poster-picture')) notes.push(`Picture on page ${i + 1} is not on the page: the layout has no place for it.`);
     // Every line the person gave is on the page or named here: a line the layout cannot hold is left out in plain words.
-    const left = leftOutLines(page, content);
+    const left = leftOutLines(page, content, poster ? [doc.title] : []);
     if (left.length) notes.push(`Left out of page ${i + 1}: ${left.map((line) => `"${line}"`).join(', ')}. The layout has no room for ${left.length === 1 ? 'it' : 'them'}; shorten ${left.length === 1 ? 'it' : 'them'} or move ${left.length === 1 ? 'it' : 'them'} to another page.`);
     for (const t of res.tokens) tokens.set(t.name, t);
     boards.push({ id: `board-${n + 1}`, name: continued ? `${page.title || `Page ${i + 1}`} (continued)` : page.title || `Page ${i + 1}`, page: 'page-1', kind: res.kind, x, y: 0, w: res.w, h: res.h, root: res.root, fluid: res.fluid, notes: page.notes });

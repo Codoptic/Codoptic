@@ -128,14 +128,14 @@ describe('speaker notes and pictures on Codesign pages', () => {
 
 /** Every line of words the person gave, from the page titles and blocks. */
 function wordsGiven(doc: DocumentModel): string[] {
-  return (doc.pages ?? []).flatMap((p) => [p.title ?? '', ...p.blocks.flatMap((b): string[] => {
+  return [doc.title, ...(doc.pages ?? []).flatMap((p) => [p.title ?? '', ...p.blocks.flatMap((b): string[] => {
     if (b.type === 'text' || b.type === 'heading') return [b.text];
     if (b.type === 'bullets') return b.items;
     if (b.type === 'quote') return [b.text, b.by ?? ''];
     if (b.type === 'stat') return [b.value, b.label];
     if (b.type === 'table') return [...b.header, ...b.rows.flat()];
     return [];
-  })]).filter(Boolean);
+  })])].filter(Boolean);
 }
 
 describe('no word the person gave is lost', () => {
