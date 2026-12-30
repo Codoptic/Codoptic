@@ -59,6 +59,12 @@ export class LocalRunner {
   private busy = 0;
   private cancelIdle: (() => void) | null = null;
   private queue: Promise<unknown> = Promise.resolve();
+  /** A stop that is running: a new ask waits for it, so it never gets the address of a program that is ending. */
+  private stopping: Promise<void> | null = null;
+  /** A start that is running: a second ask shares it, so it never gets an address before the program answers. */
+  private starting: Promise<{ url: string; token: string }> | null = null;
+  /** Asks made and not yet answered. An idle check does not stop the program while any is waiting. */
+  private asks = 0;
 
   constructor(private readonly deps: RunnerDeps) {}
 
@@ -68,9 +74,11 @@ export class LocalRunner {
 
   /** Starts the program if needed and holds it until done() is called. One ask at a time. */
   acquire(): Promise<Lease> {
+    this.asks += 1;
     const next = this.queue.then(() => this.startNow());
     this.queue = next.catch(() => undefined);
     return next.then(({ url, token }) => {
+      this.asks -= 1;
       this.busy += 1;
       let finished = false;
       return {
@@ -83,6 +91,9 @@ export class LocalRunner {
           this.lastUsed = this.deps.now();
         },
       };
+    }, (error: unknown) => {
+      this.asks -= 1;
+      throw error;
     });
   }
 
@@ -93,9 +104,16 @@ export class LocalRunner {
     return lease.url;
   }
 
-  private async startNow(): Promise<{ url: string; token: string }> {
+  private startNow(): Promise<{ url: string; token: string }> {
     this.lastUsed = this.deps.now();
-    if (this.child && this.url && this.token) return { url: this.url, token: this.token };
+    if (this.stopping) return this.stopping.then(() => this.startNow());
+    if (this.starting) return this.starting;
+    if (this.child && this.url && this.token && this.state === 'running') return Promise.resolve({ url: this.url, token: this.token });
+    this.starting = this.launch().finally(() => { this.starting = null; });
+    return this.starting;
+  }
+
+  private async launch(): Promise<{ url: string; token: string }> {
     const modelPath = this.deps.modelPath();
     if (!modelPath) throw new Error('The picture model is not set up yet. Set it up under Pictures in Settings.');
     this.state = 'starting';
@@ -121,7 +139,9 @@ export class LocalRunner {
     for (let attempt = 0; attempt < START_TRIES; attempt += 1) {
       if (couldNotStart) throw new Error(MISSING_PROGRAM);
       if (this.child !== child) throw new Error('The picture program stopped while it was starting.');
-      if (await this.deps.health(url, token)) {
+      const healthy = await this.deps.health(url, token);
+      if (this.child !== child) throw new Error(couldNotStart ? MISSING_PROGRAM : 'The picture program stopped while it was starting.');
+      if (healthy) {
         this.state = 'running';
         this.cancelIdle = this.deps.schedule(() => this.checkIdle(), 60_000);
         return { url, token };
@@ -133,7 +153,7 @@ export class LocalRunner {
   }
 
   private checkIdle(): void {
-    if (this.state !== 'running' || this.busy > 0) return;
+    if (this.state !== 'running' || this.busy > 0 || this.asks > 0) return;
     if (this.deps.now() - this.lastUsed >= this.deps.idleMinutes * 60_000) void this.stop();
   }
 
@@ -147,7 +167,14 @@ export class LocalRunner {
   }
 
   /** Stops the program: a polite stop first, then a forced one. Resolves only once the process has gone. */
-  async stop(): Promise<void> {
+  stop(): Promise<void> {
+    if (this.stopping) return this.stopping;
+    if (!this.child) return Promise.resolve();
+    this.stopping = this.stopNow().finally(() => { this.stopping = null; });
+    return this.stopping;
+  }
+
+  private async stopNow(): Promise<void> {
     const child = this.child;
     if (!child) return;
     this.state = 'stopping';

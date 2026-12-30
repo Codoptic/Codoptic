@@ -8,7 +8,7 @@ import { LocalRunner, type RunnerChild, type RunnerDeps } from '../localRunner';
 class FakeChild implements RunnerChild {
   exited = false;
   kills: string[] = [];
-  private cbs: Array<(code: number | null) => void> = [];
+  private cbs: Record<'exit' | 'error', Array<(arg: unknown) => void>> = { exit: [], error: [] };
   constructor(private readonly exitsOnTerm = true, private readonly deaf = false) {}
   kill(signal: NodeJS.Signals = 'SIGTERM'): boolean {
     this.kills.push(signal);
@@ -16,11 +16,11 @@ class FakeChild implements RunnerChild {
     if (signal === 'SIGKILL' || (signal === 'SIGTERM' && this.exitsOnTerm)) this.exit(signal === 'SIGKILL' ? null : 0);
     return true;
   }
-  on(_event: 'exit' | 'error', cb: (arg: never) => void): void { this.cbs.push(cb as unknown as (code: number | null) => void); }
+  on(event: 'exit' | 'error', cb: (arg: never) => void): void { this.cbs[event].push(cb as (arg: unknown) => void); }
   exit(code: number | null): void {
     if (this.exited) return;
     this.exited = true;
-    for (const cb of this.cbs) cb(code);
+    for (const cb of this.cbs.exit) cb(code);
   }
 }
 
@@ -49,6 +49,7 @@ function harness(opts: { healthAfter?: number; exitsOnTerm?: boolean; noModel?: 
     schedule: (fn) => { tick = fn; return () => { tick = null; }; },
   };
   return {
+    deps,
     runner: new LocalRunner(deps),
     children,
     spawned,
@@ -159,5 +160,66 @@ describe('the local picture runner', () => {
     await h.runner.stop();
     expect(h.children[0]!.kills).toEqual(['SIGTERM', 'SIGKILL']);
     expect(h.runner.status().state).toBe('stopped');
+  });
+});
+
+describe('the races between asks, stops and idle checks', () => {
+  it('a new ask made while a stop is running waits for the stop, then starts a fresh program', async () => {
+    const h = harness();
+    const first = await h.runner.acquire();
+    first.done();
+    const stopping = h.runner.stop();
+    const second = h.runner.acquire();
+    await stopping;
+    const lease = await second;
+    expect(h.children[0]!.exited).toBe(true);
+    expect(h.spawned).toHaveLength(2);
+    expect(lease.token).toBe('token-2');
+    lease.done();
+  });
+
+  it('an idle check does not stop the program while an ask is waiting for it', async () => {
+    const h = harness();
+    (await h.runner.acquire()).done();
+    h.advance(11 * 60_000);
+    const waiting = h.runner.acquire();
+    h.tick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(h.children[0]!.exited).toBe(false);
+    (await waiting).done();
+  });
+
+  it('a stop during the start ends that start, and the next ask starts fresh', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const h = harness();
+    const runner = new LocalRunner({ ...(h as unknown as { deps: RunnerDeps }).deps, health: async () => { await gate; return true; } });
+    const first = runner.acquire().then(() => 'started', (error: Error) => error.message);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await runner.stop();
+    release();
+    expect(await first).toContain('stopped while it was starting');
+    const lease = await runner.acquire();
+    expect(lease.token).toBe('token-2');
+    lease.done();
+  });
+
+  it('two asks made while the program is starting share that one start, and neither gets an address before it answers', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const h = harness();
+    const runner = new LocalRunner({ ...h.deps, health: async () => { await gate; return true; } });
+    const first = runner.acquire();
+    const second = runner.acquire();
+    let answered = false;
+    void second.then(() => { answered = true; });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(answered).toBe(false);
+    release();
+    const [a, b] = await Promise.all([first, second]);
+    expect(h.spawned).toHaveLength(1);
+    expect(a.token).toBe(b.token);
+    a.done();
+    b.done();
   });
 });
