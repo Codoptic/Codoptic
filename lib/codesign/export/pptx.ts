@@ -86,6 +86,19 @@ export async function exportPptx(design: Design, boardIds: string[], options: Pp
 
 type Box = BoardBoxes['boxes'][string];
 
+/** The words inside an element, in order. A box set to keep its line breaks keeps each line on its own line. */
+function textLinesOf(el: DesignElement): string {
+  if (el.style['white-space'] !== 'pre-line') return directTextOf(el);
+  return el.children
+    .filter((c): c is { text: string } => !isElement(c))
+    .map((c) => c.text)
+    .join('\n')
+    .split('\n')
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
 /** The words inside an element, in order. */
 function wordsOf(el: DesignElement): string {
   return el.children.map((c) => (isElement(c) ? wordsOf(c) : c.text)).join('');
@@ -179,7 +192,7 @@ async function placeElement(a: PlaceArgs): Promise<void> {
   const el = visit.el;
   const pos = { x: box.x / PX_PER_INCH, y: box.y / PX_PER_INCH, w: box.w / PX_PER_INCH, h: box.h / PX_PER_INCH };
   const fill = solidFill(el, a.design);
-  const text = directTextOf(el);
+  const text = textLinesOf(el);
   const mixed = text.length > 0 && el.children.some((c) => isElement(c) && hasWords(c));
 
   if (el.tag === 'svg') return pictureOf(a, 'an svg drawing, kept as a picture');

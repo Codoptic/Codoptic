@@ -91,6 +91,8 @@ export function words(id: string, role: Role, value: string, theme: Theme, scale
   const rs = roleAt(scale, role, step);
   const tag = (o.tag as ElementTag | undefined) ?? ROLE_TAG[role];
   const style = textStyle(theme, rs, o);
+  // Each line of a value that has line breaks stays on its own line; the words are not joined.
+  if (value.includes('\n')) style['white-space'] = 'pre-line';
   // A headline keeps its last two words together, so a line never ends on one word alone. Only the space between them changes.
   const tied = role === 'hero' ? value.replace(/ (\S+)$/, '\u00a0$1') : value;
   // Display roles are drawn tighter than the font's own height. Padding keeps each box as tall as its glyphs, so nothing reads as cut off.

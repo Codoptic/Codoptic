@@ -79,6 +79,23 @@ const initials = (name: string): string => name.split(/\s+/).map((w) => w[0] ?? 
 /** The longest title a slide layout takes, in characters (the shortest title field among the slide layouts is 58). */
 const TITLE_MAX = 50;
 
+const CURRENCY = /[$£€]/;
+const MONEY_WORDS = /cost|budget|spend|price|fee|paid|total|amount|pay|rate|[$£€]/i;
+
+/** The first currency sign the document writes, so a chart of money can use it. Nothing is assumed when the document has none. */
+export function currencyOf(pages: Page[]): string | undefined {
+  for (const page of pages) for (const line of givenLines(page)) {
+    const hit = CURRENCY.exec(line);
+    if (hit) return hit[0];
+  }
+  return undefined;
+}
+
+/** A chart is money when its series or its page says so: a cost, a budget, a spend, or a sign. */
+function isMoney(chart: Extract<Block, { type: 'chart' }>, page: Page): boolean {
+  return MONEY_WORDS.test(`${chart.series[0]?.name ?? ''} ${page.title ?? ''} ${chart.title ?? ''}`);
+}
+
 /** The title, or its first words within TITLE_MAX characters. */
 export function fitTitle(title: string): string {
   if (title.length <= TITLE_MAX) return title;
@@ -92,7 +109,7 @@ export function fitTitle(title: string): string {
 }
 
 /** Candidate layouts for one slide, most wanted first. The first one that fills with the page's words is used. */
-function slidePlans(page: Page, index: number, deckTitle: string, picture?: string): Plan[] {
+function slidePlans(page: Page, index: number, deckTitle: string, picture?: string, currency?: string): Plan[] {
   const blocks = page.blocks;
   const fullTitle = page.title || deckTitle;
   // A title longer than a layout takes is cut at a word, and the whole title stays on the page as its first words.
@@ -105,18 +122,20 @@ function slidePlans(page: Page, index: number, deckTitle: string, picture?: stri
   if (small && small.series[0] && small.categories.length < 3) words.push(...small.categories.map((c, i) => `${c}: ${small.series[0]!.values[i] ?? ''}`));
   const table = first(blocks, 'table');
   const chart = first(blocks, 'chart');
+  // A chart of money keeps the document's currency sign, so its values read as the table's do ($7,200).
+  const unit = chart && isMoney(chart, page) ? currency : undefined;
   const stat = first(blocks, 'stat');
   const quote = first(blocks, 'quote');
   const plans: Plan[] = [];
   if (index === 0) plans.push({ layout: 'slide-cover-centre', content: { title: page.title || deckTitle, subtitle: words[0] ?? '', meta: words[1] ?? '' } });
   if (table) plans.push({ layout: 'slide-table', content: { title, table: { columns: table.header, rows: table.rows.map((r) => r.map(String)) }, source: words.at(-1) ?? '' } });
-  if (chart && chart.series[0] && chart.categories.length >= 3) plans.push({ layout: 'slide-chart-hero', content: { title, chart: { kind: chart.kind === 'line' ? 'line' : chart.kind === 'pie' ? 'donut' : 'bars', labels: chart.categories, values: chart.series[0].values }, takeaway: words[0] ?? title, source: '' } });
+  if (chart && chart.series[0] && chart.categories.length >= 3) plans.push({ layout: 'slide-chart-hero', content: { title, chart: { kind: chart.kind === 'line' ? 'line' : chart.kind === 'pie' ? 'donut' : 'bars', labels: chart.categories, values: chart.series[0].values, unit }, takeaway: words[0] ?? title, source: '' } });
   if (stat) plans.push({ layout: 'slide-dark-metric', content: { figure: { value: stat.value, label: stat.label }, takeaway: words[0] ?? '' } });
   if (quote?.by) plans.push({ layout: 'slide-quote-initials', content: { quote: quote.text, initials: initials(quote.by), name: quote.by, role: '' } });
   if (list) plans.push({ layout: 'slide-agenda-rows', content: { title, items: list.items } });
-  if (picture) plans.push({ layout: 'slide-picture-band', content: { picture: { asset: picture, alt: title }, kicker: '', title, lead: words.join(' ') } });
-  plans.push({ layout: 'slide-colour-edge', content: { kicker: '', title, lead: words.join(' '), meta: '' } });
-  plans.push({ layout: 'slide-section', content: { index: String(index + 1), title, lead: words.join(' ') } });
+  if (picture) plans.push({ layout: 'slide-picture-band', content: { picture: { asset: picture, alt: title }, kicker: '', title, lead: words.join('\n') } });
+  plans.push({ layout: 'slide-colour-edge', content: { kicker: '', title, lead: words.join('\n'), meta: '' } });
+  plans.push({ layout: 'slide-section', content: { index: String(index + 1), title, lead: words.join('\n') } });
   return plans;
 }
 
@@ -266,11 +285,12 @@ export async function codesignSlides(doc: DocumentModel, pictures: Map<string, P
   let x = 0;
   // A page with a picture and other content becomes two boards: the picture with its words, then the rest, so the picture is shown.
   const parts = poster ? pages.map((page, i) => ({ page, i, continued: false })) : pages.flatMap((page, i) => splitPage(page, i));
+  const currency = currencyOf(pages);
   let previousLayout: string | undefined;
   for (const [n, part] of parts.entries()) {
     const { page, i, continued } = part;
     const picture = page.blocks.map((b) => (b.type === 'image' ? ids.get(b.path) : undefined)).find(Boolean);
-    const plans = avoidRepeat(poster ? posterPlans(doc, page) : slidePlans(page, continued ? i + 1 : i, doc.title, picture), previousLayout);
+    const plans = avoidRepeat(poster ? posterPlans(doc, page) : slidePlans(page, continued ? i + 1 : i, doc.title, picture, currency), previousLayout);
     // A flyer's title is its document title: it must be carried too, so a layout that drops it is not chosen.
     const filled = fillFirst(plans, theme, size, page, poster ? [doc.title] : []);
     if (!('ok' in filled)) return { ok: false, errors: [`page ${i + 1} would not fit any layout. ${filled.errors.join(' ')}`] };
