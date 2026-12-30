@@ -24,11 +24,13 @@ const REFUSED = new Set(['EPERM', 'EACCES']);
 export interface ApplyHooks {
   now?: number;
   /** Called after each step is written as done. Tests use it to stop in the middle. */
-  afterStep?: (done: number) => void;
+  afterStep?: (done: number) => void | Promise<void>;
   /** Called between the new name appearing and the old one going. Tests use it to stop in the middle of one step. */
-  afterLink?: (index: number) => void;
+  afterLink?: (index: number) => void | Promise<void>;
   /** Tests: make every move by copying, as a volume that does not allow links would. */
   copyOnly?: boolean;
+  /** Checked before each step: a keep-tidy rule stopped during its run leaves the rest where they are. */
+  stillWanted?: () => boolean | Promise<boolean>;
   /** Tests: called after the copy is made and before its bytes are compared with the original. */
   beforeCompare?: (index: number, dst: string) => Promise<void> | void;
 }
@@ -145,6 +147,10 @@ async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks:
   const movedTo = new Map(plan.moves.map((item) => [item.from, item.toAbsolute ?? path.join(plan.root, item.to)] as const));
   for (const [index, move] of stepsOf(plan).entries()) {
     if (finished.has(index)) continue;
+    if (hooks.stillWanted && !(await hooks.stillWanted())) {
+      await appendEntry(runId, { t: 'skip', i: index, name: move.from, why: 'Stopped during the run, so left as it is.' });
+      continue;
+    }
     const src = path.join(plan.root, move.from);
     let toAbs = move.toAbsolute;
     let toRel = move.to;
@@ -195,7 +201,7 @@ async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks:
         await appendEntry(runId, { t: 'skip', i: index, name: move.from, why: undone ? 'The copy did not match the file, so the original was kept.' : 'The copy did not match the file, and Tic could not take the copy back. Check the new file and delete it if it is not wanted.' });
         continue;
       }
-      hooks.afterLink?.(index);
+      await hooks.afterLink?.(index);
       try {
         await unlink(src);
       } catch (error) {
@@ -207,7 +213,7 @@ async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks:
     }
     await appendEntry(runId, { t: 'done', i: index, ...(stamp ? { size: stamp.size, mtimeMs: stamp.mtimeMs } : {}) });
     moved += 1;
-    hooks.afterStep?.(moved);
+    await hooks.afterStep?.(moved);
   }
   return { moved, trashFellBack };
 }

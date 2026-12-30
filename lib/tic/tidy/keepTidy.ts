@@ -6,7 +6,8 @@
 import { createHash } from 'node:crypto';
 import { readFile, rename, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { applyPlan } from './apply';
+import { inTurn } from '../store';
+import { applyPlan, type ApplyHooks } from './apply';
 import { savePlan, tidyDir } from './journal';
 import { planFolder } from './planFolder';
 import { guardFolder, scanFolder } from './scan';
@@ -35,19 +36,39 @@ export function digestOf(root: string, leaveOut: string[]): string {
   return createHash('sha256').update(JSON.stringify({ root: path.resolve(root), leaveOut: [...leaveOut].sort(), depth: 0 })).digest('hex');
 }
 
+/** Every read-change-write of the rules goes through this, one at a time. */
+const LOCK_KEY = 'tidy.keep-tidy.rules';
+const locked = <T>(work: () => Promise<T>): Promise<T> => inTurn(LOCK_KEY, work);
+
+/** The rules as saved. A missing file is no rules; a file that cannot be read is an error, never an empty list. */
 export async function readRules(): Promise<KeepTidyRule[]> {
+  let text: string;
   try {
-    return JSON.parse(await readFile(rulesFile(), 'utf8')) as KeepTidyRule[];
+    text = await readFile(rulesFile(), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw new Error('The keep-tidy rules cannot be read, so nothing was changed. Check the file in Tic’s folder.');
+  }
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (!Array.isArray(parsed)) throw new Error('not a list');
+    return parsed as KeepTidyRule[];
   } catch {
-    return [];
+    throw new Error('The keep-tidy rules file is damaged, so nothing was changed. It is kept as it is for you to check.');
   }
 }
 
 async function writeRules(rules: KeepTidyRule[]): Promise<void> {
   await mkdir(path.dirname(rulesFile()), { recursive: true });
-  const temp = `${rulesFile()}.tmp`;
+  const temp = `${rulesFile()}.${process.pid}.tmp`;
   await writeFile(temp, JSON.stringify(rules));
   await rename(temp, rulesFile());
+}
+
+/** Whether a rule is still on, read fresh: a Stop given during a run is seen before the next step. */
+async function stillOn(id: string): Promise<boolean> {
+  const rule = (await readRules()).find((item) => item.id === id);
+  return rule !== undefined && rule.stopped !== true;
 }
 
 /** Starts a rule after the yes. The folder is checked by the same guards as a tidy-up. */
@@ -64,20 +85,21 @@ export async function createKeepTidy(folder: string, leaveOut: string[], home: s
     digest: digestOf(folder, leaveOut),
     createdAt: now,
   };
-  await writeRules([...(await readRules()), rule]);
+  await locked(async () => writeRules([...(await readRules()), rule]));
   return rule;
 }
 
 export async function stopKeepTidy(id: string): Promise<boolean> {
-  const rules = await readRules();
-  const target = rules.find((item) => item.id === id);
-  if (!target) return false;
-  await writeRules(rules.map((item) => (item.id === id ? { ...item, stopped: true } : item)));
-  return true;
+  return locked(async () => {
+    const rules = await readRules();
+    if (!rules.some((item) => item.id === id)) return false;
+    await writeRules(rules.map((item) => (item.id === id ? { ...item, stopped: true } : item)));
+    return true;
+  });
 }
 
 /** One run of a rule: sorts the new files in its folder, or reports that there were none. Refuses when the rule no longer matches. */
-export async function runKeepTidy(rule: KeepTidyRule, home: string, now: number): Promise<{ text: string; runId?: string }> {
+export async function runKeepTidy(rule: KeepTidyRule, home: string, now: number, hooks: ApplyHooks = {}): Promise<{ text: string; runId?: string }> {
   if (rule.stopped) return { text: `Keep-tidy for ${path.basename(rule.root)} is stopped.` };
   if (digestOf(rule.root, rule.leaveOut) !== rule.digest) return { text: `The rule for ${path.basename(rule.root)} no longer matches what was approved, so say yes again to keep it.` };
   const { plan } = await planFolder(rule.root, { now, home, hash: true, leaveOut: rule.leaveOut, ignore: rule.baseline, onlyFiles: true });
@@ -90,22 +112,30 @@ export async function runKeepTidy(rule: KeepTidyRule, home: string, now: number)
   if (!all.every((move) => inside(move.from) && inside(move.to))) return { text: 'A step would leave the folder, so nothing was moved.' };
   if (all.length === 0) return { text: `Nothing new to tidy in ${path.basename(rule.root)}.` };
   await savePlan(plan);
-  const report = await applyPlan(plan.id, { now });
+  // Looked at again before each file: a Stop given during the run is not lost.
+  const report = await applyPlan(plan.id, { now, ...hooks, stillWanted: async () => (await stillOn(rule.id)) && ((await hooks.stillWanted?.()) !== false) });
   return { text: `Tidied ${report.moved} new files in ${path.basename(rule.root)}. Reply Put it back to undo.`, runId: report.runId };
 }
 
-/** Runs every live rule that is due. Returns only the runs that moved something, one line each. */
-export async function runKeepTidyDue(home: string, now: number): Promise<string[]> {
-  const rules = await readRules();
+/**
+ * Runs every live rule that is due. Returns only the runs that moved something, one line each. The rules are read and
+ * written under the lock, one change at a time; the run itself is not held under it, so a Stop or a new rule is never
+ * overwritten by the time stamps written afterwards.
+ */
+export async function runKeepTidyDue(home: string, now: number, hooks: ApplyHooks = {}): Promise<string[]> {
+  const due = await locked(async () => (await readRules()).filter((rule) => !rule.stopped && (rule.lastRunAt === undefined || now - rule.lastRunAt >= KEEP_TIDY_EVERY_MS)));
   const lines: string[] = [];
-  for (const rule of rules) {
-    if (rule.stopped) continue;
-    if (rule.lastRunAt !== undefined && now - rule.lastRunAt < KEEP_TIDY_EVERY_MS) continue;
-    const result = await runKeepTidy(rule, home, now);
+  for (const rule of due) {
+    const result = await runKeepTidy(rule, home, now, hooks);
     if (result.runId) lines.push(result.text);
-    rule.lastRunAt = now;
+    await locked(async () => {
+      const rules = await readRules();
+      const current = rules.find((item) => item.id === rule.id);
+      if (!current) return;
+      current.lastRunAt = now;
+      await writeRules(rules);
+    });
   }
-  await writeRules(rules);
   return lines;
 }
 
@@ -119,7 +149,14 @@ export interface KeepTidyGate {
 export async function keepTidyPass(home: string, now: number, gate: KeepTidyGate, report: (line: string) => Promise<void>): Promise<number> {
   if (await gate.paused()) return 0;
   if (await gate.quiet()) return 0;
-  const lines = await runKeepTidyDue(home, now);
+  let lines: string[];
+  try {
+    lines = await runKeepTidyDue(home, now);
+  } catch (error) {
+    // Unreadable rules are never replaced: nothing runs, and the person is told once per pass.
+    await report((error as Error).message);
+    return 0;
+  }
   for (const line of lines) await report(line);
   return lines.length;
 }
