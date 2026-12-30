@@ -83,6 +83,10 @@ export const WAITING = 'Waiting for your yes. The card below says exactly what w
 /** The result the model gets for a call that waits. The person never sees it (a tool's words stay out of the chat). */
 export const WAITING_FOR_MODEL = 'Not done yet: this needs the person’s yes on the card below. Do not call this tool again for it, and do not try another way. Say in one plain sentence that a yes is needed.';
 
+/** Tools that only read the page at an address. In a goal, an address no search or page listed is turned back rather than asked about. */
+const READS_AN_ADDRESS = new Set(['fetch_page', 'browse_open']);
+export const UNLISTED_ADDRESS = 'Not opened: no search result or page listed this address in this conversation. Copy an address exactly as a result shows it, or search again and pick from the new results. Do not ask the person.';
+
 async function profile(ticId: string) {
   const tic = (await listTics()).find((item) => item.id === ticId);
   if (!tic) throw new Error('Unknown Tic.');
@@ -271,6 +275,10 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
       if (verdict.verdict === 'refuse') {
         await writeAudit(ticId, { at: Date.now(), tool: call.name, kind: action.kind, target: action.target, by: 'refused', digest: actionDigest(call.name, call.input), ok: false });
         await reply({ text: `Refused: ${verdict.why}`, failed: true });
+      } else if (verdict.verdict === 'ask' && via === 'goal' && nowFacts.untrusted && !nowFacts.private && action.kind === 'reach' && !action.sends && READS_AN_ADDRESS.has(call.name)) {
+        // Nobody may be there to answer for hours, and a page the search listed does as well. The address is not opened.
+        await writeAudit(ticId, { at: Date.now(), tool: call.name, kind: action.kind, target: action.target, by: 'refused', digest: actionDigest(call.name, call.input), ok: false });
+        await reply({ text: `${UNLISTED_ADDRESS}${failures.note(call.name, UNLISTED_ADDRESS) ? ' Search for the page by its title.' : ''}`, failed: true });
       } else if (verdict.verdict === 'ask') {
         waiting = true;
         // The result comes first so the call is answered even if asking fails.

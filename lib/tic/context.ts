@@ -55,7 +55,11 @@ export function factsOf(entries: readonly Entry[]): ThreadFacts & { knownAddress
   // Only what a tool listed, never the model's own words or a note that repeats them.
   const offered = new Set<string>();
   for (const entry of entries) {
-    for (const address of entry.addresses ?? []) offered.add(asAddress(address));
+    for (const address of entry.addresses ?? []) {
+      offered.add(asAddress(address));
+      // A listed address with its query or fragment cut off is still a listed one: cutting puts no words into it.
+      offered.add(asAddress(address.replace(/[?#].*$/s, '')));
+    }
     if (entry.role === 'you' && !entry.untrusted) for (const address of entry.text.match(ADDRESS) ?? []) known.add(address);
     // A link a page or a mail offered is not one the person chose.
     if (!untrusted) for (const address of entry.addresses ?? []) known.add(address);
