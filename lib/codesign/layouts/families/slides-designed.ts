@@ -9,13 +9,16 @@ import type { ChartData, Layout } from '../types';
 import { icon, sparkline } from '../parts';
 import { fitSize } from '../parts-posters';
 import { bar, body, defineLayout, root } from './common';
-import { BODY_LINE, bodyHeight, bodySize, displayHeight, displaySize, linesOf } from './slide-fit';
+import { BODY_LINE, bodyHeight, bodySize, charEm, DISPLAY_PAD, displayHeight, displaySize, figureSize, linesOf, TALL_LINE } from './slide-fit';
 import type { DesignElement } from '../../types';
 
 const sizes = ['slide'] as const;
 const M = 64;
 /** Room kept free under each measured stack, so a line that wraps once more than estimated still stays on the slide. */
 const SLACK = 16;
+/** The gap between the kicker, title and grid of a wall of facts, and the padding inside each fact tile. */
+const WALL_GAP = 40;
+const TILE_PAD = 20;
 
 /** A container that closes up when all of its children are missing. */
 function region(id: string, style: Record<string, string>, children: Array<DesignElement | undefined | false | null>): DesignElement | undefined {
@@ -428,12 +431,25 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
     build(c) {
       // Four facts take the heading role. Five or six share the same height in two rows, so each value takes the lead role and
       // stays inside its tile in every theme, rather than rising over the tile's edge.
-      const many = ((c.content['facts'] as unknown[] | undefined)?.length ?? 0) >= 5;
-      const cells = c.figures('facts', { role: many ? 'lead' : 'heading', labelRole: 'small', colour: colour('ink'), labelColour: colour('muted') });
-      const n = cells.length;
+      const facts = (c.content['facts'] as Array<{ value: string; label: string }> | undefined) ?? [];
+      const many = facts.length >= 5;
+      const n = facts.length;
       const columns = n === 4 ? 2 : 3;
+      const rows = Math.ceil(n / columns);
+      // The value of each fact is fitted to its tile, with the faces' real line (the tallest is 1.32 em), so a tall title or a
+      // two-line label cannot push a value out of its tile. Four facts keep the heading size, which already fits.
+      const W = c.size.w - 2 * c.size.margin;
+      const titleH = linesOf(String(c.content['title'] ?? ''), c.scale.heading.size, W, charEm(c.theme.fonts.display)) * c.scale.heading.size * TALL_LINE + DISPLAY_PAD * c.scale.heading.size;
+      const kickerH = c.has('kicker') ? bodyHeight(String(c.content['kicker']), c.scale.label.size, W) : 0;
+      const wallH = c.size.h - 2 * c.size.margin - kickerH - titleH - 2 * WALL_GAP;
+      const tile = { w: (W - c.size.gutter * (columns - 1)) / columns - 2 * TILE_PAD, h: (wallH - c.size.gutter * (rows - 1)) / rows - 2 * TILE_PAD };
+      const fitted = many ? Math.min(...facts.map((f) => figureSize(f.value, f.label, c.scale.lead.size, tile, c.scale.small.size, 0.4 * c.scale.small.size))) : c.scale.lead.size;
+      const cells = c.figures('facts', {
+        role: many ? 'lead' : 'heading', labelRole: 'small', colour: colour('ink'), labelColour: colour('muted'),
+        ...(many && fitted < c.scale.lead.size ? { valueExtra: { 'font-size': px(fitted) } } : {}),
+      });
       const tiles = cells.map((f, i) => region(`fact-${i}`, {
-        background: colour('surface'), 'border-radius': px(c.theme.radius.lg), padding: px(20), 'box-sizing': 'border-box',
+        background: colour('surface'), 'border-radius': px(c.theme.radius.lg), padding: px(TILE_PAD), 'box-sizing': 'border-box',
         display: 'flex', 'flex-direction': 'column', 'justify-content': 'flex-end', 'min-height': '0', 'min-width': '0',
         ...(n === 5 && i === 4 ? { 'grid-column': 'span 2' } : {}),
       }, [f])).filter((t): t is DesignElement => Boolean(t));

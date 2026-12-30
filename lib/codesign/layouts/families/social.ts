@@ -189,6 +189,9 @@ export const SOCIAL_LAYOUTS: Layout[] = [
       const markSize = k === 'story' ? c.size.w * 0.3 : c.size.w * 0.22;
       const markBox = markSize * 1.42;
       const padBelow = k === 'story' ? c.size.h * 0.12 : c.size.h * 0.04;
+      // A portrait or square quote is lifted by one gutter, and its speaker keeps the same place: the quote's optical centre then
+      // stays near the middle whether its words make two lines or three in the face the theme draws.
+      const lift = k === 'story' ? 0 : c.size.gutter;
       const qsize = fitSize(q, inner, vert - markBox - padBelow - 130, k === 'story' ? 200 : 240, 1.42);
       // The quote and its speaker sit as one group at the optical centre: a little above the middle, so the eye lands on it.
       const mark = words('quote-mark', 'hero', '\u201c', c.theme, c.scale, 0, { colour: colour('accent'), extra: { 'font-size': px(markSize), 'line-height': '1.1' } });
@@ -196,7 +199,7 @@ export const SOCIAL_LAYOUTS: Layout[] = [
         mark,
         // The quote is lifted by the mark's height, so the quote itself stays at the optical centre.
         // A portrait or square quote keeps its speaker at the foot of the board; a story centres both under its mark.
-        body('words', [c.text('quote', 'quote', { extra: { 'font-size': px(qsize), 'line-height': '1.1' } }), by], { 'justify-content': k === 'story' ? 'center' : 'space-between', gap: px(c.size.gutter * 1.5), 'padding-bottom': px(padBelow) }),
+        body('words', [c.text('quote', 'quote', { extra: { 'font-size': px(qsize), 'line-height': '1.1' } }), by], { 'justify-content': k === 'story' ? 'center' : 'space-between', gap: px(c.size.gutter * 1.5), 'padding-bottom': px(padBelow - lift), 'margin-top': px(-lift) }),
       ], { justify: 'flex-start' });
     },
   }),
