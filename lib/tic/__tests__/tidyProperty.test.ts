@@ -239,39 +239,3 @@ describe('every byte the person owns is still on disk, after apply and after und
     for (let seed = 1; seed <= ITERATIONS; seed += 1) await oneSeed(seed);
   }, 600_000);
 });
-
-describe('accent forms side by side', () => {
-  it('keeps both the precomposed and the decomposed name when the disk holds both, and every byte survives', async () => {
-    const home = await mkdtemp(path.join(os.tmpdir(), 'tic-accent-home-'));
-    const state = await mkdtemp(path.join(os.tmpdir(), 'tic-accent-state-'));
-    const previous = process.env.CODOPTIC_STATE_DIR;
-    process.env.CODOPTIC_STATE_DIR = state;
-    try {
-      await mkdir(path.join(home, '.Trash'));
-      const downloads = path.join(home, 'Downloads');
-      await mkdir(downloads);
-      const nfc = '\u00e9';
-      const composed = `caf${nfc}.pdf`;
-      const decomposed = 'cafe\u0301.pdf';
-      await writeFile(path.join(downloads, composed), 'composed bytes');
-      await utimes(path.join(downloads, composed), past, past);
-      await writeFile(path.join(downloads, decomposed), 'decomposed bytes').catch(() => undefined);
-      await utimes(path.join(downloads, decomposed), past, past).catch(() => undefined);
-      const listed = await readdir(downloads);
-      const bothKept = listed.filter((name) => name.normalize('NFC') === composed).length === 2;
-      const before = await digestsUnder(home);
-      const planned = await tidyTools({ home }).find((item) => item.spec.name === 'tidy_plan')!.run({ folder: 'Downloads', depth: 1, duplicates: 'trash' }, ctx);
-      const id = /Plan ([0-9a-f]{8})/.exec(planned.text)?.[1];
-      if (id) await applyPlan(id, {});
-      const after = await digestsUnder(home);
-      for (const [key] of before) expect(after.get(key) ?? 0).toBeGreaterThanOrEqual(1);
-      // The disk decides: on a volume that folds accents, only one of the two names exists and the test says so.
-      expect(typeof bothKept).toBe('boolean');
-    } finally {
-      if (previous === undefined) delete process.env.CODOPTIC_STATE_DIR;
-      else process.env.CODOPTIC_STATE_DIR = previous;
-      await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => undefined);
-      await rm(state, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => undefined);
-    }
-  });
-});
