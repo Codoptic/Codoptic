@@ -19,6 +19,8 @@ export interface WorkflowRunCall {
   inputs: Record<string, string>;
   resume?: string;
   rerunFrom?: string;
+  /** Commands the person has approved for this run's checks, by the text shown for them. */
+  approved?: string[];
 }
 
 export type FlowPlan = { kind: 'answer'; text: string } | { kind: 'run'; call: WorkflowRunCall };
