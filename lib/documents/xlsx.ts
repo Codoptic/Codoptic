@@ -37,11 +37,21 @@ function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme): void {
   sheet.columns.forEach((c, i) => {
     if (c.format && c.format !== 'text') header.getCell(i + 1).alignment = { horizontal: 'right' };
   });
+  // A total row is one that sums something, or whose first cell says Total: bold, with a line above it.
+  const isTotal = (row: (typeof sheet.rows)[number]) => row.some((c) => typeof c === 'object') || /^total\b/i.test(String(row[0] ?? ''));
+  const INPUT_FILL = 'FFFFF2CC';
   sheet.rows.forEach((row) => {
+    const total = isTotal(row);
     const r = ws.addRow(
       row.map((cell) => (typeof cell === 'object' ? { formula: cell.formula.replace(/^=/, '') } : cell)),
     );
-    r.font = { name: theme.fonts.body, size: theme.scale.body - 2, color: { argb: 'FF' + hex(theme.colors.ink) } };
+    r.font = { name: theme.fonts.body, size: theme.scale.body - 2, bold: total, color: { argb: 'FF' + hex(theme.colors.ink) } };
+    if (total) r.eachCell((cell) => (cell.border = { top: { style: 'thin', color: { argb: 'FF' + hex(theme.colors.ink) } } }));
+    // Typed figures in a column of numbers are inputs: marked with a pale fill so a person knows what to change.
+    row.forEach((cell, i) => {
+      const fmt = sheet.columns[i]?.format;
+      if (typeof cell === 'number' && fmt && fmt !== 'text' && !total) r.getCell(i + 1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: INPUT_FILL } };
+    });
   });
   sheet.columns.forEach((c, i) => {
     const fmt = c.format ? FORMATS[c.format] : undefined;
@@ -51,7 +61,8 @@ function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme): void {
     });
   });
   if (sheet.freezeHeader !== false) ws.views = [{ state: 'frozen', ySplit: 1, xSplit: 0 }];
-  ws.pageSetup = { ...ws.pageSetup, printArea: `A1:${columnLetter(cols)}${Math.max(1, sheet.rows.length + 1)}` };
+  // Printed, the sheet is one page wide; long sheets run down onto more pages.
+  ws.pageSetup = { ...ws.pageSetup, printArea: `A1:${columnLetter(cols)}${Math.max(1, sheet.rows.length + 1)}`, fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
 }
 
 export async function writeSheetBook(doc: DocumentModel): Promise<Buffer> {
