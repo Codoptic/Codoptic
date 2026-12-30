@@ -4,6 +4,8 @@
  * the registry asks for approval before it runs. Every file it makes is recorded in the change ledger as a new file,
  * so undo removes it. The original is never changed.
  */
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ToolCall } from '@/lib/agent/providers';
 import { readAction, editAction } from '@/lib/documents/fileActions';
@@ -25,7 +27,9 @@ export async function runMakeDocumentCode(call: ToolCall, ctx: CodeAgentContext)
     if (!WRITTEN.has(path.extname(file.path).toLowerCase())) continue;
     const rel = path.relative(ctx.root, file.path).split(path.sep).join('/');
     if (!rel || rel.startsWith('..')) continue;
-    ctx.ledger.set(rel, { beforeContent: '', afterContent: '', deleted: false, existedBefore: false });
+    // A binary file has no text to keep: the record holds its hash, so undo removes it only while it is unchanged.
+    const sha256 = createHash('sha256').update(await readFile(file.path)).digest('hex');
+    ctx.ledger.set(rel, { beforeContent: '', afterContent: '', deleted: false, existedBefore: false, sha256 });
     await ctx.emitRuntime('file.created', { path: rel });
   }
   return { content: out.text };

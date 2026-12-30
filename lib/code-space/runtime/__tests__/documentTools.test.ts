@@ -9,7 +9,7 @@ function fakeContext(root: string) {
   const events: string[] = [];
   return {
     root,
-    ledger: new Map<string, { beforeContent: string; afterContent: string; deleted: boolean; existedBefore: boolean }>(),
+    ledger: new Map<string, { beforeContent: string; afterContent: string; deleted: boolean; existedBefore: boolean; sha256?: string }>(),
     emitRuntime: async (type: string, detail: { path: string }) => {
       events.push(`${type}:${detail.path}`);
     },
@@ -47,7 +47,8 @@ describe('Code Space document tools', () => {
     const out = await runMakeDocumentCode({ name: 'make_document', input: { action: 'create', name: 'Made here', document: { kind: 'report', title: 'Made here', theme: 'plain', pages: [{ title: 'One', blocks: [{ type: 'text', text: 'Invented text.' }] }] } } } as never, ctx as never);
     expect(out.isError).toBeFalsy();
     expect(out.content).toMatch(/Made Made here\.docx/);
-    expect(ctx.ledger.get('Made here.docx')).toEqual({ beforeContent: '', afterContent: '', deleted: false, existedBefore: false });
+    expect(ctx.ledger.get('Made here.docx')).toMatchObject({ beforeContent: '', afterContent: '', deleted: false, existedBefore: false });
+    expect(ctx.ledger.get('Made here.docx')?.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(ctx.events).toEqual(['file.created:Made here.docx']);
     expect((await readFile(path.join(root, 'Made here.docx'))).length).toBeGreaterThan(1000);
   });

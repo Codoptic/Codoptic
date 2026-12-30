@@ -1095,6 +1095,7 @@ async function runCode(
         afterContent: entry.afterContent,
         deleted: entry.deleted,
         existedBefore: entry.existedBefore,
+        ...(entry.sha256 ? { sha256: entry.sha256 } : {}),
       })),
     });
     await emitRuntime('plan.updated', { phase: 'awaiting_diff_confirmation' });
