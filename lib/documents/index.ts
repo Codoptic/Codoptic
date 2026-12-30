@@ -1,0 +1,97 @@
+/**
+ * The document engine: one entry point that validates a content model, runs the checks, and writes the file in the
+ * format its kind needs. The model is kept beside the file so a later change can rewrite one page from it.
+ */
+import { mkdir, readFile, writeFile, access } from 'node:fs/promises';
+import path from 'node:path';
+import { validateDocument, type DocumentModel } from './model';
+import { checkDocument, type CheckReport } from './check';
+import { loadDeckPictures, writeDeck } from './pptx';
+import { writeReport } from './docx';
+import { writeSheetBook } from './xlsx';
+import { loadPicture, type PictureInfo } from './image';
+
+export { validateDocument, type DocumentModel } from './model';
+export { checkDocument, type CheckReport, type Finding } from './check';
+export { THEMES, THEME_NAMES, type ThemeName } from './themes';
+
+export type FileKind = 'pptx' | 'docx' | 'xlsx';
+
+export const EXTENSION: Record<DocumentModel['kind'], FileKind> = { deck: 'pptx', report: 'docx', poster: 'pptx', sheet: 'xlsx' };
+export const MIME: Record<FileKind, string> = {
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+};
+
+/** Keeps the file name simple and safe: letters, digits, dashes, spaces; no path parts. */
+export function safeName(raw: string): string {
+  const base = path.basename(raw.replace(/\\/g, '/')).replace(/\.(pptx|docx|xlsx|pdf)$/i, '');
+  const cleaned = base.replace(/[^A-Za-z0-9 _-]+/g, '').trim().replace(/\s+/g, ' ').slice(0, 80);
+  return cleaned || 'Document';
+}
+
+/** A path that does not exist yet: Plan.pptx, then Plan (2).pptx and so on. Existing files are never overwritten. */
+export async function freshPath(folder: string, name: string, ext: string): Promise<string> {
+  for (let n = 1; n < 1000; n++) {
+    const file = path.join(folder, n === 1 ? `${name}.${ext}` : `${name} (${n}).${ext}`);
+    const taken = await access(file).then(() => true, () => false);
+    if (!taken) return file;
+  }
+  throw new Error('no free file name');
+}
+
+/** Writes the bytes of a validated document, with its picture data already loaded. */
+export async function encode(doc: DocumentModel, pictures: Map<string, PictureInfo>): Promise<{ kind: FileKind; bytes: Buffer }> {
+  if (doc.kind === 'sheet') return { kind: 'xlsx', bytes: await writeSheetBook(doc) };
+  if (doc.kind === 'report') return { kind: 'docx', bytes: await writeReport(doc, pictures) };
+  return { kind: 'pptx', bytes: await writeDeck(doc, pictures) };
+}
+
+export interface CreateResult {
+  ok: boolean;
+  errors?: string[];
+  path?: string;
+  kind?: FileKind;
+  report?: CheckReport;
+  /** Picture files that could not be used. They are left out and named here. */
+  pictureErrors?: string[];
+}
+
+/** Validate, check, write. A failed check still writes nothing: the agent gets the findings and fixes the model. */
+export async function createDocument(input: unknown, folder: string, name: string): Promise<CreateResult> {
+  const valid = validateDocument(input);
+  if (!valid.ok) return { ok: false, errors: valid.errors };
+  const doc = valid.document;
+  const report = checkDocument(doc);
+  if (!report.ok) return { ok: false, errors: report.findings.map((f) => `${f.where}: ${f.check}: ${f.detail}`), report };
+  const pictureErrors: string[] = [];
+  const pictures = new Map<string, PictureInfo>();
+  for (const page of doc.pages ?? [])
+    for (const block of page.blocks) {
+      if (block.type !== 'image' || pictures.has(block.path)) continue;
+      const loaded = await loadPicture(block.path);
+      if ('error' in loaded) pictureErrors.push(`${block.path}: ${loaded.error}`);
+      else pictures.set(block.path, loaded);
+    }
+  if (pictureErrors.length) return { ok: false, errors: pictureErrors, report };
+  const { kind, bytes } = await encode(doc, pictures);
+  await mkdir(folder, { recursive: true });
+  const file = await freshPath(folder, safeName(name), kind);
+  await writeFile(file, bytes, { flag: 'wx' });
+  await writeFile(`${file}.model.json`, JSON.stringify(doc, null, 2), { flag: 'wx' });
+  return { ok: true, path: file, kind, report, pictureErrors: [] };
+}
+
+/** Changes one page of a saved document. The other pages come from the saved model unchanged. */
+export async function changePage(filePath: string, pageNumber: number, replacement: unknown): Promise<CreateResult> {
+  const saved = JSON.parse(await readFile(`${filePath}.model.json`, 'utf8')) as DocumentModel;
+  if (!saved.pages || pageNumber < 1 || pageNumber > saved.pages.length) return { ok: false, errors: [`there is no page ${pageNumber}`] };
+  const next = structuredClone(saved);
+  next.pages![pageNumber - 1] = replacement as NonNullable<DocumentModel['pages']>[number];
+  const folder = path.dirname(filePath);
+  const name = path.basename(filePath).replace(/\.(pptx|docx|xlsx)$/, '');
+  return createDocument(next, folder, `${name} changed`);
+}
+
+export { loadDeckPictures };

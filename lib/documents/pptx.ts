@@ -1,0 +1,138 @@
+/**
+ * Writes a deck with pptxgenjs: real text boxes, native tables and charts, pictures at their true shape, speaker notes.
+ * Positions come from layout.ts, the same boxes the checks use.
+ */
+import PptxGenJS from 'pptxgenjs';
+import type { DocumentModel, Block, Page } from './model';
+import { pageBoxes, SLIDE_H, SLIDE_W, type Box } from './layout';
+import { themeFor, type Theme } from './themes';
+import { loadPicture, fitInside } from './image';
+
+const hex = (c: string): string => c.replace('#', '');
+
+function chartData(block: Extract<Block, { type: 'chart' }>) {
+  return block.series.map((s) => ({ name: s.name, labels: block.categories, values: s.values }));
+}
+
+function writeTable(slide: PptxGenJS.Slide, block: Extract<Block, { type: 'table' }>, box: Box, theme: Theme): void {
+  const head = block.header.map((t) => ({ text: t, options: { bold: true, color: hex(theme.colors.onAccent), fill: { color: hex(theme.colors.accent) } } }));
+  const body = block.rows.map((row) => row.map((cell) => ({ text: String(cell), options: { color: hex(theme.colors.ink), fill: { color: hex(theme.colors.surface) } } })));
+  slide.addTable([head, ...body], {
+    x: box.x,
+    y: box.y,
+    w: box.w,
+    fontFace: theme.fonts.body,
+    fontSize: theme.scale.body - 2,
+    border: { type: 'solid', pt: 0.5, color: hex(theme.colors.rule) },
+    valign: 'middle',
+  });
+}
+
+function writeBlock(pptx: PptxGenJS, slide: PptxGenJS.Slide, block: Block, box: Box, theme: Theme, pictures: Map<string, { data: Buffer; type: 'png' | 'jpg'; width: number; height: number }>): void {
+  const ink = hex(theme.colors.ink);
+  const base = { x: box.x, y: box.y, w: box.w, h: box.h, fontFace: theme.fonts.body, color: ink, valign: 'top' as const, margin: 0 };
+  switch (block.type) {
+    case 'heading':
+      slide.addText(block.text, { ...base, fontFace: theme.fonts.heading, fontSize: box.size, bold: true });
+      return;
+    case 'text':
+      slide.addText(block.text, { ...base, fontSize: box.size });
+      return;
+    case 'quote':
+      slide.addText(`\u201C${block.text}\u201D${block.by ? `\n${block.by}` : ''}`, { ...base, fontFace: theme.fonts.heading, fontSize: box.size, italic: true, align: 'center', valign: 'middle' });
+      return;
+    case 'bullets':
+      slide.addText(
+        block.items.map((t, i) => ({ text: t, options: { bullet: { indent: 18 }, breakLine: i < block.items.length - 1 } })),
+        { ...base, fontSize: box.size },
+      );
+      return;
+    case 'stat':
+      slide.addText(
+        [
+          { text: block.value, options: { fontSize: box.size, bold: true, color: hex(theme.colors.accent), breakLine: true } },
+          { text: block.label, options: { fontSize: theme.scale.body, color: hex(theme.colors.muted) } },
+        ],
+        { ...base, fontFace: theme.fonts.heading, align: 'center', valign: 'middle', fill: { color: hex(theme.colors.surface) } },
+      );
+      return;
+    case 'table':
+      writeTable(slide, block, box, theme);
+      return;
+    case 'chart': {
+      const type = block.kind === 'line' ? pptx.ChartType.line : block.kind === 'pie' ? pptx.ChartType.pie : pptx.ChartType.bar;
+      slide.addChart(type, chartData(block), {
+        x: box.x,
+        y: box.y,
+        w: box.w,
+        h: box.h,
+        showTitle: Boolean(block.title),
+        title: block.title ?? '',
+        titleFontFace: theme.fonts.heading,
+        titleColor: ink,
+        titleFontSize: theme.scale.body,
+        showLegend: block.series.length > 1 || block.kind === 'pie',
+        legendFontFace: theme.fonts.body,
+        legendFontSize: theme.scale.caption,
+        catAxisLabelFontSize: theme.scale.caption,
+        catAxisLabelColor: hex(theme.colors.muted),
+        valAxisLabelFontSize: theme.scale.caption,
+        valAxisLabelColor: hex(theme.colors.muted),
+        valAxisLabelFormatCode: '#,##0',
+        catAxisLabelFontFace: theme.fonts.body,
+        valAxisLabelFontFace: theme.fonts.body,
+        chartColors: [hex(theme.colors.accent), hex(theme.colors.muted), hex(theme.colors.rule), hex(theme.colors.ink)],
+        barDir: 'col',
+        dataLabelFontSize: theme.scale.caption,
+      });
+      return;
+    }
+    case 'image': {
+      const pic = pictures.get(block.path);
+      if (!pic) return;
+      const fit = fitInside(pic.width, pic.height, box.w, box.h);
+      slide.addImage({ data: `${pic.type === 'png' ? 'image/png' : 'image/jpeg'};base64,${pic.data.toString('base64')}`, x: box.x, y: box.y, w: fit.w, h: fit.h, altText: block.alt });
+      return;
+    }
+  }
+}
+
+/** Loads every picture a deck uses. A bad file is reported, not drawn. */
+export async function loadDeckPictures(doc: DocumentModel): Promise<{ pictures: Map<string, { data: Buffer; type: 'png' | 'jpg'; width: number; height: number }>; errors: string[] }> {
+  const pictures = new Map<string, { data: Buffer; type: 'png' | 'jpg'; width: number; height: number }>();
+  const errors: string[] = [];
+  for (const page of doc.pages ?? [])
+    for (const block of page.blocks) {
+      if (block.type !== 'image' || pictures.has(block.path)) continue;
+      const loaded = await loadPicture(block.path);
+      if ('error' in loaded) errors.push(`${block.path}: ${loaded.error}`);
+      else pictures.set(block.path, loaded);
+    }
+  return { pictures, errors };
+}
+
+export async function writeDeck(doc: DocumentModel, pictures: Map<string, { data: Buffer; type: 'png' | 'jpg'; width: number; height: number }>): Promise<Buffer> {
+  const theme = themeFor(doc.theme);
+  const pptx = new PptxGenJS();
+  pptx.layout = 'LAYOUT_WIDE';
+  pptx.title = doc.title;
+  pptx.author = doc.author ?? 'Codoptic';
+  pptx.company = 'Codoptic';
+  (doc.pages ?? []).forEach((page: Page, i) => {
+    const slide = pptx.addSlide();
+    slide.background = { color: hex(theme.colors.page) };
+    const { boxes } = pageBoxes(page, i, theme, SLIDE_W, SLIDE_H);
+    for (const box of boxes) {
+      if (box.role === 'title') {
+        slide.addText(box.text, { x: box.x, y: box.y, w: box.w, h: box.h, fontFace: theme.fonts.heading, fontSize: box.size, bold: true, color: hex(theme.colors.ink), valign: 'bottom', margin: 0 });
+        continue;
+      }
+      if (box.block === undefined) continue;
+      const block = page.blocks[box.block];
+      if (block) writeBlock(pptx, slide, block, box, theme, pictures);
+    }
+    if (page.notes) slide.addNotes(page.notes);
+  });
+  const out = await pptx.write({ outputType: 'nodebuffer' });
+  return Buffer.isBuffer(out) ? out : Buffer.from(out as ArrayBuffer);
+}
