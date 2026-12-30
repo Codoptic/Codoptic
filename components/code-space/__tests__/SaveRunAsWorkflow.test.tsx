@@ -19,7 +19,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const completed = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `e${i}`, kind: 'progress' as const, title: `Subagent completed: step ${i}`, status: 'success' as const }));
+const completed = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `e${i}`, kind: 'progress' as const, title: `Subagent completed: step ${i}`, status: 'success' as const, createdAt: 1 }));
 
 describe('SaveRunAsWorkflow', () => {
   it('shows nothing for a run with fewer than two finished helpers', () => {

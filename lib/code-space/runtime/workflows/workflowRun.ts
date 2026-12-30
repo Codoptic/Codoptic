@@ -59,7 +59,7 @@ export async function runWorkflowTurn(call: WorkflowRunCall, deps: WorkflowTurnD
   };
   const onEvent = (event: WorkflowEvent) => {
     attachSession();
-    send('workflow.step', { node: event.node, step: event.node.replace(/\.\d+$/, ''), state: event.state, ...(event.detail ? { detail: event.detail } : {}), ...(event.command ? { command: event.command } : {}), ...(event.approve ? { approve: event.approve } : {}), at: Date.now() });
+    send('workflow.step', { node: event.node, step: event.node.replace(/\.\d+$/, ''), state: event.state, ...(event.detail ? { detail: event.detail } : {}), ...(event.command ? { command: event.command } : {}), ...(event.lines ? { lines: event.lines } : {}), ...(event.approve ? { approve: event.approve } : {}), ...(event.model ? { model: event.model } : {}), at: Date.now() });
   };
   const outcome = await runWorkflowToEnd(
     {
@@ -70,7 +70,7 @@ export async function runWorkflowTurn(call: WorkflowRunCall, deps: WorkflowTurnD
       runId,
       ...(call.resume !== undefined ? { resume: call.resume } : {}),
       ...(call.rerunFrom !== undefined ? { rerunFrom: call.rerunFrom } : {}),
-      ...(call.approved !== undefined ? { approved: call.approved } : {}),
+      ...(call.approved?.length ? { approved: call.approved } : {}),
       signal: deps.signal,
       projectRoot: deps.projectRoot,
       onEvent,

@@ -35,6 +35,8 @@ export interface WorkflowEvent {
   lines?: string[];
   /** A command that needs the person's OK before it runs: send it back as `approved` to go on. */
   approve?: string;
+  /** The model that answered the step, when it differs from the one before it in this run: said once per change. */
+  model?: string;
 }
 
 export interface WorkflowOptions {
@@ -132,7 +134,7 @@ function typedFailure(reply: HelperReply | undefined, error?: unknown): TypedFai
   return { typed: true, ...(signal ? { limit: signal } : {}), retryable: kind === 'upstream' || kind === 'no_first_token' };
 }
 
-type Attempt = { ok: true; result: string; list?: unknown[]; branch?: string; changedFiles?: string[]; endedEarly?: boolean } | ({ ok: false; reason: string; stalled?: boolean; branch?: string; approval?: { command: string; key: string }; lines?: string[]; command?: string } & Partial<TypedFailure>);
+type Attempt = { ok: true; result: string; list?: unknown[]; branch?: string; changedFiles?: string[]; endedEarly?: boolean; models?: string[] } | ({ ok: false; reason: string; stalled?: boolean; branch?: string; models?: string[]; approval?: { command: string; key: string }; lines?: string[]; command?: string } & Partial<TypedFailure>);
 
 /** The outcome of a step's command check, as the engine reads it. */
 type CheckVerdict = { ok: true } | { ok: false; reason: string; lines?: string[]; command?: string; approval?: { command: string; key: string } };
@@ -220,6 +222,8 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
   let resumeInMs: number | undefined;
   let ran = 0;
   let reused = 0;
+  /** The model the last step that ran on a model was answered by. */
+  let lastModel = '';
   const emit = (node: Node, state: NodeEventState, detail?: string, extra: Partial<WorkflowEvent> = {}) => onEvent?.({ runId, node: node.name, state, ...(detail ? { detail } : {}), ...extra });
   const dep = (name: string): Node | undefined => nodes.get(name);
 
@@ -388,6 +392,8 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
         role: writes ? 'implementer' : 'explorer',
         task: prompt,
         readOnly: !writes,
+        // A workflow step is one small task, and its check is its proof: it gets no loop journal, which would hold it open.
+        disallowedTools: ['loop_journal'],
         ...(writes ? { isolation: 'worktree' as const, ownedFiles: node.step.files ?? [], approveWrites: true } : {}),
         // A read-only step that needs a writer reads a copy with that writer's work, since the merge happens at the end of the run.
         ...(!writes && base ? { isolation: 'worktree' as const } : {}),
@@ -398,7 +404,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       return { ok: false, reason: `Failed: ${error instanceof Error ? error.message : String(error)}`, ...typedFailure(undefined, error) };
     }
     if (!reply.success && reply.stalled && reply.branch) return stalledAttempt(node, reply);
-    if (!reply.success) return { ok: false, reason: reply.summary || 'Failed: no reason was given', branch: reply.branch, ...typedFailure(reply) };
+    if (!reply.success) return { ok: false, reason: reply.summary || 'Failed: no reason was given', branch: reply.branch, ...(reply.models ? { models: reply.models } : {}), ...typedFailure(reply) };
     const text = reply.summary ?? '';
     let list: unknown[] | undefined;
     if (node.step.check.kind === 'list') {
@@ -422,7 +428,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       let verdict: HelperReply;
       try {
         // The review reads the same copy the step read, so it sees the work the step made.
-        verdict = await runner.spawn({ role: 'critic', task: reviewPrompt(node.step.id, node.step.check.what, text), readOnly: true, ...(base ? { isolation: 'worktree' as const, baseBranch: base } : {}), ...(signal ? { signal } : {}) });
+        verdict = await runner.spawn({ role: 'critic', task: reviewPrompt(node.step.id, node.step.check.what, text), readOnly: true, disallowedTools: ['loop_journal'], ...(base ? { isolation: 'worktree' as const, baseBranch: base } : {}), ...(signal ? { signal } : {}) });
       } catch (error) {
         return { ok: false, reason: `Failed: the check could not run: ${error instanceof Error ? error.message : String(error)}`, ...typedFailure(undefined, error) };
       }
@@ -430,7 +436,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       const judged = verdictOf(verdict.summary ?? '');
       if (!judged.pass) return { ok: false, reason: `Failed: the check did not pass: ${judged.reason}` };
     }
-    return { ok: true, result: text, ...(list ? { list } : {}), ...(reply.branch ? { branch: reply.branch } : {}), ...(reply.changedFiles ? { changedFiles: reply.changedFiles } : {}) };
+    return { ok: true, result: text, ...(list ? { list } : {}), ...(reply.branch ? { branch: reply.branch } : {}), ...(reply.changedFiles ? { changedFiles: reply.changedFiles } : {}), ...(reply.models ? { models: reply.models } : {}) };
   };
 
   /**
@@ -448,7 +454,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     if (node.step.check.kind !== 'review') return { ok: false, reason: `Stopped early, and the step has no check to confirm its work. ${kept}`, stalled: true, branch };
     let verdict: HelperReply;
     try {
-      verdict = await runner.spawn({ role: 'critic', task: reviewPrompt(node.step.id, node.step.check.what, reply.summary ?? ''), readOnly: true, isolation: 'worktree', baseBranch: branch, ...(signal ? { signal } : {}) });
+      verdict = await runner.spawn({ role: 'critic', task: reviewPrompt(node.step.id, node.step.check.what, reply.summary ?? ''), readOnly: true, disallowedTools: ['loop_journal'], isolation: 'worktree', baseBranch: branch, ...(signal ? { signal } : {}) });
     } catch (error) {
       return { ok: false, reason: `Stopped early, and its check could not run: ${error instanceof Error ? error.message : String(error)}. ${kept}`, stalled: true, branch };
     }
@@ -479,6 +485,10 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       attempt = await attemptStep(node, prompt);
     }
     const extra = (failure: Attempt): Partial<WorkflowEvent> => (failure.ok ? {} : { ...(failure.command ? { command: failure.command } : {}), ...(failure.lines ? { lines: failure.lines } : {}) });
+    // The model that answered is said when it changes from the last step's, so a run on one model says it once.
+    const servedBy = attempt.models?.length ? attempt.models.join(', ') : '';
+    const modelChange: Partial<WorkflowEvent> = servedBy && servedBy !== lastModel ? { model: servedBy } : {};
+    if (servedBy) lastModel = servedBy;
     if (attempt.ok) {
       node.state = 'done';
       node.result = attempt.result;
@@ -487,7 +497,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       node.changedFiles = attempt.changedFiles;
       node.detail = attempt.endedEarly ? 'ended early, check passed' : undefined;
       save(node, 'done');
-      emit(node, 'done', node.detail);
+      emit(node, 'done', node.detail, modelChange);
     } else if (signal?.aborted) {
       node.state = 'stopped';
       node.detail = attempt.reason;
@@ -516,7 +526,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       node.detail = attempt.reason;
       node.branch = attempt.branch;
       save(node, 'failed');
-      emit(node, 'failed', attempt.reason, extra(attempt));
+      emit(node, 'failed', attempt.reason, { ...extra(attempt), ...modelChange });
     }
     if (node.group) refreshGroup(dep(node.group)!);
   };
