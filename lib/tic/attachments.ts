@@ -171,7 +171,7 @@ export async function composeMessage(ticId: string, words: string, refs: readonl
   const typed = words.trim();
   if (!refs.length) return { text: typed, used: [] };
   if (refs.length > TIC_FILES_MAX) throw new Error(`Attach at most ${TIC_FILES_MAX} files to one message.`);
-  if (opts.via !== 'mac' && opts.via !== 'telegram' && opts.via !== 'slack' && refs.some((ref) => 'data' in ref)) throw new Error('Files from the phone are sent in pieces. Attach them again.');
+  if (opts.via !== 'mac' && opts.via !== 'telegram' && opts.via !== 'slack' && opts.via !== 'whatsapp' && refs.some((ref) => 'data' in ref)) throw new Error('Files from the phone are sent in pieces. Attach them again.');
   const loaded: Loaded[] = [];
   const used: string[] = [];
   for (const ref of refs) {

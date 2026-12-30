@@ -570,6 +570,7 @@ export async function routineChannelsOf(settings: TicSettings): Promise<RoutineC
   if ((await readRemote().catch(() => null))?.phones.length) outside.push('phone');
   if (settings.telegram?.on) outside.push('telegram');
   if (settings.slack?.on && settings.slack.userId) outside.push('slack');
+  if (settings.whatsapp?.on) outside.push('whatsapp');
   if (settings.email?.on) outside.push('email');
   return outside.length ? ['all', 'app', ...outside] : ['app'];
 }
@@ -795,6 +796,11 @@ async function deliver(ticId: string, title: string, message: string, notice: No
     const sent = await (await import('./channels/slack')).sendSlackToOwner(ticId, `${title}\n\n${message}`).catch(() => false);
     return sent ? undefined : 'Slack did not take it, so it stayed in the app.';
   }
+  if (channel === 'whatsapp') {
+    if (!settings.whatsapp?.on) return 'WhatsApp is not set up, so it stayed in the app.';
+    const sent = await (await import('./channels/whatsapp')).sendWhatsAppToOwner(ticId, `${title}\n\n${message}`).catch(() => false);
+    return sent ? undefined : 'WhatsApp did not take it, so it stayed in the app.';
+  }
   if (!settings.email?.on) return 'Email is not set up, so it stayed in the app.';
   const sent = await (await import('./channels/email')).sendEmailToOwner(ticId, title, message).catch(() => false);
   return sent ? undefined : 'Email did not take it, so it stayed in the app.';
@@ -837,6 +843,10 @@ async function toChannels(ticId: string, title: string, message: string, notice:
     const sent = await (await import('./channels/slack')).sendSlackToOwner(ticId, `${title}\n\n${message}`).catch(() => false);
     if (!sent) notes.push('Slack did not take it, so it stayed in the app.');
   }
+  if (settings.whatsapp?.on) {
+    const sent = await (await import('./channels/whatsapp')).sendWhatsAppToOwner(ticId, `${title}\n\n${message}`).catch(() => false);
+    if (!sent) notes.push('WhatsApp did not take it, so it stayed in the app.');
+  }
   if (settings.email?.on) {
     const sent = await (await import('./channels/email')).sendEmailToOwner(ticId, title, message).catch(() => false);
     if (!sent) notes.push('Email did not take it, so it stayed in the app.');
@@ -857,6 +867,7 @@ export async function startTic(): Promise<void> {
     // Never stops the start: a token Telegram refuses is simply not taken.
     await (await import('./channels/telegram')).adoptEnvToken(tic.id).catch(() => false);
   }
+  if (settings.whatsapp?.on) (await import('./channels/whatsapp')).startWhatsApp(tic.id);
   if (settings.slack?.on) (await import('./channels/slack')).startSlack(tic.id);
   else if (process.env.TIC_SLACK_BOT_TOKEN) {
     // Never stops the start: tokens Slack refuses are simply not taken.

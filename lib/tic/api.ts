@@ -34,7 +34,7 @@ export const TicActionSchema = z.discriminatedUnion('do', [
   // A good or bad mark on one of Tic's replies (null clears it). The reason is the person's own words, for bad only.
   z.object({ do: z.literal('feedback'), tic: id, entry: id, rating: z.enum(['good', 'bad']).nullable(), reason: z.string().max(FEEDBACK_REASON_MAX).optional() }).strict(),
   // Who Tic talks to on Telegram or by mail, and the Google sign-in, are set only by their own pages on the Mac.
-  z.object({ do: z.literal('settings'), tic: id, change: TicSettingsSchema.omit({ telegram: true, slack: true, email: true, google: true }).extend({ dailyTokens: TicSettingsSchema.shape.dailyTokens.unwrap().nullable() }).partial() }).strict(),
+  z.object({ do: z.literal('settings'), tic: id, change: TicSettingsSchema.omit({ telegram: true, slack: true, whatsapp: true, email: true, google: true }).extend({ dailyTokens: TicSettingsSchema.shape.dailyTokens.unwrap().nullable() }).partial() }).strict(),
   z.object({ do: z.literal('saveTic'), tic: id.optional(), name: z.string().trim().min(1).max(40), colour, about: z.string().max(4_000) }).strict(),
   z.object({ do: z.literal('removeTic'), tic: id }).strict(),
   z.object({ do: z.literal('memory.forget'), tic: id, id }).strict(),
