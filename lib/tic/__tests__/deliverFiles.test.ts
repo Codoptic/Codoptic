@@ -6,14 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deliverFiles } from '../deliverFiles';
 
 const fakes = vi.hoisted(() => ({
-  telegramSend: vi.fn(async () => true),
-  telegramWords: vi.fn(async () => true),
-  slackSend: vi.fn(async () => true),
-  slackWords: vi.fn(async () => true),
-  whatsappSend: vi.fn(async () => true),
-  whatsappWords: vi.fn(async () => true),
-  emailSend: vi.fn(async () => true),
-  emailWords: vi.fn(async () => true),
+  telegramSend: vi.fn(async (..._args: unknown[]) => true),
+  telegramWords: vi.fn(async (..._args: unknown[]) => true),
+  slackSend: vi.fn(async (..._args: unknown[]) => true),
+  slackWords: vi.fn(async (..._args: unknown[]) => true),
+  whatsappSend: vi.fn(async (..._args: unknown[]) => true),
+  whatsappWords: vi.fn(async (..._args: unknown[]) => true),
+  emailSend: vi.fn(async (..._args: unknown[]) => true),
+  emailWords: vi.fn(async (..._args: unknown[]) => true),
 }));
 vi.mock('../channels/telegram', () => ({ sendFileToOwner: fakes.telegramSend, sendToOwner: fakes.telegramWords }));
 vi.mock('../channels/slack', () => ({ sendFileToOwnerSlack: fakes.slackSend, sendSlackToOwner: fakes.slackWords }));
@@ -29,7 +29,7 @@ beforeEach(async () => {
   outside = await mkdtemp(path.join(os.tmpdir(), 'tic-deliver-out-'));
   await mkdir(path.join(folder, 'images'));
   Object.values(fakes).forEach((fake) => fake.mockClear());
-  Object.values(fakes).forEach((fake) => fake.mockImplementation(async () => true));
+  Object.values(fakes).forEach((fake) => fake.mockImplementation(async (..._args: unknown[]) => true));
 });
 afterEach(async () => {
   await rm(folder, { recursive: true, force: true });

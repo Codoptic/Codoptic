@@ -19,7 +19,7 @@ afterEach(async () => {
 describe('opening a Tic file', () => {
   it('opens a document in its own app', async () => {
     await writeFile(path.join(folder, '計画.docx'), 'x');
-    const run = vi.fn(async () => undefined);
+    const run = vi.fn(async (_command: string, _args: string[]) => undefined);
     const res = await openTicFile(folder, '計画.docx', 'open', run);
     expect(res.ok).toBe(true);
     expect(run).toHaveBeenCalledWith('/usr/bin/open', [path.join(await realDir(folder), '計画.docx')]);
@@ -27,7 +27,7 @@ describe('opening a Tic file', () => {
 
   it('reveals a document in Finder', async () => {
     await writeFile(path.join(folder, 'plan.pdf'), 'x');
-    const run = vi.fn(async () => undefined);
+    const run = vi.fn(async (_command: string, _args: string[]) => undefined);
     expect((await openTicFile(folder, 'plan.pdf', 'reveal', run)).ok).toBe(true);
     expect(run.mock.calls[0]?.[1]).toContain('-R');
   });
@@ -36,10 +36,10 @@ describe('opening a Tic file', () => {
     'never opens %s: it is shown in Finder instead',
     async (name) => {
       await writeFile(path.join(folder, name), 'x');
-      const run = vi.fn(async () => undefined);
+      const run = vi.fn(async (_command: string, _args: string[]) => undefined);
       const res = await openTicFile(folder, name, 'open', run);
       expect(res.ok).toBe(true);
-      expect(res.action).toBe('reveal');
+      expect(res).toMatchObject({ ok: true, action: 'reveal' });
       expect(run.mock.calls[0]?.[1]).toContain('-R');
     },
   );
@@ -47,7 +47,7 @@ describe('opening a Tic file', () => {
   it('refuses a file outside the folder, and a link out of it', async () => {
     await writeFile(path.join(outside, 'secret.docx'), 'x');
     await symlink(path.join(outside, 'secret.docx'), path.join(folder, 'link.docx'));
-    const run = vi.fn(async () => undefined);
+    const run = vi.fn(async (_command: string, _args: string[]) => undefined);
     expect((await openTicFile(folder, '../' + path.basename(outside) + '/secret.docx', 'open', run)).ok).toBe(false);
     expect((await openTicFile(folder, 'link.docx', 'open', run)).ok).toBe(false);
     expect(run).not.toHaveBeenCalled();
@@ -55,7 +55,7 @@ describe('opening a Tic file', () => {
 
   it('refuses a folder and a missing file', async () => {
     await mkdir(path.join(folder, 'sub.docx'));
-    const run = vi.fn(async () => undefined);
+    const run = vi.fn(async (_command: string, _args: string[]) => undefined);
     expect((await openTicFile(folder, 'sub.docx', 'open', run)).ok).toBe(false);
     expect((await openTicFile(folder, 'none.docx', 'open', run)).ok).toBe(false);
     expect(run).not.toHaveBeenCalled();
