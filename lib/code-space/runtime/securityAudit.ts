@@ -219,7 +219,10 @@ async function runAudit(id: string, input: AuditInput, partIds: string[], ask: A
         }
       }
     });
-    await Promise.all(workers);
+    // Every worker has ended before the audit has: one still at work would write into the audit a person carries on.
+    const ended = await Promise.allSettled(workers.map((worker) => worker.catch((error: unknown) => { queue.length = 0; throw error; })));
+    const failure = ended.find((result) => result.status === 'rejected');
+    if (failure) throw failure.reason;
     await finishAudit(id, input, notes);
   } catch (error) {
     const stopped = signal.aborted;
