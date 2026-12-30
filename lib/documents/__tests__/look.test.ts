@@ -40,3 +40,15 @@ describe('look: measures drawn pages', () => {
     expect(lookFindings(3, m, 'report').map((f) => f.check)).toContain('nearly-empty');
   });
 });
+
+describe('look: text that touches or leaves the page', () => {
+  it('flags ink on the top edge, where a headline is cut off', () => {
+    const m = lookAtPicture(page([[0.1, 0, 0.6, 0.05]]));
+    expect(lookFindings(1, m, 'poster').map((f) => f.check)).toContain('edge-clip');
+  });
+
+  it('flags ink on the bottom edge too', () => {
+    const m = lookAtPicture(page([[0.1, 0.97, 0.6, 0.03]]));
+    expect(lookFindings(1, m, 'poster').map((f) => f.check)).toContain('edge-clip');
+  });
+});

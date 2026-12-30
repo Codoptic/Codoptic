@@ -16,11 +16,14 @@ export interface PageMeasure {
   inked: number;
   /** Last ink row inside the body, above the footer band (the bottom 10% of the page). */
   bodyBottom: number;
+  /** The most ink in the top or bottom two rows, as a share of the row. A solid band fills its row; cut-off text does not. */
+  topEdge: number;
+  bottomEdge: number;
 }
 
 export interface LookFinding {
   page: number;
-  check: 'empty-lower-area' | 'edge-run' | 'nearly-empty';
+  check: 'empty-lower-area' | 'edge-run' | 'nearly-empty' | 'edge-clip';
   detail: string;
 }
 
@@ -32,6 +35,7 @@ export function lookAtPicture(buffer: Buffer): PageMeasure {
   const png = PNG.sync.read(buffer);
   const { width, height, data } = png;
   const bg = [data[0] ?? 255, data[1] ?? 255, data[2] ?? 255];
+  const rowInk = new Array<number>(height).fill(0);
   let top = height;
   let bottom = -1;
   let left = width;
@@ -44,6 +48,7 @@ export function lookAtPicture(buffer: Buffer): PageMeasure {
       const diff = Math.max(Math.abs((data[i] ?? 0) - bg[0]!), Math.abs((data[i + 1] ?? 0) - bg[1]!), Math.abs((data[i + 2] ?? 0) - bg[2]!));
       if (diff < INK_DIFFERENCE) continue;
       inked++;
+      rowInk[y] = (rowInk[y] ?? 0) + 1;
       if (y < top) top = y;
       if (y > bottom) bottom = y;
       if (x < left) left = x;
@@ -61,6 +66,8 @@ export function lookAtPicture(buffer: Buffer): PageMeasure {
     right: none ? 0 : right / width,
     inked: inked / (width * height),
     bodyBottom: bodyBottom < 0 ? 0 : bodyBottom / height,
+    topEdge: Math.max(rowInk[0] ?? 0, rowInk[1] ?? 0) / width,
+    bottomEdge: Math.max(rowInk[height - 1] ?? 0, rowInk[height - 2] ?? 0) / width,
   };
 }
 
@@ -78,6 +85,11 @@ export function lookFindings(page: number, m: PageMeasure, kind: 'deck' | 'repor
     const span = bodyEnd - bodyTop;
     const emptyShare = span > 0 ? Math.max(0, (bodyEnd - m.bodyBottom) / span) : 0;
     if (emptyShare > 0.35) out.push({ page, check: 'empty-lower-area', detail: `the lower ${Math.round(emptyShare * 100)}% of the body is empty; enlarge the content or use a layout with more room` });
+  }
+  // Posters and reports: text on the top or bottom edge is cut off. A solid band that fills its row is a design, not a cut.
+  if (kind === 'poster' || kind === 'report') {
+    const clipped = (edge: number) => edge > 0.002 && edge < 0.9;
+    if (clipped(m.topEdge) || clipped(m.bottomEdge)) out.push({ page, check: 'edge-clip', detail: 'ink touches or leaves the top or bottom edge of the page, so text may be cut off' });
   }
   if (kind !== 'poster' && (m.left < 0.02 || m.right > 0.98)) {
     out.push({ page, check: 'edge-run', detail: 'ink runs to the page edge; the margin is missing' });
