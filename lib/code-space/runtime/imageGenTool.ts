@@ -11,6 +11,7 @@ import { MODELS } from '@/lib/media/catalog';
 import { readMediaSettings } from '@/lib/media/settings';
 import { EXTENSION, MAX_REFERENCE_BYTES, MAX_REFERENCES, outputFormatOf, sniffImage } from '@/lib/media/sniff';
 import { planImage, startIfFree } from '@/lib/media/service';
+import { recordRunPictures } from '@/lib/media/runPictures';
 import { approveJob, cancelJob, runJob, type RunnerDeps } from '@/lib/media/runner';
 import { JobStore, type JobRecord } from '@/lib/media/store';
 import type { MediaProvider, OutputFormat } from '@/lib/media/types';
@@ -146,6 +147,7 @@ async function finishWrites(job: JobRecord, targetRel: string, ctx: CodeAgentCon
     await fs.mkdir(path.dirname(abs), { recursive: true });
     await fs.writeFile(abs, bytes);
     written.push(wanted);
+    recordRunPictures(ctx.runId, ctx.root, [wanted]);
     await ctx.emitRuntime('file.created', { path: wanted, bytes: bytes.byteLength, generatedBy: job.model, jobId: job.id });
   }
   const note = replaced.length ? ` Replaced the existing ${replaced.join(', ')}.` : '';
