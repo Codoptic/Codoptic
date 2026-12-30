@@ -27,12 +27,19 @@ await page.waitForTimeout(3000);
 // 1. The box, its kinds and its examples are there on a first visit.
 check('box: the big question is the first thing in the box', (await page.getByRole('heading', { name: 'What would you like to design?' }).count()) === 1);
 const kinds = await page.locator('input[type="radio"]').evaluateAll((els) => els.map((e) => e.closest('label')?.textContent?.trim()));
-check('box: the six kinds are offered in plain words', kinds.join('|') === 'Slides|Document|Web page|App screens|Poster|Social picture', kinds.join('|'));
-check('box: examples are offered to fill the box', (await page.getByRole('button', { name: 'A pitch deck of eight slides for a coffee subscription, with a bold accent colour', exact: true }).count()) === 1);
+check('box: the kinds are Auto and the six, in plain words', kinds.join('|') === 'Auto|Slides|Document|Web page|App screens|Poster|Social picture', kinds.join('|'));
+const chosen = await page.locator('input[type="radio"]').evaluateAll((els) => els.map((e) => e.checked));
+check('box: Auto is the only kind chosen by default', chosen[0] === true && chosen.slice(1).every((c) => c === false), chosen.join(','));
+const boxY0 = await page.getByRole('heading', { name: 'What would you like to design?' }).evaluate((el) => el.getBoundingClientRect().top);
+const examplesY0 = await page.locator('#examples-heading').evaluate((el) => el.getBoundingClientRect().top);
+check('order: the box comes before the examples', boxY0 < examplesY0, `${Math.round(boxY0)} < ${Math.round(examplesY0)}`);
+const exampleImgs = await page.locator('#examples-heading ~ ul img').evaluateAll((els) => els.map((e) => ({ w: e.naturalWidth, complete: e.complete })));
+check('examples: their pictures load, and the social one has a stand-in', exampleImgs.length === 5 && exampleImgs.every((i) => !i.complete || i.w > 0), exampleImgs.map((i) => i.w).join(','));
+check('box: examples are offered to fill the box', (await page.getByRole('button', { name: 'Slides: A pitch deck of eight slides for a coffee subscription, with a bold accent colour', exact: true }).count()) === 1);
 await page.screenshot({ path: join(shots, 'home-1440-light.png'), fullPage: true });
 
 // 2. From the box to the editor in one step, with the words in the chat, not sent.
-await page.getByRole('button', { name: 'A pitch deck of eight slides for a coffee subscription, with a bold accent colour', exact: true }).click();
+await page.getByRole('button', { name: 'Slides: A pitch deck of eight slides for a coffee subscription, with a bold accent colour', exact: true }).click();
 check('box: an example fills the box and picks its kind', (await page.getByRole('radio', { name: 'Slides', exact: true }).isChecked()) === true);
 await page.getByRole('button', { name: 'Start designing' }).click();
 await page.waitForURL(/\/codesign\/[a-f0-9]{16}$/, { timeout: 120000 });
@@ -52,6 +59,14 @@ const thumb = page.locator(`img[src*="${designId}/export/thumb"]`);
 await thumb.waitFor({ timeout: 120000 });
 const loaded = await thumb.evaluate(async (img) => { for (let i = 0; i < 100 && !img.complete; i += 1) await new Promise((r) => setTimeout(r, 200)); return img.complete && img.naturalWidth > 0; });
 check('cards: the card shows a picture of the first board', loaded);
+await page.waitForTimeout(4000);
+const everyCard = await page.locator('section[aria-label="Your designs"] li').evaluateAll((items) => items.map((li) => {
+  const img = li.querySelector('img');
+  const standIn = li.querySelector('[role="img"]');
+  return { picture: img ? img.naturalWidth : null, standIn: Boolean(standIn), complete: img ? img.complete : true };
+}));
+const badCards = everyCard.filter((c) => (c.picture === null ? !c.standIn : c.complete && c.picture === 0));
+check('cards: every card shows a drawn picture or a stand-in, none broken', everyCard.length > 0 && badCards.length === 0, `${everyCard.length} cards, ${badCards.length} broken`);
 await page.screenshot({ path: join(shots, 'home-recent-1440-light.png'), fullPage: true });
 
 await page.getByLabel('Search designs').fill('pitch deck');
@@ -93,7 +108,9 @@ const back = await page.evaluate(async (id) => (await (await fetch(`/api/codesig
 check('trash: Undo puts the design back', back === name, String(back));
 
 // 4. A blank phone-sized design opens at 390 by 844.
-await page.getByRole('button', { name: /Phone/ }).first().click();
+await page.getByRole('button', { name: 'Blank', exact: true }).click();
+await page.getByRole('button', { name: /^Phone 390/ }).waitFor({ timeout: 10000 });
+await page.getByRole('button', { name: /^Phone 390/ }).click();
 await page.waitForURL(/\/codesign\/[a-f0-9]{16}$/, { timeout: 120000 });
 await page.waitForSelector('[data-board]', { timeout: 300000 });
 const blankSize = await page.evaluate(async () => {
@@ -102,6 +119,34 @@ const blankSize = await page.evaluate(async () => {
   return [d.boards[0].w, d.boards[0].h];
 });
 check('blank: Phone makes a board of 390 by 844', blankSize[0] === 390 && blankSize[1] === 844, blankSize.join('x'));
+
+const fresh = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+// 5. Auto works the kind out from the words: a landing page becomes a fluid web page board.
+await fresh.goto(`${base}/codesign`, { waitUntil: 'domcontentloaded', timeout: 300000 });
+await fresh.waitForSelector('h2:has-text("What would you like to design?")', { timeout: 300000 });
+await fresh.waitForTimeout(2000);
+await fresh.locator('textarea').fill('A landing page for a local bakery with a menu and a visit form');
+await fresh.getByRole('button', { name: 'Start designing' }).click();
+await fresh.waitForURL(/\/codesign\/[a-f0-9]{16}$/, { timeout: 120000 });
+await fresh.waitForSelector('[data-board]', { timeout: 300000 });
+const webId = fresh.url().split('/').pop();
+const web = await fresh.evaluate(async (id) => (await (await fetch(`/api/codesign/${id}`)).json()).design.boards[0], webId);
+check('auto: a landing page is made as a fluid web page', web.kind === 'screen' && web.fluid === true, JSON.stringify({ kind: web.kind, fluid: web.fluid }));
+
+// 6. Phone: the box, Start and the newest design are on the first screen, with nothing sideways.
+const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: 'light', hasTouch: true, isMobile: true });
+await phone.goto(`${base}/codesign`, { waitUntil: 'domcontentloaded', timeout: 300000 });
+await phone.waitForSelector('h2:has-text("What would you like to design?")', { timeout: 300000 });
+await phone.waitForTimeout(2500);
+const firstScreen = await phone.evaluate(() => {
+  const start = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Start designing'));
+  const card = document.querySelector('main li a[href^="/codesign/"]');
+  return { startBottom: start ? start.getBoundingClientRect().bottom : 9999, cardTop: card ? card.getBoundingClientRect().top : 9999, sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+});
+check('phone: the box, Start and the newest design are on the first screen', firstScreen.startBottom <= 844 && firstScreen.cardTop <= 844, JSON.stringify(firstScreen));
+check('phone: nothing scrolls sideways', firstScreen.sideways <= 0, `${firstScreen.sideways}px`);
+await phone.screenshot({ path: join(shots, 'home-390-light.png') });
+await phone.close();
 
 await browser.close();
 const failed = results.filter((r) => !r.ok);
