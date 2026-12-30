@@ -1,0 +1,231 @@
+/**
+ * PowerPoint from measured boxes: one slide per board. Text stays text in boxes placed where the browser drew it; solid
+ * backgrounds become shapes; pictures stay pictures. What cannot stay editable (an svg, a rounded shape, words mixed with
+ * other words in a box) is drawn as a picture of that element, and the report names each one.
+ */
+import PptxGenJS from 'pptxgenjs';
+import type { Browser, Page } from 'playwright';
+import { closeBrowser, MEASURE_IN_PAGE, openBrowser, settlePage } from '../look/draw';
+import type { BoardBoxes, Design, DesignElement } from '../types';
+import { directTextOf, isElement, walkVisible, type Visit } from '../checks/context';
+import { parseColour, resolveColour, toHex } from '../checks/colour';
+import { designHtml } from './html';
+
+export interface PptxPicture {
+  board: string;
+  element: string;
+  reason: string;
+}
+
+export interface PptxReport {
+  slides: number;
+  textBoxes: number;
+  shapes: number;
+  pictures: PptxPicture[];
+}
+
+export interface PptxOptions {
+  assets?: Record<string, string>;
+  browser?: Browser;
+}
+
+const PX_PER_INCH = 96;
+const PT_PER_PX = 0.75;
+
+export async function exportPptx(design: Design, boardIds: string[], options: PptxOptions = {}): Promise<{ bytes: Buffer; report: PptxReport }> {
+  const owned = options.browser ? undefined : await openBrowser();
+  const browser = options.browser ?? owned!;
+  const report: PptxReport = { slides: 0, textBoxes: 0, shapes: 0, pictures: [] };
+  const pptx = new PptxGenJS();
+  try {
+    for (const id of boardIds) {
+      const board = design.boards.find((b) => b.id === id);
+      if (!board) throw new Error(`There is no board "${id}".`);
+      pptx.defineLayout({ name: `BOARD_${board.w}x${board.h}`, width: board.w / PX_PER_INCH, height: board.h / PX_PER_INCH });
+      pptx.layout = `BOARD_${board.w}x${board.h}`;
+      const slide = pptx.addSlide();
+      report.slides += 1;
+      if (board.notes) slide.addNotes(board.notes);
+      const page = await browser.newPage({ viewport: { width: Math.round(board.w), height: Math.round(board.h) } });
+      try {
+        await page.setContent(designHtml(design, [id], { assets: options.assets }), { waitUntil: 'load' });
+        await settlePage(page);
+        const measured = (await page.evaluate(MEASURE_IN_PAGE)) as BoardBoxes['boxes'];
+        for (const visit of walkVisible(board.root)) {
+          const box = measured[visit.el.id];
+          if (!box) continue;
+          await placeElement({ design, board: id, visit, box, page, slide, pptx, report, assets: options.assets ?? {} });
+        }
+      } finally {
+        await page.close();
+      }
+    }
+    const bytes = (await pptx.write({ outputType: 'nodebuffer' })) as Buffer;
+    return { bytes, report };
+  } finally {
+    await closeBrowser(owned);
+  }
+}
+
+type Box = BoardBoxes['boxes'][string];
+
+interface PlaceArgs {
+  design: Design;
+  board: string;
+  visit: Visit;
+  box: Box;
+  page: Page;
+  slide: PptxGenJS.Slide;
+  pptx: PptxGenJS;
+  report: PptxReport;
+  assets: Record<string, string>;
+}
+
+async function placeElement(a: PlaceArgs): Promise<void> {
+  const { visit, box, slide, report, board } = a;
+  const el = visit.el;
+  const pos = { x: box.x / PX_PER_INCH, y: box.y / PX_PER_INCH, w: box.w / PX_PER_INCH, h: box.h / PX_PER_INCH };
+  const fill = solidFill(el, a.design);
+  const text = directTextOf(el);
+  const mixed = text.length > 0 && el.children.some((c) => isElement(c) && hasWords(c));
+
+  if (el.tag === 'svg') return pictureOf(a, 'an svg drawing, kept as a picture');
+  if (el.style['border-radius'] && fill) return pictureOf(a, 'a rounded shape, kept as a picture');
+  if (mixed) return pictureOf(a, 'words mixed with other words in one box, kept as a picture');
+
+  if (el.tag === 'img') {
+    const src = el.attrs?.src ?? '';
+    const id = src.startsWith('asset:') ? src.slice('asset:'.length) : '';
+    const url = a.assets[id];
+    if (url && /^data:image\//.test(url)) slide.addImage({ data: url, ...pos });
+    else report.pictures.push({ board, element: el.id, reason: 'picture is not in the design, so it was left out' });
+    return;
+  }
+  if (fill) {
+    slide.addShape(a.pptx.ShapeType.rect, { ...pos, fill: { color: fill }, line: { type: 'none' } });
+    report.shapes += 1;
+  }
+  const rule = ruleOf(el, a.design);
+  if (rule) {
+    // A border becomes a thin filled rectangle on the edge it sat on, so it stays editable.
+    const t = rule.width / PX_PER_INCH;
+    const onBottom = rule.edge === 'bottom';
+    slide.addShape(a.pptx.ShapeType.rect, {
+      x: pos.x,
+      y: onBottom ? pos.y + pos.h - t : pos.y,
+      w: pos.w,
+      h: t,
+      fill: { color: rule.colour },
+      line: { type: 'none' },
+    });
+    report.shapes += 1;
+  }
+  if (text.length > 0) {
+    const te = inheritedView(visit);
+    const colour = (box.colour ? parseColour(box.colour) : undefined) ?? resolveColour(el.style.color, a.design.tokens) ?? [0, 0, 0];
+    const family = firstFamily(box.font);
+    const size = box.size ?? 16;
+    const lineHeight = box.lines && box.lines > 0 ? (box.h / box.lines) * PT_PER_PX : undefined;
+    // A one-line box gets a little room and no wrapping, so a wider fallback font keeps its line instead of breaking it.
+    const single = box.lines === 1;
+    const grown = single ? growWidth(pos, alignOf(te)) : pos;
+    slide.addText(te.style['text-transform'] === 'uppercase' ? text.toUpperCase() : text, {
+      ...grown,
+      fontFace: family,
+      fontSize: Math.round(size * PT_PER_PX * 10) / 10,
+      color: toHex(colour).slice(1),
+      bold: isBold(te),
+      align: alignOf(te),
+      valign: 'top',
+      margin: 0,
+      wrap: !single,
+      charSpacing: letterSpacingPt(te, size),
+      ...(lineHeight ? { lineSpacing: Math.round(lineHeight * 10) / 10 } : {}),
+    });
+    report.textBoxes += 1;
+  }
+}
+
+/** Text properties that are inherited: the nearest ancestor that sets one, as the browser would apply it. */
+const INHERITED = ['text-align', 'font-weight', 'letter-spacing', 'text-transform'] as const;
+
+function inheritedView(visit: Visit): DesignElement {
+  const style: Record<string, string> = { ...visit.el.style };
+  for (const key of INHERITED) {
+    if (style[key] !== undefined) continue;
+    for (let i = visit.ancestors.length - 1; i >= 0; i -= 1) {
+      const value = visit.ancestors[i]!.style[key];
+      if (value !== undefined) {
+        style[key] = value;
+        break;
+      }
+    }
+  }
+  return { ...visit.el, style };
+}
+
+/** Widens a one-line box by 8%, keeping its alignment edge where it was. */
+function growWidth(pos: { x: number; y: number; w: number; h: number }, align: string | undefined): typeof pos {
+  const extra = pos.w * 0.08;
+  if (align === 'right') return { ...pos, x: pos.x - extra, w: pos.w + extra };
+  if (align === 'center') return { ...pos, x: pos.x - extra / 2, w: pos.w + extra };
+  return { ...pos, w: pos.w + extra };
+}
+
+async function pictureOf(a: PlaceArgs, reason: string): Promise<void> {
+  const png = await a.page.locator(`[data-cid="${a.visit.el.id}"]`).screenshot({ type: 'png' });
+  const b = a.box;
+  a.slide.addImage({ data: `data:image/png;base64,${Buffer.from(png).toString('base64')}`, x: b.x / PX_PER_INCH, y: b.y / PX_PER_INCH, w: b.w / PX_PER_INCH, h: b.h / PX_PER_INCH });
+  a.report.pictures.push({ board: a.board, element: a.visit.el.id, reason });
+}
+
+function hasWords(el: DesignElement): boolean {
+  return directTextOf(el).length > 0 || el.children.some((c) => isElement(c) && hasWords(c));
+}
+
+function solidFill(el: DesignElement, design: Design): string | undefined {
+  const value = el.style['background-color'] ?? el.style.background;
+  if (!value || /^(transparent|none|inherit)$/i.test(value.trim())) return undefined;
+  const rgb = resolveColour(value, design.tokens);
+  return rgb ? toHex(rgb).slice(1) : undefined;
+}
+
+function firstFamily(font: string | undefined): string {
+  if (!font || font === 'system fallback') return 'Arial';
+  return (font.split(',')[0] ?? 'Arial').trim().replace(/^['"]|['"]$/g, '') || 'Arial';
+}
+
+/** A solid bottom or top border in px, read from the element's own style. */
+function ruleOf(el: DesignElement, design: Design): { edge: 'top' | 'bottom'; width: number; colour: string } | undefined {
+  for (const edge of ['bottom', 'top'] as const) {
+    const value = el.style[`border-${edge}`];
+    if (!value) continue;
+    const m = /^(\d+(?:\.\d+)?)px\s+solid\s+(.+)$/.exec(value.trim());
+    if (!m) continue;
+    const rgb = resolveColour(m[2]!.trim(), design.tokens);
+    if (!rgb) continue;
+    return { edge, width: Math.max(1, Number(m[1])), colour: toHex(rgb).slice(1) };
+  }
+  return undefined;
+}
+
+/** Letter spacing in pt, when the design sets it in px or em. */
+function letterSpacingPt(el: DesignElement, size: number): number | undefined {
+  const v = el.style['letter-spacing'];
+  if (!v) return undefined;
+  const m = /^(-?\d+(?:\.\d+)?)(px|em)$/.exec(v.trim());
+  if (!m) return undefined;
+  const px = m[2] === 'em' ? Number(m[1]) * size : Number(m[1]);
+  const pt = Math.round(px * PT_PER_PX * 10) / 10;
+  return pt === 0 ? undefined : pt;
+}
+
+function isBold(el: DesignElement): boolean {
+  const w = el.style['font-weight'];
+  return w === 'bold' || Number(w) >= 600;
+}
+
+function alignOf(el: DesignElement): 'left' | 'center' | 'right' {
+  const a = el.style['text-align'];
+  return a === 'center' || a === 'right' ? a : 'left';
+}
