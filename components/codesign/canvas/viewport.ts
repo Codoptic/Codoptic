@@ -67,6 +67,6 @@ export interface WheelInput {
 
 /** A wheel or two-finger scroll pans; a pinch (ctrl plus wheel) zooms about the pointer. */
 export function wheelToView(view: View, input: WheelInput): View {
-  if (input.ctrlKey) return zoomAt(view, input.anchor, Math.exp(-input.deltaY * 0.01));
+  if (input.ctrlKey) return zoomAt(view, input.anchor, Math.exp(-input.deltaY * 0.004));
   return { x: view.x + input.deltaX / view.zoom, y: view.y + input.deltaY / view.zoom, zoom: view.zoom };
 }
