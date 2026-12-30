@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { SessionBody } from '@/lib/research/session';
 import { runTurnWithRepair } from '@/lib/codesign/agent/repair';
+import { undoFromChat } from '@/lib/codesign/agent/undo';
 import { pictureMaker } from '@/lib/codesign/agent/pictures';
 import { MAX_ATTACHMENTS } from '@/lib/codesign/agent/attachments';
 import { resolveProviderApiKey } from '@/lib/agent/providers/credentials';
@@ -49,6 +50,13 @@ export async function POST(req: Request, { params }: Params) {
         }
       };
       try {
+        // "Undo that" is answered without a model, through the same undo as the button.
+        const undo = await undoFromChat(id, parsed.data.message);
+        if (undo) {
+          send({ type: 'text', delta: undo.text });
+          send({ type: 'done', reason: 'answered', text: undo.text, ...(undo.ok ? {} : { message: undo.text }) });
+          return;
+        }
         const { turn: outcome } = await runTurnWithRepair(id, parsed.data, send, req.signal, await pictureDeps(id));
         if (outcome.message) send({ type: 'error', message: outcome.message });
       } catch {
