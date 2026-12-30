@@ -23,6 +23,15 @@ export interface PlanBoard {
   purpose: string;
   layout: string;
   size: SizeKey;
+  /** Boards that are sizes of one thing share a campaign id, and so one set of words. */
+  campaign?: string;
+}
+
+/** The words every board of a campaign carries, the same on each board and cut to fit its slot. */
+export interface SharedWords {
+  headline?: string;
+  body?: string;
+  button?: string;
 }
 
 export interface DesignPlan {
@@ -32,6 +41,20 @@ export interface DesignPlan {
   mood?: Mood;
   theme: string;
   boards: PlanBoard[];
+  /** The campaign's shared words, from the plan, so the sizes of one thing say the same thing. */
+  words?: SharedWords;
+}
+
+/** The shared words the plan gave, trimmed; empty ones are left out. Undefined when none is given. */
+export function sharedWordsOf(raw: unknown): SharedWords | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const out: SharedWords = {};
+  for (const key of ['headline', 'body', 'button'] as const) {
+    const v = text(r[key]);
+    if (v) out[key] = v;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export type PlanCheck = { ok: true; plan: DesignPlan; notes: string[] } | { ok: false; errors: string[] };
@@ -105,7 +128,8 @@ export function checkPlan(input: Record<string, unknown>, opts: { hasPicture?: b
       errors.push(`Board ${n}: ${layout.id} comes in ${layout.sizes.join(', ')}, not "${size}". Change size.`);
       return;
     }
-    boards.push({ name: name || `Board ${n}`, purpose, layout: layout.id, size });
+    const campaign = text(raw.campaign);
+    boards.push({ name: name || `Board ${n}`, purpose, layout: layout.id, size, ...(campaign ? { campaign } : {}) });
   });
 
   if (kind === 'deck') {
@@ -121,6 +145,6 @@ export function checkPlan(input: Record<string, unknown>, opts: { hasPicture?: b
   return {
     ok: true,
     notes,
-    plan: { kind, title, audience: text(input.audience) || undefined, mood: mood || undefined, theme, boards },
+    plan: { kind, title, audience: text(input.audience) || undefined, mood: mood || undefined, theme, boards, ...(sharedWordsOf(input.words) ? { words: sharedWordsOf(input.words) } : {}) },
   };
 }

@@ -17,7 +17,7 @@ export const LAYOUT_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'plan_design',
     description: [
-      'Plan a whole new design before any board is drawn: kind, title, and for each board a name, a purpose (the one thing it says) and a layout id from the list below. Leave out layout to let the library choose. Boards are then drawn side by side, and you are told the result. Use fill_board for one more board in a design that exists.',
+      'Plan a whole new design before any board is drawn: kind, title, and for each board a name, a purpose (the one thing it says) and a layout id from the list below. Leave out layout to let the library choose. Sizes of one thing share campaign and words. Boards are then drawn side by side, and you are told the result. Use fill_board for one more board in a design that exists.',
       'Layouts:',
       ...toolLines(),
     ].join('\n'),
@@ -29,12 +29,13 @@ export const LAYOUT_TOOL_SPECS: ToolSpec[] = [
         audience: { type: 'string' },
         mood: { type: 'string', enum: PLAN_MOODS },
         theme: { type: 'string' },
+        words: { type: 'object', properties: { headline: { type: 'string' }, body: { type: 'string' }, button: { type: 'string' } } },
         boards: {
           type: 'array',
           maxItems: MAX_PLAN_BOARDS,
           items: {
             type: 'object',
-            properties: { name: { type: 'string' }, purpose: { type: 'string' }, layout: { type: 'string' }, size: { type: 'string', enum: sizeNames } },
+            properties: { name: { type: 'string' }, purpose: { type: 'string' }, layout: { type: 'string' }, size: { type: 'string', enum: sizeNames }, campaign: { type: 'string' } },
             required: ['name', 'purpose'],
           },
         },
