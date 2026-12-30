@@ -11,9 +11,10 @@ describe('the words shown when something waits for a yes', () => {
 import { agreementWhy } from '../policy';
 
 describe('the reason shown for an email agreement', () => {
-  it('says who, how often and until when, in the person’s terms', () => {
+  it('does not repeat the people, count or date of the first line, and says what is new', () => {
     const why = agreementWhy({ people: ['priya@example.com'], daily: 2, days: 30 });
-    expect(why).toMatch(/^It may email priya@example\.com up to 2 times a day until \d{1,2} \w+ \d{4}\.$/);
+    expect(why).not.toMatch(/\d{4}|January|until|priya@example\.com/);
+    expect(why).toMatch(/asks you again/);
     expect(why).not.toMatch(/someone else access/);
   });
 });

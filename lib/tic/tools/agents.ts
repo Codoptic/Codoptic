@@ -1,4 +1,5 @@
 import { grantFingerprint } from '../agents/scope';
+import { labelOfEnd, localZone, resolveAgreementEnd } from '../agents/agreementEnd';
 import { readSchedule } from '../agents/scheduleWords';
 import { readThread } from '../store';
 /**
@@ -42,11 +43,11 @@ export interface AgentToolDeps {
   allTools?: () => TicTool[];
   /** Runs one example through the real loop with the given tools (see agents/tryRun.ts). Supplied by the app. */
   runExample?: (instruction: string, tools: TicTool[], isPrivate: boolean) => Promise<string>;
+  /** The clock and the person's time zone for an agreement's end. Tests set both; the app leaves them out. */
+  now?: () => number;
+  zone?: () => string;
 }
 
-const DAY = 86_400_000;
-const DEFAULT_END_DAYS = 90;
-const MAX_END_DAYS = 365;
 
 async function findAgent(name: string): Promise<{ tic: TicProfile; agent: AgentFile } | null> {
   const wanted = name.trim().toLowerCase();
@@ -187,16 +188,18 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
     },
   };
 
+  const clock = () => deps.now?.() ?? Date.now();
+  const zone = () => deps.zone?.() ?? localZone();
   const agree: TicTool = {
-    spec: { name: 'agree_agent', description: 'Agree that an agent may email named people, up to a daily count, until an end date. Always asks first.', inputSchema: object({ name: { type: 'string', maxLength: 80 }, people: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 10 }, daily: { type: 'number' }, days: { type: 'number' } }, ['name', 'people']) },
+    spec: { name: 'agree_agent', description: 'Agree that an agent may email named people, up to a daily count, until a last day. Always asks first.', inputSchema: object({ name: { type: 'string', maxLength: 80 }, people: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 10 }, daily: { type: 'number' }, until: { type: 'string', maxLength: 10 }, days: { type: 'number' } }, ['name', 'people']) },
     describe: (input) => {
       const people = Array.isArray(input.people) ? input.people.filter((item): item is string => typeof item === 'string').map((item) => item.toLowerCase()) : [];
-      const days = typeof input.days === 'number' ? Math.min(Math.max(Math.round(input.days), 1), MAX_END_DAYS) : DEFAULT_END_DAYS;
       const daily = typeof input.daily === 'number' ? Math.round(input.daily) : 1;
-      const until = new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
       // Nobody named: there is nothing to agree to, so no yes card; run() refuses with the same words.
       if (!people.length) return { kind: 'read', preview: 'Name the people it may email first.' };
-      return { kind: 'share', once: true, target: people.join(', '), preview: `Agree that ${text(input.name, 80) || 'this agent'} may email ${people.join(', ') || 'nobody yet'}, up to ${daily} a day, until ${until}. It asks again if its instructions, tools or people change. Take it back any time.` };
+      const end = resolveAgreementEnd(input, clock(), zone());
+      if (!end.ok) return { kind: 'read', preview: end.why };
+      return { kind: 'share', once: true, target: people.join(', '), preview: `Agree that ${text(input.name, 80) || 'this agent'} may email ${people.join(', ')}, up to ${daily} a day, until ${end.label}. It asks again if its instructions, tools or people change. Take it back any time.` };
     },
     async run(input) {
       const found = await findAgent(agentNameOf(input));
@@ -205,16 +208,16 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
       const people = Array.isArray(input.people) ? input.people.filter((item): item is string => typeof item === 'string') : [];
       if (!people.length) return fail('Name the people it may email first.');
       const daily = typeof input.daily === 'number' ? Math.round(input.daily) : Math.min(1, found.agent.limits.sendsPerDay);
-      const days = typeof input.days === 'number' ? Math.min(Math.max(Math.round(input.days), 1), MAX_END_DAYS) : DEFAULT_END_DAYS;
-      const now = Date.now();
+      const end = resolveAgreementEnd(input, clock(), zone());
+      if (!end.ok) return fail(end.why);
+      const now = clock();
       const fingerprint = await grantFingerprint(found.tic.id, found.agent, found.tic.about ?? '');
-      const made = newGrant(found.agent, { id: newId('grant'), tic: found.tic.id, channel: 'email', recipients: people, dailyCap: daily, endsAt: now + days * DAY, now, about: found.tic.about ?? '', fingerprint });
+      const made = newGrant(found.agent, { id: newId('grant'), tic: found.tic.id, channel: 'email', recipients: people, dailyCap: daily, endsAt: end.endsAt, now, about: found.tic.about ?? '', fingerprint });
       if (!made.ok) return fail(made.reason);
       const grants = (await loadGrants(found.tic.id)).map((grant) => (grant.revokedAt === undefined ? revokeGrant(grant, now) : grant));
       await saveGrants(found.tic.id, [...grants, made.grant]);
       await putAgent(found.tic.id, { ...stripped(found.agent), paused: false });
-      const until = new Date(made.grant.endsAt).toISOString().slice(0, 10);
-      return { text: `Agreed. ${found.agent.name} may email ${made.grant.recipients.join(', ')}, up to ${made.grant.dailyCap} a day, until ${until}. Take it back any time. Changing its instructions, tools or people asks again.` };
+      return { text: `Agreed. ${found.agent.name} may email ${made.grant.recipients.join(', ')}, up to ${made.grant.dailyCap} a day, until ${labelOfEnd(made.grant.endsAt, zone())}. Take it back any time. Changing its instructions, tools or people asks again.` };
     },
   };
 

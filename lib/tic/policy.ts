@@ -180,13 +180,13 @@ export const APPROVAL_LASTS_MS = 30 * 60_000;
 /** What a routine asked while the person was away waits longer. */
 export const ROUTINE_APPROVAL_LASTS_MS = 24 * 3_600_000;
 
-/** Says what an email agreement allows, in the person's terms: the people, the daily count and the last day. */
+/**
+ * What the yes card adds to its first line. The people, the daily count and the last day are already there, so this says
+ * only what the agreement does not cover by itself: it asks again when outside or private words are in the conversation.
+ */
 export function agreementWhy(input: unknown): string {
-  const data = (input && typeof input === 'object' ? input : {}) as { people?: unknown; daily?: unknown; days?: unknown };
+  const data = (input && typeof input === 'object' ? input : {}) as { people?: unknown };
   const people = Array.isArray(data.people) ? data.people.filter((item): item is string => typeof item === 'string') : [];
-  const daily = typeof data.daily === 'number' && data.daily >= 1 ? Math.round(data.daily) : 1;
-  const days = typeof data.days === 'number' && data.days >= 1 ? Math.round(data.days) : 30;
-  const until = new Date(Date.now() + days * 86_400_000).toLocaleDateString('en-AU', { day: 'numeric', month: 'long', year: 'numeric' });
   if (!people.length) return 'It may not email anyone until you name who.';
-  return `It may email ${people.join(', ')} up to ${daily} ${daily === 1 ? 'time' : 'times'} a day until ${until}.`;
+  return 'Each email is checked against this agreement. An email asks you again if this conversation has words from outside or your private data.';
 }
