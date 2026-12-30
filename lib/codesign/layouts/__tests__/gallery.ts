@@ -118,6 +118,12 @@ async function main(): Promise<void> {
   if (layouts.length === 0) throw new Error('No layouts match GALLERY_FAMILY or GALLERY_ONLY.');
   const pictureUrl = samplePictureUrl();
   const { assets, urls } = await galleryAssets(pictureUrl);
+  // A full family run replaces its pictures: themes that a run no longer draws must not stay behind as stale pictures.
+  if (!ONLY.length && family) {
+    const dir = path.join(OUT, family);
+    const { readdir, unlink } = await import('node:fs/promises');
+    for (const name of await readdir(dir).catch(() => [] as string[])) if (name.endsWith('.png')) await unlink(path.join(dir, name));
+  }
   const browser = await openBrowser();
   const results: Result[] = [];
   const byFamily = new Map<Family, string[]>();

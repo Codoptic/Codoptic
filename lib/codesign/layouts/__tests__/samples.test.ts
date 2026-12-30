@@ -7,7 +7,8 @@ import { sampleContent, SCENARIOS, type Variant } from './samples';
 
 /** Every text leaf in a built board, in order. */
 function leaves(node: DesignNode, out: string[] = []): string[] {
-  if ('text' in node) out.push(node.text);
+  // A headline ties its last two words with a no-break space. It is the same words, so it is read as a plain space here.
+  if ('text' in node) out.push(node.text.replace(/\u00a0/g, ' '));
   else for (const child of node.children) leaves(child, out);
   return out;
 }

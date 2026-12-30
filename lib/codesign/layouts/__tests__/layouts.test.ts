@@ -54,8 +54,10 @@ describe('catalogue', () => {
       for (const s of l.slots as SlotSpec[]) {
         if (s.kind === 'text') expect(s.max).toBeGreaterThan(0);
         if (s.kind === 'list' || s.kind === 'figure') expect(s.items?.[0] ?? 1).toBeGreaterThanOrEqual(1);
-        if (s.kind === 'list') expect(s.items[1]).toBeLessThanOrEqual(6);
-        if (s.kind === 'figure' && s.items) expect(s.items[1]).toBeLessThanOrEqual(6);
+        // Most lists and figures hold at most six items. The phone list and settings screens take up to eight rows (real lists run long).
+        const cap = l.id === 'phone-list' || l.id === 'phone-settings' ? 8 : 6;
+        if (s.kind === 'list') expect(s.items[1]).toBeLessThanOrEqual(cap);
+        if (s.kind === 'figure' && s.items) expect(s.items[1]).toBeLessThanOrEqual(cap);
       }
     });
   }
@@ -131,10 +133,10 @@ describe('fill: text over its limit steps down, then is refused with the charact
   });
 
   it('a list with too few items says how many it needs', () => {
-    const cmp = findLayout('slide-comparison')!;
-    const r = fillLayout(cmp.id, { theme: 'paper-serif', content: { title: 'A or B', left_heading: 'A', left_points: ['one'], right_heading: 'B', right_points: ['x', 'y'] } });
+    const cmp = findLayout('slide-before-after')!;
+    const r = fillLayout(cmp.id, { theme: 'paper-serif', content: { before_label: 'Before', before_items: ['one'], after_label: 'After', after_items: ['x', 'y'] } });
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.errors.join(' ')).toMatch(/left_points needs at least 2 items/);
+    if (!r.ok) expect(r.errors.join(' ')).toMatch(/before_items needs at least 2 items/);
   });
 
   it('an empty optional slot is left out and listed as omitted, with nothing drawn for it', () => {

@@ -6,6 +6,8 @@
  */
 import { capacityAt, MAX_STEPS } from '../scale';
 import type { Content, Layout, SlotSpec, TextSlot } from '../types';
+import { webSample } from './samples-web';
+import type { ChartData } from '../types';
 
 export type Variant = 'short' | 'typical' | 'limit' | 'over1' | 'over2';
 export type Scenario = 'farm' | 'bakery' | 'festival' | 'savings' | 'bike';
@@ -416,9 +418,19 @@ const MIDDLE = [
 /** Short whole phrases. Used when a slot is too small for its sample. */
 const SHORT = ['Yes.', 'Join us.', 'Read more', 'Open today', 'Thank you.', 'Ready now', 'Next step', 'Sold out', 'Coming soon', 'Free entry', 'Most popular', 'This week', 'Last month', 'Plain words', 'Fresh today', 'See the plan', 'Book now', 'On time', 'All clear', 'Good news'];
 
-function candidatesFor(name: string, pool: Pool): string[] {
-  const typical = pool[name] ?? FARM[name] ?? `Invented ${name.replace(/_/g, ' ')} for the sample.`;
-  return [typical, ...SHORT];
+/** Short headlines in each world, for titles that must fit a small slot. Whole phrases, never cut. */
+const SHORT_BY: Record<Scenario, string[]> = {
+  farm: ['Sensors on every block', 'Water where it is dry', 'Trial results', 'A plan for spring', 'Fewer dry days'],
+  bakery: ['Fresh every morning', 'Sourdough, seeded and rye', 'This weekend only', 'Baked before seven', 'Pre-order for Saturday'],
+  festival: ['Three nights, one river', 'Free entry all weekend', 'Lanterns on the water', 'Four stages, one wharf', 'Family day is free'],
+  savings: ['Savings that keep pace', 'Deposits up this year', 'Plans you can change', 'Three years of growth', 'Arrears fell again'],
+  bike: ['Unlock a bike in seconds', 'Park at any dock', 'Your first ride is free', 'The harbour loop', 'Ride, then park it'],
+};
+
+function candidatesFor(name: string, pool: Pool, scenario: Scenario): string[] {
+  const web = webSample(name);
+  const typical = (typeof web === 'string' ? web : undefined) ?? pool[name] ?? FARM[name] ?? `Invented ${name.replace(/_/g, ' ')} for the sample.`;
+  return [typical, ...SHORT_BY[scenario], ...SHORT];
 }
 
 /** The longest whole candidate that fits `target`. Falls back to the shortest candidate when none fits. */
@@ -457,7 +469,7 @@ function pick(cands: string[], target: number): string {
 /** One text slot's sample: whole phrases only, fitted to the variant's target length. Names stay names. */
 export function sampleText(name: string, max: number, variant: Variant, scenario: Scenario = 'farm'): string {
   const pool = BY_SCENARIO[scenario];
-  const cands = candidatesFor(name, pool);
+  const cands = candidatesFor(name, pool, scenario);
   const target = targetFor(max, variant);
   if (variant === 'short') return pick(cands, target);
   if (variant === 'typical') return pick(cands, max);
@@ -533,7 +545,8 @@ function itemsFor(name: string, scenario: Scenario): string[] {
 function listFor(slot: { name: string; items: [number, number]; max: number }, variant: Variant, scenario: Scenario): string[] {
   const [lo, hi] = slot.items;
   const count = variant === 'short' ? lo : variant === 'limit' || variant === 'over1' || variant === 'over2' ? hi : Math.min(hi, Math.max(lo, 3));
-  const source = itemsFor(slot.name, scenario);
+  const web = webSample(slot.name);
+  const source = Array.isArray(web) && web.every((x) => typeof x === 'string') ? (web as string[]) : itemsFor(slot.name, scenario);
   const pool = source.length > 0 ? source : Array.from({ length: hi }, (_, i) => `Invented point ${i + 1} for the sample.`);
   const base = Array.from({ length: count }, (_, i) => pool[i % pool.length]!);
   const target = targetFor(slot.max, variant);
@@ -541,7 +554,9 @@ function listFor(slot: { name: string; items: [number, number]; max: number }, v
 }
 
 function figuresFor(slot: { name: string; items?: [number, number]; max: number; labelMax: number }, variant: Variant): unknown {
-  const source = NUMBERS[slot.name] ?? [{ value: '7', label: 'invented figure' }];
+  const web = webSample(slot.name);
+  const single = web && !Array.isArray(web) && typeof web === 'object' && 'value' in web ? [web as { value: string; label: string }] : undefined;
+  const source = single ?? (Array.isArray(web) && web.length && typeof web[0] === 'object' && 'value' in web[0] ? (web as Array<{ value: string; label: string }>) : NUMBERS[slot.name] ?? [{ value: '7', label: 'invented figure' }]);
   const count = slot.items ? (variant === 'short' ? slot.items[0] : Math.min(slot.items[1], Math.max(slot.items[0], source.length))) : 1;
   const pick = Array.from({ length: count }, (_, i) => source[i % source.length]!);
   const label = (v: string) => (v.length <= slot.labelMax ? v : longestFitting([v, ...SHORT], slot.labelMax));
@@ -550,6 +565,12 @@ function figuresFor(slot: { name: string; items?: [number, number]; max: number;
 }
 
 function chartFor(slot: { name: string; points: [number, number] }, variant: Variant): unknown {
+  const web = webSample(slot.name) as unknown as ChartData | undefined;
+  if (web && typeof web === 'object' && 'kind' in web) {
+    const d = web;
+    const n = variant === 'short' ? slot.points[0] : slot.points[1];
+    return { ...d, labels: d.labels.slice(0, n), values: d.values.slice(0, n), series: d.series?.map((x) => ({ ...x, values: x.values.slice(0, n) })) };
+  }
   const key = slot.name === 'donut' ? 'donut' : slot.name.includes('line') ? 'line' : 'bars';
   const base = CHART[key];
   const n = variant === 'short' ? slot.points[0] : slot.points[1];
@@ -559,6 +580,15 @@ function chartFor(slot: { name: string; points: [number, number] }, variant: Var
 }
 
 function tableFor(slot: { name: string; columns: [number, number]; rows: [number, number]; max: number }, variant: Variant): unknown {
+  const web = webSample(slot.name) as unknown as { columns?: string[]; rows?: string[][] } | undefined;
+  if (web && Array.isArray(web.columns) && Array.isArray(web.rows)) {
+    const t = { columns: web.columns, rows: web.rows };
+    const cols = variant === 'short' ? slot.columns[0] : Math.min(slot.columns[1], t.columns.length);
+    const rowsN = variant === 'short' ? slot.rows[0] : Math.min(slot.rows[1], t.rows.length);
+    const target = targetFor(slot.max, variant);
+    const cut = (s: string) => (s.length <= target ? s : longestFitting([s, ...SHORT], target));
+    return { columns: t.columns.slice(0, cols), rows: t.rows.slice(0, rowsN).map((r) => r.slice(0, cols).map(cut)) };
+  }
   const cols = variant === 'short' ? slot.columns[0] : Math.min(slot.columns[1], TABLE.columns.length);
   const rowsN = variant === 'short' ? slot.rows[0] : Math.min(slot.rows[1], TABLE.rows.length);
   const target = targetFor(slot.max, variant);

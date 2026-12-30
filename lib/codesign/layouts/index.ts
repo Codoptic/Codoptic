@@ -12,6 +12,13 @@
  * 4. For a whole deck, call choose({ kind: 'deck', slides, title, mood, ... }) first and offer its steps and theme as the plan.
  *    Layouts never repeat back to back, and dense and open slides alternate.
  * Nothing here writes sample words into a design: samples live in __tests__ only.
+ *
+ * Every theme names one shape language (round, angular, ruled or playful), and the drawing parts in parts.ts follow it:
+ * icons, rings, sparklines, picture frames and a quiet placeholder for a missing picture. Parts draw in theme tokens only.
+ * fillLayoutMeasured (fill.ts) does the same fill, then measures the drawn board in Chromium and steps overflowing text
+ * down the type scale. Use it where a browser is available; fillLayout alone measures nothing.
+ * Rules for slides are in __tests__/slide-rules.test.ts: the content covers most of the board, at most one thin rule,
+ * at least three type sizes, and no two boards in a deck share a composition or background.
  */
 export { LAYOUTS, findLayout, layoutIds, layoutsOf } from './catalogue';
 export { THEMES, themeById } from './themes';
