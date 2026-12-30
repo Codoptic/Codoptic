@@ -38,8 +38,13 @@ const PAGE_WORDS: Record<string, { kind: string; yes: string }> = {
   browse_fill: { kind: 'Type', yes: 'Yes, type it' },
 };
 
+/** An agreement to email people is not a share: it says what it lets the agent do. */
+const AGREE_WORDS: Record<string, { kind: string; yes: string }> = {
+  agree_agent: { kind: 'Agree to emails', yes: 'Yes, it may email them' },
+};
+
 export const approvalWords = (approval: { tool: string; kind: ActionKind }): { kind: string; yes: string } =>
-  (approval.kind === 'send' ? PAGE_WORDS[approval.tool] : undefined) ?? { kind: KIND_WORDS[approval.kind], yes: APPROVE_WORDS[approval.kind] };
+  (approval.kind === 'send' ? PAGE_WORDS[approval.tool] : undefined) ?? AGREE_WORDS[approval.tool] ?? { kind: KIND_WORDS[approval.kind], yes: APPROVE_WORDS[approval.kind] };
 
 export const ALLOWED_WORDS: Record<AuditRow['by'], string> = {
   free: 'No ask needed',
