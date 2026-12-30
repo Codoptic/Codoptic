@@ -78,7 +78,10 @@ function slotSchema(slot: SlotSpec): z.ZodType {
     case 'chart':
       return z.object({
         kind: z.enum(['bars', 'line', 'donut'], { error: `${slot.name} kind must be "bars", "line" or "donut".` }),
-        labels: z.array(z.string().trim().min(1).max(18, { error: `${slot.name} labels must be 18 characters or fewer.` }), { error: `${slot.name} labels must be a list.` }),
+        labels: z.array(z.string().trim().min(1).max(18, { error: `${slot.name} labels must be 18 characters or fewer.` }).superRefine((l, ctx) => {
+          // A label is a word or a year. A number, percentage or amount belongs in values, never in the label.
+          if (!/[a-zA-Z]/.test(l) && !/^\d{4}$/.test(l)) ctx.addIssue({ code: 'custom', message: `${slot.name} label "${l}" is a value, not a label. Put numbers in values and words in labels.` });
+        }), { error: `${slot.name} labels must be a list.` }),
         values: z.array(z.number({ error: `${slot.name} values must be numbers.` }).finite().min(0, { error: `${slot.name} values cannot be negative.` })),
         unit: z.string().max(4).optional(),
         title: z.string().trim().min(1).max(40, { error: `${slot.name} title must be 40 characters or fewer.` }).optional(),
