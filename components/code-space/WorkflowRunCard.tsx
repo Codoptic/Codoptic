@@ -133,6 +133,10 @@ export function WorkflowRunCard({
 }
 
 function StepRow({ step, current, canRerun, disabled, onRerun }: { step: WorkflowStepView; current: boolean; canRerun: boolean; disabled: boolean; onRerun: () => void }) {
+  // A failed step offers the rerun directly. A finished step keeps it in its own menu, so the list stays quiet; the menu is a
+  // button, so it works from the keyboard and by touch.
+  const [menuOpen, setMenuOpen] = useState(false);
+  const rerunShown = canRerun && (step.state === 'failed' || menuOpen);
   const mark = step.state === 'done' ? '✓' : step.state === 'failed' ? '✕' : step.state === 'running' ? '●' : step.state === 'stopped' ? '‖' : '○';
   const tone = step.state === 'failed' ? 'text-danger' : step.state === 'done' ? 'text-success' : step.state === 'running' ? 'text-accent' : 'text-ink-400';
   return (
@@ -145,8 +149,13 @@ function StepRow({ step, current, canRerun, disabled, onRerun }: { step: Workflo
       {step.items && step.items.total > 0 && <span className="text-ink-400">{step.items.done} of {step.items.total} items</span>}
       {step.startedAt !== undefined && <span className="text-ink-500">{clock(step.startedAt)}</span>}
       {step.reason && <span className="basis-full pl-6 text-danger">{step.reason}</span>}
-      {canRerun && (
-        <button type="button" disabled={disabled} onClick={onRerun} className={`${SMALL} ml-auto`} aria-label={`Run again from ${step.id}`}>
+      {canRerun && step.state !== 'failed' && (
+        <button type="button" aria-expanded={menuOpen} aria-label={`Actions for ${step.id}`} onClick={() => setMenuOpen((open) => !open)} className={`${SMALL} ml-auto`}>
+          ⋯
+        </button>
+      )}
+      {rerunShown && (
+        <button type="button" disabled={disabled} onClick={onRerun} className={`${SMALL} ${step.state === 'failed' ? 'ml-auto' : 'basis-full pl-6'}`} aria-label={`Run again from ${step.id}`}>
           Run again from here
         </button>
       )}

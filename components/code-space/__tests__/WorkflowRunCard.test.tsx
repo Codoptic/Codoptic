@@ -63,6 +63,8 @@ describe('WorkflowRunCard', () => {
     const el = render(run({ status: 'stopped', current: undefined }), { onSend });
     act(() => button(el, 'Resume')!.click());
     expect(onSend).toHaveBeenLastCalledWith('/research-question run=wf-run-1');
+    expect(button(el, 'Run again from gather')).toBeUndefined();
+    act(() => button(el, 'Actions for gather')!.click());
     act(() => button(el, 'Run again from gather')!.click());
     expect(onSend).toHaveBeenLastCalledWith('/research-question run=wf-run-1 from=gather');
   });
@@ -71,6 +73,8 @@ describe('WorkflowRunCard', () => {
     const onSend = vi.fn();
     const failed = render(run({ status: 'failed', current: undefined, steps: [{ id: 'gather', state: 'done' }, { id: 'write-up', state: 'failed', reason: 'The model stopped mid-answer.' }], failure: { step: 'write-up', reason: 'The model stopped mid-answer.' } }), { onSend });
     expect(failed.textContent).toContain('Failed at write-up: The model stopped mid-answer.');
+    expect(button(failed, 'Run again from write-up')).toBeDefined();
+    expect(button(failed, 'Actions for gather')).toBeDefined();
     const done = render(run({ status: 'done', current: undefined, resumeFrom: undefined, finishedHelpers: 3 }), { onSend });
     act(() => button(done, 'Save as workflow')!.click());
     expect(onSend).toHaveBeenLastCalledWith('/save-workflow wf-run-1');
