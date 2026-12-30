@@ -6,11 +6,16 @@
 import { shared } from './shared';
 import type { ReplyTo } from './types';
 
+/** What the app needs to show one job's message: the job (its Stop button), its thread, and whether the job is still going. */
+export interface ProgressOptions { thread?: string; jobId: string; live: boolean }
+
 export interface ProgressPort {
   /** Its smallest gap between two edits of one message, so the app's own limits are not hit. */
   gapMs: number;
-  send(target: string, text: string, thread?: string): Promise<string | undefined>;
-  edit(target: string, ref: string, text: string, thread?: string): Promise<boolean>;
+  /** Sends the job's message, with a Stop button where the app has one. */
+  send(target: string, text: string, options: ProgressOptions): Promise<string | undefined>;
+  /** Changes it in place. Once the job is no longer live, its buttons go. */
+  edit(target: string, ref: string, text: string, options: ProgressOptions): Promise<boolean>;
 }
 
 interface Shown {
@@ -39,13 +44,13 @@ export function progressWords(name: string, line: string): string {
 export async function startProgress(ticId: string, jobId: string, channel: ReplyTo, thread: string | undefined, text: string): Promise<boolean> {
   const port = ports.get(`${channel.channel}:${ticId}`);
   if (!port) return false;
-  const ref = await port.send(channel.target, text, thread).catch(() => undefined);
+  const ref = await port.send(channel.target, text, { ...(thread ? { thread } : {}), jobId, live: true }).catch(() => undefined);
   if (!ref) return false;
   shown.set(jobId, { channel, ...(thread ? { thread } : {}), ref, lastAt: Date.now() });
   return true;
 }
 
-async function editNow(ticId: string, jobId: string, text: string): Promise<boolean> {
+async function editNow(ticId: string, jobId: string, text: string, live = true): Promise<boolean> {
   const item = shown.get(jobId);
   const port = item ? ports.get(`${item.channel.channel}:${ticId}`) : undefined;
   if (!item || !port) return false;
@@ -53,7 +58,7 @@ async function editNow(ticId: string, jobId: string, text: string): Promise<bool
   item.pending = undefined;
   if (item.timer) clearTimeout(item.timer);
   item.timer = undefined;
-  return port.edit(item.channel.target, item.ref, text, item.thread).catch(() => false);
+  return port.edit(item.channel.target, item.ref, text, { ...(item.thread ? { thread: item.thread } : {}), jobId, live }).catch(() => false);
 }
 
 /** Shows a new line in the job's message, or holds it until the app's gap has passed. False when the job has no message. */
@@ -71,7 +76,7 @@ export async function showProgress(ticId: string, jobId: string, text: string): 
 /** The job's last words: its message is edited to the result now. False when the message could not be edited. */
 export async function finishProgress(ticId: string, jobId: string, text: string): Promise<boolean> {
   if (!shown.has(jobId)) return false;
-  const edited = await editNow(ticId, jobId, text);
+  const edited = await editNow(ticId, jobId, text, false);
   shown.delete(jobId);
   return edited;
 }

@@ -23,7 +23,7 @@ import { shared } from '../shared';
 import { registerChannelSender } from '../channelReplies';
 import { closeOpen, openMessage, queuedOpenKey, takeCutOff, trackReply } from '../openMessages';
 import { registerProgressPort } from '../jobProgress';
-import { takeJobNotices } from '../jobs';
+import { stopJob, takeJobNotices } from '../jobs';
 import { continueById } from '../jobWords';
 
 const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
@@ -542,11 +542,21 @@ async function approvalSettled(ticId: string, approvalId: string, now: number): 
   return !item || item.status !== 'waiting' || item.expiresAt <= now;
 }
 
+/** The Stop button under a job's message. */
+const stopButtons = (jobId: string) => ({ inline_keyboard: [[{ text: 'Stop', callback_data: `js:${jobId}` }]] });
+
 async function handleCallback(ticId: string, token: string, query: CallbackQuery, deps: TelegramDeps): Promise<void> {
   const settings = await readSettings(ticId);
   const owner = settings.telegram?.chatId;
   // Only the owner's own button presses count.
   if (owner === undefined || query.from.id !== owner || query.message?.chat.id !== owner) return;
+  // A running job's Stop button: the job is stopped, and its message says so when it ends (jobProgress.ts).
+  const stopMatch = /^js:(job_[A-Za-z0-9_-]{1,80})$/.exec(query.data ?? '');
+  if (stopMatch) {
+    const stopped = await stopJob(ticId, stopMatch[1] ?? '');
+    await callApi(deps, token, 'answerCallbackQuery', { callback_query_id: query.id, text: stopped?.state === 'stopped' ? `Stopping ${stopped.name}.` : 'That job is not running.' }).catch(() => null);
+    return;
+  }
   // A restart notice's Continue button: the lost job starts again, and the answer goes to the owner's chat.
   const continueMatch = /^jb:(job_[A-Za-z0-9_-]{1,80})$/.exec(query.data ?? '');
   if (continueMatch) {
@@ -664,13 +674,14 @@ async function pollLoop(ticId: string, deps: TelegramDeps, signal: AbortSignal):
   // A reply to a message queued before a restart goes back to its chat through this poller.
   registerChannelSender('telegram', ticId, (target, text) => sendText(deps, token, Number(target), text).then(() => undefined));
   // A job's progress is one message here, edited in place as it goes (jobProgress.ts). Telegram keeps edits about three seconds apart.
+  // A running job's message has a Stop button; a finished one has none (its button is removed by the last edit).
   registerProgressPort('telegram', ticId, {
     gapMs: 3_000,
-    send: async (target, text) => {
-      const res = await callApi<{ message_id: number }>(deps, token, 'sendMessage', { chat_id: Number(target), text });
+    send: async (target, text, options) => {
+      const res = await callApi<{ message_id: number }>(deps, token, 'sendMessage', { chat_id: Number(target), text, reply_markup: stopButtons(options.jobId) });
       return res.ok ? String(res.result.message_id) : undefined;
     },
-    edit: async (target, ref, text) => (await callApi(deps, token, 'editMessageText', { chat_id: Number(target), message_id: Number(ref), text })).ok,
+    edit: async (target, ref, text, options) => (await callApi(deps, token, 'editMessageText', { chat_id: Number(target), message_id: Number(ref), text, reply_markup: options.live ? stopButtons(options.jobId) : { inline_keyboard: [] } })).ok,
   });
   // Messages open when the last process ended: those still in Tic's queue are answered as usual; the rest are said once here.
   const owner = (await readSettings(ticId)).telegram?.chatId;

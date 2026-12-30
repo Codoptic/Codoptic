@@ -17,6 +17,7 @@ import { ask, answer as answerApproval, channelMessage } from '../service';
 import { closeOpen, openMessage, queuedOpenKey, takeCutOff, trackReply } from '../openMessages';
 import { registerChannelSender } from '../channelReplies';
 import { takeJobNotices } from '../jobs';
+import { registerProgressPort } from '../jobProgress';
 import { readSettings, saveSettings } from '../settings';
 import { readState, ticFolder } from '../store';
 import type { Approval, Entry } from '../types';
@@ -493,6 +494,20 @@ function connectionOnce(ticId: string, sock: WhatsAppSocket, creds: Creds, dir: 
           void reportCutOffOnce(ticId, link, deps);
           // A finished job's result goes to the owner's own chat, as an answer does (sendText).
           registerChannelSender('whatsapp', ticId, (_target, text) => sendText(ticId, link, deps, text).then(() => undefined));
+          // A job's progress is one message in the owner's own chat, edited in place (Baileys edits a message by its key, jobProgress.ts).
+          // WhatsApp has no buttons here, so the Stop words are in the line itself. Edits are kept five seconds apart.
+          registerProgressPort('whatsapp', ticId, {
+            gapMs: 5_000,
+            send: async (_target, text) => {
+              const id = newMessageId();
+              await sendToOwn(link, link.jid, { text }, id);
+              return JSON.stringify({ remoteJid: link.jid, fromMe: true, id });
+            },
+            edit: async (_target, ref, text) => {
+              await sendToOwn(link, link.jid, { text, edit: JSON.parse(ref) as Obj }, newMessageId());
+              return true;
+            },
+          });
         }).catch(() => setStatus(ticId, { state: 'offline', lastError: 'Tic could not save the WhatsApp settings. Tic will keep trying.' }));
       }
       if (update.connection === 'close') finish(update.lastDisconnect?.error?.output?.statusCode ?? 0);

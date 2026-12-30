@@ -390,6 +390,28 @@ describe('answers', () => {
     await until(() => sockets[0]!.texts().includes('Office leases is ready.'));
   });
 
+  it('shows a job in the owner’s own chat as one message, edited to Done, with its result as a message of its own', async () => {
+    const { startJob, waitForJobs } = await import('../jobs');
+    const { deps, sockets } = makeDeps();
+    const tic = await connectedTic(deps, sockets);
+    await startJob(tic, {
+      name: 'Office leases',
+      kind: 'research',
+      channel: { channel: 'whatsapp', target: OWN },
+      run: async (run) => {
+        await run.progress('Reading sources.');
+        return { state: 'done', summary: 'Office leases is ready.' };
+      },
+    });
+    await waitForJobs(tic);
+    await until(() => sockets[0]!.texts().includes('Office leases is ready.'));
+    const shown = sockets[0]!.sent.filter((item) => String(item.content.text ?? '').startsWith('Office leases:'));
+    expect(shown).toHaveLength(1);
+    // The edit names the message it changes: the one the job showed, sent to the owner's own chat.
+    const edit = sockets[0]!.sent.find((item) => item.content.text === 'Done: Office leases.');
+    expect(edit).toMatchObject({ jid: OWN, content: { edit: { id: shown[0]!.messageId, fromMe: true } } });
+  });
+
   it('after a restart, tells the owner once what a cut-off job had got to, in words', async () => {
     const { mkdir, writeFile } = await import('node:fs/promises');
     const { jobs } = { jobs: [{ id: 'job_wa1', name: 'Grid storage', kind: 'research', state: 'lost', progress: 'Reading sources.', startedAt: 1, updatedAt: 2, trail: [], channel: { channel: 'whatsapp', target: OWN }, request: 'Grid storage costs?', safe: true, pendingNotice: true }] };

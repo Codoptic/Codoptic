@@ -632,6 +632,37 @@ describe('replies and updates that go wrong', () => {
     expect(telegram.of('sendMessage').filter((call) => String(call.body.text).includes('Tic restarted while'))).toHaveLength(1);
   });
 
+  it('puts a Stop button under a running job, and pressing it stops the job and ends its message', async () => {
+    const { startJob, listJobs } = await import('../jobs');
+    let pressed = false;
+    const telegram = fakeTelegram((method, body, call) => {
+      if (method === 'getMe') return ok({ id: 1, is_bot: true, username: 'tic_test_bot' });
+      if (method === 'sendMessage') return ok({ message_id: 900 });
+      if (method !== 'getUpdates') return ok({});
+      // The owner presses the Stop button that the app shows on the job's message, and only that.
+      const shown = telegram.of('sendMessage').find((call) => call.body.reply_markup)?.body.reply_markup as { inline_keyboard: Array<Array<{ callback_data: string }>> } | undefined;
+      if (!shown || pressed) return ok([]);
+      pressed = true;
+      return ok([{ update_id: 301, callback_query: { id: 'cbs', from: { id: OWNER }, data: shown.inline_keyboard[0]![0]!.callback_data, message: { chat: { id: OWNER, type: 'private' }, message_id: 900 } } }]);
+    });
+    const d = deps({ telegram });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => telegram.of('getUpdates').length >= 1);
+    const job = await startJob(TIC, {
+      name: 'Office leases',
+      kind: 'research',
+      channel: { channel: 'telegram', target: String(OWNER) },
+      run: (run) => new Promise((resolve) => run.signal.addEventListener('abort', () => resolve({ state: 'done', summary: 'Stopped.' }))),
+    });
+    await until(() => telegram.of('sendMessage').some((call) => call.body.reply_markup !== undefined));
+    expect(telegram.of('sendMessage').find((call) => call.body.reply_markup)!.body.reply_markup).toEqual({ inline_keyboard: [[{ text: 'Stop', callback_data: `js:${job.id}` }]] });
+    await until(async () => (await listJobs(TIC)).find((item) => item.id === job.id)?.state === 'stopped');
+    await until(() => telegram.of('editMessageText').some((call) => call.body.text === 'Stopped: Office leases.'));
+    expect(telegram.of('editMessageText').find((call) => call.body.text === 'Stopped: Office leases.')!.body.reply_markup).toEqual({ inline_keyboard: [] });
+  });
+
   it('tells the owner when a message could not be handled, and moves on to the next', async () => {
     const { telegram } = await runBatches([[privateMessage(1, OWNER, 'hi')]], { ask: async () => { throw new Error('boom'); } });
     await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('could not be handled')));

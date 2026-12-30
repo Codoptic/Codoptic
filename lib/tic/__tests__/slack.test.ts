@@ -641,6 +641,35 @@ describe('replies and events that go wrong', () => {
   });
 });
 
+describe('a job’s Stop button in the owner’s direct message', () => {
+  it('shows Stop under a running job, and pressing it stops the job and ends its message', async () => {
+    const { startJob, listJobs } = await import('../jobs');
+    const { slackStatus } = await import('../channels/slack');
+    const { deps } = makeDeps();
+    await pairOwner();
+    connect(deps);
+    await until(() => server.connected);
+    // Running means Slack's hello arrived, so the socket is listening for the press and the job's message can be shown.
+    for (let i = 0; i < 300 && (await slackStatus(TIC, deps)).state !== 'running'; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    const job = await startJob(TIC, {
+      name: 'Office leases',
+      kind: 'research',
+      channel: { channel: 'slack', target: DM },
+      run: (run) => new Promise((resolve) => run.signal.addEventListener('abort', () => resolve({ state: 'done', summary: 'Stopped.' }))),
+    });
+    const card = posted(DM).find((item) => item.text.startsWith('Office leases:'))!;
+    expect(JSON.stringify(card.blocks)).toContain(`"action_id":"js:${job.id}"`);
+    server.send({
+      type: 'interactive',
+      envelope_id: `stop_${job.id}`,
+      payload: { type: 'block_actions', team: { id: TEAM }, user: { id: OWNER, team_id: TEAM }, channel: { id: DM }, message: { ts: card.ts, blocks: [] }, actions: [{ action_id: `js:${job.id}`, value: job.id }] },
+    });
+    for (let i = 0; i < 300 && (await listJobs(TIC)).find((item) => item.id === job.id)?.state !== 'stopped'; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    await until(() => posted(DM).some((item) => item.text === 'Stopped: Office leases.'));
+    expect(JSON.stringify(posted(DM).find((item) => item.text === 'Stopped: Office leases.')!.blocks ?? [])).not.toContain('js:');
+  });
+});
+
 describe('a restart tells the owner’s direct message about a cut-off job once', () => {
   it('says what the job had got to, in words, and not again', async () => {
     const { mkdir, writeFile } = await import('node:fs/promises');
