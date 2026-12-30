@@ -4,6 +4,7 @@
  */
 import { checkTicFile, tooBigWords, limitMb, safeName, type FileChannel } from './files';
 import { ticFilesFolder } from './tools/work';
+import { splitPages } from './fileShow';
 import type { TicFile, Via } from './types';
 
 const CHANNELS: ReadonlySet<string> = new Set(['telegram', 'slack', 'whatsapp', 'email']);
@@ -19,7 +20,8 @@ async function sayWords(ticId: string, channel: FileChannel, text: string): Prom
 export async function deliverFiles(ticId: string, via: Via, files: TicFile[], folder: string = ticFilesFolder()): Promise<void> {
   if (!CHANNELS.has(via)) return;
   const channel = via as FileChannel;
-  for (const file of files) {
+  // A document's first-page picture goes with the document in the chat; it is not a file of its own here.
+  for (const file of splitPages(files).cards) {
     const checked = await checkTicFile(file, folder);
     if (!checked.ok) {
       await sayWords(ticId, channel, checked.words);

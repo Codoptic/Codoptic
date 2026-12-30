@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { promises as fs } from 'node:fs';
+import { lstatSync, promises as fs, readdirSync, type BigIntStats, type Dirent } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { mcpServerFingerprint, MCP_SERVER_NAME_PATTERN } from '../mcpApproval';
@@ -61,13 +61,47 @@ interface PluginRead {
 /** Everything Codoptic takes from a plugin. The rest of the folder (docs, tests, a whole repository) is never used. */
 const PARTS = new Set(['.claude-plugin', '.mcp.json', 'skills', 'commands', 'agents', 'hooks']);
 
+interface KeptFile { stamp: string; content: Buffer }
+
+/**
+ * The files of each plugin folder as last read. Every model turn asks for the plugins several times, and reading and hashing every
+ * file each time cost a run with a thousand plugin files tens of thousands of reads. The folder is still walked every time; a file is
+ * read again when its stamp differs. The stamp holds the change time (ctime), which every write moves and no program can set back,
+ * so a changed file never keeps an old approval.
+ */
+const keptFolders = new Map<string, { kept: Map<string, KeptFile>; files: Map<string, Buffer> }>();
+/**
+ * The walk asks the disk directly. Each awaited call is a round trip through the thread pool, and a thousand of them in a row took
+ * about 0.4 s of every walk; asked directly, the same walk takes a few milliseconds.
+ */
+const listNow = (dir: string): Dirent[] | null => {
+  try {
+    return readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+};
+const statNow = (file: string): BigIntStats | null => {
+  try {
+    return lstatSync(file, { bigint: true });
+  } catch {
+    return null;
+  }
+};
+/** A file changed this recently is read again next time: a second write in the same clock tick would leave the stamp as it was. */
+const SETTLED_MS = 2_000;
+
 async function readFolder(dir: string, only?: ReadonlySet<string>): Promise<{ files: Map<string, Buffer>; problems: string[] }> {
   const files = new Map<string, Buffer>();
+  const folderKey = `${only ? 'parts' : 'all'}\0${dir}`;
+  const before = keptFolders.get(folderKey);
+  const kept = new Map<string, KeptFile>();
+  let reread = false;
   const problems: string[] = [];
   let bytes = 0;
   let stopped = false;
   const walk = async (current: string, rel: string): Promise<void> => {
-    const entries = await fs.readdir(current, { withFileTypes: true }).catch(() => null);
+    const entries = listNow(current);
     if (!entries) {
       problems.push(`${rel || 'the folder'} cannot be read`);
       return;
@@ -94,8 +128,15 @@ async function readFolder(dir: string, only?: ReadonlySet<string>): Promise<{ fi
         return;
       }
       const abs = path.join(current, entry.name);
-      const size = (await fs.lstat(abs).catch(() => null))?.size ?? Infinity;
-      const content = bytes + size > MAX_BYTES ? null : await fs.readFile(abs).catch(() => null);
+      // The stamp is taken before the read, so a write in between is seen next time.
+      const info = statNow(abs);
+      const size = info ? Number(info.size) : Infinity;
+      const stamp = info && `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+      const known = before?.kept.get(relPath);
+      const same = stamp && known?.stamp === stamp ? known.content : null;
+      if (!same) reread = true;
+      const content = bytes + size > MAX_BYTES ? null : (same ?? (await fs.readFile(abs).catch(() => null)));
+      if (content && info && stamp && Date.now() - Number(info.ctimeNs / 1_000_000n) > SETTLED_MS) kept.set(relPath, { stamp, content });
       if (!content && size !== Infinity && bytes + size <= MAX_BYTES) {
         problems.push(`${relPath} cannot be read`);
         continue;
@@ -110,18 +151,28 @@ async function readFolder(dir: string, only?: ReadonlySet<string>): Promise<{ fi
     }
   };
   await walk(dir, '');
-  return { files, problems };
+  // Nothing changed: the same map is given back, so its digest need not be worked out again.
+  const unchanged = before && !reread && files.size === before.files.size ? before.files : files;
+  if (files.size) keptFolders.set(folderKey, { kept, files: unchanged });
+  else keptFolders.delete(folderKey);
+  return { files: unchanged, problems };
 }
+
+const digests = new WeakMap<Map<string, Buffer>, string>();
 
 /** A digest of every file's path and content, so any change to the folder is a change to what the person approved. */
 function digestOf(files: Map<string, Buffer>): string {
+  const known = digests.get(files);
+  if (known) return known;
   const hash = createHash('sha256');
   for (const rel of [...files.keys()].sort()) {
     // The raw bytes: decoded as text, two different programs can read the same.
     const content = files.get(rel) ?? Buffer.alloc(0);
     hash.update(`${rel}\0${content.byteLength}\0`).update(content).update('\0');
   }
-  return hash.digest('hex');
+  const digest = hash.digest('hex');
+  digests.set(files, digest);
+  return digest;
 }
 
 function jsonOf(text: string | undefined): { ok: true; value: unknown } | { ok: false } {

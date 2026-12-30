@@ -35,11 +35,11 @@ const TIER_ORDER: Tier[] = ['local', 'free', 'paid'];
 export function unavailableReason(model: ModelInfo, avail: Availability): string | null {
   if (model.unavailable) return model.unavailable;
   if (model.provider === 'local') {
-    if (!avail.localEndpoint) return 'No local picture runner is set. Add its address in Settings; it must be on this Mac.';
+    if (!avail.localEndpoint) return 'No local picture runner is set. Add its address in the Pictures section below; it must be on this Mac.';
     return null;
   }
-  if (model.provider === 'freerouter') return avail.key('freerouter') ? null : 'Add a FreeRouter key in Settings to use the free pictures.';
-  if (!avail.key(model.provider)) return `Add your ${providerName(model.provider)} key in Settings to use this paid model.`;
+  if (model.provider === 'freerouter') return avail.key('freerouter') ? null : 'Add a FreeRouter key in Models and keys to use the free pictures.';
+  if (!avail.key(model.provider)) return `Add your ${providerName(model.provider)} key in Models and keys to use this paid model.`;
   return null;
 }
 

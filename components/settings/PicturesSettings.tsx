@@ -14,6 +14,7 @@ interface Route {
 }
 
 interface View {
+  now: { ready: boolean; text: string | null; firstStep: string | null };
   routes: Route[];
   localEndpoint: string;
   monthlyPaidCapUsd: number | null;
@@ -93,9 +94,17 @@ export function PicturesSettings() {
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
+      <section aria-label="What happens now" className="flex min-w-0 flex-col gap-2 rounded-md border border-neutral-200 p-3 dark:border-neutral-800">
+        {view.now.text && <p className="text-sm font-medium">{view.now.text}</p>}
+        {view.now.firstStep && (
+          <p className="text-sm">
+            {view.now.firstStep} <a href="#models" className="underline">Open Models and keys</a>
+          </p>
+        )}
+      </section>
       <section className="flex min-w-0 flex-col gap-2">
         <h2 className="text-base font-medium">Picture models</h2>
-        <p className="text-sm text-neutral-500">Codoptic uses the first ready model in this order: on this Mac, then free, then paid. Paid ones ask you each time.</p>
+        <p className="text-sm text-neutral-500">Codoptic uses the first ready model in this order: on this Mac, then free, then paid. Paid ones ask you each time, with the price.</p>
         <ul className="flex flex-col gap-2">
           {view.routes.map((route) => (
             <li key={route.id} className="flex min-w-0 flex-col gap-0.5 rounded-md border border-neutral-200 p-3 dark:border-neutral-800">

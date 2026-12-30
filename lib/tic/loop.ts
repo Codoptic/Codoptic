@@ -355,7 +355,10 @@ export function answerApproval(ticId: string, approvalId: string, yes: boolean, 
       text: `The person approved: ${approval.preview}\n${outcome.failed ? 'It failed' : 'Result'}: ${outcome.text}`,
       shown: `${outcome.failed ? 'Approved, but it failed' : 'Approved and done'}: ${approval.preview}`,
       ...('private' in outcome && outcome.private ? { private: true } : {}), ...('untrusted' in outcome && outcome.untrusted ? { untrusted: true } : {}),
+      ...(outcome.files?.length ? { files: outcome.files } : {}),
     });
+    // Files from an approved result go to the channel too, as files from a tool that needed no yes do.
+    if (!outcome.failed && outcome.files?.length) await deliverFiles(ticId, opts.via, outcome.files).catch(() => undefined);
     return { ok: true, reply: await work(ticId, opts.via, deps, signal) };
   });
 }
