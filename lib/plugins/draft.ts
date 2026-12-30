@@ -35,7 +35,7 @@ export function draftWithAsk(existing: string, asked: string | null): string {
 /** Focuses the editable box in root (or root itself) with the caret after its last character. Nothing is sent. False when there is no box. */
 export function focusAtEnd(root: Element | null | undefined): boolean {
   if (!root || typeof window === 'undefined') return false;
-  const box = root.matches('[contenteditable="true"]') ? root : root.querySelector<HTMLElement>('[contenteditable="true"]');
+  const box = root instanceof HTMLElement && root.matches('[contenteditable="true"]') ? root : root.querySelector<HTMLElement>('[contenteditable="true"]');
   if (!box) return false;
   box.focus();
   const selection = window.getSelection();

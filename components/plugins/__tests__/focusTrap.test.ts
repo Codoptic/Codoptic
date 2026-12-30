@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { nextInTrap } from '../focusTrap';
 
-const [a, b, c] = ['a', 'b', 'c'].map((name) => document.createElement('button') as HTMLButtonElement & { name: string }) as [HTMLElement, HTMLElement, HTMLElement];
+const [a, b, c] = [1, 2, 3].map(() => document.createElement('button'));
+if (!a || !b || !c) throw new Error('three controls');
 
 describe('the focus trap in a sheet', () => {
   it('moves forward from the last control to the first, and backward from the first to the last', () => {

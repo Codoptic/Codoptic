@@ -59,7 +59,7 @@ export function PluginsScreen() {
   // While a sheet is open, Tab stays in it.
   useEffect(() => {
     if (!sheet) return;
-    const onKey = (event: KeyboardEvent) => trapTab(event);
+    const onKey = (event: globalThis.KeyboardEvent) => trapTab(event);
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [sheet]);
