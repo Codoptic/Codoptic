@@ -38,8 +38,9 @@ describe('one progress message per job', () => {
       },
     });
     await waitForJobs(TIC);
-    expect(chat.messages).toEqual(['Office leases: Starting. Say “stop Office leases” to stop it.']);
-    expect(chat.edits.at(-1)).toBe('Office leases is ready.');
+    // The progress message ends as one short line, and the result is a new message: an edit makes no notification.
+    expect(chat.messages).toEqual(['Office leases: Starting. Say “stop Office leases” to stop it.', 'Office leases is ready.']);
+    expect(chat.edits.at(-1)).toBe('Done: Office leases.');
     expect(chat.edits.some((text) => text.includes('Writing the report.'))).toBe(true);
   });
 
@@ -59,7 +60,7 @@ describe('one progress message per job', () => {
     // Three quick lines are not three edits in a row: the middle ones are dropped, but the latest one is shown.
     expect(chat.edits.filter((text) => text.includes('Step two.'))).toHaveLength(0);
     expect(chat.edits.some((text) => text.includes('Step three.'))).toBe(true);
-    expect(chat.edits.at(-1)).toBe('Battery prices is ready.');
-    expect(chat.messages).toHaveLength(1);
+    expect(chat.edits.at(-1)).toBe('Done: Battery prices.');
+    expect(chat.messages.at(-1)).toBe('Battery prices is ready.');
   });
 });

@@ -198,8 +198,10 @@ async function execute(ticId: string, jobId: string, spec: JobSpec): Promise<voi
     if (next) next.start();
   }
   if (spec.channel) {
-    const shownAtEnd = await finishProgress(ticId, jobId, outcome.summary).catch(() => false);
-    if (!shownAtEnd) await sendToChannel(ticId, spec.channel, outcome.summary).catch(() => false);
+    // The progress message ends as one short line (an edit makes no notification); the result is a new message, sent as usual.
+    const word = outcome.state === 'done' ? 'Done' : outcome.state === 'stopped' ? 'Stopped' : 'Failed';
+    await finishProgress(ticId, jobId, `${word}: ${spec.name}.`).catch(() => false);
+    await sendToChannel(ticId, spec.channel, outcome.summary).catch(() => false);
   }
 }
 

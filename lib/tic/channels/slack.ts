@@ -18,6 +18,7 @@ import { escapeSlack, slackBlocks, slackText, SLACK_PIECE_LIMIT, splitSlack } fr
 import { ask, answer as answerApproval, channelMessage } from '../service';
 import { closeOpen, openMessage, queuedOpenKey, takeCutOff, trackReply } from '../openMessages';
 import { registerProgressPort } from '../jobProgress';
+import { registerChannelSender } from '../channelReplies';
 import { forgetLearned, keepLearned } from '../learn';
 import { readSettings, saveSettings } from '../settings';
 import { readState, ticFolder } from '../store';
@@ -943,6 +944,8 @@ async function socketLoop(ticId: string, deps: SlackDeps, signal: AbortSignal): 
       send: (target, text, thread) => post(deps, bot, ticId, target, text, thread ? { thread_ts: thread } : {}),
       edit: (target, ref, text) => update(deps, bot, ticId, target, ref, text),
     });
+    // A finished job's result is a new message in the chat it came from, formatted as an answer is (sendReply).
+    registerChannelSender('slack', ticId, (target, text) => sendReply(deps, bot, ticId, target, undefined, text));
     await runConnection(ticId, socket, bot, deps, signal);
     if (signal.aborted) return;
     if (deps.now() - opened > 60_000) backoff = BACKOFF_START_MS;

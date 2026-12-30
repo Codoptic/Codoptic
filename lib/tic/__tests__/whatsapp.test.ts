@@ -376,6 +376,20 @@ describe('answers', () => {
     expect(asks).toHaveLength(0);
   });
 
+  it('sends a finished job’s result to the owner’s chat as a message of its own', async () => {
+    const { startJob, waitForJobs } = await import('../jobs');
+    const { deps, sockets } = makeDeps();
+    const tic = await connectedTic(deps, sockets);
+    await startJob(tic, {
+      name: 'Office leases',
+      kind: 'research',
+      channel: { channel: 'whatsapp', target: OWN },
+      run: async () => ({ state: 'done', summary: 'Office leases is ready.' }),
+    });
+    await waitForJobs(tic);
+    await until(() => sockets[0]!.texts().includes('Office leases is ready.'));
+  });
+
   it('says a message cut off by a restart as soon as WhatsApp connects, without waiting for a new message', async () => {
     const { deps, sockets } = makeDeps();
     const tic = newTic();

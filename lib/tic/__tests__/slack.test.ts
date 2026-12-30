@@ -658,9 +658,10 @@ describe('a job in the owner’s direct message', () => {
       },
     });
     await waitForJobs(TIC);
+    // The progress message ends as one short line; the result is a new message, which the person is notified about.
+    await until(() => posted(DM).some((item) => item.text === 'Done: Office leases.'));
     await until(() => posted(DM).some((item) => item.text === 'Office leases is ready.'));
-    const shown = posted(DM).filter((item) => item.text.startsWith('Office leases'));
-    expect(shown).toHaveLength(1);
+    expect(posted(DM).map((item) => item.text)).toEqual(['Done: Office leases.', 'Office leases is ready.']);
   });
 });
 

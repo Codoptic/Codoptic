@@ -599,12 +599,14 @@ describe('replies and updates that go wrong', () => {
       },
     });
     await waitForJobs(TIC);
-    const shown = telegram.of('sendMessage').filter((call) => String(call.body.text).startsWith('Office leases'));
+    const shown = telegram.of('sendMessage').filter((call) => String(call.body.text).startsWith('Office leases:'));
     expect(shown).toHaveLength(1);
     expect(String(shown[0]!.body.text)).toContain('Say “stop Office leases” to stop it.');
-    await until(() => telegram.of('editMessageText').some((call) => call.body.text === 'Office leases is ready.'));
-    const finalEdit = telegram.of('editMessageText').find((call) => call.body.text === 'Office leases is ready.');
+    // The progress message ends as one short line, and the result is a new message the app notifies about.
+    await until(() => telegram.of('editMessageText').some((call) => call.body.text === 'Done: Office leases.'));
+    const finalEdit = telegram.of('editMessageText').find((call) => call.body.text === 'Done: Office leases.');
     expect(finalEdit!.body).toMatchObject({ chat_id: OWNER, message_id: 900 });
+    await until(() => telegram.of('sendMessage').some((call) => call.body.text === 'Office leases is ready.'));
   });
 
   it('tells the owner when a message could not be handled, and moves on to the next', async () => {

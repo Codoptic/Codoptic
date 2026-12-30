@@ -15,6 +15,7 @@ import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { messagePieces, type MessagePiece } from '@/lib/outbound/diagramImage';
 import { ask, answer as answerApproval, channelMessage } from '../service';
 import { closeOpen, openMessage, queuedOpenKey, takeCutOff, trackReply } from '../openMessages';
+import { registerChannelSender } from '../channelReplies';
 import { readSettings, saveSettings } from '../settings';
 import { readState, ticFolder } from '../store';
 import type { Approval, Entry } from '../types';
@@ -487,6 +488,8 @@ function connectionOnce(ticId: string, sock: WhatsAppSocket, creds: Creds, dir: 
           links.set(ticId, link);
           setStatus(ticId, { state: 'running', qr: undefined, lastError: undefined });
           void reportCutOffOnce(ticId, link, deps);
+          // A finished job's result goes to the owner's own chat, as an answer does (sendText).
+          registerChannelSender('whatsapp', ticId, (_target, text) => sendText(ticId, link, deps, text).then(() => undefined));
         }).catch(() => setStatus(ticId, { state: 'offline', lastError: 'Tic could not save the WhatsApp settings. Tic will keep trying.' }));
       }
       if (update.connection === 'close') finish(update.lastDisconnect?.error?.output?.statusCode ?? 0);
