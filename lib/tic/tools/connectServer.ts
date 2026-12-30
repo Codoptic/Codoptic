@@ -25,7 +25,7 @@ export interface ConnectDeps {
 
 export function defaultConnectDeps(): ConnectDeps {
   return {
-    file: USER_MCP_FILE,
+    file: USER_MCP_FILE(),
     root: path.join(ticRoot(), 'mcp'),
     approve: async (root, name, fingerprint) => (await approveShownMcpServer(root, name, fingerprint)).ok,
     check: async (spec, root) => (await mcpTools({ servers: [spec], approvedRoots: async () => [root] })).map((tool) => tool.spec.name),
