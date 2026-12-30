@@ -252,17 +252,26 @@ export async function addMemoryProposal(root: string, input: { runId: string; pa
   });
 }
 
+/** Words that say nothing about a request's subject, so sharing one is not a match. */
+const COMMON_WORDS = new Set('all and any are but can did does fix for from get had has have how into its make new not now off one our out please run see set should that the their them then there these they this use was were what when where which who will with you your'.split(' '));
+
+/** The telling words of a text, whole and in lower case. */
+function wordsOf(text: string): Set<string> {
+  return new Set(text.toLowerCase().split(/[^\p{L}\p{N}_-]+/u).filter((word) => word.length > 2 && !COMMON_WORDS.has(word)));
+}
+
 /**
  * Approved lessons as plain lines for a later run's context, oldest first, within the size limit. Lessons that share a word
  * with the request come first, then the newest. A lesson too long for what is left is skipped, and older ones still count.
  */
 export async function approvedLessonLines(root: string, request = ''): Promise<string[]> {
   const store = await readLearningStore(root);
-  const terms = Array.from(new Set(request.toLowerCase().split(/[^\p{L}\p{N}_-]+/u).filter((term) => term.length > 2)));
+  const terms = wordsOf(request);
   const candidates = store.lessons
     .map((lesson, index) => {
       const line = cleanText(lesson.text, MAX_LESSON_CHARS);
-      const matches = terms.filter((term) => line.toLowerCase().includes(term)).length;
+      const words = wordsOf(line);
+      const matches = [...terms].filter((term) => words.has(term)).length;
       return { index, line, matches };
     })
     .filter((item) => item.line)

@@ -232,6 +232,15 @@ describe('approved lessons in later runs', () => {
     expect(lines.join('').length).toBeLessThanOrEqual(MAX_LESSON_CONTEXT_CHARS);
   });
 
+  it('does not count common words, or part of a word, as a match with the request', async () => {
+    const matching = { id: 'invoice', text: `Invoice totals are kept in cents. ${'p'.repeat(240)}`, runId: 'r', createdAt: 0, updatedAt: 0 };
+    const newer = Array.from({ length: 7 }, (_, index) => ({ id: `n${index}`, text: `Prune the logs and the cache for this app with care ${index} ${'y'.repeat(230)}`, runId: 'r', createdAt: index + 1, updatedAt: index + 1 }));
+    await mkdir(path.dirname(learningStorePath(root)), { recursive: true });
+    await writeFile(learningStorePath(root), JSON.stringify({ proposals: [], lessons: [matching, ...newer], rejected: [] }));
+    const lines = await approvedLessonLines(root, 'run the invoice check and fix the total for this month with the new rate');
+    expect(lines[0]).toContain('Invoice totals');
+  });
+
   it('is shown to later runs as notes that do not override the person', async () => {
     await mkdir(path.dirname(learningStorePath(root)), { recursive: true });
     await writeFile(learningStorePath(root), JSON.stringify({ proposals: [], lessons: [{ id: 'l1', text: 'Use pnpm in this repo.', runId: 'r', createdAt: 1, updatedAt: 1 }], rejected: [] }));
