@@ -135,6 +135,19 @@ export function attachChoices(id: string, entryId: string, choices: Choices): Pr
 }
 
 /** Marks a saved reply as one a routine wrote (a brief or a research digest). */
+/** Adds words to the end of a saved entry, so one reply can carry an extra line written after it was made. */
+export function addToEntry(id: string, entryId: string, words: string): Promise<void> {
+  const file = threadFile(id);
+  return inTurn(file, async () => {
+    const entries = await readThread(id);
+    const index = entries.findIndex((entry) => entry.id === entryId);
+    if (index < 0) return;
+    entries[index] = { ...entries[index]!, text: `${entries[index]!.text}\n\n${words}` };
+    await writeFileAtomic(file, entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''), 0o600);
+    changed(id);
+  });
+}
+
 export function setEntryDigest(id: string, entryId: string, digest: NonNullable<Entry['digest']>): Promise<void> {
   const file = threadFile(id);
   return inTurn(file, async () => {

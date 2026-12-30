@@ -7,7 +7,7 @@ import type { AssistantTurn, ChatMessage, ToolSpec } from '@/lib/agent/providers
 import { factsOf, messagesOf, recent, segment, systemPrompt } from './context';
 import { feedbackFacts } from './feedback';
 import { actionDigest, addressesIn, APPROVAL_LASTS_MS, decide, ROUTINE_APPROVAL_LASTS_MS } from './policy';
-import { appendEntry, attachChoices, inTurn, listTics, newId, purgeEndedPrivate, readState, readThread, updateState } from './store';
+import { addToEntry, appendEntry, attachChoices, inTurn, listTics, newId, purgeEndedPrivate, readState, readThread, updateState } from './store';
 import { keptThread } from './conversations';
 import { settleText, stepEnd, stepStart } from './live';
 import type { TicTool, ToolAction, ToolContext, ToolOutcome } from './tool';
@@ -17,6 +17,9 @@ import { writeAudit } from './audit';
 import { readSettings } from './settings';
 import { refreshEarlier } from './checkpoint';
 import type { SkillRef } from './skillFacts';
+
+/** Offered after a declined public search: the same research run privately, on this Mac, with the folders the person names. */
+const PRIVATE_RUN_OFFER = 'I did not search the web. I can still research it on this Mac: the local model reads only the folders or files you name, with no web search, and nothing leaves this Mac. Say “keep it private” and name them, or ask me again for the public search.';
 
 export const MAX_STEPS = 16;
 
@@ -339,7 +342,13 @@ export function answerApproval(ticId: string, approvalId: string, yes: boolean, 
     const approval = claimed.approval;
     if (!yes) {
       await appendEntry(ticId, { role: 'note', text: `The person declined: ${approval.preview}\nDo not do it, and do not try another way.`, shown: `Declined: ${approval.preview}`, approvalId });
-      return { ok: true, reply: await work(ticId, opts.via, deps, signal) };
+      const reply = await work(ticId, opts.via, deps, signal);
+      // A declined public search is offered the private run in the same reply, so the person can ask for it at once.
+      if (approval.tool === 'deep_research' && reply) {
+        await addToEntry(ticId, reply.id, PRIVATE_RUN_OFFER);
+        return { ok: true, reply: { ...reply, text: `${reply.text}\n\n${PRIVATE_RUN_OFFER}` } };
+      }
+      return { ok: true, reply };
     }
     const tool = deps.tools.find((item) => item.spec.name === approval.tool);
     const matches = tool && actionDigest(approval.tool, approval.input) === approval.digest;
