@@ -37,6 +37,25 @@ function stableStringify(value: unknown): string {
 /** A command's first line carries how long it took, which differs between two runs that did the same. */
 const RUN_TIME = /^([^\n]*?) · \d+(?:\.\d+)?(?:ms|s)(?= · |\n|$)/;
 
+/** Tools whose calls can repeat with only numbers or spelling changed (see nearIdOf). */
+const NEAR_TOOLS = new Set(['run_command', 'read_file']);
+/** Arguments that choose which part of a file is read: a read of another part is a different call, and its result says so. */
+const READ_RANGE_KEYS = new Set(['offset', 'limit', 'startLine', 'endLine', 'start_line', 'end_line', 'line']);
+
+/**
+ * What makes two calls the same for the near-repeat check. A command is compared by its shape (its numbers set aside). A read
+ * is compared by its file: the range is left out and the path spelled one way ("./a.ts", "a.ts " and "a.ts" are one file).
+ */
+function nearIdOf(tool: string, input: unknown): string {
+  if (tool !== 'read_file') return shapeOf(RepeatGuard.keyOf(tool, input));
+  const rest: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries((withoutFreeText(input) ?? {}) as Record<string, unknown>)) {
+    if (!READ_RANGE_KEYS.has(key)) rest[key] = value;
+  }
+  if (typeof rest.path === 'string') rest.path = rest.path.trim().replace(/^(\.\/)+/, '').replace(/\/{2,}/g, '/');
+  return `read_file:${stableStringify(rest)}`;
+}
+
 function digest(text: string): string {
   return createHash('sha1').update(text.replace(RUN_TIME, '$1')).digest('hex');
 }
@@ -63,7 +82,7 @@ export class RepeatGuard {
   private streak = 0;
   private blocks = 0;
   /** The last command, and how many in a row have matched it apart from their numbers. */
-  private near: { key: string; output: string } | null = null;
+  private near: { id: string; key: string; output: string } | null = null;
   private nearStreak = 0;
   /** Whether the last block was for commands that only differ in their numbers. */
   blockedNear = false;
@@ -80,7 +99,7 @@ export class RepeatGuard {
     const streakBlock = this.lastKey === key && this.streak >= REPEAT_HARD_THRESHOLD - 1;
     // The call would be the next one of a cycle that has already repeated the hard threshold times.
     const cycleBlock = CYCLE_PERIODS.some((period) => this.history.length >= period && this.history[this.history.length - period]?.key === key && this.cycleReps(period) >= REPEAT_HARD_THRESHOLD);
-    const nearBlock = this.near !== null && this.nearStreak >= REPEAT_NEAR_HARD_THRESHOLD - 1 && shapeOf(this.near.key) === shapeOf(key);
+    const nearBlock = this.near !== null && this.nearStreak >= REPEAT_NEAR_HARD_THRESHOLD - 1 && this.near.id === nearIdOf(tool, input);
     if (streakBlock || cycleBlock || nearBlock) {
       this.blockedNear = !streakBlock && !cycleBlock;
       this.blocks += 1;
@@ -102,9 +121,12 @@ export class RepeatGuard {
       return 'ok';
     }
     const key = RepeatGuard.keyOf(tool, input);
-    this.nearStreak = tool === 'run_command' && this.near && shapeOf(this.near.key) === shapeOf(key) && sameButFor(this.near, key, output) ? this.nearStreak + 1 : 1;
-    this.near = tool === 'run_command' ? { key, output } : null;
+    // A read counts as the same only when its result is identical: a different part of a file is a different result.
+    const id = nearIdOf(tool, input);
     const hash = digest(output);
+    const sameNear = this.near !== null && this.near.id === id && (tool === 'read_file' ? digest(this.near.output) === hash : sameButFor(this.near, key, output));
+    this.nearStreak = NEAR_TOOLS.has(tool) && sameNear ? this.nearStreak + 1 : 1;
+    this.near = NEAR_TOOLS.has(tool) ? { id, key, output } : null;
     if (key === this.lastKey && hash === this.lastOutput) this.streak += 1;
     else {
       this.lastKey = key;

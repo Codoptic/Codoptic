@@ -112,3 +112,45 @@ describe('commands that differ only in their numbers', () => {
     expect(run(guard, 8, script, () => 'null')).not.toContain('block');
   });
 });
+
+describe('reading the same file again with the same result (tools-2)', () => {
+  const dead = 'Error: offset is past the end of the file (3 lines).';
+
+  it('warns and then blocks when only the offset changes and the result is the same dead end', () => {
+    const guard = new RepeatGuard();
+    const verdicts: string[] = [];
+    let blockedAt = 0;
+    for (let i = 0; i < 12; i += 1) {
+      const input = { path: 'a.ts', offset: 100 + i, limit: 50 };
+      if (guard.check('read_file', input) === 'block' && !blockedAt) blockedAt = i + 1;
+      verdicts.push(guard.record('read_file', input, dead, false));
+    }
+    expect(verdicts[4]).toBe('warn-near');
+    expect(blockedAt).toBe(10);
+  });
+
+  it('treats different spellings of one path as the same file', () => {
+    const guard = new RepeatGuard();
+    const spellings = ['a.ts', './a.ts', 'a.ts ', './a.ts', 'a.ts', './a.ts'];
+    const verdicts = spellings.concat(spellings, ['a.ts']).map((path) => guard.record('read_file', { path }, dead, false));
+    expect(verdicts).toContain('warn-near');
+  });
+
+  it('does not punish reading different parts of a large file, whose results differ', () => {
+    const guard = new RepeatGuard();
+    const verdicts = Array.from({ length: 40 }, (_, i) => {
+      expect(guard.check('read_file', { path: 'big.csv', offset: i * 50 + 1, limit: 50 })).toBe('ok');
+      return guard.record('read_file', { path: 'big.csv', offset: i * 50 + 1, limit: 50 }, `${i * 50 + 1}: row ${i}\n`, false);
+    });
+    expect(verdicts.every((verdict) => verdict === 'ok')).toBe(true);
+  });
+
+  it('starts counting again after a successful edit', () => {
+    const guard = new RepeatGuard();
+    for (let i = 0; i < 4; i += 1) guard.record('read_file', { path: 'a.ts', offset: 100 + i }, dead, false);
+    guard.record('edit_file', { path: 'a.ts' }, 'ok', true);
+    const after = Array.from({ length: 4 }, (_, i) => guard.record('read_file', { path: 'a.ts', offset: 200 + i }, dead, false));
+    expect(after).not.toContain('warn-near');
+    expect(after).not.toContain('block');
+  });
+});

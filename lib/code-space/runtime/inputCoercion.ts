@@ -41,11 +41,16 @@ export function parseLooseJson(text: string, opts: { closeArray?: boolean } = {}
   // Quotes first, on the text as sent: until they are read, the line breaks after a bare quote look like text outside a string.
   // Flags put back inside their object first, so the quote reader sees "more" as a key.
   const tried = new Set([...base, ...regrouped]);
+  // A comma left before a closing ']' or '}' (weak models end the last element with one). Only commas outside strings go, so
+  // no string value changes. Tried before the stray-quote repairs, which read the text more loosely.
+  const commaFree = stripTrailingCommas(text);
+  const trailing = [commaFree, fixEscapes(commaFree)].filter((candidate, index, all) => candidate !== text && !tried.has(candidate) && all.indexOf(candidate) === index);
+  for (const candidate of trailing) tried.add(candidate);
   const extra = [regroupPairs(text), text]
     .map((candidate) => escapeRawControls(escapeStrayQuotes(candidate)))
     .flatMap((candidate) => [candidate, fixEscapes(candidate)])
     .filter((candidate) => !tried.has(candidate));
-  const candidates = [...base, ...regrouped, ...new Set(extra)];
+  const candidates = [...base, ...regrouped, ...trailing, ...new Set(extra)];
   for (const candidate of candidates) {
     const first = attempt(candidate);
     if (first && 'value' in first) return first.value;
@@ -78,6 +83,27 @@ export function parseLooseJson(text: string, opts: { closeArray?: boolean } = {}
     }
   }
   return undefined;
+}
+
+/** Removes each comma that is followed, outside any string, by a closing bracket or brace. String contents are copied as they are. */
+function stripTrailingCommas(text: string): string {
+  let out = '';
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (inString) {
+      out += ch;
+      if (ch === '\\') {
+        out += text[i + 1] ?? '';
+        i += 1;
+      } else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === ',' && /^\s*[\]}]/.test(text.slice(i + 1))) continue;
+    out += ch;
+  }
+  return out;
 }
 
 /**
@@ -373,6 +399,21 @@ const pick = (input: Record<string, unknown>, ...keys: string[]): unknown => {
   return undefined;
 };
 
+/** The names a foreign write call may carry its file text under. "file_text" is the name of the create command in Anthropic's editor tool. */
+const CONTENT_KEYS = ['content', 'contents', 'text', 'body', 'file_text', 'fileText'] as const;
+const FOREIGN_WRITE_TOOLS = new Set(['write', 'write_file', 'create_file']);
+
+/**
+ * Why a foreign write call must not run, or null. Without any content argument the file would be created empty (or
+ * blanked) while the reply says it was written, so the call is refused and nothing is written.
+ */
+export function foreignWriteRefusal(name: string, input: Record<string, unknown>): string | null {
+  if (!FOREIGN_WRITE_TOOLS.has(name.toLowerCase().replace(/[-\s]/g, '_'))) return null;
+  const text = pick(input, ...CONTENT_KEYS);
+  if (text !== undefined && text !== null) return null;
+  return `${name} needs the file's text in "content" (the file was not written). Send the full text as the content argument, or use create_files with {path, content, reason}.`;
+}
+
 /**
  * Map tool calls written for another agent's tool set onto ours. Models trained on Claude Code and
  * OpenCode call `write`, `bash`, `Read`, `Edit` or `Grep` from habit, and a flat `{path, content}`
@@ -394,10 +435,10 @@ export function mapForeignToolCall(name: string, input: Record<string, unknown>)
     case 'write':
     case 'write_file':
     case 'create_file':
-      return { name: 'create_files', input: { files: [{ path, content: pick(input, 'content', 'contents', 'text') ?? '', reason: input.reason }] } };
+      return { name: 'create_files', input: { files: [{ path, content: pick(input, ...CONTENT_KEYS), reason: input.reason }] } };
     case 'create_files':
       if (input.files === undefined && path !== undefined) {
-        return { name, input: { files: [{ path, content: pick(input, 'content', 'contents', 'text') ?? '', reason: input.reason, append: input.append, more: input.more }] } };
+        return { name, input: { files: [{ path, content: pick(input, ...CONTENT_KEYS), reason: input.reason, append: input.append, more: input.more }] } };
       }
       return { name, input };
     case 'edit_file': {

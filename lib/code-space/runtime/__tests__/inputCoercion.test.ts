@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coerceToolInput, mapForeignToolCall, rebasePath, rebaseToolPaths } from '../inputCoercion';
+import { coerceToolInput, foreignWriteRefusal, mapForeignToolCall, parseLooseJson, rebasePath, rebaseToolPaths } from '../inputCoercion';
 
 const schema = { properties: { edits: { type: 'array' }, path: { type: 'string' }, startLine: { type: 'number' }, force: { type: 'boolean' }, opts: { type: 'object' } } };
 
@@ -256,5 +256,52 @@ describe('a required argument under a form of its own name', () => {
   it('sends a file tool pointed at saved output to the tool for saved output', () => {
     expect(mapForeignToolCall('search_text', { path: 'artifact:r:docs:1', query: 'x' })).toEqual({ name: 'grep_artifact', input: { artifactId: 'artifact:r:docs:1', pattern: 'x' } });
     expect(mapForeignToolCall('read_file', { path: 'artifact:r:docs:1' }).name).toBe('read_artifact');
+  });
+});
+
+describe('a foreign write call never creates or blanks a file by accident (tools-1)', () => {
+  it('accepts well-known content aliases where the name is unambiguous', () => {
+    expect(mapForeignToolCall('write_file', { path: 'src/app.ts', body: 'export const x = 1;\n' })).toMatchObject({
+      name: 'create_files',
+      input: { files: [{ path: 'src/app.ts', content: 'export const x = 1;\n' }] },
+    });
+    expect(mapForeignToolCall('create_file', { path: 'a.txt', file_text: 'hi' })).toMatchObject({
+      name: 'create_files',
+      input: { files: [{ path: 'a.txt', content: 'hi' }] },
+    });
+  });
+
+  it('refuses, naming content, when no content argument arrives under a known name', () => {
+    const refusal = foreignWriteRefusal('write_file', { path: 'src/app.ts', payload: 'export const x = 1;\n' });
+    expect(refusal).toMatch(/content/);
+    expect(refusal).toMatch(/write_file/);
+    expect(foreignWriteRefusal('write', { path: 'src/app.ts' })).toMatch(/content/);
+  });
+
+  it('still allows an explicitly empty string to create an empty file', () => {
+    expect(foreignWriteRefusal('write', { path: 'empty.txt', content: '' })).toBeNull();
+    expect(mapForeignToolCall('write', { path: 'empty.txt', content: '' })).toMatchObject({ input: { files: [{ path: 'empty.txt', content: '' }] } });
+  });
+
+  it('does not refuse a call that carries its content, nor a tool that is not a write', () => {
+    expect(foreignWriteRefusal('write', { path: 'a.ts', content: 'x' })).toBeNull();
+    expect(foreignWriteRefusal('read_file', { path: 'a.ts' })).toBeNull();
+    expect(foreignWriteRefusal('create_files', { files: [] })).toBeNull();
+  });
+});
+
+describe('parseLooseJson repairs trailing commas but never changes string content (tools-3)', () => {
+  it('drops a comma that sits directly before a closing bracket or brace', () => {
+    expect(parseLooseJson('[{"path":"a.ts","content":"x\\n",}]')).toEqual([{ path: 'a.ts', content: 'x\n' }]);
+    expect(parseLooseJson('[{"path":"a.ts","content":"x\\n"},]')).toEqual([{ path: 'a.ts', content: 'x\n' }]);
+  });
+
+  it('leaves commas and brackets inside a string value exactly as written', () => {
+    const parsed = parseLooseJson('[{"path":"a.ts","content":"f(a,]b,}\\n",}]');
+    expect(parsed).toEqual([{ path: 'a.ts', content: 'f(a,]b,}\n' }]);
+  });
+
+  it('still refuses single-quoted JSON, which cannot be repaired without guessing at quotes inside values', () => {
+    expect(parseLooseJson("[{'path':'a.ts','content':'x'}]")).toBeUndefined();
   });
 });

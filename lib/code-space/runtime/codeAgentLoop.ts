@@ -21,7 +21,7 @@ import type { AutonomyLevel } from '@/lib/code-space/domain';
 import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
 import { ToolBudget, isCommandTool, isMutatingTool } from './toolBudget';
-import { coerceToolInput, mapForeignToolCall, rebaseToolPaths } from './inputCoercion';
+import { coerceToolInput, foreignWriteRefusal, mapForeignToolCall, rebaseToolPaths } from './inputCoercion';
 import { salvageCutOffWrite, salvageNote } from './cutOffWrite';
 import { CompletionEvidence, isTestPath, isValidationCommand, namedFilesOf, unnamedNewFiles } from './completionEvidence';
 import { failedNamesLine, failedTestList, isRecognisedCheckCommand, ranNoTests, testsFailedInOutput } from './checkCommands';
@@ -1837,6 +1837,12 @@ export class CodeAgentLoop {
         }
         // A file write cut off at the output limit keeps the complete lines that arrived (cutOffWrite.ts).
         const salvage = truncated ? salvageCutOffWrite(rawCall) : null;
+        // A write sent under a name that is not ours and without any text is refused, never run as an empty file.
+        const writeRefusal = foreignWriteRefusal(rawCall.name, (salvage ? salvage.input : rawCall.input) ?? {});
+        if (writeRefusal) {
+          toolResults.push({ toolCallId: rawCall.id, content: writeRefusal, isError: true });
+          continue;
+        }
         // Models that JSON-encode nested arguments ("edits": "[...]") get them repaired, not rejected.
         const call = prepareToolCall(salvage ? { ...rawCall, input: salvage.input } : rawCall, tools, ctx.root, truncated);
         // M6: nothing runs after an accepted completion or a pause in the same turn.
