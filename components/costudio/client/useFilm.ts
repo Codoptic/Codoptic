@@ -10,7 +10,7 @@ import type { Job, Op, Project } from '@/lib/costudio/types';
 import { change, history, readFilm, redo as redoOnServer, subscribe, undo as undoOnServer, type ChangeResult, type FilmEvent } from '../api';
 import { applyOps } from '../model/applyOps';
 import { drainQueue, type SendResult } from '../model/syncQueue';
-import { isOwnRequest, markOwnRequest } from './ownRequests';
+import { isOwnRequest, isServerWork, markOwnRequest } from './ownRequests';
 
 export type Sync = 'loading' | 'ready' | 'saving' | 'offline' | 'missing';
 
@@ -49,6 +49,7 @@ export function useFilm(id: string): FilmView {
   const serverRev = useRef(0);
   const queue = useRef<Queued[]>([]);
   const draining = useRef(false);
+  const pendingReload = useRef<'quiet' | 'outside' | false>(false);
 
   const show = useCallback((next: Project) => {
     latest.current = next;
@@ -119,7 +120,14 @@ export function useFilm(id: string): FilmView {
     } finally {
       draining.current = false;
     }
-  }, [send]);
+    if (queue.current.length === 0 && pendingReload.current) {
+      const kind = pendingReload.current;
+      pendingReload.current = false;
+      void reload().then(() => {
+        if (kind === 'outside') setNotice(OUTSIDE);
+      });
+    }
+  }, [send, reload]);
 
   useEffect(() => {
     let live = true;
@@ -139,9 +147,15 @@ export function useFilm(id: string): FilmView {
         return;
       }
       if (isOwnRequest(e.requestId)) return;
-      if (queue.current.length > 0) return;
+      const quiet = isServerWork(e.requestId);
+      if (queue.current.length > 0) {
+        // A change is being sent: the film is taken in once the queue has gone, so nothing here is overwritten.
+        if (quiet || e.rev > serverRev.current) pendingReload.current = pendingReload.current || (quiet ? 'quiet' : 'outside');
+        return;
+      }
       if (e.rev > serverRev.current) {
-        void reload().then(() => setNotice(OUTSIDE));
+        if (quiet) void reload();
+        else void reload().then(() => setNotice(OUTSIDE));
       }
     });
     return () => {

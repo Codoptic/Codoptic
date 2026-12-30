@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Project } from '@/lib/costudio/types';
 import { useFilm, type FilmView } from './useFilm';
-import { markOwnRequest } from './ownRequests';
+import { markOwnRequest, markServerWork } from './ownRequests';
 
 const api = vi.hoisted(() => ({
   readFilm: vi.fn(),
@@ -100,10 +100,18 @@ it('takes a change from another window and says so, but not a change this window
   expect(seen.current!.project?.title).toBe('Elsewhere');
   expect(seen.current!.notice).toBe('Changed in another window. The latest version is shown.');
 
-  markOwnRequest('plan-1');
+  markOwnRequest('applied-1');
   api.readFilm.mockClear();
-  await act(async () => listener!({ type: 'change', rev: 4, requestId: 'plan-1' }));
+  await act(async () => listener!({ type: 'change', rev: 4, requestId: 'applied-1' }));
   await flush();
   expect(api.readFilm).not.toHaveBeenCalled();
+
+  await act(async () => seen.current!.clearNotice());
+  markServerWork('plan-1');
+  api.readFilm.mockResolvedValueOnce({ project: project(5, 'Planned'), jobs: [] });
+  await act(async () => listener!({ type: 'change', rev: 5, requestId: 'plan-1' }));
+  await flush();
+  expect(seen.current!.project?.title).toBe('Planned');
+  expect(seen.current!.notice).toBeNull();
   root.unmount();
 });

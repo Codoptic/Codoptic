@@ -8,7 +8,7 @@ import { IconButton } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui';
 import { environment, exportFilm, makePicture, uploadAsset } from '../api';
 import { useFilm, type Sync } from '../client/useFilm';
-import { markOwnRequest } from '../client/ownRequests';
+import { markServerWork } from '../client/ownRequests';
 import { Player } from '../player/Player';
 import { shortcutFor } from '../model/shortcuts';
 import { CommitText } from './Commit';
@@ -61,9 +61,6 @@ export function Editor({ id }: { id: string }) {
     document.title = `${project?.title ?? 'Film'} · Costudio · Codoptic`;
   }, [project?.title]);
 
-  useEffect(() => {
-    void environment().then((e) => setFfmpeg({ ok: e.ffmpeg, command: e.ffmpegCommand, finder: e.finder })).catch(() => {});
-  }, []);
 
   const shots = useMemo(() => project?.shots ?? [], [project?.shots]);
   // The shot shown is the one picked, or the first when none is picked or the picked one is gone.
@@ -102,7 +99,7 @@ export function Editor({ id }: { id: string }) {
 
   const pictureFor = async (shotId: string) => {
     const requestId = `picture-${Date.now().toString(36)}`;
-    markOwnRequest(requestId);
+    markServerWork(requestId);
     const r = await makePicture(id, shotId, requestId);
     if (!r.ok) setNote(r.detail ?? 'Could not start the picture.');
   };
@@ -114,9 +111,15 @@ export function Editor({ id }: { id: string }) {
     film.act([{ op: 'add_take', shot: selected.id, take, use: true }], 'Upload a picture');
   };
 
+  /** Checks this Mac each time the export opens, so a missing ffmpeg is seen when the person tries, not only on load. */
+  const openExport = () => {
+    setExporting(true);
+    void environment().then((e) => setFfmpeg({ ok: e.ffmpeg, command: e.ffmpegCommand, finder: e.finder })).catch(() => {});
+  };
+
   const startExport = async (choice: { formats: Format[]; draft: boolean }) => {
     const requestId = `export-${Date.now().toString(36)}`;
-    markOwnRequest(requestId);
+    markServerWork(requestId);
     const r = await exportFilm(id, { ...choice, requestId });
     setExportIds(r.jobs.map((j) => j.id));
     film.setJobs((prev: Job[]) => [...prev.filter((j) => !r.jobs.some((n) => n.id === j.id)), ...r.jobs]);
@@ -150,7 +153,7 @@ export function Editor({ id }: { id: string }) {
       </span>
       <IconButton icon={Undo2} label="Take back" tip="Take back (⌘Z)" size="sm" disabled={!film.canUndo} onClick={film.undo} />
       <IconButton icon={Redo2} label="Put back" tip="Put back (⇧⌘Z)" size="sm" disabled={!film.canRedo} onClick={film.redo} />
-      <button type="button" onClick={() => setExporting(true)} disabled={shots.length === 0} className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-ink-950 disabled:opacity-40 md:min-h-8">
+      <button type="button" onClick={openExport} disabled={shots.length === 0} className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-ink-950 disabled:opacity-40 md:min-h-8">
         <Download size={16} strokeWidth={1.8} aria-hidden />Export
       </button>
     </header>
@@ -266,7 +269,7 @@ export function Editor({ id }: { id: string }) {
     <div className="flex min-h-0 flex-1 flex-col">
       {header}
       {banner}
-      <div className="grid min-h-0 flex-1 grid-cols-[280px_minmax(0,1fr)_340px] gap-0">
+      <div className="grid min-h-0 flex-1 grid-cols-[220px_minmax(0,1fr)_280px] gap-0 xl:grid-cols-[280px_minmax(0,1fr)_340px]">
         <aside aria-label="Chat" className="flex min-h-0 flex-col gap-3 overflow-hidden border-r border-ink-800 p-3">
           <Chat filmId={id} />
         </aside>

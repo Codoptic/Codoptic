@@ -1,13 +1,23 @@
 /**
- * The request ids this window sent. A change that comes back with one of them is this window's own, so it is not taken as
- * another window's change. Shared by the film hook and the screens that start planning, pictures and exports.
+ * Request ids this window sent, in two kinds. An applied change is already on the screen, so its echo is ignored. Server work
+ * (planning, pictures, exports) changes the film on the server, so its echo reloads the film quietly. Any other change from
+ * outside this window reloads the film and says so.
  */
-const sent = new Set<string>();
+const applied = new Set<string>();
+const serverWork = new Set<string>();
 
 export function markOwnRequest(requestId: string): void {
-  sent.add(requestId);
+  applied.add(requestId);
+}
+
+export function markServerWork(requestId: string): void {
+  serverWork.add(requestId);
 }
 
 export function isOwnRequest(requestId: string): boolean {
-  return sent.has(requestId);
+  return applied.has(requestId);
+}
+
+export function isServerWork(requestId: string): boolean {
+  return serverWork.has(requestId);
 }
