@@ -115,6 +115,35 @@ export const SLIDE_LAYOUTS: Layout[] = [
   }),
 
   defineLayout({
+    id: 'slide-statement', family: 'slide', sizes: [...sizes], defaultSize: 'slide', density: 'open', ground: 'paper',
+    purpose: 'One point in words: a large title across the top, and the sentence or short lines that explain it set large under it.',
+    avoidWhen: 'The slide has figures, a table, a chart or three or more list items: each has a layout of its own.',
+    slots: [
+      { kind: 'text', name: 'kicker', required: false, hint: 'A short label above the title.', max: 32 },
+      { kind: 'text', name: 'title', required: true, hint: 'The point of the slide, up to 58 characters.', max: 58 },
+      { kind: 'text', name: 'lead', required: true, hint: 'One or two sentences, or up to five short lines, up to 260 characters.', max: 260 },
+    ],
+    build(c) {
+      const lead = String(c.content.lead ?? '');
+      const inner = c.size.w - 2 * M;
+      const titleSize = fitSize(String(c.content.title ?? ''), inner, c.size.h * 0.32, 84, 1.05);
+      // Each line the writer broke takes its own row, so the size is the largest at which the longest line and all the rows fit.
+      const rows = lead.split('\n').filter(Boolean);
+      const room = (c.size.h * 0.42) / Math.max(1, rows.length);
+      const leadSize = Math.min(...(rows.length ? rows : ['']).map((row) => fitSize(row, inner * 0.92, room, 40, 1.4)));
+      return root(c, [
+        c.text('kicker', 'label', { colour: colour('accent') }),
+        // The title and its words are one group, so a short point never leaves a hole between them.
+        body('point', [
+          c.text('title', 'title', { extra: { 'font-size': px(titleSize) } }),
+          bar('rule', '120px', c.theme.weight.heavy),
+          c.text('lead', 'lead', { colour: colour('ink'), extra: { 'font-size': px(leadSize), 'line-height': '1.4', 'max-width': '92%' } }),
+        ], { 'justify-content': 'center', gap: px(36) }),
+      ]);
+    },
+  }),
+
+  defineLayout({
     id: 'slide-table', family: 'slide', sizes: [...sizes], defaultSize: 'slide', density: 'dense', ground: 'paper',
     purpose: 'A plain table of two to ten rows, with a title saying what to see in it.',
     avoidWhen: 'The data is a single series (use a chart), or there are more than ten rows.',

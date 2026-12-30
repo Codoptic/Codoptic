@@ -191,12 +191,15 @@ export function slidePlans(page: Page, index: number, deckTitle: string, picture
   if (quoted) plans.push({ layout: 'slide-quote-initials', content: { quote: quoted.text, initials: initials(quoted.by.split(',')[0]!), name: quoted.by, role: '' } });
   if (list) plans.push({ layout: 'slide-agenda-rows', content: { title, items: list.items } });
   if (picture) plans.push({ layout: 'slide-picture-band', content: { picture: { asset: picture, alt: title }, kicker: '', title, lead: words.join('\n') } });
-  // The colour panel is never left empty: it carries the section number, and the deck's name when that adds something to the title.
+  const lead = words.join('\n');
+  // A page of words is one point: its title large, its words large under it. A colour panel or a big number would need words the page
+  // does not have: "Section 12" over a thank-you page is a slide number dressed up as a section (31 Dec 2026).
+  if (lead) plans.push({ layout: 'slide-statement', content: { title, lead } });
   const deckName = deckTitle.trim().toLowerCase();
   const nameAdds = deckName.length > 0 && !title.toLowerCase().includes(deckName) && !deckName.includes(title.toLowerCase());
-  plans.push({ layout: 'slide-colour-edge', content: { kicker: `Section ${index + 1}`, title, lead: words.join('\n'), meta: nameAdds ? deckTitle : '' } });
-  // A section divider's large number sits over its title, so a title longer than the divider's 40 characters is not put there.
-  if (title.length <= 40) plans.push({ layout: 'slide-section', content: { index: String(index + 1), title, lead: words.join('\n') } });
+  // A page with only a title opens a part of the deck.
+  plans.push({ layout: 'slide-colour-edge', content: { title, lead, meta: nameAdds ? deckTitle : '' } });
+  if (title.length <= 40) plans.push({ layout: 'slide-section', content: { title, lead } });
   return plans;
 }
 
