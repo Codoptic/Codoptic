@@ -32,7 +32,7 @@ function scripted(main: (step: number, messages: ChatMessage[]) => { text?: stri
     if (isWorker(messages)) {
       const system = messages[0]?.content ?? '';
       const name = /Board: "([^"]+)"/.exec(system)?.[1] ?? 'Board';
-      const layout = /Layout: ([a-z-]+)/.exec(system)?.[1] ?? 'poster-event';
+      const layout = /Layout: ([a-z-]+)/.exec(system)?.[1] ?? 'poster-notice';
       const content = sampleContent(findLayout(layout)!, 'typical', false, false);
       const turn: AssistantTurn = { text: '', toolCalls: [{ id: `w-${name}`, name: 'fill_board', input: { name, layout, content } }], stopReason: 'tool_use' };
       yield { type: 'final', turn } as ChatWithToolsStreamEvent;
@@ -54,7 +54,7 @@ const planCall: ToolCall = {
   input: {
     kind: 'poster',
     title: 'Brightwell Labs',
-    boards: [{ name: 'Cover', purpose: 'Brightwell Labs raises $2.4m', layout: 'poster-event' }],
+    boards: [{ name: 'Cover', purpose: 'Brightwell Labs raises $2.4m', layout: 'poster-notice' }],
   },
 };
 
@@ -75,7 +75,7 @@ describe('a turn that starts from nothing', () => {
     expect(mainMessages).toHaveLength(4);
     const after = await readDesign(made.id);
     expect(after?.boards.map((b) => b.name)).toEqual(['Cover']);
-    expect(after?.boards[0]?.fill?.layout).toBe('poster-event');
+    expect(after?.boards[0]?.fill?.layout).toBe('poster-notice');
   });
 
   it('says plainly that nothing was designed when the model answers in text only, twice', async () => {

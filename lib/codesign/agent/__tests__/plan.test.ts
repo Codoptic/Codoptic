@@ -45,10 +45,10 @@ describe('plan_design checks a plan before any board is drawn', () => {
   });
 
   it('refuses a layout from another family, and lists the family it must come from', () => {
-    const r = checkPlan({ ...deck, boards: [{ name: 'Flyer', purpose: 'Jazz night', layout: 'poster-event' }] });
+    const r = checkPlan({ ...deck, boards: [{ name: 'Flyer', purpose: 'Jazz night', layout: 'poster-notice' }] });
     expect(r.ok).toBe(false);
     if (r.ok) return;
-    expect(r.errors.join('\n')).toMatch(/poster-event, which is a poster layout.*slide layout/);
+    expect(r.errors.join('\n')).toMatch(/poster-notice, which is a poster layout.*slide layout/);
   });
 
   it('refuses the same layout twice in a row on a deck, and suggests another', () => {

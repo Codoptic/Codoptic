@@ -6,10 +6,10 @@ import type { BoardKind, DesignElement } from '../types';
 
 export type Family = 'slide' | 'report' | 'poster' | 'social' | 'phone' | 'web' | 'dashboard' | 'price' | 'certificate';
 
-export type SizeKey = 'slide' | 'page' | 'page-landscape' | 'poster' | 'square' | 'story' | 'wide' | 'phone' | 'web' | 'web-phone' | 'screen';
+export type SizeKey = 'slide' | 'page' | 'page-landscape' | 'poster' | 'poster-wide' | 'square' | 'upright' | 'story' | 'wide' | 'phone' | 'web' | 'web-phone' | 'screen';
 
 /** One type scale per board family. Social has one per size, because a wide banner is not a story. */
-export type ScaleKey = 'slide' | 'page' | 'poster' | 'social-square' | 'social-story' | 'social-wide' | 'phone' | 'web' | 'web-phone';
+export type ScaleKey = 'slide' | 'page' | 'poster' | 'poster-wide' | 'social-square' | 'social-story' | 'social-wide' | 'phone' | 'web' | 'web-phone';
 
 export interface SizeSpec {
   key: SizeKey;
@@ -90,6 +90,8 @@ export interface TextSlot {
   /** Characters that fit at the largest size. Up to two steps down the type scale may hold more. */
   max: number;
   role?: Role;
+  /** A fixed list of choices, not words: the value picks a design option and is never printed on the board. */
+  choices?: readonly string[];
 }
 export interface ListSlot {
   kind: 'list';
@@ -135,6 +137,8 @@ export interface TableSlot {
   rows: [number, number];
   /** Characters per cell. */
   max: number;
+  /** The column (from 0) that holds a price: words with no price in them are refused there. */
+  priceColumn?: number;
 }
 export type SlotSpec = TextSlot | ListSlot | FigureSlot | PictureSlot | ChartSlot | TableSlot;
 

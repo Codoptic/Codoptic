@@ -99,12 +99,24 @@ describe('choose: single boards', () => {
   }
 });
 
+describe('every layout the chooser can name', () => {
+  // Layouts are renamed and dropped as families are redrawn; a name left behind here gave a brief no layout at all.
+  const flags = ['hasPictures', 'hasNumbers', 'hasSteps', 'hasQuote', 'hasChart', 'hasTable', 'twoSections'] as const;
+  it.each(['deck', 'report', 'poster', 'social', 'phone', 'web', 'dashboard', 'price', 'certificate'] as const)('exists for a %s, whatever the brief holds', (kind) => {
+    for (let bits = 0; bits < 2 ** flags.length; bits += 1) {
+      const facts = { kind, ...Object.fromEntries(flags.map((flag, i) => [flag, Boolean(bits & (1 << i))])) } as Parameters<typeof choose>[0];
+      for (const step of choose(facts).steps) expect(LAYOUTS.find((l) => l.id === step.layout)?.sizes, step.layout).toContain(step.size);
+    }
+  });
+});
+
 describe('the tool description', () => {
   it('stays inside the budget (about 900 tokens)', () => {
     expect(TOOL_DESCRIPTION.length).toBeLessThanOrEqual(3000);
   });
 
   it('lists every layout id once', () => {
-    for (const l of LAYOUTS) expect(TOOL_DESCRIPTION.split(`- ${l.id}:`).length - 1, l.id).toBe(1);
+    const ids = TOOL_DESCRIPTION.split('\n').map((line) => line.split(':')[0]);
+    for (const l of LAYOUTS) expect(ids.filter((id) => id === l.id).length, l.id).toBe(1);
   });
 });

@@ -38,8 +38,8 @@ describe('fill_board fills one board from a layout', () => {
   });
 
   it('describes a layout by its slots, with the limit of each text slot, for the model that fills it', () => {
-    const text = describeLayout('poster-event');
-    for (const slot of findLayout('poster-event')!.slots) expect(text).toContain(slot.name);
+    const text = describeLayout('poster-notice');
+    for (const slot of findLayout('poster-notice')!.slots) expect(text).toContain(slot.name);
     expect(text).toMatch(/characters/);
   });
 

@@ -31,13 +31,20 @@ function isAbsent(v: unknown): boolean {
   return false;
 }
 
-/** A figure or price: an optional lead-in, sign, currency or country code, digits, then an optional unit such as % or m. Words are not. */
-const FIGURE_RE = /^(from\s+|up to\s+|~\s*)?(A|US|NZ)?[+\-−]?[$€£¥]?\s?\d[\d.,]*(\s?[%a-zA-Z/]{0,8})?$/i;
+/** A figure or price starts with its number, after an optional lead-in, sign, currency or country code: "$45 per 100", "from $9", "A$120", "10,000+". "per 100" does not. */
+const FIGURE_RE = /^(?:(?:[Ff]rom|[Uu]p to|[Aa]bout|[Oo]ver|[Uu]nder|[Oo]nly)\s+)?(?:[A-Z]{1,3}(?=\s?[$€£¥\d]))?\s?[^A-Za-z\d\s]{0,2}\s?\d/;
+/** What a price may say in words. */
+const PRICE_WORDS_RE = /^(free|included|no charge|sold out|poa|price on (request|application)|ask us)$/i;
+const isFigure = (s: string) => FIGURE_RE.test(s.trim()) || PRICE_WORDS_RE.test(s.trim());
 
 /** Zod schema for one slot. Messages name the slot and say what to change. */
 function slotSchema(slot: SlotSpec): z.ZodType {
   switch (slot.kind) {
     case 'text': {
+      if (slot.choices) {
+        const picks = slot.choices as [string, ...string[]];
+        return z.enum(picks, { error: `${slot.name} must be one of: ${picks.join(', ')}.` });
+      }
       const cap = capacityAt(slot.max, MAX_STEPS);
       return z.string({ error: `${slot.name} must be a line of text.` }).trim()
         .min(1, { error: `${slot.name} is empty. Give it a line of text, or leave it out if it is optional.` })
@@ -61,7 +68,7 @@ function slotSchema(slot: SlotSpec): z.ZodType {
         value: z.string({ error: `${slot.name} needs a value, such as "14" or "$2.4m".` }).trim().min(1, { error: `${slot.name} has an empty value.` }).superRefine((s, ctx) => {
           const cap = capacityAt(slot.max, MAX_STEPS);
           if (s.length > cap) ctx.addIssue({ code: 'custom', message: `${slot.name} value is ${s.length} characters. Cut ${s.length - cap} characters (the most is ${cap}).` });
-          if (slot.numeric && !FIGURE_RE.test(s)) ctx.addIssue({ code: 'custom', message: `${slot.name} value "${s}" is not a figure. Give a figure such as 12 or $12.50 in value, and the words in label.` });
+          if (slot.numeric && !isFigure(s)) ctx.addIssue({ code: 'custom', message: `${slot.name} value "${s}" is not a figure. Give a figure such as 12 or $12.50 in value, and the words in label.` });
         }),
         label: z.string({ error: `${slot.name} needs a label.` }).trim().min(1, { error: `${slot.name} needs a label.` }).max(slot.labelMax, { error: `${slot.name} label is over ${slot.labelMax} characters. Cut the label.` }),
       });
@@ -105,6 +112,8 @@ function slotSchema(slot: SlotSpec): z.ZodType {
       }).superRefine((t, ctx) => {
         const cap = capacityAt(slot.max, MAX_STEPS);
         t.rows.forEach((r, ri) => {
+          const price = slot.priceColumn === undefined ? undefined : r[slot.priceColumn];
+          if (price !== undefined && !isFigure(price)) ctx.addIssue({ code: 'custom', message: `${slot.name} row ${ri + 1} has "${price}" where the price goes. Give a price such as $12.50 or $45 per 100.` });
           if (r.length !== t.columns.length) ctx.addIssue({ code: 'custom', message: `${slot.name} row ${ri + 1} has ${r.length} cells; the table has ${t.columns.length} columns. Make them match.` });
           r.forEach((cell, ci) => {
             if (cell.length > cap) ctx.addIssue({ code: 'custom', message: `${slot.name} row ${ri + 1} cell ${ci + 1} is ${cell.length} characters. Cut ${cell.length - cap} characters (the most is ${cap}).` });
