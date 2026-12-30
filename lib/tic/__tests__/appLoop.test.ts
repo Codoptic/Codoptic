@@ -94,6 +94,7 @@ describe('app tools in a turn', () => {
     const result = (await readThread(id)).find((entry) => entry.role === 'tool' && entry.toolName === 'mcp__neon__run_sql');
     expect(result).toMatchObject({ failed: true });
     expect(result?.text).toContain('Neon needs you to sign in again');
+    expect(result?.text).toContain('/plugins?app=neon');
     expect(result?.cards?.[0]).toMatchObject({ button: 'Sign in again', href: '/plugins?app=neon' });
     expect((await readState(id)).approvals.filter((item) => item.status === 'waiting')).toEqual([]);
   });

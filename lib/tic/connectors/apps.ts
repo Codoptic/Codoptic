@@ -140,7 +140,7 @@ export function defaultOpenApp(store: TokenStore = defaultTokenStore()): (app: C
 /** The plain result and the one card for an app whose sign-in ended. Nothing private is in it, and nothing is retried. */
 export function signInCard(app: ConnectedApp): ToolOutcome {
   return {
-    text: `${app.name} needs you to sign in again, so this did not run. Tell the person, and do not retry it.`,
+    text: `${app.name} needs you to sign in again (/plugins?app=${encodeURIComponent(app.id)}), so this did not run. Tell the person in one line which app to sign in to, then carry on with what you can. Do not retry it.`,
     failed: true,
     cards: [{ title: `${app.name} needs you to sign in again`, text: 'Tic cannot use it until you do.', button: 'Sign in again', href: `/plugins?app=${encodeURIComponent(app.id)}` }],
   };
