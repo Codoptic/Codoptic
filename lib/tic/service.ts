@@ -391,6 +391,16 @@ export async function say(ticId: string, message: string, via: Via, skillId?: st
   const typed = message.trim().slice(0, TIC_MESSAGE_CHARS);
   // A goal waiting for the person's answer takes this message as the answer, unless it is a stop.
   if (typed && !isStopWords(typed) && answerGoal(ticId, typed)) return { queued: false };
+  // Job words (what is running, stop a job, extend, keep working until ...) are answered from the list, with no model turn.
+  const asked = typed && !isStopWords(typed) ? jobWords(typed) : null;
+  if (asked) {
+    const text = await answerJobWords(ticId, asked);
+    if (text !== null) {
+      await appendEntry(ticId, { role: 'you', text: typed, via });
+      await appendEntry(ticId, { role: 'tic', text, via });
+      return { queued: false };
+    }
+  }
   const words = typed || (chosen ? `Use “${chosen.name}”.` : '');
   if (!words) throw new Error('Say something first.');
   if ((await readSettings(ticId)).paused) throw new Error(PAUSED_ANSWER);

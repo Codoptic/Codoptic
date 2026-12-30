@@ -249,3 +249,23 @@ describe('extend', () => {
     expect(await answerJobWords('tic_extend', { kind: 'extend' })).toBeNull();
   });
 });
+
+describe('from the app: keep working until', () => {
+  it('a goal typed in the app starts the goal, and the reply is written in the thread without a model turn', async () => {
+    const { firstTic, readThread } = await import('../store');
+    const { say } = await import('../service');
+    const { setGoalStarter } = await import('../jobWords');
+    const tic = await firstTic();
+    const asked: string[] = [];
+    setGoalStarter(async (_ticId, condition) => { asked.push(condition); return { refused: 'No local model is ready, so this goal cannot run on private words.' }; });
+    try {
+      await say(tic.id, 'Keep working until the leases are booked.', 'mac');
+      expect(asked).toEqual(['the leases are booked.']);
+      const thread = await readThread(tic.id);
+      expect(thread.some((entry) => entry.role === 'you' && entry.text === 'Keep working until the leases are booked.')).toBe(true);
+      expect(thread.some((entry) => entry.role === 'tic' && entry.text.includes('No local model is ready'))).toBe(true);
+    } finally {
+      setGoalStarter(null);
+    }
+  });
+});
