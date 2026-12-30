@@ -9,9 +9,9 @@ export const MODELS: ModelInfo[] = [
   { id: 'cloudflare/flux-1-schnell', apiModel: 'cloudflare/flux-1-schnell', provider: 'freerouter', tier: 'free', label: 'FLUX.1 schnell (FreeRouter, free)', perImageUsd: 0, supportsEdit: false, maxReferences: 0, unavailable: null },
   { id: 'cloudflare/flux-2-klein-9b', apiModel: 'cloudflare/flux-2-klein-9b', provider: 'freerouter', tier: 'free', label: 'FLUX.2 klein 9B (FreeRouter, free)', perImageUsd: 0, supportsEdit: false, maxReferences: 0, unavailable: null },
   { id: 'cloudflare/flux-2-dev', apiModel: 'cloudflare/flux-2-dev', provider: 'freerouter', tier: 'free', label: 'FLUX.2 dev (FreeRouter, free)', perImageUsd: 0, supportsEdit: false, maxReferences: 0, unavailable: null },
-  { id: 'openai/gpt-image-2.6-flare', apiModel: 'gpt-image-2.6-flare', provider: 'openai', tier: 'paid', label: 'OpenAI image model (paid)', perImageUsd: null, supportsEdit: true, maxReferences: 16, unavailable: null },
+  { id: 'openai/gpt-image-2.6-flare', apiModel: 'gpt-image-2.6-flare', provider: 'openai', tier: 'paid', label: 'OpenAI image model (paid)', perImageUsd: null, supportsEdit: false, maxReferences: 0, unavailable: null },
   { id: 'openrouter/openai/gpt-image-2', apiModel: 'openai/gpt-image-2', provider: 'openrouter', tier: 'paid', label: 'GPT Image 2 via OpenRouter (paid)', perImageUsd: null, supportsEdit: false, maxReferences: 0, unavailable: null },
-  { id: 'gemini/gemini-3.1-flash-image', apiModel: 'gemini-3.1-flash-image', provider: 'gemini', tier: 'paid', label: 'Gemini image model (paid)', perImageUsd: null, supportsEdit: true, maxReferences: 8, unavailable: 'Codoptic does not call Gemini for pictures yet: its request format is not confirmed on the official page.' },
+  { id: 'gemini/gemini-3.1-flash-image', apiModel: 'gemini-3.1-flash-image', provider: 'gemini', tier: 'paid', label: 'Gemini image model (paid)', perImageUsd: null, supportsEdit: false, maxReferences: 0, unavailable: 'Codoptic does not call Gemini for pictures yet: its request format is not confirmed on the official page.' },
 ];
 
 export interface Availability {

@@ -3,9 +3,10 @@ import { BadProviderReply } from '../types';
 import { decodeBase64, readJsonReply } from './http';
 
 /**
- * OpenRouter images: POST https://openrouter.ai/api/v1/images with JSON model, prompt, n, response_format "b64_json". The
- * picture is data[].b64_json. Taken from openrouter.ai/docs/guides/overview/multimodal/image-generation (read 30 Dec 2026
- * through a secondary copy). Generation only: editing is not confirmed for this route, so the catalogue does not offer it.
+ * OpenRouter image generation. Read 30 Dec 2026 on openrouter.ai/docs/guides/overview/multimodal/image-generation (official):
+ * POST https://openrouter.ai/api/v1/images, header "Authorization: Bearer <key>", JSON with model and prompt (required), n,
+ * size and response_format "b64_json". The picture is in data[].b64_json. Prices come from the per-model endpoints list on
+ * that site, not from the page, so a price is unknown until checked there. Generation only; editing is not enabled.
  */
 export const openrouterAdapter: ProviderAdapter = {
   provider: 'openrouter',
