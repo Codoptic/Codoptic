@@ -13,7 +13,6 @@ import { grantCheckFor, runCountingSend as runPlain } from '../agents/grantRun';
 import { inOccurrence } from '../agents/occurrence';
 import { grantFingerprint } from '../agents/scope';
 import { agentToolLimit } from '../agents/toolLimit';
-import { putAgent } from '../agents/agentRoutine';
 import { editSkill, keepSkill, stashDraft } from '../skills';
 import { saveTic } from '../store';
 import { addUserServer } from '@/lib/code-space/runtime/mcp/userServers';

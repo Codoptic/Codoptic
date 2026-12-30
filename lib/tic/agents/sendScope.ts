@@ -4,7 +4,6 @@
  * actions and messages to the person are never covered. REVIEWED lists every file that sets kind 'send'; a new one must
  * be added here by hand, and the test fails until it is.
  */
-import path from 'node:path';
 import type { Action } from '../policy';
 import { toRecipients } from '../connectors/recipients';
 
@@ -37,7 +36,7 @@ export function personAddress(address: string): boolean {
 export type ScopeCheck = { ok: true } | { ok: false; why: string };
 
 /** Is this one send a thing a grant may cover? Checked before any grant is looked at, so no grant can widen it. */
-export function grantableSend(action: Pick<Action, 'tool' | 'kind' | 'toOwner' | 'once'>, input: Record<string, unknown>, ticFolder: string): ScopeCheck {
+export function grantableSend(action: Pick<Action, 'tool' | 'kind' | 'toOwner' | 'once'>, input: Record<string, unknown>, _ticFolder: string): ScopeCheck {
   if (action.kind !== 'send') return { ok: false, why: 'Only a send can be agreed in advance.' };
   if (action.toOwner) return { ok: false, why: 'A message to you is not a send to someone else.' };
   if (action.once) return { ok: false, why: 'This is a one-time action and cannot be agreed in advance.' };

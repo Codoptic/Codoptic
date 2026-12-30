@@ -5,7 +5,6 @@ import { importAgentFile, restoreAgentVersion, setAgentPaused, takeBackAgreement
 import { saveConnectionToken } from './connectors/remoteServer';
 import { removeConnection, testConnection } from './connectors/connections';
 import { defaultConnectDeps } from './tools/connectServer';
-import { USER_MCP_FILE } from '@/lib/code-space/runtime/mcp/userServers';
 import { defaultTokenStore } from '@/lib/code-space/runtime/mcp/oauth';
 import { clearBriefPreferences, createRoutine, removeRoutine, runRoutineNow, setRoutineChannel, setRoutineEnabled } from './routines';
 import { addPolicy, answer, changeSettings, confirmMemory, draftHowTo, draftRecordedHowTo, editMemory, finishTask, forgetMemory, rateTic, redirect, removePolicy, removeRule, removeTask, runRoutine, say, startFresh, stop, ticConversation, ticExport, ticView, unqueue } from './service';
