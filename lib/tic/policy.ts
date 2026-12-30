@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto';
 import type { PolicyRule } from './types';
 import type { GrantCheck } from './agents/grants';
+import { GRANTABLE_SEND_TOOLS } from './agents/sendScope';
 
 export type ActionKind =
   /** Looks, and changes nothing anywhere. */
@@ -135,7 +136,7 @@ export function decide(action: Action, thread: ThreadFacts, rules: readonly Stan
 
 /** A grant covers one send that is not to the person, not once-only, not from a hand-over, and not in a conversation with private or outside words. */
 function grantLifts(action: Action, thread: ThreadFacts, grant: GrantCheck | undefined): boolean {
-  return grant?.covers === true && action.kind === 'send' && !action.toOwner && !action.once && !thread.handed && !thread.private && !thread.untrusted;
+  return grant?.covers === true && action.kind === 'send' && GRANTABLE_SEND_TOOLS.has(action.tool) && !action.toOwner && !action.once && !thread.handed && !thread.private && !thread.untrusted;
 }
 
 /** A rule for the tool itself beats a rule for its kind. Only one rule can cover a tool, and one a kind. */

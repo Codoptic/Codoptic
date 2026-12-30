@@ -58,6 +58,9 @@ export interface AgentFile {
   examples: AgentExample[];
 }
 
+/** An agent kept on a named Tic: the file's settings without the name, which is the Tic's own. */
+export type AgentSpec = Omit<AgentFile, 'name'>;
+
 export const DEFAULT_LIMITS: AgentLimits = { minutes: 15, steps: 30, sendsPerDay: 0 };
 
 export type ParsedAgent = { ok: true; agent: AgentFile } | { ok: false; reason: string };

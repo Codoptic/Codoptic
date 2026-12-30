@@ -13,7 +13,7 @@ function agent(over: Partial<AgentFile> = {}): AgentFile {
     name: 'Invoice reminders',
     purpose: 'Sends a polite reminder for each unpaid invoice.',
     instructions: 'Find unpaid invoices older than 14 days. Send one reminder to each client named on the list.',
-    tools: ['mail.send'],
+    tools: ['mail_send'],
     sendsTo: ['sam@example.com', 'ali@example.com'],
     limits: { minutes: 10, steps: 20, sendsPerDay: DAILY },
     ...over,
@@ -22,13 +22,13 @@ function agent(over: Partial<AgentFile> = {}): AgentFile {
 
 function setup(over: Partial<AgentFile> = {}, recipients = ['sam@example.com']) {
   const current = agent(over);
-  const made = newGrant(current, { id: 'g1', channel: 'email', recipients, dailyCap: DAILY, endsAt: NOW + 30 * 86_400_000, now: NOW });
+  const made = newGrant(current, { id: 'g1', tic: 'tic-a', channel: 'email', recipients, dailyCap: DAILY, endsAt: NOW + 30 * 86_400_000, now: NOW });
   if (!made.ok) throw new Error(made.reason);
   return { current, grant: made.grant };
 }
 
 const request = (current: AgentFile, over: Partial<GrantRequest> = {}): GrantRequest => ({
-  agentId: current.name,
+  agentId: 'tic-a',
   fingerprint: fingerprintAgent(current),
   channel: 'email',
   recipients: ['sam@example.com'],
@@ -40,7 +40,7 @@ const request = (current: AgentFile, over: Partial<GrantRequest> = {}): GrantReq
   ...over,
 });
 
-const send = (to: string, over: Partial<Action> = {}): Action => ({ tool: 'mail.send', kind: 'send' as ActionKind, input: { to }, target: to, ...over });
+const send = (to: string, over: Partial<Action> = {}): Action => ({ tool: 'mail_send', kind: 'send' as ActionKind, input: { to }, target: to, ...over });
 
 function verdictFor(grant: Grant | undefined, req: GrantRequest, action: Action = send('sam@example.com'), thread: ThreadFacts = clean) {
   return decide(action, thread, [], [], checkGrant(grant, req)).verdict;
@@ -82,7 +82,7 @@ describe('an agreed grant lets an agent send, within its bounds', () => {
   it('asks after the agent changed its instructions, tools or recipients', () => {
     const { current, grant } = setup();
     expect(verdictFor(grant, request(agent({ ...current, instructions: `${current.instructions} Also copy the boss.` })))).toBe('ask');
-    expect(verdictFor(grant, request(agent({ ...current, tools: ['mail.send', 'sheets.write'] })))).toBe('ask');
+    expect(verdictFor(grant, request(agent({ ...current, tools: ['mail_send', 'sheets.write'] })))).toBe('ask');
     expect(verdictFor(grant, request(agent({ ...current, sendsTo: [...current.sendsTo, 'new@example.com'] })))).toBe('ask');
   });
 
@@ -107,15 +107,15 @@ describe('an agreed grant lets an agent send, within its bounds', () => {
 
   it('does not lift a send that a person set to ask, nor a once action', () => {
     const { current, grant } = setup();
-    const askRule = [{ id: 'r1', createdAt: 0, scope: { tool: 'mail.send' }, effect: 'ask' as const }];
+    const askRule = [{ id: 'r1', createdAt: 0, scope: { tool: 'mail_send' }, effect: 'ask' as const }];
     expect(decide(send('sam@example.com'), clean, [], askRule, checkGrant(grant, request(current))).verdict).toBe('ask');
     expect(verdictFor(grant, request(current), send('sam@example.com', { once: true }))).toBe('ask');
   });
 
   it('refuses to make a grant for someone the agent never asked to send to, or above its own limit', () => {
     const current = agent();
-    expect(newGrant(current, { id: 'x', channel: 'email', recipients: ['stranger@example.net'], dailyCap: 1, endsAt: NOW + 1000, now: NOW }).ok).toBe(false);
-    expect(newGrant(current, { id: 'x', channel: 'email', recipients: ['sam@example.com'], dailyCap: DAILY + 1, endsAt: NOW + 1000, now: NOW }).ok).toBe(false);
+    expect(newGrant(current, { id: 'x', tic: 'tic-a', channel: 'email', recipients: ['stranger@example.net'], dailyCap: 1, endsAt: NOW + 1000, now: NOW }).ok).toBe(false);
+    expect(newGrant(current, { id: 'x', tic: 'tic-a', channel: 'email', recipients: ['sam@example.com'], dailyCap: DAILY + 1, endsAt: NOW + 1000, now: NOW }).ok).toBe(false);
   });
 
   it('keeps a log of each send with the text saying whether it can be undone', () => {
