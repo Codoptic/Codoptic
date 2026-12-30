@@ -146,7 +146,9 @@ function slidePlans(page: Page, index: number, deckTitle: string, picture?: stri
   // A title that was cut to fit is carried whole in the words, so the page keeps all of it. On the cover only the cut-off words are
   // carried, since the cover's title already shows the first words and a whole repeat would read twice.
   const cut = title === fullTitle ? '' : index === 0 ? fullTitle.slice(title.length).trim() : fullTitle;
-  const words = [...(cut ? [cut] : []), ...texts(blocks), ...(list?.items ?? [])];
+  // A quote's words and a stat's figure are kept as words too, so a generic layout carries them when the quote or figure layout cannot take the title.
+  const quoteWords = blocks.flatMap((b) => (b.type === 'quote' ? [b.text, b.by ?? ''] : []));
+  const words = [...(cut ? [cut] : []), ...texts(blocks), ...(list?.items ?? []), ...quoteWords];
   // A chart layout takes three to eight points. A chart with fewer keeps its figures as words, and the reply says so.
   const stat = first(blocks, 'stat');
   // A stat is kept as words too, so a generic layout still shows its figure when no figure layout takes its label.
@@ -246,7 +248,8 @@ function posterPlans(doc: DocumentModel, page: Page): Plan[] {
   const list = first(page.blocks, 'bullets');
   const kicker = page.title && page.title !== doc.title ? page.title : '';
   // The text blocks that fit the footer band of 80 characters, in order. The rest are named as left out.
-  const footer = packed(texts(page.blocks), 80);
+  // The figure's value and label are footer words too, so a layout that has no place for a figure still carries them.
+  const footer = packed([...texts(page.blocks), ...(stat ? [`${stat.value} ${stat.label}`] : [])], 80);
   const plans: Plan[] = [];
   if (list && list.items.length >= 3 && list.items.length <= 5) plans.push({ layout: 'poster-agenda', content: { kicker, title: doc.title, items: list.items, foot: footer } });
   const [one, two, rest] = titleLines(doc.title);

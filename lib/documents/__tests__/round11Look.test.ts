@@ -45,7 +45,7 @@ describe('round 11 look fixes', () => {
   it('writes a quote badge from the name only, without the place after the comma', async () => {
     const doc: DocumentModel = { kind: 'deck', title: 'Garden plan', theme: 'plain', pages: [
       { title: 'Garden plan', blocks: [{ type: 'text', text: 'An invented plan' }] },
-      { title: 'A neighbour speaks', blocks: [{ type: 'quote', text: 'Worth a great deal to us.', by: 'Invented Resident, Maple Street' }] },
+      { blocks: [{ type: 'quote', text: 'Worth a great deal to us.', by: 'Invented Resident, Maple Street' }] },
     ] };
     const out = await codesignSlides(doc, new Map(), { check: false });
     expect(out.ok).toBe(true);
@@ -83,5 +83,30 @@ describe('round 11 look fixes', () => {
     expect(tableSlides.every((t) => t.includes('Quote'))).toBe(true);
     // Every row is in the file, not left out to a text slide: the rows of the second slide are the last five.
     for (let i = 1; i <= 10; i += 1) expect(texts.join(' ')).toContain(`Supplier ${i} | $${i * 100}`);
+  }, 120_000);
+
+  it('keeps a quote page\'s title and quote on the page, not left out to a note', async () => {
+    const doc: DocumentModel = { kind: 'deck', title: 'Garden plan', theme: 'plain', pages: [
+      { title: 'Garden plan', blocks: [{ type: 'text', text: 'An invented plan' }] },
+      { title: 'A neighbour speaks', blocks: [{ type: 'quote', text: 'Worth a great deal to us.', by: 'Invented Resident, Maple Street' }] },
+    ] };
+    const out = await codesignSlides(doc, new Map(), { check: false });
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.notes.join(' ')).not.toContain('Left out');
+    const texts = await slideTexts(out.bytes);
+    expect(texts.some((t) => t.includes('A neighbour speaks') && t.includes('Worth a great deal'))).toBe(true);
+  }, 120_000);
+
+  it('keeps a flyer\'s figure line on the flyer, not left out to a note', async () => {
+    const doc: DocumentModel = { kind: 'poster', title: 'Spring Seed Swap', poster: { size: 'A4', orientation: 'portrait' }, theme: 'field', pages: [
+      { title: 'Spring Seed Swap', blocks: [{ type: 'text', text: 'Bring seeds, take seeds.' }, { type: 'bullets', items: ['10 am: welcome', '11 am: talk', '12 pm: lunch', '1 pm: seedling'] }, { type: 'stat', value: 'Free entry', label: 'Saturday 14 September, Maple Street Hall' }] },
+    ] };
+    const out = await codesignSlides(doc, new Map(), { check: false });
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.notes.join(' ')).not.toContain('Left out');
+    const texts = await slideTexts(out.bytes);
+    expect(texts.some((t) => t.includes('Free entry') && t.includes('Maple Street Hall'))).toBe(true);
   }, 120_000);
 });
