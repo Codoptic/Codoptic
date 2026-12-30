@@ -38,9 +38,9 @@ const byName = (name: string, tools = tidyTools({ home })): TicTool => {
 };
 
 describe('tidy tools', () => {
-  it('lists three tools with short names and small inputs', () => {
+  it('lists the tidy tools with short names and small inputs', () => {
     const names = tidyTools({ home }).map((tool) => tool.spec.name).sort();
-    expect(names).toEqual(['tidy_apply', 'tidy_plan', 'tidy_undo']);
+    expect(names).toEqual(['tidy_apply', 'tidy_keep_tidy', 'tidy_keep_tidy_stop', 'tidy_plan', 'tidy_undo']);
   });
 
   it('planning changes nothing and is allowed without asking, and its result is marked private', async () => {

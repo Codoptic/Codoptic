@@ -20,6 +20,10 @@ export interface PlanFolderOptions {
   leaveOut?: string[];
   /** How many folders deep to reorganise the files inside subfolders that stay put. 0 leaves them alone. */
   depth?: number;
+  /** Names already there that are not planned at all (for "keep it tidy", what was there before the yes). */
+  ignore?: string[];
+  /** Plan files only: loose subfolders are not moved. */
+  onlyFiles?: boolean;
 }
 
 /** Small files are read whole, which is quick; large ones are streamed so memory stays flat. */
@@ -61,10 +65,11 @@ export async function planFolder(root: string, options: PlanFolderOptions = {}):
   const refusal = await guardFolder(root, options.home);
   if (refusal) throw new Error(refusal);
   const scanned = await scanFolder(root);
-  const skipped: Skipped[] = [...scanned.skipped];
+  const ignored = new Set(options.ignore ?? []);
+  const skipped: Skipped[] = [...scanned.skipped].filter((item) => !ignored.has(item.name));
   const folders: FolderItem[] = [];
   const nested: Scanned[] = [];
-  for (const dir of scanned.folders) {
+  for (const dir of options.onlyFiles ? [] : scanned.folders.filter((item) => !ignored.has(item.name))) {
     const sub = await walkSubtree(dir.path);
     const verdict = folderVerdict(sub, now);
     const base = { name: dir.name, path: dir.path, size: sub.bytes, digest: sub.digest };
@@ -75,7 +80,7 @@ export async function planFolder(root: string, options: PlanFolderOptions = {}):
     folders.push({ ...base, why: verdict.why });
     if ((options.depth ?? 0) > 0) nested.push(...(await nestedFiles(dir.path, dir.name, options.depth ?? 0, skipped)));
   }
-  const files = [...scanned.files, ...nested];
+  const files = [...scanned.files.filter((item) => !ignored.has(item.name)), ...nested];
   const digests = options.hash ? await hashSameSize(files) : new Map<string, string>();
   const plan = buildPlan({
     root: path.resolve(root),

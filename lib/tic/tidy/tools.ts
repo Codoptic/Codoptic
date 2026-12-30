@@ -9,6 +9,7 @@ import { applyPlan, undoRun, UNDO_DAYS } from './apply';
 import { loadPlan, savePlan } from './journal';
 import { planDetail, type Plan } from './plan';
 import { planFolder } from './planFolder';
+import { createKeepTidy, stopKeepTidy } from './keepTidy';
 import { resolveFolder } from './scan';
 
 export interface TidyDeps {
@@ -112,5 +113,54 @@ export function tidyTools(deps: TidyDeps = {}): TicTool[] {
     },
   };
 
-  return [plan, apply, undo];
+  const keepSpec: ToolSpec = {
+    name: 'tidy_keep_tidy',
+    description: 'Keep a folder tidy on its own: sort the files that arrive from now on, with the same groups, inside that folder only. Asks once; each run can be undone.',
+    inputSchema: object({
+      folder: prop('The folder, such as Downloads.'),
+      leave_out: { type: 'array', items: { type: 'string' }, description: 'Optional. Groups to leave as they are, such as "Photos".' },
+    }, ['folder']),
+  };
+  const keep: TicTool = {
+    spec: keepSpec,
+    describe: (input) => ({ kind: 'move', target: text(input.folder), preview: `Keep ${text(input.folder)} tidy on its own.` }),
+    async assess(input): Promise<ToolAction> {
+      const resolved = resolveFolder(text(input.folder), home);
+      const name = 'error' in resolved ? text(input.folder) : resolved.root;
+      const leaveOut = Array.isArray(input.leave_out) ? input.leave_out.map((item) => text(item, 40)).filter(Boolean) : [];
+      const left = leaveOut.length ? ` Leaving ${leaveOut.join(', ')} as they are.` : '';
+      return {
+        kind: 'move',
+        target: name,
+        preview: `Sort new files in ${name} on its own, inside that folder only, with the same groups.${left} Files already there stay. Each run can be undone for ${UNDO_DAYS} days.`,
+      };
+    },
+    async run(input) {
+      const resolved = resolveFolder(text(input.folder), home);
+      if ('error' in resolved) return failed(resolved.error);
+      try {
+        const leaveOut = Array.isArray(input.leave_out) ? input.leave_out.map((item) => text(item, 40)).filter(Boolean) : [];
+        const rule = await createKeepTidy(resolved.root, leaveOut, home, now());
+        return { text: `Keeping ${rule.root} tidy. Rule ${rule.id}: only files that arrive from now on are sorted.`, private: true };
+      } catch (error) {
+        return problem(error);
+      }
+    },
+  };
+
+  const stopSpec: ToolSpec = {
+    name: 'tidy_keep_tidy_stop',
+    description: 'Stop a keep-tidy rule by its id. Files it already sorted stay where they are and can still be put back.',
+    inputSchema: object({ rule: prop('The rule id.') }, ['rule']),
+  };
+  const stop: TicTool = {
+    spec: stopSpec,
+    describe: () => ({ kind: 'change', preview: 'Stop keeping the folder tidy.' }),
+    async run(input) {
+      const stopped = await stopKeepTidy(text(input.rule, 16));
+      return stopped ? { text: 'Stopped. Files it sorted are unchanged.' } : failed('No keep-tidy rule with that id.');
+    },
+  };
+
+  return [plan, apply, undo, keep, stop];
 }
