@@ -153,6 +153,8 @@ export async function reviseAgent(current: AgentFile, change: string, connected:
   // A schedule the person named is kept even when the model left it out as "asked".
   const named = personal !== undefined ? personal : readSchedule(change);
   const starts = named ? [named.start] : draft.agent.starts;
-  const agent: AgentFile = { ...draft.agent, starts, version: current.version + 1, model: current.model, privateOnMac: current.privateOnMac, servers: current.servers, skills: current.skills, reports: current.reports, ends: current.ends };
+  // Examples are kept unless the answer gives new ones: a change in words is not a reason to lose what the person had.
+  const examples = draft.agent.examples.length ? draft.agent.examples : current.examples;
+  const agent: AgentFile = { ...draft.agent, examples, starts, version: current.version + 1, model: current.model, privateOnMac: current.privateOnMac, servers: current.servers, skills: current.skills, reports: current.reports, ends: current.ends };
   return { agent, previous: current };
 }
