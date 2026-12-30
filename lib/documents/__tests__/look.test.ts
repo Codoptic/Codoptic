@@ -27,7 +27,7 @@ describe('look: measures drawn pages', () => {
 
   it('finds ink that runs to the left edge', () => {
     const m = lookAtPicture(page([[0, 0.2, 0.3, 0.4]]));
-    expect(lookFindings(2, m, 'deck').map((f) => f.check)).toContain('edge-run');
+    expect(lookFindings(2, m, 'report').map((f) => f.check)).toContain('edge-run');
   });
 
   it('passes a page whose content fills the body', () => {

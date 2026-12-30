@@ -91,7 +91,8 @@ export function lookFindings(page: number, m: PageMeasure, kind: 'deck' | 'repor
     const clipped = (edge: number) => edge > 0.002 && edge < 0.9;
     if (clipped(m.topEdge) || clipped(m.bottomEdge)) out.push({ page, check: 'edge-clip', detail: 'ink touches or leaves the top or bottom edge of the page, so text may be cut off' });
   }
-  if (kind !== 'poster' && (m.left < 0.02 || m.right > 0.98)) {
+  // Decks carry full-bleed panels and bands by design; their margins are measured from the boxes instead.
+  if ((kind === 'report' || kind === 'sheet') && (m.left < 0.02 || m.right > 0.98)) {
     out.push({ page, check: 'edge-run', detail: 'ink runs to the page edge; the margin is missing' });
   }
   return out;
