@@ -488,19 +488,24 @@ async function sendReply(deps: SlackDeps, token: string, ticId: string, channel:
 
 /** A picture by Slack's current upload flow: an address for the bytes, the bytes, then the file shared to the channel. */
 async function sharePicture(deps: SlackDeps, token: string, channel: string, threadTs: string | undefined, png: Buffer): Promise<boolean> {
+  return shareFile(deps, token, channel, threadTs, png, 'diagram.png', 'Diagram', 'image/png');
+}
+
+/** A file by Slack's current upload flow: an address for the bytes, the bytes, then the file shared to the channel. */
+async function shareFile(deps: SlackDeps, token: string, channel: string, threadTs: string | undefined, bytes: Buffer, filename: string, title: string, mime: string): Promise<boolean> {
   if (deps.gate && !(await deps.gate())) return false;
-  const started = await callWithRetry(deps, token, 'files.getUploadURLExternal', { filename: 'diagram.png', length: png.length }).catch(() => null);
+  const started = await callWithRetry(deps, token, 'files.getUploadURLExternal', { filename, length: bytes.length }).catch(() => null);
   const uploadUrl = started?.ok ? asText(started.data.upload_url) : undefined;
   const fileId = started?.ok ? asText(started.data.file_id) : undefined;
   if (!uploadUrl || !fileId) return false;
   if (deps.gate && !(await deps.gate())) return false;
-  const sent = await deps.fetch(uploadUrl, { method: 'POST', headers: { 'content-type': 'image/png' }, body: new Uint8Array(png) })
+  const sent = await deps.fetch(uploadUrl, { method: 'POST', headers: { 'content-type': mime }, body: new Uint8Array(bytes) })
     .then((response) => response.ok)
     .catch(() => false);
   if (!sent) return false;
   if (deps.gate && !(await deps.gate())) return false;
   const shared = await callWithRetry(deps, token, 'files.completeUploadExternal', {
-    files: [{ id: fileId, title: 'Diagram' }],
+    files: [{ id: fileId, title }],
     channel_id: channel,
     ...(threadTs ? { thread_ts: threadTs } : {}),
   }).catch(() => null);
@@ -960,4 +965,14 @@ function runConnection(ticId: string, socket: SocketLike, botToken: string, deps
       }
     });
   });
+}
+
+/** A checked file to the owner's direct message, by Slack's current upload flow. */
+export async function sendFileToOwnerSlack(ticId: string, file: { file: { name: string }; bytes: Buffer; mime: string }, options: Partial<SlackDeps> = {}): Promise<boolean> {
+  const deps = withDeps(options);
+  const [token, settings] = await Promise.all([deps.keychain.get(SLACK_BOT_ACCOUNT), readSettings(ticId)]);
+  if (!token || !settings.slack?.userId) return false;
+  const channel = await directChannel(deps, token, ticId);
+  if (!channel) return false;
+  return shareFile(deps, token, channel, undefined, file.bytes, file.file.name, file.file.name, file.mime);
 }

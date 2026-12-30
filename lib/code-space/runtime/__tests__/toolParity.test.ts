@@ -14,6 +14,8 @@ const REGISTRY_ONLY_UNDER_REVIEW = ['research_web', 'validation_strategy', 'risk
 const REGISTRY_ONLY_SUBAGENT = ['record_verdict', 'report_findings', 'rule_on_findings'];
 // tool_search and write_plan_artifact are offered by their own specs (mcpRuntime.ts, planAgentLoop.ts), not the main list.
 const REGISTRY_ONLY_OTHER_SPECS = ['tool_search', 'write_plan_artifact'];
+// Old name of image_gen, still accepted by the registry so saved runs keep working (lib/code-space/runtime/imageGenTool.ts).
+const REGISTRY_ONLY_LEGACY_ALIASES = ['generate_image'];
 
 describe('tool specs and registry stay in step (audit Phase 0)', () => {
   const specNames = [...CODE_MODE_TOOL_SPECS, ASK_USER_TOOL_SPEC, LOAD_TOOLS_SPEC].map((spec) => spec.name);
@@ -24,7 +26,7 @@ describe('tool specs and registry stay in step (audit Phase 0)', () => {
   });
 
   it('every registry entry is offered by a spec, or is a known registry-only name', () => {
-    const unexpected = registry.list().map((tool) => tool.name).filter((name) => !specNames.includes(name) && !REGISTRY_ONLY_UNDER_REVIEW.includes(name) && !REGISTRY_ONLY_SUBAGENT.includes(name) && !REGISTRY_ONLY_OTHER_SPECS.includes(name));
+    const unexpected = registry.list().map((tool) => tool.name).filter((name) => !specNames.includes(name) && !REGISTRY_ONLY_UNDER_REVIEW.includes(name) && !REGISTRY_ONLY_SUBAGENT.includes(name) && !REGISTRY_ONLY_OTHER_SPECS.includes(name) && !REGISTRY_ONLY_LEGACY_ALIASES.includes(name));
     expect(unexpected).toEqual([]);
   });
 
