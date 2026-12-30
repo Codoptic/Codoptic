@@ -168,7 +168,7 @@ check('hold: the other window\'s words survive typing', (await readText('title')
 // Resize: an outside change lands during a resize handle drag.
 await page.mouse.click(c.x + 10, c.y + 10);
 await page.waitForTimeout(1200);
-const handle = await page.getByRole('slider', { name: 'Resize element' }).boundingBox();
+const handle = await page.getByRole('slider', { name: 'Resize element from the bottom right' }).boundingBox();
 if (handle) {
   await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
   await page.mouse.down();
@@ -277,6 +277,153 @@ await page.waitForTimeout(900);
 check('select: Cmd+A selects everything on the board', JSON.stringify(await outlined()) === '["footer","wrap"]', JSON.stringify(await outlined()));
 check('group: a multi-selection has one dashed outline round it', (await page.locator('[data-group-outline]').count()) === 1);
 await page.screenshot({ path: join(shots, 'selection-1440-dark.png') });
+
+// Resizing: a box, a circle and a row of two, on their own design. Sizes are read back from the saved design.
+const sized = await page.evaluate(async () => {
+  const made = await (await fetch('/api/codesign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'screen', title: 'E2E resize' }) })).json();
+  const d = made.design;
+  const b = d.boards[0].id;
+  const ins = (element, at = { parent: 'root' }) => ({ op: 'insert', board: b, at, element });
+  const ops = [
+    ins({ id: 'box', tag: 'div', style: { width: '120px', height: '60px', 'background-color': 'rgb(190, 220, 255)' }, children: [] }),
+    ins({ id: 'circle', tag: 'div', style: { width: '100px', height: '100px', 'border-radius': '50%', 'background-color': 'rgb(255, 200, 200)' }, children: [] }),
+    ins({ id: 'row', tag: 'div', style: { display: 'flex', 'flex-direction': 'row', gap: '12px' }, children: [] }),
+    ins({ id: 'a', tag: 'div', style: { width: '80px', height: '40px', 'background-color': 'rgb(200, 255, 200)' }, children: [] }, { parent: 'row' }),
+    ins({ id: 'b', tag: 'div', style: { width: '80px', height: '40px', 'background-color': 'rgb(255, 240, 180)' }, children: [] }, { parent: 'row' }),
+    ins({ id: 'stage', tag: 'div', style: { display: 'block', width: '300px', height: '120px', position: 'relative' }, children: [] }),
+    ins({ id: 'free', tag: 'div', style: { position: 'absolute', left: '20px', top: '20px', width: '80px', height: '40px', 'background-color': 'rgb(230, 200, 255)' }, children: [] }, { parent: 'stage' }),
+  ];
+  const r = await fetch(`/api/codesign/${d.id}/change`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ base: d.revision, by: 'person', ops, requestId: 'rsz-seed' }) });
+  return r.ok ? d.id : null;
+});
+const readSized = () => page.evaluate(async (d) => (await (await fetch(`/api/codesign/${d}`)).json()).design, sized);
+const sizeOf = (design, cid) => {
+  const walk = (n) => { if (!n || !n.tag) return null; if (n.id === cid) return n; for (const c of n.children ?? []) { const f = walk(c); if (f) return f; } return null; };
+  return walk(design.boards[0].root);
+};
+await page.goto(`${base}/codesign/${sized}`, { waitUntil: 'domcontentloaded', timeout: 300000 });
+await page.waitForSelector('[data-board]', { timeout: 300000 });
+const sframe = () => page.frameLocator('iframe[title="Screen 1"]');
+const sbox = async (cid) => (await sframe().locator(`[data-cid="${cid}"]`).boundingBox());
+const handleAt = (name) => page.getByRole('slider', { name: `Resize element from the ${name}` });
+const zoomNow = async () => {
+  const f = await page.locator('iframe[title="Screen 1"]').boundingBox();
+  return f.width / (await readSized()).boards[0].w;
+};
+const dragHandle = async (name, dx, dy, keys = []) => {
+  const h = await handleAt(name).boundingBox();
+  for (const k of keys) await page.keyboard.down(k);
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(h.x + h.width / 2 + dx / 2, h.y + h.height / 2 + dy / 2, { steps: 3 });
+  await page.mouse.move(h.x + h.width / 2 + dx, h.y + h.height / 2 + dy, { steps: 3 });
+  await page.mouse.up();
+  for (const k of keys.slice().reverse()) await page.keyboard.up(k);
+  await page.waitForTimeout(2600);
+};
+await sframe().locator('[data-cid="box"]').waitFor({ timeout: 120000 });
+await page.waitForTimeout(1200);
+{
+  const bx = await sbox('box');
+  await page.mouse.click(bx.x + bx.width / 2, bx.y + bx.height / 2);
+  await page.waitForTimeout(900);
+  const cursors = await page.locator('[role="slider"][aria-label^="Resize element from the"]').evaluateAll((els) => Object.fromEntries(els.map((e) => [e.getAttribute('aria-label').replace('Resize element from the ', ''), getComputedStyle(e).cursor])));
+  const want = { 'top left': 'nwse-resize', top: 'ns-resize', 'top right': 'nesw-resize', right: 'ew-resize', 'bottom right': 'nwse-resize', bottom: 'ns-resize', 'bottom left': 'nesw-resize', left: 'ew-resize' };
+  check('handles: eight handles, each with the cursor for its direction', Object.keys(cursors).length === 8 && Object.entries(want).every(([k, v]) => cursors[k] === v), JSON.stringify(cursors));
+
+  const z = await zoomNow();
+  const w0 = sizeOf(await readSized(), 'box').style.width;
+  await dragHandle('right', 40, 0);
+  const w1 = parseFloat(sizeOf(await readSized(), 'box').style.width);
+  check('resize: dragging the right handle widens the box by the drag', Math.abs(w1 - (parseFloat(w0) + 40 / z)) <= 2, `${w0} to ${w1}px at ${z.toFixed(2)}x`);
+
+  // Shift at a corner keeps the proportion.
+  const before = sizeOf(await readSized(), 'box').style;
+  const wBefore = parseFloat(before.width), hBefore = parseFloat(before.height);
+  await dragHandle('bottom right', 40, 0, ['Shift']);
+  const after = sizeOf(await readSized(), 'box').style;
+  const wAfter = parseFloat(after.width), hAfter = parseFloat(after.height);
+  check('resize: Shift at a corner keeps the proportion', Math.abs(hAfter / wAfter - hBefore / wBefore) <= 0.03, `${wAfter}x${hAfter}`);
+
+  // A circle keeps its proportion without Shift.
+  const c = await sbox('circle');
+  await page.mouse.click(c.x + c.width / 2, c.y + c.height / 2);
+  await page.waitForTimeout(900);
+  const cw0 = parseFloat(sizeOf(await readSized(), 'circle').style.width);
+  await dragHandle('right', 30, 0);
+  const cs = sizeOf(await readSized(), 'circle').style;
+  check('resize: a circle keeps its proportion by default', Math.abs(parseFloat(cs.width) - (cw0 + 30 / z)) <= 2 && Math.abs(parseFloat(cs.height) - parseFloat(cs.width)) <= 1.5, `${cs.width} x ${cs.height}`);
+
+  // Option grows from the centre: the box's left edge moves left by the same amount it grows on the right.
+  // The free element sits in a block, not a layout, so it can grow from its centre.
+  const fr = await sbox('free');
+  await page.keyboard.down('Meta');
+  await page.mouse.click(fr.x + fr.width / 2, fr.y + fr.height / 2);
+  await page.keyboard.up('Meta');
+  await page.waitForTimeout(900);
+  const bb = await sbox('free');
+  const wb = parseFloat(sizeOf(await readSized(), 'free').style.width);
+  await dragHandle('right', 20, 0, ['Alt']);
+  const bbAfter = await sbox('free');
+  const wa = parseFloat(sizeOf(await readSized(), 'free').style.width);
+  check('resize: Option grows from the centre', Math.abs(wa - (wb + 40 / z)) <= 2 && bbAfter.x < bb.x - 10, `width ${wb} to ${wa}, left edge ${bb.x.toFixed(0)} to ${bbAfter.x.toFixed(0)}`);
+  // Select the box again for the label and the minimum checks.
+  const bxSel = await sbox('box');
+  await page.mouse.click(bxSel.x + bxSel.width / 2, bxSel.y + bxSel.height / 2);
+  await page.waitForTimeout(900);
+
+  // A size label shows while the drag is held.
+  const h = await handleAt('right').boundingBox();
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(h.x + h.width / 2 + 25, h.y + h.height / 2, { steps: 3 });
+  const label = await page.locator('[data-size-label]').textContent().catch(() => null);
+  await page.mouse.up();
+  await page.waitForTimeout(2000);
+  check('resize: a size label shows the width and height while resizing', Boolean(label && /×/.test(label)), label ?? 'none');
+
+  // Never below four pixels.
+  await page.mouse.click((await sbox('box')).x + 10, (await sbox('box')).y + 10);
+  await page.waitForTimeout(900);
+  await dragHandle('left', 900, 0);
+  check('resize: the box never goes below four pixels', sizeOf(await readSized(), 'box').style.width === '4px', sizeOf(await readSized(), 'box').style.width);
+}
+// In a row, the element resizes and its neighbour keeps its place.
+{
+  await sframe().locator('[data-cid="a"]').waitFor({ timeout: 60000 });
+  // A plain click picks the row (the outermost element), so Cmd-click picks the element itself.
+  const aBox = await sbox('a');
+  await page.keyboard.down('Meta');
+  await page.mouse.click(aBox.x + aBox.width / 2, aBox.y + aBox.height / 2);
+  await page.keyboard.up('Meta');
+  await page.waitForTimeout(900);
+  const bBefore = await sbox('b');
+  const aw = parseFloat(sizeOf(await readSized(), 'a').style.width);
+  const z = await zoomNow();
+  await dragHandle('right', 30, 0);
+  const bAfter = await sbox('b');
+  const aStyle = sizeOf(await readSized(), 'a').style;
+  const grew = (parseFloat(aStyle.width) - aw) * z;
+  check('row: an element in a row resizes, the row flows round it and nothing moves out of place', Math.abs((bAfter.x - bBefore.x) - grew) <= 2 && !/translate/.test(aStyle.transform ?? '') && parseFloat(aStyle.width) > aw, `a ${aw} to ${aStyle.width}, b moved ${(bAfter.x - bBefore.x).toFixed(1)}px for ${grew.toFixed(1)}px of growth`);
+}
+// A selection resizes as one group: both elements grow with the group.
+{
+  const bx = await sbox('box');
+  const cc = await sbox('circle');
+  await page.mouse.click(bx.x + bx.width / 2, bx.y + bx.height / 2);
+  await page.waitForTimeout(900);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(cc.x + cc.width / 2, cc.y + cc.height / 2);
+  await page.keyboard.up('Shift');
+  await page.waitForTimeout(900);
+  const boxW = parseFloat(sizeOf(await readSized(), 'box').style.width);
+  const circW = parseFloat(sizeOf(await readSized(), 'circle').style.width);
+  await dragHandle('right', 40, 0);
+  const boxW2 = parseFloat(sizeOf(await readSized(), 'box').style.width);
+  const circW2 = parseFloat(sizeOf(await readSized(), 'circle').style.width);
+  check('resize: a selection resizes as one group', boxW2 > boxW && circW2 > circW, `box ${boxW} to ${boxW2}, circle ${circW} to ${circW2}`);
+}
+await page.screenshot({ path: join(shots, 'resize-1440-dark.png') });
 
 // Pictures at three widths, both themes.
 for (const [w, h] of [[1440, 900], [1024, 768], [390, 844]]) {

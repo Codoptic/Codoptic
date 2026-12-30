@@ -12,9 +12,22 @@ import { openFrameLink, type FrameLink } from './framePort';
 import { findElement, isTextual, moveStyle, parentOf, reorderIndex, resizeStyle, textOf } from './elements';
 import { levelDown, marqueeHits, outermostOf, outermostOfEach, toggleSelection } from '../canvas/selection';
 import { screenToWorld } from '../canvas/viewport';
+import { handleCursor, keepsRatioByDefault, resizeRect, scaleInGroup, type Handle, type Rect } from '../canvas/resize';
 import { TextEditor } from './TextEditor';
 
 const MARGIN = 240;
+
+/** The eight handles, by where they sit on the box (0 left or top, 0.5 middle, 1 right or bottom). */
+const HANDLES: Array<{ handle: Handle; x: number; y: number; label: string }> = [
+  { handle: 'nw', x: 0, y: 0, label: 'top left' },
+  { handle: 'n', x: 0.5, y: 0, label: 'top' },
+  { handle: 'ne', x: 1, y: 0, label: 'top right' },
+  { handle: 'e', x: 1, y: 0.5, label: 'right' },
+  { handle: 'se', x: 1, y: 1, label: 'bottom right' },
+  { handle: 's', x: 0.5, y: 1, label: 'bottom' },
+  { handle: 'sw', x: 0, y: 1, label: 'bottom left' },
+  { handle: 'w', x: 0, y: 0.5, label: 'left' },
+];
 
 /** Each board's document, kept while the board and the tokens are the same objects, so a frame reloads only when its board changes. */
 const documents = new WeakMap<Board, { tokens: unknown; html: string }>();
@@ -55,12 +68,23 @@ type Drag =
   | { kind: 'pan'; x: number; y: number; view: View }
   | { kind: 'boards'; x: number; y: number; zoom: number; ids: string[] }
   | { kind: 'elements'; x: number; y: number; zoom: number; board: string; ids: string[]; start: Record<string, BoxReport>; layout: boolean }
-  | { kind: 'resize'; x: number; y: number; zoom: number; board: string; id: string; start: BoxReport }
+  | { kind: 'resize'; x: number; y: number; zoom: number; board: string; ids: string[]; start: Record<string, BoxReport>; group: Rect; handle: Handle; ratioDefault: boolean; styles: Record<string, DesignElement['style']>; free: Record<string, boolean> }
   /** A drag from empty canvas: the rectangle is in canvas pixels, from where it started to where it is now. */
   | { kind: 'marquee'; x0: number; y0: number; x1: number; y1: number };
 
-interface Live { dx: number; dy: number; dw: number; dh: number; guides: Guide[]; gaps: Gap[]; insert: InsertLine | null }
+/** A resize in progress: each element's new box, the group's, and the style each one is saved with. */
+interface ResizeLive { rects: Record<string, Rect>; group: Rect; styles: Record<string, Record<string, string>> }
+interface Live { dx: number; dy: number; dw: number; dh: number; guides: Guide[]; gaps: Gap[]; insert: InsertLine | null; resize?: ResizeLive }
 const NO_LIVE: Live = { dx: 0, dy: 0, dw: 0, dh: 0, guides: [], gaps: [], insert: null };
+
+/** The smallest rectangle that holds every box. */
+function unionOf(list: Rect[]): Rect {
+  const left = Math.min(...list.map((r) => r.x));
+  const top = Math.min(...list.map((r) => r.y));
+  const right = Math.max(...list.map((r) => r.x + r.w));
+  const bottom = Math.max(...list.map((r) => r.y + r.h));
+  return { x: left, y: top, w: right - left, h: bottom - top };
+}
 
 /** Where a dragged element would land among its siblings in a row or column, with the line to draw there. */
 function reorderTarget(root: DesignElement, id: string, boxes: Record<string, BoxReport>, drop: { x: number; y: number }) {
@@ -174,7 +198,20 @@ export function Canvas(props: Props) {
   const singleBoard = chosen.length === 1 && !chosen[0]!.locked && !elSel ? chosen[0]! : null;
   const elBoard = elSel ? boards.find((b) => b.id === elSel.board) ?? null : null;
   const elRect = elBoard ? boardScreenRect(elBoard, view) : null;
-  const singleEl = elBoard && elSel && elSel.ids.length === 1 ? elSel.ids[0]! : null;
+  // The box the handles and the outline sit on: the group of the unlocked selected elements, moving with a drag and set by a resize.
+  const selOffset = live && active?.kind === 'elements' && elBoard && elSel && active.board === elBoard.id ? { x: live.dx, y: live.dy } : { x: 0, y: 0 };
+  const handleRect: Rect | null = (() => {
+    if (!elBoard || !elSel) return null;
+    if (live?.resize) return live.resize.group;
+    const rs: Rect[] = [];
+    for (const id of elSel.ids) {
+      const b = boxes[elBoard.id]?.[id];
+      const el = findElement(elBoard.root, id);
+      if (!b || !el || el.locked) continue;
+      rs.push({ x: b.x + selOffset.x, y: b.y + selOffset.y, w: b.w, h: b.h });
+    }
+    return rs.length ? unionOf(rs) : null;
+  })();
 
   const startPan = (e: ReactPointerEvent) => {
     drag.current = { kind: 'pan', x: e.clientX, y: e.clientY, view };
@@ -302,11 +339,28 @@ export function Canvas(props: Props) {
     });
   };
 
-  const onHandleDown = (e: ReactPointerEvent, boardId: string, id: string) => {
+  /** A press on one of the eight handles: every unlocked element of the selection resizes together, as one group. */
+  const onHandleDown = (e: ReactPointerEvent, boardId: string, handle: Handle) => {
     e.stopPropagation();
-    const start = boxes[boardId]?.[id];
-    if (!start) return;
-    drag.current = { kind: 'resize', x: e.clientX, y: e.clientY, zoom: view.zoom, board: boardId, id, start };
+    const boardObj = design.boards.find((b) => b.id === boardId);
+    if (!boardObj || !elSel || elSel.board !== boardId) return;
+    const start: Record<string, BoxReport> = {};
+    const styles: Record<string, DesignElement['style']> = {};
+    const free: Record<string, boolean> = {};
+    for (const id of elSel.ids) {
+      const el = findElement(boardObj.root, id);
+      const b = boxes[boardId]?.[id];
+      if (!el || !b || el.locked) continue;
+      start[id] = b;
+      styles[id] = el.style;
+      const parent = parentOf(boardObj.root, id);
+      free[id] = !(parent && /flex|grid/.test(parent.style.display ?? ''));
+    }
+    const boxesNow = Object.values(start);
+    if (!boxesNow.length) return;
+    const group = unionOf(boxesNow);
+    const only = Object.keys(start).length === 1 ? findElement(boardObj.root, Object.keys(start)[0]!) : null;
+    drag.current = { kind: 'resize', x: e.clientX, y: e.clientY, zoom: view.zoom, board: boardId, ids: Object.keys(start), start, group, handle, ratioDefault: Boolean(only && keepsRatioByDefault(only)), styles, free };
     liveRef.current = NO_LIVE;
     setLive(NO_LIVE);
     setActive(drag.current);
@@ -331,11 +385,22 @@ export function Canvas(props: Props) {
     const dx = (e.clientX - d.x) / d.zoom;
     const dy = (e.clientY - d.y) / d.zoom;
     if (d.kind === 'resize') {
-      const next: Live = { dx: 0, dy: 0, dw: dx, dh: dy, guides: [], gaps: [], insert: null };
+      // Shift keeps the proportion and Option grows from the centre, read on every move so a key pressed mid-drag takes effect.
+      const group = resizeRect(d.group, d.handle, { dx, dy }, { keepRatio: e.shiftKey || d.ratioDefault, fromCentre: e.altKey });
+      const rects: Record<string, Rect> = {};
+      const styles: Record<string, Record<string, string>> = {};
+      for (const id of d.ids) {
+        const from = d.start[id]!;
+        const m = scaleInGroup(d.group, group, from);
+        rects[id] = m;
+        // A row or column keeps its place: only the size changes. A free element also moves with the edge it drags.
+        const moved = d.free[id] ? moveStyle(d.styles[id] ?? {}, Math.round(m.x - from.x), Math.round(m.y - from.y)) : {};
+        styles[id] = { ...resizeStyle(m.w, m.h), ...moved };
+        links.current.get(d.board)?.send({ v: 1, type: 'set', id, style: styles[id] });
+      }
+      const next: Live = { dx: 0, dy: 0, dw: 0, dh: 0, guides: [], gaps: [], insert: null, resize: { rects, group, styles } };
       liveRef.current = next;
       setLive(next);
-      const style = resizeStyle(d.start.w + dx, d.start.h + dy);
-      links.current.get(d.board)?.send({ v: 1, type: 'set', id: d.id, style });
       return;
     }
     if (d.kind === 'boards') {
@@ -415,8 +480,9 @@ export function Canvas(props: Props) {
     const boardObj = design.boards.find((b) => b.id === d.board && (d.kind !== 'resize' || b.id === d.board));
     if (!boardObj) return;
     if (d.kind === 'resize') {
-      const style = resizeStyle(d.start.w + l.dw, d.start.h + l.dh);
-      onAct([{ op: 'style', board: d.board, id: d.id, set: style }], 'Resized an element');
+      if (!l.resize) return;
+      const ops: DesignOp[] = d.ids.map((id) => ({ op: 'style', board: d.board, id, set: l.resize!.styles[id] ?? {} }));
+      if (ops.length) onAct(ops, ops.length === 1 ? 'Resized an element' : `Resized ${ops.length} elements`);
       return;
     }
     // Elements. A move inside a row, column or grid reorders instead of moving the element out of its place.
@@ -505,29 +571,36 @@ export function Canvas(props: Props) {
             {live?.insert ? (
               <div data-insertion className="absolute bg-accent" style={{ left: live.insert.x * view.zoom, top: live.insert.y * view.zoom, width: Math.max(2, live.insert.w * view.zoom), height: Math.max(2, live.insert.h * view.zoom) }} />
             ) : null}
-            {elSel.ids.length > 1 ? <GroupOutline boxes={boxes[elBoard.id] ?? {}} ids={elSel.ids} zoom={view.zoom} offset={live && active?.kind === 'elements' && active.board === elBoard.id ? { x: live.dx, y: live.dy } : { x: 0, y: 0 }} /> : null}
             {elSel.ids.map((id) => {
               const b = boxes[elBoard.id]?.[id];
               if (!b) return null;
               const offset = live && active?.kind === 'elements' && active.board === elBoard.id && elSel.ids.includes(id) ? { x: live.dx, y: live.dy } : { x: 0, y: 0 };
-              const grow = live && active?.kind === 'resize' && active.id === id ? { w: live.dw, h: live.dh } : { w: 0, h: 0 };
-              const handle = singleEl === id && !findElement(elBoard.root, id)?.locked;
-              return (
-                <div key={id} data-element={id} className="pointer-events-none absolute outline outline-1 outline-accent" style={{ left: (b.x + offset.x) * view.zoom, top: (b.y + offset.y) * view.zoom, width: (b.w + grow.w) * view.zoom, height: (b.h + grow.h) * view.zoom }}>
-                  {handle ? (
-                    <div
-                      role="slider"
-                      aria-label="Resize element"
-                      aria-valuenow={Math.round(b.w + grow.w)}
-                      aria-valuetext={`${Math.round(b.w + grow.w)} by ${Math.round(b.h + grow.h)}`}
-                      tabIndex={0}
-                      onPointerDown={(e) => onHandleDown(e, elBoard.id, id)}
-                      className="pointer-events-auto absolute -bottom-1.5 -right-1.5 z-10 h-3 w-3 cursor-nwse-resize rounded-sm border border-accent bg-ink-950"
-                    />
-                  ) : null}
-                </div>
-              );
+              const r = live?.resize?.rects[id] ?? { x: b.x + offset.x, y: b.y + offset.y, w: b.w, h: b.h };
+              return <div key={id} data-element={id} className="pointer-events-none absolute outline outline-1 outline-accent" style={{ left: r.x * view.zoom, top: r.y * view.zoom, width: r.w * view.zoom, height: r.h * view.zoom }} />;
             })}
+            {handleRect ? (
+              <>
+                {elSel.ids.length > 1 ? <GroupOutline rect={handleRect} zoom={view.zoom} /> : null}
+                {HANDLES.map((h) => (
+                  <div
+                    key={h.handle}
+                    role="slider"
+                    aria-label={`Resize element from the ${h.label}`}
+                    aria-valuenow={Math.round(handleRect.w)}
+                    aria-valuetext={`${Math.round(handleRect.w)} by ${Math.round(handleRect.h)}`}
+                    tabIndex={0}
+                    onPointerDown={(e) => onHandleDown(e, elBoard.id, h.handle)}
+                    className="pointer-events-auto absolute z-10 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-sm border border-accent bg-ink-950"
+                    style={{ left: (handleRect.x + handleRect.w * h.x) * view.zoom, top: (handleRect.y + handleRect.h * h.y) * view.zoom, cursor: handleCursor(h.handle) }}
+                  />
+                ))}
+                {live?.resize ? (
+                  <div data-size-label className="pointer-events-none absolute whitespace-nowrap rounded bg-accent px-1 text-[11px] leading-4 text-ink-950 tabular-nums" style={{ left: (handleRect.x + handleRect.w) * view.zoom + 8, top: (handleRect.y + handleRect.h) * view.zoom + 8 }}>
+                    {Math.round(handleRect.w)} × {Math.round(handleRect.h)}
+                  </div>
+                ) : null}
+              </>
+            ) : null}
           </div>
       ) : null}
       {marquee ? (
@@ -556,15 +629,9 @@ export function Canvas(props: Props) {
   );
 }
 
-/** A dashed outline round a multi-selection, drawn from the union of the members' boxes (board pixels, plus any drag offset). */
-function GroupOutline({ boxes, ids, zoom, offset }: { boxes: Record<string, BoxReport>; ids: string[]; zoom: number; offset: { x: number; y: number } }) {
-  const rects = ids.map((id) => boxes[id]).filter((b): b is BoxReport => Boolean(b));
-  if (!rects.length) return null;
-  const left = Math.min(...rects.map((r) => r.x)) + offset.x;
-  const top = Math.min(...rects.map((r) => r.y)) + offset.y;
-  const right = Math.max(...rects.map((r) => r.x + r.w)) + offset.x;
-  const bottom = Math.max(...rects.map((r) => r.y + r.h)) + offset.y;
-  return <div data-group-outline className="pointer-events-none absolute border border-dashed border-accent" style={{ left: left * zoom - 3, top: top * zoom - 3, width: (right - left) * zoom + 6, height: (bottom - top) * zoom + 6 }} />;
+/** A dashed outline round a multi-selection, drawn round its group rectangle (board pixels). */
+function GroupOutline({ rect, zoom }: { rect: Rect; zoom: number }) {
+  return <div data-group-outline className="pointer-events-none absolute border border-dashed border-accent" style={{ left: rect.x * zoom - 3, top: rect.y * zoom - 3, width: rect.w * zoom + 6, height: rect.h * zoom + 6 }} />;
 }
 
 function GuideLine({ guide, view }: { guide: Guide; view: View }) {
