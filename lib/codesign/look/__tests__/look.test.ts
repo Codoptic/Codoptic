@@ -96,9 +96,11 @@ describe('lookAndFix', () => {
     expect(result.faults).toEqual([]);
   }, 60_000);
 
-  it('hands over after the third round, naming what is still wrong, and asks no more', async () => {
+  it('takes back a round that does not lower the faults, so a no-gain change does not run three rounds', async () => {
+    // Changed: the agent claims a change but makes no gain. The round is taken back and the loop stops at once.
     const current = badTitle();
     let asks = 0;
+    let reverts = 0;
     const result = await lookAndFix({
       read: () => current,
       draw: (d) => drawBoard(d, 'b1', { browser }).then((r) => ({ ...r.boxes, covers: r.covers })),
@@ -106,12 +108,17 @@ describe('lookAndFix', () => {
         asks++;
         return { changed: true };
       },
+      revert: async () => {
+        reverts++;
+      },
     }, 'b1');
-    expect(MAX_LOOK_ROUNDS).toBe(3);
-    expect(asks).toBe(3);
-    expect(result.status).toBe('handed-over');
+    expect(asks).toBe(1);
+    expect(reverts).toBe(1);
+    expect(result.status).toBe('reverted');
+    expect(result.reason).toMatch(/did not go down/);
     expect(result.faults.some((f: Finding) => f.rule === 'overflow')).toBe(true);
   }, 60_000);
+
 
   it('stops at once when the agent makes no change, rather than looping', async () => {
     const result = await lookAndFix({

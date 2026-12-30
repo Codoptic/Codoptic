@@ -4,7 +4,7 @@
  */
 import { closeBrowser, drawBoard, openBrowser } from '../look/draw';
 import { lookAndFix, type LookResult } from '../look/fix';
-import { readDesign } from '../store';
+import { readDesign, undoStep } from '../store';
 import type { Design, Finding } from '../types';
 import type { AgentEvent } from './loop';
 import { runAgentTurn, type TurnInput, type TurnOutcome } from './run';
@@ -44,6 +44,10 @@ export async function repairBoards(designId: string, boardIds: string[], options
           draw: async (design) => {
             const r = await drawBoard(design, boardId, { browser });
             return { ...r.boxes, covers: r.covers };
+          },
+          revert: async () => {
+            await undoStep(designId, 'agent', `repair-revert-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+            current = (await readDesign(designId)) ?? current;
           },
           askAgent: async ({ boardId: id, round, faults, advice }) => {
             const changed = await options.ask(repairMessage(id, round, faults, advice));
