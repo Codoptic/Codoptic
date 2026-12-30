@@ -403,9 +403,8 @@ async function deliverReply(ticId: string, link: Link, deps: WhatsAppDeps, repli
 async function onMessages(ticId: string, link: Link, upsert: Upsert, deps: WhatsAppDeps): Promise<void> {
   const linkedAt = (await readJsonFile<{ at: number }>(linkedFile(ticId)))?.at ?? 0;
   // Messages open when the last process ended are said to be cut off, once (openMessages.ts); queued ones are answered as usual.
-  for (const cut of await takeCutOff(ticId, (key) => queuedOpenKey(ticId, key)).catch(() => [])) {
-    if (cut.channel === 'whatsapp') await sendText(ticId, link, deps, INTERRUPTED).catch(() => false);
-  }
+  const cutOff = await takeCutOff(ticId, 'whatsapp', (key) => queuedOpenKey(ticId, key)).catch(() => []);
+  for (let index = 0; index < cutOff.length; index += 1) await sendText(ticId, link, deps, INTERRUPTED).catch(() => false);
   for (const message of upsert.messages ?? []) {
     const remote = message.key?.remoteJid;
     const id = message.key?.id;

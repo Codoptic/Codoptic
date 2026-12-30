@@ -740,8 +740,7 @@ async function processEvent(ticId: string, token: string, payload: EventsPayload
   const event = payload.event;
   if (!event || (event.type !== 'message' && event.type !== 'app_mention')) return;
   const key = payload.event_id ?? `${event.channel}:${event.ts}`;
-  await reportCutOffOnce(ticId, token, deps);
-  const claim = await claimEvent(ticId, key, event.channel ?? '');
+  const claim = await claimEvent(ticId, key, event);
   if (claim === 'done') return;
   try {
     const hold: Hold = {};
@@ -855,16 +854,18 @@ async function handleInteractive(ticId: string, token: string, payload: Interact
 }
 
 /**
- * Claims an event before it is answered, on disk, so a restart does not answer it again. 'interrupted' is one Tic stopped in the
- * middle of: it is not run again, and its owner is told. The open key is cleared once the event is handled.
+ * Takes an event once: seen before, it is skipped. The paired person's message is open until its answer is sent
+ * (openMessages.ts). Other people's messages are never open, so a restart says nothing to them.
  */
-/** Takes an event once: seen before, it is skipped. Its answer is open until it is sent (openMessages.ts). */
-async function claimEvent(ticId: string, key: string, channel: string): Promise<'new' | 'done'> {
+async function claimEvent(ticId: string, key: string, event: SlackEvent): Promise<'new' | 'done'> {
   const saved = await readJsonFile<SeenFile | string[]>(seenFile(ticId));
   const seen = Array.isArray(saved) ? saved : saved?.keys ?? [];
   if (seen.includes(key)) return 'done';
   await writeJsonFile(seenFile(ticId), { keys: [...seen, key].slice(-SEEN_KEEP) } satisfies SeenFile);
-  await openMessage(ticId, { key: `sl:${key}`, channel: 'slack', target: channel, at: Date.now() });
+  if (event.channel && event.user && (await readSettings(ticId)).slack?.userId === event.user) {
+    const thread = event.channel_type !== 'im' ? event.thread_ts ?? event.ts : undefined;
+    await openMessage(ticId, { key: `sl:${key}`, channel: 'slack', target: event.channel, ...(thread ? { thread } : {}), at: Date.now() });
+  }
   return 'new';
 }
 
@@ -874,11 +875,11 @@ async function closeEvent(ticId: string, key: string): Promise<void> {
 
 /**
  * Messages open when the last process ended are said to be cut off, once: the open list drops them as they are reported.
- * Messages this process opened are in its live set, so checking on every event is safe.
+ * Said as soon as Slack is connected, without waiting for the next message.
  */
 async function reportCutOffOnce(ticId: string, token: string, deps: SlackDeps): Promise<void> {
-  for (const cut of await takeCutOff(ticId, (key) => queuedOpenKey(ticId, key)).catch(() => [])) {
-    if (cut.channel === 'slack') await post(deps, token, ticId, cut.target, 'Tic restarted while working on your last message. Send it again if you still need it.').catch(() => undefined);
+  for (const cut of await takeCutOff(ticId, 'slack', (key) => queuedOpenKey(ticId, key)).catch(() => [])) {
+    await post(deps, token, ticId, cut.target, 'Tic restarted while working on your last message. Send it again if you still need it.', cut.thread ? { thread_ts: cut.thread } : {}).catch(() => undefined);
   }
 }
 
@@ -934,6 +935,7 @@ async function socketLoop(ticId: string, deps: SlackDeps, signal: AbortSignal): 
       continue;
     }
     const opened = deps.now();
+    await reportCutOffOnce(ticId, bot, deps);
     await runConnection(ticId, socket, bot, deps, signal);
     if (signal.aborted) return;
     if (deps.now() - opened > 60_000) backoff = BACKOFF_START_MS;

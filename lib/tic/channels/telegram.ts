@@ -654,8 +654,8 @@ async function pollLoop(ticId: string, deps: TelegramDeps, signal: AbortSignal):
   registerChannelSender('telegram', ticId, (target, text) => sendText(deps, token, Number(target), text).then(() => undefined));
   // Messages open when the last process ended: those still in Tic's queue are answered as usual; the rest are said once here.
   const owner = (await readSettings(ticId)).telegram?.chatId;
-  for (const cut of await takeCutOff(ticId, (key) => queuedOpenKey(ticId, key)).catch(() => [])) {
-    if (cut.channel === 'telegram' && owner !== undefined && String(owner) === cut.target) await sendText(deps, token, owner, INTERRUPTED_WORDS).catch(() => false);
+  for (const cut of await takeCutOff(ticId, 'telegram', (key) => queuedOpenKey(ticId, key)).catch(() => [])) {
+    if (owner !== undefined && String(owner) === cut.target) await sendText(deps, token, owner, INTERRUPTED_WORDS).catch(() => false);
   }
   const me = await callApi<TelegramUser>(deps, token, 'getMe', {}, signal).catch(() => null);
   if (signal.aborted) return;

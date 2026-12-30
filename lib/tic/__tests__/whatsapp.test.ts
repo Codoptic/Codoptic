@@ -7,6 +7,7 @@ import {
   linkWhatsApp, sendToOwn, sendWhatsAppToOwner, startWhatsApp, unlinkWhatsApp, whatsappStatus,
   type WhatsAppDeps, type WhatsAppLink, type WhatsAppSocket,
 } from '../channels/whatsapp';
+import { settleOpen } from '../openMessages';
 import { credentialFiles, decodeCredentials, encodeCredentials, keyStore, loadCredentials, saveCredentials, whatsAppFolder } from '../channels/whatsappAuth';
 import { WHATSAPP_PIECE } from '../channels/whatsappFormat';
 import { endTurn, startTurn } from '../live';
@@ -35,6 +36,8 @@ beforeEach(async () => {
 afterEach(async () => {
   stops.forEach((stop) => stop());
   stops = [];
+  // Replies still being made write their last lines before the folder is taken away.
+  await settleOpen();
   if (previousStateDir === undefined) delete process.env.CODOPTIC_STATE_DIR;
   else process.env.CODOPTIC_STATE_DIR = previousStateDir;
   await rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

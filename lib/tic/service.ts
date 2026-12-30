@@ -24,7 +24,7 @@ import { busy, changed, currentTurn, endTurn, liveDelta, liveOf, settleText, rec
 import { isStopWords } from './channelWords';
 import { answerJobWords, jobWords } from './jobWords';
 import { recoverJobs } from './jobs';
-import { closeOpen, stopOpen } from './openMessages';
+import { closeOpen } from './openMessages';
 import { sendToChannel, settleReply, waitForReply } from './channelReplies';
 import { conversationEntries, conversationGroups, pastConversations, visibleEntries, type PastConversation } from './conversations';
 import { browserTools } from './tools/browser';
@@ -479,8 +479,6 @@ export async function stop(ticId: string): Promise<string[]> {
     if (item.waitId) settleReply(item.waitId, null);
   }
   stopTurn(ticId);
-  // Replies still in flight finish first, so nothing is written after the stop.
-  await stopOpen(ticId);
   return waiting.filter((item) => !item.handed).map((item) => item.text);
 }
 

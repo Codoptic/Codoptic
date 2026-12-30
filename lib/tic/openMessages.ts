@@ -1,8 +1,7 @@
 /**
  * Open messages, for every chat app: each message Tic has taken and not yet answered, with where its answer goes. The list
  * is on disk in the Tic's folder. Every change runs after the one before it, so an open and a close never overwrite each
- * other. A failed write is logged by its code only (never the words) and does not reject into the caller. A stop waits for
- * the replies still in flight, so nothing is written after it.
+ * other. A failed write is logged by its code only (never the words) and does not reject into the caller.
  */
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -18,6 +17,8 @@ export interface OpenMessage {
   channel: OpenChannel;
   /** Where the answer goes: a Telegram chat id, a WhatsApp chat, a Slack channel or direct message. */
   target: string;
+  /** The thread the message was in, where the channel has threads. */
+  thread?: string;
   at: number;
 }
 
@@ -79,16 +80,18 @@ export async function closeOpen(ticId: string, key: string): Promise<void> {
 }
 
 /**
- * At start-up: the open messages that no process is answering. A message still in Tic's queue stays open, to be answered
- * through its channel; the rest are removed here and returned, so each is reported once.
+ * At start-up: one channel's open messages that no process is answering. A message still in Tic's queue stays open, to be
+ * answered through its channel; the rest are removed here and returned, so each is reported once. Other channels' messages are
+ * left for them: a channel that took them could only drop them in silence.
  */
-export async function takeCutOff(ticId: string, queued: (key: string) => Promise<boolean>): Promise<OpenMessage[]> {
+export async function takeCutOff(ticId: string, channel: OpenChannel, queued: (key: string) => Promise<boolean>): Promise<OpenMessage[]> {
   const cut = await serial(ticId, async () => {
     const open = await read(ticId);
     const gone: OpenMessage[] = [];
     const keep: OpenMessage[] = [];
     for (const item of open) {
-      if (live.has(`${ticId}|${item.key}`) || (await queued(item.key))) {
+      if (item.channel !== channel) keep.push(item);
+      else if (live.has(`${ticId}|${item.key}`) || (await queued(item.key))) {
         keep.push(item);
         live.add(`${ticId}|${item.key}`);
       } else {
@@ -115,15 +118,18 @@ export function trackReply(ticId: string, work: Promise<unknown>): void {
   void settled.finally(() => set.delete(settled));
 }
 
-/** Waits until every reply in flight for this Tic has finished. */
-export async function settleReplies(ticId: string): Promise<void> {
-  while (replies.get(ticId)?.size) await Promise.all([...(replies.get(ticId) ?? [])]);
-}
-
-/** A stop: the replies in flight finish first, then every write already asked for is done. */
-export async function stopOpen(ticId: string): Promise<void> {
-  await settleReplies(ticId);
-  await chains.get(ticId);
+/**
+ * Waits until the replies in flight, and every write already asked for, are done, or until the time is up: a channel that never
+ * answers must not hold up a shutdown. For a process that is ending, not for a person's Stop, which has to be instant.
+ */
+export async function settleOpen(withinMs = 5_000): Promise<void> {
+  const settled = (async () => {
+    while ([...replies.values()].some((set) => set.size)) await Promise.all([...replies.values()].flatMap((set) => [...set]));
+    await Promise.all([...chains.values()]);
+  })();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([settled, new Promise<void>((resolve) => { timer = setTimeout(resolve, withinMs); })]);
+  clearTimeout(timer);
 }
 
 /** Tests only: forget what this process had opened, as a restart does. */
