@@ -88,3 +88,19 @@ describe('toWhatsApp, the audit rows', () => {
     expect(words(toWhatsApp('&amp; &copy;'))).toBe('& ©');
   });
 });
+
+describe('splitWhatsApp, the audit rows', () => {
+  it('never cuts an emoji in two', () => {
+    const text = 'a'.repeat(WHATSAPP_PIECE - 1) + '😀'.repeat(3);
+    const pieces = splitWhatsApp(text);
+    expect(pieces.join('')).toBe(text);
+    for (const piece of pieces) expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(piece)).toBe(false);
+  });
+
+  it('keeps each piece within the limit once the fence is added', () => {
+    const code = `\`\`\`\n${'line of code here\n'.repeat(400)}\`\`\``;
+    const pieces = splitWhatsApp(code);
+    expect(pieces.length).toBeGreaterThan(1);
+    for (const piece of pieces) expect(piece.length).toBeLessThanOrEqual(WHATSAPP_PIECE);
+  });
+});
