@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { comparisonDiff, discardComparison, keepTry, loadComparison, stopComparison } from '@/lib/code-space/runtime/compareRuns';
+import { comparisonDiff, discardComparison, keepTry, loadComparison, stopComparison, switchTry } from '@/lib/code-space/runtime/compareRuns';
 import { saidPlainly } from '@/lib/code-space/runtime/modelTarget';
 import { redactSecretText } from '@/lib/security/secrets';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
@@ -27,6 +27,8 @@ export async function GET(req: Request, { params }: Params) {
 const Body = z.discriminatedUnion('action', [
   z.object({ action: z.literal('stop') }),
   z.object({ action: z.literal('keep'), try: z.number().int().min(0).max(9) }),
+  /** Puts another try's result in place of the kept one. */
+  z.object({ action: z.literal('switch'), try: z.number().int().min(0).max(9) }),
   z.object({ action: z.literal('discard') }),
 ]);
 
@@ -40,6 +42,7 @@ export async function POST(req: Request, { params }: Params) {
   try {
     if (body.data.action === 'stop') return Response.json({ stopped: stopComparison(id) });
     if (body.data.action === 'keep') return Response.json({ kept: (await keepTry(id, body.data.try)).kept });
+    if (body.data.action === 'switch') return Response.json({ kept: (await switchTry(id, body.data.try)).kept });
     await discardComparison(id);
     return Response.json({ discarded: true });
   } catch (error) {
