@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentRuntimeRequestSchema } from '../run/schemas';
-import { continueSession, saveContinuation, type StartRun } from '../sessionContinuation';
+import { continueSession, listAwayRuns, noteAwayRun, saveContinuation, type StartRun } from '../sessionContinuation';
 
 let dir = '';
 beforeEach(async () => {
@@ -52,5 +52,17 @@ describe('the agent of a conversation that goes on from a phone', () => {
     const requests: Array<Record<string, unknown>> = [];
     await continueSession('s', 'r1', 'go', started(requests));
     expect(requests[0]).not.toHaveProperty('agent');
+  });
+});
+
+describe('the note of a run started away from the page', () => {
+  it('is written to one folder, though the state folder changes while it is being written', async () => {
+    const other = path.join(dir, 'other');
+    const noted = noteAwayRun({ sessionId: 's', fromRunId: 'r1', runId: 'r2', text: 'go', startedAt: 1 });
+    vi.stubEnv('CODOPTIC_STATE_DIR', other);
+    await noted;
+    expect(await listAwayRuns()).toEqual([]);
+    vi.stubEnv('CODOPTIC_STATE_DIR', dir);
+    expect(await listAwayRuns()).toMatchObject([{ runId: 'r2' }]);
   });
 });

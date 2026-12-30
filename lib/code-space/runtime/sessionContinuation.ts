@@ -201,17 +201,21 @@ const AWAY_KEPT = 100;
 const awayFile = () => path.join(folder(), '_away.json');
 
 export async function noteAwayRun(run: AwayRun): Promise<void> {
-  await fs.mkdir(folder(), { recursive: true, mode: 0o700 });
-  await withFileLock(awayFile(), async () => writeFileAtomic(awayFile(), JSON.stringify([...(await listAwayRuns()), run].slice(-AWAY_KEPT)), 0o600));
+  // Taken once: callers do not wait for the note, and the state folder may be another one by the time it is written.
+  const file = awayFile();
+  await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  await withFileLock(file, async () => writeFileAtomic(file, JSON.stringify([...(await readAwayRuns(file)), run].slice(-AWAY_KEPT)), 0o600));
 }
 
-export async function listAwayRuns(): Promise<AwayRun[]> {
+async function readAwayRuns(file: string): Promise<AwayRun[]> {
   try {
-    return AwayRunSchema.parse(JSON.parse(await fs.readFile(awayFile(), 'utf8')));
+    return AwayRunSchema.parse(JSON.parse(await fs.readFile(file, 'utf8')));
   } catch {
     return [];
   }
 }
+
+export const listAwayRuns = (): Promise<AwayRun[]> => readAwayRuns(awayFile());
 
 export interface ContinueMore {
   /** What the person chose for this message and those after it. `agent` null: back to Codoptic's own; absent: the saved agent goes on. */
