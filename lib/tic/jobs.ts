@@ -89,6 +89,24 @@ const pending = shared('jobs.pending', () => new Map<string, { ticId: string; wo
 const holders = shared('jobs.holders', () => new Map<string, { jobId: string; name: string }>());
 const queues = shared('jobs.queues', () => new Map<string, Array<{ jobId: string; start: () => void }>>());
 const chains = shared('jobs.chains', () => new Map<string, Promise<unknown>>());
+/** Jobs this process has started and not yet ended (running or waiting), and what is waiting for each to end. */
+const active = shared('jobs.active', () => new Set<string>());
+const endWaiters = shared('jobs.endWaiters', () => new Map<string, Array<() => void>>());
+
+function markEnded(jobId: string): void {
+  active.delete(jobId);
+  for (const resolve of endWaiters.get(jobId) ?? []) resolve();
+  endWaiters.delete(jobId);
+}
+
+/**
+ * Resolves when the job has ended (done, failed, stopped), or at once when this process is not running it. Synchronous in its
+ * check, so a job that ends at any moment is never waited for forever.
+ */
+export function waitForJobEnd(jobId: string): Promise<void> {
+  if (!active.has(jobId)) return Promise.resolve();
+  return new Promise((resolve) => endWaiters.set(jobId, [...(endWaiters.get(jobId) ?? []), resolve]));
+}
 
 const fileOf = (ticId: string) => path.join(ticFolder(ticId), 'jobs.json');
 
@@ -147,6 +165,7 @@ export async function startJob(ticId: string, spec: JobSpec): Promise<Job> {
     ...(spec.holds ? { holds: spec.holds } : {}),
   };
   await updateJobs(ticId, (jobs) => { jobs.push(job); });
+  active.add(job.id);
   if (spec.channel) {
     // A chat that can edit shows the job in one message from here on; any other chat is told it started.
     const shownAtStart = await startProgress(ticId, job.id, spec.channel, spec.thread, progressWords(spec.name, job.progress)).catch(() => false);
@@ -193,6 +212,7 @@ async function execute(ticId: string, jobId: string, spec: JobSpec): Promise<voi
   }
   controllers.delete(jobId);
   await patch(ticId, jobId, { state: outcome.state, summary: outcome.summary, progress: outcome.summary });
+  markEnded(jobId);
   if (spec.holds) {
     const key = holdKey(ticId, spec.holds);
     if (holders.get(key)?.jobId === jobId) holders.delete(key);
@@ -214,6 +234,8 @@ export async function stopJob(ticId: string, jobId: string): Promise<Job | null>
   if (job.state === 'waiting' && job.holds) {
     const key = holdKey(ticId, job.holds);
     queues.set(key, (queues.get(key) ?? []).filter((item) => item.jobId !== jobId));
+    // A waiting job never runs, so nothing else would end it.
+    markEnded(jobId);
   }
   controllers.get(jobId)?.abort();
   await patch(ticId, jobId, { state: 'stopped', summary: 'Stopped.', progress: 'Stopped.' });

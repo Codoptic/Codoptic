@@ -3,6 +3,7 @@
  * person turns Mac apps on. Apps that keep passwords, run commands, control the Mac or are browsers are never used: the
  * same list as Codoptic's own (lib/mac-control/apps), applied in the same place.
  */
+import { asHeldJob } from '../toolJobs';
 import { BrowserError } from '@/lib/browser-bridge/types';
 import { blockedReason, findApp, type MacApp } from '@/lib/mac-control/apps';
 import { helper, isMacControlOn, macControlView } from '@/lib/mac-control/helper';
@@ -256,6 +257,7 @@ export function computerTools(on: boolean, deps: ComputerDeps = {}): TicTool[] {
     },
   };
 
-  return [apps, look, act];
+  // Each step runs as a job that holds the screen (toolJobs.ts): one at a time, with Stop and a crash releasing it.
+  return [apps, look, act].map((tool) => asHeldJob(tool, 'screen'));
 }
 
