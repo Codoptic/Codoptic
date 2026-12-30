@@ -400,7 +400,7 @@ export const PRINT_LAYOUTS = [
       // Few rows are set larger with more air, and a short list gets a larger title, so the rows keep their share of the page.
       const few = n <= 4;
       const size = few ? 40 : n <= 8 ? 20 : n <= 16 ? 16 : 14;
-      const pad = few ? G * 8 : n <= 8 ? G * 3 : G * 1.5;
+      const pad = n === 4 ? G * 6 : few ? G * 8 : n <= 8 ? G * 3 : G * 1.5;
       const priceRow = (id: string, r: string[], first: boolean) => group(id, {
         display: 'flex', 'flex-direction': 'row', 'justify-content': 'space-between', 'align-items': 'baseline', gap: px(G * 2),
         flex: '0 0 auto', 'padding': `${px(pad)} 0`, 'border-bottom': `${c.theme.weight.hairline}px solid ${colour('line')}`, 'box-sizing': 'border-box', ...(first && few ? { 'border-top': `${c.theme.weight.rule}px solid ${colour('ink')}` } : {}),

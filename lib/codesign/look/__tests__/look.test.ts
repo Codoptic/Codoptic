@@ -76,7 +76,8 @@ describe('drawBoard in a real headless browser', () => {
 describe('lookAndFix', () => {
   const badTitle = (): Design => design(el('b1-root', 'div', [
     el('wide', 'h1', [txt('A heading that is far too long for its box')], { style: { color: '#111111', 'font-size': '28px', width: '120px', 'white-space': 'nowrap', margin: '0' } }),
-  ], { style: { background: '#ffffff' } }));
+    // A low board, so the one heading fills it and only its width is at fault.
+  ], { style: { background: '#ffffff' } }), 'screen', 390, 60);
 
   it('stops as clean once the agent fixes the board, and says how many rounds it took', async () => {
     let current = badTitle();
@@ -87,7 +88,7 @@ describe('lookAndFix', () => {
       askAgent: async ({ faults }) => {
         asks++;
         expect(faults.length).toBeGreaterThan(0);
-        current = design(el('b1-root', 'div', [el('wide', 'h1', [txt('Short')], { style: { color: '#111111', 'font-size': '28px', margin: '0' } })], { style: { background: '#ffffff' } }));
+        current = design(el('b1-root', 'div', [el('wide', 'h1', [txt('Short')], { style: { color: '#111111', 'font-size': '28px', margin: '14px 24px' } })], { style: { background: '#ffffff' } }), 'screen', 390, 60);
         return { changed: true };
       },
     }, 'b1');

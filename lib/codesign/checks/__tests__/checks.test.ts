@@ -55,7 +55,8 @@ function goodScreen() {
     's1-root': box(0, 0, 390, 844),
     title: box(24, 80, 300, 40, { size: 28, colour: 'rgb(17, 17, 17)', font: 'Inter, sans-serif', lines: 1 }),
     body: box(24, 130, 300, 24, { size: 16, colour: 'rgb(51, 51, 51)', font: 'Inter, sans-serif', lines: 1 }),
-    cta: box(24, 180, 200, 48, { size: 16, colour: 'rgb(255, 255, 255)', font: 'Inter, sans-serif', lines: 1 }),
+    // In the thumb's reach, so no half of the screen is empty.
+    cta: box(24, 440, 200, 48, { size: 16, colour: 'rgb(255, 255, 255)', font: 'Inter, sans-serif', lines: 1 }),
   });
   const b2 = board('s2', 'screen', 390, 844, [txt('Next')]);
   return { design: design([b, b2]), measured: [measured, measure('s2', { 's2-root': box(0, 0, 390, 844) })] };
