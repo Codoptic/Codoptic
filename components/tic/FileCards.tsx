@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Dialog } from '@/components/ui/Dialog';
 import { kindOf, sizeOf, splitPages } from '@/lib/tic/fileShow';
 import type { TicFile } from '@/lib/tic/types';
+import { designHref, designIdFromPictureName } from '@/components/codesign/home/designLinks';
 
 /** On the phone the page is served at /phone, and Tic's files come through the phone route. On the Mac they come from the Mac's route. */
 const onPhone = (): boolean => typeof window !== 'undefined' && window.location.pathname.startsWith('/phone');
@@ -42,6 +43,7 @@ function PictureCard({ file, onUse }: { file: TicFile; onUse?: (file: TicFile) =
       setCopied('failed');
     }
   };
+  const designLink = designHref(designIdFromPictureName(file.name) ?? '');
   if (gone) return <p role="status" className="rounded-lg border border-ink-700 px-3 py-2 text-[12px] text-ink-400">{GONE}</p>;
   return (
     <figure className="overflow-hidden rounded-lg border border-ink-700 bg-ink-900">
@@ -52,6 +54,7 @@ function PictureCard({ file, onUse }: { file: TicFile; onUse?: (file: TicFile) =
       <figcaption className="flex flex-wrap items-center gap-2 px-3 py-2 text-[12px] text-ink-400">
         <span className="min-w-0 flex-1 truncate">{file.name}</span>
         <button type="button" onClick={() => setBig(true)} className="inline-flex items-center gap-1 rounded px-2 py-1 hover:bg-raised"><Maximize2 size={13} aria-hidden />Enlarge</button>
+        {designLink ? <a href={designLink} className="inline-flex min-h-11 items-center gap-1 rounded px-2 py-1 hover:bg-raised md:min-h-0"><ExternalLink size={13} aria-hidden />Open design</a> : null}
         <a href={url} download={file.name} className="inline-flex items-center gap-1 rounded px-2 py-1 hover:bg-raised"><Download size={13} aria-hidden />Save</a>
         {onUse && <button type="button" onClick={() => onUse(file)} className="inline-flex items-center gap-1 rounded px-2 py-1 hover:bg-raised">Use in a message</button>}
         <button type="button" onClick={copy} className="inline-flex items-center gap-1 rounded px-2 py-1 hover:bg-raised"><Copy size={13} aria-hidden />{copied === 'done' ? 'Copied' : copied === 'failed' ? 'Could not copy' : 'Copy'}</button>
