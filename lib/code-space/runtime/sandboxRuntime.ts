@@ -12,8 +12,8 @@ import { quoted, spellings, TOOL_BIN_DENY, writableFolders } from './sandboxPath
  * On macOS every command the agent runs goes through Seatbelt. Writes are limited to the project folder, temporary
  * folders and the usual tool caches; reads and the network stay open, so installs, tests and git keep working, except
  * for Codoptic's own port, where a command could approve itself (macOS only: bubblewrap cannot block one port). Git's
- * hooks and config are read-only, because a hook is code that runs later outside the sandbox. Linux has no sandbox
- * yet and says so. A command the sandbox stops is reported as SANDBOX_DENIED and the agent may ask to run it
+ * hooks and config are read-only, because a hook is code that runs later outside the sandbox. Linux uses bubblewrap,
+ * or Landlock when bubblewrap is missing, and says which is on. A command the sandbox stops is reported as SANDBOX_DENIED and the agent may ask to run it
  * outside the sandbox, which needs an approval below full access.
  *
  * CODE_SPACE_SANDBOX: unset or "on" = on (macOS); "off" or "0" = off; "strict" or "1" = on and the network is blocked too.

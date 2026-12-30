@@ -103,6 +103,45 @@ describe('CodeAgentLoop', () => {
     await expect(readdir(recoveryDir)).rejects.toThrow();
   });
 
+  it('tells the model once to change approach after eight failed calls in a row, and not when one succeeds', async () => {
+    await writeFile(path.join(tmpDir, 'real.ts'), 'export {};\n', 'utf8');
+    const missing = (n: number) => turn({ toolCalls: [{ id: `m${n}`, name: 'read_file', input: { path: `gone-${n}.ts` } }] });
+    const done = turn({ stopReason: 'end_turn', toolCalls: [{ id: 'end', name: 'attempt_completion', input: { success: false, summary: 'Stopped.' } }] });
+    const notes = async (turns: AssistantTurn[]) => {
+      mockedTurn.mockReset();
+      for (const next of turns) mockedTurn.mockResolvedValueOnce(next);
+      const loop = new CodeAgentLoop();
+      loop.seed('system', 'Read the files');
+      await loop.run(makeContext([]), { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(30, 60) });
+      return JSON.stringify(mockedTurn.mock.calls.at(-1)).split('tool calls all failed').length - 1;
+    };
+
+    expect(await notes([...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(missing), done])).toBe(1);
+    const broken = [1, 2, 3, 4].map(missing);
+    const success = turn({ toolCalls: [{ id: 'ok', name: 'read_file', input: { path: 'real.ts' } }] });
+    expect(await notes([...broken, success, ...[5, 6, 7, 8].map(missing), done])).toBe(0);
+  });
+
+  it('runs neither a call with invalid arguments nor a foreign write without its text', async () => {
+    await writeFile(path.join(tmpDir, 'src.ts'), 'export const answer = 1;\n', 'utf8');
+    mockedTurn
+      .mockResolvedValueOnce(turn({
+        toolCalls: [
+          { id: 't1', name: 'edit_file', input: {}, invalidArguments: 'Unexpected token h (near: "search":"say "hi)' },
+          { id: 't2', name: 'write', input: { path: 'src.ts' } },
+        ],
+      }))
+      .mockResolvedValueOnce(turn({ stopReason: 'end_turn', toolCalls: [{ id: 't3', name: 'attempt_completion', input: { success: false, summary: 'Stopped.' } }] }));
+    const loop = new CodeAgentLoop();
+    loop.seed('system', 'Change src.ts');
+    await loop.run(makeContext([]), { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 40) });
+
+    const sent = JSON.stringify(mockedTurn.mock.calls.at(-1));
+    expect(sent).toContain('were not valid JSON, so nothing was done');
+    expect(sent).toContain('(the file was not written)');
+    expect(await readFile(path.join(tmpDir, 'src.ts'), 'utf8')).toBe('export const answer = 1;\n');
+  });
+
   it('returns an honest failure and writes no file when the model cannot finish', async () => {
     mockedTurn.mockResolvedValueOnce(turn({
       stopReason: 'end_turn',

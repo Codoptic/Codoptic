@@ -204,6 +204,8 @@ function prepareToolCall(rawCall: ToolCall, tools: ToolSpec[], root: string, cut
 /** Thrown inside the loop when a `steer` message cut a model reply short. Never leaves the loop. */
 /** Cut-off replies in a row that are answered with a note and another try, before the run treats the reply as final. */
 const MAX_CUT_OFF_NOTES = 3;
+/** Failed calls in a row, with none succeeding between, before the model is told to change approach. */
+const FAILURES_BEFORE_NOTE = 8;
 /** How a finish is refused while background helpers work. */
 const HELPERS_AT_WORK = 'Cannot finish while helpers work.';
 /** How long a reply that ends the turn waits for helpers before it looks again. Nothing is stopped by it. */
@@ -2119,6 +2121,8 @@ export class CodeAgentLoop {
 
     if (!completion && !paused) completion = this.refusedAgain(turn.toolCalls, toolResults, truncated);
     this.messages.push({ role: 'tool', content: '', toolResults });
+    const failing = !completion && !paused ? this.failureNote(toolResults) : null;
+    if (failing) this.messages.push({ role: 'user', harness: 'note', content: failing });
     if (turn.toolCalls.length && ctx.userHooks?.hooks?.PostToolBatch?.length) {
       const batched = await runPostToolBatchHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tools: turn.toolCalls.map((call) => call.name) });
       if (batched.notice) await ctx.emitRuntime('hook.notice', { event: 'PostToolBatch', message: batched.notice });
@@ -2147,6 +2151,23 @@ export class CodeAgentLoop {
   }
   private lastRefusals: string | null = null;
   private sameRefusals = 0;
+
+  /**
+   * Calls that keep failing in different ways pass the repeat guard. After a run of them with nothing succeeding in between,
+   * the model is told once to change approach. A note, never a stop: the run goes on.
+   */
+  private failureNote(results: ReadonlyArray<{ content: string; isError?: boolean; refused?: unknown }>): string | null {
+    for (const item of results) {
+      // A call the user declined, or a finish held for working helpers, is not the model going wrong.
+      if (item.refused || item.content.startsWith(HELPERS_AT_WORK)) continue;
+      this.failuresInARow = item.isError ? this.failuresInARow + 1 : 0;
+    }
+    if (this.failuresInARow < FAILURES_BEFORE_NOTE) return null;
+    const count = this.failuresInARow;
+    this.failuresInARow = 0;
+    return `The last ${count} tool calls all failed. Stop sending variations. Read the latest errors again, check each path, name and argument against what the files and tools really are, and take a different approach.`;
+  }
+  private failuresInARow = 0;
 
   /**
    * A file read again while its earlier text is still in the thread comes back as a pointer when nothing changed (at any
