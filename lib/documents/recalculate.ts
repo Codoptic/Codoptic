@@ -3,20 +3,16 @@
  * found here rather than when the person opens the file. LibreOffice runs on a copy, in its own temporary profile, with
  * recalculation on load forced on and macros off. Without LibreOffice nothing is calculated and the result says so.
  */
-import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { findSoffice } from './render';
+import { linkFreeCopy, officeProfileRegistry, oneAtATime, runSoffice } from './officeRun';
 import { openPackage, type OpenedPackage } from './office/package';
 import { childElements, escapeXml, findAll, setAttr } from './office/xml';
 import { EditSession } from './edit/session';
 import { sharedStrings, sheetCells, sheetList, type SheetCell } from './read/xlsx';
 
-const run = promisify(execFile);
-const TIME_LIMIT_MS = 120_000;
-let queue: Promise<unknown> = Promise.resolve();
 
 /** Finds the LibreOffice program; tests pass one that finds nothing to check the no-LibreOffice path. */
 export type Finder = () => Promise<string | undefined>;
@@ -41,14 +37,9 @@ export type RecalcOutcome =
   | { ok: false; reason: string };
 
 /** The registry entries that force a recalculation on load and turn macros off, written into the temporary profile. */
+/** The registry of the shared LibreOffice profile (officeRun.ts), kept under this name for the tests that read it. */
 export function profileRegistry(): string {
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-<item oor:path="/org.openoffice.Office.Calc/Formula/Load"><prop oor:name="OOXMLRecalcMode" oor:op="fuse"><value>0</value></prop></item>
-<item oor:path="/org.openoffice.Office.Calc/Formula/Load"><prop oor:name="ODFRecalcMode" oor:op="fuse"><value>0</value></prop></item>
-<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item>
-</oor:items>
-`;
+  return officeProfileRegistry();
 }
 
 function problemOf(value: CalcValue): string | undefined {
@@ -61,26 +52,19 @@ function problemOf(value: CalcValue): string | undefined {
 
 /** Recalculates a copy of the workbook and returns each formula cell's value, with every error listed. */
 export function recalculateWorkbook(bytes: Buffer, formulaCells: Map<string, Set<string>>, finder: Finder = findSoffice): Promise<RecalcOutcome> {
-  const next = queue.then(() => convert(bytes, formulaCells, finder), () => convert(bytes, formulaCells, finder));
-  queue = next.catch(() => undefined);
-  return next;
+  return oneAtATime(() => convert(bytes, formulaCells, finder));
 }
 
 async function convert(bytes: Buffer, formulaCells: Map<string, Set<string>>, finder: Finder): Promise<RecalcOutcome> {
   const binary = await finder();
   if (!binary) return { ok: false, reason: 'LibreOffice is not installed, so the formulas were not worked out and their values were not checked' };
   const work = await mkdtemp(path.join(os.tmpdir(), 'recalc-'));
-  const profile = path.join(work, 'profile');
   try {
-    await mkdir(path.join(profile, 'user'), { recursive: true });
-    await writeFile(path.join(profile, 'user', 'registrymodifications.xcu'), profileRegistry());
     const input = path.join(work, 'book.xlsx');
-    await writeFile(input, bytes);
+    await writeFile(input, linkFreeCopy(bytes, 'book.xlsx'));
     const outDir = path.join(work, 'out');
     await mkdir(outDir);
-    const args: string[] = ['--headless', '--norestore', '--nolockcheck', '--nodefault', `-env:UserInstallation=file://${profile}`, '--convert-to', 'xlsx:Calc MS Excel 2007 XML', '--outdir', outDir, input];
-    const options = { timeout: TIME_LIMIT_MS, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: work, NODE_ENV: process.env.NODE_ENV ?? 'production' } };
-    await run(binary, args, options);
+    await runSoffice(binary, ['--convert-to', 'xlsx:Calc MS Excel 2007 XML', '--outdir', outDir, input], work);
     const converted = await readFile(path.join(outDir, 'book.xlsx'));
     const opened = openPackage(converted, 'xlsx');
     if (!opened.ok) return { ok: false, reason: `LibreOffice wrote a file that could not be read back (${opened.reason})` };
