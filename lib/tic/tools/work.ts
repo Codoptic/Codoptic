@@ -16,6 +16,7 @@ import type { ModelLabel } from '@/lib/research/model';
 import type { ResearchRecord } from '@/lib/research/types';
 import { guardPath } from '@/lib/security/pathGuard';
 import { object, text, type TicTool, type ToolAction, type ToolOutcome } from '../tool';
+import { makeDocumentTicTool } from '@/lib/documents/ticTool';
 import { startResearchJob } from '../researchJob';
 
 export interface ProjectRef {
@@ -140,7 +141,7 @@ async function walk(root: string, parts: string[]): Promise<Found> {
 }
 
 /** A path the person or the model gave, as a path inside the Tic folder. Absolute paths and any `..` are refused outright. */
-async function locate(root: string, input: unknown, allowRoot = false): Promise<Found> {
+export async function locate(root: string, input: unknown, allowRoot = false): Promise<Found> {
   const raw = typeof input === 'string' ? input.trim() : '';
   if (!raw) return allowRoot ? { ok: true, value: { full: root, parts: [] } } : refuse('Give a file name inside your Tic folder.');
   if (raw.includes('\0') || path.isAbsolute(raw) || raw.startsWith('~') || raw.startsWith('\\') || /^[a-z]:/i.test(raw)) {
@@ -180,6 +181,7 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
   };
 
   return [
+    makeDocumentTicTool(folder),
     {
       spec: spec('file_list', 'List the files and folders in Tic\'s own folder, or in one folder inside it.', { path: prop('Optional. A folder inside the Tic folder. Leave out for the top.') }),
       describe: (input) => ({ kind: 'read', target: text(input.path), preview: 'List files in your Tic folder.' }),

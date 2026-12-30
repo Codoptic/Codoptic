@@ -29,6 +29,16 @@ function fakeLocal(calls: string[]): ProviderAdapter {
   };
 }
 
+function paidAdapter(calls: string[]): ProviderAdapter {
+  return {
+    provider: 'openai',
+    async generate(_model, req) {
+      calls.push(req.prompt);
+      return [PNG];
+    },
+  };
+}
+
 function deps(calls: string[], local: boolean): PictureDeps {
   return {
     store: new JobStore(path.join(root, 'media')),
@@ -54,13 +64,25 @@ describe('place_picture through the shared picture service', () => {
     expect(Object.keys(after?.assets ?? {})).toContain((made as { assetId: string }).assetId);
   });
 
-  it('does not start a paid route by itself: it says the picture waits for approval', async () => {
+  it('offers a paid picture with its price and makes nothing until the person says yes', async () => {
     const d = await design();
     const calls: string[] = [];
-    const paidOnly: PictureDeps = { ...deps(calls, false), availability: { key: (p) => (p === 'openai' ? 'test-key' : ''), localEndpoint: '' } };
-    const made = await pictureMaker(d.id, 'code', paidOnly)('a loaf of sourdough');
-    expect(made).toMatchObject({ error: expect.stringMatching(/waits for the person to approve/) });
+    const paidOnly: PictureDeps = { ...deps(calls, false), availability: { key: (p) => (p === 'openai' ? 'test-key' : ''), localEndpoint: '' }, adapters: { openai: paidAdapter(calls) } as PictureDeps['adapters'] };
+    const maker = pictureMaker(d.id, 'code', paidOnly);
+    const offer = await maker('a loaf of sourdough');
+    expect(offer).toMatchObject({ offer: { jobId: expect.any(String), price: expect.stringMatching(/\$|not confirmed/), model: expect.any(String) } });
     expect(calls).toEqual([]);
+    // Without the job id from the offer, a paid picture is not made.
+    expect(await maker('a loaf of sourdough', 'not-an-offer')).toMatchObject({ error: expect.stringMatching(/no picture waiting/) });
+    expect(calls).toEqual([]);
+    // After the yes, the same job is paid for once and placed in this design.
+    const jobId = (offer as { offer: { jobId: string } }).offer.jobId;
+    const made = await maker('a loaf of sourdough', jobId);
+    expect(made).toEqual({ assetId: expect.any(String) });
+    expect(calls).toHaveLength(1);
+    // The same offer cannot be paid for twice.
+    expect(await maker('a loaf of sourdough', jobId)).toMatchObject({ error: expect.stringMatching(/no picture waiting/) });
+    expect(calls).toHaveLength(1);
   });
 
   it('refuses a request the picture safety screen stops, before any job is made', async () => {

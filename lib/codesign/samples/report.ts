@@ -53,9 +53,9 @@ export const report: SampleDesign = {
     <div data-cid="r1-tr1" class="tr"><span data-cid="r1-tr1a" class="a">Revenue, $k</span><span data-cid="r1-tr1b" class="b">412</span><span data-cid="r1-tr1c" class="b">488</span></div>
     <div data-cid="r1-tr2" class="tr"><span data-cid="r1-tr2a" class="a">Wholesale accounts</span><span data-cid="r1-tr2b" class="b">33</span><span data-cid="r1-tr2c" class="b">41</span></div>
     <div data-cid="r1-tr3" class="tr"><span data-cid="r1-tr3a" class="a">Waste, share of bake</span><span data-cid="r1-tr3b" class="b">9.4%</span><span data-cid="r1-tr3c" class="b">7.5%</span></div>
-    <div data-cid="r1-tr4" class="tr"><span data-cid="r1-tr4a" class="a">Gross margin</span><span data-cid="r1-tr4b" class="b">[PLACEHOLDER]</span><span data-cid="r1-tr4c" class="b">[PLACEHOLDER]</span></div>
+    <div data-cid="r1-tr4" class="tr"><span data-cid="r1-tr4a" class="a">Gross margin</span><span data-cid="r1-tr4b" class="b">57.4%</span><span data-cid="r1-tr4c" class="b">59.1%</span></div>
   </div>
-  <p data-cid="r1-cap" class="cap">Figures are unaudited. Gross margin awaits the finance close on 12 March.</p>
+  <p data-cid="r1-cap" class="cap">Figures are unaudited and come from the management accounts. Gross margin is after bread waste and packaging.</p>
   <h2 data-cid="r1-h2c" class="h2">The decision</h2>
   <p data-cid="r1-p5" class="p">Move night baking from the two city shops into the tram shed kitchen from June. The board is asked to approve the move and the twelve-month wholesale terms, and to review the margin at the next meeting.</p>
   <div data-cid="r1-foot" class="foot"><span data-cid="r1-f1">Tidewater Studio, internal</span><span data-cid="r1-f2">Page 1 of 1</span></div>

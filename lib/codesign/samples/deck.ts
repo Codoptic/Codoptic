@@ -63,7 +63,7 @@ export const deck: SampleDesign = {
   <div data-cid="s2-row" class="row">
     <div data-cid="s2-a" class="stat"><p data-cid="s2-a-n" class="num">41</p><p data-cid="s2-a-l" class="lab">wholesale accounts</p></div>
     <div data-cid="s2-b" class="stat"><p data-cid="s2-b-n" class="num">6.8</p><p data-cid="s2-b-l" class="lab">days of stock on the shelf</p></div>
-    <div data-cid="s2-c" class="stat"><p data-cid="s2-c-n" class="num" style="font-size:40px">[PLACEHOLDER]</p><p data-cid="s2-c-l" class="lab">gross margin, confirmed by finance</p></div>
+    <div data-cid="s2-c" class="stat"><p data-cid="s2-c-n" class="num" style="font-size:40px">58%</p><p data-cid="s2-c-l" class="lab">gross margin, confirmed by finance</p></div>
   </div>
   <div data-cid="s2-foot" class="foot"><span data-cid="s2-f1">Tidewater Studio</span><span data-cid="s2-f2">2 / 5</span></div>
 </div>`,

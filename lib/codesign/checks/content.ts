@@ -3,9 +3,15 @@ import type { Finding } from '../types';
 import { advice, fault, label, directTextOf, type Ctx } from './context';
 import { parseColour, resolveColour, toHex } from './colour';
 
-const LOREM = /lorem ipsum|click to add|your text here/i;
-/** A bracketed marker the agent writes for a fact the brief does not give. It stays until a person fills it in. */
-const MARKER = /\[(?:PLACEHOLDER|TBC|TBD|INSERT)[^\]]*\]/i;
+const LOREM = /lorem ipsum|click to add|your text here|\blorem\b|\b(?:photo|image|picture|logo|video) here\b|\binsert [a-z ]+ here\b/i;
+/** A bracketed marker, a template tag or a made-up percentage. None of these may reach a board: a missing fact is left out or sampled. */
+export const MARKER = /\[[^\]\n]{2,}\]|\{\{[^}]*\}\}|\bXX%/i;
+/** The text of a change or a board that carries a marker, or null when it is clean. Used to refuse writes. */
+export function markerIn(text: string): string | null {
+  if (LOREM.test(text)) return text.match(LOREM)![0];
+  const hit = MARKER.exec(text);
+  return hit ? hit[0] : null;
+}
 const COLOUR_PROPS = ['color', 'background', 'background-color', 'border-color', 'fill', 'stroke'];
 const NOT_A_VALUE = /^(transparent|none|inherit|initial|unset|currentcolor)$/i;
 
@@ -19,8 +25,8 @@ export function placeholder(ctx: Ctx): Finding[] {
   for (const { board, visit } of visibleVisits(ctx)) {
     const words = directTextOf(visit.el);
     if (!words) continue;
-    if (LOREM.test(words)) out.push(fault(board, 'placeholder', `${label(visit.el)} still has placeholder words in it.`, visit.el.id));
-    else if (MARKER.test(words)) out.push(advice(board, 'placeholder', `${label(visit.el)} has a marker to fill in: ${words.match(MARKER)?.[0]}.`, visit.el.id));
+    const hit = markerIn(words);
+    if (hit) out.push(fault(board, 'placeholder', `${label(visit.el)} still has "${hit}" in it. Leave that out, or use plain sample words and mark them as sample.`, visit.el.id));
   }
   return out;
 }

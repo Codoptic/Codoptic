@@ -22,6 +22,8 @@ export interface LiveTurn {
   startedAt: number;
   /** Why nothing is showing yet, in words for the person. */
   waiting?: string;
+  /** Picture jobs the turn started: each shows its own line while it is made. */
+  jobs?: string[];
 }
 
 /** A message sent while Tic was busy. It waits and can be taken back. */

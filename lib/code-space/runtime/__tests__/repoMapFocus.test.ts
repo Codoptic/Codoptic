@@ -73,6 +73,9 @@ describe('the first message of a repository too big to list', () => {
     await mkdir(many, { recursive: true });
     await Promise.all(Array.from({ length: 1_200 }, (_, index) => writeFile(path.join(many, `f${index}.ts`), `export const v${index} = ${index};\n`)));
     invalidateRepositoryFileCache(root);
+    // A greeting got the same brief as a feature, "no run claims success with zero changed files" included, and files were changed for it.
+    expect(small).toMatch(/When the task asks for no change to the files .* answer it and change nothing/);
+    expect(small.indexOf('asks for no change')).toBeLessThan(small.indexOf('Definition of Done'));
     const big = await buildCodeSeedMessage(root, 'fix invoices', { files: [], skeletons: [] } as never, [], undefined, 'test-model');
     expect(big).toMatch(/Repository map, ranked by how much other code uses each symbol/);
     // The map lists symbols under its header and stays within its small token budget (about four characters a token).

@@ -42,7 +42,7 @@ export const MAX_HTML_CHARS = 2_000_000;
 /** Tags with no children in HTML. Their open tag is the whole element. */
 const VOID = new Set(['br', 'img', 'input', 'hr', 'wbr', 'col']);
 /** Tags whose content is never shown or run: dropped with everything inside. */
-const DROP_WITH_CONTENT = new Set(['script', 'iframe', 'frameset', 'object', 'embed', 'applet', 'noscript', 'template', 'foreignobject', 'use', 'frame', 'meta', 'link', 'base', 'param', 'source', 'track']);
+const DROP_WITH_CONTENT = new Set(['title', 'script', 'iframe', 'frameset', 'object', 'embed', 'applet', 'noscript', 'template', 'foreignobject', 'use', 'frame', 'meta', 'link', 'base', 'param', 'source', 'track']);
 /** Tags that only wrap a document; their content is kept with no report. */
 const SILENT_WRAP = new Set(['html', 'body', 'head', '!doctype']);
 /** Dropped tags that have no content of their own, so only the tag itself goes. */
@@ -51,8 +51,17 @@ const DESIGN_FIELDS = ['name', 'locked', 'hidden', 'interactions', 'when', 'slot
 /** Lower-case attribute name to its canonical spelling, such as viewbox to viewBox. */
 const ATTR_CANON = new Map([...ATTR_SET].map((a) => [a.toLowerCase(), a]));
 
-const ENTITY_RE = /&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi;
-const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
+const ENTITY_RE = /&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]{1,9});/gi;
+/** Named entities a model writes. Decoded once, when the text is read, never again. */
+const ENTITIES: Record<string, string> = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', ensp: '\u2002', emsp: '\u2003', thinsp: '\u2009',
+  rarr: '\u2192', larr: '\u2190', uarr: '\u2191', darr: '\u2193', harr: '\u2194', rArr: '\u21d2', lArr: '\u21d0',
+  mdash: '\u2014', ndash: '\u2013', hellip: '\u2026', bull: '\u2022', middot: '\u00b7', copy: '\u00a9', reg: '\u00ae',
+  trade: '\u2122', euro: '\u20ac', pound: '\u00a3', yen: '\u00a5', cent: '\u00a2', times: '\u00d7', divide: '\u00f7',
+  deg: '\u00b0', plusmn: '\u00b1', hearts: '\u2665', check: '\u2713', star: '\u2606', starf: '\u2605', laquo: '\u00ab',
+  raquo: '\u00bb', lsquo: '\u2018', rsquo: '\u2019', ldquo: '\u201c', rdquo: '\u201d', sect: '\u00a7', para: '\u00b6',
+  frac12: '\u00bd', frac14: '\u00bc', frac34: '\u00be', ccedil: '\u00e7', eacute: '\u00e9', aacute: '\u00e1', oacute: '\u00f3',
+};
 
 function decode(text: string): string {
   return text.replace(ENTITY_RE, (whole, body: string) => {
@@ -201,6 +210,7 @@ function tokenize(html: string, dropped: Dropped[]): Token[] {
 }
 
 function dropReason(name: string): string {
+  if (name === 'title') return 'The page title is not content, so its text was removed.';
   if (name === 'script') return 'Scripts are not allowed, so the script was removed.';
   if (['iframe', 'frame', 'frameset', 'object', 'embed', 'applet'].includes(name)) return 'Frames and embedded pages are not allowed, so it was removed.';
   if (name === 'noscript' || name === 'template') return 'Hidden script content is not allowed, so it was removed.';
@@ -515,6 +525,8 @@ export function writeHtml(root: DesignElement, options: WriteOptions = {}): stri
       }
       attrs.push(`${name}="${escapeAttr(value)}"`);
     }
+    // A hidden element is marked so the preview and the exports leave it out. The rule for it comes first in the markup.
+    if (el.hidden) attrs.push('hidden');
     const open = `<${el.tag}${attrs.length ? ` ${attrs.join(' ')}` : ''}>`;
     if (VOID_OUT.has(el.tag) && el.children.length === 0) return open;
     if (el.children.length === 0) return `${open}</${el.tag}>`;
@@ -525,7 +537,13 @@ export function writeHtml(root: DesignElement, options: WriteOptions = {}): stri
     const inner = el.children.map((c) => ('tag' in c ? write(c, depth + 1) : escapeText(c.text))).join('');
     return `${open}${inner}</${el.tag}>`;
   };
-  return write(root, 0);
+  const body = write(root, 0);
+  // An author style such as display: flex would beat the browser's own rule for the hidden attribute, so the rule is written.
+  return hasHidden(root) ? `<style>[hidden]{display:none !important}</style>${body}` : body;
+}
+
+function hasHidden(el: DesignElement): boolean {
+  return Boolean(el.hidden) || el.children.some((c) => 'tag' in c && hasHidden(c));
 }
 
 /** The fields the HTML does not carry, for a caller that wants to keep them on a rewrite. */

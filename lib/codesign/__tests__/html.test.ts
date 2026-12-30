@@ -297,3 +297,24 @@ describe('writeHtml and readHtml agree', () => {
     expect(took).toBeLessThan(20);
   });
 });
+
+describe('writeHtml: hidden elements', () => {
+  const tree = (hidden: boolean): DesignElement => ({
+    id: 'root',
+    tag: 'div',
+    style: { display: 'flex' },
+    children: [{ id: 'kid', tag: 'p', style: {}, hidden, children: [{ text: 'Words' }] }],
+  });
+
+  it('marks a hidden element with the hidden attribute, so the preview and exports do not show it', () => {
+    const html = writeHtml(tree(true));
+    expect(html).toMatch(/<p data-cid="kid" hidden>/);
+    expect(html).toContain('[hidden]{display:none !important}');
+  });
+
+  it('writes no hidden marker when nothing is hidden', () => {
+    const html = writeHtml(tree(false));
+    expect(html).not.toMatch(/hidden>/);
+    expect(html).not.toContain('display:none');
+  });
+});

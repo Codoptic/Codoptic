@@ -43,13 +43,46 @@ describe("Tic's design tool", () => {
     expect(out.files![0]!.path.startsWith(folder + path.sep)).toBe(true);
   });
 
-  it('refuses in a private chat, before any model call', async () => {
+  it('refuses a private chat when no local model is running, before any model call', async () => {
     let called = false;
-    const [tool] = designTools({ folder, turn: async () => { called = true; return { reason: 'answered', text: '' }; } });
+    const [tool] = designTools({ folder, localModel: async () => null, turn: async () => { called = true; return { reason: 'answered', text: '' }; } });
     const out = await tool!.run({ brief: 'Anything' }, ctx({ private: true }));
     expect(out.failed).toBe(true);
+    expect(out.text).toContain('none is running');
     expect(called).toBe(false);
   });
+
+  it('uses the local model in a private chat, and never the cloud route', async () => {
+    const seen: unknown[] = [];
+    const made = await createDesign({ title: 'Private check', kind: 'poster' });
+    const [tool] = designTools({ folder, localModel: async () => ({ endpoint: 'http://127.0.0.1:9/v1', model: 'local-test' }), turn: async (_id, input) => { seen.push(input); return { reason: 'answered', text: 'Done.' }; } });
+    const out = await tool!.run({ brief: 'Poster', design: made.id }, ctx({ incognito: true }));
+    expect(out.failed).toBeUndefined();
+    expect(seen).toEqual([expect.objectContaining({ providerId: 'local', endpoint: 'http://127.0.0.1:9/v1', model: 'local-test' })]);
+  });
+
+  it('says Changed: no when the turn changed nothing, and Changed: yes when it did', async () => {
+    const made = await createDesign({ title: 'Changed check', kind: 'poster' });
+    const [noChange] = designTools({ folder, turn: fakeTurn });
+    expect((await noChange!.run({ brief: 'Look', design: made.id }, ctx())).text).toContain('Changed: no');
+    const [yes] = designTools({ folder, turn: async () => ({ reason: 'answered', text: 'Done.', saved: { ok: true, revision: 2, applied: [] } as never }) });
+    expect((await yes!.run({ brief: 'Change', design: made.id }, ctx())).text).toContain('Changed: yes');
+  }, 120_000);
+
+  it('comes back as a PDF as well as the picture when the design has several boards', async () => {
+    const { buildSample } = await import('@/lib/codesign/samples/build');
+    const { deck } = await import('@/lib/codesign/samples/deck');
+    const { applyChange } = await import('@/lib/codesign/store');
+    const { design } = buildSample(deck);
+    const made = await createDesign({ title: 'Deck check' });
+    const saved = await applyChange(made.id, { base: made.revision, by: 'person', ops: [...design.tokens.map((token) => ({ op: 'token.put', token })), ...design.pages.map((page) => ({ op: 'page.put', page })), ...design.boards.map((board) => ({ op: 'board.add', board }))] as never, label: 'Add', requestId: `deck-${made.id}` });
+    expect(saved.ok).toBe(true);
+    const [tool] = designTools({ folder, turn: fakeTurn });
+    const out = await tool!.run({ brief: 'Deck', design: made.id }, ctx());
+    expect(out.files?.map((f) => f.mime)).toEqual(['image/png', 'application/pdf']);
+    const pdf = await readFile(out.files![1]!.path);
+    expect(pdf.subarray(0, 4).toString('latin1')).toBe('%PDF');
+  }, 120_000);
 
   it('refuses a design id that is not one of ours', async () => {
     const [tool] = designTools({ folder, turn: fakeTurn });

@@ -194,12 +194,12 @@ describe('placeholder', () => {
     expect(checkDesign({ design: design([b]), measured: [m] }).some((f) => f.rule === 'placeholder' && f.level === 'fault')).toBe(true);
   });
 
-  it('marks a [PLACEHOLDER] for a fact the brief lacks as advice, not a fault', () => {
+  it('treats a [PLACEHOLDER] for a fact the brief lacks as a fault: markers never reach a board', () => {
     const b = board('p2', 'document', 794, 1123, [el('p', 'p', [txt('Price: [PLACEHOLDER: monthly price]')], { style: { color: '#111111' } })]);
     const m = measure('p2', { 'p2-root': box(0, 0, 794, 1123), p: box(0, 0, 400, 20, { size: 12, colour: 'rgb(17,17,17)', font: 'Arial', lines: 1 }) });
     const hits = checkDesign({ design: design([b]), measured: [m] }).filter((f) => f.rule === 'placeholder');
     expect(hits.length).toBe(1);
-    expect(hits.map((f) => f.level)).toEqual(['advice']);
+    expect(hits.map((f) => f.level)).toEqual(['fault']);
   });
 });
 

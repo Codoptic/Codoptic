@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { SessionBody } from '@/lib/research/session';
-import { runAgentTurn } from '@/lib/codesign/agent/run';
+import { runTurnWithRepair } from '@/lib/codesign/agent/repair';
+import { undoFromChat } from '@/lib/codesign/agent/undo';
 import { pictureMaker } from '@/lib/codesign/agent/pictures';
 import { MAX_ATTACHMENTS } from '@/lib/codesign/agent/attachments';
 import { resolveProviderApiKey } from '@/lib/agent/providers/credentials';
@@ -20,6 +21,8 @@ const TurnBody = SessionBody.extend({
   selectedId: z.string().max(64).optional(),
   history: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(4000) })).max(12).optional(),
   lastSeenRevision: z.number().int().min(0).optional(),
+  /** The kind chosen when the design was started, in words (such as "Web page"). The agent run may use it. */
+  kind: z.string().max(40).optional(),
   /** Reference pictures or text files the person attached. Checked again by the agent run. */
   attachments: z.array(z.object({ name: z.string().max(200), data: z.string().max(BODY_LIMITS.agentRun) })).max(MAX_ATTACHMENTS).optional(),
 }).strict();
@@ -49,7 +52,14 @@ export async function POST(req: Request, { params }: Params) {
         }
       };
       try {
-        const outcome = await runAgentTurn(id, parsed.data, send, req.signal, undefined, await pictureDeps(id));
+        // "Undo that" is answered without a model, through the same undo as the button.
+        const undo = await undoFromChat(id, parsed.data.message);
+        if (undo) {
+          send({ type: 'text', delta: undo.text });
+          send({ type: 'done', reason: 'answered', text: undo.text, ...(undo.ok ? {} : { message: undo.text }) });
+          return;
+        }
+        const { turn: outcome } = await runTurnWithRepair(id, parsed.data, send, req.signal, await pictureDeps(id));
         if (outcome.message) send({ type: 'error', message: outcome.message });
       } catch {
         send({ type: 'error', message: 'The agent stopped unexpectedly. Nothing from this turn was saved unless you see a change above.' });

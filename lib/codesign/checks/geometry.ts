@@ -3,8 +3,24 @@ import type { Finding } from '../types';
 import { MEDIA_TAGS, TEXT_TAGS, fault, label, measuredVisits, round, textOf, type Ctx, type Visit, type Box } from './context';
 
 const TOLERANCE = 1;
+/** Han, kana and Hangul characters: a line may break between any two of them. */
+const CJK = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uff00-\uffef]/;
 
 /** Text whose words need more room than its box: the box is smaller than its scrolling content. */
+/** A word split across two lines. Its letters must never break in the middle, whatever the width. */
+export function wordSplit(ctx: Ctx): Finding[] {
+  const out: Finding[] = [];
+  for (const board of ctx.boards) {
+    for (const { visit, box } of measuredVisits(ctx, board)) {
+      // Japanese, Chinese and Korean may break between any two characters, so only Latin-script words count.
+      const broken = (box.broken ?? []).filter((w) => !CJK.test(w));
+      if (!textOf(visit.el) || !broken.length) continue;
+      out.push(fault(board, 'word-split', `${label(visit.el)} breaks the word "${broken[0]}" across two lines.`, visit.el.id));
+    }
+  }
+  return out;
+}
+
 export function overflow(ctx: Ctx): Finding[] {
   const out: Finding[] = [];
   for (const board of ctx.boards) {
@@ -15,6 +31,18 @@ export function overflow(ctx: Ctx): Finding[] {
       } else if (!board.fluid && box.scrollH > box.h + TOLERANCE) {
         out.push(fault(board, 'overflow', `${label(visit.el)} is cut off at the bottom: its words need ${round(box.scrollH)} px and the box is ${round(box.h)} px high.`, visit.el.id));
       }
+    }
+  }
+  return out;
+}
+
+/** Words that run past the edge of the card behind them. A card too short for its words cuts them off or sits them on its edge, even when the words fit their own box. */
+export function clipped(ctx: Ctx): Finding[] {
+  const out: Finding[] = [];
+  for (const board of ctx.boards) {
+    for (const { visit, box } of measuredVisits(ctx, board)) {
+      if (!textOf(visit.el) || !box.spill || box.spill <= TOLERANCE) continue;
+      out.push(fault(board, 'clipped', `${label(visit.el)} runs ${round(box.spill)} px past the edge of its card, so part of it is cut off or sits on the edge. Make the card taller, or make the words shorter or smaller.`, visit.el.id));
     }
   }
   return out;

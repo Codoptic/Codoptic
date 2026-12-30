@@ -11,6 +11,7 @@ import { splitAttachedText } from './attachFormat';
 import { Rating } from './Rating';
 import type { ChoiceEntry, Choices } from './liveTypes';
 import { FileCards } from './FileCards';
+import type { JobView } from '@/lib/media/jobView';
 import type { LearnedFact, TicFile } from '@/lib/tic/types';
 
 export interface ThreadActions {
@@ -36,6 +37,9 @@ export interface ThreadActions {
   onForgetFact?: (factId: string) => void;
   /** Stages a file a tool made into the message being written, with the same checks as a picked file. */
   onUseFile?: (file: TicFile) => void;
+  /** Change it and Use it on a picture's line: the words go back in and the picture is attached. */
+  onPictureChange?: (job: JobView, file: File) => void;
+  onPictureUse?: (job: JobView, file: File) => void;
 }
 
 /** The thread as list items, with a day break wherever the day changes. Wrap them in an ordered list. */
@@ -58,14 +62,14 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
         return (
           <li key={entry.id} className="space-y-3">
             {newDay && <p className="pt-1 text-center text-[13px] font-medium leading-5 text-ink-400">{dayOf(entry.at, actions.now)}</p>}
-            {entry.role === 'tool' ? <FileCards files={entry.files ?? []} onUse={actions.onUseFile} /> : <><Bubble
+            {entry.role === 'tool' ? <FileCards files={entry.files ?? []} onUse={actions.onUseFile} onPictureChange={actions.onPictureChange} onPictureUse={actions.onPictureUse} /> : <><Bubble
               entry={entry}
               outsideFrom={entry.id === marked}
               {...actions}
               tryAgain={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.via !== 'checkin' && entry.via !== 'routine' && at === newestTic ? lastYou : null}
               saveable={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.canSave === true}
               choices={choices}
-            />{entry.files?.length ? <FileCards files={entry.files} onUse={actions.onUseFile} /> : null}</>}
+            />{entry.files?.length ? <FileCards files={entry.files} onUse={actions.onUseFile} onPictureChange={actions.onPictureChange} onPictureUse={actions.onPictureUse} /> : null}</>}
           </li>
         );
       })}
@@ -177,7 +181,7 @@ function Learned({ facts, readOnly, onKeep, onForget }: { facts: LearnedFact[]; 
 }
 
 /** Tic's options as big buttons. Several can be ticked, then sent together. "Or type your own" goes to the box. */
-function Choose({ choices, onChoose, onOwnAnswer }: { choices: Choices; onChoose?: (text: string) => void; onOwnAnswer?: () => void }) {
+export function Choose({ choices, onChoose, onOwnAnswer }: { choices: Choices; onChoose?: (text: string) => void; onOwnAnswer?: () => void }) {
   const [ticked, setTicked] = useState<string[]>([]);
   const toggle = (option: string) => setTicked((now) => (now.includes(option) ? now.filter((item) => item !== option) : [...now, option]));
   return (
@@ -189,7 +193,7 @@ function Choose({ choices, onChoose, onOwnAnswer }: { choices: Choices; onChoose
             <span className="min-w-0 break-words">{option}</span>
           </button>
         ) : (
-          <button key={option} type="button" onClick={() => onChoose?.(option)} className="ui-target min-h-11 w-full rounded-2xl border border-accent/60 bg-ink-900 px-4 text-left text-[16px] leading-6 text-ink-100 active:bg-accent/15">
+          <button key={option} type="button" onClick={() => onChoose?.(option)} className="ui-target inline-flex min-h-11 max-w-full items-center self-start rounded-full border border-accent bg-accent/10 px-5 text-left text-[16px] font-medium leading-6 text-ink-100 transition-colors hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-ink-950 active:bg-accent/25">
             {option}
           </button>
         )

@@ -9,14 +9,14 @@ export type Plan =
   | { ok: true; next: Design; applied: DesignOp[]; request: ChangeRequest }
   | { ok: false; detail: string };
 
-export function planChange(design: Design, ops: DesignOp[], requestId: string, label?: string): Plan {
+export function planChange(design: Design, ops: DesignOp[], requestId: string, label?: string, merge?: string): Plan {
   const outcome = applyOps(design, ops);
   if (!outcome.ok) return { ok: false, detail: outcome.detail };
   return {
     ok: true,
     next: outcome.design,
     applied: outcome.applied,
-    request: { base: design.revision, by: 'person', ops: outcome.applied, label, requestId },
+    request: { base: design.revision, by: 'person', ops: outcome.applied, label, requestId, ...(merge ? { merge } : {}) },
   };
 }
 

@@ -16,8 +16,10 @@ import { approveJob, runJob, type RunnerDeps } from '@/lib/media/runner';
 import { JobStore, type JobRecord } from '@/lib/media/store';
 import type { MediaProvider } from '@/lib/media/types';
 import { ticFilesFolder } from './work';
+import { addLiveJob } from '../live';
 import type { TicFile } from '../types';
 import { object, text, type TicTool, type ToolAction, type ToolOutcome } from '../tool';
+import { localEndpointFor, localRunner } from '@/lib/media/localSetup';
 
 const spec: ToolSpec = {
   name: 'image_gen',
@@ -49,7 +51,7 @@ type Planned = { ok: true; route: Route; count: number } | { ok: false; error: s
 async function plan(input: Record<string, unknown>, privateChat: boolean): Promise<Planned> {
   const count = typeof input.count === 'number' ? Math.floor(input.count) : 1;
   const settings = await readMediaSettings();
-  const avail = { key: (provider: MediaProvider) => resolveProviderApiKey(provider), localEndpoint: settings.localEndpoint ?? '' };
+  const avail = { key: (provider: MediaProvider) => resolveProviderApiKey(provider), localEndpoint: localEndpointFor(settings) };
   const refs = Array.isArray(input.references) ? input.references.length : 0;
   const route = chooseRoute({ op: refs ? 'edit' : 'generate', references: Array.from({ length: refs }, () => new Uint8Array()), count: count || 1 }, avail, privateChat ? LOCAL_MODELS : MODELS);
   if ('error' in route) return { ok: false, error: privateChat ? 'In a private chat Tic only makes pictures on this Mac, and no local picture runner is set up. Add one in Settings, or ask again outside a private chat.' : route.error };
@@ -66,7 +68,8 @@ export function imageTools(deps: ImageToolDeps = {}): TicTool[] {
       store,
       fetch: deps.fetch,
       keyOf: (provider: MediaProvider) => resolveProviderApiKey(provider),
-      baseUrlOf: (provider: MediaProvider) => (provider === 'local' ? settings.localEndpoint ?? '' : ''),
+      baseUrlOf: (provider: MediaProvider) => (provider === 'local' ? localEndpointFor(settings) : ''),
+      ensureLocal: () => localRunner().acquire(),
     };
   };
 
@@ -103,9 +106,12 @@ export function imageTools(deps: ImageToolDeps = {}): TicTool[] {
       const result = await planImage(
         { prompt, count: planned.count, size: text(input.size, 40) || undefined, references: refs, format: 'png', model: planned.route.model.id },
         'tic',
-        { ...deps2, availability: { key: (p) => resolveProviderApiKey(p), localEndpoint: settingsNow.localEndpoint ?? '' }, monthlyPaidCapUsd: settingsNow.monthlyPaidCapUsd },
+        { ...deps2, availability: { key: (p) => resolveProviderApiKey(p), localEndpoint: localEndpointFor(settingsNow) }, monthlyPaidCapUsd: settingsNow.monthlyPaidCapUsd },
       );
       if (!result.ok) return fail(result.error);
+      await deps2.store.save({ ...result.planned.job, destination: { kind: 'tic', ticId: context.ticId, private: privateChat, via: context.via } });
+      // The chat shows this job's line while the picture is made.
+      addLiveJob(context.ticId, result.planned.job.id);
       let job: JobRecord;
       if (result.planned.route.needsApproval) {
         // Tic's own approval asked for this call with the cost on the card: that is the one approval for this job.
@@ -126,7 +132,7 @@ export function imageTools(deps: ImageToolDeps = {}): TicTool[] {
         const rel = path.posix.join('images', `${job.id}-${index + 1}.${EXTENSION[type]}`);
         await writeFile(path.join(folder, rel), bytes, { mode: 0o600 });
         saved.push(rel);
-        files.push({ path: rel, mime: MIME[type], name: path.posix.basename(rel), size: bytes.length });
+        files.push({ path: rel, mime: MIME[type], name: path.posix.basename(rel), size: bytes.length, job: job.id });
       }
       // private: the prompt can hold private words, so the reply is kept on this Mac.
       return { text: `Made ${saved.length} picture${saved.length === 1 ? '' : 's'} with ${job.model}, saved in your Tic folder: ${saved.join(', ')}.`, private: true, files };

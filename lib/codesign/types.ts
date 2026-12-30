@@ -52,6 +52,16 @@ export interface DesignElement {
 
 export type DesignNode = DesignElement | { text: string };
 
+/** The words and choices a layout board was filled with. */
+export interface FillRecord {
+  layout: string;
+  theme: string;
+  size: string;
+  content: Record<string, unknown>;
+  /** Slots whose words are sample words the brief did not give. Listed once for the person to check. */
+  samples?: string[];
+}
+
 export interface Board {
   id: string;
   name: string;
@@ -68,6 +78,8 @@ export interface Board {
   locked?: boolean;
   /** Speaker notes on a slide. */
   notes?: string;
+  /** How a board built from a layout was filled: the layout, theme, size and words. Kept so a layout switch keeps the words. */
+  fill?: FillRecord;
   guides?: Guide[];
 }
 
@@ -235,11 +247,11 @@ export interface Version {
 export interface BoardBoxes {
   board: string;
   revision: number;
-  boxes: Record<string, { x: number; y: number; w: number; h: number; scrollW: number; scrollH: number; lines?: number; font?: string; size?: number; colour?: string; behind?: string }>;
+  boxes: Record<string, { x: number; y: number; w: number; h: number; scrollW: number; scrollH: number; lines?: number; broken?: string[]; font?: string; size?: number; colour?: string; behind?: string; lastWords?: number; card?: string; spill?: number }>;
 }
 
 export interface Finding {
-  rule: 'overflow' | 'outside' | 'overlap' | 'contrast' | 'small-text' | 'small-target' | 'placeholder' | 'stray-value' | 'empty' | 'font' | 'image' | 'link' | 'composition' | 'spacing' | 'footer-name' | 'covered';
+  rule: 'overflow' | 'outside' | 'overlap' | 'contrast' | 'small-text' | 'small-target' | 'placeholder' | 'stray-value' | 'empty' | 'font' | 'image' | 'link' | 'composition' | 'spacing' | 'footer-name' | 'covered' | 'edge' | 'word-split' | 'clipped';
   level: 'fault' | 'advice';
   board: string;
   element?: string;

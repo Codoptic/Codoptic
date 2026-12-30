@@ -5,10 +5,12 @@
  * If the network drops, unsent changes wait and go when the connection returns. If the server refuses one because someone
  * else changed the same part, the server's present state is shown and the person is told, so nothing is silently lost.
  */
+import { useFadingNotice } from './useFadingNotice';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChangeResult, Design, DesignOp } from '@/lib/codesign/types';
 import { getDesign, redo as redoOnServer, sendChange, undo as undoOnServer } from './api';
 import { newRequestId, planChange } from './planChange';
+import { canTakeBack } from './undoState';
 
 export type Sync = 'loading' | 'ready' | 'saving' | 'offline' | 'missing';
 
@@ -18,7 +20,11 @@ export function useDesign(id: string) {
   const [design, setDesign] = useState<Design | null>(null);
   const [sync, setSync] = useState<Sync>('loading');
   const [notice, setNotice] = useState<string | null>(null);
+  // A notice goes by itself after six seconds; a conflict message is longer, so it gets the same time to be read.
+  useFadingNotice(notice, () => setNotice(null), 6000);
   const latest = useRef<Design | null>(null);
+  /** The last revision the server confirmed. Each queued change is sent on top of it, so a run of changes never refuses itself. */
+  const serverRevision = useRef(0);
   const queue = useRef<Queued[]>([]);
   const draining = useRef(false);
   const ownRequests = useRef(new Set<string>());
@@ -31,15 +37,21 @@ export function useDesign(id: string) {
     setDesign(next);
   }, []);
 
+  /** Takes the server's copy as the confirmed one, and shows it. */
+  const adopt = useCallback((next: Design) => {
+    serverRevision.current = next.revision;
+    show(next);
+  }, [show]);
+
   const reload = useCallback(async () => {
     const { status, body } = await getDesign(id);
     if (status === 404 || !('design' in body)) {
       setSync('missing');
       return;
     }
-    show(body.design);
+    adopt(body.design);
     setSync('ready');
-  }, [id, show]);
+  }, [id, adopt]);
 
   /** Sends the queue in order. Stops at the first network failure, which is kept for the next try. */
   const drain = useCallback(async () => {
@@ -70,7 +82,7 @@ export function useDesign(id: string) {
       const { status, body } = await getDesign(id);
       if (cancelled) return;
       if (status === 404 || !('design' in body)) return setSync('missing');
-      show(body.design);
+      adopt(body.design);
       setSync('ready');
     })().catch(() => !cancelled && setSync('offline'));
     const online = () => void drain();
@@ -79,7 +91,7 @@ export function useDesign(id: string) {
       cancelled = true;
       window.removeEventListener('online', online);
     };
-  }, [id, show, drain]);
+  }, [id, adopt, drain]);
 
   /** Another window or the agent changed this design: take the server's copy when nothing here is waiting to go. */
   useEffect(() => {
@@ -108,19 +120,19 @@ export function useDesign(id: string) {
   const refuse = useCallback(async (result: Extract<ChangeResult, { ok: false }>) => {
     queue.current = [];
     if (result.why === 'stale' && 'design' in result) {
-      show(result.design);
+      adopt(result.design);
       setNotice('Someone else changed this part at the same time. Your change was not kept, and the present state is shown.');
     } else {
       setNotice(result.detail);
       await reload();
     }
-  }, [reload, show]);
+  }, [reload, adopt]);
 
-  /** Applies at once; sends in the background. Returns false when the change does not fit the design. */
-  const act = useCallback((ops: DesignOp[], label?: string): boolean => {
+  /** Applies at once; sends in the background. `merge` joins a run of changes with the same key into one History step. Returns false when the change does not fit the design. */
+  const act = useCallback((ops: DesignOp[], label?: string, merge?: string): boolean => {
     const current = latest.current;
     if (!current) return false;
-    const plan = planChange(current, ops, newRequestId(), label);
+    const plan = planChange(current, ops, newRequestId(), label, merge);
     if (!plan.ok) {
       setNotice(plan.detail);
       return false;
@@ -129,9 +141,11 @@ export function useDesign(id: string) {
     ownRequests.current.add(plan.request.requestId);
     queue.current.push({
       run: async () => {
-        const { body } = await sendChange(id, plan.request);
+        // Sent on top of the last confirmed revision, which the queue keeps up to date. The check is on what it touches.
+        const { body } = await sendChange(id, { ...plan.request, base: serverRevision.current });
         const result = body as ChangeResult;
         if (result.ok) {
+          serverRevision.current = result.revision;
           latest.current = latest.current ? { ...latest.current, revision: result.revision } : latest.current;
           return true;
         }
@@ -156,6 +170,22 @@ export function useDesign(id: string) {
     void drain();
     return true;
   }, [drain, id, refuse, show]);
+
+  // Whether there is a step to take back: read from the history after each change, take-back or put-back.
+  const [canUndo, setCanUndo] = useState(false);
+  const revision = design?.revision;
+  useEffect(() => {
+    let live = true;
+    fetch(`/api/codesign/${id}/history`)
+      .then((r) => (r.ok ? r.json() : { entries: [] }))
+      .then((b: { entries?: Array<{ undoes?: number }> }) => {
+        if (live) setCanUndo(canTakeBack(b.entries ?? []));
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [id, revision]);
 
   /** Undo and redo are the server's own steps, so they run after anything still waiting to go. */
   const step = useCallback((kind: 'undo' | 'redo') => {
@@ -184,5 +214,6 @@ export function useDesign(id: string) {
     act,
     undo: () => step('undo'),
     redo: () => step('redo'),
+    canUndo,
   };
 }

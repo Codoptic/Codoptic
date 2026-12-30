@@ -2,6 +2,7 @@
  * The tools' port over the real core: HTML through `readHtml` and `writeHtml`, and the design, changes and preview through
  * the store the route passes in. The adapter adds no rules of its own; a change is still decided by the core's `apply`.
  */
+import { resolvePage } from '../import/resolve';
 import { HtmlError, readHtml, writeHtml } from '../html';
 import type { BoardBoxes, ChangeRequest, ChangeResult, Design, DesignElement } from '../types';
 import type { ToolPort } from './tools';
@@ -28,6 +29,7 @@ export function createToolPort(store: StorePorts): ToolPort {
       const node = board ? findElement(board.root, id) : undefined;
       return node ? writeHtml(node) : undefined;
     },
+    resolvePage: (html, size) => resolvePage(html, size),
     parseBoardHtml: (html) => {
       const read = readSafely(html);
       if (!read.ok) return read;

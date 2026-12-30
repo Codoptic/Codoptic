@@ -9,6 +9,8 @@ import { MEDIA_TAGS, advice, directTextOf, fault, label, measuredVisits, round, 
 export const EMPTY_BAND_SHARE = 0.15;
 /** Content that stops above this share of the slide height leaves its lower part empty. */
 export const CONTENT_FLOOR_SHARE = 0.7;
+/** Posters and social pictures: content should reach this far down the board unless it is composed to sit high. */
+export const FILL_FLOOR_SHARE = 0.55;
 /** A label and the heading under it: the gap should be at least this share of the label's own size. Scaled to the label, so a big number with a small label above it is not a false alarm. */
 export const LABEL_GAP_SHARE = 0.5;
 /** Never less than this many px, whatever the label size. */
@@ -45,7 +47,17 @@ export function emptyBands(board: Board, items: Array<{ top: number; bottom: num
 export function composition(ctx: Ctx): Finding[] {
   const out: Finding[] = [];
   for (const board of ctx.boards) {
-    if (board.kind !== 'slide' || board.fluid) continue;
+    if (board.fluid) continue;
+    // Posters and social pictures are checked for how far down they are used, below; slides keep the stricter floor here.
+    if (board.kind === 'poster' || board.kind === 'social') {
+      const used = measuredVisits(ctx, board).filter(({ visit, box }) => visit.el !== board.root && isContent(visit) && !isWholeBoard(box, board));
+      const low = used.length ? Math.max(...used.map(({ box }) => box.y + box.h)) : 0;
+      if (used.length && low < FILL_FLOOR_SHARE * board.h) {
+        out.push(advice(board, 'composition', `${board.name}'s content stops at ${round(low)} px, ${Math.round((100 * low) / board.h)}% of the way down. Less than ${Math.round(FILL_FLOOR_SHARE * 100)}% of a ${board.kind} is used: scale it up, or compose it to sit high on purpose.`));
+      }
+      continue;
+    }
+    if (board.kind !== 'slide') continue;
     const visits = measuredVisits(ctx, board).filter(({ visit, box }) => visit.el !== board.root && isContent(visit) && !isWholeBoard(box, board) && !isFooter(visit, box, board));
     if (visits.length === 0) continue;
     const items = visits.map(({ box }) => ({ top: box.y, bottom: box.y + box.h }));

@@ -11,8 +11,11 @@ import { exportPptx } from '../pptx';
 import { designZip, designFromZip } from '../design';
 import { designHtml } from '../html';
 
-/** Writes every export of each sample to the bench folder, so a person can open and look at them. */
-const OUT = '/Users/liamle/Downloads/codoptic-agent-bench/codesign-samples';
+/**
+ * Writes every export of each sample to the folder named by CODESIGN_SAMPLE_OUT, so a person can open and look at them.
+ * Without that variable the test is skipped: nothing is written to disk.
+ */
+const OUT = process.env.CODESIGN_SAMPLE_OUT;
 
 let browser: Browser | undefined;
 beforeAll(async () => {
@@ -22,11 +25,11 @@ afterAll(async () => {
   await closeBrowser(browser);
 });
 
-describe('sample exports', () => {
+describe.skipIf(!OUT)('sample exports', () => {
   for (const sample of SAMPLES) {
     it(`${sample.id}: writes PNG, JPEG, PDF, HTML, ZIP and PowerPoint, and opens the ZIP again`, async () => {
       const { design } = buildSample(sample);
-      const dir = path.join(OUT, sample.id, 'exports');
+      const dir = path.join(OUT!, sample.id, 'exports');
       await mkdir(dir, { recursive: true });
       const ids = design.boards.map((b) => b.id);
       for (const id of ids) {

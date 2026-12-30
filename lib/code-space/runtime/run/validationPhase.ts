@@ -5,6 +5,7 @@ import { keepProposals, proposalsToRevert, wasOnlyProposed } from '../keepPropos
 import { isTestPath } from '../completionEvidence';
 import { planBuildList } from '../buildList';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { reportUndeliveredSteerBeforeEnd } from '../steerQueue';
 import { type TerminalCommand } from '../terminalPolicy';
@@ -875,6 +876,14 @@ export async function revertPendingChanges(
         // would otherwise give the file the default one and drop an executable bit (QA2 F7).
         const mode = await fs.stat(absolute).then((info) => info.mode & 0o777, () => undefined);
         await writeFileAtomic(absolute, file.beforeContent, mode);
+      } else if (file.sha256) {
+        // A made file: removed only while its bytes are the ones the agent wrote. A file the person changed stays.
+        const now = await fs.readFile(absolute).catch(() => null);
+        if (now && createHash('sha256').update(now).digest('hex') !== file.sha256) {
+          await emitRuntime('file.revert.failed', { path: file.path, message: 'changed since it was made, so it was left as it is' });
+          continue;
+        }
+        await fs.rm(absolute, { force: true });
       } else {
         await fs.rm(absolute, { force: true });
       }

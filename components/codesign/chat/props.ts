@@ -12,6 +12,8 @@ export interface ChatScope {
   selectedId?: string;
   /** The design version the person last saw. Hand changes after it are told to the agent. */
   lastSeenRevision?: number;
+  /** The kind the person chose when the design was started, in words, such as "Web page" or "App screens". */
+  kind?: string;
 }
 
 export interface ChatPanelProps {

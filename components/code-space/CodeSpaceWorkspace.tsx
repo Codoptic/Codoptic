@@ -75,6 +75,7 @@ import { KeybindingsDialog } from './CommandDialogs';
 import { useShortcutSheet } from './useShortcutSheet';
 import { matchesShortcut } from '@/lib/code-space/client/shortcuts';
 import { browserStore, folderName } from '@/lib/code-space/client/recentFolders';
+import { takePendingRequest } from '@/lib/code-space/client/pendingRequest';
 import { lastConversationOf, rememberConversation } from '@/lib/code-space/client/lastConversation';
 import { projectIdForRoot } from '@/lib/code-space/core';
 import { DetailsPane } from './DetailsPane';
@@ -267,6 +268,18 @@ export function CodeSpaceWorkspace() {
     setError,
   });
   const folderBrowser = useFolderBrowser({ localPath, openLocalProject: projectActions.openLocalProject, request, setError });
+  // A request handed over from Codesign: open its project, then put the words in the message box. They are not sent.
+  const [handedOver, setHandedOver] = useState<{ path: string; request: string } | null>(null);
+  useEffect(() => {
+    const pending = takePendingRequest(browserStore(), Date.now());
+    if (pending) setHandedOver({ path: pending.projectPath, request: pending.request });
+  }, []);
+  useEffect(() => {
+    if (!handedOver) return;
+    void folderBrowser.openRecent(handedOver.path);
+    // Opens the project once per hand-off; the folder browser is stable for this screen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handedOver]);
   // The start screen's recent folders, each with the conversation it was left on.
   const startFolders = folderBrowser.recent.map((folder) => {
     const id = lastConversationOf(projectIdForRoot(folder.path), sessions, browserStore());
@@ -996,6 +1009,20 @@ export function CodeSpaceWorkspace() {
     setActiveSessionId(session.id);
     setDrawerOpen(false);
   };
+  // Once the handed-over project is open, its conversation starts and the request goes into the message box, unsent.
+  useEffect(() => {
+    if (!handedOver || !activeProject || activeProject.rootPath !== handedOver.path) return;
+    if (activeSession?.projectId === activeProject.id) {
+      setPromptDraft(handedOver.request);
+      setPromptDraftSession(activeSession.id);
+      setPromptDraftVersion((version) => version + 1);
+      setHandedOver(null);
+    } else {
+      newConversation(activeProject.id);
+    }
+    // newConversation only reads the project it is given; the effect follows the project and its conversation.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handedOver, activeProject, activeSession]);
   /** The files on disk changed underneath the page: list the folders again and read the open files again. */
   const afterBranchSwitch = async () => {
     if (!activeProject) return;

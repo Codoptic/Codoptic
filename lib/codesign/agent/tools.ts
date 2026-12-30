@@ -6,6 +6,13 @@
  */
 import type { Board, BoardBoxes, BoardKind, ChangeRequest, ChangeResult, Design, DesignElement, DesignNode, DesignOp, Token } from '../types';
 import { checkDesign } from '../checks';
+import { markerIn } from '../checks/content';
+import { fixPictures } from './pictures-fix';
+import { applyDefaults } from './defaults';
+import { LAYOUT_TOOL_SPECS, fillBoardTool, planDesignTool, switchLayoutTool } from './layout-tools';
+import type { DesignPlan } from './plan';
+import type { Overflow } from '../layouts/fill';
+import type { FillOk } from '../layouts/types';
 
 /** What the core provides. The route wires the real one; tests pass a fake. */
 export interface ToolPort {
@@ -16,14 +23,22 @@ export interface ToolPort {
   /** One element as compact HTML, or undefined when it is not on the board. */
   elementHtml(design: Design, boardId: string, elementId: string): string | undefined;
   parseBoardHtml(html: string): ParsedHtml;
+  /** Keeps a model page's own look by resolving its styles at the board's size. Optional: a port without it keeps the markup as it is. */
+  resolvePage?(html: string, size: { w: number; h: number }): Promise<{ html: string; notes: string[] }>;
   parseFragment(html: string): { ok: true; element: DesignElement; dropped?: Dropped[] } | { ok: false; error: string };
   /** The measured boxes of a board, when a preview has drawn it. */
   measure(design: Design, boardId: string): BoardBoxes | undefined | Promise<BoardBoxes | undefined>;
   newId(): string;
   /** Makes a picture through image_gen when it is installed; otherwise absent. */
-  makePicture?(prompt: string): Promise<{ assetId: string } | { error: string }>;
+  makePicture?(prompt: string, confirm?: string): Promise<{ assetId: string } | { error: string } | { offer: { jobId: string; price: string; model: string } }>;
   /** Stages a hand-off package for Code from the design as it is now. Starts nothing and writes into no project. */
   handoff?(boardIds: string[] | undefined): Promise<{ stamp: string; files: string[] } | { error: string }>;
+  /** Draws a filled layout board in the browser and returns the words that overflow. Without it, boards are not measured. */
+  measureFilled?(filled: FillOk): Promise<Overflow[]>;
+  /** Builds a checked plan: its boards are filled side by side and shown as each is ready. Returns one summary line per board. */
+  buildPlan?(plan: DesignPlan): Promise<string>;
+  /** Saves what has been applied so far, so a board shows on the canvas as soon as it is ready. */
+  publish?(): Promise<void>;
 }
 
 /** What the HTML reader kept, and what it left out (scripts, event handlers and the like), so the reply can say so. */
@@ -50,7 +65,7 @@ const BOARD_KINDS: BoardKind[] = ['screen', 'slide', 'document', 'poster', 'soci
 const TOKEN_KINDS: Record<string, Token['kind']> = { colour: 'colour', color: 'colour', space: 'space', radius: 'radius', font: 'font', size: 'size', shadow: 'shadow' };
 const MAX_CHANGES = 50;
 
-export const TOOL_SPECS: ToolSpec[] = [
+const BASE_TOOL_SPECS: ToolSpec[] = [
   { name: 'read_outline', description: 'List the boards in the design: id, name, kind, size. Call this first.', input: { type: 'object', properties: {} } },
   { name: 'read_board', description: 'Read one board as compact HTML with an id on every element.', input: { type: 'object', properties: { board: { type: 'string' } }, required: ['board'] } },
   {
@@ -93,11 +108,14 @@ export const TOOL_SPECS: ToolSpec[] = [
   {
     name: 'place_picture',
     description: 'Put a picture into an element: an existing asset id, or a prompt to make one.',
-    input: { type: 'object', properties: { board: { type: 'string' }, id: { type: 'string' }, asset: { type: 'string' }, prompt: { type: 'string' }, alt: { type: 'string' } }, required: ['board', 'id'] },
+    input: { type: 'object', properties: { board: { type: 'string' }, id: { type: 'string' }, asset: { type: 'string' }, prompt: { type: 'string' }, alt: { type: 'string' }, confirm: { type: 'string', description: 'The job id from a paid offer, once the person has said yes.' } }, required: ['board', 'id'] },
   },
   { name: 'check_board', description: 'Check one board for faults (cut-off words, overlaps, low contrast, small type, dead links) and advice.', input: { type: 'object', properties: { board: { type: 'string' } }, required: ['board'] } },
   { name: 'hand_off_to_code', description: 'Stage a hand-off for the coding agent: the boards as HTML, tokens.css, pictures and a brief. It starts no run and writes into no project; the person sends it from the Hand off button.', input: { type: 'object', properties: { boards: { type: 'array', items: { type: 'string' } } } } },
 ];
+
+/** Every tool the agent may call: the layout tools first, then the HTML tools kept for the cases no layout fits. */
+export const TOOL_SPECS: ToolSpec[] = [...LAYOUT_TOOL_SPECS, ...BASE_TOOL_SPECS];
 
 /** Runs one tool by name. Unknown names and bad arguments come back as readable errors, never exceptions. */
 export async function runTool(name: string, input: Record<string, unknown>, port: ToolPort): Promise<ToolOutput> {
@@ -111,6 +129,9 @@ export async function runTool(name: string, input: Record<string, unknown>, port
       case 'place_picture': return placePicture(input, port);
       case 'check_board': return checkBoard(input, port);
       case 'hand_off_to_code': return handOff(input, port);
+      case 'plan_design': return planDesignTool(input, port);
+      case 'fill_board': return fillBoardTool(input, port);
+      case 'switch_layout': return switchLayoutTool(input, port);
       default: return { text: `There is no tool called ${name}. The tools are: ${TOOL_SPECS.map((t) => t.name).join(', ')}.`, isError: true };
     }
   } catch (err) {
@@ -136,7 +157,7 @@ function readBoard(input: Record<string, unknown>, port: ToolPort): ToolOutput {
 
 // --- writing ------------------------------------------------------------
 
-function writeBoard(input: Record<string, unknown>, port: ToolPort): ToolOutput {
+async function writeBoard(input: Record<string, unknown>, port: ToolPort): Promise<ToolOutput> {
   const d = port.read();
   const name = text(input.name).trim() || 'Untitled';
   const kind = text(input.kind) as BoardKind;
@@ -144,13 +165,20 @@ function writeBoard(input: Record<string, unknown>, port: ToolPort): ToolOutput 
   const w = Number(input.width);
   const h = Number(input.height);
   if (!(w > 0 && h > 0 && w <= 10000 && h <= 10000)) return { text: 'The width and height must be numbers between 1 and 10000. Write the board again with real sizes.', isError: true };
-  const parsed = port.parseBoardHtml(text(input.html));
+  const raw = text(input.html);
+  const marker = markerIn(raw);
+  if (marker) return { text: `The board has "${marker}" in it. Boards never carry brackets, template tags or placeholder words. Leave out the element that needs that fact, or write plain sample words and set data-sample on the element. Write the board again.`, isError: true };
+  // The page's own look is kept: its styles are resolved at the board's size before the board is read.
+  const resolved = port.resolvePage ? await port.resolvePage(raw, { w, h }) : { html: raw, notes: [] as string[] };
+  const parsed = port.parseBoardHtml(resolved.html);
   if (!parsed.ok) return { text: `The HTML could not be read: ${parsed.error}. Write the board again as plain HTML with elements, and no scripts.`, isError: true };
+  const pictureNotes = [...fixPictures(parsed.root, d.assets), ...applyDefaults(parsed.root, d.tokens)];
   const x = d.boards.reduce((right, b) => Math.max(right, b.x + b.w), 0) + (d.boards.length ? 80 : 0);
   const board: Board = { id: port.newId(), name, page: d.pages[0]?.id ?? 'p1', kind, x, y: 0, w, h, root: parsed.root };
   const res = port.apply(request(d, [{ op: 'board.add', board }], `Added ${name}`, port));
   if (!res.ok) return refused(res, board.id, 'The board was not added');
-  return { text: `Added ${board.id} "${name}" as ${kind} ${w}×${h}.${leftOut(parsed.dropped)} Check it with check_board before you finish.` };
+  const notes = [...resolved.notes.slice(0, 3), ...pictureNotes].map((n) => ` ${n}`).join('');
+  return { text: `Added ${board.id} "${name}" as ${kind} ${w}×${h}.${leftOut(parsed.dropped)}${notes} Check it with check_board before you finish.` };
 }
 
 // --- changing -----------------------------------------------------------
@@ -162,6 +190,8 @@ function changeElements(input: Record<string, unknown>, port: ToolPort): ToolOut
   if (!board) return notFoundBoard(d, boardRef);
   const changes = Array.isArray(input.changes) ? (input.changes as Array<Record<string, unknown>>) : [];
   if (changes.length === 0) return { text: 'No changes were given. Send a list with an id and what to change on it.', isError: true };
+  const stray = changes.map((c) => markerIn(text(c.text))).find((m) => m);
+  if (stray) return { text: `A change has "${stray}" in its words. Boards never carry brackets, template tags or placeholder words. Use the real words, or plain sample words and set data-sample. Send the change again.`, isError: true };
   if (changes.length > MAX_CHANGES) return { text: `Send at most ${MAX_CHANGES} changes at a time; send the rest in another call.`, isError: true };
 
   const ops: DesignOp[] = [];
@@ -254,7 +284,11 @@ async function placePicture(input: Record<string, unknown>, port: ToolPort): Pro
     if (!d.assets[assetId]) return { text: `No picture ${assetId} is in the design. Use an id from the assets, or give a prompt to make one.`, isError: true };
   } else if (text(input.prompt).trim()) {
     if (!port.makePicture) return { text: 'Making pictures is not available right now. Leave the place empty and say so in your reply.', isError: true };
-    const made = await port.makePicture(text(input.prompt));
+    const confirm = clean(text(input.confirm));
+    const made = await port.makePicture(text(input.prompt), confirm || undefined);
+    if ('offer' in made) {
+      return { text: `That picture uses ${made.offer.model}, a paid model: ${made.offer.price}. Nothing was made or charged yet. Tell the person the price and ask if they say yes. If they say yes, call place_picture again with the same board, element and prompt, and confirm "${made.offer.jobId}". Do not place anything else meanwhile.` };
+    }
     if ('error' in made) return { text: `The picture was not made: ${made.error}. Leave the place empty and say so in your reply.`, isError: true };
     assetId = made.assetId;
   } else {

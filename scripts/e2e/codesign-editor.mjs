@@ -186,12 +186,14 @@ if (handle) {
 
 // The side panel: open it, run the checks, import a small CSS sheet and see what it found.
 await page.getByRole('button', { name: 'Show the panel' }).click();
-await page.getByRole('tab', { name: 'Checks' }).click();
+await page.getByRole('button', { name: 'More panels' }).click();
+await page.getByRole('menuitem', { name: 'Checks' }).click();
 await page.getByRole('button', { name: 'Check design' }).click();
 await page.waitForTimeout(800);
 const checksText = await page.getByRole('status').first().textContent();
 check('checks: the panel runs the checks and says what it found', /fault|No faults|advice/.test(checksText ?? ''), checksText ?? '');
-await page.getByRole('tab', { name: 'Import' }).click();
+await page.getByRole('button', { name: 'More panels' }).click();
+await page.getByRole('menuitem', { name: 'Import' }).click();
 await page.getByLabel('Paste the design system text').fill(':root { --brand: #1d4ed8; --gap: 12px; }');
 await page.waitForTimeout(400);
 check('import: CSS is read and its colours listed before applying', (await page.getByText(/Found \d+ value/).count()) === 1);
