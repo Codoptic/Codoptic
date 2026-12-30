@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { AppWindow, Bell, Bot, ChevronDown, Coffee, Gauge, HeartPulse, Info, KeyRound, Laptop, Mic, type LucideIcon, Search, Smartphone } from 'lucide-react';
+import { AppWindow, Bell, Bot, ChevronDown, Coffee, Gauge, HeartPulse, Image as ImageIcon, Info, KeyRound, Laptop, Mic, type LucideIcon, Search, Smartphone } from 'lucide-react';
 import { AlertSettingsPage } from '@/components/alerts/AlertSettingsPage';
 import { HealthPanel } from '@/components/health/HealthPanel';
 import { AgentsSettings } from './AgentsSettings';
@@ -12,14 +12,16 @@ import { MacControlSettings } from './MacControlSettings';
 import { ModelsSettings } from './ModelsSettings';
 import { PhoneSettings } from './PhoneSettings';
 import { SpeechSettings } from './SpeechSettings';
+import { PicturesSettings } from './PicturesSettings';
 import { SearchSettings } from './SearchSettings';
 
-export const SETTINGS_SECTIONS = ['models', 'speech', 'search', 'browsers', 'mac', 'awake', 'agents', 'phone', 'alerts', 'budgets', 'health', 'about'] as const;
+export const SETTINGS_SECTIONS = ['models', 'speech', 'pictures', 'search', 'browsers', 'mac', 'awake', 'agents', 'phone', 'alerts', 'budgets', 'health', 'about'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 const LABELS: Record<SettingsSection, { label: string; hint: string; icon: LucideIcon }> = {
   models: { label: 'Models and keys', hint: '', icon: KeyRound },
   speech: { label: 'Speech', hint: '', icon: Mic },
+  pictures: { label: 'Pictures', hint: '', icon: ImageIcon },
   search: { label: 'Search', hint: '', icon: Search },
   browsers: { label: 'Browsers', hint: '', icon: AppWindow },
   mac: { label: 'Mac apps', hint: '', icon: Laptop },
@@ -119,6 +121,7 @@ export function SettingsPage() {
             </div>
             {section === 'models' && <ModelsSettings />}
             {section === 'speech' && <SpeechSettings />}
+            {section === 'pictures' && <PicturesSettings />}
             {section === 'search' && <SearchSettings />}
             {section === 'browsers' && <BrowsersSettings />}
             {section === 'mac' && <MacControlSettings />}

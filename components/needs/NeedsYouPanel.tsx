@@ -82,6 +82,23 @@ export function NeedsYouPanel({ onClose }: { onClose: () => void }) {
     setProblem(COULD_NOT_SEND);
   };
 
+  // The same yes as the Issues tab, in place: the server checks the run is ready (or the break is still there) before it acts.
+  const chooseDelivery = async (item: NeedItem, choice: 'review' | 'draft' | 'fix') => {
+    const answers = item.answers;
+    if (!answers) return;
+    const res = await fetch('/api/needs-you/delivery', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectRoot: answers.projectRoot, key: answers.key, choice }),
+    }).catch(() => null);
+    if (res?.ok) return leave(item, choice === 'fix' ? 'Fix started.' : choice === 'draft' ? 'Opened as a draft.' : 'Opened for review.');
+    if (res?.status === 409) {
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      leave(item, body?.error ?? GONE);
+      await load();
+      return;
+    }
+    setProblem(COULD_NOT_SEND);
+  };
+
   const dismissItem = async (item: NeedItem) => {
     const res = await fetch('/api/needs-you/dismiss', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: item.id }) }).catch(() => null);
     if (res?.ok) return leave(item, 'Dismissed.');
@@ -115,6 +132,11 @@ export function NeedsYouPanel({ onClose }: { onClose: () => void }) {
                   <p className="break-words text-[15px] leading-6 text-ink-100">{item.what}</p>
                   <p className="text-[13px] leading-5 text-ink-400">{sinceLine(group, item.since, now)}</p>
                   <div className="mt-2 flex items-center gap-1">
+                    {item.answers?.choices.map((choice) => (
+                      <Button key={choice} tone="go" filled={choice !== 'draft'} onClick={() => void chooseDelivery(item, choice)}>
+                        {choice === 'review' ? 'Open for review' : choice === 'draft' ? 'Open as draft' : 'Start a fix'}
+                      </Button>
+                    ))}
                     {item.decide && <>
                       <IconButton icon={Check} label="Approve once" tip="Approve once" tone="go" filled onClick={() => void answer(item, 'approve')} />
                       <IconButton icon={X} label="Decline" tip="Decline" onClick={() => void answer(item, 'decline')} />

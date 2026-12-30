@@ -11,6 +11,7 @@ import { appendEntry, attachChoices, inTurn, listTics, newId, purgeEndedPrivate,
 import { keptThread } from './conversations';
 import { settleText, stepEnd, stepStart } from './live';
 import type { TicTool, ToolAction, ToolContext, ToolOutcome } from './tool';
+import { deliverFiles } from './deliverFiles';
 import type { Approval, AuditRow, Entry, TicState, ToolCall, Via, Choices } from './types';
 import { writeAudit } from './audit';
 import { readSettings } from './settings';
@@ -164,6 +165,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     if (step === MAX_STEPS - 1) wordsOnly = true;
     signal?.throwIfAborted();
     const thread = await readThread(ticId);
+    // Messages added after this read are taken in at the next step (see the end of a step below).
+    const readLen = thread.length;
     const talk = segment(thread);
     const window = recent(talk);
     const facts = factsOf(talk);
@@ -205,6 +208,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     if (!turn.toolCalls.length) {
       // A reply with no words gets one more step that may only speak.
       if (personStarted && !wordsOnly && !turn.text.trim()) { wordsOnly = true; continue; }
+      // A message the person added while this step ran is answered before the turn ends.
+      if (personStarted && step < MAX_STEPS - 2 && (await readThread(ticId)).slice(readLen).some((entry) => entry.role === 'you')) continue;
       return personStarted ? endWords(ticId, last, askedYes, signal) : last;
     }
     let waiting = false;
@@ -243,6 +248,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
           last = { ...stepEntry, choices };
         } else if (choices) held = choices;
         await reply(outcome);
+        // Files go to the channel the request came from; the app shows them in the chat itself.
+        if (outcome.files?.length) await deliverFiles(ticId, via, outcome.files).catch(() => undefined);
       }
     }
     // A question with its choices is complete: another reply would only say it twice.
@@ -348,7 +355,10 @@ export function answerApproval(ticId: string, approvalId: string, yes: boolean, 
       text: `The person approved: ${approval.preview}\n${outcome.failed ? 'It failed' : 'Result'}: ${outcome.text}`,
       shown: `${outcome.failed ? 'Approved, but it failed' : 'Approved and done'}: ${approval.preview}`,
       ...('private' in outcome && outcome.private ? { private: true } : {}), ...('untrusted' in outcome && outcome.untrusted ? { untrusted: true } : {}),
+      ...(outcome.files?.length ? { files: outcome.files } : {}),
     });
+    // Files from an approved result go to the channel too, as files from a tool that needed no yes do.
+    if (!outcome.failed && outcome.files?.length) await deliverFiles(ticId, opts.via, outcome.files).catch(() => undefined);
     return { ok: true, reply: await work(ticId, opts.via, deps, signal) };
   });
 }

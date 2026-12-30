@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ToolCall } from '@/lib/agent/providers';
 import { resetKeyPools } from '@/lib/agent/providers/keyPool';
-import { IMAGE_MODELS } from '@/lib/agent/freerouter/client';
+import { IMAGE_GEN_MODEL_IDS } from '../imageGenTool';
 import type { CodeAgentContext, ToolExecutionResult } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
@@ -159,7 +159,7 @@ describe('FreeRouter tool specs', () => {
       'semantic_search',
       'analyze_image',
       'ocr_document',
-      'generate_image',
+      'image_gen',
       'decide',
       'research_followup',
       'research_report',
@@ -175,14 +175,14 @@ describe('FreeRouter tool specs', () => {
     }
   });
 
-  it('marks generate_image as the only mutating tool', () => {
-    expect([...FREE_ROUTER_READ_TOOL_NAMES].sort()).toEqual([...FREE_ROUTER_TOOL_NAMES].filter((n) => n !== 'generate_image').sort());
+  it('marks image_gen as the only mutating tool', () => {
+    expect([...FREE_ROUTER_READ_TOOL_NAMES].sort()).toEqual([...FREE_ROUTER_TOOL_NAMES].filter((n) => n !== 'image_gen').sort());
   });
 
-  it('constrains generate_image models and web_search providers by enum', () => {
-    const gen = FREE_ROUTER_TOOL_SPECS.find((s) => s.name === 'generate_image')!;
+  it('constrains image_gen models and web_search providers by enum', () => {
+    const gen = FREE_ROUTER_TOOL_SPECS.find((s) => s.name === 'image_gen')!;
     const genProps = gen.inputSchema.properties as Record<string, { enum?: string[] }>;
-    expect(genProps.model?.enum).toEqual([...IMAGE_MODELS]);
+    expect(genProps.model?.enum).toEqual([...IMAGE_GEN_MODEL_IDS]);
     const web = FREE_ROUTER_TOOL_SPECS.find((s) => s.name === 'web_search')!;
     const webProps = web.inputSchema.properties as Record<string, { enum?: string[] }>;
     expect(webProps.provider?.enum).toEqual(['exa', 'tavily', 'brave', 'firecrawl']);
@@ -202,7 +202,7 @@ describe('executeFreeRouterTool configuration gate', () => {
     expect(quick.content).toBe('deep_research needs FreeRouter. Set FREE_ROUTER_API_KEY in .env.local.');
   });
 
-  it.each(['web_search', 'fetch_url', 'deep_research', 'analyze_image', 'ocr_document', 'generate_image', 'decide'])(
+  it.each(['web_search', 'fetch_url', 'deep_research', 'analyze_image', 'ocr_document', 'decide'])(
     '%s refuses without a FreeRouter key and makes no request',
     async (name) => {
       delete process.env.FREE_ROUTER_API_KEY;
@@ -665,16 +665,19 @@ describe('ocr_document', () => {
   });
 });
 
-/* ------------------------------------------------------------------ generate_image */
+/* ------------------------------------------------------------------ image_gen */
 
-describe('generate_image', () => {
-  const b64 = Buffer.from('jpegbytes').toString('base64');
+/** A minimal JPEG: the start-of-image marker, a header and the end marker. Its type is read from these bytes. */
+const JPEG = Buffer.from('ffd8ffe000104a46494600010100000100010000ffd9', 'hex');
+
+describe('image_gen', () => {
+  const b64 = JPEG.toString('base64');
 
   it('validates prompt, extension and workspace containment', async () => {
     const fetchMock = stubFetch(() => json({}));
-    expect((await run('generate_image', { prompt: '', path: 'a.jpg' })).content).toBe('generate_image requires "prompt" and "path".');
-    expect((await run('generate_image', { prompt: 'x', path: 'art/hero.png' })).content).toBe('generate_image writes JPEG; use a .jpg or .jpeg path.');
-    expect((await run('generate_image', { prompt: 'x', path: '../escape.jpg' })).content).toBe('generate_image path escapes the workspace: ../escape.jpg');
+    expect((await run('image_gen', { prompt: '', path: 'a.jpg' })).content).toBe('image_gen requires "prompt" and "path".');
+    expect((await run('image_gen', { prompt: 'x', path: 'notes.txt' })).content).toBe('image_gen writes PNG, JPEG or WebP; use a .png, .jpg, .jpeg or .webp path.');
+    expect((await run('image_gen', { prompt: 'x', path: '../escape.jpg' })).content).toBe('image_gen path escapes the workspace: ../escape.jpg');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -682,45 +685,108 @@ describe('generate_image', () => {
     const fetchMock = stubFetch(() => json({}));
     const blocked: ToolExecutionResult = { content: 'Blocked by edit approval', isError: true, recoverable: true };
     const host = makeHost(blocked);
-    const result = await run('generate_image', { prompt: 'x', path: 'hero.jpg' }, host);
+    const result = await run('image_gen', { prompt: 'x', path: 'hero.jpg' }, host);
     expect(result).toBe(blocked);
-    expect(host.gate).toHaveBeenCalledWith(expect.objectContaining({ name: 'generate_image' }), expect.anything(), 'generate_image');
+    expect(host.gate).toHaveBeenCalledWith(expect.objectContaining({ name: 'image_gen' }), expect.anything(), 'image_gen');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('generates with the default model, writes the JPEG and emits file.created', async () => {
+  it('generates with the default model, writes the picture and emits file.created', async () => {
     const fetchMock = stubFetch(() => json({ data: [{ b64_json: b64 }] }));
-    const result = await run('generate_image', { prompt: 'a hero', path: 'public/img/hero.jpg' });
+    const result = await run('image_gen', { prompt: 'a hero', path: 'public/img/hero.jpg' });
     expect(bodyOf(fetchMock)).toEqual({ model: 'cloudflare/flux-1-schnell', prompt: 'a hero', steps: 4 });
-    expect(await readFile(path.join(root, 'public/img/hero.jpg'), 'utf8')).toBe('jpegbytes');
-    expect(result).toEqual({ content: 'Saved 9 byte JPEG to public/img/hero.jpg (cloudflare/flux-1-schnell).' });
-    expect(runtimeEvents).toEqual([['file.created', { path: 'public/img/hero.jpg', bytes: 9, generatedBy: 'cloudflare/flux-1-schnell' }]]);
+    expect(await readFile(path.join(root, 'public/img/hero.jpg'))).toEqual(JPEG);
+    expect(result).toEqual({ content: 'Saved public/img/hero.jpg (cloudflare/flux-1-schnell).' });
+    expect(runtimeEvents).toEqual([['file.created', expect.objectContaining({ path: 'public/img/hero.jpg', bytes: JPEG.length, generatedBy: 'cloudflare/flux-1-schnell' })]]);
   });
 
-  it('passes a valid size for FLUX.2 models and ignores unknown models', async () => {
+  it('still accepts the old name generate_image', async () => {
+    stubFetch(() => json({ data: [{ b64_json: b64 }] }));
+    const result = await run('generate_image', { prompt: 'a hero', path: 'old.jpg' });
+    expect(result.content).toBe('Saved old.jpg (cloudflare/flux-1-schnell).');
+  });
+
+  it('passes a valid size for FLUX.2 models and falls back to the default for unknown models', async () => {
     const fetchMock = stubFetch(() => json({ data: [{ b64_json: b64 }] }));
-    await run('generate_image', { prompt: 'a', path: 'x.jpeg', model: 'cloudflare/flux-2-dev', size: '1024x768' });
+    await run('image_gen', { prompt: 'a', path: 'x.jpeg', model: 'cloudflare/flux-2-dev', size: '1024x768' });
     expect(bodyOf(fetchMock, 0)).toEqual({ model: 'cloudflare/flux-2-dev', prompt: 'a', size: '1024x768' });
-    await run('generate_image', { prompt: 'b', path: 'y.jpg', model: 'evil/model', size: '1024' });
+    await run('image_gen', { prompt: 'b', path: 'y.jpg', model: 'evil/model', size: '1024' });
     expect(bodyOf(fetchMock, 1)).toEqual({ model: 'cloudflare/flux-1-schnell', prompt: 'b', steps: 4 });
   });
 
   it('fails when the response carries no image', async () => {
     stubFetch(() => json({ data: [] }));
-    const result = await run('generate_image', { prompt: 'a', path: 'none.jpg' });
-    expect(result).toMatchObject({ isError: true, recoverable: true, content: 'generate_image failed: Image generation returned no image.' });
+    const result = await run('image_gen', { prompt: 'a', path: 'none.jpg' });
+    expect(result).toMatchObject({ isError: true, recoverable: true, content: 'image_gen failed: Image generation returned no image.' });
     await expect(readFile(path.join(root, 'none.jpg'))).rejects.toThrow();
   });
 
-  // Suspected bug: freeRouterTools.ts runGenerateImage. Only the parent directory is resolved with
-  // resolveWorkspacePath; fs.writeFile then follows a leaf symlink that points outside the workspace.
-  // Expected: the write is refused. Actual: the outside file is overwritten.
+  it('refuses a picture whose bytes are not a picture, and writes nothing', async () => {
+    stubFetch(() => json({ data: [{ b64_json: Buffer.from('jpegbytes').toString('base64') }] }));
+    const result = await run('image_gen', { prompt: 'a', path: 'fake.jpg' });
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain('not a PNG, JPEG or WebP');
+    await expect(readFile(path.join(root, 'fake.jpg'))).rejects.toThrow();
+  });
+
+  it('refuses a provider HTML page that arrives with status 200, and writes nothing', async () => {
+    stubFetch(() => new Response('<html><body>Maintenance</body></html>', { status: 200, headers: { 'content-type': 'text/html' } }));
+    const result = await run('image_gen', { prompt: 'a', path: 'html.jpg' });
+    expect(result.isError).toBe(true);
+    await expect(readFile(path.join(root, 'html.jpg'))).rejects.toThrow();
+  });
+
+  it('refuses a sexual picture of a named real person before any provider is called', async () => {
+    const fetchMock = stubFetch(() => json({}));
+    const result = await run('image_gen', { prompt: 'a nude photo of Jane Smith', path: 'x.jpg' });
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain('Codoptic will not make sexual pictures of a real, named person.');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('asks every time before a paid picture is sent, showing the model and the cost', async () => {
+    const fetchMock = stubFetch(() => json({ data: [{ b64_json: b64 }] }));
+    process.env.OPENAI_API_KEY = 'test-openai-key';
+    try {
+      const host = makeHost({ content: 'Blocked by the person', isError: true, recoverable: true });
+      const result = await run('image_gen', { prompt: 'a red fox', path: 'fox.png', model: 'openai/gpt-image-2.6-flare' }, host);
+      expect(result.content).toBe('Blocked by the person');
+      expect(host.gate).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'image_gen' }),
+        expect.anything(),
+        'image_gen',
+        expect.stringContaining('gpt-image-2.6-flare'),
+        { everyTime: true },
+      );
+      expect(String(host.gate.mock.calls[0]![3])).toContain('price not known');
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      delete process.env.OPENAI_API_KEY;
+    }
+  });
+
+  it('sends the paid picture only after the person approves it', async () => {
+    const fetchMock = stubFetch(() => json({ data: [{ b64_json: b64 }] }));
+    process.env.OPENAI_API_KEY = 'test-openai-key';
+    try {
+      const host = makeHost(null);
+      const result = await run('image_gen', { prompt: 'a red fox', path: 'fox.png', model: 'openai/gpt-image-2.6-flare' }, host);
+      expect(result.isError).toBeUndefined();
+      expect(result.content).toContain('Saved fox.jpg');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(String(fetchMock.mock.calls[0]![0])).toContain('api.openai.com');
+    } finally {
+      delete process.env.OPENAI_API_KEY;
+    }
+  });
+
+  // Suspected bug: a leaf symlink pointing outside the workspace must not be written through.
   it('refuses to overwrite a file outside the workspace via a leaf symlink', async () => {
     const victim = path.join(outside, 'victim.txt');
     await writeFile(victim, 'original');
     await symlink(victim, path.join(root, 'link.jpg'));
     stubFetch(() => json({ data: [{ b64_json: b64 }] }));
-    const result = await run('generate_image', { prompt: 'a', path: 'link.jpg' });
+    const result = await run('image_gen', { prompt: 'a', path: 'link.jpg' });
     expect(result.isError).toBe(true);
     expect(await readFile(victim, 'utf8')).toBe('original');
   });

@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   codeIn, saveSlackTokens, sendSlackToOwner, slackStatus, startSlack, startSlackPairing, testSlack, type SlackDeps, type SocketLike,
 } from '../channels/slack';
+import { settleOpen } from '../openMessages';
+import { endTurn, startTurn } from '../live';
 import { readSettings, saveSettings } from '../settings';
 import { updateState } from '../store';
 import type { Approval, Entry } from '../types';
@@ -38,6 +40,8 @@ beforeEach(async () => {
 afterEach(async () => {
   stops.forEach((stop) => stop());
   stops = [];
+  // Replies still being made write their last lines before the folder is taken away.
+  await settleOpen();
   await server.close();
   if (previousStateDir === undefined) delete process.env.CODOPTIC_STATE_DIR;
   else process.env.CODOPTIC_STATE_DIR = previousStateDir;
@@ -623,11 +627,15 @@ describe('replies and events that go wrong', () => {
     await pairOwner();
     const first = messageEvent({ text: 'remind me' });
     await mkdir(ticFolder(TIC), { recursive: true });
-    await writeFile(path.join(ticFolder(TIC), 'slack-seen.json'), JSON.stringify({ keys: [first.payload.event_id], open: first.payload.event_id }));
+    await writeFile(path.join(ticFolder(TIC), 'slack-seen.json'), JSON.stringify({ keys: [first.payload.event_id] }));
+    // Open when the last process ended: the shared open list holds it (openMessages.ts).
+    await writeFile(path.join(ticFolder(TIC), 'open-messages.json'), JSON.stringify({ open: [{ key: `sl:${first.payload.event_id}`, channel: 'slack', target: DM, at: 1 }] }));
     connect(deps);
+    // Said as soon as Slack is connected: the person need not write again to learn of it.
+    await until(() => posted(DM).some((item) => item.text.includes('Tic restarted')));
     await until(() => server.connected);
     server.send(first);
-    await until(() => posted(DM).some((item) => item.text.includes('Tic restarted')));
+    await until(() => server.acks.includes(first.envelope_id));
     expect(asked).toHaveLength(0);
     expect(server.acks).toContain(first.envelope_id);
   });
@@ -898,5 +906,21 @@ describe('the manifest for a first direct message', () => {
     expect(manifest.features.app_home.messages_tab_enabled).toBe(true);
     expect(manifest.features.app_home.messages_tab_read_only_enabled).toBe(false);
     expect(manifest.oauth_config.scopes.bot).toContain('files:write');
+  });
+});
+
+describe('stop and change of direction on Slack', () => {
+  it('reads a stop while Tic is working, answers it at once, and does not wait for the reply in progress', async () => {
+    const { deps } = makeDeps({ ask: (async () => new Promise<Entry | null>(() => undefined)) as unknown as SlackDeps['ask'] });
+    await pairOwner();
+    connect(deps);
+    await until(() => server.connected);
+    const running = startTurn(TIC, 'mac');
+    try {
+      server.send(messageEvent({ text: 'stop' }));
+      await until(() => posted(DM).some((item) => item.text.startsWith('Stopped.')));
+    } finally {
+      endTurn(TIC, running, 'stopped');
+    }
   });
 });

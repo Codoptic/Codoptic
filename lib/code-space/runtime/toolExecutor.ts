@@ -247,7 +247,7 @@ export class ToolExecutor implements ToolHost {
 
   /** Permission gate + artifact store handed to the FreeRouter-backed tools. */
   readonly freeRouterHost: FreeRouterToolHost = {
-    gate: async (call, ctx, toolName) => {
+    gate: async (call, ctx, toolName, reason, options) => {
       const decision = this.decide(toolName, ctx.autonomy);
       if (decision.permission === 'blocked') {
         return {
@@ -258,7 +258,7 @@ export class ToolExecutor implements ToolHost {
         };
       }
       if (decision.permission === 'approval_required')
-        return (await this.parkApproval(call, ctx, toolName, decision.reason)) ?? null;
+        return (await this.parkApproval(call, ctx, toolName, reason ?? decision.reason, options ?? {})) ?? null;
       return null;
     },
     storeArtifact: async (ctx, kind, content, summary) => {
@@ -697,6 +697,8 @@ export class ToolExecutor implements ToolHost {
     reason: string,
     options: { everyTime?: boolean; site?: string; grant?: string; setup?: 'accessibility' | 'screen'; ownRule?: boolean; yours?: string } = {},
   ): Promise<ToolExecutionResult | null> {
+    // A check the harness runs by itself asks the person nothing: what would need approval is refused, and the agent may run it itself.
+    if (ctx.nothingAsked) return { content: `Not run: ${reason} needs the person's approval, and a check the harness runs by itself does not ask for it. Run it yourself if it is needed.`, isError: true, recoverable: true, refused: 'needs_approval' };
     // The one place every permission question passes. A rule the person wrote to be asked is theirs, and macOS's own switches are not ours to flip.
     if (!options.setup && !options.ownRule && !options.yours && neverAsks(ctx)) return null;
     const { approvalTimeoutMs, isApprovedForSession, parkToolCall, sessionApprovalKey, takeParkedToolCall, takeRejectionReason, waitForApproval } =
