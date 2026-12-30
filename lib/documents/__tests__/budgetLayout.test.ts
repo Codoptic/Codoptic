@@ -29,4 +29,24 @@ describe('budget workbook spacing', () => {
     expect(ws.getCell('A3').alignment?.indent ?? 0).toBeGreaterThanOrEqual(1);
     expect(ws.getCell('B3').alignment?.indent ?? 0).toBeGreaterThanOrEqual(1);
   }, 120_000);
+
+  it('prints a budget one page wide, repeats the header row, and gives a long title room for two lines', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'budget-print-'));
+    // Wide enough to print one page wide: a long item label and nine figure columns.
+    const wideTitle = 'Garden budget for the full build with spend and overspend across every line';
+    const wide = Array.from({ length: 9 }, (_, i) => ({ header: `Quarter ${i + 1}`, format: 'currency' as const }));
+    const long: DocumentModel = { ...budget, title: wideTitle, sheets: [{ name: 'Budget', title: wideTitle, columns: [{ header: 'Item' }, ...wide], rows: [['A line item with a long description that runs on', ...wide.map(() => 100)]], freezeHeader: true }] };
+    const r = await createDocument(long, dir, 'budget-print');
+    expect(r.ok).toBe(true);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile(r.path!);
+    const ws = wb.worksheets[0]!;
+    expect(ws.pageSetup.fitToPage).toBe(true);
+    expect(ws.pageSetup.fitToWidth).toBe(1);
+    expect(ws.pageSetup.fitToHeight).toBe(0);
+    expect(ws.pageSetup.printTitlesRow).toBe('2:2');
+    // A title of two lines needs about two rows of text, so the row is taller than a one-line title.
+    expect(ws.getRow(1).height ?? 0).toBeGreaterThanOrEqual(60);
+    expect(ws.getCell('A1').alignment?.wrapText).toBe(true);
+  }, 120_000);
 });

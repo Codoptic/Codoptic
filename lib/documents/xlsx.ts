@@ -62,17 +62,23 @@ function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme, offsets: M
     const titleRow = ws.getRow(1);
     titleRow.font = { name: theme.fonts.heading, bold: true, size: theme.scale.heading, color: { argb: 'FF' + hex(theme.colors.ink) } };
     // The title has its own height and sits in the middle of it, so it does not touch the header row below.
-    titleRow.height = 34;
-    titleRow.getCell(1).alignment = { vertical: 'middle' };
+    // A long title wraps onto a second line, so its row is taller; the header row repeats on every printed page.
+    // Bold title text is about one and a half to two times the width of the column's digits, so a title wraps to more lines
+    // than its character count suggests. The row is sized to the lines it will wrap onto, so no line is clipped.
+    const titleColumnWidth = Number(ws.getColumn(1).width) || 12;
+    const titleLines = Math.max(1, Math.ceil(sheet.title.length / Math.max(8, titleColumnWidth / 1.9)));
+    // The shaded-cells note sits under the title in the same cell, so it takes a line of the row too.
+    titleRow.height = Math.max(34, (titleLines + (tinted ? 1 : 0)) * 24 + 12);
+    titleRow.getCell(1).alignment = { vertical: 'middle', wrapText: true };
     if (tinted) {
       titleRow.getCell(1).value = { richText: [
         { text: sheet.title, font: { ...titleRow.font } },
         { text: `\n${SHADED_NOTE}`, font: { name: theme.fonts.body, italic: true, size: theme.scale.body - 2, color: { argb: 'FF' + hex(theme.colors.muted) } } },
       ] };
-      titleRow.getCell(1).alignment = { wrapText: true, vertical: 'middle' };
-      titleRow.height = 40;
     }
   }
+  // Printed one page wide, landscape, so no column breaks onto a page of its own, and the header row repeats on each page.
+  ws.pageSetup.printTitlesRow = `${1 + offset}:${1 + offset}`;
   const shift = (formula: string) => shiftFormula(formula, offset, offsets);
   const header = ws.getRow(1 + offset);
   header.font = { name: theme.fonts.body, bold: true, size: theme.scale.body - 2, color: { argb: 'FF' + hex(theme.colors.onAccent) } };
@@ -120,9 +126,12 @@ function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme, offsets: M
   // reach its bottom row and right column, or the chart prints on a page of its own.
   const chartRows = sheet.chart ? 1 + 16 : 0;
   const printArea = `A1:${columnLetter(sheet.chart ? Math.max(cols, 6) : cols)}${Math.max(1, sheet.rows.length + 1 + offset + chartRows)}`;
-  if (contentIn <= available) {
-    ws.pageSetup = { ...ws.pageSetup, printArea, orientation: landscape ? 'landscape' : 'portrait', scale: Math.min(160, Math.floor((available / contentIn) * 100)), fitToPage: false };
+  // The scale branch needs room to spare: a column can print wider than its estimate, so it is used only when the
+  // enlarged table still fits. Anything else is fitted to one page wide, which never splits a column.
+  if (contentIn * 1.15 <= available) {
+    ws.pageSetup = { ...ws.pageSetup, printArea, orientation: landscape ? 'landscape' : 'portrait', scale: Math.min(160, Math.floor((available / (contentIn * 1.15)) * 100)), fitToPage: false };
   } else {
+    // Fit-to-page must be on for the fit to apply: without it a viewer splits the columns onto pages of their own.
     ws.pageSetup = { ...ws.pageSetup, printArea, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
   }
 }
