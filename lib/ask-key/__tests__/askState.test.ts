@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest';
+import { buildSend, initialState, reduce, type AskState } from '../askState';
+
+describe('the ask page states', () => {
+  it('starts idle on Tic, with nothing sent', () => {
+    expect(initialState()).toEqual({ phase: 'idle', mode: 'tic', folder: null, draft: '', error: null, sent: null });
+  });
+
+  it('shows Codoptic is not running in plain words when the page cannot reach the app', () => {
+    const s = reduce(initialState(), { type: 'failed', reason: 'offline' });
+    expect(s.phase).toBe('offline');
+    expect(s.error).toMatch(/Codoptic is not running/);
+    expect(s.draft).toBe('');
+  });
+
+  it('keeps the draft when a send fails, so nothing typed is lost', () => {
+    const typed: AskState = { ...initialState(), draft: 'Check the invoice' };
+    const s = reduce(typed, { type: 'failed', reason: 'refused' });
+    expect(s.phase).toBe('error');
+    expect(s.draft).toBe('Check the invoice');
+  });
+
+  it('shows Sent with a link once a send is accepted, and clears the draft', () => {
+    const s = reduce({ ...initialState(), phase: 'sending', draft: 'hi' }, { type: 'sent', link: '/tic' });
+    expect(s).toMatchObject({ phase: 'sent', draft: '', sent: { link: '/tic' } });
+  });
+
+  it('does not allow a second send while one is going, and needs a folder for Code', () => {
+    expect(reduce({ ...initialState(), phase: 'sending', draft: 'x' }, { type: 'send' }).phase).toBe('sending');
+    expect(reduce({ ...initialState(), mode: 'code', draft: 'x' }, { type: 'send' }).phase).toBe('idle');
+    expect(reduce({ ...initialState(), draft: '   ' }, { type: 'send' }).phase).toBe('idle');
+  });
+});
+
+describe('the send path', () => {
+  it('sends Tic words as the page says, with the Tic id and the text only', () => {
+    expect(buildSend({ mode: 'tic', text: ' hello ', tic: 'tic_1' })).toEqual({
+      url: '/api/tic', method: 'POST', body: { do: 'say', tic: 'tic_1', text: 'hello' },
+    });
+  });
+
+  it('starts a Code run in the chosen folder and not in any other', () => {
+    const send = buildSend({ mode: 'code', text: 'fix tests', folder: { id: 'p1', name: 'app', root: '/work/app' }, sessionId: 'sess_1' });
+    expect(send.url).toBe('/api/code-space/agent');
+    expect(send.body).toMatchObject({ projectRoot: '/work/app', projectName: 'app', sessionId: 'sess_1', mode: 'code', messages: [{ role: 'user', content: 'fix tests' }] });
+  });
+
+  it('refuses a Code send with no folder, and a Tic send with no Tic id', () => {
+    expect(() => buildSend({ mode: 'code', text: 'x', folder: null, sessionId: 's' })).toThrow(/folder/);
+    expect(() => buildSend({ mode: 'tic', text: 'x', tic: '' })).toThrow(/Tic/);
+  });
+});

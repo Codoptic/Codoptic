@@ -1,0 +1,72 @@
+/**
+ * The ask page's states and the send path, as plain functions so they are tested without a browser.
+ * Words go to Tic through the page's own request (/api/tic, say), which is allowed only with the page's own cookie.
+ * The helper app never sends anything: it only shows this page.
+ */
+
+export type AskMode = 'tic' | 'code';
+export interface AskFolder { id: string; name: string; root: string }
+export type AskPhase = 'idle' | 'sending' | 'sent' | 'error' | 'offline';
+
+export interface AskState {
+  phase: AskPhase;
+  mode: AskMode;
+  folder: AskFolder | null;
+  draft: string;
+  error: string | null;
+  sent: { link: string } | null;
+}
+
+export type AskEvent =
+  | { type: 'edit'; text: string }
+  | { type: 'mode'; mode: AskMode }
+  | { type: 'folder'; folder: AskFolder | null }
+  | { type: 'send' }
+  | { type: 'sent'; link: string }
+  | { type: 'failed'; reason: 'offline' | 'refused' };
+
+export const initialState = (): AskState => ({ phase: 'idle', mode: 'tic', folder: null, draft: '', error: null, sent: null });
+
+export const OFFLINE_WORDS = 'Codoptic is not running. Open Codoptic, then send again. Your words are still here.';
+export const REFUSED_WORDS = 'That did not send. Your words are still here.';
+
+export function reduce(state: AskState, event: AskEvent): AskState {
+  switch (event.type) {
+    case 'edit': return { ...state, draft: event.text, sent: null, phase: state.phase === 'sending' ? 'sending' : 'idle', error: null };
+    case 'mode': return { ...state, mode: event.mode, error: null };
+    case 'folder': return { ...state, folder: event.folder, error: null };
+    case 'send': {
+      if (state.phase === 'sending' || state.draft.trim() === '') return state;
+      if (state.mode === 'code' && !state.folder) return { ...state, error: 'Choose a folder first.' };
+      return { ...state, phase: 'sending', error: null };
+    }
+    case 'sent': return { ...state, phase: 'sent', draft: '', error: null, sent: { link: event.link } };
+    case 'failed': return event.reason === 'offline'
+      ? { ...state, phase: 'offline', error: OFFLINE_WORDS }
+      : { ...state, phase: 'error', error: REFUSED_WORDS };
+  }
+}
+
+export interface SendRequest { url: string; method: 'POST'; body: Record<string, unknown> }
+
+/** The request the page makes for a send. Refuses a send that has no Tic to go to or no folder to run in. */
+export function buildSend(input: { mode: AskMode; text: string; tic?: string; folder?: AskFolder | null; sessionId?: string }): SendRequest {
+  const text = input.text.trim();
+  if (input.mode === 'tic') {
+    if (!input.tic) throw new Error('Tic is not ready yet. Open Tic once, then try again.');
+    return { url: '/api/tic', method: 'POST', body: { do: 'say', tic: input.tic, text } };
+  }
+  if (!input.folder) throw new Error('Choose a folder first.');
+  return {
+    url: '/api/code-space/agent',
+    method: 'POST',
+    body: {
+      sessionId: input.sessionId ?? 'ask-box',
+      projectRoot: input.folder.root,
+      projectName: input.folder.name,
+      messages: [{ role: 'user', content: text }],
+      openTabs: [],
+      mode: 'code',
+    },
+  };
+}
