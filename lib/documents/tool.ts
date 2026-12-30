@@ -14,6 +14,7 @@ import { drawPages } from './pagePictures';
 import { lookAtPicture, lookFindings, type LookFinding } from './look';
 import { THEME_NAMES, themeFor } from './themes';
 import { renderedFontFindings } from './renderedFonts';
+import { candidateNames, forgiveDocument, forgiveReplacement } from './forgiving';
 
 export interface MakeDocumentOutcome {
   text: string;
@@ -25,7 +26,7 @@ export interface MakeDocumentOutcome {
 }
 
 export const MAKE_DOCUMENT_DESCRIPTION =
-  'Make or change a PowerPoint deck, Word report, Excel sheet or poster. action "create" writes a new file from `document`; "change" replaces one page (`page` number, `replacement`) of a file made earlier by name; "check" tests `document` and writes nothing. A document has kind (deck, report, poster or sheet), title, theme (plain, editorial, night, field or signal), and either pages (each with title and blocks) or sheets. Block types: heading, text, bullets (items), table (header, rows), chart (kind bar, line or pie; categories; series with values), image (path to a PNG or JPEG, alt), quote (text, by), stat (value, label). Sheet cells are text, numbers, or {"formula": "SUM(B2:B5)"}. Charts in a Word report appear as a data table. After create or change the pages are looked at; a reply that lists findings asks for a change to the named page, at most three looks per file.';
+  'Make or change a PowerPoint deck, Word report, Excel sheet or poster. action "create" writes a new file from `document`; action "change" replaces one page (`page` number, `replacement`) of a file made earlier, by its name (the name it was made with, with or without .docx); action "check" tests `document` and writes nothing. A document has kind (deck, report, poster or sheet), title, theme (plain, editorial, night, field or signal), and either pages (each with title and blocks) or sheets. Words go in a block\'s `text`. Block types: heading (text), text (text), bullets (items), table (header, rows), chart (kind bar, line or pie; categories; series with values), image (path, alt), quote (text, by), stat (value, label). A sheet has columns (a list of headers) and rows (lists of cells); a formula is written like SUM(B2:B4), without an equals sign. After create or change the pages are looked at: if the reply names a page, fix that page with action "change". Do not make the file again to fix a page.';
 
 export const MAKE_DOCUMENT_SPEC = {
   name: 'make_document',
@@ -144,7 +145,7 @@ async function lookAt(file: string, docKind: string, expectedPages: number, fold
 export async function runMakeDocument(input: Record<string, unknown>, folder: string, look: PageLook = drawAllPages): Promise<MakeDocumentOutcome> {
   const action = input.action;
   if (action === 'check') {
-    const valid = validateDocument(input.document);
+    const valid = validateDocument(forgiveDocument(input.document));
     if (!valid.ok) return fail(`The document needs fixing: ${valid.errors.join('; ')}`);
     const report = checkDocument(valid.document);
     const notes = report.findings.filter((f) => f.check === 'title-claim' || f.check === 'repeated-title').map((f) => `${f.where}: ${f.detail}`);
@@ -156,8 +157,8 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
   if (action === 'create') {
     const name = typeof input.name === 'string' ? input.name.trim() : '';
     if (!name) return fail('Give the file a name.');
-    if (!input.document || typeof input.document !== 'object') return fail('Send the whole document in `document`.');
-    const result = await createDocument(input.document, folder, name);
+    if (!input.document) return fail('Send the whole document in `document`: an object with kind, title, theme and pages (or sheets).');
+    const result = await createDocument(forgiveDocument(input.document), folder, name);
     if (!result.ok || !result.path || !result.kind) {
       const extra = result.report ? ` Fix these and try again: ${result.report.findings.map((f) => `${f.where}: ${f.detail}`).join('; ')}` : '';
       return fail(`The file was not made. ${(result.errors ?? []).join('; ')}${extra}`);
@@ -173,11 +174,12 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const name = typeof input.name === 'string' ? path.basename(input.name) : '';
     const pageNumber = Number(input.page);
     if (!name || !Number.isInteger(pageNumber)) return fail('Name the file and the page number to change.');
-    const file = path.join(folder, name);
-    const exists = await readFile(sidecarPath(file, 'model')).then(() => true, () => false);
+    const found = await firstMade(folder, name);
+    const file = path.join(folder, found || name);
+    const exists = found !== '';
     // A change finds the file by its name and folder, so a renamed or moved file has no record: say what to do.
     if (!exists) return fail(`No document called ${name} was made in this folder. If it was renamed or moved, a page cannot be changed; make it again with create from the model, then change the page.`);
-    const result = await changePage(file, pageNumber, input.replacement);
+    const result = await changePage(file, pageNumber, forgiveReplacement(input.replacement));
     if (!result.ok || !result.path || !result.kind) return fail(`The page was not changed. ${(result.errors ?? []).join('; ')}`);
     const looks = await looksSoFar(file);
     const pages = (await readFile(sidecarPath(result.path!, 'model'), 'utf8').then((t) => (JSON.parse(t) as { pages?: unknown[] }).pages?.length ?? 1, () => 1));
@@ -186,6 +188,14 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
   }
 
   return fail(`Unknown action. Use create, change or check. Themes: ${THEME_NAMES.join(', ')}.`);
+}
+
+/** The first candidate name that has a saved model in this folder, or '' when none has. */
+async function firstMade(folder: string, name: string): Promise<string> {
+  for (const candidate of candidateNames(name)) {
+    if (await readFile(sidecarPath(path.join(folder, candidate), 'model')).then(() => true, () => false)) return candidate;
+  }
+  return '';
 }
 
 function outcomeFile(filePath: string, kind: FileKind) {
