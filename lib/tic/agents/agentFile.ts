@@ -17,7 +17,8 @@ export const AGENT_VERSION_MAX = 10_000;
 
 const NAME_OF_THING = /^[a-z][a-z0-9_.:-]{0,63}$/;
 const ADDRESS = /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+$/;
-const START = /^(asked|weekdays \d{2}:\d{2}|weekly \d{2}:\d{2}|daily \d{2}:\d{2}|watch [\w .:-]{1,60}|message [\w .:-]{1,40})$/;
+/** The one grammar for when an agent starts. Shared by the file reader, the draft and the routine timings. */
+export const START = /^(asked|weekdays \d{2}:\d{2}|daily \d{2}:\d{2}|weekly (?:(?:mon|tue|wed|thu|fri|sat|sun)(?:,(?:mon|tue|wed|thu|fri|sat|sun))* )?\d{2}:\d{2}|every \d{1,3} hours?|once \d{4}-\d{2}-\d{2}T\d{2}:\d{2}|watch [\w .:-]{1,60}|message [\w .:-]{1,40})$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export interface AgentExample {
@@ -166,7 +167,7 @@ export function parseAgentFile(text: string): ParsedAgent {
   if (!(tools as string[]).every((tool) => NAME_OF_THING.test(tool))) return { ok: false, reason: 'A tool name is not valid.' };
   if (!(servers as string[]).every((server) => NAME_OF_THING.test(server))) return { ok: false, reason: 'A server name is not valid.' };
   if (!(skills as string[]).every((skill) => NAME_OF_THING.test(skill))) return { ok: false, reason: 'A skill name is not valid.' };
-  if (!(starts as string[]).every((start) => START.test(start))) return { ok: false, reason: 'A start is not one of: asked, daily HH:MM, weekdays HH:MM, watch, message.' };
+  if (!(starts as string[]).every((start) => START.test(start))) return { ok: false, reason: 'A start is not one of: asked, daily HH:MM, weekdays HH:MM, weekly [day,day] HH:MM, every N hours, once YYYY-MM-DDTHH:MM, watch, message.' };
   if (!(sendsTo as string[]).every((address) => ADDRESS.test(address))) return { ok: false, reason: 'A recipient is not an email address.' };
   const reports = get('reports') ?? 'app';
   if (typeof reports !== 'string' || !oneLine(reports) || reports.length > 40) return { ok: false, reason: 'Where it reports is not valid.' };

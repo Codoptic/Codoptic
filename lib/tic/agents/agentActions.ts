@@ -12,6 +12,7 @@ export async function setAgentPaused(ticId: string, paused: boolean): Promise<vo
   if (!tic?.agent) throw new Error('That Tic has no agent.');
   const spec: Partial<NonNullable<typeof tic.agent>> = { ...tic.agent };
   delete spec.paused;
+  delete spec.routineIds;
   delete spec.routineId;
   await putAgent(ticId, { ...(spec as Omit<NonNullable<typeof tic.agent>, 'paused' | 'routineId'>), paused });
 }

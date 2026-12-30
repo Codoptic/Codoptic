@@ -5,6 +5,7 @@ import path from 'node:path';
  * sent today, and what it did. The file behind it is included for export, and only the agent's own file is shown.
  */
 import { listRoutines } from '../routines';
+import { routineIdsOf } from './agentRoutine';
 import { listTics, ticFolder } from '../store';
 import type { TicProfile } from '../types';
 import type { AgentFile } from './agentFile';
@@ -20,7 +21,8 @@ export interface AgentCard {
   summary: PlainSummary;
   /** Schedule words, e.g. "weekdays 08:30", or "Only when you ask". */
   when: string;
-  routineId?: string;
+  /** The agent's routines, so Run now can run each one as its schedule would. */
+  routineIds: string[];
   nextRunAt: number | null;
   /** Who it may send to, the daily count and what has been used today, and the end date. Null when nothing is agreed. */
   agreement: { recipients: string[]; dailyCap: number; usedToday: number; endsAt: number } | null;
@@ -39,7 +41,8 @@ export async function agentCardsOf(tics: TicProfile[], connected: readonly strin
     const spec = tic.agent!;
     const agent: AgentFile = { name: tic.name, ...stripSpec(spec) };
     const routines = await listRoutines(tic.id);
-    const routine = spec.routineId ? routines.find((item) => item.id === spec.routineId) : undefined;
+    const owned = routines.filter((item) => routineIdsOf(spec).includes(item.id));
+    const nextAt = owned.map((item) => item.nextAt).filter((at): at is number => typeof at === 'number').sort((a, b) => a - b)[0] ?? null;
     const grants = (await loadGrants(tic.id)).filter((grant) => grant.revokedAt === undefined && grant.endsAt > now);
     const grant = grants.at(-1);
     const today = dayKeyOf(now);
@@ -53,8 +56,8 @@ export async function agentCardsOf(tics: TicProfile[], connected: readonly strin
       paused: spec.paused === true,
       summary: describeAgent(agent, connected),
       when: agent.starts.filter((start) => start !== 'asked').join('; ') || 'Only when you ask',
-      ...(routine ? { routineId: routine.id } : {}),
-      nextRunAt: routine?.nextAt ?? null,
+      routineIds: owned.map((item) => item.id),
+      nextRunAt: nextAt,
       agreement: grant ? { recipients: grant.recipients, dailyCap: grant.dailyCap, usedToday: grant.days[today] ?? 0, endsAt: grant.endsAt } : null,
       needs,
       log: (grant?.log ?? []).slice(-10).reverse().map((entry) => ({ at: entry.at, to: entry.to, ref: entry.ref, status: entry.status, undo: entry.undo })),
@@ -69,6 +72,7 @@ function stripSpec(spec: NonNullable<TicProfile['agent']>): Omit<AgentFile, 'nam
   const copy: Partial<NonNullable<TicProfile['agent']>> = { ...spec };
   delete copy.paused;
   delete copy.routineId;
+  delete copy.routineIds;
   return copy as Omit<AgentFile, 'name'>;
 }
 

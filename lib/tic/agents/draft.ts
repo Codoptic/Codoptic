@@ -3,7 +3,7 @@
  * field, and turned into an agent file. Whatever the model says is data: a value that breaks a rule is dropped or the whole
  * draft falls back to a plain template, so a bad answer never produces an agent with extra powers. Nothing is saved here.
  */
-import { blankAgent, AGENT_EXAMPLES_MAX, AGENT_INSTRUCTIONS_MAX, AGENT_LIST_MAX, AGENT_NAME_MAX, AGENT_PURPOSE_MAX, renderAgentFile, type AgentFile, type AgentExample } from './agentFile';
+import { START, blankAgent, AGENT_EXAMPLES_MAX, AGENT_INSTRUCTIONS_MAX, AGENT_LIST_MAX, AGENT_NAME_MAX, AGENT_PURPOSE_MAX, renderAgentFile, type AgentFile, type AgentExample } from './agentFile';
 
 /** Asks the model for text. Injected, so tests can answer with fixed JSON. */
 export type ModelCall = (prompt: string) => Promise<string>;
@@ -13,7 +13,6 @@ export const DRAFT_QUESTIONS_MAX = 2;
 const SENDS_PER_DAY_DEFAULT = 1;
 const TOOL = /^[a-z][a-z0-9_.:-]{0,63}$/;
 const ADDRESS = /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+$/;
-const START = /^(asked|weekdays \d{2}:\d{2}|weekly \d{2}:\d{2}|daily \d{2}:\d{2}|watch [\w .:-]{1,60}|message [\w .:-]{1,40})$/;
 
 export interface Draft {
   agent: AgentFile;
@@ -74,7 +73,12 @@ export function draftFromAnswer(answer: string): Draft | null {
       }
     }
   }
-  const questions = (list(raw.questions, () => true) ?? []).map((item) => item.slice(0, 200)).slice(0, DRAFT_QUESTIONS_MAX);
+  // A start the words cannot turn into a time is asked about, never guessed: the draft says what it could not read.
+  const unreadable = (list(raw.starts, () => true) ?? []).filter((item) => !START.test(item));
+  const asked = unreadable.length
+    ? [`When should it run? I could not turn “${unreadable[0]!.slice(0, 60)}” into a time. Try “every Monday at 09:00”, “every 4 hours” or “once on 2027-01-15T09:00”.`]
+    : [];
+  const questions = [...asked, ...(list(raw.questions, () => true) ?? []).map((item) => item.slice(0, 200))].slice(0, DRAFT_QUESTIONS_MAX);
   return {
     agent: blankAgent({
       name,

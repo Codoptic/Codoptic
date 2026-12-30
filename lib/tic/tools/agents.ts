@@ -32,6 +32,7 @@ async function findAgent(name: string): Promise<{ tic: TicProfile; agent: AgentF
   const spec: Partial<NonNullable<TicProfile['agent']>> = { ...tic.agent };
   delete spec.paused;
   delete spec.routineId;
+  delete spec.routineIds;
   return { tic, agent: { name: tic.name, ...spec } as AgentFile };
 }
 

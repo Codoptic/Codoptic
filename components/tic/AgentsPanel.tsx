@@ -23,6 +23,11 @@ function stateOf(agent: AgentCard): keyof typeof STATE_WORDS {
   return 'ready';
 }
 
+/** Runs each of the agent's routines once, as its schedule would. */
+async function runAll(ids: string[], ticId: string, run: (action: Parameters<Act>[0], done: string) => Promise<void>) {
+  for (const id of ids) await run({ do: 'routine.run', tic: ticId, id }, 'Running now.');
+}
+
 const dateOf = (value: number) => new Date(value).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' });
 const timeOf = (value: number) => new Date(value).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' });
 
@@ -127,8 +132,8 @@ function AgentPage({ agent, live, act, onBack }: { agent: AgentCard; live: boole
         <Button icon={agent.paused ? Play : Pause} className="min-h-11" disabled={!live} title={agent.paused ? 'Start it again on its schedule' : 'Stop its schedule and its sends'} onClick={() => void run({ do: 'agent.pause', tic: agent.ticId, paused: !agent.paused }, agent.paused ? 'Resumed.' : 'Paused. It will not run or send until you resume it.')}>
           {agent.paused ? 'Resume' : 'Pause'}
         </Button>
-        {agent.routineId && (
-          <Button className="min-h-11" disabled={!live} title="Run it now, as its schedule would" onClick={() => void run({ do: 'routine.run', tic: agent.ticId, id: agent.routineId as string }, 'Running now.')}>Run now</Button>
+        {agent.routineIds.length > 0 && (
+          <Button className="min-h-11" disabled={!live} title="Run it now, as its schedule would" onClick={() => void runAll(agent.routineIds, agent.ticId, run)}>Run now</Button>
         )}
         {agent.agreement && (
           <Button className="min-h-11" disabled={!live} title="Nothing is sent under the agreement after this" onClick={() => void run({ do: 'agent.takeBack', tic: agent.ticId }, 'The agreement is taken back. Its next send will ask.')}>Take back the agreement</Button>
