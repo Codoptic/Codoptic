@@ -55,11 +55,21 @@ const boardBox = await frame.locator(`[data-cid="${heading.id}"]`).boundingBox()
 
 // 1. Select the heading, open the Properties tab.
 await page.mouse.click(boardBox.x + 8, boardBox.y + boardBox.height / 2);
+// A click picks the outermost element, so the heading is chosen from its Layers row, which selects exactly that element.
 await page.getByRole('button', { name: 'Show the panel' }).click();
+await page.getByRole('tab', { name: 'Layers' }).click();
+await page.getByRole('treeitem', { name: /^Bread that is ready/ }).first().click();
+await page.waitForTimeout(600);
+const outlineBox = await page.locator('[data-element]').first().boundingBox();
+const headingBox = await frame.locator('h1').first().boundingBox();
+const onHeading = [outlineBox?.x - headingBox?.x, outlineBox?.y - headingBox?.y, outlineBox?.width - headingBox?.width].every((d) => Math.abs(d) < 2);
+check('outline: the selection outline sits on the heading with the panel open', onHeading, JSON.stringify({ outlineBox, headingBox }));
 await page.getByRole('tab', { name: 'Properties' }).click();
 await page.waitForSelector('section[aria-label="Properties"] h2', { timeout: 60000 });
 check('select: the Properties tab shows the selected heading', (await page.locator('section[aria-label="Properties"] h2').textContent())?.length > 0);
-check('fields: position, layout, text, fill and the other groups are there', (await page.locator('section[aria-label="Properties"] h3').count()) >= 8);
+check('fields: a heading shows position and size and text, and More holds the rest', (await page.locator('section[aria-label="Position and size"]').count()) === 1 && (await page.locator('section[aria-label="Text"]').count()) === 1 && (await page.locator('section[aria-label="Properties"] details summary').textContent()) === 'More' && (await page.locator('section[aria-label="Properties"]').getByText('Custom value').count()) === 0);
+const xyRow = await Promise.all(['prop-x', 'prop-y', 'prop-w', 'prop-h'].map((i) => page.locator(`#${i}`).boundingBox()));
+check('fields: X, Y, W and H sit in one row of four', xyRow.every((b) => b && Math.abs(b.y - xyRow[0].y) < 2) && xyRow[3].x > xyRow[0].x, xyRow.map((b) => Math.round(b?.x ?? -1)).join(','));
 await page.screenshot({ path: join(shots, 'properties-1440-dark-open.png') });
 
 // 2. Type a font size and press Enter: one change, saved.
@@ -101,19 +111,21 @@ await page.waitForTimeout(2500);
 const afterDragUndo = findEl((await getDesign(page)).boards[0].root, (n) => n.id === heading.id);
 check('drag: one Take back undoes the whole drag', (afterDragUndo?.style?.['line-height'] ?? '') === (afterUndo?.style?.['line-height'] ?? ''), afterDragUndo?.style?.['line-height'] ?? 'none');
 
-// 6. A colour from the design's palette, then detach it to a plain value.
-const fill = page.locator('section[aria-label="Fill"]');
-await fill.getByRole('button', { name: /^Use / }).first().click();
+// 6. A colour from the design's palette (under More for a heading), then a token name typed in the font box is kept as the token.
+await page.locator('section[aria-label="Properties"] details summary').click();
+const palette = page.getByRole('group', { name: 'Fill colour colours from the design' });
+await palette.getByRole('button', { name: /^Use / }).first().click();
 await page.waitForTimeout(2500);
 const afterToken = findEl((await getDesign(page)).boards[0].root, (n) => n.id === heading.id);
 check('tokens: a palette colour is saved as the token', /^var\(--/.test(afterToken?.style?.['background-color'] ?? ''), afterToken?.style?.['background-color'] ?? 'none');
-// The font uses a token: the switch names it, and choosing Custom value detaches it to a plain value that can be typed.
-const fontSwitch = page.getByLabel('Font token');
-check('tokens: a font that comes from a token is switched by name', (await fontSwitch.count()) === 1 && (await fontSwitch.inputValue()) !== '', await fontSwitch.count() ? await fontSwitch.inputValue() : 'no switch');
-await fontSwitch.selectOption('');
+// The font box names the token it uses; typing a plain font detaches it, and Reset clears it.
+const fontBox = page.getByLabel('Font', { exact: true });
+check('tokens: a font that comes from a token shows its name in the box', (await fontBox.inputValue()) !== '' && (await fontBox.inputValue()) !== 'Courier New' || (await fontBox.inputValue()) === 'font-display', await fontBox.inputValue());
+await fontBox.fill('Georgia');
+await fontBox.press('Enter');
 await page.waitForTimeout(2000);
 const detached = findEl((await getDesign(page)).boards[0].root, (n) => n.id === heading.id);
-check('tokens: Custom value detaches the font to a plain value', !/^var\(/.test(detached?.style?.['font-family'] ?? 'var') && (detached?.style?.['font-family'] ?? '') !== '', detached?.style?.['font-family'] ?? 'none');
+check('tokens: typing a plain font detaches it from the token', detached?.style?.['font-family'] === 'Georgia', detached?.style?.['font-family'] ?? 'none');
 await page.screenshot({ path: join(shots, 'properties-1440-dark-tokens.png') });
 
 
@@ -229,7 +241,8 @@ await page.getByRole('button', { name: 'Look at the design after Changed font si
 await page.getByRole('button', { name: 'Go back to this point' }).click();
 await page.waitForTimeout(2500);
 const headingBack = findEl((await getDesign(page)).boards[0].root, (n) => n.id === heading.id)?.style?.['font-size'];
-check('history: going back puts the design at that point', headingBack === '52px' && headingBefore === '60px', `font size ${headingBefore} -> ${headingBack}`);
+// The step holds the typing and the arrow presses on the heading (one burst), so it ends at 63px; going back returns that end state.
+check('history: going back puts the design at that point', headingBack === '63px' && headingBefore === '60px', `font size ${headingBefore} -> ${headingBack}`);
 const lastStep = await steps.first().textContent();
 check('history: going back is a new step in the list', /Went back to/.test(lastStep ?? ''), lastStep?.slice(0, 60));
 await page.getByRole('button', { name: 'Take back' }).click();
@@ -237,6 +250,57 @@ await page.waitForTimeout(2500);
 const headingUndone = findEl((await getDesign(page)).boards[0].root, (n) => n.id === heading.id)?.style?.['font-size'];
 check('history: that step can be taken back', headingUndone === headingBefore, `${headingUndone}`);
 await page.screenshot({ path: join(shots, 'history-1440-dark.png') });
+
+// Picture and link: the groups appear for them, and changing the alt text or the address is one change each.
+await page.getByRole('tab', { name: 'Layers' }).click();
+// The picture is the last row; the list only draws the rows in view, so scroll it to the bottom first.
+await page.getByRole('tree', { name: /^Layers of/ }).evaluate((el) => { el.scrollTop = el.scrollHeight; });
+await page.waitForTimeout(400);
+await page.getByRole('treeitem', { name: /^Loaf photo/ }).first().click();
+await page.getByRole('tab', { name: 'Properties' }).click();
+const pictureGroup = page.locator('section[aria-label="Picture"]');
+check('picture: the Picture group shows for an image', (await pictureGroup.count()) === 1);
+await page.locator('#prop-alt').fill('Sourdough loaf on a board');
+await page.locator('#prop-alt').press('Enter');
+await page.waitForTimeout(2000);
+const pic = findEl((await getDesign(page)).boards[0].root, (n) => n.id === 'ld-pic');
+check('picture: the alt text is saved on the image', pic?.attrs?.alt === 'Sourdough loaf on a board', pic?.attrs?.alt ?? 'none');
+await page.getByRole('tab', { name: 'Layers' }).click();
+await page.getByRole('tree', { name: /^Layers of/ }).evaluate((el) => { el.scrollTop = 0; });
+await page.waitForTimeout(400);
+await page.getByRole('treeitem', { name: /^Menu/ }).first().click();
+await page.getByRole('tab', { name: 'Properties' }).click();
+check('link: the Link group shows for a link, and not the Picture group', (await page.locator('section[aria-label="Link"]').count()) === 1 && (await page.locator('section[aria-label="Picture"]').count()) === 0);
+await page.locator('#prop-link').fill('https://example.com/menu');
+await page.locator('#prop-link').press('Enter');
+await page.waitForTimeout(800);
+check('link: an address outside the design is refused with the reason', (await page.locator('section[aria-label="Properties"] [role="alert"]').textContent())?.includes('inside the design') === true);
+await page.locator('#prop-link').fill('#menu-page');
+await page.locator('#prop-link').press('Enter');
+await page.waitForTimeout(2000);
+const menu = findEl((await getDesign(page)).boards[0].root, (n) => n.tag === 'a' && n.attrs?.href === '#menu-page');
+const hrefs = []; const walkA = (n) => { if (n.tag === 'a') hrefs.push(n.name ?? '' + ':' + (n.attrs?.href ?? '')); (n.children ?? []).forEach((c) => { if ('tag' in c) walkA(c); }); }; walkA((await getDesign(page)).boards[0].root);
+check('link: an address inside the design is saved on the link', menu?.attrs?.href === '#menu-page', `${menu?.attrs?.href ?? 'none'} | ${hrefs.join(' ; ').slice(0, 300)}`);
+
+// Find across fonts: the font token is found and replaced on every board, then one Take back restores it.
+await page.getByRole('tab', { name: 'Find' }).click();
+await page.locator('#find-kind').selectOption('font');
+await page.locator('#find-query').fill('Courier');
+await page.locator('#find-replacement').fill('Georgia');
+await page.waitForTimeout(800);
+const fontStatus = await page.locator('section[aria-label="Find and replace"] [role="status"]').textContent();
+check('find: a font is found by name', /^\d+ match/.test(fontStatus ?? ''), fontStatus);
+await page.getByRole('button', { name: /^Replace in \d+ places?$/ }).click();
+await page.waitForTimeout(2500);
+const fontTokens = (await getDesign(page)).tokens.filter((t) => t.kind === 'font').map((t) => t.value);
+check('find: the font token changes to the replacement', fontTokens.some((v) => v.includes('Georgia')), fontTokens.join(' | '));
+await page.getByRole('button', { name: 'Take back' }).click();
+await page.waitForTimeout(2500);
+const fontTokensBack = (await getDesign(page)).tokens.filter((t) => t.kind === 'font').map((t) => t.value);
+check('find: one Take back restores the font', fontTokensBack.some((v) => v.includes('Courier')), fontTokensBack.join(' | '));
+await page.locator('#find-kind').selectOption('text');
+await page.locator('#find-query').fill('');
+await page.locator('#find-replacement').fill('');
 
 // Comments: add, reply, resolve, reopen, and send to the chat as a draft (words to read first, not a change).
 await page.getByRole('tab', { name: 'Layers' }).click();
@@ -275,7 +339,7 @@ await page.screenshot({ path: join(shots, 'comments-1440-dark-chat.png') });
 
 // Find and replace: every match on every board, one History step, and one Take back puts it back.
 await page.getByRole('tab', { name: 'Find' }).click();
-await page.getByLabel('Find', { exact: true }).fill('Harbour');
+await page.locator('#find-query').fill('Harbour');
 await page.getByLabel('Replace with').fill('Harbor');
 await page.waitForTimeout(1000);
 const findStatus = await page.locator('section[aria-label="Find and replace"] [role="status"]').textContent();
@@ -331,6 +395,9 @@ await light.page.waitForTimeout(1200);
 const lbox = await light.page.frameLocator('iframe[title="Home"]').locator(`[data-cid="${heading.id}"]`).boundingBox();
 await light.page.mouse.click(lbox.x + 8, lbox.y + lbox.height / 2);
 await light.page.getByRole('button', { name: 'Show the panel' }).click();
+await light.page.getByRole('tab', { name: 'Layers' }).click();
+await light.page.getByRole('treeitem', { name: /^Bread that is ready/ }).first().click();
+await light.page.waitForTimeout(600);
 await light.page.getByRole('tab', { name: 'Properties' }).click();
 await light.page.waitForSelector('section[aria-label="Properties"] h2', { timeout: 60000 });
 await light.page.screenshot({ path: join(shots, 'properties-1440-light.png') });
@@ -348,9 +415,18 @@ await light.page.getByRole('tab', { name: 'Comments' }).click();
 await light.page.getByRole('list', { name: 'Comments on this board' }).waitFor({ timeout: 60000 });
 await light.page.screenshot({ path: join(shots, 'comments-1440-light.png') });
 await light.page.getByRole('tab', { name: 'Find' }).click();
-await light.page.getByLabel('Find', { exact: true }).fill('Bakery');
+await light.page.locator('#find-query').fill('Bakery');
 await light.page.waitForTimeout(800);
 await light.page.screenshot({ path: join(shots, 'find-1440-light.png') });
+// A phone-width window: the tab row must not scroll sideways, and every tab keeps its name.
+await light.page.setViewportSize({ width: 340, height: 760 });
+await light.page.waitForTimeout(800);
+const tabRow = await light.page.locator('[role="tablist"][aria-label="Panel"]').evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+const unnamed = await light.page.locator('[role="tablist"][aria-label="Panel"] [role="tab"]').evaluateAll((els) => els.filter((e) => !(e.getAttribute('aria-label') || '').trim()).length);
+check('narrow: the tabs do not scroll sideways at 340 px', tabRow.scroll <= tabRow.client + 1, JSON.stringify(tabRow));
+check('narrow: every tab has a name for a screen reader', unnamed === 0, `${unnamed} unnamed`);
+await light.page.screenshot({ path: join(shots, 'properties-340-light.png') });
+await light.page.setViewportSize({ width: 1440, height: 900 });
 await light.context.close();
 
 await browser.close();
