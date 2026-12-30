@@ -696,7 +696,7 @@ describe('image_gen', () => {
     const result = await run('image_gen', { prompt: 'a hero', path: 'public/img/hero.jpg' });
     expect(bodyOf(fetchMock)).toEqual({ model: 'cloudflare/flux-1-schnell', prompt: 'a hero', steps: 4 });
     expect(await readFile(path.join(root, 'public/img/hero.jpg'))).toEqual(JPEG);
-    expect(result).toEqual({ content: 'Saved public/img/hero.jpg (cloudflare/flux-1-schnell).' });
+    expect(result).toEqual({ content: 'Saved public/img/hero.jpg (cloudflare/flux-1-schnell).', saved: ['public/img/hero.jpg'] });
     expect(runtimeEvents).toEqual([['file.created', expect.objectContaining({ path: 'public/img/hero.jpg', bytes: JPEG.length, generatedBy: 'cloudflare/flux-1-schnell' })]]);
   });
 
