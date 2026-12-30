@@ -39,6 +39,8 @@ export interface WorkflowOptions {
   runId?: string;
   /** Continue this earlier run from the first step that is not finished. */
   resume?: string;
+  /** With resume: this step and every step that waits on it run again, even where their results were saved. */
+  rerunFrom?: string;
   /** Stops the run: helpers already running are cancelled, and nothing new starts. */
   signal?: AbortSignal;
   /** The project folder. When set, the branches of a run's finished write steps are merged into it at the end. */
@@ -143,6 +145,19 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     if (loaded.run.workflow !== workflow.name) return refused(options.resume, `run ${options.resume} belongs to the workflow "${loaded.run.workflow}", not "${workflow.name}"`);
     runId = loaded.run.runId;
     prior = loaded.nodes;
+    if (options.rerunFrom !== undefined) {
+      const again = new Set<string>([options.rerunFrom]);
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const step of workflow.steps) {
+          if (!again.has(step.id) && step.needs.some((id) => again.has(id))) {
+            again.add(step.id);
+            grew = true;
+          }
+        }
+      }
+      for (const [name, record] of prior) if (again.has(record.step)) prior.delete(name);
+    }
     run = { ...loaded.run, status: 'running', steps: stepsMeta(workflow) };
   } else {
     runId = options.runId ?? newRunId();

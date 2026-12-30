@@ -126,10 +126,11 @@ describe('calling a workflow: /workflows and /<name> <words>', () => {
 
   it('refuses, with what to type, when a required input is missing', async () => {
     const workflows = await listed();
-    expect(parseWorkflowCall('/review-change', workflows)).toEqual({
+    expect(parseWorkflowCall('/review-change', workflows)).toMatchObject({
       kind: 'refused',
       name: 'review-change',
       reason: 'needs target=…. Type /review-change target=…',
+      missing: ['target'],
     });
   });
 });
