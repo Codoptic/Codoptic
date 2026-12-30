@@ -96,6 +96,29 @@ describe('a writing helper under Review each change', () => {
   });
 });
 
+describe('a writing helper that stops moving after its edit', () => {
+  it('is ended as finished with its edit named, not as having changed nothing', async () => {
+    // The edit is approved and written, then the helper goes round asking for missing files and never finishes.
+    mockedTurn.mockImplementation(async () => {
+      const n = mockedTurn.mock.calls.length;
+      if (n === 1) return turn({ toolCalls: [{ id: 'w1', name: 'create_files', input: { files: [{ path: 'out.txt', content: 'hello\n' }] } }] });
+      return turn({ toolCalls: [{ id: `j${n}`, name: 'read_file', input: { path: `missing-${n}.txt` } }] });
+    });
+    const runner = new SubagentRunner(makeParent('suggest_only'), { id: 'openai', model: 'test', apiKey: '' }, 'demo');
+
+    const pending = runner.spawn({ role: 'implementer', task: 'Write out.txt', ownedFiles: ['out.txt'], approveWrites: true });
+    await waitUntil(() => runtimeEvents.some((event) => event.type === 'tool.approval.required'));
+    expect(resolveApproval('w1', 'approved')).toBe(true);
+    const result = await pending;
+
+    expect(readFileSync(path.join(tmpDir, 'out.txt'), 'utf8')).toBe('hello\n');
+    expect(result.summary).not.toMatch(/nothing changed/);
+    expect(result.summary).toMatch(/out\.txt/);
+    expect(result.success).toBe(true);
+    expect(mockedTurn.mock.calls.length).toBeLessThan(40);
+  });
+});
+
 describe('a helper that makes no progress', () => {
   it('is told once and then ended with the reason, instead of running on', async () => {
     // Each turn asks for a different file that is not there: the answers differ, but no file changes and nothing new is read.

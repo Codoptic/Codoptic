@@ -2173,7 +2173,11 @@ export class CodeAgentLoop {
       if (verdict === 'tell') {
         this.messages.push({ role: 'user', harness: 'note', content: 'Your files and reads have not changed for several turns, so the work is not moving. Finish now: call attempt_completion with what you have, the checks you ran and their results, and say what is not verified.' });
       } else if (verdict === 'end') {
-        completion = { completed: true, success: false, summary: 'Stopped: nothing changed in the files or in what was read for many turns after the helper was told to finish, so it was ended. The files and checks are as they were.', stopReason: 'stuck' };
+        // An edit it made stays in its copy: that is finished work with evidence, not a stuck helper. A helper with no edits is stuck, and the reason says so.
+        const edited = Array.from(ctx.ledger.keys());
+        completion = edited.length
+          ? { completed: true, success: true, summary: `Finished: it edited ${edited.slice(0, 5).join(', ')}. It made no further progress after being asked to finish, so it was ended. Any checks it ran are as it reported them; nothing else was verified.`, stopReason: 'stuck' }
+          : { completed: true, success: false, summary: 'Stopped: nothing changed in the files or in what was read for many turns after the helper was told to finish, so it was ended. The files and checks are as they were.', stopReason: 'stuck' };
       }
     }
     const failing = !completion && !paused ? this.failureNote(toolResults) : null;
