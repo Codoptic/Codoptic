@@ -99,6 +99,26 @@ check('text: Undo puts the old words back', el(await design(), 'title')?.childre
 await page.keyboard.press('Escape');
 check('escape: Escape clears the element selection', (await page.locator('[data-element]').count()) === 0);
 
+// The side panel: open it, run the checks, import a small CSS sheet and see what it found.
+await page.getByRole('button', { name: 'Show the panel' }).click();
+await page.getByRole('tab', { name: 'Checks' }).click();
+await page.getByRole('button', { name: 'Check design' }).click();
+await page.waitForTimeout(800);
+const checksText = await page.getByRole('status').first().textContent();
+check('checks: the panel runs the checks and says what it found', /fault|No faults|advice/.test(checksText ?? ''), checksText ?? '');
+await page.getByRole('tab', { name: 'Import' }).click();
+await page.getByLabel('Paste the design system text').fill(':root { --brand: #1d4ed8; --gap: 12px; }');
+await page.waitForTimeout(400);
+check('import: CSS is read and its colours listed before applying', (await page.getByText(/Found \d+ value/).count()) === 1);
+await page.getByRole('button', { name: /Apply \d+ to/ }).click();
+await page.waitForTimeout(3000);
+const tokenSaved = await page.evaluate(async (d) => (await (await fetch(`/api/codesign/${d}`)).json()).design.tokens.some((t) => t.name === 'brand'), id);
+check('import: applying saves the tokens as one step', tokenSaved);
+await page.getByRole('tab', { name: 'Chat' }).click();
+await page.waitForTimeout(500);
+await page.screenshot({ path: join(shots, 'panel-1440-dark.png') });
+await page.getByRole('button', { name: 'Hide the panel' }).click();
+
 // Pictures at three widths, both themes.
 for (const [w, h] of [[1440, 900], [1024, 768], [390, 844]]) {
   for (const scheme of ['light', 'dark']) {

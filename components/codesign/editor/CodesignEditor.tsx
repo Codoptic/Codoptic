@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import type { LucideIcon } from 'lucide-react';
-import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ClipboardPaste, Copy, Lock, Maximize2, Minus, Plus, Redo2, StickyNote, Trash2, Undo2, Unlock } from 'lucide-react';
+import { PanelRight, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ClipboardPaste, Copy, Lock, Maximize2, Minus, Plus, Redo2, StickyNote, Trash2, Undo2, Unlock } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from '@/components/ui';
 import type { Board, DesignOp } from '@/lib/codesign/types';
@@ -11,6 +11,7 @@ import { newRequestId } from '../client/planChange';
 import { pageBounds } from '../canvas/visible';
 import { fitRect, MAX_ZOOM, MIN_ZOOM, zoomAt, zoomTo, type View } from '../canvas/viewport';
 import { Canvas, type Boxes, type ElementSelection } from './Canvas';
+import { SidePanel, type PanelTab } from './SidePanel';
 import type { BoxReport } from '@/lib/codesign/preview';
 import { findElement, moveStyle, parentOf } from './elements';
 import { levelUp } from '../canvas/selection';
@@ -37,6 +38,7 @@ export function CodesignEditor({ id }: { id: string }) {
   const [panHeld, setPanHeld] = useState(false);
   const [fitted, setFitted] = useState(false);
   const [elSel, setElSel] = useState<ElementSelection | null>(null);
+  const [panel, setPanel] = useState<PanelTab | null>(null);
   const [boxes, setBoxes] = useState<Boxes>({});
   const [editing, setEditing] = useState<{ board: string; id: string } | null>(null);
   const onBoxes = useCallback((board: string, b: Record<string, BoxReport>) => setBoxes((prev) => ({ ...prev, [board]: b })), []);
@@ -245,6 +247,7 @@ export function CodesignEditor({ id }: { id: string }) {
           </Tooltip>
           <Tooltip text="Add a sticky note">
             <button type="button" onClick={addNote} className={BUTTON}><StickyNote size={16} strokeWidth={1.8} aria-hidden />Note</button>
+            <IconButton label={panel ? 'Hide the panel' : 'Show the panel'} icon={PanelRight} onClick={() => setPanel((p) => (p ? null : 'chat'))} />
           </Tooltip>
           <Tooltip text="Zoom out" shortcut="-">
             <button type="button" onClick={() => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 0.8))} aria-label="Zoom out" disabled={view.zoom <= MIN_ZOOM} className={BUTTON}><Minus size={16} strokeWidth={1.8} aria-hidden /></button>
@@ -289,23 +292,45 @@ export function CodesignEditor({ id }: { id: string }) {
           <button type="button" onClick={clearNotice} className="text-ink-400 hover:text-ink-100">Dismiss</button>
         </div>
       ) : null}
-      <Canvas
-        design={design}
-        pageId={page}
-        view={view}
-        onView={setView}
-        boardSel={selected}
-        onBoardSel={(ids, shift) => setSelected((cur) => (shift ? [...cur.filter((i) => !ids.includes(i)), ...ids.filter((i) => !cur.includes(i))] : ids))}
-        elSel={elSel}
-        onElSel={setElSel}
-        boxes={boxes}
-        onBoxes={onBoxes}
-        onAct={(ops: DesignOp[], label) => act(ops, label)}
-        panHeld={panHeld}
-        onSize={onSize}
-        editing={editing}
-        onEditing={setEditing}
-      />
+      <div className="relative flex min-h-0 flex-1">
+        <div className={panel ? 'hidden min-h-0 flex-1 md:flex' : 'flex min-h-0 flex-1'}>
+        <Canvas
+          design={design}
+          pageId={page}
+          view={view}
+          onView={setView}
+          boardSel={selected}
+          onBoardSel={(ids, shift) => setSelected((cur) => (shift ? [...cur.filter((i) => !ids.includes(i)), ...ids.filter((i) => !cur.includes(i))] : ids))}
+          elSel={elSel}
+          onElSel={setElSel}
+          boxes={boxes}
+          onBoxes={onBoxes}
+          onAct={(ops: DesignOp[], label) => act(ops, label)}
+          panHeld={panHeld}
+          onSize={onSize}
+          editing={editing}
+          onEditing={setEditing}
+        />
+        </div>
+        {panel ? (
+          <div className="absolute inset-x-0 top-0 bottom-0 z-20 flex md:static md:z-auto">
+            <SidePanel
+              design={design}
+              tab={panel}
+              onTab={setPanel}
+              boardId={selected[0] ?? null}
+              elementId={elSel?.ids[0] ?? null}
+              boxes={boxes}
+              onSelect={(board, element) => {
+                setSelected([board]);
+                setElSel(element ? { board, ids: [element] } : null);
+              }}
+              onApply={(ops, label) => act(ops, label)}
+              onClose={() => setPanel(null)}
+            />
+          </div>
+        ) : null}
+      </div>
       <footer className="flex items-center justify-between border-t border-ink-800 px-3 py-1 text-xs text-ink-400">
         <span role="status">{SYNC_TEXT[sync]}</span>
         <span>{design.boards.filter((b) => b.page === page).length} boards</span>
