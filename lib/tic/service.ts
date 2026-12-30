@@ -1125,6 +1125,12 @@ export async function startTic(): Promise<void> {
   const { researchOutcome, startResearchJob } = await import('./researchJob');
   const researchPort = { start: (question: string, options?: { local?: boolean }) => liveResearch.start(question, options), running: (id: string) => liveResearch.running(id), record: (id: string) => liveResearch.record(id), stop: (id: string) => liveResearch.stop?.(id) };
   // A private job restarts on the local model only: a restart never sends its question to a cloud model.
+  // A goal the person stopped (or that was lost) continues from its saved state, one turn after the last that finished.
+  registerRestart('goal', async (ticId, job) => {
+    const result = await startGoal(ticId, job.request!, { resume: job.goal, ...(job.channel ? { channel: job.channel } : {}), ...(job.thread ? { thread: job.thread } : {}) });
+    if ('refused' in result) throw new Error(result.refused);
+    return result.started;
+  });
   registerRestart('research', (ticId, job) => startResearchJob(ticId, job.request ?? job.name, researchPort, { ...(job.channel ? { channel: job.channel } : {}), ...(job.thread ? { thread: job.thread } : {}), ...(job.local ? { local: true } : {}) }));
   // "Keep working until ..." from a chat is a private-words goal: it is checked on the local model only, so it never goes to a cloud model.
   setGoalStarter((ticId, condition) => startGoal(ticId, condition));

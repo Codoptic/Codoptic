@@ -368,8 +368,9 @@ export type ContinueResult = { started: Job } | { refused: 'changed' | 'no-reque
 
 /** Starts a lost job again from its saved request. Refused when it changed something (its outcome is not known) or cannot be rebuilt. */
 export async function continueJob(ticId: string, job: Job): Promise<ContinueResult> {
-  if (job.safe === false) return { refused: 'changed' };
-  if (!job.request || job.safe !== true) return { refused: 'no-request' };
+  const goal = job.kind === 'goal' && Boolean(job.goal);
+  if (job.safe === false && !goal) return { refused: 'changed' };
+  if (!job.request || (job.safe !== true && !goal)) return { refused: 'no-request' };
   const restart = restarters.get(job.kind);
   if (!restart) return { refused: 'no-restart' };
   return { started: await restart(ticId, job) };
@@ -408,7 +409,8 @@ export async function jobViews(ticId: string): Promise<TicJobView[]> {
   return (await listJobs(ticId)).map((job) => ({
     ...job,
     trail: job.trail.slice(-20),
-    canContinue: (job.state === 'lost' || job.state === 'stopped') && job.safe === true && Boolean(job.request),
+    // A goal is continued from its saved state: each of its turns was saved, and its engine never repeats a send whose result is unknown.
+    canContinue: (job.state === 'lost' || job.state === 'stopped') && Boolean(job.request) && (job.safe === true || (job.kind === 'goal' && Boolean(job.goal))),
   }));
 }
 
