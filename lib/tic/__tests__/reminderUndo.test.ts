@@ -123,3 +123,39 @@ describe('reminder undo', () => {
     expect(store.has('REM1')).toBe(true);
   });
 });
+
+describe('reminder undo when Reminders cannot be read or changed', () => {
+  /** The same fake app, but every script fails the way a permission refusal or a timeout does. */
+  const broken: JxaRunner = async (script, args) => {
+    if (script.includes('/* reminder-find */') || script.includes('/* reminder-delete */') || script.includes('/* reminder-reopen */') || script.includes('found[0].completed = true')) {
+      throw Object.assign(new Error('not authorised to send Apple events'), { stderr: 'Not authorized to send Apple events to Reminders. (-1743)' });
+    }
+    return fakeReminders(script, args);
+  };
+  const withBroken = () => withReminderUndo(TIC, withCalendarUndo(TIC, appleTools(true, fakeReminders), { snapshot: async () => undefined, now: () => clock }), { runner: broken, now: () => clock });
+
+  it('does not say a reminder is gone, or close the change, when Reminders cannot be read', async () => {
+    const added = await tool('reminder_add').run({ title: 'Renew passport', due: '2027-01-05T09:00:00+11:00' }, ctx);
+    expect(added.failed).toBeFalsy();
+    const undo = withBroken().find((item) => item.spec.name === 'reminder_undo')!;
+    const outcome = await undo.run({}, ctx);
+    expect(outcome.failed).toBe(true);
+    expect(outcome.text).not.toMatch(/already gone/);
+    expect(store.size).toBe(1);
+  });
+
+  it('does not mark a reminder done when its state cannot be read first, so the change is never lost', async () => {
+    await tool('reminder_add').run({ title: 'Pay the rates', due: '2027-01-05T09:00:00+11:00' }, ctx);
+    const [id] = [...store.keys()];
+    const done = withBroken().find((item) => item.spec.name === 'reminder_done')!;
+    const outcome = await done.run({ id: id! }, ctx);
+    expect(outcome.failed).toBe(true);
+    expect(store.get(id!)?.completed).toBe(false);
+  });
+
+  it('reports a failed delete plainly instead of throwing', async () => {
+    await tool('reminder_add').run({ title: 'Book the car', due: '2027-01-05T09:00:00+11:00' }, ctx);
+    const undo = withBroken().find((item) => item.spec.name === 'reminder_undo')!;
+    await expect(undo.run({}, ctx)).resolves.toMatchObject({ failed: true });
+  });
+});

@@ -50,7 +50,13 @@ export function withCalendarUndo(ticId: string, tools: TicTool[], deps: Calendar
         ...tool,
         async run(input: Record<string, unknown>, context: ToolContext): Promise<ToolOutcome> {
           const id = typeof input.id === 'string' ? input.id : '';
-          const copy = id ? await snapshot(id).catch(() => undefined) : undefined;
+          // The copy is taken first. If Calendar cannot be read, the event is not removed: removing it would leave nothing to undo.
+          let copy: CalendarSnapshot | undefined;
+          try {
+            copy = id ? await snapshot(id) : undefined;
+          } catch {
+            return { text: 'Calendar could not be read, so the event was not removed.', failed: true, private: true };
+          }
           const outcome = await tool.run(input, context);
           if (outcome.failed || !copy) return outcome;
           await recordChange(ticId, { kind: 'calendar_removed', eventId: id, copy: { ...copy }, invited: false, at: now(), label: copy.title || 'event' });
@@ -81,7 +87,13 @@ export function withCalendarUndo(ticId: string, tools: TicTool[], deps: Calendar
       const change = await openChange(ticId, typeof input.change === 'string' ? input.change : undefined, now(), 'calendar');
       if (!change) return { text: `Nothing to take back in the calendar from the last ${CHANGE_UNDO_DAYS} days.`, failed: true, private: true };
       if (change.kind === 'calendar_added') {
-        const current = await snapshot(change.eventId).catch(() => undefined);
+        // A read that fails is not the same as an event that is gone: the change stays open and nothing is changed.
+        let current: CalendarSnapshot | undefined;
+        try {
+          current = await snapshot(change.eventId);
+        } catch {
+          return { text: 'Calendar could not be read, so the event was left as it is. Try again in a moment.', failed: true, private: true };
+        }
         if (!current) {
           await setChangeState(ticId, change.id, 'undone');
           return { text: 'That event is already gone from the calendar.', private: true };

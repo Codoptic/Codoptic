@@ -158,3 +158,31 @@ describe('putting a removed event back, and what cannot come back', () => {
     expect(done.text).toMatch(/every repeat is gone/);
   });
 });
+
+describe('calendar undo when Calendar cannot be read', () => {
+  const unreadable = () => {
+    const failing = async () => {
+      throw new Error('Calendar did not answer');
+    };
+    return withCalendarUndo(TIC, base, { snapshot: failing, now: () => clock });
+  };
+
+  it('does not say an event is gone, or close the change, when Calendar cannot be read', async () => {
+    const added = await addEvent();
+    expect(added.failed).toBeFalsy();
+    const outcome = await unreadable().find((item) => item.spec.name === 'calendar_undo')!.run({}, ctx);
+    expect(outcome.failed).toBe(true);
+    expect(outcome.text).not.toMatch(/already gone/);
+    expect(await openChange(TIC, undefined, clock, 'calendar')).toMatchObject({ kind: 'calendar_added' });
+    expect(events.size).toBe(1);
+  });
+
+  it('does not remove an event when its copy cannot be taken first, so nothing is lost without an undo', async () => {
+    await addEvent();
+    const [id] = [...events.keys()];
+    const removal = unreadable().find((item) => item.spec.name === 'calendar_delete')!;
+    const outcome = await removal.run({ id: id! }, ctx);
+    expect(outcome.failed).toBe(true);
+    expect(events.has(id!)).toBe(true);
+  });
+});

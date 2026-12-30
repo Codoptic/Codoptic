@@ -43,7 +43,13 @@ export function withReminderUndo(ticId: string, tools: TicTool[], deps: Reminder
         ...tool,
         async run(input: Record<string, unknown>, context: ToolContext): Promise<ToolOutcome> {
           const id = typeof input.id === 'string' ? input.id : '';
-          const before = id ? await reminderSnapshot(id, deps.runner).catch(() => undefined) : undefined;
+          // The state is read first. If Reminders cannot be read, the reminder is not changed: the change could not be taken back.
+          let before: ReminderSnapshot | undefined;
+          try {
+            before = id ? await reminderSnapshot(id, deps.runner) : undefined;
+          } catch {
+            return { text: 'Reminders could not be read, so the reminder was left as it is.', failed: true, private: true };
+          }
           const outcome = await tool.run(input, context);
           if (outcome.failed || !before || before.completed) return outcome;
           await recordChange(ticId, { kind: 'reminder_done', eventId: id, fingerprint: reminderFingerprint(before), invited: false, at: now(), label: before.title || 'reminder' });
@@ -70,7 +76,13 @@ export function withReminderUndo(ticId: string, tools: TicTool[], deps: Reminder
     async run(input: Record<string, unknown>): Promise<ToolOutcome> {
       const change = await openChange(ticId, typeof input.change === 'string' ? input.change : undefined, now(), 'reminder');
       if (!change) return { text: `Nothing to take back in Reminders from the last ${CHANGE_UNDO_DAYS} days.`, failed: true, private: true };
-      const current = await reminderSnapshot(change.eventId, deps.runner).catch(() => undefined);
+      // A read that fails is not the same as a reminder that is gone: the change stays open and nothing is changed.
+      let current: ReminderSnapshot | undefined;
+      try {
+        current = await reminderSnapshot(change.eventId, deps.runner);
+      } catch {
+        return { text: 'Reminders could not be read, so the reminder was left as it is. Try again in a moment.', failed: true, private: true };
+      }
       if (!current) {
         await setChangeState(ticId, change.id, 'undone');
         return { text: `The reminder “${change.label}” is already gone.`, private: true };
@@ -79,7 +91,7 @@ export function withReminderUndo(ticId: string, tools: TicTool[], deps: Reminder
         return { text: `“${change.label}” has changed since Tic made the change, so it is left as it is.`, private: true };
       }
       if (change.kind === 'reminder_added') {
-        const removed = await reminderRemove(change.eventId, deps.runner);
+        const removed = await reminderRemove(change.eventId, deps.runner).catch(() => false);
         if (!removed) return { text: `Could not delete “${change.label}”.`, failed: true, private: true };
         await setChangeState(ticId, change.id, 'undone');
         return { text: `Deleted the reminder “${change.label}”.`, private: true };
@@ -88,7 +100,7 @@ export function withReminderUndo(ticId: string, tools: TicTool[], deps: Reminder
         await setChangeState(ticId, change.id, 'undone');
         return { text: `“${change.label}” is already not done.`, private: true };
       }
-      const reopened = await reminderReopenById(change.eventId, deps.runner);
+      const reopened = await reminderReopenById(change.eventId, deps.runner).catch(() => false);
       if (!reopened) return { text: `Could not mark “${change.label}” not done.`, failed: true, private: true };
       await setChangeState(ticId, change.id, 'undone');
       return { text: `Marked “${change.label}” not done again.`, private: true };
