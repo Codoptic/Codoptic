@@ -23,3 +23,10 @@ describe('a page with only speaker notes', () => {
     expect(out[0]!.notes).toContain('Open with the budget.');
   });
 });
+
+describe('a page titled Notes with nothing under it', () => {
+  it('is not a slide either', () => {
+    const out = foldNotePages([{ title: 'Costs', blocks: [{ type: 'text', text: 'Tank: 2400' }] }, { title: 'Notes', blocks: [{ type: 'text', text: '' }] }]);
+    expect(out.map((p) => p.title)).toEqual(['Costs']);
+  });
+});

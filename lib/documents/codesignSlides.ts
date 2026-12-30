@@ -297,12 +297,15 @@ function packed(lines: string[], max: number): string {
 }
 
 /** A page whose only content is speaker notes: no words, figures or pictures, just notes. */
-const isNotesOnly = (page: Page): boolean =>
-  page.blocks.every((b) => (b.type === 'text' && !b.text.trim()) || (b.type === 'heading' && !b.text.trim())) && Boolean(page.notes?.trim());
+const isNotesOnly = (page: Page): boolean => {
+  const empty = page.blocks.every((b) => (b.type === 'text' && !b.text.trim()) || (b.type === 'heading' && !b.text.trim()));
+  // A page with no words at all and the title "Notes" is a leftover heading, not a slide.
+  const bareNotesHeading = empty && (page.title ?? '').trim().toLowerCase() === 'notes' && !page.notes?.trim();
+  return bareNotesHeading || (empty && Boolean(page.notes?.trim()));
+};
 
 /**
- * Removes the pages that hold only speaker notes, so they do not become empty slides. Their notes (and their title, unless it is
- * just "Notes") are added to the notes of the slide before them; a notes-only page with no slide before it goes to the slide after it.
+ * Removes the pages that hold only speaker notes, so they do not become empty slides. Their notes and title are added to the notes of the slide before them; a notes-only page with no slide before it goes to the slide after it.
  */
 export function foldNotePages(pages: Page[]): Page[] {
   const out: Page[] = [];
@@ -310,7 +313,7 @@ export function foldNotePages(pages: Page[]): Page[] {
   for (const page of pages) {
     if (isNotesOnly(page)) {
       const title = page.title?.trim();
-      const words = [...(title && title.toLowerCase() !== 'notes' ? [title] : []), page.notes!.trim()];
+      const words = [...(title ? [title] : []), ...(page.notes?.trim() ? [page.notes.trim()] : [])];
       const previous = out.at(-1);
       if (previous) previous.notes = [previous.notes, ...words].filter(Boolean).join('\n');
       else carry = [...carry, ...words];
