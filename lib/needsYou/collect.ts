@@ -4,14 +4,14 @@ import { createHash } from 'node:crypto';
 import { toolWords } from '@/components/tic/labels';
 import { listReviews, type CodeReview } from '@/lib/code-space/runtime/codeReview';
 import { listGoals } from '@/lib/code-space/runtime/goalStore';
-import { listParkedToolCalls } from '@/lib/code-space/runtime/pendingToolApproval';
+import { getParkedToolCall, listParkedToolCalls } from '@/lib/code-space/runtime/pendingToolApproval';
 import { allRunRecords, hasEnded, listRunRecords } from '@/lib/code-space/runtime/runIndex';
 import { home, isLive } from '@/lib/remote/inbox';
 import { listRecords } from '@/lib/research/store';
 import { redactSecretsDeep } from '@/lib/security/secrets';
 import { ticView } from '@/lib/tic/api';
 import { listTics } from '@/lib/tic/store';
-import { approvalAnswerable } from './answerable';
+import { approvalFields, questionAsk } from './phoneFields';
 import { dismissedMap, isDismissed } from './dismissed';
 import { mergeNeeds } from './mergeItems';
 import type { NeedGroup, NeedItem, NeedsYouView } from './types';
@@ -121,11 +121,11 @@ async function codeRuns(): Promise<NeedItem[]> {
     const who = `Code agent in ${need.project}`;
     const href = codeHref(need.sessionId);
     if (need.kind === 'approval') {
-      // Approve or decline here only when the tool call is plain: a passkey, a Mac-only setup and a question for the screen go to the run.
-      const answerable = approvalAnswerable(need);
-      out.push({ id: `approval:${need.toolCallId}`, group: 'waiting', kind: 'approval', who, what: need.message.headline, since: need.since, at: need.since, href, runId: need.runId, sessionId: need.sessionId, decide: answerable && need.toolCallId ? { toolCallId: need.toolCallId } : undefined, dismissable: false });
+      // Decline here always; Approve only for a plain request. A risky one opens in full first, and a Mac-only setup goes to the run.
+      const call = need.toolCallId ? getParkedToolCall(need.toolCallId) ?? null : null;
+      out.push({ id: `approval:${need.toolCallId}`, group: 'waiting', kind: 'approval', who, what: need.message.headline, since: need.since, at: need.since, href, runId: need.runId, sessionId: need.sessionId, ...approvalFields(need, call), dismissable: false });
     } else if (need.kind === 'question') {
-      out.push({ id: `question:${need.runId}`, group: 'waiting', kind: 'question', who, what: need.message.headline, since: need.since, at: need.since, href, runId: need.runId, sessionId: need.sessionId, dismissable: false });
+      out.push({ id: `question:${need.runId}`, group: 'waiting', kind: 'question', who, what: need.message.headline, since: need.since, at: need.since, href, runId: need.runId, sessionId: need.sessionId, ask: questionAsk(need), dismissable: false });
     } else if (need.kind === 'review') {
       out.push({ id: `review:${need.runId}`, group: 'ready', kind: 'review', who, what: `${named(need.task)}: changes to keep or undo`, since: need.since, at: need.since, href, runId: need.runId, sessionId: need.sessionId, dismissable: false });
     } else if (need.kind === 'interrupted') {
