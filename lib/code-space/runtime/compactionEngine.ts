@@ -217,6 +217,11 @@ export function buildWorkState(messages: ChatMessage[]): WorkState {
   return collectWork(messages).state;
 }
 
+/** The working state of messages about to be replaced by one, to be attached to the message that replaces them (see foldOldestMessages). */
+export function carryWork(messages: ChatMessage[]): CarriedWork {
+  return collectWork(messages);
+}
+
 function collectWork(messages: ChatMessage[], pinnedChars = PINNED_CHARS_BUDGET): CarriedWork {
   const state: WorkState = { userMessages: [], editedFiles: [], createdFiles: [], readFiles: [], commands: [], editsSinceValidation: 0, validationPassed: false, openErrors: [], rejections: [], lastNote: '', pinned: [] };
   const pins = new Map<string, string>();

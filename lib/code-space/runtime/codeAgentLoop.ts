@@ -55,7 +55,7 @@ import { InstructionLoader } from './instructionLoader';
 import { ASK_MODE_TOOL_SPECS, resolveToolAlias } from './toolExecutor';
 import { isMarkdownPath, outlineNote, repeatedHeadingsNote } from './markdownOutline';
 import { takeCompactRequest } from './contextControl';
-import { applyLayeredCompact, PINNED_CHARS_BUDGET, compactThresholdTokens, CONSTITUTION_HEADER, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
+import { applyLayeredCompact, PINNED_CHARS_BUDGET, compactThresholdTokens, CONSTITUTION_HEADER, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, carryWork, pathsOfCall } from './compactionEngine';
 import { formatMissionBlock, loadMission, MISSION_BLOCK_START, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
 import { runScript } from './scriptSandbox';
 import { findOpenProof, proofRequest, reasonsGiven, type ProofItem } from './proofChecks';
@@ -759,10 +759,13 @@ export class CodeAgentLoop {
     if (opening < 0) return;
     let cut = Math.max(opening + 1, this.messages.length - FOLDED_KEEP);
     while (cut < this.messages.length && this.messages[cut]!.role === 'tool') cut += 1;
-    const folded = this.messages.slice(opening, cut).map(foldedText).filter(Boolean).join('\n\n');
+    const replaced = this.messages.slice(opening, cut);
+    const folded = replaced.map(foldedText).filter(Boolean).join('\n\n');
     this.messages.splice(opening, cut - opening, {
       role: 'user',
       content: `The earlier part of this conversation, oldest first. It has already happened: do not do it again.\n\n${folded}`,
+      // The folded text has no tool calls, so the work state of what it replaced rides with it; a later fold or compaction reads it back.
+      work: carryWork(replaced),
     });
   }
 
