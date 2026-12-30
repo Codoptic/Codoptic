@@ -61,6 +61,20 @@ const cases: Array<{ name: string; w: number; h: number; html: string }> = [
       <div class="wrap"><div class="card"><h2>Pick up</h2><span>Mon to Fri</span></div><div class="card"><h2>Delivery</h2><span>Next day</span></div></div>`,
   },
   {
+    name: 'named grid areas keep their places',
+    w: 960, h: 540,
+    html: `<style>body{margin:0} .page{display:grid;height:100vh;grid-template-areas:"head head" "main side";grid-template-columns:1fr 260px;grid-template-rows:120px 1fr;gap:16px;padding:24px;box-sizing:border-box}
+      .head{grid-area:head;background:#1d3b5c;color:#fff;font-size:44px;padding:20px} .main{grid-area:main;font-size:24px;background:#f4efe6} .side{grid-area:side;background:#e2b36b;font-size:20px}</style>
+      <div class="page"><header class="head">Quarterly board pack</header><main class="main">Deposits rose six per cent this quarter.</main><aside class="side">Next branch in March</aside></div>`,
+  },
+  {
+    name: 'an absolute badge in a positioned frame',
+    w: 960, h: 540,
+    html: `<style>body{margin:0} .frame{position:relative;width:960px;height:540px;background:#fbf7ef}
+      .title{position:absolute;left:64px;top:96px;font-size:72px;margin:0;color:#1b2a41} .badge{position:absolute;right:48px;bottom:48px;width:200px;height:200px;border-radius:50%;background:#e4572e;color:#fff;display:flex;align-items:center;justify-content:center;font-size:28px}</style>
+      <div class="frame"><h1 class="title">Jazz night</h1><div class="badge">Tickets $25</div></div>`,
+  },
+  {
     name: 'a 100vh hero',
     w: 1280, h: 720,
     html: `<style>body{margin:0} .hero{height:100vh;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#1e3a8a,#0f172a);color:#fff}

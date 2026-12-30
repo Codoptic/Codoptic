@@ -22,7 +22,7 @@ export const KEPT_PROPERTIES = [
   'text-align', 'text-transform', 'text-decoration-line', 'text-decoration-color', 'text-indent', 'white-space',
   'text-overflow', 'box-shadow', 'opacity', 'visibility', 'vertical-align', 'list-style-type',
   'flex-direction', 'flex-wrap', 'justify-content', 'align-items', 'align-content', 'align-self', 'row-gap', 'column-gap',
-  'grid-template-columns', 'grid-template-rows', 'grid-column-start', 'grid-column-end', 'grid-row-start', 'grid-row-end',
+  'grid-template-columns', 'grid-template-rows', 'grid-template-areas', 'grid-auto-flow', 'grid-auto-rows', 'grid-auto-columns', 'justify-items', 'justify-self', 'grid-column-start', 'grid-column-end', 'grid-row-start', 'grid-row-end',
   'flex-grow', 'flex-shrink', 'flex-basis', 'order', 'object-fit', 'object-position', 'transform',
 ];
 
