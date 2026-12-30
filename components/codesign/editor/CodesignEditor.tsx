@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { IconButton } from '@/components/ui/Button';
-import { Code2, Download, Play, MessageSquare, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ChevronLeft, ChevronRight, CircleQuestionMark, Circle as CircleIcon, ClipboardPaste, Copy, Frame, Lock, LayoutGrid, Maximize2, Minus, Plus, Redo2, Slash, Square, StickyNote, Trash2, Type, Undo2, Unlock } from 'lucide-react';
+import { Code2, Download, Play, MessageSquare, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ChevronLeft, ChevronRight, CircleQuestionMark, ClipboardPaste, Copy, Frame, Lock, LayoutGrid, Maximize2, Minus, Plus, Redo2, StickyNote, Trash2, Type, Undo2, Unlock } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from '@/components/ui';
 import type { Board, DesignElement, DesignOp } from '@/lib/codesign/types';
@@ -26,7 +26,12 @@ import type { HeaderItem } from './headerItems';
 import type { BoxReport } from '@/lib/codesign/preview';
 import { findElement, moveStyle, parentOf } from './elements';
 import { levelUp } from '../canvas/selection';
-import { actionFor, boardJumpFor, editActionFor, helpFor, insertFor, nudgeFor, selectAllFor, type InsertKind } from './shortcuts';
+import { actionFor, boardJumpFor, editActionFor, helpFor, insertFor, insertMenuFor, nudgeFor, selectAllFor, type InsertKind } from './shortcuts';
+import { InsertMenu } from '../insert/InsertMenu';
+import { useInserts } from '../insert/useInserts';
+import { IconPicker } from '../insert/IconPicker';
+import { InsertEditor } from '../insert/InsertEditor';
+import { insertMenuItems } from '../insert/insertItems';
 import { HelpSheet } from './HelpSheet';
 import { jumpTarget, KIND_NAME, newBoardFrom, nextBoardPlace, wrapRows } from '../canvas/boards';
 import { boardView, LABEL_ROOM, openingView, sheetView } from '../canvas/openingView';
@@ -348,6 +353,9 @@ export function CodesignEditor({ id }: { id: string }) {
     if (kind === 'text') setEditing({ board: board.id, id });
   };
 
+  // Pictures from a file, the clipboard or a drop; the hook places them and says what it did.
+  const inserts = useInserts({ design: design ?? null, page, view, size, announce: setSaid, select: (board, id) => { setSelected([]); setElSel({ board, ids: [id] }); }, act: (ops, label) => act(ops, label) });
+
   const addNote = () => {
     if (!design || !page) return;
     const at = { x: Math.round(-view.x + size.w / view.zoom / 2 - 90), y: Math.round(-view.y + size.h / view.zoom / 2 - 60) };
@@ -459,6 +467,11 @@ export function CodesignEditor({ id }: { id: string }) {
       if (e.key === 'Enter' && !inField && chosen.length === 1 && !elementsChosen && !panHeld) {
         e.preventDefault();
         setRenaming(chosen[0]!.id);
+        return;
+      }
+      if (insertMenuFor(keyInput) && !panHeld) {
+        e.preventDefault();
+        document.querySelector<HTMLButtonElement>('[data-insert-trigger]')?.click();
         return;
       }
       const insert = insertFor(keyInput);
@@ -589,9 +602,6 @@ export function CodesignEditor({ id }: { id: string }) {
     { id: 'redo', label: canRedo ? 'Put back' : 'Nothing to put back yet', shortcut: '⇧⌘Z', icon: Redo2, disabled: !canRedo, run: redo },
     { id: 'note', label: 'Add a sticky note', icon: StickyNote, text: 'Note', desktopOnly: true, run: addNote },
     { id: 'add-text', label: 'Add text', shortcut: 'T', icon: Type, run: () => insertKind('text'), desktopOnly: true },
-    { id: 'add-rectangle', label: 'Add a rectangle', shortcut: 'R', icon: Square, run: () => insertKind('rectangle'), desktopOnly: true },
-    { id: 'add-circle', label: 'Add a circle', shortcut: 'O', icon: CircleIcon, run: () => insertKind('circle'), desktopOnly: true },
-    { id: 'add-line', label: 'Add a line', shortcut: 'L', icon: Slash, run: () => insertKind('line'), desktopOnly: true },
     { id: 'add-board', label: 'Add a board', icon: Frame, run: addBoard, desktopOnly: true },
     ...(design.boards.filter((b) => b.page === page).length > 4 ? [{ id: 'wrap', label: 'Arrange the boards in rows', icon: LayoutGrid, run: wrapBoards, desktopOnly: true }] : []),
     { id: 'keys', label: 'Keys', shortcut: '?', icon: CircleQuestionMark, desktopOnly: true, run: () => setHelp(true) },
@@ -624,6 +634,7 @@ export function CodesignEditor({ id }: { id: string }) {
         </nav>
         <div className="ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-1">
           <PhoneMoreMenu designId={design.id} title={design.title} onExport={() => setExporting(true)} onHandToCode={() => setHanding(true)} />
+          <span className="hidden lg:inline-flex"><InsertMenu items={insertMenuItems({ text: () => insertKind('text'), rectangle: () => insertKind('rectangle'), circle: () => insertKind('circle'), line: () => insertKind('line'), arrow: () => insertKind('arrow'), picture: inserts.choosePicture, icon: inserts.openIcons, chart: inserts.placeChart, table: inserts.placeTable })} /></span>
           {headerItems.map((item) =>
             item.readout ? (
               <span key={item.id} className={`w-12 text-center text-xs tabular-nums text-ink-300 ${item.desktopOnly ? 'hidden lg:inline' : ''}`}>{item.text}</span>
@@ -682,13 +693,23 @@ export function CodesignEditor({ id }: { id: string }) {
           <IconButton label="Delete" shortcut="Delete" icon={Trash2} onClick={deleteSelected} />
         </div>
       ) : null}
+      {elBoard && elIds.length === 1 && findElement(elBoard.root, elIds[0]!) ? (
+        <InsertEditor key={elIds[0]} board={elBoard} element={findElement(elBoard.root, elIds[0]!)!} act={act} />
+      ) : null}
       {notice ? (
         <div role="alert" className="flex items-center justify-between gap-3 border-b border-ink-800 bg-ink-900 px-3 py-2 text-sm text-ink-100">
           <span>{notice}</span>
           <button type="button" onClick={clearNotice} className="text-ink-400 hover:text-ink-100">Dismiss</button>
         </div>
       ) : null}
-      <div className="relative flex min-h-0 flex-1">
+      {inserts.iconsOpen ? <IconPicker onPick={inserts.placeIcon} onClose={inserts.closeIcons} /> : null}
+      {inserts.note ? (
+        <div role="alert" className="flex items-center justify-between gap-3 border-b border-ink-800 bg-ink-900 px-3 py-2 text-sm text-ink-100">
+          <span>{inserts.note}</span>
+          <button type="button" onClick={inserts.clearNote} className="text-ink-400 hover:text-ink-100">Dismiss</button>
+        </div>
+      ) : null}
+      <div className="relative flex min-h-0 flex-1" {...inserts.dropProps}>
         <div className={panel && !sheetOpen ? 'hidden min-h-0 flex-1 md:flex' : sheetOpen ? 'flex min-h-0 flex-1 max-md:h-[40%] max-md:w-full max-md:flex-none' : 'flex min-h-0 flex-1'}>
         <Canvas
           design={design}

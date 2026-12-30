@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as Reac
 import type { Board, CanvasNote, Design, DesignElement, DesignOp } from '@/lib/codesign/types';
 import type { BoxReport } from '@/lib/codesign/preview';
 import { boardSrcdoc } from '../canvas/boardSrcdoc';
+import { assetDataUrls } from '../present/presentAssets';
 import { boardScreenRect, pageBounds, visibleBoards } from '../canvas/visible';
 import { gapsTo, snapMove, type Gap, type Guide } from '../canvas/snap';
 import { panBy, worldToScreen, wheelToView, type View } from '../canvas/viewport';
@@ -34,12 +35,12 @@ const HANDLES: Array<{ handle: Handle; x: number; y: number; label: string }> = 
 ];
 
 /** Each board's document, kept while the board and the tokens are the same objects, so a frame reloads only when its board changes. */
-const documents = new WeakMap<Board, { tokens: unknown; html: string }>();
-function documentFor(design: Design, board: Board): string {
+const documents = new WeakMap<Board, { tokens: unknown; pictures: unknown; html: string }>();
+function documentFor(design: Design, board: Board, pictures: Record<string, string>): string {
   const hit = documents.get(board);
-  if (hit && hit.tokens === design.tokens) return hit.html;
-  const html = boardSrcdoc(design, board.id);
-  documents.set(board, { tokens: design.tokens, html });
+  if (hit && hit.tokens === design.tokens && hit.pictures === pictures) return hit.html;
+  const html = boardSrcdoc(design, board.id, pictures);
+  documents.set(board, { tokens: design.tokens, pictures, html });
   return html;
 }
 const SNAP_PX = 6;
@@ -213,7 +214,22 @@ export function Canvas(props: Props) {
 
   /** The board's document, rebuilt only when the board or its tokens change, so its frame is not reloaded for other edits. */
   // Rebuilt only when the design changes, not during a drag, so a frame is reloaded only when its board really changed.
-  const docOf = (board: Board) => documentFor(design, board);
+  // The pictures of the design as data addresses, read once per set of pictures, so a board shows them.
+  const [pictures, setPictures] = useState<Record<string, string>>({});
+  const pictureSet = Object.keys(design.assets).sort().join(',');
+  useEffect(() => {
+    let live = true;
+    if (!pictureSet) return;
+    void assetDataUrls(design.id, design).then((found) => {
+      if (live) setPictures(found);
+    });
+    return () => {
+      live = false;
+    };
+    // Reads the pictures when the set of them changes, not on every edit (the design object changes with each one).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [design.id, pictureSet]);
+  const docOf = (board: Board) => documentFor(design, board, pictures);
 
   const boards = design.boards.filter((b) => b.page === pageId);
   const shown = visibleBoards(boards, view, size, MARGIN);

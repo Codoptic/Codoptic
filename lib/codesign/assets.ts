@@ -2,6 +2,7 @@
  * Checks an upload by its bytes, not its name: PNG, JPEG, WebP, GIF, SVG (cleaned), WOFF2 and MP4. Pure.
  */
 import { readHtml, writeHtml, HtmlError } from './html';
+import type { DesignOp } from './types';
 
 export const ASSET_LIMITS = {
   image: 10 * 1024 * 1024,
@@ -85,4 +86,24 @@ export function cleanSvg(text: string): { svg: string; dropped: number } {
   if (root.tag !== 'svg') throw new Error('This file is not an SVG picture.');
   const written = writeHtml(root).replace(/\s+data-cid="[^"]*"/g, '').replace(/^<svg/, '<svg xmlns="http://www.w3.org/2000/svg"');
   return { svg: written, dropped };
+}
+
+/**
+ * The place a picture goes on its board, sent with the picture so both are one change. The element must be an image of the
+ * picture being stored. Nothing is sent: an empty header means no place, and the picture is only stored.
+ */
+export function parsePictureInsert(raw: string | undefined, assetId: string): DesignOp[] {
+  if (raw === undefined) return [];
+  let body: { board?: unknown; at?: unknown; element?: { tag?: unknown; attrs?: { src?: unknown } } };
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    throw new Error('The place for this picture could not be read.');
+  }
+  if (typeof body?.board !== 'string' || !body.at || typeof body.at !== 'object' || !body.element) {
+    throw new Error('The place for this picture is missing.');
+  }
+  const el = body.element;
+  if (el.tag !== 'img' || el.attrs?.src !== `asset:${assetId}`) throw new Error('The element is not the picture being stored.');
+  return [{ op: 'insert', board: body.board, at: body.at as { parent: string; index?: number }, element: el as unknown as Extract<DesignOp, { op: 'insert' }>['element'] }];
 }

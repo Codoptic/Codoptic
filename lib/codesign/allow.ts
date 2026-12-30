@@ -10,7 +10,7 @@ export const TAG_SET: ReadonlySet<string> = new Set<string>(ELEMENT_TAGS);
 export const CANONICAL_TAG: ReadonlyMap<string, ElementTag> = new Map(ELEMENT_TAGS.map((tag) => [tag.toLowerCase(), tag]));
 
 export const ATTR_SET: ReadonlySet<string> = new Set([
-  'href', 'src', 'alt', 'type', 'placeholder', 'value', 'name', 'for', 'title', 'colspan', 'rowspan', 'scope', 'data-sample',
+  'href', 'src', 'alt', 'type', 'placeholder', 'value', 'name', 'for', 'title', 'colspan', 'rowspan', 'scope', 'data-sample', 'data-chart',
   'd', 'viewBox', 'points', 'x', 'y', 'x1', 'x2', 'y1', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'width', 'height',
   'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'opacity', 'transform',
   'offset', 'stop-color', 'stop-opacity', 'gradientUnits', 'gradientTransform', 'clip-path', 'preserveAspectRatio',
