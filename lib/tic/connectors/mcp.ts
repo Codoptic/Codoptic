@@ -17,6 +17,8 @@ import { pinAccepts, pinOf } from '@/lib/code-space/runtime/mcp/manager';
 import { MCP_SERVER_NAME_PATTERN, mcpServerFingerprint } from '@/lib/code-space/runtime/mcpApproval';
 import { getMcpToolPins, isMcpServerApproved, trustStorePath } from '@/lib/code-space/runtime/workspaceTrust';
 import type { ActionKind } from '../policy';
+import { appToolsFor, type AppsDeps } from './apps';
+import { suggestAppTools } from '../tools/suggestApp';
 import type { TicTool, ToolAction, ToolContext, ToolOutcome } from '../tool';
 
 export const MCP_TOOL_LIMIT = 60;
@@ -41,6 +43,8 @@ export interface McpDeps {
   open?: (spec: McpServerSpec) => McpLike;
   listTimeoutMs?: number;
   callTimeoutMs?: number;
+  /** The apps the person connected on the Plugins page. Without a port, none are offered. */
+  apps?: AppsDeps;
 }
 
 /** What a server says a tool does. A destructive hint wins over a read-only claim: when the server contradicts itself, Tic asks. */
@@ -174,6 +178,17 @@ function toTicTool(spec: McpServerSpec, root: string, tool: DiscoveredTool, deps
  * start or list is skipped; this never throws.
  */
 export async function mcpTools(deps: McpDeps = {}): Promise<TicTool[]> {
+  const apps = await appTools(deps);
+  return [...(await localTools(deps)), ...apps];
+}
+
+/** The connected apps' tools, find_app_tools when there are many, and suggest_app. Never throws. */
+async function appTools(deps: McpDeps): Promise<TicTool[]> {
+  if (!deps.apps?.port) return [];
+  return [...(await appToolsFor(deps.apps)), ...suggestAppTools({ port: deps.apps.port })];
+}
+
+async function localTools(deps: McpDeps): Promise<TicTool[]> {
   try {
     const servers = deps.servers ?? (await userServers());
     const roots = await (deps.approvedRoots ?? storedApprovalRoots)();
