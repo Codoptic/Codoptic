@@ -24,10 +24,10 @@ const SEARCH_ABOVE = 12;
 
 const SAY: Record<ConnectedApp['state'], string> = {
   connecting: 'Waiting for the sign-in page.',
-  on: 'On. Code and Tic can use it.',
+  on: 'Code and Tic can use it.',
   expired: 'The sign-in ended.',
   failed: 'It did not answer.',
-  off: 'Off. No agent sees it.',
+  off: 'No agent sees it.',
 };
 
 /** One connected app: its state and the one thing to press, its tries, who may use it, its defaults, its tools, and how to turn it off. */
@@ -84,14 +84,16 @@ export function PluginDetail({ app, run, onClose }: { app: ConnectedApp; run: Ru
           <section aria-label="Try asking" className="flex flex-col gap-2">
             <h3 className="text-[13px] font-medium text-ink-300">Try asking</h3>
             {tries.map((text) => (
-              <div key={text} className="flex flex-wrap items-center gap-2">
+              <div key={text} className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                 <span className="min-w-0 flex-1 break-words text-ink-200">&ldquo;{text}&rdquo;</span>
+                <div className="flex gap-2">
                 <Link href="/tic" onClick={() => ask('tic', text)} className="ui-target inline-flex min-h-9 items-center rounded-md border border-ink-600 px-3 text-[13px] text-ink-200 hover:bg-ink-800">
                   Ask in Tic
                 </Link>
                 <Link href="/code" onClick={() => ask('code', text)} className="ui-target inline-flex min-h-9 items-center rounded-md border border-ink-600 px-3 text-[13px] text-ink-200 hover:bg-ink-800">
                   Ask in Code
                 </Link>
+                </div>
               </div>
             ))}
           </section>

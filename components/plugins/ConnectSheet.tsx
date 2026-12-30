@@ -102,8 +102,6 @@ export function ConnectSheet({ app, run, onClose, onOn }: { app: CatalogueApp; r
           <>
             {choose && (
               <div className="flex flex-col gap-3">
-                <p className="text-ink-300">Codoptic can:</p>
-                <p className="text-ink-200">{app.purpose}</p>
                 <div className="flex flex-col gap-1.5">
                   <span className="text-[13px] font-medium text-ink-300">Reading</span>
                   <Segmented label="Reading" value={reading} options={READING} onChange={setReading} />

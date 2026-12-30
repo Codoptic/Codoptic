@@ -45,10 +45,12 @@ export function PluginsScreen() {
   const connected = view?.connected ?? [];
   const catalogue = view?.catalogue ?? CATALOGUE;
   const filtering = query.trim() !== '' || category !== null;
+  // An app that is connected is listed once, above, so it is left out of the add list.
+  const connectedIds = useMemo(() => new Set(connected.map((app) => app.id)), [connected]);
   const found = useMemo(() => {
-    const byCategory = catalogue.filter((app) => category === null || app.category === category);
+    const byCategory = catalogue.filter((app) => !connectedIds.has(app.id) && (category === null || app.category === category));
     return searchApps(byCategory, query);
-  }, [catalogue, category, query]);
+  }, [catalogue, category, query, connectedIds]);
   const shownConnected = searchApps(
     connected.filter((app) => category === null || app.catalogue?.category === category),
     query,
@@ -91,14 +93,14 @@ export function PluginsScreen() {
         />
       </label>
 
-      <div role="group" aria-label="Categories" className="-mx-1 flex flex-wrap gap-1.5 px-1">
+      <div role="group" aria-label="Categories" className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 sm:flex-wrap sm:overflow-visible">
         {[null, ...categories].map((item) => (
           <button
             key={item ?? 'all'}
             type="button"
             aria-pressed={category === item}
             onClick={() => setCategory(item)}
-            className={`ui-target min-h-9 rounded-full border px-3 text-[13px] transition-colors duration-150 ${category === item ? 'border-accent bg-accent/15 font-medium text-accent' : 'border-ink-600 text-ink-300 hover:bg-ink-800'}`}
+            className={`ui-target min-h-9 shrink-0 rounded-full border px-3 text-[13px] transition-colors duration-150 ${category === item ? 'border-accent bg-accent/15 font-medium text-accent' : 'border-ink-600 text-ink-300 hover:bg-ink-800'}`}
           >
             {item ?? 'All'}
           </button>
