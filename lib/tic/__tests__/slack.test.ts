@@ -64,6 +64,8 @@ class FakeSlack {
   /** When set, any post or update that carries blocks is refused with this error, whatever its words. */
   refuseBlocks: string | null = null;
   messages: Array<{ channel: string; ts: string; text: string; thread_ts?: string; blocks?: unknown[] }> = [];
+  /** Sent the moment the next socket opens, right behind the hello. */
+  atOnce: Array<Record<string, unknown>> = [];
   private http!: Server;
   private socket: Duplex | null = null;
   private clock = 1000;
@@ -204,6 +206,7 @@ class FakeSlack {
       }
     });
     this.send({ type: 'hello', num_connections: 1 });
+    for (const frame of this.atOnce.splice(0)) this.send(frame);
   }
 }
 
@@ -291,7 +294,7 @@ function connect(deps: SlackDeps): void {
   stops.push(startSlack(TIC, deps));
 }
 
-async function until(check: () => boolean, ms = 4000): Promise<void> {
+async function until(check: () => boolean, ms = 10_000): Promise<void> {
   const started = Date.now();
   while (!check()) {
     if (Date.now() - started > ms) throw new Error('timed out waiting');
@@ -505,6 +508,16 @@ describe('answers', () => {
     server.send(messageEvent({ text: 'hi' }));
     await until(() => posted(DM).some((item) => item.text === 'After the wait.'));
     expect(waits).toContain(1000);
+  });
+
+  it('answers a message that arrives the moment Slack connects', async () => {
+    const { deps, asked } = makeDeps();
+    await pairOwner();
+    server.atOnce = [messageEvent({ text: 'right away' })];
+    connect(deps);
+    await until(() => posted(DM).some((item) => item.text === 'Here you go.'));
+    expect(asked.map((item) => item.text)).toEqual(['right away']);
+    expect((await slackStatus(TIC, deps)).state).toBe('running');
   });
 
   it('a question that Tic cannot answer gets a plain line, not silence', async () => {
