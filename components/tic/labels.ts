@@ -52,6 +52,7 @@ export const ALLOWED_WORDS: Record<AuditRow['by'], string> = {
   free: 'No ask needed',
   rule: 'By a rule',
   approval: 'Your yes',
+  asked: 'Your own words asked for it',
   refused: 'Refused',
 };
 

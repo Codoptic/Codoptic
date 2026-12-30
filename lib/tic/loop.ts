@@ -11,7 +11,8 @@ import type { AssistantTurn, ChatMessage, ToolSpec } from '@/lib/agent/providers
 import { factsOf, messagesOf, recent, segment, systemPrompt } from './context';
 import { pickMemory } from './memoryPick';
 import { feedbackFacts } from './feedback';
-import { actionDigest, addressesIn, APPROVAL_LASTS_MS, decide, ROUTINE_APPROVAL_LASTS_MS } from './policy';
+import { actionDigest, addressesIn, APPROVAL_LASTS_MS, decide, ROUTINE_APPROVAL_LASTS_MS, type Lift } from './policy';
+import { checkAsked, goalOf, type AskedResult, type AskJudge } from './asked';
 import { addToEntry, appendEntry, attachChoices, inTurn, listTics, newId, purgeEndedPrivate, readState, readThread, updateState } from './store';
 import { keptThread } from './conversations';
 import { settleText, stepEnd, stepStart } from './live';
@@ -133,12 +134,14 @@ async function request(ticId: string, tool: TicTool, call: ToolCall, action: Too
   deps.onWaiting?.(ticId, approval);
 }
 
-async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal, approvalId?: string, handoff?: TicDeps['handoff'], lifted = false): Promise<ToolOutcome> {
+async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal, approvalId?: string, handoff?: TicDeps['handoff'], lifted = false, words?: string[]): Promise<ToolOutcome> {
   let outcome: ToolOutcome;
-  const facts = factsOf(segment(await readThread(ticId)));
+  const talk = segment(await readThread(ticId));
+  const facts = factsOf(talk);
+  const goal = via === 'goal' ? goalOf(talk) : undefined;
   const before = ids(await readState(ticId));
   try {
-    outcome = await runCountingSend(ticId, { tool: tool.spec.name, kind: action.kind, toOwner: action.toOwner, once: action.once }, input, facts, via, () => tool.run(input, { ticId, via, signal, private: facts.private, untrusted: facts.untrusted, incognito: facts.incognito, seen: action.seen, ...(handoff ? { handoff } : {}) }), lifted);
+    outcome = await runCountingSend(ticId, { tool: tool.spec.name, kind: action.kind, toOwner: action.toOwner, once: action.once }, input, facts, via, () => tool.run(input, { ticId, via, signal, private: facts.private, untrusted: facts.untrusted, incognito: facts.incognito, seen: action.seen, goal, ...(handoff ? { handoff } : {}) }), lifted);
   } catch (error) {
     if (signal?.aborted) throw error;
     outcome = { text: error instanceof Error ? error.message : 'The tool failed.', failed: true };
@@ -157,6 +160,7 @@ async function perform(ticId: string, tool: TicTool, input: Record<string, unkno
     await writeAudit(ticId, {
       at: Date.now(), tool: tool.spec.name, kind: action.kind, target: action.target, by, digest: actionDigest(tool.spec.name, input), ok: !outcome.failed,
       ...(by === 'approval' && approvalId ? { approvalId } : {}),
+      ...(by === 'asked' && words ? { words } : {}),
     });
   }
   return outcome;
@@ -201,6 +205,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
   let held: Choices | undefined;
   /** The same tool failure in a row, counted over this turn. */
   const failures = new FailureStreak();
+  // The one question asked.ts may put to a model: the same model as Tic's, private when the conversation is.
+  const askJudge: AskJudge = (question, facts) => deps.model([{ role: 'user', content: question }], [], facts).then((reply) => reply.text);
   const most = via === 'goal' ? GOAL_STEPS : MAX_STEPS;
   for (let step = 0; step < most; step += 1) {
     // The last call of the turn may only speak, so a turn that runs out of steps still ends with words. A goal goes on in its next turn, so it keeps its tools.
@@ -272,10 +278,14 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
       if (!tool) { await reply({ text: twice.has(call.name) ? `Two tools are called ${call.name}, so neither is used.` : `There is no tool called ${call.name}.`, failed: true }); continue; }
       // A tool that cannot say what it would do is treated as the most careful kind.
       const nowFacts = factsOf(segment(await readThread(ticId)));
-      const action = await (async () => tool.assess ? tool.assess(call.input, { private: nowFacts.private }) : tool.describe(call.input))().catch((): ToolAction => ({ kind: 'delete', preview: `${call.name} ${JSON.stringify(call.input).slice(0, 600)}` }));
+      const goal = via === 'goal' ? goalOf(segment(await readThread(ticId))) : undefined;
+      const action = await (async () => tool.assess ? tool.assess(call.input, { private: nowFacts.private }, { ticId, goal }) : tool.describe(call.input))().catch((): ToolAction => ({ kind: 'delete', preview: `${call.name} ${JSON.stringify(call.input).slice(0, 600)}` }));
       const current = await readState(ticId);
       const grantDecision = await grantCheckFor(ticId, { tool: call.name, kind: action.kind, toOwner: action.toOwner, once: action.once }, call.input, nowFacts, via);
-      const verdict = decide({ tool: call.name, kind: action.kind, input: call.input, target: action.target, toOwner: action.toOwner, sends: action.sends, once: action.once }, nowFacts, current.rules, current.policy ?? [], grantDecision.check);
+      // The person's own words may have asked for it (asked.ts); a file Tic made in this goal lifts a delete (the tool says so).
+      const asked: AskedResult | undefined = action.asked ? await checkAsked(action.asked, await readThread(ticId), { judge: askJudge, now: deps.now?.(), private: nowFacts.private }) : undefined;
+      const lift: Lift | undefined = asked?.ok ? { by: 'asked' } : action.madeHere ? { by: 'made' } : undefined;
+      const verdict = decide({ tool: call.name, kind: action.kind, input: call.input, target: action.target, toOwner: action.toOwner, sends: action.sends, once: action.once, installs: action.installs }, nowFacts, current.rules, current.policy ?? [], grantDecision.check, lift);
       if (verdict.verdict === 'refuse') {
         await writeAudit(ticId, { at: Date.now(), tool: call.name, kind: action.kind, target: action.target, by: 'refused', digest: actionDigest(call.name, call.input), ok: false });
         await reply({ text: `Refused: ${verdict.why}`, failed: true });
@@ -291,7 +301,10 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
         await request(ticId, tool, call, action, verdict.why, verdict.canRemember && !nowFacts.incognito, via, deps);
       } else {
         const byRule = action.kind === 'send' && !action.toOwner;
-        const { choices, ...outcome } = await perform(ticId, tool, call.input, action, byRule || action.kind === 'share' ? 'rule' : 'free', via, signal, undefined, deps.handoff, verdict.by === 'grant');
+        const askedBy = verdict.by === 'asked';
+        const ran = await perform(ticId, tool, call.input, action, askedBy ? 'asked' : byRule || action.kind === 'share' ? 'rule' : 'free', via, signal, undefined, deps.handoff, verdict.by === 'grant', asked?.ok ? asked.words : undefined);
+        // A yes the person never gave is said plainly, with the way back: Tic names what it did and offers Undo.
+        const { choices, ...outcome } = askedBy && !ran.failed && !/undo/i.test(ran.text) ? { ...ran, text: `${ran.text} Say Undo to take it back.` } : ran;
         // Choices sit under the words that asked: this step's, or else the next ones.
         if (choices && turn.text.trim()) {
           await attachChoices(ticId, stepEntry.id, choices);
