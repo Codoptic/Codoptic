@@ -309,6 +309,37 @@ describe('buttons after an answer on Telegram', () => {
   });
 });
 
+describe('approval buttons that were not settled', () => {
+  const approvalAt = (status: Approval['status']): Approval => ({ id: 'apr_abc123', tool: 'mail_send', kind: 'send', input: {}, digest: 'd', preview: 'Send to sam', why: 'sending', canRemember: false, createdAt: 1, expiresAt: Date.now() + 60_000, status });
+  const press = (status: Approval['status'], answer: { ok: boolean; why?: string }) => ({ update_id: 91, callback_query: { id: 'cbu', from: { id: OWNER }, data: 'ap:apr_abc123:y', message: { message_id: 556, text: 'Waiting for your yes:\n\nsend 10 files', chat: { id: OWNER, type: 'private' } } } });
+
+  async function pressedWith(status: Approval['status'], answer: { ok: boolean; why?: string }) {
+    const { updateState } = await import('../store');
+    await updateState(TIC, (state) => { state.approvals.push(approvalAt(status)); });
+    const telegram = servingBatches([[press(status, answer)]]);
+    const d = deps({ telegram, answer: async () => answer });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => telegram.of('answerCallbackQuery').length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return telegram;
+  }
+
+  it('keeps the buttons of an approval that is still waiting when the answer is refused, such as while Tic is paused', async () => {
+    const telegram = await pressedWith('waiting', { ok: false, why: 'Tic is paused. Unpause it to carry on.' });
+    expect(telegram.of('answerCallbackQuery')[0]!.body.text).toBe('Tic is paused. Unpause it to carry on.');
+    expect(telegram.of('editMessageText')).toHaveLength(0);
+    expect(telegram.of('editMessageReplyMarkup')).toHaveLength(0);
+  });
+
+  it('takes the buttons off an approval that was answered before', async () => {
+    const telegram = await pressedWith('approved', { ok: false, why: 'That was already answered.' });
+    expect(telegram.of('editMessageText')).toHaveLength(1);
+    expect(telegram.of('editMessageText')[0]!.body.text).toMatch(/That was already answered\.$/);
+  });
+});
+
 describe('typing on Telegram', () => {
   it('shows typing when a message is taken, again every 4 seconds, and stops once the reply is sent', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });

@@ -486,6 +486,15 @@ async function settleMessage(deps: TelegramDeps, token: string, chatId: number, 
   await callApi(deps, token, 'editMessageReplyMarkup', { chat_id: chatId, message_id: message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => null);
 }
 
+/**
+ * Whether an approval is settled, so its buttons may go: it was answered, it lapsed, or it is no longer there. One still
+ * waiting (a Tic that is paused, a failed answer) keeps its buttons, so the owner can press them again.
+ */
+async function approvalSettled(ticId: string, approvalId: string, now: number): Promise<boolean> {
+  const item = (await readState(ticId)).approvals.find((approval: Approval) => approval.id === approvalId);
+  return !item || item.status !== 'waiting' || item.expiresAt <= now;
+}
+
 async function handleCallback(ticId: string, token: string, query: CallbackQuery, deps: TelegramDeps): Promise<void> {
   const settings = await readSettings(ticId);
   const owner = settings.telegram?.chatId;
@@ -506,7 +515,8 @@ async function handleCallback(ticId: string, token: string, query: CallbackQuery
       callback_query_id: query.id,
       text: done.ok ? (learnedMatch[2] === 'k' ? 'Kept' : 'Forgotten') : done.why.slice(0, 180),
     }).catch(() => null);
-    await settleMessage(deps, token, owner, query.message, done.ok ? (learnedMatch[2] === 'k' ? 'Kept.' : 'Forgotten.') : done.why);
+    // Only a fact that was really kept or forgotten loses its buttons; a failed try keeps them.
+    if (done.ok) await settleMessage(deps, token, owner, query.message, learnedMatch[2] === 'k' ? 'Kept.' : 'Forgotten.');
     // The app offers Undo for a forgotten fact; Telegram has buttons, so the same Undo is sent under the words.
     const taken = removed as Awaited<ReturnType<typeof forgetLearned>>;
     if (done.ok && taken) {
@@ -525,7 +535,7 @@ async function handleCallback(ticId: string, token: string, query: CallbackQuery
       callback_query_id: query.id,
       text: result.ok ? 'Put back' : result.why.slice(0, 180),
     }).catch(() => null);
-    await settleMessage(deps, token, owner, query.message, result.ok ? 'Put back.' : result.why);
+    if (result.ok) await settleMessage(deps, token, owner, query.message, 'Put back.');
     return;
   }
   const match = /^ap:([A-Za-z0-9_-]{1,80}):([yn])$/.exec(query.data ?? '');
@@ -535,6 +545,8 @@ async function handleCallback(ticId: string, token: string, query: CallbackQuery
     callback_query_id: query.id,
     text: result.ok ? (match[2] === 'y' ? 'Approved. Tic is doing it now.' : 'Declined. Tic will not do it.') : (result.why ?? 'That was already answered.').slice(0, 180),
   }).catch(() => null);
+  // The buttons go only when the approval is settled. A paused or failed answer leaves it waiting, with its buttons.
+  if (!(await approvalSettled(ticId, match[1] ?? '', deps.now()))) return;
   await settleMessage(deps, token, owner, query.message, result.ok ? (match[2] === 'y' ? 'Approved.' : 'Declined.') : (result.why ?? 'That was already answered.'));
 }
 
