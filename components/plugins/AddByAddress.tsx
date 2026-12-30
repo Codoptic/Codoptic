@@ -60,7 +60,7 @@ export function AddByAddress({ run, onClose, onAdded, initialName = '' }: { run:
           Key, if it needs one
           <input type="password" autoComplete="off" spellCheck={false} value={key} onChange={(event) => setKey(event.target.value)} className={field} />
         </label>
-        <p className="text-[13px] text-ink-400">A key is kept in your Mac's keychain.</p>
+        <p className="text-[13px] text-ink-400">A key is kept in your Mac&apos;s keychain.</p>
         <ErrorLine message={error} />
       </div>
     </Dialog>

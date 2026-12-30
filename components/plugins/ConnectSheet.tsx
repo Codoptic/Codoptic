@@ -120,22 +120,22 @@ export function ConnectSheet({ app, run, onClose, onOn }: { app: CatalogueApp; r
                 </label>
                 {app.docs && (
                   <a href={app.docs} target="_blank" rel="noopener noreferrer" className="w-fit text-accent underline underline-offset-2">
-                    Make a key on {app.name}'s page
+                    Make a key on {app.name}&apos;s page
                   </a>
                 )}
-                <p className="text-[13px] text-ink-400">Kept in your Mac's keychain.</p>
+                <p className="text-[13px] text-ink-400">Kept in your Mac&apos;s keychain.</p>
               </div>
             )}
             {app.signIn === 'own_client' && (
               <div className="flex flex-col gap-2">
                 <ol className="list-decimal space-y-1 pl-5 text-ink-200">
-                  <li>Open {app.name}'s developer page.</li>
+                  <li>Open {app.name}&apos;s developer page.</li>
                   <li>Register Codoptic as an app there.</li>
                   <li>Paste the client ID it gives you below.</li>
                 </ol>
                 {app.docs && (
                   <a href={app.docs} target="_blank" rel="noopener noreferrer" className="w-fit text-accent underline underline-offset-2">
-                    Read the steps on {app.name}'s page
+                    Read the steps on {app.name}&apos;s page
                   </a>
                 )}
                 <label className="flex flex-col gap-1.5 text-[13px] font-medium text-ink-300">

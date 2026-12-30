@@ -42,7 +42,7 @@ export function PluginsScreen() {
     search.current?.focus();
   }, []);
 
-  const connected = view?.connected ?? [];
+  const connected = useMemo(() => view?.connected ?? [], [view]);
   const catalogue = view?.catalogue ?? CATALOGUE;
   const filtering = query.trim() !== '' || category !== null;
   // An app that is connected is listed once, above, so it is left out of the add list.
