@@ -4,7 +4,7 @@
  */
 import PptxGenJS from 'pptxgenjs';
 import type { DocumentModel, Block, Page, SlideLayout } from './model';
-import { pageBoxes, SLIDE_H, SLIDE_W, type Box } from './layout';
+import { pageBoxes, posterBoxes, posterSize, SLIDE_H, SLIDE_W, type Box } from './layout';
 import { themeFor, type Theme } from './themes';
 import { loadPicture, fitInside } from './image';
 
@@ -125,7 +125,13 @@ export async function loadDeckPictures(doc: DocumentModel): Promise<{ pictures: 
 export async function writeDeck(doc: DocumentModel, pictures: Map<string, { data: Buffer; type: 'png' | 'jpg'; width: number; height: number }>): Promise<Buffer> {
   const theme = themeFor(doc.theme);
   const pptx = new PptxGenJS();
-  pptx.layout = 'LAYOUT_WIDE';
+  if (doc.poster) {
+    const size = posterSize(doc.poster);
+    pptx.defineLayout({ name: 'POSTER', width: size.w, height: size.h });
+    pptx.layout = 'POSTER';
+  } else {
+    pptx.layout = 'LAYOUT_WIDE';
+  }
   pptx.title = doc.title;
   pptx.author = doc.author ?? 'Codoptic';
   pptx.company = 'Codoptic';
@@ -133,8 +139,13 @@ export async function writeDeck(doc: DocumentModel, pictures: Map<string, { data
   (doc.pages ?? []).forEach((page: Page, i) => {
     const slide = pptx.addSlide();
     slide.background = { color: hex(theme.colors.page) };
-    const { boxes, layout } = pageBoxes(page, i, theme, SLIDE_W, SLIDE_H, used);
-    used.push(layout);
+    let boxes: Box[];
+    if (doc.poster) boxes = posterBoxes(page, theme, doc.poster).boxes;
+    else {
+      const laid = pageBoxes(page, i, theme, SLIDE_W, SLIDE_H, used);
+      boxes = laid.boxes;
+      used.push(laid.layout);
+    }
     for (const box of boxes) {
       if (box.role === 'panel') {
         slide.addShape(pptx.ShapeType.rect, { x: box.x, y: box.y, w: box.w, h: box.h, fill: { color: toneHex(theme, box.tone) }, line: { color: toneHex(theme, box.tone), width: 0 } });
@@ -148,7 +159,10 @@ export async function writeDeck(doc: DocumentModel, pictures: Map<string, { data
         slide.addText(box.text, { x: box.x, y: box.y, w: box.w, h: box.h, fontFace: theme.fonts.heading, fontSize: box.size, bold: box.bold ?? true, color: toneHex(theme, box.tone), valign: 'bottom', margin: 0, align: box.align ?? 'left' });
         continue;
       }
-      if (box.block === undefined) continue;
+      if (box.block === undefined) {
+        if (box.text) slide.addText(box.text, { x: box.x, y: box.y, w: box.w, h: box.h, fontFace: theme.fonts.body, fontSize: box.size, bold: box.bold, color: toneHex(theme, box.tone), align: box.align ?? 'left', valign: 'middle', margin: 0 });
+        continue;
+      }
       const block = page.blocks[box.block];
       if (block) writeBlock(pptx, slide, block, box, theme, pictures);
     }

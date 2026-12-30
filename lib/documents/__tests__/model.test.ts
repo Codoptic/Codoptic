@@ -65,4 +65,12 @@ describe('validateDocument', () => {
   it('refuses a document with no pages or sheets', () => {
     expect(validateDocument(deck([])).ok).toBe(false);
   });
+
+  it('accepts a poster format and refuses an unknown size', () => {
+    const good = { kind: 'poster', title: 'Open day', theme: 'night', poster: { size: 'A3', orientation: 'portrait', date: 'Sat 14 March', place: 'Shed 2, Riverside Park' }, pages: [{ title: 'Open day', blocks: [{ type: 'text', text: 'Free tours' }] }] };
+    const ok = validateDocument(good);
+    expect(ok.ok).toBe(true);
+    if (ok.ok) expect(ok.document.poster?.size).toBe('A3');
+    expect(validateDocument({ ...good, poster: { size: 'A7' } }).ok).toBe(false);
+  });
 });

@@ -4,7 +4,7 @@
  */
 import type { DocumentModel, Block, SlideLayout } from './model';
 import { formulaProblem } from './model';
-import { pageBoxes, boxProblems, SLIDE_H, SLIDE_W } from './layout';
+import { pageBoxes, posterBoxes, boxProblems, SLIDE_H, SLIDE_W } from './layout';
 import { themeFor, type Theme } from './themes';
 
 export interface Finding {
@@ -110,6 +110,14 @@ export function checkDocument(doc: DocumentModel): CheckReport {
         if (PLACEHOLDER.test(s)) findings.push({ check: 'placeholder', where, detail: `sample or placeholder words: "${s.slice(0, 40)}"` });
       }
     });
+    if (doc.kind === 'poster' && doc.poster) {
+      const { boxes: pb, w, h } = posterBoxes(page, theme, doc.poster);
+      for (const p of boxProblems(pb, w, h)) findings.push({ check: p.kind === 'outside' ? 'outside' : p.kind === 'overflow' ? 'overflow' : 'overlap', where, detail: p.detail });
+      const bad = pb.filter((b) => b.role !== 'panel' && b.size > 0 && b.size < theme.scale.min);
+      if (bad.length) findings.push({ check: 'min-size', where, detail: `text under ${theme.scale.min} pt` });
+      const left = pb.filter((b) => b.role !== 'panel' && b.x < theme.margin * 0.5 - 1e-6);
+      if (left.length) findings.push({ check: 'outside', where, detail: 'text starts outside the left margin' });
+    }
     if (doc.kind === 'deck') {
       const { boxes, layout } = pageBoxes(page, i, theme, SLIDE_W, SLIDE_H, usedLayouts);
       usedLayouts.push(layout);

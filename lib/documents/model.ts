@@ -45,11 +45,23 @@ export interface Sheet {
   freezeHeader?: boolean;
 }
 
+export const POSTER_SIZES = ['A4', 'A3', 'square'] as const;
+export type PosterSize = (typeof POSTER_SIZES)[number];
+
+/** A poster's paper: size, orientation, and the date and place band shown at the foot. */
+export interface PosterFormat {
+  size: PosterSize;
+  orientation?: 'portrait' | 'landscape';
+  date?: string;
+  place?: string;
+}
+
 export interface DocumentModel {
   kind: DocumentKind;
   title: string;
   theme: ThemeName;
   author?: string;
+  poster?: PosterFormat;
   pages?: Page[];
   sheets?: Sheet[];
 }
@@ -139,6 +151,11 @@ export function validateDocument(input: unknown): ValidResult {
   if (!DOCUMENT_KINDS.includes(kind as DocumentKind) || !THEME_NAMES.includes(theme as ThemeName))
     errors.push(`kind must be one of ${DOCUMENT_KINDS.join(', ')} and theme one of ${THEME_NAMES.join(', ')}`);
   if (!str(input.title) || !input.title.trim()) errors.push('the document needs a title');
+  if (input.poster !== undefined) {
+    const p = input.poster as Record<string, unknown>;
+    if (!isObject(p) || !POSTER_SIZES.includes(p.size as PosterSize)) errors.push(`poster size must be ${POSTER_SIZES.join(', ')}`);
+    else if (p.orientation !== undefined && p.orientation !== 'portrait' && p.orientation !== 'landscape') errors.push('poster orientation must be portrait or landscape');
+  }
   if (kind === 'sheet') {
     if (!Array.isArray(input.sheets) || input.sheets.length === 0) errors.push('a sheet document needs at least one sheet');
     else

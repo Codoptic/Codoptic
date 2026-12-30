@@ -2,7 +2,7 @@
  * Places each block of a slide or poster on the page. The slide writer and the checks both read these boxes, so a
  * check tests the same geometry that is written. Sizes are inches on a 16:9 page (13.333 x 7.5).
  */
-import type { Block, Page, SlideLayout } from './model';
+import type { Block, Page, PosterFormat, SlideLayout } from './model';
 import type { Theme } from './themes';
 
 export const SLIDE_W = 13.333;
@@ -253,4 +253,51 @@ export function boxProblems(boxes: Box[], slideW = SLIDE_W, slideH = SLIDE_H): {
       if (hit) problems.push({ kind: 'overlap', detail: `${a.role} box ${i} and ${c.role} box ${j}` });
     }
   return problems;
+}
+
+/** Paper sizes in inches, portrait width by height. Landscape swaps them. Text scales with the short side. */
+export function posterSize(format: PosterFormat): { w: number; h: number; scale: number } {
+  const base = format.size === 'A3' ? { w: 11.69, h: 16.54 } : format.size === 'square' ? { w: 11, h: 11 } : { w: 8.27, h: 11.69 };
+  const landscape = format.orientation === 'landscape' && format.size !== 'square';
+  const w = landscape ? base.h : base.w;
+  const h = landscape ? base.w : base.h;
+  return { w, h, scale: Math.min(w, h) / 8.27 };
+}
+
+/** Boxes for a poster: a large title as the focal point, one picture slot, the text, and a date and place band. */
+export function posterBoxes(page: Page, theme: Theme, format: PosterFormat): { w: number; h: number; boxes: Box[] } {
+  const { w, h, scale } = posterSize(format);
+  const m = 0.8;
+  const W = w - 2 * m;
+  const bandH = format.date || format.place ? 1.5 : 0;
+  const bandY = h - bandH;
+  const boxes: Box[] = [];
+  const titleText = page.title ?? '';
+  const titleSize = Math.round(theme.scale.display * scale * 0.9);
+  const titleH = Math.max(1.5, textHeight(titleText, W, titleSize) + 0.2);
+  boxes.push({ role: 'title', x: m, y: m, w: W, h: titleH, size: titleSize, text: titleText, tone: 'ink', bold: true });
+  let y = m + titleH + 0.3;
+  const all: [Block, number][] = page.blocks.map((b, i) => [b, i]);
+  const pictures = all.filter(([b]) => b.type === 'image');
+  if (pictures.length) {
+    const slotH = Math.max(2, (bandY - y - 2.2) * 0.6);
+    pictures.slice(0, 1).forEach(([block, index]) => boxes.push({ role: 'image', block: index, x: m, y, w: W, h: slotH, size: 0, text: block.type === 'image' ? block.alt : '' }));
+    y += slotH + 0.3;
+  }
+  const bodyBottom = bandY - 0.4;
+  const body = all.filter(([b]) => b.type !== 'image');
+  for (const [block, index] of body) {
+    const size = Math.round((block.type === 'bullets' ? theme.scale.body + 6 : theme.scale.body + 2) * scale);
+    const text = block.type === 'bullets' ? block.items.join('\n') : block.type === 'text' || block.type === 'quote' ? block.text : block.type === 'heading' ? block.text : blockText(block);
+    const bh = textHeight(text, W, size) + 0.2;
+    boxes.push({ role: block.type === 'heading' ? 'title' : block.type === 'bullets' ? 'bullets' : 'text', block: index, x: m, y, w: W, h: bh, size, text, tone: 'ink' });
+    y += bh + 0.2;
+  }
+  if (bandH) {
+    boxes.push({ role: 'panel', x: 0, y: bandY, w, h: bandH, size: 0, text: '', tone: 'accent' });
+    const bandSize = Math.round(theme.scale.heading * scale);
+    if (format.date) boxes.push({ role: 'kicker', x: m, y: bandY + 0.35, w: W * 0.5, h: 0.9, size: bandSize, text: format.date, tone: 'onAccent', bold: true });
+    if (format.place) boxes.push({ role: 'kicker', x: m + W * 0.5, y: bandY + 0.35, w: W * 0.5, h: 0.9, size: bandSize, text: format.place, tone: 'onAccent', align: 'right' });
+  }
+  return { w, h, boxes };
 }
