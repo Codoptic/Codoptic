@@ -1,0 +1,81 @@
+import { execFileSync } from 'node:child_process';
+import { processShared } from '@/lib/processShared';
+
+/**
+ * Process groups this server started and must stop when it shuts down. Each is kept with the start time ps reported for its
+ * leader, and is signalled only while that pid still has the same start time: a pid alone may since belong to another program.
+ */
+interface TrackedGroup {
+  pid: number;
+  started: string;
+}
+
+const tracked = processShared('processGroups.tracked', () => new Set<TrackedGroup>());
+const PS_OPTIONS = { env: { ...process.env, LC_ALL: 'C' }, timeout: 2_000 };
+
+/** When a process started, as ps reports it, or null when that cannot be read. */
+export function processStarted(pid: number): string | null {
+  try {
+    return String(execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { ...PS_OPTIONS, stdio: ['ignore', 'pipe', 'ignore'] })).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps a group until the returned function is called. Recorded at once, so a shutdown that comes next still knows it. */
+export function trackProcessGroup(pid: number): () => void {
+  if (process.platform === 'win32') return () => {};
+  const started = processStarted(pid);
+  if (!started) return () => {};
+  return trackAs(pid, started);
+}
+
+/** Keeps a group under a start time that is already known. */
+export function trackAs(pid: number, started: string): () => void {
+  const entry: TrackedGroup = { pid, started };
+  tracked.add(entry);
+  return () => {
+    tracked.delete(entry);
+  };
+}
+
+/** Sends the signal to each tracked group whose leader still has its recorded start time. Returns how many. */
+export function signalTrackedGroups(signal: NodeJS.Signals): number {
+  let signalled = 0;
+  for (const entry of [...tracked]) {
+    if (processStarted(entry.pid) !== entry.started) {
+      tracked.delete(entry);
+      continue;
+    }
+    try {
+      process.kill(-entry.pid, signal);
+      signalled += 1;
+    } catch {
+      tracked.delete(entry);
+    }
+  }
+  return signalled;
+}
+
+/** Asks every tracked group to end, then kills any still running after the grace period. */
+export async function stopTrackedGroups(graceMs = 1_000): Promise<void> {
+  signalTrackedGroups('SIGTERM');
+  await new Promise((resolve) => setTimeout(resolve, graceMs));
+  signalTrackedGroups('SIGKILL');
+}
+
+let installed = false;
+
+/**
+ * On SIGTERM or SIGINT, stops the tracked groups, then passes the signal on so the server exits as it did before. Call once at
+ * start-up. Windows has no process groups here, so nothing is installed.
+ */
+export function installShutdownCleanup(): void {
+  if (installed || process.platform === 'win32') return;
+  installed = true;
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+    process.once(signal, () => {
+      void stopTrackedGroups().finally(() => process.kill(process.pid, signal));
+    });
+  }
+}

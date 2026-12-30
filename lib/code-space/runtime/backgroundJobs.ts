@@ -3,6 +3,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { safeTest } from './safeRegex';
+import { processStarted, trackProcessGroup } from './processGroups';
 import { getRunAbortSignal } from './runAbortRegistry';
 import { processShared } from '@/lib/processShared';
 import { redactSecretText } from '@/lib/security/secrets';
@@ -109,15 +110,6 @@ function isAlive(pid: number): boolean {
 
 const PS_OPTIONS = { env: { ...process.env, LC_ALL: 'C' }, timeout: 2_000 };
 
-/** When a process started, as ps reports it, or null when that cannot be read. */
-function processStarted(pid: number): string | null {
-  try {
-    return String(execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { ...PS_OPTIONS, stdio: ['ignore', 'pipe', 'ignore'] })).trim() || null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * True when a server that is still running started this job, so it is not ours to keep, mark or stop. A pid the dead server had
  * may now belong to another program (the system reuses pids), so a record that names the server's start time counts only for
@@ -129,11 +121,16 @@ function ownedByAnotherServer(record: BackgroundJob): boolean {
   return processStarted(record.serverPid) === record.serverStarted;
 }
 
+/** Untracks a job's process group once the job has finished, so shutdown leaves finished work alone. */
+const groupUntrack = new Map<string, () => void>();
+
 /** Records the process a job runs in, so a later server can stop it if this one dies first. */
 export function recordJobProcess(jobId: string, pid: number): void {
   const job = jobs.get(jobId);
   if (!job) return;
   job.pid = pid;
+  groupUntrack.get(jobId)?.();
+  groupUntrack.set(jobId, trackProcessGroup(pid));
   persistJobs();
   if (process.platform === 'win32') return;
   execFile('ps', ['-o', 'lstart=', '-p', String(pid)], PS_OPTIONS, (error, stdout) => {
@@ -287,6 +284,8 @@ export function completeJob(jobId: string, end: { exitCode?: number | null; stop
   Object.assign(job, end);
   job.done = true;
   job.finishedAt = Date.now();
+  groupUntrack.get(jobId)?.();
+  groupUntrack.delete(jobId);
   persistJobs();
   jobEvents.emit(jobId);
   return job;
