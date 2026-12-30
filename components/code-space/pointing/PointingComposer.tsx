@@ -153,6 +153,8 @@ function ChipView({ item, onRemove, onNote }: { item: Pointed; onRemove: (id: st
   return (
     <li className="relative flex max-w-[260px] min-w-0 gap-2 rounded-lg border border-ink-700 bg-ink-850 p-1.5">
       {item.picture ? (
+        // A data address from the browser: next/image cannot load it, so a plain image is used.
+        // eslint-disable-next-line @next/next/no-img-element
         <img src={`data:${item.picture.mediaType};base64,${item.picture.data}`} alt={`Picture of ${label}`} className="h-14 w-16 shrink-0 rounded object-cover object-top" />
       ) : (
         <span className="flex h-14 w-16 shrink-0 items-center justify-center rounded bg-ink-900 text-[11px] text-ink-400">No picture</span>

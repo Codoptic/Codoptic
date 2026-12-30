@@ -4,6 +4,8 @@
  * never read. Loaded into the page after redact.js; the extension's background script checks the result again (cleanPick).
  */
 (function (root, factory) {
+  // The require is for the node tests only; the page has redact.js loaded before this file.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const point = factory(root.CodopticRedact || (typeof require === 'function' ? require('./redact.js') : null));
   if (typeof module === 'object' && module.exports) module.exports = point;
   else root.CodopticPoint = point;

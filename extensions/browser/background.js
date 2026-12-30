@@ -710,7 +710,7 @@ async function pointed(tabId, raw) {
     pick.blanks = pick.blanks.map((b) => self.CodopticPicture.toTopBox(b, steps));
   }
   const picture = await pictureOf(tabId, windowId, pick).catch(() => null);
-  const { vw, vh, dpr, blanks, ...kept } = pick;
+  const { vw: _vw, vh: _vh, dpr: _dpr, blanks: _blanks, ...kept } = pick;
   port?.postMessage({ event: 'point', tabId, pick: { ...kept, picture } });
 }
 
