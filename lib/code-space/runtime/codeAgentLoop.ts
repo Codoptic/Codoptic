@@ -1042,7 +1042,7 @@ export class CodeAgentLoop {
       }
       // Whatever compaction did, the request must fit the model's window.
       const hardLimit = hardContextLimitTokens(opts.session.model);
-      if (estimateThreadTokens(this.messages) > hardLimit && fitThreadToBudget(this.messages, hardLimit, true)) {
+      if (estimateThreadTokens(this.messages) > hardLimit && fitThreadToBudget(this.messages, hardLimit, true, Array.from(ctx.ledger.keys()))) {
         await ctx.emitRuntime('context.compacted', { messages: this.messages.length, clippedTo: hardLimit });
       }
       if (opts.budget.turnsExhausted()) {
@@ -1181,7 +1181,7 @@ export class CodeAgentLoop {
           }
           if (this.contextPruneCount >= 3) this.stripSeedEvidence();
           // The provider said the request was too long, so the current turn's own results must shrink too.
-          fitThreadToBudget(this.messages, Math.floor(hardContextLimitTokens(opts.session.model) * step), true);
+          fitThreadToBudget(this.messages, Math.floor(hardContextLimitTokens(opts.session.model) * step), true, Array.from(ctx.ledger.keys()));
           opts.budget.recordTurn();
           await this.openHelperJournal(ctx, opts.budget.turnsUsed);
           // Keep the turn's filters (writeBy, finalTool, finishing): a retry must not reopen the full list.
