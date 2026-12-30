@@ -50,6 +50,7 @@ import { DropCover, useFileDrop } from '@/components/composer/useFileDrop';
 import { BrowserEvidenceGroup } from './BrowserEvidenceCard';
 import { PlanClarificationPanel } from './PlanClarificationPanel';
 import { ToolApprovalCard } from './ToolApprovalCard';
+import { AppActionCard } from './AppActionCard';
 import { describeRunStatus, OFFLINE_RUNNING_TEXT, SLOW_REPLY_MS } from './workspace/runStatus';
 import { useOffline } from './workspace/useOffline';
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
@@ -1371,6 +1372,10 @@ export function AgentPanel({
 
     if (item.kind === 'tool_group') {
       return <ToolGroup key={item.id} item={item} rootPath={projectRootPath} onOpenFile={onOpenDiffFile} onUndo={(token) => undoProjectMemoryChange(projectRootPath ?? '', token)} onPictureChange={changeWithPicture} onPictureUse={usePicture} />;
+    }
+
+    if (item.kind === 'app_action') {
+      return <AppActionCard key={item.id} title={item.title} detail={item.detail} action={item.action} status={item.status} />;
     }
 
     if (item.kind === 'run_details') {

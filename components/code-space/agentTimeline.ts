@@ -13,6 +13,8 @@ export type AgentTimelineItem =
   | { id: string; kind: 'user_prompt'; content: string; files?: AttachedFile[]; messageId: string; createdAt: number; /** The request never reached the agent: offer a Retry. */ notSent?: boolean; notSentReason?: 'offline' | 'unreachable' }
   | { id: string; kind: 'assistant_text'; content: string; createdAt: number; /** The chat message this text came from, when it is one (used by Branch from here). */ messageId?: string }
   | { id: string; kind: 'status_summary'; text: string; status?: AgentRunFeedEntry['status']; createdAt: number }
+  /** A progress line with one button to the Plugins page (Connect an app, or Sign in again). Shown as a card, not in run details. */
+  | { id: string; kind: 'app_action'; title: string; detail?: string; action: { label: string; href: string }; status?: AgentRunFeedEntry['status']; createdAt: number }
   | {
       /** Consecutive tool calls between two messages, shown as one compact, expandable line. */
       id: string;
@@ -192,6 +194,10 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
     lastDetailAt = Math.max(lastDetailAt, call.createdAt);
   }
   for (const entry of session.runFeed ?? []) {
+    if (entry.kind === 'progress' && entry.action && entry.title) {
+      items.push({ id: `app:${entry.id}`, kind: 'app_action', title: sanitizeAgentDisplayText(entry.title) || entry.title, detail: entry.detail, action: entry.action, status: entry.status, createdAt: entry.createdAt });
+      continue;
+    }
     if (entry.kind === 'progress' && entry.title && !isNoisyProgress(entry.title)) {
       const cleanTitle = sanitizeAgentDisplayText(entry.title);
       const normalizedTitle = cleanTitle.trim().toLowerCase();
@@ -554,6 +560,7 @@ function orderRank(kind: AgentTimelineItem['kind']): number {
     case 'run_details':
       return 8;
     case 'workflow_run':
+    case 'app_action':
       return 2;
   }
 }
