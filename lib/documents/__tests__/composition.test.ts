@@ -73,6 +73,28 @@ describe('composition: title and body', () => {
   });
 });
 
+describe('composition: points and timelines', () => {
+  it('gives each point its own words and number, not the whole list', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'points-'));
+    const doc: DocumentModel = { kind: 'deck', title: 'Four asks', theme: 'plain', pages: [{ title: 'Four asks', blocks: [{ type: 'bullets', items: ['Ask one', 'Ask two', 'Ask three'] }] }] };
+    const r = await createDocument(doc, dir, 'points');
+    const zip = await unzipper.Open.buffer(await readFile(r.path!));
+    const xml = (await zip.files.find((f) => f.path === 'ppt/slides/slide1.xml')!.buffer()).toString('utf8');
+    // Each point is drawn once: its own text appears, and the list's other items are not repeated in its box.
+    expect(xml.match(/Ask one/g)?.length ?? 0).toBe(1);
+    expect(xml).toContain('>01<');
+  });
+
+  it('draws timeline items as their own text, not as the parent list', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'timeline-'));
+    const page: Page = { title: 'Plan', layout: 'timeline', blocks: [{ type: 'bullets', items: ['Survey', 'Build', 'Open'] }] };
+    const r = await createDocument({ kind: 'deck', title: 'Plan', theme: 'plain', pages: [page] }, dir, 'timeline');
+    const zip = await unzipper.Open.buffer(await readFile(r.path!));
+    const xml = (await zip.files.find((f) => f.path === 'ppt/slides/slide1.xml')!.buffer()).toString('utf8');
+    expect(xml.match(/Build/g)?.length ?? 0).toBe(1);
+  });
+});
+
 describe('composition: posters', () => {
   it('gives the title about a third of the poster height', () => {
     const poster: Page = { title: 'Come and dig in', blocks: [{ type: 'bullets', items: ['Free tours'] }] };

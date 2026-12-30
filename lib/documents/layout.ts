@@ -282,7 +282,8 @@ export function pageBoxes(page: Page, index: number, theme: Theme, slideW = SLID
         boxes.push({ role: 'step', block: index, x, y: top, w: cellW, h: 0.12, size: 0, text: '', tone: 'accent' });
         const isStat = block.type === 'stat';
         const text = block.type === 'stat' ? `${block.value}\n${block.label}` : block.type === 'text' ? block.text : '';
-        boxes.push({ role: isStat ? 'stat' : 'text', block: index, x, y: top + 0.3, w: cellW, h: 2.6, size: isStat ? FIGURE_SIZE : theme.scale.body + 4, text, tone: 'ink' });
+        if (isStat) boxes.push({ role: 'stat', block: index, x, y: top + 0.3, w: cellW, h: 2.6, size: FIGURE_SIZE, text, tone: 'ink' });
+        else boxes.push({ role: 'point', block: index, x, y: top + 0.4, w: cellW, h: 2.6, size: theme.scale.body + 4, text, num: String(i + 1).padStart(2, '0'), tone: 'ink' });
       });
       break;
     }

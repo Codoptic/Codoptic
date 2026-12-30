@@ -166,6 +166,15 @@ export async function writeDeck(doc: DocumentModel, pictures: Map<string, { data
         slide.addText(box.text, { x: box.x, y: box.y, w: box.w, h: box.h, fontFace: theme.fonts.heading, fontSize: box.size, bold: box.bold ?? true, color: toneHex(theme, box.tone), valign: 'bottom', margin: 0, align: box.align ?? 'left' });
         continue;
       }
+      if (box.role === 'point') {
+        // A point draws its own words and number; its list is not drawn again for it.
+        const runs = [
+          ...(box.num ? [{ text: box.num, options: { fontFace: theme.fonts.heading, fontSize: theme.scale.heading, bold: true, color: toneHex(theme, 'accent'), breakLine: true } }] : []),
+          { text: box.text, options: { fontFace: theme.fonts.body, fontSize: box.size, color: toneHex(theme, box.tone), bold: box.bold } },
+        ];
+        slide.addText(runs, { x: box.x, y: box.y, w: box.w, h: box.h, valign: 'top', margin: 0, align: 'left' });
+        continue;
+      }
       if (box.block === undefined) {
         if (box.text) slide.addText(box.text, { x: box.x, y: box.y, w: box.w, h: box.h, fontFace: theme.fonts.body, fontSize: box.size, bold: box.bold, color: toneHex(theme, box.tone), align: box.align ?? 'left', valign: 'middle', margin: 0 });
         continue;

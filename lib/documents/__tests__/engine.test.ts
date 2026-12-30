@@ -225,6 +225,7 @@ describe('writing files', () => {
       kind: 'poster',
       title: 'Open day',
       theme: 'night',
+      poster: { size: 'A4' },
       pages: [{ title: 'Open day', blocks: [{ type: 'bullets', items: ['Free tours', 'Seed swap'] }] }],
     };
     const folder = await mkdtemp(path.join(dir, 'bullet-'));
