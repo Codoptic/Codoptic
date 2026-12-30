@@ -79,6 +79,7 @@ export type AgentEventType =
   | 'review.completed'
   | 'subagent.plan.created'
   | 'subagent.started'
+  | 'subagent.queued'
   | 'subagent.message'
   | 'subagent.completed'
   | 'subagent.progress'
