@@ -1,9 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { commandOf, runCommandCheck, type CommandRunner } from '../workflowCommandCheck';
+import { commandOf, runCommandCheck, type CommandRun } from '../workflowCommandCheck';
 
 // The runner is faked: no program is started. The real one is the project's TerminalRunner, reached through the same policy.
-function runnerReturning(status: 'passed' | 'failed', output: string, extra: { timedOut?: boolean } = {}): CommandRunner & { calls: number } {
+function runnerReturning(status: 'passed' | 'failed', output: string, extra: { timedOut?: boolean } = {}): { calls: number; run: CommandRun } {
   const runner = {
     calls: 0,
     async run() {
@@ -14,7 +14,7 @@ function runnerReturning(status: 'passed' | 'failed', output: string, extra: { t
   return runner;
 }
 
-const fake = (runner: { run: CommandRunner['run'] }) => ({ run: runner.run.bind(runner), bring: () => {} });
+const fake = (runner: { run: unknown }) => ({ run: (runner.run as CommandRun).bind(runner), bring: () => {} });
 
 const base = { root: '/project', dir: '/project/copy', approved: [] as string[] };
 
