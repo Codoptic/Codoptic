@@ -8,6 +8,7 @@ import { choose, findLayout, layoutsOf, sizeFromWords, themeById } from '../layo
 import type { BriefFacts } from '../layouts';
 import type { Family, Mood, SizeKey } from '../layouts';
 import { nearestLayout, nearestTheme } from './nearest';
+import { groupCampaigns } from './campaign';
 
 export const PLAN_KINDS = ['deck', 'report', 'poster', 'social', 'phone', 'web', 'dashboard', 'price', 'certificate'] as const;
 export type PlanKind = (typeof PLAN_KINDS)[number];
@@ -150,9 +151,11 @@ export function checkPlan(input: Record<string, unknown>, opts: { hasPicture?: b
   });
 
   if (errors.length > 0) return { ok: false, errors };
+  // Sizes of one thing in a social plan share a campaign, even when the model names none.
+  const grouped = groupCampaigns(boards, kind);
   return {
     ok: true,
     notes,
-    plan: { kind, title, audience: text(input.audience) || undefined, mood: mood || undefined, theme, boards, ...(sharedWordsOf(input.words) ? { words: sharedWordsOf(input.words) } : {}) },
+    plan: { kind, title, audience: text(input.audience) || undefined, mood: mood || undefined, theme, boards: grouped, ...(sharedWordsOf(input.words) ? { words: sharedWordsOf(input.words) } : {}) },
   };
 }
