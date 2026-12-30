@@ -33,11 +33,10 @@ const ctx = { ticId: 'tic_card', via: 'phone' as const };
 
 describe('the Put it back card', () => {
   it('shows the count moved, what was left and why, and offers Put it back', async () => {
-    const planned = await tool('tidy_plan').run({ folder: 'Downloads' }, ctx);
-    const id = /Plan ([0-9a-f]{8})/.exec(planned.text)?.[1] ?? '';
+    await tool('tidy_plan').run({ folder: 'Downloads' }, ctx);
     // A file changes between the plan and the yes: it must be named, not moved.
     await writeFile(path.join(downloads, 'setup.dmg'), 'changed after the plan, and longer');
-    const applied = await tool('tidy_apply').run({ plan: id }, ctx);
+    const applied = await tool('tidy_apply').run({ folder: 'Downloads' }, ctx);
     expect(applied.text).toMatch(/\*\*Tidied 1 file in Downloads\.\*\*/);
     expect(applied.text).toMatch(/"setup\.dmg": Changed since the plan/);
     expect(applied.text).toMatch(/Reply \*\*Put it back\*\* to undo this for 30 days/);
@@ -45,9 +44,8 @@ describe('the Put it back card', () => {
   });
 
   it('reads the same in Telegram and Slack, through the outbound renderers', async () => {
-    const planned = await tool('tidy_plan').run({ folder: 'Downloads' }, ctx);
-    const id = /Plan ([0-9a-f]{8})/.exec(planned.text)?.[1] ?? '';
-    const applied = await tool('tidy_apply').run({ plan: id }, ctx);
+    await tool('tidy_plan').run({ folder: 'Downloads' }, ctx);
+    const applied = await tool('tidy_apply').run({ folder: 'Downloads' }, ctx);
     const telegram = telegramMessage(applied.text);
     expect(telegram.text).toContain('Tidied 2 files in Downloads.');
     expect(telegram.entities.some((entity) => entity.type === 'bold')).toBe(true);
