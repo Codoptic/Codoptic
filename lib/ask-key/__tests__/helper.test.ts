@@ -46,11 +46,12 @@ describe.runIf(process.platform === 'darwin')('the Swift ask box app', () => {
       }).then((found) => { server = found; });
     });
     // Control, Option, Shift and F12: a key nobody uses, so a real Codoptic Ask on this Mac is not disturbed.
-    child = spawn(BIN, ['--socket', SOCK, '--url', 'http://127.0.0.1:3299/ask', '--key', '111', '--mods', '7168'], { stdio: 'ignore' });
+    child = spawn(BIN, ['--socket', SOCK, '--url', 'http://127.0.0.1:3299/ask', '--key', '111', '--mods', '6656'], { stdio: 'ignore' });
     await hello;
     const status = await rpc!.send<{ visible: boolean; registered: boolean; allowed: boolean; url: string }>('status', {});
     expect(status).toMatchObject({ visible: false, allowed: true, url: 'http://127.0.0.1:3299/ask' });
-    expect(typeof status.registered).toBe('boolean');
+    // Control, Option and Shift together: 4096 + 2048 + 512.
+    expect(status.registered).toBe(true);
     await rpc!.send('quit', {});
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(helperGone).toBe(true);
