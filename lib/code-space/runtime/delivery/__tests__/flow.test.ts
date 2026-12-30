@@ -148,6 +148,20 @@ describe('fault 7: check results come from the recorded tool results', () => {
     expect(checksFromEvents([ran('npm test', false), edit])).toEqual([{ command: 'npm test', result: 'ran_before_last_change' }]);
   });
 
+  it('a shell command that may change files counts as a change: sed -i and npm install make a passing check ran before the last change', () => {
+    for (const command of ['sed -i s/a/b/ app.txt', 'npm install', 'echo x > app.txt', 'npx prettier --write src', 'ls | sh', 'npx eslint --fix src', 'npx vitest run -u']) {
+      const checks = checksFromEvents([ran('npm test', false), ran(command, false)]);
+      expect(checks).toContainEqual({ command: 'npm test', result: 'ran_before_last_change' });
+      expect(checks.some((check) => check.result === 'passed')).toBe(false);
+    }
+  });
+
+  it('a read-only shell command or a check does not count as a change: git status, ls and a test run keep a passing check passed', () => {
+    for (const command of ['git status', 'ls', 'ls -la src && cat app.txt', 'grep -n test app.txt', 'npm test']) {
+      expect(checksFromEvents([ran('npm test', false), ran(command, false)])).toEqual([{ command: 'npm test', result: 'passed' }]);
+    }
+  });
+
   it('a test run after the last edit is passed; the latest result of a command counts', () => {
     expect(checksFromEvents([ran('npm test', true), edit, ran('npm test', false)])).toEqual([{ command: 'npm test', result: 'passed' }]);
   });

@@ -76,19 +76,61 @@ export const realRunStatus: DeliveryDeps['runStatus'] = async (runId) => {
  * own signal: a validation command's failure is recorded as tool.completed with `error` set (codeAgentLoop.ts, the emitRuntime
  * call after the tool result), so a failed run is shown as failed.
  */
+/** Programs that only print or look. Anything else may change files, so it is treated as a change. */
+const READ_PROGRAMS = new Set(['ls', 'cat', 'head', 'tail', 'grep', 'egrep', 'fgrep', 'rg', 'wc', 'file', 'stat', 'which', 'type', 'pwd', 'echo', 'printf', 'true', 'false', 'cd', 'diff', 'du', 'df', 'tree', 'realpath', 'basename', 'dirname', 'printenv', 'uname', 'date', 'whoami', 'sort', 'uniq', 'cut', 'tr', 'jq', 'less', 'more', 'readlink', 'nl', 'test', '[']);
+const READ_GIT = new Set(['status', 'diff', 'log', 'show', 'rev-parse', 'ls-files', 'remote', 'blame']);
+const SAFE_REDIRECT = /\b(?:[12]?>&[12]|&?>\s*\/dev\/null|[12]>\s*\/dev\/null)/g;
+
+/**
+ * Whether a shell command may have changed files. A command is a read when every part of it (joined by &&, ||, ; or a pipe)
+ * is a read-only program, a validation command, or a git read; any redirect into a file, in-place sed, delete or unknown
+ * program counts as a change. When in doubt it is a change, so a check run before it is never shown as passed.
+ */
+export function commandMayChangeFiles(command: string): boolean {
+  const withoutSafeRedirects = command.replace(SAFE_REDIRECT, ' ');
+  if (/(^|[^<])>/.test(withoutSafeRedirects)) return true;
+  for (const part of withoutSafeRedirects.split(/&&|\|\||;|\|/)) {
+    const words = part.trim().split(/\s+/).filter((word) => word && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
+    if (!words.length) continue;
+    const program = words[0]!.replace(/^.*\//, '');
+    const rest = words.slice(1).join(' ');
+    if (/\s(--fix|--write|--update|--update-snapshot|-u|--in-place)(\s|=|$)/.test(` ${part.trim()}`)) return true; // a check that rewrites files
+    if (isValidationCommand(part.trim())) continue;
+    if (program === 'git') {
+      if (READ_GIT.has(words[1] ?? '') || (words[1] === 'branch' && /^(--show-current|--list|-a|-v)?$/.test(rest))) continue;
+      return true;
+    }
+    if (program === 'sed') {
+      if (/(^|\s)-[a-zA-Z]*i|--in-place|(^|\s)w\s/.test(rest)) return true;
+      continue;
+    }
+    if (program === 'find') {
+      if (/-delete|-exec|-ok|-fprint/.test(rest)) return true;
+      continue;
+    }
+    if (READ_PROGRAMS.has(program)) continue;
+    return true;
+  }
+  return false;
+}
+
 export function checksFromEvents(events: ReadonlyArray<{ type: string; payload?: unknown }>): CheckEvidence[] {
   let lastChange = -1;
   const latest = new Map<string, { index: number; failed: boolean }>();
   events.forEach((event, index) => {
     if (event.type !== 'tool.completed' && event.type !== 'tool.failed') return;
     const payload = (event.payload ?? {}) as { tool?: unknown; command?: unknown; error?: unknown };
-    if (typeof payload.tool === 'string' && payload.tool !== 'run_command' && isMutatingTool(payload.tool)) lastChange = index;
+    if (payload.tool === 'run_command') {
+      // A shell command: a change unless it is a read. No recorded list of changed files exists yet, so it is not trusted.
+      if (typeof payload.command !== 'string' || commandMayChangeFiles(payload.command)) lastChange = index;
+    } else if (typeof payload.tool === 'string' && isMutatingTool(payload.tool)) lastChange = index;
     if (typeof payload.command !== 'string' || !isValidationCommand(payload.command)) return;
     latest.set(payload.command, { index, failed: event.type === 'tool.failed' || payload.error !== undefined });
   });
   return [...latest.entries()].map(([command, last]) => ({
     command,
-    result: last.failed ? 'failed' : last.index < lastChange ? 'ran_before_last_change' : 'passed',
+    // A check that also changed files (eslint --fix) is before its own change: equal indexes count as before.
+    result: last.failed ? 'failed' : last.index <= lastChange ? 'ran_before_last_change' : 'passed',
   }));
 }
 
