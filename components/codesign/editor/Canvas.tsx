@@ -10,6 +10,8 @@ import { panBy, worldToScreen, wheelToView, type View } from '../canvas/viewport
 import { insertionLine, type InsertLine } from '../canvas/insertion';
 import { openFrameLink, type FrameLink } from './framePort';
 import { findElement, isTextual, moveStyle, parentOf, reorderIndex, resizeStyle, textOf } from './elements';
+import { levelDown, marqueeHits, outermostOf, outermostOfEach, toggleSelection } from '../canvas/selection';
+import { screenToWorld } from '../canvas/viewport';
 import { TextEditor } from './TextEditor';
 
 const MARGIN = 240;
@@ -53,7 +55,9 @@ type Drag =
   | { kind: 'pan'; x: number; y: number; view: View }
   | { kind: 'boards'; x: number; y: number; zoom: number; ids: string[] }
   | { kind: 'elements'; x: number; y: number; zoom: number; board: string; ids: string[]; start: Record<string, BoxReport>; layout: boolean }
-  | { kind: 'resize'; x: number; y: number; zoom: number; board: string; id: string; start: BoxReport };
+  | { kind: 'resize'; x: number; y: number; zoom: number; board: string; id: string; start: BoxReport }
+  /** A drag from empty canvas: the rectangle is in canvas pixels, from where it started to where it is now. */
+  | { kind: 'marquee'; x0: number; y0: number; x1: number; y1: number };
 
 interface Live { dx: number; dy: number; dw: number; dh: number; guides: Guide[]; gaps: Gap[]; insert: InsertLine | null }
 const NO_LIVE: Live = { dx: 0, dy: 0, dw: 0, dh: 0, guides: [], gaps: [], insert: null };
@@ -81,6 +85,7 @@ export function Canvas(props: Props) {
   const [size, setSize] = useState({ w: 800, h: 600 });
   const [live, setLive] = useState<Live | null>(null);
   const [active, setActive] = useState<Drag | null>(null);
+  const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   useEffect(() => onBusy(active !== null), [active, onBusy]);
   const drag = useRef<Drag | null>(null);
   const liveRef = useRef<Live | null>(null);
@@ -176,13 +181,41 @@ export function Canvas(props: Props) {
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
+  /** A press on empty canvas: a left drag draws a marquee; the middle button, or Space held, pans. */
   const onBackground = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button === 1 || panHeld || e.button === 0) {
-      if (e.button === 0 && !panHeld) {
-        onBoardSel([], false);
-        onElSel(null);
-      }
+    if (e.button === 1 || panHeld) {
       startPan(e);
+      return;
+    }
+    if (e.button !== 0) return;
+    if (!e.shiftKey) {
+      onBoardSel([], false);
+      onElSel(null);
+    }
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    drag.current = { kind: 'marquee', x0: x, y0: y, x1: x, y1: y };
+    setMarquee({ x0: x, y0: y, x1: x, y1: y });
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  /** Selects the outermost elements a marquee touches, on the first board it reaches. */
+  const finishMarquee = (d: Extract<Drag, { kind: 'marquee' }>) => {
+    const a = screenToWorld(view, { x: Math.min(d.x0, d.x1), y: Math.min(d.y0, d.y1) });
+    const b = screenToWorld(view, { x: Math.max(d.x0, d.x1), y: Math.max(d.y0, d.y1) });
+    if (b.x - a.x < 2 && b.y - a.y < 2) return;
+    for (const board of boards) {
+      const local = { x: a.x - board.x, y: a.y - board.y, w: b.x - a.x, h: b.y - a.y };
+      const items = Object.entries(boxes[board.id] ?? {})
+        .filter(([id]) => id !== board.root.id)
+        .map(([id, r]) => ({ id, box: { x: r.x, y: r.y, w: r.w, h: r.h } }));
+      const hits = outermostOfEach(board.root, marqueeHits(local, items, 'touched'));
+      if (hits.length) {
+        onBoardSel([], false);
+        onElSel({ board: board.id, ids: hits });
+        return;
+      }
     }
   };
 
@@ -194,7 +227,7 @@ export function Canvas(props: Props) {
     const r = e.currentTarget.getBoundingClientRect();
     const px = (e.clientX - r.left) / view.zoom;
     const py = (e.clientY - r.top) / view.zoom;
-    const { clientX: x0, clientY: y0, shiftKey, altKey } = e;
+    const { clientX: x0, clientY: y0, shiftKey, altKey, metaKey } = e;
     const zoom = view.zoom;
     const now = performance.now();
     const prev = lastPress.current;
@@ -203,7 +236,7 @@ export function Canvas(props: Props) {
     lastPress.current = { at: now, x: x0, y: y0, id: board.id };
     e.currentTarget.setPointerCapture(e.pointerId);
     // A press on a selected element starts its drag at once, so a quick drag is not lost while the frame answers.
-    if (elSel?.board === board.id && !shiftKey) {
+    if (elSel?.board === board.id && !shiftKey && !metaKey) {
       const inside = elSel.ids.filter((id) => {
         const b = boxes[board.id]?.[id];
         return b && px >= b.x && py >= b.y && px <= b.x + b.w && py <= b.y + b.h;
@@ -225,8 +258,12 @@ export function Canvas(props: Props) {
     void links.current.get(board.id)?.hitTest(px, py).then((hit) => {
       if (pressed.current !== token) return;
       const stillDown = releases.current === releasesAtPress;
-      const element = hit && hit !== board.root.id ? findElement(board.root, hit) : null;
-      if (element && double && isTextual(element)) {
+      const deepest = hit && hit !== board.root.id ? hit : null;
+      // A click takes the outermost element; Cmd-click the deepest; a double-click one level in from the selection.
+      const single = elSel?.board === board.id && elSel.ids.length === 1 ? elSel.ids[0]! : null;
+      const picked = deepest === null ? null : metaKey ? deepest : double ? levelDown(board.root, single, deepest) : outermostOf(board.root, deepest);
+      const element = picked ? findElement(board.root, picked) : null;
+      if (element && double && element.id === deepest && isTextual(element)) {
         onElSel({ board: board.id, ids: [element.id] });
         onBoardSel([], false);
         onEditing({ board: board.id, id: element.id });
@@ -281,6 +318,14 @@ export function Canvas(props: Props) {
     if (!d) return;
     if (d.kind === 'pan') {
       onView(panBy(d.view, { dx: e.clientX - d.x, dy: e.clientY - d.y }));
+      return;
+    }
+    if (d.kind === 'marquee') {
+      const r = box.current?.getBoundingClientRect();
+      if (!r) return;
+      d.x1 = e.clientX - r.left;
+      d.y1 = e.clientY - r.top;
+      setMarquee({ x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1 });
       return;
     }
     const dx = (e.clientX - d.x) / d.zoom;
@@ -349,6 +394,11 @@ export function Canvas(props: Props) {
     liveRef.current = null;
     setLive(null);
     setActive(null);
+    if (d?.kind === 'marquee') {
+      setMarquee(null);
+      finishMarquee(d);
+      return;
+    }
     if (!d || d.kind === 'pan' || !l) return;
     if (d.kind === 'boards') {
       const ops: DesignOp[] = [];
@@ -455,6 +505,7 @@ export function Canvas(props: Props) {
             {live?.insert ? (
               <div data-insertion className="absolute bg-accent" style={{ left: live.insert.x * view.zoom, top: live.insert.y * view.zoom, width: Math.max(2, live.insert.w * view.zoom), height: Math.max(2, live.insert.h * view.zoom) }} />
             ) : null}
+            {elSel.ids.length > 1 ? <GroupOutline boxes={boxes[elBoard.id] ?? {}} ids={elSel.ids} zoom={view.zoom} offset={live && active?.kind === 'elements' && active.board === elBoard.id ? { x: live.dx, y: live.dy } : { x: 0, y: 0 }} /> : null}
             {elSel.ids.map((id) => {
               const b = boxes[elBoard.id]?.[id];
               if (!b) return null;
@@ -479,6 +530,9 @@ export function Canvas(props: Props) {
             })}
           </div>
       ) : null}
+      {marquee ? (
+        <div data-marquee className="pointer-events-none absolute border border-accent" style={{ left: Math.min(marquee.x0, marquee.x1), top: Math.min(marquee.y0, marquee.y1), width: Math.abs(marquee.x1 - marquee.x0), height: Math.abs(marquee.y1 - marquee.y0), background: 'color-mix(in srgb, var(--accent) 12%, transparent)' }} />
+      ) : null}
       {live?.guides.map((g, i) => <GuideLine key={`${g.axis}-${i}`} guide={g} view={view} />)}
       {live?.gaps.map((g) => <GapLabel key={g.side} gap={g} />)}
       {editingEl && editingBoard && editing && boxes[editingBoard.id]?.[editing.id] ? (
@@ -500,6 +554,17 @@ export function Canvas(props: Props) {
       {boards.length === 0 ? <p className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-ink-400">This page has no boards yet.</p> : null}
     </div>
   );
+}
+
+/** A dashed outline round a multi-selection, drawn from the union of the members' boxes (board pixels, plus any drag offset). */
+function GroupOutline({ boxes, ids, zoom, offset }: { boxes: Record<string, BoxReport>; ids: string[]; zoom: number; offset: { x: number; y: number } }) {
+  const rects = ids.map((id) => boxes[id]).filter((b): b is BoxReport => Boolean(b));
+  if (!rects.length) return null;
+  const left = Math.min(...rects.map((r) => r.x)) + offset.x;
+  const top = Math.min(...rects.map((r) => r.y)) + offset.y;
+  const right = Math.max(...rects.map((r) => r.x + r.w)) + offset.x;
+  const bottom = Math.max(...rects.map((r) => r.y + r.h)) + offset.y;
+  return <div data-group-outline className="pointer-events-none absolute border border-dashed border-accent" style={{ left: left * zoom - 3, top: top * zoom - 3, width: (right - left) * zoom + 6, height: (bottom - top) * zoom + 6 }} />;
 }
 
 function GuideLine({ guide, view }: { guide: Guide; view: View }) {

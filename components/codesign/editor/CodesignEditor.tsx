@@ -5,7 +5,7 @@ import type { LucideIcon } from 'lucide-react';
 import { PanelRight, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ClipboardPaste, Copy, Lock, Maximize2, Minus, Plus, Redo2, StickyNote, Trash2, Undo2, Unlock } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from '@/components/ui';
-import type { Board, DesignOp } from '@/lib/codesign/types';
+import type { Board, DesignElement, DesignOp } from '@/lib/codesign/types';
 import { useDesign, type Sync } from '../client/useDesign';
 import { newRequestId } from '../client/planChange';
 import { pageBounds } from '../canvas/visible';
@@ -16,7 +16,7 @@ import type { HeaderItem } from './headerItems';
 import type { BoxReport } from '@/lib/codesign/preview';
 import { findElement, moveStyle, parentOf } from './elements';
 import { levelUp } from '../canvas/selection';
-import { actionFor, editActionFor, nudgeFor } from './shortcuts';
+import { actionFor, editActionFor, nudgeFor, selectAllFor } from './shortcuts';
 import { alignOps, distributeOps, duplicateBoard, nudgeOps, type AlignMode } from '../canvas/arrange';
 
 const SYNC_TEXT: Record<Sync, string> = {
@@ -154,6 +154,20 @@ export function CodesignEditor({ id }: { id: string }) {
       const keyInput = { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, inField };
       const edit = editActionFor(keyInput);
       const nudge = nudgeFor(keyInput);
+      if (selectAllFor(keyInput) && !panHeld && design && page) {
+        // Everything on the board in focus; with no board chosen, every board on the page.
+        e.preventDefault();
+        const board = elSel ? design.boards.find((b) => b.id === elSel.board) : chosen.length === 1 ? chosen[0] : undefined;
+        if (board) {
+          const ids = board.root.children.filter((c): c is DesignElement => 'tag' in c).map((c) => c.id);
+          setSelected([]);
+          setElSel(ids.length ? { board: board.id, ids } : null);
+        } else {
+          setElSel(null);
+          setSelected(design.boards.filter((b) => b.page === page).map((b) => b.id));
+        }
+        return;
+      }
       if (edit && !panHeld) {
         e.preventDefault();
         if (edit === 'delete') deleteSelected();
@@ -213,7 +227,7 @@ export function CodesignEditor({ id }: { id: string }) {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
     };
-  }, [fit, redo, size, undo, chosen, panHeld, elSel, design]);
+  }, [fit, redo, size, undo, chosen, panHeld, elSel, design, page]);
 
   if (sync === 'missing') {
     return (

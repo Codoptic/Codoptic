@@ -23,7 +23,7 @@ describe('actionFor', () => {
   });
 });
 
-import { editActionFor, nudgeFor } from './shortcuts';
+import { editActionFor, nudgeFor, selectAllFor } from './shortcuts';
 
 describe('editActionFor', () => {
   it('deletes, duplicates, copies and pastes the selection', () => {
@@ -45,5 +45,14 @@ describe('nudgeFor', () => {
     expect(nudgeFor(key('ArrowDown', { shiftKey: true }))).toEqual({ dx: 0, dy: 10 });
     expect(nudgeFor(key('ArrowUp', { inField: true }))).toBeNull();
     expect(nudgeFor(key('a'))).toBeNull();
+  });
+});
+
+describe('selectAllFor', () => {
+  it('selects all with Cmd or Ctrl plus A, but not inside a text field', () => {
+    expect(selectAllFor(key('a', { metaKey: true }))).toBe(true);
+    expect(selectAllFor(key('A', { ctrlKey: true }))).toBe(true);
+    expect(selectAllFor(key('a', { metaKey: true, inField: true }))).toBe(false);
+    expect(selectAllFor(key('a'))).toBe(false);
   });
 });

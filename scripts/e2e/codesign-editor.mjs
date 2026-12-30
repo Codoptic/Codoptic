@@ -204,6 +204,80 @@ await page.waitForTimeout(500);
 await page.screenshot({ path: join(shots, 'panel-1440-dark.png') });
 await page.getByRole('button', { name: 'Hide the panel' }).click();
 
+// Selection on a nested design: a wrapper holding a card that holds a line of words, and a footer beside it.
+const nested = await page.evaluate(async () => {
+  const made = await (await fetch('/api/codesign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'screen', title: 'E2E selection' }) })).json();
+  const d = made.design;
+  const b = d.boards[0].id;
+  const ins = (element, at = { parent: 'root' }) => ({ op: 'insert', board: b, at, element });
+  const ops = [
+    ins({ id: 'wrap', tag: 'div', style: { padding: '24px', width: '300px', 'background-color': 'rgb(235, 240, 250)' }, children: [] }),
+    ins({ id: 'card', tag: 'div', style: { padding: '16px', 'background-color': 'rgb(190, 220, 255)' }, children: [] }, { parent: 'wrap' }),
+    ins({ id: 'label', tag: 'p', style: { margin: '0', color: 'rgb(20, 20, 20)' }, children: [{ text: 'Inner words' }] }, { parent: 'card' }),
+    ins({ id: 'footer', tag: 'div', style: { height: '60px', 'background-color': 'rgb(40, 40, 40)' }, children: [] }),
+  ];
+  const r = await fetch(`/api/codesign/${d.id}/change`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ base: d.revision, by: 'person', ops, requestId: 'sel-seed' }) });
+  return r.ok ? d.id : null;
+});
+await page.goto(`${base}/codesign/${nested}`, { waitUntil: 'domcontentloaded', timeout: 300000 });
+await page.waitForSelector('[data-board]', { timeout: 300000 });
+const nframe = () => page.frameLocator('iframe[title="Screen 1"]');
+const nbox = async (cid) => (await nframe().locator(`[data-cid="${cid}"]`).boundingBox());
+const outlined = () => page.locator('[data-element]').evaluateAll((els) => els.map((e) => e.dataset.element).sort());
+await nframe().locator('[data-cid="label"]').waitFor({ timeout: 120000 });
+await page.waitForTimeout(1500);
+{
+  const lb = await nbox('label');
+  const at = { x: lb.x + 5, y: lb.y + lb.height / 2 };
+  await page.mouse.click(at.x, at.y);
+  await page.waitForTimeout(900);
+  check('select: a click on words inside a card selects the outermost element', JSON.stringify(await outlined()) === '["wrap"]', JSON.stringify(await outlined()));
+  await page.mouse.dblclick(at.x, at.y);
+  await page.waitForTimeout(900);
+  check('select: a double-click goes one level in, to the card', JSON.stringify(await outlined()) === '["card"]', JSON.stringify(await outlined()));
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  check('select: Escape goes one level out, to the wrapper', JSON.stringify(await outlined()) === '["wrap"]', JSON.stringify(await outlined()));
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  check('select: a second Escape leaves the elements and keeps the board', (await outlined()).length === 0);
+  // The selection bar appears above the canvas when a board is chosen, so measure again before each press.
+  const lb2 = await nbox('label');
+  await page.keyboard.down('Meta');
+  await page.mouse.click(lb2.x + 5, lb2.y + lb2.height / 2);
+  await page.keyboard.up('Meta');
+  await page.waitForTimeout(900);
+  check('select: Cmd-click selects the deepest element under the pointer', JSON.stringify(await outlined()) === '["label"]', JSON.stringify(await outlined()));
+  const fb = await nbox('footer');
+  await page.keyboard.down('Shift');
+  await page.mouse.click(fb.x + fb.width / 2, fb.y + fb.height / 2);
+  await page.waitForTimeout(900);
+  check('select: Shift-click adds an element to the selection', JSON.stringify(await outlined()) === '["footer","label"]', JSON.stringify(await outlined()));
+  await page.mouse.click(fb.x + fb.width / 2, fb.y + fb.height / 2);
+  await page.waitForTimeout(900);
+  await page.keyboard.up('Shift');
+  check('select: Shift-click on a selected element removes it', JSON.stringify(await outlined()) === '["label"]', JSON.stringify(await outlined()));
+}
+// Marquee from empty canvas: zoom out so there is canvas round the board, then drag from the bottom-right corner onto the footer.
+await page.keyboard.press('-');
+await page.keyboard.press('-');
+await page.waitForTimeout(800);
+{
+  const canvas = await page.getByTestId('canvas').boundingBox();
+  const fb = await nbox('footer');
+  await page.mouse.move(canvas.x + canvas.width - 4, canvas.y + canvas.height - 4);
+  await page.mouse.down();
+  await page.mouse.move(fb.x + fb.width / 2, fb.y + fb.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(900);
+  check('marquee: a drag from empty canvas selects what it touches', JSON.stringify(await outlined()) === '["footer"]', JSON.stringify(await outlined()));
+}
+await page.keyboard.press('Meta+a');
+await page.waitForTimeout(900);
+check('select: Cmd+A selects everything on the board', JSON.stringify(await outlined()) === '["footer","wrap"]', JSON.stringify(await outlined()));
+check('group: a multi-selection has one dashed outline round it', (await page.locator('[data-group-outline]').count()) === 1);
+await page.screenshot({ path: join(shots, 'selection-1440-dark.png') });
+
 // Pictures at three widths, both themes.
 for (const [w, h] of [[1440, 900], [1024, 768], [390, 844]]) {
   for (const scheme of ['light', 'dark']) {
