@@ -67,10 +67,10 @@ async function writeRules(rules: KeepTidyRule[]): Promise<void> {
   await rename(temp, rulesFile());
 }
 
-/** Whether a rule is still on, read fresh: a Stop given during a run is seen before the next step. */
+/** Whether a rule is still on, read fresh: a Stop or a Pause given during a run is seen before the next step. */
 async function stillOn(id: string): Promise<boolean> {
   const rule = (await readRules()).find((item) => item.id === id);
-  return rule !== undefined && rule.stopped !== true;
+  return rule !== undefined && rule.stopped !== true && rule.paused !== true;
 }
 
 /** Starts a rule after the yes. The folder is checked by the same guards as a tidy-up. */
