@@ -78,8 +78,8 @@ describe('keep it tidy', () => {
     const rule = await createKeepTidy(downloads, [], home, now());
     const changed = { ...rule, leaveOut: ['Photos'] };
     expect(digestOf(changed.root, changed.leaveOut)).not.toBe(rule.digest);
-    const result = await runKeepTidy(changed, home, now());
-    expect(result.text).toMatch(/no longer matches what was approved/);
+    // The rule fails alone: runKeepTidyDue reports this once, and nothing is moved.
+    await expect(runKeepTidy(changed, home, now())).rejects.toThrow(/no longer matches what was approved/);
   });
 
   it('does nothing once stopped, and the files it sorted stay where they are', async () => {

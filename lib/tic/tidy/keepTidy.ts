@@ -4,7 +4,7 @@
  * This is the only path that runs a plan without asking each time; `tidy_apply` still asks for every plan.
  */
 import { createHash } from 'node:crypto';
-import { readFile, rename, writeFile, mkdir } from 'node:fs/promises';
+import { lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { inTurn } from '../store';
 import { applyPlan, type ApplyHooks } from './apply';
@@ -29,7 +29,7 @@ export interface KeepTidyRule {
 /** A rule is looked at this often at most. */
 export const KEEP_TIDY_EVERY_MS = 15 * 60_000;
 
-const rulesFile = () => path.join(tidyDir(), 'keep-tidy.json');
+export const rulesFile = () => path.join(tidyDir(), 'keep-tidy.json');
 
 /** The part of a rule the person approved, as one string. */
 export function digestOf(root: string, leaveOut: string[]): string {
@@ -101,7 +101,10 @@ export async function stopKeepTidy(id: string): Promise<boolean> {
 /** One run of a rule: sorts the new files in its folder, or reports that there were none. Refuses when the rule no longer matches. */
 export async function runKeepTidy(rule: KeepTidyRule, home: string, now: number, hooks: ApplyHooks = {}): Promise<{ text: string; runId?: string }> {
   if (rule.stopped) return { text: `Keep-tidy for ${path.basename(rule.root)} is stopped.` };
-  if (digestOf(rule.root, rule.leaveOut) !== rule.digest) return { text: `The rule for ${path.basename(rule.root)} no longer matches what was approved, so say yes again to keep it.` };
+  // A folder that is gone or cannot be read is a problem for this rule only: it is said once by the caller, not a silent no-op.
+  const folder = await lstat(rule.root).catch(() => null);
+  if (!folder?.isDirectory()) throw new Error(`The folder ${path.basename(rule.root)} is gone or cannot be read.`);
+  if (digestOf(rule.root, rule.leaveOut) !== rule.digest) throw new Error(`The rule no longer matches what was approved, so say yes again to keep it.`);
   const { plan } = await planFolder(rule.root, { now, home, hash: true, leaveOut: rule.leaveOut, ignore: rule.baseline, onlyFiles: true });
   const all = [...plan.moves, ...plan.duplicates];
   // Defence in depth: every step must stay inside the approved folder, whatever the planner was given.
@@ -122,12 +125,25 @@ export async function runKeepTidy(rule: KeepTidyRule, home: string, now: number,
  * written under the lock, one change at a time; the run itself is not held under it, so a Stop or a new rule is never
  * overwritten by the time stamps written afterwards.
  */
+/** The problem each rule last reported, so the same problem is said once, not on every pass. Cleared when the rule runs again. */
+const ruleProblems = new Map<string, string>();
+
 export async function runKeepTidyDue(home: string, now: number, hooks: ApplyHooks = {}): Promise<string[]> {
   const due = await locked(async () => (await readRules()).filter((rule) => !rule.stopped && (rule.lastRunAt === undefined || now - rule.lastRunAt >= KEEP_TIDY_EVERY_MS)));
   const lines: string[] = [];
   for (const rule of due) {
-    const result = await runKeepTidy(rule, home, now, hooks);
-    if (result.runId) lines.push(result.text);
+    // A rule fails alone: its problem is said once, it waits for its next time, and the rules after it still run.
+    try {
+      const result = await runKeepTidy(rule, home, now, hooks);
+      ruleProblems.delete(rule.id);
+      if (result.runId) lines.push(result.text);
+    } catch (error) {
+      const message = `Keep-tidy for ${path.basename(rule.root)} could not run: ${(error as Error).message} It will try again at its next time.`;
+      if (ruleProblems.get(rule.id) !== message) {
+        ruleProblems.set(rule.id, message);
+        lines.push(message);
+      }
+    }
     await locked(async () => {
       const rules = await readRules();
       const current = rules.find((item) => item.id === rule.id);
@@ -138,6 +154,9 @@ export async function runKeepTidyDue(home: string, now: number, hooks: ApplyHook
   }
   return lines;
 }
+
+/** The rules-file problem last reported: said once, not on every pass. */
+let rulesProblem: string | undefined;
 
 /** The gates a scheduled pass must respect before it moves anything. */
 export interface KeepTidyGate {
@@ -152,9 +171,14 @@ export async function keepTidyPass(home: string, now: number, gate: KeepTidyGate
   let lines: string[];
   try {
     lines = await runKeepTidyDue(home, now);
+    rulesProblem = undefined;
   } catch (error) {
-    // Unreadable rules are never replaced: nothing runs, and the person is told once per pass.
-    await report((error as Error).message);
+    // Unreadable rules are never replaced: nothing runs. The person is told once, and again only if the problem changes.
+    const message = (error as Error).message;
+    if (message !== rulesProblem) {
+      rulesProblem = message;
+      await report(message);
+    }
     return 0;
   }
   for (const line of lines) await report(line);
