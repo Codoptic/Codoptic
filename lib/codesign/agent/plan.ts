@@ -65,6 +65,23 @@ export type PlanCheck = { ok: true; plan: DesignPlan; notes: string[] } | { ok: 
 const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 
 /** Checks a plan from the model. Errors are returned all together, each naming the board and the field. */
+const stem = (word: string) => word.toLowerCase().replace(/(?:ies|es|s)$/, '');
+const topicWords = (words: string) => (words.match(/[\p{L}\p{N}]{3,}/gu) ?? []).map(stem).filter((w) => !['the', 'our', 'your', 'and', 'for', 'with'].includes(w));
+
+/**
+ * The topics the model says the person listed that no board is about. Only a topic the brief really holds, word for word, counts,
+ * so a topic the model adds of its own never costs a board. A five-slide deck lost its team page to a cover this way (31 Dec 2026).
+ */
+export function topicsWithoutBoard(raw: unknown, boards: Array<Record<string, unknown>>, given: string | undefined): string[] {
+  if (!Array.isArray(raw) || !given) return [];
+  const brief = given.toLowerCase();
+  const said = new Set(boards.flatMap((b) => topicWords(`${text(b.name)} ${text(b.purpose)}`)));
+  return raw.map(text).filter((topic) => {
+    const words = topicWords(topic);
+    return words.length > 0 && brief.includes(topic.toLowerCase()) && !words.some((w) => said.has(w));
+  });
+}
+
 export function checkPlan(input: Record<string, unknown>, opts: { hasPicture?: boolean; given?: string } = {}): PlanCheck {
   const errors: string[] = [];
   const notes: string[] = [];
@@ -81,6 +98,12 @@ export function checkPlan(input: Record<string, unknown>, opts: { hasPicture?: b
   if (!rawBoards || rawBoards.length === 0) errors.push('The plan needs at least one board in boards.');
   if (rawBoards && rawBoards.length > MAX_PLAN_BOARDS) errors.push(`A plan holds at most ${MAX_PLAN_BOARDS} boards; this one has ${rawBoards.length}. Merge boards or split the design.`);
   if (errors.length > 0 || !rawBoards || !PLAN_KINDS.includes(kind)) return { ok: false, errors };
+
+  const skipped = topicsWithoutBoard(input.topics, rawBoards, opts.given);
+  if (skipped.length > 0) {
+    const cover = rawBoards.find((b) => /^(cover|title)\b/i.test(text(b.name)));
+    return { ok: false, errors: [`The person asked for ${skipped.map((t) => `"${t}"`).join(' and ')}, and no board is about ${skipped.length === 1 ? 'it' : 'them'}. Give each its own board${cover ? `, and when the number of boards is fixed, leave out "${text(cover.name)}"` : ''}.`] };
+  }
 
   const count = rawBoards.length;
   const facts: BriefFacts = { kind, slides: count, title, mood: mood || undefined };

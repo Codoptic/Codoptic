@@ -92,7 +92,7 @@ export function designPrompt(kind: BoardKind): string {
 /** The rules for the conversation: layouts first, words from the brief, and when free HTML is allowed. */
 const CONVERSATION_RULES = [
   'Start a new design with plan_design: one call with the kind, a title, and each board’s name, purpose and layout id. The boards are then drawn side by side.',
-  'When the person lists what the design covers (problem, product, team, ask), each thing they list gets its own board, and a cover is extra. Never say the design covers something that has no board.',
+  'When the person lists what the design covers (problem, product, team, ask), give the list in topics, and each thing in it gets its own board. A cover is extra: when they ask for five boards and list five things, there is no cover. Never say the design covers something that has no board.',
   'plan_design builds every board of the plan at once. Do not call fill_board for them after that, and do not call plan_design again. Change a board with change_elements or switch_layout.',
   'One more board in a design that exists: fill_board. A change to words, a picture or a style on a board: change_elements or place_picture. A new layout for a board, or a new look for the whole design: switch_layout.',
   'Keep what the person edited by hand. Change the smallest thing that does what they asked.',
