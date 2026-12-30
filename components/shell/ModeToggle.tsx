@@ -51,7 +51,7 @@ const PLACES: Array<{ id: Mode; label: string; hint: string; icon: LucideIcon; c
 ];
 
 /** On a phone these two are under More, so the other places keep room for a finger. */
-const UNDER_MORE: Mode[] = ['analytics', 'settings'];
+const UNDER_MORE: Mode[] = ['design', 'analytics', 'settings'];
 
 const ITEM = 'flex shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg text-[13px] leading-[18px] transition-colors duration-150';
 

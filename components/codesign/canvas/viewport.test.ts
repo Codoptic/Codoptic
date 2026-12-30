@@ -43,12 +43,16 @@ describe('pan', () => {
 describe('fit', () => {
   it('fits a rectangle inside the viewport with padding and centres it', () => {
     const next = fitRect({ x: 0, y: 0, w: 400, h: 200 }, { w: 800, h: 600 }, 40);
-    expect(next.zoom).toBeCloseTo(1.8);
+    expect(next.zoom).toBe(1);
     expect(worldToScreen(next, { x: 200, y: 100 })).toEqual({ x: 400, y: 300 });
   });
 
-  it('stops at the largest zoom for a tiny rectangle', () => {
-    expect(fitRect({ x: 0, y: 0, w: 10, h: 10 }, { w: 800, h: 600 }, 0).zoom).toBe(MAX_ZOOM);
+  it('does not zoom in past 100 per cent for a small board unless asked to', () => {
+    expect(fitRect({ x: 0, y: 0, w: 10, h: 10 }, { w: 800, h: 600 }, 0).zoom).toBe(1);
+  });
+
+  it('zooms in to fill the viewport when asked to enlarge', () => {
+    expect(fitRect({ x: 0, y: 0, w: 400, h: 200 }, { w: 800, h: 600 }, 40, { enlarge: true }).zoom).toBeCloseTo(1.8);
   });
 });
 
