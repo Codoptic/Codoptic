@@ -89,6 +89,7 @@ function AgentPage({ agent, live, act, onBack }: { agent: AgentCard; live: boole
         <IconButton label="Back to agents" icon={ArrowLeft} onClick={onBack} />
         <Heading id="agent-page">{agent.name}</Heading>
       </div>
+      {agent.pausedReason && <p role="alert" className="text-[14px] leading-6 text-warn">{agent.pausedReason}. Fix it, then resume.</p>}
       <section aria-labelledby="agent-does" className="space-y-2">
         <h4 id="agent-does" className="text-[13px] font-semibold uppercase tracking-wide text-ink-300">What it does</h4>
         <p className="text-[15px] leading-6 text-ink-100">{agent.summary.does}</p>

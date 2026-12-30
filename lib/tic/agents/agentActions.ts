@@ -14,6 +14,7 @@ export async function setAgentPaused(ticId: string, paused: boolean): Promise<vo
   delete spec.paused;
   delete spec.routineIds;
   delete spec.routineId;
+  delete spec.pausedReason;
   await putAgent(ticId, { ...(spec as Omit<NonNullable<typeof tic.agent>, 'paused' | 'routineId'>), paused });
 }
 

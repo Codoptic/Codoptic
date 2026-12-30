@@ -15,6 +15,8 @@ import { cloudSession, inBackground, localSession, NoLocalModel, ticModel } from
 import { answerApproval, lapseApprovals, runTic, type TicDeps } from './loop';
 import { agentTools } from './tools/agents';
 import { allAgentCards, type AgentCard } from './agents/agentView';
+import { pauseAgentForFailures } from './agents/failurePause';
+import { withHandled } from './agents/handled';
 import { connectServerTools } from './tools/connectServer';
 import { briefFacts, type BriefFacts, briefPreferences, listRoutines, readRoutineHistory, RETRY_WAIT, routineTools, setBriefPreference, setStreakAlert, startTicScheduler, syncBuiltInRoutines, FAILURE_LIMIT, type RunRoutine } from './routines';
 import { runResearch } from './research';
@@ -828,7 +830,9 @@ async function finishCheckin(ticId: string, routine: Routine, reply: Entry, star
  */
 async function backgroundTurn(ticId: string, routine: Routine, facts: BriefFacts | null, report: { outcome?: RunOutcome }): Promise<Entry | null> {
   const started = Date.now();
-  const words = facts ? `${routine.instruction}\n\n${facts.text}` : routine.kind === 'checkin' ? `${routine.instruction}\n\n${CHECKIN_ENDING}` : routine.instruction;
+  const base = facts ? `${routine.instruction}\n\n${facts.text}` : routine.kind === 'checkin' ? `${routine.instruction}\n\n${CHECKIN_ENDING}` : routine.instruction;
+  // An agent's run is told what it already handled, so it does not repeat a send or an item.
+  const words = await withHandled(ticId, base);
   // A brief gets the person's preferences from its own list for this run only: they are not written into the thread.
   const preferences = routine.kind === 'brief' ? await briefPreferences(ticId) : [];
   const flags = { private: routine.private || facts?.private || preferences.some((item) => item.private), ...(facts?.untrusted ? { untrusted: true } : {}) };
@@ -939,6 +943,8 @@ async function alertStreak(ticId: string, routine: Routine, reason: string): Pro
   const body = `Failed ${FAILURE_LIMIT} times in a row and was turned off. Last reason: ${reason}`;
   await notify(ticId, title, body, 'routine');
   await toChannels(ticId, title, body, 'routine');
+  // An agent's schedule that failed three times in a row also pauses the agent, and keeps the reason.
+  await pauseAgentForFailures(ticId, routine.id, reason).catch(() => undefined);
 }
 setStreakAlert(alertStreak);
 

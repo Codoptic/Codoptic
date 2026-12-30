@@ -6,6 +6,7 @@ import type { AgentFile } from '../agents/agentFile';
 import { draftAgent, reviseAgent, type ModelCall } from '../agents/draft';
 import { describeAgent } from '../agents/shareAgent';
 import { keepVersion } from '../agents/agentStore';
+import { addHandled, handledKeys } from '../agents/handled';
 import { putAgent } from '../agents/agentRoutine';
 import { GRANTABLE_SEND_TOOLS } from '../agents/sendScope';
 import { loadGrants, newGrant, revokeGrant, saveGrants } from '../agents/grants';
@@ -89,6 +90,24 @@ function modelJudge(ask: AgentToolDeps['ask'], isPrivate: boolean): Judge {
 }
 
 export function agentTools(deps: AgentToolDeps): TicTool[] {
+  const markHandled: TicTool = {
+    spec: { name: 'handled_add', description: 'Note an item this agent has handled, such as an invoice number, so the next run does not repeat it.', inputSchema: object({ key: { type: 'string', maxLength: 120 } }, ['key']) },
+    describe: () => ({ kind: 'remember', preview: 'Note an item as handled.' }),
+    async run(input, context) {
+      const key = text(input.key, 120);
+      if (!key) return fail('Say which item.');
+      await addHandled(context.ticId, key);
+      return { text: `Noted as handled: ${key}.` };
+    },
+  };
+  const listHandled: TicTool = {
+    spec: { name: 'handled_list', description: 'List the items this agent has already handled.', inputSchema: object({}) },
+    describe: () => ({ kind: 'read', preview: 'List handled items.' }),
+    async run(_input, context) {
+      const keys = await handledKeys(context.ticId);
+      return { text: keys.length ? keys.join('\n') : 'Nothing handled yet.' };
+    },
+  };
   const make: TicTool = {
     spec: { name: 'make_agent', description: 'Make an agent from a sentence about what it should do. It is saved paused and sends nothing until agreed.', inputSchema: object({ sentence: { type: 'string', maxLength: 2000 } }, ['sentence']) },
     describe: () => ({ kind: 'change', preview: 'Make a new agent. It stays paused and sends nothing until you agree it.' }),
@@ -173,7 +192,7 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
     },
   };
 
-  return [make, tryIt, change, agree];
+  return [make, tryIt, change, agree, markHandled, listHandled];
 }
 
 function stripped(agent: AgentFile): Omit<AgentFile, 'name'> {

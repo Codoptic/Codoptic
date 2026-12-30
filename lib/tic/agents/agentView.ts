@@ -18,6 +18,8 @@ export interface AgentCard {
   ticId: string;
   name: string;
   paused: boolean;
+  /** Why it stopped by itself, such as three failures in a row. Empty when paused by the person. */
+  pausedReason?: string;
   summary: PlainSummary;
   /** Schedule words, e.g. "weekdays 08:30", or "Only when you ask". */
   when: string;
@@ -54,6 +56,7 @@ export async function agentCardsOf(tics: TicProfile[], connected: readonly strin
       ticId: tic.id,
       name: tic.name,
       paused: spec.paused === true,
+      ...(spec.pausedReason ? { pausedReason: spec.pausedReason } : {}),
       summary: describeAgent(agent, connected),
       when: agent.starts.filter((start) => start !== 'asked').join('; ') || 'Only when you ask',
       routineIds: owned.map((item) => item.id),
@@ -73,6 +76,7 @@ function stripSpec(spec: NonNullable<TicProfile['agent']>): Omit<AgentFile, 'nam
   delete copy.paused;
   delete copy.routineId;
   delete copy.routineIds;
+  delete copy.pausedReason;
   return copy as Omit<AgentFile, 'name'>;
 }
 

@@ -7,7 +7,7 @@ import { listTics } from '../store';
 import type { Via } from '../types';
 
 /** Read-only or messaging tools every scheduled agent run keeps. */
-export const AGENT_BASIC_TOOLS: readonly string[] = ['tell_person', 'nothing_to_report', 'list_tasks', 'list_memory', 'list_projects'];
+export const AGENT_BASIC_TOOLS: readonly string[] = ['tell_person', 'nothing_to_report', 'list_tasks', 'list_memory', 'list_projects', 'handled_add', 'handled_list'];
 
 /** A test for one tool name: true when a run of this Tic may be offered it. */
 export async function agentToolLimit(ticId: string, via: Via): Promise<(name: string) => boolean> {
