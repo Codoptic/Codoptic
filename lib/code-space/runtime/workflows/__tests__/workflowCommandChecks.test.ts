@@ -9,6 +9,7 @@ import { runWorkflow, type WorkflowEvent, type WorkflowHelperRunner, type Workfl
 import { parseWorkflow } from '../workflowFormat';
 import type { CommandCheckInput, CommandCheckOutcome } from '../workflowCommandCheck';
 import type { WorkflowCheckDeps } from '../workflowChecks';
+import { loadRun } from '../workflowStore';
 
 // A fake helper and fake checks: no model, no git, no program is run. Each helper that edits reports a branch named after its attempt.
 
@@ -251,5 +252,38 @@ describe('a stalled or failed step run again', () => {
     const second = await runWorkflow(options({ check: 'npm test', resume: first.runId }, h2.runner, checksReturning(passed).deps));
     expect(second.status).toBe('done');
     expect(h2.forStep('build')[0]!.request.baseBranch).toBe('codoptic/helper-2');
+  });
+
+  // 31 Dec 2026: a resumed step wrote the same file again, git had nothing new to save, and the run said done without the file.
+  it('keeps its own branch when the run again changes nothing more, so the finished work reaches the project', async () => {
+    const h = helpers((_step, _request, attempt) => ({ branch: `codoptic/helper-${attempt}`, changedFiles: ['src/a.ts'] }));
+    const first = await runWorkflow(options({ check: 'npm test' }, h.runner, checksReturning(failed(), failed()).deps));
+    const h2 = helpers(() => ({ branch: undefined, changedFiles: undefined }));
+    const c = checksReturning(passed);
+    const second = await runWorkflow(options({ check: 'npm test', resume: first.runId }, h2.runner, c.deps));
+    expect(second.status).toBe('done');
+    expect(c.copies[0]!.ref).toBe('codoptic/helper-2');
+    const kept = loadRun(runsDir, first.runId)!.nodes.get('build')!;
+    expect(kept).toMatchObject({ state: 'done', branch: 'codoptic/helper-2', changedFiles: ['src/a.ts'] });
+  });
+
+  it('keeps the first try\'s branch when the repair try changes nothing more', async () => {
+    const h = helpers((_step, _request, attempt) => (attempt === 1 ? { branch: 'codoptic/helper-1', changedFiles: ['src/a.ts'] } : { branch: undefined, changedFiles: undefined }));
+    const outcome = await runWorkflow(options({ check: 'npm test' }, h.runner, checksReturning(failed(), passed).deps));
+    expect(outcome.status).toBe('done');
+    expect(loadRun(runsDir, outcome.runId)!.nodes.get('build')).toMatchObject({ branch: 'codoptic/helper-1', changedFiles: ['src/a.ts'] });
+  });
+
+  it('names the files of both tries when the repair changed another one', async () => {
+    const h = helpers((_step, _request, attempt) => ({ branch: `codoptic/helper-${attempt}`, changedFiles: [attempt === 1 ? 'src/a.ts' : 'src/b.ts'] }));
+    const outcome = await runWorkflow(options({ check: 'npm test' }, h.runner, checksReturning(failed(), passed).deps));
+    expect(loadRun(runsDir, outcome.runId)!.nodes.get('build')).toMatchObject({ branch: 'codoptic/helper-2', changedFiles: ['src/a.ts', 'src/b.ts'] });
+  });
+
+  it('is failed, not done, when its files could not be saved', async () => {
+    const h = helpers(() => ({ branch: undefined, changedFiles: undefined, unsaved: 'git commit failed: disk full. The files are still in /copies/x.' }));
+    const outcome = await runWorkflow(options({ check: 'npm test' }, h.runner, checksReturning(passed).deps));
+    expect(outcome.status).toBe('failed');
+    expect(outcome.nodes.find((node) => node.node === 'build')!.detail).toMatch(/could not be saved.*disk full.*still in/s);
   });
 });

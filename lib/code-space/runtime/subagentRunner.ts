@@ -161,6 +161,8 @@ export interface SubagentResult {
   /** An isolated helper's work: the branch that holds it and the files it changed. */
   branch?: string;
   changedFiles?: string[];
+  /** Set when it edited files that could not be put on a branch: why, and where they still are. */
+  unsaved?: string;
   /** Changed files, checks and what is not done: shown beside the report to the lead. */
   footer?: string;
   /** Set when the helper failed for good: the typed reason. */
@@ -1716,7 +1718,7 @@ export class SubagentRunner implements HelperControls {
       verdict: childCtx.recordedVerdict,
       footer,
       ...(failure ? { failure } : {}),
-      ...(handoff?.branch ? { branch: handoff.branch, changedFiles: handoff.files } : {}),
+      ...(handoff?.branch ? { branch: handoff.branch, changedFiles: handoff.files } : handoff?.problem && !handoff.nothingToSave ? { unsaved: handoff.problem } : {}),
       ...(result.stopReason === 'stalled' ? { stalled: true } : {}),
       ...(continuable ? { helperId: helper.id } : {}),
       ...(loop.servedModels().length ? { models: loop.servedModels() } : {}),

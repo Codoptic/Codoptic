@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import { z } from 'zod';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { guardPath } from '@/lib/security/pathGuard';
 import { getEventStore } from '@/lib/code-space/runtime/eventStore';
 import { saveWorkflowFile } from '@/lib/code-space/runtime/workflows/workflowFiles';
@@ -39,7 +40,9 @@ export async function GET(req: Request) {
 
 /** Saves the steps as the person arranged them. Refused, with the reasons, when they cannot run. Never overwrites a workflow by name. */
 export async function POST(req: Request) {
-  const parsed = Body.safeParse(await req.json().catch(() => null));
+  const read = await readJsonBody(req, BODY_LIMITS.content);
+  if (!read.ok) return read.response;
+  const parsed = Body.safeParse(read.value);
   if (!parsed.success) return Response.json({ ok: false, reason: 'The save request was not understood.' }, { status: 400 });
   const root = await folderOf(parsed.data.projectRoot);
   if (!root) return Response.json({ ok: false, reason: 'That project folder does not exist on this Mac.' }, { status: 400 });

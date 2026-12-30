@@ -112,7 +112,12 @@ interface Node {
   detail?: string;
   /** A failed or stopped step's own branch from an earlier run: a run again starts from it. */
   resumeFrom?: string;
+  /** The files that branch already changed. */
+  resumeFiles?: string[];
 }
+
+/** Work this step has already saved: the branch a try starts from, and the files it changed. */
+interface OwnWork { branch: string; files: string[] }
 
 /** A helper's reply. `failure` (on SubagentResult) is the helper's typed failure: its provider kind and any stated wait. */
 export type HelperReply = SubagentResult & { limit?: LimitSignal };
@@ -378,13 +383,13 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     const start = baseFor(node);
     if (!start.ok) return { ok: false, reason: start.reason };
     try {
-      return await attemptWith(node, prompt, start.ref);
+      return await attemptWith(node, prompt, start.ref, false, node.resumeFrom ? { branch: node.resumeFrom, files: node.resumeFiles ?? [] } : undefined);
     } finally {
       start.release();
     }
   };
 
-  const attemptWith = async (node: Node, prompt: string, base: string | undefined, repaired = false): Promise<Attempt> => {
+  const attemptWith = async (node: Node, prompt: string, base: string | undefined, repaired = false, own?: OwnWork): Promise<Attempt> => {
     const writes = node.step.mode === 'write';
     let reply: HelperReply;
     try {
@@ -403,6 +408,14 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     } catch (error) {
       return { ok: false, reason: `Failed: ${error instanceof Error ? error.message : String(error)}`, ...typedFailure(undefined, error) };
     }
+    if (writes) {
+      const unsaved = !reply.branch && reply.success ? reply.unsaved : undefined;
+      // A try that left its own earlier work as it was has nothing new to commit, so it names no branch. That work still counts.
+      if (own) reply = { ...reply, branch: reply.branch ?? own.branch, changedFiles: [...new Set([...own.files, ...(reply.changedFiles ?? [])])] };
+      node.changedFiles = reply.changedFiles;
+      if (unsaved) return { ok: false, reason: `Failed: the step's files could not be saved: ${unsaved}`, branch: reply.branch, typed: true, retryable: false };
+    }
+    const mine: OwnWork | undefined = reply.branch ? { branch: reply.branch, files: reply.changedFiles ?? [] } : undefined;
     if (!reply.success && reply.stalled && reply.branch) return stalledAttempt(node, reply);
     if (!reply.success) {
       const failure: Attempt = { ok: false, reason: reply.summary || 'Failed: no reason was given', branch: reply.branch, ...(reply.models ? { models: reply.models } : {}), ...typedFailure(reply) };
@@ -412,7 +425,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       const verdict = await checkStep(node.name, reply.branch, commands);
       if (verdict.ok || verdict.approval) return failure;
       emit(node, 'retrying', verdict.reason, { command: verdict.command ?? commands[0] ?? '', lines: verdict.lines ?? [] });
-      return attemptWith(node, repairPrompt(prompt, verdict.command ?? commands[0] ?? '', verdict.lines ?? []), reply.branch, true);
+      return attemptWith(node, repairPrompt(prompt, verdict.command ?? commands[0] ?? '', verdict.lines ?? []), reply.branch, true, mine);
     }
     const text = reply.summary ?? '';
     let list: unknown[] | undefined;
@@ -430,7 +443,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
         // One repair try, from the same copy, for a step that can change files. A step that is waiting for approval, or stopped, does not get one.
         if (verdict.approval || !writes || repaired || signal?.aborted) return failure;
         emit(node, 'retrying', verdict.reason, { command, lines: verdict.lines ?? [] });
-        return attemptWith(node, repairPrompt(prompt, command, verdict.lines ?? []), reply.branch ?? base, true);
+        return attemptWith(node, repairPrompt(prompt, command, verdict.lines ?? []), reply.branch ?? base, true, mine);
       }
     }
     if (node.step.check.kind === 'review') {
@@ -550,7 +563,10 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       node.key = keyOf(node);
       const saved = prior.get(node.name);
       // A step that failed or stopped with its own branch starts again from that branch, when nothing it waits for has changed.
-      if (saved && saved.state !== 'done' && saved.key === node.key && saved.branch) node.resumeFrom = saved.branch;
+      if (saved && saved.state !== 'done' && saved.key === node.key && saved.branch) {
+        node.resumeFrom = saved.branch;
+        node.resumeFiles = saved.changedFiles;
+      }
       if (saved && saved.state === 'done' && saved.key === node.key) {
         node.state = 'done';
         node.result = saved.result;
