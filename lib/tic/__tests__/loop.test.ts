@@ -163,6 +163,41 @@ describe('the step cap', () => {
     expect(endless.seen).toHaveLength(MAX_STEPS);
   });
 
+  it('ends a turn that used all its steps with words: the last step is words only', async () => {
+    const { id, t, tools } = await setup();
+    let n = 0;
+    const endless = scripted(() => (n += 1) < MAX_STEPS ? turn('', [call(`r${n}`, 'mail_search', {})]) : turn('I ran out of steps: two of three are done. Say continue for the rest.'));
+    const reply = await runTic(id, { text: 'loop', via: 'phone' }, deps(tools, endless.model, t.now));
+    expect(endless.seen).toHaveLength(MAX_STEPS);
+    expect(endless.seen.at(-1)!.tools).toEqual([]);
+    expect(reply?.text).toMatch(/ran out of steps/);
+  });
+
+  it('a turn that ends with no words gets a fixed sentence when the words-only step also says nothing', async () => {
+    const { id, t, tools } = await setup();
+    let n = 0;
+    const silent = scripted(() => (n += 1) === 1 ? turn('', [call('q1', 'mail_search', {})]) : turn(''));
+    const reply = await runTic(id, { text: 'find mail', via: 'telegram' }, deps(tools, silent.model, t.now));
+    expect(reply?.text.trim()).toBeTruthy();
+    expect(reply?.text).toMatch(/stopped before finishing/i);
+  });
+
+  it('a reply with no words gets one more words-only step', async () => {
+    const { id, t, tools } = await setup();
+    const quiet = scripted([turn(''), turn('Here is the answer.')]);
+    const reply = await runTic(id, { text: 'hello', via: 'phone' }, deps(tools, quiet.model, t.now));
+    expect(quiet.seen).toHaveLength(2);
+    expect(quiet.seen[1]!.tools).toEqual([]);
+    expect(reply?.text).toBe('Here is the answer.');
+  });
+
+  it('a routine that says nothing to report does not gain a message', async () => {
+    const { id, t, tools } = await setup();
+    const quiet = scripted([turn('', [call('n1', 'nothing_to_report', {})]), turn('')]);
+    await runTic(id, { text: 'check', via: 'routine' }, deps(tools, quiet.model, t.now));
+    expect((await readThread(id)).filter((entry) => entry.role === 'tic' && entry.text.trim())).toEqual([]);
+  });
+
   it('gives the model one more step after something is waiting, and no more', async () => {
     const { id, t, tools } = await setup();
     let n = 0;
