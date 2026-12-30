@@ -50,7 +50,7 @@ const PLACES: Array<{ id: Mode; label: string; hint: string; icon: LucideIcon; c
 /** On a phone these two are under More, so the other places keep room for a finger. */
 const UNDER_MORE: Mode[] = ['analytics', 'settings'];
 
-const ITEM = 'flex shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg text-[13px] leading-[18px] transition-colors duration-150';
+const ITEM = 'flex min-w-0 shrink-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-lg px-0.5 text-xs leading-[18px] transition-colors duration-150 md:text-[13px]';
 
 /** Where you are and the other places: a rail on the left, or a bar along the bottom edge of a phone. */
 export function ModeToggle() {

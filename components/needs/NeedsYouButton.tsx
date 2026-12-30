@@ -38,7 +38,7 @@ export function NeedsYouButton() {
         type="button"
         onClick={() => setOpen(true)}
         aria-label={count ? `Needs you, ${count} waiting` : 'Needs you'}
-        className="flex h-12 w-full flex-1 whitespace-nowrap flex-col items-center justify-center gap-0.5 rounded-lg text-[13px] leading-[18px] text-ink-400 transition-colors duration-150 hover:bg-ink-800 hover:text-ink-100 md:h-[52px] md:flex-none"
+        className="flex h-12 w-full min-w-0 flex-1 whitespace-nowrap flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 text-xs leading-[18px] md:text-[13px] text-ink-400 transition-colors duration-150 hover:bg-ink-800 hover:text-ink-100 md:h-[52px] md:flex-none"
       >
         <span className="relative">
           <Inbox size={20} strokeWidth={1.8} aria-hidden />
