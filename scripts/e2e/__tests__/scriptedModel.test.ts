@@ -68,6 +68,14 @@ describe('scripted model', () => {
     expect((await (await fetch(`${model.url}/__status`)).json()).missed).toBe(1);
   });
 
+  it('a step with match is taken only by a request whose messages contain that text, so parallel steps keep their own answers', async () => {
+    model = await startScriptedModel({ port: 0, steps: [{ match: 'beta', text: 'for beta' }, { match: 'alpha', text: 'for alpha' }] });
+    const alpha = await (await chat(model.url, { messages: [{ role: 'user', content: 'alpha task' }] })).json();
+    expect(alpha.choices[0].message.content).toBe('for alpha');
+    const beta = await (await chat(model.url, { messages: [{ role: 'user', content: 'beta task' }] })).json();
+    expect(beta.choices[0].message.content).toBe('for beta');
+  });
+
   it('takes more steps while it runs, lists models, and keeps a log of each request', async () => {
     model = await startScriptedModel({ port: 0, steps: [] });
     await fetch(`${model.url}/__queue`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify([{ text: 'added later' }]) });
