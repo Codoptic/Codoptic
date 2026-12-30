@@ -15,6 +15,18 @@ function line(text: string, theme: Theme, opts: { bold?: boolean; after?: number
   return new Paragraph({ spacing: { after: opts.after ?? 0 }, children: [new TextRun({ text, font: theme.fonts.body, size: theme.scale.body * 2, bold: opts.bold, color: hex(theme.colors.ink) })] });
 }
 
+/** A heading in the theme's type, with room above it so it stands apart from the list or table before it. */
+function sectionHeading(text: string, theme: Theme): Paragraph {
+  return new Paragraph({
+    keepNext: true,
+    spacing: { before: 320, after: 120 },
+    children: [new TextRun({ text, font: theme.fonts.heading, size: theme.scale.heading * 2, bold: true, color: hex(theme.colors.ink) })],
+  });
+}
+
+/** A gap between blocks, so a list or table does not run into the text after it. */
+const gap = (): Paragraph => new Paragraph({ spacing: { before: 0, after: 160 }, children: [] });
+
 function bodyOf(doc: DocumentModel, theme: Theme, pictures: Map<string, PictureInfo>): (Paragraph | Table)[] {
   const blocks: Block[] = (doc.pages ?? []).flatMap((p) => p.blocks);
   return blocks.flatMap((b, i) => blockParagraphs(b, theme, pictures, blocks[i + 1]));
@@ -41,7 +53,7 @@ function minutes(doc: DocumentModel, theme: Theme, pictures: Map<string, Picture
   const none = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
   const rule = { style: BorderStyle.SINGLE, size: 4, color: hex(theme.colors.rule) };
   const meta = [['Meeting', m.meeting], ['Date', m.date], ['Place', m.place]].filter((r): r is [string, string] => Boolean(r[1]));
-  const out: (Paragraph | Table)[] = [new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun({ text: m.meeting ?? doc.title })] })];
+  const out: (Paragraph | Table)[] = [new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun({ text: doc.title })] })];
   if (meta.length) {
     out.push(new Table({
       width: { size: 100, type: WidthType.PERCENTAGE },
@@ -51,15 +63,18 @@ function minutes(doc: DocumentModel, theme: Theme, pictures: Map<string, Picture
         new TableCell({ width: { size: 78, type: WidthType.PERCENTAGE }, margins: { top: 60, bottom: 60, left: 120, right: 0 }, children: [line(v, theme)] }),
       ] })),
     }));
-    out.push(new Paragraph({ spacing: { after: 200 }, children: [] }));
+    out.push(gap());
   }
   if (m.attendees?.length) {
-    out.push(new Paragraph({ heading: HeadingLevel.HEADING_2, children: [new TextRun({ text: 'Attendees' })] }));
-    for (const a of m.attendees) out.push(new Paragraph({ bullet: { level: 0 }, spacing: { after: 60 }, children: [new TextRun({ text: a, font: theme.fonts.body, size: theme.scale.body * 2 })] }));
+    out.push(sectionHeading('Attendees', theme));
+    m.attendees.forEach((a, i) => out.push(new Paragraph({ bullet: { level: 0 }, spacing: { after: i === m.attendees!.length - 1 ? 160 : 60 }, children: [new TextRun({ text: a, font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) })] })));
   }
   for (const page of doc.pages ?? []) {
-    if (page.title) out.push(new Paragraph({ heading: HeadingLevel.HEADING_2, children: [new TextRun({ text: page.title })] }));
-    page.blocks.forEach((b, i) => out.push(...blockParagraphs(b, theme, pictures, page.blocks[i + 1])));
+    if (page.title) out.push(sectionHeading(page.title, theme));
+    page.blocks.forEach((b, i) => {
+      out.push(...blockParagraphs(b, theme, pictures, page.blocks[i + 1]));
+      if (b.type !== 'table') out.push(gap());
+    });
   }
   return out;
 }

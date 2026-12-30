@@ -29,7 +29,9 @@ function column(blocks: Block[], theme: Theme, pictures: Map<string, PictureInfo
 }
 
 export async function writeBrief(doc: DocumentModel, pictures: Map<string, PictureInfo>): Promise<Buffer> {
-  const theme = themeFor(doc.theme);
+  // A brief is read at a larger size than a report, so one page holds its words and figures at a readable size.
+  const base = themeFor(doc.theme);
+  const theme: Theme = { ...base, scale: { ...base.scale, body: base.scale.body + 2 } };
   const page = doc.pages?.[0];
   const parts = splitBrief(page?.blocks ?? []);
   const margin = Math.round(theme.margin * TWIPS);
