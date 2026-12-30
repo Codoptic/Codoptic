@@ -66,6 +66,14 @@ export const USAGE = `Usage: codoptic exec [options] "<prompt>"
        codoptic sessions [--all] [--json] [--cwd <dir>]   List earlier sessions, newest first
        codoptic rewind [run-id] [--yes] [--json]          Show, then with --yes undo, what the last run changed
        codoptic mcp [--root <dir>]                        Serve the diagram and run tools to another agent over stdio
+       codoptic runs [--json]                             What runs, waits for you, or finished lately, across projects
+       codoptic follow [run] [--base-url <url>]           Follow a run live; Ctrl-C leaves it running
+       codoptic send <run> "<words>" [--now]              Message a run (queued; --now interrupts its step), or continue a finished one
+       codoptic answer <run> "<words>|<number>..."        Answer the questions a run asked
+       codoptic stop <run> [--yes]                        Stop a run
+       codoptic approve <run> [<approval-id>] [--yes] [--for-run]   Approve what a run waits for (asks y/N first)
+       codoptic decline <run> [<approval-id>] [--reason "<words>"]  Decline what a run waits for
+       codoptic completion <zsh|bash|fish>                Print a shell completion script
 
 Runs one prompt against a running Codoptic server and prints the result.
 
@@ -308,7 +316,7 @@ export interface ToolRecord {
 }
 
 /** Steps the runtime emits as tool events before the model's first turn. They are not model tool calls. */
-const INTERNAL_STEPS = new Set(['classify_task', 'load_project_rules', 'load_project_memories', 'context_graph', 'validation_strategy', 'knowledge_graph', 'build_context', 'plan_validation']);
+export const INTERNAL_STEPS = new Set(['classify_task', 'load_project_rules', 'load_project_memories', 'context_graph', 'validation_strategy', 'knowledge_graph', 'build_context', 'plan_validation']);
 
 export interface RawEvent {
   type: string;
@@ -454,7 +462,7 @@ export interface AskedQuestion {
 }
 
 /** The questions the agent asked, with options in one shape whether the server sent labelled options or bare choices. */
-function normaliseQuestions(raw: unknown): AskedQuestion[] {
+export function normaliseQuestions(raw: unknown): AskedQuestion[] {
   if (!Array.isArray(raw)) return [];
   const out: AskedQuestion[] = [];
   for (const item of raw) {
@@ -554,7 +562,8 @@ export interface ExecDeps {
   onRun?: (info: { runId: string; snapshotId: string }) => void;
 }
 
-async function* readSse(body: ReadableStream<Uint8Array>): AsyncGenerator<RawEvent> {
+/** Reads server-sent events. Each event carries its stream id as `sseId`, so a dropped stream can be resumed from it. */
+export async function* readSse(body: ReadableStream<Uint8Array>): AsyncGenerator<RawEvent> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -568,9 +577,10 @@ async function* readSse(body: ReadableStream<Uint8Array>): AsyncGenerator<RawEve
       buffer = buffer.slice(index + 2);
       const line = frame.split('\n').find((item) => item.startsWith('data:'));
       if (!line) continue;
+      const sseId = frame.split('\n').find((item) => item.startsWith('id:'))?.slice(3).trim();
       try {
         const parsed = JSON.parse(line.slice(5).trim()) as RawEvent;
-        if (parsed && typeof parsed.type === 'string') yield parsed;
+        if (parsed && typeof parsed.type === 'string') yield sseId ? { ...parsed, sseId } : parsed;
       } catch {
         // A frame that is not JSON carries nothing for a script.
       }

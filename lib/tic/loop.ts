@@ -221,8 +221,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
       if (index >= CALLS_PER_STEP) { await reply({ text: `Not run: only ${CALLS_PER_STEP} steps at a time. Ask for the rest next.`, failed: true }); continue; }
       if (!tool) { await reply({ text: twice.has(call.name) ? `Two tools are called ${call.name}, so neither is used.` : `There is no tool called ${call.name}.`, failed: true }); continue; }
       // A tool that cannot say what it would do is treated as the most careful kind.
-      const action = await (async () => tool.assess ? tool.assess(call.input) : tool.describe(call.input))().catch((): ToolAction => ({ kind: 'delete', preview: `${call.name} ${JSON.stringify(call.input).slice(0, 600)}` }));
       const nowFacts = factsOf(segment(await readThread(ticId)));
+      const action = await (async () => tool.assess ? tool.assess(call.input, { private: nowFacts.private }) : tool.describe(call.input))().catch((): ToolAction => ({ kind: 'delete', preview: `${call.name} ${JSON.stringify(call.input).slice(0, 600)}` }));
       const current = await readState(ticId);
       const verdict = decide({ tool: call.name, kind: action.kind, input: call.input, target: action.target, toOwner: action.toOwner, sends: action.sends, once: action.once }, nowFacts, current.rules, current.policy ?? []);
       if (verdict.verdict === 'refuse') {

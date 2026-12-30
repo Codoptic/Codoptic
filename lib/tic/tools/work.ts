@@ -354,18 +354,23 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
         target: text(input.project),
         preview: `Hand this task to the coding agent on the project ${text(input.project)}. It can change files and run commands.\n\n${text(input.instruction, INSTRUCTION_MAX)}`,
       }),
-      async assess(input) {
+      // `facts` says whether the conversation is private. When the loop does not say, the approval says the words leave this Mac.
+      async assess(input, facts?: { private?: boolean }) {
         const name = text(input.project);
-        const instruction = text(input.instruction, INSTRUCTION_MAX);
+        const instruction = text(input.instruction, INSTRUCTION_MAX + 1);
+        // A task longer than the cap is not handed on, so no words are sent that the person was not shown.
+        if (instruction.length > INSTRUCTION_MAX) return { kind: 'read', preview: `The task is longer than ${INSTRUCTION_MAX.toLocaleString('en-AU')} characters, so it is not handed on. Shorten it.` } satisfies ToolAction;
         const project = name ? await projectNamed(name).catch(() => undefined) : undefined;
         const where = project ? `the project ${project.name} (folder ${project.rootPath})` : `the project ${name} (no project with that name was found)`;
-        return { kind: 'delete', why: 'It can change your files and run commands.', target: project?.rootPath ?? name, preview: `Hand this task to the coding agent on ${where}. It can change files and run commands.\n\n${instruction}` } satisfies ToolAction;
+        const outside = facts?.private === false ? '' : ' The task’s words go to a model outside this Mac, because this conversation is private.';
+        return { kind: 'delete', why: 'It can change your files and run commands.', target: project?.rootPath ?? name, preview: `Hand this task to the coding agent on ${where}. It can change files and run commands.${outside}\n\n${instruction}` } satisfies ToolAction;
       },
       async run(input, context) {
         try {
           const name = text(input.project);
-          const instruction = text(input.instruction, INSTRUCTION_MAX);
+          const instruction = text(input.instruction, INSTRUCTION_MAX + 1);
           if (!name || !instruction) return failed('Give the project name and the instruction.');
+          if (instruction.length > INSTRUCTION_MAX) return failed(`The task is longer than ${INSTRUCTION_MAX.toLocaleString('en-AU')} characters. Shorten it.`);
           const project = await projectNamed(name);
           if (!project) return failed(`There is no project called ${name}. list_projects shows them.`);
           // Not Full Access: the same autonomy a scheduled run gets, which the start function sets itself.
