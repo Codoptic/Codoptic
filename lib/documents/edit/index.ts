@@ -6,13 +6,11 @@
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { freshPath, safeName } from '../index';
-import { openPackage, type OfficeKind, type OpenedPackage } from '../office/package';
-import { escapeXml, findAll, setAttr, childElements } from '../office/xml';
+import { openPackage, type OfficeKind } from '../office/package';
 import { readDocumentFile } from '../read';
-import { recalculateWorkbook, type CalcValue, type CellProblem } from '../recalculate';
+import { formulaCellsOf, recalculateWorkbook, storeValues, type CellProblem } from '../recalculate';
 import { countPagesOfBytes } from '../pages';
 import { findSoffice } from '../render';
-import { sheetList } from '../read/xlsx';
 import { EditError, EditSession } from './session';
 import { parseOps, type Op } from './ops';
 import { editWordDocument } from './word';
@@ -110,47 +108,3 @@ export async function applyDocumentEdits(file: string, request: EditRequest, now
   }
   return { ok: true, path: out, name: path.basename(out), kind, changes, notes, problems, pages, libreOffice };
 }
-
-/** The formula cells of each sheet, by sheet name, from a package. */
-export function formulaCellsOf(opened: { ok: true; pkg: OpenedPackage } | { ok: false; reason: string }): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>();
-  if (!opened.ok) return out;
-  const pkg = opened.pkg;
-  for (const sheet of sheetList(pkg)) {
-    const part = pkg.xml(sheet.path);
-    if (!part) continue;
-    const refs = new Set<string>();
-    for (const c of findAll(part, 'c')) if (findAll(c, 'f').length) refs.add(c.attrs.find(([k]) => k === 'r')?.[1] ?? '');
-    out.set(sheet.name, refs);
-  }
-  return out;
-}
-
-/** Writes the worked-out values into the formula cells, so viewers that do not calculate still show figures. */
-export function storeValues(bytes: Buffer, values: Map<string, Map<string, CalcValue>>): Buffer {
-  const opened = openPackage(bytes, 'xlsx');
-  if (!opened.ok) return bytes;
-  const session = new EditSession(opened.pkg);
-  for (const sheet of sheetList(session.pkg)) {
-    const map = values.get(sheet.name);
-    if (!map) continue;
-    const path = sheet.path;
-    const root = session.doc(path);
-    if (!root) continue;
-    let changed = false;
-    for (const c of findAll(root, 'c')) {
-      const ref = c.attrs.find(([k]) => k === 'r')?.[1] ?? '';
-      const f = childElements(c, 'f')[0];
-      if (!f) continue;
-      const value = map.get(ref);
-      if (!value) continue;
-      c.children = [f, { name: 'v', attrs: [], children: [{ raw: escapeXml(value.value) }], selfClosing: false }];
-      c.attrs = c.attrs.filter(([k]) => k !== 't');
-      if (value.type) setAttr(c, 't', value.type);
-      changed = true;
-    }
-    if (changed) session.touch(path);
-  }
-  return session.save();
-}
-

@@ -8,6 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { createDocument, changePage, checkDocument, validateDocument, MIME, type FileKind } from './index';
 import { drawPages } from './pagePictures';
 import { THEME_NAMES } from './themes';
+import { formulaSentence, workOutFormulas } from './recalculate';
 
 export interface MakeDocumentOutcome {
   text: string;
@@ -73,9 +74,10 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
       const extra = result.report ? ` Fix these and try again: ${result.report.findings.map((f) => `${f.where}: ${f.detail}`).join('; ')}` : '';
       return fail(`The file was not made. ${(result.errors ?? []).join('; ')}${extra}`);
     }
+    const formulas = result.kind === 'xlsx' ? formulaSentence(await workOutFormulas(result.path)) : '';
     const picture = await preview(result.path, path.join(folder, '.previews', path.basename(result.path))).catch(() => undefined);
     const files = [outcomeFile(result.path, result.kind), ...(picture ? [{ path: picture, mime: 'image/png', name: `${path.basename(result.path)} page 1.png` }] : [])];
-    return { text: `Made ${path.basename(result.path)} with ${result.report?.numbers.pages ?? 0} pages. Checks passed.${picture ? ' A picture of page 1 is attached.' : ''}`, files };
+    return { text: `Made ${path.basename(result.path)} with ${result.report?.numbers.pages ?? 0} pages. Checks passed.${formulas}${picture ? ' A picture of page 1 is attached.' : ''}`, files };
   }
 
   if (action === 'change') {
