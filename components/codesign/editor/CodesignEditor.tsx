@@ -1,8 +1,9 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import type { LucideIcon } from 'lucide-react';
-import { Code2, Download, PanelRight, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ClipboardPaste, Copy, Lock, Maximize2, Minus, Plus, Redo2, StickyNote, Trash2, Undo2, Unlock } from 'lucide-react';
+import { Code2, Download, Play, PanelRight, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ClipboardPaste, Copy, Lock, Maximize2, Minus, Plus, Redo2, StickyNote, Trash2, Undo2, Unlock } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from '@/components/ui';
 import type { Board, DesignOp } from '@/lib/codesign/types';
@@ -33,6 +34,7 @@ const SYNC_TEXT: Record<Sync, string> = {
 const BUTTON = 'inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-md px-2 text-sm text-ink-300 hover:bg-ink-800 hover:text-ink-100 disabled:opacity-40';
 
 export function CodesignEditor({ id }: { id: string }) {
+  const router = useRouter();
   const { design, sync, notice, clearNotice, act, undo, redo } = useDesign(id);
   const [pageId, setPageId] = useState<string | null>(null);
   const [view, setView] = useState<View>({ x: 0, y: 0, zoom: 1 });
@@ -42,6 +44,11 @@ export function CodesignEditor({ id }: { id: string }) {
   const [exporting, setExporting] = useState(false);
   const [handing, setHanding] = useState(false);
   const designId = design?.id;
+  const [panHeld, setPanHeld] = useState(false);
+  const [fitted, setFitted] = useState(false);
+  const [elSel, setElSel] = useState<ElementSelection | null>(null);
+  const [panel, setPanel] = useState<string | null>(null);
+  const [draftText, setDraftText] = useState<{ text: string; nonce: number } | undefined>(undefined);
   // The words typed in the Design home's box go into the chat, unsent, once this design opens.
   useEffect(() => {
     if (!designId) return;
@@ -58,11 +65,6 @@ export function CodesignEditor({ id }: { id: string }) {
       setPanel('chat');
     }
   }, [designId]);
-  const [panHeld, setPanHeld] = useState(false);
-  const [fitted, setFitted] = useState(false);
-  const [elSel, setElSel] = useState<ElementSelection | null>(null);
-  const [panel, setPanel] = useState<string | null>(null);
-  const [draftText, setDraftText] = useState<{ text: string; nonce: number } | undefined>(undefined);
   const [boxes, setBoxes] = useState<Boxes>({});
   const [editing, setEditing] = useState<{ board: string; id: string } | null>(null);
   const onBoxes = useCallback((board: string, b: Record<string, BoxReport>) => setBoxes((prev) => ({ ...prev, [board]: b })), []);
@@ -257,6 +259,7 @@ export function CodesignEditor({ id }: { id: string }) {
     { id: 'actual', label: '100 per cent', shortcut: '⇧0', text: '100%', run: () => setView((v) => zoomTo(v, size, 1)) },
     { id: 'export', label: 'Export', icon: Download, text: 'Export', run: () => setExporting(true) },
     { id: 'to-code', label: 'Hand to Code', icon: Code2, text: 'Hand to Code', run: () => setHanding(true) },
+    { id: 'present', label: 'Present', icon: Play, text: 'Present', run: () => router.push(`/codesign/${design?.id ?? id}/present`) },
   ];
   return (
     <section aria-label={design.title} className="flex min-h-0 flex-1 flex-col">
