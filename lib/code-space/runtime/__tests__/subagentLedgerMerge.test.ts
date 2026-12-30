@@ -54,7 +54,11 @@ describe('subagent ledger merge survives a failed helper run (audit F6)', () => 
       throw new Error('provider unavailable');
     });
     const parent = makeParent();
-    await expect(new SubagentRunner(parent, session, 'demo').spawn({ role: 'implementer', task: 'write touched.ts' })).rejects.toThrow('provider unavailable');
+    // A helper's failure is its result, never a success and never an exception the caller has to catch.
+    const result = await new SubagentRunner(parent, session, 'demo').spawn({ role: 'implementer', task: 'write touched.ts' });
+    expect(result.success).toBe(false);
+    expect(result.failure?.message).toContain('provider unavailable');
+    expect(result.summary).toContain('provider unavailable');
     expect(parent.ledger.get('touched.ts')?.afterContent).toBe('export {};\n');
   });
 });

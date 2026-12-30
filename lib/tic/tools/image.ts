@@ -10,12 +10,13 @@ import { resolveProviderApiKey } from '@/lib/agent/providers/credentials';
 import { chooseRoute, MODELS, type Route } from '@/lib/media/catalog';
 import { readMediaSettings } from '@/lib/media/settings';
 import { PICTURE_RULES_FOR_MODEL, screenPrompt } from '@/lib/media/safety';
-import { EXTENSION, MAX_REFERENCE_BYTES, MAX_REFERENCES, outputFormatOf, sniffImage } from '@/lib/media/sniff';
+import { EXTENSION, MAX_REFERENCE_BYTES, MAX_REFERENCES, MIME, outputFormatOf, sniffImage } from '@/lib/media/sniff';
 import { planImage, startIfFree } from '@/lib/media/service';
 import { approveJob, runJob, type RunnerDeps } from '@/lib/media/runner';
 import { JobStore, type JobRecord } from '@/lib/media/store';
 import type { MediaProvider } from '@/lib/media/types';
 import { ticFilesFolder } from './work';
+import type { TicFile } from '../types';
 import { object, text, type TicTool, type ToolAction, type ToolOutcome } from '../tool';
 
 const spec: ToolSpec = {
@@ -117,6 +118,7 @@ export function imageTools(deps: ImageToolDeps = {}): TicTool[] {
       if (job.status !== 'done') return fail(`The picture was not made: ${job.error ?? job.progress}`);
       const saved: string[] = [];
       await mkdir(path.join(folder, 'images'), { recursive: true, mode: 0o700 });
+      const files: TicFile[] = [];
       for (const [index, output] of job.outputs.entries()) {
         const bytes = new Uint8Array(await readFile(output.file));
         const type = outputFormatOf(bytes);
@@ -124,9 +126,10 @@ export function imageTools(deps: ImageToolDeps = {}): TicTool[] {
         const rel = path.posix.join('images', `${job.id}-${index + 1}.${EXTENSION[type]}`);
         await writeFile(path.join(folder, rel), bytes, { mode: 0o600 });
         saved.push(rel);
+        files.push({ path: rel, mime: MIME[type], name: path.posix.basename(rel), size: bytes.length });
       }
       // private: the prompt can hold private words, so the reply is kept on this Mac.
-      return { text: `Made ${saved.length} picture${saved.length === 1 ? '' : 's'} with ${job.model}, saved in your Tic folder: ${saved.join(', ')}.`, private: true };
+      return { text: `Made ${saved.length} picture${saved.length === 1 ? '' : 's'} with ${job.model}, saved in your Tic folder: ${saved.join(', ')}.`, private: true, files };
     },
   }];
 }
