@@ -85,6 +85,12 @@ describe('applyOps: basic changes', () => {
     expect(r.ok === false && r.detail).toMatch(/Outside addresses/);
   });
 
+  it('says to use the CSS name with dashes when a style is written in camel case', () => {
+    const r = applyOps(baseDesign(), [{ op: 'style', board: 'b1', id: 'title', set: { fontSize: '40px' } }]);
+    expect(r).toMatchObject({ ok: false, why: 'invalid' });
+    expect(r.ok === false && r.detail).toMatch(/font-size/);
+  });
+
   it('refuses an event attribute and a link to outside', () => {
     expect(applyOps(baseDesign(), [{ op: 'attrs', board: 'b1', id: 'title', set: { onclick: 'x()' } }])).toMatchObject({ ok: false, why: 'invalid' });
     expect(applyOps(baseDesign(), [{ op: 'attrs', board: 'b1', id: 'a', set: { href: 'https://example.com' } }])).toMatchObject({ ok: false, why: 'invalid' });
