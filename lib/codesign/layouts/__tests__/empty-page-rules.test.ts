@@ -1,8 +1,7 @@
 /**
  * Empty page: a board drawn with its least content must not leave one band of empty height larger than its kind allows.
- * The first group proves the rule catches the faults seen in real boards (a dashboard with its lower part blank, a report
- * with a blank lower third, price rows far apart, a certificate with an empty middle, a phone screen with one number, a
- * story with an empty top half). The second group draws every layout with its least content in four themes.
+ * Every layout drawn with its least content in four themes must leave no band of empty height larger than its kind allows.
+ * The faults the rule must catch are proved on fixed geometry in empty-page-faults.test.ts.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Browser } from 'playwright';
@@ -16,16 +15,6 @@ import { THEMES } from '../themes';
 import type { SizeKey } from '../types';
 import { sampleContent } from './samples';
 
-/** The faults named in the brief, each as the layout and size the bench drew it at. */
-const TODAY_FAULTS: Array<{ id: string; size: SizeKey; why: string }> = [
-  { id: 'dashboard-overview', size: 'screen', why: 'dashboard, bottom 40% blank' },
-  { id: 'report-text', size: 'page', why: 'one-page report, bottom third blank' },
-  { id: 'price-list', size: 'page', why: 'price list, rows 200 px apart' },
-  { id: 'certificate-classic', size: 'page-landscape', why: 'certificate, empty middle and small name' },
-  { id: 'phone-detail', size: 'phone', why: 'phone screen, one number then nothing' },
-  { id: 'social-announce', size: 'story', why: 'story, top half empty' },
-];
-
 async function drawLeast(id: string, size: SizeKey, theme: string, browser: Browser | undefined) {
   const l = findLayout(id)!;
   const r = fillLayout(l.id, { theme, size, content: sampleContent(l, 'short', false, false) });
@@ -35,23 +24,6 @@ async function drawLeast(id: string, size: SizeKey, theme: string, browser: Brow
   const drawn = await drawBoard(design, 'board', { browser });
   return checkDesign({ design, measured: [drawn.boxes], covers: { board: drawn.covers } }).filter((f: Finding) => f.rule === 'empty-page');
 }
-
-describe('empty page: the rule catches today\u2019s faults', () => {
-  let browser: Browser | undefined;
-  beforeAll(async () => {
-    browser = await openBrowser();
-  });
-  afterAll(async () => {
-    await closeBrowser(browser);
-  });
-
-  for (const fault of TODAY_FAULTS) {
-    it(`${fault.id} at ${fault.size} with least content is flagged (${fault.why})`, async () => {
-      const found = await drawLeast(fault.id, fault.size, THEMES[0]!.id, browser);
-      expect(found.length, fault.why).toBeGreaterThan(0);
-    }, 60_000);
-  }
-});
 
 describe('empty page: every layout with least content, in four themes', () => {
   let browser: Browser | undefined;
