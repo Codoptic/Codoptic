@@ -197,8 +197,8 @@ describe('linking', () => {
     await until(() => sockets.length === 1);
     sockets[0]!.emit('connection.update', { qr: 'SCAN-ME' });
     await untilAsync(async () => (await whatsappStatus(tic, deps)).qr === 'data:image/png;base64,QR-SCAN-ME');
-    // Pairing saves the device as registered before the connection opens, as the library does.
-    sockets[0]!.emit('creds.update', { registered: true, me: { id: OWN_DEVICE, lid: OWN_LID } });
+    // What the library saves after a QR scan, before the connection opens: the account, and no registered flag.
+    sockets[0]!.emit('creds.update', { account: { details: 'signed' }, me: { id: OWN_DEVICE, lid: OWN_LID } });
     sockets[0]!.emit('connection.update', { connection: 'open' });
     await untilAsync(async () => (await whatsappStatus(tic, deps)).state === 'running');
     const status = await whatsappStatus(tic, deps);

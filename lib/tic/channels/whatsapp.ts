@@ -63,7 +63,7 @@ export interface WhatsAppStatus {
 }
 
 type Obj = Record<string, unknown>;
-interface Creds { registered?: boolean; me?: { id?: string; lid?: string }; [key: string]: unknown }
+interface Creds { account?: unknown; registered?: boolean; me?: { id?: string; lid?: string }; [key: string]: unknown }
 interface WAMessage { key?: { remoteJid?: string | null; fromMe?: boolean | null; id?: string | null }; message?: Obj | null; messageTimestamp?: unknown }
 interface Upsert { messages?: WAMessage[]; type?: string }
 interface ConnectionUpdate { connection?: string; qr?: string; lastDisconnect?: { error?: { output?: { statusCode?: number } } } }
@@ -589,7 +589,8 @@ export async function whatsappStatus(ticId: string, options: Partial<WhatsAppDep
   const live = statusByTic.get(ticId);
   const state: WhatsAppState = live?.state ?? (creds ? 'stopped' : 'off');
   return {
-    linked: creds?.registered === true && settings.whatsapp?.on === true,
+    // A QR link saves the account and leaves `registered` false: the library only sets that flag for a number code.
+    linked: Boolean(creds?.account || creds?.registered) && settings.whatsapp?.on === true,
     state,
     ...(live?.qr && state === 'linking' ? { qr: live.qr } : {}),
     ...(live?.lastError ? { lastError: live.lastError } : {}),
