@@ -13,6 +13,8 @@ const UNDO_MS = 8000;
 /** Your designs, newest first, with a picture of the first board, search, and rename, copy and move to trash (with undo). */
 export function RecentDesigns({ designs, onChanged }: { designs: DesignSummary[]; onChanged: () => void }) {
   const [query, setQuery] = useState('');
+  // Read once when the list mounts, so the words do not change on every render.
+  const [now] = useState(() => Date.now());
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const [trashed, setTrashed] = useState<{ id: string; title: string } | null>(null);
@@ -94,7 +96,7 @@ export function RecentDesigns({ designs, onChanged }: { designs: DesignSummary[]
                 ) : (
                   <Link href={`/codesign/${d.id}`} className="min-w-0 flex-1 py-2">
                     <span className="block truncate text-sm font-medium text-ink-100">{d.title}</span>
-                    <span className="block text-xs text-ink-400">{d.boards} {d.boards === 1 ? 'board' : 'boards'} · {editedWords(d.updatedAt, Date.now())}</span>
+                    <span className="block text-xs text-ink-400">{d.boards} {d.boards === 1 ? 'board' : 'boards'} · {editedWords(d.updatedAt, now)}</span>
                   </Link>
                 )}
                 <button type="button" aria-label={`Actions for ${d.title}`} aria-haspopup="menu" aria-expanded={menuFor === d.id} onClick={() => setMenuFor(menuFor === d.id ? null : d.id)} className="inline-flex h-11 w-11 items-center justify-center rounded-md text-ink-300 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
