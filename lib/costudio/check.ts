@@ -8,7 +8,7 @@ import path from 'node:path';
 import { ffmpegPath, ffprobePath, run } from './exec';
 import { parseSilences, type Silence } from './voice';
 import type { Plan } from './timeline';
-import type { Format, Move } from './types';
+import type { Format } from './types';
 import { FORMAT_SIZE } from './types';
 
 export interface Finding { level: 'ok' | 'warn' | 'fail'; text: string }
