@@ -120,7 +120,7 @@ export async function openIssuePullRequest(projectRoot: string, projectName: str
   const sectionFor = (pictures: PictureSpot) =>
     proofSection({ asked: entry.title, changed: files, checks: evidence.checks, notChecked: notChecked(evidence.checks), pictures });
   const body = withProof(closes, sectionFor(evidence.screenshots.length ? { kind: 'pending' } : { kind: 'none' }));
-  const published = await deps.publish({ copyPath: entry.copyPath, branch: entry.branch, title: redactSecretText(entry.title).slice(0, 240), body, draft });
+  const published = await deps.publish({ copyPath: entry.copyPath, branch: entry.branch, title: redactSecretText(entry.title).slice(0, 240), body: redactSecretText(body), draft });
   if (!published.ok) return set({ state: entry.state === 'ready' ? 'ready' : 'failed', reason: published.why.slice(0, 300) });
   const where = parsePullRequestUrl(published.url);
   await deps.watchPullRequest({ url: published.url, copyPath: entry.copyPath, branch: entry.branch, title: entry.title, projectName, sessionId: entry.sessionId ?? `issue-${entry.issue}`, runId: entry.runId });
@@ -133,7 +133,7 @@ export async function openIssuePullRequest(projectRoot: string, projectName: str
       if (!pushed.ok) spot = { kind: 'failed', why: pushed.why };
       else spot = { kind: 'pushed', urls: pushed.urls };
     }
-    const edited = await deps.editBody(entry.copyPath, published.url, withProof(body, sectionFor(spot)));
+    const edited = await deps.editBody(entry.copyPath, published.url, redactSecretText(withProof(body, sectionFor(spot))));
     if (!edited.ok) pictureNote = ` The pictures could not be shown in the description: ${edited.why}`.slice(0, 300);
     else if (spot.kind === 'failed') pictureNote = ` The pictures could not be pushed: ${spot.why}`.slice(0, 300);
   }

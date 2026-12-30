@@ -166,3 +166,36 @@ describe('fault 7: check results come from the recorded tool results', () => {
     expect(checksFromEvents([ran('npm test', true), edit, ran('npm test', false)])).toEqual([{ command: 'npm test', result: 'passed' }]);
   });
 });
+
+describe('redaction: nothing secret, and no local path, reaches GitHub', () => {
+  it('the title, the body and the edited description have secrets and local paths removed', async () => {
+    const now = { t: 9_000 };
+    const log = emptyLog();
+    const secret = 'ghp_' + 'a'.repeat(36);
+    const entry = working({ kind: 'issue', key: 'issue#5:2', title: `Add search ${secret}`, state: 'ready', runId: 'run-1' });
+    const edits: string[] = [];
+    const next = await openIssuePullRequest(
+      projectRoot,
+      'app',
+      entry,
+      false,
+      deps(now, log, {
+        evidence: async () => ({ checks: [{ command: `npm test -- --token=${secret}`, result: 'passed' as const }], screenshots: ['/Users/liamle/private/home.png'], visibility: 'PRIVATE' }),
+        pushPictures: async () => ({ ok: false, why: `the push was refused in /Users/liamle/Downloads/secret-copy with ${secret}` }),
+        editBody: async (_copy, _url, body) => {
+          edits.push(body);
+          return { ok: true };
+        },
+      }),
+    );
+    expect(next.state).toBe('pr_open');
+    const sent = log.published[0]!;
+    expect(sent.title).not.toContain(secret);
+    expect(sent.body).not.toContain(secret);
+    const everything = [sent.title, sent.body, ...edits].join('\n');
+    expect(everything).not.toContain(secret);
+    expect(everything).not.toContain('/Users/liamle');
+    expect(everything).toContain('[REDACTED]');
+  });
+});
+

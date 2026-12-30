@@ -23,6 +23,7 @@ import type { MainRun } from './watchMain';
 import type { LoopDeps } from './loop';
 import { listDeliveryProjects } from './projects';
 import { alertPersonAbout } from './tell';
+import { redactSecretText } from '@/lib/security/secrets';
 import { commitCopy, copyFromDefault, defaultBranchOf } from './gitCopy';
 import { READ_TIMEOUT_MS, runGit, WRITE_TIMEOUT_MS } from './gitRun';
 import { pushPictureFiles } from './pictures';
@@ -154,6 +155,9 @@ export const realEvidence: DeliveryDeps['evidence'] = async (runId) => {
 };
 
 export const realPublish: DeliveryDeps['publish'] = async (input: PublishInput) => {
+  // Redacted again here, at the edge where GitHub is told: nothing secret goes to gh whatever the caller passed.
+  const title = redactSecretText(input.title).slice(0, 240);
+  const body = redactSecretText(input.body);
   const committed = await commitCopy(input.copyPath, input.title);
   if (committed.problem) return { ok: false, why: committed.problem.slice(0, 300) };
   const pushed = await runGit(input.copyPath, ['push', '-u', 'origin', input.branch], { timeoutMs: WRITE_TIMEOUT_MS });
@@ -162,8 +166,8 @@ export const realPublish: DeliveryDeps['publish'] = async (input: PublishInput) 
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codoptic-pr-'));
   const bodyFile = path.join(dir, `${randomUUID()}.md`);
   try {
-    await fs.writeFile(bodyFile, input.body, { mode: 0o600 });
-    const made = await gh(['pr', 'create', ...(input.draft ? ['--draft'] : []), '--head', input.branch, '--title', input.title, '--body-file', bodyFile], input.copyPath);
+    await fs.writeFile(bodyFile, body, { mode: 0o600 });
+    const made = await gh(['pr', 'create', ...(input.draft ? ['--draft'] : []), '--head', input.branch, '--title', title, '--body-file', bodyFile], input.copyPath);
     if (!made.ok) return { ok: false, why: made.message };
     const url = pullRequestUrlFrom(made.stdout);
     return url ? { ok: true, url } : { ok: false, why: 'gh did not print the pull request address.' };
@@ -184,7 +188,7 @@ export const realEditBody: DeliveryDeps['editBody'] = async (copyPath, prUrl, bo
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codoptic-pr-'));
   const bodyFile = path.join(dir, `${randomUUID()}.md`);
   try {
-    await fs.writeFile(bodyFile, body, { mode: 0o600 });
+    await fs.writeFile(bodyFile, redactSecretText(body), { mode: 0o600 });
     const edited = await gh(['pr', 'edit', prUrl, '--body-file', bodyFile], copyPath);
     return edited.ok ? { ok: true } : { ok: false, why: edited.message };
   } finally {

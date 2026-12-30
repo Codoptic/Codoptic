@@ -33,7 +33,9 @@ export interface ProofInput {
 }
 
 const MAX_LISTED = 20;
-const clean = (text: string, max: number): string => redactSecretText(text).replace(/[`<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
+/** Local folders on this machine, which a description must not show (the pictures and copies live there). */
+const LOCAL_PATH = /(?:~|\/(?:Users|home|private|var|tmp|Volumes|root))\/[^\s'"`<>()]*/g;
+const clean = (text: string, max: number): string => redactSecretText(text).replace(LOCAL_PATH, '[local folder]').replace(/[`<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 /** One line per check: what ran, and what came of it. */
 export function checkLine(check: CheckEvidence): string {
