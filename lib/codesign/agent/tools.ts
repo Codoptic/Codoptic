@@ -21,7 +21,7 @@ export interface ToolPort {
   measure(design: Design, boardId: string): BoardBoxes | undefined | Promise<BoardBoxes | undefined>;
   newId(): string;
   /** Makes a picture through image_gen when it is installed; otherwise absent. */
-  makePicture?(prompt: string): Promise<{ assetId: string } | { error: string }>;
+  makePicture?(prompt: string, confirm?: string): Promise<{ assetId: string } | { error: string } | { offer: { jobId: string; price: string; model: string } }>;
   /** Stages a hand-off package for Code from the design as it is now. Starts nothing and writes into no project. */
   handoff?(boardIds: string[] | undefined): Promise<{ stamp: string; files: string[] } | { error: string }>;
 }
@@ -93,7 +93,7 @@ export const TOOL_SPECS: ToolSpec[] = [
   {
     name: 'place_picture',
     description: 'Put a picture into an element: an existing asset id, or a prompt to make one.',
-    input: { type: 'object', properties: { board: { type: 'string' }, id: { type: 'string' }, asset: { type: 'string' }, prompt: { type: 'string' }, alt: { type: 'string' } }, required: ['board', 'id'] },
+    input: { type: 'object', properties: { board: { type: 'string' }, id: { type: 'string' }, asset: { type: 'string' }, prompt: { type: 'string' }, alt: { type: 'string' }, confirm: { type: 'string', description: 'The job id from a paid offer, once the person has said yes.' } }, required: ['board', 'id'] },
   },
   { name: 'check_board', description: 'Check one board for faults (cut-off words, overlaps, low contrast, small type, dead links) and advice.', input: { type: 'object', properties: { board: { type: 'string' } }, required: ['board'] } },
   { name: 'hand_off_to_code', description: 'Stage a hand-off for the coding agent: the boards as HTML, tokens.css, pictures and a brief. It starts no run and writes into no project; the person sends it from the Hand off button.', input: { type: 'object', properties: { boards: { type: 'array', items: { type: 'string' } } } } },
@@ -254,7 +254,11 @@ async function placePicture(input: Record<string, unknown>, port: ToolPort): Pro
     if (!d.assets[assetId]) return { text: `No picture ${assetId} is in the design. Use an id from the assets, or give a prompt to make one.`, isError: true };
   } else if (text(input.prompt).trim()) {
     if (!port.makePicture) return { text: 'Making pictures is not available right now. Leave the place empty and say so in your reply.', isError: true };
-    const made = await port.makePicture(text(input.prompt));
+    const confirm = clean(text(input.confirm));
+    const made = await port.makePicture(text(input.prompt), confirm || undefined);
+    if ('offer' in made) {
+      return { text: `That picture uses ${made.offer.model}, a paid model: ${made.offer.price}. Nothing was made or charged yet. Tell the person the price and ask if they say yes. If they say yes, call place_picture again with the same board, element and prompt, and confirm "${made.offer.jobId}". Do not place anything else meanwhile.` };
+    }
     if ('error' in made) return { text: `The picture was not made: ${made.error}. Leave the place empty and say so in your reply.`, isError: true };
     assetId = made.assetId;
   } else {
