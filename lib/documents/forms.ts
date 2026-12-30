@@ -105,8 +105,9 @@ function minutes(doc: DocumentModel, theme: Theme, pictures: Map<string, Picture
         return;
       }
       out.push(...blockParagraphs(b, theme, pictures, next));
-      // No spacer before a decision: it sits close under the item it decides.
-      if (b.type !== 'table' && !(next?.type === 'text' && /^Decision:/.test(next.text))) out.push(gap());
+      // A paragraph of text already carries its own gap after it, so a spacer would make a double gap. No spacer before a
+      // decision either: it sits close under the item it decides.
+      if (b.type !== 'table' && b.type !== 'text' && !(next?.type === 'text' && /^Decision:/.test(next.text))) out.push(gap());
     });
   }
   return out;
