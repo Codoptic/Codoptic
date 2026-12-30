@@ -10,6 +10,7 @@ import type { BoardBoxes, Design, DesignElement } from '../types';
 import { directTextOf, isElement, walkVisible, type Visit } from '../checks/context';
 import { parseColour, resolveColour, toHex } from '../checks/colour';
 import { designHtml } from './html';
+import { addNativeChart } from './nativeChart';
 
 export interface PptxPicture {
   board: string;
@@ -21,6 +22,7 @@ export interface PptxReport {
   slides: number;
   textBoxes: number;
   shapes: number;
+  charts: number;
   pictures: PptxPicture[];
 }
 
@@ -35,7 +37,7 @@ const PT_PER_PX = 0.75;
 export async function exportPptx(design: Design, boardIds: string[], options: PptxOptions = {}): Promise<{ bytes: Buffer; report: PptxReport }> {
   const owned = options.browser ? undefined : await openBrowser();
   const browser = options.browser ?? owned!;
-  const report: PptxReport = { slides: 0, textBoxes: 0, shapes: 0, pictures: [] };
+  const report: PptxReport = { slides: 0, textBoxes: 0, shapes: 0, charts: 0, pictures: [] };
   const pptx = new PptxGenJS();
   try {
     for (const id of boardIds) {
@@ -56,6 +58,13 @@ export async function exportPptx(design: Design, boardIds: string[], options: Pp
           if (inTable.has(visit.el.id)) continue;
           const box = measured[visit.el.id];
           if (!box) continue;
+          if (visit.el.chart) {
+            // A chart with its numbers is one native PowerPoint chart, so its values and labels are edited there.
+            writeNativeChart(pptx, slide, visit.el, measured, design);
+            report.charts += 1;
+            markCells(visit.el, inTable);
+            continue;
+          }
           if (visit.el.tag === 'table') {
             // A table is one native PowerPoint table, so its cells are edited there and not placed again as text.
             writeNativeTable(slide, visit.el, measured, design, report);
@@ -80,6 +89,28 @@ type Box = BoardBoxes['boxes'][string];
 /** The words inside an element, in order. */
 function wordsOf(el: DesignElement): string {
   return el.children.map((c) => (isElement(c) ? wordsOf(c) : c.text)).join('');
+}
+
+/** A chart's words take the font, size and colours of its first label, so the native chart matches the design's type. */
+function writeNativeChart(pptx: PptxGenJS, slide: PptxGenJS.Slide, chart: DesignElement, measured: BoardBoxes['boxes'], design: Design): void {
+  const box = measured[chart.id];
+  if (!box || !chart.chart) return;
+  const labelEl = (function first(el: DesignElement): DesignElement | undefined {
+    for (const c of el.children) if (isElement(c)) {
+      if (directTextOf(c).length > 0 && measured[c.id]) return c;
+      const hit = first(c);
+      if (hit) return hit;
+    }
+    return undefined;
+  })(chart);
+  const label = labelEl ? measured[labelEl.id] : undefined;
+  const ink = label?.colour ? toHex(parseColour(label.colour) ?? [0, 0, 0]).slice(1) : '000000';
+  addNativeChart(pptx, slide, chart.chart, { x: box.x / PX_PER_INCH, y: box.y / PX_PER_INCH, w: box.w / PX_PER_INCH, h: box.h / PX_PER_INCH }, design, {
+    fontFace: firstFamily(label?.font),
+    fontSize: Math.round((label?.size ?? 14) * PT_PER_PX * 10) / 10,
+    ink,
+    muted: ink,
+  });
 }
 
 /** Every element inside a table, so the walk does not place its cells a second time. */

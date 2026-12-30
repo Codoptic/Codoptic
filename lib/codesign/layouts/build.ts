@@ -3,7 +3,7 @@
  * nothing, so an empty optional slot closes up: its parent simply has one child fewer and flex spacing does the rest.
  * Colours and fonts are tokens (var(--colour-ink)), so a person can change a theme in one place.
  */
-import type { DesignElement, DesignNode, ElementTag } from '../types';
+import type { ChartSpec, DesignElement, DesignNode, ElementTag } from '../types';
 import { roleAt, SCALES } from './scale';
 import type {
   BuildCtx, ChartData, ChartOpts, FigureData, FigureOpts, Content, Layout, PictureData, PictureOpts, Role, RoleStyle,
@@ -103,6 +103,11 @@ export function words(id: string, role: Role, value: string, theme: Theme, scale
   return el(id, tag, style, [{ text: tied }]);
 }
 
+/** The numbers behind a chart, with the colours its series use, so the export can write the same chart as PowerPoint's own. */
+function chartSpec(kind: ChartSpec['kind'], data: ChartData, colours: string[]): ChartSpec {
+  return { kind, labels: data.labels, series: data.series?.length ? data.series : [{ name: data.unit ?? 'Value', values: data.values }], unit: data.unit, colours };
+}
+
 /** Bars drawn from numbers: one column per value, each bar's height in proportion to the largest. */
 export function barChart(id: string, data: ChartData, theme: Theme, size: SizeSpec, o: ChartOpts): DesignElement {
   const max = Math.max(...data.values, 1);
@@ -119,7 +124,7 @@ export function barChart(id: string, data: ChartData, theme: Theme, size: SizeSp
       words(`${id}-label-${i}`, 'small', data.labels[i] ?? '', theme, SCALES[size.scale], 0, { colour: colour('muted'), align: 'center' }),
     ]);
   });
-  return el(id, 'div', { display: 'flex', 'flex-direction': 'row', 'align-items': 'flex-end', gap: px(o.width * 0.03), width: px(o.width), 'max-width': '100%', ...(o.extra ?? {}) }, columns);
+  return { ...el(id, 'div', { display: 'flex', 'flex-direction': 'row', 'align-items': 'flex-end', gap: px(o.width * 0.03), width: px(o.width), 'max-width': '100%', ...(o.extra ?? {}) }, columns), chart: chartSpec('bars', data, fills) };
 }
 
 /** Connected points on a line, drawn in SVG from the numbers. */
@@ -136,7 +141,7 @@ export function lineChart(id: string, data: ChartData, theme: Theme, size: SizeS
     el(`${id}-line`, 'polyline', { fill: 'none', stroke, 'stroke-width': px(theme.weight.heavy / 2), 'stroke-linejoin': 'round' }, [], { points }),
     ...xs.map((x, i) => el(`${id}-dot-${i}`, 'circle', { fill: stroke }, [], { cx: String(Math.round(x)), cy: String(Math.round(ys[i]!)), r: String(theme.weight.heavy) })),
   ], { viewBox: `0 0 ${w} ${h}` });
-  return group(id, stack(12, { width: px(w), 'max-width': '100%', ...(o.extra ?? {}) }), [svg, labelRow(id, data, theme, size, w)], { keep: true })!;
+  return { ...group(id, stack(12, { width: px(w), 'max-width': '100%', ...(o.extra ?? {}) }), [svg, labelRow(id, data, theme, size, w)], { keep: true })!, chart: chartSpec('line', data, [stroke]) };
 }
 
 function labelRow(id: string, data: ChartData, theme: Theme, size: SizeSpec, w: number): DesignElement {
@@ -166,7 +171,7 @@ export function donutChart(id: string, data: ChartData, theme: Theme, size: Size
     el(`${id}-key-${i}`, 'div', { width: px(12), height: px(12), background: fills[i % fills.length] ?? fills[0]!, 'border-radius': px(2), 'flex-shrink': '0' }),
     words(`${id}-legend-${i}`, 'small', `${l}: ${formatValue(data.values[i]!, data.unit)} (${Math.round((data.values[i]! / total) * 100)}%)`, theme, SCALES[size.scale], 0, { colour: colour('ink') }),
   ])));
-  return el(id, 'div', { display: 'flex', 'flex-direction': 'row', gap: px(o.width * 0.08), 'align-items': 'center', ...(o.extra ?? {}) }, [ring, legend]);
+  return { ...el(id, 'div', { display: 'flex', 'flex-direction': 'row', gap: px(o.width * 0.08), 'align-items': 'center', ...(o.extra ?? {}) }, [ring, legend]), chart: chartSpec('donut', data, fills) };
 }
 
 export function formatValue(v: number, unit?: string): string {

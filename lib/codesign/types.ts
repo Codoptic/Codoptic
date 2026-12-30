@@ -28,6 +28,15 @@ export type Interaction =
   | { on: 'press' | 'change'; do: 'set'; state: string; value: string }
   | { on: 'press'; do: 'open'; href: string };
 
+/** The data behind a chart drawn in a design: its kind, labels, series, unit and the colour of each series or point. */
+export interface ChartSpec {
+  kind: 'bars' | 'line' | 'donut';
+  labels: string[];
+  series: Array<{ name: string; values: number[] }>;
+  unit?: string;
+  colours: string[];
+}
+
 export interface DesignElement {
   /** Never reused and never changed for the life of the element, also when the agent rewrites what surrounds it. */
   id: string;
@@ -44,6 +53,8 @@ export interface DesignElement {
   interactions?: Interaction[];
   /** Shown only while a named state has this value. */
   when?: { state: string; is: string };
+  /** A chart's numbers, kept with it so the PowerPoint export can write a native, editable chart. Set by the chart builders only. */
+  chart?: ChartSpec;
   /** An empty place for a picture; its words say which. A dropped picture fills it. */
   slot?: string;
   /** This element is a copy of a shared component; `overrides` are its own changes, by the component's element id. */

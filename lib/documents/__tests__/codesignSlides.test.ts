@@ -31,6 +31,12 @@ async function slideXml(file: Buffer): Promise<string> {
   return parts.map((b) => b.toString('utf8')).join('\n');
 }
 
+async function chartXml(file: Buffer): Promise<string> {
+  const zip = await unzipper.Open.buffer(file);
+  const charts = zip.files.filter((f) => /^ppt\/charts\/chart\d+\.xml$/.test(f.path));
+  return (await Promise.all(charts.map((f) => f.buffer()))).map((b) => b.toString('utf8')).join('\n');
+}
+
 describe('a deck and a flyer drawn with Codesign layouts', () => {
   it('draws each page with a layout and exports an editable PowerPoint file', async () => {
     const r = await codesignSlides(deck, new Map());
@@ -210,7 +216,8 @@ describe('a chart page', () => {
     const r = await codesignSlides(doc, new Map());
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    const xml = await slideXml(r.bytes);
+    // A chart's categories are in its own chart part, which PowerPoint edits.
+    const xml = (await slideXml(r.bytes)) + (await chartXml(r.bytes));
     for (const month of ['Jan', 'Feb', 'Mar', 'Apr', 'May']) expect(xml.includes(month) || r.notes.join(' ').includes(month), month).toBe(true);
   }, 240_000);
 });
