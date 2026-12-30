@@ -3,6 +3,7 @@
  * (local, then free, then paid), and creates the job. Free and local jobs then run; paid jobs wait for the person's approval.
  */
 import { chooseRoute, type Availability, type Route } from './catalog';
+import { checkCap, paidSpentThisMonth } from './cap';
 import { screenPrompt } from './safety';
 import { MAX_REFERENCES, MAX_REFERENCE_BYTES, sniffImage } from './sniff';
 import { createJob, runJob, type RunnerDeps } from './runner';
@@ -31,7 +32,7 @@ export type PlanResult = { ok: true; planned: PlannedJob } | { ok: false; error:
 const FORMATS: OutputFormat[] = ['png', 'jpg', 'webp'];
 
 /** Checks the request and creates the job. Nothing is sent to a provider here. */
-export async function planImage(input: ImageInput, owner: JobOwner, deps: RunnerDeps & { availability: Availability }): Promise<PlanResult> {
+export async function planImage(input: ImageInput, owner: JobOwner, deps: RunnerDeps & { availability: Availability; monthlyPaidCapUsd?: number }): Promise<PlanResult> {
   const prompt = (input.prompt ?? '').trim();
   if (!prompt) return { ok: false, error: 'Say what picture to make.' };
   if (prompt.length > 4000) return { ok: false, error: 'The picture request is longer than 4,000 characters.' };
@@ -50,6 +51,10 @@ export async function planImage(input: ImageInput, owner: JobOwner, deps: Runner
   if (!screen.ok) return { ok: false, error: screen.reason };
   const route = chooseRoute({ op, references, count, model: input.model }, deps.availability);
   if ('error' in route) return { ok: false, error: route.error };
+  if (route.tier === 'paid') {
+    const cap = checkCap(route, { spentUsd: await paidSpentThisMonth(deps.store), capUsd: deps.monthlyPaidCapUsd });
+    if (!cap.ok) return { ok: false, error: cap.reason };
+  }
   const req = { prompt, op, count, size: input.size, aspect: input.aspect, references, mask: input.mask, format, model: route.model.id };
   const job = await createJob(deps, req, route, owner);
   return { ok: true, planned: { job, route } };

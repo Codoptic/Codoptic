@@ -102,7 +102,7 @@ export function imageTools(deps: ImageToolDeps = {}): TicTool[] {
       const result = await planImage(
         { prompt, count: planned.count, size: text(input.size, 40) || undefined, references: refs, format: 'png', model: planned.route.model.id },
         'tic',
-        { ...deps2, availability: { key: (p) => resolveProviderApiKey(p), localEndpoint: settingsNow.localEndpoint ?? '' } },
+        { ...deps2, availability: { key: (p) => resolveProviderApiKey(p), localEndpoint: settingsNow.localEndpoint ?? '' }, monthlyPaidCapUsd: settingsNow.monthlyPaidCapUsd },
       );
       if (!result.ok) return fail(result.error);
       let job: JobRecord;

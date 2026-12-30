@@ -80,7 +80,7 @@ export async function runImageGen(call: ToolCall, ctx: CodeAgentContext, gate: I
   const planned = await planImage(
     { prompt, count, format, references, size: str(call.input.size) || undefined, aspect: str(call.input.aspect) || undefined, model: str(call.input.model) || undefined },
     'code',
-    { ...runner, availability },
+    { ...runner, availability, monthlyPaidCapUsd: settings.monthlyPaidCapUsd },
   );
   if (!planned.ok) return fail(`${name}: ${planned.error}`);
   const route = planned.planned.route;
@@ -97,7 +97,7 @@ export async function runImageGen(call: ToolCall, ctx: CodeAgentContext, gate: I
     const again = await planImage(
       { prompt, count, format, references, size: str(call.input.size) || undefined, aspect: str(call.input.aspect) || undefined, model: str(call.input.model) || undefined },
       'code',
-      { ...runner, availability },
+      { ...runner, availability, monthlyPaidCapUsd: settings.monthlyPaidCapUsd },
     );
     await cancelJob(runner, planned.planned.job.id);
     if (!again.ok) return fail(`${name}: ${again.error}`);
