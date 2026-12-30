@@ -4,13 +4,16 @@
  * must be cut is closed and reopened, so each piece renders on its own. Built on the same parser as telegram.ts and email.ts.
  */
 import type { Blockquote, Code, List, ListItem, PhrasingContent, RootContent, Table } from 'mdast';
-import { imageWords, linkAddress, MERMAID_LABEL, parseMarkdown, plainInline, tableText } from './markdown';
+import { chunkByCharacters, escapeMarks, imageWords, linkAddress, MERMAID_LABEL, parseMarkdown, plainInline, tableText } from './markdown';
 
 /** Slack's limit for text is about 40,000 characters, but long messages read badly. Pieces stay well under that. */
 export const SLACK_PIECE_LIMIT = 3500;
 
 /** Escapes the three characters Slack reads as markup. */
 export const escapeSlack = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** Words as Slack shows them: the three markup characters escaped, and marks that would format kept as text. */
+const words = (text: string): string => escapeSlack(escapeMarks(text));
 
 /** Text the person must see exactly as written (a command, a file name), with no Markdown read from it. */
 export function slackLiteral(heading: string, exact: string): string {
@@ -24,6 +27,9 @@ interface HtmlElement { type: 'htmlElement'; data?: { hName?: unknown }; childre
 function htmlInline(node: HtmlElement): string {
   const inner = inline((node.children ?? []) as PhrasingContent[]);
   switch (String(node.data?.hName ?? '')) {
+    // The summary is set apart from the body that follows it.
+    case 'details': return (node.children ?? []).map((child) => inline([child as PhrasingContent])).filter(Boolean).map((text, index) => (index ? ` ${text}` : `${text}`)).join('');
+    case 'summary': return inner ? `*${inner}*` : '';
     case 'b': return inner ? `*${inner}*` : '';
     case 'i': return inner ? `_${inner}_` : '';
     case 's': return inner ? `~${inner}~` : '';
@@ -36,12 +42,14 @@ function inline(nodes: PhrasingContent[]): string {
   return nodes.map((node): string => {
     if ((node as { type: string }).type === 'htmlElement') return htmlInline(node as unknown as HtmlElement);
     switch (node.type) {
-      case 'text': case 'html': return escapeSlack(node.value);
+      case 'text': return words(node.value);
+      case 'html': return escapeSlack(node.value);
       case 'break': return '\n';
       case 'strong': return `*${inline(node.children)}*`;
       case 'emphasis': return `_${inline(node.children)}_`;
       case 'delete': return `~${inline(node.children)}~`;
-      case 'inlineCode': return `\`${escapeSlack(node.value)}\``;
+      // A backtick inside a code span cannot be shown in Slack's code span, so the words go out as plain text.
+      case 'inlineCode': return node.value.includes('`') ? words(node.value) : `\`${escapeSlack(node.value)}\``;
       case 'image': return escapeSlack(imageWords(node.alt));
       case 'link': {
         const label = plainInline(node.children);
@@ -51,7 +59,7 @@ function inline(nodes: PhrasingContent[]): string {
         // Slack ends a link address at its first |, < or >, so those are percent-encoded: the address stays one link and opens the same page.
         return `<${address.href.replace(/[|<>]/g, encodeURIComponent)}|${escapeSlack(label)}>`;
       }
-      default: return escapeSlack(plainInline([node]));
+      default: return words(plainInline([node]));
     }
   }).join('');
 }
@@ -59,7 +67,7 @@ function inline(nodes: PhrasingContent[]): string {
 function listText(list: List, depth: number): string {
   const indent = '  '.repeat(depth);
   return list.children.map((item: ListItem, index) => {
-    const marker = list.ordered ? `${(list.start ?? 1) + index}.` : '•';
+    const marker = list.ordered ? `${(list.start ?? 1) + index}.` : item.checked === true ? '☑' : item.checked === false ? '☐' : '•';
     const body = item.children.map((child) => (child.type === 'list' ? `\n${listText(child, depth + 1)}` : blockText(child, depth))).join('\n');
     return `${indent}${marker} ${body.replace(/^\n/, '')}`;
   }).join('\n');
@@ -74,7 +82,8 @@ function codeText(node: Code): string {
   return fenced(node.value);
 }
 
-const fenced = (code: string) => `\`\`\`\n${escapeSlack(code)}\n\`\`\``;
+/** A code block. One that holds a fence would close early in Slack, so its lines go out as plain words instead. */
+const fenced = (code: string) => (code.includes('```') ? code.split('\n').map(words).join('\n') : `\`\`\`\n${escapeSlack(code)}\n\`\`\``);
 
 /** A block-level allow-listed tag: a details block is its summary in bold, then its body. */
 function htmlBlock(node: HtmlElement, depth: number): string {
@@ -89,7 +98,7 @@ function blockText(node: RootContent, depth: number): string {
   if ((node as { type: string }).type === 'htmlElement') return htmlBlock(node as unknown as HtmlElement, depth);
   switch (node.type) {
     case 'paragraph': return inline(node.children);
-    case 'heading': return `*${inline(node.children)}*`;
+    case 'heading': return `*${words(plainInline(node.children))}*`;
     case 'code': return codeText(node);
     case 'list': return listText(node, depth);
     case 'blockquote': return quoteText(node);
@@ -163,11 +172,13 @@ function tableBlock(table: Table): { block: unknown; characters: number } | null
 }
 
 /**
- * Splits mrkdwn into pieces of at most `limit` characters, cut at blank lines first, then at lines. A code block that is cut
+ * Splits mrkdwn into pieces of at most `limit` characters, cut at lines. A code block that is cut
  * is closed at the cut and opened again on the next piece.
  */
 export function splitSlack(text: string, limit = SLACK_PIECE_LIMIT): string[] {
   if (text.length <= limit) return [text];
+  // A fence closed or reopened at a cut adds up to 8 characters, so the pieces are cut shorter than the limit to leave room.
+  const room = limit - 8;
   const pieces: string[] = [];
   let current = '';
   let fence = false;
@@ -178,11 +189,11 @@ export function splitSlack(text: string, limit = SLACK_PIECE_LIMIT): string[] {
   };
   for (const line of text.split('\n')) {
     const toggles = line.trimStart().startsWith('```');
-    // A single line longer than the limit is cut by characters.
-    const parts = line.length > limit ? Array.from({ length: Math.ceil(line.length / limit) }, (_, i) => line.slice(i * limit, (i + 1) * limit)) : [line];
+    // A single line longer than the room is cut by characters, never inside an emoji.
+    const parts = line.length > room ? chunkByCharacters(line, room) : [line];
     for (const part of parts) {
       const next = current ? `${current}\n${part}` : part;
-      if (next.length > limit) {
+      if (next.length > room) {
         push();
         current = fence ? `\`\`\`\n${part}` : part;
       } else {

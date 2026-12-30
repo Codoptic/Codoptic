@@ -110,3 +110,64 @@ describe('Slack table blocks', () => {
     expect(slackBlocks(`${head(21)}\n${table(1, 21)}`)).toBeNull();
   });
 });
+
+describe('Slack, the audit rows', () => {
+  const words = (text: string) => text.replace(/\u200B/g, '');
+  const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+  it('keeps escaped marks as text, not formatting', () => {
+    const out = slackText('literal \\*star\\* and \\_no\\_');
+    expect(words(out)).toBe('literal *star* and _no_');
+    expect(out).not.toContain('*star*');
+  });
+
+  it('does not read a tilde used as "about" as a strike', () => {
+    const out = slackText('about ~5 minutes and ~gone~');
+    expect(words(out)).toBe('about ~5 minutes and ~gone~');
+    expect(out).toContain('\u200B~5');
+  });
+
+  it('keeps bold out of a heading', () => {
+    expect(slackText('# **Bold** title')).toBe('*Bold title*');
+  });
+
+  it('shows code with a backtick in it as text, not as a broken span', () => {
+    expect(words(slackText('Use ``a`b`` ok'))).toBe('Use a`b ok');
+  });
+
+  it('keeps a code block that holds a fence from closing early', () => {
+    const out = slackText('````\nbefore\n```\ninside\n```\nafter\n````');
+    expect(out).toContain('inside');
+    expect(out).toContain('after');
+    expect(out.split('```').length - 1).toBe(0);
+  });
+
+  it('shows the state of a task list item', () => {
+    expect(slackText('- [x] done\n- [ ] open')).toBe('☑ done\n☐ open');
+  });
+
+  it('keeps the body of a details block', () => {
+    const out = slackText('<details><summary>More</summary>hidden body</details>');
+    expect(out).toContain('More');
+    expect(out).toContain('hidden body');
+  });
+
+  it('separates the summary of an inline details block from its body', () => {
+    const out = slackText('Open <details><summary>More</summary>hidden body</details> now');
+    expect(out).not.toContain('Morehidden');
+    expect(out).toContain('hidden body');
+  });
+
+  it('never cuts an emoji in two when a line is cut', () => {
+    const pieces = splitSlack('a'.repeat(3499) + '😀'.repeat(3));
+    expect(pieces.join('')).toBe('a'.repeat(3499) + '😀'.repeat(3));
+    for (const piece of pieces) expect(loneSurrogate.test(piece)).toBe(false);
+  });
+
+  it('keeps every piece within the limit, fences included', () => {
+    const code = `\`\`\`\n${'line of code here\n'.repeat(400)}\`\`\``;
+    const pieces = splitSlack(code);
+    expect(pieces.length).toBeGreaterThan(1);
+    for (const piece of pieces) expect(piece.length).toBeLessThanOrEqual(SLACK_PIECE_LIMIT);
+  });
+});
