@@ -189,9 +189,37 @@ describe('context window registry (audit C3/C5)', () => {
     expect(learned).toBe(65_536);
     expect(contextWindowForModel('mystery-model', {})).toBe(65_536);
     expect(learnContextWindow('other', new Error('rate limited, retry in 20 tokens'))).toBeNull();
-    // A body over the gateway's limit names no token count: the window shrinks by a quarter.
-    expect(learnContextWindow('fr-code', Object.assign(new Error('413 Request Entity Too Large'), { status: 413 }))).toBe(600_000);
-    expect(contextWindowForModel('fr-code', {})).toBe(600_000);
+    resetLearnedContextWindows();
+  });
+
+  it('does not learn a window from a 413, and keeps the window it had', async () => {
+    const { contextWindowForModel, learnContextWindow, resetLearnedContextWindows } = await import('../contextWindowManager');
+    resetLearnedContextWindows();
+    const before = contextWindowForModel('fr-code', {});
+    expect(learnContextWindow('fr-code', Object.assign(new Error('413 Request Entity Too Large'), { status: 413 }))).toBeNull();
+    expect(contextWindowForModel('fr-code', {})).toBe(before);
+    resetLearnedContextWindows();
+  });
+
+  it('does not learn a window from a rate limit that names tokens', async () => {
+    const { contextWindowForModel, learnContextWindow, hasLearnedContextWindow, resetLearnedContextWindows } = await import('../contextWindowManager');
+    resetLearnedContextWindows();
+    const before = contextWindowForModel('rate-model', {});
+    expect(learnContextWindow('rate-model', new Error('Rate limit reached: limit of 6000 tokens per minute'))).toBeNull();
+    expect(learnContextWindow('rate-model', new Error('429: Rate limit exceeded, 6000 tokens per minute'))).toBeNull();
+    expect(hasLearnedContextWindow('rate-model')).toBe(false);
+    expect(contextWindowForModel('rate-model', {})).toBe(before);
+    resetLearnedContextWindows();
+  });
+
+  it('raises a learned window once a larger prompt succeeds, and leaves it alone for a smaller one', async () => {
+    const { contextWindowForModel, learnContextWindow, noteContextFit, resetLearnedContextWindows } = await import('../contextWindowManager');
+    resetLearnedContextWindows();
+    learnContextWindow('grow-model', new Error('maximum context length is 65536 tokens'));
+    noteContextFit('grow-model', 40_000);
+    expect(contextWindowForModel('grow-model', {})).toBe(65_536);
+    noteContextFit('grow-model', 90_000);
+    expect(contextWindowForModel('grow-model', {})).toBe(90_000);
     resetLearnedContextWindows();
   });
 

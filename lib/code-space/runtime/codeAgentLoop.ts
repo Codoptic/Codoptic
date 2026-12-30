@@ -46,7 +46,7 @@ import { TOOL_LOOP_OUTPUT_CEILING, TOOL_LOOP_OUTPUT_DEFAULT } from '@/lib/agent/
 import { defaultIsRetryable, providerFailureKind } from '@/lib/agent/providers/retry';
 import { contextWindowForModel } from './contextWindowManager';
 import { readOutputCap, rankedRepositoryMap } from './tools/readTools';
-import { allocateContextBudget, ContextOverflowError, isContextLimitError, learnContextWindow, formatEvidenceBody, isReduciblePromptError, skeletonizeFileContent } from './contextWindowManager';
+import { allocateContextBudget, ContextOverflowError, isContextLimitError, learnContextWindow, formatEvidenceBody, hasLearnedContextWindow, isReduciblePromptError, noteContextFit, skeletonizeFileContent, estimateTokens } from './contextWindowManager';
 import { formatMemoryContext, type MemoryContext } from './memoryManager';
 import { formatDelegationReport, type DelegationReport } from './delegationPlanner';
 import { formatSkillCatalog, listSkillCatalog, type DiskSkill } from './skills';
@@ -1085,6 +1085,8 @@ export class CodeAgentLoop {
         try {
           turn = await untilAborted(this.streamTurn(ctx, opts, attemptTools, turnSignal), turnSignal);
           this.skipThinking = false;
+          // A reply that went through proves the model takes this much, so a window learned from an older error is raised.
+          if (hasLearnedContextWindow(opts.session.model)) noteContextFit(opts.session.model, estimateTokens(JSON.stringify([this.messages, attemptTools])));
         } catch (err) {
           if (preempt.signal.aborted && !opts.signal?.aborted) {
             preempted = true;
