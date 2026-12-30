@@ -9,7 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { link, lstat, mkdir, readdir, rename, rmdir, unlink } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import path from 'node:path';
-import { appendEntry, newRunId, lastRunId, linkPlanToRun, loadPlan, readEntries, readMeta, runOfPlan, setLastRun, writeMeta, type JournalEntry, type RunMeta } from './journal';
+import { appendEntry, newRunId, lastRunId, claimPlanForRun, loadPlan, readEntries, readMeta, runOfPlan, setLastRun, writeMeta, type JournalEntry, type RunMeta } from './journal';
 import { RECENT_MS, type Plan, type PlannedMove, type Skipped } from './plan';
 import { walkSubtree } from './folders';
 import { digestFile, sameContent } from './digest';
@@ -270,6 +270,8 @@ async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks:
     if (finished.has(index)) continue;
     // A step that fails for any reason is recorded with its reason, and the run goes on with the next one.
     let intentWritten = false;
+    // Folders this step made, so a failed step can remove the ones it left empty.
+    let made: string[] = [];
     // A crash injected by a test hook propagates, as a process death would: it is not turned into a skip.
     let injected = false;
     // The new name of this step, once known, so that a failure can look at where the file really is.
@@ -297,7 +299,6 @@ async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks:
         await write(runId, { t: 'skip', i: index, name: move.from, why });
         continue;
       }
-      let made: string[] = [];
       if (toAbs) {
         await mkdir(path.dirname(toAbs), { recursive: true }).catch(() => undefined);
       } else {
@@ -323,6 +324,7 @@ async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks:
       }
       if (!attempt.ok) {
         if (attempt.code === 'EEXIST') {
+          await dropFolders(plan.root, made);
           await write(runId, { t: 'skip', i: index, name: move.from, why: 'A file with that name is now in the folder, so it stays where it is.' });
         } else {
           await dropFolders(plan.root, made);
@@ -339,8 +341,9 @@ async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks:
         // The copy must match the original before the original goes. Only the copy Tic made is taken back, by its inode.
         const same = await sameContent(src, dst).catch(() => false);
         if (same && !(await unchanged(src, srcSeen))) {
-          await dropFolders(plan.root, made);
+          // The copy goes first, so the folder it sits in is empty when its folder is tidied.
           const undone = own ? await removeOwnKeeping(dst, own, src) : false;
+          await dropFolders(plan.root, made);
           await write(runId, { t: 'skip', i: index, name: move.from, why: undone ? 'Changed while it was being copied, so it stays where it is.' : 'Changed while it was being copied, and Tic could not take its copy back. Check the new file and delete it if it is not wanted.' });
           continue;
         }
@@ -373,6 +376,7 @@ async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks:
       await hook(() => hooks.afterStep?.(moved));
     } catch (error) {
       if (injected) throw error;
+      await dropFolders(plan.root, made).catch(() => undefined);
       const code = codeOf(error);
       if (intentWritten && !move.isDir) {
         // Look at both names before saying anything: the words must match where the file really is.
@@ -441,6 +445,27 @@ function latestIntents(entries: JournalEntry[]): Extract<JournalEntry, { t: 'int
   const byStep = new Map<number, Extract<JournalEntry, { t: 'intent' }>>();
   for (const entry of entries) if (entry.t === 'intent') byStep.set(entry.i, entry);
   return [...byStep.values()];
+}
+
+/**
+ * Writes the done line again for a move whose line a crash cut off: the original is gone and the new name holds the file, so the
+ * move finished. Only that is written; a step with its original still in place is left alone, since undo never moves a file forward.
+ */
+async function recordFinishedMoves(runId: string, plan: Plan, entries: JournalEntry[]): Promise<void> {
+  const settled = new Set(entries.filter((entry) => entry.t === 'done' || entry.t === 'skip' || entry.t === 'undone').map((entry) => entry.i));
+  for (const entry of latestIntents(entries)) {
+    if (settled.has(entry.i)) continue;
+    const src = path.join(plan.root, entry.from);
+    const dst = entry.toAbsolute ?? path.join(plan.root, entry.to);
+    if (await exists(src)) continue;
+    const info = await lstat(dst).catch(() => null);
+    if (!info) continue;
+    if (entry.isDir) {
+      if (info.isDirectory() && (await walkSubtree(dst)).digest === entry.digest) await write(runId, { t: 'done', i: entry.i });
+    } else if (info.isFile() && info.size === entry.size) {
+      await write(runId, { t: 'done', i: entry.i, size: info.size, mtimeMs: info.mtimeMs });
+    }
+  }
 }
 
 /** Finishes steps that a crash left half done: the new name without the old one, or a step never reached. */
@@ -531,8 +556,9 @@ export async function applyPlan(planId: string, hooks: ApplyHooks = {}): Promise
   if (!plan) throw new Error('No tidy plan with that id.');
   const now = hooks.now ?? Date.now();
   const runId = newRunId(now);
+  // The plan is claimed before anything else is written, so a second start at the same moment is refused, not run again.
+  if (!(await claimPlanForRun(planId, runId))) throw new Error('This plan was already applied or is being applied. Plan the folder again to tidy what is left.');
   await writeMeta({ runId, planId, root: plan.root, status: 'applying', startedAt: now });
-  await linkPlanToRun(planId, runId);
   await setLastRun(runId);
   const { moved, trashFellBack } = await runSteps(runId, plan, new Set(), hooks);
   await setStatus(runId, 'applied', now);
@@ -568,6 +594,7 @@ export async function undoRun(runId: string | undefined, hooks: { now?: number }
 
   await removeLeftoverCopies(await readEntries(id));
   if (meta.status === 'applying') await finishInterrupted(id, plan, await readEntries(id));
+  await recordFinishedMoves(id, plan, await readEntries(id));
   const entries = await readEntries(id);
   const undone = new Set(entries.filter((entry) => entry.t === 'undone').map((entry) => entry.i));
   const finished = new Set(entries.filter((entry) => entry.t === 'done').map((entry) => entry.i));
@@ -585,8 +612,11 @@ export async function undoRun(runId: string | undefined, hooks: { now?: number }
     let copyOwned: Owned | undefined;
     try {
       if (entry.isDir) {
-        if (!info) kept.push({ name: entry.from, why: 'Gone from its new place, so it cannot go back.' });
-        else if ((await walkSubtree(dst)).digest !== entry.digest) kept.push({ name: entry.from, why: 'Changed since Tic moved it, so left where it is.' });
+        if (!info) {
+          kept.push({ name: entry.from, why: 'Gone from its new place, so it cannot go back.' });
+          // The folders Tic made for it are still removed when they are empty.
+          madeFolders.push(...entry.made);
+        } else if ((await walkSubtree(dst)).digest !== entry.digest) kept.push({ name: entry.from, why: 'Changed since Tic moved it, so left where it is.' });
         else if (await exists(src)) kept.push({ name: entry.from, why: 'Something has taken its old place, so it stays where it is.' });
         else {
           const made = await makeFolders(plan.root, path.dirname(entry.from));
@@ -608,6 +638,7 @@ export async function undoRun(runId: string | undefined, hooks: { now?: number }
           continue;
         }
         kept.push({ name: entry.from, why: 'Gone from its new place, so it cannot go back.' });
+        madeFolders.push(...entry.made);
         continue;
       }
       if (!sameAs(info, stamp.size, stamp.mtimeMs)) {
@@ -639,11 +670,14 @@ export async function undoRun(runId: string | undefined, hooks: { now?: number }
       const err = error as Error & { code?: string; cleanup?: boolean };
       // Our own new copy is taken back, so nothing is left in two places; the original stays where it is.
       if (copyOwned) await removeOwnKeeping(src, copyOwned, dst);
-      const why = err.cleanup ? `${plainCause(err.code ?? 'error')} So the file stays where it is.` : err.code === 'CHANGED' ? 'Changed since Tic moved it, so left where it is.' : `${plainCause(err.code ?? 'error')} So it stays where it is.`;
+      // A file changed in the last check is named as changed, whichever step raised it: it is not a lock or a failure.
+      const why = err.code === 'CHANGED' ? 'Changed since Tic moved it, so left where it is.' : err.cleanup ? `${plainCause(err.code ?? 'error')} So the file stays where it is.` : `${plainCause(err.code ?? 'error')} So it stays where it is.`;
       kept.push({ name: entry.from, why });
     }
   }
 
+  // A folder a skipped step made is removed too, if it is empty now (its file was refused, or the person took it away).
+  for (const entry of latestIntents(entries)) madeFolders.push(...entry.made);
   await dropFolders(plan.root, madeFolders);
   await setStatus(id, kept.length === 0 ? 'undone' : 'partly-undone');
   return { runId: id, restored, kept };

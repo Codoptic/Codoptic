@@ -4,7 +4,7 @@
  * Everything is under the Codoptic state folder (CODOPTIC_STATE_DIR moves it for tests).
  */
 import { randomBytes } from 'node:crypto';
-import { appendFile, mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, open, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { Plan } from './plan';
@@ -71,8 +71,19 @@ export async function runOfPlan(planId: string): Promise<string | undefined> {
   return readFile(path.join(plansDir(), `${planId}.run`), 'utf8').then((text) => text.trim(), () => undefined);
 }
 
-export async function linkPlanToRun(planId: string, runId: string): Promise<void> {
-  await writeWhole(path.join(plansDir(), `${planId}.run`), runId);
+/**
+ * Claims a plan for one run. The name is taken only if no run has it yet, so two starts at the same moment cannot both win.
+ * Returns false when another run already holds the plan.
+ */
+export async function claimPlanForRun(planId: string, runId: string): Promise<boolean> {
+  await ensure(plansDir());
+  return writeFile(path.join(plansDir(), `${planId}.run`), runId, { flag: 'wx' }).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'EEXIST') return false;
+      throw error;
+    },
+  );
 }
 
 export async function writeMeta(meta: RunMeta): Promise<void> {
@@ -86,9 +97,30 @@ export async function readMeta(runId: string): Promise<RunMeta | undefined> {
   return text === undefined ? undefined : (JSON.parse(text) as RunMeta);
 }
 
+/**
+ * Adds one line. A crash can leave the last line cut short with no newline; a new line then starts on its own line first, so
+ * the cut-off text is never glued to it and the new entry is not lost.
+ */
 export async function appendEntry(runId: string, entry: JournalEntry): Promise<void> {
   await ensure(runsDir());
-  await appendFile(path.join(runsDir(), `${runId}.jsonl`), `${JSON.stringify(entry)}\n`);
+  const file = path.join(runsDir(), `${runId}.jsonl`);
+  const lead = (await endsWithNewline(file)) ? '' : '\n';
+  await appendFile(file, `${lead}${JSON.stringify(entry)}\n`);
+}
+
+/** True when the file is empty or its last byte is a newline. */
+async function endsWithNewline(file: string): Promise<boolean> {
+  const handle = await open(file, 'r').catch(() => null);
+  if (!handle) return true;
+  try {
+    const { size } = await handle.stat();
+    if (size === 0) return true;
+    const last = Buffer.alloc(1);
+    await handle.read(last, 0, 1, size - 1);
+    return last[0] === 10;
+  } finally {
+    await handle.close();
+  }
 }
 
 export async function readEntries(runId: string): Promise<JournalEntry[]> {
