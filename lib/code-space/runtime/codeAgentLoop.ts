@@ -279,6 +279,11 @@ function foldedText(message: ChatMessage): string {
 /** Pictures kept in the thread at once. */
 const MAX_IMAGES_IN_THREAD = 3;
 
+/** Whether a finish call says the work is done: success, or, when that field is left out, the statement that the whole request is complete. */
+function saysDone(input: Record<string, unknown> | undefined): boolean {
+  return input?.success === true || (input?.success === undefined && input?.completedOriginalRequest === true);
+}
+
 export class CodeAgentLoop {
   readonly messages: ChatMessage[] = [];
   /** The project memory text this run works from; re-placed after every compaction. */
@@ -299,6 +304,7 @@ export class CodeAgentLoop {
   private transientTurnRetries = 0;
   /** A completion with no file changes is questioned once, then accepted (it may be an answer). */
   private noEditCompletionQuestioned = false;
+  private doneQuestioned = false;
   /** Tool errors a question was already turned back for. */
   private readonly troubleAskedAbout = new Set<string>();
   /** The project's AGENTS.md/CLAUDE.md text is put in the thread once; it used to appear only after the first compaction. */
@@ -331,6 +337,7 @@ export class CodeAgentLoop {
     this.contextPruneCount = 0;
     this.overBudgetTurns = 0;
     this.noEditCompletionQuestioned = false;
+    this.doneQuestioned = false;
     this.constitutionSeeded = false;
     this.replyLimitNoted = false;
     this.messages.push({ role: 'system', content: withToday(systemPrompt) });
@@ -1980,7 +1987,7 @@ export class CodeAgentLoop {
           // A completion that reports failure (success: false) after the run already edited is what this gate is asking for when the failure cannot be
           // fixed: refusing it costs turns for nothing (live probe P40: 21 calls and 19 minutes against a test that contradicts another). A model that
           // gives up before any edit is still sent back to replan.
-          if (!(call.input?.success !== true && this.mutationEpoch > 0) && recoverableDetail && refusals < 2 && !opts.budget.turnsExhausted() && !opts.budget.mutationBudgetExhausted()) {
+          if (!(!saysDone(call.input) && this.mutationEpoch > 0) && recoverableDetail && refusals < 2 && !opts.budget.turnsExhausted() && !opts.budget.mutationBudgetExhausted()) {
             this.completionRefusals.set(refusalKey, refusals + 1);
             toolResults.push({
               toolCallId: call.id,
@@ -2020,8 +2027,19 @@ export class CodeAgentLoop {
             continue;
           }
 
-          // Missing success is not success: a completion must say so (GM-4).
-          const success = call.input?.success === true;
+          // Missing success is not success: a completion must say so (GM-4), in either field. One that says neither is asked once, since
+          // reading it as "not done" told the person something the agent had not said.
+          const success = saysDone(call.input);
+          if (typeof call.input?.success !== 'boolean' && !success && this.mutationEpoch > 0 && !this.doneQuestioned) {
+            this.doneQuestioned = true;
+            toolResults.push({
+              toolCallId: call.id,
+              isError: true,
+              content:
+                'Your attempt_completion did not say whether the task is done. Call it again with the same summary: success=true and completedOriginalRequest=true if everything asked for is done, or success=false with what is left.',
+            });
+            continue;
+          }
           // Open requirements and an unpassed bug-fix reproduction hold a successful completion, twice at most (workTracker.ts).
           // The declared reproduction is run here, after the last edit, so the agent need not ask for it in another reply. Nothing is
           // asked of the person: the run is made with nothing asked, and a run that would need approval is not counted.

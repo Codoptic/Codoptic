@@ -506,3 +506,32 @@ describe('a successful completion while the task list has open items', () => {
     expect(results.some((text) => OPEN.test(text))).toBe(false);
   });
 });
+
+// 31 Dec 2026: a free model fixed the bug, passed the tests and finished with completedOriginalRequest: true and a summary, with no
+// success field. The person read "Not verified: The agent says part of the task is not done", which it had not said, and every finish
+// check was skipped, since each runs for a success only.
+describe('a finish call that leaves success out', () => {
+  const create = turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'SPEC.md', content: '# Spec\n' }] } }] });
+  const finish = (id: string, input: Record<string, unknown>) => turn({ toolCalls: [{ id, name: 'attempt_completion', input }] });
+
+  it('is a success when it says the whole request is complete', async () => {
+    const { success, summary, calls } = await run([create, finish('d1', { completedOriginalRequest: true, summary: 'Wrote SPEC.md.' })]);
+    expect({ success, summary, calls }).toEqual({ success: true, summary: 'Wrote SPEC.md.', calls: 2 });
+  });
+
+  it('is asked once, after changes, whether it is done when it says neither', async () => {
+    const { success, results, calls } = await run([create, finish('d1', { summary: 'Wrote SPEC.md.' }), finish('d2', { success: true, completedOriginalRequest: true, summary: 'Wrote SPEC.md.' })]);
+    expect(results.filter((text) => /did not say whether the task is done/.test(text))).toHaveLength(1);
+    expect({ success, calls }).toEqual({ success: true, calls: 3 });
+  });
+
+  it('is not a success when it still does not say', async () => {
+    const { success, calls } = await run([create, finish('d1', { summary: 'Wrote SPEC.md.' }), finish('d2', { summary: 'Wrote SPEC.md.' })]);
+    expect({ success, calls }).toEqual({ success: false, calls: 3 });
+  });
+
+  it('stays a failure when it says so, whatever the other field says', async () => {
+    const { success, calls } = await run([create, finish('d1', { success: false, completedOriginalRequest: true, summary: 'The build is still broken.' })]);
+    expect({ success, calls }).toEqual({ success: false, calls: 2 });
+  });
+});
