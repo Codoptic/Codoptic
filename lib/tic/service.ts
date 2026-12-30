@@ -1,5 +1,6 @@
 /** What the screens and channels use: one place that puts Tic's model, tools and records together. */
 import { ensureLocalModel, LOCAL_PORT } from './localServer';
+import type { ProviderSession } from '@/lib/agent/providers';
 import { attachedFacts, TIC_MESSAGE_CHARS } from './attachments';
 import { appleTools } from './connectors/apple';
 import { googleTools } from './connectors/google';
@@ -24,7 +25,7 @@ import { busy, changed, currentTurn, endTurn, liveDelta, liveOf, settleText, rec
 import { isStopWords } from './channelWords';
 import { answerJobWords, jobWords } from './jobWords';
 import { jobViews, listJobs, recoverJobs, registerRestart, startJob, shortName, saveGoal, type Job, type TicJobView } from './jobs';
-import { DEFAULT_GOAL_HOURS, DEFAULT_GOAL_TURNS, extendGoal, goalBudgetsOf, goalOutcomeWords, goalSession, parseDecision, resumeGoalState, runGoal, waitForGoalAnswer, answerGoal, type GoalState } from './goal';
+import { DEFAULT_GOAL_HOURS, DEFAULT_GOAL_TURNS, extendGoal, goalBudgetsOf, goalName, goalOutcomeWords, goalSession, parseDecision, resumeGoalState, runGoal, waitForGoalAnswer, answerGoal, type GoalState } from './goal';
 import { judgeGoal } from '@/lib/code-space/runtime/goalJudge';
 import { setGoalExtender, setGoalStarter } from './jobWords';
 import { closeOpen } from './openMessages';
@@ -216,6 +217,8 @@ async function turn<T>(ticId: string, via: Via, work: (signal: AbortSignal) => P
       outcome = 'failed';
       const why = error instanceof NoLocalModel ? error.message : plainWords(error instanceof Error ? error.message : undefined, "I couldn't finish that. Try again in a moment.");
       await appendEntry(ticId, { role: 'note', text: why, failed: true });
+      // A job that owns the turn (a goal) gets the real error, so it can wait out a rate limit or the model on this Mac.
+      if (external && !external.aborted) throw error;
     }
     return null;
   } finally {
@@ -890,12 +893,9 @@ async function runResearchDigest(ticId: string, routine: Routine): Promise<{ out
  */
 export async function startGoal(ticId: string, condition: string, options: { resume?: GoalState; channel?: ReplyTo; thread?: string } = {}): Promise<{ started: Job } | { refused: string }> {
   const isPrivate = factsOf(segment(await readThread(ticId))).private === true;
-  const choice = await goalSession({ private: isPrivate, local: () => localSession(), cloud: async () => cloudSession(true) });
-  if ('refused' in choice) return choice;
-  const session = choice.session;
   const budgets = goalBudgetsOf(condition);
   const started = await startJob(ticId, {
-    name: shortName(condition),
+    name: goalName(condition),
     kind: 'goal',
     request: condition,
     safe: false,
@@ -915,13 +915,20 @@ export async function startGoal(ticId: string, condition: string, options: { res
           turnNo += 1;
           await run.progress(`Turn ${turnNo}: working towards “${shortName(condition)}”.`);
           const since = Date.now();
-          const reply = await backgroundTurn(ticId, { id: `goal_${run.id}`, kind: 'routine', instruction: prompt, private: isPrivate }, null, {}, signal);
+          // The turn's privacy is not fixed at the start: the conversation's own facts decide each model call, as in chat.
+          const reply = await backgroundTurn(ticId, { id: `goal_${run.id}`, kind: 'routine', instruction: prompt, private: false }, null, {}, signal);
           if (!reply) return null;
           // What the tools returned this turn is the evidence the check needs; a bare claim is not enough to say met.
           const evidence = (await readThread(ticId)).filter((entry) => entry.at >= since && entry.toolName).map((entry) => entry.text).join('\n');
-          return { text: reply.text, evidence, ask: parseDecision(reply.text) };
+          return { text: reply.text, evidence, ask: parseDecision(reply.text), private: reply.private === true };
         },
-        judge: (input, signal) => judgeGoal(session, { condition: input.condition, request: input.condition, summary: input.summary, filesChanged: [], messages: [], evidence: input.evidence, checklist: input.checklist }, signal),
+        // The check picks its model when it runs, from the conversation as it is then: once private, never a cloud model.
+        judge: async (input, signal) => {
+          const privateNow = input.private === true || factsOf(segment(await readThread(ticId))).private === true;
+          const choice = await goalSession({ private: privateNow, local: goalLocal, cloud: async () => cloudSession(true) });
+          if ('refused' in choice) throw new NoLocalModel();
+          return judgeGoal(choice.session, { condition: input.condition, request: input.condition, summary: input.summary, filesChanged: [], messages: [], evidence: input.evidence, checklist: input.checklist }, signal);
+        },
         waitForAnswer: (signal) => waitForGoalAnswer(ticId, signal),
         waiting: (question) => run.waiting(question),
         resumed: () => run.resumed(),
@@ -936,6 +943,13 @@ export async function startGoal(ticId: string, condition: string, options: { res
     },
   });
   return { started };
+}
+
+/** The model on this Mac for a check: the one the chat would start, if it is not running yet. Null when none can be started. */
+async function goalLocal(): Promise<ProviderSession | null> {
+  const running = await localSession();
+  if (running) return running;
+  return (await ensureLocalModel()) ? await localSession() : null;
 }
 
 /** "extend": a goal that stopped at its limit carries on from where it stopped, with the budget grown. */

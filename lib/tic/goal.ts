@@ -39,6 +39,8 @@ export interface GoalState {
   waitingUntil?: number;
   /** The one question only the person can answer. The goal waits with it until the answer comes. */
   question?: string;
+  /** Set while the goal waits for the model on this Mac to start: it retries by itself, and needs no answer from the person. */
+  modelWait?: boolean;
   ended?: GoalEnd;
   failure?: string;
 }
@@ -49,13 +51,15 @@ export interface TurnResult {
   evidence: string;
   /** Set when the turn ended with a question only the person can answer. */
   ask?: string;
+  /** The reply was written on the local model because the conversation is private. */
+  private?: boolean;
 }
 
 export interface GoalDeps {
   now(): number;
   sleep(ms: number, signal: AbortSignal): Promise<void>;
   turn(prompt: string, signal: AbortSignal): Promise<TurnResult | null>;
-  judge(input: { condition: string; summary: string; evidence: string; checklist?: string[] }, signal: AbortSignal): Promise<GoalVerdict | null>;
+  judge(input: { condition: string; summary: string; evidence: string; checklist?: string[]; private?: boolean }, signal: AbortSignal): Promise<GoalVerdict | null>;
   /** The person's next message in the chat, or null when the goal is stopped first. */
   waitForAnswer(signal: AbortSignal): Promise<string | null>;
   waiting?(question: string): void | Promise<void>;
@@ -74,6 +78,14 @@ const SAME_REASON_LIMIT = 3;
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message.slice(0, 200) : 'Tic could not finish.';
 }
+
+/** The model on this Mac is needed for private words and is not running. The goal waits for it; it does not fail. */
+export function isNoLocalModel(error: unknown): boolean {
+  return (error as { name?: string } | null)?.name === 'NoLocalModel';
+}
+
+const MODEL_RETRY_MS = 60_000;
+const MODEL_QUESTION = 'This now needs the model on this Mac. Start it, and I will carry on.';
 
 /** What Tic is asked each turn: the finish line quoted, what a restart cut off, the last check, and how to stop to ask. */
 export function goalPrompt(state: GoalState): string {
@@ -122,6 +134,22 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
     await deps.sleep(ms, signal);
     state.waitingUntil = undefined;
   };
+  /** Waits for the model on this Mac, retrying by itself. Nothing is asked of the person and no turn is spent. */
+  const modelWait = async (): Promise<void> => {
+    state.modelWait = true;
+    state.question = MODEL_QUESTION;
+    await deps.save({ ...state });
+    await deps.waiting?.(MODEL_QUESTION);
+    await deps.sleep(MODEL_RETRY_MS, signal);
+  };
+  /** Called once a turn or check has worked again: the goal is running, not waiting. */
+  const modelBack = async (): Promise<void> => {
+    if (!state.modelWait) return;
+    state.modelWait = undefined;
+    state.question = undefined;
+    await deps.save({ ...state });
+    await deps.resumed?.();
+  };
   /** Waits with the question until the person answers. False when the goal was stopped while it waited. */
   const askAndWait = async (question: string): Promise<boolean> => {
     state.question = question;
@@ -137,7 +165,11 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
   };
 
   // A goal that was waiting for an answer when Tic stopped still waits for it first.
-  if (state.question) {
+  if (state.modelWait) {
+    // The model wait is retried by itself: a restart does not ask the person anything for it.
+    state.modelWait = undefined;
+    state.question = undefined;
+  } else if (state.question) {
     if (!(await askAndWait(state.question))) return end('stopped');
   }
   for (;;) {
@@ -153,13 +185,16 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
       result = await deps.turn(prompt, signal);
     } catch (error) {
       if (signal.aborted) return end('stopped');
-      if (isOutage(error)) { state.inTurn = undefined; await waitOut(); continue; }
+      // A rate limit or outage waits and tries again. The turn still counts as in progress, so the retry is told what may have been cut off.
+      if (isOutage(error)) { await waitOut(); continue; }
+      if (isNoLocalModel(error)) { await modelWait(); continue; }
       return end('failed', reasonOf(error));
     }
-    state.inTurn = undefined;
     if (signal.aborted) return end('stopped');
     if (!result) return end('failed', 'Tic did not finish the turn.');
+    state.inTurn = undefined;
     waits = 0;
+    await modelBack();
     state.turns += 1;
     state.lastSummary = result.text;
     if (result.ask) {
@@ -171,14 +206,16 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
     let verdict: GoalVerdict | null = null;
     for (;;) {
       try {
-        verdict = await deps.judge({ condition: state.condition, summary: result.text, evidence: result.evidence, checklist: state.checklist }, signal);
+        verdict = await deps.judge({ condition: state.condition, summary: result.text, evidence: result.evidence, checklist: state.checklist, private: result.private }, signal);
         break;
       } catch (error) {
         if (signal.aborted) return end('stopped');
         if (isOutage(error)) { await waitOut(); continue; }
+        if (isNoLocalModel(error)) { await modelWait(); continue; }
         return end('failed', reasonOf(error));
       }
     }
+    await modelBack();
     if (verdict?.checklist) state.checklist = verdict.checklist;
     const reason = verdict?.reason ?? 'The check could not decide yet.';
     state.repeats = state.lastReason === reason ? (state.repeats ?? 0) + 1 : 0;
@@ -242,6 +279,18 @@ export function goalOutcomeWords(state: GoalState): string {
   if (state.ended === 'out_of_time') return `Stopped at its limit after ${state.turns} turns. ${state.lastReason ?? ''} Say “extend” to carry on for another ${DEFAULT_GOAL_TURNS} turns.`.replace(/\s+/g, ' ');
   if (state.ended === 'asked' && state.question) return `Needs you: ${state.question} Reply here and the same goal carries on.`;
   return `Could not finish: ${state.failure ?? 'Tic could not finish.'}`;
+}
+
+const NAME_SKIP = new Set(('a an the and or of in on for to with that which each its it back read grow grows you your yours have has had been be is are was were '
+  + 'make making made makes called named file folder numbered different every all do does write written writes lists lines line one its then so as at by from into '
+  + 'please keep working until say says').split(' '));
+
+/** A short name for a goal from the words of its finish line: the first three words that carry the subject, with the first capital. */
+export function goalName(condition: string): string {
+  const words = condition.replace(/^keep working until\s+/iu, '').split(/[\s,;:()"“”]+/u).map((word) => word.replace(/[.?!]+$/u, ''))
+    .filter((word) => word && !NAME_SKIP.has(word.toLowerCase()) && !/^\d+$/u.test(word));
+  const picked = words.slice(0, 3).join(' ');
+  return picked ? picked[0]!.toUpperCase() + picked.slice(1) : 'Goal';
 }
 
 /** The finish line from "Keep working until ...", or null when the words do not say one. */
