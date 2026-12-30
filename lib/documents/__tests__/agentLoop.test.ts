@@ -88,4 +88,13 @@ describe('a document request through a model that calls make_document', () => {
     expect(run.finished).toBe(true);
     expect(run.files.map((f) => f.name)).toEqual(['Letter.docx']);
   }, 120_000);
+
+  it('is not finished when the model says a file is made but no file was', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'loop-'));
+    const fake = scripted([call('c1', { action: 'create', name: 'Budget', document: {} }), done('The budget is ready.')]);
+    const run = await runDocumentRequest('A budget with a total.', fake.turn, folder, await topHeavyLook(folder));
+    expect(run.calls).toBe(1);
+    expect(run.files).toEqual([]);
+    expect(run.finished).toBe(false);
+  });
 });

@@ -10,7 +10,7 @@ import { MAKE_DOCUMENT_SPEC, runMakeDocument, type PageLook } from './tool';
 export type DocTurn = (messages: ChatMessage[], tools: ToolSpec[]) => Promise<AssistantTurn>;
 
 export interface DocRun {
-  /** The model stopped calling tools with a reply. False when it ran out of steps or gave no reply. */
+  /** The model stopped calling tools with a reply, and a file was made. False when it ran out of steps, gave no reply, or made no file. */
   finished: boolean;
   /** Calls to make_document. */
   calls: number;
@@ -36,7 +36,8 @@ export async function runDocumentRequest(request: string, turn: DocTurn, folder:
     const reply = await turn(messages, tools);
     if (reply.toolCalls.length === 0) {
       final = reply.text.trim();
-      finished = final.length > 0;
+      // A reply that says a file is made is not enough: the run is finished only when a file exists for the chat.
+      finished = final.length > 0 && files.length > 0;
       break;
     }
     messages.push({ role: 'assistant', content: reply.text, toolCalls: reply.toolCalls });
