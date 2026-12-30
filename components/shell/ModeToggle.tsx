@@ -3,7 +3,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Activity, Bot, ChartNoAxesColumn, Code2, Ellipsis, Moon, PenTool, Search, Settings2, Sun, Workflow } from 'lucide-react';
+import { Activity, Bot, ChartNoAxesColumn, Clapperboard, Code2, Ellipsis, Moon, PenTool, Search, Settings2, Sun, Workflow } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import logo from '@/public/logo.png';
@@ -22,6 +22,7 @@ export const MODES: Array<{ id: Mode; label: string; hint: string }> = [
   { id: 'runs', label: 'Runs', hint: 'Runs, reviews, comparisons and schedules' },
   { id: 'tic', label: 'Tic', hint: 'Your personal assistant: conversation, tasks, routines and memory' },
   { id: 'design', label: 'Codesign', hint: 'Boards, slides and documents, designed by hand or in chat' },
+  { id: 'costudio', label: 'Costudio', hint: 'Films from one sentence: a storyboard, a draft to play, and export' },
   { id: 'analytics', label: 'Analytics', hint: 'Tokens by day, model and kind, in pictures and a table' },
   { id: 'settings', label: 'Settings', hint: 'Models and keys, alerts and health' },
 ];
@@ -36,6 +37,7 @@ export const MODE_ROUTES: Record<Mode, string> = {
   tic: '/tic',
   analytics: '/analytics',
   design: '/codesign',
+  costudio: '/costudio',
   settings: '/settings',
 };
 
@@ -46,12 +48,13 @@ const PLACES: Array<{ id: Mode; label: string; hint: string; icon: LucideIcon; c
   { id: 'runs', label: 'Runs', hint: 'Runs, reviews, comparisons and schedules', icon: Activity, covers: ['runs'] },
   { id: 'tic', label: 'Tic', hint: 'Your personal assistant: conversation, tasks, routines and memory', icon: Bot, covers: ['tic'] },
   { id: 'design', label: 'Codesign', hint: 'Boards, slides and documents, designed by hand or in chat', icon: PenTool, covers: ['design'] },
+  { id: 'costudio', label: 'Costudio', hint: 'Films from one sentence: a storyboard, a draft to play, and export', icon: Clapperboard, covers: ['costudio'] },
   { id: 'analytics', label: 'Analytics', hint: 'Tokens by day, model and kind, in pictures and a table', icon: ChartNoAxesColumn, covers: ['analytics'] },
   { id: 'settings', label: 'Settings', hint: 'Models and keys, alerts and health', icon: Settings2, covers: ['settings'] },
 ];
 
 /** On a phone these two are under More, so the other places keep room for a finger. */
-const UNDER_MORE: Mode[] = ['design', 'analytics', 'settings'];
+const UNDER_MORE: Mode[] = ['design', 'costudio', 'analytics', 'settings'];
 
 const ITEM = 'flex shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg text-[13px] leading-[18px] transition-colors duration-150';
 
