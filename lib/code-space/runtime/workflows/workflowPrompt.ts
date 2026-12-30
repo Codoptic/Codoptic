@@ -82,8 +82,10 @@ export function reviewPrompt(stepId: string, what: string, result: string): stri
 }
 
 export function verdictOf(reply: string): { pass: boolean; reason: string } {
-  const lines = reply.trim().split('\n');
-  const first = (lines[0] ?? '').replace(/[^A-Za-z]/g, '').toUpperCase();
-  const reason = lines.slice(1).join(' ').trim() || lines[0]?.trim() || 'no reason given';
-  return { pass: first === 'PASS', reason: reason.slice(0, 400) };
+  const lines = reply.trim().split('\n').filter((line) => line.trim());
+  const verdictLine = lines.find((line) => /\b(PASS|FAIL)\b/i.test(line)) ?? lines[0] ?? '';
+  const words = verdictLine.match(/\b(PASS|FAIL)\b/gi)?.map((word) => word.toUpperCase()) ?? [];
+  const pass = words.length === 1 && words[0] === 'PASS';
+  const reason = lines.filter((line) => line !== verdictLine).join(' ').trim() || verdictLine.trim() || 'no reason given';
+  return { pass, reason: reason.slice(0, 400) };
 }

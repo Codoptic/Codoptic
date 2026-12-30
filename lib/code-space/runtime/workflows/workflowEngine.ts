@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import type { SubagentResult, SubagentSpawnRequest } from '../subagentRunner';
 import type { Workflow, WorkflowStep } from './workflowFormat';
 import { isLimit, isRetryable, parseList, renderPrompt, reviewPrompt, verdictOf } from './workflowPrompt';
+import type { LimitSignal } from './workflowLimits';
+import { mergeWorkBranches, type MergeDeps, type MergeEnd } from './workflowMerge';
 import { loadRun, newRunId, saveNode, saveRun, type NodeRecord, type RunRecord, type RunStatus, type StepMeta } from './workflowStore';
 
 /**
@@ -13,7 +15,8 @@ import { loadRun, newRunId, saveNode, saveRun, type NodeRecord, type RunRecord, 
 
 /** The one thing the engine needs from the helper system. `SubagentRunner` satisfies it. */
 export interface WorkflowHelperRunner {
-  spawn(request: SubagentSpawnRequest): Promise<SubagentResult>;
+  /** A typed `limit` says the provider limited the call and when it resets. A plain failure carries none. */
+  spawn(request: SubagentSpawnRequest): Promise<SubagentResult & { limit?: LimitSignal }>;
 }
 
 export type NodeEventState = 'running' | 'retrying' | 'done' | 'reused' | 'failed' | 'skipped' | 'stopped';
@@ -38,6 +41,10 @@ export interface WorkflowOptions {
   resume?: string;
   /** Stops the run: helpers already running are cancelled, and nothing new starts. */
   signal?: AbortSignal;
+  /** The project folder. When set, the branches of a run's finished write steps are merged into it at the end. */
+  projectRoot?: string;
+  /** Replaces the merge's git and check steps. For tests. */
+  mergeDeps?: Partial<MergeDeps>;
   /** Steps running at once, from 1 to 8. Default 4. */
   maxParallel?: number;
   onEvent?: (event: WorkflowEvent) => void;
@@ -54,6 +61,10 @@ export interface WorkflowOutcome {
   status: RunStatus | 'refused';
   reason?: string;
   nodes: NodeOutcome[];
+  /** The end-of-run merge of write steps' branches. Undefined when no write step produced one. */
+  merge?: MergeEnd;
+  /** When paused by a limit that stated its reset: milliseconds until it. Undefined when it did not say. */
+  resumeInMs?: number;
   /** Steps a helper ran in this call. */
   ran: number;
   /** Steps whose saved result was reused. */
@@ -82,7 +93,7 @@ interface Node {
   detail?: string;
 }
 
-type Attempt = { ok: true; result: string; list?: unknown[]; branch?: string; changedFiles?: string[] } | { ok: false; reason: string };
+type Attempt = { ok: true; result: string; list?: unknown[]; branch?: string; changedFiles?: string[] } | { ok: false; reason: string; limit?: LimitSignal };
 
 const hashOf = (value: unknown): string => createHash('sha256').update(stable(value)).digest('hex');
 
@@ -149,6 +160,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
   }
   const running = new Map<string, Promise<void>>();
   let paused = false;
+  let resumeInMs: number | undefined;
   let ran = 0;
   let reused = 0;
   const emit = (node: Node, state: NodeEventState, detail?: string) => onEvent?.({ runId, node: node.name, state, ...(detail ? { detail } : {}) });
@@ -212,7 +224,8 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
   const expandReady = (): boolean => {
     let changed = false;
     for (const group of [...nodes.values()]) {
-      if (!group.step.each || group.expanded || group.state !== 'waiting') continue;
+      // An item shares its step's `each`, so only a node that is not itself an item is a group to expand.
+      if (!group.step.each || group.group !== undefined || group.expanded || group.state !== 'waiting') continue;
       if (!group.step.needs.every((name) => dep(name)?.state === 'done')) continue;
       const list = dep(group.step.each)?.list ?? [];
       group.expanded = true;
@@ -239,7 +252,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
 
   const attemptStep = async (node: Node, prompt: string): Promise<Attempt> => {
     const writes = node.step.mode === 'write';
-    let reply: SubagentResult;
+    let reply: SubagentResult & { limit?: LimitSignal };
     try {
       reply = await runner.spawn({
         role: writes ? 'implementer' : 'explorer',
@@ -251,7 +264,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     } catch (error) {
       return { ok: false, reason: `Failed: ${error instanceof Error ? error.message : String(error)}` };
     }
-    if (!reply.success) return { ok: false, reason: reply.summary || 'Failed: no reason was given' };
+    if (!reply.success) return { ok: false, reason: reply.summary || 'Failed: no reason was given', ...(reply.limit ? { limit: reply.limit } : {}) };
     const text = reply.summary ?? '';
     let list: unknown[] | undefined;
     if (node.step.check.kind === 'list') {
@@ -260,7 +273,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       list = parsed;
     } else if (!text.trim()) return { ok: false, reason: 'Failed: the helper returned no result' };
     if (node.step.check.kind === 'review') {
-      let verdict: SubagentResult;
+      let verdict: SubagentResult & { limit?: LimitSignal };
       try {
         verdict = await runner.spawn({ role: 'critic', task: reviewPrompt(node.step.id, node.step.check.what, text), readOnly: true, ...(signal ? { signal } : {}) });
       } catch (error) {
@@ -289,7 +302,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     ran += 1;
     const prompt = promptFor(node);
     let attempt = await attemptStep(node, prompt);
-    if (!attempt.ok && isRetryable(attempt.reason) && !signal?.aborted) {
+    if (!attempt.ok && (attempt.limit || isRetryable(attempt.reason)) && !signal?.aborted) {
       emit(node, 'retrying', attempt.reason);
       attempt = await attemptStep(node, prompt);
     }
@@ -306,11 +319,13 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       node.detail = attempt.reason;
       save(node, 'stopped');
       emit(node, 'stopped', attempt.reason);
-    } else if (isLimit(attempt.reason)) {
+    } else if (attempt.limit || isLimit(attempt.reason)) {
       // Left waiting, not failed: Resume starts it, and what depends on it, from here.
       node.state = 'waiting';
       node.detail = `paused by a limit: ${attempt.reason}`;
       paused = true;
+      const wait = attempt.limit?.waitMs;
+      if (wait !== undefined) resumeInMs = resumeInMs === undefined ? wait : Math.min(resumeInMs, wait);
       emit(node, 'stopped', node.detail);
     } else {
       node.state = 'failed';
@@ -376,7 +391,17 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
 
   const settled = [...nodes.values()].every((node) => node.state === 'done');
   const failed = [...nodes.values()].some((node) => node.state === 'failed' || node.state === 'skipped');
-  const status: RunStatus = settled ? 'done' : signal?.aborted ? 'stopped' : paused ? 'paused_limit' : failed ? 'failed' : 'stopped';
+  let status: RunStatus = settled ? 'done' : signal?.aborted ? 'stopped' : paused ? 'paused_limit' : failed ? 'failed' : 'stopped';
+  // Write steps' work comes back on branches. It is merged here, in order, so the person gets it; a branch that cannot be merged is held and named.
+  const works = [...nodes.values()].filter((node) => node.state === 'done' && node.branch).map((node) => ({ node: node.name, branch: node.branch!, changedFiles: node.changedFiles ?? [] }));
+  let merge: MergeEnd | undefined;
+  if (options.projectRoot && works.length && (status === 'done' || status === 'failed')) {
+    merge = await mergeWorkBranches(options.projectRoot, works, options.mergeDeps);
+    for (const held of merge.held) {
+      onEvent?.({ runId, node: held.node, state: 'failed', detail: `held, not merged (${held.branch}): ${held.reason}` });
+    }
+    if (merge.held.length) status = 'failed';
+  }
   run.status = status;
   saveRun(runsDir, run);
 
@@ -385,5 +410,43 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     state: node.state === 'waiting' || node.state === 'running' ? 'pending' : node.state,
     ...(node.detail ? { detail: node.detail } : {}),
   }));
-  return { runId, status, nodes: outcome, ran, reused };
+  return { runId, status, nodes: outcome, ran, reused, ...(merge ? { merge } : {}), ...(status === 'paused_limit' && resumeInMs !== undefined ? { resumeInMs } : {}) };
+}
+
+export interface RunToEndOptions {
+  /** Waits this long, or returns early when the signal stops. Injected so tests do not sleep. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** A stated reset further away than this is not waited for: the run stays paused. Default 6 hours. */
+  maxWaitMs?: number;
+  /** Resumes allowed after limits in one go. Default 10. */
+  maxResumes?: number;
+  onWait?: (ms: number) => void;
+}
+
+const defaultSleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+
+/**
+ * Runs a workflow and, when a limit paused it with a stated reset, waits for that reset and resumes by itself, showing the
+ * wait. A limit with no stated reset, or a reset too far away, leaves the run paused for the person to Resume.
+ */
+export async function runWorkflowToEnd(options: WorkflowOptions, end: RunToEndOptions = {}): Promise<WorkflowOutcome> {
+  const sleep = end.sleep ?? defaultSleep;
+  const maxWait = end.maxWaitMs ?? 6 * 60 * 60_000;
+  const maxResumes = end.maxResumes ?? 10;
+  let outcome = await runWorkflow(options);
+  for (let resumes = 0; outcome.status === 'paused_limit' && outcome.resumeInMs !== undefined && outcome.resumeInMs <= maxWait && resumes < maxResumes; resumes += 1) {
+    if (options.signal?.aborted) break;
+    end.onWait?.(outcome.resumeInMs);
+    await sleep(outcome.resumeInMs, options.signal);
+    if (options.signal?.aborted) break;
+    outcome = await runWorkflow({ ...options, resume: outcome.runId });
+  }
+  return outcome;
 }

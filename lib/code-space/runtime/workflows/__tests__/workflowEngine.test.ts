@@ -4,12 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SubagentResult, SubagentSpawnRequest } from '../../subagentRunner';
-import { runWorkflow, type WorkflowEvent, type WorkflowHelperRunner } from '../workflowEngine';
+import { runWorkflow, runWorkflowToEnd, type WorkflowEvent, type WorkflowHelperRunner } from '../workflowEngine';
+import type { LimitSignal } from '../workflowLimits';
 import { parseWorkflow, type Workflow } from '../workflowFormat';
 
 // A fake helper runner: each call is recorded, and a script decides what the helper says. No model, no network.
 
-type Script = (step: string, request: SubagentSpawnRequest, attempt: number) => Partial<SubagentResult> | Promise<Partial<SubagentResult>>;
+type Script = (step: string, request: SubagentSpawnRequest, attempt: number) => (Partial<SubagentResult> & { limit?: LimitSignal }) | Promise<Partial<SubagentResult> & { limit?: LimitSignal }>;
 
 function fakeRunner(script: Script = () => ({})) {
   const calls: Array<{ step: string; request: SubagentSpawnRequest }> = [];
@@ -410,5 +411,44 @@ Look at {{input.target}}.
     expect(outcome.status).toBe('refused');
     expect(outcome.reason).toBe('input "target" is required');
     expect(fake.calls).toHaveLength(0);
+  });
+});
+
+describe('typed model limits', () => {
+  it('waits for the reset the provider stated, shows the wait, and resumes by itself', async () => {
+    const wf = workflowOf(`${HEAD}
+## first
+Do the first thing.
+
+## second
+- needs: first
+Do the second thing.
+`);
+    let calls = 0;
+    const waits: number[] = [];
+    const fake = fakeRunner(() => {
+      calls += 1;
+      return calls <= 2 ? { success: false, summary: 'Failed: quota', limit: { kind: 'rate_limit', waitMs: 4_000 } } : {};
+    });
+    const outcome = await runWorkflowToEnd(
+      { workflow: wf, inputs: { target: 'x' }, runner: fake.runner, runsDir },
+      { sleep: async () => {}, onWait: (ms) => waits.push(ms) },
+    );
+    expect(outcome.status).toBe('done');
+    expect(waits).toEqual([4_000]);
+    expect(fake.steps()).toEqual(['first', 'first', 'first', 'second']);
+  });
+
+  it('a limit with no stated reset stays paused for the person to resume, and nothing waits', async () => {
+    const wf = workflowOf(`${HEAD}
+## only
+Do it.
+`);
+    const fake = fakeRunner(() => ({ success: false, summary: 'Failed: quota', limit: { kind: 'rate_limit' } }));
+    const waits: number[] = [];
+    const outcome = await runWorkflowToEnd({ workflow: wf, inputs: { target: 'x' }, runner: fake.runner, runsDir }, { sleep: async () => {}, onWait: (ms) => waits.push(ms) });
+    expect(outcome.status).toBe('paused_limit');
+    expect(outcome.resumeInMs).toBeUndefined();
+    expect(waits).toEqual([]);
   });
 });
