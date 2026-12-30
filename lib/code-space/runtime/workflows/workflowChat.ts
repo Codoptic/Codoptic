@@ -98,14 +98,16 @@ export async function planWorkflowFlow(options: {
   }
 
   // `approve=N` says the Nth command of the run's record is approved: the key is looked up there, never typed by the person.
-  const approving = /\s+approve=(\d+)\s*$/.exec(typed);
+  const approving = /\s+approve=([a-z0-9][a-z0-9.-]{0,79})\s*$/.exec(typed);
   const call = parseWorkflowCall(approving ? typed.slice(0, approving.index) : typed, workflows);
   if (!call) return null;
   if (approving && call.kind === 'run' && call.resume !== undefined) {
     const record = loadRun(workflowRunsDir(options.projectRoot), call.resume);
     const pending = record?.run.approvals ?? [];
-    const chosen = pending[Number(approving[1]) - 1];
-    if (!chosen) return { kind: 'answer', text: `There is no command waiting for your OK at number ${approving[1]} in this run.` };
+    // By step name (what the card's Approve sends), or by number as it is listed on the run record.
+    const word = approving[1]!;
+    const chosen = /^\d+$/.test(word) ? pending[Number(word) - 1] : pending.find((item) => item.node === word);
+    if (!chosen) return { kind: 'answer', text: `There is no command waiting for your OK in this run for ${word}.` };
     return { kind: 'run', call: { workflow: call.workflow, inputs: call.inputs, resume: call.resume, approved: [chosen.key], ...(call.rerunFrom !== undefined ? { rerunFrom: call.rerunFrom } : {}) } };
   }
   if (call.kind === 'list') return { kind: 'answer', text: listText(workflows) };

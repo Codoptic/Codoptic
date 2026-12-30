@@ -24,6 +24,8 @@ export interface WorkflowStepView {
   made?: string;
   /** The model the step ran on, when the run recorded it. Shown only when present. */
   model?: string;
+  /** A command waiting for the person's OK: the command as shown, and the step to name in Approve. */
+  waitingCommand?: string;
 }
 
 export type WorkflowRunStatus = 'running' | 'waiting' | 'done' | 'failed' | 'stopped' | 'paused_limit' | 'refused' | 'interrupted';
@@ -98,7 +100,7 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
     list.sort((a, b) => a.createdAt - b.createdAt);
     const started = list.find((item) => item.type === 'workflow.started');
     const declared = Array.isArray(started?.payload.steps) ? (started!.payload.steps as Array<{ id: string }>).map((step) => step.id) : [];
-    const nodeStates = new Map<string, Map<string, { state: string; detail?: string; at?: number; model?: string }>>();
+    const nodeStates = new Map<string, Map<string, { state: string; detail?: string; at?: number; model?: string; command?: string }>>();
     const order: string[] = [...declared];
     let waiting: WorkflowRunView['waiting'];
     let finished: Parsed | undefined;
@@ -113,7 +115,7 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
         const step = stepOfNode(node);
         if (!order.includes(step)) order.push(step);
         const map = nodeStates.get(step) ?? new Map();
-        map.set(node, { state: String(item.payload.state ?? ''), detail: typeof item.payload.detail === 'string' ? item.payload.detail : undefined, at: Number(item.payload.at ?? item.createdAt), model: typeof item.payload.model === 'string' ? item.payload.model : undefined });
+        map.set(node, { state: String(item.payload.state ?? ''), detail: typeof item.payload.detail === 'string' ? item.payload.detail : undefined, at: Number(item.payload.at ?? item.createdAt), model: typeof item.payload.model === 'string' ? item.payload.model : undefined, command: typeof item.payload.command === 'string' ? item.payload.command : undefined });
         nodeStates.set(step, map);
         waiting = undefined;
       }
@@ -134,6 +136,7 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
       const startedAt = nodes.reduce<number | undefined>((best, [, value]) => (value.at !== undefined && (best === undefined || value.at < best) ? value.at : best), undefined);
       const doneDetail = nodes.map(([, value]) => value.detail).find((detail) => typeof detail === 'string' && detail.length > 0 && state === 'done');
       const model = nodes.map(([, value]) => value.model).find((item) => typeof item === 'string' && item.length > 0);
+      const waitingCommand = nodes.map(([, value]) => value.command).find((item) => typeof item === 'string' && item.length > 0);
       return {
         id,
         state,
@@ -142,6 +145,7 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
         ...(startedAt !== undefined ? { startedAt } : {}),
         ...(doneDetail ? { made: firstSentence(doneDetail) } : {}),
         ...(model ? { model } : {}),
+        ...(state === 'stopped' && waitingCommand ? { waitingCommand } : {}),
       };
     });
 

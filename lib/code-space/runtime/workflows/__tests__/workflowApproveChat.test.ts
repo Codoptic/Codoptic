@@ -50,8 +50,10 @@ describe('approving a waiting command from chat', () => {
     expect(result && result.kind === 'run' ? result.call.approved : 'none').toBeUndefined();
   });
 
-  it('a number with no command behind it is refused, and nothing runs', async () => {
-    const result = await plan(`/tidy run=${RUN_ID} approve=2`);
-    expect(result).toEqual({ kind: 'answer', text: expect.stringContaining('no command waiting') });
+  it('approve=<step> names the step that waits, and an unknown step is refused', async () => {
+    const byStep = await plan(`/tidy run=${RUN_ID} approve=write-a`);
+    expect(byStep).toMatchObject({ kind: 'run', call: { approved: ['npm test #abc123'] } });
+    const missing = await plan(`/tidy run=${RUN_ID} approve=2`);
+    expect(missing).toEqual({ kind: 'answer', text: expect.stringContaining('no command waiting') });
   });
 });

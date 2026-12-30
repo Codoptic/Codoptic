@@ -141,6 +141,7 @@ export function WorkflowRunCard({
             canRerun={!live && (step.state === 'done' || step.state === 'failed')}
             disabled={disabled}
             onRerun={() => onSend(`/${run.workflow} run=${run.runId} from=${step.id}`, `Ran ${run.workflow} again from ${step.id}`)}
+            onApprove={() => onSend(`/${run.workflow} run=${run.runId} approve=${step.id}`, `Approved ${step.id}`)}
           />
         ))}
       </ol>
@@ -198,7 +199,7 @@ export function WorkflowRunCard({
   );
 }
 
-function StepRow({ step, current, waitingForLimit, showDetails, canRerun, disabled, onRerun }: { step: WorkflowStepView; current: boolean; waitingForLimit: boolean; showDetails: boolean; canRerun: boolean; disabled: boolean; onRerun: () => void }) {
+function StepRow({ step, current, waitingForLimit, showDetails, canRerun, disabled, onRerun, onApprove }: { step: WorkflowStepView; current: boolean; waitingForLimit: boolean; showDetails: boolean; canRerun: boolean; disabled: boolean; onRerun: () => void; onApprove: () => void }) {
   // A failed step offers the rerun directly. A finished step keeps it in its own menu, so the list stays quiet; the menu is a
   // button, so it works from the keyboard and by touch.
   const [menuOpen, setMenuOpen] = useState(false);
@@ -216,6 +217,14 @@ function StepRow({ step, current, waitingForLimit, showDetails, canRerun, disabl
       {step.startedAt !== undefined && <span className="text-ink-500">{clock(step.startedAt)}</span>}
       {step.made && <span className="basis-full pl-6 text-ink-200">{step.made}</span>}
       {step.reason && <span className="basis-full pl-6 text-danger">{step.reason}</span>}
+      {step.waitingCommand && (
+        <span className="flex basis-full flex-wrap items-center gap-2 pl-6">
+          <span className="text-warning">Waiting for your OK to run {step.waitingCommand}.</span>
+          <button type="button" disabled={disabled} onClick={onApprove} aria-label={`Approve ${step.id}`} className={BUTTON}>
+            Approve
+          </button>
+        </span>
+      )}
       {showDetails && (
         <span className="basis-full pl-6 font-mono text-[11.5px] text-ink-500">
           {step.id}

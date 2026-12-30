@@ -59,7 +59,7 @@ export async function runWorkflowTurn(call: WorkflowRunCall, deps: WorkflowTurnD
   };
   const onEvent = (event: WorkflowEvent) => {
     attachSession();
-    send('workflow.step', { node: event.node, step: event.node.replace(/\.\d+$/, ''), state: event.state, ...(event.detail ? { detail: event.detail } : {}), at: Date.now() });
+    send('workflow.step', { node: event.node, step: event.node.replace(/\.\d+$/, ''), state: event.state, ...(event.detail ? { detail: event.detail } : {}), ...(event.command ? { command: event.command } : {}), ...(event.approve ? { approve: event.approve } : {}), at: Date.now() });
   };
   const outcome = await runWorkflowToEnd(
     {

@@ -128,4 +128,12 @@ describe('WorkflowRunCard', () => {
     expect(el.textContent).toContain('model a-small-model');
     expect(button(el, 'Hide details')!.getAttribute('aria-expanded')).toBe('true');
   });
+
+  it('shows what a stopped step waits for, with Approve that resumes with that step named', () => {
+    const onSend = vi.fn();
+    const el = render(run({ status: 'stopped', current: undefined, resumeFrom: 'write-up', steps: [{ id: 'gather', state: 'done' }, { id: 'write-up', state: 'stopped', waitingCommand: 'npm test' }] }), { onSend });
+    expect(el.textContent).toContain('Waiting for your OK to run npm test.');
+    act(() => button(el, 'Approve write-up')!.click());
+    expect(onSend).toHaveBeenCalledWith('/research-question run=wf-run-1 approve=write-up', 'Approved write-up');
+  });
 });
