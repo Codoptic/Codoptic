@@ -619,7 +619,7 @@ export function Canvas(props: Props) {
                 aria-valuenow={Math.round(board.w)}
                 aria-valuetext={`${Math.round(board.w)} by ${Math.round(board.h)}`}
                 tabIndex={0}
-                className="absolute -bottom-1.5 -right-1.5 h-3 w-3 cursor-nwse-resize rounded-sm border border-accent bg-ink-950"
+                className="absolute -bottom-1.5 -right-1.5 h-3 w-3 cursor-nwse-resize rounded-sm border border-accent bg-white"
               />
             ) : null}
           </div>
@@ -649,7 +649,7 @@ export function Canvas(props: Props) {
                     aria-valuetext={`${Math.round(handleRect.w)} by ${Math.round(handleRect.h)}`}
                     tabIndex={0}
                     onPointerDown={(e) => onHandleDown(e, elBoard.id, h.handle)}
-                    className="pointer-events-auto absolute z-10 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-sm border border-accent bg-ink-950"
+                    className="pointer-events-auto absolute z-10 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-sm border border-accent bg-white"
                     style={{ left: (handleRect.x + handleRect.w * h.x) * view.zoom, top: (handleRect.y + handleRect.h * h.y) * view.zoom, cursor: handleCursor(h.handle) }}
                   />
                 ))}
