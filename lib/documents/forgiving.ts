@@ -72,6 +72,20 @@ function forgiveSheet(sheet: unknown, index = 0): unknown {
 }
 
 /** The whole document, read leniently. A `document` that is not an object is returned unchanged for the validator. */
+/**
+ * The document of a make_document call. A model often puts kind, theme, title, pages or sheets beside `document`
+ * instead of inside it; those fill the gaps the document itself leaves, and nothing already in it is replaced.
+ */
+export function documentFromCall(input: Record<string, unknown>): unknown {
+  const doc = unwrapText(input.document);
+  if (!isObject(doc)) return input.document;
+  const out: Loose = { ...doc };
+  for (const key of ['kind', 'theme', 'title', 'pages', 'sheets'] as const) {
+    if (out[key] === undefined && input[key] !== undefined) out[key] = input[key];
+  }
+  return out;
+}
+
 export function forgiveDocument(input: unknown): unknown {
   const doc = unwrapText(input);
   if (!isObject(doc)) return doc;

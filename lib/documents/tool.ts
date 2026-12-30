@@ -14,7 +14,7 @@ import { drawPages } from './pagePictures';
 import { lookAtPicture, lookFindings, type LookFinding } from './look';
 import { THEME_NAMES, themeFor } from './themes';
 import { renderedFontFindings } from './renderedFonts';
-import { candidateNames, forgiveDocument, forgiveReplacement } from './forgiving';
+import { candidateNames, documentFromCall, forgiveDocument, forgiveReplacement } from './forgiving';
 import { formulaSentence, workOutFormulas } from './recalculate';
 import { convertAction, editAction, readAction } from './fileActions';
 
@@ -177,7 +177,7 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
   }
 
   if (action === 'check') {
-    const valid = validateDocument(forgiveDocument(input.document));
+    const valid = validateDocument(forgiveDocument(documentFromCall(input)));
     if (!valid.ok) return fail(`The document needs fixing: ${valid.errors.join('; ')}`);
     const report = checkDocument(valid.document);
     const notes = report.findings.filter((f) => f.check === 'title-claim' || f.check === 'repeated-title').map((f) => `${f.where}: ${f.detail}`);
@@ -190,13 +190,13 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const name = typeof input.name === 'string' ? input.name.trim() : '';
     if (!name) return fail('Give the file a name.');
     if (!input.document) return fail('Send the whole document in `document`: an object with kind, title, theme and pages (or sheets).');
-    const result = await createDocument(forgiveDocument(input.document), folder, name);
+    const result = await createDocument(forgiveDocument(documentFromCall(input)), folder, name);
     if (!result.ok || !result.path || !result.kind) {
       const extra = result.report ? ` Fix these and try again: ${result.report.findings.map((f) => `${f.where}: ${f.detail}`).join('; ')}` : '';
       return fail(`The file was not made. ${(result.errors ?? []).join('; ')}${extra}`);
     }
     const pages = result.report?.numbers.pages ?? 1;
-    const seen = await lookAt(result.path, String((input.document as { kind?: unknown }).kind), pages, folder, look, result.path, 0);
+    const seen = await lookAt(result.path, String((documentFromCall(input) as { kind?: unknown }).kind), pages, folder, look, result.path, 0);
     const warn = result.report?.findings.filter((f) => f.check === 'title-claim' || f.check === 'repeated-title') ?? [];
     const advice = warn.length ? ` Also check: ${warn.map((f) => `${f.where}: ${f.detail}`).join('; ')}.` : '';
     const formulas = result.kind === 'xlsx' ? formulaSentence(await workOutFormulas(result.path)) : '';

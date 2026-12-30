@@ -60,4 +60,12 @@ describe('make_document takes what a small model sends, read as the names it mea
     expect(out.failed, out.text).toBeFalsy();
     expect(out.files?.[0]?.name).toBe('Flat.xlsx');
   });
+
+  it('takes kind and theme from the call when the document text leaves them out', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'fgv-'));
+    const body = JSON.stringify({ title: 'Garden brief', pages: [{ title: 'One', blocks: [{ type: 'text', text: 'Invented words.' }] }] });
+    const out = await runMakeDocument({ action: 'create', name: 'Brief', kind: 'report', theme: 'field', document: body }, folder, nothingDrawn);
+    expect(out.failed, out.text).toBeFalsy();
+    expect(out.files?.[0]?.name).toBe('Brief.docx');
+  });
 });
