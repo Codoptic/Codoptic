@@ -150,9 +150,11 @@ describe('stopping the others early', () => {
     });
     for (let i = 0; i < 200 && timers.length === 0; i++) await pause();
     timers[0]!();
-    await pause();
-    await pause();
-    expect((await loadComparison(comparison.id))!.tries.map((item) => item.state)).toEqual(['done', 'working', 'working']);
+    // The others keep working: wait for them to show as working, then give a stop time to happen if it would.
+    const states = async () => (await loadComparison(comparison.id))!.tries.map((item) => item.state);
+    for (let i = 0; i < 200 && (await states()).join() !== 'done,working,working'; i++) await pause();
+    for (let i = 0; i < 10; i++) await pause();
+    expect(await states()).toEqual(['done', 'working', 'working']);
     stopComparison(comparison.id);
     await finished;
   });
