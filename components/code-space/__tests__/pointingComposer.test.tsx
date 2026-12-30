@@ -2,7 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PointingButton, PointingTray } from '../pointing/PointingComposer';
+import { PointingButton, PointingTray, usePointingDraft } from '../pointing/PointingComposer';
 import type { Pointed } from '@/lib/code-space/pointing/format';
 
 let container: HTMLDivElement | null = null;
@@ -69,5 +69,53 @@ describe('PointingTray', () => {
     expect(el.textContent).toContain('Open the preview');
     act(() => root?.render(<PointingTray items={[]} notice={null} offer={null} onRemove={() => undefined} onNote={() => undefined} />));
     expect(container?.textContent).toBe('');
+  });
+});
+
+describe('the picker ends with the composer', () => {
+  /** A stand-in for the composer: the hook, and nothing else. */
+  function Harness({ sessionId }: { sessionId: string }) {
+    const draft = usePointingDraft(sessionId);
+    return <button type="button" onClick={() => void draft.start()}>{draft.pointing ? 'pointing' : 'idle'}</button>;
+  }
+  const sent = (fetchMock: ReturnType<typeof vi.fn>) => fetchMock.mock.calls.map(([, init]) => JSON.parse(String((init as RequestInit).body)) as { do: string });
+  const reply = (body: unknown) => ({ json: async () => body }) as Response;
+
+  it('stops pointing when the composer is taken away, so the picker does not stay on the tab', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { do: string };
+      if (body.do === 'tabs') return reply({ status: 'ok', tabs: [{ tabId: 7, local: true, host: 'localhost:5173' }] });
+      if (body.do === 'start') return reply({ ok: true });
+      return reply({ picks: [], next: 0, ended: null, active: false, notice: null });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const el = mount(<Harness sessionId="s1" />);
+      await act(async () => { (el.querySelector('button') as HTMLButtonElement).click(); await new Promise((r) => setTimeout(r, 0)); });
+      expect(el.textContent).toBe('pointing');
+      fetchMock.mockClear();
+      act(() => root?.unmount());
+      root = null;
+      await new Promise((r) => setTimeout(r, 0));
+      expect(sent(fetchMock)).toEqual([{ do: 'stop' }]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('ends pointing left running by a reload of this page, rather than leaving the picker on with nobody to take its picks', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { do: string };
+      if (body.do === 'take') return reply({ picks: [], next: 0, ended: null, active: true, notice: null });
+      return reply({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      mount(<Harness sessionId="s2" />);
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      expect(sent(fetchMock)).toContainEqual({ do: 'stop' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

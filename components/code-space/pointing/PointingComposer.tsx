@@ -43,6 +43,18 @@ export function usePointingDraft(sessionId: string | undefined) {
   }
   useEffect(() => savePointed(key, items), [key, items]);
 
+  // A reload of this page leaves the picker running with nobody to take its picks: it is ended here. Leaving the composer ends it too.
+  const pointingNow = useRef(false);
+  useEffect(() => { pointingNow.current = pointing; }, [pointing]);
+  useEffect(() => {
+    void post<{ active?: boolean }>({ do: 'take', cursor: 0 }).then((taken) => {
+      if (taken.active) void post({ do: 'stop' }).catch(() => undefined);
+    }).catch(() => undefined);
+    return () => {
+      if (pointingNow.current) void post({ do: 'stop' }).catch(() => undefined);
+    };
+  }, []);
+
   useEffect(() => {
     if (!pointing) return;
     const timer = setInterval(() => {
