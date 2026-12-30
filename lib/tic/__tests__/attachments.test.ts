@@ -13,7 +13,7 @@ const b64 = (text: string | Buffer) => Buffer.from(text).toString('base64');
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
 const noPicture = async () => null;
 const seesPicture = async () => 'A red box with the word OPEN.';
-const REFUSED = /Only pictures \(PNG, JPEG, WebP or GIF\), text, Markdown, CSV, JSON, log and PDF files can be attached/;
+const REFUSED = /Only pictures \(PNG, JPEG, WebP or GIF\), text, Markdown, CSV, JSON, log, PDF, Word, Excel and PowerPoint files can be attached/;
 
 beforeAll(() => {
   root = mkdtempSync(path.join(os.tmpdir(), 'tic-attach-'));

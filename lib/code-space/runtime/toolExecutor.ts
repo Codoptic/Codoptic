@@ -10,6 +10,7 @@ import { finishRequested } from './finishRequest';
 import { existsSync } from 'node:fs';
 import { lspQuery } from './tools/lspTools';
 import { ToolDeadlineError, withToolDeadline } from './toolDeadline';
+import { runMakeDocumentCode, runReadDocument } from './tools/documentTools';
 import { evaluateRules, isRuleOfferable, loadRules, ruleScope, suggestRuleFor } from './permissionRules';
 import { CODE_CORE_TOOL_NAMES, CODE_MODE_TOOL_SPECS, isLoadableTool } from './tools/specs';
 import { type ToolCall } from '@/lib/agent/providers';
@@ -235,6 +236,16 @@ const PRE_DISPATCH_GATED = new Set(['git_commit', 'exit_plan_mode', 'reverse_ope
 /** What the person declined in each run, for acts that are asked every time. */
 const declinedActs = new WeakMap<CodeAgentContext, Set<string>>();
 
+/**
+ * Whether a call waits for the person. A check of a document writes nothing, so it does not wait; Plan and Ask still refuse
+ * make_document through the mode rules before this is asked.
+ */
+export function needsApproval(name: string, input: unknown, permission: string): boolean {
+  if (permission !== 'approval_required') return false;
+  if (name === 'make_document' && (input as { action?: unknown } | null)?.action === 'check') return false;
+  return true;
+}
+
 export class ToolExecutor implements ToolHost {
   constructor(
     registry: ToolRegistry = createDefaultToolRegistry(),
@@ -397,6 +408,10 @@ export class ToolExecutor implements ToolHost {
       switch (call.name) {
         case 'read_file':
           return await readFile(this, call, ctx);
+        case 'read_document':
+          return await runReadDocument(call, ctx);
+        case 'make_document':
+          return await runMakeDocumentCode(call, ctx);
         case 'list_files':
           return await listFiles(this, call, ctx);
         case 'glob':
@@ -668,7 +683,7 @@ export class ToolExecutor implements ToolHost {
               };
             // Only a decision that asks parks the call: at full access the user already said not to ask (the same rule as every
             // other tool here). Before this, an MCP call parked at every level and waited for an answer nobody was shown.
-            if (decision.permission === 'approval_required') {
+            if (needsApproval(call.name, call.input, decision.permission)) {
               const parked = await this.parkApproval(call, ctx, call.name, decision.reason);
               if (parked) return parked;
             }
