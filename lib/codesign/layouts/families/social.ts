@@ -11,8 +11,8 @@ import { bar, body, col, defineLayout, root, withStyle, type RootOpts } from './
 
 const SOCIAL = ['square', 'upright', 'story', 'wide'] as const;
 /** A story's words stay clear of the top 14% and bottom 20%, where the app puts its own bars. */
-const STORY_TOP = Math.ceil(1920 * 0.14);
-const STORY_BOTTOM = Math.ceil(1920 * 0.2);
+export const STORY_TOP = Math.ceil(1920 * 0.14);
+export const STORY_BOTTOM = Math.ceil(1920 * 0.2);
 
 /** A social board frame. A story also keeps its bottom 20% clear, so every layout on it respects the app's bars. */
 function sroot(c: BuildCtx, children: Array<DesignElement | undefined | false | null>, o: RootOpts = {}): DesignElement {
@@ -58,6 +58,16 @@ function pill(c: BuildCtx, id: string, text: DesignElement | undefined, bg = 'ac
   }, [{ ...text, style: { ...text.style, color: colour(fg) } }]);
 }
 
+/** The call to action on a solid board: a paper pill of ink words. Absent when the board has no call to action. */
+function ctaPill(c: BuildCtx, role: 'heading' | 'lead' = 'heading'): DesignElement | undefined {
+  return pill(c, 'cta-button', c.text('cta', role, { colour: colour('ink') }), 'paper', 'ink');
+}
+
+/** Narrows a list of optional elements to the ones drawn. */
+function isElement(e: DesignElement | undefined): e is DesignElement {
+  return e !== undefined;
+}
+
 /** A row of three small discs for a carousel: the step in the series is filled, the others are a track. */
 function progress(c: BuildCtx): DesignElement | undefined {
   const m = /(\d+)\s+of\s+(\d+)/i.exec(String(c.content.step ?? ''));
@@ -87,8 +97,10 @@ export const SOCIAL_LAYOUTS: Layout[] = [
       // Without a picture the board is a full colour ground: the title is set as large as the width allows, in at most three lines.
       const solid = !picture;
       const title = String(c.content.title ?? '');
-      const textW = k === 'wide' && !solid ? c.size.w * 0.6 - c.size.margin * 1.6 : c.size.w - c.size.margin * 2;
-      const maxH = k === 'wide' ? c.size.h - c.size.margin * 2 : c.size.h * (solid ? 0.5 : 0.26);
+      // A solid wide board gives its right third to the call-to-action block, so its words get the left seven tenths.
+      const textW = k === 'wide' ? (solid ? c.size.w * 0.7 - c.size.margin * 1.6 : c.size.w * 0.6 - c.size.margin * 1.6) : c.size.w - c.size.margin * 2;
+      // A wide board keeps room under its title for a kicker, a lead of up to three lines and a call to action.
+      const maxH = k === 'wide' ? c.size.h - c.size.margin * 2 - 260 : c.size.h * (solid ? 0.5 : 0.26);
       const titleSize = fitLines(title, k === 'wide' && solid ? textW * 0.94 : textW, maxH, k === 'wide' || (k === 'story' && solid) ? (k === 'story' ? 200 : 150) : c.scale.hero.size, 3, 1.05);
       const onSolid = solid ? { colour: colour('on-accent') } : {};
       const kicker = c.text('kicker', 'label', { colour: colour(solid ? 'on-accent' : 'accent') });
@@ -96,6 +108,12 @@ export const SOCIAL_LAYOUTS: Layout[] = [
       const lead = c.text('lead', 'lead', { colour: colour(solid ? 'on-accent' : 'muted') });
       const cta = pill(c, 'cta-button', c.text('cta', 'heading', { colour: colour(solid ? 'ink' : 'on-accent') }), solid ? 'paper' : 'accent', solid ? 'ink' : 'on-accent');
       const words_ = [kicker, titleEl, lead, cta];
+      if (solid && k === 'square') {
+        // A colour ground with one strong element: a night-ink block across the foot that carries the call to action.
+        const rule = bar('title-rule', px(c.size.gutter * 3.5), c.theme.weight.heavy * 2, 'on-accent');
+        const block = group('cta-block', { ...row(c.size.gutter, { 'align-items': 'center', 'justify-content': 'center' }), background: colour('ink'), height: px(Math.round(c.size.h * 0.26)), 'flex-shrink': '0', margin: `0 ${px(-c.size.margin)} ${px(-c.size.margin)}` }, [disc('cta-disc', Math.round(c.size.h * 0.12), 'paper'), ctaPill(c)].filter(isElement));
+        return sroot(c, [kicker, body('words', [rule, titleEl, lead], { 'justify-content': 'center', gap: px(32) }), block], { paper: 'accent', ink: 'on-accent', justify: 'space-between', gap: c.size.gutter });
+      }
       if (solid && k !== 'wide') {
         // A colour ground: the kicker sits at the top and the title group at the optical centre. A short rule under the title
         // is the group's anchor, and a story's call to action sits at the foot of its safe area.
@@ -103,9 +121,14 @@ export const SOCIAL_LAYOUTS: Layout[] = [
         if (k === 'story') return sroot(c, [kicker, body('words', [rule, titleEl, lead], { 'justify-content': 'center', gap: px(32) }), cta], { paper: 'accent', ink: 'on-accent', justify: 'space-between', gap: c.size.gutter });
         return sroot(c, [kicker, body('words', [rule, titleEl, lead, cta], { 'justify-content': 'center', gap: px(32) })], { paper: 'accent', ink: 'on-accent', justify: 'space-between', gap: c.size.gutter });
       }
+      if (solid && k === 'wide') {
+        // One strong element: a night-ink block at the right that carries the call to action.
+        const block = group('cta-block', { ...stack(c.size.gutter, { 'align-items': 'center', 'justify-content': 'center' }), background: colour('ink'), flex: '0 0 30%', 'min-width': '0', 'min-height': '0' }, [disc('cta-disc', Math.round(c.size.h * 0.4), 'paper'), ctaPill(c, 'lead')].filter(isElement));
+        return sroot(c, [col('words', [kicker, titleEl, lead], 18, { flex: '1 1 0', 'justify-content': 'center', 'min-width': '0', padding: `0 ${px(c.size.margin * 0.6)} 0 ${px(c.size.margin)}` }), block], { direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0, pad: [0, 0], paper: 'accent', ink: 'on-accent' });
+      }
       if (k === 'wide') {
         return sroot(c, [
-          col('words', words_, 18, { flex: '1 1 0', 'justify-content': 'center', 'min-width': '0', padding: `0 ${px(c.size.margin * 0.6)} 0 ${px(c.size.margin)}` }),
+          col('words', words_, 18, { flex: '1 1 0', 'justify-content': 'center', 'min-width': '0', padding: `${px(c.size.margin)} ${px(c.size.margin * 0.6)} ${px(c.size.margin)} ${px(c.size.margin)}` }),
           picture ? group('visual', { flex: '0 0 40%', display: 'flex', 'min-height': '0' }, [picture]) : undefined,
         ], { direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0, pad: [0, 0], ...(solid ? { paper: 'accent', ink: 'on-accent' } : {}) });
       }
@@ -150,22 +173,20 @@ export const SOCIAL_LAYOUTS: Layout[] = [
       const q = String(c.content.quote ?? '');
       const inner = c.size.w - c.size.margin * 2;
       const vert = k === 'story' ? c.size.h - STORY_TOP - STORY_BOTTOM : c.size.h - 2 * c.size.margin;
-      // The quote takes most of the height it has, so a short one is set large rather than left small at the top.
-      const qsize = fitSize(q, inner, vert * 0.72, k === 'story' ? 200 : 160, 1.3);
+      // A large quotation mark gives every portrait board a mark that means something, and a short quote is set large to fill the width.
+      // The quote gets what the mark, the speaker and the spacing leave of the height.
+      // A display role's box is its line plus 0.32 em of padding, so the mark's box is 1.22 em tall, and the quote's lines take 1.42 em each.
+      const markSize = k === 'story' ? c.size.w * 0.3 : c.size.w * 0.22;
+      const markBox = markSize * 1.22;
+      const padBelow = k === 'story' ? c.size.h * 0.12 : c.size.h * 0.04;
+      const qsize = fitSize(q, inner, vert - markBox - padBelow - 180, k === 'story' ? 200 : 240, 1.42);
       // The quote and its speaker sit as one group at the optical centre: a little above the middle, so the eye lands on it.
-      // A story is tall: a large quotation mark at its top gives the space above the quote a mark that means something.
-      const mark = k === 'story' ? words('quote-mark', 'hero', '\u201c', c.theme, c.scale, 0, { colour: colour('accent'), extra: { 'font-size': px(c.size.w * 0.42), 'line-height': '0.9' } }) : undefined;
-      if (mark) {
-        return sroot(c, [
-          mark,
-          // The quote is lifted by the mark's height, so the quote itself stays at the optical centre.
-          body('words', [c.text('quote', 'quote', { extra: { 'font-size': px(qsize), 'line-height': '1.1' } }), by], { 'justify-content': 'center', gap: px(c.size.gutter * 1.5), 'padding-bottom': px(c.size.h * 0.12) }),
-        ], { justify: 'flex-start' });
-      }
+      const mark = words('quote-mark', 'hero', '\u201c', c.theme, c.scale, 0, { colour: colour('accent'), extra: { 'font-size': px(markSize), 'line-height': '0.9' } });
       return sroot(c, [
-        body('words', [c.text('quote', 'quote', { extra: { 'font-size': px(qsize), 'line-height': '1.1' } }), by], {
-          'justify-content': 'center', gap: px(c.size.gutter * 1.5), 'padding-bottom': px(c.size.h * 0.06),
-        }),
+        mark,
+        // The quote is lifted by the mark's height, so the quote itself stays at the optical centre.
+        // A portrait or square quote keeps its speaker at the foot of the board; a story centres both under its mark.
+        body('words', [c.text('quote', 'quote', { extra: { 'font-size': px(qsize), 'line-height': '1.1' } }), by], { 'justify-content': k === 'story' ? 'center' : 'space-between', gap: px(c.size.gutter * 1.5), 'padding-bottom': px(padBelow) }),
       ], { justify: 'flex-start' });
     },
   }),
