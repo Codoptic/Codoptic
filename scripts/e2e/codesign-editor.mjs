@@ -186,12 +186,14 @@ if (handle) {
 
 // The side panel: open it, run the checks, import a small CSS sheet and see what it found.
 await page.getByRole('button', { name: 'Show the panel' }).click();
-await page.getByRole('tab', { name: 'Checks' }).click();
+await page.getByRole('button', { name: 'More panels' }).click();
+await page.getByRole('menuitem', { name: 'Checks' }).click();
 await page.getByRole('button', { name: 'Check design' }).click();
 await page.waitForTimeout(800);
 const checksText = await page.getByRole('status').first().textContent();
 check('checks: the panel runs the checks and says what it found', /fault|No faults|advice/.test(checksText ?? ''), checksText ?? '');
-await page.getByRole('tab', { name: 'Import' }).click();
+await page.getByRole('button', { name: 'More panels' }).click();
+await page.getByRole('menuitem', { name: 'Import' }).click();
 await page.getByLabel('Paste the design system text').fill(':root { --brand: #1d4ed8; --gap: 12px; }');
 await page.waitForTimeout(400);
 check('import: CSS is read and its colours listed before applying', (await page.getByText(/Found \d+ value/).count()) === 1);
@@ -532,6 +534,270 @@ for (const [label, keys, want] of [['snap: an element snaps to the board centre'
 }
 await page.screenshot({ path: join(shots, 'move-1440-dark.png') });
 
+// Floating bar: it floats over the selection, never moves the canvas, and runs its changes through the same change path.
+const barId = await page.evaluate(async () => {
+  const made = await (await fetch('/api/codesign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'screen', title: 'E2E bar' }) })).json();
+  const d = made.design;
+  const ops = [['a', 20, 20], ['b', 140, 60], ['c', 40, 140]].map(([cid, x, y]) => ({
+    op: 'insert', board: d.boards[0].id, at: { parent: 'root' },
+    element: { id: cid, tag: 'div', style: { transform: `translate(${x}px, ${y}px)`, width: '60px', height: '40px', 'background-color': 'rgb(190, 220, 255)' }, children: [] },
+  }));
+  const r = await fetch(`/api/codesign/${d.id}/change`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ base: d.revision, by: 'person', ops, requestId: 'seed-bar' }) });
+  return r.ok ? d.id : null;
+});
+const barDesign = () => page.evaluate(async (d) => (await (await fetch(`/api/codesign/${d}`)).json()).design, barId);
+const rootIds = (d) => d.boards[0].root.children.map((c) => c.id);
+await page.goto(`${base}/codesign/${barId}`, { waitUntil: 'domcontentloaded', timeout: 300000 });
+await page.waitForSelector('[data-board]', { timeout: 300000 });
+await frame().locator('[data-cid="c"]').waitFor({ timeout: 120000 });
+await page.waitForTimeout(1500);
+const clickEl = async (cid, shift = false) => {
+  const b = await box(cid);
+  if (shift) await page.keyboard.down('Shift');
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  if (shift) await page.keyboard.up('Shift');
+  await page.waitForTimeout(900);
+};
+const canvasBox = () => page.locator('[data-testid="canvas"]').boundingBox();
+
+const canvasBefore = await canvasBox();
+await clickEl('a');
+await page.waitForSelector('[data-selection-bar]', { timeout: 60000 });
+const canvasAfter = await canvasBox();
+check('bar: showing the floating bar does not move the canvas', Math.abs(canvasAfter.y - canvasBefore.y) < 1 && Math.abs(canvasAfter.height - canvasBefore.height) < 1, `top ${canvasBefore.y} to ${canvasAfter.y}`);
+{
+  const bar = await page.locator('[data-selection-bar]').boundingBox();
+  const sel = await page.locator('[data-element="a"]').boundingBox();
+  const vw = page.viewportSize().width;
+  const above = bar.y + bar.height <= sel.y + 1;
+  const below = bar.y >= sel.y + sel.height - 1;
+  // Close to the selection (within 24 px) and centred on it, not parked in a corner.
+  const gap = above ? sel.y - (bar.y + bar.height) : bar.y - (sel.y + sel.height);
+  const centred = Math.abs(bar.x + bar.width / 2 - (sel.x + sel.width / 2)) <= 40;
+  check('bar: sits just above or below the selection, centred on it, inside the window', (above || below) && gap <= 24 && centred && bar.x >= 0 && bar.x + bar.width <= vw, `bar ${Math.round(bar.x)},${Math.round(bar.y)} ${Math.round(bar.width)}x${Math.round(bar.height)}, gap ${Math.round(gap)}`);
+}
+// Align: two elements, then the left-edge button; the second moves to the first's left edge.
+await clickEl('b', true);
+await page.locator('[data-selection-bar]').getByLabel('Align left edges').click();
+await page.waitForTimeout(3000);
+{
+  const b = (await barDesign()).boards[0].root.children.find((c) => c.id === 'b');
+  check('align: Align left moves the second element to the first element’s left edge', (b?.style?.transform ?? '').startsWith('translate(20px'), b?.style?.transform ?? '');
+}
+// Group: Cmd+G wraps the two in one group; one Undo takes it back.
+await page.keyboard.press('Control+g');
+await page.waitForTimeout(3000);
+{
+  const d = await barDesign();
+  const group = d.boards[0].root.children.find((c) => c.children?.length === 2 && c.children.every((k) => ['a', 'b'].includes(k.id)));
+  check('group: Cmd+G wraps the two elements in one group', Boolean(group) && rootIds(d).length === 2, rootIds(d).join(','));
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(3000);
+  check('group: one Undo puts them back in the board’s order', rootIds(await barDesign()).join(',') === 'a,b,c', rootIds(await barDesign()).join(','));
+}
+// Bring forward: a moves past b.
+await page.keyboard.press('Escape');
+await clickEl('a');
+await page.keyboard.press('Control+]');
+await page.waitForTimeout(3000);
+check('order: Cmd+] brings the element forward one place', rootIds(await barDesign()).join(',') === 'b,a,c', rootIds(await barDesign()).join(','));
+await page.keyboard.press('Control+z');
+await page.waitForTimeout(3000);
+// Lock: Shift+Cmd+L locks the element and a locked element cannot be moved.
+await page.keyboard.press('Control+Shift+L');
+await page.waitForTimeout(3000);
+check('lock: Shift+Cmd+L locks the selected element', (await barDesign()).boards[0].root.children.find((c) => c.id === 'a')?.locked === true);
+await page.keyboard.press('Control+Shift+L');
+await page.waitForTimeout(3000);
+check('lock: Shift+Cmd+L again unlocks it', !(await barDesign()).boards[0].root.children.find((c) => c.id === 'a')?.locked);
+// The bar is not drawn while a drag runs, and comes back when it ends.
+{
+  const b = await box('c');
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  await page.waitForTimeout(900);
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2 + 30, b.y + b.height / 2 + 10, { steps: 5 });
+  const during = await page.locator('[data-selection-bar]').count();
+  await page.mouse.up();
+  await page.waitForTimeout(1500);
+  check('bar: hidden while an element is dragged, back when the drag ends', during === 0 && (await page.locator('[data-selection-bar]').count()) === 1, `during ${during}`);
+}
+
+// Insert: T, R, O and L add an element at the middle of the view, selected; text opens for typing at once.
+const insId = await page.evaluate(async () => {
+  const made = await (await fetch('/api/codesign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'screen', title: 'E2E insert' }) })).json();
+  return made.design.id;
+});
+const insDesign = () => page.evaluate(async (d) => (await (await fetch(`/api/codesign/${d}`)).json()).design, insId);
+const insRoot = async () => (await insDesign()).boards[0].root;
+await page.goto(`${base}/codesign/${insId}`, { waitUntil: 'domcontentloaded', timeout: 300000 });
+await page.waitForSelector('[data-board]', { timeout: 300000 });
+await page.waitForTimeout(2000);
+await page.locator('[data-testid="canvas"]').click({ position: { x: 20, y: 20 } });
+await page.keyboard.press('t');
+await page.getByLabel('Words of the selected element').waitFor({ timeout: 60000 });
+await page.getByLabel('Words of the selected element').fill('Hello insert');
+await page.keyboard.press('Enter');
+await page.waitForTimeout(3000);
+{
+  const kids = (await insRoot()).children;
+  check('insert: T adds a text element that opens for typing, and the words are kept', kids.length === 1 && kids[0].tag === 'p' && kids[0].children?.[0]?.text === 'Hello insert', JSON.stringify(kids.map((k) => k.tag)));
+}
+await page.keyboard.press('r');
+await page.waitForTimeout(2500);
+{
+  const kids = (await insRoot()).children;
+  const rect = kids[1];
+  const outline = await page.locator('[data-element]').first().boundingBox().catch(() => null);
+  const canvas = await page.locator('[data-testid="canvas"]').boundingBox();
+  const inside = outline && outline.x >= canvas.x && outline.y >= canvas.y && outline.x + outline.width <= canvas.x + canvas.width && outline.y + outline.height <= canvas.y + canvas.height;
+  check('insert: R adds a rectangle in the accent colour, selected, inside the window', kids.length === 2 && rect?.style?.['background-color'] === 'var(--colour-accent)' && Boolean(inside), `${kids.length} elements, selected box ${outline ? Math.round(outline.width) + 'x' + Math.round(outline.height) : 'none'}`);
+}
+await page.getByLabel('Add a circle').click();
+await page.waitForTimeout(2500);
+{
+  const kids = (await insRoot()).children;
+  check('insert: the circle button adds a round element', kids.length === 3 && kids[2].style?.['border-radius'] === '50%', kids[2]?.style?.['border-radius'] ?? 'none');
+}
+await page.keyboard.press('Control+z');
+await page.waitForTimeout(3000);
+check('insert: one Undo takes back the last insert', (await insRoot()).children.length === 2);
+
+// Boards: add one to the right, jump between boards with Option and the arrows, rename one with Enter.
+const boardsId = await page.evaluate(async () => {
+  const made = await (await fetch('/api/codesign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'screen', title: 'E2E boards' }) })).json();
+  return made.design.id;
+});
+const boardsDesign = () => page.evaluate(async (d) => (await (await fetch(`/api/codesign/${d}`)).json()).design, boardsId);
+await page.goto(`${base}/codesign/${boardsId}`, { waitUntil: 'domcontentloaded', timeout: 300000 });
+await page.waitForSelector('[data-board]', { timeout: 300000 });
+await page.waitForTimeout(1500);
+await page.getByLabel('Add a board').click();
+await page.waitForTimeout(3000);
+{
+  const d = await boardsDesign();
+  const [first, second] = d.boards;
+  check('boards: Add a board puts a second board to the right of the first, the same size', d.boards.length === 2 && second.x >= first.x + first.w && second.w === first.w && second.h === first.h, `${second?.name} at ${second?.x}`);
+}
+const pressed = async (name) => (await page.getByRole('button', { name: `Board ${name}` }).getAttribute('aria-pressed')) === 'true';
+await page.keyboard.press('Alt+ArrowLeft');
+await page.waitForTimeout(600);
+check('boards: Option+Left selects the board before', (await pressed('Screen 1')) && !(await pressed('Screen 2')));
+await page.keyboard.press('Alt+ArrowRight');
+await page.waitForTimeout(600);
+check('boards: Option+Right selects the next board', await pressed('Screen 2'));
+await page.keyboard.press('Enter');
+await page.getByLabel('Board name').waitFor({ timeout: 30000 });
+await page.getByLabel('Board name').fill('Checkout');
+await page.keyboard.press('Enter');
+await page.waitForTimeout(3000);
+check('boards: Enter opens the name, and Enter saves the new name', (await boardsDesign()).boards[1]?.name === 'Checkout');
+
+// Help and speech: ? opens the list of keys, Escape closes it; each change is said in words in the live line.
+await page.locator('[data-testid="canvas"]').click({ position: { x: 30, y: 30 } });
+await page.keyboard.press('?');
+await page.getByRole('dialog').waitFor({ timeout: 30000 });
+{
+  const text = await page.getByRole('dialog').innerText();
+  check('help: ? opens the list of keys with the arrange and insert keys', /Group the selected elements/.test(text) && /Add text/.test(text), `${text.length} characters`);
+}
+await page.keyboard.press('Escape');
+await page.waitForTimeout(800);
+check('help: Escape closes the list of keys', (await page.getByRole('dialog').count()) === 0);
+await page.keyboard.press('r');
+await page.waitForTimeout(2500);
+{
+  const said = await page.locator('[aria-live="polite"]').evaluateAll((nodes) => nodes.map((n) => n.textContent).join(' | '));
+  check('speech: a change is said in words in the live line', /Added rectangle/.test(said), said);
+}
+
+// Text in place: the caret goes where the double-click was; a paste keeps the words only; Escape keeps the change in one Undo step.
+{
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('t');
+  const seed = page.getByLabel('Words of the selected element');
+  await seed.waitFor({ timeout: 60000 });
+  await seed.fill('Hello design');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(2500);
+  const words = async () => (await frame().locator('body').innerText()).replace(/\s+/g, ' ');
+  const t = await page.locator('[data-element]').first().boundingBox();
+  await page.mouse.dblclick(t.x + 8, t.y + t.height / 2);
+  const field = page.getByLabel('Words of the selected element');
+  await field.waitFor({ timeout: 60000 });
+  await page.waitForTimeout(600);
+  const caret = await field.evaluate((ta) => ({ start: ta.selectionStart, end: ta.selectionEnd, len: ta.value.length }));
+  check('caret: a double-click at the start of the words puts the caret there, not at the end', caret.start === caret.end && caret.start <= 2 && caret.len === 12, JSON.stringify(caret));
+  await field.evaluate((ta) => {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', 'Pa\u200bste\tthis');
+    ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  const pasted = await field.inputValue();
+  check('paste: keeps the words and drops the hidden character and the tab', pasted.includes('Paste this') && !pasted.includes('\u200b') && !pasted.includes('\t'), JSON.stringify(pasted));
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(3000);
+  check('escape: Escape keeps the change', (await words()).includes('Paste this'), await words());
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(3000);
+  const back = await words();
+  check('escape: one Undo takes the whole change back', back.includes('Hello design') && !back.includes('Paste this'), back);
+}
+
+// Deck: five slides open on the first, large, with the next peeking in; a phone opens fitted to the width; the view is kept.
+const deckId = await page.evaluate(async () => {
+  const made = await (await fetch('/api/codesign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'slide', title: 'E2E deck' }) })).json();
+  const d = made.design;
+  const first = d.boards[0];
+  const ops = [1, 2, 3, 4].map((i) => ({ op: 'board.add', board: { id: `slide-${i}`, name: `Slide ${i + 1}`, page: first.page, kind: 'slide', x: i * (first.w + 48), y: 0, w: first.w, h: first.h, root: { id: `root-${i}`, tag: 'div', style: { ...first.root.style }, children: [] } } }));
+  await fetch(`/api/codesign/${d.id}/change`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ base: d.revision, by: 'person', ops, requestId: 'deck-seed' }) });
+  return d.id;
+});
+await page.goto(`${base}/codesign/${deckId}`, { waitUntil: 'domcontentloaded', timeout: 300000 });
+await page.waitForSelector('[data-board]', { timeout: 300000 });
+await page.waitForTimeout(2000);
+{
+  const canvas = await page.locator('[data-testid="canvas"]').boundingBox();
+  const firstBoard = await page.locator('[data-board]').first().boundingBox();
+  const boards = await page.locator('[data-board]').all();
+  const second = boards.length > 1 ? await boards[1].boundingBox() : null;
+  check('deck: opens on the first slide large, with the next one showing at the edge', firstBoard.width >= canvas.width * 0.6 && second !== null && second.x < canvas.x + canvas.width, `first ${Math.round(firstBoard.width)}px, canvas ${Math.round(canvas.width)}px`);
+  const bg = await page.locator('[data-testid="canvas"]').evaluate((n) => getComputedStyle(n).backgroundColor);
+  check('canvas: the ground is a grey of its own in the theme, not the page white', bg !== 'rgb(255, 255, 255)', bg);
+}
+const zoomText = () => page.getByText(/^\d+%$/).first().innerText();
+await page.keyboard.press('-');
+await page.waitForTimeout(800);
+const zoomed = await zoomText();
+await page.reload({ waitUntil: 'domcontentloaded', timeout: 300000 });
+await page.waitForSelector('[data-board]', { timeout: 300000 });
+await page.waitForTimeout(2000);
+check('view: the last view is kept when the design is opened again', (await zoomText()) === zoomed, `${zoomed} then ${await zoomText()}`);
+await page.getByLabel('Arrange the boards in rows').click();
+await page.waitForTimeout(3000);
+{
+  const d = await page.evaluate(async (d) => (await (await fetch(`/api/codesign/${d}`)).json()).design, deckId);
+  const rows = new Set(d.boards.map((b) => b.y)).size;
+  check('deck: Arrange in rows wraps five slides into two rows of four and one', rows === 2, `${rows} rows`);
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(2500);
+}
+const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: 'light' });
+await phone.goto(`${base}/codesign/${deckId}`, { waitUntil: 'domcontentloaded', timeout: 300000 });
+await phone.waitForSelector('[data-board]', { timeout: 300000 });
+await phone.waitForTimeout(2500);
+{
+  const pb = await phone.locator('[data-board]').first().boundingBox();
+  const hasNav = (await phone.getByLabel('Boards', { exact: true }).count()) === 1;
+  check('phone: opens on the first slide fitted to the width, with the board strip', Math.abs(pb.width - (390 - 32)) <= 3 && hasNav, `width ${Math.round(pb.width)}`);
+  await phone.getByLabel('Next board').click();
+  await phone.waitForTimeout(1500);
+  const text = await phone.getByLabel('Boards', { exact: true }).innerText();
+  check('phone: Next board moves to the second slide', /Slide 2|2 of 5/.test(text), text.replace(/\s+/g, ' '));
+}
+await phone.close();
+
 // Pictures at three widths, both themes.
 for (const [w, h] of [[1440, 900], [1024, 768], [390, 844]]) {
   for (const scheme of ['light', 'dark']) {
@@ -542,6 +808,55 @@ for (const [w, h] of [[1440, 900], [1024, 768], [390, 844]]) {
     await p.screenshot({ path: join(shots, `editor-${w}-${scheme}.png`) });
     await p.close();
   }
+}
+
+// Speed: a board of 300 elements, one dragged with Meta held; the frame interval during the drag is written down.
+{
+  const speedPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await speedPage.goto(`${base}/codesign`, { waitUntil: 'domcontentloaded', timeout: 300000 });
+  await speedPage.waitForSelector('h1:has-text("Design")', { timeout: 300000 });
+  const speedId = await speedPage.evaluate(async () => {
+    const made = await (await fetch('/api/codesign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'screen', title: 'Speed 300' }) })).json();
+    const d = made.design;
+    const first = d.boards[0];
+    const ops = [];
+    for (let i = 0; i < 300; i++) {
+      ops.push({ op: 'insert', board: first.id, at: { parent: first.root.id }, element: { id: `n${i}`, tag: 'div', style: { position: 'absolute', left: `${(i % 20) * 60 + 20}px`, top: `${Math.floor(i / 20) * 40 + 20}px`, width: '48px', height: '28px', 'background-color': 'var(--colour-accent)' }, children: [] } });
+    }
+    await fetch(`/api/codesign/${d.id}/change`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ base: d.revision, by: 'person', ops, requestId: 'speed-300' }) });
+    return d.id;
+  });
+  await speedPage.goto(`${base}/codesign/${speedId}`, { waitUntil: 'domcontentloaded', timeout: 300000 });
+  await speedPage.waitForSelector('[data-board]', { timeout: 300000 });
+  await speedPage.waitForTimeout(3000);
+  const speedFrame = speedPage.frameLocator('iframe[title="Screen 1"]');
+  await speedFrame.locator('[data-cid="n299"]').waitFor({ timeout: 120000 });
+  const n0 = await speedFrame.locator('[data-cid="n0"]').boundingBox();
+  const sx = n0.x + n0.width / 2;
+  const sy = n0.y + n0.height / 2;
+  await speedPage.mouse.click(sx, sy);
+  await speedPage.waitForTimeout(500);
+  await speedPage.evaluate(() => {
+    window.__deltas = [];
+    let last = null;
+    window.__run = true;
+    const tick = (t) => { if (last !== null) window.__deltas.push(t - last); last = t; if (window.__run) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  });
+  await speedPage.keyboard.down('Meta');
+  await speedPage.mouse.move(sx, sy);
+  await speedPage.mouse.down();
+  for (let i = 1; i <= 90; i++) await speedPage.mouse.move(sx + i * 2, sy + i);
+  await speedPage.mouse.up();
+  await speedPage.keyboard.up('Meta');
+  await speedPage.waitForTimeout(300);
+  const frames = await speedPage.evaluate(() => { window.__run = false; return window.__deltas.slice(5, -5).sort((a, b) => a - b); });
+  const at = (p) => frames[Math.min(frames.length - 1, Math.floor(frames.length * p))];
+  const moved = await speedFrame.locator('[data-cid="n0"]').boundingBox();
+  const movedBy = Math.hypot(moved.x - n0.x, moved.y - n0.y);
+  console.log(`speed: 300 elements, ${frames.length} frames, median ${at(0.5).toFixed(1)} ms, 95th ${at(0.95).toFixed(1)} ms, worst ${frames[frames.length - 1].toFixed(1)} ms`);
+  check('speed: a 300-element board drags with frames under 16 ms (95th percentile)', frames.length > 30 && at(0.95) < 16 && movedBy > 50, `${at(0.95).toFixed(1)} ms, moved ${Math.round(movedBy)} px`);
+  await speedPage.close();
 }
 
 await browser.close();

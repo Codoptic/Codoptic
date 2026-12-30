@@ -61,8 +61,8 @@ interface Props {
   onAct: (ops: DesignOp[], label: string) => void;
   panHeld: boolean;
   onSize: (size: { w: number; h: number }) => void;
-  editing: { board: string; id: string } | null;
-  onEditing: (edit: { board: string; id: string } | null) => void;
+  editing: { board: string; id: string; caret?: number } | null;
+  onEditing: (edit: { board: string; id: string; caret?: number } | null) => void;
   /** Told when a drag starts and ends, so other people's changes wait for it. */
   onBusy: (busy: boolean) => void;
 }
@@ -334,7 +334,10 @@ export function Canvas(props: Props) {
         picked.current = { board: board.id, ids: [element.id] };
         onElSel({ board: board.id, ids: [element.id] });
         onBoardSel([], false);
-        onEditing({ board: board.id, id: element.id });
+        // The caret goes where the double-click was: the frame answers with the character under the point, else the end of the words.
+        const at = { board: board.id, id: element.id };
+        void links.current.get(board.id)?.caretAt(element.id, px, py).then((caret) => onEditing({ ...at, caret: caret ?? undefined }));
+        if (!links.current.get(board.id)) onEditing(at);
         return;
       }
       if (!element) {
@@ -581,8 +584,8 @@ export function Canvas(props: Props) {
       onPointerMove={onMove}
       onPointerUp={onUp}
       onPointerCancel={onUp}
-      className={`relative min-h-0 flex-1 touch-none overflow-hidden bg-ink-950 ${panHeld ? 'cursor-grab' : ''}`}
-      style={{ backgroundImage: 'radial-gradient(circle, var(--ink-700, #2a2f3a) 1px, transparent 1px)', backgroundSize: `${24 * view.zoom}px ${24 * view.zoom}px`, backgroundPosition: `${-view.x * view.zoom}px ${-view.y * view.zoom}px` }}
+      className={`relative min-h-0 flex-1 touch-none overflow-hidden ${panHeld ? 'cursor-grab' : ''}`}
+      style={{ backgroundColor: 'var(--canvas-bg)', backgroundImage: 'radial-gradient(circle, var(--canvas-dot) 1px, transparent 1px)', backgroundSize: `${24 * view.zoom}px ${24 * view.zoom}px`, backgroundPosition: `${-view.x * view.zoom}px ${-view.y * view.zoom}px` }}
     >
       {shown.map((board) => {
         const boardMove = live && active?.kind === 'boards' && active.ids.includes(board.id) ? live : null;
@@ -599,7 +602,7 @@ export function Canvas(props: Props) {
               srcDoc={docOf(board)}
               tabIndex={-1}
               className="pointer-events-none absolute left-0 top-0 origin-top-left border-0 bg-white"
-              style={{ width: board.w, height: board.h, transform: `scale(${view.zoom})`, boxShadow: "0 0 0 1px rgba(120, 120, 130, 0.55)" }}
+              style={{ width: board.w, height: board.h, transform: `scale(${view.zoom})`, boxShadow: 'var(--board-edge)' }}
             />
             <div
               role="button"
@@ -668,6 +671,7 @@ export function Canvas(props: Props) {
         <TextEditor
           key={`${editing.board}-${editing.id}`}
           text={textOf(editingEl)}
+          caret={editing.caret}
           at={worldToScreen(view, { x: editingBoard.x + boxes[editingBoard.id]![editing.id]!.x, y: editingBoard.y + boxes[editingBoard.id]![editing.id]!.y })}
           size={{ w: boxes[editingBoard.id]![editing.id]!.w * view.zoom, h: boxes[editingBoard.id]![editing.id]!.h * view.zoom }}
           onCommit={(text) => {
