@@ -33,7 +33,7 @@ export function describeTestPicture(avail: Availability): TestPlan {
 }
 
 /** Runs the test. A paid route needs `approved`: the cap the person saw, or null for an unknown price they accepted. */
-export async function runTestPicture(deps: RunnerDeps & { availability: Availability }, approved?: { maxUsd: number | null }): Promise<{ ok: true; job: JobRecord } | { ok: false; message: string }> {
+export async function runTestPicture(deps: RunnerDeps & { availability: Availability; monthlyPaidCapUsd?: number }, approved?: { maxUsd: number | null }): Promise<{ ok: true; job: JobRecord } | { ok: false; message: string }> {
   const plan = describeTestPicture(deps.availability);
   if (!plan.ready || !plan.route) return { ok: false, message: plan.message };
   const planned = await planImage({ prompt: TEST_PROMPT, count: 1, format: 'png', model: plan.route.model.id }, 'settings', deps);
