@@ -7,6 +7,7 @@
 //   { "pause": true, ... }                holds the answer until POST /__release
 //   { "delayMs": 500, ... }               waits before answering
 //   { "match": "text", ... }              only for a request whose messages contain the text; the first step that fits is taken
+//   { "match": ["a", "b"], ... }          a list: every text in it must be there
 // When the queue is empty the request is still answered (so a run never hangs) and counted as missed.
 // Control, on the same address: GET /__status, POST /__queue (an array of answers), POST /__release.
 // It never reaches a real provider and holds no keys. Run it as: node scripts/e2e/scripted-model.mjs --port 3247 [--script answers.json]
@@ -104,7 +105,8 @@ export function startScriptedModel({ port = 3247, host = '127.0.0.1', steps = []
         state.requests.push({ n: counter, at: Date.now(), lastUser: lastUserText(body.messages).slice(0, 200), stream });
         if (dump) appendFileSync(dump, `${JSON.stringify({ n: counter, messages: body.messages ?? [] })}\n`);
         const haystack = JSON.stringify(body.messages ?? []);
-        const at = queue.findIndex((item) => !item.match || haystack.includes(item.match));
+        const fits = (item) => !item.match || (Array.isArray(item.match) ? item.match.every((text) => haystack.includes(text)) : haystack.includes(item.match));
+        const at = queue.findIndex(fits);
         const step = at < 0 ? undefined : queue.splice(at, 1)[0];
         if (!step) {
           state.missed += 1;

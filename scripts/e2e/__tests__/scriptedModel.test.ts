@@ -76,6 +76,14 @@ describe('scripted model', () => {
     expect(beta.choices[0].message.content).toBe('for beta');
   });
 
+  it('a match list takes a request only when every text in it is there', async () => {
+    model = await startScriptedModel({ port: 0, steps: [{ match: ['helper', 'alpha'], text: 'helper alpha' }, { match: 'alpha', text: 'plain alpha' }] });
+    const plain = await (await chat(model.url, { messages: [{ role: 'user', content: 'alpha only' }] })).json();
+    expect(plain.choices[0].message.content).toBe('plain alpha');
+    const helper = await (await chat(model.url, { messages: [{ role: 'system', content: 'helper' }, { role: 'user', content: 'alpha' }] })).json();
+    expect(helper.choices[0].message.content).toBe('helper alpha');
+  });
+
   it('with a dump file, writes each request as one JSON line, so a failing check can be read back', async () => {
     const { mkdtempSync, readFileSync } = await import('node:fs');
     const os = await import('node:os');
