@@ -336,19 +336,23 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     return combineBranches(options.projectRoot, run.runId, sources);
   };
 
-  /** Runs a step's command check (or the workflow's final check) in a copy of `ref`, and reads the result. */
-  const checkStep = async (label: string, ref: string | undefined, command: string): Promise<CheckVerdict> => {
-    if (!options.projectRoot) return { ok: false, reason: `Failed: the check \`${command}\` needs a project folder to run in`, command: undefined };
+  /** Runs a step's command checks (or the workflow's final checks), in order, in one copy of `ref`, and reads the result. */
+  const checkStep = async (label: string, ref: string | undefined, commands: string[]): Promise<CheckVerdict> => {
+    const first = commands[0] ?? '';
+    if (!options.projectRoot) return { ok: false, reason: `Failed: the check \`${first}\` needs a project folder to run in`, command: first };
     const copy = checks.copy(options.projectRoot, ref, label);
-    if (!copy.ok) return { ok: false, reason: `Failed: the check \`${command}\` could not start: ${copy.reason}` };
+    if (!copy.ok) return { ok: false, reason: `Failed: the check \`${first}\` could not start: ${copy.reason}`, command: first };
     try {
-      const outcome: CommandCheckOutcome = await checks.run({ root: options.projectRoot, dir: copy.dir, command, approved: options.approved ?? [], ...(signal ? { signal } : {}) });
-      if (outcome.status === 'passed') return { ok: true };
-      if (outcome.status === 'needs_approval') return { ok: false, reason: `waiting for your OK to run \`${outcome.command}\``, command: outcome.command, approval: { command: outcome.command, key: outcome.key } };
-      if (outcome.status === 'stopped') return { ok: false, reason: `Failed: \`${outcome.command}\` was stopped`, command: outcome.command };
-      if (outcome.status === 'timed_out') return { ok: false, reason: `Failed: \`${outcome.command}\` ran longer than its time limit`, command: outcome.command };
-      if (outcome.reason === 'no tests found') return { ok: false, reason: `Failed: no tests found by \`${outcome.command}\``, command: outcome.command, lines: outcome.lines };
-      return { ok: false, reason: `Failed: \`${outcome.command}\` fails`, command: outcome.command, lines: outcome.lines };
+      for (const command of commands) {
+        const outcome: CommandCheckOutcome = await checks.run({ root: options.projectRoot, dir: copy.dir, command, approved: options.approved ?? [], ...(signal ? { signal } : {}) });
+        if (outcome.status === 'passed') continue;
+        if (outcome.status === 'needs_approval') return { ok: false, reason: `waiting for your OK to run \`${outcome.command}\``, command: outcome.command, approval: { command: outcome.command, key: outcome.key } };
+        if (outcome.status === 'stopped') return { ok: false, reason: `Failed: \`${outcome.command}\` was stopped`, command: outcome.command };
+        if (outcome.status === 'timed_out') return { ok: false, reason: `Failed: \`${outcome.command}\` ran longer than its time limit`, command: outcome.command };
+        if (outcome.reason === 'no tests found') return { ok: false, reason: `Failed: no tests found by \`${outcome.command}\``, command: outcome.command, lines: outcome.lines };
+        return { ok: false, reason: outcome.reason ? `Failed: \`${outcome.command}\`: ${outcome.reason}` : `Failed: \`${outcome.command}\` fails`, command: outcome.command, lines: outcome.lines };
+      }
+      return { ok: true };
     } finally {
       copy.release();
     }
@@ -360,10 +364,10 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
 
   /** The workflow's final check, run on the branches of every writing step combined, before anything goes into the project. */
   const finalCheckOf = (works: Array<{ node: string; branch: string; changedFiles: string[] }>): Promise<CheckVerdict> | CheckVerdict => {
-    const command = workflow.finalCheck!;
+    const commands = workflow.finalChecks ?? [];
     const start = checks.combine(options.projectRoot!, runId, works.map((work) => ({ step: work.node, branch: work.branch, changedFiles: work.changedFiles })));
     if (!start.ok) return { ok: false, reason: start.reason };
-    return checkStep('final-check', start.ref, command).finally(() => start.release());
+    return checkStep('final-check', start.ref, commands).finally(() => start.release());
   };
 
   const attemptStep = async (node: Node, prompt: string): Promise<Attempt> => {
@@ -403,8 +407,9 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       list = parsed;
     } else if (!text.trim()) return { ok: false, reason: 'Failed: the helper returned no result' };
     if (node.step.check.kind === 'command') {
-      const command = node.step.check.command;
-      const verdict = await checkStep(node.name, reply.branch ?? base, command);
+      const commands = node.step.check.commands;
+      const verdict = await checkStep(node.name, reply.branch ?? base, commands);
+      const command = verdict.ok ? '' : verdict.command ?? commands[0] ?? '';
       if (!verdict.ok) {
         const failure: Attempt = { ok: false, reason: verdict.reason, branch: reply.branch, command: verdict.command ?? command, ...(verdict.lines ? { lines: verdict.lines } : {}), ...(verdict.approval ? { approval: verdict.approval } : {}) };
         // One repair try, from the same copy, for a step that can change files. A step that is waiting for approval, or stopped, does not get one.
@@ -436,8 +441,8 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     const branch = reply.branch!;
     const kept = `Its edits are kept on branch ${branch}, so the step can be run again from there.`;
     if (node.step.check.kind === 'command') {
-      const verdict = await checkStep(node.name, branch, node.step.check.command);
-      if (!verdict.ok) return { ok: false, reason: `Stopped early, and ${verdict.reason.replace(/^Failed: /, '')}. ${kept}`, stalled: true, branch, command: node.step.check.command, ...(verdict.lines ? { lines: verdict.lines } : {}) };
+      const verdict = await checkStep(node.name, branch, node.step.check.commands);
+      if (!verdict.ok) return { ok: false, reason: `Stopped early, and ${verdict.reason.replace(/^Failed: /, '')}. ${kept}`, stalled: true, branch, command: verdict.command, ...(verdict.lines ? { lines: verdict.lines } : {}) };
       return { ok: true, result: reply.summary ?? '', branch, ...(reply.changedFiles ? { changedFiles: reply.changedFiles } : {}), endedEarly: true };
     }
     if (node.step.check.kind !== 'review') return { ok: false, reason: `Stopped early, and the step has no check to confirm its work. ${kept}`, stalled: true, branch };
@@ -579,7 +584,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
   let merge: MergeEnd | undefined;
   if (options.projectRoot && works.length && (status === 'done' || status === 'failed')) {
     // The final check runs on the combined result first. When it fails, or waits for approval, nothing goes into the project.
-    const verdict = workflow.finalCheck ? await finalCheckOf(works) : { ok: true as const };
+    const verdict = workflow.finalChecks?.length ? await finalCheckOf(works) : { ok: true as const };
     if (!verdict.ok) {
       const why = verdict.approval ? `the final check waits for your OK to run ${verdict.approval.command}` : `the final check did not pass: ${verdict.reason}`;
       merge = { merged: [], files: [], held: works.map((work) => ({ node: work.node, branch: work.branch, reason: `${why}, so nothing was merged` })) };

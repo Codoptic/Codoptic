@@ -20,7 +20,7 @@ export interface StepMeta {
   each?: string;
   mode: 'read' | 'write';
   files?: string[];
-  check: { kind: 'text' } | { kind: 'list' } | { kind: 'review'; what: string } | { kind: 'command'; command: string };
+  check: { kind: 'text' } | { kind: 'list' } | { kind: 'review'; what: string } | { kind: 'command'; commands: string[] };
   does: string;
   inputs: string[];
 }

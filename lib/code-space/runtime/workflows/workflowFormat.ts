@@ -23,7 +23,7 @@
  */
 
 export type StepMode = 'read' | 'write';
-export type StepCheck = { kind: 'text' } | { kind: 'list' } | { kind: 'review'; what: string } | { kind: 'command'; command: string };
+export type StepCheck = { kind: 'text' } | { kind: 'list' } | { kind: 'review'; what: string } | { kind: 'command'; commands: string[] };
 
 export interface WorkflowStep {
   id: string;
@@ -56,8 +56,8 @@ export interface Workflow {
   description: string;
   inputs: WorkflowInput[];
   steps: WorkflowStep[];
-  /** A command run once on the merged result, before it goes into the project (front matter: check: command: <command>). */
-  finalCheck?: string;
+  /** Commands run in order on the merged result, before it goes into the project (front matter: check: command: <command>, one line each). */
+  finalChecks?: string[];
 }
 
 export interface WorkflowProblem {
@@ -84,6 +84,8 @@ interface RawStep {
   fields: Map<string, { value: string; line: number }>;
   text: Array<{ line: number; text: string }>;
   fieldsOpen: boolean;
+  /** More `check: command:` lines after the first: a step may run several commands, in order. */
+  extraChecks: Array<{ value: string; line: number }>;
 }
 
 /** Parses and checks one workflow file. Returns every problem found, not just the first. */
@@ -97,7 +99,7 @@ export function parseWorkflow(source: string): ParseResult {
 
   let name = '';
   let description = '';
-  let finalCheck: string | undefined;
+  const finalChecks: string[] = [];
   const inputs: WorkflowInput[] = [];
   lines.slice(1, close).forEach((line, index) => {
     const at = index + 2;
@@ -114,8 +116,7 @@ export function parseWorkflow(source: string): ParseResult {
     else if (key === 'check') {
       const command = /^command:\s*(.+)$/.exec(value)?.[1]?.trim();
       if (!command) errors.push({ line: at, reason: 'check must be command: <command>, run on the merged result' });
-      else if (finalCheck !== undefined) errors.push({ line: at, reason: 'check is given more than once' });
-      else finalCheck = command;
+      else finalChecks.push(command);
     }
     else {
       for (const part of value.split(',').map((item) => item.trim()).filter(Boolean)) {
@@ -138,7 +139,7 @@ export function parseWorkflow(source: string): ParseResult {
     const heading = HEADING.exec(line);
     if (heading) {
       const id = heading[1]!;
-      current = { id, line: at, fields: new Map(), text: [], fieldsOpen: true };
+      current = { id, line: at, fields: new Map(), text: [], fieldsOpen: true, extraChecks: [] };
       raws.push(current);
       continue;
     }
@@ -152,6 +153,7 @@ export function parseWorkflow(source: string): ParseResult {
       if (field) {
         const key = field[1]!;
         if (!STEP_FIELDS.has(key)) errors.push({ line: at, reason: `unknown field "${key}" (use needs, each, mode, files or check)` });
+        else if (key === 'check' && current.fields.has('check') && /^command:/.test(field[2]!.trim()) && /^command:/.test(current.fields.get('check')!.value)) current.extraChecks.push({ value: field[2]!.trim(), line: at });
         else if (current.fields.has(key)) errors.push({ line: at, reason: `field "${key}" is given more than once in this step` });
         else current.fields.set(key, { value: field[2]!.trim(), line: at });
         continue;
@@ -195,7 +197,7 @@ export function parseWorkflow(source: string): ParseResult {
   if (errors.length > 0 || !WORKFLOW_NAME.test(name) || !description || steps.length === 0) {
     return { ok: false, errors: errors.sort((a, b) => a.line - b.line) };
   }
-  return { ok: true, workflow: { name, description, inputs, steps, ...(finalCheck ? { finalCheck } : {}) } };
+  return { ok: true, workflow: { name, description, inputs, steps, ...(finalChecks.length ? { finalChecks } : {}) } };
 }
 
 /** Reads one step. Always returns a step, so a bad field does not make every reference to it look unknown too. */
@@ -244,10 +246,16 @@ function readStep(raw: RawStep, errors: WorkflowProblem[]): WorkflowStep {
   const checkField = field('check')?.value ?? 'text';
   const review = /^review:\s*(.+)$/.exec(checkField);
   const command = /^command:\s*(.+)$/.exec(checkField);
+  const checkLines = [...(field('check') ? [field('check')!] : []), ...raw.extraChecks];
   if (checkField === 'text') check = { kind: 'text' };
   else if (checkField === 'list') check = { kind: 'list' };
   else if (review) check = { kind: 'review', what: review[1]!.trim() };
-  else if (command && command[1]!.trim()) check = { kind: 'command', command: command[1]!.trim() };
+  else if (command && command[1]!.trim()) {
+    const commands = checkLines.map((item) => /^command:\s*(.+)$/.exec(item.value)?.[1]?.trim() ?? '');
+    const blank = checkLines.find((_item, index) => !commands[index]);
+    if (blank) errors.push({ line: blank.line, reason: 'check: command: needs a command after it' });
+    check = { kind: 'command', commands: commands.filter(Boolean) };
+  }
   else {
     errors.push({ line: lineOf('check'), reason: 'check must be text, list, or review: <what to check>' });
   }

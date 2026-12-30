@@ -168,6 +168,20 @@ describe('a step with check: command:', () => {
   });
 });
 
+describe('several check lines', () => {
+  it('runs them in order in the step copy, and stops at the first that fails', async () => {
+    const text = `---\nname: cmd\ndescription: Command checks\n---\n\n## build\n- mode: write\n- files: src/a.ts\n- check: command: npm run build\n- check: command: npm test\nAdd the feature.\n`;
+    const parsed = parseWorkflow(text);
+    if (!parsed.ok) throw new Error('fixture');
+    const h = helpers();
+    const c = checksReturning(passed, failed(['FAIL src/a.test.ts']));
+    const outcome = await runWorkflow({ ...options({ check: 'npm test' }, h.runner, c.deps), workflow: parsed.workflow });
+    // The repair try runs the whole list again, from its first command.
+    expect(c.seen.map((input) => input.command)).toEqual(['npm run build', 'npm test', 'npm run build']);
+    expect(outcome.status).toBe('failed');
+  });
+});
+
 describe('a stalled or failed step run again', () => {
   it('starts again from its own branch, so its work is not thrown away', async () => {
     const h = helpers((_step, _request, attempt) => ({ branch: `codoptic/helper-${attempt}`, changedFiles: ['src/a.ts'] }));
