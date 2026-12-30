@@ -16,7 +16,16 @@ import { FORMAT_SIZE, FPS, type Format, type Move, type Project, type Shot } fro
 import { captionCues, drawOverlays, titleLines, type OverlayJob } from './words';
 import { speakLine, type SpokenFile } from './voice';
 
-export interface PieceOverlay { key: string; file: string; start: number; end: number }
+export interface PieceOverlay {
+  key: string;
+  file: string;
+  start: number;
+  end: number;
+  /** Fade in at its start. Off for a karaoke word that follows the one before it, so the caption does not blink. */
+  fadeIn?: boolean;
+  /** Fade out at its end. Off when the next karaoke word follows at once. */
+  fadeOut?: boolean;
+}
 export interface PieceSpec {
   key: string;
   source: { kind: 'still' | 'clip'; file: string; key: string };
@@ -60,6 +69,17 @@ function ease(n: number): string {
   return `(1-cos(PI*on/(${n}-1)))/2`;
 }
 
+/**
+ * The renderer's version. It is part of every piece's key, so a change to how a move or a caption is drawn makes new pieces rather
+ * than reusing old ones.
+ */
+export const PIECE_VERSION = 3;
+/** How far a still zooms in a move: from 1 to 1 + ZOOM_RANGE over the shot, eased at both ends. */
+const ZOOM_RANGE = 0.2;
+const ZOOM_TOP = 1 + ZOOM_RANGE;
+/** The zoom held while a still pans or tilts, so there is room to move across it. */
+const PAN_ZOOM = 1.2;
+
 /** The zoom and pan expressions for one move. None uses a comma, which ffmpeg's filter syntax would read as a new option. */
 function moveExpressions(move: Move, n: number, fx: number, fy: number): { z: string; x: string; y: string } {
   const e = ease(n);
@@ -67,18 +87,18 @@ function moveExpressions(move: Move, n: number, fx: number, fy: number): { z: st
   const panY = `(ih-ih/zoom)*${fy}`;
   switch (move) {
     case 'pull_out':
-      return { z: `1.12-0.12*${e}`, x: panX, y: panY };
+      return { z: `${ZOOM_TOP}-${ZOOM_RANGE}*${e}`, x: panX, y: panY };
     case 'pan_right':
-      return { z: '1.12', x: `(iw-iw/zoom)*${e}`, y: panY };
+      return { z: `${PAN_ZOOM}`, x: `(iw-iw/zoom)*${e}`, y: panY };
     case 'pan_left':
-      return { z: '1.12', x: `(iw-iw/zoom)*(1-${e})`, y: panY };
+      return { z: `${PAN_ZOOM}`, x: `(iw-iw/zoom)*(1-${e})`, y: panY };
     case 'tilt_down':
-      return { z: '1.12', x: panX, y: `(ih-ih/zoom)*${e}` };
+      return { z: `${PAN_ZOOM}`, x: panX, y: `(ih-ih/zoom)*${e}` };
     case 'tilt_up':
-      return { z: '1.12', x: panX, y: `(ih-ih/zoom)*(1-${e})` };
+      return { z: `${PAN_ZOOM}`, x: panX, y: `(ih-ih/zoom)*(1-${e})` };
     case 'push_in':
     default:
-      return { z: `1+0.12*${e}`, x: panX, y: panY };
+      return { z: `1+${ZOOM_RANGE}*${e}`, x: panX, y: panY };
   }
 }
 
@@ -121,9 +141,10 @@ export function pieceArgs(spec: PieceSpec, out: string): string[] {
     const idx = 1 + i;
     const d = Math.min(0.35, (o.end - o.start) / 2);
     inputs.push('-loop', '1', '-framerate', String(FPS), '-t', sec, '-i', o.file);
-    parts.push(
-      `[${idx}:v]format=rgba,fade=t=in:st=${fmt(o.start)}:d=${fmt(d)}:alpha=1,fade=t=out:st=${fmt(o.end - d)}:d=${fmt(d)}:alpha=1[ov${i}]`,
-    );
+    let chain = `[${idx}:v]format=rgba`;
+    if (o.fadeIn !== false) chain += `,fade=t=in:st=${fmt(o.start)}:d=${fmt(d)}:alpha=1`;
+    if (o.fadeOut !== false) chain += `,fade=t=out:st=${fmt(o.end - d)}:d=${fmt(d)}:alpha=1`;
+    parts.push(`${chain}[ov${i}]`);
     parts.push(`[${last}][ov${i}]overlay=0:0:enable='between(t,${fmt(o.start)},${fmt(o.end)})'[v${i}]`);
     last = `v${i}`;
   });
@@ -151,13 +172,13 @@ export function pieceArgs(spec: PieceSpec, out: string): string[] {
 /** A key for a piece: everything that changes its pixels or sound. The output folder is left out. */
 export function pieceKey(spec: PieceSpec): string {
   const shape = {
-    v: 1,
+    v: PIECE_VERSION,
     source: spec.source.key,
     move: spec.move,
     seconds: spec.seconds,
     size: [spec.width, spec.height],
     focus: [spec.focus.x, spec.focus.y],
-    overlays: spec.overlays.map((o) => [o.key, fmt(o.start), fmt(o.end)]),
+    overlays: spec.overlays.map((o) => [o.key, fmt(o.start), fmt(o.end), o.fadeIn !== false, o.fadeOut !== false]),
     voice: spec.voice,
     draft: spec.draft,
   };
@@ -197,9 +218,9 @@ export function joinArgs(input: JoinInput): string[] {
     parts.push('[va]asplit=2[va1][va2]');
     parts.push('[mu][va1]sidechaincompress=threshold=0.05:ratio=6:attack=20:release=400[duck]');
     parts.push('[va2][duck]amix=inputs=2:duration=first:normalize=0[mix]');
-    parts.push('[mix]loudnorm=I=-14:TP=-1:LRA=11[aout]');
+    parts.push('[mix]loudnorm=I=-14:TP=-1.5:LRA=11[aout]');
   } else {
-    parts.push('[va]loudnorm=I=-14:TP=-1:LRA=11[aout]');
+    parts.push('[va]loudnorm=I=-14:TP=-1.5:LRA=11[aout]');
   }
   const enc = input.draft ? ENCODE_DRAFT : ENCODE_FINAL;
   return [
@@ -322,15 +343,15 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
 
   // 2. Titles and captions, drawn once for the whole film.
   const tOverlays = Date.now();
-  const overlays = new Map<string, { file: string; start: number; end: number; key: string }[]>();
+  const overlays = new Map<string, { file: string; start: number; end: number; key: string; fadeIn?: boolean; fadeOut?: boolean }[]>();
   const jobs: OverlayJob[] = [];
   const titleOverlaySize = { format, width: W, height: H, brand: project.brand };
   for (const p of plan.placed) {
     const shot = project.shots.find((s) => s.id === p.shot);
     if (!shot) continue;
-    const list: { file: string; start: number; end: number; key: string }[] = [];
+    const list: { file: string; start: number; end: number; key: string; fadeIn?: boolean; fadeOut?: boolean }[] = [];
     if (shot.title && shot.title.text.trim()) {
-      const lines = titleOf(shot);
+      const lines = titleOf(shot, format);
       const job: OverlayJob = { file: '', kind: 'title', title: { lines, place: shot.title.place } };
       const key = overlayKey(job, titleOverlaySize);
       job.file = path.join(workDir, 'overlays', `${key}.png`);
@@ -341,13 +362,18 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
     if (project.captions.on && p.words.length > 0) {
       const rel = p.words.map((w) => ({ text: w.text, start: w.start - p.start, end: w.end - p.start }));
       const cues = captionCues(rel, { style: project.captions.style, maxChars: format === '9:16' ? 22 : 40, holdSeconds: 0.35 });
-      for (const cue of cues) {
+      cues.forEach((cue, i) => {
         const job: OverlayJob = { file: '', kind: 'caption', caption: { cue, style: project.captions.style } };
         const key = overlayKey(job, titleOverlaySize);
         job.file = path.join(workDir, 'overlays', `${key}.png`);
-        list.push({ file: job.file, start: cue.start, end: cue.end, key });
+        // A caption fades only where it appears and where it goes; a karaoke word that follows at once is a continuation.
+        const before = cues[i - 1];
+        const after = cues[i + 1];
+        const fadeIn = !before || before.end < cue.start - 0.01;
+        const fadeOut = !after || after.start > cue.end + 0.01;
+        list.push({ file: job.file, start: cue.start, end: cue.end, key, fadeIn, fadeOut });
         jobs.push(job);
-      }
+      });
     }
     overlays.set(p.shot, list);
   }
@@ -375,7 +401,7 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
       width: W,
       height: H,
       focus,
-      overlays: (overlays.get(p.shot) ?? []).map((o) => ({ key: o.key, file: o.file, start: o.start, end: o.end })),
+      overlays: (overlays.get(p.shot) ?? []).map((o) => ({ key: o.key, file: o.file, start: o.start, end: o.end, fadeIn: o.fadeIn, fadeOut: o.fadeOut })),
       voice: voiceFiles[shot.id]?.file ?? null,
       draft,
     };
@@ -415,8 +441,8 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
   return { file: film, plan, bytes, pieces, timings: { speechMs, overlaysMs, piecesMs, joinMs, totalMs: Date.now() - t0 } };
 }
 
-function titleOf(shot: Shot): string[] {
-  return titleLines(shot.title?.text ?? '');
+function titleOf(shot: Shot, format: Format): string[] {
+  return titleLines(shot.title?.text ?? '', format === '9:16' ? 16 : 30);
 }
 
 function overlayKey(job: OverlayJob, o: { format: Format; width: number; height: number }): string {

@@ -25,7 +25,7 @@ describe('pieceArgs', () => {
     const f = filterOf(args);
     expect(f).toContain('scale=7680:4320:force_original_aspect_ratio=increase');
     expect(f).toContain('crop=7680:4320');
-    expect(f).toContain("zoompan=z='1+0.12*(1-cos(PI*on/(120-1)))/2'");
+    expect(f).toContain("zoompan=z='1+0.2*(1-cos(PI*on/(120-1)))/2'");
     expect(f).toContain('d=120:s=1920x1080:fps=30');
     expect(f).not.toMatch(/scale=1920:1080(?!\d)/);
   });
@@ -48,6 +48,12 @@ describe('pieceArgs', () => {
     expect(f).toContain('tpad=stop_mode=clone:stop_duration=4');
     expect(f).toContain('trim=duration=4');
     expect(pieceArgs(clip, '/o.mp4')).not.toContain('-an'); // no clip sound
+  });
+
+  it('fades a caption in and out only where it is asked to, so karaoke words do not blink', () => {
+    const f = filterOf(pieceArgs({ ...base, overlays: [{ key: 'w2', file: '/w2.png', start: 1, end: 2, fadeIn: false, fadeOut: false }] }, '/o.mp4'));
+    expect(f).not.toContain('fade=t=in:st=1');
+    expect(f).not.toContain('fade=t=out:st=1.65');
   });
 
   it('draws titles and captions over the moving picture, each with a fade in and out', () => {
@@ -105,7 +111,7 @@ describe('joinArgs', () => {
   it('mixes music under the voice with sidechain ducking and normalises the whole to -14 LUFS, -1 dB true peak', () => {
     const f = filterOf(joinArgs({ pieces, music: { file: '/m.mp3', level: 0.3 }, total: 11.5, out: '/f.mp4', width: 1920, height: 1080, draft: false, transition: 'fade' }));
     expect(f).toContain('sidechaincompress');
-    expect(f).toContain('loudnorm=I=-14:TP=-1');
+    expect(f).toContain('loudnorm=I=-14:TP=-1.5');
     expect(f).toContain('afade=t=out');
   });
 
