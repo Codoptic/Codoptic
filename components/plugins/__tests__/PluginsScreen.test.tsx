@@ -219,7 +219,7 @@ describe('PluginsScreen: phone chips, links and order', () => {
   it('keeps the category chips on one row that scrolls sideways below 768 px', async () => {
     const el = await render(fetchWith(view()));
     const row = chips(el).className.split(/\s+/);
-    expect(row).toEqual(expect.arrayContaining(['flex-nowrap', 'overflow-x-auto']));
+    expect(row).toEqual(expect.arrayContaining(['flex-nowrap', 'overflow-x-auto', 'shrink-0']));
     expect(row).not.toContain('sm:flex-wrap');
     expect(row).toContain('md:flex-wrap');
   });

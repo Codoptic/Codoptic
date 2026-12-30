@@ -109,7 +109,7 @@ export function PluginsScreen() {
         />
       </label>
 
-      <div role="group" aria-label="Categories" className="-mx-1 flex flex-nowrap gap-1.5 overflow-x-auto px-1 pb-1 md:flex-wrap md:overflow-visible">
+      <div role="group" aria-label="Categories" className="-mx-1 flex shrink-0 flex-nowrap gap-1.5 overflow-x-auto px-1 pb-1 md:flex-wrap md:overflow-visible">
         {[null, ...categories].map((item) => (
           <button
             key={item ?? 'all'}
