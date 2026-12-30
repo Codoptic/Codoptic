@@ -13,6 +13,15 @@ interface Route {
   price: string;
 }
 
+interface LocalSetup {
+  model: { label: string; licence: string; runtimeLicence: string; repo: string };
+  downloadSize: string;
+  steps: Array<{ id: string; label: string }>;
+  status: 'idle' | 'running' | 'done' | 'failed';
+  error: string | null;
+  setUp: boolean;
+}
+
 interface View {
   now: { ready: boolean; text: string | null; firstStep: string | null };
   routes: Route[];
@@ -45,6 +54,25 @@ export function PicturesSettings() {
   const [plan, setPlan] = useState<TestPlan | null>(null);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<string | null>(null);
+  const [setup, setSetup] = useState<LocalSetup | null>(null);
+  const [setupNote, setSetupNote] = useState<string | null>(null);
+  const [settingUp, setSettingUp] = useState(false);
+
+  const readSetup = async () => {
+    const res = await fetchWithTimeout('/api/pictures/setup');
+    const body = (await res.json()) as LocalSetup & { error?: { message?: string } };
+    if (!res.ok) setSetupNote(body.error?.message ?? 'Could not read the set up.');
+    else setSetup(body);
+  };
+  const startSetup = async () => {
+    setSettingUp(true);
+    setSetupNote(null);
+    const res = await fetchWithTimeout('/api/pictures/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ approve: true }) });
+    const body = (await res.json()) as { started?: boolean; error?: { message?: string } };
+    setSettingUp(false);
+    if (!res.ok) setSetupNote(body.error?.message ?? 'The set up did not start.');
+    else setSetupNote(body.started ? 'Set up has started. It can take a long time. Press Check again to see where it is.' : 'A set up is already running.');
+  };
 
   const load = () =>
     fetchWithTimeout('/api/pictures/settings')
@@ -118,6 +146,28 @@ export function PicturesSettings() {
         </ul>
       </section>
 
+      <section aria-label="Set up on this Mac" className="flex min-w-0 flex-col gap-2">
+        <h2 className="text-base font-medium">Set up on this Mac</h2>
+        <p className="text-xs text-neutral-500">Installs Z-Image Turbo for pictures on this Mac. Nothing is installed or downloaded until you say yes here.</p>
+        {!setup && <Button onClick={() => void readSetup()}>Show what set up does</Button>}
+        {setup && (
+          <div className="flex flex-col gap-2 text-sm">
+            <p>{setup.setUp ? 'Set up is done on this Mac.' : `${setup.model.label}: licence ${setup.model.licence}. Runtime mflux: licence ${setup.model.runtimeLicence}. Download ${setup.downloadSize}.`}</p>
+            {!setup.setUp && (
+              <>
+                <ol className="list-decimal pl-5 text-xs text-neutral-500">
+                  {setup.steps.map((step) => <li key={step.id}>{step.label}</li>)}
+                </ol>
+                <p className="text-xs text-neutral-500">The picture program must also be running at the local runner address above. Set up does not start it.</p>
+                <Button onClick={() => void startSetup()} disabled={settingUp}>{settingUp ? 'Starting…' : 'Yes, download and set up'}</Button>
+              </>
+            )}
+            {setup.status === 'failed' && setup.error && <p role="alert" className="text-xs text-red-600">{setup.error}</p>}
+            <Button onClick={() => void readSetup()}>Check again</Button>
+          </div>
+        )}
+        {setupNote && <p role="status" className="text-xs text-neutral-500">{setupNote}</p>}
+      </section>
       <section className="flex min-w-0 flex-col gap-2">
         <label htmlFor="pictures-endpoint" className="text-sm font-medium">Local picture runner address</label>
         <p className="text-xs text-neutral-500">The address of a picture program already running on this Mac, such as http://127.0.0.1:8190. It must be on this Mac.</p>
