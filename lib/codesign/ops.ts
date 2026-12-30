@@ -278,18 +278,23 @@ interface Found {
 }
 
 function findIn(root: DesignElement, id: string): Found | null {
-  const walk = (el: DesignElement, path: number[], parents: DesignElement[]): Found | null => {
-    if (el.id === id) return { el, path, parents };
+  const path: number[] = [];
+  const parents: DesignElement[] = [];
+  const walk = (el: DesignElement): Found | null => {
+    if (el.id === id) return { el, path: path.slice(), parents: parents.slice() };
     for (let i = 0; i < el.children.length; i++) {
       const child = el.children[i]!;
-      if (isEl(child)) {
-        const hit = walk(child, [...path, i], [...parents, el]);
-        if (hit) return hit;
-      }
+      if (!isEl(child)) continue;
+      path.push(i);
+      parents.push(el);
+      const hit = walk(child);
+      if (hit) return hit;
+      path.pop();
+      parents.pop();
     }
     return null;
   };
-  return walk(root, [], []);
+  return walk(root);
 }
 
 /** Copies only the elements on the path, so everything else is shared with the input. */
@@ -323,6 +328,8 @@ class Draft {
   readonly ids = new Set<string>();
   readonly touched = new Set<string>();
   readonly unlocked: boolean;
+  /** Elements per board as this change leaves them, counted once and then kept up to date. */
+  private counts = new Map<string, number>();
 
   constructor(design: Design, undo: boolean) {
     this.design = design;
@@ -345,8 +352,9 @@ class Draft {
     for (const item of items) this.touched.add(item);
   }
 
+  /** Every element under `el`, its words and its child list: a change of any of them conflicts with this one. */
   private touchTree(el: DesignElement): void {
-    for (const id of treeIds(el)) this.touch(`el:${id}`);
+    for (const id of treeIds(el)) this.touch(`el:${id}`, `kids:${id}`);
   }
 
   private boardIndex(id: string): number {
@@ -377,10 +385,12 @@ class Draft {
     if (!this.unlocked && el.locked) throw locked(`"${el.name ?? el.id}" is locked, so it cannot be ${what}. Unlock it first.`);
   }
 
-  private checkBoardCap(_boardId: string, root: DesignElement): void {
-    const count = countElements(root);
-    if (count > LIMITS.elementsPerBoard) throw invalid(`A board may hold at most ${LIMITS.elementsPerBoard.toLocaleString('en-AU')} elements; this one would hold ${count.toLocaleString('en-AU')}.`);
-    if (this.ids.size > LIMITS.elements) throw invalid(`A design may hold at most ${LIMITS.elements.toLocaleString('en-AU')} elements.`);
+  /** Moves a board's element count by `delta` and refuses growth past the limits. `rootBefore` is only read the first time. */
+  private bump(boardId: string, rootBefore: DesignElement, delta: number): void {
+    const next = (this.counts.get(boardId) ?? countElements(rootBefore)) + delta;
+    if (delta > 0 && next > LIMITS.elementsPerBoard) throw invalid(`A board may hold at most ${LIMITS.elementsPerBoard.toLocaleString('en-AU')} elements; this one would hold ${next.toLocaleString('en-AU')}.`);
+    if (delta > 0 && this.ids.size > LIMITS.elements) throw invalid(`A design may hold at most ${LIMITS.elements.toLocaleString('en-AU')} elements.`);
+    this.counts.set(boardId, next);
   }
 
   /** Puts an item in a list by its id. Keeps its place unless a position is given. Returns the operation that takes it back. */
@@ -478,6 +488,15 @@ class Draft {
     need(typeof op.text === 'string' && op.text.length <= LIMITS.textChars, `Text is up to ${LIMITS.textChars.toLocaleString('en-AU')} characters.`);
     const { found } = this.locate(op.board, op.id);
     const before = found.el;
+    const runs = before.children.flatMap((c, i) => (isText(c) ? [i] : []));
+    // The common case is exact with a text op alone, and touches only the element's own words, so a child added since is kept.
+    // Several text runs, or removing the only one (which would not put it back in the same place), keep the whole element.
+    if (runs.length <= 1 && !(op.text === '' && runs.length === 1)) {
+      const old = runs.length === 1 ? (before.children[runs[0]!] as { text: string }).text : '';
+      this.touch(`el:${op.id}`);
+      this.edit(op.board, op.id, (el) => withText(el, op.text));
+      return { op, inverse: [{ op: 'text', board: op.board, id: op.id, text: old }] };
+    }
     this.touchTree(before);
     this.edit(op.board, op.id, (el) => withText(el, op.text));
     this.touchTree(withText(before, op.text));
@@ -560,14 +579,14 @@ class Draft {
     const element = freshen(checked, this.ids);
     const pos = indexOf(at.index, parent.el.children.length, 'The position');
     const index = pos ?? parent.el.children.length;
-    this.touch(`el:${at.parent}`);
+    this.bump(op.board, this.design.boards[bi]!.root, countElements(element));
+    this.touch(`kids:${at.parent}`);
     this.touchTree(element);
     this.edit(op.board, at.parent, (el) => {
       const children = el.children.slice();
       children.splice(index, 0, element);
       return { ...el, children };
     });
-    this.checkBoardCap(op.board, this.design.boards[bi]!.root);
     return { op: { op: 'insert', board: op.board, at: { parent: at.parent, index }, element }, inverse: [{ op: 'remove', board: op.board, id: element.id }] };
   }
 
@@ -581,7 +600,7 @@ class Draft {
     const oldParent = found.parents[found.parents.length - 1]!;
     const oldIndex = found.path[found.path.length - 1]!;
     this.touchTree(found.el);
-    this.touch(`el:${oldParent.id}`, `el:${op.at.parent}`);
+    this.touch(`kids:${oldParent.id}`, `kids:${op.at.parent}`);
     this.writeRoot(bi, updateAt(board.root, found.path.slice(0, -1), (p) => ({ ...p, children: p.children.filter((_, i) => i !== oldIndex) })));
     const moved = this.design.boards[bi]!;
     const newTarget = findIn(moved.root, op.at.parent)!;
@@ -603,8 +622,9 @@ class Draft {
     this.assertUnlocked(found.el, 'removed');
     const parent = found.parents[found.parents.length - 1]!;
     const index = found.path[found.path.length - 1]!;
+    this.bump(op.board, board.root, -countElements(found.el));
     this.touchTree(found.el);
-    this.touch(`el:${parent.id}`);
+    this.touch(`kids:${parent.id}`);
     removeIds(found.el, this.ids);
     this.writeRoot(bi, updateAt(board.root, found.path.slice(0, -1), (p) => ({ ...p, children: p.children.filter((_, i) => i !== index) })));
     return { op, inverse: [{ op: 'insert', board: op.board, at: { parent: parent.id, index }, element: found.el }] };
@@ -617,12 +637,12 @@ class Draft {
     need(checked.id === op.id, 'A replacement keeps the id of the element it replaces.');
     need(found.path.length + depthOf(checked) <= LIMITS.depth, `Elements may nest at most ${LIMITS.depth} levels deep.`);
     const before = found.el;
+    this.bump(op.board, board.root, countElements(checked) - countElements(before));
     this.touchTree(before);
     removeIds(before, this.ids);
     const element = freshen(checked, this.ids);
     this.touchTree(element);
     this.writeRoot(bi, updateAt(board.root, found.path, () => element));
-    this.checkBoardCap(op.board, this.design.boards[bi]!.root);
     return { op: { ...op, element }, inverse: [{ op: 'replace', board: op.board, id: op.id, element: before }] };
   }
 
@@ -639,7 +659,7 @@ class Draft {
     const id = taken.has(incoming.id) ? uniqueId(incoming.id, taken) : incoming.id;
     const fresh = freshen(root, this.ids);
     const board: Board = { ...incoming, id, root: fresh };
-    this.checkBoardCap(id, fresh);
+    this.bump(id, fresh, countElements(fresh));
     const boards = this.own('boards');
     const pos = indexOf(op.index, boards.length, 'The position') ?? boards.length;
     boards.splice(pos, 0, board);
@@ -687,6 +707,7 @@ class Draft {
     this.touch(`board:${op.board}`);
     this.touchTree(board.root);
     removeIds(board.root, this.ids);
+    this.counts.delete(op.board);
     const boards = this.own('boards');
     boards.splice(bi, 1);
     return { op, inverse: [{ op: 'board.add', board, index: bi }] };
@@ -874,7 +895,11 @@ export function applyOps(design: Design, ops: DesignOp[], options: { undo?: bool
   return { ok: true, design: draft.design, applied, undo, touched: [...draft.touched] };
 }
 
-/** What an operation reads or changes, by its own fields. Element ids are plain; other items are prefixed with their kind. */
+/**
+ * What an operation reads or changes, by its own fields. `el:<id>` is an element (its words, style, attributes and
+ * properties), `kids:<id>` is the list of its children; other items are prefixed with their kind. A change to an element
+ * and a change to its child list do not conflict, so a person's words and the agent's new child can both stand.
+ */
 export function touches(op: DesignOp): string[] {
   switch (op.op) {
     case 'text':
@@ -885,9 +910,9 @@ export function touches(op: DesignOp): string[] {
     case 'remove':
       return [`el:${op.id}`];
     case 'move':
-      return [`el:${op.id}`, `el:${op.at.parent}`];
+      return [`el:${op.id}`, `kids:${op.at.parent}`];
     case 'insert':
-      return [`el:${op.at.parent}`];
+      return [`kids:${op.at.parent}`];
     case 'board.add':
       return [`board:${op.board.id}`];
     case 'board.set':

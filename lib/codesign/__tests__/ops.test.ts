@@ -218,14 +218,14 @@ describe('applyOps: names used elsewhere', () => {
 describe('touches', () => {
   it('names the element, the parent of a move and the board of a board change', () => {
     expect(touches({ op: 'style', board: 'b1', id: 'title', set: {} })).toEqual(['el:title']);
-    expect(touches({ op: 'move', board: 'b1', id: 'a', at: { parent: 'root' } })).toEqual(['el:a', 'el:root']);
+    expect(touches({ op: 'move', board: 'b1', id: 'a', at: { parent: 'root' } })).toEqual(['el:a', 'kids:root']);
     expect(touches({ op: 'board.set', board: 'b1', set: { x: 1 } })).toEqual(['board:b1']);
     expect(touches({ op: 'title', title: 'x' })).toEqual(['title']);
   });
 
   it('a change reports what sat under a removed element as well', () => {
     const r = applyOps(baseDesign(), [{ op: 'remove', board: 'b1', id: 'box' }]);
-    expect(r.ok && r.touched).toEqual(expect.arrayContaining(['el:box', 'el:a', 'el:b', 'el:root']));
+    expect(r.ok && r.touched).toEqual(expect.arrayContaining(['el:box', 'el:a', 'el:b', 'kids:root']));
   });
 });
 
