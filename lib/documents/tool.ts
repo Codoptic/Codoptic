@@ -112,8 +112,9 @@ export interface PagePictureSet {
 }
 export type PageLook = (file: string, outDir: string, expectedPages: number) => Promise<PagePictureSet>;
 
-export const drawAllPages: PageLook = async (file, outDir, expectedPages) => {
-  const drawn = await drawPages(file, outDir, expectedPages);
+export const drawAllPages: PageLook = async (file, outDir) => {
+  // The file's own pages are counted when it is drawn; the model's page count does not match a flowing report.
+  const drawn = await drawPages(file, outDir);
   return { pictures: drawn.pictures, partial: drawn.partial };
 };
 
