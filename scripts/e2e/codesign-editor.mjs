@@ -808,6 +808,55 @@ for (const [w, h] of [[1440, 900], [1024, 768], [390, 844]]) {
   }
 }
 
+// Speed: a board of 300 elements, one dragged with Meta held; the frame interval during the drag is written down.
+{
+  const speedPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await speedPage.goto(`${base}/codesign`, { waitUntil: 'domcontentloaded', timeout: 300000 });
+  await speedPage.waitForSelector('h1:has-text("Design")', { timeout: 300000 });
+  const speedId = await speedPage.evaluate(async () => {
+    const made = await (await fetch('/api/codesign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'screen', title: 'Speed 300' }) })).json();
+    const d = made.design;
+    const first = d.boards[0];
+    const ops = [];
+    for (let i = 0; i < 300; i++) {
+      ops.push({ op: 'insert', board: first.id, at: { parent: first.root.id }, element: { id: `n${i}`, tag: 'div', style: { position: 'absolute', left: `${(i % 20) * 60 + 20}px`, top: `${Math.floor(i / 20) * 40 + 20}px`, width: '48px', height: '28px', 'background-color': 'var(--colour-accent)' }, children: [] } });
+    }
+    await fetch(`/api/codesign/${d.id}/change`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ base: d.revision, by: 'person', ops, requestId: 'speed-300' }) });
+    return d.id;
+  });
+  await speedPage.goto(`${base}/codesign/${speedId}`, { waitUntil: 'domcontentloaded', timeout: 300000 });
+  await speedPage.waitForSelector('[data-board]', { timeout: 300000 });
+  await speedPage.waitForTimeout(3000);
+  const speedFrame = speedPage.frameLocator('iframe[title="Screen 1"]');
+  await speedFrame.locator('[data-cid="n299"]').waitFor({ timeout: 120000 });
+  const n0 = await speedFrame.locator('[data-cid="n0"]').boundingBox();
+  const sx = n0.x + n0.width / 2;
+  const sy = n0.y + n0.height / 2;
+  await speedPage.mouse.click(sx, sy);
+  await speedPage.waitForTimeout(500);
+  await speedPage.evaluate(() => {
+    window.__deltas = [];
+    let last = null;
+    window.__run = true;
+    const tick = (t) => { if (last !== null) window.__deltas.push(t - last); last = t; if (window.__run) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  });
+  await speedPage.keyboard.down('Meta');
+  await speedPage.mouse.move(sx, sy);
+  await speedPage.mouse.down();
+  for (let i = 1; i <= 90; i++) await speedPage.mouse.move(sx + i * 2, sy + i);
+  await speedPage.mouse.up();
+  await speedPage.keyboard.up('Meta');
+  await speedPage.waitForTimeout(300);
+  const frames = await speedPage.evaluate(() => { window.__run = false; return window.__deltas.slice(5, -5).sort((a, b) => a - b); });
+  const at = (p) => frames[Math.min(frames.length - 1, Math.floor(frames.length * p))];
+  const moved = await speedFrame.locator('[data-cid="n0"]').boundingBox();
+  const movedBy = Math.hypot(moved.x - n0.x, moved.y - n0.y);
+  console.log(`speed: 300 elements, ${frames.length} frames, median ${at(0.5).toFixed(1)} ms, 95th ${at(0.95).toFixed(1)} ms, worst ${frames[frames.length - 1].toFixed(1)} ms`);
+  check('speed: a 300-element board drags with frames under 16 ms (95th percentile)', frames.length > 30 && at(0.95) < 16 && movedBy > 50, `${at(0.95).toFixed(1)} ms, moved ${Math.round(movedBy)} px`);
+  await speedPage.close();
+}
+
 await browser.close();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length} of ${results.length} checks passed`);
