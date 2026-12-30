@@ -59,14 +59,22 @@ describe('the preview document', () => {
     expect(doc()).toContain('--colour-accent: #1f3fe0;');
   });
 
-  it('uses the host’s picture addresses and leaves out any other', () => {
+  it('uses export data addresses, and leaves out blob and outside addresses (the frame cannot load them)', () => {
     const d = design();
     d.boards[0]!.root.children.push({ id: 'pic', tag: 'img', style: {}, attrs: { src: 'asset:logo1' }, children: [] });
-    const good = previewDocument(d, 'board-1', { assets: { logo1: 'blob:https-not/abc' } });
-    expect(good).toContain('src="blob:https-not/abc"');
-    const bad = previewDocument(d, 'board-1', { assets: { logo1: 'https://x.test/a.png' } });
-    expect(bad).not.toContain('x.test');
-    expect(bad).toContain('src="asset:logo1"');
+    const good = previewDocument(d, 'board-1', { assets: { logo1: 'data:image/png;base64,AAAA' } });
+    expect(good).toContain('src="data:image/png;base64,AAAA"');
+    expect(good).toContain('data-asset="logo1"');
+    expect(good).toContain('--asset-logo1: url("data:image/png;base64,AAAA");');
+    const blobbed = previewDocument(d, 'board-1', { assets: { logo1: 'blob:https://x.test/abc' } });
+    expect(blobbed).not.toContain('x.test');
+    expect(blobbed).not.toContain('src="asset:');
+    expect(blobbed).toContain('data-asset="logo1"');
+    expect(blobbed).toContain('--asset-logo1: linear-gradient(#eef0f4, #eef0f4);');
+  });
+
+  it('hides hidden elements even when their own style says display', () => {
+    expect(doc()).toContain('[hidden] { display: none !important; }');
   });
 
   it('refuses a board that is not in the design', () => {
@@ -84,11 +92,11 @@ const CASES: Array<[string, 'frame' | 'host', unknown, boolean]> = [
   ['frame press go', 'frame', { v: 1, type: 'press', id: 'buy', do: 'go', board: 'board-2' }, true],
   ['frame press unknown action', 'frame', { v: 1, type: 'press', id: 'buy', do: 'eval' }, false],
   ['frame press open with a long href', 'frame', { v: 1, type: 'press', id: 'buy', do: 'open', href: 'x'.repeat(300) }, false],
-  ['frame boxes', 'frame', { v: 1, type: 'boxes', board: 'board-1', revision: 3, boxes: { buy: { x: 1, y: 2, w: 3, h: 4, sw: 3, sh: 4 } } }, true],
-  ['frame boxes with a NaN size', 'frame', { v: 1, type: 'boxes', board: 'board-1', revision: 3, boxes: { buy: { x: NaN, y: 0, w: 1, h: 1, sw: 1, sh: 1 } } }, false],
-  ['frame boxes with a huge number', 'frame', { v: 1, type: 'boxes', board: 'board-1', revision: 3, boxes: { buy: { x: 1e9, y: 0, w: 1, h: 1, sw: 1, sh: 1 } } }, false],
-  ['frame boxes with a bad id key', 'frame', { v: 1, type: 'boxes', board: 'board-1', revision: 3, boxes: { '../x': { x: 0, y: 0, w: 1, h: 1, sw: 1, sh: 1 } } }, false],
-  ['frame boxes with too many', 'frame', { v: 1, type: 'boxes', board: 'board-1', revision: 3, boxes: Object.fromEntries(Array.from({ length: 5001 }, (_, i) => [`b${i}`, { x: 0, y: 0, w: 1, h: 1, sw: 1, sh: 1 }])) }, false],
+  ['frame boxes', 'frame', { v: 1, type: 'boxes', board: 'board-1', revision: 3, boxes: { buy: { x: 1, y: 2, w: 3, h: 4, scrollW: 3, scrollH: 4 } } }, true],
+  ['frame boxes with a NaN size', 'frame', { v: 1, type: 'boxes', board: 'board-1', revision: 3, boxes: { buy: { x: NaN, y: 0, w: 1, h: 1, scrollW: 1, scrollH: 1 } } }, false],
+  ['frame boxes with a huge number', 'frame', { v: 1, type: 'boxes', board: 'board-1', revision: 3, boxes: { buy: { x: 1e9, y: 0, w: 1, h: 1, scrollW: 1, scrollH: 1 } } }, false],
+  ['frame boxes with a bad id key', 'frame', { v: 1, type: 'boxes', board: 'board-1', revision: 3, boxes: { '../x': { x: 0, y: 0, w: 1, h: 1, scrollW: 1, scrollH: 1 } } }, false],
+  ['frame boxes with too many', 'frame', { v: 1, type: 'boxes', board: 'board-1', revision: 3, boxes: Object.fromEntries(Array.from({ length: 5001 }, (_, i) => [`b${i}`, { x: 0, y: 0, w: 1, h: 1, scrollW: 1, scrollH: 1 }])) }, false],
   ['frame sends a host type', 'frame', { v: 1, type: 'set', id: 'buy' }, false],
   ['host init', 'host', { v: 1, type: 'init' }, true],
   ['host set with words and a style', 'host', { v: 1, type: 'set', id: 'buy', text: 'Hi', style: { color: 'red' } }, true],
