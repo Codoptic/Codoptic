@@ -33,6 +33,8 @@ import { InsertMenu } from '../insert/InsertMenu';
 import { useInserts } from '../insert/useInserts';
 import { IconPicker } from '../insert/IconPicker';
 import { InsertEditor } from '../insert/InsertEditor';
+import { chartSpecOf } from '../insert/chart';
+import { tableGridOf } from '../insert/table';
 import { insertMenuItems } from '../insert/insertItems';
 import { HelpSheet } from './HelpSheet';
 import { jumpTarget, KIND_NAME, newBoardFrom, nextBoardPlace, wrapRows } from '../canvas/boards';
@@ -603,6 +605,15 @@ export function CodesignEditor({ id }: { id: string }) {
     return { board: elBoard.id, element, box, anchor: { x: at.x + box.x * view.zoom, y: at.y + box.y * view.zoom, w: box.w * view.zoom, h: box.h * view.zoom } };
   })();
   const barLocked = elementsChosen ? elLocked : chosen.every((b) => b.locked);
+  // A chart or table gets its editor beside it, laid over the canvas, so the canvas never moves while it is edited.
+  const gridTarget = ((): { board: Board; element: DesignElement; anchor: Rect } | null => {
+    if (!elBoard || elIds.length !== 1) return null;
+    const element = findElement(elBoard.root, elIds[0]!);
+    const box = boxes[elBoard.id]?.[elIds[0]!];
+    if (!element || !box) return null;
+    const at = boardScreenRect(elBoard, view);
+    return { board: elBoard, element, anchor: { x: at.x + box.x * view.zoom, y: at.y + box.y * view.zoom, w: box.w * view.zoom, h: box.h * view.zoom } };
+  })();
 
   const zoomPercent = Math.round(view.zoom * 100);
   const insertItems = insertMenuItems({ text: () => insertKind('text'), rectangle: () => insertKind('rectangle'), circle: () => insertKind('circle'), line: () => insertKind('line'), arrow: () => insertKind('arrow'), picture: inserts.choosePicture, icon: inserts.openIcons, chart: inserts.placeChart, table: inserts.placeTable });
@@ -701,9 +712,6 @@ export function CodesignEditor({ id }: { id: string }) {
           <IconButton label={chosen.some((b) => !b.locked) ? 'Lock' : 'Unlock'} icon={chosen.some((b) => !b.locked) ? Lock : Unlock} onClick={toggleLock} />
           <IconButton label="Delete" shortcut="Delete" icon={Trash2} onClick={deleteSelected} />
         </div>
-      ) : null}
-      {elBoard && elIds.length === 1 && findElement(elBoard.root, elIds[0]!) ? (
-        <InsertEditor key={elIds[0]} board={elBoard} element={findElement(elBoard.root, elIds[0]!)!} act={act} />
       ) : null}
       {notice ? (
         <div role="alert" className="flex items-center justify-between gap-3 border-b border-ink-800 bg-ink-900 px-3 py-2 text-sm text-ink-100">
@@ -814,6 +822,9 @@ export function CodesignEditor({ id }: { id: string }) {
             onCancel: () => setRenaming(null),
           } : undefined}
         />
+        {gridTarget && (chartSpecOf(gridTarget.element) || tableGridOf(gridTarget.element)) ? (
+          <InsertEditor key={gridTarget.element.id} board={gridTarget.board} element={gridTarget.element} act={act} anchor={gridTarget.anchor} room={size} phone={size.w < PHONE_WIDTH} onClose={() => setElSel(null)} />
+        ) : null}
       </div>
       <footer className="flex items-center justify-between border-t border-ink-800 px-3 py-1 text-xs text-ink-400">
         <span role="status">{SYNC_TEXT[sync]}</span>

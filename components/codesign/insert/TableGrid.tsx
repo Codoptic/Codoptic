@@ -22,7 +22,7 @@ export function TableGrid({ board, element, act }: { board: Board; element: Desi
   };
 
   return (
-    <section aria-label="Table cells" className="flex flex-wrap items-start gap-4 border-b border-ink-800 bg-ink-900 px-3 py-2">
+    <section aria-label="Table cells" className="flex flex-wrap items-start gap-4">
       <div role="group" aria-label="Rows and columns" className="flex flex-wrap items-center gap-1">
         <button type="button" className={BUTTON} onClick={() => run(addRowOps(board.id, element, newId), 'Added a row')}>Add row</button>
         <button type="button" className={BUTTON} disabled={rows.length <= 1} onClick={() => run(removeRowOps(board.id, element, rows[rows.length - 1]!.id), 'Removed a row')}>Remove row</button>
@@ -50,7 +50,7 @@ export function TableGrid({ board, element, act }: { board: Board; element: Desi
                         const { [cell.id]: _gone, ...rest } = p;
                         return rest;
                       });
-                      act(ops, 'Changed a table cell', `table-cell-${cell.id}`);
+                      act(ops, 'Changed a table cell', `grid-${element.id}`);
                     }}
                   />
                   {problem[cell.id] ? <span role="alert" className="mt-1 block text-xs text-warn">{problem[cell.id]}</span> : null}
