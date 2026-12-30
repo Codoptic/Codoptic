@@ -95,6 +95,28 @@ describe('merging the branches of a run', () => {
     expect(git(repo, ['show', 'HEAD:bad.txt'])).toBe('bad');
   });
 
+  it('holds the later branches, with the reason, after a failed merge was left in the project', async () => {
+    await branch('wf-bad', 'bad.txt', 'bad\n');
+    await branch('wf-next', 'next.txt', 'next\n');
+    const checks = async (dir: string, changed: string[]) => {
+      if (changed.includes('bad.txt')) {
+        await writeFile(path.join(dir, 'person.txt'), 'mine\n');
+        git(dir, ['add', '.']);
+        git(dir, ['commit', '-q', '-m', 'person work']);
+        return { ok: false, output: 'test failed: bad.txt' };
+      }
+      return { ok: true, output: 'ok' };
+    };
+    const result = await mergeWorkBranches(repo, [
+      { node: 'bad', branch: 'wf-bad', changedFiles: ['bad.txt'] },
+      { node: 'next', branch: 'wf-next', changedFiles: ['next.txt'] },
+    ], { checks });
+    expect(result.merged).toEqual([]);
+    expect(result.held.map((h) => h.node)).toEqual(['bad', 'next']);
+    expect(result.held[1]!.reason).toContain('an earlier merge was left in the project');
+    expect(() => git(repo, ['show', 'HEAD:next.txt'])).toThrow();
+  });
+
   it('merges nothing and holds every branch while the person has uncommitted changes', async () => {
     await branch('wf-c', 'c.txt', 'c\n');
     await writeFile(path.join(repo, 'mine.txt'), 'uncommitted\n');

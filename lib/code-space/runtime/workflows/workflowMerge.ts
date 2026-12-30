@@ -55,7 +55,13 @@ export async function mergeWorkBranches(root: string, works: WorkBranch[], deps:
   const merged: string[] = [];
   const held: HeldBranch[] = [];
   const files = new Set<string>();
+  // Set when a failed merge stayed in the project: later branches would be merged on top of a change that failed its checks.
+  let leftIn: string | undefined;
   for (const work of works) {
+    if (leftIn !== undefined) {
+      held.push({ node: work.node, branch: work.branch, reason: `not merged: an earlier merge was left in the project (${leftIn}); undo it or commit it, then run again` });
+      continue;
+    }
     const before = d.head(root);
     const outcome = d.merge(root, work.branch);
     if (outcome.status === 'refused') {
@@ -80,6 +86,7 @@ export async function mergeWorkBranches(root: string, works: WorkBranch[], deps:
     const undone = d.head(root) === madeHead && d.clean(root) && d.reset(root, before);
     const reason = `the project's checks failed after this merge: ${verdict.output.split('\n').slice(0, 6).join(' ')}${undone ? ' (the merge was undone)' : ' (the merge is still in the project: the folder changed during the checks, so nothing was undone)'}`;
     held.push({ node: work.node, branch: work.branch, reason });
+    if (!undone) leftIn = work.node;
   }
   return { merged, held, files: [...files] };
 }
