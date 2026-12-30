@@ -172,6 +172,9 @@ describe('starting a goal from words', () => {
   it('reads the finish line from "Keep working until ..." and needs the words', () => {
     expect(goalFromWords('Keep working until the leases are booked.')).toBe('the leases are booked.');
     expect(goalFromWords('keep working until')).toBeNull();
+    // The end of a long goal, and one written over several lines, is kept whole: what is cut is never checked.
+    const long = `the folder holds the notes.\n${'- Each note names its source.\n'.repeat(60)}- Every quote must be real.`;
+    expect(goalFromWords(`Keep working until ${long}`)).toBe(long);
     expect(goalFromWords('Keep going')).toBeNull();
   });
 });

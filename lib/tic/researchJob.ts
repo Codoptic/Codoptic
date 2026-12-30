@@ -75,7 +75,7 @@ export function startResearchJob(ticId: string, question: string, port: Research
     run: async (run) => {
       const id = options.researchId ?? (await port.start(question, options.local ? { local: true, root: options.root, folders: options.folders } : undefined)).id;
       await run.record(id);
-      await run.progress(`Reading sources for report ${id}.`);
+      await run.progress('Reading sources for the report.');
       while (await port.running(id)) {
         if (run.signal.aborted) {
           port.stop(id);

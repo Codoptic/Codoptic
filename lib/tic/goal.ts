@@ -424,11 +424,14 @@ export function goalName(condition: string): string {
   return picked ? picked[0]!.toUpperCase() + picked.slice(1) : 'Goal';
 }
 
-/** The finish line from "Keep working until ...", or null when the words do not say one. */
+/** As long as the coding agent's own goals. A shorter limit cut the end off a goal without a word, so its last demand was never checked. */
+const CONDITION_MAX = 40_000;
+
+/** The finish line from "Keep working until ...", over as many lines as it takes, or null when the words do not say one. */
 export function goalFromWords(text: string): string | null {
-  const match = /^\s*keep working until\s+(.+?)\s*$/iu.exec(text);
+  const match = /^\s*keep working until\s+([\s\S]+?)\s*$/iu.exec(text);
   const condition = match?.[1]?.trim();
-  return condition && condition.length >= 3 ? condition.slice(0, 500) : null;
+  return condition && condition.length >= 3 ? condition.slice(0, CONDITION_MAX) : null;
 }
 
 const answerWaiters = shared('goal.answerWaiters', () => new Map<string, (text: string | null) => void>());

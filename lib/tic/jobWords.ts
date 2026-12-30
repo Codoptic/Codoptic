@@ -37,6 +37,12 @@ const STOP = /^(stop|cancel|end) (the )?(.+?) (one|job|task)$/;
 /** Continue a job cut off by a restart. Only a lost job with these words is taken; any other message goes to the model. */
 const CONTINUE = /^(continue|resume|pick up)(?: (?:the |with the |with |the ))?(.*?)(?: (?:one|job|task))?$/;
 
+/** Enough of a goal to know it by. The person's own message, just above, has all of it. */
+function shortly(condition: string): string {
+  const line = condition.replace(/\s+/gu, ' ');
+  return line.length <= 160 ? line : `${line.slice(0, 160).replace(/\s+\S*$/u, '')}…`;
+}
+
 export function jobWords(text: string): JobWords | null {
   const goal = goalFromWords(text);
   if (goal) return { kind: 'goal', condition: goal };
@@ -97,7 +103,7 @@ export async function answerJobWords(ticId: string, asked: JobWords): Promise<st
     if (!goalStarter.start) return null;
     const result = await goalStarter.start(ticId, asked.condition);
     if ('refused' in result) return result.refused;
-    return `Started a goal: “${asked.condition}”. I will tell you when it is met, when it needs you, or when it stops. Ask how far it is any time.`;
+    return `Started a goal: “${shortly(asked.condition)}”. I will tell you when it is met, when it needs you, or when it stops. Ask how far it is any time.`;
   }
   if (asked.kind === 'continue') {
     const lost = jobs.filter((job) => job.state === 'lost');

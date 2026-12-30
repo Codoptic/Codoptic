@@ -4,9 +4,9 @@ import { ChevronRight, LoaderCircle, Square } from 'lucide-react';
 import { IconButton } from '@/components/ui';
 import type { TicJobView } from '@/lib/tic/jobs';
 
-/** The jobs still going, newest first. One that waits for an answer is not working: its question is in the chat. */
+/** The jobs still going: a goal first, for it is what the others serve, then the newest. One that waits for an answer is not working: its question is in the chat. */
 export const goingJobs = (jobs: readonly TicJobView[]): TicJobView[] =>
-  jobs.filter((job) => job.state === 'running').sort((a, b) => b.startedAt - a.startedAt);
+  jobs.filter((job) => job.state === 'running').sort((a, b) => Number(b.kind === 'goal') - Number(a.kind === 'goal') || b.startedAt - a.startedAt);
 
 /** What the header says while the chat is quiet and a job still runs. */
 export const jobStatus = (going: readonly TicJobView[]): string =>
