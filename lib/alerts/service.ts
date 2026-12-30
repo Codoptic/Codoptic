@@ -402,12 +402,11 @@ async function sendAway(alert: Alert): Promise<void> {
   if (!byNtfy && !byEmail) return;
   const { message, target } = await composeAlert(alert);
   message.open = await (await import('@/lib/remote/push')).phoneAddress(alert.run.runId);
-  const ntfyAnswers = byNtfy && settings.ntfy.replies && Boolean(secrets.ntfyReplyTopic);
   const account = byEmail && settings.email.replies ? mailAccount(settings, secrets) : null;
-  // One code for both, so the first answer counts wherever it comes from.
-  const code = target && (ntfyAnswers || account) ? openReplyCode(target) : undefined;
+  // The code goes in the email only. A phone message never holds an answer (see ntfyMessage).
+  const code = target && account ? openReplyCode(target) : undefined;
   const sends: Array<Promise<unknown>> = [];
-  if (byNtfy) sends.push(sendNtfy(settings, secrets, ntfyMessage(message, code && ntfyAnswers ? { code, url: replyUrl(settings, secrets) } : undefined), sequenceFor(alert.run.runId, alert.call?.toolCallId)));
+  if (byNtfy) sends.push(sendNtfy(settings, secrets, ntfyMessage(message), sequenceFor(alert.run.runId, alert.call?.toolCallId)));
   if (byEmail) sends.push(sendEmail(settings, secrets, mailMessage(message, code && account ? { code, address: account.user } : undefined)));
   const results = await Promise.allSettled(sends);
   const failed = results.find((result) => result.status === 'rejected');
@@ -417,7 +416,6 @@ async function sendAway(alert: Alert): Promise<void> {
   state.lastProblem = null;
 }
 
-const replyUrl = (settings: AlertSettings, secrets: AlertSecrets) => `${settings.ntfy.server.replace(/\/+$/, '')}/${secrets.ntfyReplyTopic}`;
 
 /** Reads answers from wherever they can come, while something can be answered. */
 export function listen(): void {
@@ -495,13 +493,12 @@ async function askWhich(text: string, codes: string[]): Promise<void> {
   const runs = await Promise.all(codes.map((code) => readRunRecord(peekReplyCode(code)?.runId ?? '', () => true)));
   // The name the person gave the conversation tells two of them apart; the project says where it is.
   const names = await Promise.all(runs.map((run) => (run ? givenName(run.sessionId) : undefined)));
-  const choices = codes.map((code, index) => ({ code, label: brief(names[index] ?? runs[index]?.title ?? `Conversation ${index + 1}`, 40), about: runs[index]?.projectName ?? 'No project' }));
+  const choices = codes.map((_code, index) => ({ label: brief(names[index] ?? runs[index]?.title ?? `Conversation ${index + 1}`, 40), about: runs[index]?.projectName ?? 'No project' }));
   await sendNtfy(settings, secrets, {
     title: 'Who is this for?',
-    message: redactSecretText([`“${brief(phoneText(text), 160)}”`, choices.map((choice, index) => `${index + 1}. ${choice.label} (${choice.about})`).join('\n'), 'Nothing has been sent yet.'].join('\n\n')),
+    message: redactSecretText([`“${brief(phoneText(text), 160)}”`, choices.map((choice, index) => `${index + 1}. ${choice.label} (${choice.about})`).join('\n'), 'Open Codoptic to choose. Nothing has been sent yet.'].join('\n\n')),
     priority: 4,
     tags: ['raised_hand'],
-    actions: choices.map((choice, index) => ({ action: 'http' as const, label: `${index + 1}. ${redactSecretText(choice.label)}`.slice(0, 40), url: replyUrl(settings, secrets), method: 'POST' as const, body: `${choice.code} WORDS-${id}`, clear: true as const })),
   }).catch(report);
 }
 
@@ -631,14 +628,8 @@ export async function sendTestAlert(channel: 'mac' | 'email' | 'ntfy'): Promise<
     return 'Sent. If nothing appeared, allow notifications for your browser, or for Script Editor, in System Settings.';
   }
   if (channel === 'ntfy') {
-    const code = settings.ntfy.enabled && settings.ntfy.replies && secrets.ntfyReplyTopic ? openReplyCode({ kind: 'test', runId: 'test' }) : undefined;
     const message: AlertMessage = { headline: 'Test', project: 'Codoptic', task: 'Alerts through ntfy work.', choices: [{ label: 'Got it', say: 'OK', tone: 'go' }], urgent: false };
-    try {
-      await sendNtfy(settings, secrets, ntfyMessage(message, code ? { code, url: replyUrl(settings, secrets) } : undefined), sequenceFor('test'));
-    } catch (error) {
-      if (code) takeReplyCode(code);
-      throw error;
-    }
+    await sendNtfy(settings, secrets, ntfyMessage(message), sequenceFor('test'));
     if (code) listen();
     return code ? 'Sent. Tap Got it on your phone to check that answers work.' : 'Sent. It should reach your phone in a few seconds.';
   }
