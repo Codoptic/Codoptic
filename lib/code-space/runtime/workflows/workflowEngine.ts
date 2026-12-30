@@ -96,8 +96,8 @@ interface Node {
   detail?: string;
 }
 
-/** A helper's reply. `failure` is the helper's typed failure (its provider kind and any stated wait), when it failed for good. */
-export type HelperReply = SubagentResult & { limit?: LimitSignal; failure?: { kind: string; retryAfterMs?: number; message?: string } };
+/** A helper's reply. `failure` (on SubagentResult) is the helper's typed failure: its provider kind and any stated wait. */
+export type HelperReply = SubagentResult & { limit?: LimitSignal };
 
 /**
  * What a failed helper says about itself, from its typed failure or a thrown error's fields. `typed` is true when a provider kind

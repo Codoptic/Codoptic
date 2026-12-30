@@ -10,7 +10,7 @@ import { parseWorkflow, type Workflow } from '../workflowFormat';
 
 // A fake helper runner: each call is recorded, and a script decides what the helper says. No model, no network.
 
-type Reply = Partial<SubagentResult> & { limit?: LimitSignal; failure?: { kind: string; retryAfterMs?: number; message?: string } };
+type Reply = Partial<SubagentResult> & { limit?: LimitSignal };
 type Script = (step: string, request: SubagentSpawnRequest, attempt: number) => Reply | Promise<Reply>;
 
 function fakeRunner(script: Script = () => ({})) {
@@ -448,7 +448,7 @@ Do it.
     let calls = 0;
     const fake = fakeRunner(() => {
       calls += 1;
-      return calls <= 2 ? { success: false, summary: 'Failed: the request was refused', failure: { kind: 'rate_limit', retryAfterMs: 4_000 } } : {};
+      return calls <= 2 ? { success: false, summary: 'Failed: the request was refused', failure: { kind: 'rate_limit', retryAfterMs: 4_000, message: 'rate limited' } } : {};
     });
     const waits: number[] = [];
     const outcome = await runWorkflowToEnd({ workflow: wf, inputs: { target: 'x' }, runner: fake.runner, runsDir }, { sleep: async () => {}, onWait: (ms) => waits.push(ms) });
