@@ -1,6 +1,6 @@
 /** What the model is sent for pointed elements: short plain text, marked as page content, plus the pictures it can see. */
 import { describe, expect, it } from 'vitest';
-import { cleanPointed, pointedBlock, pointedImages, withPointed, type Pointed } from '../format';
+import { POINT_NOTICES, cleanPointed, pointedBlock, pointedImages, withPointed, type Pointed } from '../format';
 
 const SAVE: Pointed = {
   id: 'p1', note: 'make this bigger', tag: 'button', role: 'button', name: 'Save', text: 'Save "changes" now',
@@ -63,5 +63,16 @@ describe('pictures for the model', () => {
     const text = withPointed('Make it red', [SAVE]);
     expect(text.startsWith('Make it red\n\n')).toBe(true);
     expect(text).toContain('Point 1');
+  });
+});
+
+describe('what the composer says when pointing stops', () => {
+  it('says why in one plain line for each reason that needs a word', () => {
+    expect(POINT_NOTICES.otherSite).toBe('That part of the page is in a frame from another site, so Codoptic cannot point at it.');
+    expect(POINT_NOTICES.left).toBe('The page was left or reloaded, so pointing stopped.');
+    expect(POINT_NOTICES.closed).toBe('The tab was closed, so pointing stopped.');
+    expect(POINT_NOTICES.paused).toBe('Pause all is on, so pointing stopped.');
+    expect(POINT_NOTICES.bridge).toBe('The tab or the browser link went away, so pointing stopped.');
+    expect(POINT_NOTICES.ended).toBeUndefined();
   });
 });

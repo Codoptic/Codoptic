@@ -96,15 +96,31 @@
     noteEl.hidden = true;
   }
 
+  /** The place of this frame in each frame above it, out to the top window. Same-site frames only, so each is readable. */
+  function frameSteps() {
+    const steps = [];
+    let w = window;
+    for (let i = 0; w !== w.top && i < 10; i += 1) {
+      const frame = w.frameElement;
+      if (!frame) break;
+      const r = frame.getBoundingClientRect();
+      steps.push({ left: r.left + frame.clientLeft, top: r.top + frame.clientTop });
+      w = w.parent;
+    }
+    return steps;
+  }
+
   function save() {
     const el = noteFor;
     if (!el || !el.isConnected) return closeNote();
     const data = P.collect(el, { url: location.href, title: document.title });
     const r = el.getBoundingClientRect();
     const blanks = P.blanksWithin(el).map((b) => ({ x: b.x, y: b.y, width: b.width, height: b.height }));
+    // The box and blanks are in this frame; the extension moves them into the top window with the steps.
+    const top = window.top;
     send({
       kind: 'pick', ...data, note: textEl.value.trim(), box: { x: r.left, y: r.top, width: r.width, height: r.height },
-      vw: window.innerWidth, vh: window.innerHeight, dpr: window.devicePixelRatio || 1, blanks,
+      vw: top.innerWidth, vh: top.innerHeight, dpr: window.devicePixelRatio || 1, blanks, frames: frameSteps(),
     });
     marks.push({ el, n: marks.length + 1 });
     closeNote();
@@ -128,6 +144,13 @@
     if (noteFor) return closeNote();
     const el = selected ?? hovered;
     if (el) openNote(el);
+  }
+
+  /** Focus moved into a frame from another site: its clicks are not ours to see, so say so once. Same-site frames have their own picker. */
+  function onBlur() {
+    if (!active || noteFor || window !== window.top) return;
+    const frame = document.activeElement;
+    if (frame && frame.tagName === 'IFRAME' && frame.contentDocument === null) send({ kind: 'notice', why: 'otherSite' });
   }
 
   function onKey(event) {
@@ -173,6 +196,7 @@
     for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'auxclick', 'contextmenu', 'dblclick']) on(type, onPointer, { capture: true });
     on('keydown', onKey, { capture: true });
     on('scroll', reflow, { capture: true, passive: true });
+    on('blur', onBlur);
     on('resize', reflow, { passive: true });
   }
 

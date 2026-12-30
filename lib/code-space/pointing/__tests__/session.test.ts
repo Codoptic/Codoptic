@@ -109,4 +109,17 @@ describe('pointing', () => {
     expect(calls).toContainEqual(['point', { tabId: 7, on: false }]);
     expect(takePicks(0).active).toBe(false);
   });
+
+  it('passes on a notice from the browser once: a frame from another site cannot be pointed at', async () => {
+    await startPointing(7);
+    listener({ event: 'pointNotice', tabId: 7, why: 'otherSite' });
+    expect(takePicks(0).notice).toBe('otherSite');
+    expect(takePicks(0).notice).toBeNull();
+  });
+
+  it('ends with the reason when the page was left, so the composer can say why', async () => {
+    await startPointing(7);
+    listener({ event: 'pointStopped', tabId: 7, why: 'left' });
+    expect(takePicks(0)).toMatchObject({ ended: 'left', active: false });
+  });
 });

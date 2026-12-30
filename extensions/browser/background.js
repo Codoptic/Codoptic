@@ -572,13 +572,15 @@ const methods = {
     const tab = await mine(tabId);
     if (!on) return stopPointing(tabId, 'asked');
     if ([...pointing.keys()].some((id) => id !== tabId)) throw fail('busy', 'Codoptic is already pointing at another tab. Finish that one first.');
-    pointing.set(tabId, { windowId: tab.windowId });
+    pointing.set(tabId, { windowId: tab.windowId, frames: [] });
     try {
       await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, files: ['redact.js', 'pointCollect.js', 'pointer.js'] });
     } catch {
       pointing.delete(tabId);
       throw fail('failed', 'This page does not let Codoptic point at it. Try a page with a web address.');
     }
+    const entry = pointing.get(tabId);
+    if (entry) entry.frames = await sameSiteFrames(tabId, tab.url).catch(() => []);
     return { ok: true, url: brief(tab).url };
   },
   /** Brings the tab to the front of the person's browser. */
@@ -676,13 +678,37 @@ const methods = {
   async ping() { return { ok: true, paused: await paused() }; },
 };
 
+/**
+ * The frames of the tab that are on the same site as the page: only they get the picker. Found by asking every frame its origin,
+ * so a frame from another site never has our script put into it. Returns their frame ids.
+ */
+async function sameSiteFrames(tabId, pageUrl) {
+  const origin = new URL(pageUrl).origin;
+  const probes = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => location.origin }).catch(() => []);
+  const ids = probes.filter((probe) => probe.frameId !== 0 && probe.result === origin).map((probe) => probe.frameId);
+  if (ids.length) await chrome.scripting.executeScript({ target: { tabId, frameIds: ids }, files: ['redact.js', 'pointCollect.js', 'pointer.js'] }).catch(() => undefined);
+  return ids;
+}
+
+/** The frame steps a pick came through, checked: at most ten, each a finite place. */
+function stepsOf(raw) {
+  return (Array.isArray(raw?.frames) ? raw.frames : []).slice(0, 10).filter((s) => s && Number.isFinite(s.left) && Number.isFinite(s.top));
+}
+
 /** A pick, checked again here, with its picture taken from the visible tab, then sent on. The end of pointing is passed on too. */
 async function pointed(tabId, raw) {
   if (raw?.kind === 'ended') return stopPointing(tabId, 'ended');
+  if (raw?.kind === 'notice') return void port?.postMessage({ event: 'pointNotice', tabId, why: String(raw.why ?? '') });
   const pick = self.CodopticPoint.cleanPick(raw);
   if (!pick) return;
   if (await paused()) return void stopPointing(tabId, 'paused');
   const { windowId } = pointing.get(tabId) ?? {};
+  // A pick from a frame is in that frame's own page: moved into the top window, where the picture is taken.
+  const steps = stepsOf(raw);
+  if (steps.length) {
+    pick.box = self.CodopticPicture.toTopBox(pick.box, steps);
+    pick.blanks = pick.blanks.map((b) => self.CodopticPicture.toTopBox(b, steps));
+  }
   const picture = await pictureOf(tabId, windowId, pick).catch(() => null);
   const { vw, vh, dpr, blanks, ...kept } = pick;
   port?.postMessage({ event: 'point', tabId, pick: { ...kept, picture } });
@@ -698,7 +724,8 @@ async function pictureOf(tabId, windowId, pick) {
   const view = { width: pick.vw, height: pick.vh };
   const region = self.CodopticPicture.pictureRegion(pick.box, view);
   if (!region.width || !region.height) return null;
-  const overlay = (show) => chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, func: (on) => (on ? globalThis.__codopticPointer?.showOverlay() : globalThis.__codopticPointer?.hideOverlay()), args: [show] }).catch(() => undefined);
+  const frames = pointing.get(tabId)?.frames ?? [];
+  const overlay = (show) => chrome.scripting.executeScript({ target: { tabId, frameIds: [0, ...frames] }, func: (on) => (on ? globalThis.__codopticPointer?.showOverlay() : globalThis.__codopticPointer?.hideOverlay()), args: [show] }).catch(() => undefined);
   await overlay(false);
   let shown;
   try { shown = await chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 80 }); }
@@ -725,8 +752,10 @@ function base64(bytes) {
 
 /** Stops the picker in a tab, if it is pointing, and tells Codoptic why. */
 async function stopPointing(tabId, why) {
-  if (!pointing.delete(tabId)) return { ok: true };
-  await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, func: () => globalThis.__codopticPointer?.stop() }).catch(() => undefined);
+  const entry = pointing.get(tabId);
+  if (!entry) return { ok: true };
+  pointing.delete(tabId);
+  await chrome.scripting.executeScript({ target: { tabId, frameIds: [0, ...(entry.frames ?? [])] }, func: () => globalThis.__codopticPointer?.stop() }).catch(() => undefined);
   port?.postMessage({ event: 'pointStopped', tabId, why });
   return { ok: true };
 }
@@ -770,7 +799,8 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   // A pick or the end of pointing, from the picker in the page's top frame of a tab being pointed at. Nothing else is taken.
   if (message && message.codopticPoint !== undefined) {
     const tabId = sender.tab?.id;
-    if (tabId !== undefined && sender.frameId === 0 && pointing.has(tabId)) void pointed(tabId, message.codopticPoint);
+    const frames = pointing.get(tabId)?.frames ?? [];
+    if (tabId !== undefined && (sender.frameId === 0 || frames.includes(sender.frameId)) && pointing.has(tabId)) void pointed(tabId, message.codopticPoint);
     return false;
   }
   if (message && message.codopticRecord !== undefined) {
@@ -823,9 +853,9 @@ chrome.tabs.onUpdated.addListener(async (id, changed, tab) => {
     sendStep(id, { kind: 'page', address });
   }
 });
+// Leaving the page (a new address, or a reload) ends pointing: the picker does not follow the person to the next page.
 chrome.tabs.onUpdated.addListener((id, changed) => {
-  if (changed.status !== 'complete' || !pointing.has(id)) return;
-  chrome.scripting.executeScript({ target: { tabId: id, frameIds: [0] }, files: ['redact.js', 'pointCollect.js', 'pointer.js'] }).catch(() => undefined);
+  if (changed.status === 'loading' && pointing.has(id)) void stopPointing(id, 'left');
 });
 chrome.alarms.create('connect', { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener(connect);

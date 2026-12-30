@@ -14,6 +14,15 @@ export const POINTING_EXTENSION = '1.6.0';
 /** A picture as base64 characters: about 450 KB of JPEG, which keeps one prompt well under the request limit. */
 export const POINT_PICTURE_CHARS_MAX = 600_000;
 
+/** What the composer says when pointing stops for a reason the person should know about. Ending by Escape or by asking says nothing. */
+export const POINT_NOTICES: Record<string, string> = {
+  otherSite: 'That part of the page is in a frame from another site, so Codoptic cannot point at it.',
+  left: 'The page was left or reloaded, so pointing stopped.',
+  closed: 'The tab was closed, so pointing stopped.',
+  paused: 'Pause all is on, so pointing stopped.',
+  bridge: 'The tab or the browser link went away, so pointing stopped.',
+};
+
 export type SelectorKind = 'id' | 'testid' | 'label' | 'path';
 export interface PointSource { component?: string; file?: string; line?: number; likely: boolean }
 export interface PointPicture { mediaType: 'image/jpeg'; data: string }

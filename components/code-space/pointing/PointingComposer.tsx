@@ -4,7 +4,7 @@ import { Crosshair, Pencil, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { IconButton } from '@/components/ui';
 import { PICTURE_MAX_COUNT } from '@/lib/code-space/images/pictures';
-import { NO_ADDRESS_MESSAGE, POINT_NOTE_MAX, pointedImages, withPointed, type Pointed } from '@/lib/code-space/pointing/format';
+import { NO_ADDRESS_MESSAGE, POINT_NOTE_MAX, POINT_NOTICES, pointedImages, withPointed, type Pointed } from '@/lib/code-space/pointing/format';
 import { addChip, loadPointed, removeChip, savePointed, splitForSteer, updateNote } from '@/lib/code-space/pointing/chips';
 
 /** The line when no tab is shared, as the server words it (kept here for the offer). */
@@ -46,9 +46,10 @@ export function usePointingDraft(sessionId: string | undefined) {
   useEffect(() => {
     if (!pointing) return;
     const timer = setInterval(() => {
-      void post<{ picks?: Pointed[]; next?: number; ended?: string | null; error?: string }>({ do: 'take', cursor: cursor.current }).then((taken) => {
+      void post<{ picks?: Pointed[]; next?: number; ended?: string | null; notice?: string | null; error?: string }>({ do: 'take', cursor: cursor.current }).then((taken) => {
         if (taken.error) return;
         cursor.current = taken.next ?? cursor.current;
+        if (taken.notice) setNotice(POINT_NOTICES[taken.notice] ?? null);
         for (const pick of taken.picks ?? []) setItems((now) => {
           const added = addChip(now, pick);
           if (added.full) setNotice('Eight points is the most. Send these first.');
@@ -56,7 +57,7 @@ export function usePointingDraft(sessionId: string | undefined) {
         });
         if (taken.ended) {
           setPointing(false);
-          setNotice(taken.ended === 'closed' || taken.ended === 'bridge' ? 'Pointing stopped: the tab or the browser link went away.' : null);
+          setNotice(POINT_NOTICES[taken.ended] ?? null);
         }
       }).catch(() => undefined);
     }, TAKE_EVERY_MS);

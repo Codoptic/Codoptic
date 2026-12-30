@@ -11,11 +11,12 @@ const DIR = path.join(process.cwd(), 'extensions/browser');
 const read = (file: string) => readFileSync(path.join(DIR, file), 'utf8');
 type Posted = Record<string, any>;
 
-function load(options: { captureFails?: boolean } = {}) {
+function load(options: { captureFails?: boolean; frames?: Array<{ frameId: number; result: string }> } = {}) {
   const posted: Posted[] = [];
   const scripts: Posted[] = [];
   let portListener: (message: Posted) => void = () => undefined;
   const runtimeListeners: Array<(message: Posted, sender: Posted, reply: (value: unknown) => void) => unknown> = [];
+  const updatedListeners: Array<(id: number, changed: Posted) => void> = [];
   const tabs = [
     { id: 7, windowId: 1, groupId: 3, active: true, url: 'http://localhost:5173/settings?x=1', title: 'Preview' },
     { id: 11, windowId: 1, groupId: -1, active: false, url: 'http://localhost:9999/', title: 'Not shared' },
@@ -36,9 +37,10 @@ function load(options: { captureFails?: boolean } = {}) {
       query: async (query: { active?: boolean }) => (query.active ? [tabs[0]] : tabs),
       get: async (id: number) => tabs.find((tab) => tab.id === id),
       group: async () => 3, ungroup: async () => undefined, update: async () => undefined, remove: async () => undefined,
-      onCreated: { addListener: () => undefined }, onRemoved: { addListener: () => undefined }, onUpdated: { addListener: () => undefined },
+      onCreated: { addListener: () => undefined }, onRemoved: { addListener: () => undefined }, onUpdated: { addListener: (fn: (typeof updatedListeners)[number]) => updatedListeners.push(fn) },
     },
-    scripting: { executeScript: async (args: Posted) => { scripts.push(args); return []; } },
+    // The frames probe (no files, allFrames) answers with each frame's origin, as the browser does.
+    scripting: { executeScript: async (args: Posted) => { scripts.push(args); return args.target?.allFrames && !args.files ? (options.frames ?? []) : []; } },
     debugger: { onEvent: { addListener: () => undefined }, onDetach: { addListener: () => undefined }, sendCommand: async () => ({}) },
     windows: { update: async () => undefined, get: async () => ({ type: 'normal' }) },
   };
@@ -79,6 +81,11 @@ function load(options: { captureFails?: boolean } = {}) {
     },
     async page(message: Posted, sender: Posted) {
       await runtimeListeners[0]!(message, sender, () => undefined);
+      await settle();
+    },
+    /** A tab's status change: "loading" when the page is left or reloaded. */
+    async tabChanged(id: number, changed: Posted) {
+      for (const fn of updatedListeners) fn(id, changed);
       await settle();
     },
   };
@@ -140,5 +147,56 @@ describe('what a pick sends on', () => {
     await bridge.call('point', { tabId: 7, on: true });
     await bridge.page({ codopticPoint: { kind: 'ended' } }, { tab: { id: 7 }, frameId: 0, id: 'ext' });
     expect(bridge.posted.find((m) => m.event === 'pointStopped')).toEqual({ event: 'pointStopped', tabId: 7, why: 'ended' });
+  });
+});
+
+describe('a frame of the same site inside the shared tab', () => {
+  const SAME = { frameId: 3, result: 'http://localhost:5173' };
+  const OTHER = { frameId: 4, result: 'https://ads.example.net' };
+
+  it('is pointed at too, and only the same-site frames get the picker', async () => {
+    bridge = load({ frames: [SAME, OTHER] });
+    await bridge.call('point', { tabId: 7, on: true });
+    expect(bridge.scripts).toContainEqual({ target: { tabId: 7, frameIds: [3] }, files: ['redact.js', 'pointCollect.js', 'pointer.js'] });
+    expect(bridge.scripts.some((call) => call.target?.frameIds?.includes(4))).toBe(false);
+  });
+
+  it('gives a pick from that frame its box in the top window, and posts it to the tab', async () => {
+    bridge = load({ frames: [SAME] });
+    await bridge.call('point', { tabId: 7, on: true });
+    await bridge.page({ codopticPoint: { ...PICK, frames: [{ left: 100, top: 50 }], vw: 1000, vh: 700 } }, { tab: { id: 7 }, frameId: 3, id: 'ext', url: 'http://localhost:5173/widget' });
+    const event = bridge.posted.find((m) => m.event === 'point');
+    expect(event!.pick.box).toEqual({ x: 120, y: 80, width: 120, height: 40 });
+  });
+
+  it('ignores a pick from a frame that was not pointed at', async () => {
+    bridge = load({ frames: [SAME] });
+    await bridge.call('point', { tabId: 7, on: true });
+    await bridge.page({ codopticPoint: PICK }, { tab: { id: 7 }, frameId: 4, id: 'ext', url: 'https://ads.example.net/' });
+    expect(bridge.posted.filter((m) => m.event === 'point')).toHaveLength(0);
+  });
+
+  it('turns the picker off in those frames too, when pointing stops', async () => {
+    bridge = load({ frames: [SAME] });
+    await bridge.call('point', { tabId: 7, on: true });
+    await bridge.call('point', { tabId: 7, on: false });
+    expect(bridge.scripts.some((call) => call.target?.frameIds?.includes(3) && call.func)).toBe(true);
+  });
+
+  it('tells Codoptic when the person clicks a frame from another site, which cannot be pointed at', async () => {
+    await bridge.call('point', { tabId: 7, on: true });
+    await bridge.page({ codopticPoint: { kind: 'notice', why: 'otherSite' } }, { tab: { id: 7 }, frameId: 0, id: 'ext' });
+    expect(bridge.posted.find((m) => m.event === 'pointNotice')).toEqual({ event: 'pointNotice', tabId: 7, why: 'otherSite' });
+  });
+});
+
+describe('leaving the page ends pointing', () => {
+  it('ends it when the page starts to load again, rather than carrying it to the next page', async () => {
+    await bridge.call('point', { tabId: 7, on: true });
+    await bridge.tabChanged(7, { status: 'loading' });
+    expect(bridge.posted.find((m) => m.event === 'pointStopped')).toEqual({ event: 'pointStopped', tabId: 7, why: 'left' });
+    const before = bridge.scripts.length;
+    await bridge.tabChanged(7, { status: 'complete' });
+    expect(bridge.scripts.slice(before).some((call) => call.files?.includes('pointer.js'))).toBe(false);
   });
 });

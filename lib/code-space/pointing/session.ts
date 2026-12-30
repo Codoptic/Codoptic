@@ -76,6 +76,8 @@ interface Session {
   picks: Array<{ seq: number; pick: Pointed }>;
   seq: number;
   ended: string | null;
+  /** A notice from the browser the composer has not been told yet (say, a frame from another site). */
+  notice: string | null;
   off: () => void;
 }
 const current = processShared('pointing.session', () => ({ session: null as Session | null }));
@@ -89,7 +91,7 @@ export async function startPointing(tabId: number): Promise<{ ok: true } | { err
   if (tabs.status !== 'ok') return { error: tabs.message };
   if (!tabs.tabs.some((tab) => tab.tabId === tabId)) return { error: 'That tab is no longer shared. Pick another, or share it again.' };
   const driver = pickDriver();
-  const session: Session = { driver, tabId, picks: [], seq: 0, ended: null, off: () => undefined };
+  const session: Session = { driver, tabId, picks: [], seq: 0, ended: null, notice: null, off: () => undefined };
   session.off = driver.onTab!(tabId, (message) => {
     if (message.event === 'point') {
       const pick = cleanPointed({ ...(message.pick as object), id: `pt-${session.seq + 1}-${randomId()}` });
@@ -97,6 +99,8 @@ export async function startPointing(tabId: number): Promise<{ ok: true } | { err
       session.seq += 1;
       session.picks.push({ seq: session.seq, pick: { ...pick, tabId } });
       if (session.picks.length > KEEP) session.picks.shift();
+    } else if (message.event === 'pointNotice') {
+      session.notice = String(message.why ?? '');
     } else if (message.event === 'pointStopped') {
       session.ended = String(message.why ?? 'stopped');
     } else if (message.event === 'cdpGone') {
@@ -115,14 +119,17 @@ export async function startPointing(tabId: number): Promise<{ ok: true } | { err
 }
 
 /** The picks after the cursor the composer last saw, and whether pointing is still going. */
-export function takePicks(cursor: number): { picks: Pointed[]; next: number; ended: string | null; active: boolean } {
+export function takePicks(cursor: number): { picks: Pointed[]; next: number; ended: string | null; active: boolean; notice: string | null } {
   const session = current.session;
-  if (!session) return { picks: [], next: cursor, ended: null, active: false };
+  if (!session) return { picks: [], next: cursor, ended: null, active: false, notice: null };
+  const notice = session.notice;
+  session.notice = null;
   return {
     picks: session.picks.filter((p) => p.seq > cursor).map((p) => p.pick),
     next: session.seq,
     ended: session.ended,
     active: session.ended === null,
+    notice,
   };
 }
 
