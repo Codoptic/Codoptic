@@ -71,7 +71,7 @@ describe('presenting', () => {
     const d = design([board('a', 'screen')]);
     const fluid = fluidDesign(d, 'a');
     expect(fluid.boards[0]!.root.style.width).toBe('100%');
-    expect(fluid.boards[0]!.root.style.minHeight).toBe('100px');
+    expect(fluid.boards[0]!.root.style['min-height']).toBe('100px');
     expect(d.boards[0]!.root.style.width).toBeUndefined();
   });
 });

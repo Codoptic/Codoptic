@@ -111,7 +111,7 @@ export function fluidDesign(design: Design, boardId: string): Design {
     ...design,
     boards: design.boards.map((b) => {
       if (b.id !== boardId) return b;
-      const style = { ...b.root.style, width: '100%', minHeight: `${b.h}px`, height: 'auto' };
+      const style = { ...b.root.style, width: '100%', 'min-height': `${b.h}px`, height: 'auto' };
       return { ...b, root: { ...b.root, style } };
     }),
   };
