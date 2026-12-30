@@ -24,6 +24,8 @@ export function ModelPicker({ locked, onMore }: { locked: boolean; onMore: () =>
       id: `${item.id}:${model}`,
       label: shortModelName(model),
       hint: modelHintInGroup(model, listed, item.label, index === 0),
+      // The provider is shown once per group, but read out with every model.
+      spokenContext: item.label,
       icon: Cpu,
       checked: current && model === now,
       separated: group > 0 && index === 0,
