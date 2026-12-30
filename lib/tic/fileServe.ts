@@ -19,6 +19,13 @@ const SAFE_HEADERS = {
   'cache-control': 'private, max-age=300',
 };
 
+/** A Content-Disposition value that fits any header: an ASCII fallback, and the UTF-8 name per RFC 6266 and RFC 5987. */
+export function dispositionOf(kind: 'inline' | 'attachment', name: string): string {
+  const fallback = name.replace(/[^\x20-\x7e]|["\\]/g, '_');
+  const utf8 = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `${kind}; filename="${fallback}"; filename*=UTF-8''${utf8}`;
+}
+
 const NOT_FOUND: ServedFile = { status: 404, headers: { ...SAFE_HEADERS, 'content-type': 'text/plain; charset=utf-8' } };
 
 export async function serveTicFile(folder: string, rel: string): Promise<ServedFile> {
@@ -30,10 +37,10 @@ export async function serveTicFile(folder: string, rel: string): Promise<ServedF
   if (!info || !info.isFile()) return NOT_FOUND;
   const bytes = await readFile(real);
   const type = sniffImage(bytes);
-  const name = path.basename(real).replace(/["\\\r\n]/g, '_');
+  const name = path.basename(real);
   if (type === 'png' || type === 'jpg' || type === 'webp' || type === 'gif') {
     const mime = type === 'png' ? 'image/png' : type === 'jpg' ? 'image/jpeg' : type === 'webp' ? 'image/webp' : 'image/gif';
-    return { status: 200, headers: { ...SAFE_HEADERS, 'content-type': mime, 'content-disposition': `inline; filename="${name}"` }, body: bytes };
+    return { status: 200, headers: { ...SAFE_HEADERS, 'content-type': mime, 'content-disposition': dispositionOf('inline', name) }, body: bytes };
   }
-  return { status: 200, headers: { ...SAFE_HEADERS, 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${name}"` }, body: bytes };
+  return { status: 200, headers: { ...SAFE_HEADERS, 'content-type': 'application/octet-stream', 'content-disposition': dispositionOf('attachment', name) }, body: bytes };
 }
