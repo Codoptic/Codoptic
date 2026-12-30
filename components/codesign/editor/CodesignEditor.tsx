@@ -18,6 +18,8 @@ import { HandToCode } from '../export/HandToCode';
 import { OFFER_KEY } from '../home/homeClient';
 import { SidePanel } from './SidePanel';
 import { readRememberedPanel, rememberPanel, startPanel } from './panelStart';
+import { TextBar } from './TextBar';
+import { isTextElement } from './textStyle';
 import { SelectionBar } from './SelectionBar';
 import { PANELS } from './panels/registry';
 import type { HeaderItem } from './headerItems';
@@ -81,6 +83,8 @@ export function CodesignEditor({ id }: { id: string }) {
   const [panHeld, setPanHeld] = useState(false);
   const [fitted, setFitted] = useState(false);
   const [elSel, setElSel] = useState<ElementSelection | null>(null);
+  // Where the text bar sits, so the selection bar keeps clear of it.
+  const [textBox, setTextBox] = useState<Rect | null>(null);
   // Chosen before the first measure, so the board fits the space the panel leaves.
   const [panel, setPanelState] = useState<string | null>(() => (typeof window === 'undefined' ? null : startPanel(window.innerWidth, readRememberedPanel())));
   const setPanel = (next: string | null) => {
@@ -138,7 +142,7 @@ export function CodesignEditor({ id }: { id: string }) {
     const onPage = boardsNow.current.filter((b) => b.page === page);
     const board = onPage.find((x) => x.id === selectedBoardId) ?? onPage[0];
     if (board) setView(sheetView(board, size));
-  }, [sheetOpen, selectedBoardId, page, size.w, size.h]);
+  }, [sheetOpen, selectedBoardId, page, size]);
 
   const copyBoards = (boards: Board[], label: string, offset: number) => {
     const ids: string[] = [];
@@ -561,6 +565,15 @@ export function CodesignEditor({ id }: { id: string }) {
         })
       : design.boards.filter((b) => b.page === page && !chosen.includes(b)).map((b) => boardScreenRect(b, view));
   const barSlotList = barSelected ? barSlots(barState) : [];
+  // A single text element gets the text bar over it: the element's own tools (duplicate, delete) stay on the selection bar.
+  const textTarget = ((): { board: string; element: DesignElement; box: BoxReport; anchor: Rect } | null => {
+    if (!elBoard || elIds.length !== 1 || busy) return null;
+    const element = findElement(elBoard.root, elIds[0]!);
+    const box = boxes[elBoard.id]?.[elIds[0]!];
+    if (!element || !box || !isTextElement(element)) return null;
+    const at = boardScreenRect(elBoard, view);
+    return { board: elBoard.id, element, box, anchor: { x: at.x + box.x * view.zoom, y: at.y + box.y * view.zoom, w: box.w * view.zoom, h: box.h * view.zoom } };
+  })();
   const barLocked = elementsChosen ? elLocked : chosen.every((b) => b.locked);
 
   const zoomPercent = Math.round(view.zoom * 100);
@@ -727,10 +740,23 @@ export function CodesignEditor({ id }: { id: string }) {
             </nav>
           );
         })() : null}
+        {textTarget && !(sheetOpen && size.w < PHONE_WIDTH) ? (
+          <TextBar
+            board={textTarget.board}
+            element={textTarget.element}
+            tokens={design.tokens}
+            box={textTarget.box}
+            anchor={textTarget.anchor}
+            dock={size.w < PHONE_WIDTH}
+            room={size}
+            onPlaced={setTextBox}
+            apply={(ops, label, merge) => act(ops, label, merge)}
+          />
+        ) : null}
         <SelectionBar
           anchor={barAnchor}
           room={size}
-          others={barOthers}
+          others={textTarget && textBox ? [...barOthers, textBox] : barOthers}
           slots={barSlotList}
           lockedAll={barLocked}
           away={panel !== null}
