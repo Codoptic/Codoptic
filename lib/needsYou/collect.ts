@@ -10,6 +10,7 @@ import { listRecords } from '@/lib/research/store';
 import { redactSecretsDeep } from '@/lib/security/secrets';
 import { ticView } from '@/lib/tic/api';
 import { listTics } from '@/lib/tic/store';
+import { approvalAnswerable } from './answerable';
 import { dismissedMap, isDismissed } from './dismissed';
 import { mergeNeeds } from './mergeItems';
 import type { NeedGroup, NeedItem, NeedsYouView } from './types';
@@ -119,7 +120,7 @@ async function codeRuns(): Promise<NeedItem[]> {
     const href = codeHref(need.sessionId);
     if (need.kind === 'approval') {
       // Approve or decline here only when the tool call is plain: a passkey, a Mac-only setup and a question for the screen go to the run.
-      const answerable = !need.atMac && !need.critical && !need.yours && !need.form;
+      const answerable = approvalAnswerable(need);
       out.push({ id: `approval:${need.toolCallId}`, group: 'waiting', kind: 'approval', who, what: need.message.headline, since: need.since, at: need.since, href, runId: need.runId, sessionId: need.sessionId, decide: answerable && need.toolCallId ? { toolCallId: need.toolCallId } : undefined, dismissable: false });
     } else if (need.kind === 'question') {
       out.push({ id: `question:${need.runId}`, group: 'waiting', kind: 'question', who, what: need.message.headline, since: need.since, at: need.since, href, runId: need.runId, sessionId: need.sessionId, dismissable: false });

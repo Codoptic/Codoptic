@@ -71,6 +71,8 @@ import type { AgentChoice } from './agentChoice';
 import { groupConversations } from './sidebarGroups';
 import { FileTree } from './FileTree';
 import { ChangesPane, fileChanges } from './ChangesPane';
+import { KeybindingsDialog } from './CommandDialogs';
+import { useShortcutSheet } from './useShortcutSheet';
 import { DetailsPane } from './DetailsPane';
 import { TasksPane } from './TasksPane';
 import { useTasks } from './useTasks';
@@ -261,6 +263,7 @@ export function CodeSpaceWorkspace() {
     setError,
   });
   const folderBrowser = useFolderBrowser({ localPath, openLocalProject: projectActions.openLocalProject, request, setError });
+  const shortcuts = useShortcutSheet();
 
   // Motivation vs Logic: The @ mention picker needs every project file/folder available, not
   // just the ones the user has expanded in the explorer. We keep flatFilePaths as a seed (so the
@@ -1352,6 +1355,7 @@ export function CodeSpaceWorkspace() {
       {knowledgeGraphModalOpen && visibleKnowledgeGraph && (
         <KnowledgeGraphDialog graph={visibleKnowledgeGraph} onClose={() => setKnowledgeGraphModalOpen(false)} />
       )}
+      {shortcuts.open && <KeybindingsDialog onClose={shortcuts.hide} />}
       {folderBrowser.open && (
         <FolderBrowserDialog
           folderBrowserRoot={folderBrowser.root}
@@ -1364,6 +1368,8 @@ export function CodeSpaceWorkspace() {
           loadFolderBrowserEntries={folderBrowser.loadEntries}
           closeFolderBrowser={folderBrowser.closeBrowser}
           handleFolderBrowserSelect={folderBrowser.selectFolder}
+          recentFolders={folderBrowser.recent}
+          openRecentFolder={folderBrowser.openRecent}
         />
       )}
       {modalOpen && (
