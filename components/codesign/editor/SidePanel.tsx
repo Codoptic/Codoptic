@@ -35,7 +35,7 @@ export function SidePanel(props: Props) {
   };
   const Body = current.component;
   return (
-    <aside aria-label="Design panel" className="flex h-full min-h-0 w-full flex-col border-l border-ink-800 bg-ink-900 md:w-[340px]">
+    <aside aria-label="Codesign panel" className="flex h-full min-h-0 w-full flex-col border-l border-ink-800 bg-ink-900 md:w-[340px]">
       <div className="flex items-center justify-between gap-2 border-b border-ink-800 px-2 py-1">
         <div role="tablist" aria-label="Panel" className="flex min-w-0 gap-1 overflow-x-auto">
           {PANELS.map((t) => {

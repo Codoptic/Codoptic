@@ -28,8 +28,8 @@ describe('export file names', () => {
   });
 
   it('falls back to a plain name when the title holds nothing usable', () => {
-    expect(exportFileName('***', 'pptx')).toBe('Design.pptx');
-    expect(exportFileName('', 'pdf')).toBe('Design.pdf');
+    expect(exportFileName('***', 'pptx')).toBe('Codesign.pptx');
+    expect(exportFileName('', 'pdf')).toBe('Codesign.pdf');
   });
 
   it('caps the name length and adds a board name when a picture is for one board', () => {

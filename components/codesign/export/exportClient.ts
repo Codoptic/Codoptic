@@ -49,7 +49,7 @@ export async function requestExport(designId: string, format: ExportFormatId, bo
     return {
       ok: true,
       blob,
-      filename: fileNameFromDisposition(res.headers.get('Content-Disposition'), `Design.${format === 'html' ? 'html' : 'file'}`),
+      filename: fileNameFromDisposition(res.headers.get('Content-Disposition'), `Codesign.${format === 'html' ? 'html' : 'file'}`),
       notes: notesFromHeader(res.headers.get('X-Export-Notes')),
     };
   } catch (error) {

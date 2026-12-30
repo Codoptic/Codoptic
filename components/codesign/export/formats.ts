@@ -31,7 +31,7 @@ export function exportFileName(title: string, extension: string, boardName?: str
       .replace(/^\.+|\.+$/g, '')
       .trim();
   let base = clean(title).slice(0, MAX_BASE).trim();
-  if (!base) base = 'Design';
+  if (!base) base = 'Codesign';
   const board = boardName ? clean(boardName).slice(0, 40).trim() : '';
   const name = board ? `${base} - ${board}` : base;
   return `${name}.${extension}`;
