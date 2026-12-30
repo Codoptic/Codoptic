@@ -32,6 +32,15 @@ export const APPROVE_WORDS: Record<ActionKind, string> = {
   never: 'Yes, run it',
 };
 
+/** A press or typing on a web page is judged as a send, but saying "send" for it would not tell the person what happens. */
+const PAGE_WORDS: Record<string, { kind: string; yes: string }> = {
+  browse_click: { kind: 'Press', yes: 'Yes, press it' },
+  browse_fill: { kind: 'Type', yes: 'Yes, type it' },
+};
+
+export const approvalWords = (approval: { tool: string; kind: ActionKind }): { kind: string; yes: string } =>
+  (approval.kind === 'send' ? PAGE_WORDS[approval.tool] : undefined) ?? { kind: KIND_WORDS[approval.kind], yes: APPROVE_WORDS[approval.kind] };
+
 export const ALLOWED_WORDS: Record<AuditRow['by'], string> = {
   free: 'No ask needed',
   rule: 'By a rule',

@@ -107,7 +107,8 @@ function builtIn(action: Action, thread: ThreadFacts, rules: readonly StandingRu
     && addressesIn(action.input).every((address) => target.toLowerCase().includes(address));
   // A standing rule was given for a routine the person knew. Once outside words are in play, the content may not be theirs.
   if (allowed && !thread.untrusted) return ALLOW;
-  const why = kind === 'send' ? 'This goes to someone else.' : 'This gives someone else access.';
+  const why = action.tool === 'browse_click' || action.tool === 'browse_fill' ? 'This acts on a website, and may send or change something there.'
+    : kind === 'send' ? 'This goes to someone else.' : 'This gives someone else access.';
   return ask(thread.untrusted ? `${why} ${READ_SOMEONE_ELSE}, so check the content too.` : why, target !== undefined && !thread.untrusted && !action.once);
 }
 

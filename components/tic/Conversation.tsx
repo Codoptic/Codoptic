@@ -6,7 +6,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
 import type { Approval } from '@/lib/tic/types';
 import { Face, type FaceLook, type FaceState } from './Face';
-import { APPROVE_WORDS, KIND_WORDS, clockOf } from './labels';
+import { approvalWords, clockOf } from './labels';
 import { LiveReply } from './LiveReply';
 import type { ChoiceEntry, LiveTurn, Queued } from './liveTypes';
 import { Starters } from './Starters';
@@ -77,7 +77,7 @@ export function Conversation(props: ConversationProps) {
   if (freshApprovals.length > 0) {
     const first = freshApprovals[0]!;
     setSeenApprovals([...seenApprovals, ...freshApprovals.map((approval) => approval.id)]);
-    setNotice(`Tic is waiting for your yes. ${KIND_WORDS[first.kind]}: ${first.preview.split('\n')[0]}`);
+    setNotice(`Tic is waiting for your yes. ${approvalWords(first).kind}: ${first.preview.split('\n')[0]}`);
   }
 
   useLayoutEffect(() => {
@@ -216,7 +216,7 @@ function ApprovalCard({ approval, busy, disabled, onAnswer }: { approval: Approv
   return (
     <section role="group" aria-labelledby={previewId} className="rounded-2xl border border-warn/60 bg-warn/10 p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="rounded-md border border-warn/60 px-2 py-0.5 text-[13px] font-semibold leading-5 text-warn">{KIND_WORDS[approval.kind]}</span>
+        <span className="rounded-md border border-warn/60 px-2 py-0.5 text-[13px] font-semibold leading-5 text-warn">{approvalWords(approval).kind}</span>
         <p className="text-[13px] font-semibold text-warn">Waiting for your yes</p>
       </div>
       <p id={previewId} className="mt-2 whitespace-pre-wrap break-words text-[16px] leading-6 text-ink-100">{approval.preview}</p>
@@ -237,7 +237,7 @@ function ApprovalCard({ approval, busy, disabled, onAnswer }: { approval: Approv
         </fieldset>
       )}
       <div className="mt-4 flex flex-wrap gap-2">
-        <Button tone="good" filled icon={Check} className="min-h-11 flex-1 justify-center" busy={busy} disabled={disabled || chosen?.length === 0} onClick={() => onAnswer(approval, true, false, chosen)}>{APPROVE_WORDS[approval.kind]}</Button>
+        <Button tone="good" filled icon={Check} className="min-h-11 flex-1 justify-center" busy={busy} disabled={disabled || chosen?.length === 0} onClick={() => onAnswer(approval, true, false, chosen)}>{approvalWords(approval).yes}</Button>
         <Button tone="stop" icon={X} className="min-h-11 flex-1 justify-center" disabled={lock} onClick={() => onAnswer(approval, false, false)}>Decline</Button>
         {approval.canRemember && (
           <Button tone="go" className="min-h-11 w-full justify-center" disabled={lock || !everyone} onClick={() => onAnswer(approval, true, true, chosen)}>
