@@ -40,7 +40,7 @@ async function approvedOffers(root: string, trusted: boolean, seams: RunMcpSeams
   if (!trusted) return [];
   const { servers } = seams.servers ? { servers: seams.servers } : await configuredServers(root);
   const known = await offersOf(servers.filter((spec) => !spec.disabled && PLAIN_NAME.test(spec.name)));
-  const approved = await Promise.all(known.map(({ spec }) => isMcpServerApproved(root, spec.name, mcpServerFingerprint(spec)).catch(() => false)));
+  const approved = await Promise.all(known.map(({ spec }) => isMcpServerApproved(root, spec.name, mcpServerFingerprint(spec), spec.scope).catch(() => false)));
   return known.filter((_, i) => approved[i]);
 }
 
@@ -126,7 +126,7 @@ async function missingPrompt(token: string, root: string, trusted: boolean, seam
   const { servers } = seams.servers ? { servers: seams.servers } : await configuredServers(root);
   const spec = servers.find((server) => server.name === name);
   if (!spec) return null;
-  const approved = await isMcpServerApproved(root, spec.name, mcpServerFingerprint(spec)).catch(() => false);
+  const approved = await isMcpServerApproved(root, spec.name, mcpServerFingerprint(spec), spec.scope).catch(() => false);
   const why = !trusted ? 'this folder is not trusted yet, so none of its servers is started' : spec.disabled ? 'that server is switched off' : approved ? 'that server has not offered a prompt of that name' : 'that server is not approved for this folder yet, so it was not started. It is approved on the Mac, in Code, under Tool servers';
   return { command: token, origin: 'mcp', expanded: `The person typed /${token}, a prompt of the tool server ${name}, but ${why}. Nothing was fetched. Tell them this, and do not guess what the prompt says.` };
 }

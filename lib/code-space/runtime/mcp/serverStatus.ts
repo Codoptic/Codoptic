@@ -80,7 +80,7 @@ export async function serverStatuses(root: string, options: ServerStatusOptions 
         rows.push({ ...base, state: 'untrusted_folder', reason: 'Trust this folder first. Its servers do not start until it is trusted.', ...(signedIn !== undefined ? { signedIn } : {}) });
         continue;
       }
-      if (!(await isMcpServerApproved(root, spec.name, mcpServerFingerprint(spec)))) {
+      if (!(await isMcpServerApproved(root, spec.name, mcpServerFingerprint(spec), spec.scope))) {
         rows.push({ ...base, state: 'needs_approval', reason: 'It does not run until you approve it.', approval: { card: redactSecretText(serverConfigCard(spec)), fingerprint: mcpServerFingerprint(spec) }, ...(signedIn !== undefined ? { signedIn } : {}) });
         continue;
       }

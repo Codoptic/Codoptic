@@ -36,8 +36,8 @@ export interface McpDeps {
   servers?: McpServerSpec[];
   /** Workspace folders whose approvals count. Without it, every workspace in the trust store is used. */
   approvedRoots?: () => Promise<string[]>;
-  isApproved?: (root: string, name: string, fingerprint: string) => Promise<boolean>;
-  pinsOf?: (root: string, name: string) => Promise<Record<string, string> | undefined>;
+  isApproved?: (root: string, name: string, fingerprint: string, scope?: 'project' | 'user' | 'plugin') => Promise<boolean>;
+  pinsOf?: (root: string, name: string, scope?: 'project' | 'user' | 'plugin', fingerprint?: string) => Promise<Record<string, string> | undefined>;
   open?: (spec: McpServerSpec) => McpLike;
   listTimeoutMs?: number;
   callTimeoutMs?: number;
@@ -94,7 +94,7 @@ async function approvingRoot(spec: McpServerSpec, roots: string[], deps: McpDeps
   const fingerprint = mcpServerFingerprint(spec);
   const isApproved = deps.isApproved ?? isMcpServerApproved;
   for (const root of roots) {
-    if (await isApproved(root, spec.name, fingerprint).catch(() => false)) return root;
+    if (await isApproved(root, spec.name, fingerprint, spec.scope).catch(() => false)) return root;
   }
   return undefined;
 }
@@ -113,7 +113,7 @@ async function listOffered(spec: McpServerSpec, root: string, deps: McpDeps): Pr
   return withSession(spec, deps, async (session) => {
     await within(session.start(), ms);
     const { tools } = await within(session.listTools(), ms);
-    const pins = (await (deps.pinsOf ?? getMcpToolPins)(root, spec.name)) ?? {};
+    const pins = (await (deps.pinsOf ?? getMcpToolPins)(root, spec.name, spec.scope, mcpServerFingerprint(spec))) ?? {};
     return tools.filter((tool) => acceptedBy(tool, pins));
   });
 }
@@ -135,7 +135,7 @@ async function runServerTool(spec: McpServerSpec, toolName: string, root: string
     const outcome = await withSession(spec, deps, async (session): Promise<CallOutcome | null> => {
       await within(session.start(), listMs);
       const { tools } = await within(session.listTools(), listMs);
-      const pins = (await (deps.pinsOf ?? getMcpToolPins)(root, spec.name)) ?? {};
+      const pins = (await (deps.pinsOf ?? getMcpToolPins)(root, spec.name, spec.scope, mcpServerFingerprint(spec))) ?? {};
       const current = tools.find((tool) => tool.name === toolName);
       if (!current || !acceptedBy(current, pins)) return null;
       return within(session.callTool(toolName, input, { signal: context.signal }), callMs);

@@ -34,7 +34,7 @@ export async function startRemoteConnect(options: RemoteConnectOptions): Promise
   if (!spec) return { ok: false, reason: 'unknown_server', message: 'No MCP server with that name is configured for this project.' };
   if (spec.transport !== 'http') return { ok: false, reason: 'not_remote', message: 'Only a remote server uses a browser authorisation.' };
   if (spec.disabled) return { ok: false, reason: 'disabled', message: 'Turn this server on before signing in to it.' };
-  if (!(await isMcpServerApproved(options.root, spec.name, mcpServerFingerprint(spec)))) {
+  if (!(await isMcpServerApproved(options.root, spec.name, mcpServerFingerprint(spec), spec.scope))) {
     return { ok: false, reason: 'not_approved', message: 'Approve this server in the configuration card before connecting it.' };
   }
 
