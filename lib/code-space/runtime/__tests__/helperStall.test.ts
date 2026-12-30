@@ -32,3 +32,10 @@ it('counts model text as activity', () => {
   trackActivity(act, { type: 'text_delta' }, 8 * MIN);
   expect(isStalled(act, 10 * MIN, 10 * MIN)).toBe(false);
 });
+
+it('is not stuck while it waits out a provider that cannot answer', () => {
+  const act = newActivity(0);
+  trackActivity(act, { type: 'turn.retried', waitMs: 30 * MIN }, 5 * MIN);
+  expect(isStalled(act, 44 * MIN, 10 * MIN)).toBe(false);
+  expect(isStalled(act, 45 * MIN, 10 * MIN)).toBe(true);
+});

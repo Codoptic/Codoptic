@@ -55,7 +55,7 @@ import { hashContent } from './patchReview';
 import { agentMessageText, sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { modelForRole } from './roleRouting';
 import { isolatedNoBranchNote } from './helperOutcome';
-import { isModelMissing, isModelNotFound, markModelMissing, noteMissingModelOnce } from '@/lib/agent/utils/modelMissing';
+import { isModelMissing, markModelMissing, noteMissingModelOnce } from '@/lib/agent/utils/modelMissing';
 import { addWorktree, handOffWorktree, worktreePath } from './worktreeManager';
 import { getProviderFastModel } from '@/lib/agent/utils/provider-models';
 import { requirementsBrief } from './workTracker';
@@ -111,6 +111,8 @@ export interface SubagentSpawnRequest {
   baseBranch?: string;
   /** Material the helper starts with, after its task. Kept out of the run's events, which record the task. */
   reference?: string;
+  /** A provider that cannot answer ends the helper with a typed failure: for a caller that pauses and resumes by itself (a workflow). */
+  endOnOutage?: boolean;
   /** Stops this helper alone, such as a package that reached its wall-clock limit. The run's own Stop always applies. */
   signal?: AbortSignal;
   /**
@@ -402,6 +404,8 @@ interface HelperRunOptions {
   changedNote?: string;
   /** A foreground helper's time limit, when the call named one. */
   timeoutMs?: number;
+  /** See SubagentSpawnRequest.endOnOutage. */
+  endOnOutage?: boolean;
   /** True once a foreground helper's time limit has ended it. */
   timedOut?: () => boolean;
   /** A helper silent with nothing running: ended on the first silence (retry), reported on the second. */
@@ -505,10 +509,11 @@ export class SubagentRunner implements HelperControls {
     private readonly parentCtx: CodeAgentContext,
     private readonly session: ProviderSession,
     private readonly projectName: string,
-    private readonly options: { loadEvents?: (runId: string) => Promise<Array<{ type: string; payload: unknown; createdAt?: number }>>; resuming?: boolean; stallAfterMs?: number } = {},
+    private readonly options: { loadEvents?: (runId: string) => Promise<Array<{ type: string; payload: unknown; createdAt?: number }>>; resuming?: boolean; stallAfterMs?: number; outageWaitUnitMs?: number } = {},
   ) {
     this.resuming = options.resuming === true;
     this.stallAfterMs = options.stallAfterMs ?? STALL_AFTER_MS;
+    this.outageWaitUnitMs = options.outageWaitUnitMs;
     parentCtx.helpers ??= this;
     parentCtx.heldByHelper ??= (file) => this.heldBy(file);
     parentCtx.takeHelperNotes ??= () => this.takeNotes();
@@ -592,6 +597,8 @@ export class SubagentRunner implements HelperControls {
   private readonly resuming: boolean;
   /** How long a helper may stay silent (no output, nothing running) before it is ended. */
   private readonly stallAfterMs: number;
+  /** One minute of an outage wait, except in tests. */
+  private readonly outageWaitUnitMs: number | undefined;
   /** The activity of each helper now running, for the silence check. */
   private readonly activity = new Map<string, HelperActivity>();
 
@@ -1335,7 +1342,7 @@ export class SubagentRunner implements HelperControls {
       todoBoard: this.parentCtx.todoBoard,
       emitRuntime: (type, payload) => {
         const act = this.activity.get(helper.id);
-        if (act) trackActivity(act, { type, toolCallId: (payload as { toolCallId?: string } | null)?.toolCallId }, Date.now());
+        if (act) trackActivity(act, { type, toolCallId: (payload as { toolCallId?: string } | null)?.toolCallId, waitMs: (payload as { waitMs?: number } | null)?.waitMs }, Date.now());
         return this.parentCtx.emitRuntime(type, payload);
       },
       isSubagent: true,
@@ -1458,7 +1465,7 @@ export class SubagentRunner implements HelperControls {
       isolation: isolation ?? undefined,
     };
     const system = buildSubagentSystemPrompt(role, this.projectName, readOnly, tools.map((spec) => spec.name), request.brief && request.agentName ? { name: request.agentName, brief: request.brief } : undefined, ownedFiles);
-    return this.execute(helper, this.helperContext(helper, signal), { task: request.task, reference: request.reference, system, continued: false, isolation, signal, timeoutMs: request.timeoutMs });
+    return this.execute(helper, this.helperContext(helper, signal), { task: request.task, reference: request.reference, system, continued: false, isolation, signal, timeoutMs: request.timeoutMs, endOnOutage: request.endOnOutage });
   }
 
   /** A finished helper goes on with a new instruction. Only its task applies: role, tools, files and write access stay as they were. */
@@ -1469,7 +1476,7 @@ export class SubagentRunner implements HelperControls {
     helper.task = request.task;
     const carried = [helper.carryNote, note].filter(Boolean).join('\n\n');
     helper.carryNote = undefined;
-    return this.execute(helper, this.helperContext(helper, signal), { task: request.task, continued: true, changedNote: carried, isolation: helper.isolation ?? null, signal, timeoutMs: request.timeoutMs });
+    return this.execute(helper, this.helperContext(helper, signal), { task: request.task, continued: true, changedNote: carried, isolation: helper.isolation ?? null, signal, timeoutMs: request.timeoutMs, endOnOutage: request.endOnOutage });
   }
 
   /**
@@ -1624,19 +1631,33 @@ export class SubagentRunner implements HelperControls {
           }
         : undefined;
       // A helper that changed source is held until a check has passed, the same way the main run is. Read-only helpers never edit, so the gate is a no-op for them.
-      const runLoop = (useSession: ProviderSession) => loop.run(childCtx, { session: useSession, budget, signal, tools, requireCompletionCall: true, spend: this.parentCtx.spendMeter, onTurn: () => checkpoint.request(), ...(finalTool ? { finalTool } : {}), ...(writeBy ? { writeBy } : {}) });
-      try {
-        result = await runLoop(session);
-      } catch (error) {
-        // A cheap model the key cannot use (not found) does not fail the helper: it carries on on the run's own model.
-        if (!isModelNotFound(error) || session.model === this.session.model) throw error;
-        markModelMissing(session.model);
-        if (noteMissingModelOnce(this.parentCtx.runId, session.model)) {
-          await this.parentCtx.emitRuntime('run.notice', { message: `${session.model} is not available to this key, so helpers use ${this.session.model} instead.` });
+      const turns = () => loop.run(childCtx, { session: { ...session, model: helper.model }, budget, signal, tools, requireCompletionCall: true, spend: this.parentCtx.spendMeter, onTurn: () => checkpoint.request(), ...(finalTool ? { finalTool } : {}), ...(writeBy ? { writeBy } : {}) });
+      const work = async (): Promise<Awaited<ReturnType<CodeAgentLoop['run']>>> => {
+        try {
+          return await turns();
+        } catch (error) {
+          // The fast model cannot be had just now: the run's own model does the same work.
+          if (providerFailureKind(error) !== 'model_missing' || ![fastModelFor(this.session), process.env.CODE_SPACE_CHEAP_MODEL?.trim()].includes(helper.model) || helper.model === this.session.model) throw error;
+          markModelMissing(helper.model);
+          if (noteMissingModelOnce(this.parentCtx.runId, helper.model)) {
+            await this.parentCtx.emitRuntime('run.notice', { message: `${helper.model} is not available to this key, so helpers use ${this.session.model} instead.` });
+          }
+          helper.model = this.session.model;
+          return turns();
         }
-        helper.model = this.session.model;
-        result = await runLoop({ ...this.session, model: this.session.model });
-      }
+      };
+      // A helper waits out a provider that cannot answer, as the run that started it does. It used to end as failed at once, and the
+      // main agent did its work again (31 Dec 2026: five of seven writers in one run). Its time limit and a stop still end it.
+      result = opts.endOnOutage
+        ? await work()
+        : await (await import('./run/goalDriver')).throughOutages(work, work, () => ({ completed: false, success: false, summary: 'Helper stopped.', stopReason: 'aborted' }), childCtx, {
+            signal,
+            onlyOutages: true,
+            longAfterMin: Number.POSITIVE_INFINITY,
+            waitUnitMs: this.outageWaitUnitMs,
+            // A model that only this helper was given (a custom agent's) and nobody can call is a wrong name, not an outage: the caller is told.
+            givesUp: (error) => providerFailureKind(error) === 'model_missing' && helper.model !== this.session.model,
+          });
       retrying = opts.stall?.silent() === true && opts.stall.retry;
     } catch (error) {
       // A failure is the helper's result, typed: the caller and the completed event both read it (no thrown error).
