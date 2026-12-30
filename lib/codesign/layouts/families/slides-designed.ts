@@ -90,7 +90,7 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       const band = region('band', { background: colour('surface'), padding: `${px(M * 0.6)} ${px(M)}`, 'box-sizing': 'border-box', display: 'flex', 'flex-direction': 'column', gap: px(12) }, [
         c.text('kicker', 'label', { colour: colour('accent') }),
         c.text('title', 'heading'),
-        c.text('lead', 'body', { colour: colour('muted') }),
+        c.text('lead', 'lead', { colour: colour('muted') }),
       ]);
       return root(c, [
         region('pic', { flex: '1 1 0', 'min-height': '0', display: 'flex' }, [picture]),
@@ -114,8 +114,8 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       const card = (id: string, children: Array<DesignElement | undefined | false | null>, extra: Record<string, string> = {}) =>
         region(id, { background: colour('surface'), 'border-radius': px(c.theme.radius.lg), padding: px(M * 0.5), 'box-sizing': 'border-box', display: 'flex', 'flex-direction': 'column', 'justify-content': 'space-between', 'min-height': '0', overflow: 'hidden', ...extra }, children);
       const large = card('large', [c.text('large', 'heading')], { 'grid-column': '1 / span 2', 'grid-row': '1' });
-      const smallA = card('small-a', [c.text('small_a', 'lead')], { 'grid-column': '3', 'grid-row': '1' });
-      const smallB = card('small-b', [c.text('small_b', 'lead')], { 'grid-column': '1', 'grid-row': '2' });
+      const smallA = card('small-a', [c.text('small_a', 'body')], { 'grid-column': '3', 'grid-row': '1' });
+      const smallB = card('small-b', [c.text('small_b', 'body')], { 'grid-column': '1', 'grid-row': '2' });
       const tall = region('tall', { 'grid-column': '2 / span 2', 'grid-row': '2', 'min-height': '0', display: 'flex', 'border-radius': px(c.theme.radius.lg), overflow: 'hidden' }, [c.picture('tall', { id: 'tall-pic' })]);
       const grid = region('grid', { display: 'grid', 'grid-template-columns': 'minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr)', 'grid-template-rows': 'minmax(0, 1fr) minmax(0, 1fr)', gap: px(c.size.gutter), flex: '1 1 auto', 'min-height': '0' }, [
         large, smallA, smallB, tall,
@@ -136,15 +136,15 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
     ],
     build(c) {
       const trend = c.content.trend as ChartData | undefined;
-      const spark = trend ? sparkline('spark', trend.values, 560, 84, { colourName: 'accent-3', weight: 5 }) : undefined;
+      const spark = trend ? sparkline('spark', trend.values, 1136, 110, { colourName: 'accent-3', weight: 6 }) : undefined;
       return root(c, [
         c.text('kicker', 'label', { colour: colour('accent-3') }),
         body('figure-block', [
           ...c.figures('figure', { colour: colour('accent-3'), labelColour: colour('paper'), labelRole: 'lead' }),
-          c.text('takeaway', 'body', { colour: colour('paper') }),
-        ], { gap: px(24) }),
+          c.text('takeaway', 'lead', { colour: colour('paper') }),
+        ], { gap: px(28), 'justify-content': 'center' }),
         spark ? region('trend', { display: 'flex', 'flex-shrink': '0' }, [spark]) : undefined,
-      ], { paper: 'ink', ink: 'paper' });
+      ], { paper: 'ink', ink: 'paper', justify: 'space-between' });
     },
   }),
 
@@ -160,8 +160,8 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       { kind: 'text', name: 'source', required: false, hint: 'Where the figures come from.', max: 60 },
     ],
     build(c) {
-      const chart = c.chart('chart', { id: 'chart', width: 640, height: 330, colours: [colour('chart-1')] });
-      const side = region('side', { flex: '0 0 380px', display: 'flex', 'flex-direction': 'column', 'justify-content': 'flex-end', gap: px(20) }, [
+      const chart = c.chart('chart', { id: 'chart', width: 720, height: 340, colours: [colour('chart-1')] });
+      const side = region('side', { flex: '0 0 360px', display: 'flex', 'flex-direction': 'column', 'justify-content': 'flex-end', gap: px(20) }, [
         bar('side-rule', '64px', c.theme.weight.heavy),
         c.text('takeaway', 'lead'),
         c.text('source', 'small', { colour: colour('muted') }),
@@ -192,17 +192,17 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       const track = el('track', 'div', { 'grid-column': `1 / span ${n}`, 'grid-row': '1', height: px(3), background: colour('line'), 'align-self': 'center' });
       const cells: DesignElement[] = [track];
       steps.forEach((text, i) => {
-        const badge = region(`step-${i}-badge`, { 'grid-column': String(i + 1), 'grid-row': '1', width: px(96), height: px(96), 'border-radius': '50%', background: colour('accent'), display: 'flex', 'align-items': 'center', 'justify-content': 'center', 'justify-self': 'start' }, [
-          icon(`step-${i}-icon`, icons[i] ?? 'star', { size: 44, colourName: 'on-accent' }),
+        const badge = region(`step-${i}-badge`, { 'grid-column': String(i + 1), 'grid-row': '1', width: px(136), height: px(136), 'border-radius': '50%', background: colour('accent'), display: 'flex', 'align-items': 'center', 'justify-content': 'center', 'justify-self': 'start' }, [
+          icon(`step-${i}-icon`, icons[i] ?? 'star', { size: 60, colourName: 'on-accent' }),
         ]);
         if (badge) cells.push(badge);
-        cells.push(el(`step-${i}-text`, 'div', { 'grid-column': String(i + 1), 'grid-row': '2', display: 'flex', 'flex-direction': 'column', gap: px(10), 'padding-right': px(32), 'margin-top': px(28) }, [
+        cells.push(el(`step-${i}-text`, 'div', { 'grid-column': String(i + 1), 'grid-row': '2', display: 'flex', 'flex-direction': 'column', gap: px(12), 'padding-right': px(40), 'margin-top': px(36) }, [
           words(`step-${i}-no`, 'font-sans', c.scale.label.size, 'accent', `Step ${i + 1}`, { 'text-transform': 'uppercase', 'letter-spacing': '0.14em' }),
           words(`step-${i}-words`, 'font-sans', c.scale.lead.size, 'ink', text),
         ]));
       });
       const grid = el('steps', 'div', { display: 'grid', 'grid-template-columns': `repeat(${n}, minmax(0, 1fr))`, 'grid-template-rows': 'auto auto', 'column-gap': px(40) }, cells);
-      return root(c, [c.text('title', 'title'), body('row', [grid])], { gap: 40 });
+      return root(c, [c.text('title', 'heading'), body('row', [grid])], { gap: 40 });
     },
   }),
 
@@ -220,10 +220,10 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
     ],
     build(c) {
       const half = (id: string, label: DesignElement | undefined, head: DesignElement | undefined, items: DesignElement[], bg: string, fg: string) =>
-        region(id, { flex: '1 1 0', background: colour(bg), padding: px(M), 'box-sizing': 'border-box', display: 'flex', 'flex-direction': 'column', gap: px(24), 'min-width': '0' }, [
+        region(id, { flex: '1 1 0', background: colour(bg), padding: `${px(M)} ${px(M * 0.8)}`, 'box-sizing': 'border-box', display: 'flex', 'flex-direction': 'column', gap: px(28), 'min-width': '0' }, [
           inColour(label, colour(fg)),
           inColour(head, colour(fg)),
-          group(`${id}-items`, stack(14), items.map((i) => inColour(i, colour(fg))).filter((k): k is DesignElement => Boolean(k))),
+          group(`${id}-items`, { display: 'flex', 'flex-direction': 'column', 'justify-content': 'space-evenly', flex: '1 1 auto', gap: px(20) }, items.map((i) => inColour(i, colour(fg))).filter((k): k is DesignElement => Boolean(k))),
         ]);
       const before = half('before', c.text('before_label', 'label'), c.text('before_head', 'heading'), c.list('before_items', 'lead'), 'surface', 'ink');
       const after = half('after', c.text('after_label', 'label'), c.text('after_head', 'heading'), c.list('after_items', 'lead'), 'accent', 'on-accent');
@@ -242,16 +242,16 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       { kind: 'text', name: 'role', required: false, hint: 'Their role or place, up to 60 characters.', max: 60 },
     ],
     build(c) {
-      const badge = region('badge', { width: px(120), height: px(120), 'border-radius': '50%', background: colour('accent'), display: 'flex', 'align-items': 'center', 'justify-content': 'center', 'flex-shrink': '0' }, [
-        c.text('initials', 'heading', { colour: colour('on-accent'), align: 'center' }),
+      const badge = region('badge', { width: px(176), height: px(176), 'border-radius': '50%', background: colour('accent'), display: 'flex', 'align-items': 'center', 'justify-content': 'center', 'flex-shrink': '0' }, [
+        c.text('initials', 'title', { colour: colour('on-accent'), align: 'center' }),
       ]);
       return root(c, [
-        c.text('quote', 'quote', { extra: { 'font-size': px(W * 0.042) } }),
-        region('by', { display: 'flex', 'flex-direction': 'row', gap: px(24), 'align-items': 'center' }, [
+        region('quote-block', { display: 'flex', 'flex-direction': 'column', 'justify-content': 'center', flex: '1 1 auto', 'min-height': '0' }, [c.text('quote', 'quote')]),
+        region('by', { display: 'flex', 'flex-direction': 'row', gap: px(36), 'align-items': 'center' }, [
           badge,
-          region('who', stack(4), [c.text('name', 'heading'), c.text('role', 'body', { colour: colour('muted') })]),
+          region('who', stack(6), [c.text('name', 'heading'), c.text('role', 'lead', { colour: colour('muted') })]),
         ]),
-      ], { justify: 'space-between' });
+      ], { justify: 'space-between', gap: 48 });
     },
   }),
 
@@ -266,11 +266,11 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
     build(c) {
       // The item words come from the library's list helper, so a long item steps down the type scale like every other slot.
       const texts = c.list('items', 'lead', { colour: colour('ink') });
-      const rows = texts.map((text, i) => el(`row-${i}`, 'div', { display: 'flex', 'flex-direction': 'row', 'align-items': 'center', gap: px(40), padding: `${px(8)} ${px(32)}`, background: colour(i % 2 === 0 ? 'surface' : 'paper'), 'box-sizing': 'border-box' }, [
+      const rows = texts.map((text, i) => el(`row-${i}`, 'div', { display: 'flex', 'flex-direction': 'row', 'align-items': 'center', gap: px(40), padding: `${px(8)} ${px(40)}`, background: colour(i % 2 === 0 ? 'surface' : 'paper'), 'box-sizing': 'border-box', flex: '1 1 0', 'min-height': '0' }, [
         words(`row-${i}-no`, 'font-display', c.scale.heading.size, 'accent', String(i + 1).padStart(2, '0'), { width: px(88), 'flex-shrink': '0' }),
         text,
       ]));
-      return root(c, [c.text('title', 'title'), region('rows', { display: 'flex', 'flex-direction': 'column', flex: '1 1 auto', 'justify-content': 'center' }, rows)], { gap: 36 });
+      return root(c, [c.text('title', 'title'), region('rows', { display: 'flex', 'flex-direction': 'column', flex: '1 1 auto', 'min-height': '0' }, rows)], { gap: 36 });
     },
   }),
 
@@ -292,6 +292,31 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
         ]),
         c.text('contact', 'small', { colour: colour('on-accent') }),
       ], { paper: 'accent', ink: 'on-accent', justify: 'space-between' });
+    },
+  }),
+  defineLayout({
+    id: 'slide-wall-facts', family: 'slide', sizes: [...sizes], defaultSize: 'slide', density: 'dense', ground: 'paper',
+    purpose: 'A wall of four to six facts: each a large figure with its label, in a grid that fills the board.',
+    avoidWhen: 'There is one number to stress (use slide-dark-metric), or the facts need more than a short label each.',
+    slots: [
+      { kind: 'text', name: 'kicker', required: false, hint: 'A label above the title, up to 32 characters.', max: 32 },
+      { kind: 'text', name: 'title', required: true, hint: 'What the facts add up to, up to 60 characters.', max: 60 },
+      { kind: 'figure', name: 'facts', required: true, hint: 'Four to six facts: value up to 8 characters, label up to 40.', max: 8, labelMax: 40, items: [4, 6] },
+    ],
+    build(c) {
+      const cells = c.figures('facts', { role: 'title', labelRole: 'small', colour: colour('ink'), labelColour: colour('muted') });
+      const n = cells.length;
+      const columns = n === 4 ? 2 : 3;
+      const tiles = cells.map((f, i) => region(`fact-${i}`, {
+        background: colour('surface'), 'border-radius': px(c.theme.radius.lg), padding: px(24), 'box-sizing': 'border-box',
+        display: 'flex', 'flex-direction': 'column', 'justify-content': 'flex-end', 'min-height': '0', 'min-width': '0',
+        ...(n === 5 && i === 4 ? { 'grid-column': 'span 2' } : {}),
+      }, [f])).filter((t): t is DesignElement => Boolean(t));
+      return root(c, [
+        c.text('kicker', 'label', { colour: colour('accent') }),
+        c.text('title', 'heading'),
+        region('wall', { display: 'grid', 'grid-template-columns': `repeat(${columns}, minmax(0, 1fr))`, 'grid-auto-rows': '1fr', gap: px(c.size.gutter), flex: '1 1 auto', 'min-height': '0' }, tiles),
+      ], { gap: 40 });
     },
   }),
 ];
