@@ -1,0 +1,39 @@
+/**
+ * Serves a file from Tic's folder to the app. The request names a path relative to that folder; anything that leaves it, a link
+ * out of it, or a folder is refused. Pictures show inline; every other file, and every SVG or HTML file, is an attachment with a
+ * neutral type, so nothing the folder holds runs in the page.
+ */
+import { readFile, realpath, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { sniffImage } from '@/lib/media/sniff';
+
+export interface ServedFile {
+  status: number;
+  headers: Record<string, string>;
+  body?: Buffer;
+}
+
+const SAFE_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'content-security-policy': "default-src 'none'; sandbox",
+  'cache-control': 'private, max-age=300',
+};
+
+const NOT_FOUND: ServedFile = { status: 404, headers: { ...SAFE_HEADERS, 'content-type': 'text/plain; charset=utf-8' } };
+
+export async function serveTicFile(folder: string, rel: string): Promise<ServedFile> {
+  if (!rel || path.isAbsolute(rel) || rel.split(/[\\/]/).includes('..')) return NOT_FOUND;
+  const root = await realpath(folder).catch(() => null);
+  const real = await realpath(path.join(folder, rel)).catch(() => null);
+  if (!root || !real || !real.startsWith(root + path.sep)) return NOT_FOUND;
+  const info = await stat(real).catch(() => null);
+  if (!info || !info.isFile()) return NOT_FOUND;
+  const bytes = await readFile(real);
+  const type = sniffImage(bytes);
+  const name = path.basename(real).replace(/["\\\r\n]/g, '_');
+  if (type === 'png' || type === 'jpg' || type === 'webp' || type === 'gif') {
+    const mime = type === 'png' ? 'image/png' : type === 'jpg' ? 'image/jpeg' : type === 'webp' ? 'image/webp' : 'image/gif';
+    return { status: 200, headers: { ...SAFE_HEADERS, 'content-type': mime, 'content-disposition': `inline; filename="${name}"` }, body: bytes };
+  }
+  return { status: 200, headers: { ...SAFE_HEADERS, 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${name}"` }, body: bytes };
+}
