@@ -5,6 +5,7 @@ import { addUserLine, applyEvent, isProblem, parseLines, type Line } from './tra
 import type { ChatPanelProps } from './props';
 import { Composer } from './Composer';
 import { suggestionsFor } from './suggestions';
+import { toolWords } from './toolWords';
 
 export type { ChatPanelProps, ChatScope } from './props';
 
@@ -117,7 +118,7 @@ export function ChatPanel({ designId, scope, onTurnDone, draft: offered }: ChatP
           <li key={i} className={isProblem(line) ? 'text-danger' : undefined}>
             {line.kind === 'user' && <p className="font-medium text-ink-100">{line.text}</p>}
             {line.kind === 'assistant' && <p className="whitespace-pre-wrap text-ink-100">{line.text}</p>}
-            {line.kind === 'tool' && <p className="text-sm text-ink-400">{line.ok ? '✓' : '✕'} {line.name}: {line.summary}</p>}
+            {line.kind === 'tool' && <p className="text-sm text-ink-400">{line.ok ? '✓' : '✕'} {toolWords(line.summary, line.ok)}</p>}
             {line.kind === 'notice' && <p className={line.tone === 'error' ? 'text-sm text-danger' : 'text-sm text-ink-400'}>{line.text}</p>}
           </li>
         ))}
