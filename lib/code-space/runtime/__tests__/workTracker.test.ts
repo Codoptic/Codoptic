@@ -60,6 +60,44 @@ describe('WorkTracker: requirements and evidence', () => {
     }
   });
 
+  it('is not met by passing tests while the README it asks for was never written, and the closing words are checked too', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'missing-readme-'));
+    try {
+      const plan = '## Acceptance\n- README.md documents each function\n- Runs on Node.js with package.json left alone\n- The suite is green';
+      const tracker = await WorkTracker.open(root, 'readme', fresh(plan));
+      edit(tracker, 'lib/slug.js');
+      run(tracker, 'npm test');
+      const mark = (id: string, more = {}) => tracker.mark({ id, status: 'met', evidence: [{ command: 'npm test' }], ...more });
+      const refused = mark('R1');
+      expect(refused.ok === false && refused.error).toMatch(/names README\.md, and there is no such file/);
+      // A product name is no file, and nothing is demanded of a file the words only mention.
+      expect(mark('R2').ok).toBe(true);
+      const listed = mark('R3', { files: ['README.md'] });
+      expect(listed.ok === false && listed.error).toMatch(/There is no README\.md in the project/);
+      expect(mark('R3').ok).toBe(true);
+      tracker.mark({ id: 'R1', status: 'unchecked', reason: 'left for later' });
+      expect(tracker.completionHold(true, false, 'Created README.md with one example each. npm test passes.')).toMatch(/says README\.md was written, and there is no such file/);
+      await writeFile(path.join(root, 'README.md'), '# x');
+      expect(tracker.completionHold(true, false, 'Created README.md with one example each.')).toBeNull();
+      expect(mark('R1').ok).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('asks for nothing when the closing words name no file as written', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'near-empty-'));
+    try {
+      const tracker = await WorkTracker.open(root, 'small', fresh('## Acceptance\n- The button is blue'));
+      edit(tracker, 'src/button.css');
+      run(tracker, 'npm test');
+      tracker.mark({ id: 'R1', status: 'met', evidence: [{ command: 'npm test' }] });
+      for (const summary of ['', 'Made the button blue. README.md was not changed.', 'I have not created a README.md.', "I didn't add docs/guide.md, and you could have added notes.md later.", 'Added support for Node.js and Next.js.', 'Removed old.md. The docs do not mention it.']) expect(tracker.completionHold(true, false, summary)).toBeNull();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('refuses a command whose latest run failed, and names the exit code', async () => {
     const tracker = await WorkTracker.open(null, 's', fresh());
     run(tracker, 'npm test', failed('npm test', 2));

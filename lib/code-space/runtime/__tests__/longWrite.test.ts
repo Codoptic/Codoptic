@@ -718,6 +718,27 @@ it('ends a file at the mark, not where a sentence mentions it (re-bench nothink-
   expect(two.slice(0, longWriteEnd(two))).toBe('@@FILE_TEXT@@\nconst a = 1;\n');
 });
 
+describe('a whole file sent as plain text when none was being written (textkit run of 31 December 2026)', () => {
+  it('is held, and goes into the file create_files names without its text', async () => {
+    const notes: string[] = [];
+    const replies: AssistantTurn[] = [
+      turn({ stopReason: 'end_turn', text: `README.md is missing. Let me create it now.\n\n${LONG_WRITE_START}\n# textkit\n\nThree modules.\n${LONG_WRITE_END}\n` }),
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'README.md', reason: 'documentation' }] } }] }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'Created README.md.', success: true, completedOriginalRequest: true } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      notes.push((args[1] as Array<{ content: string }>).at(-1)?.content ?? '');
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const ctx = context();
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: document the library');
+    await loop.run(ctx, { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+    expect(notes[1]).toMatch(/Nothing was saved.*Call create_files now/s);
+    expect(await readFile(path.join(tmpDir, 'README.md'), 'utf8')).toBe('# textkit\n\nThree modules.\n');
+  });
+});
+
 describe('tool-call closing tags that nothing opened (re-bench proof-11)', () => {
   it('are taken out wherever they stand, and text about tool calls keeps its own', () => {
     expect(withoutStrayClosers('// flush\n</parameter>\n</function>\n</tool_call>\nexport function gate() {}\n', '')).toBe('// flush\nexport function gate() {}\n');

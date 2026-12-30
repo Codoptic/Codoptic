@@ -206,6 +206,8 @@ function prepareToolCall(rawCall: ToolCall, tools: ToolSpec[], root: string, cut
 /** Thrown inside the loop when a `steer` message cut a model reply short. Never leaves the loop. */
 /** Cut-off replies in a row that are answered with a note and another try, before the run treats the reply as final. */
 const MAX_CUT_OFF_NOTES = 3;
+/** How often a file sent as plain text when none was asked for is held for create_files, in one run. */
+const MAX_STRAY_FILES = 3;
 /** Failed calls in a row, with none succeeding between, before the model is told to change approach. */
 const FAILURES_BEFORE_NOTE = 8;
 /** How a finish is refused while background helpers work. */
@@ -710,6 +712,7 @@ export class CodeAgentLoop {
 
   /** Replies in a row cut off at the output limit before any tool call arrived, each answered with a note. */
   private cutOffNotes = 0;
+  private strayFiles = 0;
 
   /** Replies in a row that called no tool and were sent back (requireCompletionCall). Reset by any tool call. */
   private textOnlyTurnBacks = 0;
@@ -1296,6 +1299,23 @@ export class CodeAgentLoop {
       if (turn.stopReason !== 'max_tokens') {
         this.outputEscalations = 0;
         this.cutOffNotes = 0;
+      }
+      // A whole file, marked as asked for a file, when none was being written: it was read as talk and lost, and the run then said
+      // it had created it (textkit run of 31 December 2026). It is held, and the next create_files that leaves its text out takes it.
+      const markedAt = turn.toolCalls.length || ctx.heldWrite ? -1 : turn.text.split('\n').findIndex((line) => line.trim() === LONG_WRITE_START);
+      if (markedAt !== -1 && this.strayFiles < MAX_STRAY_FILES && !opts.budget.turnsExhausted()) {
+        const end = longWriteEnd(turn.text);
+        const cut = end === -1 && turn.stopReason === 'max_tokens';
+        const body = longWriteText(end === -1 ? turn.text : turn.text.slice(0, end));
+        // A cut reply keeps its complete lines.
+        const text = cut ? body.slice(0, body.lastIndexOf('\n') + 1) : `${body.trimEnd()}\n`;
+        if (text.trim()) {
+          this.strayFiles += 1;
+          this.mustAct = true;
+          ctx.heldWrite = { text, finished: !cut };
+          this.messages.push({ role: 'user', harness: 'note', content: `Nothing was saved: no file was being written, so the ${text.length.toLocaleString('en-AU')} characters after ${LONG_WRITE_START} are held. Call create_files now with only the path and reason of that file, and leave its content out: the held text goes into it.` });
+          continue;
+        }
       }
       // Cut off at the output limit before a usable tool call (often one long file in one call, or a reasoning model that spent the
       // budget thinking). The cut reply is discarded, so the model cannot see what happened: it is told, with more room for the next
@@ -2050,7 +2070,7 @@ export class CodeAgentLoop {
           const rerun = success && !ctx.isSubagent && ctx.autonomy !== 'suggest_only' && ctx.work
             ? await rerunDeclaredReproduction(ctx.work, call.id, (inner) => this.executor.execute(inner, Object.create(ctx, { nothingAsked: { value: true } }) as CodeAgentContext))
             : '';
-          const completionWorkHold = ctx.isSubagent ? null : (ctx.work?.completionHold(success, ctx.autonomy === 'suggest_only') ?? null);
+          const completionWorkHold = ctx.isSubagent ? null : (ctx.work?.completionHold(success, ctx.autonomy === 'suggest_only', typeof call.input.summary === 'string' ? call.input.summary : '') ?? null);
           if (completionWorkHold) {
             // The check sends the work back, so it says what the request was, as well as what is open.
             const asked = opts.task?.trim() ? `The request: "${opts.task.trim().slice(0, 300)}"\n` : '';
