@@ -19,7 +19,9 @@ import { rateReply, type RateResult } from './feedback';
 import { readSettings, saveSettings, type TicSettingsChange } from './settings';
 import { appendEntry, firstTic, listTics, newId, purgeEndedPrivate, readState, readThread, setEntryDigest, updateState } from './store';
 import { RULE_KINDS } from './policy';
-import { busy, changed, endTurn, liveDelta, liveOf, settleText, recentRunsOf, type RunOutcome, standAsideFor, setWaiting, startTurn, stopTurn, type LiveSnapshot, type LiveTurn, type RunRecord } from './live';
+import { busy, changed, currentTurn, endTurn, liveDelta, liveOf, settleText, recentRunsOf, type RunOutcome, standAsideFor, setWaiting, startTurn, stopTurn, type LiveSnapshot, type LiveTurn, type RunRecord } from './live';
+import { isStopWords } from './channelWords';
+import { settleReply, waitForReply } from './channelReplies';
 import { conversationEntries, conversationGroups, pastConversations, visibleEntries, type PastConversation } from './conversations';
 import { browserTools } from './tools/browser';
 import { computerTools } from './tools/computer';
@@ -353,7 +355,10 @@ async function drain(ticId: string): Promise<void> {
     }
     const prepared = await deps(ticId);
     // A queued message with files keeps their flags: it was written with them, and the queue does not hold them.
-    await turn(ticId, next.via, (signal) => runTic(ticId, { text: next.text, via: next.via, ...attachedFacts(next.text), ...(next.skill ? { skill: next.skill } : {}), ...(next.interrupted ? { interrupted: next.interrupted } : {}), ...(next.clientId ? { clientId: next.clientId } : {}) }, prepared, signal));
+    const report: { outcome?: RunOutcome } = {};
+    const reply = await turn(ticId, next.via, (signal) => runTic(ticId, { text: next.text, via: next.via, ...attachedFacts(next.text), ...(next.skill ? { skill: next.skill } : {}), ...(next.interrupted ? { interrupted: next.interrupted } : {}), ...(next.clientId ? { clientId: next.clientId } : {}) }, prepared, signal), report);
+    // A chat channel waiting for this message gets its reply; a stop gives nothing, and a failure gives the usual line.
+    if (next.waitId) settleReply(next.waitId, reply ?? (report.outcome === 'failed' ? { id: newId('e'), at: Date.now(), role: 'tic', text: COULD_NOT_ANSWER, failed: true } : null));
     await learnLater(ticId);
   }
 }
@@ -463,9 +468,51 @@ export async function stop(ticId: string): Promise<string[]> {
   // A waiting hand-off is never handed back to the composer: its asking chat is told it was not done.
   for (const item of waiting) {
     if (item.handed) await settleHand(item.handed.from, item.handed.id, notDone(item.handed, 'It was stopped before it started.'), { private: item.handed.private, untrusted: false });
+    if (item.waitId) settleReply(item.waitId, null);
   }
   stopTurn(ticId);
   return waiting.filter((item) => !item.handed).map((item) => item.text);
+}
+
+/** What a stop says in one line: what the run had already done (from the log), and what was dropped from the queue. */
+async function stopLine(ticId: string, since: number, dropped: number): Promise<string> {
+  const done = [...new Set((await readAudit(ticId, 200)).filter((row) => row.at >= since && row.ok)
+    .map((row) => `${row.tool.replace(/_/g, ' ')}${row.target ? ` (${row.target})` : ''}`))];
+  const doneText = done.length ? `Done before the stop: ${done.join('; ')}.` : 'No actions were logged before the stop.';
+  const droppedText = dropped ? ` ${dropped} waiting ${dropped === 1 ? 'message was' : 'messages were'} dropped.` : '';
+  return `Stopped. ${doneText}${droppedText} The rest was not finished.`;
+}
+
+/**
+ * A chat channel's message, sent without waiting in the channel. Idle: it is asked as normal, and the reply comes back when
+ * it is ready. Busy: a stop word stops the run and returns what was done; any other message changes direction, and its
+ * reply comes back on `reply` when that run ends. `askNow` is injected so a channel's own ask is used.
+ */
+export async function channelMessage(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { sayFailure?: boolean } = {}, askNow: typeof ask = ask): Promise<{ text?: string; reply?: Promise<Entry | null> }> {
+  if (!busy(ticId) || (await readSettings(ticId)).paused) return { reply: askNow(ticId, message, via, facts, options) };
+  if (isStopWords(message)) {
+    const since = currentTurn(ticId)?.startedAt ?? Date.now();
+    const dropped = (await readState(ticId)).queue?.length ?? 0;
+    await stop(ticId);
+    return { text: await stopLine(ticId, since, dropped) };
+  }
+  const waitId = newId('w');
+  const reply = waitForReply(waitId);
+  const words = message.trim().slice(0, TIC_MESSAGE_CHARS);
+  try {
+    await updateState(ticId, (state) => {
+      const queue = state.queue ?? [];
+      if (queue.length >= QUEUE_MAX) throw new Error(`Tic already has ${QUEUE_MAX} messages waiting. Let them run first.`);
+      state.queue = [{ id: newId('q'), text: words, at: Date.now(), via, redirect: true, waitId }, ...queue];
+    });
+  } catch (error) {
+    settleReply(waitId, null);
+    return { text: error instanceof Error ? error.message : 'Tic could not take that message just now.' };
+  }
+  stopTurn(ticId, { redirect: true });
+  // The turn may have ended while this was being saved, with nothing left to run it.
+  if (!busy(ticId)) afterTurn(ticId);
+  return { text: 'Got it, changing direction.', reply };
 }
 
 /**

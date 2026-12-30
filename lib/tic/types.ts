@@ -113,6 +113,8 @@ export interface Queued {
   handed?: HandedFrom;
   /** Sent by "Change direction": it runs next, ahead of the others. */
   redirect?: boolean;
+  /** A chat channel waiting for this message's reply, held in memory: see channelReplies.ts. */
+  waitId?: string;
   /** The how-to chosen for this message, copied when it was sent. */
   skill?: SkillRef;
   /** What Tic had read aloud before the person spoke over it, copied when it was sent. */
