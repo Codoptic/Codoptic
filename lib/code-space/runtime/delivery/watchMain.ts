@@ -19,11 +19,14 @@ export type Finding =
   | { state: 'unknown'; check: string; note: string };
 
 export const PASSING = new Set(['success', 'neutral', 'skipped']);
-export const FAILING = new Set(['failure', 'timed_out', 'cancelled', 'startup_failure', 'action_required', 'error']);
+export const FAILING = new Set(['failure', 'timed_out', 'startup_failure', 'error']);
+/** A cancelled run (a newer push cancels older ones) or one waiting for a person is no result: neither a pass nor a failure. */
+export const NO_RESULT = new Set(['cancelled', 'action_required', 'stale']);
 
 /** The checks that fail on the newest commit, read against the commits before it. `commits` is newest first. */
-export function diagnoseMain(runs: readonly MainRun[], commits: readonly string[], parentSha?: string): Finding[] {
+export function diagnoseMain(allRuns: readonly MainRun[], commits: readonly string[], parentSha?: string): Finding[] {
   if (!commits.length) return [];
+  const runs = allRuns.filter((run) => !NO_RESULT.has(run.conclusion));
   const head = commits[0]!;
   const position = new Map(commits.map((sha, index) => [sha, index]));
   const names = [...new Set(runs.filter((run) => run.conclusion !== '').map((run) => run.name))];
