@@ -72,3 +72,17 @@ describe('an agent keeps one routine per timing', () => {
     expect(timingsFor('every 1 minute')).toEqual([{ kind: 'every', minutes: 5 }]);
   });
 });
+
+describe('a schedule named in a change is kept', () => {
+  it('reads plain schedule words, and keeps one the model left as asked', async () => {
+    const { scheduleFromWords, reviseAgent } = await import('../agents/draft');
+    expect(scheduleFromWords('Runs every 5 minutes by itself')).toBe('every 5 minutes');
+    expect(scheduleFromWords('every 2 hours')).toBe('every 2 hours');
+    expect(scheduleFromWords('each morning at 7:30')).toBeNull();
+    expect(scheduleFromWords('daily at 7:30')).toBe('daily 07:30');
+    const current = { ...(await import('../agents/agentFile')).blankAgent({ name: 'Timer', purpose: 'Notes the time.', instructions: 'Note the time.', tools: [], starts: ['asked'] }) } as never;
+    const model = async () => JSON.stringify({ name: 'Timer', purpose: 'Notes the time.', instructions: 'Note the time.', tools: [], starts: ['asked'], sends_to: [], sends_per_day: 0, examples: [] });
+    const revised = await reviseAgent(current, 'Run every 5 minutes by itself.', [], model);
+    expect('agent' in revised && revised.agent.starts).toEqual(['every 5 minutes']);
+  });
+});

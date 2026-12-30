@@ -121,10 +121,27 @@ export interface Revision {
 }
 
 /** A change such as "make it weekly" or "stop it reading newsletters". Only the model's answer for this change is used. */
+/**
+ * A schedule the person named in plain words, in the start form the agent file uses: "every 5 minutes", "every 2 hours",
+ * "daily 07:30", "weekdays 08:30". Null when the words name none. Read in code, so a schedule the model left out is not lost.
+ */
+export function scheduleFromWords(words: string): string | null {
+  const clock = (h: string, m: string) => `${h.padStart(2, '0')}:${m}`;
+  const minutes = /\bevery (\d{1,4}) minutes?\b/i.exec(words);
+  if (minutes) return `every ${minutes[1]} minutes`;
+  const hours = /\bevery (\d{1,3}) hours?\b/i.exec(words);
+  if (hours) return `every ${hours[1]} hours`;
+  const weekdays = /\bweekdays? at (\d{1,2}):(\d{2})\b/i.exec(words);
+  if (weekdays) return `weekdays ${clock(weekdays[1] as string, weekdays[2] as string)}`;
+  const daily = /\b(?:daily|every day) at (\d{1,2}):(\d{2})\b/i.exec(words);
+  if (daily) return `daily ${clock(daily[1] as string, daily[2] as string)}`;
+  return null;
+}
+
 export async function reviseAgent(current: AgentFile, change: string, connected: readonly string[], model: ModelCall): Promise<Revision | { error: string }> {
   const prompt = [
     'Change the agent below as the person asks. Answer with one JSON object only, with the same keys as the agent:',
-    '"name", "purpose", "instructions", "tools" (names from this list: ' + connected.join(', ') + '), "starts", "sends_to", "sends_per_day", "examples".',
+    '"name", "purpose", "instructions", "tools" (names from this list: ' + connected.join(', ') + '), "starts" (array: "asked", "daily HH:MM", "weekdays HH:MM", "weekly DAY HH:MM", "every N minutes", "every N hours", "once YYYY-MM-DDTHH:MM", "watch <name>", "message <channel>"; a schedule the person asked for must be here), "sends_to", "sends_per_day", "examples".',
     'The agent now:', renderAgentFile(current), 'The change:', change,
   ].join('\n');
   let draft: Draft | null = null;
@@ -134,6 +151,9 @@ export async function reviseAgent(current: AgentFile, change: string, connected:
     draft = null;
   }
   if (!draft) return { error: 'Tic could not make that change. The agent is unchanged; try saying it another way.' };
-  const agent: AgentFile = { ...draft.agent, version: current.version + 1, model: current.model, privateOnMac: current.privateOnMac, servers: current.servers, skills: current.skills, reports: current.reports, ends: current.ends };
+  // A schedule the person named is kept even when the model left it out as "asked".
+  const named = scheduleFromWords(change);
+  const starts = named && draft.agent.starts.every((start) => start === 'asked') ? [named] : draft.agent.starts;
+  const agent: AgentFile = { ...draft.agent, starts, version: current.version + 1, model: current.model, privateOnMac: current.privateOnMac, servers: current.servers, skills: current.skills, reports: current.reports, ends: current.ends };
   return { agent, previous: current };
 }
