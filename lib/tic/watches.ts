@@ -9,6 +9,7 @@
  */
 import { createHash } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { isPaused } from '@/lib/code-space/runtime/pauseSwitch';
@@ -18,7 +19,8 @@ import { assertPublicUrl } from '@/lib/research/publicUrl';
 import { asAddress } from './policy';
 import { appleTools } from './connectors/apple';
 import { googleTools } from './connectors/google';
-import { inTurn, listTics, newId, readThread, ticFolder } from './store';
+import { appendEntry, inTurn, listTics, newId, readThread, ticFolder } from './store';
+import { keepTidyPass } from './tidy/keepTidy';
 import { readSettings } from './settings';
 import { object, text, type TicTool, type ToolAction, type ToolOutcome } from './tool';
 import type { MailSource, TicSettings, Watch, WatchSource } from './types';
@@ -71,6 +73,8 @@ export interface WatchDeps {
   wake(ticId: string, notice: WatchNotice): Promise<void>;
   quiet(ticId: string): Promise<boolean>;
   paused(ticId: string): Promise<boolean>;
+  /** Other due work run on the same timer, such as keep-tidy. Left out in tests that do not need it. */
+  tidy?(now: number): Promise<void>;
 }
 
 export interface NewWatch {
@@ -301,6 +305,11 @@ export function startWatchScheduler(deps: WatchDeps): () => void {
           console.error('[tic] watches could not be checked:', messageOf(error));
         }
       }
+      try {
+        await deps.tidy?.(deps.now());
+      } catch (error) {
+        console.error('[tic] keep-tidy could not run:', messageOf(error));
+      }
     } catch (error) {
       console.error('[tic] watch pass failed:', messageOf(error));
     } finally {
@@ -328,9 +337,21 @@ function inQuietSpan(span: TicSettings['quiet']): boolean {
 }
 
 /** The checks as they run on this Mac: Gmail and Mac Mail through their own tools, pages through the public-only reader. */
-export function liveWatchDeps(wake: WatchDeps['wake']): WatchDeps {
+export function liveWatchDeps(wake: WatchDeps['wake'], options: { home?: string } = {}): WatchDeps {
+  const home = options.home ?? os.homedir();
   return {
     now: () => Date.now(),
+    tidy: async (now) => {
+      // Keep-tidy moves files, so it waits while any Tic is paused or in quiet hours, and reports one line per run that moved files.
+      const tics = await listTics();
+      await keepTidyPass(home, now, {
+        paused: async () => isPaused() || (await Promise.all(tics.map(async (tic) => (await readSettings(tic.id)).paused === true))).some(Boolean),
+        quiet: async () => (await Promise.all(tics.map(async (tic) => inQuietSpan((await readSettings(tic.id)).quiet)))).some(Boolean),
+      }, async (line) => {
+        const first = tics[0];
+        if (first) await appendEntry(first.id, { role: 'note', text: line });
+      });
+    },
     mail: async (ticId, account, query) => {
       const settings = await readSettings(ticId);
       const tool = account === 'gmail'

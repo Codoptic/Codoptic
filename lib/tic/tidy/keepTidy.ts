@@ -21,7 +21,12 @@ export interface KeepTidyRule {
   digest: string;
   createdAt: number;
   stopped?: boolean;
+  /** When a scheduled run last looked at the folder. */
+  lastRunAt?: number;
 }
+
+/** A rule is looked at this often at most. */
+export const KEEP_TIDY_EVERY_MS = 15 * 60_000;
 
 const rulesFile = () => path.join(tidyDir(), 'keep-tidy.json');
 
@@ -89,12 +94,32 @@ export async function runKeepTidy(rule: KeepTidyRule, home: string, now: number)
   return { text: `Tidied ${report.moved} new files in ${path.basename(rule.root)}. Say "undo that" to put them back.`, runId: report.runId };
 }
 
-/** Runs every rule that has not been stopped. Used by the scheduled routine. */
+/** Runs every live rule that is due. Returns only the runs that moved something, one line each. */
 export async function runKeepTidyDue(home: string, now: number): Promise<string[]> {
+  const rules = await readRules();
   const lines: string[] = [];
-  for (const rule of await readRules()) {
+  for (const rule of rules) {
     if (rule.stopped) continue;
-    lines.push((await runKeepTidy(rule, home, now)).text);
+    if (rule.lastRunAt !== undefined && now - rule.lastRunAt < KEEP_TIDY_EVERY_MS) continue;
+    const result = await runKeepTidy(rule, home, now);
+    if (result.runId) lines.push(result.text);
+    rule.lastRunAt = now;
   }
+  await writeRules(rules);
   return lines;
+}
+
+/** The gates a scheduled pass must respect before it moves anything. */
+export interface KeepTidyGate {
+  paused(): Promise<boolean>;
+  quiet(): Promise<boolean>;
+}
+
+/** One pass of the scheduler's timer for keep-tidy: nothing while paused or in quiet hours, one line per run that moved files. */
+export async function keepTidyPass(home: string, now: number, gate: KeepTidyGate, report: (line: string) => Promise<void>): Promise<number> {
+  if (await gate.paused()) return 0;
+  if (await gate.quiet()) return 0;
+  const lines = await runKeepTidyDue(home, now);
+  for (const line of lines) await report(line);
+  return lines.length;
 }
