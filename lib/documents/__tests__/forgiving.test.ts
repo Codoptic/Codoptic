@@ -82,7 +82,7 @@ describe('make_document takes what a small model sends, read as the names it mea
       pages: [{ title: 'Grant letter', blocks: [{ type: 'heading', text: 'Grant letter' }, { type: 'heading', text: 'Grant letter to Grants Team' }, { type: 'text', text: 'Invented words.' }] }],
     };
     const out = forgiveDocument(doc) as { pages: { blocks: { type: string; text?: string }[] }[] };
-    expect(out.pages[0].blocks.map((b) => b.text ?? b.type)).toEqual(['Invented words.']);
+    expect(out.pages[0]!.blocks.map((b) => b.text ?? b.type)).toEqual(['Invented words.']);
   });
 
   it('starts a new page only after a page that is at least about 60% full', () => {
@@ -99,7 +99,7 @@ describe('make_document takes what a small model sends, read as the names it mea
       sheets: [{ name: 'Costs', columns: ['Item', 'Unit cost', 'Share', 'Quantity'], rows: [['Beds', 600, 0.25, 12], ['Tank', 2400, 0.5, 1]] }],
     };
     const out = forgiveDocument(doc) as { sheets: { columns: { header: string; format?: string }[] }[] };
-    const formats = Object.fromEntries(out.sheets[0].columns.map((c) => [c.header, c.format]));
+    const formats = Object.fromEntries(out.sheets[0]!.columns.map((c) => [c.header, c.format]));
     expect(formats).toEqual({ Item: undefined, 'Unit cost': 'currency', Share: 'percent', Quantity: 'number' });
   });
 });

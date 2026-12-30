@@ -146,8 +146,8 @@ function figureMismatchFindings(doc: DocumentModel): Finding[] {
       if (b.type === 'table' && b.rows) {
         const cols = (b.rows[0] ?? []).length;
         const values = b.rows.map((r) => r.map((c) => Number(String(c).replace(/[$,%\s]/g, ''))));
-        tables.push(...Array.from({ length: cols }, (_, c) => values.map((r) => r[c]).filter((v) => Number.isFinite(v))));
-        const sums = Array.from({ length: cols }, (_, c) => values.reduce((sum, r) => sum + (Number.isFinite(r[c]) ? r[c] : 0), 0));
+        tables.push(...Array.from({ length: cols }, (_, c) => values.map((r) => r[c]).filter((v): v is number => v !== undefined && Number.isFinite(v))));
+        const sums = Array.from({ length: cols }, (_, c) => values.reduce((sum, r) => sum + (r[c] !== undefined && Number.isFinite(r[c]) ? r[c] : 0), 0));
         tables.push(sums.filter((x) => x > 0));
         sumList.push(...sums.filter((x) => x > 0));
       }

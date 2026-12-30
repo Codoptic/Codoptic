@@ -16,7 +16,7 @@ async function askRoot(env: Record<string, string>) {
   await writeFile(script, `import { sidecarPath } from ${JSON.stringify(sidecar)};\nconsole.log(sidecarPath('/invented/file.docx', 'model'));\n`);
   const base: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, TMPDIR: os.tmpdir() };
   try {
-    const out = await run(path.join(process.cwd(), 'node_modules/.bin/tsx'), [script], { env: { ...base, ...env }, cwd: process.cwd() });
+    const out = await run(path.join(process.cwd(), 'node_modules/.bin/tsx'), [script], { env: { ...base, ...env } as NodeJS.ProcessEnv, cwd: process.cwd() });
     return { ok: true as const, stdout: out.stdout.trim(), home };
   } catch (error) {
     return { ok: false as const, stderr: String((error as { stderr?: string }).stderr ?? error), home };
