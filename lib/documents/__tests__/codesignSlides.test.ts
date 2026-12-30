@@ -1,4 +1,4 @@
-import { keepFontsDrawable } from '../codesignSlides';
+import { avoidRepeat, keepFontsDrawable } from '../codesignSlides';
 import { describe, expect, it } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import unzipper from 'unzipper';
@@ -180,4 +180,12 @@ describe('hard content in a deck', () => {
     expect(xml).toContain('$7,200');
     expect(r.notes.join(' ')).not.toContain('Left out');
   }, 240_000);
+});
+
+describe('neighbouring slides differ', () => {
+  it('moves a candidate that repeats the slide before it to the back of the list', () => {
+    const plans = [{ layout: 'slide-section', content: {} }, { layout: 'slide-colour-edge', content: {} }] as never[];
+    expect(avoidRepeat(plans, 'slide-section').map((p) => p.layout)).toEqual(['slide-colour-edge', 'slide-section']);
+    expect(avoidRepeat(plans, undefined).map((p) => p.layout)).toEqual(['slide-section', 'slide-colour-edge']);
+  });
 });

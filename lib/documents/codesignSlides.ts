@@ -171,15 +171,29 @@ function packed(lines: string[], max: number): string {
   return out;
 }
 
-/** Fills the first candidate that fits. Returns undefined and the reasons when none fits. */
-function fillFirst(plans: Plan[], theme: string, size: SizeKey): { ok: FillOk; content: Content } | { errors: string[] } {
+/** The candidates with any layout the slide before already uses moved to the back, so neighbouring slides differ when another layout fits. */
+export function avoidRepeat<T extends { layout: string }>(plans: T[], previous: string | undefined): T[] {
+  if (!previous) return plans;
+  return [...plans.filter((p) => p.layout !== previous), ...plans.filter((p) => p.layout === previous)];
+}
+
+/**
+ * Fills the first candidate that fits and keeps every line the page gives. A candidate that fits but leaves a line out is used
+ * only when no candidate keeps them all. Returns the reasons when none fits.
+ */
+function fillFirst(plans: Plan[], theme: string, size: SizeKey, page: Page): { ok: FillOk; content: Content } | { errors: string[] } {
   const errors: string[] = [];
+  let fallback: { ok: FillOk; content: Content } | undefined;
   for (const plan of plans) {
     const res = fillLayout(plan.layout, { theme, size, content: plan.content });
-    if (res.ok) return { ok: res, content: plan.content };
-    errors.push(`${plan.layout}: ${res.errors.join(' ')}`);
+    if (!res.ok) {
+      errors.push(`${plan.layout}: ${res.errors.join(' ')}`);
+      continue;
+    }
+    if (leftOutLines(page, plan.content).length === 0) return { ok: res, content: plan.content };
+    fallback ??= { ok: res, content: plan.content };
   }
-  return { errors };
+  return fallback ?? { errors };
 }
 
 /** A picture the document holds, as a design asset id and its data address, for the export. */
@@ -214,14 +228,16 @@ export async function codesignSlides(doc: DocumentModel, pictures: Map<string, P
   let x = 0;
   // A page with a picture and other content becomes two boards: the picture with its words, then the rest, so the picture is shown.
   const parts = poster ? pages.map((page, i) => ({ page, i, continued: false })) : pages.flatMap((page, i) => splitPage(page, i));
+  let previousLayout: string | undefined;
   for (const [n, part] of parts.entries()) {
     const { page, i, continued } = part;
     const picture = page.blocks.map((b) => (b.type === 'image' ? ids.get(b.path) : undefined)).find(Boolean);
-    const plans = poster ? posterPlans(doc, page) : slidePlans(page, continued ? i + 1 : i, doc.title, picture);
-    const filled = fillFirst(plans, theme, size);
+    const plans = avoidRepeat(poster ? posterPlans(doc, page) : slidePlans(page, continued ? i + 1 : i, doc.title, picture), previousLayout);
+    const filled = fillFirst(plans, theme, size, page);
     if (!('ok' in filled)) return { ok: false, errors: [`page ${i + 1} would not fit any layout. ${filled.errors.join(' ')}`] };
     const res = filled.ok;
     const content = filled.content;
+    previousLayout = res.layout;
     if (res.layout !== plans[0]!.layout) notes.push(`Page ${i + 1} is drawn as ${res.layout}: the first choice did not fit its words.`);
     if (picture && !res.layout.startsWith('slide-picture') && !res.layout.startsWith('poster-picture')) notes.push(`Picture on page ${i + 1} is not on the page: the layout has no place for it.`);
     // Every line the person gave is on the page or named here: a line the layout cannot hold is left out in plain words.
