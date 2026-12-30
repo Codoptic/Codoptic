@@ -15,7 +15,7 @@ import { SecretKeychain } from '@/lib/code-space/runtime/mcp/keychain';
 import { answersAlert, isAutomatic, parseHeaders, replyText, senderAddress, withoutAlertCode } from '@/lib/alerts/replies';
 import { markdownMailWithPictures } from '@/lib/outbound/email';
 import type { MessageStructureObject } from 'imapflow';
-import { ask } from '../service';
+import { ask, channelMessage } from '../service';
 import { readSettings, saveSettings } from '../settings';
 import { ticFolder } from '../store';
 import type { Entry } from '../types';
@@ -126,7 +126,7 @@ export interface MailClient {
 }
 
 export interface MailTransport {
-  sendMail(message: { from: string; to: string; subject: string; text: string; html: string; inReplyTo?: string; references?: string; headers: Record<string, string> }): Promise<{ response?: string }>;
+  sendMail(message: { from: string; to: string; subject: string; text: string; html: string; inReplyTo?: string; references?: string; headers: Record<string, string>; attachments?: Array<{ filename: string; content: Buffer; contentType: string }> }): Promise<{ response?: string }>;
   verify(): Promise<unknown>;
   close(): void;
 }
@@ -307,11 +307,32 @@ async function handleMessage(ticId: string, client: MailClient, config: Stored, 
   if (repliesInLastHour(runtime, deps.now()) >= REPLIES_PER_HOUR) return void (runtime.counts.held += 1);
 
   const facts = quoted || forwarded ? { private: true, untrusted: true } : { private: true };
-  // Told in words when the model fails, so the owner is not left with nothing; a Stop they pressed stays silent.
-  const entry: Entry | null = await deps.ask(ticId, own, 'email', facts, { sayFailure: true });
-  // A paused Tic has already said so once this hour; that is not a failure.
-  if (!entry?.text) return void ((await readSettings(ticId)).paused ? (runtime.counts.held += 1) : (runtime.counts.failed += 1));
+  // A stop or a change of direction is read now, so the next check is not held up by a reply still being made.
+  const handled = await channelMessage(ticId, own, 'email', facts, { sayFailure: true }, deps.ask);
+  if (handled.text) await sendAnswer(ticId, config, sender, headers, handled.text, deps, runtime);
+  if (!handled.reply) return;
+  track(handled.reply.then(async (entry: Entry | null) => {
+    // A paused Tic has already said so once this hour; that is not a failure.
+    if (!entry?.text) return void ((await readSettings(ticId)).paused ? (runtime.counts.held += 1) : (runtime.counts.failed += 1));
+    await sendAnswer(ticId, config, sender, headers, entry.text, deps, runtime);
+  }));
+}
 
+/** Replies still being made. The poller does not wait for them; tests and shutdown can. */
+const pendingReplies = shared('email.pendingReplies', () => new Set<Promise<void>>());
+function track(work: Promise<void>): void {
+  const settled = work.catch(() => undefined);
+  pendingReplies.add(settled);
+  void settled.finally(() => pendingReplies.delete(settled));
+}
+
+/** Waits until every reply being made has been sent or has failed. */
+export async function settleEmailReplies(): Promise<void> {
+  while (pendingReplies.size) await Promise.all([...pendingReplies]);
+}
+
+/** Sends one reply in the same thread to the owner, marked as automatic. */
+async function sendAnswer(ticId: string, config: Stored, sender: string, headers: ReturnType<typeof parseHeaders>, text: string, deps: EmailDeps, runtime: Runtime): Promise<void> {
   // No code goes back out: a reply to Tic's answer is talk with Tic, not an answer to the alert.
   const subject = cleanLine(withoutAlertCode(headers.find((header) => header.name === 'subject')?.value ?? ''), 200);
   try {
@@ -322,7 +343,7 @@ async function handleMessage(ticId: string, client: MailClient, config: Stored, 
         // Only the person is ever written to: the verified address that wrote, never one named inside the mail.
         to: sender,
         subject: /^re:/i.test(subject) ? subject : `Re: ${subject || 'your message'}`,
-        ...(await markdownMailWithPictures(entry.text)),
+        ...(await markdownMailWithPictures(text)),
         inReplyTo: messageIdOf(headers),
         references: referencesOf(headers),
         headers: { 'Auto-Submitted': 'auto-replied' },
@@ -630,4 +651,32 @@ async function smtpTransport(config: MailConfig, password: string): Promise<Mail
     socketTimeout: SEND_TIMEOUT_MS,
   });
   return transport as unknown as MailTransport;
+}
+
+/** A checked file as a mail attachment to the owner. The caller has already checked the size. */
+export async function sendFileToOwnerEmail(ticId: string, file: { file: { name: string }; bytes: Buffer; mime: string }, options: Partial<EmailDeps> = {}): Promise<boolean> {
+  const deps = withDeps(options);
+  const stored = await readStored(ticId);
+  const password = stored ? await deps.keychain.get(EMAIL_ACCOUNT).catch(() => null) : null;
+  if (!stored || !password) return false;
+  const config = toConfig(stored);
+  try {
+    const transport = await deps.transport(config, password);
+    try {
+      await transport.sendMail({
+        from: config.address,
+        to: config.ownerAddresses[0]!,
+        subject: cleanLine(`Tic: ${file.file.name}`, 200) || 'Tic file',
+        text: 'Tic sent a file. It is attached.',
+        html: '<p>Tic sent a file. It is attached.</p>',
+        attachments: [{ filename: file.file.name, content: file.bytes, contentType: file.mime }],
+        headers: { 'Auto-Submitted': 'auto-generated' },
+      });
+    } finally {
+      transport.close();
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }

@@ -7,8 +7,10 @@ import {
   linkWhatsApp, sendToOwn, sendWhatsAppToOwner, startWhatsApp, unlinkWhatsApp, whatsappStatus,
   type WhatsAppDeps, type WhatsAppLink, type WhatsAppSocket,
 } from '../channels/whatsapp';
+import { settleOpen } from '../openMessages';
 import { credentialFiles, decodeCredentials, encodeCredentials, keyStore, loadCredentials, saveCredentials, whatsAppFolder } from '../channels/whatsappAuth';
 import { WHATSAPP_PIECE } from '../channels/whatsappFormat';
+import { endTurn, startTurn } from '../live';
 import { readSettings, saveSettings } from '../settings';
 import { ticFolder } from '../store';
 import type { Entry } from '../types';
@@ -34,6 +36,8 @@ beforeEach(async () => {
 afterEach(async () => {
   stops.forEach((stop) => stop());
   stops = [];
+  // Replies still being made write their last lines before the folder is taken away.
+  await settleOpen();
   if (previousStateDir === undefined) delete process.env.CODOPTIC_STATE_DIR;
   else process.env.CODOPTIC_STATE_DIR = previousStateDir;
   await rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
@@ -201,6 +205,8 @@ describe('linking', () => {
     sockets[0]!.emit('creds.update', { account: { details: 'signed' }, me: { id: OWN_DEVICE, lid: OWN_LID } });
     sockets[0]!.emit('connection.update', { connection: 'open' });
     await untilAsync(async () => (await whatsappStatus(tic, deps)).state === 'running');
+    // The number and the credentials are written just after the connection opens.
+    await untilAsync(async () => Boolean((await readSettings(tic)).whatsapp?.jid) && (await whatsappStatus(tic, deps)).linked);
     const status = await whatsappStatus(tic, deps);
     expect(status.linked).toBe(true);
     expect(status.qr).toBeUndefined();
@@ -357,7 +363,9 @@ describe('answers', () => {
     const { deps, sockets, asks } = makeDeps();
     const tic = newTic();
     await mkdir(ticFolder(tic), { recursive: true });
-    await writeFile(path.join(ticFolder(tic), 'whatsapp-seen.json'), JSON.stringify({ ids: ['m6'], open: 'm6' }));
+    await writeFile(path.join(ticFolder(tic), 'whatsapp-seen.json'), JSON.stringify({ ids: ['m6'] }));
+    // Open when the last process ended: the shared open list holds it (openMessages.ts).
+    await writeFile(path.join(ticFolder(tic), 'open-messages.json'), JSON.stringify({ open: [{ key: 'wa:m6', channel: 'whatsapp', target: OWN, at: 1 }] }));
     await saveCredentials(path.join(stateDir, 'whatsapp'), { registered: true, me: { id: OWN_DEVICE, lid: OWN_LID } });
     stops.push(startWhatsApp(tic, deps));
     await until(() => sockets.length === 1);
@@ -441,5 +449,19 @@ describe('settings', () => {
     await saveSettings(tic, { whatsapp: { on: true, jid: OWN } });
     expect(await readSettings(tic)).toMatchObject({ whatsapp: { on: true, jid: OWN } });
     expect(await loadCredentials(path.join(stateDir, 'whatsapp'))).toBeNull();
+  });
+});
+
+describe('stop and change of direction on WhatsApp', () => {
+  it('reads a stop while Tic is working, answers it at once, and does not wait for the reply in progress', async () => {
+    const { deps, sockets } = makeDeps({ ask: (async () => new Promise<Entry | null>(() => undefined)) as WhatsAppDeps['ask'] });
+    const tic = await connectedTic(deps, sockets);
+    const running = startTurn(tic, 'mac');
+    try {
+      await upsert(sockets[0]!, [text('m7', 'stop')]);
+      await until(() => sockets[0]!.texts().some((item) => item.startsWith('Stopped.')));
+    } finally {
+      endTurn(tic, running, 'stopped');
+    }
   });
 });
