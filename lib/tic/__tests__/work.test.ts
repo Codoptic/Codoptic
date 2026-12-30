@@ -197,7 +197,8 @@ describe('Tic folder: writes, versions and deletes', () => {
     await run(t.file_write!, { path: 'sub/b.txt', content: '3' });
     const listed = await run(t.file_list!, {});
     expect(listed.text.split('\n').sort()).toEqual(['a.txt', 'sub/']);
-    expect(listed).toMatchObject({ private: true, untrusted: true });
+    // Every file in the folder is one Tic wrote in a clean conversation, so the listing is not private.
+    expect(listed).toMatchObject({ private: false, untrusted: true });
   });
 
   it('describes writes and deletes with the kinds the rules judge', () => {

@@ -39,8 +39,18 @@ describe('listing the Tic folder', () => {
     expect(listed.private).toBe(true);
   });
 
-  it('a folder in the listing is private, since its contents are not known', async () => {
+  it('a folder that holds only files Tic wrote in a clean conversation is not private', async () => {
+    // The trial's ledgers folder: twelve files Tic wrote, listed from the Tic folder.
+    await tool('file_write').run({ path: 'ledgers/ledger-01.txt', content: 'Total: $12.00' }, { ticId: TIC, via: 'mac', private: false } as never);
+    await tool('file_write').run({ path: 'ledgers/ledger-02.txt', content: 'Total: $14.00' }, { ticId: TIC, via: 'mac', private: false } as never);
+    const listed = await tool('file_list').run({}, { ticId: TIC, via: 'mac', private: false } as never);
+    expect(listed.text).toContain('ledgers/');
+    expect(listed.private).toBe(false);
+  });
+
+  it('a folder that holds a file the person made is private', async () => {
     await mkdir(path.join(folder, 'Invoices'), { recursive: true });
+    await writeFile(path.join(folder, 'Invoices', 'owner-invoice.txt'), 'Their own words.');
     const listed = await tool('file_list').run({}, { ticId: TIC, via: 'mac', private: false } as never);
     expect(listed.private).toBe(true);
   });

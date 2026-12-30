@@ -4,6 +4,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { copyFile, lstat, mkdir, readFile, readdir, realpath, stat, unlink } from 'node:fs/promises';
+import type { Dirent } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ToolSpec } from '@/lib/agent/providers/types';
@@ -126,6 +127,31 @@ const liveCode: CodePort = {
   },
 };
 
+/** True when every file under these entries (at any depth, up to a bound) is one Tic wrote in a clean conversation. Over the bound it is not known, so private. */
+async function allCleanTicFiles(ticId: string, dir: string, entries: Dirent[]): Promise<boolean> {
+  const MAX_FILES = 500;
+  let seen = 0;
+  const walk = async (folderPath: string, items: Dirent[]): Promise<boolean> => {
+    for (const item of items) {
+      const full = path.join(folderPath, item.name);
+      if (item.isDirectory()) {
+        const inside = await readdir(full, { withFileTypes: true }).catch(() => null);
+        if (!inside) return false;
+        if (!(await walk(full, inside))) return false;
+      } else if (item.isFile()) {
+        seen += 1;
+        if (seen > MAX_FILES) return false;
+        const mark = await madeFileMark(ticId, full);
+        if (!mark || mark.private) return false;
+      } else {
+        return false;
+      }
+    }
+    return true;
+  };
+  return walk(dir, entries);
+}
+
 export function ticFilesFolder(folder?: string): string {
   return path.resolve(folder ?? process.env.CODOPTIC_TIC_FILES ?? path.join(os.homedir(), 'Tic'));
 }
@@ -213,13 +239,8 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
           if (!lines.length) return { text: 'Nothing here yet.' };
           const more = entries.length > LIST_MAX ? `\n${entries.length - LIST_MAX} more not shown.` : '';
           // The names are the person's own unless every one is a file Tic wrote in a conversation that was not private.
-          let clean = entries.every((entry) => entry.isFile());
-          if (clean && context?.ticId) {
-            for (const entry of entries) {
-              const mark = await madeFileMark(context.ticId, path.join(dir, entry.name));
-              if (!mark || mark.private) { clean = false; break; }
-            }
-          }
+          // A folder counts as Tic's own only when every file inside it, at any depth, has a clean mark.
+          const clean = context?.ticId ? await allCleanTicFiles(context.ticId, dir, entries) : entries.every((entry) => entry.isFile());
           return { text: `${lines.join('\n')}${more}`, private: clean ? false : true, untrusted: true };
         } catch (error) {
           return problem(error);
