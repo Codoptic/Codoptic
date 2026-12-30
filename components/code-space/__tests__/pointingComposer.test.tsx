@@ -138,6 +138,73 @@ describe('the picker ends with the composer', () => {
   });
 });
 
+describe('the notice about a frame from another site', () => {
+  /** The hook and its tray, as the composer shows them. */
+  function NoticeHarness({ sessionId }: { sessionId: string }) {
+    const draft = usePointingDraft(sessionId, '/projects/alpha');
+    return (
+      <div>
+        <button type="button" onClick={() => void draft.start()}>start</button>
+        <PointingTray items={draft.items} notice={draft.notice} offer={draft.offer} onRemove={() => undefined} onNote={() => undefined} />
+      </div>
+    );
+  }
+  /** Tabs and a start succeed; the first poll reports the frame, and later polls answer with the given picks. */
+  function pointingFetch(laterPicks: Pointed[]) {
+    let takes = 0;
+    let started = false;
+    return vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { do: string };
+      if (body.do === 'tabs') return reply({ status: 'ok', tabs: [{ tabId: 7, local: true, host: 'localhost:5173' }] });
+      if (body.do === 'start') started = true;
+      if (body.do === 'take') {
+        // The first take on mount only asks whether pointing is on; the polls after the start are counted.
+        if (!started) return reply({ picks: [], next: 0, ended: null, active: false, notice: null });
+        takes += 1;
+        return reply(takes === 1
+          ? { picks: [], next: 0, ended: null, active: true, notice: 'otherSite' }
+          : { picks: laterPicks, next: laterPicks.length, ended: null, active: true, notice: null });
+      }
+      return reply({ ok: true });
+    });
+  }
+
+  it('goes away by itself after a few seconds, and is announced politely', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', pointingFetch([]));
+    try {
+      const el = mount(<NoticeHarness sessionId="s6" />);
+      await act(async () => { (el.querySelector('button') as HTMLButtonElement).click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+      const status = el.querySelector('[role="status"]');
+      expect(status?.textContent).toMatch(/frame from another site/);
+      expect(status?.getAttribute('aria-live')).toBe('polite');
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      expect(el.querySelector('[role="status"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('goes away on the next pick, as the person has carried on', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', pointingFetch([CHIP]));
+    try {
+      const el = mount(<NoticeHarness sessionId="s7" />);
+      await act(async () => { (el.querySelector('button') as HTMLButtonElement).click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+      expect(el.querySelector('[role="status"]')?.textContent).toMatch(/frame from another site/);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(el.querySelector('[role="status"]')).toBeNull();
+      expect(el.textContent).toContain('make this bigger');
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 /** The hook with the project folder of the composer, and the tray that shows the offer. */
 function ProjectHarness({ sessionId, projectRoot }: { sessionId: string; projectRoot: string }) {
   const draft = usePointingDraft(sessionId, projectRoot);
