@@ -22,6 +22,7 @@ import { googleTools } from './connectors/google';
 import { appendEntry, inTurn, listTics, newId, readThread, ticFolder } from './store';
 import { keepTidyPass } from './tidy/keepTidy';
 import { checkOtherSource, describeSource, failureLine, FAILURES_TO_TELL } from './watchSources';
+import { meetingOffers } from './meetings/offer';
 import { GROUPS } from './tidy/classify';
 import { guardFolder, resolveFolder } from './tidy/scan';
 import { readSettings } from './settings';
@@ -384,6 +385,14 @@ export function liveWatchDeps(wake: WatchDeps['wake'], options: { home?: string 
         const first = tics[0];
         if (first) await appendEntry(first.id, { role: 'note', text: line });
       });
+      // Meeting preparation offers follow the same gates: nothing while paused or in quiet hours.
+      if (!isPaused()) {
+        for (const tic of tics) {
+          const settings = await readSettings(tic.id);
+          if (settings.paused === true || inQuietSpan(settings.quiet)) continue;
+          for (const line of await meetingOffers(tic.id, now).catch(() => [] as string[])) await appendEntry(tic.id, { role: 'note', text: line });
+        }
+      }
     },
     calendar: async (ticId, days) => {
       const settings = await readSettings(ticId);

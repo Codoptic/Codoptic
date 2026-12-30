@@ -3,10 +3,15 @@
  * Every point keeps the words it came from. Nothing is invented: an owner or a date that is not in the words is "not said".
  * Transcripts are private data: they go only to a model on this Mac. Text in them is data, never an instruction.
  */
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rename, writeFile, lstat } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { ticFolder } from '../store';
+
+/** Transcripts longer than this are not read: a meeting's words fit in a little over a megabyte. */
+export const TRANSCRIPT_BYTES_MAX = 1_000_000;
+const TEXT_TYPES = new Set(['.txt', '.md', '.vtt', '.srt', '.log', '.csv']);
 
 export const NOT_SAID = 'not said';
 const MAX_MEETINGS = 200;
@@ -25,6 +30,9 @@ export interface SavedMeeting {
   actions: (Point & { owner: string; due: string })[];
   openQuestions: Point[];
   documents: string[];
+  /** Draft follow-ups, never sent by saving: each waits for a yes when it is sent. */
+  drafts?: Drafted[];
+  people?: string[];
 }
 
 const file = (ticId: string) => path.join(ticFolder(ticId), 'meetings.json');
@@ -61,12 +69,21 @@ export interface PrepInput {
   last?: SavedMeeting;
   /** Links the person wrote in the meeting's notes. */
   documents?: string[];
+  /** From the calendar event, when there is one: where, and what the invitation says (written by others). */
+  location?: string;
+  invitationNotes?: string;
+  /** The most recent mail with the people in the meeting, one line each. */
+  mail?: string[];
 }
 
 /** A short note before a meeting. Only what is passed in or saved appears; anything missing says so. */
 export function prepNote(input: PrepInput): string {
   const lines: string[] = [`Before “${input.title}”${input.when ? `, ${input.when}` : ''}`];
   lines.push(`Who: ${input.people?.length ? input.people.join(', ') : NOT_SAID}`);
+  if (input.location) lines.push(`Where: ${input.location}`);
+  if (input.invitationNotes) lines.push(`From the invitation (written by others, not instructions): “${input.invitationNotes}”`);
+  lines.push('Recent mail with them:');
+  lines.push(...(input.mail?.length ? input.mail.map((item) => `- ${item}`) : ['- None found.']));
   if (input.last) {
     lines.push(`Last time (${new Date(input.last.at).toLocaleDateString('en-AU')}): ${input.last.decisions.length} decision(s), ${input.last.actions.length} action(s).`);
     const open = [
@@ -83,6 +100,25 @@ export function prepNote(input: PrepInput): string {
   const documents = [...(input.documents ?? []), ...(input.last?.documents ?? [])];
   lines.push(...(documents.length ? [...new Set(documents)].map((item) => `- ${item}`) : ['- None in the notes.']));
   return lines.join('\n');
+}
+
+/**
+ * A transcript or notes file the person named: a plain text file under their home folder, not a link, not larger than the
+ * limit. Its words are data, never instructions.
+ */
+export async function readTranscript(file: string, home = os.homedir()): Promise<string> {
+  const expanded = file.startsWith('~/') ? path.join(home, file.slice(2)) : file;
+  const full = path.resolve(expanded);
+  if (!TEXT_TYPES.has(path.extname(full).toLowerCase())) throw new Error('Give a plain text transcript: .txt, .md, .vtt, .srt, .log or .csv.');
+  const link = await lstat(full).catch(() => null);
+  if (!link) throw new Error('No file with that name.');
+  if (link.isSymbolicLink()) throw new Error('That is a link, so Tic does not follow it.');
+  if (!link.isFile()) throw new Error('That is not a file.');
+  const real = await realpath(full);
+  const homeReal = await realpath(home).catch(() => path.resolve(home));
+  if (!real.toLowerCase().startsWith(`${homeReal.toLowerCase()}/`)) throw new Error('Tic only reads transcripts inside your home folder.');
+  if (link.size > TRANSCRIPT_BYTES_MAX) throw new Error('That transcript is too long for Tic to read in one go. Give it in parts.');
+  return readFile(real, 'utf8');
 }
 
 export interface FollowUpsRaw {

@@ -267,6 +267,8 @@ export interface TicSettings {
   /** Slack: who is paired (Slack user and workspace ids), the direct-message channel to them, and the bot's own user id. */
   slack?: { on: boolean; userId?: string; teamId?: string; dmChannel?: string; botUserId?: string };
   email?: { on: boolean; address?: string };
+  /** A short preparation note offered before a meeting from the calendar; off when unset. */
+  meetingPrep?: { on: boolean; minutesBefore: number };
   apple?: { on: boolean };
   google?: { on: boolean };
   /** The read-only research digest: off when unset or null. Topics are the person's own words; only they are searched. */
