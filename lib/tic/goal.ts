@@ -43,6 +43,8 @@ export interface GoalState {
   waitingUntil?: number;
   /** The one question only the person can answer. The goal waits with it until the answer comes. */
   question?: string;
+  /** The action card the goal waits on: its id and what it will do. The goal goes on by itself once the card is settled. */
+  card?: { id: string; preview: string };
   /** Questions already answered, by the person or by Tic inside the finish line. Kept so a repeat is not asked again. */
   decided?: DecidedQuestion[];
   /** What the last met check looked at, as one sentence (from the facts), shown when the goal is met. */
@@ -61,11 +63,23 @@ export interface TurnResult {
   evidence: string;
   /** Set when the turn ended with a question only the person can answer. */
   ask?: string;
+  /** An action from this turn that waits for the person's yes. */
+  card?: { id: string; preview: string };
   /** The reply was written on the local model because the conversation is private. */
   private?: boolean;
   /** How many of the things asked for are in the folder after this turn. */
   counts?: { done: number; total: number; noun: string };
 }
+
+export type CardEnd = 'done' | 'failed' | 'declined' | 'lapsed' | 'unknown';
+
+const CARD_WORDS: Record<CardEnd, string> = {
+  done: 'The person said yes, and it was done. The result is in the conversation.',
+  failed: 'The person said yes, but it failed. The reason is in the conversation.',
+  declined: 'The person said no. Do not do it, and do not ask for it again.',
+  unknown: 'The person said yes, but Codoptic stopped before it finished. Check what happened before doing it again.',
+  lapsed: 'Nobody answered in time, so it was not done.',
+};
 
 export interface GoalDeps {
   now(): number;
@@ -76,6 +90,8 @@ export interface GoalDeps {
   facts?(signal: AbortSignal): Promise<{ ok: boolean; problems: string[]; quotes: string[]; checked?: string[] }>;
   /** The person's next message in the chat, or null when the goal is stopped first. */
   waitForAnswer(signal: AbortSignal): Promise<string | null>;
+  /** How the person's yes was settled: done, failed, declined or lapsed. Null when the goal is stopped first. */
+  waitForCard?(id: string, signal: AbortSignal, restarted: boolean): Promise<CardEnd | null>;
   waiting?(question: string): void | Promise<void>;
   /** A question Tic decided for itself, or took from the files, as one line for the progress message. */
   decided?(line: string): void | Promise<void>;
@@ -186,6 +202,30 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
     return true;
   };
 
+  /**
+   * Waits until the card is settled, or the person writes instead. Without this a goal took "a yes is needed" for a finished
+   * turn, asked itself the same thing and went round. False when the goal was stopped while it waited.
+   */
+  const waitOnCard = async (card: { id: string; preview: string }, restarted = false): Promise<boolean> => {
+    if (!deps.waitForCard) return true;
+    state.card = card;
+    await deps.save({ ...state });
+    await deps.waiting?.(`say yes or no to: ${card.preview.split('\n')[0]!.slice(0, 200)}`);
+    const either = new AbortController();
+    const linked = AbortSignal.any([signal, either.signal]);
+    const settled = await Promise.race([
+      deps.waitForCard(card.id, linked, restarted).then((end) => (end ? CARD_WORDS[end] : null)),
+      deps.waitForAnswer(linked).then((words) => (words === null ? null : `The person wrote: “${words.slice(0, 500)}”.`)),
+    ]);
+    either.abort();
+    if (signal.aborted || settled === null) return false;
+    state.card = undefined;
+    state.lastReason = settled;
+    state.repeats = 0;
+    await deps.save({ ...state });
+    await deps.resumed?.();
+    return true;
+  };
   /** What the model that checks makes of the work when the facts keep saying no. Null when it cannot be asked now. */
   const secondOpinion = async (result: TurnResult, quotes: string[]): Promise<GoalVerdict | null> => {
     const evidence = [result.evidence, ...quotes].filter(Boolean).join('\n');
@@ -199,6 +239,8 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
     state.question = undefined;
   } else if (state.question) {
     if (!(await askAndWait(state.question))) return end('stopped');
+  } else if (state.card) {
+    if (!(await waitOnCard(state.card, true))) return end('stopped');
   }
   for (;;) {
     if (signal.aborted) return end('stopped');
@@ -225,6 +267,10 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
     await modelBack();
     state.turns += 1;
     state.lastSummary = result.text;
+    if (result.card) {
+      if (!(await waitOnCard(result.card))) return end('stopped');
+      continue;
+    }
     if (result.ask) {
       // Code routes the question first: one already decided or answered by the files goes on without the person.
       const route = routeQuestion(result.ask, { decided: state.decided ?? [], facts: deps.facts ? await deps.facts(signal) : undefined });

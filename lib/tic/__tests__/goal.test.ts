@@ -4,7 +4,7 @@
  * is checked by the goal judge, waits through rate limits, and stops to ask when only the person can decide.
  */
 import { describe, expect, it } from 'vitest';
-import { goalFromWords, goalLimitOf, goalOutcomeWords, extendGoal, parseDecision, resumeGoalState, runGoal, goalSession, type GoalDeps, type GoalState } from '../goal';
+import { goalFromWords, goalLimitOf, goalOutcomeWords, extendGoal, parseDecision, resumeGoalState, runGoal, goalSession, type CardEnd, type GoalDeps, type GoalState } from '../goal';
 
 const LINE = 'Book the office leases for the Sydney team.';
 
@@ -267,5 +267,59 @@ describe('from the app: keep working until', () => {
     } finally {
       setGoalStarter(null);
     }
+  });
+});
+
+describe('a turn that left an action waiting for a yes', () => {
+  const card = { id: 'ap_1', preview: 'Run the script build.py in the project Ledgers' };
+  const never = (signal: AbortSignal) => new Promise<null>((resolve) => { signal.addEventListener('abort', () => resolve(null), { once: true }); });
+  function waitingGoal(end: CardEnd) {
+    const { d, prompts, saves, waiting } = deps({ turns: [{ text: 'A yes is needed.' }, { text: 'Leases booked.', evidence: 'booked' }], verdicts: [{ met: true, reason: 'Booked.' }] });
+    const asked: Array<{ id: string; restarted: boolean }> = [];
+    let first = true;
+    const goalDeps: GoalDeps = {
+      ...d,
+      turn: async (prompt, signal) => { const result = await d.turn(prompt, signal); if (first && result) { first = false; return { ...result, card }; } return result; },
+      waitForAnswer: never,
+      waitForCard: async (id, _signal, restarted) => { asked.push({ id, restarted }); return end; },
+    };
+    return { goalDeps, prompts, saves, waiting, asked };
+  }
+
+  it('waits for the answer, says what it waits for, and carries on by itself', async () => {
+    const { goalDeps, prompts, saves, waiting, asked } = waitingGoal('done');
+    const state = await runGoal(fresh(), goalDeps, new AbortController().signal);
+    expect(state.ended).toBe('met');
+    expect(asked).toEqual([{ id: 'ap_1', restarted: false }]);
+    expect(waiting[0]).toContain('Run the script build.py');
+    expect(saves.some((saved) => saved.card?.id === 'ap_1')).toBe(true);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain('The person said yes, and it was done');
+  });
+
+  it('a no is passed on as a no', async () => {
+    const { goalDeps, prompts } = waitingGoal('declined');
+    await runGoal(fresh(), goalDeps, new AbortController().signal);
+    expect(prompts[1]).toContain('The person said no. Do not do it');
+  });
+
+  it('still waits for the same card after a restart, before it does anything else', async () => {
+    const { goalDeps, prompts, asked } = waitingGoal('unknown');
+    await runGoal(fresh({ turns: 3, card }), goalDeps, new AbortController().signal);
+    expect(asked[0]).toEqual({ id: 'ap_1', restarted: true });
+    expect(prompts[0]).toContain('Check what happened before doing it again');
+  });
+
+  it('what the person writes instead counts as the answer', async () => {
+    const { goalDeps, prompts } = waitingGoal('done');
+    await runGoal(fresh(), { ...goalDeps, waitForAnswer: async () => 'Write the files yourself', waitForCard: (_id, signal) => never(signal) }, new AbortController().signal);
+    expect(prompts[1]).toContain('Write the files yourself');
+  });
+
+  it('Stop ends the wait', async () => {
+    const { goalDeps } = waitingGoal('done');
+    const stop = new AbortController();
+    const running = runGoal(fresh(), { ...goalDeps, waitForCard: (_id, signal) => never(signal), waiting: () => { setTimeout(() => stop.abort(), 5); } }, stop.signal);
+    expect((await running).ended).toBe('stopped');
   });
 });

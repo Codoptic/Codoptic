@@ -37,7 +37,7 @@ import { busy, changed, currentTurn, endTurn, liveDelta, liveOf, settleText, rec
 import { isStopWords } from './channelWords';
 import { answerJobWords, jobWords } from './jobWords';
 import { jobViews, listJobs, recoverJobs, registerRestart, startJob, saveGoal, type Job, type TicJobView } from './jobs';
-import { DEFAULT_GOAL_HOURS, DEFAULT_GOAL_TURNS, extendGoal, goalBudgetsOf, goalName, goalOutcomeWords, goalSession, nextTurnNumber, parseDecision, resumeGoalState, runGoal, waitForGoalAnswer, answerGoal, type GoalState } from './goal';
+import { DEFAULT_GOAL_HOURS, DEFAULT_GOAL_TURNS, extendGoal, goalBudgetsOf, goalName, goalOutcomeWords, goalSession, nextTurnNumber, parseDecision, resumeGoalState, runGoal, waitForGoalAnswer, answerGoal, type CardEnd, type GoalState } from './goal';
 import { checkFacts, followCount, progressOf } from './goalFacts';
 import { judgeGoal } from '@/lib/code-space/runtime/goalJudge';
 import { setGoalExtender, setGoalStarter } from './jobWords';
@@ -967,7 +967,8 @@ export async function startGoal(ticId: string, condition: string, options: { res
           const evidence = (await readThread(ticId)).filter((entry) => entry.at >= since && entry.toolName).map((entry) => entry.text).join('\n');
           const after = await progressOf(condition, ticFilesFolder()).catch(() => null);
           if (after) await run.progress(`${after.done} of ${after.total} ${after.noun} written.`);
-          return { text: reply.text, evidence, ask: parseDecision(reply.text), private: reply.private === true, ...(after ? { counts: after } : {}) };
+          const card = (await readState(ticId)).approvals.find((item) => item.status === 'waiting' && item.createdAt >= since);
+          return { text: reply.text, evidence, ask: parseDecision(reply.text), ...(card ? { card: { id: card.id, preview: card.preview } } : {}), private: reply.private === true, ...(after ? { counts: after } : {}) };
         },
         // The check picks its model when it runs, from the conversation as it is then: once private, never a cloud model. The main
         // model checks and the fast one is its backup, so a fast model that is missing never holds up a finished goal.
@@ -980,6 +981,7 @@ export async function startGoal(ticId: string, condition: string, options: { res
         // The files the finish line names are read by code at each check: a claim they contradict is never met.
         facts: () => checkFacts(condition, ticFilesFolder()),
         waitForAnswer: (signal) => waitForGoalAnswer(ticId, signal),
+        waitForCard: (id, signal, restarted) => cardSettled(ticId, id, signal, restarted),
         waiting: (question) => run.waiting(question),
         decided: (line) => run.progress(line),
         resumed: () => run.resumed(),
@@ -994,6 +996,26 @@ export async function startGoal(ticId: string, condition: string, options: { res
     },
   });
   return { started };
+}
+
+/** Waits until a card is answered, has run, or lapses. Read from the saved state, so an answer from any chat app or a restart counts. */
+async function cardSettled(ticId: string, id: string, signal: AbortSignal, restarted: boolean): Promise<CardEnd | null> {
+  let first = restarted;
+  while (!signal.aborted) {
+    await lapseApprovals(ticId);
+    const card = (await readState(ticId)).approvals.find((item) => item.id === id);
+    if (!card) return 'lapsed';
+    // "approved" is a yes whose action is still running: its end follows, unless the restart cut the action off.
+    if (card.status === 'approved' && first) return 'unknown';
+    first = false;
+    if (card.status !== 'waiting' && card.status !== 'approved') return card.status;
+    await new Promise<void>((resolve) => {
+      const done = () => { clearTimeout(timer); signal.removeEventListener('abort', done); resolve(); };
+      const timer = setTimeout(done, 2_000);
+      signal.addEventListener('abort', done, { once: true });
+    });
+  }
+  return null;
 }
 
 /** The model on this Mac for a check: the one the chat would start, if it is not running yet. Null when none can be started. */

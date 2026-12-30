@@ -11,7 +11,7 @@ useStateDir();
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A tool whose run is the given function, shaped as a Tic tool. */
-function fakeTool(name: string, run: (input: Record<string, unknown>, context: ToolContext) => Promise<{ text: string }>): TicTool {
+function fakeTool(name: string, run: (input: Record<string, unknown>, context: ToolContext) => Promise<{ text: string; failed?: boolean }>): TicTool {
   return { spec: { name, description: name, inputSchema: {} }, describe: () => ({ kind: 'read', preview: name }), run } as unknown as TicTool;
 }
 
@@ -55,6 +55,12 @@ describe('browser and screen steps as jobs', () => {
     const read = asHeldJob(fakeTool('read_page', async () => ({ text: 'Second page read.' })), 'browser');
     await expect(open.run({}, ctx)).rejects.toThrow('browser crashed');
     expect(await read.run({}, ctx)).toEqual({ text: 'Second page read.' });
+  });
+
+  it('a step that was refused is listed as failed, not done', async () => {
+    const open = asHeldJob(fakeTool('open_page', async () => ({ text: 'Not a public web address.', failed: true })), 'browser');
+    await open.run({}, ctx);
+    expect((await listJobs(TIC)).at(-1)).toMatchObject({ state: 'failed', summary: 'Not a public web address.' });
   });
 
   it('is marked unsafe to repeat, so a restart never runs it again on its own', async () => {

@@ -31,7 +31,7 @@ export function asHeldJob(tool: TicTool, hold: JobHold): TicTool {
             return { state: 'failed', summary: failure };
           }
           // A stopped step is marked stopped by the job runner, whatever this returns.
-          return { state: 'done', summary: outcome.text.slice(0, 200) };
+          return { state: outcome.failed ? 'failed' : 'done', summary: outcome.text.slice(0, 200) };
         },
       });
       await waitForJobEnd(job.id);
