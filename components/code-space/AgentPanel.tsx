@@ -417,8 +417,10 @@ export function ToolGroup({
   item,
   onOpenFile,
   onUndo,
+  rootPath,
 }: {
   item: Extract<AgentTimelineItem, { kind: 'tool_group' }>;
+  rootPath?: string;
   onOpenFile?: (filePath: string) => void;
   onUndo?: (token: string) => Promise<string | null>;
 }) {
@@ -496,6 +498,22 @@ export function ToolGroup({
                     </button>
                   ) : null}
                 </div>
+                {call.picturePath && rootPath ? (
+                  <figure className="mt-1 overflow-hidden rounded-lg border border-ink-700 bg-ink-900">
+                    {/* The picture is read from the project through the assets route; the file is never run. */}
+                    <img
+                      src={`/api/code-space/assets?${new URLSearchParams({ rootPath, path: call.picturePath }).toString()}`}
+                      alt={call.picturePath}
+                      className="max-h-64 w-full object-contain"
+                    />
+                    <figcaption className="flex min-w-0 items-center gap-2 px-2 py-1 font-mono text-[12px] text-ink-400">
+                      <span className="min-w-0 flex-1 truncate">{call.picturePath}</span>
+                      {onOpenFile ? (
+                        <button type="button" onClick={() => onOpenFile(call.picturePath!)} className="shrink-0 rounded px-1.5 py-0.5 hover:bg-ink-850 hover:text-ink-200">Open</button>
+                      ) : null}
+                    </figcaption>
+                  </figure>
+                ) : null}
                 {expanded && call.detail ? (
                   <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded border border-ink-700 bg-ink-950 px-2 py-1.5 font-mono text-[13px] leading-4 text-ink-200">
                     {call.detail}
@@ -1319,7 +1337,7 @@ export function AgentPanel({
     }
 
     if (item.kind === 'tool_group') {
-      return <ToolGroup key={item.id} item={item} onOpenFile={onOpenDiffFile} onUndo={(token) => undoProjectMemoryChange(projectRootPath ?? '', token)} />;
+      return <ToolGroup key={item.id} item={item} rootPath={projectRootPath} onOpenFile={onOpenDiffFile} onUndo={(token) => undoProjectMemoryChange(projectRootPath ?? '', token)} />;
     }
 
     if (item.kind === 'run_details') {

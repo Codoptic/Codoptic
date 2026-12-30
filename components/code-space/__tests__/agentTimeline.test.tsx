@@ -374,3 +374,14 @@ describe('applied change cards', () => {
     expect(cards).toMatch(/"filePath":"src\/new.ts"[^}]*"added":2,"removed":0,"hunks":1/);
   });
 });
+
+describe('a picture the image tool saved', () => {
+  it('reads the saved picture path from the tool result, and only for picture tools and picture files', async () => {
+    const { savedPictureOf } = await import('../agentTimeline');
+    expect(savedPictureOf('Saved images/fox.png (z-image).')).toBe('images/fox.png');
+    expect(savedPictureOf('Saved art/a.webp, art/a-2.webp (model).')).toBe('art/a.webp');
+    expect(savedPictureOf('Saved notes/run.sh (x).')).toBeUndefined();
+    expect(savedPictureOf('Something else')).toBeUndefined();
+  });
+});
+
