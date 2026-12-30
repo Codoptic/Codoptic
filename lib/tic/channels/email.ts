@@ -16,6 +16,8 @@ import { answersAlert, isAutomatic, parseHeaders, replyText, senderAddress, with
 import { markdownMailWithPictures } from '@/lib/outbound/email';
 import type { MessageStructureObject } from 'imapflow';
 import { ask, channelMessage } from '../service';
+import { composeMessage } from '../attachments';
+import { TIC_FILE_BYTES_MAX } from '@/components/tic/attachFormat';
 import { readSettings, saveSettings } from '../settings';
 import { ticFolder } from '../store';
 import type { Entry } from '../types';
@@ -250,6 +252,40 @@ function hasInlineForward(text: string): boolean {
   );
 }
 
+const ATTACHABLE = /\.(pdf|txt|md|markdown|csv|json|log|docx|xlsx|pptx|png|jpe?g|webp|gif)$/i;
+
+/** The attachment parts of a message that Tic reads: named, of a kind it accepts, and small enough. */
+function attachedPartsOf(node: MessageStructureObject | undefined): Array<{ part: string; name: string }> {
+  if (!node) return [];
+  const own: Array<{ part: string; name: string }> = [];
+  const name = node.dispositionParameters?.filename ?? node.parameters?.name;
+  if (node.part && name && ATTACHABLE.test(name) && (node.disposition === 'attachment' || node.dispositionParameters?.filename)) own.push({ part: node.part, name });
+  return [...own, ...(node.childNodes ?? []).flatMap(attachedPartsOf)];
+}
+
+/** The attachments of one mail, downloaded as they came, for the message to carry. A part too large is skipped and said so. */
+async function readAttachments(client: MailClient, message: MailMessage): Promise<{ refs: Array<{ name: string; data: string }>; skipped: string[] }> {
+  const refs: Array<{ name: string; data: string }> = [];
+  const skipped: string[] = [];
+  for (const { part, name } of attachedPartsOf(message.bodyStructure)) {
+    const download = await client.download(String(message.uid), part, { uid: true, maxBytes: TIC_FILE_BYTES_MAX }).catch(() => ({ content: false as const }));
+    if (!download.content) {
+      skipped.push(name);
+      continue;
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of download.content) {
+      size += chunk.length;
+      if (size > TIC_FILE_BYTES_MAX) break;
+      chunks.push(Buffer.from(chunk));
+    }
+    if (size > TIC_FILE_BYTES_MAX) skipped.push(name);
+    else refs.push({ name, data: Buffer.concat(chunks).toString('base64') });
+  }
+  return { refs, skipped };
+}
+
 async function readPlainText(client: MailClient, message: MailMessage): Promise<string> {
   const part = plainTextPart(message.bodyStructure);
   if (!part) return '';
@@ -302,13 +338,24 @@ async function handleMessage(ticId: string, client: MailClient, config: Stored, 
   // A quoted part is what the reply text cut off; a forwarded part is a whole message inside this one.
   const quoted = own !== text.replace(/\r\n/g, '\n').trim();
   const forwarded = hasForwardedNode(message.bodyStructure) || hasInlineForward(text);
-  if (!own) return;
+  const { refs, skipped } = await readAttachments(client, message).catch(() => ({ refs: [], skipped: [] as string[] }));
+  if (!own && !refs.length) return;
+  // The files go into the message as the chat's own files do, so Tic reads them and can send a changed copy back.
+  let words = own;
+  if (refs.length) {
+    try {
+      words = (await composeMessage(ticId, own, refs, { via: 'email' })).text;
+    } catch (error) {
+      words = `${own}\n\n${error instanceof Error ? error.message : 'The attached files could not be read.'}`;
+    }
+  }
+  if (skipped.length) words = `${words}\n\nNot read, too large or not a kind Tic reads: ${skipped.join(', ')}.`;
 
   if (repliesInLastHour(runtime, deps.now()) >= REPLIES_PER_HOUR) return void (runtime.counts.held += 1);
 
   const facts = quoted || forwarded ? { private: true, untrusted: true } : { private: true };
   // A stop or a change of direction is read now, so the next check is not held up by a reply still being made.
-  const handled = await channelMessage(ticId, own, 'email', facts, { sayFailure: true }, deps.ask);
+  const handled = await channelMessage(ticId, words, 'email', facts, { sayFailure: true }, deps.ask);
   if (handled.text) await sendAnswer(ticId, config, sender, headers, handled.text, deps, runtime);
   if (!handled.reply) return;
   track(handled.reply.then(async (entry: Entry | null) => {

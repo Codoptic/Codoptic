@@ -52,6 +52,8 @@ interface Raw {
   headers: string;
   body: string;
   structure?: MailMessage['bodyStructure'];
+  /** Bytes of attachment parts, by part number. A part without one is the body text. */
+  parts?: Record<string, Buffer>;
 }
 
 /** A message as the mailbox would hold it. The headers are given in full so each test can choose exactly what is in them. */
@@ -104,9 +106,9 @@ function fakeBox(): Box {
           bodyStructure: message.structure ?? { type: 'multipart/mixed', childNodes: [{ type: 'text/plain', part: '1' }] },
           labels: new Set<string>(),
         })),
-    download: async (uid) => {
+    download: async (uid, part) => {
       const message = box.messages.find((item) => String(item.uid) === uid);
-      const bytes = new TextEncoder().encode(message?.body ?? '');
+      const bytes = part && message?.parts?.[part] ? message.parts[part] : new TextEncoder().encode(message?.body ?? '');
       return { content: (async function* () { yield bytes; })() };
     },
     on: () => undefined,
@@ -591,5 +593,52 @@ describe('stop and change of direction by mail', () => {
     } finally {
       endTurn(ticId, running, 'stopped');
     }
+  });
+});
+
+describe('Tic mailbox: files the owner attaches', () => {
+  const WORD = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  let files = '';
+  let saved: string | undefined;
+  beforeEach(async () => {
+    files = await mkdtemp(path.join(os.tmpdir(), 'tic-mail-files-'));
+    saved = process.env.CODOPTIC_TIC_FILES;
+    process.env.CODOPTIC_TIC_FILES = files;
+  });
+  afterEach(async () => {
+    if (saved === undefined) delete process.env.CODOPTIC_TIC_FILES;
+    else process.env.CODOPTIC_TIC_FILES = saved;
+    await rm(files, { recursive: true, force: true });
+  });
+  const attached = (name: string) => ({
+    type: 'multipart/mixed',
+    childNodes: [
+      { type: 'text/plain', part: '1' },
+      { type: WORD, part: '2', disposition: 'attachment', dispositionParameters: { filename: name } },
+    ],
+  });
+
+  it('reads a Word file the owner attaches: it is kept in the Tic folder and named to Tic, not read into the mail', async () => {
+    const { docxWithBody, SPLIT_PARAGRAPH } = await import('@/lib/documents/__tests__/editFixtures');
+    const bytes = docxWithBody(SPLIT_PARAGRAPH);
+    const box = fakeBox();
+    await setUp(box);
+    box.messages.push({ ...raw(3, {}, 'Please change the total to 12,000 and send it back.'), structure: attached('Budget.docx'), parts: { '2': bytes } });
+    await checkAgain(box);
+
+    expect(box.asked).toHaveLength(1);
+    expect(box.asked[0]!.text).toContain('Please change the total to 12,000 and send it back.');
+    expect(box.asked[0]!.text).toContain('Kept in your Tic folder as Received/Budget.docx');
+    expect(box.asked[0]!.facts).toEqual({ private: true });
+    expect(await readFile(path.join(files, 'Received', 'Budget.docx'))).toEqual(bytes);
+  });
+
+  it('says so when an attachment is too large to read, and still answers the words', async () => {
+    const box = fakeBox();
+    await setUp(box);
+    box.messages.push({ ...raw(4, {}, 'Look at this.'), structure: attached('Huge.pdf'), parts: { '2': Buffer.alloc(4 * 1024 * 1024 + 1, 0x25) } });
+    await checkAgain(box);
+    expect(box.asked[0]!.text).toContain('Look at this.');
+    expect(box.asked[0]!.text).toContain('Not read, too large or not a kind Tic reads: Huge.pdf.');
   });
 });
