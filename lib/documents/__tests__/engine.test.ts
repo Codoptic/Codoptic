@@ -218,7 +218,8 @@ describe('writing files', () => {
     const model = JSON.parse(await readFile(sidecarPath(changed.path!, 'model'), 'utf8')) as DocumentModel;
     expect(model.pages?.[1]?.title).toBe('Why now (revised)');
     expect(model.pages?.[3]?.title).toBe('Spend by quarter');
-    expect(changed.path).not.toBe(first.path);
+    // A change is made in place: the file keeps its name and folder, so there is one file to send.
+    expect(changed.path).toBe(first.path);
   });
 
   it('draws bullet marks in the theme ink, not the default black (poster fault)', async () => {

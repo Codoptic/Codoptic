@@ -28,10 +28,21 @@ export function stateRoot(): string {
   return path.join(os.homedir(), '.codoptic', 'documents');
 }
 
+const keyOf = (file: string): string => createHash('sha256').update(path.resolve(file)).digest('hex').slice(0, 32);
+
 /** The state file for one document, named by a hash of its full path, so two files with one name do not share it. */
 export function sidecarPath(file: string, kind: SidecarKind): string {
-  const key = createHash('sha256').update(path.resolve(file)).digest('hex').slice(0, 32);
   const root = stateRoot();
   mkdirSync(root, { recursive: true });
-  return path.join(root, `${key}.${kind}.json`);
+  return path.join(root, `${keyOf(file)}.${kind}.json`);
+}
+
+/**
+ * The folder for the pictures and drafts of one document, in the state folder and never beside the file. A look and
+ * a change write here, so the folder a person chose ends up with the finished file alone.
+ */
+export function previewFolder(file: string): string {
+  const dir = path.join(stateRoot(), 'previews', keyOf(file));
+  mkdirSync(dir, { recursive: true });
+  return dir;
 }

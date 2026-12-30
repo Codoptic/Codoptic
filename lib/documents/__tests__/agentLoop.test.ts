@@ -51,9 +51,9 @@ describe('a document request through a model that calls make_document', () => {
     // The model was shown what the look found on the first file.
     const shown = fake.seen[1]!.filter((m) => m.role === 'tool').flatMap((m) => m.toolResults ?? []).map((r) => r.content).join(' ');
     expect(shown).toMatch(/Look 1 of 3 found: page 1: the lower/);
-    // The chat gets the changed file alone.
+    // The chat gets the changed file alone, under its plain name (changes are made in place).
     expect(run.files).toHaveLength(1);
-    expect(run.files[0]!.name).toMatch(/Brief changed\.docx$/);
+    expect(run.files[0]!.name).toBe('Brief.docx');
   }, 120_000);
 
   it('makes a four-page report, changes page 2, and returns the one changed file', async () => {
@@ -67,7 +67,7 @@ describe('a document request through a model that calls make_document', () => {
     const run = await runDocumentRequest('Four pages on the garden: why now, who is waiting, cost, next steps.', fake.turn, folder, await topHeavyLook(folder));
     expect(run.finished).toBe(true);
     expect(run.calls).toBe(2);
-    expect(run.files.map((f) => f.name)).toEqual([expect.stringMatching(/Report changed\.docx$/)]);
+    expect(run.files.map((f) => f.name)).toEqual(['Report.docx']);
   }, 120_000);
 
   it('makes a budget workbook in one call, and returns it alone', async () => {

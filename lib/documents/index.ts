@@ -2,7 +2,7 @@
  * The document engine: one entry point that validates a content model, runs the checks, and writes the file in the
  * format its kind needs. The model is kept beside the file so a later change can rewrite one page from it.
  */
-import { sidecarPath } from './sidecar';
+import { previewFolder, sidecarPath } from './sidecar';
 import { mkdir, mkdtemp, readFile, rm, writeFile, access } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -156,15 +156,23 @@ export async function createDocument(input: unknown, folder: string, name: strin
   return { ok: true, path: file, kind, report, pictureErrors: [] };
 }
 
-/** Changes one page of a saved document. The other pages come from the saved model unchanged. */
+/**
+ * Changes one page of a saved document, in place: the file keeps its name and its place. The new version is written as
+ * a draft in the state folder first, so a failed check leaves the file as it was. The other pages come from the saved model.
+ */
 export async function changePage(filePath: string, pageNumber: number, replacement: unknown): Promise<CreateResult> {
   const saved = JSON.parse(await readFile(sidecarPath(filePath, 'model'), 'utf8')) as DocumentModel;
   if (!saved.pages || pageNumber < 1 || pageNumber > saved.pages.length) return { ok: false, errors: [`there is no page ${pageNumber}`] };
   const next = structuredClone(saved);
   next.pages![pageNumber - 1] = replacement as NonNullable<DocumentModel['pages']>[number];
-  const folder = path.dirname(filePath);
-  const name = path.basename(filePath).replace(/\.(pptx|docx|xlsx)$/, '');
-  return createDocument(next, folder, `${name} changed`);
+  const draftFolder = path.join(previewFolder(filePath), 'draft');
+  const draft = await createDocument(next, draftFolder, path.basename(filePath).replace(/\.(pptx|docx|xlsx)$/, ''));
+  if (!draft.ok || !draft.path || !draft.kind) return draft;
+  await writeFile(filePath, await readFile(draft.path));
+  await writeFile(sidecarPath(filePath, 'model'), JSON.stringify(next, null, 2));
+  await rm(draftFolder, { recursive: true, force: true });
+  await rm(sidecarPath(draft.path, 'model'), { force: true });
+  return { ok: true, path: filePath, kind: draft.kind, report: draft.report, pictureErrors: [] };
 }
 
 export { loadDeckPictures };

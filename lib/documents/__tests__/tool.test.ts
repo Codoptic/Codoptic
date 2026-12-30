@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { runMakeDocument, type PageLook } from '../tool';
@@ -38,12 +38,35 @@ describe('make_document', () => {
     expect(out.files).toBeUndefined();
   });
 
-  it('changes one page of an earlier file and keeps the first file', async () => {
+  it('changes one page of an earlier file in place, under its plain name, with no copy left in the folder', async () => {
     const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
     await runMakeDocument({ action: 'create', name: 'Notes', document: plan }, folder, nothingDrawn);
-    const out = await runMakeDocument({ action: 'change', name: 'Notes.docx', page: 2, replacement: { title: 'Two again', blocks: [{ type: 'text', text: 'Changed.' }] } }, folder);
+    const out = await runMakeDocument({ action: 'change', name: 'Notes.docx', page: 2, replacement: { title: 'Two again', blocks: [{ type: 'text', text: 'Changed.' }] } }, folder, nothingDrawn);
     expect(out.failed).toBeFalsy();
-    expect(out.files?.[0]?.name).toBe('Notes changed.docx');
+    expect(out.files?.[0]?.name).toBe('Notes.docx');
+    expect((await readdir(folder)).sort()).toEqual(['Notes.docx']);
+  }, 120_000);
+
+  it('leaves only the finished file in the folder after a look-and-fix change', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
+    await runMakeDocument({ action: 'create', name: 'Notes', document: plan }, folder, nothingDrawn);
+    await runMakeDocument({ action: 'change', name: 'Notes.docx', page: 2, replacement: { title: 'Two', blocks: [{ type: 'text', text: 'Again.' }] } }, folder, await fixedLook(os.tmpdir(), [0.08, 0.1, 0.5, 0.12]));
+    expect((await readdir(folder)).sort()).toEqual(['Notes.docx']);
+  }, 120_000);
+
+  it('reports the page count that was drawn, not the count the model wrote', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
+    const report = { kind: 'report', title: 'Four', theme: 'plain', pages: ['A', 'B', 'C', 'D'].map((t) => ({ title: t, blocks: [{ type: 'text', text: `Invented words on ${t}.` }] })) };
+    const oneDrawn: PageLook = async () => {
+      const picture = path.join(os.tmpdir(), `one-page-${Date.now()}.png`);
+      const png = new PNG({ width: 300, height: 200 });
+      png.data.fill(255);
+      await writeFile(picture, PNG.sync.write(png));
+      return { pictures: [picture] };
+    };
+    const out = await runMakeDocument({ action: 'create', name: 'Four', document: report }, folder, oneDrawn);
+    expect(out.text).toMatch(/with 1 page\b/);
+    expect(out.text).not.toMatch(/with 4 pages/);
   }, 120_000);
 
   it('refuses to change a file that was never made here', async () => {

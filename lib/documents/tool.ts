@@ -6,7 +6,7 @@
  * Look and fix: after a create or a change, the pages are drawn and measured. The reply names what is wrong on which
  * page and attaches the pictures of those pages. The agent fixes one page with `change`. Three looks at most per file.
  */
-import { sidecarPath } from './sidecar';
+import { previewFolder, sidecarPath } from './sidecar';
 import path from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createDocument, changePage, checkDocument, validateDocument, MIME, type FileKind } from './index';
@@ -119,19 +119,21 @@ async function recordLooks(file: string, looks: number): Promise<void> {
 interface LookReport {
   text: string;
   files: { path: string; mime: string; name: string }[];
+  /** The pages that were drawn and looked at. 0 when the pages could not be drawn. */
+  drawn: number;
 }
 
 /** Draws and measures a saved file, and says in plain words what to fix. */
 async function lookAt(file: string, docKind: string, expectedPages: number, folder: string, look: PageLook, countedAt: string, previous: number): Promise<LookReport> {
   const round = previous + 1;
-  if (round > MAX_LOOKS) return { text: `This file has had ${MAX_LOOKS} looks already. Hand it over and say what is still open.`, files: [] };
-  const outDir = path.join(folder, '.previews', path.basename(file));
+  if (round > MAX_LOOKS) return { text: `This file has had ${MAX_LOOKS} looks already. Hand it over and say what is still open.`, files: [], drawn: 0 };
+  const outDir = previewFolder(file);
   const drawn = await look(file, outDir, expectedPages).catch((err: unknown): PagePictureSet => ({ pictures: [], partial: String(err) }));
   // The count belongs to the file the person named, so every version of it shares one count.
   await recordLooks(countedAt, round);
   const base = path.basename(file);
   if (drawn.pictures.length === 0) {
-    return { text: `The pages were not drawn, so they were not looked at (${drawn.partial ?? 'no picture was made'}). The file passed the checks.`, files: [] };
+    return { text: `The pages were not drawn, so they were not looked at (${drawn.partial ?? 'no picture was made'}). The file passed the checks.`, files: [], drawn: 0 };
   }
   // A page with no newPage: true shares the page before it, so the file can draw shorter than the pages asked for.
   const shortNote = drawn.pictures.length < expectedPages ? ` The file draws as ${drawn.pictures.length} page${drawn.pictures.length === 1 ? '' : 's'}, not ${expectedPages}: a page without newPage true shares the page before it; set newPage true on each page that starts a new page.` : '';
@@ -147,7 +149,7 @@ async function lookAt(file: string, docKind: string, expectedPages: number, fold
   const fontNote = await fontsNote(file, outDir);
   if (findings.length === 0) {
     const note = drawn.partial ? ` ${drawn.partial}` : '';
-    return { text: `Look ${round} of ${MAX_LOOKS}: no empty lower areas or edge runs on the drawn pages.${note}${shortNote}${fontNote}`, files };
+    return { text: `Look ${round} of ${MAX_LOOKS}: no empty lower areas or edge runs on the drawn pages.${note}${shortNote}${fontNote}`, files, drawn: drawn.pictures.length };
   }
   const flagged = [...new Set(findings.map((f) => f.page))];
   for (const page of flagged) {
@@ -156,7 +158,7 @@ async function lookAt(file: string, docKind: string, expectedPages: number, fold
   }
   const list = findings.map((f) => `page ${f.page}: ${f.finding.detail}`).join('; ');
   const last = round === MAX_LOOKS ? ' This was the last look: hand the file over and say what is still open.' : ' Fix these with a change to each named page, then the file is looked at again.';
-  return { text: `Look ${round} of ${MAX_LOOKS} found: ${list}.${last}${shortNote}${fontNote}`, files };
+  return { text: `Look ${round} of ${MAX_LOOKS} found: ${list}.${last}${shortNote}${fontNote}`, files, drawn: drawn.pictures.length };
 }
 
 /** Runs one action. `folder` is where new files go; a change only touches a file that already sits in it. */
@@ -194,12 +196,14 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
       const extra = result.report ? ` Fix these and try again: ${result.report.findings.map((f) => `${f.where}: ${f.detail}`).join('; ')}` : '';
       return fail(`The file was not made. ${(result.errors ?? []).join('; ')}${extra}`);
     }
-    const pages = result.report?.numbers.pages ?? 1;
-    const seen = await lookAt(result.path, String((documentFromCall(input) as { kind?: unknown }).kind), pages, folder, look, result.path, 0);
+    const expected = result.report?.numbers.pages ?? 1;
+    const seen = await lookAt(result.path, String((documentFromCall(input) as { kind?: unknown }).kind), expected, folder, look, result.path, 0);
     const warn = result.report?.findings.filter((f) => f.check === 'title-claim' || f.check === 'repeated-title' || f.check === 'figures-in-text') ?? [];
     const advice = warn.length ? ` Also check: ${warn.map((f) => `${f.where}: ${f.detail}`).join('; ')}.` : '';
     const formulas = result.kind === 'xlsx' ? formulaSentence(await workOutFormulas(result.path)) : '';
-    return { text: `Made ${path.basename(result.path)} with ${pages} pages. Checks passed.${formulas}${advice} ${seen.text}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files };
+    // The count is the one drawn in the look, so the reply never says more pages than the file has.
+    const drawnSentence = seen.drawn > 0 ? `${path.basename(result.path)} with ${seen.drawn} ${seen.drawn === 1 ? 'page' : 'pages'}` : path.basename(result.path);
+    return { text: `Made ${drawnSentence}. Checks passed.${formulas}${advice} ${seen.text}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files };
   }
 
   if (action === 'change') {
@@ -216,7 +220,7 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const looks = await looksSoFar(file);
     const pages = (await readFile(sidecarPath(result.path!, 'model'), 'utf8').then((t) => (JSON.parse(t) as { pages?: unknown[] }).pages?.length ?? 1, () => 1));
     const seen = await lookAt(result.path, await docKindOf(file), pages, folder, look, file, looks);
-    return { text: `Changed page ${pageNumber}. Saved as ${path.basename(result.path)}; the first file is unchanged. ${seen.text}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files };
+    return { text: `Changed page ${pageNumber} of ${path.basename(result.path)}. ${seen.text}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files };
   }
 
   return fail(`Unknown action. Use create, change or check. Themes: ${THEME_NAMES.join(', ')}.`);
