@@ -1,7 +1,7 @@
 import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
 import { questionLabels } from '@/lib/code-space/clarificationAnswers';
 import { escapeHtml, markdownHtml } from '@/lib/outbound/email';
-import { plainText } from '@/lib/outbound/markdown';
+import { phoneText, plainText } from '@/lib/outbound/markdown';
 import { withDiagramWords } from '@/lib/outbound/diagramSpans';
 
 const DIAGRAM_WORDS = 'Diagram: open it in Codoptic';
@@ -56,7 +56,12 @@ export const brief = (text: string, most = 90) => {
   const line = text.trim().split('\n')[0]!;
   return line.length > most ? `${line.slice(0, most).replace(/\s+\S*$/, '')}…` : line;
 };
-const clip = (text: string, most: number) => (text.length > most ? `${text.slice(0, most)}\n(${text.length - most} more characters are not shown. Read all of it in Codoptic before you approve.)` : text);
+/** The first `most` characters, never ending on half of an emoji. */
+const clip = (text: string, most: number) => {
+  if (text.length <= most) return text;
+  const cut = most - (/[\uD800-\uDBFF]/.test(text.charAt(most - 1)) ? 1 : 0);
+  return `${text.slice(0, cut)}\n(${text.length - cut} more characters are not shown. Read all of it in Codoptic before you approve.)`;
+};
 
 function clipBytes(text: string, most: number): string {
   if (Buffer.byteLength(text) <= most) return text;
@@ -80,9 +85,10 @@ export function ntfyMessage(message: AlertMessage, reply?: { code: string; url: 
   // Numbered when the buttons cannot say it all: a cut label, a description, or more answers than buttons.
   const list = message.choices.some((choice) => /^\d+$/.test(choice.say)) ? message.choices.map((choice) => `${choice.say}. ${choice.label}${choice.suggested ? ' (suggested)' : ''}${choice.description ? `: ${choice.description}` : ''}`) : [];
   // A diagram has no place on a phone notification: its words say where to see it.
-  const body = message.body ? withDiagramWords(message.body, DIAGRAM_WORDS) : undefined;
+  // The run's words are Markdown: a phone shows them as plain words. The detail is never read, so a command stays exact.
+  const body = message.body ? phoneText(withDiagramWords(message.body, DIAGRAM_WORDS)) : undefined;
   const text = [
-    body ?? message.task,
+    body ?? phoneText(message.task),
     message.detail && clip(message.detail, NTFY_DETAIL_CHARS),
     list.join('\n'),
     reply && message.ownWords && `${message.ownWords} For Other, tap this message and write.`,
@@ -92,7 +98,7 @@ export function ntfyMessage(message: AlertMessage, reply?: { code: string; url: 
   return {
     title: redactSecretText(titleOf(message)).slice(0, 120),
     // What is asked comes first. The request it belongs to, often long, is only there to place it.
-    message: clipBytes(redactSecretText([text, message.body ? `About: ${brief(message.task)}` : ''].filter(Boolean).join('\n\n')), NTFY_BYTES),
+    message: clipBytes(redactSecretText([text, message.body ? `About: ${brief(phoneText(message.task))}` : ''].filter(Boolean).join('\n\n')), NTFY_BYTES),
     priority: message.urgent ? 4 : 3,
     tags: [message.urgent ? 'raised_hand' : 'white_check_mark'],
     ...(reply
