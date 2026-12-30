@@ -1,0 +1,63 @@
+import type { LedgerEntry, Lifecycle } from './ledger';
+
+/**
+ * One issue as one line on the page: Issue, Working, Pull request, Merged, Healthy, with what it waits for and one next action.
+ * Pure, so the page and the tests read the same rules.
+ */
+export const STAGES = ['Issue', 'Working', 'Pull request', 'Merged', 'Healthy'] as const;
+export type Stage = (typeof STAGES)[number];
+
+export type NextAction = 'open_review' | 'open_draft' | 'retry' | 'none';
+
+export interface DeliveryLine {
+  key: string;
+  issue: number;
+  title: string;
+  url: string;
+  /** Stages done so far, in order. */
+  done: Stage[];
+  /** The stage it is at now, or null when it has ended and no stage is current (failed, skipped, closed). */
+  current: Stage | null;
+  waitingFor: string;
+  action: NextAction;
+  /** Set when the line needs the person: shown first. */
+  needsYou: boolean;
+  reason: string;
+  prUrl?: string;
+}
+
+const STAGE_OF: Partial<Record<Lifecycle, { done: Stage[]; current: Stage | null; waiting: string; action: NextAction; needsYou: boolean }>> = {
+  starting: { done: ['Issue'], current: 'Working', waiting: 'Starting a run', action: 'none', needsYou: false },
+  working: { done: ['Issue'], current: 'Working', waiting: 'The run is changing the code and running checks', action: 'none', needsYou: false },
+  ready: { done: ['Issue', 'Working'], current: 'Pull request', waiting: 'Your yes, to open the pull request', action: 'open_review', needsYou: true },
+  pr_open: { done: ['Issue', 'Working'], current: 'Pull request', waiting: 'Checks and review on the pull request', action: 'none', needsYou: false },
+  merged: { done: ['Issue', 'Working', 'Pull request', 'Merged'], current: 'Healthy', waiting: 'Watching the checks on main', action: 'none', needsYou: false },
+  healthy: { done: ['Issue', 'Working', 'Pull request', 'Merged', 'Healthy'], current: null, waiting: 'Nothing. Main has stayed healthy.', action: 'none', needsYou: false },
+  broken: { done: ['Issue', 'Working', 'Pull request', 'Merged'], current: 'Healthy', waiting: 'Main is failing. A fix or revert is ready to review; nothing is merged.', action: 'none', needsYou: true },
+  failed: { done: [], current: null, waiting: 'The run ended without a pull request', action: 'retry', needsYou: true },
+  interrupted: { done: ['Issue'], current: null, waiting: 'The server stopped before the run finished', action: 'retry', needsYou: true },
+  skipped: { done: [], current: null, waiting: 'Not started: the label was not added by someone who can change the repository', action: 'none', needsYou: false },
+  closed: { done: ['Issue', 'Working'], current: null, waiting: 'The pull request was closed without merging', action: 'none', needsYou: false },
+};
+
+export function lineFor(entry: LedgerEntry): DeliveryLine {
+  const stage = STAGE_OF[entry.state] ?? { done: [], current: null, waiting: entry.reason, action: 'none' as const, needsYou: false };
+  return {
+    key: entry.key,
+    issue: entry.issue,
+    title: entry.title,
+    url: entry.url,
+    done: stage.done,
+    current: stage.current,
+    waitingFor: entry.reason || stage.waiting,
+    action: stage.action,
+    needsYou: stage.needsYou,
+    reason: entry.reason,
+    ...(entry.prUrl ? { prUrl: entry.prUrl } : {}),
+  };
+}
+
+/** Needs-you lines first, then the rest by issue number, newest first. */
+export function orderLines(lines: DeliveryLine[]): DeliveryLine[] {
+  return [...lines].sort((a, b) => Number(b.needsYou) - Number(a.needsYou) || b.issue - a.issue);
+}
