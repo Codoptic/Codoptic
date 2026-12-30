@@ -202,7 +202,8 @@ export function table(id: string, data: TableData, theme: Theme, size: SizeSpec,
   const cell = (tag: 'th' | 'td', text: string, i: number, rowIndex: number, header: boolean): DesignElement => el(`${id}-${rowIndex}-${i}`, tag, {
     'text-align': figureColumn(i) ? 'right' : 'left',
     // Each column after the first has room on its left, so a figure column never touches the next column.
-    padding: `${px(rowPad)} ${px(size.gutter * 0.5)} ${px(rowPad)} ${px(i === 0 ? 0 : size.gutter * 0.5)}`,
+    // Words after a right-aligned figure start well clear of it, or "$7,200" and "Council" read as one.
+    padding: `${px(rowPad)} ${px(size.gutter * 0.5)} ${px(rowPad)} ${px(i === 0 ? 0 : size.gutter * (figureColumn(i - 1) && !figureColumn(i) ? 1.75 : 0.5))}`,
     'border-bottom': `${px(header ? theme.weight.rule : theme.weight.hairline)} solid ${header ? colour('ink') : colour('line')}`,
     'vertical-align': 'top',
     ...(header ? {

@@ -129,8 +129,9 @@ export const SLIDE_LAYOUTS: Layout[] = [
       const titleSize = fitSize(String(c.content.title ?? ''), inner, c.size.h * 0.32, 84, 1.05);
       // Each line the writer broke takes its own row, so the size is the largest at which the longest line and all the rows fit.
       const rows = lead.split('\n').filter(Boolean);
-      const room = (c.size.h * 0.42) / Math.max(1, rows.length);
-      const leadSize = Math.min(...(rows.length ? rows : ['']).map((row) => fitSize(row, inner * 0.92, room, 40, 1.4)));
+      const lineCount = (size: number) => rows.reduce((sum, row) => sum + Math.max(1, Math.ceil((row.length * size * 0.55) / (inner * 0.92))), 0);
+      let leadSize = 40;
+      while (leadSize > 20 && lineCount(leadSize) * leadSize * 1.4 > c.size.h * 0.44) leadSize -= 2;
       return root(c, [
         c.text('kicker', 'label', { colour: colour('accent') }),
         // The title and its words are one group, so a short point never leaves a hole between them.

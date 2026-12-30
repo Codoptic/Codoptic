@@ -188,13 +188,15 @@ export function slidePlans(page: Page, index: number, deckTitle: string, picture
   if (table) plans.push({ layout: 'slide-table', content: { title, table: { columns: table.header, rows: table.rows.map((r) => r.map(String)) }, source: words.at(-1) ?? '' } });
   if (chart && chart.series[0] && chart.categories.length >= 3) plans.push({ layout: 'slide-chart-hero', content: { title, chart: { kind: chart.kind === 'line' ? 'line' : chart.kind === 'pie' ? 'donut' : 'bars', labels: chart.categories, values: chart.series[0].values, unit }, takeaway: words[0] ?? chartSentence(chart, unit), source: '' } });
   if (stat) plans.push({ layout: 'slide-dark-metric', content: { figure: { value: stat.value, label: stat.label }, takeaway: words[0] ?? '' } });
-  if (quoted) plans.push({ layout: 'slide-quote-initials', content: { quote: quoted.text, initials: initials(quoted.by.split(',')[0]!), name: quoted.by, role: '' } });
+  if (quoted) plans.push({ layout: 'slide-quote-initials', content: { kicker: page.title ? title : '', quote: quoted.text, initials: initials(quoted.by.split(',')[0]!), name: quoted.by, role: '' } });
   if (list) plans.push({ layout: 'slide-agenda-rows', content: { title, items: list.items } });
   if (picture) plans.push({ layout: 'slide-picture-band', content: { picture: { asset: picture, alt: title }, kicker: '', title, lead: words.join('\n') } });
   const lead = words.join('\n');
   // A page of words is one point: its title large, its words large under it. A colour panel or a big number would need words the page
   // does not have: "Section 12" over a thank-you page is a slide number dressed up as a section (31 Dec 2026).
-  if (lead) plans.push({ layout: 'slide-statement', content: { title, lead } });
+  // A list keeps its bullets here, so its items do not run on from the sentence before them.
+  const shown = words.map((word) => (list?.items.includes(word) ? `\u2022 ${word}` : word)).join('\n');
+  if (lead) plans.push({ layout: 'slide-statement', content: { title, lead: shown } });
   const deckName = deckTitle.trim().toLowerCase();
   const nameAdds = deckName.length > 0 && !title.toLowerCase().includes(deckName) && !deckName.includes(title.toLowerCase());
   // A page with only a title opens a part of the deck.

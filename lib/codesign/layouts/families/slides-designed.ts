@@ -312,6 +312,7 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
     purpose: 'A quote set very large, with a round badge of initials and the name of the person who said it.',
     avoidWhen: 'The quote is longer than 160 characters, or no name can be given.',
     slots: [
+      { kind: 'text', name: 'kicker', required: false, hint: 'A short label above the quote, up to 50 characters.', max: 50 },
       { kind: 'text', name: 'quote', required: true, hint: 'The quote, up to 160 characters.', max: 160 },
       { kind: 'text', name: 'initials', required: true, hint: 'Up to three letters, such as "MC".', max: 3 },
       { kind: 'text', name: 'name', required: true, hint: 'The person who said it, up to 40 characters.', max: 40 },
@@ -323,6 +324,8 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
         c.text('initials', 'title', { colour: colour('on-accent'), align: 'center', extra: { width: '100%', 'letter-spacing': '0' } }),
       ]);
       return root(c, [
+        // The slide's own title, in the case the person wrote it.
+        c.text('kicker', 'heading', { colour: colour('accent') }),
         region('quote-block', { display: 'flex', 'flex-direction': 'column', 'justify-content': 'center', flex: '1 1 auto', 'min-height': '0' }, [c.text('quote', 'quote')]),
         region('by', { display: 'flex', 'flex-direction': 'row', gap: px(36), 'align-items': 'center' }, [
           badge,
