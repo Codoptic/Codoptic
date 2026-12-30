@@ -9,6 +9,7 @@ import { relsOf } from '../office/package';
 import { columnNumber, columnLetters } from '../read/xlsx';
 import { EditError, type EditSession } from './session';
 import type { CellValue, Op } from './ops';
+import { shiftElements } from './refs';
 
 export interface XlsxEditResult {
   done: string[];
@@ -130,6 +131,67 @@ function setCellIn(session: EditSession, sheet: string, ref: string, value: Cell
 }
 
 /** True when the workbook refers to rows in some way that a row shift would break. */
+/**
+ * What stops a row being inserted safely. Formulas, named ranges, charts and drawings are moved; merged cells, conditional
+ * formats, validations, shared or array formulas, tables, pivot tables and links are not, so they refuse.
+ */
+function insertBlocker(session: EditSession, sheetPath: string, root: XmlElement): string | undefined {
+  for (const tag of ['mergeCell', 'conditionalFormatting', 'dataValidation']) {
+    if (findAll(root, tag).length) return `the sheet has ${tag === 'mergeCell' ? 'merged cells' : tag === 'conditionalFormatting' ? 'conditional formats' : 'data validation'}, which would not move`;
+  }
+  for (const name of session.entries.keys()) {
+    if (/^xl\/(pivotTables|pivotCache|tables)\//.test(name)) return 'the workbook has tables or pivot tables, which would not move';
+    if (!/^xl\/worksheets\/sheet\d+\.xml$/.test(name)) continue;
+    const doc = session.doc(name);
+    if (doc && findAll(doc, 'f').some((f) => attr(f, 't') === 'shared' || attr(f, 't') === 'array')) return 'the workbook has shared or array formulas, whose references are not moved yet';
+  }
+  for (const rel of relsOf(pkgShim(session), sheetPath).values()) {
+    if (!/\/drawing$/.test(rel.type)) return 'the sheet has comments, links or other parts that point at its rows';
+  }
+  return undefined;
+}
+
+/** Moves the references in every formula, every chart, and the drawing anchors of the sheet, when a row is inserted above them. */
+function shiftWorkbookRefs(session: EditSession, sheetName: string, sheetPath: string, from: number): void {
+  const names = new Map<string, string>();
+  const wb = session.doc(WB);
+  if (wb) {
+    const rels = relsOf(pkgShim(session), 'xl/workbook.xml');
+    for (const el of findAll(wb, 'sheet')) {
+      const target = rels.get(attr(el, 'r:id') ?? '')?.target;
+      if (target) names.set(target, attr(el, 'name') ?? '');
+    }
+  }
+  // Named ranges, print areas included, are references too: they move with the row.
+  const workbook = session.doc(WB);
+  if (workbook && shiftElements(workbook, 'definedName', '', sheetName, from, 1)) session.touch(WB);
+  for (const name of session.entries.keys()) {
+    if (/^xl\/worksheets\/sheet\d+\.xml$/.test(name)) {
+      const doc = session.doc(name);
+      if (doc && shiftElements(doc, 'f', names.get(name) ?? '', sheetName, from, 1)) session.touch(name);
+    } else if (/^xl\/charts\/chart\d+\.xml$/.test(name)) {
+      const doc = session.doc(name);
+      if (doc && shiftElements(doc, 'c:f', '', sheetName, from, 1)) session.touch(name);
+    }
+  }
+  for (const rel of relsOf(pkgShim(session), sheetPath).values()) {
+    if (!/\/drawing$/.test(rel.type)) continue;
+    const doc = session.doc(rel.target);
+    if (!doc) continue;
+    let changed = false;
+    for (const el of findAll(doc, 'xdr:row')) {
+      const row = Number(textContent(el));
+      if (row >= from - 1) {
+        el.children = [{ raw: String(row + 1) }];
+        changed = true;
+      }
+    }
+    if (changed) session.touch(rel.target);
+  }
+  removeCalcChain(session);
+  requestFullCalc(session);
+}
+
 function rowShiftBlocker(session: EditSession, sheetPath: string, root: XmlElement): string | undefined {
   for (const name of session.entries.keys()) {
     if (!/^xl\/worksheets\/sheet\d+\.xml$/.test(name)) continue;
@@ -195,9 +257,11 @@ export function editWorkbook(session: EditSession, ops: Op[]): XlsxEditResult {
         break;
       }
       case 'insert_row': {
-        const { root, path } = sheetPartOf(session, op.sheet);
-        const blocker = rowShiftBlocker(session, path, root);
+        const { root, path, name } = sheetPartOf(session, op.sheet);
+        const blocker = insertBlocker(session, path, root);
         if (blocker) throw new EditError(`Row ${op.row} was not inserted: ${blocker}. Add the row at the end with add_row, or change the cells with set_cell.`);
+        // Formulas, chart references and drawing positions move with the row first, then the cells of the sheet do.
+        shiftWorkbookRefs(session, name, path, op.row);
         shiftRows(root, op.row, 1);
         const data = sheetData(root);
         const row: XmlElement = { name: 'row', attrs: [['r', String(op.row)]], children: [], selfClosing: false };

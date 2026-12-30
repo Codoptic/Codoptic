@@ -167,11 +167,13 @@ describe('workbook edits in place', () => {
     expect(read.ok && read.text).toContain('This workbook has macros. They are not run.');
   });
 
-  it('refuses to insert a row where formulas would move, and says what to do instead', async () => {
+  it('moves the formulas when a row is inserted, but still refuses to delete a row that formulas use', async () => {
     const file = await makeFile('sheet', 'Row book');
-    const out = await applyDocumentEdits(file, { ops: [{ op: 'insert_row', sheet: 'Budget', row: 2 }] });
-    expect(out.ok).toBe(false);
-    if (!out.ok) expect(out.reason).toMatch(/formulas/);
+    const inserted = await applyDocumentEdits(file, { ops: [{ op: 'insert_row', sheet: 'Budget', row: 2 }] });
+    expect(inserted.ok).toBe(true);
+    const removed = await applyDocumentEdits(file, { ops: [{ op: 'delete_row', sheet: 'Budget', row: 2 }] });
+    expect(removed.ok).toBe(false);
+    if (!removed.ok) expect(removed.reason).toMatch(/formulas/);
     const appended = await applyDocumentEdits(file, { ops: [{ op: 'add_row', sheet: 'Budget', values: ['Power', 90, 180] }] });
     expect(appended.ok).toBe(true);
   });
