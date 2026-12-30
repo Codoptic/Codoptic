@@ -290,6 +290,8 @@ export interface CodeAgentContext {
   agreedPoints?: import('../independentTests/tester').Point[];
   /** A goal's own record of what its tools returned, which summing up the conversation does not touch. */
   goalEvidence?: import('../goalEvidence').GoalEvidence;
+  /** An ordinary run's calls, handed to the goal if the run becomes one. */
+  beforeGoal?: import('../goalEvidence').GoalEvidence;
   /** The person was told that changes in this folder cannot be listed. */
   noGitTold?: boolean;
   /** What the goal is held to: its document, checks and rounds. */

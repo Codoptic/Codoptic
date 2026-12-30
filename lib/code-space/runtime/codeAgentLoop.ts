@@ -1876,7 +1876,7 @@ export class CodeAgentLoop {
           if (call.name !== 'attempt_completion') {
             const done = await this.runOneCall(call, ctx, opts, prefetched, salvage);
             toolResults.push({ toolCallId: call.id, content: done.result.content, isError: done.result.isError, ...(done.result.refused ? { refused: done.result.refused } : {}) });
-            ctx.goalEvidence?.note(call, { content: done.result.content, isError: done.result.isError }, ctx.ledger);
+            (ctx.goalEvidence ?? ctx.beforeGoal)?.note(call, { content: done.result.content, isError: done.result.isError }, ctx.ledger);
             continue;
           }
           const pendingSyntax = ctx.autonomy === 'suggest_only'
@@ -2085,7 +2085,7 @@ export class CodeAgentLoop {
         }
         const content = call.name === 'read_file' && !result.isError ? this.withoutRepeatedRead(call, result.content) : call.name === 'run_command' ? await modelCopy({ line: String(call.input.command ?? '').trim(), content: result.content, isError: result.isError, artifactId: result.artifactId }) : result.content;
         toolResults.push({ toolCallId: call.id, content, isError: result.isError, ...(result.refused ? { refused: result.refused } : {}), ...(result.images?.length ? { images: result.images } : {}) });
-        ctx.goalEvidence?.note(call, { content: result.content, isError: result.isError }, ctx.ledger);
+        (ctx.goalEvidence ?? ctx.beforeGoal)?.note(call, { content: result.content, isError: result.isError }, ctx.ledger);
         const putBack = ctx.mission && COMMANDS_THAT_WRITE.has(call.name) ? await ctx.mission.guard() : null;
         if (putBack) toolResults.at(-1)!.content += `\n\n${putBack}`;
         // Root Cause vs Logic (H10): asking the user only returned advisory text, so the loop kept

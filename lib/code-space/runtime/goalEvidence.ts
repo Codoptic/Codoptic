@@ -55,9 +55,15 @@ export class GoalEvidence {
   private writing: Promise<void> = Promise.resolve();
   private last = 0;
 
+  /** No file: an ordinary run's calls, held in memory in case it becomes a goal. */
   private constructor(private readonly file: string) {}
 
-  static async open(goal: { sessionId: string; createdAt: number }, files: Files = new Map()): Promise<GoalEvidence> {
+  static unkept(): GoalEvidence {
+    return new GoalEvidence('');
+  }
+
+  /** `earlier` is what the run did before it became this goal, so that the check is not told that nothing was done. */
+  static async open(goal: { sessionId: string; createdAt: number }, files: Files = new Map(), earlier?: GoalEvidence): Promise<GoalEvidence> {
     const evidence = new GoalEvidence(fileOf(goal));
     const text = await fs.readFile(evidence.file, 'utf8').catch(() => '');
     for (const line of text.split('\n')) {
@@ -69,10 +75,14 @@ export class GoalEvidence {
       } catch { /* cut short */ }
     }
     evidence.last = evidence.records.at(-1)?.n ?? 0;
+    for (const record of earlier?.records ?? []) evidence.records.push({ ...record, n: (evidence.last += 1) });
     evidence.lookAt(files);
     const before = evidence.records.length;
     evidence.trim();
-    if (evidence.records.length < before) await evidence.rewrite();
+    if (earlier?.records.length) {
+      await fs.mkdir(path.dirname(evidence.file), { recursive: true, mode: 0o700 });
+      await evidence.rewrite();
+    } else if (evidence.records.length < before) await evidence.rewrite();
     return evidence;
   }
 
@@ -95,14 +105,18 @@ export class GoalEvidence {
       result: clip(result.content, RESULT_CHARS), failed: Boolean(result.isError), changed: this.lookAt(files),
     };
     this.records.push(record);
+    if (!this.file) return this.trimWhenFull();
     this.writing = this.writing.then(async () => {
       await fs.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
       await fs.appendFile(this.file, `${JSON.stringify(record)}\n`, { mode: 0o600 });
     }).catch((error) => console.warn('[goal] evidence was not saved:', error instanceof Error ? error.message : error));
-    if (this.records.length > RECORDS_KEPT * 1.25) {
-      this.trim();
-      this.writing = this.writing.then(() => this.rewrite());
-    }
+    this.trimWhenFull();
+  }
+
+  private trimWhenFull(): void {
+    if (this.records.length <= RECORDS_KEPT * 1.25) return;
+    this.trim();
+    if (this.file) this.writing = this.writing.then(() => this.rewrite());
   }
 
   /**

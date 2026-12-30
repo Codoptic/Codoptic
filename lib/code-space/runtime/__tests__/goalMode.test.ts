@@ -239,6 +239,25 @@ describe('a run with a goal', () => {
     expect(await readFile(path.join(root, 'i.txt'), 'utf8')).toBe('good\n');
   }, 40_000);
 
+  it('shows the check what was done before long ordinary work became a mission', async () => {
+    const seen = script(
+      [
+        declare(),
+        write('a.txt', '1\n'), write('b.txt', '2\n'), write('c.txt', '3\n'), write('d.txt', '4\n'),
+        write('e.txt', '5\n'), write('f.txt', '6\n'), write('g.txt', '7\n'), write('h.txt', '8\n'),
+        done('Eight files written.'),
+      ],
+      [verdict(true, 'All eight are there.')],
+    );
+    await new AgentRuntime().run(request('write the eight files'), () => undefined);
+    expect((await loadGoal('s-goal'))!.status).toBe('met');
+    const shown = String(seen.judge[0]!.at(-1)!.content);
+    const evidence = shown.slice(shown.indexOf('Evidence, oldest first:'));
+    expect(evidence).toContain('create_files');
+    expect(evidence).toContain('a.txt');
+    expect(evidence).toContain('h.txt');
+  }, 40_000);
+
   it('can begin as an ordinary run: the agent starts a mission, and the run goes on until it is met', async () => {
     const seen = script(
       [declare(), call('mission', { do: 'start', text: 'Keep improving a.txt until it is good', done_when: ['a.txt says good'] }), write('a.txt', 'bad\n'), done('Written.'), write('b.txt', 'good\n'), done('Good now.')],

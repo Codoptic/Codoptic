@@ -708,6 +708,7 @@ async function runCode(
   // A goal starts from its facts: the documentation it depends on and the list its result is checked against. A goal that goes on
   // already has both in its conversation.
   if (goal) ctx.goalEvidence = await GoalEvidence.open(goal, ledger);
+  else if (request.sessionId && request.autonomy !== 'suggest_only' && options.adoptGoal) ctx.beforeGoal = GoalEvidence.unkept();
   // Work that turns out to need many rounds becomes a goal while it runs. The driver takes over when the loop next stops.
   if (!goal && request.sessionId && request.autonomy !== 'suggest_only' && options.adoptGoal) {
     ctx.startMission = async (condition, doneWhen) => {
@@ -716,7 +717,7 @@ async function runCode(
       goal = started;
       ctx.startMission = undefined;
       ctx.approvalTimeoutMs = goalApprovalTimeoutMs();
-      ctx.goalEvidence = await GoalEvidence.open(started, ledger);
+      ctx.goalEvidence = await GoalEvidence.open(started, ledger, ctx.beforeGoal);
       ctx.mission = await Mission.open(ctx, started, { session, prompt, signal, doneWhen });
       await startMissionJournal(ctx);
       return `The mission has started and this run goes on until all of it is shown. ${MISSION_JOURNAL}\n\nIts document:\n\n${await ctx.mission.text()}`;
@@ -763,7 +764,7 @@ async function runCode(
       adopted = started;
       ctx.startMission = undefined;
       ctx.approvalTimeoutMs = goalApprovalTimeoutMs();
-      ctx.goalEvidence = await GoalEvidence.open(started, ledger);
+      ctx.goalEvidence = await GoalEvidence.open(started, ledger, ctx.beforeGoal);
       ctx.mission = await Mission.open(ctx, started, { session, prompt, signal });
       await startMissionJournal(ctx);
       loop.appendNote(`This work ran long enough to become a mission. Codoptic keeps going until the mission is shown. ${MISSION_JOURNAL}\n\n${await ctx.mission.text()}`);

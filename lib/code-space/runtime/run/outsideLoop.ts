@@ -410,7 +410,7 @@ export class OutsideLoop extends CodeAgentLoop {
     const items = (call.input.edits ?? call.input.files) as Array<{ path?: string }> | undefined;
     const edited = EDITS.has(call.name) && Array.isArray(items) ? items.map((item) => text(item.path)).filter(Boolean) : [];
     if (ctx.work?.observe(call.name, call.input, result, edited)) void ctx.emit({ type: 'coverage_updated', contract: ctx.work.contract });
-    ctx.goalEvidence?.note({ name: call.name, input: call.input }, { content: result.content, isError: result.isError }, ctx.ledger);
+    (ctx.goalEvidence ?? ctx.beforeGoal)?.note({ name: call.name, input: call.input }, { content: result.content, isError: result.isError }, ctx.ledger);
     await ctx.emit({ type: 'tool_result', toolCallId: id, tool: call.name, output: result.content, durationMs: ms, error: result.isError && !result.recoverable ? result.content : undefined, recoverable: result.isError && result.recoverable ? true : undefined });
     await ctx.emitRuntime(result.isError && !result.recoverable ? 'tool.failed' : 'tool.completed', { tool: call.name, recoverable: result.recoverable, command: result.command, ...(result.isError ? { error: result.content.slice(0, 300) } : {}) });
   }
