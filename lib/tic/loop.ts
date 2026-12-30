@@ -7,6 +7,7 @@ import { FailureStreak } from './toolFailures';
 import { nextMidnight } from './usage';
 import { grantCheckFor, runCountingSend } from './agents/grantRun';
 import { agentToolLimit } from './agents/toolLimit';
+import { loadedAppNames, loadedOnCall } from './connectors/appFind';
 import type { AssistantTurn, ChatMessage, ToolSpec } from '@/lib/agent/providers/types';
 import { factsOf, messagesOf, recent, segment, systemPrompt } from './context';
 import { pickMemory } from './memoryPick';
@@ -188,8 +189,9 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
   // A check-in reports through checkin_report, which follows the alert settings, so it is not also given tell_person's push.
   const mayUse = await agentToolLimit(ticId, via);
   const noAgents = via === 'goal' && leavesOutAgents(via, (await readThread(ticId)).findLast((entry) => entry.role === 'you' && entry.via === 'goal')?.text);
-  const offered = deps.tools.filter((tool) => !twice.has(tool.spec.name) && mayUse(tool.spec.name) && !(noAgents && STANDING_TOOLS.has(tool.spec.name)) && tool.spec.name !== (via === 'checkin' ? 'tell_person' : 'checkin_report'));
-  const specs = offered.map((tool) => tool.spec);
+  // An app tool that find_app_tools has not loaded in this conversation is left out until it is (see appFind.ts).
+  const offeredFor = (loaded: ReadonlySet<string>) => deps.tools.filter((tool) => (!tool.deferred || loaded.has(tool.spec.name)) && !twice.has(tool.spec.name) && mayUse(tool.spec.name) && !(noAgents && STANDING_TOOLS.has(tool.spec.name)) && tool.spec.name !== (via === 'checkin' ? 'tell_person' : 'checkin_report'));
+  let offered = offeredFor(new Set(loadedAppNames(await readThread(ticId))));
   let last: Entry | null = null;
   /** Set once something is waiting: the model then only says so. */
   let wordsOnly = false;
@@ -207,6 +209,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     if (step === most - 1 && via !== 'goal') wordsOnly = true;
     signal?.throwIfAborted();
     const thread = await readThread(ticId);
+    offered = offeredFor(new Set(loadedAppNames(thread)));
     // Messages added after this read are taken in at the next step (see the end of a step below).
     const readLen = thread.length;
     const talk = segment(thread);
@@ -237,7 +240,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     // What the person said was wrong with earlier replies holds across conversations.
     const feedback = feedbackFacts(keptThread(thread), { cloud: !facts.private });
     const system = systemPrompt({ tic, now: new Date(deps.now?.() ?? Date.now()), memory: picked.shown, memoryMore: picked.left, tasks, heldTasks, earlier, feedback, briefPreferences: deps.briefPreferences });
-    const turn = await deps.model([{ role: 'system', content: system }, ...messagesOf(window)], wordsOnly ? [] : specs, { private: facts.private }, signal);
+    const turn = await deps.model([{ role: 'system', content: system }, ...messagesOf(window)], wordsOnly ? [] : offered.map((tool) => tool.spec), { private: facts.private }, signal);
     signal?.throwIfAborted();
     if (wordsOnly) turn.toolCalls = [];
     const stepEntry = await appendEntry(ticId, { role: 'tic', text: turn.toolCalls.some((call) => call.name === 'offer_choices') ? withoutChoiceLabel(turn.text) : turn.text, ...(turn.toolCalls.length ? { toolCalls: turn.toolCalls } : {}), ...(facts.private ? { private: true } : {}), ...(facts.untrusted ? { untrusted: true } : {}) });
@@ -269,6 +272,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
       };
       const atOnce = call.name === 'file_read' ? READS_PER_STEP : CALLS_PER_STEP;
       if (index >= atOnce) { await reply({ text: `Not run: only ${atOnce} steps at a time. Ask for the rest next.`, failed: true }); continue; }
+      // An app tool that is not loaded yet is loaded now; the model calls it again on its next step.
+      if (!tool && deps.tools.some((item) => item.deferred && item.spec.name === call.name)) { await reply(loadedOnCall(call.name)); continue; }
       if (!tool) { await reply({ text: twice.has(call.name) ? `Two tools are called ${call.name}, so neither is used.` : `There is no tool called ${call.name}.`, failed: true }); continue; }
       // A tool that cannot say what it would do is treated as the most careful kind.
       const nowFacts = factsOf(segment(await readThread(ticId)));
@@ -313,7 +318,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     // A question with its choices is complete: another reply would only say it twice.
     if (!waiting && turn.text.trim() && turn.toolCalls.every((call) => call.name === 'offer_choices') && last?.choices) return last;
     // With something waiting, one more step lets it say so, and no further.
-    if (waiting) { wordsOnly = true; askedYes = true; step = Math.max(step, most - 2); }
+    // A goal keeps working on its other steps while a question waits for the person; any other turn stops and says so.
+    if (waiting && via !== 'goal') { wordsOnly = true; askedYes = true; step = Math.max(step, most - 2); }
   }
   return personStarted ? endWords(ticId, last, askedYes, signal) : last;
 }
