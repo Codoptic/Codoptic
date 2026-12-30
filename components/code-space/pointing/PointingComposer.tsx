@@ -48,7 +48,6 @@ export function usePointingDraft(sessionId: string | undefined, projectRoot?: st
   if (owner !== key) {
     setOwner(key);
     setItems(loadPointed(key));
-    fleeting.current = false;
     setNoticeState(null);
     setOrigin(null);
   }

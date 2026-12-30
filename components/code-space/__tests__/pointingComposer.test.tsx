@@ -215,5 +215,4 @@ function ProjectHarness({ sessionId, projectRoot }: { sessionId: string; project
     </div>
   );
 }
-const sent = (fetchMock: ReturnType<typeof vi.fn>) => fetchMock.mock.calls.map(([, init]) => JSON.parse(String((init as RequestInit).body)) as { do: string });
 const reply = (body: unknown) => ({ json: async () => body }) as Response;
