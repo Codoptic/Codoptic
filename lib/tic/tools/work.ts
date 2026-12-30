@@ -166,6 +166,17 @@ async function allCleanTicFiles(ticId: string, dir: string, entries: Dirent[]): 
   return { clean, outside: outside || !clean };
 }
 
+/**
+ * What the whole Tic folder holds, for a tool that reads all of it (a script can): private when any file there is not one Tic
+ * wrote, and outside when any is not clean. Nothing in it is read, only its marks.
+ */
+export async function folderFlags(ticId: string | undefined, folder: string): Promise<{ private: boolean; untrusted: boolean }> {
+  if (!ticId) return { private: true, untrusted: true };
+  const entries = await readdir(folder, { withFileTypes: true }).catch((): Dirent[] => []);
+  const names = await allCleanTicFiles(ticId, folder, entries);
+  return { private: !names.clean, untrusted: names.outside };
+}
+
 export function ticFilesFolder(folder?: string): string {
   return path.resolve(folder ?? process.env.CODOPTIC_TIC_FILES ?? path.join(os.homedir(), 'Tic'));
 }

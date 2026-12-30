@@ -92,6 +92,8 @@ const TOOL_WORDS: Record<string, string> = {
   add_watch: 'Set a watch',
   list_watches: 'Looked at watches',
   remove_watch: 'Removed a watch',
+  run_script: 'Ran a script in the Tic folder',
+  file_restore: 'Put a file back from its copy',
 };
 
 /** A tool's name in plain words. An unknown tool gets its name tidied, never shown raw with its underscores. */
