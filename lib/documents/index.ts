@@ -2,13 +2,16 @@
  * The document engine: one entry point that validates a content model, runs the checks, and writes the file in the
  * format its kind needs. The model is kept beside the file so a later change can rewrite one page from it.
  */
-import { mkdir, readFile, writeFile, access } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile, access } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { validateDocument, type DocumentModel } from './model';
 import { checkDocument, type CheckReport } from './check';
 import { loadDeckPictures } from './pptx';
 import { writeSlides } from './slides';
-import { writeReport } from './docx';
+import { writeReport, wantsContents } from './docx';
+import { headingPages, pdfPageTexts } from './contents';
+import { renderToPdf } from './render';
 import { writeSheetBook } from './xlsx';
 import { loadPicture, type PictureInfo } from './image';
 import { chartPng } from './chartSvg';
@@ -45,7 +48,7 @@ export async function freshPath(folder: string, name: string, ext: string): Prom
 }
 
 /** Writes the bytes of a validated document, with its picture data already loaded. */
-export async function encode(doc: DocumentModel, pictures: Map<string, PictureInfo>): Promise<{ kind: FileKind; bytes: Buffer }> {
+export async function encode(doc: DocumentModel, pictures: Map<string, PictureInfo>, contentsPages?: (number | undefined)[]): Promise<{ kind: FileKind; bytes: Buffer }> {
   if (doc.kind === 'sheet') return { kind: 'xlsx', bytes: await writeSheetBook(doc) };
   if (doc.kind === 'report') {
     // Each chart is drawn in the theme as a picture for Word, keyed the way the Word writer looks it up.
@@ -57,7 +60,7 @@ export async function encode(doc: DocumentModel, pictures: Map<string, PictureIn
         const drawn = chartPng(block, theme);
         withCharts.set(`chart:${block.title ?? ''}:${block.categories.join('|')}`, { type: 'png', ...drawn });
       }
-    return { kind: 'docx', bytes: await writeReport(doc, withCharts) };
+    return { kind: 'docx', bytes: await writeReport(doc, withCharts, contentsPages) };
   }
   return { kind: 'pptx', bytes: await writeSlides(doc, pictures) };
 }
@@ -70,6 +73,30 @@ export interface CreateResult {
   report?: CheckReport;
   /** Picture files that could not be used. They are left out and named here. */
   pictureErrors?: string[];
+}
+
+/** Page numbers for the contents of a report, read from its render. Without a render they stay blank, and the file says so. */
+async function withContentsNumbers(doc: DocumentModel, pictures: Map<string, PictureInfo>, first: Buffer): Promise<Buffer> {
+  const headings = (doc.pages ?? []).filter((p) => p.title).map((p) => p.title as string);
+  let bytes = first;
+  let used: (number | undefined)[] | undefined;
+  for (let pass = 0; pass < 3; pass++) {
+    const work = await mkdtemp(path.join(os.tmpdir(), 'toc-pass-'));
+    let found: (number | undefined)[] | undefined;
+    try {
+      const probe = path.join(work, 'report.docx');
+      await writeFile(probe, bytes);
+      const rendered = await renderToPdf(probe);
+      const texts = rendered.ok ? await pdfPageTexts(rendered.pdf) : undefined;
+      found = texts ? headingPages(texts, headings) : undefined;
+    } finally {
+      await rm(work, { recursive: true, force: true }).catch(() => undefined);
+    }
+    if (!found || found.some((n) => n === undefined) || JSON.stringify(found) === JSON.stringify(used)) break;
+    used = found;
+    bytes = (await encode(doc, pictures, found)).bytes;
+  }
+  return bytes;
 }
 
 /** Validate, check, write. A failed check still writes nothing: the agent gets the findings and fixes the model. */
@@ -89,7 +116,9 @@ export async function createDocument(input: unknown, folder: string, name: strin
       else pictures.set(block.path, loaded);
     }
   if (pictureErrors.length) return { ok: false, errors: pictureErrors, report };
-  const { kind, bytes } = await encode(doc, pictures);
+  const { kind, bytes: first } = await encode(doc, pictures);
+  // A report's contents take the page numbers the render shows. Written, drawn, read, written again until they settle.
+  const bytes = kind === 'docx' && wantsContents(doc) ? await withContentsNumbers(doc, pictures, first) : first;
   await mkdir(folder, { recursive: true });
   const file = await freshPath(folder, safeName(name), kind);
   await writeFile(file, bytes, { flag: 'wx' });

@@ -5,6 +5,9 @@
  */
 import {
   AlignmentType,
+  LeaderType,
+  Tab,
+  TabStopType,
   BorderStyle,
   Document,
   Footer,
@@ -122,7 +125,10 @@ function blockParagraphs(block: Block, theme: Theme, pictures: Map<string, Pictu
   }
 }
 
-export async function writeReport(doc: DocumentModel, pictures: Map<string, PictureInfo>): Promise<Buffer> {
+/** A report gets a contents list once it has four pages and three headings. */
+export const wantsContents = (doc: DocumentModel): boolean => (doc.pages ?? []).length >= 4 && (doc.pages ?? []).filter((p) => p.title).length >= 3;
+
+export async function writeReport(doc: DocumentModel, pictures: Map<string, PictureInfo>, contentsPages?: (number | undefined)[]): Promise<Buffer> {
   const theme = themeFor(doc.theme);
   const margin = Math.round(theme.margin * TWIPS_PER_INCH);
   const pages = doc.pages ?? [];
@@ -134,7 +140,18 @@ export async function writeReport(doc: DocumentModel, pictures: Map<string, Pict
   const withContents = pages.length >= 4 && headings.length >= 3;
   if (withContents) {
     children.push(new Paragraph({ heading: HeadingLevel.HEADING_2, children: [new TextRun({ text: 'Contents' })] }));
-    headings.forEach((h, i) => children.push(para(`${i + 1}. ${h}`, theme)));
+    // Each entry: its number, a dotted leader, and the page it starts on, read from the drawn pages when they are known.
+    headings.forEach((h, i) => {
+      const page = contentsPages?.[i];
+      children.push(new Paragraph({
+        tabStops: [{ type: TabStopType.RIGHT, position: Math.round(textWidthIn(theme) * TWIPS_PER_INCH), leader: LeaderType.DOT }],
+        spacing: { after: 80 },
+        children: [
+          new TextRun({ text: `${i + 1}. ${h}`, font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) }),
+          new TextRun({ children: [new Tab(), ...(page !== undefined ? [String(page)] : [])], font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) }),
+        ],
+      }));
+    });
   }
   pages.forEach((page, i) => {
     // Each page starts on a new sheet through the heading, not through an empty paragraph with a break in it.
