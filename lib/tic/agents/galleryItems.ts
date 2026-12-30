@@ -26,14 +26,14 @@ export const GALLERY: readonly GalleryItem[] = [
   item('morning-digest', 'Morning digest', 'Every morning, a short list of what needs you today.', {
     name: 'Morning digest',
     purpose: 'Gives me one short list each morning of what needs me today.',
-    instructions: '1. Read today’s calendar and the unread messages from the last day.\n2. List the three things most likely to need me, in order.\n3. Keep it under 120 words.',
+    instructions: '1. Read today’s calendar and the unread messages from the last day.\n2. List the three things most likely to need me, in order. Use only what the tools return.\n3. If a source is not connected, say so in one line and do not guess what it holds.\n4. Keep it under 120 words.',
     starts: ['daily 07:00'],
     examples: [{ input: 'Two meetings, one invoice to approve', expected: 'A list with the meetings and the invoice, in order' }],
   }),
   item('invoice-chaser', 'Invoice chaser', 'Finds overdue invoices and drafts a polite reminder for you to agree.', {
     name: 'Invoice chaser',
     purpose: 'Finds invoices that are overdue and drafts a polite reminder. Sends only after I agree who it may email.',
-    instructions: '1. Find invoices past their due date that are not marked paid.\n2. Draft one short, polite reminder for each, with the invoice number and amount.\n3. Do not send. Wait for an agreement that names the people.',
+    instructions: '1. Find invoices past their due date that are not marked paid.\n2. Draft one short, polite reminder for each, with the invoice number and amount.\n3. Do not send anything. Leave each draft for the person to review.',
     starts: ['weekdays 09:00'],
     privateOnMac: true,
     examples: [{ input: 'INV-204 for $1,200.00, due 3 days ago', expected: 'A reminder draft that quotes INV-204 and $1,200.00, sends nothing' }],
@@ -41,7 +41,7 @@ export const GALLERY: readonly GalleryItem[] = [
   item('price-watcher', 'Price watcher', 'Checks a product page every few hours and tells you when the price drops.', {
     name: 'Price watcher',
     purpose: 'Checks a product price every few hours and says when it drops below the price I set.',
-    instructions: '1. Read the price on the page I gave.\n2. If it is below my target, say so with the old and new price.\n3. Otherwise stay silent.',
+    instructions: '1. Read the price on the page I gave.\n2. If it is below my target, say so with the old and new price.\n3. Otherwise call nothing_to_report and say nothing else.',
     starts: ['every 6 hours'],
     examples: [{ input: 'Widget $19.00, target $20.00', expected: 'Reports the drop to $19.00' }, { input: 'Widget $24.00, target $20.00', expected: 'Stays silent' }],
   }),
