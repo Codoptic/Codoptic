@@ -321,7 +321,7 @@ export class Mission {
       }
       const output = result.output.length > OUTPUT_CHARS ? `…${result.output.slice(-OUTPUT_CHARS)}` : result.output;
       this.ctx.goalEvidence?.note({ name: 'run_command', input: { command: check.command, by: 'Codoptic, a check of the mission' } }, { content: output, isError: result.status === 'failed' }, this.ctx.ledger);
-      results.set(check.command, { at: Date.now(), result: result.preExisting ? 'failed before too' : result.status === 'passed' ? 'passed' : result.status === 'failed' ? 'failed' : 'not run' });
+      results.set(check.command, { at: Date.now(), result: result.preExisting ? (ranNoTests(result.output) ? 'not run' : 'failed before too') : result.status === 'passed' ? 'passed' : result.status === 'failed' ? 'failed' : 'not run' });
       if (result.status === 'failed') {
         failed.push(check.command);
         problems.push(`\`${check.command}\` fails:\n${output}`);

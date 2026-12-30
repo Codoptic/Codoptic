@@ -86,6 +86,22 @@ describe('markPreExistingFailures', () => {
     expect(await readFile(path.join(root, 'new.ts'), 'utf8')).toBe('created\n');
   });
 
+  it('does not block on a test command that ran no tests before the run either', async () => {
+    const none = '> node --test\n\nℹ tests 0\nℹ pass 0\nℹ fail 0';
+    const run = (changes: Map<string, LedgerEntry>) => markPreExistingFailures({ root, results: [result('failed', none)], commands: [build], ledger: changes, runCommand: async () => result('passed', none) });
+    // With changes it compares against the files as they were; with none, the files are as they were.
+    for (const changes of [ledger(), new Map<string, LedgerEntry>()]) {
+      const out = await run(changes);
+      expect(out[0]).toMatchObject({ status: 'skipped', preExisting: true });
+      expect(out[0]!.output).toContain('ran no tests');
+    }
+  });
+
+  it('still blocks when the tests ran before the run and none run now', async () => {
+    const out = await markPreExistingFailures({ root, results: [result('failed', 'ℹ tests 0\nℹ fail 0')], commands: [build], ledger: ledger(), runCommand: async () => result('passed', 'ℹ tests 3\nℹ pass 3\nℹ fail 0') });
+    expect(out[0]).toMatchObject({ status: 'failed' });
+  });
+
   it('keeps a failure the run caused', async () => {
     const out = await markPreExistingFailures({
       root,

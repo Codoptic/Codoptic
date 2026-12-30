@@ -19,6 +19,7 @@ import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { ranNoTests, testsFailedInOutput } from './checkCommands';
 import type { LedgerEntry } from './tools/context';
 import type { TerminalCommand } from './terminalPolicy';
 import type { ValidationRunResult } from './validationRunner';
@@ -119,6 +120,20 @@ interface JournalEntry {
   content: string | null;
 }
 
+/** A test command that ran no tests and reported no failure: it shows nothing, one way or the other. */
+const ranNothing = (run: ValidationRunResult) => ranNoTests(run.output || '') && !testsFailedInOutput(run.output || '');
+
+/**
+ * Such a command does not block when it ran nothing before the run too. A project with no tests had `npm test` as a mission check, so
+ * a one-line fix that was told to touch nothing else could never pass it, and waited until its time ran out (30 Dec 2026).
+ */
+const showsNothing = (result: ValidationRunResult): ValidationRunResult => ({
+  ...result,
+  status: 'skipped',
+  preExisting: true,
+  output: `It ran no tests, before this run's changes as well, so it shows nothing and does not block.\n\n${result.output ?? ''}`,
+});
+
 /**
  * Re-run each failed command on the files as they were before the run, and mark the failures that were already there.
  * A pre-existing failure becomes `skipped` with `preExisting: true` and a note in its output: it is reported, but it
@@ -135,7 +150,9 @@ export async function markPreExistingFailures(input: {
   signal?: AbortSignal;
 }): Promise<ValidationRunResult[]> {
   const failed = input.results.filter((result) => result.status === 'failed');
-  if (!failed.length || !input.ledger.size || input.signal?.aborted) return input.results;
+  if (!failed.length || input.signal?.aborted) return input.results;
+  // Nothing was changed, so the files are as they were before the run.
+  if (!input.ledger.size) return input.results.map((result) => (result.status === 'failed' && ranNothing(result) ? showsNothing(result) : result));
   const display = (command: TerminalCommand) => [command.command, ...command.args].join(' ');
   const byDisplay = new Map(input.commands.map((command) => [display(command), command] as const));
   const cache = input.cache ?? new Map<string, ValidationRunResult>();
@@ -164,6 +181,7 @@ export async function markPreExistingFailures(input: {
   return input.results.map((result) => {
     const baseline = result.status === 'failed' ? cache.get(result.command) : undefined;
     if (!baseline) return result;
+    if (ranNothing(result) && ranNothing(baseline)) return showsNothing(result);
     if (!sameFailureAsBaseline(result, baseline)) return baseline.status === 'failed' ? { ...result, outputBefore: baseline.output ?? '' } : result;
     return {
       ...result,
