@@ -185,3 +185,9 @@ describe('code inside a key tag', () => {
     expect(slackText('Press <kbd>`x`</kbd> now')).toBe('Press `x` now');
   });
 });
+
+describe('code and links that hold markup characters', () => {
+  it('writes an ampersand in a link address as an entity, so an entity-like part stays as typed', () => {
+    expect(slackText('[t](https://e.test/?q=a&amp;lt;b)')).toBe('<https://e.test/?q=a&amp;lt;b|t>');
+  });
+});
