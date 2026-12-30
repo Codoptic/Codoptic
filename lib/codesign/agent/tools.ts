@@ -15,14 +15,22 @@ export interface ToolPort {
   boardHtml(design: Design, boardId: string): string;
   /** One element as compact HTML, or undefined when it is not on the board. */
   elementHtml(design: Design, boardId: string, elementId: string): string | undefined;
-  parseBoardHtml(html: string): { ok: true; root: DesignElement } | { ok: false; error: string };
-  parseFragment(html: string): { ok: true; element: DesignElement } | { ok: false; error: string };
+  parseBoardHtml(html: string): ParsedHtml;
+  parseFragment(html: string): { ok: true; element: DesignElement; dropped?: Dropped[] } | { ok: false; error: string };
   /** The measured boxes of a board, when a preview has drawn it. */
   measure(design: Design, boardId: string): BoardBoxes | undefined | Promise<BoardBoxes | undefined>;
   newId(): string;
   /** Makes a picture through image_gen when it is installed; otherwise absent. */
   makePicture?(prompt: string): Promise<{ assetId: string } | { error: string }>;
 }
+
+/** What the HTML reader kept, and what it left out (scripts, event handlers and the like), so the reply can say so. */
+export interface Dropped {
+  what: string;
+  reason: string;
+}
+
+export type ParsedHtml = { ok: true; root: DesignElement; dropped?: Dropped[] } | { ok: false; error: string };
 
 export interface ToolOutput {
   text: string;
@@ -138,7 +146,7 @@ function writeBoard(input: Record<string, unknown>, port: ToolPort): ToolOutput 
   const board: Board = { id: port.newId(), name, page: d.pages[0]?.id ?? 'p1', kind, x, y: 0, w, h, root: parsed.root };
   const res = port.apply(request(d, [{ op: 'board.add', board }], `Added ${name}`, port));
   if (!res.ok) return refused(res, board.id, 'The board was not added');
-  return { text: `Added ${board.id} "${name}" as ${kind} ${w}×${h}. Check it with check_board before you finish.` };
+  return { text: `Added ${board.id} "${name}" as ${kind} ${w}×${h}.${leftOut(parsed.dropped)} Check it with check_board before you finish.` };
 }
 
 // --- changing -----------------------------------------------------------
@@ -328,6 +336,11 @@ function indexBefore(children: DesignNode[], before: string, moving?: string): n
   const remaining = children.filter((c) => !('tag' in c) || c.id !== moving);
   const at = remaining.findIndex((c) => 'tag' in c && c.id === before);
   return at === -1 ? undefined : at;
+}
+
+function leftOut(dropped: Dropped[] | undefined): string {
+  if (!dropped || dropped.length === 0) return '';
+  return ` Left out: ${dropped.map((d) => d.what).join(', ')}.`;
 }
 
 function countElements(el: DesignElement): number {
