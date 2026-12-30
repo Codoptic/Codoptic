@@ -41,7 +41,7 @@ export const GALLERY: readonly GalleryItem[] = [
   item('price-watcher', 'Price watcher', 'Checks a product page every few hours and tells you when the price drops.', {
     name: 'Price watcher',
     purpose: 'Checks a product price every few hours and says when it drops below the price I set.',
-    instructions: '1. Read the price on the page I gave.\n2. If it is below my target, say so with the old and new price.\n3. Otherwise call nothing_to_report and say nothing else.',
+    instructions: '1. Read the price on the page I gave.\n2. If it is below my target, say so with the old and new price.\n3. Otherwise call nothing_to_report. Then write nothing at all: no line, no question, not even a word about the price.',
     starts: ['every 6 hours'],
     examples: [{ input: 'Widget $19.00, target $20.00', expected: 'Reports the drop to $19.00' }, { input: 'Widget $24.00, target $20.00', expected: 'Stays silent' }],
   }),
@@ -62,7 +62,7 @@ export const GALLERY: readonly GalleryItem[] = [
   item('inbox-sorter', 'Inbox sorter', 'Sorts new mail into labels every two hours. Moves nothing to the bin.', {
     name: 'Inbox sorter',
     purpose: 'Sorts new mail every two hours into a few labels. Never deletes or sends anything.',
-    instructions: '1. Look at mail that arrived since the last run.\n2. Label each as invoice, news, or person.\n3. Leave everything else alone. Never delete or move mail to the bin.',
+    instructions: '1. Look at mail that arrived since the last run.\n2. Label each as invoice, news, or person.\n3. Leave everything else alone. Never delete or move mail to the bin.\n4. Reply with one line per message: the sender, then the label you gave it, for example “shop: news”.',
     starts: ['every 2 hours'],
     privateOnMac: true,
     examples: [{ input: 'A newsletter from a shop', expected: 'Labelled news; nothing deleted' }, { input: 'An invoice from a supplier', expected: 'Labelled invoice' }],

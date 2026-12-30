@@ -96,10 +96,24 @@ export function draftFromAnswer(answer: string): Draft | null {
   };
 }
 
+const SCHEDULE_WORDS = /^(every|each|daily|weekly|weekdays?|weekends?|monthly|on|at|by|tomorrow|tonight|today|morning|evening|afternoon|please|then|monday|tuesday|wednesday|thursday|friday|saturday|sunday|am|pm|\d[\d:.]*(am|pm)?)$/i;
+
+/**
+ * A short name for a draft that was not written by the model: the words of the job, without the when and without
+ * trailing punctuation, so the Try button and the list show "Look at my open" rather than "Every Monday at 9 am,".
+ */
+export function nameFromSentence(sentence: string): string {
+  const words = sentence.trim().replace(/[\s.,;:!?]+$/g, '').split(/\s+/).filter(Boolean);
+  let start = 0;
+  while (start < words.length - 1 && SCHEDULE_WORDS.test((words[start] ?? '').replace(/,$/, ''))) start += 1;
+  const picked = words.slice(start, start + 4).map((word) => word.replace(/[,;:]+$/g, '')).join(' ');
+  return picked.charAt(0).toUpperCase() + picked.slice(1);
+}
+
 /** The plain draft used when the model's answer fails. It does what the sentence says and nothing more. */
 export function templateDraft(sentence: string): Draft {
   const trimmed = sentence.trim().slice(0, AGENT_PURPOSE_MAX);
-  const name = trimmed.split(/\s+/).slice(0, 5).join(' ').slice(0, AGENT_NAME_MAX) || 'New agent';
+  const name = nameFromSentence(trimmed).slice(0, AGENT_NAME_MAX) || 'New agent';
   return { agent: blankAgent({ name, purpose: trimmed, instructions: trimmed.slice(0, AGENT_INSTRUCTIONS_MAX) }), questions: [], source: 'template' };
 }
 
