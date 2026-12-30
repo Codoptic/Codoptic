@@ -392,7 +392,7 @@ export async function runCommand(
   const escapes = ctx.autonomy === 'full_access_local' ? [] : await symlinkEscapes(line, cwd, ctx.root);
   const unresolved = ctx.autonomy === 'full_access_local' ? [] : unresolvedOverwriteTargets(line, cwd);
   // Code on the line runs unasked, in the sandbox and with no network, unless the agent asks to leave it (QA B: runs waited for a person over `node -e`).
-  const offline = Boolean(shellDecision.offlineInstead) && ctx.autonomy !== 'full_access_local' && call.input.escalateSandbox !== true && readOnlyShellAvailable();
+  const offline = Boolean(shellDecision.offlineInstead) && ctx.autonomy !== 'full_access_local' && !background && call.input.escalateSandbox !== true && readOnlyShellAvailable();
   const needsApproval =
     decision.permission === 'approval_required' ||
     (shellDecision.verdict === 'ask' && ctx.autonomy !== 'full_access_local' && !offline) ||
@@ -467,7 +467,6 @@ export async function runCommand(
           protectProject: ctx.autonomy !== 'full_access_local',
           extraDirs: ctx.extraDirs,
           ...(tempDir ? { tempDir } : {}),
-          ...(offline ? { offline } : {}),
         },
       )
       .then((result) => finishJob(job.jobId, line, ctx, result, stop));
