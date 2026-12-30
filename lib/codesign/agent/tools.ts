@@ -9,6 +9,10 @@ import { checkDesign } from '../checks';
 import { markerIn } from '../checks/content';
 import { fixPictures } from './pictures-fix';
 import { applyDefaults } from './defaults';
+import { LAYOUT_TOOL_SPECS, fillBoardTool, planDesignTool, switchLayoutTool } from './layout-tools';
+import type { DesignPlan } from './plan';
+import type { Overflow } from '../layouts/fill';
+import type { FillOk } from '../layouts/types';
 
 /** What the core provides. The route wires the real one; tests pass a fake. */
 export interface ToolPort {
@@ -29,6 +33,12 @@ export interface ToolPort {
   makePicture?(prompt: string, confirm?: string): Promise<{ assetId: string } | { error: string } | { offer: { jobId: string; price: string; model: string } }>;
   /** Stages a hand-off package for Code from the design as it is now. Starts nothing and writes into no project. */
   handoff?(boardIds: string[] | undefined): Promise<{ stamp: string; files: string[] } | { error: string }>;
+  /** Draws a filled layout board in the browser and returns the words that overflow. Without it, boards are not measured. */
+  measureFilled?(filled: FillOk): Promise<Overflow[]>;
+  /** Builds a checked plan: its boards are filled side by side and shown as each is ready. Returns one summary line per board. */
+  buildPlan?(plan: DesignPlan, notes: string[]): Promise<string>;
+  /** Saves what has been applied so far, so a board shows on the canvas as soon as it is ready. */
+  publish?(): Promise<void>;
 }
 
 /** What the HTML reader kept, and what it left out (scripts, event handlers and the like), so the reply can say so. */
@@ -55,7 +65,7 @@ const BOARD_KINDS: BoardKind[] = ['screen', 'slide', 'document', 'poster', 'soci
 const TOKEN_KINDS: Record<string, Token['kind']> = { colour: 'colour', color: 'colour', space: 'space', radius: 'radius', font: 'font', size: 'size', shadow: 'shadow' };
 const MAX_CHANGES = 50;
 
-export const TOOL_SPECS: ToolSpec[] = [
+const BASE_TOOL_SPECS: ToolSpec[] = [
   { name: 'read_outline', description: 'List the boards in the design: id, name, kind, size. Call this first.', input: { type: 'object', properties: {} } },
   { name: 'read_board', description: 'Read one board as compact HTML with an id on every element.', input: { type: 'object', properties: { board: { type: 'string' } }, required: ['board'] } },
   {
@@ -104,6 +114,9 @@ export const TOOL_SPECS: ToolSpec[] = [
   { name: 'hand_off_to_code', description: 'Stage a hand-off for the coding agent: the boards as HTML, tokens.css, pictures and a brief. It starts no run and writes into no project; the person sends it from the Hand off button.', input: { type: 'object', properties: { boards: { type: 'array', items: { type: 'string' } } } } },
 ];
 
+/** Every tool the agent may call: the layout tools first, then the HTML tools kept for the cases no layout fits. */
+export const TOOL_SPECS: ToolSpec[] = [...LAYOUT_TOOL_SPECS, ...BASE_TOOL_SPECS];
+
 /** Runs one tool by name. Unknown names and bad arguments come back as readable errors, never exceptions. */
 export async function runTool(name: string, input: Record<string, unknown>, port: ToolPort): Promise<ToolOutput> {
   try {
@@ -116,6 +129,9 @@ export async function runTool(name: string, input: Record<string, unknown>, port
       case 'place_picture': return placePicture(input, port);
       case 'check_board': return checkBoard(input, port);
       case 'hand_off_to_code': return handOff(input, port);
+      case 'plan_design': return planDesignTool(input, port);
+      case 'fill_board': return fillBoardTool(input, port);
+      case 'switch_layout': return switchLayoutTool(input, port);
       default: return { text: `There is no tool called ${name}. The tools are: ${TOOL_SPECS.map((t) => t.name).join(', ')}.`, isError: true };
     }
   } catch (err) {

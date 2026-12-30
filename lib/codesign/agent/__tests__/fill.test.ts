@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { findLayout } from '../../layouts';
 import { sampleContent } from '../../layouts/__tests__/samples';
 import type { DesignElement, DesignNode } from '../../types';
-import { boardFromFill, contentOfBoard, describeLayout, fillBoardContent } from '../fill';
+import { boardFromFill, contentOfBoard, describeLayout, fillBoardContent, remapContent } from '../fill';
 
 const textOf = (n: DesignNode): string => ('text' in n ? n.text : n.children.map(textOf).join(' '));
 
@@ -63,5 +63,14 @@ describe('fill_board fills one board from a layout', () => {
     if (hit) hit.children = [{ text: 'Frost takes a third of the fruit before anyone sees it.' }];
     expect(contentOfBoard(edited)?.content.statement).toBe('Frost takes a third of the fruit before anyone sees it.');
     expect(textOf(edited.root)).toContain('Frost takes a third');
+  });
+
+  it('moves words to the new layout: same names stay, other words fill the new required slots, and what is left is named', () => {
+    const from = findLayout('slide-statement')!;
+    const to = findLayout('slide-quote')!;
+    const r = remapContent({ statement: 'Frost takes a third of the fruit.', kicker: 'Problem' }, from, to);
+    expect(r.content.quote).toBe('Frost takes a third of the fruit.');
+    expect(r.content.kicker).toBe('Problem');
+    expect(r.moved).toEqual(['statement to quote']);
   });
 });

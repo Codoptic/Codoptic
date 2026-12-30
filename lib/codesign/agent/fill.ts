@@ -118,3 +118,24 @@ export function contentOfBoard(board: Board): FillRecord | undefined {
   }
   return { ...record, content };
 }
+
+/**
+ * Moves a board's words to another layout. Words keep their slot name when the new layout has it. Other words fill the new
+ * layout's empty required text slots, in the order the old layout had them. What no slot can take is reported, not dropped silently.
+ */
+export function remapContent(content: Record<string, unknown>, from: Layout, to: Layout): { content: Record<string, unknown>; moved: string[]; left: string[] } {
+  const out: Record<string, unknown> = {};
+  const names = new Set(to.slots.map((s) => s.name));
+  for (const [key, value] of Object.entries(content)) if (names.has(key)) out[key] = value;
+  const spare = from.slots.filter((s) => s.kind === 'text' && !names.has(s.name) && typeof content[s.name] === 'string');
+  const moved: string[] = [];
+  for (const slot of to.slots) {
+    if (slot.kind !== 'text' || !slot.required || out[slot.name] !== undefined) continue;
+    const source = spare.shift();
+    if (!source) break;
+    out[slot.name] = content[source.name];
+    moved.push(`${source.name} to ${slot.name}`);
+  }
+  const left = [...spare.map((s) => s.name), ...Object.keys(content).filter((k) => !names.has(k) && !from.slots.some((s) => s.name === k && s.kind === 'text'))];
+  return { content: out, moved, left };
+}
