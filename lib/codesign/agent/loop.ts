@@ -24,6 +24,8 @@ export type TurnStream = (messages: ChatMessage[], tools: ProviderToolSpec[], si
 export type AgentEvent =
   | { type: 'text'; delta: string }
   | { type: 'tool'; name: string; ok: boolean; summary: string }
+  /** The whole reply once the turn is over, written with what was really saved. It takes the place of the words streamed so far. */
+  | { type: 'reply'; text: string }
   | { type: 'done'; reason: 'answered' | 'steps' | 'stopped' | 'error'; text: string; message?: string };
 
 export interface TurnArgs {

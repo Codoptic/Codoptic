@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addUserLine, applyEvent, isProblem, parseLines, type Line } from '../transcript';
+import { addUserLine, applyEvent, isProblem, parseLines, type ChatEvent, type Line } from '../transcript';
 
 describe('the design chat transcript', () => {
   it('joins streamed text into one answer, with tool lines between', () => {
@@ -16,6 +16,13 @@ describe('the design chat transcript', () => {
       { kind: 'tool', name: 'set_tokens', ok: true, summary: 'Set 1 token' },
       { kind: 'assistant', text: 'Done.' },
     ]);
+  });
+
+  it('puts the whole reply after the changes, in place of the words streamed while the turn ran', () => {
+    let lines = addUserLine([], 'A deck');
+    for (const event of [{ type: 'text', delta: 'Working' }, { type: 'tool', name: 'fill_board', ok: true, summary: 'Board Ask is on the canvas.' }, { type: 'text', delta: 'Done.' }, { type: 'reply', text: 'Done. Samples to replace: Ask: "$2m".' }] as ChatEvent[]) lines = applyEvent(lines, event);
+    expect(lines.map((line) => line.kind)).toEqual(['user', 'tool', 'assistant']);
+    expect(lines.at(-1)).toMatchObject({ text: 'Done. Samples to replace: Ask: "$2m".' });
   });
 
   it('keeps a failed tool visible as a problem', () => {

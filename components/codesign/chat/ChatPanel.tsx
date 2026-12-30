@@ -62,6 +62,7 @@ export function ChatPanel({ designId, scope, onTurnDone, draft: offered }: ChatP
         pending = parsed.rest;
         for (const event of parsed.events) {
           if (event.type === 'text') said += event.delta;
+          if (event.type === 'reply') said = event.text;
           setLines((prev) => applyEvent(prev, event));
         }
       }

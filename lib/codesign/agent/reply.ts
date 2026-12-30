@@ -56,6 +56,8 @@ export interface ReplyInput extends TurnChanges {
   broken?: boolean;
   /** Whether a change was saved to the design this turn. Defaults to whether any board was made or changed. */
   saved?: boolean;
+  /** Boards of the plan that are not on the canvas. */
+  missing?: string[];
   /** A line written by code about the pictures (for example, that an attached picture was not read). */
   pictureNote?: string;
 }
@@ -73,7 +75,9 @@ export function turnReply(input: ReplyInput): string {
   else {
     if (input.made.length) parts.push(`Made ${input.made.join(', ')}.`);
     if (input.changed.length) parts.push(`Changed ${input.changed.join(', ')}.`);
+    if (!changed) parts.push('Changed the look of the whole design.');
   }
+  if (input.missing?.length) parts.push(`Not drawn yet: ${input.missing.join(', ')}. Ask for ${input.missing.length === 1 ? 'it' : 'them'} and I will try again.`);
   if (input.pictureNote) parts.push(input.pictureNote);
   // Invented facts, named by board, replace the generic line. Declared sample words keep their own line.
   const sampleLine = input.invented || (input.samples.length ? `Check these: ${input.samples.join('; ')} (sample words).` : '');

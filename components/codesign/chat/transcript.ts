@@ -6,6 +6,7 @@
 export type ChatEvent =
   | { type: 'text'; delta: string }
   | { type: 'tool'; name: string; ok: boolean; summary: string }
+  | { type: 'reply'; text: string }
   | { type: 'done'; reason: 'answered' | 'steps' | 'stopped' | 'error'; text: string; message?: string }
   | { type: 'error'; message: string };
 
@@ -46,6 +47,11 @@ export function applyEvent(lines: Line[], event: ChatEvent): Line[] {
     }
     case 'tool':
       return [...lines, { kind: 'tool', name: event.name, ok: event.ok, summary: event.summary }];
+    case 'reply': {
+      // The whole reply stands after the changes it speaks of, in place of the words streamed while the turn ran.
+      const from = lines.map((line) => line.kind).lastIndexOf('user') + 1;
+      return [...lines.slice(0, from), ...lines.slice(from).filter((line) => line.kind !== 'assistant'), { kind: 'assistant', text: event.text }];
+    }
     case 'error':
       return [...lines, { kind: 'notice', tone: 'error', text: event.message }];
     case 'done':

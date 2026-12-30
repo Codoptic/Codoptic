@@ -45,3 +45,9 @@ describe('a turn that changed the design ends with a reply', () => {
     expect(text).toMatch(/^Changed Menu\./);
   });
 });
+
+describe('boards that could not be drawn', () => {
+  it('are named, with what to do', () => {
+    expect(turnReply({ text: 'Here is your deck.', made: ['Cover'], changed: [], samples: [], missing: ['Traction'] })).toContain('Not drawn yet: Traction. Ask for it and I will try again.');
+  });
+});

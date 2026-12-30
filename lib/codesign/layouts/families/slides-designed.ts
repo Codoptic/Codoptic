@@ -70,8 +70,8 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       // at the optical centre of the free height, so a short word fills the slide rather than hanging from the top.
       const word = String(c.content.word ?? '');
       const byWidth = Math.floor((c.size.w - 2 * M) / (Math.max(1, word.length) * 0.6));
-      // The word's line is 1.12 em with the display padding, and the caption and kicker take about 80 px of the height.
-      const byHeight = Math.floor((c.size.h - 2 * M - 80) / 1.44);
+      // Drawn letters take up to 1.4 em of height in the fallback faces, and the caption, the kicker and their gaps about 130 px.
+      const byHeight = Math.floor((c.size.h - 2 * M - 130) / 1.4);
       const size = Math.max(120, Math.min(480, byWidth, byHeight));
       return root(c, [
         c.text('kicker', 'label', { colour: colour('accent') }),

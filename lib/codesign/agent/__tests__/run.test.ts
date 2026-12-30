@@ -8,6 +8,7 @@ import { app } from '../../samples/app';
 import { applyChange, createDesign, readDesign, readHistory } from '../../store';
 import type { Board, DesignElement, DesignNode, DesignOp } from '../../types';
 import { runAgentTurn } from '../run';
+import { runTurnWithRepair } from '../repair';
 import type { AgentEvent, TurnStream } from '../loop';
 
 /** The store writes under CODOPTIC_STATE_DIR; each run uses its own temporary folder, never the person's state. */
@@ -143,4 +144,44 @@ describe('a design conversation turn', () => {
     const outcome = await runAgentTurn('0123456789abcdef', { message: 'Hello' }, () => undefined, undefined, scripted([]).stream);
     expect(outcome).toMatchObject({ reason: 'missing' });
   });
+});
+
+describe('what the person is told at the end of a turn', () => {
+  it('sends the finished reply once, then says the turn is done', async () => {
+    const design = await savedDesign();
+    const { stream } = scripted([
+      { text: '', calls: [call('c1', 'set_tokens', { tokens: { 'colour-accent': '#aa3311' } })] },
+      { text: 'Made the accent warmer.' },
+    ]);
+    const events: AgentEvent[] = [];
+    await runTurnWithRepair(design.id, { message: 'Make the accent warmer' }, (e) => events.push(e), undefined, undefined, stream);
+    const ends = events.filter((e) => e.type === 'reply' || e.type === 'done');
+    expect(ends.map((e) => e.type)).toEqual(['reply', 'done']);
+    expect(events.at(-1)?.type).toBe('done');
+    expect(ends[0]).toMatchObject({ text: expect.stringContaining('Made the accent warmer.') });
+  }, 120_000);
+
+  it('gives the boards a plan still owes one more try, and names one that cannot be drawn', async () => {
+    const made = await createDesign({ title: 'Brightwell' });
+    const calls: string[] = [];
+    let planned = false;
+    // The writers of single boards are told their board in the system text: Problem is written, Ask never is.
+    const stream: TurnStream = async function* (messages) {
+      const system = messages[0]?.content ?? '';
+      const say = (text: string, toolCalls: ToolCall[] = []) => ({ type: 'final', turn: { text, toolCalls, stopReason: toolCalls.length ? 'tool_use' : 'end_turn' } as AssistantTurn }) as ChatWithToolsStreamEvent;
+      const board = /"(Problem|Ask)"/.exec(system)?.[1];
+      if (board) {
+        calls.push(board);
+        yield board === 'Problem' ? say('', [call(`p${calls.length}`, 'fill_board', { content: { title: 'Growers water blind', lead: 'No one can see how dry the ground is.' } })]) : say('I would rather not.');
+      } else if (!planned) {
+        planned = true;
+        yield say('', [call('c1', 'plan_design', { kind: 'deck', title: 'Brightwell', theme: 'ink-mint', boards: [{ name: 'Problem', purpose: 'The problem', layout: 'slide-section', size: 'slide' }, { name: 'Ask', purpose: 'The ask', layout: 'slide-closing-action', size: 'slide' }] })]);
+      } else yield say('Your deck is ready.');
+    };
+    const outcome = await runAgentTurn(made.id, { message: 'A short pitch deck for soil sensors' }, () => undefined, undefined, stream);
+    expect((await readDesign(made.id))?.boards.map((b) => b.name)).toContain('Problem');
+    expect(calls.filter((name) => name === 'Ask').length).toBeGreaterThan(3);
+    expect(outcome.missing).toEqual(['Ask']);
+    expect(outcome.text).toContain('Not drawn yet: Ask.');
+  }, 60_000);
 });
