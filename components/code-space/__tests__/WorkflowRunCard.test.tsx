@@ -100,4 +100,21 @@ describe('WorkflowRunCard', () => {
     const el = render(run({ status: 'done', current: undefined, resumeFrom: undefined, merged: [], steps: [{ id: 'write-up', state: 'done' }] }));
     expect(button(el, 'Undo')).toBeUndefined();
   });
+
+  it('shows Undone and Redo when the repository says the run is undone, and sends the redo command', async () => {
+    const onSend = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, state: 'undone' }), { status: 200 })));
+    const view = run({ status: 'done', current: undefined, resumeFrom: undefined, merged: ['write-up'], steps: [{ id: 'write-up', state: 'done' }] });
+    await act(async () => {
+      act(() => root!.render(<WorkflowRunCard run={view} disabled={false} onStop={() => {}} onSend={onSend} projectRoot="/tmp/project" />));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(container!.textContent).toContain('Undone');
+    expect(button(container!, 'Undo')).toBeUndefined();
+    act(() => button(container!, 'Redo')!.click());
+    expect(onSend).toHaveBeenCalledWith('/redo-workflow wf-run-1', 'Put back research-question');
+    vi.unstubAllGlobals();
+  });
 });

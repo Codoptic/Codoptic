@@ -50,8 +50,11 @@ export function WorkflowRunCard({
   disabled,
   onStop,
   onSend,
+  projectRoot,
 }: {
   run: WorkflowRunView;
+  /** The project folder the run belongs to, so Undone is read from its history. Without it the card shows no undo state. */
+  projectRoot?: string;
   /** Another run is going in this conversation, so Resume waits for it. */
   disabled: boolean;
   onStop: () => void;
@@ -61,8 +64,26 @@ export function WorkflowRunCard({
   const live = run.status === 'running' || run.status === 'waiting';
   const canResume = !live && run.status !== 'done' && run.resumeFrom !== undefined;
   const canSave = run.status === 'done' && run.finishedHelpers >= 2;
+  // Whether the run is undone is read from the project's history, after a reload too, and again after an undo or redo is sent.
+  const [undoState, setUndoState] = useState<'undone' | 'active' | null>(null);
+  const [checkTick, setCheckTick] = useState(0);
+  useEffect(() => {
+    if (!projectRoot || run.status !== 'done' || run.merged.length === 0) return;
+    let cancelled = false;
+    fetch(`/api/code-space/workflow-runs/undo-state?projectRoot=${encodeURIComponent(projectRoot)}&runId=${encodeURIComponent(run.runId)}`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body: { ok?: boolean; state?: 'undone' | 'active' } | null) => {
+        if (!cancelled && body?.ok && body.state) setUndoState(body.state);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [projectRoot, run.status, run.merged.length, run.runId, checkTick]);
+  const undone = undoState === 'undone';
+  const canRedo = undone && run.status === 'done';
   // Undo takes back what the run merged; it is offered once a finished run has merged something into the project.
-  const canUndo = run.status === 'done' && run.merged.length > 0;
+  const canUndo = run.status === 'done' && run.merged.length > 0 && !undone;
   // The clock ticks while the run is live; a finished run shows its own end.
   const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
@@ -79,7 +100,7 @@ export function WorkflowRunCard({
       <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <h3 className="min-w-0 break-words font-mono text-[14px] font-semibold">/{run.workflow}</h3>
         <p role="status" className="text-ink-300">
-          {STATUS_WORDS[run.status]} · {done} of {total} steps · {elapsed}
+          {undone ? 'Undone' : STATUS_WORDS[run.status]} · {done} of {total} steps · {elapsed}
         </p>
       </header>
 
@@ -112,7 +133,7 @@ export function WorkflowRunCard({
         </div>
       )}
 
-      {(live || canResume || canSave || canUndo) && (
+      {(live || canResume || canSave || canUndo || canRedo) && (
         <div className="mt-3 flex flex-wrap gap-2">
           {live && (
             <button type="button" onClick={onStop} className={BUTTON}>
@@ -130,8 +151,13 @@ export function WorkflowRunCard({
             </button>
           )}
           {canUndo && (
-            <button type="button" disabled={disabled} onClick={() => onSend(`/undo-workflow ${run.runId}`, `Undid ${run.workflow}`)} className={BUTTON}>
+            <button type="button" disabled={disabled} onClick={() => { onSend(`/undo-workflow ${run.runId}`, `Undid ${run.workflow}`); window.setTimeout(() => setCheckTick((tick) => tick + 1), 1500); }} className={BUTTON}>
               Undo
+            </button>
+          )}
+          {canRedo && (
+            <button type="button" disabled={disabled} onClick={() => { onSend(`/redo-workflow ${run.runId}`, `Put back ${run.workflow}`); window.setTimeout(() => setCheckTick((tick) => tick + 1), 1500); }} className={BUTTON}>
+              Redo
             </button>
           )}
         </div>
