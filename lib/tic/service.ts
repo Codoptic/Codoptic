@@ -14,6 +14,7 @@ import { imageTools } from './tools/image';
 import { cloudSession, inBackground, localSession, NoLocalModel, ticModel } from './model';
 import { answerApproval, lapseApprovals, runTic, type TicDeps } from './loop';
 import { agentTools } from './tools/agents';
+import { connectServerTools } from './tools/connectServer';
 import { briefFacts, type BriefFacts, briefPreferences, listRoutines, readRoutineHistory, RETRY_WAIT, routineTools, setBriefPreference, setStreakAlert, startTicScheduler, syncBuiltInRoutines, FAILURE_LIMIT, type RunRoutine } from './routines';
 import { runResearch } from './research';
 import { createResearchKit } from './tools/research';
@@ -123,7 +124,7 @@ async function deps(ticId: string): Promise<TicDeps> {
   return {
     tokensToday: ticTokensToday,
     tools: [...coreTools(), ...routineTools(), ...appleTools(settings.apple?.on === true), ...googleTools(settings.google?.on === true),
-      ...workTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...handoffTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames }), ...(await serverTools())],
+      ...workTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...handoffTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames }), ...connectServerTools(), ...(await serverTools())],
     model: modelFor(settings, {
       onDelta: (delta) => liveDelta(ticId, delta),
       onRetry: () => settleText(ticId),
