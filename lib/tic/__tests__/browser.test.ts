@@ -652,7 +652,7 @@ describe('Tic browser: page words are data, and the report says what changed', (
     const window = fakeWindow('https://shop.example/', 'Shop', []);
     const tools = browserTools({ launch: async () => ({ page: window.page, close: () => window.close() }) });
     await tool(tools, 'browse_read').run({}, ctx);
-    const tabs = tool(tools, 'browse_tabs');
+    const tabs = tool(tools, 'browse_nav');
     const action = await tabs.assess!({ action: 'close', number: 1 });
     expect(action.kind).toBe('delete');
     expect(action.preview).toContain('https://shop.example/');
@@ -705,12 +705,12 @@ describe('Tic browser: files in and out of the Tic folder', () => {
     const window = fakeWindow('https://shop.example/', 'Shop', [{ ref: 'e1', tag: 'a', role: 'link', name: 'Invoice', href: 'https://shop.example/files/invoice-2026.pdf' }]);
     const tools = browserTools({ launch: async () => ({ page: window.page, close: () => window.close() }), files: () => folder });
     await tool(tools, 'browse_read').run({}, ctx);
-    const download = tool(tools, 'browse_download');
-    const action = await download.assess!({ ref: 'e1' });
+    const download = tool(tools, 'browse_file');
+    const action = await download.assess!({ action: 'download', ref: 'e1' });
     expect(action).toMatchObject({ kind: 'send', once: true, target: 'shop.example' });
     expect(action.preview).toContain('invoice-2026.pdf');
     expect(window.calls).toHaveLength(0);
-    const outcome = await download.run({ ref: 'e1' }, { ...ctx, seen: action.seen });
+    const outcome = await download.run({ action: 'download', ref: 'e1' }, { ...ctx, seen: action.seen });
     expect(outcome.text).toContain('report.pdf (2 KB)');
     expect(outcome.text).toContain('Tic has not opened it');
     expect(window.calls).toContain('download e1');
@@ -763,14 +763,14 @@ describe('Tic browser: the real window, on a local page', () => {
       const terms = refOf(/\[(e\d+)\] button: "Terms"/);
 
       expect((await act('browse_fill', { ref: list, text: 'Large' })).text).toContain('Chose "Large"');
-      expect((await act('browse_upload', { ref: attach, file: 'notes.txt' })).text).toContain('Uploaded notes.txt');
-      expect((await act('browse_download', { ref: get })).text).toContain('Tic has not opened it');
+      expect((await act('browse_file', { action: 'upload', ref: attach, file: 'notes.txt' })).text).toContain('Uploaded notes.txt');
+      expect((await act('browse_file', { action: 'download', ref: get })).text).toContain('Tic has not opened it');
       expect(existsSync(path.join(files, 'Downloads', 'notes.txt'))).toBe(true);
 
       expect((await act('browse_click', { ref: terms })).text).toContain('Terms of sale');
-      const tabs = await act('browse_tabs', { action: 'list' });
+      const tabs = await act('browse_nav', { action: 'tabs' });
       expect(tabs.text.split('\n')).toHaveLength(2);
-      expect((await act('browse_tabs', { action: 'switch', number: 1 })).text).toContain('Home');
+      expect((await act('browse_nav', { action: 'switch', number: 1 })).text).toContain('Home');
 
       let last = '';
       for (let step = 0; step < 10 && !last.includes('end of the page'); step += 1) {

@@ -122,6 +122,8 @@ const REF = /^e\d{1,4}$/;
 const TOGGLE_ROLES = new Set(['tab', 'menuitem', 'disclosure', 'summary']);
 const SENSITIVE_TOKENS = new Set(['current-password', 'new-password', 'one-time-code']);
 const CLOSED = /has been closed|Target (page|closed)|browser has been closed/i;
+const CLOSE_WHY = 'It closes a tab, and anything typed there that was not sent is lost.';
+const fileWhy = (action: string) => (action === 'upload' ? 'It sends a file from your Tic folder to a website.' : 'It saves a file from a website to your Tic folder. Tic never opens it.');
 
 /** Shared by every page script: plain JavaScript, single quotes only, so it can be sent as text. */
 const PRELUDE = `
@@ -585,7 +587,7 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
   const read: TicTool = {
     spec: {
       name: 'browse_read',
-      description: 'Read the page in Tic’s browser: title, address, visible text, and numbered controls with refs. A long page has more parts: ask for part 2, 3 and so on.',
+      description: 'Read the page in Tic’s browser: title, address, text and numbered controls with refs. A long page has parts: ask for part 2, 3 and so on.',
       inputSchema: object({ part: { type: 'number', description: 'Optional. 1 for the start, then 2, 3 for the rest.' } }),
     },
     describe: () => ({ kind: 'read', preview: 'Read the page in the browser' }),
@@ -619,7 +621,7 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
   const fill: TicTool = {
     spec: {
       name: 'browse_fill',
-      description: 'Type text into a field, or choose an option of a list, in Tic’s browser. Never for passwords, card numbers, security codes or ID numbers: the person types those.',
+      description: 'Type into a field, or choose an option in a list, in Tic’s browser. Never passwords, card, security or ID numbers.',
       inputSchema: object({ ref: { type: 'string', description: 'The ref of the field or list, such as e4, from browse_read' }, text: { type: 'string', description: 'The words to type, or the option to choose' } }, ['ref', 'text']),
     },
     describe: () => ({ kind: 'send', once: true, target: 'this page', preview: 'Type into a field on the page' }),
@@ -764,7 +766,7 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
   const click: TicTool = {
     spec: {
       name: 'browse_click',
-      description: 'Click a control on the page in Tic’s browser, by its ref from browse_read. Buttons that submit or act ask the person first.',
+      description: 'Click a control on the page by its ref. Buttons that submit or act ask first.',
       inputSchema: object({ ref: { type: 'string', description: 'The ref of the control, such as e4, from browse_read' } }, ['ref']),
     },
     describe: () => ({ kind: 'send', once: true, target: 'this page', preview: 'Press a button on the page' }),
@@ -812,7 +814,7 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
   const wait: TicTool = {
     spec: {
       name: 'browse_wait',
-      description: 'Wait in Tic’s browser. With no text: until the person has finished a sign-in, code or check. With text: until those words or a control with that name show, up to ten seconds.',
+      description: 'Wait in Tic’s browser: for the person to finish a sign-in, code or check; or, with text, for those words to show (ten seconds).',
       inputSchema: object({ text: { type: 'string', description: 'Optional. Words or a control name to wait for.' } }),
     },
     describe: () => ({ kind: 'read', preview: 'Wait in the browser' }),
@@ -853,7 +855,7 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
   const scroll: TicTool = {
     spec: {
       name: 'browse_scroll',
-      description: 'Scroll the page in Tic’s browser one screen down or up, or to a control by its ref. Says when the end of the page is reached.',
+      description: 'Scroll the page one screen up or down, or to a control by ref. Says when the end is reached.',
       inputSchema: object({
         direction: { type: 'string', enum: ['down', 'up'] },
         ref: { type: 'string', description: 'Optional. The ref of a control to scroll to, from browse_read.' },
@@ -894,7 +896,7 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
   const key: TicTool = {
     spec: {
       name: 'browse_key',
-      description: 'Press a key in Tic’s browser: Tab, Shift+Tab, an arrow, Escape, Enter, PageUp, PageDown, Home or End. Enter sends a form, so it asks first.',
+      description: 'Press Tab, Shift+Tab, an arrow, Escape, Enter, PageUp, PageDown, Home or End in Tic’s browser. Enter sends a form, so it asks.',
       inputSchema: object({
         key: { type: 'string', enum: [...PAGE_KEYS] },
         ref: { type: 'string', description: 'Optional. The control to press it on, from browse_read.' },
@@ -947,51 +949,44 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
     },
   };
 
-  const back: TicTool = {
-    spec: { name: 'browse_back', description: 'Go back to the page Tic was on before, in Tic’s browser.', inputSchema: object({}) },
-    describe: () => ({ kind: 'read', preview: 'Go back to the page before, in the browser' }),
-    async run() {
-      return guard(async () => {
-        const p = await page();
-        const held = await holds(p);
-        if (held.length) return heldRefusal(held);
-        const before = await snap(p);
-        if (!(await p.back())) return fail('There is no earlier page to go back to.');
-        const after = await snap(p);
-        return { text: `Went back. ${changeLine(before, after)}\nAddress: ${after.url}`, untrusted: true };
-      });
-    },
-  };
-
-  const tabs: TicTool = {
+  const nav: TicTool = {
     spec: {
-      name: 'browse_tabs',
-      description: 'List the tabs in Tic’s browser, switch to one, or close one (asks first). Numbers start at 1, as the list shows them.',
-      inputSchema: object({ action: { type: 'string', enum: ['list', 'switch', 'close'] }, number: { type: 'number', description: 'The tab number, for switch or close' } }, ['action']),
+      name: 'browse_nav',
+      description: 'Go back a page, list the tabs, switch to a tab, or close one (asks first). Tab numbers start at 1.',
+      inputSchema: object({
+        action: { type: 'string', enum: ['back', 'tabs', 'switch', 'close'] },
+        number: { type: 'number', description: 'The tab number, for switch or close' },
+      }, ['action']),
     },
-    describe: (input) => tabsAction(input),
+    describe: (input) => navAction(input),
     async assess(input): Promise<ToolAction> {
-      const action = text(input.action, 10);
-      if (action !== 'close') return tabsAction(input);
+      if (text(input.action, 10) !== 'close') return navAction(input);
       const p = await current();
       const number = Math.trunc(Number(input.number));
       const target = p && Number.isFinite(number) ? (await p.tabs())[number - 1] : undefined;
       if (!target) return { kind: 'read', preview: 'There is no tab with that number. List the tabs first.' };
-      return {
-        kind: 'delete', seen: target.url, why: 'It closes a tab, and anything typed there that was not sent is lost.',
-        preview: `Close tab ${number}: "${target.title}" at ${target.url}`,
-      };
+      return { kind: 'delete', seen: target.url, why: CLOSE_WHY, preview: `Close tab ${number}: "${target.title}" at ${target.url}` };
     },
     async run(input, context) {
       const action = text(input.action, 10);
       return guard(async () => {
+        if (action === 'back') {
+          const p = await page();
+          const held = await holds(p);
+          if (held.length) return heldRefusal(held);
+          const before = await snap(p);
+          if (!(await p.back())) return fail('There is no earlier page to go back to.');
+          const after = await snap(p);
+          return { text: `Went back. ${changeLine(before, after)}\nAddress: ${after.url}`, untrusted: true };
+        }
         const p = await current();
         if (!p) return fail('Tic’s browser is not open, so there are no tabs.');
         const list = await p.tabs();
-        if (action === 'list') {
+        if (action === 'tabs') {
           const lines = list.map((tab, index) => `${index + 1}. ${tab.active ? '(current) ' : ''}"${tab.title}" ${tab.url}`);
           return { text: lines.join('\n') || 'No tabs open.', untrusted: true };
         }
+        if (action !== 'switch' && action !== 'close') return fail('Say what to do: back, tabs, switch or close.');
         const number = Math.trunc(Number(input.number));
         const target = Number.isFinite(number) ? list[number - 1] : undefined;
         if (!target) return fail('There is no tab with that number. List the tabs first.');
@@ -999,26 +994,29 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
           await p.switchTab(number - 1);
           return { text: `Now on tab ${number}: "${target.title}" at ${target.url}`, untrusted: true };
         }
-        if (action === 'close') {
-          // The tab must still be the one that was shown for the yes.
-          if (context.seen !== undefined && context.seen !== target.url) return fail('The tabs changed since they were shown. List them again.');
-          if (list.length <= 1) return fail('Keep at least one tab open.');
-          await p.closeTab(number - 1);
-          return { text: `Closed tab ${number}.` };
-        }
-        return fail('Say what to do with the tabs: list, switch or close.');
+        // The tab must still be the one that was shown for the yes.
+        if (context.seen !== undefined && context.seen !== target.url) return fail('The tabs changed since they were shown. List them again.');
+        if (list.length <= 1) return fail('Keep at least one tab open.');
+        await p.closeTab(number - 1);
+        return { text: `Closed tab ${number}.` };
       });
     },
   };
 
-  const download: TicTool = {
+  const file: TicTool = {
     spec: {
-      name: 'browse_download',
-      description: 'Save the file that a control on the page starts, into the Downloads folder in Tic’s own folder. Asks first. Tic never opens the file.',
-      inputSchema: object({ ref: { type: 'string', description: 'The ref of the link or button, from browse_read' } }, ['ref']),
+      name: 'browse_file',
+      description: 'Download the file a control starts into Downloads in your Tic folder, or upload a file from your Tic folder into a file box. Always asks. Tic never opens a download.',
+      inputSchema: object({
+        action: { type: 'string', enum: ['download', 'upload'] },
+        ref: { type: 'string', description: 'The ref of the link, button or file box, from browse_read' },
+        file: { type: 'string', description: 'Upload only: the file name in your Tic folder' },
+      }, ['action', 'ref']),
     },
-    describe: () => ({ kind: 'send', once: true, target: 'this page', why: 'It saves a file from a website to your Tic folder. Tic never opens it.', preview: 'Download a file from the page' }),
+    describe: (input) => ({ kind: 'send', once: true, target: 'this page', why: fileWhy(text(input.action, 10)), preview: 'Move a file to or from the page' }),
     async assess(input): Promise<ToolAction> {
+      const action = text(input.action, 10);
+      if (action !== 'download' && action !== 'upload') return { kind: 'read', preview: 'Say download or upload.' };
       const ref = refOf(input);
       const p = await current();
       if (!ref || !p) return { kind: 'read', preview: 'Open a page and read it first.' };
@@ -1026,22 +1024,39 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
       const fp = await p.inspect(ref);
       if (!fp) return { kind: 'read', preview: 'That control is not on the page any more.' };
       const seen = judge(ref, fp);
+      if (action === 'upload') {
+        if (fp.inputType !== 'file') return { kind: 'read', preview: 'That is not a file box on the page.' };
+        const found = await uploadFile(files(), text(input.file, 200));
+        if (!found.ok) return { kind: 'read', preview: found.why };
+        return {
+          seen, kind: 'send', once: true, target: hostOf(p.url()), why: fileWhy(action),
+          preview: `Upload "${found.name}" (${sizeWords(found.bytes)}) from your Tic folder to "${fp.name || 'a file box'}" on ${p.url()}`,
+        };
+      }
       const offered = fp.href ? fileNameOf(fp.href) : '';
       return {
-        seen, kind: 'send', once: true, target: hostOf(p.url()),
-        why: 'It saves a file from a website to your Tic folder. Tic never opens it.',
+        seen, kind: 'send', once: true, target: hostOf(p.url()), why: fileWhy(action),
         preview: `Download "${fp.name || fp.role}" from ${p.url()} to Downloads in your Tic folder${offered ? `, probably as ${offered}` : ''}. Its size is shown once it has been saved.`,
       };
     },
     async run(input, context) {
+      const action = text(input.action, 10);
       const ref = refOf(input);
-      if (!ref) return fail('No such control. Read the page again.');
+      if (!ref) return fail(action === 'upload' ? 'No such file box. Read the page again.' : 'No such control. Read the page again.');
       return guard(async () => {
         const p = await page();
         const held = await holds(p);
         if (held.length) return heldRefusal(held);
         const fp = await sameElement(p, ref, context.seen);
         if (typeof fp === 'string') return fail(fp);
+        if (action === 'upload') {
+          if (fp.inputType !== 'file') return fail('That is not a file box on the page.');
+          const found = await uploadFile(files(), text(input.file, 200));
+          if (!found.ok) return fail(found.why);
+          await p.upload(ref, found.full);
+          return { text: `Uploaded ${found.name} to "${fp.name || 'the file box'}". Tic has not checked what the site did with it.`, untrusted: true };
+        }
+        if (action !== 'download') return fail('Say download or upload.');
         const dir = path.join(files(), DOWNLOADS);
         await mkdir(dir, { recursive: true });
         const saved = await p.download(ref, dir);
@@ -1050,58 +1065,13 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
     },
   };
 
-  const upload: TicTool = {
-    spec: {
-      name: 'browse_upload',
-      description: 'Upload a file from your Tic folder into a file box on the page. Give the file name only. Always asks first.',
-      inputSchema: object({
-        ref: { type: 'string', description: 'The ref of the file box, from browse_read' },
-        file: { type: 'string', description: 'The file name in the Tic folder, such as report.pdf' },
-      }, ['ref', 'file']),
-    },
-    describe: () => ({ kind: 'send', once: true, target: 'this page', why: 'It sends a file from your Tic folder to a website.', preview: 'Upload a file to the page' }),
-    async assess(input): Promise<ToolAction> {
-      const ref = refOf(input);
-      const p = await current();
-      if (!ref || !p) return { kind: 'read', preview: 'Open a page and read it first.' };
-      if ((await holds(p)).length) return { kind: 'read', preview: 'Wait for the person to finish on the page first.' };
-      const fp = await p.inspect(ref);
-      if (!fp) return { kind: 'read', preview: 'That control is not on the page any more.' };
-      if (fp.inputType !== 'file') return { kind: 'read', preview: 'That is not a file box on the page.' };
-      const found = await uploadFile(files(), text(input.file, 200));
-      if (!found.ok) return { kind: 'read', preview: found.why };
-      return {
-        seen: judge(ref, fp), kind: 'send', once: true, target: hostOf(p.url()),
-        why: 'It sends a file from your Tic folder to a website.',
-        preview: `Upload "${found.name}" (${sizeWords(found.bytes)}) from your Tic folder to "${fp.name || 'a file box'}" on ${p.url()}`,
-      };
-    },
-    async run(input, context) {
-      const ref = refOf(input);
-      if (!ref) return fail('No such file box. Read the page again.');
-      return guard(async () => {
-        const p = await page();
-        const held = await holds(p);
-        if (held.length) return heldRefusal(held);
-        const fp = await sameElement(p, ref, context.seen);
-        if (typeof fp === 'string') return fail(fp);
-        if (fp.inputType !== 'file') return fail('That is not a file box on the page.');
-        const found = await uploadFile(files(), text(input.file, 200));
-        if (!found.ok) return fail(found.why);
-        await p.upload(ref, found.full);
-        return { text: `Uploaded ${found.name} to "${fp.name || 'the file box'}". Tic has not checked what the site did with it.`, untrusted: true };
-      });
-    },
-  };
-
-  return [open, read, fill, fillForm, click, wait, scroll, key, back, tabs, download, upload];
+  return [open, read, fill, fillForm, click, wait, scroll, key, nav, file];
 }
 
-/** Listing and switching look only; closing a tab asks, because what was typed there is lost. */
-function tabsAction(input: Record<string, unknown>): ToolAction {
-  return text(input.action, 10) === 'close'
-    ? { kind: 'delete', why: 'It closes a tab, and anything typed there that was not sent is lost.', preview: 'Close a tab in the browser' }
-    : { kind: 'read', preview: 'Look at the tabs in the browser' };
+/** Going back and listing or switching tabs only look; closing a tab asks, because what was typed there is lost. */
+function navAction(input: Record<string, unknown>): ToolAction {
+  if (text(input.action, 10) === 'close') return { kind: 'delete', why: CLOSE_WHY, preview: 'Close a tab in the browser' };
+  return { kind: 'read', preview: text(input.action, 10) === 'back' ? 'Go back to the page before, in the browser' : 'Look at the tabs in the browser' };
 }
 
 /** Waits for the time, or until the signal stops it. Never throws. */
