@@ -25,7 +25,7 @@ export const DASHBOARD_LAYOUTS: Layout[] = [
     avoidWhen: 'There is no series of numbers to chart (use dashboard-grid), or there are more than four key figures.',
     slots: [
       { kind: 'text', name: 'dash_title', required: true, hint: 'The dashboard title, up to 50 characters.', max: 50, role: 'heading' },
-      { kind: 'figure', name: 'dash_kpis', required: true, hint: 'Four key figures: value up to 10 characters, label up to 36.', max: 10, labelMax: 36, items: [4, 4] },
+      { kind: 'figure', name: 'dash_kpis', numeric: true, required: true, hint: 'Four key figures: value up to 10 characters, label up to 36.', max: 10, labelMax: 36, items: [4, 4] },
       { kind: 'chart', name: 'dash_trend', required: true, hint: 'A line chart of 6 to 12 points, with a second series. Give it a title up to 40 characters saying what it shows. Labels up to 18 characters; the unit is a short symbol.', points: [6, 12] },
       { kind: 'chart', name: 'dash_bars', required: false, hint: 'A bar chart of 4 to 8 points, with a title up to 40 characters, labels up to 18 characters.', points: [4, 8] },
       { kind: 'table', name: 'dash_table', required: false, hint: 'A table of 3 to 4 columns and 3 to 5 rows, each cell up to 24 characters.', columns: [3, 4], rows: [3, 5], max: 24 },
@@ -54,7 +54,7 @@ export const DASHBOARD_LAYOUTS: Layout[] = [
     avoidWhen: 'The screen shows several metrics at once (use dashboard-overview), or there is no series to chart.',
     slots: [
       { kind: 'text', name: 'metric_title', required: true, hint: 'The name of the metric, up to 50 characters.', max: 50, role: 'heading' },
-      { kind: 'figure', name: 'metric_now', required: true, hint: 'The current value: value up to 10 characters, label up to 36 (for example the period).', max: 10, labelMax: 36 },
+      { kind: 'figure', name: 'metric_now', numeric: true, required: true, hint: 'The current value: value up to 10 characters, label up to 36 (for example the period).', max: 10, labelMax: 36 },
       { kind: 'chart', name: 'metric_trend', required: true, hint: 'A line chart of 6 to 12 points, with a comparison series and a title up to 40 characters. Labels up to 18 characters; the unit is a short symbol.', points: [6, 12] },
       { kind: 'text', name: 'metric_note', required: false, hint: 'A short note on what the chart shows, up to 160 characters.', max: 160, role: 'body' },
     ],
@@ -79,7 +79,7 @@ export const DASHBOARD_LAYOUTS: Layout[] = [
     avoidWhen: 'The chart is not the centre of the screen (use dashboard-overview), or there are more than four key figures.',
     slots: [
       { kind: 'text', name: 'split_title', required: true, hint: 'The dashboard title, up to 50 characters.', max: 50, role: 'heading' },
-      { kind: 'figure', name: 'split_kpis', required: true, hint: 'Three or four key figures: value up to 10 characters, label up to 36.', max: 10, labelMax: 36, items: [3, 4] },
+      { kind: 'figure', name: 'split_kpis', numeric: true, required: true, hint: 'Three or four key figures: value up to 10 characters, label up to 36.', max: 10, labelMax: 36, items: [3, 4] },
       { kind: 'chart', name: 'split_trend', required: true, hint: 'A line chart of 6 to 12 points, with a second series and a title up to 40 characters. Labels up to 18 characters.', points: [6, 12] },
       { kind: 'table', name: 'split_table', required: false, hint: 'A table of 3 to 4 columns and 3 to 5 rows, each cell up to 24 characters.', columns: [3, 4], rows: [3, 5], max: 24 },
     ],

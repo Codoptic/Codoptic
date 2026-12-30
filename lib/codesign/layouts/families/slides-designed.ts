@@ -130,7 +130,7 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
     avoidWhen: 'There are two numbers to compare, or the trend has fewer than three points.',
     slots: [
       { kind: 'text', name: 'kicker', required: false, hint: 'A label above the number.', max: 32 },
-      { kind: 'figure', name: 'figure', required: true, hint: 'The number and its label, such as value "+38%" and label "repeat orders".', max: 8, labelMax: 40 },
+      { kind: 'figure', name: 'figure', numeric: true, required: true, hint: 'The number and its label, such as value "+38%" and label "repeat orders".', max: 8, labelMax: 40 },
       { kind: 'text', name: 'takeaway', required: false, hint: 'What the number means, up to 120 characters.', max: 120 },
       { kind: 'chart', name: 'trend', required: false, hint: 'Monthly values for the sparkline, three to twelve points.', points: [3, 12] },
     ],

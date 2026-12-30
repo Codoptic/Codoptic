@@ -41,7 +41,7 @@ export const POSTER_LAYOUTS = [
     avoidWhen: 'The offer has more than one figure to compare (use poster-agenda), or the terms need more than 120 characters.',
     slots: [
       { kind: 'text', name: 'kicker', required: false, hint: 'A label above the figure, up to 32 characters.', max: 32 },
-      { kind: 'figure', name: 'figure', required: true, hint: 'The offer: value up to 5 characters (such as "40%"), label up to 30.', max: 5, labelMax: 30 },
+      { kind: 'figure', name: 'figure', numeric: true, required: true, hint: 'The offer: value up to 5 characters (such as "40%"), label up to 30.', max: 5, labelMax: 30 },
       { kind: 'text', name: 'title', required: true, hint: 'What the offer is for, up to 40 characters.', max: 40, role: 'heading' },
       { kind: 'text', name: 'body', required: false, hint: 'The terms in one sentence, up to 90 characters.', max: 90, role: 'body' },
       { kind: 'text', name: 'cta', required: false, hint: 'The call to action, up to 24 characters.', max: 24 },

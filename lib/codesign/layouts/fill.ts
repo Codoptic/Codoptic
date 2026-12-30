@@ -31,6 +31,9 @@ function isAbsent(v: unknown): boolean {
   return false;
 }
 
+/** A figure or price: an optional lead-in, sign, currency or country code, digits, then an optional unit such as % or m. Words are not. */
+const FIGURE_RE = /^(from\s+|up to\s+|~\s*)?(A|US|NZ)?[+\-−]?[$€£¥]?\s?\d[\d.,]*(\s?[%a-zA-Z/]{0,8})?$/i;
+
 /** Zod schema for one slot. Messages name the slot and say what to change. */
 function slotSchema(slot: SlotSpec): z.ZodType {
   switch (slot.kind) {
@@ -58,6 +61,7 @@ function slotSchema(slot: SlotSpec): z.ZodType {
         value: z.string({ error: `${slot.name} needs a value, such as "14" or "$2.4m".` }).trim().min(1, { error: `${slot.name} has an empty value.` }).superRefine((s, ctx) => {
           const cap = capacityAt(slot.max, MAX_STEPS);
           if (s.length > cap) ctx.addIssue({ code: 'custom', message: `${slot.name} value is ${s.length} characters. Cut ${s.length - cap} characters (the most is ${cap}).` });
+          if (slot.numeric && !FIGURE_RE.test(s)) ctx.addIssue({ code: 'custom', message: `${slot.name} value "${s}" is not a figure. Give a figure such as 12 or $12.50 in value, and the words in label.` });
         }),
         label: z.string({ error: `${slot.name} needs a label.` }).trim().min(1, { error: `${slot.name} needs a label.` }).max(slot.labelMax, { error: `${slot.name} label is over ${slot.labelMax} characters. Cut the label.` }),
       });

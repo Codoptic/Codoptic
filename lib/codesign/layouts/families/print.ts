@@ -15,7 +15,7 @@ export const PRINT_LAYOUTS = [
       { kind: 'text', name: 'kicker', required: false, hint: 'The report series or department, up to 32 characters.', max: 32 },
       { kind: 'text', name: 'title', required: true, hint: 'The report title, up to 60 characters.', max: 60, role: 'title' },
       { kind: 'text', name: 'lead', required: false, hint: 'One sentence that says what the report found, up to 180 characters.', max: 180, role: 'lead' },
-      { kind: 'figure', name: 'figures', required: true, hint: 'Two or three key figures: value up to 8 characters, label up to 36.', max: 8, labelMax: 36, items: [2, 3] },
+      { kind: 'figure', name: 'figures', numeric: true, required: true, hint: 'Two or three key figures: value up to 8 characters, label up to 36.', max: 8, labelMax: 36, items: [2, 3] },
       { kind: 'chart', name: 'chart', required: false, hint: 'One chart of 2 to 6 points: labels up to 18 characters and numbers.', points: [2, 6] },
       { kind: 'text', name: 'commentary', required: false, hint: 'Two or three sentences of commentary, up to 260 characters.', max: 260, role: 'body' },
       { kind: 'text', name: 'source', required: false, hint: 'Where the figures come from, up to 80 characters.', max: 80, role: 'small' },
@@ -94,7 +94,7 @@ export const PRINT_LAYOUTS = [
     slots: [
       { kind: 'text', name: 'kicker', required: false, hint: 'A label such as the season, up to 32 characters.', max: 32 },
       { kind: 'text', name: 'title', required: true, hint: 'The list title, up to 40 characters.', max: 40, role: 'title' },
-      { kind: 'figure', name: 'rows', required: true, hint: 'Two to six rows: value is the price (up to 10 characters), label the item (up to 40).', max: 10, labelMax: 40, items: [2, 6] },
+      { kind: 'figure', name: 'rows', numeric: true, required: true, hint: 'Two to six rows: value is the price (up to 10 characters), label the item (up to 40).', max: 10, labelMax: 40, items: [2, 6] },
       { kind: 'text', name: 'price_note', required: false, hint: 'A note about the prices, up to 120 characters.', max: 120, role: 'small' },
     ],
     build(c) {
@@ -116,9 +116,9 @@ export const PRINT_LAYOUTS = [
       { kind: 'text', name: 'kicker', required: false, hint: 'A label above the title, up to 32 characters.', max: 32 },
       { kind: 'text', name: 'title', required: true, hint: 'The menu title, up to 40 characters.', max: 40, role: 'title' },
       { kind: 'text', name: 'left_heading', required: true, hint: 'The first section, up to 30 characters.', max: 30, role: 'heading' },
-      { kind: 'figure', name: 'left_rows', required: true, hint: 'Two to six rows: price up to 10 characters, item up to 36.', max: 10, labelMax: 36, items: [2, 6] },
+      { kind: 'figure', name: 'left_rows', numeric: true, required: true, hint: 'Two to six rows: price up to 10 characters, item up to 36.', max: 10, labelMax: 36, items: [2, 6] },
       { kind: 'text', name: 'right_heading', required: true, hint: 'The second section, up to 30 characters.', max: 30, role: 'heading' },
-      { kind: 'figure', name: 'right_rows', required: true, hint: 'Two to six rows: price up to 10 characters, item up to 36.', max: 10, labelMax: 36, items: [2, 6] },
+      { kind: 'figure', name: 'right_rows', numeric: true, required: true, hint: 'Two to six rows: price up to 10 characters, item up to 36.', max: 10, labelMax: 36, items: [2, 6] },
     ],
     build(c) {
       const section = (prefix: 'left' | 'right') => {

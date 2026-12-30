@@ -40,7 +40,7 @@ export const SOCIAL_LAYOUTS = [
     purpose: 'One number for a feed, with what it means beside or under it.',
     avoidWhen: 'There are several numbers to compare (use a carousel of slides), or the takeaway runs past 90 characters.',
     slots: [
-      { kind: 'figure', name: 'figure', required: true, hint: 'The number: value up to 8 characters, label up to 40.', max: 8, labelMax: 40 },
+      { kind: 'figure', name: 'figure', numeric: true, required: true, hint: 'The number: value up to 8 characters, label up to 40.', max: 8, labelMax: 40 },
       { kind: 'text', name: 'takeaway', required: false, hint: 'What the number means, up to 90 characters.', max: 90, role: 'lead' },
       { kind: 'text', name: 'source', required: false, hint: 'Where the number comes from, up to 50 characters.', max: 50, role: 'small' },
     ],

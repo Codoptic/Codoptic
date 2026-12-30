@@ -108,6 +108,8 @@ export interface FigureSlot {
   /** Characters of the number itself, at the largest size. The label has its own limit. */
   max: number;
   labelMax: number;
+  /** The value is a figure or a price: a number, with an optional sign, currency or unit. Words are refused in it. */
+  numeric?: boolean;
   /** One figure, or a row of this many (2 to 6). */
   items?: [number, number];
 }
