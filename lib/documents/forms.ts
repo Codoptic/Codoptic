@@ -32,19 +32,26 @@ function bodyOf(doc: DocumentModel, theme: Theme, pictures: Map<string, PictureI
   return blocks.flatMap((b, i) => blockParagraphs(b, theme, pictures, blocks[i + 1]));
 }
 
+/**
+ * A letter in the order a reader expects: the sender at the top, the date, the recipient, the subject in bold, the
+ * greeting, the body, the closing with room to sign, the signer and role, and the enclosure. Nothing follows that.
+ */
 function letter(doc: DocumentModel, theme: Theme, pictures: Map<string, PictureInfo>): (Paragraph | Table)[] {
   const d = doc.letter ?? {};
   const out: (Paragraph | Table)[] = [];
-  if (doc.author) out.push(line(doc.author, theme, { bold: true, after: 240 }));
-  if (d.date) out.push(line(d.date, theme, { after: 240 }));
+  const sender = d.from?.length ? d.from : doc.author ? [doc.author] : [];
+  sender.forEach((l, i) => out.push(line(l, theme, { bold: i === 0, after: i === sender.length - 1 ? 280 : 0 })));
+  if (d.date) out.push(line(d.date, theme, { after: 280 }));
   for (const t of d.to ?? []) out.push(line(t, theme));
-  if (d.to?.length) out.push(new Paragraph({ spacing: { after: 240 }, children: [] }));
-  const subject = doc.pages?.[0]?.title ?? doc.title;
+  if (d.to?.length) out.push(new Paragraph({ spacing: { after: 280 }, children: [] }));
+  const subject = d.subject ?? doc.pages?.[0]?.title ?? doc.title;
   out.push(new Paragraph({ spacing: { after: 240 }, children: [new TextRun({ text: subject, bold: true, font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) })] }));
   if (d.greeting) out.push(line(d.greeting, theme, { after: 200 }));
   out.push(...bodyOf(doc, theme, pictures));
-  if (d.signOff) out.push(new Paragraph({ spacing: { before: 240, after: 600 }, children: [new TextRun({ text: d.signOff, font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) })] }));
-  if (d.signer) out.push(line(d.signer, theme, { bold: true }));
+  if (d.signOff) out.push(new Paragraph({ keepNext: true, spacing: { before: 240, after: 600 }, children: [new TextRun({ text: d.signOff, font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) })] }));
+  if (d.signer) out.push(line(d.signer, theme, { bold: true, after: d.signerRole ? 0 : 0 }));
+  if (d.signerRole) out.push(line(d.signerRole, theme));
+  if (d.enclosed) out.push(new Paragraph({ spacing: { before: 360 }, children: [new TextRun({ text: /^enclosed/i.test(d.enclosed) ? d.enclosed : `Enclosed: ${d.enclosed}`, font: theme.fonts.body, size: theme.scale.caption * 2, color: hex(theme.colors.muted) })] }));
   return out;
 }
 

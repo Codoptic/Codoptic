@@ -30,6 +30,8 @@ export interface Page {
   source?: string;
   /** Starts a new Word page. Word sections otherwise run on. */
   newPage?: boolean;
+  /** A brief's side column: the ask. Other formats leave it out. */
+  aside?: Block[];
 }
 
 export type ColumnFormat = 'text' | 'number' | 'currency' | 'percent';
@@ -76,11 +78,18 @@ export interface PosterFormat {
 export type FormKind = 'letter' | 'minutes' | 'brief';
 
 export interface LetterDetails {
+  /** The sender's lines, from the top: name, role, address. */
+  from?: string[];
   date?: string;
   to?: string[];
+  /** The subject line, in bold above the greeting. */
+  subject?: string;
   greeting?: string;
   signOff?: string;
   signer?: string;
+  signerRole?: string;
+  /** Written after the signature. Nothing else follows the signature, for example "Enclosed: budget". */
+  enclosed?: string;
 }
 
 export interface MinutesDetails {
@@ -178,6 +187,10 @@ function checkPage(page: unknown, where: string, errors: string[]): void {
   if (page.title !== undefined && (!str(page.title) || page.title.length > 300)) errors.push(`${where}: a page title must be text up to 300 characters`);
   if (!Array.isArray(page.blocks)) return void errors.push(`${where}: a page needs a blocks list`);
   page.blocks.forEach((b, i) => checkBlock(b, `${where} block ${i + 1}`, errors));
+  if (page.aside !== undefined) {
+    if (!Array.isArray(page.aside)) errors.push(`${where}: aside must be a list of blocks`);
+    else page.aside.forEach((b, i) => checkBlock(b, `${where} side block ${i + 1}`, errors));
+  }
 }
 
 /** Checks the shape of a document. It returns a clean model or the list of things to fix, each naming the page or sheet. */

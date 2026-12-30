@@ -15,6 +15,7 @@ import { lookAtPicture, lookFindings, type LookFinding } from './look';
 import { THEME_NAMES, themeFor } from './themes';
 import { renderedFontFindings } from './renderedFonts';
 import { candidateNames, documentFromCall, forgiveDocument, forgiveReplacement } from './forgiving';
+import { recipeToDocument } from './recipes';
 import { formulaSentence, workOutFormulas } from './recalculate';
 import { convertAction, editAction, readAction } from './fileActions';
 
@@ -33,7 +34,21 @@ export interface MakeDocumentOutcome {
 }
 
 export const MAKE_DOCUMENT_DESCRIPTION =
-  'Make or change a PowerPoint deck, Word report, Excel sheet or poster. action "create" writes a new file from `document`; "change" replaces one page (`page` number, `replacement`) of a file made earlier, by its name (with or without .docx); "check" tests `document` and writes nothing. action "read", "edit" and "convert" work on files the person has: read gives a Word, PowerPoint, Excel or PDF file’s text (`path`); edit applies `ops` and saves a copy; convert makes Word from .md, Excel from .csv, or PDF from Office files. A document has kind (deck, report, poster or sheet), title, theme (plain, editorial, night, field or signal), and either pages (each with title and blocks) or sheets. A report page shares the page before it unless the page sets newPage true, so set it on each page that should start a new page. Costs, dates, comparisons and lists of three or more facts go in a table block, not in a sentence, for example {"type": "table", "header": ["Item", "Cost"], "rows": [["Raised beds", "$7,200"]]}. Words go in a block\'s `text`. Block types: heading (text), text (text), bullets (items), table (header, rows), chart (kind bar, line or pie; categories; series with values), image (path to a PNG or JPEG, alt), quote (text, by), stat (value, label). A sheet has columns (a list of headers) and rows (lists of cells); a formula is written like SUM(B2:B4), without an equals sign. After create or change the pages are looked at: if the reply names a page, fix that page with action "change". Do not make the file again to fix a page.';
+  'Make or change a PowerPoint deck, Word report, Excel sheet or poster. action "create" writes a new file from `document`; "change" replaces one page (`page` number, `replacement`) of a file made earlier, by its name (with or without .docx); "check" tests `document` and writes nothing. action "read", "edit" and "convert" work on files the person has: read gives a Word, PowerPoint, Excel or PDF file’s text (`path`); edit applies `ops` and saves a copy; convert makes Word from .md, Excel from .csv, or PDF from Office files. A document has kind (deck, report, poster or sheet), title, theme (plain, editorial, night, field or signal), and either pages (each with title and blocks) or sheets. A report page shares the page before it unless the page sets newPage true, so set it on each page that should start a new page. Costs, dates, comparisons and lists of three or more facts go in a table block, not in a sentence, for example {"type": "table", "header": ["Item", "Cost"], "rows": [["Raised beds", "$7,200"]]}. Words go in a block\'s `text`. Block types: heading (text), text (text), bullets (items), table (header, rows), chart (kind bar, line or pie; categories; series with values), image (path to a PNG or JPEG, alt), quote (text, by), stat (value, label). A sheet has columns (a list of headers) and rows (lists of cells); a formula is written like SUM(B2:B4), without an equals sign. For a letter, brief, report or budget, send document.recipe with its named fields instead of pages: letter (from, to, date, subject, greeting, paragraphs, closing, signature, enclosed); brief (title, summary, facts of 3 to 5 with label and value, sections of 1 to 3, ask, contact); report (title, subtitle, summary, sections with heading and paragraphs, table, list, chart or quote, nextSteps); budget (title, columns with header and type text, number, money or percent, total true to total a column, rows). Leave out any field you do not have. After create or change the pages are looked at: if the reply names a page, fix that page with action "change". Do not make the file again to fix a page.';
+
+/**
+ * The document a call names, with a recipe turned into the model. A recipe is set as document.recipe (or a top-level
+ * recipe): letter, brief, report or budget, each with its named fields. Other calls pass through unchanged.
+ */
+export function modelFromCall(input: Record<string, unknown>): { ok: true; value: unknown } | { ok: false; errors: string[] } {
+  const raw = documentFromCall(input);
+  const recipe = typeof input.recipe === 'string' ? input.recipe : undefined;
+  if (typeof raw !== 'object' || raw === null) return { ok: true, value: raw };
+  const named = recipe ? { ...(raw as Record<string, unknown>), recipe } : (raw as Record<string, unknown>);
+  if (typeof named.recipe !== 'string') return { ok: true, value: raw };
+  const out = recipeToDocument(named);
+  return out.ok ? { ok: true, value: out.document } : { ok: false, errors: out.errors };
+}
 
 export const MAKE_DOCUMENT_SPEC = {
   name: 'make_document',
@@ -178,7 +193,9 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
   }
 
   if (action === 'check') {
-    const valid = validateDocument(forgiveDocument(documentFromCall(input)));
+    const model = modelFromCall(input);
+    if (!model.ok) return fail(`The document needs fixing: ${model.errors.join('; ')}`);
+    const valid = validateDocument(forgiveDocument(model.value));
     if (!valid.ok) return fail(`The document needs fixing: ${valid.errors.join('; ')}`);
     const report = checkDocument(valid.document);
     const notes = report.findings.filter((f) => f.check === 'title-claim' || f.check === 'repeated-title' || f.check === 'figures-in-text').map((f) => `${f.where}: ${f.detail}`);
@@ -190,14 +207,16 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
   if (action === 'create') {
     const name = typeof input.name === 'string' ? input.name.trim() : '';
     if (!name) return fail('Give the file a name.');
-    if (!input.document) return fail('Send the whole document in `document`: an object with kind, title, theme and pages (or sheets).');
-    const result = await createDocument(forgiveDocument(documentFromCall(input)), folder, name);
+    if (!input.document && !input.recipe) return fail('Send the whole document in `document`: an object with kind, title, theme and pages (or sheets), or a recipe such as letter with its fields.');
+    const model = modelFromCall(input);
+    if (!model.ok) return fail(`The document needs fixing: ${model.errors.join('; ')}`);
+    const result = await createDocument(forgiveDocument(model.value), folder, name);
     if (!result.ok || !result.path || !result.kind) {
       const extra = result.report ? ` Fix these and try again: ${result.report.findings.map((f) => `${f.where}: ${f.detail}`).join('; ')}` : '';
       return fail(`The file was not made. ${(result.errors ?? []).join('; ')}${extra}`);
     }
     const expected = result.report?.numbers.pages ?? 1;
-    const seen = await lookAt(result.path, String((documentFromCall(input) as { kind?: unknown }).kind), expected, folder, look, result.path, 0);
+    const seen = await lookAt(result.path, String((model.value as { kind?: unknown }).kind), expected, folder, look, result.path, 0);
     const warn = result.report?.findings.filter((f) => f.check === 'title-claim' || f.check === 'repeated-title' || f.check === 'figures-in-text') ?? [];
     const advice = warn.length ? ` Also check: ${warn.map((f) => `${f.where}: ${f.detail}`).join('; ')}.` : '';
     const formulas = result.kind === 'xlsx' ? formulaSentence(await workOutFormulas(result.path)) : '';

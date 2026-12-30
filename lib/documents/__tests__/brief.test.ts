@@ -14,6 +14,23 @@ const brief: DocumentModel = { kind: 'report', form: 'brief', title: 'Garden bri
   { type: 'text', text: 'Invented figures for this brief.' },
 ] }] };
 
+/** The first top-level table of the document, with the tables nested inside it. */
+function outerTable(xml: string): string {
+  const start = xml.indexOf('<w:tbl>');
+  let depth = 0;
+  for (let i = start; i < xml.length;) {
+    if (xml.startsWith('<w:tbl>', i)) {
+      depth++;
+      i += 7;
+    } else if (xml.startsWith('</w:tbl>', i)) {
+      depth--;
+      i += 8;
+      if (depth === 0) return xml.slice(start, i);
+    } else i++;
+  }
+  return xml.slice(start);
+}
+
 describe('one-page brief', () => {
   it('lays the lead across the top and the detail in two columns, not as a report cut short', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'brief-'));
@@ -24,9 +41,9 @@ describe('one-page brief', () => {
     expect(xml).toContain('A shared garden pays for itself');
     expect(xml).not.toContain('pageBreakBefore');
     // A layout table holds the two columns of detail: the bullets and the figure sit in its cells, and the data table comes after it.
-    const tables = xml.split('<w:tbl>').slice(1);
-    expect(tables.length).toBeGreaterThanOrEqual(2);
-    const layout = tables[0] ?? '';
+    // The layout table is read whole, counting nested tables, so the facts row (a table of its own) is inside it.
+    expect((xml.match(/<w:tbl>/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    const layout = outerTable(xml);
     expect(layout.match(/<w:tc>/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
     expect(layout).toContain('Forty households are waiting');
     expect(layout).toContain('$12,400');

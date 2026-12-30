@@ -9,8 +9,11 @@ import { blockParagraphs, hex, para } from './docx';
 import type { PictureInfo } from './image';
 
 const TWIPS = 1440;
-/** The page's blocks, split: the first text is the lead; words go left, a stat right, and tables or pictures across the page. */
-export function splitBrief(blocks: Block[]): { lead?: string; left: Block[]; right: Block[]; wide: Block[] } {
+/**
+ * The page's blocks, split: the first text is the lead; the stats are the facts, drawn as one number row; words go in
+ * the left column; tables, charts and pictures go across the page.
+ */
+export function splitBrief(blocks: Block[]): { lead?: string; left: Block[]; facts: Block[]; wide: Block[] } {
   const leadIndex = blocks.findIndex((b) => b.type === 'text');
   const lead = leadIndex >= 0 ? (blocks[leadIndex] as { text: string }).text : undefined;
   const rest = blocks.filter((_, i) => i !== leadIndex);
@@ -18,9 +21,30 @@ export function splitBrief(blocks: Block[]): { lead?: string; left: Block[]; rig
   return {
     lead,
     left: rest.filter((b) => !WIDE.includes(b.type) && b.type !== 'stat'),
-    right: rest.filter((b) => b.type === 'stat'),
+    facts: rest.filter((b) => b.type === 'stat'),
     wide: rest.filter((b) => WIDE.includes(b.type)),
   };
+}
+
+/** The facts as one row of figures: each value large, its label small under it, the cells equal in width. */
+function factRow(facts: Block[], theme: Theme): Table {
+  const none = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
+  const share = Math.floor(100 / facts.length);
+  return new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    borders: { top: none, bottom: none, left: none, right: none, insideHorizontal: none, insideVertical: none },
+    rows: [new TableRow({ children: facts.map((f) => {
+      const stat = f as { value: string; label: string };
+      return new TableCell({
+        width: { size: share, type: WidthType.PERCENTAGE },
+        margins: { top: 60, bottom: 60, left: 0, right: 200 },
+        children: [
+          new Paragraph({ spacing: { after: 40 }, children: [new TextRun({ text: stat.value, font: theme.fonts.heading, size: (theme.scale.heading + 4) * 2, bold: true, color: hex(theme.colors.accent) })] }),
+          para(stat.label, theme, { size: theme.scale.caption, color: theme.colors.muted, after: 0 }),
+        ],
+      });
+    }) })],
+  });
 }
 
 function column(blocks: Block[], theme: Theme, pictures: Map<string, PictureInfo>, widthPct: number): TableCell {
@@ -53,9 +77,13 @@ export async function writeBrief(doc: DocumentModel, pictures: Map<string, Pictu
   // The columns take their height; a full-width row holds any table, and it fills what is left above the band.
   const columnsHeight = Math.max(2.4, (usable - topHeight - bandHeight) * 0.45);
   const wideHeight = Math.max(1.5, usable - topHeight - bandHeight - columnsHeight - 0.2);
-  const rows = [new TableRow({
-    children: [column(parts.left, theme, pictures, 56), column(parts.right, theme, pictures, 44)],
-  })];
+  const rows: TableRow[] = [];
+  if (parts.facts.length) {
+    rows.push(new TableRow({ children: [new TableCell({ columnSpan: 2, width: { size: 100, type: WidthType.PERCENTAGE }, margins: { top: 0, bottom: 240, left: 0, right: 0 }, children: [factRow(parts.facts, theme)] })] }));
+  }
+  rows.push(new TableRow({
+    children: [column(parts.left, theme, pictures, 56), column(page?.aside ?? [], theme, pictures, 44)],
+  }));
   if (parts.wide.length) {
     const wideBlocks = parts.wide.flatMap((b, i) => blockParagraphs(b, theme, pictures, parts.wide[i + 1]));
     rows.push(new TableRow({
