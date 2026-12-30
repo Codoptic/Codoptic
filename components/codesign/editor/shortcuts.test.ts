@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { actionFor, insertFor } from './shortcuts';
+import { actionFor, boardJumpFor, insertFor } from './shortcuts';
 
 const key = (k: string, extra: Partial<Parameters<typeof actionFor>[0]> = {}) => ({ key: k, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, inField: false, ...extra });
 
@@ -82,5 +82,19 @@ describe('insertFor', () => {
     expect(insertFor(key('l'))).toBe('line');
     expect(insertFor(key('t', { inField: true }))).toBeNull();
     expect(insertFor(key('t', { metaKey: true }))).toBeNull();
+  });
+});
+
+describe('boardJumpFor', () => {
+  it('jumps to the next board with Option and right or down, and back with left or up', () => {
+    expect(boardJumpFor(key('ArrowRight', { altKey: true }))).toBe('next');
+    expect(boardJumpFor(key('ArrowDown', { altKey: true }))).toBe('next');
+    expect(boardJumpFor(key('ArrowLeft', { altKey: true }))).toBe('prev');
+    expect(boardJumpFor(key('ArrowUp', { altKey: true }))).toBe('prev');
+  });
+
+  it('leaves plain arrows to nudging, and a text field to its own keys', () => {
+    expect(boardJumpFor(key('ArrowRight'))).toBeNull();
+    expect(boardJumpFor(key('ArrowRight', { altKey: true, inField: true }))).toBeNull();
   });
 });

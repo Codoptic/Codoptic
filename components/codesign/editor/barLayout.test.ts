@@ -4,8 +4,8 @@ import { barSlots, barSpot, unionRect } from './barLayout';
 const base = { kind: 'elements' as const, count: 1, alignable: 1, canGroup: false, canUngroup: false };
 
 describe('barSlots', () => {
-  it('shows only edit buttons for one board', () => {
-    expect(barSlots({ ...base, kind: 'boards', alignable: 0 })).toEqual(['duplicate', 'lock', 'delete']);
+  it('shows rename and the edit buttons for one board', () => {
+    expect(barSlots({ ...base, kind: 'boards', alignable: 0 })).toEqual(['rename', 'duplicate', 'lock', 'delete']);
   });
 
   it('shows the six align buttons and no spacing for two boards', () => {

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { PanelRight, ArrowLeft, Circle as CircleIcon, Maximize2, Minus, Plus, Redo2, Slash, Square, StickyNote, Type, Undo2 } from 'lucide-react';
+import { PanelRight, ArrowLeft, Circle as CircleIcon, Frame, Maximize2, Minus, Plus, Redo2, Slash, Square, StickyNote, Type, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from '@/components/ui';
 import type { Board, DesignElement, DesignOp } from '@/lib/codesign/types';
@@ -16,7 +16,8 @@ import type { HeaderItem } from './headerItems';
 import type { BoxReport } from '@/lib/codesign/preview';
 import { findElement, moveStyle, parentOf } from './elements';
 import { levelUp } from '../canvas/selection';
-import { actionFor, editActionFor, insertFor, nudgeFor, selectAllFor, type InsertKind } from './shortcuts';
+import { actionFor, boardJumpFor, editActionFor, insertFor, nudgeFor, selectAllFor, type InsertKind } from './shortcuts';
+import { jumpTarget, KIND_NAME, newBoardFrom, nextBoardPlace } from '../canvas/boards';
 import { INSERT_LABEL, INSERT_SIZE, insertPoint, newElement } from './insertElement';
 import { alignOps, distributeOps, duplicateBoard, nudgeOps, type AlignMode } from '../canvas/arrange';
 import { alignElementOps, distributeElementOps, duplicateElementOps, groupOps, lockOps, orderOps, ungroupOps, type ArrangeItem } from '../canvas/elementArrange';
@@ -53,6 +54,8 @@ export function CodesignEditor({ id }: { id: string }) {
   const [draftText, setDraftText] = useState<{ text: string; nonce: number } | undefined>(undefined);
   const [boxes, setBoxes] = useState<Boxes>({});
   const [editing, setEditing] = useState<{ board: string; id: string } | null>(null);
+  /** The board whose name is being typed in the bar, if any. */
+  const [renaming, setRenaming] = useState<string | null>(null);
   useEffect(() => {
     hold(editing !== null);
   }, [editing, hold]);
@@ -185,6 +188,7 @@ export function CodesignEditor({ id }: { id: string }) {
     else if (slot === 'distribute-x' || slot === 'distribute-y') distributeSelected(slot === 'distribute-x' ? 'x' : 'y');
     else if (slot === 'duplicate') duplicateSelected();
     else if (slot === 'lock') toggleLock();
+    else if (slot === 'rename' && chosen.length === 1) setRenaming(chosen[0]!.id);
     else if (slot === 'delete') deleteSelected();
   };
 
@@ -249,6 +253,23 @@ export function CodesignEditor({ id }: { id: string }) {
     act([{ op: 'note.put', note: { id: newRequestId().slice(0, 12), page, kind: 'sticky', x: at.x, y: at.y, w: 180, h: 120, text: 'Note', colour: 'yellow' } }], 'Added a note');
   };
 
+  // A new board of the chosen board's kind and size, to the right of the page's boards, and selected.
+  const addBoard = () => {
+    if (!design || !page) return;
+    const onPage = design.boards.filter((b) => b.page === page);
+    const source = chosen[0] ?? onPage[onPage.length - 1];
+    const model: Board = source ?? {
+      id: '', name: '', page, kind: 'screen', x: 0, y: 0, w: 1440, h: 900,
+      root: { id: '', tag: 'div', style: { width: '1440px', height: '900px', background: 'var(--colour-paper)', color: 'var(--colour-ink)', 'font-family': 'var(--font-sans)', display: 'flex', 'flex-direction': 'column', padding: '64px', 'box-sizing': 'border-box' }, children: [] },
+    };
+    const id = newRequestId().slice(0, 12);
+    const name = `${KIND_NAME[model.kind]} ${onPage.filter((b) => b.kind === model.kind).length + 1}`;
+    const made = newBoardFrom(model, page, nextBoardPlace(onPage), id, newRequestId().slice(0, 12), name);
+    act([{ op: 'board.add', board: made }], `Added ${name}`);
+    setSelected([id]);
+    setElSel(null);
+  };
+
   const addPage = () => {
     if (!design) return;
     const name = `Page ${design.pages.length + 1}`;
@@ -291,6 +312,24 @@ export function CodesignEditor({ id }: { id: string }) {
         else if (edit === 'forward' || edit === 'back') orderElements(edit);
         else if (elementsChosen) lockElements();
         else toggleLock();
+        return;
+      }
+      const jump = boardJumpFor(keyInput);
+      if (jump && design && page) {
+        e.preventDefault();
+        const onPage = design.boards.filter((b) => b.page === page);
+        if (!chosen.length) {
+          if (onPage[0]) setSelected([onPage[0].id]);
+        } else {
+          const next = jumpTarget(onPage, chosen[0]!.id, jump);
+          if (next) setSelected([next]);
+        }
+        setElSel(null);
+        return;
+      }
+      if (e.key === 'Enter' && !inField && chosen.length === 1 && !elementsChosen && !panHeld) {
+        e.preventDefault();
+        setRenaming(chosen[0]!.id);
         return;
       }
       const insert = insertFor(keyInput);
@@ -415,6 +454,7 @@ export function CodesignEditor({ id }: { id: string }) {
     { id: 'add-rectangle', label: 'Add a rectangle', shortcut: 'R', icon: Square, run: () => insertKind('rectangle') },
     { id: 'add-circle', label: 'Add a circle', shortcut: 'O', icon: CircleIcon, run: () => insertKind('circle') },
     { id: 'add-line', label: 'Add a line', shortcut: 'L', icon: Slash, run: () => insertKind('line') },
+    { id: 'add-board', label: 'Add a board', icon: Frame, run: addBoard },
     { id: 'panel', label: panel ? 'Hide the panel' : 'Show the panel', icon: PanelRight, pressed: panel !== null, run: () => setPanel((p) => (p ? null : 'chat')) },
     { id: 'zoom-out', label: 'Zoom out', shortcut: '-', icon: Minus, disabled: view.zoom <= MIN_ZOOM, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 0.8)) },
     { id: 'zoom', label: 'Zoom', text: `${zoomPercent}%`, readout: true },
@@ -501,7 +541,24 @@ export function CodesignEditor({ id }: { id: string }) {
             />
           </div>
         ) : null}
-        <SelectionBar anchor={barAnchor} room={size} others={barOthers} slots={barSlotList} lockedAll={barLocked} away={panel !== null} onRun={runBar} />
+        <SelectionBar
+          anchor={barAnchor}
+          room={size}
+          others={barOthers}
+          slots={barSlotList}
+          lockedAll={barLocked}
+          away={panel !== null}
+          onRun={runBar}
+          rename={renaming && chosen.length === 1 && chosen[0]!.id === renaming ? {
+            value: chosen[0]!.name,
+            onCommit: (name) => {
+              const next = name.trim();
+              setRenaming(null);
+              if (next && next !== chosen[0]!.name) act([{ op: 'board.set', board: renaming, set: { name: next } }], 'Renamed the board');
+            },
+            onCancel: () => setRenaming(null),
+          } : undefined}
+        />
       </div>
       <footer className="flex items-center justify-between border-t border-ink-800 px-3 py-1 text-xs text-ink-400">
         <span role="status">{SYNC_TEXT[sync]}</span>

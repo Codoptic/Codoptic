@@ -2,12 +2,13 @@
 
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowDown, ArrowUp, Copy, Group, Lock, Trash2, Ungroup, Unlock } from 'lucide-react';
+import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowDown, ArrowUp, Copy, Group, Lock, Pencil, Trash2, Ungroup, Unlock } from 'lucide-react';
 import { IconButton } from '@/components/ui/Button';
 import type { Rect } from '../canvas/resize';
 import { barSpot, type BarSlot } from './barLayout';
 
 const LABEL: Record<Exclude<BarSlot, 'divider' | 'lock'>, string> = {
+  rename: 'Rename the board',
   'align-left': 'Align left edges',
   'align-centre-x': 'Align centres across',
   'align-right': 'Align right edges',
@@ -25,6 +26,7 @@ const LABEL: Record<Exclude<BarSlot, 'divider' | 'lock'>, string> = {
 };
 
 const ICON: Record<Exclude<BarSlot, 'divider' | 'lock'>, LucideIcon> = {
+  rename: Pencil,
   'align-left': AlignStartVertical,
   'align-centre-x': AlignCenterVertical,
   'align-right': AlignEndVertical,
@@ -41,13 +43,13 @@ const ICON: Record<Exclude<BarSlot, 'divider' | 'lock'>, LucideIcon> = {
   delete: Trash2,
 };
 
-const SHORTCUT: Partial<Record<BarSlot, string>> = { group: '⌘G', ungroup: '⇧⌘G', forward: '⌘]', back: '⌘[', duplicate: '⌘D', delete: 'Delete' };
+const SHORTCUT: Partial<Record<BarSlot, string>> = { rename: 'Enter', group: '⌘G', ungroup: '⇧⌘G', forward: '⌘]', back: '⌘[', duplicate: '⌘D', delete: 'Delete' };
 
 /**
  * The floating bar over the selection: above it or below it, whichever covers nothing else, and never past the window's edges.
  * It is not part of the layout, so showing it never moves a board. Its own pointer presses never reach the canvas.
  */
-export function SelectionBar({ anchor, room, others, slots, lockedAll, away, onRun }: { anchor: Rect | null; room: { w: number; h: number }; others: Rect[]; slots: BarSlot[]; lockedAll: boolean; away: boolean; onRun: (slot: BarSlot) => void }) {
+export function SelectionBar({ anchor, room, others, slots, lockedAll, away, onRun, rename }: { anchor: Rect | null; room: { w: number; h: number }; others: Rect[]; slots: BarSlot[]; lockedAll: boolean; away: boolean; onRun: (slot: BarSlot) => void; rename?: { value: string; onCommit: (name: string) => void; onCancel: () => void } }) {
   const ref = useRef<HTMLDivElement>(null);
   const [own, setOwn] = useState({ w: 0, h: 0 });
   // The bar is measured again when its buttons change; it is set only when its size really changed, so this cannot loop.
@@ -58,7 +60,7 @@ export function SelectionBar({ anchor, room, others, slots, lockedAll, away, onR
     const r = el.getBoundingClientRect();
     if (r.width !== own.w || r.height !== own.h) setOwn({ w: r.width, h: r.height });
   }, [shape, own.w, own.h]);
-  if (!anchor || !slots.length) return null;
+  if (!anchor || (!slots.length && !rename)) return null;
   const at = barSpot(anchor, own, room, others);
   return (
     <div
@@ -70,7 +72,21 @@ export function SelectionBar({ anchor, room, others, slots, lockedAll, away, onR
       className={`absolute z-30 items-center gap-0.5 rounded-md border border-ink-800 bg-ink-900 p-1 shadow-lg ${away ? 'hidden md:flex' : 'flex'}`}
       style={{ left: at.left, top: at.top, visibility: own.w ? 'visible' : 'hidden' }}
     >
-      {slots.map((slot, i) => {
+      {rename ? (
+        <input
+          aria-label="Board name"
+          autoFocus
+          defaultValue={rename.value}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === 'Enter') rename.onCommit(e.currentTarget.value);
+            if (e.key === 'Escape') rename.onCancel();
+          }}
+          onBlur={() => rename.onCancel()}
+          className="h-8 w-56 rounded-md border border-ink-700 bg-ink-950 px-2 text-sm text-ink-100 outline-none focus:border-accent"
+        />
+      ) : null}
+      {rename ? null : slots.map((slot, i) => {
         if (slot === 'divider') return <span key={`div-${i}`} aria-hidden className="mx-1 h-5 w-px bg-ink-800" />;
         const label = slot === 'lock' ? (lockedAll ? 'Unlock' : 'Lock') : LABEL[slot];
         const Icon = slot === 'lock' ? (lockedAll ? Unlock : Lock) : ICON[slot];

@@ -662,6 +662,36 @@ await page.keyboard.press('Control+z');
 await page.waitForTimeout(3000);
 check('insert: one Undo takes back the last insert', (await insRoot()).children.length === 2);
 
+// Boards: add one to the right, jump between boards with Option and the arrows, rename one with Enter.
+const boardsId = await page.evaluate(async () => {
+  const made = await (await fetch('/api/codesign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'screen', title: 'E2E boards' }) })).json();
+  return made.design.id;
+});
+const boardsDesign = () => page.evaluate(async (d) => (await (await fetch(`/api/codesign/${d}`)).json()).design, boardsId);
+await page.goto(`${base}/codesign/${boardsId}`, { waitUntil: 'domcontentloaded', timeout: 300000 });
+await page.waitForSelector('[data-board]', { timeout: 300000 });
+await page.waitForTimeout(1500);
+await page.getByLabel('Add a board').click();
+await page.waitForTimeout(3000);
+{
+  const d = await boardsDesign();
+  const [first, second] = d.boards;
+  check('boards: Add a board puts a second board to the right of the first, the same size', d.boards.length === 2 && second.x >= first.x + first.w && second.w === first.w && second.h === first.h, `${second?.name} at ${second?.x}`);
+}
+const pressed = async (name) => (await page.getByRole('button', { name: `Board ${name}` }).getAttribute('aria-pressed')) === 'true';
+await page.keyboard.press('Alt+ArrowLeft');
+await page.waitForTimeout(600);
+check('boards: Option+Left selects the board before', (await pressed('Screen 1')) && !(await pressed('Screen 2')));
+await page.keyboard.press('Alt+ArrowRight');
+await page.waitForTimeout(600);
+check('boards: Option+Right selects the next board', await pressed('Screen 2'));
+await page.keyboard.press('Enter');
+await page.getByLabel('Board name').waitFor({ timeout: 30000 });
+await page.getByLabel('Board name').fill('Checkout');
+await page.keyboard.press('Enter');
+await page.waitForTimeout(3000);
+check('boards: Enter opens the name, and Enter saves the new name', (await boardsDesign()).boards[1]?.name === 'Checkout');
+
 // Pictures at three widths, both themes.
 for (const [w, h] of [[1440, 900], [1024, 768], [390, 844]]) {
   for (const scheme of ['light', 'dark']) {

@@ -10,7 +10,7 @@ export type BarSlot =
   | 'distribute-x' | 'distribute-y'
   | 'group' | 'ungroup'
   | 'forward' | 'back'
-  | 'duplicate' | 'lock' | 'delete'
+  | 'rename' | 'duplicate' | 'lock' | 'delete'
   | 'divider';
 
 export interface BarState {
@@ -34,7 +34,7 @@ export function barSlots(s: BarState): BarSlot[] {
   const arrange: BarSlot[] = movable >= 2 ? [...ALIGN, ...spacing] : [];
   const grouping: BarSlot[] = s.kind === 'elements' ? [...(s.canGroup ? ['group' as const] : []), ...(s.canUngroup ? ['ungroup' as const] : [])] : [];
   const order: BarSlot[] = s.kind === 'elements' && s.count >= 1 ? ['forward', 'back'] : [];
-  const edit: BarSlot[] = ['duplicate', 'lock', 'delete'];
+  const edit: BarSlot[] = [...(s.kind === 'boards' && s.count === 1 ? ['rename' as const] : []), 'duplicate', 'lock', 'delete'];
   const sections = [arrange, grouping, order, edit].filter((part) => part.length > 0);
   return sections.flatMap((part, i) => (i === 0 ? part : (['divider', ...part] as BarSlot[])));
 }

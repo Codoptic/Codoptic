@@ -68,3 +68,11 @@ export function insertFor(e: KeyInput): InsertKind | null {
   if (k === 'l') return 'line';
   return null;
 }
+
+/** Option with an arrow jumps to another board: right and down go on to the next, left and up go back to the previous. */
+export function boardJumpFor(e: KeyInput): 'next' | 'prev' | null {
+  if (e.inField || !e.altKey || e.metaKey || e.ctrlKey) return null;
+  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') return 'next';
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') return 'prev';
+  return null;
+}
