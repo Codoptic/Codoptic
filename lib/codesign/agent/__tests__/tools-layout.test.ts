@@ -101,12 +101,12 @@ describe('plan_design checks the plan, then hands the boards to the builder', ()
     ],
   };
 
-  it('does not build a plan with a bad layout, and says which board', async () => {
+  it('builds a plan with an unknown layout replaced by the nearest one, and says which board', async () => {
     const { port: p, plans } = port(emptyDesign());
     const out = await runTool('plan_design', { ...plan, boards: [{ ...plan.boards[0], layout: 'nope' }, plan.boards[1]] }, p);
-    expect(out.isError).toBe(true);
-    expect(out.text).toMatch(/Board 1 has the layout "nope"/);
-    expect(plans).toHaveLength(0);
+    expect(out.isError).toBeFalsy();
+    expect(out.text).toMatch(/Board 1: nope is not in the library, so .* is used/);
+    expect(plans).toHaveLength(1);
   });
 
   it('builds a checked plan and returns the builder summary', async () => {
