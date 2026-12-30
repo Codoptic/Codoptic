@@ -942,7 +942,8 @@ export function AgentPanel({
 
   // Clear the composer straight away (feels instant) but put the draft back if the server refuses
   // the steer, so a failed send never silently loses what the user typed.
-  const sendSteer = (value: string, mentions: SelectedMention[], mode: 'queue' | 'steer' = 'queue') => {
+  // onSent runs only once the run has taken the message, so points in the box are cleared only when they were sent.
+  const sendSteer = (value: string, mentions: SelectedMention[], mode: 'queue' | 'steer' = 'queue', onSent?: () => void) => {
     if (!onSteer) return;
     setSteerError(null);
     setSteerWaiting(false);
@@ -951,6 +952,7 @@ export function AgentPanel({
     void Promise.resolve(onSteer(value, mode))
       .then((outcome) => {
         if (outcome && !outcome.ok) throw new Error(outcome.error || 'The run did not accept the message.');
+        onSent?.();
         if (outcome?.waitingForApproval) setSteerWaiting(true);
       })
       .catch((err) => {
@@ -1214,8 +1216,7 @@ export function AgentPanel({
       // A steer carries words only: points with a picture wait in the box for the next message.
       const steer = pointing.steerText(withLineNotes(value));
       if (!steer.trim()) return;
-      sendSteer(steer, mentions, now ? 'steer' : 'queue');
-      pointing.clearSteered();
+      sendSteer(steer, mentions, now ? 'steer' : 'queue', pointing.clearSteered);
       return;
     }
     if (isRunning) return;
@@ -1786,7 +1787,7 @@ export function AgentPanel({
               {voice.state === 'idle' && <IconButton icon={Mic} label="Speak instead of typing" tip="Speak. The recording goes to a speech service." shortcut="⌥V" onClick={voice.start} />}
               {isRunning && <IconButton icon={Square} label="Stop the agent run" tip="Stop" tone="stop" className="mr-3" onClick={askStop} />}
               {voice.state !== 'idle' ? null : isRunning && onSteer && prompt.trim() ? (
-                <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" label="Send now, without waiting for the agent's current step" tip={pointing.waitingPictures ? 'Send now. Points with a picture go with your next message' : 'Send now'} shortcut="⌘↵" onClick={() => { sendSteer(pointing.steerText(withLineNotes(prompt.trim())), promptMentions, 'steer'); pointing.clearSteered(); }} />
+                <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" label="Send now, without waiting for the agent's current step" tip={pointing.waitingPictures ? 'Send now. Points with a picture go with your next message' : 'Send now'} shortcut="⌘↵" onClick={() => sendSteer(pointing.steerText(withLineNotes(prompt.trim())), promptMentions, 'steer', pointing.clearSteered)} />
               ) : isRunning ? null : (
                 <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" type="submit" label="Send" shortcut="↵" disabled={!prompt.trim() && !pointing.items.length} />
               )}
