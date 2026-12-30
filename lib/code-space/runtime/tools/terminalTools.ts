@@ -907,12 +907,12 @@ export async function terminalStart(
       isError: true,
     };
   }
-  const session = createPtySession(
-    cwd,
-    Number(call.input.cols) || 100,
-    Number(call.input.rows) || 30,
-    ctx.runId,
-  );
+  let session: ReturnType<typeof createPtySession>;
+  try {
+    session = createPtySession(cwd, Number(call.input.cols) || 100, Number(call.input.rows) || 30, ctx.runId);
+  } catch (error) {
+    return { content: error instanceof Error ? error.message : 'No terminal could be started.', isError: true, recoverable: true };
+  }
   await ctx.emitRuntime('terminal.started', {
     sessionId: session.id,
     cwd,
