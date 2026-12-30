@@ -6,7 +6,7 @@ import { Button, Dialog, ErrorLine, Segmented, Switch } from '@/components/ui';
 import { field } from '@/components/ui/Field';
 import { stageAsk, type AskTarget } from '@/lib/plugins/draft';
 import { type ConnectedApp, type Permission, type PluginAction, type PluginAnswer } from '@/lib/plugins/types';
-import { choicesFor, PERMISSION_WORDS, searchApps, STATE_TONES, STATE_WORDS, toolGroups } from '@/lib/plugins/view';
+import { choicesFor, PERMISSION_WORDS, searchApps, STATE_TONES, STATE_WORDS, toolGroups, toolWords } from '@/lib/plugins/view';
 import { openSignInTab, pointTab } from './openTab';
 
 type Run = (key: string, action: PluginAction) => Promise<PluginAnswer | null>;
@@ -63,11 +63,6 @@ export function PluginDetail({ app, run, onClose }: { app: ConnectedApp; run: Ru
   return (
     <Dialog title={app.name} description={app.catalogue?.purpose ?? 'An app you added by address or command.'} onClose={onClose} width={640}>
       <div className="flex flex-col gap-6">
-        <section aria-label="Address" className="flex flex-col gap-1">
-          <span className="text-[13px] font-medium text-ink-300">Address</span>
-          <code className="break-all font-mono text-[13px] text-ink-200">{app.where}</code>
-        </section>
-
         <section aria-label="State" className="flex flex-col gap-2">
           <p className={`flex items-center gap-2 font-medium ${STATE_TONES[app.state]}`}>
             <span aria-hidden className="inline-block h-2 w-2 rounded-full bg-current" />
@@ -105,7 +100,8 @@ export function PluginDetail({ app, run, onClose }: { app: ConnectedApp; run: Ru
           <Switch label="Tic" checked={app.agents.tic} onChange={(on) => change(`agent:${app.id}:tic`, { do: 'agent', id: app.id, agent: 'tic', on })} />
         </section>
 
-        <section aria-label="Defaults" className="flex flex-col gap-3">
+        <section aria-label="Reading and Changes" className="flex flex-col gap-3">
+          <h3 className="text-[13px] font-medium text-ink-300">Reading and Changes</h3>
           <div className="flex flex-col gap-1.5">
             <span className="text-[13px] font-medium text-ink-300">Reading</span>
             <Segmented label="Reading" value={app.defaults.read} options={READING} onChange={(read) => change('defaults', { do: 'defaults', id: app.id, defaults: { read, write: app.defaults.write } })} />
@@ -113,6 +109,7 @@ export function PluginDetail({ app, run, onClose }: { app: ConnectedApp; run: Ru
           <div className="flex flex-col gap-1.5">
             <span className="text-[13px] font-medium text-ink-300">Changes</span>
             <Segmented label="Changes" value={app.defaults.write} options={CHANGES} onChange={(write) => change('defaults', { do: 'defaults', id: app.id, defaults: { read: app.defaults.read, write } })} />
+            {app.defaults.write === 'allow' && <p className="text-[13px] leading-5 text-ink-400">Still asks: deleting, spending, and any change while the chat holds private or outside words.</p>}
           </div>
         </section>
 
@@ -131,7 +128,11 @@ export function PluginDetail({ app, run, onClose }: { app: ConnectedApp; run: Ru
               {group.tools.map((tool) => (
                 <div key={tool.name} className="flex flex-wrap items-center gap-2 border-b border-ink-800 py-2">
                   <div className="min-w-0 flex-1">
-                    <p className="break-all font-mono text-[13px] text-ink-100">{tool.name}</p>
+                    <p title={tool.name} className="break-words text-[13px] text-ink-100">{toolWords(tool.name)}</p>
+                    <details className="group">
+                      <summary className="cursor-pointer list-none truncate text-[13px] text-ink-400 group-open:whitespace-normal">{tool.description}</summary>
+                      <p className="pt-1 text-[13px] leading-5 text-ink-300">{tool.description}</p>
+                    </details>
                     {tool.alwaysAsks && <p className="text-[13px] text-warn">Always asks</p>}
                   </div>
                   <Segmented
@@ -165,6 +166,24 @@ export function PluginDetail({ app, run, onClose }: { app: ConnectedApp; run: Ru
               </Button>
             </div>
           )}
+        </section>
+
+        <section aria-label="Advanced" className="border-t border-ink-700 pt-4">
+          <details>
+            <summary className="cursor-pointer text-[13px] font-medium text-ink-300">Advanced</summary>
+          <div className="flex flex-col gap-3 pt-3">
+            <div className="flex flex-col gap-1">
+              <span className="text-[13px] font-medium text-ink-300">Address</span>
+              <code className="break-all font-mono text-[13px] text-ink-200">{app.where}</code>
+            </div>
+            {app.catalogue?.docs && (
+              <a href={app.catalogue.docs} target="_blank" rel="noopener noreferrer" className="w-fit text-accent underline underline-offset-2">
+                {app.name}&apos;s own page
+              </a>
+            )}
+            <p className="text-[13px] text-ink-400">{app.catalogue ? 'From the Codoptic list.' : 'Added by address or command.'}</p>
+          </div>
+          </details>
         </section>
       </div>
     </Dialog>

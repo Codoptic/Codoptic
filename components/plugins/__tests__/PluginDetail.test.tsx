@@ -91,3 +91,47 @@ describe('PluginDetail', () => {
     expect(links).toEqual(expect.arrayContaining(['Ask in Tic', 'Ask in Code']));
   });
 });
+
+describe('PluginDetail: order and words', () => {
+  const sections = () => Array.from(document.querySelectorAll<HTMLElement>('dialog section[aria-label]')).map((section) => section.getAttribute('aria-label'));
+  const advancedPart = () => Array.from(document.querySelectorAll<HTMLDetailsElement>('details')).find((d) => d.querySelector('summary')?.textContent === 'Advanced');
+
+  it('shows the state first and the address last, in a closed Advanced part', async () => {
+    await render(neon(), vi.fn(async () => null));
+    expect(sections()).toEqual(['State', 'Try asking', 'Who may use it', 'Reading and Changes', 'Tools', 'Turn off, sign out or remove', 'Advanced']);
+    const advanced = advancedPart();
+    expect(advanced?.querySelector('summary')?.textContent).toBe('Advanced');
+    expect(advanced?.open).toBe(false);
+    expect(advanced?.textContent).toContain('https://mcp.neon.tech/mcp');
+  });
+
+  it('says an app added by address in the Advanced part', async () => {
+    await render(neon({ catalogue: null, where: 'https://mcp.sentry.dev/mcp' }), vi.fn(async () => null));
+    expect(advancedPart()?.textContent).toContain('Added by address or command');
+  });
+
+  it('shows a tool name as words, with the exact name in its tooltip', async () => {
+    await render(neon(), vi.fn(async () => null));
+    const name = document.querySelector<HTMLElement>('[title="run_sql"]');
+    expect(name?.textContent).toBe('run sql');
+  });
+
+  it('clips a tool description to one line that can be opened', async () => {
+    await render(neon(), vi.fn(async () => null));
+    const line = Array.from(document.querySelectorAll<HTMLDetailsElement>('details')).find((d) => d.querySelector('summary')?.textContent === 'Does run_sql');
+    expect(line?.open).toBe(false);
+    await act(async () => line?.querySelector('summary')?.click());
+    expect(line?.open).toBe(true);
+    expect(line?.textContent).toContain('Does run_sql');
+  });
+
+  it('says what still asks under Changes when they are By itself', async () => {
+    await render(neon({ defaults: { read: 'allow', write: 'allow' } }), vi.fn(async () => null));
+    expect(document.body.textContent).toContain('Still asks: deleting, spending, and any change while the chat holds private or outside words.');
+  });
+
+  it('does not say what still asks when Changes asks first', async () => {
+    await render(neon(), vi.fn(async () => null));
+    expect(document.body.textContent).not.toContain('Still asks');
+  });
+});
