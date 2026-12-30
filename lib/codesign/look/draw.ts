@@ -48,6 +48,11 @@ export async function drawBoard(design: Design, boardId: string, options: DrawOp
     try {
       const html = previewDocument(design, boardId, { assets: options.assets });
       await page.setContent(html, { waitUntil: 'load' });
+      // Fonts and pictures load after the page does; measuring before they arrive gives the wrong widths and grey boxes.
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await Promise.all(Array.from(document.images).map((img) => (img.complete ? null : new Promise((done) => { img.onload = img.onerror = done; }))));
+      });
       const measured = (await page.evaluate(MEASURE_IN_PAGE)) as BoardBoxes['boxes'];
       const boxes: BoardBoxes = { board: boardId, revision: design.revision, boxes: measured };
       const height = await page.evaluate(() => Math.ceil(document.querySelector('main')?.getBoundingClientRect().height ?? 0));
