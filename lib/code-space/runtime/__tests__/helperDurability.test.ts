@@ -57,10 +57,11 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const runner of runners) runner.dispose();
   if (kept === undefined) delete process.env.CODOPTIC_STATE_DIR; else process.env.CODOPTIC_STATE_DIR = kept;
-  await rm(dir, { recursive: true, force: true });
+  // A background save may still be writing its last copy: retry the removal rather than fail the test.
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
-function runner(runId = 'run-d', options: { loadEvents?: boolean } = {}): SubagentRunner {
+function runner(runId = 'run-d', options: { loadEvents?: boolean; resuming?: boolean } = {}): SubagentRunner {
   const ctx = {
     root: dir, runId, projectId: 'p', sessionId: 'durable', autonomy: 'auto_safe_tools',
     emit: () => {}, emitRuntime: async (type: string, payload: unknown) => {
@@ -68,7 +69,7 @@ function runner(runId = 'run-d', options: { loadEvents?: boolean } = {}): Subage
     }, ledger: new Map<string, LedgerEntry>(), proposedFiles: new Set(), proposedLedger: new Map(), editFailures: new Map(),
     readFiles: alreadyRead(), artifacts: new Map(), checkpoints: [], registry: createDefaultToolRegistry(), permission: new PermissionManager(), terminal: new TerminalRunner(),
   } as unknown as CodeAgentContext;
-  const made = new SubagentRunner(ctx, SESSION, 'demo', options.loadEvents ? { loadEvents: async () => [...events] } : {});
+  const made = new SubagentRunner(ctx, SESSION, 'demo', { ...(options.loadEvents ? { loadEvents: async () => [...events] } : {}), resuming: options.resuming });
   runners.push(made);
   return made;
 }
@@ -181,7 +182,7 @@ describe('checkpoint and resume', () => {
       const text = JSON.stringify(messages);
       return finish(text.includes('no recorded result') && text.includes('edit_file a.ts') ? 'checked a.ts first' : 'repeated blindly');
     });
-    const restarted = runner('run-new');
+    const restarted = runner('run-new', { resuming: true });
     await settle(150);
     expect(mocked).toHaveBeenCalled();
     expect(restarted.views().find((v) => v.id === 'h1')?.state).toBe('done');
@@ -196,9 +197,9 @@ describe('checkpoint and resume', () => {
     persistRetainedHelper('session:durable', {
       id: 'h1', runId: 'run-old', role: 'implementer', owner: 'main', readOnly: false, ownedFiles: ['a.ts'], toolNames: ['edit_file'],
       root: dir, autonomy: 'auto_safe_tools', model: 'test', readFiles: [], readHashes: [], thread: [{ role: 'assistant', content: 'Half way through a.ts.' }],
-      status: 'running', task: 'change a', turns: 1, isolation: { path: path.join(dir, 'wt-h1') },
+      status: 'running', task: 'change a', turns: 1, isolation: { id: 'helper-wt', path: path.join(dir, 'wt-h1') },
     });
-    const restarted = runner('run-new');
+    const restarted = runner('run-new', { resuming: true });
     await settle(100);
     expect(mocked).not.toHaveBeenCalled();
     const notes = restarted.takeNotes();

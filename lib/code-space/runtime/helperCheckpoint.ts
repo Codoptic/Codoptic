@@ -22,8 +22,8 @@ export function isHelperActive(home: string, id: string): boolean {
 export interface Checkpoint {
   /** Asks for a save and returns at once. */
   request(): void;
-  /** The helper has ended. No checkpoint lands after this, so its final record is the last word. */
-  close(): void;
+  /** The helper has ended. No checkpoint lands after this, and it resolves once a save already under way has finished. */
+  close(): Promise<void>;
 }
 
 export function startCheckpoint(home: string, id: string, build: () => SavedRetainedHelper): Checkpoint {
@@ -38,6 +38,7 @@ export function startCheckpoint(home: string, id: string, build: () => SavedReta
     const temp = `${file}.${process.pid}.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}.tmp`;
     try {
       const text = JSON.stringify({ ...build(), status: 'running' });
+      if (closed) return;
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(temp, text);
       // Checked again, and renamed without an await in between: a final record written meanwhile is never overwritten.
@@ -58,6 +59,7 @@ export function startCheckpoint(home: string, id: string, build: () => SavedReta
     close: () => {
       closed = true;
       active.delete(key);
+      return save.settled();
     },
   };
 }

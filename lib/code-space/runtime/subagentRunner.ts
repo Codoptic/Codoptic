@@ -2,6 +2,8 @@ import { beginHelperWork, noteHelperDraft } from './helperWork';
 import { helperEffort } from './runEffort';
 import { helperHome, loadRetainedHelpers, persistRetainedHelper, removeRetainedHelper, type SavedRetainedHelper } from './helperRetain';
 import { isHelperActive, lastWords, resumeNote, startCheckpoint, turnsOf, unresolvedCalls } from './helperCheckpoint';
+import { STALL_AFTER_MS, isStalled, newActivity, trackActivity, type HelperActivity } from './helperStall';
+import { folderChangesNote, folderProblem, startCommitOf, type HelperFolder } from './helperFolder';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { SlotWaitStopped, WriterSlots } from './writerSchedule';
@@ -189,6 +191,8 @@ const HELPER_TOOLS = ['tell_main', 'todo_claim', 'todo_update', 'loop_journal', 
 /** A helper with no step for this long is shown as quiet, and the main agent is told once. Nothing is stopped by it. */
 export const QUIET_AFTER_MS = 5 * 60_000;
 const NOTE_MAX_CHARS = 1_000;
+/** Said to a helper that went silent and is tried again. */
+const SILENT_NOTE = 'Your last attempt went silent: no model output and nothing running for a while, so it was ended. Carry on from your last saved step, and do not repeat a tool call that already has a result.';
 
 function resolveRoleTools(role: SubagentRole, readOnly: boolean, allowedTools?: string[], disallowedTools?: string[], ownsFiles = false): ToolSpec[] {
   const readSpecs = CODE_MODE_TOOL_SPECS.filter((spec) => isReadOnlyTool(spec.name) && !MAIN_ONLY_TOOLS.has(spec.name));
@@ -364,6 +368,10 @@ interface RetainedHelper {
   busy: boolean;
   /** The subtask it is on (the latest it was given), kept with its conversation. */
   task?: string;
+  /** Its own folder, when it works in one (an isolated helper). */
+  isolation?: HelperFolder;
+  /** What its next attempt is told first, when it was adopted from a restart. */
+  carryNote?: string;
 }
 
 interface HelperRunOptions {
@@ -372,7 +380,7 @@ interface HelperRunOptions {
   system?: string;
   reference?: string;
   continued: boolean;
-  isolation?: { id: string; path: string } | null;
+  isolation?: HelperFolder | null;
   signal?: AbortSignal;
   /** For a continued helper: what changed on disk among the files it read, said before its new task. */
   changedNote?: string;
@@ -380,6 +388,8 @@ interface HelperRunOptions {
   timeoutMs?: number;
   /** True once a foreground helper's time limit has ended it. */
   timedOut?: () => boolean;
+  /** A helper silent with nothing running: ended on the first silence (retry), reported on the second. */
+  stall?: { silent: () => boolean; retry: boolean };
 }
 
 /** A time limit as the person reads it: whole seconds, or one decimal under ten seconds, so 400 ms is not "0 s". */
@@ -479,8 +489,10 @@ export class SubagentRunner implements HelperControls {
     private readonly parentCtx: CodeAgentContext,
     private readonly session: ProviderSession,
     private readonly projectName: string,
-    private readonly options: { loadEvents?: (runId: string) => Promise<Array<{ type: string; payload: unknown; createdAt?: number }>> } = {},
+    private readonly options: { loadEvents?: (runId: string) => Promise<Array<{ type: string; payload: unknown; createdAt?: number }>>; resuming?: boolean; stallAfterMs?: number } = {},
   ) {
+    this.resuming = options.resuming === true;
+    this.stallAfterMs = options.stallAfterMs ?? STALL_AFTER_MS;
     parentCtx.helpers ??= this;
     parentCtx.heldByHelper ??= (file) => this.heldBy(file);
     parentCtx.takeHelperNotes ??= () => this.takeNotes();
@@ -501,7 +513,7 @@ export class SubagentRunner implements HelperControls {
       const number = /^h(\d+)$/.exec(saved.id)?.[1];
       if (number) this.helperSeq = Math.max(this.helperSeq, Number(number));
       // Another folder than the one this message works in, such as a copy since merged: its reads would not be of these files.
-      if (earlier && saved.root !== this.parentCtx.root) continue;
+      if (earlier && !saved.isolation && saved.root !== this.parentCtx.root) continue;
       // Saved while it was still working: the process ended first. Carried on (or reported) by resumeInterrupted, not kept as finished.
       if (saved.status === 'running') {
         this.interrupted.push(saved);
@@ -558,6 +570,12 @@ export class SubagentRunner implements HelperControls {
   private disposed = false;
   /** Helpers saved while running by an earlier process: carried on or reported once the earlier events are read. */
   private readonly interrupted: SavedRetainedHelper[] = [];
+  /** Whether this run is being resumed: only then are cut-off helpers carried on by themselves. */
+  private readonly resuming: boolean;
+  /** How long a helper may stay silent (no output, nothing running) before it is ended. */
+  private readonly stallAfterMs: number;
+  /** The activity of each helper now running, for the silence check. */
+  private readonly activity = new Map<string, HelperActivity>();
 
   /** Merges a helper's contributions into the parent context for supervisor reconciliation. */
   private mergeChild(childCtx: CodeAgentContext): void {
@@ -1060,7 +1078,7 @@ export class SubagentRunner implements HelperControls {
   }
 
   /** What a helper's saved copy holds, for a checkpoint, the final record, or an error. */
-  private savedForm(helper: RetainedHelper, thread: ChatMessage[], isolation?: { path: string }): SavedRetainedHelper {
+  private savedForm(helper: RetainedHelper, thread: ChatMessage[], isolation?: HelperFolder): SavedRetainedHelper {
     return {
       id: helper.id,
       runId: this.parentCtx.runId,
@@ -1084,67 +1102,104 @@ export class SubagentRunner implements HelperControls {
     };
   }
 
+  /** A cut-off helper as this run can take it on: its conversation, and its folder if it had one. */
+  private adopt(saved: SavedRetainedHelper): { helper: RetainedHelper; carryNote: string } | { problem: string } {
+    const role = parseSubagentRole(saved.role);
+    if (!role) return { problem: 'its role is no longer known' };
+    if (!saved.thread.length) return { problem: 'no conversation was saved for it' };
+    const folder = saved.isolation;
+    const problem = folder ? folderProblem(this.parentCtx.root, folder) : undefined;
+    if (problem) return { problem };
+    const helper: RetainedHelper = {
+      id: saved.id,
+      role,
+      owner: saved.owner,
+      readOnly: saved.readOnly,
+      ownedFiles: saved.ownedFiles,
+      tools: resolveRoleTools(role, saved.readOnly, saved.toolNames, undefined, Boolean(saved.ownedFiles?.length)),
+      root: saved.root,
+      ownership: saved.ownership,
+      autonomy: minAutonomy(this.parentCtx.autonomy, saved.autonomy),
+      writeAllowlist: saved.writeAllowlist,
+      verdictEvidence: saved.verdictEvidence,
+      model: saved.model,
+      readFiles: new Set(saved.readFiles),
+      readHashes: new Map(saved.readHashes),
+      thread: saved.thread,
+      size: 0,
+      busy: false,
+      task: saved.task,
+      isolation: folder,
+    };
+    const carryNote = [resumeNote(unresolvedCalls(saved.thread)), folder ? folderChangesNote(folder) : ''].filter(Boolean).join('\n\n');
+    return { helper, carryNote };
+  }
+
+  /** Records a helper that cannot be carried on: cut off, with its last words and where its work is. */
+  private reportCutOff(saved: SavedRetainedHelper, reason: string): TrackedHelper {
+    const previous = this.tracked.get(saved.id);
+    const record = this.track(saved.id, { role: saved.role, task: saved.task ?? '', files: saved.ownedFiles?.length ? saved.ownedFiles : undefined });
+    if (previous) record.notes.push(...previous.notes);
+    record.state = 'cut_off';
+    record.endedAt = Date.now();
+    record.markFinished();
+    const words = lastWords(saved.thread);
+    const where = saved.isolation ? ` Its work is in its own folder, ${saved.isolation.path}, and is not on a branch yet.` : '';
+    const note: HelperNote = { kind: 'blocker', text: `${saved.id} (${saved.role}) ${reason}.${where}${words ? ` Its last words: "${words}".` : ''} Check its files, or start a new helper with the rest of the task.`, at: Date.now() };
+    record.notes.push(note);
+    record.undelivered.push(note);
+    return record;
+  }
+
   /**
-   * Carries on the helpers a restart or crash cut off, from their last saved turn, and tells the lead in one line. A helper that
-   * cannot be carried on (its own folder, or no saved conversation) is reported with its last words and where its work is.
+   * A run that is not being resumed does not start cut-off helpers: the lead is told which were cut off, and continues one if it
+   * chooses (spawn_subagent with continue). Nothing writes until then.
+   */
+  private holdInterrupted(home: string): void {
+    const waiting = this.interrupted.filter((saved) => !this.live(saved.id) && !isHelperActive(home, saved.id));
+    if (!waiting.length) return;
+    const items = waiting.map((saved) => `${saved.id} (${saved.role}, turn ${saved.turns ?? turnsOf(saved.thread)}${saved.isolation ? `, folder ${saved.isolation.path}` : ''})`);
+    const first = waiting[0]!;
+    const record = this.tracked.get(first.id) ?? this.reportCutOff(first, 'was cut off by a restart');
+    const note: HelperNote = { kind: 'blocker', text: `Cut off by a restart and not carried on: ${items.join('; ')}. Continue one with spawn_subagent {continue: "${first.id}", task}, or leave it.`, at: Date.now() };
+    record.notes.push(note);
+    record.undelivered.push(note);
+  }
+
+  /**
+   * Carries on the helpers a restart or crash cut off, from their last saved turn, when this run is being resumed, and tells the lead
+   * in one line. A helper that cannot be carried on is reported with its last words and where its work is.
    */
   private async resumeInterrupted(): Promise<void> {
     if (this.disposed || !this.interrupted.length) return;
     const home = helperHome(this.parentCtx.runId, this.parentCtx.sessionId);
+    if (!this.resuming) {
+      this.holdInterrupted(home);
+      return;
+    }
     const resumed: Array<{ id: string; role: string; turns: number }> = [];
     const stuck: string[] = [];
     for (const saved of this.interrupted.splice(0)) {
       if (this.live(saved.id) || isHelperActive(home, saved.id)) continue;
-      const previous = this.tracked.get(saved.id);
-      const role = parseSubagentRole(saved.role);
-      const files = saved.ownedFiles?.length ? saved.ownedFiles : undefined;
-      if (!role || saved.isolation || !saved.thread.length) {
-        const record = this.track(saved.id, { role: saved.role, task: saved.task ?? '', files });
-        if (previous) record.notes.push(...previous.notes);
-        record.state = 'cut_off';
-        record.endedAt = Date.now();
-        record.markFinished();
-        const words = lastWords(saved.thread);
-        const where = saved.isolation ? ` Its work is in its own folder, ${saved.isolation.path}, and is not on a branch yet.` : '';
-        const changed = previous?.changedFiles?.length ? ` It had changed ${listNames(previous.changedFiles)}.` : '';
-        const note: HelperNote = { kind: 'blocker', text: `${saved.id} (${saved.role}) could not be carried on after the restart.${where}${changed}${words ? ` Its last words: "${words}"` : ''} Check its files, or start a new helper with the rest of the task.`, at: Date.now() };
-        record.notes.push(note);
-        record.undelivered.push(note);
+      const got = this.adopt(saved);
+      if ('problem' in got) {
         stuck.push(saved.id);
+        this.reportCutOff(saved, `could not be carried on after the restart: ${got.problem}`);
         continue;
       }
       // The dead attempt's file claims go first, so the resumed helper takes them back before any other helper.
-      releaseFiles(saved.root, `${saved.runId ?? this.parentCtx.runId}/${saved.id}`);
-      const record = this.track(saved.id, { role: saved.role, task: saved.task ?? '', files });
+      releaseFiles(this.parentCtx.root, `${saved.runId ?? this.parentCtx.runId}/${saved.id}`);
+      const previous = this.tracked.get(saved.id);
+      const record = this.track(saved.id, { role: saved.role, task: saved.task ?? '', files: saved.ownedFiles?.length ? saved.ownedFiles : undefined });
       if (previous) record.notes.push(...previous.notes);
-      const helper: RetainedHelper = {
-        id: saved.id,
-        role,
-        owner: saved.owner,
-        readOnly: saved.readOnly,
-        ownedFiles: saved.ownedFiles,
-        tools: resolveRoleTools(role, saved.readOnly, saved.toolNames, undefined, Boolean(saved.ownedFiles?.length)),
-        root: saved.root,
-        ownership: saved.ownership,
-        autonomy: minAutonomy(this.parentCtx.autonomy, saved.autonomy),
-        writeAllowlist: saved.writeAllowlist,
-        verdictEvidence: saved.verdictEvidence,
-        model: saved.model,
-        readFiles: new Set(saved.readFiles),
-        readHashes: new Map(saved.readHashes),
-        thread: saved.thread,
-        size: 0,
-        busy: true,
-        task: saved.task,
-      };
-      const pending = unresolvedCalls(saved.thread);
-      const changedNote = await changedReadsNote(helper);
+      got.helper.busy = true;
       resumed.push({ id: saved.id, role: saved.role, turns: saved.turns ?? turnsOf(saved.thread) });
-      this.settle(record, this.execute(helper, this.helperContext(helper, record.control.signal), {
+      const changedNote = [got.carryNote, await changedReadsNote(got.helper)].filter(Boolean).join('\n\n');
+      this.settle(record, this.execute(got.helper, this.helperContext(got.helper, record.control.signal), {
         task: `Carry on with the subtask you were given: ${saved.task ?? ''}`,
         continued: true,
-        changedNote: [resumeNote(pending), changedNote].filter(Boolean).join('\n\n'),
-        isolation: null,
+        changedNote,
+        isolation: got.helper.isolation ?? null,
         signal: record.control.signal,
       }));
     }
@@ -1159,6 +1214,16 @@ export class SubagentRunner implements HelperControls {
   /** Checks a continuation and, when it may run, claims the helper. Synchronous on purpose. */
   private claimContinuation(request: SubagentSpawnRequest): RetainedHelper | SubagentResult {
     const id = (request.continueFrom ?? '').trim();
+    const cut = this.interrupted.findIndex((saved) => saved.id === id);
+    if (!this.helpers.has(id) && cut >= 0) {
+      const saved = this.interrupted[cut]!;
+      const got = this.adopt(saved);
+      if ('problem' in got) return { role: saved.role, summary: `Helper ${id} cannot be carried on: ${got.problem}. Start a new helper with the rest of the task.`, success: false, toolCalls: 0 };
+      this.interrupted.splice(cut, 1);
+      releaseFiles(this.parentCtx.root, `${saved.runId ?? this.parentCtx.runId}/${id}`);
+      got.helper.carryNote = got.carryNote;
+      this.helpers.set(id, got.helper);
+    }
     const helper = this.helpers.get(id);
     const refuse = (summary: string): SubagentResult => ({ role: helper?.role ?? 'helper', summary, success: false, toolCalls: 0 });
     if (this.parentCtx.signal?.aborted) return refuse('The run was stopped, so this helper cannot be continued.');
@@ -1218,6 +1283,8 @@ export class SubagentRunner implements HelperControls {
       // A background helper's last step is what the panel shows; its events still go to the run as before.
       emit: (event) => {
         this.noteStep(helper.id, event);
+        const act = this.activity.get(helper.id);
+        if (act) trackActivity(act, { type: event.type, toolCallId: (event as { toolCallId?: string }).toolCallId }, Date.now());
         // Helper chat stays in the helper pane. Forwarding words or tool lines would write the helper into the main conversation.
         if (event.type === 'text_delta') {
           noteHelperDraft(this.parentCtx.runId, helper.id, event.delta, Boolean(event.newMessage));
@@ -1243,7 +1310,11 @@ export class SubagentRunner implements HelperControls {
       helperId: helper.id,
       tellMain: (input) => this.tellMain(helper.id, input),
       todoBoard: this.parentCtx.todoBoard,
-      emitRuntime: this.parentCtx.emitRuntime,
+      emitRuntime: (type, payload) => {
+        const act = this.activity.get(helper.id);
+        if (act) trackActivity(act, { type, toolCallId: (payload as { toolCallId?: string } | null)?.toolCallId }, Date.now());
+        return this.parentCtx.emitRuntime(type, payload);
+      },
       isSubagent: true,
       get mission() { return parent.mission; },
       ledger,
@@ -1311,7 +1382,7 @@ export class SubagentRunner implements HelperControls {
     // An isolated helper works in its own worktree. It is made first, so a repository that cannot make one is said so
     // before any model call is spent.
     const isolated = request.isolation === 'worktree' && !readOnly && !request.root;
-    let isolation: { id: string; path: string } | null = null;
+    let isolation: HelperFolder | null = null;
     if (isolated) {
       const id = `helper-${this.parentCtx.runId.replace(/[^A-Za-z0-9]/g, '').slice(0, 16)}-${this.spawned}-${Date.now().toString(36)}`;
       const made = addWorktree(this.parentCtx.root, id);
@@ -1323,7 +1394,7 @@ export class SubagentRunner implements HelperControls {
           toolCalls: 0,
         };
       }
-      isolation = { id, path: made.path };
+      isolation = { id, path: made.path, startCommit: startCommitOf(made.path) };
     }
     // Root Cause vs Logic (H3): autonomy came from the role alone, so a suggest_only parent could
     // spawn an implementer that wrote to disk. A child never gets more autonomy than its parent.
@@ -1354,6 +1425,7 @@ export class SubagentRunner implements HelperControls {
       thread: [],
       size: 0,
       busy: true,
+      isolation: isolation ?? undefined,
     };
     const system = buildSubagentSystemPrompt(role, this.projectName, readOnly, tools.map((spec) => spec.name), request.brief && request.agentName ? { name: request.agentName, brief: request.brief } : undefined, ownedFiles);
     return this.execute(helper, this.helperContext(helper, signal), { task: request.task, reference: request.reference, system, continued: false, isolation, signal, timeoutMs: request.timeoutMs });
@@ -1365,7 +1437,9 @@ export class SubagentRunner implements HelperControls {
     // The changed-files note is worked out before the helper's context is built, so it reflects the disk at this moment.
     const note = await changedReadsNote(helper);
     helper.task = request.task;
-    return this.execute(helper, this.helperContext(helper, signal), { task: request.task, continued: true, changedNote: note, isolation: null, signal, timeoutMs: request.timeoutMs });
+    const carried = [helper.carryNote, note].filter(Boolean).join('\n\n');
+    helper.carryNote = undefined;
+    return this.execute(helper, this.helperContext(helper, signal), { task: request.task, continued: true, changedNote: carried, isolation: helper.isolation ?? null, signal, timeoutMs: request.timeoutMs });
   }
 
   /**
@@ -1400,12 +1474,52 @@ export class SubagentRunner implements HelperControls {
       signal = signal ? AbortSignal.any([signal, clock.signal]) : clock.signal;
       childCtx.signal = childCtx.signal ? AbortSignal.any([childCtx.signal, clock.signal]) : clock.signal;
     }
+    const activity = newActivity(Date.now());
+    this.activity.set(helper.id, activity);
+    let attempt: HelperRunOptions = { ...opts, signal, timedOut: () => timedOut };
+    let silences = 0;
     try {
-      return await this.runHelper(helper, childCtx, { ...opts, signal, timedOut: () => timedOut });
+      for (;;) {
+        let silent = false;
+        const stall = new AbortController();
+        // A helper with no output and nothing running (no tool, no command, no approval) for the set time is silent. Waiting is not silence.
+        const watch = setInterval(() => {
+          if (!silent && isStalled(activity, Date.now(), this.stallAfterMs)) {
+            silent = true;
+            stall.abort();
+          }
+        }, Math.max(10, Math.min(30_000, Math.floor(this.stallAfterMs / 4))));
+        watch.unref?.();
+        activity.lastAt = Date.now();
+        let outcome: SubagentResult | null;
+        try {
+          outcome = await this.runHelper(helper, childCtx, { ...attempt, signal: signal ? AbortSignal.any([signal, stall.signal]) : stall.signal, stall: { silent: () => silent, retry: silences === 0 } });
+        } finally {
+          clearInterval(watch);
+        }
+        if (outcome) return outcome;
+        // Silent once: ended, and tried again from its last save on another route. Silent again: it is stopped (runHelper reports it).
+        silences += 1;
+        helper.model = this.otherRouteFor(helper);
+        attempt = {
+          task: `Carry on with the subtask you were given: ${helper.task ?? ''}`,
+          continued: true,
+          changedNote: [SILENT_NOTE, resumeNote(unresolvedCalls(helper.thread)), helper.isolation ? folderChangesNote(helper.isolation) : ''].filter(Boolean).join('\n\n'),
+          isolation: attempt.isolation ?? null,
+          signal,
+        };
+      }
     } finally {
       clearTimeout(timer);
+      this.activity.delete(helper.id);
       if (files.length) releaseFiles(this.parentCtx.root, holder);
     }
+  }
+
+  /** The other way to run a helper's model when one has gone silent: the fast model if it had the main one, else the main one. */
+  private otherRouteFor(helper: RetainedHelper): string {
+    const fast = fastModelFor(this.session);
+    return helper.model === fast ? this.session.model : fast ?? helper.model;
   }
 
   /** A helper stopped before its turn came: it did no work, and says so. */
@@ -1413,7 +1527,8 @@ export class SubagentRunner implements HelperControls {
     return { role: helper.role, summary: `It was stopped before it started, so it did no work and changed no files.`, success: false, toolCalls: 0, advisory: helper.readOnly };
   }
 
-  private async runHelper(helper: RetainedHelper, childCtx: CodeAgentContext, opts: HelperRunOptions): Promise<SubagentResult> {
+  /** One attempt. Null when the attempt went silent and is to be tried again: nothing is reported or kept yet. */
+  private async runHelper(helper: RetainedHelper, childCtx: CodeAgentContext, opts: HelperRunOptions): Promise<SubagentResult | null> {
     const { role, readOnly, ownedFiles, tools } = helper;
     const budget = new ToolBudget();
     const loop = new CodeAgentLoop(new ToolExecutor(childCtx.registry, childCtx.permission));
@@ -1452,10 +1567,12 @@ export class SubagentRunner implements HelperControls {
     helper.task = opts.task;
     const home = helperHome(this.parentCtx.runId, this.parentCtx.sessionId);
     // Saved now and after each turn, so a restart can carry the helper on (audit: a helper still working was lost).
-    const checkpoint = startCheckpoint(home, helper.id, () => this.savedForm(helper, loop.exportThread(), opts.isolation ? { path: helper.root } : undefined));
+    const checkpoint = startCheckpoint(home, helper.id, () => this.savedForm(helper, loop.exportThread(), opts.isolation ? { ...opts.isolation, path: helper.root } : undefined));
     checkpoint.request();
     // The child's edits are on disk whether or not its run finishes, so they are merged in a finally (audit F6).
     let result: Awaited<ReturnType<CodeAgentLoop['run']>>;
+    let failure: HelperFailure | undefined;
+    let retrying = false;
     let handoff: ReturnType<typeof handOffWorktree> | null = null;
     try {
       const finalTool = tools.some((spec) => spec.name === CRITIC_VERDICT_SPEC.name)
@@ -1478,25 +1595,28 @@ export class SubagentRunner implements HelperControls {
         : undefined;
       // A helper that changed source is held until a check has passed, the same way the main run is. Read-only helpers never edit, so the gate is a no-op for them.
       result = await loop.run(childCtx, { session, budget, signal, tools, requireCompletionCall: true, spend: this.parentCtx.spendMeter, onTurn: () => checkpoint.request(), ...(finalTool ? { finalTool } : {}), ...(writeBy ? { writeBy } : {}) });
+      retrying = opts.stall?.silent() === true && opts.stall.retry;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      const state: HelperState = seen.signal.aborted ? 'stopped' : 'failed';
-      seen.end(state, message);
-      // Said once, so the event shows how it ended and a restart does not read it as cut off (audit 4).
-      await this.parentCtx.emitRuntime('subagent.completed', { role, success: false, summary: `${state === 'stopped' ? 'Stopped' : 'Failed'}: ${message}`, helperId: helper.id, state }).catch(() => undefined);
-      throw error;
+      // A failure is the helper's result, typed: the caller and the completed event both read it (no thrown error).
+      failure = failureOf(error);
+      result = { completed: false, success: false, summary: `Failed: ${failure.message}`, stopReason: 'provider_end' } as Awaited<ReturnType<CodeAgentLoop['run']>>;
     } finally {
-      checkpoint.close();
-      helper.busy = false;
+      // Waits for a save already under way, so the final copy below is the last word on disk.
+      await checkpoint.close();
+      helper.busy = retrying;
       helper.thread = loop.exportThread();
       // Kept as ended at once. An isolated helper's folder holds its work, so its running copy is removed instead.
-      if (opts.isolation) removeRetainedHelper(home, helper.id);
-      else persistRetainedHelper(home, this.savedForm(helper, helper.thread));
+      if (!retrying) {
+        if (opts.isolation) removeRetainedHelper(home, helper.id);
+        else persistRetainedHelper(home, this.savedForm(helper, helper.thread));
+      }
       // A helper that ends, by finishing or by a stop, gives back the items it claimed, so another helper can take them.
       this.parentCtx.todoBoard?.release(helper.id);
       // An isolated helper's edits are in its own folder, not in the parent's tree, so they are not merged into the
       // parent's ledger. They are saved on a branch, and the folder removed (or kept, if that failed).
-      if (opts.isolation) {
+      if (retrying) {
+        // Not ended yet: its folder and its ledger wait for the attempt that ends.
+      } else if (opts.isolation) {
         try {
           handoff = handOffWorktree(this.parentCtx.root, opts.isolation.id, `codoptic/${opts.isolation.id}`, `Helper ${role}: ${opts.task.split('\n')[0] ?? ''}`);
         } catch (error) {
@@ -1507,7 +1627,9 @@ export class SubagentRunner implements HelperControls {
         this.mergeChild(childCtx);
       }
     }
+    if (retrying) return null;
     const success = result.success !== false;
+    const silentNow = opts.stall?.silent() === true;
     // The whole report: the main agent acts on it. A display cleaner here cut each report to 260 characters.
     let summary = agentMessageText(result.summary) || result.summary;
     // Ended by a stop or its time limit: the report is what it had done, not the aborted run's message.
@@ -1521,6 +1643,10 @@ export class SubagentRunner implements HelperControls {
       const changed = Array.from(childCtx.ledger.keys());
       summary = `${why} ${changed.length ? `Files it changed: ${listNames(changed)}.` : 'It changed no files.'}`;
     }
+    if (silentNow && !record?.stopReason && !byPerson && !timedOut) {
+      const changed = Array.from(childCtx.ledger.keys());
+      summary = `It went silent twice (no model output and nothing running for ${secondsText(this.stallAfterMs)} each time), so it was stopped. Its last words: "${lastWords(loop.exportThread())}". ${changed.length ? `Files it changed: ${listNames(changed)}.` : 'It changed no files.'} What is left: the rest of its subtask, "${opts.task.split('\n')[0] ?? ''}".`;
+    }
     if (opts.isolation) {
       if (handoff?.branch) {
         summary += `\n\nThis helper worked in its own copy of the last commit, without the uncommitted changes in your working tree. Its changes are on branch ${handoff.branch} (${handoff.files.length} file${handoff.files.length === 1 ? '' : 's'}: ${handoff.files.slice(0, 12).join(', ')}${handoff.files.length > 12 ? ', ...' : ''}). Nothing was changed in your working tree. To bring them in: git merge ${handoff.branch}`;
@@ -1531,17 +1657,17 @@ export class SubagentRunner implements HelperControls {
         summary += '\n\nThis helper worked in its own copy and changed no files.';
       }
     }
-    const state: HelperState = record?.stopReason ?? (timedOut ? 'timed_out' : byPerson || this.parentCtx.signal?.aborted ? 'stopped' : success ? 'done' : 'failed');
+    const state: HelperState = record?.stopReason ?? (silentNow ? 'stopped' : timedOut ? 'timed_out' : byPerson || this.parentCtx.signal?.aborted ? 'stopped' : success ? 'done' : 'failed');
     // Every result says what changed, what checks it reports, and what is left, whatever the helper wrote itself.
     const changedHere = opts.isolation ? handoff?.files ?? [] : Array.from(childCtx.ledger.keys());
     // Shown beside the report, not inside it, so the report text stays what the helper wrote.
     const footer = [
       `Changed files: ${changedHere.length ? listNames(changedHere) : 'none'}.`,
-      'Checks: the ones named in its report above. The run keeps no separate record of check results for a helper.',
+      'Checks: none recorded.',
       `Not done: ${state === 'done' ? 'nothing it reported as left out' : `it ${state.replace('_', ' ')}, so the work may be partial`}.`,
     ].join('\n');
     seen.end(state, summary);
-    await this.parentCtx.emitRuntime('subagent.completed', { role, success, summary: sanitizeAgentDisplayText(summary) || summary, helperId: helper.id, state });
+    await this.parentCtx.emitRuntime('subagent.completed', { role, success, summary: sanitizeAgentDisplayText(summary) || summary, helperId: helper.id, state, ...(failure ? { failure } : {}) });
 
     // An isolated helper's folder is gone once its work is on a branch, so only a helper in the run's own tree is kept.
     const continuable = !opts.isolation && this.retain(helper);
@@ -1553,6 +1679,7 @@ export class SubagentRunner implements HelperControls {
       advisory: readOnly,
       verdict: childCtx.recordedVerdict,
       footer,
+      ...(failure ? { failure } : {}),
       ...(handoff?.branch ? { branch: handoff.branch, changedFiles: handoff.files } : {}),
       ...(continuable ? { helperId: helper.id } : {}),
     };

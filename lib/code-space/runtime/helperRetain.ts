@@ -39,7 +39,7 @@ export interface SavedRetainedHelper {
   turns?: number;
   startedAt?: number;
   /** An isolated helper's own folder. Such a helper is not resumed: its folder holds the only copy of its work. */
-  isolation?: { path: string };
+  isolation?: { id: string; path: string; startCommit?: string };
 }
 
 const digest = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 32);

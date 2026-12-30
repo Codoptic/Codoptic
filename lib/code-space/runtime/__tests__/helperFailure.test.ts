@@ -35,7 +35,8 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const runner of runners) runner.dispose();
   if (kept === undefined) delete process.env.CODOPTIC_STATE_DIR; else process.env.CODOPTIC_STATE_DIR = kept;
-  await rm(dir, { recursive: true, force: true });
+  // A background save may still be writing its last copy: retry the removal rather than fail the test.
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 function runner(): SubagentRunner {
