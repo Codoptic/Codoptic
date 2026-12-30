@@ -119,7 +119,8 @@ describe('TokensPanel', () => {
     const picker = li.querySelector<HTMLInputElement>('input[type="color"]')!;
     const value = li.querySelector<HTMLInputElement>('input[aria-label="Value of colour-accent"]')!;
     expect(picker).not.toBeNull();
-    expect(picker.parentElement).toBe(value.parentElement);
+    // The picker and the value box share the row; the value box sits in its own fixed-width wrapper.
+    expect(picker.parentElement).toBe(value.parentElement!.parentElement);
     expect(li.querySelectorAll('span[aria-hidden]').length).toBe(0);
   });
 
@@ -131,5 +132,12 @@ describe('TokensPanel', () => {
     const select = host.querySelector<HTMLSelectElement>('select[aria-label="Replace colour-accent with"]')!;
     expect(select.value).toBe('value:');
     expect(li.textContent).toContain('Undo brings it back');
+  });
+
+  it('keeps each value box at a fixed width inside its row, so the name and Remove stay in view', () => {
+    render(landing());
+    const value = host.querySelector<HTMLInputElement>('input[aria-label="Value of colour-accent"]')!;
+    expect(value.parentElement!.className).toContain('w-28');
+    expect(value.parentElement!.className).toContain('shrink-0');
   });
 });

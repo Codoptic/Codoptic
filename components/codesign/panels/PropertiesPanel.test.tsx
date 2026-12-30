@@ -170,7 +170,7 @@ describe('PropertiesPanel', () => {
     expect(field('prop-y').value).toBe('40px');
     // One label and no letter inside the box.
     expect(field('prop-x').parentElement!.querySelector('span')).toBeNull();
-    typeInto(field('prop-x'), '150');
+    typeInto(field('prop-x') as HTMLInputElement, '150');
     key(field('prop-x'), 'Enter');
     const [ops] = apply.mock.calls[0] as unknown as [DesignOp[]];
     expect(ops[0]!.op).toBe('style');

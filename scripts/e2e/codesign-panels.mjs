@@ -432,6 +432,9 @@ const tabRow = await light.page.locator('[role="tablist"][aria-label="Panel"]').
 const unnamed = await light.page.locator('[role="tablist"][aria-label="Panel"] [role="tab"]').evaluateAll((els) => els.filter((e) => !(e.getAttribute('aria-label') || '').trim()).length);
 check('narrow: the tabs do not scroll sideways at 340 px', tabRow.scroll <= tabRow.client + 1, JSON.stringify(tabRow));
 check('narrow: every tab has a name for a screen reader', unnamed === 0, `${unnamed} unnamed`);
+// The phone picture is Properties: open it first, so the picture shows the sheet it is named for.
+await openTab(light.page, 'Properties');
+await light.page.waitForTimeout(800);
 await light.page.screenshot({ path: join(shots, 'properties-340-light.png') });
 await light.page.setViewportSize({ width: 1440, height: 900 });
 await light.context.close();

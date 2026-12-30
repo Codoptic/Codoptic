@@ -132,16 +132,19 @@ function TokenRow({ design, token, apply }: { design: Design; token: Token; appl
           )}
           <p className="px-1 text-xs text-ink-400">{useText}</p>
         </div>
-        <input
-          aria-label={`Value of ${token.name}`}
-          defaultValue={token.value}
-          key={token.value}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') saveValue((e.target as HTMLInputElement).value);
-          }}
-          onBlur={(e) => saveValue(e.target.value)}
-          className={`${CONTROL} w-28 shrink-0`}
-        />
+        {/* The box has a fixed width; the field fills it (CONTROL is full width), so the name keeps the room left over. */}
+        <div className="w-28 shrink-0">
+          <input
+            aria-label={`Value of ${token.name}`}
+            defaultValue={token.value}
+            key={token.value}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') saveValue((e.target as HTMLInputElement).value);
+            }}
+            onBlur={(e) => saveValue(e.target.value)}
+            className={CONTROL}
+          />
+        </div>
         {removing ? null : (
           <button type="button" onClick={askOrRemove} className="shrink-0 rounded px-1 text-xs text-ink-400 hover:text-ink-100 focus-visible:outline-2 focus-visible:outline-accent">Remove</button>
         )}
