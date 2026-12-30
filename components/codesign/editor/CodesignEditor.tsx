@@ -15,6 +15,7 @@ import { Canvas, type Boxes, type ElementSelection } from './Canvas';
 import { ExportMenu } from '../export/ExportMenu';
 import { PhoneMoreMenu } from './PhoneMoreMenu';
 import { headerSlotClass, headerTextClass } from './headerWidth';
+import { nextPageName } from './pageName';
 import { HandToCode } from '../export/HandToCode';
 import { OFFER_KEY } from '../home/homeClient';
 import { SidePanel } from './SidePanel';
@@ -398,7 +399,7 @@ export function CodesignEditor({ id }: { id: string }) {
 
   const addPage = () => {
     if (!design) return;
-    const name = `Page ${design.pages.length + 1}`;
+    const name = nextPageName(design.pages.map((p) => p.name));
     const pageIdNew = newRequestId().slice(0, 12);
     act([{ op: 'page.put', page: { id: pageIdNew, name } }], `Added ${name}`);
     setPageId(pageIdNew);
