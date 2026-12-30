@@ -39,13 +39,15 @@ function para(text: string, theme: Theme, opts: { size?: number; bold?: boolean;
 export const isFigure = (text: string): boolean => /^[-+(]?[$€£]?\d[\d,. ]*%?\)?$/.test(text.trim());
 
 function table(block: Extract<Block, { type: 'table' }>, theme: Theme): Table {
-  const cell = (text: string, header: boolean) =>
+  // A column of figures reads right, and its header sits over the figures.
+  const figureColumn = (i: number) => block.rows.length > 0 && block.rows.every((r) => isFigure(String(r[i] ?? '')));
+  const cell = (text: string, header: boolean, column: number) =>
     new TableCell({
       shading: header ? { type: ShadingType.CLEAR, color: 'auto', fill: hex(theme.colors.accent) } : undefined,
       margins: { top: 60, bottom: 60, left: 100, right: 100 },
       children: [
         new Paragraph({
-          alignment: !header && isFigure(text) ? AlignmentType.RIGHT : AlignmentType.LEFT,
+          alignment: (header ? figureColumn(column) : isFigure(text)) ? AlignmentType.RIGHT : AlignmentType.LEFT,
           children: [new TextRun({ text, font: theme.fonts.body, size: (theme.scale.body - 2) * 2, bold: header, color: hex(header ? theme.colors.onAccent : theme.colors.ink) })],
         }),
       ],
@@ -56,8 +58,8 @@ function table(block: Extract<Block, { type: 'table' }>, theme: Theme): Table {
     width: { size: 100, type: WidthType.PERCENTAGE },
     borders: { top: rule, bottom: rule, left: none, right: none, insideHorizontal: rule, insideVertical: none },
     rows: [
-      new TableRow({ tableHeader: true, children: block.header.map((h) => cell(h, true)) }),
-      ...block.rows.map((row) => new TableRow({ children: row.map((c) => cell(String(c), false)) })),
+      new TableRow({ tableHeader: true, children: block.header.map((h, i) => cell(h, true, i)) }),
+      ...block.rows.map((row) => new TableRow({ children: row.map((c, i) => cell(String(c), false, i)) })),
     ],
   });
 }
@@ -127,8 +129,10 @@ export async function writeReport(doc: DocumentModel, pictures: Map<string, Pict
   pages.forEach((page, i) => {
     // Each page starts on a new sheet through the heading, not through an empty paragraph with a break in it.
     // The first section follows the contents on the same page; each later page starts a new one.
-    if (page.title) children.push(new Paragraph({ heading: HeadingLevel.HEADING_1, pageBreakBefore: i > 0, children: [new TextRun({ text: page.title })] }));
-    else if (i > 0) children.push(new Paragraph({ pageBreakBefore: true, children: [] }));
+    // A page starts a new sheet only when it asks for one; otherwise the section runs on from the one before.
+    const newPage = page.newPage === true && i > 0;
+    if (page.title) children.push(new Paragraph({ heading: HeadingLevel.HEADING_1, ...(newPage ? { pageBreakBefore: true } : {}), children: [new TextRun({ text: page.title })] }));
+    else if (newPage) children.push(new Paragraph({ pageBreakBefore: true, children: [] }));
     for (const block of page.blocks) children.push(...blockParagraphs(block, theme, pictures));
   });
 
