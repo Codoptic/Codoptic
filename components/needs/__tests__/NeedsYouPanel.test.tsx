@@ -58,4 +58,84 @@ describe('Needs you on the Mac', () => {
     expect(host.textContent).toContain('Approved.');
     expect(host.querySelector('[data-need-row]')).toBeNull();
   });
+
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const EMPTY = { groups: { waiting: [], ready: [], wrong: [] }, count: 0, unreadable: [] };
+  const DISMISSABLE = { groups: { waiting: [], ready: [], wrong: [{ ...LIST.groups.waiting[0], id: 'failed:r1', group: 'wrong', kind: 'failed', what: 'Build broke', dismissable: true, decide: undefined }] }, count: 1, unreadable: [] };
+
+  async function mountWith(fetchImpl: (url: string) => Promise<Response>) {
+    vi.stubGlobal('fetch', vi.fn(fetchImpl));
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => root!.render(<NeedsYouPanel onClose={() => undefined} />));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    return host;
+  }
+  const tick = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+  it('keeps the row and says it could not be sent when the request fails with no network', async () => {
+    await mountWith(async (url: string) => {
+      if (url.endsWith('/approve')) throw new TypeError('Failed to fetch');
+      return json(LIST);
+    });
+    await act(async () => host!.querySelector<HTMLButtonElement>('button[aria-label="Approve once"]')!.click());
+    await tick();
+    expect(host!.textContent).not.toContain('already answered');
+    expect(host!.textContent).toContain('Could not send that');
+    expect(host!.querySelector('[data-need-row]')).not.toBeNull();
+  });
+
+  it('keeps the row when the server fails, and does not call it answered', async () => {
+    await mountWith(async (url: string) => {
+      if (url.endsWith('/approve')) return json({ error: 'boom' }, 500);
+      return json(LIST);
+    });
+    await act(async () => host!.querySelector<HTMLButtonElement>('button[aria-label="Approve once"]')!.click());
+    await tick();
+    expect(host!.textContent).not.toContain('already answered');
+    expect(host!.textContent).toContain('Could not send that');
+    expect(host!.querySelector('[data-need-row]')).not.toBeNull();
+  });
+
+  it('says it was already answered, and removes the row, only when the server says 409', async () => {
+    let answered = false;
+    await mountWith(async (url: string) => {
+      if (url.endsWith('/approve')) { answered = true; return json({ error: 'This approval was already answered.' }, 409); }
+      return json(answered ? EMPTY : LIST);
+    });
+    await act(async () => host!.querySelector<HTMLButtonElement>('button[aria-label="Approve once"]')!.click());
+    await tick();
+    expect(host!.textContent).toContain('That was already answered.');
+    expect(host!.querySelector('[data-need-row]')).toBeNull();
+  });
+
+  it('keeps a dismissable row and says so when dismissing fails', async () => {
+    await mountWith(async (url: string) => {
+      if (url.endsWith('/api/needs-you/dismiss')) return json({ ok: false }, 500);
+      return json(DISMISSABLE);
+    });
+    await act(async () => host!.querySelector<HTMLButtonElement>('button[aria-label^="Dismiss"]')!.click());
+    await tick();
+    expect(host!.textContent).not.toContain('already answered');
+    expect(host!.textContent).toContain('Could not dismiss that');
+    expect(host!.querySelector('[data-need-row]')).not.toBeNull();
+  });
+
+  it('shows an error with Try again when the list cannot be read, not Loading forever', async () => {
+    let fail = true;
+    await mountWith(async () => {
+      if (fail) throw new TypeError('Failed to fetch');
+      return json(LIST);
+    });
+    expect(host!.textContent).not.toContain('Loading');
+    expect(host!.textContent).toContain('Could not load Needs you');
+    fail = false;
+    const again = [...host!.querySelectorAll('button')].find((button) => button.textContent === 'Try again');
+    expect(again).toBeTruthy();
+    await act(async () => again!.click());
+    await tick();
+    expect(host!.querySelector('[data-need-row]')).not.toBeNull();
+    expect(host!.textContent).not.toContain('Could not load Needs you');
+  });
 });

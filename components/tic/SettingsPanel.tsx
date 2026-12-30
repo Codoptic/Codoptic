@@ -53,7 +53,9 @@ export function SettingsPanel({ tic, settings, live, act, onNewTic }: SettingsPa
   const [tokens, setTokens] = useState(() => tokensOf(settings));
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  // What was last saved, as one key. "Saved." shows only while the form still matches it, so any edit clears it.
+  const [savedKey, setSavedKey] = useState<string | null>(null);
+  const formKey = JSON.stringify([name, about, colour, look, briefOn, brief, checkOn, every, checkFrom, checkTo, quietOn, quietFrom, quietTo, watches, watch, alerts, learn, tokens]);
 
   // Another Tic was picked: its words replace what was typed for the last one.
   useEffect(() => {
@@ -85,7 +87,7 @@ export function SettingsPanel({ tic, settings, live, act, onNewTic }: SettingsPa
     if (limit && (!/^\d+$/.test(limit) || Number(limit) < TOKEN_MIN)) return setProblem('Give a daily token limit of at least 1,000, or leave it blank.');
     setBusy(true);
     setProblem(null);
-    setSaved(false);
+    setSavedKey(null);
     const who = await act({ do: 'saveTic', tic: tic.id, name: name.trim(), colour, about: about.trim() });
     if (!who.ok) { setBusy(false); setProblem(who.error); return; }
     const change = await act({
@@ -103,8 +105,9 @@ export function SettingsPanel({ tic, settings, live, act, onNewTic }: SettingsPa
       },
     });
     setBusy(false);
-    if (change.ok) setSaved(true);
-    else setProblem(change.error);
+    if (change.ok) setSavedKey(formKey);
+    // The name, colour and "how Tic behaves" text went through first, so say that part is kept.
+    else setProblem(`Name, colour and how Tic behaves were saved. The other settings were not: ${change.error}`);
   };
 
   const disabled = !live || busy;
@@ -216,7 +219,7 @@ export function SettingsPanel({ tic, settings, live, act, onNewTic }: SettingsPa
 
       {problem && <p role="alert" className="text-[13px] text-danger">{problem}</p>}
       <div className="sticky bottom-0 -mx-5 flex flex-wrap items-center justify-between gap-2 border-t border-ink-700 bg-ink-950 px-5 py-3">
-        <p role="status" className="text-[13px] text-ink-300">{saved ? 'Saved.' : ''}</p>
+        <p role="status" className="text-[13px] text-ink-300">{savedKey !== null && savedKey === formKey ? 'Saved.' : ''}</p>
         <div className="flex gap-2">
           <IconButton icon={Plus} label="Add another Tic" tip="Add another Tic" tone="go" className="!h-11 !w-11" disabled={busy} onClick={onNewTic} />
           <Button type="submit" tone="go" filled className="min-h-11" busy={busy} disabled={!live}>Save changes</Button>

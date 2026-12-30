@@ -5,6 +5,13 @@ export const GROUP_ORDER: readonly NeedGroup[] = ['waiting', 'ready', 'wrong'];
 export const GROUP_TITLE: Record<NeedGroup, string> = { waiting: 'Waiting for an answer', ready: 'Ready to look at', wrong: 'Went wrong' };
 export const EMPTY_NOTE = 'Nothing needs you';
 export const ALREADY_ANSWERED = 'That was already answered.';
+/** The server says the request is no longer waiting; the row goes, and the line says why. */
+export const NO_LONGER_WAITING = 'That is no longer waiting for you.';
+export const GONE = 'That is already gone from Needs you.';
+/** A send or a read that failed. The row stays, so the person can try again. */
+export const COULD_NOT_SEND = 'Could not send that. Try again.';
+export const COULD_NOT_DISMISS = 'Could not dismiss that. Try again.';
+export const COULD_NOT_LOAD = 'Could not load Needs you.';
 
 /** How long something has waited, in words: "just now", "12 min", "3 h", "2 days". */
 export function waitedFor(since: number, now: number): string {

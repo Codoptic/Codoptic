@@ -38,4 +38,29 @@ describe('Tic settings actions', () => {
     await act(async () => { add!.click(); });
     expect(onNewTic).toHaveBeenCalledTimes(1);
   });
+
+  const setText = (el: HTMLInputElement, value: string) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    setter.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const submit = async () => { await act(async () => { container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); }); };
+  const nameInput = () => container.querySelector<HTMLInputElement>('input[maxlength="40"]')!;
+
+  it('says Saved after a save, and clears it on the next edit', async () => {
+    await act(async () => { root.render(<SettingsPanel tic={tic} settings={settings} live act={async () => ({ ok: true as const })} onNewTic={() => undefined} />); });
+    await submit();
+    expect(container.textContent).toContain('Saved.');
+    await act(async () => { setText(nameInput(), 'Tic two'); });
+    expect(container.textContent).not.toContain('Saved.');
+  });
+
+  it('says which part was saved when the name saved but the settings did not', async () => {
+    const act1 = vi.fn(async (action: { do: string }) => (action.do === 'saveTic' ? { ok: true as const } : { ok: false as const, error: 'Could not reach Tic.' }));
+    await act(async () => { root.render(<SettingsPanel tic={tic} settings={settings} live act={act1 as never} onNewTic={() => undefined} />); });
+    await submit();
+    expect(container.textContent).toContain('Name, colour and how Tic behaves were saved.');
+    expect(container.textContent).toContain('Could not reach Tic.');
+    expect(container.textContent).not.toContain('Saved.');
+  });
 });

@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronRight, X } from 'lucide-react';
-import { Dialog, IconButton } from '@/components/ui';
-import { ALREADY_ANSWERED, EMPTY_NOTE, GROUP_ORDER, GROUP_TITLE, sinceLine } from '@/lib/needsYou/format';
+import { Button, Dialog, IconButton } from '@/components/ui';
+import { COULD_NOT_DISMISS, COULD_NOT_LOAD, EMPTY_NOTE, GONE, GROUP_ORDER, GROUP_TITLE, sinceLine } from '@/lib/needsYou/format';
 import type { NeedItem, NeedsYouView } from '@/lib/needsYou/types';
 import type { HomeView, NeedView } from '@/lib/remote/types';
 import { useNow } from './parts';
@@ -43,12 +43,20 @@ export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, o
   const now = useNow(1_000);
   const [view, setView] = useState<NeedsYouView | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const focusAt = useRef<number | null>(null);
 
   const load = useCallback(async () => {
     const res = await fetch('/api/phone/needs', { cache: 'no-store' }).catch(() => null);
-    if (res?.ok) setView((await res.json()) as NeedsYouView);
+    if (!res?.ok) { setFailed(true); return; }
+    try {
+      setView((await res.json()) as NeedsYouView);
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    }
   }, []);
 
   // Reads again when the home view changes, so an answer given elsewhere drops out at once.
@@ -65,6 +73,7 @@ export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, o
   const leave = (item: NeedItem, text: string) => {
     if (view) focusAt.current = GROUP_ORDER.flatMap((group) => view.groups[group]).findIndex((row) => row.id === item.id);
     setStatus(text);
+    setProblem(null);
     setView((current) => {
       if (!current) return current;
       const groups = Object.fromEntries(GROUP_ORDER.map((group) => [group, current.groups[group].filter((row) => row.id !== item.id)])) as NeedsYouView['groups'];
@@ -102,11 +111,17 @@ export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, o
     if (res?.ok) {
       if (view) focusAt.current = GROUP_ORDER.flatMap((group) => view.groups[group]).findIndex((row) => row.id === item.id);
       setStatus('Dismissed.');
+      setProblem(null);
       setView((await res.json()) as NeedsYouView);
-    } else {
-      leave(item, ALREADY_ANSWERED);
-      await load();
+      return;
     }
+    // Only the server's 409 means the item has gone. Anything else keeps the row and says it could not be dismissed.
+    if (res?.status === 409) {
+      leave(item, GONE);
+      await load();
+      return;
+    }
+    setProblem(COULD_NOT_DISMISS);
   };
 
   const list = view ?? EMPTY;
@@ -117,8 +132,10 @@ export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, o
       <div ref={rootRef} className="space-y-6">
         {view && view.unreadable.length > 0 && <p className="rounded-lg border border-warn/40 px-3 py-2 text-[13px] leading-5 text-ink-300">Could not read {view.unreadable.join(', ')} just now. The rest is shown.</p>}
         {status && <p role="status" aria-live="polite" className="rounded-lg bg-ink-800 px-3 py-2 text-[15px] leading-6 text-ink-100">{status}</p>}
+        {problem && <p role="alert" className="text-[13px] text-danger">{problem}</p>}
+        {failed && <div role="alert" className="flex flex-wrap items-center gap-3 py-2 text-[15px] leading-6 text-ink-200"><p>{COULD_NOT_LOAD}</p><Button onClick={() => void load()}>Try again</Button></div>}
         {empty && <p className="py-8 text-center text-[15px] leading-6 text-ink-300">{EMPTY_NOTE}</p>}
-        {!view && <p className="py-8 text-center text-[15px] leading-6 text-ink-400">Loading</p>}
+        {!view && !failed && <p className="py-8 text-center text-[15px] leading-6 text-ink-400">Loading</p>}
         {GROUP_ORDER.map((group) => list.groups[group].length > 0 && (
           <section key={group} aria-label={GROUP_TITLE[group]} className="space-y-2">
             <h3 className={`text-[13px] font-semibold uppercase tracking-wide ${group === 'wrong' ? 'text-warn' : 'text-ink-400'}`}>{GROUP_TITLE[group]}</h3>

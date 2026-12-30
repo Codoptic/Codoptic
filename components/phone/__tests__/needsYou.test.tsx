@@ -81,4 +81,59 @@ describe('Needs you on the phone', () => {
     expect(host!.textContent).toContain('Tic is waiting for you on your Mac');
     expect(host!.querySelectorAll('li button').length).toBe(0);
   });
+
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const tick = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  const dismissable = item({ id: 'failed:r1', group: 'wrong', kind: 'failed', what: 'Build broke', dismissable: true });
+
+  it('shows an error with Try again when the list cannot be read, not Loading forever', async () => {
+    let fail = true;
+    vi.stubGlobal('fetch', vi.fn(async () => { if (fail) throw new TypeError('Failed to fetch'); return json(view([item({ id: 'approval:t1' })])); }));
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => root!.render(<NeedsYouSheet home={null} onClose={() => undefined} onDecide={() => undefined} onOpenRun={() => undefined} onOpenTic={() => undefined} onOpenReview={() => undefined} onOpenReports={() => undefined} />));
+    await tick();
+    expect(host.textContent).not.toContain('Loading');
+    expect(host.textContent).toContain('Could not load Needs you');
+    fail = false;
+    const again = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Try again');
+    expect(again).toBeTruthy();
+    await act(async () => again!.click());
+    await tick();
+    expect(host.querySelector('[data-need-row]')).not.toBeNull();
+    expect(host.textContent).not.toContain('Could not load Needs you');
+  });
+
+  it('keeps a dismissable row and says so when dismissing fails, not that it was answered', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.endsWith('/phone/needs/dismiss') ? json({ ok: false }, 500) : json(view([], [dismissable])))));
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => root!.render(<NeedsYouSheet home={null} onClose={() => undefined} onDecide={() => undefined} onOpenRun={() => undefined} onOpenTic={() => undefined} onOpenReview={() => undefined} onOpenReports={() => undefined} />));
+    await tick();
+    await act(async () => host!.querySelector<HTMLButtonElement>('button[aria-label^="Dismiss"]')!.click());
+    await tick();
+    expect(host.textContent).not.toContain('already answered');
+    expect(host.textContent).toContain('Could not dismiss that');
+    expect(host.querySelector('[data-need-row]')).not.toBeNull();
+  });
+
+  it('removes the row with the server word when dismissing finds it already gone', async () => {
+    let gone = false;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/phone/needs/dismiss')) { gone = true; return json({ ok: false, error: 'That is already gone from Needs you.' }, 409); }
+      return json(gone ? view([]) : view([], [dismissable]));
+    }));
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => root!.render(<NeedsYouSheet home={null} onClose={() => undefined} onDecide={() => undefined} onOpenRun={() => undefined} onOpenTic={() => undefined} onOpenReview={() => undefined} onOpenReports={() => undefined} />));
+    await tick();
+    await act(async () => host!.querySelector<HTMLButtonElement>('button[aria-label^="Dismiss"]')!.click());
+    await tick();
+    expect(host.textContent).not.toContain('already answered');
+    expect(host.textContent).toContain('That is already gone from Needs you.');
+    expect(host.querySelector('[data-need-row]')).toBeNull();
+  });
 });

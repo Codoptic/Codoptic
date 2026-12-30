@@ -3,8 +3,8 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Check, X } from 'lucide-react';
-import { Dialog, IconButton } from '@/components/ui';
-import { ALREADY_ANSWERED, EMPTY_NOTE, GROUP_ORDER, GROUP_TITLE, sinceLine } from '@/lib/needsYou/format';
+import { Button, Dialog, IconButton } from '@/components/ui';
+import { ALREADY_ANSWERED, COULD_NOT_DISMISS, COULD_NOT_LOAD, COULD_NOT_SEND, EMPTY_NOTE, GONE, GROUP_ORDER, GROUP_TITLE, NO_LONGER_WAITING, sinceLine } from '@/lib/needsYou/format';
 import type { NeedGroup, NeedItem, NeedsYouView } from '@/lib/needsYou/types';
 
 /** The changed event asks every open list to read again: after an answer, a dismissal, or on a timer. */
@@ -18,14 +18,20 @@ export function NeedsYouPanel({ onClose }: { onClose: () => void }) {
   const [view, setView] = useState<NeedsYouView | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [status, setStatus] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   const focusNext = useRef<number | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     const res = await fetch('/api/needs-you', { cache: 'no-store' }).catch(() => null);
-    if (res?.ok) {
+    if (!res?.ok) { setFailed(true); return; }
+    try {
       setView((await res.json()) as NeedsYouView);
       setNow(Date.now());
+      setFailed(false);
+    } catch {
+      setFailed(true);
     }
   }, []);
 
@@ -50,6 +56,7 @@ export function NeedsYouPanel({ onClose }: { onClose: () => void }) {
       focusNext.current = rows.findIndex((row) => row.id === item.id);
     }
     setStatus(text);
+    setProblem(null);
     setView((current) => {
       if (!current) return current;
       const groups = Object.fromEntries(GROUP_ORDER.map((group) => [group, current.groups[group].filter((row) => row.id !== item.id)])) as Record<NeedGroup, NeedItem[]>;
@@ -64,18 +71,26 @@ export function NeedsYouPanel({ onClose }: { onClose: () => void }) {
     const res = await fetch(`/api/code-space/tool-calls/${id}/${decision === 'approve' ? 'approve' : 'reject'}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(decision === 'approve' ? { scope: 'once' } : {}),
     }).catch(() => null);
-    if (res?.ok) leave(item, decision === 'approve' ? 'Approved.' : 'Declined.');
-    else {
-      // The request was answered somewhere else, or it has gone: say so and take the row away.
-      leave(item, ALREADY_ANSWERED);
+    if (res?.ok) return leave(item, decision === 'approve' ? 'Approved.' : 'Declined.');
+    // Only the server's 409 means it was answered elsewhere. Anything else (no network, a 500) keeps the row.
+    if (res?.status === 409) {
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      leave(item, body?.error?.includes('already answered') ? ALREADY_ANSWERED : NO_LONGER_WAITING);
       await load();
+      return;
     }
+    setProblem(COULD_NOT_SEND);
   };
 
   const dismissItem = async (item: NeedItem) => {
     const res = await fetch('/api/needs-you/dismiss', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: item.id }) }).catch(() => null);
-    if (res?.ok) leave(item, 'Dismissed.');
-    else await load();
+    if (res?.ok) return leave(item, 'Dismissed.');
+    if (res?.status === 409) {
+      leave(item, GONE);
+      await load();
+      return;
+    }
+    setProblem(COULD_NOT_DISMISS);
   };
 
   const list = view ?? EMPTY;
@@ -86,8 +101,10 @@ export function NeedsYouPanel({ onClose }: { onClose: () => void }) {
       <div ref={rootRef} className="space-y-6">
         {view && view.unreadable.length > 0 && <p className="rounded-lg border border-warn/40 px-3 py-2 text-[13px] leading-5 text-ink-300">Could not read {view.unreadable.join(', ')} just now. The rest is shown.</p>}
         {status && <p role="status" aria-live="polite" className="rounded-lg bg-ink-800 px-3 py-2 text-[15px] leading-6 text-ink-100">{status}</p>}
+        {problem && <p role="alert" className="text-[13px] text-danger">{problem}</p>}
+        {failed && <div role="alert" className="flex flex-wrap items-center gap-3 py-2 text-[15px] text-ink-200"><p>{COULD_NOT_LOAD}</p><Button onClick={() => void load()}>Try again</Button></div>}
         {view && empty && <p className="py-8 text-center text-[15px] text-ink-300">{EMPTY_NOTE}</p>}
-        {!view && <p className="py-8 text-center text-[15px] text-ink-400">Loading</p>}
+        {!view && !failed && <p className="py-8 text-center text-[15px] text-ink-400">Loading</p>}
         {GROUP_ORDER.map((group) => list.groups[group].length > 0 && (
           <section key={group} aria-label={GROUP_TITLE[group]} className="space-y-2">
             <h3 className={`text-[13px] font-semibold uppercase tracking-wide ${group === 'wrong' ? 'text-warn' : 'text-ink-400'}`}>{GROUP_TITLE[group]}</h3>
