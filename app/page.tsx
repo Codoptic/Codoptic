@@ -15,6 +15,7 @@ import type { DiagramCanvasHandle } from '@/components/diagram/DiagramCanvas';
 import { DiagramWorkspace } from '@/components/diagram/DiagramWorkspace';
 import { GeneratePage } from '@/components/agent/GeneratePage';
 import { SettingsPage } from '@/components/settings/SettingsPage';
+import { PluginsScreen } from '@/components/plugins/PluginsScreen';
 import { AnalyticsView } from '@/components/analytics/AnalyticsView';
 import { TicScreen } from '@/components/tic/TicScreen';
 import { CodeSpaceWorkspace } from '@/components/code-space/CodeSpaceWorkspace';
@@ -241,6 +242,10 @@ export function CodopticWorkbench({ routeMode, children }: { routeMode?: Mode; c
       ) : mode === 'analytics' ? (
         <main className="flex-1 min-h-0 overflow-hidden">
           <AnalyticsView />
+        </main>
+      ) : mode === 'plugins' ? (
+        <main className="flex-1 min-h-0 overflow-hidden">
+          <PluginsScreen />
         </main>
       ) : mode === 'settings' ? (
         <main className="flex-1 min-h-0 overflow-hidden">

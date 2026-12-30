@@ -3,7 +3,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Activity, Bot, ChartNoAxesColumn, Code2, Ellipsis, Moon, Search, Settings2, Sun, Workflow } from 'lucide-react';
+import { Activity, Bot, ChartNoAxesColumn, Code2, Ellipsis, Moon, Puzzle, Search, Settings2, Sun, Workflow } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import logo from '@/public/logo.png';
@@ -22,6 +22,7 @@ export const MODES: Array<{ id: Mode; label: string; hint: string }> = [
   { id: 'runs', label: 'Runs', hint: 'Runs, research, reviews, comparisons and schedules' },
   { id: 'tic', label: 'Tic', hint: 'Your personal assistant: conversation, tasks, routines and memory' },
   { id: 'analytics', label: 'Analytics', hint: 'Tokens by day, model and kind, in pictures and a table' },
+  { id: 'plugins', label: 'Plugins', hint: 'Find, connect and manage outside apps for Code and Tic' },
   { id: 'settings', label: 'Settings', hint: 'Models and keys, alerts and health' },
 ];
 
@@ -35,6 +36,7 @@ export const MODE_ROUTES: Record<Mode, string> = {
   tic: '/tic',
   analytics: '/analytics',
   settings: '/settings',
+  plugins: '/plugins',
 };
 
 /** The five places. The three ways to make a diagram belong to Diagrams, so it stays lit on their pages. */
@@ -44,11 +46,12 @@ const PLACES: Array<{ id: Mode; label: string; hint: string; icon: LucideIcon; c
   { id: 'runs', label: 'Runs', hint: 'Runs, research, reviews, comparisons and schedules', icon: Activity, covers: ['runs'] },
   { id: 'tic', label: 'Tic', hint: 'Your personal assistant: conversation, tasks, routines and memory', icon: Bot, covers: ['tic'] },
   { id: 'analytics', label: 'Analytics', hint: 'Tokens by day, model and kind, in pictures and a table', icon: ChartNoAxesColumn, covers: ['analytics'] },
+  { id: 'plugins', label: 'Plugins', hint: 'Find, connect and manage outside apps for Code and Tic', icon: Puzzle, covers: ['plugins'] },
   { id: 'settings', label: 'Settings', hint: 'Models and keys, alerts and health', icon: Settings2, covers: ['settings'] },
 ];
 
 /** On a phone these two are under More, so the other places keep room for a finger. */
-const UNDER_MORE: Mode[] = ['analytics', 'settings'];
+const UNDER_MORE: Mode[] = ['analytics', 'plugins', 'settings'];
 
 const ITEM = 'flex min-w-0 shrink-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-lg px-0.5 text-xs leading-[18px] transition-colors duration-150 md:text-[13px]';
 

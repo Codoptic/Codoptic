@@ -17,7 +17,7 @@ describe('shellPaletteCommands', () => {
   it('offers a page for every mode, and says which page is already open', () => {
     const commands = shellPaletteCommands({ mode: 'runs', theme: 'dark', go: vi.fn(), toggleTheme: vi.fn(), editor: null });
     const pages = commands.filter((command) => command.group === 'Pages');
-    expect(pages).toHaveLength(9);
+    expect(pages).toHaveLength(10);
     expect(pages.find((command) => command.id === 'page:analytics')).toBeDefined();
     expect(pages.find((command) => command.id === 'page:tic')).toBeDefined();
     expect(pages.find((command) => command.id === 'page:runs')?.disabledReason).toBe('You are on this page');
