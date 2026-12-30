@@ -65,6 +65,8 @@ import { isFallingAsleep } from '../tools/waitTool';
 import { formatConstitution } from '../contextAssembler';
 import { SubagentRunner } from '../subagentRunner';
 import { getEventStore } from '../eventStore';
+import { runWorkflowForChat } from '../workflows/workflowRun';
+import { workflowRunsDir, type WorkflowRunCall } from '../workflows/workflowChat';
 import { loadSessionThread, saveSessionThread, threadDigest, type TurnMark } from '../sessionThreadStore';
 import { extraDirNote, mergeExtraDirs } from '../extraDirs';
 import { jsonSchemaNote } from '@/lib/code-space/cli/jsonSchema';
@@ -277,6 +279,8 @@ export interface CodeRunOptions {
   resumedFrom?: string;
   /** Called at the start of every turn. */
   onTurn?: () => void;
+  /** A saved workflow to run instead of the model loop (set on the server by agentRuntime, from the person's message). */
+  workflow?: WorkflowRunCall;
 }
 interface CodeRunHolder {
   loop?: CodeAgentLoop;
@@ -515,6 +519,19 @@ async function runCode(
   // Helpers that an earlier process of this run started are read from its events, so their ids are not reused.
   const subagentRunner = new SubagentRunner(ctx, session, request.projectName, { loadEvents: (id) => getEventStore().list(id, 0), resuming: options.resumed === true });
   ctx.spawnSubagent = (subRequest) => subagentRunner.spawn(subRequest);
+  // A saved workflow runs its steps through this run's helper runner, and the run ends here: no model loop follows.
+  if (options.workflow) {
+    await takeRunSnapshot(root, runId, prompt, emitRuntime);
+    await runWorkflowForChat(options.workflow, {
+      projectRoot: root,
+      runsDir: workflowRunsDir(root),
+      spawn: (subRequest) => subagentRunner.spawn(subRequest),
+      emitRuntime,
+      emit,
+      signal,
+    });
+    return;
+  }
   ctx.planBuildList = (started) => planBuildList(session, { root: ctx.root, request: ctx.userRequest ?? '', started, read: ctx.readFiles }, signal, (usage) => ctx.spendMeter?.record(usage));
   ctx.persistWorkGraph = async (packages) => {
     const graph = { runId, packages, createdAt: Date.now() };

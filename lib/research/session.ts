@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { ProviderSession } from '@/lib/agent/providers';
-import { FREE_ROUTER_PREFERRED_MODEL } from '@/lib/agent/providers/freerouter';
 import { ProviderIdSchema } from '@/lib/agent/providers/schema';
+import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
 import { clientMessage } from '@/lib/code-space/runtime/publicErrors';
 import { resolveProviderCredentials } from '@/lib/code-space/runtime/run/shared';
 import type { ResearchRecord } from './types';
@@ -25,7 +25,11 @@ export async function sessionFromBody(body: SessionInput): Promise<{ ok: true; s
     return { ok: false, error: clientMessage(error) };
   }
   if (!credentials.apiKey && providerId !== 'local') return { ok: false, error: `No API key is set for ${providerId}, so the research cannot run.` };
-  return { ok: true, session: { id: providerId, model: body.model || FREE_ROUTER_PREFERRED_MODEL, endpoint: credentials.endpoint, apiKey: credentials.apiKey } };
+  // The provider's own default, as a run gets it. For FreeRouter that is an alias with a ladder of models behind it: one exact
+  // model named here failed every follow-up once it left the gateway (404, 31 Dec 2026).
+  const model = body.model || getProviderDefaultModel(providerId);
+  if (!model) return { ok: false, error: `No model is chosen for ${providerId}. Pick one in Settings, then try again.` };
+  return { ok: true, session: { id: providerId, model, endpoint: credentials.endpoint, apiKey: credentials.apiKey } };
 }
 
 /** The model a stored report ran on, with the key this Mac holds for it now. */

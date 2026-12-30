@@ -64,6 +64,7 @@ import { unregisterLiveRunThread } from './liveRunThreads';
 import { requestHookTrust, requestWorkspaceTrust } from './trustPrompt';
 import { describeHooks, loadUserHooks, runInstructionsLoadedHooks, runInterruptHooks, runMessageDisplayHooks, runPostModelSwitchHooks, runPreModelSwitchHooks, runPromptHooks, runStopFailureHooks, unrunHookEvents } from './userHooks';
 import { expandSlashCommands, userCommandsRoot } from './customCommands';
+import { planWorkflowFlow } from './workflows/workflowChat';
 import { mcpWorkspaceTrusted } from './mcp/runtime';
 import { expandServerPrompt, expandServerResources } from './mcp/serverPrompts';
 import { resolveRunSkills } from './skillLoader';
@@ -102,6 +103,14 @@ export function findOriginalPlanPrompt(
 }
 
 const RUN_END_EVENTS = new Set<AgentEventType>(['run.completed', 'run.failed', 'run.cancelled']);
+
+/** The assistant message just before the latest user message, which may hold a workflow's question. */
+function previousAssistantText(messages: Array<{ role: string; content: string }>): string {
+  let i = messages.length - 1;
+  while (i >= 0 && messages[i]!.role !== 'user') i -= 1;
+  for (let j = i - 1; j >= 0; j -= 1) if (messages[j]!.role === 'assistant') return messages[j]!.content;
+  return '';
+}
 
 /**
  * The goal this run works on: the one its request sets, or the session's own when it was waiting for this message (or is
@@ -340,6 +349,24 @@ export class AgentRuntime implements RuntimeHost {
         return null;
       }
     })();
+    // A saved workflow: `/workflows` lists them, a missing input is asked once, and `/name words` runs one. Listing and asking
+    // need no model. A run goes to codeMode on the server side (CodeRunOptions.workflow), never through the request.
+    const workflowFlow = await planWorkflowFlow({
+      typed: withoutGoal(latestUserMessage.content),
+      previousAssistant: previousAssistantText(request.messages),
+      projectRoot: root,
+      projectTrusted: await this.instructions.loadProjectInstructions(root).then((items) => items.some((item) => item.trusted === true)).catch(() => false),
+      sessionId: request.sessionId,
+    }).catch((error: unknown) => {
+      // A /name that fails for a real reason says so; plain words still go on as before.
+      if (!latestUserMessage.content.trim().startsWith('/')) return null;
+      const name = latestUserMessage.content.trim().slice(1).split(/\s/)[0];
+      return { kind: 'answer' as const, text: `/${name} could not be started: ${error instanceof Error ? error.message : String(error)}. Nothing was run.` };
+    });
+    if (workflowFlow?.kind === 'answer') {
+      await emit({ type: 'agent_done', summary: workflowFlow.text, filesChanged: [] });
+      return;
+    }
     // `/goal <condition>` is the request and its finish condition in one.
     const userText = slash ? slash.expanded : withoutGoal(latestUserMessage.content) || latestUserMessage.content;
     let prompt =
@@ -744,7 +771,7 @@ export class AgentRuntime implements RuntimeHost {
         sufficiency,
         memoryContext,
         combinedSignal,
-        { goal: goal ?? undefined, adoptGoal, resumed: options.resumeGoal === true, resumedFrom: options.resumedFrom, onTurn: () => heartbeat?.() },
+        { goal: goal ?? undefined, adoptGoal, resumed: options.resumeGoal === true, resumedFrom: options.resumedFrom, onTurn: () => heartbeat?.(), ...(workflowFlow?.kind === 'run' ? { workflow: workflowFlow.call } : {}) },
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

@@ -8,7 +8,7 @@ export interface SlashCommand {
   description: string;
   argumentHint?: string;
   /** `app` is a command of the app itself (appCommands.ts); the server never sends one. */
-  origin: 'app' | 'project' | 'user' | 'skill' | 'mcp';
+  origin: 'app' | 'project' | 'user' | 'skill' | 'mcp' | 'workflow';
   /** Other names it answers to. */
   aliases?: string[];
 }

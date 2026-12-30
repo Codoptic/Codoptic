@@ -964,7 +964,8 @@ async function socketLoop(ticId: string, deps: SlackDeps, signal: AbortSignal): 
       continue;
     }
     const opened = deps.now();
-    await reportCutOffOnce(ticId, bot, deps);
+    // Queued, not awaited: a message or a close that comes before the socket is listened to is lost, and nothing says so.
+    enqueue(ticId, () => reportCutOffOnce(ticId, bot, deps));
     await runConnection(ticId, socket, bot, deps, signal);
     if (signal.aborted) return;
     if (deps.now() - opened > 60_000) backoff = BACKOFF_START_MS;
