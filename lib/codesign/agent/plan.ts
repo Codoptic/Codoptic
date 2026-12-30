@@ -4,7 +4,7 @@
  * Layouts left out are chosen by choose(), the same chooser the library uses, so the model is never asked to set the rhythm.
  */
 import { layoutWithoutPicture, standInNote } from '../layouts/pictureless';
-import { choose, findLayout, layoutsOf, sizeFromWords, themeById } from '../layouts';
+import { choose, findLayout, sizeFromWords, themeById } from '../layouts';
 import type { BriefFacts } from '../layouts';
 import type { Family, Mood, SizeKey } from '../layouts';
 import { nearestLayout, nearestTheme } from './nearest';
