@@ -11,6 +11,8 @@ export interface MenuItem {
   label: string;
   /** One line under the label, for a choice that needs explaining. */
   hint?: string;
+  /** Read aloud with the label, not shown: a visible hint can leave out what a screen reader must still hear. */
+  spokenContext?: string;
   icon?: LucideIcon;
   tone?: Tone;
   /** Set on every item of a pick-one list. */
@@ -231,6 +233,7 @@ export function Menu({ label, items, trigger, side = 'bottom', align = 'end', wi
                   <span className="min-w-0 flex-1">
                     <span className={`block break-words leading-5 ${item.tone === 'stop' ? 'text-danger' : 'text-ink-100'}`}>{item.label}</span>
                     {item.hint && <span className="block break-words text-[13px] leading-[18px] text-ink-400">{item.hint}</span>}
+                    {item.spokenContext && <span className="sr-only">{item.spokenContext}</span>}
                   </span>
                   {item.shortcut && <kbd aria-hidden className="shrink-0 self-center font-sans text-[13px] text-ink-500 [@media(pointer:coarse)]:hidden">{KEY_LOOK[item.shortcut] ?? item.shortcut}</kbd>}
                   {item.items && <ChevronRight size={16} aria-hidden className="mt-0.5 shrink-0 text-ink-500" />}

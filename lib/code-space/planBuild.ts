@@ -15,6 +15,8 @@ export interface CodeSpacePromptOptions {
   ownCopy?: boolean;
   /** The branch that own copy starts from, so it is stacked on that branch. */
   copyFrom?: string;
+  /** The Idempotency-Key of a request sent again: the server refuses it if the earlier copy already arrived. */
+  idempotencyKey?: string;
 }
 
 export function appendInstructionToPrompt(prompt: string, instruction?: string | null): string {
