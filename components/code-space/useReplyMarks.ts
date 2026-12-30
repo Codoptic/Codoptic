@@ -25,6 +25,8 @@ export function useReplyMarks(messages: CodeSpaceMessage[], clearLocal: (message
   const [marks, setMarks] = useState<Record<string, ReplyFeedback | null>>({});
   const messagesRef = useRef(messages);
   const clearRef = useRef(clearLocal);
+  // The messages change on every streamed word: each run's mark is read once.
+  const asked = useRef(new Set<string>());
   useEffect(() => {
     messagesRef.current = messages;
     clearRef.current = clearLocal;
@@ -42,6 +44,9 @@ export function useReplyMarks(messages: CodeSpaceMessage[], clearLocal: (message
 
   useEffect(() => {
     for (const [messageId, runId] of replies) {
+      const key = `${messageId}:${runId}`;
+      if (asked.current.has(key)) continue;
+      asked.current.add(key);
       void loadMark(messageId, runId);
     }
 

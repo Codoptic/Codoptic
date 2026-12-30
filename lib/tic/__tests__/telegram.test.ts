@@ -446,6 +446,17 @@ describe('replies and updates that go wrong', () => {
     expect(telegram.of('sendMessage')).toHaveLength(1);
   });
 
+  it('says Tic restarted, and does not run it again, for a message it stopped in the middle of', async () => {
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const { ticFolder } = await import('../store');
+    await mkdir(ticFolder(TIC), { recursive: true });
+    await writeFile(join(ticFolder(TIC), 'telegram-seen.json'), JSON.stringify({ ids: [10], open: 10 }));
+    const { d, telegram } = await runBatches([[privateMessage(10, OWNER, 'remind me')]]);
+    await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('Tic restarted')));
+    expect(d.asks).toHaveLength(0);
+  });
+
   it('tells the owner when a message could not be handled, and moves on to the next', async () => {
     const { telegram } = await runBatches([[privateMessage(1, OWNER, 'hi')]], { ask: async () => { throw new Error('boom'); } });
     await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('could not be handled')));

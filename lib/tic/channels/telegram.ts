@@ -506,19 +506,28 @@ async function handleCallback(ticId: string, token: string, query: CallbackQuery
   }).catch(() => null);
 }
 
-/** Remembers an update before it is handled. False when it was handled already, so a replay does nothing. */
-async function claimUpdate(ticId: string, updateId: number): Promise<boolean> {
-  const seen = (await readJsonFile<{ ids: number[] }>(seenFile(ticId)))?.ids ?? [];
-  if (seen.includes(updateId)) return false;
-  await writeJsonFile(seenFile(ticId), { ids: [...seen, updateId].slice(-SEEN_KEPT) });
-  return true;
+/**
+ * Remembers an update before it is handled, so a replay does nothing. 'interrupted' is one Tic stopped in the middle of: it is
+ * not run again, and its owner is told.
+ */
+async function claimUpdate(ticId: string, updateId: number): Promise<'new' | 'done' | 'interrupted'> {
+  const saved = await readJsonFile<{ ids: number[]; open?: number }>(seenFile(ticId));
+  const seen = saved?.ids ?? [];
+  if (seen.includes(updateId)) return saved?.open === updateId ? 'interrupted' : 'done';
+  await writeJsonFile(seenFile(ticId), { ids: [...seen, updateId].slice(-SEEN_KEPT), open: updateId });
+  return 'new';
+}
+
+async function closeUpdate(ticId: string): Promise<void> {
+  const ids = (await readJsonFile<{ ids: number[] }>(seenFile(ticId)))?.ids ?? [];
+  await writeJsonFile(seenFile(ticId), { ids });
 }
 
 /** Tells the owner, in their own chat, that a message could not be handled, so no message goes unanswered in silence. */
-async function sayUnhandled(ticId: string, token: string, update: Update, deps: TelegramDeps): Promise<void> {
+async function sayUnhandled(ticId: string, token: string, update: Update, deps: TelegramDeps, words = 'That message could not be handled. Send it again in a moment.'): Promise<void> {
   const chatId = update.message?.chat.id ?? update.callback_query?.message?.chat.id;
   if (chatId === undefined || (await readSettings(ticId)).telegram?.chatId !== chatId) return;
-  await sendText(deps, token, chatId, 'That message could not be handled. Send it again in a moment.').catch(() => false);
+  await sendText(deps, token, chatId, words).catch(() => false);
 }
 
 async function readOffset(ticId: string): Promise<number> {
@@ -578,7 +587,9 @@ async function pollLoop(ticId: string, deps: TelegramDeps, signal: AbortSignal):
       for (const update of res.result) {
         if (signal.aborted) return;
         // Claimed before it is handled: a restart in the middle of a turn then skips it, rather than answering it twice.
-        if (await claimUpdate(ticId, update.update_id)) {
+        const claim = await claimUpdate(ticId, update.update_id);
+        if (claim === 'interrupted') await sayUnhandled(ticId, token, update, deps, 'Tic restarted while working on your last message. Send it again if you still need it.').catch(() => undefined);
+        if (claim === 'new') {
           try {
             if (update.message) await handleMessage(ticId, token, update.message, deps);
             else if (update.callback_query) await handleCallback(ticId, token, update.callback_query, deps);
@@ -587,6 +598,7 @@ async function pollLoop(ticId: string, deps: TelegramDeps, signal: AbortSignal):
             fail('running', `A message could not be handled: ${(error instanceof Error ? error.message : 'unknown error').slice(0, 120)}`);
             await sayUnhandled(ticId, token, update, deps).catch(() => undefined);
           }
+          await closeUpdate(ticId);
         }
         // Moves past the update once it is handled, so a restart does not fetch it again.
         await writeJsonFile(offsetFile(ticId), { offset: update.update_id + 1 });

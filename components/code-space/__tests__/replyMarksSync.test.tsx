@@ -63,6 +63,17 @@ describe('reply marks for a run, shared between the Mac and the phone', () => {
     expect(seen.marks!.markOf('a1')).toEqual({ rating: 'good', at: 10 });
   });
 
+  it('reads a run once, however often its messages change as a reply streams', async () => {
+    const fetchMock = vi.fn(async () => Response.json({ feedback: null }));
+    vi.stubGlobal('fetch', fetchMock);
+    for (const words of ['a', 'a b', 'a b c']) {
+      const messages = [msg('u1', 'user', { runId: 'run-1' }), { ...msg('a1', 'assistant'), content: words }];
+      await act(async () => { root.render(<Probe messages={messages} clearLocal={vi.fn()} onMarks={(marks) => { seen.marks = marks; }} />); });
+      await flush();
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('leaves a reply that is not the last of its run, and an old reply with no run, to the browser', async () => {
     const fetchMock = vi.fn(async () => Response.json({ feedback: null }));
     vi.stubGlobal('fetch', fetchMock);
