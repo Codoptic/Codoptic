@@ -1364,6 +1364,8 @@ export function CodeSpaceWorkspace() {
           loadFolderBrowserEntries={folderBrowser.loadEntries}
           closeFolderBrowser={folderBrowser.closeBrowser}
           handleFolderBrowserSelect={folderBrowser.selectFolder}
+          recentFolders={folderBrowser.recent}
+          openRecentFolder={folderBrowser.openRecent}
         />
       )}
       {modalOpen && (
