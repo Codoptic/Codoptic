@@ -109,9 +109,10 @@ async function committedText(root: string, prefix: string, file: string, at = 'H
  * Records in the ledger every file the command changed, and returns their paths. A file the ledger already holds keeps
  * its before-state from earlier in the run; one the command put back as it was at the start leaves the ledger. Binary and oversized files are left out, as the edit tools leave them.
  */
-export async function recordShellChanges(ctx: CodeAgentContext, before: ShellSnapshot): Promise<{ changed: string[]; restored: string[]; keptForOthers: TakenOut[]; untracked: number }> {
+export async function recordShellChanges(ctx: CodeAgentContext, before: ShellSnapshot): Promise<{ changed: string[]; restored: string[]; keptForOthers: TakenOut[]; untracked: number; unseen: boolean }> {
   const after = await changedPaths(ctx.root, before.prefix);
-  if (!after) return { changed: [], restored: [], keptForOthers: [], untracked: 0 };
+  // Git could not say what changed, so the writes are unseen.
+  if (!after) return { changed: [], restored: [], keptForOthers: [], untracked: 0, unseen: true };
   const committed = before.head ? ((await git(ctx.root, ['diff', '--name-only', '--no-renames', '-z', before.head, 'HEAD', '--', '.'])) ?? '').split('\0').filter((file) => file.startsWith(before.prefix)).map((file) => file.slice(before.prefix.length)) : [];
   // Modified tracked files first, then the files already dirty before the command, then new files: the bound below drops new files first.
   const all = new Set([...after.filter((entry) => !entry.fresh).map((entry) => entry.file), ...before.dirty.keys(), ...committed, ...after.map((entry) => entry.file)].filter((file) => file && tracked(file)));
@@ -174,5 +175,5 @@ export async function recordShellChanges(ctx: CodeAgentContext, before: ShellSna
     ctx.syntaxDrafts?.delete(file);
     await ctx.emitRuntime(!present ? 'file.deleted' : previous === null && !existing ? 'file.created' : 'file.updated', { path: file, source: 'shell' });
   }
-  return { changed: recorded.sort(), restored: restored.sort(), keptForOthers, untracked };
+  return { changed: recorded.sort(), restored: restored.sort(), keptForOthers, untracked, unseen: untracked > 0 };
 }

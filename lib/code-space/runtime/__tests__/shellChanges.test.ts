@@ -209,3 +209,31 @@ describe('files restored during a run', () => {
     expect(ctx.ledger.get('kept.js')).toMatchObject({ beforeContent: 'module.exports = 1;\n', afterContent: 'module.exports = 2;\n', existedBefore: true });
   });
 });
+
+describe('a search or comparison that finds nothing', () => {
+  // Exit 1 is the answer of grep, rg, diff, cmp and test: nothing matched, or the files differ. It is not a failed command.
+  it('is reported as an answer that says nothing matched, not as an error', async () => {
+    const ctx = makeContext();
+    await writeFile(path.join(tmpDir, 'a.txt'), 'hello\n');
+    const result = await new ToolExecutor().execute(run('grep -rn zzz-not-here a.txt'), ctx);
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toContain('No matches: nothing matched');
+    expect(result.exitCode).toBe(1);
+  });
+
+  it('says so for a diff that finds a difference', async () => {
+    const ctx = makeContext();
+    await writeFile(path.join(tmpDir, 'other.js'), 'module.exports = 2;\n');
+    const result = await new ToolExecutor().execute(run('diff kept.js other.js'), ctx);
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toContain('The files differ');
+  });
+
+  it('keeps a real error, such as a missing file (exit 2), as an error', async () => {
+    const ctx = makeContext();
+    const result = await new ToolExecutor().execute(run('grep -n x missing.txt'), ctx);
+    expect(result).toMatchObject({ isError: true, exitCode: 2 });
+    expect(result.content).not.toContain('No matches');
+  });
+});
+

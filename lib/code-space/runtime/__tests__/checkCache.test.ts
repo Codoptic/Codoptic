@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -123,5 +123,41 @@ describe('run_command repeats a check only when nothing changed', () => {
     await executor.execute({ id: 'f1', name: 'run_command', input: { command: 'npm test' } }, ctx);
     await executor.execute({ id: 'f2', name: 'run_command', input: { command: 'npm test' } }, ctx);
     expect(terminal).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('run_command never answers a check from cache when a file may have changed', () => {
+  it('runs again in a folder that is not a git repository after a file is written', async () => {
+    // os.tmpdir() is outside any repository, so no snapshot sees the writes a shell command makes.
+    const gitless = mkdtempSync(path.join(os.tmpdir(), 'checkcache-nogit-'));
+    const kept = root;
+    root = gitless;
+    try {
+      mkdirSync(path.join(root, 'src'));
+      writeFileSync(path.join(root, 'src', 'a.ts'), 'ok\n');
+      const terminal = fakeTerminal();
+      const ctx = context(terminal);
+      const executor = new ToolExecutor();
+      await executor.execute({ id: 'g1', name: 'run_command', input: { command: 'npm test' } }, ctx);
+      writeFileSync(path.join(root, 'src', 'a.ts'), 'BROKEN\n');
+      const again = await executor.execute({ id: 'g2', name: 'run_command', input: { command: 'npm test' } }, ctx);
+      expect(terminal).toHaveBeenCalledTimes(2);
+      expect(again.content).not.toContain('Not run again');
+    } finally {
+      rmSync(gitless, { recursive: true, force: true });
+      root = kept;
+    }
+  });
+
+  it('runs again after a background command has started, since its writes are not recorded', async () => {
+    const terminal = fakeTerminal();
+    const ctx = context(terminal);
+    const executor = new ToolExecutor();
+    await executor.execute({ id: 'b1', name: 'run_command', input: { command: 'npm test' } }, ctx);
+    await executor.execute({ id: 'b2', name: 'run_command', input: { command: 'sleep 0', background: true } }, ctx);
+    writeFileSync(path.join(root, 'src', 'a.ts'), 'BROKEN\n');
+    const again = await executor.execute({ id: 'b3', name: 'run_command', input: { command: 'npm test' } }, ctx);
+    expect(again.content).not.toContain('Not run again');
+    expect(terminal.mock.calls.filter(([command]) => JSON.stringify(command).includes('npm test'))).toHaveLength(2);
   });
 });

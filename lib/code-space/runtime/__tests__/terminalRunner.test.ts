@@ -121,3 +121,36 @@ describe('TerminalRunner from the terminal audit', () => {
     }
   });
 });
+
+describe('a secret split across output writes', () => {
+  // The fake token is 36 characters after ghp_, written in two pieces with a pause between them.
+  it('does not reach the live stream in part', async () => {
+    const chunks: TerminalChunk[] = [];
+    const script = "process.stdout.write('ghp_A1b2C3d4E5f6G7h8'); setTimeout(() => process.stdout.write('I9j0K1l2M3n4O5p6Q7r8\\n'), 300);";
+    const result = await new TerminalRunner().runStreaming(
+      { kind: 'test', command: process.execPath, args: ['-e', script], cwd: tmpDir, reason: 'split secret', timeoutMs: 30_000 },
+      tmpDir,
+      (chunk) => {
+        chunks.push(chunk);
+      },
+    );
+    const live = chunks.map((chunk) => chunk.chunk).join('');
+    expect(live).toContain('[REDACTED]');
+    expect(live).not.toContain('ghp_A1b2');
+    expect(live).not.toContain('I9j0K1l2');
+    expect(result.output).not.toContain('ghp_A1b2');
+  });
+
+  it('still streams ordinary output as it is written', async () => {
+    const chunks: TerminalChunk[] = [];
+    await new TerminalRunner().runStreaming(
+      { kind: 'test', command: process.execPath, args: ['-e', "process.stdout.write('building module one\\n'); setTimeout(() => process.stdout.write('done'), 300);"], cwd: tmpDir, reason: 'plain stream', timeoutMs: 30_000 },
+      tmpDir,
+      (chunk) => {
+        chunks.push(chunk);
+      },
+    );
+    expect(chunks[0]?.chunk).toBe('building module one\n');
+  });
+});
+

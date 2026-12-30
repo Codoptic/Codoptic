@@ -10,7 +10,7 @@ import { redactTerminalOutput, type TerminalCommand } from '../terminalPolicy';
 import { clampCommandTimeout, type TerminalRunResult } from '../terminalRunner';
 import { isRecognisedCheckCommand, ranNoTests } from '../checkCommands';
 import { relatedTestsLine } from '../testSelection';
-import { changedStateHash, checkCacheKey, lookupCheck, storeCheck } from '../checkCache';
+import { changedStateHash, checkCacheKey, lookupCheck, markCheckUnsure, storeCheck } from '../checkCache';
 import { waitForJob, backgroundJobsOfRun, jobControllers, STOPPED_BY_PERSON, stopJobsOf, type BackgroundJob } from '../backgroundJobs';
 import { armForegroundDetach, clearForegroundDetach } from '../foregroundDetach';
 
@@ -436,6 +436,8 @@ export async function runCommand(
 
   if (background) {
     const job = startBackgroundJob(line, undefined, ctx.runId);
+    // Its writes are not recorded as they happen, so no check result is answered again in this run (shell-1).
+    markCheckUnsure(ctx.ledger);
     const controller = new AbortController();
     // The owning run is recorded: a job_kill from another run must not stop this job (audit TL-5).
     jobControllers.set(job.jobId, { runId: ctx.runId, controller });
@@ -534,6 +536,7 @@ export async function runCommand(
           onDetach: (outputSoFar) => {
             const job = startBackgroundJob(line, undefined, ctx.runId);
             detachedJob = job;
+            markCheckUnsure(ctx.ledger);
             if (outputSoFar) appendJobOutput(job.jobId, outputSoFar);
             jobControllers.set(job.jobId, { runId: ctx.runId, controller: stopCommand });
           },
@@ -561,7 +564,9 @@ export async function runCommand(
   }
   const leftBehind = ran.timedOut || ctx.signal?.aborted ? [] : await endLeftBehind(shellPid);
   const leftNote = leftBehind.length ? `\n[still running when the command ended, so stopped now: ${leftBehind.slice(0, 3).join('; ')}. Start a server with background: true and stop it with job_kill]` : '';
-  const { changed: shellChanged, restored: shellRestored, keptForOthers, untracked: shellUntracked } = shellSnapshot ? await recordShellChanges(ctx, shellSnapshot) : { changed: [], restored: [], keptForOthers: [], untracked: 0 };
+  const { changed: shellChanged, restored: shellRestored, keptForOthers, untracked: shellUntracked, unseen: shellUnseen } = shellSnapshot ? await recordShellChanges(ctx, shellSnapshot) : { changed: [], restored: [], keptForOthers: [], untracked: 0, unseen: true };
+  // Without a git snapshot (no repository, or suggest-only) the command's writes cannot be seen: nothing is answered from cache after it.
+  if (shellUnseen) markCheckUnsure(ctx.ledger);
   const { output: cleaned, cwd: endCwd, stages, pipes } = takeCwdMarker(ran.output, marker);
   const result = { ...ran, output: cleaned || (ran.output.includes(marker) ? '' : ran.output) };
   let cwdNote = '';
@@ -597,11 +602,15 @@ export async function runCommand(
   }
   const preview = clipHeadTail(result.output, MAX_TOOL_OUTPUT, artifact.artifactId);
   const hidden = result.status === 'passed' && stages ? hiddenFailure(line, pipes ?? [stages]) : null;
+  // Exit 1 from a search or a comparison is its answer ("nothing matched"), so it is not reported as a failed command.
+  const answer = result.status === 'failed' && result.exitCode === 1 && !result.timedOut ? standaloneAnswer(line) : null;
   const exit =
     result.status === 'skipped'
       ? 'Not run'
       : result.timedOut
         ? `Timed out after ${formatSeconds(clampCommandTimeout(timeoutMs, command.maxTimeoutMs))} (killed)`
+        : answer !== null
+          ? `${answer}, exit 1 (not an error)`
         : hidden
           ? `FAILED: stage ${hidden.stage} of the pipe exited ${hidden.code}. The pipe itself ended with 0, which hides it (all stages: ${hidden.stages.join(', ')})`
         : `Exit code ${result.exitCode ?? 'unknown'}${stages && stages.length > 1 && stages.slice(0, -1).some((code) => code !== 0 && code !== SIGPIPE_STATUS) ? ` (the pipe's stages exited ${stages.join(', ')}: an earlier command failed, and the pipe hid it)` : ''}`;
@@ -614,7 +623,7 @@ export async function runCommand(
   return {
     content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}${related ? (ranNoTests(result.output) ? '\n[no test imports the changed files, so none ran and nothing was checked; use force: true to run the whole command]' : '\n[ran only the tests related to the changed files; the whole suite runs at the end]') : ''}${leftNote}${cwdNote}${sandboxNote}${toolNote}${offlineNote}${shellChanged.length ? `\n[this command changed ${formatChanged(shellChanged)}; recorded as changes of this run]` : ''}${shellRestored.length ? `\n[this command put ${formatChanged(shellRestored)} back as it was when the run started; no longer a change of this run]` : ''}${shellUntracked ? `\n[${shellUntracked} changed ${shellUntracked === 1 ? 'path is' : 'paths are'} not tracked: the folder has more changed paths than the record holds, so ${shellUntracked === 1 ? 'it is' : 'they are'} not in the review, the checkpoints or the list of changed files]` : ''}${keptForOthers.length ? `\n[Put back, because this command took out work that is not yours.\n${takenOutMessage(keptForOthers)}\nLeave it there and work beside it. Only if the person's request needs it gone, run the command again; it then stays gone.]` : ''}`,
     // A skipped command never ran (circuit breaker, cancelled); reporting it as a success let the model assume the work was done.
-    isError: result.status !== 'passed' || hidden !== null,
+    isError: (result.status !== 'passed' && answer === null) || hidden !== null,
     recoverable:
       hidden !== null ||
       result.status === 'skipped' ||
@@ -639,6 +648,27 @@ export function calledAsCommand(output: string, isTool: (name: string) => boolea
 
 /** Commands whose exit code 1 is an answer ("no match", "they differ"), not a failure. */
 const ANSWERS_WITH_ONE = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'diff', 'cmp', 'test', '[']);
+
+/** What exit 1 says for each of those commands, in words. */
+const ANSWER_WORDS: Record<string, string> = {
+  grep: 'No matches: nothing matched',
+  egrep: 'No matches: nothing matched',
+  fgrep: 'No matches: nothing matched',
+  rg: 'No matches: nothing matched',
+  ag: 'No matches: nothing matched',
+  diff: 'The files differ',
+  cmp: 'The files differ',
+  test: 'The condition is false',
+  '[': 'The condition is false',
+};
+
+/** For a line that is one answer command (`grep -rn x src`), what its exit 1 means; null for any other line. */
+function standaloneAnswer(line: string): string | null {
+  const parsed = analyzeShellCommand(line.trim().replace(/;\s*$/, ''));
+  if (!parsed.ok || parsed.commands.length !== 1) return null;
+  const name = parsed.commands[0]!.argv[0] ?? '';
+  return ANSWERS_WITH_ONE.has(name) ? ANSWER_WORDS[name]! : null;
+}
 
 /**
  * A stage before the last that failed while the pipe ended with 0: `npm run build | tail` after a failed build. As text beside

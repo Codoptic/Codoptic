@@ -23,6 +23,16 @@ export const MAX_CACHED_CHECK_OUTPUT = 64_000;
 export type ChangeLedger = Map<string, { afterContent: string; deleted?: boolean }>;
 
 const runCaches = new WeakMap<object, Map<string, CheckCacheEntry>>();
+/** Runs where a file may have changed without the change record seeing it: nothing is served or stored from then on. */
+const unsureRuns = new WeakSet<object>();
+
+/**
+ * Marks the run as unsure: a background job started, a command's writes could not be seen (no git repository, or more changed
+ * paths than the record holds). Running a check again is then always right, so no stored result is answered again in this run.
+ */
+export function markCheckUnsure(ledger: ChangeLedger): void {
+  unsureRuns.add(ledger);
+}
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 
@@ -40,6 +50,7 @@ export function checkCacheKey(command: string, cwd: string, stateHash: string): 
 }
 
 export function lookupCheck(ledger: ChangeLedger, key: string): CheckCacheEntry | undefined {
+  if (unsureRuns.has(ledger)) return undefined;
   return runCaches.get(ledger)?.get(key);
 }
 
@@ -53,6 +64,7 @@ export function storeCheck(
   result: { command: string; status: string; output: string; exitCode?: number | null; durationMs: number; timedOut?: boolean },
   artifactId: string,
 ): boolean {
+  if (unsureRuns.has(ledger)) return false;
   if (result.status !== 'passed' || result.timedOut || result.exitCode !== 0) return false;
   if (result.output.length > MAX_CACHED_CHECK_OUTPUT) return false;
   if (testsFailedInOutput(result.output) || ranNoTests(result.output)) return false;

@@ -34,6 +34,21 @@ const KILL_GRACE_MS = 3_000;
  */
 const NON_INTERACTIVE_DEFAULTS: Record<string, string> = { GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'false', EDITOR: 'false', VISUAL: 'false', GIT_PAGER: 'cat', PAGER: 'cat', TERM: 'dumb', NO_COLOR: '1' };
 
+/** Most text held back while a line is open, so a long unbroken line cannot hold the stream for good. */
+const OPEN_LINE_HOLD = 4096;
+
+/**
+ * The part of a stream's text that can be shown now: everything up to the last line break. An unfinished private key block is
+ * held too. A secret written in two pieces only matches once both have arrived, so it must not be cut between them.
+ */
+function releasableOutput(text: string): { release: string; keep: string } {
+  let cut = Math.max(text.lastIndexOf('\n'), text.lastIndexOf('\r')) + 1;
+  const begin = text.lastIndexOf('-----BEGIN ');
+  if (begin >= 0 && !text.includes('-----END ', begin)) cut = Math.min(cut, begin);
+  if (text.length - cut > OPEN_LINE_HOLD) cut = text.length - OPEN_LINE_HOLD;
+  return { release: text.slice(0, cut), keep: text.slice(cut) };
+}
+
 export function clampCommandTimeout(value?: number, max: number = MAX_COMMAND_TIMEOUT_MS): number {
   if (!Number.isFinite(value) || !value || value <= 0) return DEFAULT_COMMAND_TIMEOUT_MS;
   return Math.min(max, Math.max(1_000, Math.floor(value)));
@@ -191,17 +206,22 @@ export class TerminalRunner {
     let detached = false;
     let lastOutputAt = Date.now();
 
+    // Each stream's open line is held back until it completes, so a secret written in two pieces is redacted whole (shell-3).
+    // The stored output stays raw; the result and the live chunks are redacted when they are released.
+    const openLines = { stdout: '', stderr: '' };
     const appendOutput = async (stream: 'stdout' | 'stderr', value: Buffer | string) => {
-      const text = redactTerminalOutput(String(value));
-      collectedBytes += Buffer.byteLength(text);
+      const raw = String(value);
+      collectedBytes += Buffer.byteLength(raw);
       lastOutputAt = Date.now();
       if (collectedBytes <= maxBuffer) {
-        outputParts.push(text);
+        outputParts.push(raw);
       } else {
-        beyondHead += text.length;
-        tailText = (tailText + text).slice(-TAIL_CHARS);
+        beyondHead += raw.length;
+        tailText = (tailText + raw).slice(-TAIL_CHARS);
       }
-      await onChunk?.({ stream, chunk: text, command: displayCommand });
+      const { release, keep } = releasableOutput(openLines[stream] + raw);
+      openLines[stream] = keep;
+      if (release) await onChunk?.({ stream, chunk: redactTerminalOutput(release), command: displayCommand });
     };
     /** The output so far: its start, a note on what was left out of the middle, and its end. */
     const outputText = (): string => {
@@ -336,6 +356,12 @@ export class TerminalRunner {
           ? '\n[The command left a background process running; its later output is not shown. Start long-running servers with run_in_background.]'
           : '';
         const clippedMessage = collectedBytes > maxBuffer ? '\n[Output exceeded the terminal buffer: its start and its end are kept.]' : '';
+        // What is still held back (an open line) is released now, redacted, so nothing is left out of the live stream.
+        for (const stream of ['stdout', 'stderr'] as const) {
+          const rest = openLines[stream];
+          openLines[stream] = '';
+          if (rest) void onChunk?.({ stream, chunk: redactTerminalOutput(rest), command: displayCommand });
+        }
         const body = stripAnsi(outputText()).trim();
         const output = redactTerminalOutput(
           `${body}${timeoutMessage}${cancelledMessage}${orphanMessage}${clippedMessage}`.trim() || (signal?.aborted ? 'Command cancelled (the run was stopped).' : command.reason),
