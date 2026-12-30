@@ -1,11 +1,12 @@
 import { randomBytes } from 'node:crypto';
 
 /**
- * One-time answers for the buttons on a notification. A token is tied to one approval and one choice, lasts a few minutes,
- * and is used once. It lives only in this server's memory: a restart leaves the buttons to open the app instead.
+ * One-time answers for the buttons on a notification. A token is tied to one approval and one choice, and is used once. It
+ * lasts half a day, because people look at their phone later and the approval waits as long: an answered approval refuses it,
+ * and the request still needs the phone's own sign-in. It lives only in this server's memory: a restart leaves the buttons to open the app instead.
  */
 
-export const ANSWER_TOKEN_MS = 5 * 60_000;
+export const ANSWER_TOKEN_MS = 12 * 60 * 60_000;
 const MAX_TOKENS = 200;
 
 export type AnswerChoice = 'approve' | 'decline';

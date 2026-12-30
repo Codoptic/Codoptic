@@ -9,7 +9,7 @@ export const runtime = 'nodejs';
 const Body = z.object({ token: z.string().max(200) });
 
 /**
- * A notification's Approve or Decline button. The token names the approval and the choice; it is single-use and lasts minutes.
+ * A notification's Approve or Decline button. The token names the approval and the choice; it is single-use.
  * The answer goes through the same path as an answer given in the app.
  */
 export async function POST(req: Request) {

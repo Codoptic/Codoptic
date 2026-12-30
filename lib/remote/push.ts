@@ -57,7 +57,7 @@ export type AlertKind = keyof PhoneAlerts;
 /** Whether a phone wants this kind. A kind with no switch (a message this list does not name) goes to every phone. */
 export const wantsAlert = (phone: Pick<Phone, 'alerts'>, kind?: AlertKind): boolean => !kind || (phone.alerts ?? ALL_ALERTS)[kind];
 
-export interface PushNote { title: string; body: string; path: string; tag: string; urgent?: boolean; /** Answer buttons for one approval. Each token is single-use and short-lived. */ actions?: NotificationAction[] }
+export interface PushNote { title: string; body: string; path: string; tag: string; urgent?: boolean; /** Answer buttons for one approval. Each token is single-use. */ actions?: NotificationAction[] }
 
 /** Sends to every phone that asked for it. A phone whose subscription has ended is taken off the list. */
 export async function pushToPhones(note: PushNote, kind?: AlertKind): Promise<number> {

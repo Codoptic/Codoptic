@@ -16,7 +16,7 @@ self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim(
 self.addEventListener('push', (event) => {
   let note = {};
   try { note = event.data ? event.data.json() : {}; } catch { note = {}; }
-  // Answer buttons: each token is single-use and lasts minutes. Tokens stay in the notification's data, which is never shown.
+  // Answer buttons: each token is single-use. Tokens stay in the notification's data, which is never shown.
   const buttons = Array.isArray(note.actions) ? note.actions.slice(0, 2) : [];
   const answers = Object.fromEntries(buttons.map((button) => [String(button.action), String(button.token)]));
   event.waitUntil(self.registration.showNotification(String(note.title || 'Codoptic'), {
