@@ -142,7 +142,7 @@ export function chartSentence(chart: Extract<Block, { type: 'chart' }>, unit?: s
 }
 
 /** Candidate layouts for one slide, most wanted first. The first one that fills with the page's words is used. */
-function slidePlans(page: Page, index: number, deckTitle: string, picture?: string, currency?: string): Plan[] {
+export function slidePlans(page: Page, index: number, deckTitle: string, picture?: string, currency?: string): Plan[] {
   const blocks = page.blocks;
   const fullTitle = page.title || deckTitle;
   // A title longer than a layout takes is cut at a word, and the whole title stays on the page as its first words.
@@ -174,7 +174,8 @@ function slidePlans(page: Page, index: number, deckTitle: string, picture?: stri
   if (quote?.by) plans.push({ layout: 'slide-quote-initials', content: { quote: quote.text, initials: initials(quote.by.split(',')[0]!), name: quote.by, role: '' } });
   if (list) plans.push({ layout: 'slide-agenda-rows', content: { title, items: list.items } });
   if (picture) plans.push({ layout: 'slide-picture-band', content: { picture: { asset: picture, alt: title }, kicker: '', title, lead: words.join('\n') } });
-  plans.push({ layout: 'slide-colour-edge', content: { kicker: '', title, lead: words.join('\n'), meta: '' } });
+  // The colour panel is never left empty: it carries the section number and the deck's name, both from the document.
+  plans.push({ layout: 'slide-colour-edge', content: { kicker: `Section ${index + 1}`, title, lead: words.join('\n'), meta: deckTitle } });
   // A section divider's large number sits over its title, so a title longer than the divider's 40 characters is not put there.
   if (title.length <= 40) plans.push({ layout: 'slide-section', content: { index: String(index + 1), title, lead: words.join('\n') } });
   return plans;
