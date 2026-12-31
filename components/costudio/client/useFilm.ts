@@ -148,7 +148,8 @@ export function useFilm(id: string): FilmView {
       }
       if (e.type === 'chat') return; // The chat screen reads its own chat when this changes.
       if (isOwnRequest(e.requestId)) return;
-      const quiet = isServerWork(e.requestId) || isJobWork(e.requestId);
+      // The agent's change is told in its own chat beside the film, so it is no surprise from another window.
+      const quiet = e.by === 'agent' || isServerWork(e.requestId) || isJobWork(e.requestId);
       if (queue.current.length > 0) {
         // A change is being sent: the film is taken in once the queue has gone, so nothing here is overwritten.
         if (quiet || e.rev > serverRev.current) pendingReload.current = pendingReload.current || (quiet ? 'quiet' : 'outside');

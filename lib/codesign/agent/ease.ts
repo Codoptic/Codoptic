@@ -109,3 +109,11 @@ export function sizeNotes(board: Board, asked: SizeRange[]): string[] {
     return [now > r.from ? `"${name}" is ${Math.round(now)} px (it was ${Math.round(r.from)}): the largest that fits where it is.` : `"${name}" could not be made bigger where it is. Give it more room, or shorten it.`];
   });
 }
+
+/** The reply with the size the board really has where the model named the one it asked for ("bigger (96px)"). */
+export function withRealSizes(text: string, board: Board, asked: SizeRange[]): string {
+  return asked.reduce((out, r) => {
+    const now = sizeOf(board, r.id);
+    return now === undefined || Math.abs(now - r.to) < 0.5 ? out : out.replace(new RegExp(`(?<![\\d.])${String(r.to).replace('.', '\\.')}(\\s?(?:px|pixels))`, 'g'), `${Math.round(now)}$1`);
+  }, text);
+}

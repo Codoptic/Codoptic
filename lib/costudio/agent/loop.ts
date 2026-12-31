@@ -110,7 +110,7 @@ export async function runFilmTurn(args: TurnArgs): Promise<TurnResult> {
         if (out.isError) refused = out.text;
         else saved = true;
       }
-      emit({ type: 'tool', name: call.name, ok: !out.isError, summary: out.text.split('\n')[0]?.slice(0, 160) ?? '' });
+      emit({ type: 'tool', name: call.name, ok: !out.isError, summary: call.name === 'read_film' && !out.isError ? 'Read the film' : out.text.split('\n')[0]?.slice(0, 160) ?? '' });
       results.push({ toolCallId: call.id, content: out.text, isError: out.isError === true });
     }
     const toolMessage: ChatMessage = { role: 'tool', content: '', toolResults: results };

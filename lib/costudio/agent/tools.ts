@@ -274,8 +274,11 @@ async function changeFilm(input: Record<string, unknown>, port: FilmPort, ctx: F
     if (!made.ok) return bad(made.error);
     changed.push('music');
   }
-  const names = changed.length ? ` Changed: ${changed.join(', ')}.` : '';
-  return { text: `Changed the film.${names}` };
+  // Shots are named by their number, as the person sees them. A shot that is gone has none.
+  const after = (await port.read())?.shots ?? current.shots;
+  const numbers = after.flatMap((s, i) => (changed.includes(s.id) ? [i + 1] : []));
+  const names = [numbers.length ? `shot${numbers.length === 1 ? '' : 's'} ${numbers.join(', ')}` : '', changed.includes('music') ? 'the music' : ''].filter(Boolean).join(' and ');
+  return { text: `Changed ${names || 'the film'}.` };
 }
 
 async function makeStills(input: Record<string, unknown>, port: FilmPort): Promise<ToolOut> {

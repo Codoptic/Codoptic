@@ -136,3 +136,20 @@ it('takes a change made by a clip or picture job quietly: no notice, since this 
   expect(seen.current!.notice).toBeNull();
   root.unmount();
 });
+
+it('takes in the agent\u2019s change without calling it another window: its chat already says what changed', async () => {
+  let listener: ((e: { type: string; rev: number; requestId: string; by: string }) => void) | null = null;
+  api.subscribe.mockImplementation((_id: string, fn: unknown) => {
+    listener = fn as typeof listener;
+    return () => {};
+  });
+  api.readFilm.mockResolvedValueOnce({ project: project(1), jobs: [] }).mockResolvedValueOnce({ project: project(2, 'By the agent'), jobs: [] });
+  const root = createRoot(box);
+  await act(async () => root.render(<Probe onView={capture} />));
+  await flush();
+  await act(async () => listener!({ type: 'change', rev: 2, requestId: 'agent-1', by: 'agent' }));
+  await flush();
+  expect(seen.current!.project?.title).toBe('By the agent');
+  expect(seen.current!.notice).toBeNull();
+  root.unmount();
+});

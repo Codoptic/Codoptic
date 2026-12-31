@@ -59,6 +59,7 @@ describe('a size the person asked for', () => {
     expect(out.repair[board.id]!.status).toBe('clean');
     expect([now.w, now.h, now.fill?.layout]).toEqual([board.w, board.h, 'poster-blocks']);
     expect(sizeOf(now, 'title')).toBe(sizeOf(board, 'title'));
+    expect(out.turn.text).not.toContain('170');
     expect(out.turn.text).toMatch(/"Saturday 7 March 2027" is \d+ px \(it was \d+\): the largest that fits/);
   }, 120_000);
 

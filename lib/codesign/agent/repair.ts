@@ -9,7 +9,7 @@ import { restoreOps } from './restore';
 import type { Board, Design, Finding } from '../types';
 import type { AgentEvent, TurnStream } from './loop';
 import { isBrokenBoard, replaceFreeBoard } from './fallback';
-import { grownIn, largestThatFits, rewordedIn, sizeNotes, withOldSizes } from './ease';
+import { grownIn, largestThatFits, rewordedIn, sizeNotes, withOldSizes, withRealSizes } from './ease';
 import { repairLayoutByCode } from './layout-repair';
 import { isBlankBoard } from './layout-tools';
 import { runAgentTurn, type TurnInput, type TurnOutcome } from './run';
@@ -43,7 +43,7 @@ export function repairMessage(boardId: string, round: number, faults: Finding[],
 }
 
 /** What a repair found for one board: the look result. */
-export type BoardRepair = LookResult & { notes?: string[] };
+export type BoardRepair = LookResult & { notes?: string[]; /** Puts the sizes the board really has into the reply. */ correct?: (text: string) => string };
 
 /** Runs look-and-fix on each board, in order. A board made from a layout is first repaired by code, then looked at again. */
 export async function repairBoards(designId: string, boardIds: string[], options: RepairOptions): Promise<Record<string, BoardRepair>> {
@@ -125,7 +125,9 @@ export async function repairBoards(designId: string, boardIds: string[], options
           out[boardId] = { ...look, status: faults.length ? 'handed-over' : 'clean', faults };
         }
       }
-      out[boardId]!.notes = sizeNotes(current.boards.find((b) => b.id === boardId) ?? now, grown);
+      const final = current.boards.find((b) => b.id === boardId) ?? now;
+      out[boardId]!.notes = sizeNotes(final, grown);
+      out[boardId]!.correct = (text) => withRealSizes(text, final, grown);
     }
   } finally {
     await closeBrowser(browser);
@@ -228,5 +230,6 @@ export async function runTurnWithRepair(designId: string, input: TurnInput, emit
   const current = await readDesign(designId);
   const names = Object.fromEntries((current?.boards ?? []).map((b) => [b.id, b.name]));
   const notes = repairNotes(repair, names);
-  return { turn: close([turn.text, ...(signal?.aborted ? [] : notes)].filter(Boolean).join('\n\n')), repair };
+  const said = Object.values(repair).reduce((text, r) => r.correct?.(text) ?? text, turn.text);
+  return { turn: close([said, ...(signal?.aborted ? [] : notes)].filter(Boolean).join('\n\n')), repair };
 }

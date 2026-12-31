@@ -19,7 +19,7 @@ export type ChangeResult =
 export interface ChangeRequest { rev: number; requestId: string; ops: Op[]; label?: string }
 
 export type FilmEvent =
-  | { type: 'change'; rev: number; requestId: string }
+  | { type: 'change'; rev: number; requestId: string; by?: 'person' | 'agent' }
   | { type: 'job'; job: Job }
   | { type: 'chat' };
 
@@ -259,8 +259,8 @@ export function subscribe(id: string, onEvent: (e: FilmEvent) => void): () => vo
   if (typeof EventSource === 'undefined') return () => undefined;
   const source = new EventSource(`${BASE}/${id}/events`);
   source.addEventListener('change', (ev) => {
-    const data = JSON.parse((ev as MessageEvent).data) as { rev: number; requestId: string };
-    onEvent({ type: 'change', rev: data.rev, requestId: data.requestId });
+    const data = JSON.parse((ev as MessageEvent).data) as { rev: number; requestId: string; by?: 'person' | 'agent' };
+    onEvent({ type: 'change', rev: data.rev, requestId: data.requestId, by: data.by });
   });
   source.addEventListener('job', (ev) => {
     onEvent({ type: 'job', job: JSON.parse((ev as MessageEvent).data) as Job });
