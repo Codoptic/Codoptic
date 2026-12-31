@@ -89,10 +89,16 @@ export function unsupportedClaims(design: Design, given: string, boardIds?: Read
   return out;
 }
 
+/** The person's own sentences that hold these facts. Without them "$2.4m raised" came back as "$2.4m seed round, alongside Brightwell Labs". */
+function saidIn(facts: string[], given: string): string {
+  const sentences = given.split(/(?<=[.!?])\s+|\n+/).filter((sentence) => facts.some((fact) => norm(sentence).includes(norm(fact))));
+  return sentences.length ? ` Keep the meaning they have in the person's words: ${sentences.slice(0, 6).map((sentence) => `"${sentence.trim().slice(0, 300)}"`).join(' ')}` : '';
+}
+
 /** The one repair pass: the facts the brief gives that no board holds, the claims it does not back, and one instruction. */
-export function factRepairPrompt(facts: string[], claims: string[] = []): string {
+export function factRepairPrompt(facts: string[], claims: string[] = [], given = ''): string {
   const parts: string[] = [];
-  if (facts.length) parts.push(`The brief gives these facts, and no board holds them yet: ${plainList(facts)}. Put each one on a board, in a text or figure slot that fits it.`);
+  if (facts.length) parts.push(`The brief gives these facts, and no board holds them yet: ${plainList(facts)}. Put each one on a board, in a text or figure slot that fits it.${saidIn(facts, given)}`);
   if (claims.length) parts.push(`These claims on the boards are not in the brief: ${plainList(claims)}. Rewrite each sentence that makes one so it says only what the brief supports, or leave that sentence out. Do not invent a figure or a result to replace it.`);
   parts.push('Change nothing else. Do not add other figures. If no slot can hold a fact, say so in one line.');
   return parts.join(' ');

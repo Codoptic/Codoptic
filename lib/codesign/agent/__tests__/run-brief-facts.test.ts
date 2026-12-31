@@ -71,3 +71,20 @@ describe('a brief fact that no board holds gets one repair pass', () => {
     expect(outcome.text).not.toContain('Not on a board yet');
   });
 });
+
+describe('the repair pass and the reply', () => {
+  it('gives the model the person\'s sentence, keeps the first reply', async () => {
+    const design = await savedDesign();
+    const { stream, seen } = scripted([
+      { text: '', calls: [call('c1', 'set_tokens', { tokens: { 'colour-accent': '#aa3313' } })] },
+      { text: 'Made the accent warmer.' },
+      { text: 'I removed every claim.' },
+    ]);
+    await runAgentTurn(design.id, { message: 'Make the accent warmer. We raised $2.4m from two funds.' }, () => {}, undefined, stream).then((outcome) => {
+      expect(outcome.text).toContain('Made the accent warmer.');
+      expect(outcome.text).not.toContain('I removed every claim');
+    });
+    const repair = String((seen.at(-1) ?? []).findLast((m) => m.role === 'user')?.content);
+    expect(repair).toContain('"We raised $2.4m from two funds."');
+  });
+});

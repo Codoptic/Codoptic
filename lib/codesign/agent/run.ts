@@ -213,7 +213,15 @@ async function runTurn(designId: string, input: TurnInput, emit: (e: AgentEvent)
     const judge = claimStream ?? (stream ? undefined : modelStream);
     claims = judge ? await checkClaims(linesToCheck(latest, given, changed), given, judge, signal) : [];
     const unsupported = [...new Set([...claims, ...unsupportedClaims(latest, given, changed)])];
-    if (held.length || unsupported.length) run = await attempt(latest, factRepairPrompt(held, unsupported), [], []);
+    if (held.length || unsupported.length) {
+      const said = run.text;
+      run = await attempt(latest, factRepairPrompt(held, unsupported, given), [], []);
+      // The reply is about the design the person asked for. What the repair says of itself ("removed all claims") is not always so.
+      if (run.reason === 'answered' && said) run = { ...run, text: said };
+      // A reworded sentence can still make the claim, so the boards are read once more and what is left is named in the reply.
+      const redone = claims.length && judge ? await readDesign(designId) : null;
+      if (redone && judge) claims = await checkClaims(linesToCheck(redone, given, changed), given, judge, signal);
+    }
   }
   const kept = saves.length > 0;
   const keptLine = kept ? `Kept the ${saves.length === 1 ? 'change' : 'changes'} already made.` : '';
