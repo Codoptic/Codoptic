@@ -8,6 +8,7 @@ import type { ChangeOutcome } from '../store';
 import { LIMITS, type Format, type Op, type Project, type Reference } from '../types';
 import { completeCast, type CastKind, type CastRef } from './cast';
 import { pictureWords } from './pictures';
+import { planReply } from './reply';
 import { localiseSpelling, plainName, spellingFor, type Spelling } from './wording';
 
 /** How many times each repeated slot was asked again, per port (one turn). A repeat is dropped after the second ask. */
@@ -25,6 +26,8 @@ export interface FilmPort {
   makeStills(shots: string[] | undefined): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }>;
   /** The person's own words so far: the request and anything they said after it. */
   given(): string;
+  /** Whether a picture maker is set up. Optional: a route that does not say leaves the reply silent about pictures. */
+  pictureMaker?(): boolean;
 }
 
 export interface FilmContext {
@@ -126,6 +129,7 @@ async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: Fil
   const given = port.given();
   const checked = checkFilm(draft, { given, rate: ctx.rate, slots: slotInfo });
   let problems = checked.problems;
+  const dropped: number[] = [];
   const counts = repeatAsks.get(port) ?? new Map<string, number>();
   repeatAsks.set(port, counts);
   for (const p of checked.problems) {
@@ -138,7 +142,10 @@ async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: Fil
       continue;
     }
     // Asked twice already: a repeated line is dropped (a silent shot), a repeated picture is let through.
-    if (key.startsWith('line')) draft.shots[Number(m[1]) - 1]!.line = '';
+    if (key.startsWith('line')) {
+      draft.shots[Number(m[1]) - 1]!.line = '';
+      dropped.push(Number(m[1]));
+    }
     problems = problems.filter((x) => x !== p);
   }
   if (problems.length) return bad(`Fix these, then send plan_film again:\n- ${problems.join('\n- ')}`);
@@ -173,8 +180,7 @@ async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: Fil
   }
   const total = draft.shots.reduce((sum, s) => sum + s.seconds, 0);
   const asks = [...checked.gaps, ...cast.asks];
-  const question = asks.length ? ` Ask the person, once: ${asks[0]}` : '';
-  return { text: `Made "${draft.title || project.title}": ${draft.shots.length} shots, about ${total} seconds.${question}` };
+  return { text: planReply({ title: draft.title || project.title, kind: draft.kind, shots: draft.shots.length, seconds: total, dropped, asks, pictureMaker: port.pictureMaker?.() }) };
 }
 
 function kindOf(k: string): CastKind {
