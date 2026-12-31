@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PicturesSettings } from '../PicturesSettings';
+import { LOCAL_ENDPOINT_MAX } from '@/lib/media/limits';
 
 const GB = 1e9;
 const plan = (over: Record<string, unknown> = {}) => ({
@@ -97,5 +98,11 @@ describe('the sizes shown', () => {
     const { gigabytes } = await import('../PicturesSettings');
     expect(gigabytes(12e9)).toBe('12.0 GB');
     expect(gigabytes(10.99e9)).toBe('11.0 GB');
+  });
+
+  it('stops the local runner address at the length the server keeps', async () => {
+    await act(async () => root.render(<PicturesSettings />));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(host.querySelector<HTMLInputElement>('#pictures-endpoint')!.maxLength).toBe(LOCAL_ENDPOINT_MAX);
   });
 });

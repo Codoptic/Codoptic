@@ -8,12 +8,13 @@ import type { MediaProvider } from '@/lib/media/types';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { requestProblem } from '@/lib/security/requestProblem';
 import { localEndpointFor } from '@/lib/media/localSetup';
+import { LOCAL_ENDPOINT_MAX } from '@/lib/media/limits';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const Body = z.strictObject({
-  localEndpoint: z.string().max(200).optional(),
+  localEndpoint: z.string().max(LOCAL_ENDPOINT_MAX).optional(),
   monthlyPaidCapUsd: z.number().nullable().optional(),
 });
 

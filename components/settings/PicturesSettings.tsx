@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Button, ErrorLine } from '@/components/ui';
 import { fetchWithTimeout } from '@/lib/code-space/client/fetchWithTimeout';
+import { LOCAL_ENDPOINT_MAX } from '@/lib/media/limits';
 
 interface Route {
   id: string;
@@ -224,7 +225,7 @@ export function PicturesSettings() {
           <div className="mt-2 flex flex-col gap-2">
             <label htmlFor="pictures-endpoint" className="text-sm font-medium">Local picture runner address</label>
             <p className="text-xs text-neutral-500">The address of a picture program already running on this Mac, such as http://127.0.0.1:8190. It must be on this Mac.</p>
-            <input id="pictures-endpoint" className="w-full min-w-0 rounded-md border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} placeholder="http://127.0.0.1:8190" />
+            <input id="pictures-endpoint" className="w-full min-w-0 rounded-md border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700" maxLength={LOCAL_ENDPOINT_MAX} value={endpoint} onChange={(e) => setEndpoint(e.target.value)} placeholder="http://127.0.0.1:8190" />
           </div>
         </details>
       </section>
