@@ -241,11 +241,15 @@ export async function stopFilmTurn(id: string): Promise<{ stopped: boolean }> {
 }
 
 /** Says one line in the film's voice, kept as a file of the film. The page plays it from the asset address. */
-/** Says one line in the film's voice. `seconds` is the sound's real length, when the server gives it. */
-export async function listenVoice(id: string, text: string): Promise<{ ok: boolean; asset?: string; seconds?: number; detail?: string }> {
-  const { status, body } = await send<{ asset?: string; seconds?: number; error?: string }>(`/${id}/listen`, { method: 'POST', body: JSON.stringify({ text }) });
-  if (status !== 201 || !body.asset) return { ok: false, detail: body.error ?? 'The line could not be spoken.' };
-  return typeof body.seconds === 'number' ? { ok: true, asset: body.asset, seconds: body.seconds } : { ok: true, asset: body.asset };
+export async function listenVoice(id: string, text: string): Promise<{ ok: boolean; asset?: string; detail?: string }> {
+  const { status, body } = await send<{ asset?: string; error?: string }>(`/${id}/listen`, { method: 'POST', body: JSON.stringify({ text }) });
+  return status === 201 && body.asset ? { ok: true, asset: body.asset } : { ok: false, detail: body.error ?? 'The line could not be spoken.' };
+}
+
+/** Says one line in the film's voice, with the sound's real length, for the player. Null when the sound cannot be made. */
+export async function listenLine(id: string, text: string): Promise<{ asset: string; seconds: number } | null> {
+  const { status, body } = await send<{ asset?: string; seconds?: number }>(`/${id}/listen`, { method: 'POST', body: JSON.stringify({ text }) });
+  return status === 201 && body.asset && typeof body.seconds === 'number' ? { asset: body.asset, seconds: body.seconds } : null;
 }
 
 /** Changes and jobs of one film from any window. Returns the function that stops listening. */
