@@ -163,6 +163,8 @@ async function deps(ticId: string): Promise<TicDeps> {
       onRetry: () => settleText(ticId),
       onLoading: (loading) => setWaiting(ticId, loading ? 'Loading the model on this Mac. This first reply takes a minute or two.' : undefined),
     }),
+    // The same model for Tic's own questions: nothing of them is shown, and loading is shown only for the turn.
+    quietModel: modelFor(settings),
     handoff: handoffFor(ticId, [ticId]),
     onWaiting: (id, approval) => void notify(id, 'Waiting for your yes', approval.preview, 'approval'),
   };
