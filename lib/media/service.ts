@@ -16,6 +16,7 @@ export interface ImageInput {
   count?: number;
   size?: string;
   aspect?: string;
+  seed?: number;
   references?: Uint8Array[];
   mask?: Uint8Array;
   format?: OutputFormat;
@@ -55,7 +56,7 @@ export async function planImage(input: ImageInput, owner: JobOwner, deps: Runner
     const cap = checkCap(route, { spentUsd: await paidSpentThisMonth(deps.store), capUsd: deps.monthlyPaidCapUsd });
     if (!cap.ok) return { ok: false, error: cap.reason };
   }
-  const req = { prompt, op, count, size: input.size, aspect: input.aspect, references, mask: input.mask, format, model: route.model.id };
+  const req = { prompt, op, count, size: input.size, aspect: input.aspect, seed: input.seed, references, mask: input.mask, format, model: route.model.id };
   const job = await createJob(deps, req, route, owner);
   return { ok: true, planned: { job, route } };
 }
