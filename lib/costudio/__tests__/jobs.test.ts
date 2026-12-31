@@ -1,3 +1,4 @@
+import os from 'node:os';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -5,7 +6,7 @@ import { JobQueue, type JobEnv, type StillResult } from '../jobs';
 import { changeProject, createProject, readProject, storeAsset } from '../store';
 import type { Job, Project } from '../types';
 
-const SCRATCH = '/private/tmp/claude-502/s/189133563012/scratchpad/c1core';
+const SCRATCH = path.join(os.tmpdir(), 'costudio-tests');
 let root = '';
 const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array(24).fill(0)]);
 let seq = 0;

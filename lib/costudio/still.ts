@@ -12,6 +12,9 @@ import { pictureRequest } from './prompt';
 
 export const PAID_ONLY_LINE = 'Only a paid picture model is set up. Costudio makes stills with a free or local model in this version: set one up in Settings.';
 
+/** The local picture program takes seeds below this. */
+const MAX_SEED = 2 ** 31 - 16;
+
 export interface StillEnv extends RunnerDeps {
   availability: Availability;
   monthlyPaidCapUsd?: number;
@@ -21,7 +24,8 @@ export interface StillEnv extends RunnerDeps {
 export function makeStill(env: StillEnv): JobEnv['still'] {
   return async (signal: AbortSignal, ctx): Promise<StillResult> => {
     const request = pictureRequest(ctx.project, ctx.shot, ctx.format);
-    const input: ImageInput = { prompt: request.prompt, count: 1, format: 'png' };
+    // One film keeps one seed, so its pictures look alike; each new take of a shot moves on from it, so it is a new picture.
+    const input: ImageInput = { prompt: request.prompt, count: 1, format: 'png', aspect: ctx.format, seed: (request.seed + ctx.shot.takes.length) % MAX_SEED };
     const planned = await planImage(input, 'code', env);
     if (!planned.ok) return { ok: false, says: planned.error };
     const jobId = planned.planned.job.id;

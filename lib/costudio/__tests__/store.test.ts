@@ -1,3 +1,4 @@
+import os from 'node:os';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -20,7 +21,7 @@ import {
   changeProject,
 } from '../store';
 
-const SCRATCH = '/private/tmp/claude-502/s/189133563012/scratchpad/c1core';
+const SCRATCH = path.join(os.tmpdir(), 'costudio-tests');
 let root = '';
 let seq = 0;
 const rid = () => `req-${++seq}`;

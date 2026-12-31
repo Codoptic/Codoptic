@@ -1,3 +1,4 @@
+import os from 'node:os';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -8,7 +9,7 @@ import * as asset from '@/app/api/costudio/[id]/assets/[hash]/route';
 import * as agent from '@/app/api/costudio/agent/route';
 import * as events from '@/app/api/costudio/[id]/events/route';
 
-const SCRATCH = '/private/tmp/claude-502/s/189133563012/scratchpad/c1core';
+const SCRATCH = path.join(os.tmpdir(), 'costudio-tests');
 let dir = '';
 const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...Array.from({ length: 200 }, (_, i) => i % 256)]);
 const json = (body: unknown) => new Request('http://localhost/api/costudio', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
