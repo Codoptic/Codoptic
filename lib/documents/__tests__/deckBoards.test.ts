@@ -14,13 +14,19 @@ describe('a generic first title', () => {
 });
 
 describe('a deck page is split into boards that each take one layout', () => {
-  it('keeps paragraph and list apart: words on one board, the list on its own board', () => {
+  it('keeps words and a list of six or fewer on one board, so the page is one full slide', () => {
     const page: Page = { title: 'Demand & Need', blocks: [{ type: 'text', text: 'Strong local interest.' }, { type: 'bullets', items: items(3) }] };
     const boards = splitPage(page, 1, 'Garden');
-    expect(boards).toHaveLength(2);
-    expect(boards[0]!.page.blocks).toEqual([{ type: 'text', text: 'Strong local interest.' }]);
-    expect(boards[1]!.page.blocks).toEqual([{ type: 'bullets', items: items(3) }]);
-    expect(boards[1]!.continued).toBe(true);
+    expect(boards).toHaveLength(1);
+    expect(boards[0]!.page.blocks).toEqual(page.blocks);
+    expect(boards[0]!.continued).toBe(false);
+  });
+
+  it('splits words from a list of more than six, so each list board holds at most six rows', () => {
+    const page: Page = { title: 'Next steps', blocks: [{ type: 'text', text: 'Words.' }, { type: 'bullets', items: items(7) }] };
+    const boards = splitPage(page, 2, 'Garden');
+    expect(boards.length).toBeGreaterThan(1);
+    expect(boards[0]!.page.blocks.map((b) => b.type)).toEqual(['text']);
   });
 
   it('cuts a list of more than six items into boards of six or fewer', () => {

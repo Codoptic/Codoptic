@@ -250,7 +250,8 @@ function mixedBoards(page: Page): Page[] {
     const rest = blocks.filter((b) => !head.includes(b));
     return [{ title: page.title, blocks: head }, ...mixedBoards({ title: page.title, blocks: rest })];
   }
-  if (bullets && words.length > 0) {
+  // A list of six or fewer rows stays on the board of its words: the statement layout sets both on one slide.
+  if (bullets && words.length > 0 && bullets.items.length > LIST_ROWS_PER_BOARD) {
     const others = blocks.filter((b) => b.type !== 'bullets');
     const boards = chunkRows(bullets.items, LIST_ROWS_PER_BOARD).map((items) => ({ title: page.title, blocks: [{ type: 'bullets' as const, items }] }));
     return [{ title: page.title, blocks: others }, ...boards];
