@@ -95,7 +95,9 @@ it('shows the clip being made for this shot as progress, with Stop that ends tha
   const bar = box.querySelector('[role="progressbar"]')!;
   expect(bar.getAttribute('aria-valuenow')).toBe('40');
   expect(box.textContent).toContain('Making the clip, 40%');
-  expect(button('Making the clip…')!.disabled).toBe(true);
+  // The line, the bar and Stop already say it: no second, disabled button repeats it.
+  expect(button('Making the clip…')).toBeNull();
+  expect(box.textContent?.match(/Making the clip/g)?.length ?? 0).toBe(1);
   await act(async () => button('Stop the clip')!.click());
   expect(onStopJob).toHaveBeenCalledWith('j1');
   root.unmount();
