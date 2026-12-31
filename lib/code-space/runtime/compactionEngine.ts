@@ -568,7 +568,7 @@ export function structuredCompactSummary(input: {
 /** Longest slice of the seed brief that survives a summary compaction. */
 const SEED_BRIEF_CHARS = 10_000;
 /** The person's request is kept whole up to this many characters; past it, its middle is left out. */
-const REQUEST_CHARS = 30_000;
+export const REQUEST_CHARS = 30_000;
 /** Where the attached evidence starts in a seed: the file blocks, the repository index or the ranked map that follow the request. */
 const EVIDENCE_START = /\n(?=--- FILE |Repository file index|Mentioned file skeletons:|Repository map, ranked)/;
 
@@ -582,12 +582,13 @@ export function requestPartOf(seed: string): string {
 const SUMMARY_TASK_CHARS = 400;
 
 /**
- * The task as the summary states it. Once the whole request is kept in a file, the summary holds only its head and names the
- * file, so the request is not sent twice and its middle stays reachable. Without a file the task is given whole, as before.
+ * The task as the summary states it: its head, and where the whole of it is, so the request is not sent twice. That is the file when
+ * one was written, or the conversation's first message, which keeps a request whole up to REQUEST_CHARS. Otherwise the task is given whole.
  */
-export function summaryTaskLine(task: string, requestFile?: string): string {
-  if (!requestFile || task.length <= SUMMARY_TASK_CHARS) return task;
-  return `${task.slice(0, SUMMARY_TASK_CHARS)} [${task.length - SUMMARY_TASK_CHARS} more characters of the request; the full text is in ${requestFile}]`;
+export function summaryTaskLine(task: string, requestFile?: string, firstMessage = ''): string {
+  if (task.length <= SUMMARY_TASK_CHARS) return task;
+  const where = requestFile ? `in ${requestFile}` : task.length <= REQUEST_CHARS && firstMessage.includes(task) ? 'in the first message above' : undefined;
+  return where ? `${task.slice(0, SUMMARY_TASK_CHARS)} [${task.length - SUMMARY_TASK_CHARS} more characters of the request; the full text is ${where}]` : task;
 }
 
 /**

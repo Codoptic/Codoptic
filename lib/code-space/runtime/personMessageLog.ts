@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ChatMessage } from '@/lib/agent/providers';
-import { CONSTITUTION_HEADER, constitutionPrefix, requestPartOf } from './compactionEngine';
+import { CONSTITUTION_HEADER, constitutionPrefix, REQUEST_CHARS, requestPartOf } from './compactionEngine';
 
 /**
  * The person's own messages, kept in full with the app's own state, one JSON line each, oldest first. A compaction shortens
@@ -151,6 +151,7 @@ export async function carryPersonMessages(root: string, sessionId: string, messa
   // The summary does not repeat the brief: the seed carries it, and the file the seed names holds it whole, even when it is the only message.
   const now = await readPersonMessages(sessionId);
   const brief = briefInSaid ? now.find((line) => sameBrief(line, said[0]!)) : undefined;
-  if (brief !== undefined) await copyIntoProject(root, sessionId);
+  // Only a brief the seed has to cut needs the file: a shorter one stays whole in the thread, and the project gets no extra folder.
+  if (brief !== undefined && brief.length > REQUEST_CHARS) await copyIntoProject(root, sessionId);
   return summaryPersonMessages(root, sessionId, SUMMARY_PERSON_CHARS, brief);
 }

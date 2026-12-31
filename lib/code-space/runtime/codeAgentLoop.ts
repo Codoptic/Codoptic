@@ -1053,7 +1053,7 @@ export class CodeAgentLoop {
         for (const [file, entry] of ctx.ledger) if (!entry.existedBefore && !entry.deleted && !work.createdFiles.includes(file)) work.createdFiles.push(file);
         const mission = opts.mission ? await this.syncMission(opts, opts.mission, work) : undefined;
         const summary = structuredCompactSummary({
-          task: summaryTaskLine(opts.task || '', requestFile),
+          task: summaryTaskLine(opts.task || '', requestFile, this.messages.find((message) => message.role === 'user' && !message.harness)?.content),
           decisions: mission?.decisions,
           files: Array.from(ctx.ledger.keys()),
           failingCommands: Array.from(ctx.recoverableFailures?.values() ?? []).map((item) => item.command),
