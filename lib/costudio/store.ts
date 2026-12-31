@@ -31,9 +31,15 @@ export type ChangeOutcome =
 export interface ProjectSummary {
   id: string;
   title: string;
+  idea: string;
   shots: number;
   rev: number;
   updatedAt: number;
+  /** The planned length: each shot as long as it is set to, before the spoken lines are made. */
+  seconds: number;
+  /** The asset (hash) of the still that stands for the film, or null when no shot has a picture yet. */
+  poster: string | null;
+  formats: Format[];
 }
 
 export interface VersionInfo {
@@ -48,6 +54,8 @@ export interface ChangeEvent {
   rev: number;
   by: Who;
   changed: string[];
+  /** The request that caused the change, so the window that sent it can ignore its own echo. */
+  requestId: string;
 }
 
 interface Entry {
@@ -219,7 +227,7 @@ export async function listProjects(): Promise<ProjectSummary[]> {
   const out: ProjectSummary[] = [];
   for (const name of names) {
     const p = await readProject(name);
-    if (p) out.push({ id: p.id, title: p.title, shots: p.shots.length, rev: p.rev, updatedAt: p.updatedAt });
+    if (p) out.push(summaryOf(p));
   }
   return out.sort((a, b) => b.updatedAt - a.updatedAt);
 }
@@ -253,12 +261,12 @@ export async function changeProject(id: string, req: { rev: number; requestId: s
     await writeJson(fileOf(id, 'stacks.json'), stacks);
     const kept = Object.entries({ ...requests, [req.requestId]: result.project.rev }).slice(-KEEP_REQUESTS);
     await writeJson(fileOf(id, 'requests.json'), Object.fromEntries(kept));
-    bus.emit(`film:${id}`, { type: 'change', projectId: id, rev: result.project.rev, by: req.by, changed: result.changed } satisfies ChangeEvent);
+    bus.emit(`film:${id}`, { type: 'change', projectId: id, rev: result.project.rev, by: req.by, changed: result.changed, requestId: req.requestId } satisfies ChangeEvent);
     return { ok: true, project: result.project, changed: result.changed, replayed: false } as const;
   });
 }
 
-async function step(id: string, by: Who, direction: 'undo' | 'redo'): Promise<ChangeOutcome> {
+async function step(id: string, by: Who, direction: 'undo' | 'redo', requestId?: string): Promise<ChangeOutcome> {
   if (!PROJECT_ID.test(id)) return { ok: false, why: 'gone', error: 'There is no such film.' };
   return withLock(id, async () => {
     const current = await readProject(id);
@@ -280,15 +288,22 @@ async function step(id: string, by: Who, direction: 'undo' | 'redo'): Promise<Ch
     await writeJson(fileOf(id, 'project.json'), result.project);
     await writeJson(fileOf(id, 'stacks.json'), stacks);
     await appendHistory(id, { at: Date.now(), by, rev: result.project.rev, kind: direction, changed: result.changed });
-    bus.emit(`film:${id}`, { type: 'change', projectId: id, rev: result.project.rev, by, changed: result.changed } satisfies ChangeEvent);
+    bus.emit(`film:${id}`, { type: 'change', projectId: id, rev: result.project.rev, by, changed: result.changed, requestId: requestId ?? `${by}-${direction}-${newId(4)}` } satisfies ChangeEvent);
     return { ok: true, project: result.project, changed: result.changed, replayed: false } as const;
   });
 }
 
 /** Takes back the last change of this person, or of the agent: never the other's. */
-export const undoChange = (id: string, by: Who) => step(id, by, 'undo');
+export const undoChange = (id: string, by: Who, requestId?: string) => step(id, by, 'undo', requestId);
 /** Puts back the last change taken back by this person, or by the agent. */
-export const redoChange = (id: string, by: Who) => step(id, by, 'redo');
+export const redoChange = (id: string, by: Who, requestId?: string) => step(id, by, 'redo', requestId);
+
+/** Whether this person can take a change back, or put one back. */
+export async function historyOf(id: string, by: Who = 'person'): Promise<{ canUndo: boolean; canRedo: boolean }> {
+  if (!PROJECT_ID.test(id)) return { canUndo: false, canRedo: false };
+  const stacks = await readStacks(id);
+  return { canUndo: stacks[by].undo.length > 0, canRedo: stacks[by].redo.length > 0 };
+}
 
 export async function listVersions(id: string): Promise<VersionInfo[]> {
   if (!PROJECT_ID.test(id)) return [];
@@ -361,6 +376,23 @@ export async function trashProject(id: string): Promise<void> {
   await fs.rename(dirOf(id), path.join(trashRoot(), id));
 }
 
+/** What the start page shows for a film: its words, its planned length, its shot count and its poster. */
+export function summaryOf(p: Project): ProjectSummary {
+  const posterShot = p.shots.find((s) => s.still);
+  const take = posterShot?.takes.find((t) => t.id === posterShot.still);
+  return {
+    id: p.id,
+    title: p.title,
+    idea: p.idea,
+    shots: p.shots.length,
+    rev: p.rev,
+    updatedAt: p.updatedAt,
+    seconds: Math.round(p.shots.reduce((total, s) => total + s.seconds, 0) * 10) / 10,
+    poster: take?.asset ?? null,
+    formats: p.formats,
+  };
+}
+
 export async function listTrash(): Promise<ProjectSummary[]> {
   let names: string[] = [];
   try {
@@ -372,7 +404,7 @@ export async function listTrash(): Promise<ProjectSummary[]> {
   for (const name of names) {
     if (!PROJECT_ID.test(name)) continue;
     const p = await readJson<Project>(path.join(trashRoot(), name, 'project.json'));
-    if (p) out.push({ id: p.id, title: p.title, shots: p.shots.length, rev: p.rev, updatedAt: p.updatedAt });
+    if (p) out.push(summaryOf(p));
   }
   return out;
 }
