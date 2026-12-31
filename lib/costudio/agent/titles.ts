@@ -18,6 +18,9 @@ const TIME = new RegExp(`\\b${CLOCK}(?:\\s*(?:to|until|till|-|–)\\s*${CLOCK})?
 const PLACE = /\b(?:at|on|in)\s+((?:the\s+)?\p{Lu}[\p{L}'’&-]*(?:\s+(?:\p{Lu}[\p{L}'’&-]*|\d+))*)/gu;
 const NOT_A_PLACE = new RegExp(`^(?:the\\s+)?(?:${DAY}|${MONTH})\\b`, 'i');
 
+/** Who the film is for, when the request names them: "an advert for Hill Street Bakery", "a teaser for our school fete" names no one. */
+const FOR_WHOM = /\bfor\s+(?:the\s+|our\s+|my\s+)?(\p{Lu}[\p{L}\p{N}'’&-]*(?:\s+(?:(?:of|and|the)\s+)?\p{Lu}[\p{L}\p{N}'’&-]*)*)/u;
+
 /** The day, the time and the place in the request, as written, in that order. */
 export function whenAndWhere(request: string): string {
   const place = [...request.matchAll(PLACE)].map((m) => m[1]!.trim()).find((name) => !NOT_A_PLACE.test(name));
@@ -25,6 +28,15 @@ export function whenAndWhere(request: string): string {
   while (parts.length > 1 && parts.join(' · ').length > CLOSING_MAX) parts.pop();
   const card = parts.join(' · ');
   return card.length <= CLOSING_MAX ? card.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase()) : '';
+}
+
+/** Who, then when and where. The name is left out when the opening already shows it, and a place inside the name is not said twice. */
+function closingCard(request: string, opening: string): string {
+  const facts = whenAndWhere(request);
+  const name = FOR_WHOM.exec(request)?.[1] ?? '';
+  if (!name || NOT_A_PLACE.test(name) || opening.toLowerCase().includes(name.toLowerCase())) return facts;
+  const card = [name, ...facts.split(' · ').filter((part) => part && !name.toLowerCase().includes(part.toLowerCase()))].join(' · ');
+  return card.length <= CLOSING_MAX ? card : facts || name;
 }
 
 /** The film's name, cut at its own dash or colon when it is long for a card. */
@@ -42,7 +54,7 @@ export function addTitleCards(draft: Draft, request: string): void {
   const opening = openingCard(draft.title);
   if (!first.title && opening) first.title = { text: opening, place: 'centre' };
   if (last !== first && !last.title && COMES.has(draft.kind as Kind)) {
-    const closing = whenAndWhere(request);
+    const closing = closingCard(request, first.title?.text ?? '');
     if (closing) last.title = { text: closing, place: 'centre' };
   }
 }

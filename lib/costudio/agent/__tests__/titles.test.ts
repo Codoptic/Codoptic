@@ -21,6 +21,14 @@ describe('title cards', () => {
     addTitleCards(film, FETE);
     expect(film.shots.map((s) => s.title?.text ?? null)).toEqual(['Glenroy Primary Fete', null, 'Saturday 14 March · 10am to 3pm · Glenroy Primary']);
   });
+  it('names who the film is for on the last card when the opening does not, and says a place once', () => {
+    const film = draft('advert', 'Baked This Morning');
+    addTitleCards(film, BAKERY);
+    expect(film.shots.at(-1)!.title?.text).toBe('Hill Street Bakery · 6am to 2pm');
+    const named = draft('advert', 'Hill Street Bakery');
+    addTitleCards(named, BAKERY);
+    expect(named.shots.at(-1)!.title?.text).toBe('6am to 2pm · Hill Street');
+  });
   it('keeps a title the planner wrote, shortens a long name, and gives a story no facts card', () => {
     const own = draft('advert', 'Hill Street Bakery', [shot({ text: 'Up before dawn', place: 'centre' }), shot()]);
     addTitleCards(own, BAKERY);
