@@ -4,11 +4,12 @@
  */
 import type { DocumentModel, Block, Cell, SlideLayout } from './model';
 import { formulaProblem } from './model';
-import { pageBoxes, posterBoxes, boxProblems, SLIDE_H, SLIDE_W } from './layout';
+import { pageBoxes, boxProblems, SLIDE_H, SLIDE_W } from './layout';
+import { fitPoster, POSTER_FLOOR_PT } from './posterFit';
 import { themeFor, type Theme } from './themes';
 
 export interface Finding {
-  check: 'contrast' | 'min-size' | 'overflow' | 'outside' | 'overlap' | 'placeholder' | 'empty-page' | 'formula' | 'chart-data' | 'empty-title' | 'title-claim' | 'repeated-title' | 'title-wrap' | 'figures-in-text' | 'figure-mismatch';
+  check: 'contrast' | 'min-size' | 'overflow' | 'outside' | 'overlap' | 'placeholder' | 'empty-page' | 'formula' | 'chart-data' | 'empty-title' | 'title-claim' | 'repeated-title' | 'title-wrap' | 'figures-in-text' | 'figure-mismatch' | 'poster-fit';
   where: string;
   detail: string;
 }
@@ -231,16 +232,16 @@ export function checkDocument(doc: DocumentModel): CheckReport {
       const claim = titleClaim(page.title, chart.series[0]!.values, chart.categories);
       if (claim) findings.push({ check: 'title-claim', where, detail: claim });
     }
-    if (doc.kind === 'poster' && doc.poster) {
-      const { boxes: pb, w, h } = posterBoxes(page, theme, doc.poster);
-      for (const p of boxProblems(pb, w, h)) findings.push({ check: p.kind === 'outside' ? 'outside' : p.kind === 'overflow' ? 'overflow' : 'overlap', where, detail: p.detail });
-      const bad = pb.filter((b) => b.role !== 'panel' && b.size > 0 && b.size < theme.scale.min);
+    if (doc.kind === 'poster') {
+      // A poster without a paper size is fitted on A4 portrait. Text that cannot fit at the floor is named, with the words to cut.
+      const fit = fitPoster(page, theme, doc.poster ?? { size: 'A4', orientation: 'portrait' });
+      if (!fit.fits && fit.over) findings.push({ check: 'poster-fit', where, detail: `the content is taller than the page even with smaller gaps, smaller text (floor ${POSTER_FLOOR_PT} pt on A4) and two columns: shorten "${fit.over.text}..." by about ${fit.over.words} words` });
+      const bad = fit.boxes.filter((b) => b.role !== 'panel' && b.size > 0 && b.size < theme.scale.min);
       if (bad.length) findings.push({ check: 'min-size', where, detail: `text under ${theme.scale.min} pt` });
-      const left = pb.filter((b) => b.role !== 'panel' && b.x < theme.margin * 0.5 - 1e-6);
+      const left = fit.boxes.filter((b) => b.role !== 'panel' && b.x < theme.margin * 0.5 - 1e-6);
       if (left.length) findings.push({ check: 'outside', where, detail: 'text starts outside the left margin' });
     }
-    // A poster drawn on slides (no paper size given) is checked on the same slide boxes as a deck, so text past the bottom edge is found.
-    if (doc.kind === 'deck' || (doc.kind === 'poster' && !doc.poster)) {
+    if (doc.kind === 'deck') {
       const { boxes, layout } = pageBoxes(page, i, theme, SLIDE_W, SLIDE_H, usedLayouts);
       usedLayouts.push(layout);
       for (const p of boxProblems(boxes, SLIDE_W, SLIDE_H)) {
