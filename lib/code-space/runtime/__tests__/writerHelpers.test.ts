@@ -472,6 +472,8 @@ describe('what a writer starts with', () => {
   it('is given the documents the request names and the files that exist, without reading them', async () => {
     const ctx = makeParent();
     await writeFile(path.join(tmpDir, 'SPEC.md'), '# Spec\nexport add(a, b)\n', 'utf8');
+    await writeFile(path.join(tmpDir, 'package.json'), '{"scripts":{"test":"node --test"}}', 'utf8');
+    await writeFile(path.join(tmpDir, 'notes.md'), 'not named', 'utf8');
     ctx.userRequest = 'Rebuild from SPEC.md.';
     ctx.readFiles.add('SPEC.md');
     const references: string[] = [];
@@ -485,6 +487,9 @@ describe('what a writer starts with', () => {
     expect(references).toHaveLength(3);
     expect(references[0]).toContain('<file path="SPEC.md">');
     expect(references[0]).toContain('export add(a, b)');
+    // How the tests run is in the manifest, so no writer has to open it first.
+    expect(references[0]).toContain('"test":"node --test"');
+    expect(references[0]).not.toContain('not named');
     expect(references[0]).toContain('Files that exist in the project now:');
   });
 });

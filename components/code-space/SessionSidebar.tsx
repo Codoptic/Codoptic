@@ -165,7 +165,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
               width={210}
               items={actions}
               trigger={(menu) => (
-                <button {...menu} type="button" aria-label={`Actions for ${item.title}`} className="ui-target flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-400 hover:text-ink-100">
+                <button {...menu} type="button" aria-label={`Actions for ${item.title}`} className="ui-target flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-ink-400 hover:text-ink-100">
                   <Ellipsis size={16} aria-hidden />
                 </button>
               )}

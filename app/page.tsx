@@ -15,6 +15,7 @@ import type { DiagramCanvasHandle } from '@/components/diagram/DiagramCanvas';
 import { DiagramWorkspace } from '@/components/diagram/DiagramWorkspace';
 import { GeneratePage } from '@/components/agent/GeneratePage';
 import { SettingsPage } from '@/components/settings/SettingsPage';
+import { PluginsScreen } from '@/components/plugins/PluginsScreen';
 import { AnalyticsView } from '@/components/analytics/AnalyticsView';
 import { TicScreen } from '@/components/tic/TicScreen';
 import { CodeSpaceWorkspace } from '@/components/code-space/CodeSpaceWorkspace';
@@ -30,7 +31,7 @@ import openingExample from '../examples/codoptic-how-it-works.txt';
 const PLACES: Array<{ href: string; title: string; description: string; icon: LucideIcon }> = [
   { href: '/code', title: 'Code', description: 'Give the agent a task on a project, then review its changes before you keep them.', icon: Code2 },
   { href: '/diagram', title: 'Diagrams', description: 'Write a diagram as code and see it drawn beside the source.', icon: Workflow },
-  { href: '/runs', title: 'Runs', description: 'See what is running, what needs your answer and what has finished.', icon: Activity },
+  { href: '/runs', title: 'Runs', description: 'Start research, and see what is running, what needs your answer and what has finished.', icon: Activity },
   { href: '/tic', title: 'Tic', description: 'Your personal assistant: ask, get reminders and briefs, and say yes before anything is sent.', icon: Bot },
   { href: '/analytics', title: 'Analytics', description: 'Tokens by day, model and kind, shown as a picture and a table.', icon: ChartNoAxesColumn },
   { href: '/settings', title: 'Settings', description: 'Choose the AI provider, model and keys that each place uses.', icon: Settings2 },
@@ -207,6 +208,11 @@ export function CodopticWorkbench({ routeMode, children }: { routeMode?: Mode; c
       },
       toggleTheme: () => setTheme(theme === 'light' ? 'dark' : 'light'),
       editor: null,
+      openResearch: () => {
+        setMode('runs');
+        // The runs page opens its Research list for this hash, as it does for a link to /runs#research.
+        router.push('/runs#research');
+      },
     }),
   );
 
@@ -236,6 +242,10 @@ export function CodopticWorkbench({ routeMode, children }: { routeMode?: Mode; c
       ) : mode === 'analytics' ? (
         <main className="flex-1 min-h-0 overflow-hidden">
           <AnalyticsView />
+        </main>
+      ) : mode === 'plugins' ? (
+        <main className="flex-1 min-h-0 overflow-hidden">
+          <PluginsScreen />
         </main>
       ) : mode === 'settings' ? (
         <main className="flex-1 min-h-0 overflow-hidden">

@@ -39,6 +39,8 @@ export interface FaceInputs {
   busy: boolean;
   recording: boolean;
   replied: boolean;
+  /** A job, such as a goal, still runs between messages. */
+  jobs?: boolean;
 }
 
 /** Which face to show. The order is the order of importance: a pause beats everything, a question beats motion. */
@@ -48,6 +50,7 @@ export function faceStateOf(input: FaceInputs): FaceState {
   if (input.live?.steps.some((step) => !step.done)) return 'working';
   if (input.busy) return 'thinking';
   if (input.recording) return 'listening';
+  if (input.jobs) return 'working';
   if (input.replied) return 'done';
   return 'idle';
 }

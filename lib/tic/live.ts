@@ -170,7 +170,7 @@ export function stopTurn(ticId: string, options: { redirect?: boolean; merge?: b
 /** Stops a check-in that is running, so the person's message does not wait behind Tic's own looking-around. */
 export function standAsideFor(ticId: string, via: Via): void {
   const turn = turns.get(ticId);
-  if (turn?.via !== 'checkin' || via === 'checkin' || via === 'routine' || via === 'tic') return;
+  if (turn?.via !== 'checkin' || via === 'checkin' || via === 'routine' || via === 'goal' || via === 'tic') return;
   turn.aside = true;
   turn.controller.abort();
 }

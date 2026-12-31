@@ -60,8 +60,23 @@ def decode(path: str, ffmpeg: str):
     return np.frombuffer(completed.stdout, dtype=np.float32)
 
 
+def segment_record(segment: Any) -> dict[str, Any]:
+    """One segment as the app reads it: its words and the model's own confidence in them. Works for a dict or an object."""
+    def field(name: str) -> Any:
+        value = segment.get(name) if isinstance(segment, dict) else getattr(segment, name, None)
+        return float(value) if isinstance(value, (int, float)) else None
+
+    text = segment.get("text", "") if isinstance(segment, dict) else getattr(segment, "text", "")
+    return {
+        "text": str(text),
+        "no_speech_prob": field("no_speech_prob"),
+        "avg_logprob": field("avg_logprob"),
+        "compression_ratio": field("compression_ratio"),
+    }
+
+
 class Engine:
-    """One loaded model. transcribe() returns the text and the language the model heard."""
+    """One loaded model. transcribe() returns the text, the language the model heard, and each segment's confidence."""
 
     def __init__(self, backend: str, model: str):
         self.backend = backend
@@ -84,14 +99,16 @@ class Engine:
         else:
             raise WorkerError("model", f"Unknown speech runtime: {backend}")
 
-    def transcribe(self, audio, language: str | None) -> tuple[str, str | None]:
+    def transcribe(self, audio, language: str | None) -> tuple[str, str | None, list[dict[str, Any]]]:
         if self.backend == MLX:
             import mlx_whisper
 
             result = mlx_whisper.transcribe(audio, path_or_hf_repo=self.model, language=language, verbose=None)
-            return str(result.get("text", "")).strip(), result.get("language")
+            segments = [segment_record(segment) for segment in result.get("segments") or []]
+            return str(result.get("text", "")).strip(), result.get("language"), segments
         segments, info = self._model.transcribe(audio, language=language, beam_size=5, vad_filter=True, condition_on_previous_text=False)
-        return "".join(segment.text for segment in segments).strip(), getattr(info, "language", None)
+        records = [segment_record(segment) for segment in segments]
+        return "".join(record["text"] for record in records).strip(), getattr(info, "language", None), records
 
 
 def load(backend: str, model: str) -> Engine:
@@ -175,8 +192,8 @@ def serve(args: argparse.Namespace) -> int:
             continue
         try:
             audio = decode(str(request.get("path", "")), args.ffmpeg)
-            text, language = engine.transcribe(audio, request.get("language") or None)
-            emit({"id": request_id, "ok": True, "text": text, "language": language})
+            text, language, segments = engine.transcribe(audio, request.get("language") or None)
+            emit({"id": request_id, "ok": True, "text": text, "language": language, "segments": segments})
         except WorkerError as error:
             emit({"id": request_id, "ok": False, "code": error.code, "message": error.message})
         except Exception as error:

@@ -664,6 +664,73 @@ describe('replies and events that go wrong', () => {
   });
 });
 
+describe('a job’s Stop button in the owner’s direct message', () => {
+  it('shows Stop under a running job, and pressing it stops the job and ends its message', async () => {
+    const { startJob, listJobs } = await import('../jobs');
+    const { slackStatus } = await import('../channels/slack');
+    const { deps } = makeDeps();
+    await pairOwner();
+    connect(deps);
+    await until(() => server.connected);
+    const job = await startJob(TIC, {
+      name: 'Office leases',
+      kind: 'research',
+      channel: { channel: 'slack', target: DM },
+      run: (run) => new Promise((resolve) => run.signal.addEventListener('abort', () => resolve({ state: 'done', summary: 'Stopped.' }))),
+    });
+    const card = posted(DM).find((item) => item.text.startsWith('Office leases:'))!;
+    expect(JSON.stringify(card.blocks)).toContain(`"action_id":"js:${job.id}"`);
+    server.send({
+      type: 'interactive',
+      envelope_id: `stop_${job.id}`,
+      payload: { type: 'block_actions', team: { id: TEAM }, user: { id: OWNER, team_id: TEAM }, channel: { id: DM }, message: { ts: card.ts, blocks: [] }, actions: [{ action_id: `js:${job.id}`, value: job.id }] },
+    });
+    for (let i = 0; i < 300 && (await listJobs(TIC)).find((item) => item.id === job.id)?.state !== 'stopped'; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    await until(() => posted(DM).some((item) => item.text === 'Stopped: Office leases.'));
+    expect(JSON.stringify(posted(DM).find((item) => item.text === 'Stopped: Office leases.')!.blocks ?? [])).not.toContain('js:');
+  });
+});
+
+describe('a restart tells the owner’s direct message about a cut-off job once', () => {
+  it('says what the job had got to, in words, and not again', async () => {
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    const { ticFolder } = await import('../store');
+    const { deps } = makeDeps();
+    await pairOwner();
+    await mkdir(ticFolder(TIC), { recursive: true });
+    const lost = { id: 'job_sl1', name: 'Solar rebates', kind: 'research', state: 'lost', progress: 'Reading sources.', startedAt: 1, updatedAt: 2, trail: [], channel: { channel: 'slack', target: DM }, request: 'Solar rebates NSW?', safe: true, pendingNotice: true };
+    await writeFile(path.join(ticFolder(TIC), 'jobs.json'), JSON.stringify({ jobs: [lost] }));
+    connect(deps);
+    await until(() => posted(DM).some((item) => item.text.includes('Tic restarted while “Solar rebates”')));
+    await until(() => server.connected);
+    expect(posted(DM).filter((item) => item.text.includes('Tic restarted while'))).toHaveLength(1);
+  });
+});
+
+describe('a job in the owner’s direct message', () => {
+  it('is one message that is changed to its result, not a new message for each step', async () => {
+    const { startJob, waitForJobs } = await import('../jobs');
+    const { deps } = makeDeps();
+    await pairOwner();
+    connect(deps);
+    await until(() => server.connected);
+    await startJob(TIC, {
+      name: 'Office leases',
+      kind: 'research',
+      channel: { channel: 'slack', target: DM },
+      run: async (run) => {
+        await run.progress('Reading sources.');
+        return { state: 'done', summary: 'Office leases is ready.' };
+      },
+    });
+    await waitForJobs(TIC);
+    // The progress message ends as one short line; the result is a new message, which the person is notified about.
+    await until(() => posted(DM).some((item) => item.text === 'Done: Office leases.'));
+    await until(() => posted(DM).some((item) => item.text === 'Office leases is ready.'));
+    expect(posted(DM).map((item) => item.text)).toEqual(['Done: Office leases.', 'Office leases is ready.']);
+  });
+});
+
 describe('approval buttons', () => {
   async function waitingCard(deps: SlackDeps, replyFor: { current: Entry | null }, approvalId = 'ap_9') {
     await pairOwner();

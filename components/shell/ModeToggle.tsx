@@ -3,7 +3,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Activity, Bot, ChartNoAxesColumn, Code2, Ellipsis, Moon, PenTool, Search, Settings2, Sun, Workflow } from 'lucide-react';
+import { Activity, Bot, ChartNoAxesColumn, Code2, Ellipsis, Moon, PenTool, Puzzle, Search, Settings2, Sun, Workflow } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import logo from '@/public/logo.png';
@@ -19,10 +19,11 @@ export const MODES: Array<{ id: Mode; label: string; hint: string }> = [
   { id: 'agent', label: 'Diagram from a repository', hint: 'A repository as one diagram' },
   { id: 'multi-layer', label: 'Layered diagrams from a repository', hint: 'A repository as a set of linked layers' },
   { id: 'custom-prompt', label: 'Diagram from an idea', hint: 'Describe it, answer a few questions, get a diagram' },
-  { id: 'runs', label: 'Runs', hint: 'Runs, reviews, comparisons and schedules' },
+  { id: 'runs', label: 'Runs', hint: 'Runs, research, reviews, comparisons and schedules' },
   { id: 'tic', label: 'Tic', hint: 'Your personal assistant: conversation, tasks, routines and memory' },
   { id: 'design', label: 'Codesign', hint: 'Boards, slides and documents, designed by hand or in chat' },
   { id: 'analytics', label: 'Analytics', hint: 'Tokens by day, model and kind, in pictures and a table' },
+  { id: 'plugins', label: 'Plugins', hint: 'Find, connect and manage outside apps for Code and Tic' },
   { id: 'settings', label: 'Settings', hint: 'Models and keys, alerts and health' },
 ];
 
@@ -37,23 +38,25 @@ export const MODE_ROUTES: Record<Mode, string> = {
   analytics: '/analytics',
   design: '/codesign',
   settings: '/settings',
+  plugins: '/plugins',
 };
 
 /** The five places. The three ways to make a diagram belong to Diagrams, so it stays lit on their pages. */
 const PLACES: Array<{ id: Mode; label: string; hint: string; icon: LucideIcon; covers: Mode[] }> = [
   { id: 'code-space', label: 'Code', hint: 'Give the agent a task and review its work', icon: Code2, covers: ['code-space'] },
   { id: 'editor', label: 'Diagrams', hint: 'Draw, generate and edit diagrams', icon: Workflow, covers: ['editor', 'agent', 'multi-layer', 'custom-prompt'] },
-  { id: 'runs', label: 'Runs', hint: 'Runs, reviews, comparisons and schedules', icon: Activity, covers: ['runs'] },
+  { id: 'runs', label: 'Runs', hint: 'Runs, research, reviews, comparisons and schedules', icon: Activity, covers: ['runs'] },
   { id: 'tic', label: 'Tic', hint: 'Your personal assistant: conversation, tasks, routines and memory', icon: Bot, covers: ['tic'] },
   { id: 'design', label: 'Codesign', hint: 'Boards, slides and documents, designed by hand or in chat', icon: PenTool, covers: ['design'] },
   { id: 'analytics', label: 'Analytics', hint: 'Tokens by day, model and kind, in pictures and a table', icon: ChartNoAxesColumn, covers: ['analytics'] },
+  { id: 'plugins', label: 'Plugins', hint: 'Find, connect and manage outside apps for Code and Tic', icon: Puzzle, covers: ['plugins'] },
   { id: 'settings', label: 'Settings', hint: 'Models and keys, alerts and health', icon: Settings2, covers: ['settings'] },
 ];
 
 /** On a phone these two are under More, so the other places keep room for a finger. */
-const UNDER_MORE: Mode[] = ['design', 'analytics', 'settings'];
+const UNDER_MORE: Mode[] = ['design', 'analytics', 'plugins', 'settings'];
 
-const ITEM = 'flex shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg text-[13px] leading-[18px] transition-colors duration-150';
+const ITEM = 'flex min-w-0 shrink-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-lg px-0.5 text-xs leading-[18px] transition-colors duration-150 md:text-[13px]';
 
 /** Where you are and the other places: a rail on the left, or a bar along the bottom edge of a phone. */
 export function ModeToggle() {

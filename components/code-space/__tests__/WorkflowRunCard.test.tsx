@@ -61,7 +61,7 @@ describe('WorkflowRunCard', () => {
 
   it('does not say Failed twice in the line under the run', () => {
     const el = render(run({ status: 'failed', steps: [{ id: 'gather', state: 'done' }, { id: 'write-up', state: 'failed', reason: 'Failed: `node check.mjs` fails' }], failure: { step: 'write-up', reason: 'Failed: `node check.mjs` fails' } }));
-    expect(el.textContent).toContain('Failed at write-up: `node check.mjs` fails');
+    expect(el.textContent).toContain('Failed at write-up: node check.mjs fails');
     expect(el.textContent).not.toContain('Failed: Failed');
     expect(el.textContent).not.toContain('Failed at write-up: Failed:');
   });
@@ -77,6 +77,29 @@ describe('WorkflowRunCard', () => {
     expect(el.textContent).toContain('tries again in 5 min');
     expect(el.textContent).not.toContain('for a model limit to reset');
     expect(button(el, 'Stop')).toBeDefined();
+  });
+
+  it('offers a Change model button that opens the existing model picker, not the words "use another model"', () => {
+    const picker = document.createElement('button');
+    picker.setAttribute('data-model-picker', '');
+    const opened = vi.fn();
+    picker.addEventListener('click', opened);
+    document.body.appendChild(picker);
+    try {
+      const el = render(run({ status: 'waiting', waiting: { ms: 300_000, detail: 'The model fr-code is not available just now.', kind: 'model_missing', model: 'fr-code' } }));
+      expect(el.textContent).not.toMatch(/use another model/i);
+      act(() => button(el, 'Change model')!.click());
+      expect(opened).toHaveBeenCalledTimes(1);
+    } finally {
+      picker.remove();
+    }
+  });
+
+  // The failure reason names the check in backticks for the log; the card is plain text, so the marks are not shown to the person.
+  it('shows a failure reason without raw backticks, and keeps the command words', () => {
+    const el = render(run({ status: 'failed', current: undefined, failure: { step: 'check-claims', reason: 'Failed: `npm test` fails' }, steps: [{ id: 'check-claims', state: 'failed', reason: 'Failed: `npm test` fails' }] }));
+    expect(el.textContent).not.toContain('`');
+    expect(el.textContent).toContain('npm test fails');
   });
 
   it('sends Resume once, then shows it is busy so a second press does nothing', () => {

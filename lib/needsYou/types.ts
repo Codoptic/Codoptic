@@ -33,8 +33,12 @@ export interface NeedItem {
   reviewId?: string;
   /** A saved workflow run that waits: Approve (naming the step whose command waits) or Resume, sent by its run id. */
   resume?: { approve?: string };
-  /** Approve or decline in place. Only for a tool approval that the Mac or phone can answer here. */
-  decide?: { toolCallId: string };
+  /** Approve or decline in place. Only for a tool approval that can be answered here. `fingerprint` is the mark of the arguments shown; the phone sends it back. */
+  decide?: { toolCallId: string; fingerprint?: string };
+  /** A risky approval: the phone offers Decline and See details, never a one-tap Approve. */
+  risky?: boolean;
+  /** One question with its options, answered in place by a pick or a typed answer. */
+  ask?: { runId: string; questionId: string; question: string; several: boolean; options: string[] };
   /** Answers the person can give here, in place: a delivery yes or a fix. Each one is checked on the server. */
   answers?: { projectRoot: string; key: string; choices: Array<'review' | 'draft' | 'fix'> };
   /** The person can wave it away. */

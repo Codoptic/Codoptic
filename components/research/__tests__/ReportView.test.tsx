@@ -221,3 +221,13 @@ describe('ReportView delete', () => {
     fetchSpy.mockRestore();
   });
 });
+
+describe('report title', () => {
+  it('is inline words inside the h1, with no block markup nested in the heading', () => {
+    const el = render(record({ title: '# Latency **fast** report', question: 'How fast?' }));
+    const heading = el.querySelector('h1');
+    expect(heading?.textContent).toBe('Latency fast report');
+    expect(heading?.querySelectorAll('article, div, p, h1, h2, ul, ol, pre').length).toBe(0);
+    expect(heading?.querySelector('strong')?.textContent).toBe('fast');
+  });
+});

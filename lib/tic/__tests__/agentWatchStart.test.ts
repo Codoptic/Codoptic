@@ -6,7 +6,7 @@
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { blankAgent, type AgentSpec } from '../agents/agentFile';
 import { watchStartState, hearWatchEvents, wordsForBatch, type StartRun, type WatchEvent } from '../agents/watchStart';
 import { listTics, saveTic, ticFolder } from '../store';
@@ -80,7 +80,7 @@ describe('an agent started by a watch', () => {
     let release!: () => void;
     fake.holdUntil(new Promise<void>((resolve) => { release = resolve; }));
     const first = hearWatchEvents(tic.id, [event('x1')], fake.start);
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await vi.waitFor(() => expect(fake.runs).toHaveLength(1));
     const second = await hearWatchEvents(tic.id, [event('x2'), event('x3')], fake.start);
     expect(second).toBe(2);
     expect(fake.runs).toHaveLength(1);

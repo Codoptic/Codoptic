@@ -2,6 +2,7 @@ import { loadPluginServers } from './plugins';
 import { loadMcpServers, type McpServerSpec } from './configFile';
 import { McpManager, type HeldMcpTool } from './manager';
 import { defaultTokenStore, issuerIdentity, LoopbackOAuthProvider, TokenStore, tokenKey } from './oauth';
+import { signInKeysFor } from './signInKey';
 import { createPinnedFetch } from './ssrf';
 import { moveLiteralHeaders, USER_MCP_FILE } from './userServers';
 import type { FetchLike } from '@modelcontextprotocol/client';
@@ -27,6 +28,8 @@ export interface RunMcpSeams {
   fetch?: FetchLike;
   tokenStore?: TokenStore;
   servers?: McpServerSpec[];
+  /** Keeps a configured server only when this says so: the Plugins page switches an app off for the coding agent here (appRun.ts). */
+  include?: (server: McpServerSpec) => boolean;
   /** A server that fails during the run, reported to the run so the person sees it (audit F3). */
   onFailure?: (server: string, reason: string) => void;
   /** Tools a server changed or added during the run, put to the person on a card (audit F2). */
@@ -66,17 +69,20 @@ export async function startRunMcp(
   const loaded = seams.servers
     ? { servers: seams.servers, findings: [] as string[] }
     : await configuredServers(root, userFile);
+  const servers = seams.include ? loaded.servers.filter((server) => seams.include?.(server)) : loaded.servers;
+  // A person-list server reads its sign-in from the person-wide key once it has one (signInKey.ts), so the key is found before the run starts.
+  const signInKeys = await signInKeysFor(store, root, servers);
   const manager = new McpManager({
     root,
     workspaceTrusted,
     secrets: store,
-    servers: loaded.servers,
+    servers,
     ...(seams.onFailure ? { onFailure: seams.onFailure } : {}),
     ...(seams.onHeld ? { onHeld: seams.onHeld } : {}),
     remote: {
       ...(seams.fetch ? { fetch: seams.fetch } : {}),
       authProvider: (spec) =>
-        new LoopbackOAuthProvider(store, tokenKey(root, spec.name), RUN_REDIRECT, undefined, {
+        new LoopbackOAuthProvider(store, signInKeys.get(spec.name) ?? tokenKey(root, spec.name), RUN_REDIRECT, undefined, {
           clientId: spec.oauth?.clientId,
           scope: spec.oauth?.scope,
           issuerOf: issuerIdentity(spec.url, seams.fetch ?? createPinnedFetch({ loopback: spec.scope === 'user' })),
@@ -84,5 +90,5 @@ export async function startRunMcp(
     },
   });
   await manager.prepare();
-  return { manager, findings: loaded.findings, servers: loaded.servers };
+  return { manager, findings: loaded.findings, servers };
 }

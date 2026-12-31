@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { fetchWithTimeout } from '@/lib/code-space/client/fetchWithTimeout';
+import { addLevel, looksSteady, newLevelStats, type LevelStats } from '@/lib/speech/steadySound';
 
 /** idle, asking for the microphone, listening, turning speech into words, or a recording that could not be sent. */
 export type VoiceState = 'idle' | 'starting' | 'listening' | 'writing' | 'failed';
@@ -51,6 +52,8 @@ interface Session {
   chunks: Blob[];
   bytes: number;
   loudest: number;
+  /** How steady the loud sound was: a tone or hum is not sent. */
+  levels: LevelStats;
   lastHeard: number;
   startedAt: number;
   dropped: boolean;
@@ -146,7 +149,7 @@ export function useVoiceInput(onText: (text: string) => void, transcribe: Transc
       const mimeType = TYPES.find((type) => MediaRecorder.isTypeSupported(type));
       const recorder = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 32_000 });
       const now = Date.now();
-      const current: Session = { stream, recorder, audio: null, frame: 0, chunks: [], bytes: 0, loudest: 0, lastHeard: now, startedAt: now, dropped: false };
+      const current: Session = { stream, recorder, audio: null, frame: 0, chunks: [], bytes: 0, loudest: 0, levels: newLevelStats(), lastHeard: now, startedAt: now, dropped: false };
       session.current = current;
 
       recorder.ondataavailable = (event) => {
@@ -160,7 +163,8 @@ export function useVoiceInput(onText: (text: string) => void, transcribe: Transc
         if (current.dropped) return;
         const measured = current.audio !== null;
         if (Date.now() - now < SHORTEST_MS) setProblem('That was too short. Speak, then press the tick.');
-        else if (measured && current.loudest < HEARD) setProblem('Nothing was heard. Check that the right microphone is on.');
+        // A steady tone or hum is not speech, so it is not sent: the same message as silence.
+        else if (measured && (current.loudest < HEARD || looksSteady(current.levels))) setProblem('Nothing was heard. Check that the right microphone is on.');
         else return void write(new Blob(current.chunks, { type: recorder.mimeType || mimeType || 'audio/webm' }));
         setState('idle');
       };
@@ -177,7 +181,10 @@ export function useVoiceInput(onText: (text: string) => void, transcribe: Transc
           analyser.getFloatTimeDomainData(wave);
           const loud = Math.sqrt(wave.reduce((sum, value) => sum + value * value, 0) / wave.length);
           current.loudest = Math.max(current.loudest, loud);
-          if (loud > HEARD) current.lastHeard = Date.now();
+          if (loud > HEARD) {
+            current.lastHeard = Date.now();
+            addLevel(current.levels, loud, current.lastHeard);
+          }
           level.current = Math.min(1, loud * 7);
           current.frame = requestAnimationFrame(measure);
         };

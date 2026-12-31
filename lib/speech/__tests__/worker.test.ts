@@ -57,6 +57,34 @@ describe('SpeechWorker', () => {
     expect(children[0]!.requests.map((r) => r.op)).toEqual(['transcribe', 'transcribe']);
   });
 
+  it('drops what the model heard only as noise, using its confidence for each piece', async () => {
+    const launch: Launch = () => {
+      const child = new FakeWorker((req) =>
+        child.say({
+          id: req.id,
+          ok: true,
+          text: 'Thank you. Remind me at 3pm.',
+          segments: [
+            { text: ' Thank you.', no_speech_prob: 0.92, avg_logprob: -1.7, compression_ratio: 0.9 },
+            { text: ' Remind me at 3pm.', no_speech_prob: 0.02, avg_logprob: -0.2, compression_ratio: 1.3 },
+          ],
+        }),
+      );
+      return child as unknown as ReturnType<Launch>;
+    };
+    expect(await new SpeechWorker(launch).transcribe(request())).toBe('Remind me at 3pm.');
+  });
+
+  it('returns empty text when a tone is all the model heard', async () => {
+    const launch: Launch = () => {
+      const child = new FakeWorker((req) =>
+        child.say({ id: req.id, ok: true, text: 'Thank you.', segments: [{ text: ' Thank you.', no_speech_prob: 0.92, avg_logprob: -1.7, compression_ratio: 0.9 }] }),
+      );
+      return child as unknown as ReturnType<Launch>;
+    };
+    expect(await new SpeechWorker(launch).transcribe(request())).toBe('');
+  });
+
   it('starts again for a different model, and stops the old process first', async () => {
     const children: FakeWorker[] = [];
     const launch: Launch = () => {

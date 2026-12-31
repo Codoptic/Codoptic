@@ -42,13 +42,16 @@ import { needsStopAsk } from '@/components/shared/stopRule';
 import { formatDuration } from '@/lib/code-space/runInfo';
 import { touchKeyboard, FileMentionInput, type MessageBox } from './FileMentionInput';
 import { PictureButton, PictureTray } from './pictures/PictureTray';
+import { PointingButton, PointingTray, usePointingDraft } from './pointing/PointingComposer';
 import { AttachedFiles } from '@/components/shared/AttachedFiles';
+import { draftWithAsk, focusAtEnd, takeAsk } from '@/lib/plugins/draft';
 import { isPictureFile, usePictureDraft, type DraftPicture } from './pictures/pictureDraft';
 import { FileButton, FileTray, useFileDraft } from '@/components/phone/FileDraft';
 import { DropCover, useFileDrop } from '@/components/composer/useFileDrop';
 import { BrowserEvidenceGroup } from './BrowserEvidenceCard';
 import { PlanClarificationPanel } from './PlanClarificationPanel';
 import { ToolApprovalCard } from './ToolApprovalCard';
+import { AppActionCard } from './AppActionCard';
 import { describeRunStatus, OFFLINE_RUNNING_TEXT, SLOW_REPLY_MS } from './workspace/runStatus';
 import { useOffline } from './workspace/useOffline';
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
@@ -689,6 +692,8 @@ export function AgentPanel({
   /** Dropped or pasted files: pictures are shrunk and previewed, the rest go as they are. */
   const pictureDraft = usePictureDraft();
   const pictures = pictureDraft;
+  /** Points at the preview, waiting in the message box as chips. */
+  const pointing = usePointingDraft(session?.id, projectRootPath);
   /** Change it: the words go back into the message box, with the picture attached. What was typed stays. */
   const changeWithPicture = (job: JobView, file: File) => {
     messageBox.current?.insertText(job.prompt);
@@ -707,6 +712,7 @@ export function AgentPanel({
   const drop = useFileDrop(attach);
   const [promptMentions, setPromptMentions] = useState<SelectedMention[]>(() => composerDrafts.get(session?.id ?? '')?.mentions ?? []);
   // The composer's words for the conversation shown now, and which conversation that is (see composerDrafts).
+  const composerForm = useRef<HTMLFormElement>(null);
   const composerNow = useRef({ text: prompt, mentions: promptMentions, pictures: [] as DraftPicture[] });
   const composerOwner = useRef(session?.id ?? '');
   const { items: pictureItems, replace: replacePictures } = pictureDraft;
@@ -723,6 +729,15 @@ export function AgentPanel({
     setPromptMentions(saved?.mentions ?? []);
     replacePictures(saved?.pictures ?? []);
   }, [session?.id, replacePictures]);
+  // "Ask in Code" from the Plugins page: the words go after the unsent draft in this composer, once, with the caret at the end.
+  useEffect(() => {
+    const asked = takeAsk('code');
+    if (asked === null) return;
+    setPrompt((current) => draftWithAsk(current, asked));
+    requestAnimationFrame(() => focusAtEnd(composerForm.current));
+    // Mounted once: the composer shows before a conversation or folder is open, so the words are taken at that point.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => () => {
     composerDrafts.set(composerOwner.current, composerNow.current);
   }, []);
@@ -939,7 +954,8 @@ export function AgentPanel({
 
   // Clear the composer straight away (feels instant) but put the draft back if the server refuses
   // the steer, so a failed send never silently loses what the user typed.
-  const sendSteer = (value: string, mentions: SelectedMention[], mode: 'queue' | 'steer' = 'queue') => {
+  // onSent runs only once the run has taken the message, so points in the box are cleared only when they were sent.
+  const sendSteer = (value: string, mentions: SelectedMention[], mode: 'queue' | 'steer' = 'queue', onSent?: () => void) => {
     if (!onSteer) return;
     setSteerError(null);
     setSteerWaiting(false);
@@ -948,6 +964,7 @@ export function AgentPanel({
     void Promise.resolve(onSteer(value, mode))
       .then((outcome) => {
         if (outcome && !outcome.ok) throw new Error(outcome.error || 'The run did not accept the message.');
+        onSent?.();
         if (outcome?.waitingForApproval) setSteerWaiting(true);
       })
       .catch((err) => {
@@ -1181,7 +1198,7 @@ export function AgentPanel({
   /** The one way out of the message box, for Enter and for the button. */
   const send = (text: string, mentions: SelectedMention[], now = false) => {
     const value = text.trim();
-    if (!value) return;
+    if (!value && !pointing.items.length) return;
     const app = parseAppCommand(value, ownCommandNames);
     if (app) return runAppCommand(app.name, app.rest);
     const audit = parseAuditCommand(value);
@@ -1208,14 +1225,18 @@ export function AgentPanel({
       return;
     }
     if (isRunning && onSteer) {
-      sendSteer(withLineNotes(value), mentions, now ? 'steer' : 'queue');
+      // A steer carries words only: points with a picture wait in the box for the next message.
+      const steer = pointing.steerText(withLineNotes(value));
+      if (!steer.trim()) return;
+      sendSteer(steer, mentions, now ? 'steer' : 'queue', pointing.clearSteered);
       return;
     }
     if (isRunning) return;
     // With no folder open there is nothing to run in. Keep the text in the box; the line above the box says what to do.
     if (!projectRootPath) return;
-    onSubmitPrompt(withLineNotes(value), mentions, { images: pictures.toRequest(), files: documents.toRequest(), ownCopy: projectBar?.ownCopy?.on, ...(projectBar?.ownCopy?.on && projectBar.ownCopy.from ? { copyFrom: projectBar.ownCopy.from } : {}) });
+    onSubmitPrompt(pointing.text(withLineNotes(value)), mentions, { images: [...pictures.toRequest(), ...pointing.images(pictures.items.length)], files: documents.toRequest(), ownCopy: projectBar?.ownCopy?.on, ...(projectBar?.ownCopy?.on && projectBar.ownCopy.from ? { copyFrom: projectBar.ownCopy.from } : {}) });
     pictures.clear();
+    pointing.clear();
     documents.clear();
     setPrompt('');
     setPromptMentions([]);
@@ -1360,6 +1381,10 @@ export function AgentPanel({
 
     if (item.kind === 'tool_group') {
       return <ToolGroup key={item.id} item={item} rootPath={projectRootPath} onOpenFile={onOpenDiffFile} onUndo={(token) => undoProjectMemoryChange(projectRootPath ?? '', token)} onPictureChange={changeWithPicture} onPictureUse={usePicture} />;
+    }
+
+    if (item.kind === 'app_action') {
+      return <AppActionCard key={item.id} title={item.title} detail={item.detail} action={item.action} status={item.status} />;
     }
 
     if (item.kind === 'run_details') {
@@ -1722,7 +1747,7 @@ export function AgentPanel({
           />
         </p>
       )}
-      <form data-agent-composer onSubmit={handleSubmit} className="shrink-0 pb-3 pt-2">
+      <form ref={composerForm} data-agent-composer onSubmit={handleSubmit} className="shrink-0 pb-3 pt-2">
         <div className="mx-auto w-full max-w-[780px] px-3 sm:px-6">
         {showSlashPicker ? (
           <SlashCommandPicker
@@ -1739,8 +1764,9 @@ export function AgentPanel({
             onDismiss={() => setSlashDismissed(true)}
           />
         ) : null}
-        <div className="rounded-2xl border border-ink-600 bg-ink-900 px-3 pb-1.5 pt-2.5 shadow-[0_6px_24px_rgba(0,0,0,0.12)] focus-within:border-accent">
+        <div className="rounded-2xl border border-ink-600 bg-ink-900 px-3 pb-1.5 pt-2.5 shadow-[0_6px_24px_rgba(0,0,0,0.12)] focus-within:border-accent focus-within:ring-1 focus-within:ring-accent">
           <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />
+          <PointingTray items={pointing.items} notice={pointing.notice} offer={pointing.offer} onRemove={pointing.remove} onNote={pointing.updateNote} />
           <div className="empty:hidden [&>div]:mb-2"><FileTray items={documents.items} error={documents.error} busy={documents.busy} onRemove={documents.remove} /></div>
           {followUpsShown && (
             <div role="group" aria-label="Suggested next messages" className="mb-2 flex flex-wrap gap-2">
@@ -1761,6 +1787,7 @@ export function AgentPanel({
           <div className="ui-fit -mx-1.5 mt-1 flex items-center">
             {voice.state !== 'idle' ? <VoiceBar voice={voice} /> : <>
             <PictureButton busy={pictures.busy} disabled={isRunning} count={pictures.items.length} onAdd={(files) => void pictures.add(files)} />
+            <PointingButton pointing={pointing.pointing} disabled={false} onStart={() => void pointing.start()} onStop={() => void pointing.stop()} />
             <FileButton busy={documents.busy} disabled={isRunning} count={documents.items.length} onAdd={attach} />
             <ModePicker value={agentMode} disabled={isRunning} onChange={onAgentModeChange} />
             {/* Locked while a run works, so in a narrow box they give their room to Stop and Send now. */}
@@ -1776,9 +1803,9 @@ export function AgentPanel({
               {voice.state === 'idle' && <IconButton icon={Mic} label="Speak instead of typing" tip="Speak. The recording goes to a speech service." shortcut="⌥V" onClick={voice.start} />}
               {isRunning && <IconButton icon={Square} label="Stop the agent run" tip="Stop" tone="stop" className="mr-3" onClick={askStop} />}
               {voice.state !== 'idle' ? null : isRunning && onSteer && prompt.trim() ? (
-                <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" label="Send now, without waiting for the agent's current step" tip="Send now" shortcut="⌘↵" onClick={() => sendSteer(withLineNotes(prompt.trim()), promptMentions, 'steer')} />
+                <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" label="Send now, without waiting for the agent's current step" tip={pointing.waitingPictures ? 'Send now. Points with a picture go with your next message' : 'Send now'} shortcut="⌘↵" onClick={() => sendSteer(pointing.steerText(withLineNotes(prompt.trim())), promptMentions, 'steer', pointing.clearSteered)} />
               ) : isRunning ? null : (
-                <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" type="submit" label="Send" shortcut="↵" disabled={!prompt.trim()} />
+                <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" type="submit" label="Send" shortcut="↵" disabled={!prompt.trim() && !pointing.items.length} />
               )}
             </span>
           </div>

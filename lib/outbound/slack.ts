@@ -33,7 +33,11 @@ function htmlInline(node: HtmlElement): string {
     case 'b': return inner ? `*${inner}*` : '';
     case 'i': return inner ? `_${inner}_` : '';
     case 's': return inner ? `~${inner}~` : '';
-    case 'kbd': return inner ? `\`${inner}\`` : '';
+    // Keys are shown as code. Code already inside the tag (kbd around `x`) is not wrapped again, which would read as double backticks.
+    case 'kbd': {
+      const keys = plainInline((node.children ?? []) as PhrasingContent[]);
+      return keys && !keys.includes('`') ? `\`${escapeSlack(keys)}\`` : inner;
+    }
     default: return inner;
   }
 }
@@ -57,7 +61,8 @@ function inline(nodes: PhrasingContent[]): string {
         // Slack shows the words and opens the address on a tap, so the address is not written out again.
         if (!address || !label) return escapeSlack(label || node.url);
         // Slack ends a link address at its first |, < or >, so those are percent-encoded: the address stays one link and opens the same page.
-        return `<${address.href.replace(/[|<>]/g, encodeURIComponent)}|${escapeSlack(label)}>`;
+        // Its & is escaped too, so an entity-like part of the address (&lt;) is read as typed, not decoded.
+        return `<${escapeSlack(address.href.replace(/[|<>]/g, encodeURIComponent))}|${escapeSlack(label)}>`;
       }
       default: return words(plainInline([node]));
     }
@@ -68,8 +73,14 @@ function listText(list: List, depth: number): string {
   const indent = '  '.repeat(depth);
   return list.children.map((item: ListItem, index) => {
     const marker = list.ordered ? `${(list.start ?? 1) + index}.` : item.checked === true ? '☑' : item.checked === false ? '☐' : '•';
-    const body = item.children.map((child) => (child.type === 'list' ? `\n${listText(child, depth + 1)}` : blockText(child, depth))).join('\n');
-    return `${indent}${marker} ${body.replace(/^\n/, '')}`;
+    // A later paragraph, code block or quote of the item sits under the item's text. A nested list already carries its own indent.
+    const pad = ' '.repeat(indent.length + marker.length + 1);
+    const body = item.children.map((child, position) => {
+      if (child.type === 'list') return listText(child, depth + 1);
+      const text = blockText(child, depth);
+      return position ? text.split('\n').map((line) => (line ? `${pad}${line}` : line)).join('\n') : text;
+    }).join('\n');
+    return `${indent}${marker} ${body}`;
   }).join('\n');
 }
 

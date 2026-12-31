@@ -23,12 +23,14 @@ import type { Routine } from '@/lib/tic/types';
 import { Header, type PanelTab } from './Header';
 import { History } from './History';
 import { type FaceLook } from './Face';
+import { goingJobs, JobStrip, jobStatus } from './JobStrip';
 import { choiceOpen, faceStateOf, JUST_REPLIED_MS, lastIndexWhere, STALL_MS, STATUS_WORDS } from './liveState';
 import { COLOURS, greetingOf } from './labels';
 import type { ChatAction } from './liveTypes';
 import { NewChatDialog } from './NewChatDialog';
 import { NewTicDialog } from './NewTicDialog';
 import { readDraft, readSending, writeDraft, writeSending } from './drafts';
+import { draftWithAsk, focusAtEnd, takeAsk } from '@/lib/plugins/draft';
 import { heldByServer, orphaned, ORPHAN_MS, type SendingWords } from './sending';
 import { TicPanel } from './TicPanel';
 import { downloadTicExport } from './exportFile';
@@ -164,8 +166,12 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
     keptFor.current = ticId;
     replyWatch.current = undefined;
     const kept = readDraft(ticId);
-    draftNow.current = kept;
-    setDraftText(kept);
+    // Words staged by "Ask in Tic" go after the unsent draft, with the caret at the end. They are not saved until the person types.
+    const asked = takeAsk('tic');
+    const next = draftWithAsk(kept, asked);
+    draftNow.current = next;
+    setDraftText(next);
+    if (asked !== null) requestAnimationFrame(() => focusAtEnd(document.querySelector<HTMLElement>('[data-testid="tic-editor"]')));
     pendingFor.current = ticId;
     setPending(readSending(ticId));
   }, [ticId]);
@@ -244,7 +250,8 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
   const paused = view.settings.paused === true;
   const queued = view.queued ?? [];
   const asking = view.approvals.length > 0 || entries.some((_, index) => choiceOpen(entries, index));
-  const faceState = faceStateOf({ paused, asking, live, busy, recording, replied });
+  const going = goingJobs(view.jobs ?? []);
+  const faceState = faceStateOf({ paused, asking, live, busy, recording, replied, jobs: going.length > 0 });
   const look: FaceLook = view.settings.look ?? 'orbit';
   const colour = COLOURS[tic.colour].hex;
 
@@ -338,7 +345,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
         live={reachable && !pausing}
         face={faceState}
         look={look}
-        status={STATUS_WORDS[faceState]}
+        status={faceState === 'working' && going.length > 0 ? jobStatus(going) : STATUS_WORDS[faceState]}
       />
       {paused && (
         <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-warn/50 bg-warn/10 px-4 py-2.5">
@@ -412,6 +419,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
           />
           {view.private && <p className="shrink-0 px-4 pt-1 text-[13px] leading-5 text-ink-400">Private conversation: read only by the model on this Mac.</p>}
           {view.incognito && <p role="status" className="shrink-0 px-4 pt-1 text-[13px] leading-5 text-ink-300">Private chat: Tic does not learn from it or keep memories from it.</p>}
+          <JobStrip jobs={view.jobs ?? []} live={reachable} onOpen={() => setPanel('jobs')} onStop={(id) => void run({ do: 'job.stop', tic: tic.id, id })} />
           <Composer
             ref={box}
             name={tic.name}

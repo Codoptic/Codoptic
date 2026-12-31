@@ -155,7 +155,7 @@ export function NeedsYouPanel({ onClose }: { onClose: () => void }) {
                         {item.resume.approve ? 'Approve and run' : 'Resume'}
                       </Button>
                     )}
-                    {item.decide && <>
+                    {item.decide && !item.risky && <>
                       <IconButton icon={Check} label="Approve once" tip="Approve once" tone="go" filled onClick={() => void answer(item, 'approve')} />
                       <IconButton icon={X} label="Decline" tip="Decline" onClick={() => void answer(item, 'decline')} />
                     </>}
