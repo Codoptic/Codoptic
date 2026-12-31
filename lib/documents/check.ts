@@ -239,7 +239,8 @@ export function checkDocument(doc: DocumentModel): CheckReport {
       const left = pb.filter((b) => b.role !== 'panel' && b.x < theme.margin * 0.5 - 1e-6);
       if (left.length) findings.push({ check: 'outside', where, detail: 'text starts outside the left margin' });
     }
-    if (doc.kind === 'deck') {
+    // A poster drawn on slides (no paper size given) is checked on the same slide boxes as a deck, so text past the bottom edge is found.
+    if (doc.kind === 'deck' || (doc.kind === 'poster' && !doc.poster)) {
       const { boxes, layout } = pageBoxes(page, i, theme, SLIDE_W, SLIDE_H, usedLayouts);
       usedLayouts.push(layout);
       for (const p of boxProblems(boxes, SLIDE_W, SLIDE_H)) {
