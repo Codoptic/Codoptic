@@ -95,6 +95,18 @@ describe('each spoken line is its own sound, kept to the film clock', () => {
     expect(made[0]!.paused).toBe(true);
   });
 
+  it('moves the music and the line with a seek while the film is paused, so they are in place when it plays', () => {
+    const { sound, made } = setup();
+    sound.setMusic('music.m4a', 1);
+    sound.setLine('s1', 'a.wav', 4);
+    sound.sync({ t: 0, playing: false, shot: 's1', local: 0, seek: false });
+    sound.sync({ t: 7, playing: false, shot: 's1', local: 1.5, seek: true });
+    expect(made[0]!.currentTime).toBe(7);
+    expect(made[1]!.currentTime).toBe(1.5);
+    expect(made[0]!.paused).toBe(true);
+    expect(made[1]!.paused).toBe(true);
+  });
+
   it('pauses every sound when the film is paused, and plays again from the same place', () => {
     const { sound, made } = setup();
     sound.setLine('s1', 'a.wav', 4);

@@ -110,8 +110,10 @@ export class FilmSound {
         const target = musicTimeAt(t, music.duration);
         if (seek || music.paused || Math.abs(music.currentTime - target) > DRIFT_SECONDS) music.currentTime = target;
         this.start(music);
-      } else if (!music.paused) {
-        music.pause();
+      } else {
+        // Paused: a seek still moves the music, so it is in place when the film plays again.
+        if (seek) music.currentTime = musicTimeAt(t, music.duration);
+        if (!music.paused) music.pause();
       }
     }
 
@@ -125,8 +127,9 @@ export class FilmSound {
       if (playing && inside) {
         if (seek || shotChanged || line.audio.paused || Math.abs(line.audio.currentTime - local) > DRIFT_SECONDS) line.audio.currentTime = local;
         this.start(line.audio);
-      } else if (!line.audio.paused) {
-        line.audio.pause();
+      } else {
+        if (seek && inside) line.audio.currentTime = local;
+        if (!line.audio.paused) line.audio.pause();
       }
     }
   }
