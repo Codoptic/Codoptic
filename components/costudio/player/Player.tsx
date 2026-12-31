@@ -54,9 +54,12 @@ function showClip(v: HTMLVideoElement | null, src: string | null): void {
  * Keeps a clip at the shot's own time, as the film is exported: from its first frame, and held on its last frame when the shot is
  * longer. It plays only while the film plays, and is not started again once it has ended.
  */
-function syncClip(v: HTMLVideoElement, local: number, playing: boolean, seek: boolean): void {
-  if (seek || Math.abs(v.currentTime - local) > 0.3) v.currentTime = local;
-  if (playing && v.paused && !v.ended) void v.play?.()?.catch?.(() => undefined);
+export function syncClip(v: HTMLVideoElement, local: number, playing: boolean, seek: boolean): void {
+  // Past the clip's end the time asked for stays at its last frame: asking for a later one would seek again on every frame.
+  const last = Number.isFinite(v.duration) ? Math.max(0, v.duration - 0.05) : Infinity;
+  const want = Math.min(local, last);
+  if (Math.abs(v.currentTime - want) > (seek ? 0.01 : 0.3)) v.currentTime = want;
+  if (playing && v.paused && !v.ended && want < last) void v.play?.()?.catch?.(() => undefined);
   if (!playing && !v.paused) v.pause?.();
 }
 
@@ -165,7 +168,8 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
       const url = shot.still ? shot.takes.find((k) => k.id === shot.still)?.asset : undefined;
       videos.current[front.current]?.pause?.();
       if (incoming) {
-        incoming.style.backgroundImage = !clipTake && url ? `url("${assetUrl(p0.id, url)}")` : 'none';
+        // The still stays behind a clip, so nothing goes black while the clip loads.
+        incoming.style.backgroundImage = url ? `url("${assetUrl(p0.id, url)}")` : 'none';
         showClip(videos.current[next] ?? null, clipTake ? assetUrl(p0.id, clipTake.asset) : null);
         const focus = focusOf(p0, shot);
         incoming.style.backgroundPosition = `${focus.x * 100}% ${focus.y * 100}%`;

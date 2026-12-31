@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Plan } from '@/lib/costudio/timeline';
 import { project as fixtureProject, shot as fixtureShot } from '@/lib/costudio/__tests__/fixtures';
-import { Player } from './Player';
+import { Player, syncClip } from './Player';
 
 const api = vi.hoisted(() => ({
   listenLine: vi.fn(async (): Promise<{ asset: string; seconds: number } | null> => ({ asset: 'a'.repeat(64), seconds: 2 })),
@@ -163,7 +163,17 @@ describe('a shot with a clip in the film', () => {
     expect(shown.getAttribute('src') ?? shown.src).toContain('/assets/' + 'c'.repeat(64));
     expect(shown.muted).toBe(true);
     const layer = shown.parentElement as HTMLElement;
-    expect(layer.style.backgroundImage).toBe('none');
+    // The still waits behind the clip until it has loaded.
+    expect(layer.style.backgroundImage).toContain('s'.repeat(64));
     expect(layer.style.transform).not.toMatch(/scale|translate/);
+  });
+
+  it('stays on the last frame when the shot is longer than its clip, without asking for a later time again and again', () => {
+    const asked: number[] = [];
+    let at = 0;
+    const v = { duration: 2, paused: true, ended: true, play: vi.fn(), pause: vi.fn(), get currentTime() { return at; }, set currentTime(t: number) { asked.push(t); at = t; } } as unknown as HTMLVideoElement;
+    for (const local of [3, 3.1, 3.2, 5]) syncClip(v, local, true, false);
+    expect(asked).toEqual([1.95]);
+    expect(v.play).not.toHaveBeenCalled();
   });
 });
