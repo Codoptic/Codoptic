@@ -2,7 +2,7 @@ import { act, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ClipSetupView } from '@/lib/costudio/clips/view';
-import { useClipSetup, type ClipControl } from './useClipSetup';
+import { SETUP_POLL_MS, useClipSetup, type ClipControl } from './useClipSetup';
 
 const api = vi.hoisted(() => ({
   clipSetup: vi.fn(),
@@ -165,4 +165,19 @@ it('lets the person cancel a waiting clip, so it is not made when the set-up end
   expect(control.current!.pendingShot).toBeNull();
   expect(api.makeClip).not.toHaveBeenCalled();
   reloaded.unmount();
+});
+
+it('makes a waiting clip once when the film is open in two tabs', async () => {
+  window.localStorage.setItem('costudio.waitingClip.f1', 's1');
+  api.clipSetup.mockResolvedValue(view('settingUp'));
+  const one = await mount();
+  const two = createRoot(document.createElement('div'));
+  await act(async () => two.render(<Probe filmId="f1" />));
+  expect(api.makeClip).not.toHaveBeenCalled();
+  api.clipSetup.mockResolvedValue(view('ready'));
+  await ticks(SETUP_POLL_MS * 2);
+  expect(api.makeClip).toHaveBeenCalledTimes(1);
+  expect(control.current?.pendingShot).toBeNull();
+  one.unmount();
+  two.unmount();
 });

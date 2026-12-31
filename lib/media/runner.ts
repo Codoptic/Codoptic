@@ -145,27 +145,38 @@ export async function runJob(deps: RunnerDeps, id: string): Promise<JobRecord> {
   const controller = new AbortController();
   controllers.set(id, controller);
   await deps.store.save({ ...job, progress: 'Waiting for its turn.', updatedAt: now() });
-  await slots.take();
-  try {
-    if (controller.signal.aborted) return requireJob(deps, id);
-    const current = await requireJob(deps, id);
-    if (current.status !== 'queued') return current;
-    if (current.tier === 'paid' && !withinApproval(current)) {
-      const asking: JobRecord = { ...current, status: 'needs_approval', progress: 'The cost is more than you approved. Ask again.', updatedAt: now() };
-      await deps.store.save(asking);
-      return asking;
+  const work = async (): Promise<JobRecord> => {
+    await slots.take();
+    try {
+      if (controller.signal.aborted) return await requireJob(deps, id);
+      const current = await requireJob(deps, id);
+      if (current.status !== 'queued') return current;
+      if (current.tier === 'paid' && !withinApproval(current)) {
+        const asking: JobRecord = { ...current, status: 'needs_approval', progress: 'The cost is more than you approved. Ask again.', updatedAt: now() };
+        await deps.store.save(asking);
+        return asking;
+      }
+      return await execute(deps, current, await loadRequest(deps.store, current), controller.signal);
+    } finally {
+      slots.give();
     }
-    const req = await loadRequest(deps.store, current);
-    if (deps.baseUrlOf(current.provider) !== MANAGED_LOCAL) return await execute(deps, current, req, controller.signal);
-    // A picture on this Mac needs most of the memory, so it shares the heavy lock with clips: it waits, and says so.
+  };
+  try {
+    if (deps.baseUrlOf(job.provider) !== MANAGED_LOCAL) return await work();
+    // A picture on this Mac needs most of the memory, so it shares one lock with clips. The lock comes before the slot: two pictures
+    // that waited with a slot each would keep a film, which holds the lock, from ever making its own.
+    let told: Promise<void> | undefined;
     const made = await withHeavyLock(
-      () => execute(deps, current, req, controller.signal),
+      async () => {
+        await told;
+        return work();
+      },
       controller.signal,
-      () => void deps.store.save({ ...current, progress: WAITING_FOR_HEAVY, updatedAt: now() }).catch(() => undefined),
+      () => void (told = deps.store.save({ ...job, progress: WAITING_FOR_HEAVY, updatedAt: now() }).catch(() => undefined)),
     );
-    return made ?? cancelledRecord(deps, current);
+    await told;
+    return made ?? (await cancelledRecord(deps, job));
   } finally {
-    slots.give();
     controllers.delete(id);
   }
 }

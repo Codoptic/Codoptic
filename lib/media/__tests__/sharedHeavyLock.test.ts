@@ -85,6 +85,24 @@ describe('a picture on this Mac and a clip share one heavy lock', () => {
     expect(leases()).toBe(0);
   });
 
+  it('two pictures that wait do not keep a film that holds the lock from making its own', async () => {
+    const store = new JobStore(root);
+    const { deps } = localDeps(store);
+    const make = () => createJob(deps, { prompt: 'a fox', op: 'generate', count: 1, references: [], format: 'png', model: model.id }, route, 'tic');
+    const [first, second, still] = [await make(), await make(), await make()];
+    const waitingReady = gate();
+    const film = withHeavyLock(async () => {
+      await waitingReady.promise;
+      return runJob(deps, still.id);
+    });
+    const waiting = [runJob(deps, first.id), runJob(deps, second.id)];
+    await sleep(30);
+    waitingReady.open();
+    const late = sleep(3_000).then(() => 'stuck' as const);
+    expect(await Promise.race([film.then((job) => job?.status), late])).toBe('done');
+    expect((await Promise.all(waiting)).map((job) => job.status)).toEqual(['done', 'done']);
+  });
+
   it('a picture that fails gives the lock back, so the next clip still runs', async () => {
     const store = new JobStore(root);
     const { deps } = localDeps(store, async () => {

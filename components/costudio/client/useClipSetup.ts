@@ -22,12 +22,15 @@ function readWaiting(filmId: string): string | null {
   }
 }
 
-function writeWaiting(filmId: string, shot: string | null): void {
+/** Returns whether the browser kept it. */
+function writeWaiting(filmId: string, shot: string | null): boolean {
   try {
     if (shot) window.localStorage.setItem(waitingKey(filmId), shot);
     else window.localStorage.removeItem(waitingKey(filmId));
+    return Boolean(shot);
   } catch {
     // No storage (private mode): the clip still waits until the page is shut.
+    return false;
   }
 }
 
@@ -54,10 +57,11 @@ export function useClipSetup(filmId: string): ClipControl {
   const [pendingShot, setPendingShotState] = useState<string | null>(() => readWaiting(filmId));
   const [note, setNote] = useState<string | null>(null);
   const pending = useRef<string | null>(pendingShot);
+  const kept = useRef(pendingShot !== null);
   const setPendingShot = useCallback((shot: string | null) => {
     pending.current = shot;
     setPendingShotState(shot);
-    writeWaiting(filmId, shot);
+    kept.current = writeWaiting(filmId, shot);
   }, [filmId]);
   const alive = useRef(true);
 
@@ -96,10 +100,16 @@ export function useClipSetup(filmId: string): ClipControl {
   useEffect(() => {
     if (view?.state !== 'ready' || !pending.current) return;
     const shot = pending.current;
-    setPendingShot(null);
+    // Another tab with this film may have started it, or it was cancelled there: what the browser keeps decides.
+    const taken = kept.current && readWaiting(filmId) !== shot;
+    if (!taken) setPendingShot(null);
+    else {
+      pending.current = null;
+      setPendingShotState(null);
+    }
     setPanelOpen(false);
-    void queue(shot);
-  }, [view, queue, setPendingShot]);
+    if (!taken) void queue(shot);
+  }, [view, queue, setPendingShot, filmId]);
 
   const request = useCallback(async (shot: string) => {
     setNote(null);

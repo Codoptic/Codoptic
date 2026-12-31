@@ -76,3 +76,18 @@ describe('the heavy lock', () => {
     expect(says).toEqual(['waiting']);
   });
 });
+
+it('work left running by a finished job is outside the lock again', async () => {
+  let leftBehind: Promise<unknown> | undefined;
+  let finish!: () => void;
+  const order: string[] = [];
+  await withHeavyLock(async () => {
+    leftBehind = new Promise((resolve) => setTimeout(resolve, 20)).then(() => withHeavyLock(async () => order.push('left behind')));
+  });
+  const next = withHeavyLock(() => new Promise<void>((resolve) => (finish = resolve)).then(() => void order.push('next')));
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  expect(order).toEqual([]);
+  finish();
+  await Promise.all([next, leftBehind]);
+  expect(order).toEqual(['next', 'left behind']);
+});

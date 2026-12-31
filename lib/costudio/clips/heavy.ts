@@ -7,8 +7,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { processShared } from '@/lib/processShared';
 
-interface Lock { tail: Promise<void>; queued: number; inside: AsyncLocalStorage<true> }
-const lock = processShared('costudio.heavyLock', (): Lock => ({ tail: Promise.resolve(), queued: 0, inside: new AsyncLocalStorage<true>() }));
+interface Lock { tail: Promise<void>; queued: number; inside: AsyncLocalStorage<{ held: boolean }> }
+const lock = processShared('costudio.heavyLock', (): Lock => ({ tail: Promise.resolve(), queued: 0, inside: new AsyncLocalStorage<{ held: boolean }>() }));
 
 /** Resolves true when `previous` has finished, or false at once when the signal is stopped first. */
 function turnOrStop(previous: Promise<void>, signal?: AbortSignal): Promise<boolean> {
@@ -29,7 +29,8 @@ function turnOrStop(previous: Promise<void>, signal?: AbortSignal): Promise<bool
  * at once, when the job has to wait for another heavy job, so the person can be told.
  */
 export async function withHeavyLock<T>(run: () => Promise<T>, signal?: AbortSignal, onWait?: () => void): Promise<T | undefined> {
-  if (lock.inside.getStore()) return run();
+  // Work a finished job left running still carries its mark, so the mark says whether the lock is held now.
+  if (lock.inside.getStore()?.held) return run();
   const previous = lock.tail;
   const waits = lock.queued > 0;
   let release!: () => void;
@@ -42,9 +43,11 @@ export async function withHeavyLock<T>(run: () => Promise<T>, signal?: AbortSign
     void previous.then(release);
     return undefined;
   }
+  const mark = { held: true };
   try {
-    return await lock.inside.run(true, run);
+    return await lock.inside.run(mark, run);
   } finally {
+    mark.held = false;
     lock.queued -= 1;
     release();
   }
