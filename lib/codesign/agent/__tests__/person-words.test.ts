@@ -11,7 +11,7 @@ function design(): Design {
     id: 'board-1', name: 'Cover', page: 'p1', kind: 'screen', x: 0, y: 0, w: 390, h: 844,
     root: el('board-1-root', 'div', [el('title', 'h1', [{ text: 'Welcome' }]), el('cta', 'button', [{ text: 'Continue' }])]),
   };
-  return { format: 1, id: 'd1', title: 'Demo', revision: 4, pages: [{ id: 'p1', name: 'Page 1' }], boards: [home], notes: [], tokens: [], tweaks: [], states: {}, components: [], comments: [], assets: { a1: { id: 'a1', name: 'hero.png', mime: 'image/png', data: '' } } as Design['assets'], createdAt: 0, updatedAt: 0 };
+  return { format: 1, id: 'd1', title: 'Demo', revision: 4, pages: [{ id: 'p1', name: 'Page 1' }], boards: [home], notes: [], tokens: [], tweaks: [], states: {}, components: [], comments: [], assets: { a1: { file: 'a1.png', name: 'hero.png', mime: 'image/png' } }, createdAt: 0, updatedAt: 0 };
 }
 
 function port(d: Design, requests: ChangeRequest[]): ToolPort {
