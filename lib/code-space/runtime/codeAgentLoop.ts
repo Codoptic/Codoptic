@@ -2579,7 +2579,7 @@ export class CodeAgentLoop {
       ...(result.undo ? { undo: result.undo } : {}),
       ...(result.saved ? { saved: result.saved } : {}),
     });
-    await ctx.emitRuntime(result.isError && !result.recoverable ? 'tool.failed' : 'tool.completed', { tool: call.name, recoverable: result.recoverable, command: result.command, ...(result.isError ? { error: result.content.slice(0, 300) } : {}) });
+    await ctx.emitRuntime(result.isError && !result.recoverable ? 'tool.failed' : 'tool.completed', { tool: call.name, toolCallId: call.id, recoverable: result.recoverable, command: result.command, ...(result.isError ? { error: result.content.slice(0, 300) } : {}) });
     return { result, stuck };
   }
 

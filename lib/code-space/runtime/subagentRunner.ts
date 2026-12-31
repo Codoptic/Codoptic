@@ -1,6 +1,8 @@
 import { beginHelperWork, noteHelperDraft } from './helperWork';
 import { helperEffort } from './runEffort';
 import { helperHome, loadRetainedHelpers, persistRetainedHelper, removeRetainedHelper, type SavedRetainedHelper } from './helperRetain';
+import { HelperChecks } from './helperChecks';
+import { helperFooter } from './helperFooter';
 import { isHelperActive, lastWords, resumeNote, startCheckpoint, turnsOf, unresolvedCalls } from './helperCheckpoint';
 import { STALL_AFTER_MS, isStalled, newActivity, trackActivity, type HelperActivity } from './helperStall';
 import { folderChangesNote, folderProblem, startCommitOf, type HelperFolder } from './helperFolder';
@@ -390,6 +392,11 @@ interface RetainedHelper {
   isolation?: HelperFolder;
   /** What its next attempt is told first, when it was adopted from a restart. */
   carryNote?: string;
+  /** Files changed by the attempts before this one, so the footer and a saved copystill name them. */
+  changedBefore?: string[];
+  /** This attempt's changed-file ledger and checks, read by the saved copy and the footer while it runs. */
+  ledgerNow?: Map<string, LedgerEntry>;
+  checksNow?: HelperChecks;
 }
 
 interface HelperRunOptions {
@@ -1123,6 +1130,7 @@ export class SubagentRunner implements HelperControls {
       thread,
       task: helper.task,
       turns: turnsOf(thread),
+      changedFiles: [...new Set([...(helper.changedBefore ?? []), ...(helper.ledgerNow?.keys() ?? [])])],
       ...(isolation ? { isolation } : {}),
     };
   }
@@ -1155,6 +1163,7 @@ export class SubagentRunner implements HelperControls {
       busy: false,
       task: saved.task,
       isolation: folder,
+      changedBefore: saved.changedFiles,
     };
     const carryNote = [resumeNote(unresolvedCalls(saved.thread)), folder ? folderChangesNote(folder) : ''].filter(Boolean).join('\n\n');
     return { helper, carryNote };
@@ -1291,6 +1300,9 @@ export class SubagentRunner implements HelperControls {
 
   private helperContext(helper: RetainedHelper, signal: AbortSignal | undefined): CodeAgentContext {
     const ledger = new Map<string, LedgerEntry>();
+    const checks = new HelperChecks(ledger);
+    helper.ledgerNow = ledger;
+    helper.checksNow = checks;
     let progressSize = 0;
     const parent = this.parentCtx;
     return {
@@ -1315,6 +1327,7 @@ export class SubagentRunner implements HelperControls {
       // A background helper's last step is what the panel shows; its events still go to the run as before.
       emit: (event) => {
         this.noteStep(helper.id, event);
+        if (event.type === 'tool_result') checks.noteResult(typeof event.output === 'string' ? event.output : undefined, Boolean(event.error || event.recoverable), event.toolCallId);
         const act = this.activity.get(helper.id);
         if (act) trackActivity(act, { type: event.type, toolCallId: (event as { toolCallId?: string }).toolCallId }, Date.now());
         // Helper chat stays in the helper pane. Forwarding words or tool lines would write the helper into the main conversation.
@@ -1343,6 +1356,7 @@ export class SubagentRunner implements HelperControls {
       tellMain: (input) => this.tellMain(helper.id, input),
       todoBoard: this.parentCtx.todoBoard,
       emitRuntime: (type, payload) => {
+        checks.noteCommand(type, payload);
         const act = this.activity.get(helper.id);
         if (act) trackActivity(act, { type, toolCallId: (payload as { toolCallId?: string } | null)?.toolCallId, waitMs: (payload as { waitMs?: number } | null)?.waitMs }, Date.now());
         return this.parentCtx.emitRuntime(type, payload);
@@ -1724,13 +1738,11 @@ export class SubagentRunner implements HelperControls {
     }
     const state: HelperState = record?.stopReason ?? (silentNow ? 'stopped' : timedOut ? 'timed_out' : byPerson || this.parentCtx.signal?.aborted ? 'stopped' : success ? 'done' : 'failed');
     // Every result says what changed, what checks it reports, and what is left, whatever the helper wrote itself.
-    const changedHere = opts.isolation ? handoff?.files ?? [] : Array.from(childCtx.ledger.keys());
+    // A continued helper still names the files its earlier attempts changed.
+    const changedHere = opts.isolation ? handoff?.files ?? [] : [...new Set([...(helper.changedBefore ?? []), ...childCtx.ledger.keys()])];
+    if (!opts.isolation) helper.changedBefore = changedHere;
     // Shown beside the report, not inside it, so the report text stays what the helper wrote.
-    const footer = [
-      `Changed files: ${changedHere.length ? listNames(changedHere) : 'none'}.`,
-      'Checks: none recorded.',
-      `Not done: ${state === 'done' ? 'nothing it reported as left out' : `it ${state.replace('_', ' ')}, so the work may be partial`}.`,
-    ].join('\n');
+    const footer = helperFooter({ changed: changedHere, ...(helper.checksNow?.report() ?? { checks: [] }), state, listed: listNames(changedHere) });
     seen.end(state, summary);
     await this.parentCtx.emitRuntime('subagent.completed', { role, success, summary: sanitizeAgentDisplayText(summary) || summary, helperId: helper.id, state, ...(failure ? { failure } : {}) });
 

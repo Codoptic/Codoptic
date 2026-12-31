@@ -35,6 +35,8 @@ export interface SavedRetainedHelper {
   status?: 'running' | 'ended';
   /** The subtask it is working on (the latest one it was given). */
   task?: string;
+  /** Every file changed so far, by all its attempts, so a continued or resumed helper still names them. */
+  changedFiles?: string[];
   /** Assistant turns so far, shown to the lead when the helper is resumed or reported as cut off. */
   turns?: number;
   startedAt?: number;

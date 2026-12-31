@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -201,3 +201,37 @@ it('says plainly when no check was recorded', async () => {
   const result = await made.spawn({ role: 'explorer', task: 'look' });
   expect(result.footer).toContain('Checks: none recorded.');
 });
+
+// The footer names the check a helper really ran, and flags a success claim its last check does not back up.
+function callOnce(calls: Array<{ name: string; input: Record<string, unknown> }>): (...args: unknown[]) => Promise<AssistantTurn> {
+  let index = 0;
+  return async () => {
+    const next = calls[index];
+    index += 1;
+    if (!next) return finish('done');
+    seq += 1;
+    return { text: '', stopReason: 'tool_use', toolCalls: [{ id: `c${seq}`, name: next.name, input: next.input }] };
+  };
+}
+
+it('names a script check the helper ran, and flags its success claim when that check failed', async () => {
+  await writeFile(path.join(dir, 'check.js'), "console.log('Tests 2 failed');\nprocess.exit(1);\n");
+  mocked.mockImplementation(callOnce([{ name: 'run_command', input: { command: 'node', args: ['check.js'] } }]));
+  const made = runner();
+  const result = await made.spawn({ role: 'verifier', task: 'run the check' });
+  expect(result.footer).toContain('Check failed: node check.js.');
+  expect(result.footer).not.toContain('Checks: none recorded.');
+  expect(result.footer).toContain('Not verified: its last check failed.');
+});
+
+it('lists the files an earlier attempt changed when a helper is continued', async () => {
+  mocked.mockImplementation(callOnce([{ name: 'create_files', input: { files: [{ path: '.agent/tests/made.txt', content: 'x' }] } }]));
+  const made = runner();
+  const first = await made.spawn({ role: 'test-writer', task: 'write a note' });
+  expect(first.footer).toContain('.agent/tests/made.txt');
+  mocked.mockImplementation(callOnce([]));
+  const second = await made.spawn({ role: 'test-writer', task: 'carry on', continueFrom: first.helperId });
+  expect(second.footer).toContain('.agent/tests/made.txt');
+  expect(second.footer).not.toContain('Changed files: none.');
+});
+
