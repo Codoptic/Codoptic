@@ -147,7 +147,10 @@ describe('Slack, the audit rows', () => {
     const out = slackText('````\nbefore\n```\ninside\n```\nafter\n````');
     expect(out).toContain('inside');
     expect(out).toContain('after');
-    expect(out.split('```').length - 1).toBe(0);
+    // One block: it opens before the first line and closes after the last.
+    expect(out.split('```').length - 1).toBe(2);
+    expect(out.indexOf('```')).toBeLessThan(out.indexOf('inside'));
+    expect(out.lastIndexOf('```')).toBeGreaterThan(out.indexOf('after'));
   });
 
   it('shows the state of a task list item', () => {
@@ -189,5 +192,26 @@ describe('code inside a key tag', () => {
 describe('code and links that hold markup characters', () => {
   it('writes an ampersand in a link address as an entity, so an entity-like part stays as typed', () => {
     expect(slackText('[t](https://e.test/?q=a&amp;lt;b)')).toBe('<https://e.test/?q=a&amp;lt;b|t>');
+  });
+});
+
+describe('a code block that holds three backticks', () => {
+  const sample = '````\nbefore\n```\ninside\n```\nafter\n````\n\nDone `ok` and *bold*';
+
+  it('stays one code block to its end, and the words after it still read', () => {
+    const out = slackText(sample);
+    const inner = '`\u200B`\u200B`';
+    expect(out.split('\n').slice(0, 7)).toEqual(['```', 'before', inner, 'inside', inner, 'after', '```']);
+    expect(out.match(/```/g)).toHaveLength(2);
+    expect(out).toContain('Done `ok`');
+  });
+
+  it('shows a literal block that holds three backticks in a real code block, exactly as written', () => {
+    const out = slackLiteral('Run:', 'echo ```x```');
+    expect(out.split('\n')[0]).toBe('*Run:*');
+    expect(out.split('\n')[1]).toBe('```');
+    expect(out.split('\n').at(-1)).toBe('```');
+    expect(out.match(/```/g)).toHaveLength(2);
+    expect(out).toContain('echo ');
   });
 });

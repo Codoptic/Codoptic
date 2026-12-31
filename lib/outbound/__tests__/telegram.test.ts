@@ -148,3 +148,20 @@ describe('task list items in Telegram', () => {
     expect(telegramMessage('1. [ ] step').text).toBe('1. ☐ step');
   });
 });
+
+describe('lists inside a quote on Telegram', () => {
+  it('keeps the items of a list in a quote on one line each, when a list follows it in the same quote', () => {
+    const message = telegramMessage('> intro line\n>\n> - one\n> - two\n>\n> 1. first ordered');
+    expect(message.text).toBe('intro line\n\n• one\n• two\n\n1. first ordered');
+  });
+
+  it('keeps the blank line between items that the source has, inside a quote', () => {
+    const message = telegramMessage('> - one\n>\n> - two');
+    expect(message.text).toBe('• one\n\n• two');
+  });
+
+  it('leaves an ordinary list and a list after a paragraph as they were', () => {
+    expect(telegramMessage('- one\n- two\n\n1. x').text).toBe('• one\n• two\n\n1. x');
+    expect(telegramMessage('> Items:\n> - one\n> - two\n> - three').text).toBe('Items:\n\n• one\n• two\n• three');
+  });
+});

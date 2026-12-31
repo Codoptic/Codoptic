@@ -33,9 +33,11 @@ export function memorySource(item: MemoryItem): string {
   return item.private ? 'Tic noted this from your mail, messages or files' : 'Tic noted this from a conversation';
 }
 
+/** Only the facts that hold now: one that a newer fact replaced is history, and is left out of the export. */
 function memorySection(memory: readonly MemoryItem[]): string[] {
-  if (memory.length === 0) return ['Nothing is remembered yet.'];
-  return memory.flatMap((item, index) => [
+  const current = memory.filter((item) => !item.replacedBy);
+  if (current.length === 0) return ['Nothing is remembered yet.'];
+  return current.flatMap((item, index) => [
     `### Memory ${index + 1}`,
     '',
     quoted(item.text),

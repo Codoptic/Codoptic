@@ -253,3 +253,8 @@ export function cutWords(text: string, most: number): string {
   const space = cut.search(/\s\S*$/);
   return `${space > most / 2 ? cut.slice(0, space) : cut}…`;
 }
+
+/** Code for a chat app whose only code block is ```. Three backticks inside would end it early, so an invisible space goes between them. */
+export function keptOpen(code: string): string {
+  return code.replace(/`{3,}/g, (run) => run.split('').join('\u200B'));
+}

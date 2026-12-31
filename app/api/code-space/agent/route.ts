@@ -92,16 +92,17 @@ export async function POST(req: NextRequest) {
   const guarded = guardPath(body.data.projectRoot);
   if (!guarded.ok) return Response.json({ error: guarded.reason ?? 'Invalid project path' }, { status: 400 });
 
-  // A retried submission with the same Idempotency-Key is refused while the first is remembered (double-submit guard).
-  const repeated = refuseRepeatedSubmission(req);
-  if (repeated) return repeated;
-
   // The run sends the API key to this endpoint, so it must be a plain http(s) model host: a link-local or
   // cloud-metadata address is refused, as for browser previews (audit API-5). Loopback stays allowed for local models.
   if (body.data.endpoint) {
     const endpoint = await checkOutboundModelTarget(body.data.endpoint);
     if (!endpoint.ok) return Response.json({ error: `Model endpoint refused: ${endpoint.error}` }, { status: 400 });
   }
+
+  // A retried submission with the same Idempotency-Key is refused while the first is remembered (double-submit guard). Asked last,
+  // so a request refused above is not remembered as submitted and its retry still goes through.
+  const repeated = refuseRepeatedSubmission(req);
+  if (repeated) return repeated;
 
   // Operator ceiling (CODE_SPACE_MAX_AUTONOMY): the browser may ask for less trust, never more.
   const autonomy = clampAutonomy(body.data.autonomy);

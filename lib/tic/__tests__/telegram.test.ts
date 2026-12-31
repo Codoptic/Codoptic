@@ -549,15 +549,18 @@ describe('replies and updates that go wrong', () => {
     await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('could not send its reply')));
   });
 
-  it('says so when the first piece of a reply cannot be sent at all, and never goes quiet', async () => {
+  it('tries the first piece again on a server error, then says so when it still cannot be sent', async () => {
     const telegram = servingBatches([[privateMessage(1, OWNER, 'hi')]], (method, body) => (
-      method === 'sendMessage' && String(body.text).includes('Here you go') ? fail(400, 'Bad Request: can\'t parse entities') : undefined
+      method === 'sendMessage' && String(body.text).includes('Here you go') ? fail(500, 'Internal Server Error') : undefined
     ));
-    const d = deps({ telegram });
+    const sleeps: number[] = [];
+    const d = deps({ telegram, sleep: async (ms) => { sleeps.push(ms); } });
     await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
     await d.keychain.set('tic-telegram-bot-token', TOKEN);
     stops.push(startTelegram(TIC, d));
     await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('could not send its reply')));
+    expect(telegram.of('sendMessage').filter((call) => String(call.body.text).includes('Here you go'))).toHaveLength(3);
+    expect(sleeps).toEqual([2000, 4000]);
   });
 
   it('does not answer an update twice when Telegram delivers it again', async () => {

@@ -3,7 +3,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { safeTest } from './safeRegex';
-import { processStarted, trackProcessGroup } from './processGroups';
+import { leaderEnded, processStarted, trackProcessGroup } from './processGroups';
 import { appendJobLog, readJobLogTail, removeJobLog } from './backgroundJobLog';
 import { getRunAbortSignal } from './runAbortRegistry';
 import { processShared } from '@/lib/processShared';
@@ -122,7 +122,7 @@ function ownedByAnotherServer(record: BackgroundJob): boolean {
   return processStarted(record.serverPid) === record.serverStarted;
 }
 
-/** Untracks a job's process group once the job has finished, so shutdown leaves finished work alone. */
+/** Untracks a job's process group, for a job that is given another process. */
 const groupUntrack = new Map<string, () => void>();
 
 /** Records the process a job runs in, so a later server can stop it if this one dies first. */
@@ -291,8 +291,8 @@ export function completeJob(jobId: string, end: { exitCode?: number | null; stop
   Object.assign(job, end);
   job.done = true;
   job.finishedAt = Date.now();
-  groupUntrack.get(jobId)?.();
-  groupUntrack.delete(jobId);
+  // The job's shell may end while children it started keep running: those are still stopped at shutdown.
+  if (groupUntrack.delete(jobId) && job.pid !== undefined) leaderEnded(job.pid);
   persistJobs();
   jobEvents.emit(jobId);
   return job;

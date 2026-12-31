@@ -112,8 +112,20 @@ describe('toWhatsApp, nesting and fences', () => {
 
   it('does not close a code block early when its text holds a fence', () => {
     const out = toWhatsApp('````\nbefore\n```\ninside\n```\nafter\n````');
-    expect(out).not.toContain('```');
+    // One block: it opens before the first line and closes after the last.
+    expect(out.split('```').length - 1).toBe(2);
+    expect(out.lastIndexOf('```')).toBeGreaterThan(out.indexOf('after'));
     expect(out).toContain('inside');
     expect(out).toContain('after');
+  });
+});
+
+describe('a code block that holds three backticks on WhatsApp', () => {
+  it('stays one code block to its end, and the words after it still read', () => {
+    const out = toWhatsApp('````\nbefore\n```\ninside\n```\nafter\n````\n\nDone `ok` and *bold*');
+    const inner = '`\u200B`\u200B`';
+    expect(out.split('\n').slice(0, 7)).toEqual(['```', 'before', inner, 'inside', inner, 'after', '```']);
+    expect(out.match(/```/g)).toHaveLength(2);
+    expect(out).toContain('Done `ok`');
   });
 });

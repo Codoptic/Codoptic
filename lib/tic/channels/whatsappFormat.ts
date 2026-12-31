@@ -3,7 +3,7 @@
  * heading becomes bold and a link keeps its address in brackets. Code is kept exactly as written.
  */
 import type { List, ListItem, PhrasingContent, RootContent } from 'mdast';
-import { chunkByCharacters, escapeMarks, imageWords, linkWords, parseMarkdown, plainInline, tableText } from '@/lib/outbound/markdown';
+import { chunkByCharacters, escapeMarks, imageWords, keptOpen, linkWords, parseMarkdown, plainInline, tableText } from '@/lib/outbound/markdown';
 import { markdownParts } from '@/lib/markdown/bounds';
 
 const FENCE_ROOM = 8;
@@ -34,9 +34,9 @@ function blocksText(nodes: RootContent[], source: string | undefined, tight = fa
   return out;
 }
 
-/** A code block is kept as written. One that holds a fence would close early, so its lines go out as plain words instead. */
+/** A code block is kept as written. */
 function codeText(code: string): string {
-  return code.includes('```') ? code.split('\n').map(escapeMarks).join('\n') : `\`\`\`\n${code}\n\`\`\``;
+  return `\`\`\`\n${keptOpen(code)}\n\`\`\``;
 }
 
 function blockText(node: RootContent, source: string | undefined): string {
