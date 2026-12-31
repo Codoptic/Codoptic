@@ -89,6 +89,11 @@ export function isFallbackWorthy(err: unknown): boolean {
 
 export class FallbackProvider implements Provider {
   readonly id: ProviderId;
+  /** Both legs spend the call's budget as they send requests, so the retry layer counts nothing extra for this chain. */
+  get countsRequests(): boolean {
+    return this.primary.provider.countsRequests === true && this.fallback.provider.countsRequests === true;
+  }
+
   constructor(
     private readonly primary: FallbackLink,
     private readonly fallback: FallbackLink,
@@ -173,7 +178,7 @@ export class FallbackProvider implements Provider {
   async chatWithTools(params: ChatWithToolsParams): Promise<AssistantTurn> {
     return this.run(params.model, (link, model) => {
       if (!link.provider.chatWithTools) throw new Error(`${link.provider.id} has no tool calling`);
-      return link.provider.chatWithTools(forLink(link, { ...params, model }));
+      return link.provider.chatWithTools(forLink(link, { ...params, model }, this.keepFor(link)));
     });
   }
 
@@ -182,7 +187,7 @@ export class FallbackProvider implements Provider {
     if (!this.primaryOpen(params.model)) {
       let emitted = false;
       try {
-        for await (const event of streamOf(this.primary, params)) {
+        for await (const event of streamOf(this.primary, params, this.keepFor(this.primary))) {
           if (!isProgressEvent(event)) emitted = true;
           yield event;
         }
@@ -209,7 +214,7 @@ export class FallbackProvider implements Provider {
       if (!this.primaryOpen(target)) {
         let emitted = false;
         try {
-          for await (const event of streamOf(this.primary, nextParams)) {
+          for await (const event of streamOf(this.primary, nextParams, this.keepFor(this.primary))) {
             if (!isProgressEvent(event)) emitted = true;
             yield event;
           }
@@ -224,6 +229,11 @@ export class FallbackProvider implements Provider {
       return;
     }
     yield* streamOf(this.fallback, params);
+  }
+
+  /** The primary leg keeps one request back for the fallback, so a primary outage cannot use up the count the fallback needs. */
+  private keepFor(link: FallbackLink): number {
+    return link === this.primary ? 1 : 0;
   }
 
   private async run<T>(model: string, fn: (link: FallbackLink, model: string) => Promise<T>): Promise<T> {
@@ -253,7 +263,12 @@ export class FallbackProvider implements Provider {
 }
 
 /** The call for one link: its own model, and no pictures when that model cannot take them (it would reject the request). */
-function forLink(link: FallbackLink, params: ChatWithToolsParams): ChatWithToolsParams {
+function forLink(link: FallbackLink, params: ChatWithToolsParams, keep = 0): ChatWithToolsParams {
+  const withRoom = keep > 0 && params.budget ? { ...params, budget: params.budget.keepingBack(keep) } : params;
+  return forLinkModel(link, withRoom);
+}
+
+function forLinkModel(link: FallbackLink, params: ChatWithToolsParams): ChatWithToolsParams {
   const model = link.mapModel(params.model);
   const hasPictures = (message: ChatMessage) => Boolean(message.images?.length) || Boolean(message.toolResults?.some((result) => result.images));
   if (modelAcceptsImages(link.provider.id, model) || !params.messages.some(hasPictures)) {
@@ -271,8 +286,8 @@ function forLink(link: FallbackLink, params: ChatWithToolsParams): ChatWithTools
   return { ...params, model, messages };
 }
 
-async function* streamOf(link: FallbackLink, params: ChatWithToolsParams): AsyncIterable<ChatWithToolsStreamEvent> {
-  const mapped = forLink(link, params);
+async function* streamOf(link: FallbackLink, params: ChatWithToolsParams, keep = 0): AsyncIterable<ChatWithToolsStreamEvent> {
+  const mapped = forLink(link, params, keep);
   if (link.provider.chatWithToolsStream) {
     yield* link.provider.chatWithToolsStream(mapped);
     return;

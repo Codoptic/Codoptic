@@ -1,5 +1,6 @@
 import type { ChatWithToolsParams, ChatWithToolsStreamEvent, ProviderConfig } from './types';
 import { OpenAICompatibleProvider } from './openaiCompatibleProvider';
+import type { RetryBudget } from './requestBudget';
 
 export const NVIDIA_NIM_DEFAULT_BASE_URL = 'https://integrate.api.nvidia.com/v1';
 /**
@@ -56,9 +57,9 @@ export class NvidiaProvider extends OpenAICompatibleProvider {
   }
 
   /** One request body built for the gateway, sent here instead: the gateway's thinking switch becomes NVIDIA's own. */
-  completeJson(body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+  completeJson(body: Record<string, unknown>, signal?: AbortSignal, budget?: RetryBudget): Promise<unknown> {
     const { reasoning_effort: effort, prompt_cache_key: _key, ...rest } = body;
-    return this.postJson({ ...rest, ...(effort === 'minimal' ? this.thinkingSwitch(String(body.model)) : {}) }, signal);
+    return this.postJson({ ...rest, ...(effort === 'minimal' ? this.thinkingSwitch(String(body.model)) : {}) }, signal, true, budget);
   }
 
   /**

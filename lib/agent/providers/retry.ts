@@ -11,6 +11,7 @@
  */
 
 import type { RetryListener } from './types';
+import { isBudgetSpent, MODEL_CALL_REQUESTS, type RetryBudget } from './requestBudget';
 
 export interface RetryError extends Error {
   status?: number;
@@ -19,35 +20,16 @@ export interface RetryError extends Error {
   headers?: Headers | Record<string, string | string[] | undefined>;
 }
 
-/**
- * Attempts allowed for one model call, shared by every layer that makes one (the stream attempt and the non-stream
- * retries). Without it the layers multiply (audit tool-loop F7).
- */
-export class RetryBudget {
-  private left: number;
-
-  constructor(total: number) {
-    this.left = Math.max(0, Math.floor(total));
-  }
-
-  /** Spends one attempt. Returns false when none is left. */
-  take(): boolean {
-    if (this.left <= 0) return false;
-    this.left -= 1;
-    return true;
-  }
-
-  remaining(): number {
-    return this.left;
-  }
-}
-
-/** Attempts per model call across the stream and non-stream paths (one stream attempt plus eight non-stream retries). */
-export const MODEL_CALL_ATTEMPTS = 9;
+export { MODEL_CALL_REQUESTS, RetryBudget } from './requestBudget';
 
 export interface RetryOptions {
-  /** Shared attempts for this model call. Each attempt, including the first, spends one. */
+  /** Shared requests for this model call. See requestBudget.ts. */
   retryBudget?: RetryBudget;
+  /**
+   * True when the provider spends the budget itself, once per request it sends (key rotation included). Then an attempt
+   * spends nothing here, or the same request would be counted twice.
+   */
+  budgetCountsRequests?: boolean;
   signal?: AbortSignal;
   onRetry?: RetryListener;
   /** Override default classification — return true if `err` is retryable. */
@@ -112,6 +94,7 @@ const RETRYABLE_4XX = new Set([408, 409, 425, 429]);
  * status now decides on its own; message sniffing only applies when no status exists.
  */
 export function defaultIsRetryable(err: unknown): boolean {
+  if (isBudgetSpent(err)) return false;
   const e = err as RetryError;
   if ((err as { name?: string })?.name === 'AbortError') return false;
   const message = typeof e?.message === 'string' ? e.message : '';
@@ -182,19 +165,24 @@ export async function withRetry<T>(fn: () => Promise<T>, opts: RetryOptions = {}
   const isRetryable = opts.isRetryable ?? defaultIsRetryable;
   const base = opts.baseDelayMs ?? 2000;
   const cap = opts.capDelayMs ?? 60_000;
-  const maxAttempts = opts.maxAttempts ?? 8;
+  // With a budget, the budget is the limit (one key gets the same count as three); the 8-retry default is for calls without one.
+  const maxAttempts = opts.maxAttempts ?? (opts.retryBudget ? MODEL_CALL_REQUESTS : 8);
   const maxTimeoutRetries = opts.maxTimeoutRetries ?? 1;
   let attempt = 0;
   let timeouts = 0;
   let lastError: unknown;
   for (;;) {
     if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-    if (opts.retryBudget && !opts.retryBudget.take()) throw lastError ?? new Error('The model call used up its attempts.');
+    if (opts.retryBudget && !opts.budgetCountsRequests && !opts.retryBudget.take()) throw lastError ?? opts.retryBudget.spent();
+    opts.retryBudget?.beginAttempt();
     try {
       return await fn();
     } catch (err) {
-      lastError = err;
-      if (!isRetryable(err)) throw err;
+      if (!isBudgetSpent(err)) {
+        lastError = err;
+        opts.retryBudget?.noteFailure(err);
+      }
+      if (isBudgetSpent(err) || !isRetryable(err)) throw err;
       attempt++;
       if (attempt > maxAttempts) throw err;
       if ((err as { timedOut?: boolean }).timedOut && ++timeouts > maxTimeoutRetries) throw err;

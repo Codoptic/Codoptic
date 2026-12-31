@@ -21,6 +21,7 @@ import {
   hasBrokenToolArguments, jsonProblem,
 } from './openaiCompat';
 import { makeRetryError } from './retry';
+import type { RetryBudget } from './requestBudget';
 import { getKeyPool, isRotatableFailure, KeyPool, retryAfterOf, withKeyRotation, type KeyLease, type PoolId } from './keyPool';
 import { readSseData } from './sse';
 
@@ -134,6 +135,8 @@ const TRICKLE = { flowingMs: 60_000, charsPerSecond: 25, gapMs: 10_000 };
  */
 export abstract class OpenAICompatibleProvider implements Provider {
   abstract id: ProviderId;
+  /** Every request this provider sends is charged to the model call's budget (see requestBudget.ts). */
+  readonly countsRequests = true;
   protected readonly baseUrl: string;
   protected readonly pool: KeyPool;
   protected readonly options: CompatProviderOptions;
@@ -277,7 +280,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
   async chatWithTools(params: ChatWithToolsParams): Promise<AssistantTurn> {
     return this.onLadder(params.model, async (model, last) => {
       const send = async () =>
-        parseOpenAIToolResponse((await this.postJson(this.toolBody({ ...params, model }, false), params.signal, last)) as Parameters<typeof parseOpenAIToolResponse>[0]);
+        parseOpenAIToolResponse((await this.postJson(this.toolBody({ ...params, model }, false), params.signal, last, params.budget)) as Parameters<typeof parseOpenAIToolResponse>[0]);
       try {
         return await send();
       } catch (err) {
@@ -294,21 +297,25 @@ export abstract class OpenAICompatibleProvider implements Provider {
       // A rung already refused on every key is passed over without a call or a status line: it was reported once, when
       // it failed (re-bench sys7: one 'cannot serve' line per turn for the whole run).
       if (i < models.length - 1 && this.knownUnservable(model)) continue;
+      // The rungs after this one keep their requests: a refused rung must not use up the count the next one needs.
+      // Only the later rungs that will be tried: the last one always is, the others unless already refused on every key.
+      const laterRungs = models.slice(i + 1).filter((later, j, rest) => j === rest.length - 1 || !this.knownUnservable(later)).length;
+      const rungBudget = params.budget?.keepingBack(laterRungs) ?? params.budget;
       try {
         try {
-          yield* this.streamOnce({ ...params, model }, i === models.length - 1);
+          yield* this.streamOnce({ ...params, model, budget: rungBudget }, i === models.length - 1);
         } catch (err) {
           if ((err as { silentThinking?: boolean }).silentThinking) {
             yield { type: 'status', message: `${model} sent nothing for ${Math.round((params.silentThinkingMs ?? this.options.silentThinkingMs!) / 1000)} s; asking it again without hidden thinking.` };
             params = { ...params, thinking: 'off' };
-            yield* this.streamOnce({ ...params, model }, i === models.length - 1);
+            yield* this.streamOnce({ ...params, model, budget: rungBudget }, i === models.length - 1);
             return;
           }
           // A model, or a gateway in front of it, that refuses the thinking switch is asked again without it, and not
           // sent the switch again in this process.
           if (!this.thinkingOffFields(params, model) || (err as { emitted?: boolean }).emitted || !isThinkingSwitchRefusal(err)) throw err;
           this.pool.noteThinkingSwitchRefused(model);
-          yield* this.streamOnce({ ...params, model, thinking: undefined }, i === models.length - 1);
+          yield* this.streamOnce({ ...params, model, thinking: undefined, budget: rungBudget }, i === models.length - 1);
         }
         return;
       } catch (err) {
@@ -326,7 +333,9 @@ export abstract class OpenAICompatibleProvider implements Provider {
     // Upstream models stall at random (live probes: the same request stalled, then answered in 2s),
     // so a stream that timed out before sending anything gets one more try even with a single key.
     let stallRetries = this.options.hasBackupRoute ? 0 : 1;
-    while (tried.size < Math.max(1, this.pool.size)) {
+    // Keys this attempt may try (see RetryBudget.keysForAttempt): all of them on the first attempt, one on a retry.
+    let keysLeft = params.budget ? params.budget.keysForAttempt(this.pool.size) : Math.max(1, this.pool.size);
+    while (tried.size < Math.max(1, this.pool.size) && keysLeft > 0) {
       let lease: KeyLease;
       try {
         lease = await this.acquire(params.signal, tried, model);
@@ -334,7 +343,13 @@ export abstract class OpenAICompatibleProvider implements Provider {
         // Every remaining key was refused for this model: report the upstream answer, not the pool's.
         throw lastError && (err as { status?: number }).status === 404 ? lastError : err;
       }
+      // One request per key tried. Spent before the fetch, so an empty count sends nothing and benches nothing.
+      if (params.budget && !params.budget.take()) {
+        lease.release();
+        throw params.budget.spent();
+      }
       tried.add(lease.slot);
+      keysLeft -= 1;
       let emitted = false;
       const startedAt = Date.now();
       // re-bench after-a: four requests in a row ran to the gateway's 278 s limit with nothing sent, 20 of the run's 30 minutes.
@@ -356,6 +371,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
         lease.release();
         return;
       } catch (rawErr) {
+        params.budget?.noteFailure(rawErr);
         silence.heard();
         const silent = silence.fired() && !params.signal?.aborted;
         const err = silent
@@ -385,6 +401,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
           // there is one, then let the caller fall back.
           if (stallRetries <= 0) throw err;
           stallRetries -= 1;
+          keysLeft = Math.max(keysLeft, 1);
           if (tried.size >= this.pool.size) tried.delete(lease.slot);
           yield { type: 'status', message: `${this.id} stalled (${shortError(err)}); retrying once.` };
           continue;
@@ -482,7 +499,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
     return this.pool.acquire({ signal, exclude, model, ...(this.options.hasBackupRoute ? { maxWaitMs: BACKED_UP_KEY_WAIT_MS } : {}) });
   }
 
-  protected async postJson(body: Record<string, unknown>, signal?: AbortSignal, lastRung = true): Promise<unknown> {
+  protected async postJson(body: Record<string, unknown>, signal?: AbortSignal, lastRung = true, budget?: RetryBudget): Promise<unknown> {
     if (!this.pool.size) {
       const err = new Error(`No API key configured for ${this.id}.`) as Error & { status: number };
       err.status = 401;
@@ -491,14 +508,21 @@ export abstract class OpenAICompatibleProvider implements Provider {
     return withKeyRotation(
       this.pool,
       async (key) => {
+        if (budget && !budget.take()) throw budget.spent();
         try {
           const res = await this.fetchWithKey(key, body, signal, false);
           return await res.json();
         } catch (err) {
+          budget?.noteFailure(err);
           throw typeof body.model === 'string' ? this.asRungFailure(err, body.model, lastRung) : err;
         }
       },
-      { signal, model: typeof body.model === 'string' ? this.modelForPool(body.model) : undefined, ...(this.options.hasBackupRoute ? { maxWaitMs: BACKED_UP_KEY_WAIT_MS } : {}) },
+      {
+        signal,
+        model: typeof body.model === 'string' ? this.modelForPool(body.model) : undefined,
+        ...(this.options.hasBackupRoute ? { maxWaitMs: BACKED_UP_KEY_WAIT_MS } : {}),
+        ...(budget ? { maxKeys: budget.keysForAttempt(this.pool.size) } : {}),
+      },
     );
   }
 

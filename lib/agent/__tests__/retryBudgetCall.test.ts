@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { MODEL_CALL_REQUESTS } from '../providers/requestBudget';
 
-// The stream attempt and the non-stream retries of one model call share one budget of nine attempts (audit tool-loop F7).
+// The stream attempt and the non-stream retries of one model call share one budget of requests (audit tool-loop F7; now 12, see requestBudget.ts).
 // A provider that fails every time is driven through chatTurnWithToolsStream, and the attempts it receives are counted.
 
 const calls = { stream: 0, turn: 0 };
@@ -20,7 +21,7 @@ vi.mock('../providers/openai', () => ({
 }));
 
 describe('one budget per model call (F7)', () => {
-  it('makes nine attempts in all: one stream attempt and eight non-stream retries', async () => {
+  it('makes twelve requests in all: one stream attempt and eleven non-stream retries', async () => {
     vi.useFakeTimers();
     try {
       const { chatTurnWithToolsStream } = await import('../providers');
@@ -36,7 +37,7 @@ describe('one budget per model call (F7)', () => {
       const error = await outcome;
       expect(String((error as Error)?.message)).toMatch(/500/);
       expect(calls.stream).toBe(1);
-      expect(calls.stream + calls.turn).toBe(9);
+      expect(calls.stream + calls.turn).toBe(MODEL_CALL_REQUESTS);
     } finally {
       vi.useRealTimers();
     }

@@ -1,4 +1,5 @@
 import type { EffortLevel } from './effort';
+import type { RetryBudget } from './requestBudget';
 export type ProviderId =
   | 'freerouter'
   | 'openai'
@@ -120,6 +121,8 @@ export function isProgressEvent(event: ChatWithToolsStreamEvent): boolean {
 export interface ChatWithToolsParams {
   messages: ChatMessage[];
   model: string;
+  /** The requests this model call may still send. See requestBudget.ts. Providers that do not count their own requests ignore it. */
+  budget?: RetryBudget;
   tools: ToolSpec[];
   toolChoice?: 'auto' | 'none' | 'required';
   maxTokens?: number;
@@ -193,6 +196,8 @@ export interface Provider {
   chatWithTools?(params: ChatWithToolsParams): Promise<AssistantTurn>;
   /** Optional native streaming tool-calling. Must yield exactly one final turn event. */
   chatWithToolsStream?(params: ChatWithToolsParams): AsyncIterable<ChatWithToolsStreamEvent>;
+  /** True when the provider spends the call's budget once per request it sends, so the retry layer must not count the attempt too. */
+  readonly countsRequests?: boolean;
 }
 
 export type RetryListener = (notice: RetryNotice) => void;
