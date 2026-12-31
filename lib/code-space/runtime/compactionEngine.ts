@@ -572,6 +572,24 @@ const REQUEST_CHARS = 30_000;
 /** Where the attached evidence starts in a seed: the file blocks, the repository index or the ranked map that follow the request. */
 const EVIDENCE_START = /\n(?=--- FILE |Repository file index|Mentioned file skeletons:|Repository map, ranked)/;
 
+/** The person's request alone, without the attached evidence that follows it in a seed. */
+export function requestPartOf(seed: string): string {
+  const at = seed.search(EVIDENCE_START);
+  return at < 0 ? seed : seed.slice(0, at);
+}
+
+/** Characters of the task the summary's Task line keeps when the whole request is in a file. */
+const SUMMARY_TASK_CHARS = 400;
+
+/**
+ * The task as the summary states it. Once the whole request is kept in a file, the summary holds only its head and names the
+ * file, so the request is not sent twice and its middle stays reachable. Without a file the task is given whole, as before.
+ */
+export function summaryTaskLine(task: string, requestFile?: string): string {
+  if (!requestFile || task.length <= SUMMARY_TASK_CHARS) return task;
+  return `${task.slice(0, SUMMARY_TASK_CHARS)} [${task.length - SUMMARY_TASK_CHARS} more characters of the request; the full text is in ${requestFile}]`;
+}
+
 /**
  * The seed brief as a compaction keeps it. The request comes first and is kept whole up to REQUEST_CHARS; only the
  * attached evidence after it is clipped, to what the seed budget leaves. A request past the limit keeps its head and tail.

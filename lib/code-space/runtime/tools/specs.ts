@@ -915,7 +915,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'record_decision',
     description:
-      'Write down something that was settled, or a question still open, so it survives compaction and a restart. Use kind "decision" for a choice the user made or you made and must not revisit, "open_question" for something you need answered, and "resolved" with a few words of the question once it is answered. One short sentence each.',
+      'Write down something that was settled, or a question still open, so it survives compaction and a restart. Use kind "decision" for a choice the user made or you made and must not revisit, "open_question" for something you need answered, and "resolved" with a few words of the question once it is answered. Write each approach you turned down as a decision: "Rejected: <approach> because <reason>". One short sentence each.',
     inputSchema: {
       type: 'object',
       properties: {

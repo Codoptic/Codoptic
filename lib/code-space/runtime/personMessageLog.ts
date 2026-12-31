@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ChatMessage } from '@/lib/agent/providers';
-import { CONSTITUTION_HEADER } from './compactionEngine';
+import { CONSTITUTION_HEADER, constitutionPrefix, requestPartOf } from './compactionEngine';
 
 /**
  * The person's own messages, kept in full with the app's own state, one JSON line each, oldest first. A compaction shortens
@@ -88,8 +88,9 @@ async function copyIntoProject(root: string, sessionId: string): Promise<boolean
  * The summary's share of the person's messages: the newest in full within the budget (the latest always), and a pointer to the
  * file for the rest. `file` is the project-relative path the agent reads.
  */
-export async function summaryPersonMessages(root: string, sessionId: string, budget = SUMMARY_PERSON_CHARS): Promise<{ summary: string[]; file: string }> {
-  const all = await readPersonMessages(sessionId);
+export async function summaryPersonMessages(root: string, sessionId: string, budget = SUMMARY_PERSON_CHARS, exclude?: string): Promise<{ summary: string[]; file: string }> {
+  // `exclude` is a message the summary leaves out on purpose (the brief, which the seed carries): it takes no room and is not counted.
+  const all = (await readPersonMessages(sessionId)).filter((text) => text !== exclude);
   const file = path.join(FOLDER, personMessageFileName(sessionId));
   const chosen: string[] = [];
   let used = 0;
@@ -106,15 +107,47 @@ export async function summaryPersonMessages(root: string, sessionId: string, bud
 
 /**
  * Records the person's messages in a thread and returns what the summary carries of them. Harness notes are not the person's.
- * The first message is the brief: the compaction seed carries it, so the summary leaves it out.
+ * The first message is the brief: it is kept in full in the file, from the first compaction on, with the repository's rules
+ * taken off its front and the attached evidence left out. Later compactions hold the brief already, so the clipped copy the
+ * seed carries is not recorded again as a message of its own.
  */
-export async function carryPersonMessages(root: string, sessionId: string, messages: ChatMessage[]): Promise<{ summary: string[]; file: string }> {
-  // The repository's instructions come back as a user message in the thread; they are the constitution's, not the person's.
-  const said = messages
-    .filter((message) => message.role === 'user' && !message.harness && typeof message.content === 'string' && message.content.trim() && !message.content.startsWith(CONSTITUTION_HEADER))
-    .map((message) => message.content as string);
-  await recordPersonMessages(sessionId, said);
-  const { summary, file } = await summaryPersonMessages(root, sessionId);
-  const brief = said[0];
-  return { summary: summary.filter((line) => line !== brief), file };
+/** The opening words that identify a brief in the file, also in the copy the seed clips. */
+const BRIEF_HEAD_CHARS = 200;
+
+/** Whether a logged line is this brief: the same request, or a clipped copy of it that the seed kept (same opening words). */
+function sameBrief(line: string, text: string): boolean {
+  const request = requestPartOf(text);
+  if (line === request) return true;
+  return request.length > BRIEF_HEAD_CHARS && line.startsWith(request.slice(0, BRIEF_HEAD_CHARS));
+}
+
+export async function carryPersonMessages(root: string, sessionId: string, messages: ChatMessage[], constitution?: string): Promise<{ summary: string[]; file: string }> {
+  const prefix = constitution?.trim() ? constitutionPrefix(constitution) : undefined;
+  const logged = await readPersonMessages(sessionId);
+  const said: string[] = [];
+  // Whether the first message of the thread, the brief, is among `said`. Without the constitution's prefix it cannot be read.
+  let briefInSaid = false;
+  let first = true;
+  for (const message of messages) {
+    if (message.role !== 'user' || message.harness || typeof message.content !== 'string' || !message.content.trim()) continue;
+    // The repository's instructions come back as a user message in the thread; they are the constitution's, not the person's.
+    let text: string | undefined = message.content;
+    if (prefix && text.startsWith(prefix)) text = text.slice(prefix.length);
+    else if (text.startsWith(CONSTITUTION_HEADER)) text = undefined;
+    if (text !== undefined) {
+      if (first) briefInSaid = true;
+      said.push(text);
+    }
+    first = false;
+  }
+  // A text is already in the file when the file holds it, or a copy of it that the seed clipped (same opening words). Only the
+  // thread's first message can be the brief; it is recorded in full, with the attached evidence left out, unless it is there already.
+  const isLogged = (text: string) => logged.some((line) => sameBrief(line, text));
+  const fresh = said.filter((text, index) => !(briefInSaid && index === 0 && isLogged(text))).map((text, index) => (briefInSaid && index === 0 ? requestPartOf(text) : text));
+  await recordPersonMessages(sessionId, fresh);
+  // The summary does not repeat the brief: the seed carries it, and the file the seed names holds it whole, even when it is the only message.
+  const now = await readPersonMessages(sessionId);
+  const brief = briefInSaid ? now.find((line) => sameBrief(line, said[0]!)) : undefined;
+  if (brief !== undefined) await copyIntoProject(root, sessionId);
+  return summaryPersonMessages(root, sessionId, SUMMARY_PERSON_CHARS, brief);
 }

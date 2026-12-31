@@ -58,7 +58,7 @@ import { ASK_MODE_TOOL_SPECS, resolveToolAlias } from './toolExecutor';
 import { isMarkdownPath, outlineNote, repeatedHeadingsNote } from './markdownOutline';
 import { takeCompactRequest } from './contextControl';
 import { rerunDeclaredReproduction } from './reproductionRerun';
-import { applyLayeredCompact, PINNED_CHARS_BUDGET, compactThresholdTokens, toolOutputTrimThresholdTokens, CONSTITUTION_HEADER, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, carryWork, pathsOfCall } from './compactionEngine';
+import { applyLayeredCompact, PINNED_CHARS_BUDGET, compactThresholdTokens, toolOutputTrimThresholdTokens, CONSTITUTION_HEADER, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, carryWork, pathsOfCall, summaryTaskLine } from './compactionEngine';
 import { formatMissionBlock, loadMission, MISSION_BLOCK_START, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
 import { runScript } from './scriptSandbox';
 import { findOpenProof, proofRequest, reasonsGiven, type ProofItem } from './proofChecks';
@@ -1043,7 +1043,7 @@ export class CodeAgentLoop {
         // The person's messages are kept in full in a file, so no compaction drops one for good; the summary carries the newest.
         let requestFile: string | undefined;
         if (!ctx.isSubagent && ctx.sessionId) {
-          const personLog = await carryPersonMessages(ctx.root, ctx.sessionId, this.messages);
+          const personLog = await carryPersonMessages(ctx.root, ctx.sessionId, this.messages, opts.constitution);
           work.userMessages = personLog.summary;
           // The log's copy in the project exists only once something was left out of the summary: name it only when it is there.
           requestFile = await access(nodePath.join(ctx.root, personLog.file)).then(() => personLog.file, () => undefined);
@@ -1053,7 +1053,7 @@ export class CodeAgentLoop {
         for (const [file, entry] of ctx.ledger) if (!entry.existedBefore && !entry.deleted && !work.createdFiles.includes(file)) work.createdFiles.push(file);
         const mission = opts.mission ? await this.syncMission(opts, opts.mission, work) : undefined;
         const summary = structuredCompactSummary({
-          task: opts.task || '',
+          task: summaryTaskLine(opts.task || '', requestFile),
           decisions: mission?.decisions,
           files: Array.from(ctx.ledger.keys()),
           failingCommands: Array.from(ctx.recoverableFailures?.values() ?? []).map((item) => item.command),
