@@ -7,6 +7,7 @@ import { apply } from '../ops';
 import type { ChangeOutcome } from '../store';
 import { LIMITS, type Format, type Op, type Project, type Reference } from '../types';
 import { completeCast, type CastKind, type CastRef } from './cast';
+import { pictureWords } from './pictures';
 import { checkFilm, type Draft, type DraftShot, type SlotInfo } from './checks';
 import type { Shape } from './shape';
 
@@ -92,7 +93,7 @@ function draftFrom(input: Record<string, unknown>, shape: Shape, shots: Array<Re
     const slot = shape.shots[i]!;
     return {
       name: str(raw.name, LIMITS.words.name),
-      picture: str(raw.picture),
+      picture: pictureWords(str(raw.picture)).text,
       line: str(raw.line, LIMITS.words.line),
       title: slot.titleAllowed && str(raw.title, LIMITS.words.title) ? { text: str(raw.title, LIMITS.words.title), place: 'centre' as const } : null,
       seconds: slot.seconds,

@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import { type Format, type Project, type Shot } from './types';
 
-export const NO_WORDS = 'No words, letters or logos in the picture.';
+export const NO_WORDS = 'No text, no letters, no signs. No words, letters or logos in the picture.';
 
 const FRAMING: Record<Format, string> = {
   '16:9': 'wide landscape frame, subject in the lower third',

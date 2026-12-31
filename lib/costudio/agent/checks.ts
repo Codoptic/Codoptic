@@ -6,6 +6,7 @@
 import { factsIn, givenSet, isGiven } from '@/lib/codesign/agent/invented';
 import type { Kind } from './shape';
 import type { Move, ShotTitle } from '../types';
+import { pictureWords } from './pictures';
 
 export interface DraftShot {
   name: string;
@@ -68,6 +69,9 @@ export function checkFilm(draft: Draft, opts: { given: string; rate: number; slo
         if (!isGiven(fact, given)) problems.push(`Shot ${n}: "${fact.shown}" in ${name} is not in the person's words. Take it out, or ask for it.`);
       }
     }
+    const pw = pictureWords(shot.picture);
+    if (pw.refused) problems.push(`Shot ${n}: the picture asks for ${pw.refused}, which the picture maker cannot draw. Describe what is seen, with no words, numbers or screens.`);
+    else if (pw.changed) problems.push(`Shot ${n}: the picture asks for writing or a sign. Take the words out: "${pw.text}".`);
     const slot = opts.slots[i];
     if (shot.title && slot && !slot.titleAllowed) problems.push(`Shot ${n} has a title. Titles go only on the first and the last shot.`);
   });
