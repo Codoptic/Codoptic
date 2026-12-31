@@ -35,9 +35,11 @@ export function getApprovalNonce(): string {
 // Schedules too: one is saved with the access it runs with, and starts with nobody watching.
 // Connecting a browser or turning Mac apps on gives the agent what the person is signed in to.
 // Tool servers: adding, turning off or removing one changes what the agent can reach, and signing in or out gives or takes its access.
+// The Plugins page is the same decision for both agents: connecting an app approves it for every project, and a permission sets what it may do.
+// Its route is listed by name so the approval cookie covers each write.
 // Alert settings too: whoever sets the alert address can approve by email. Phone access for the same reason.
 // The phone's settings pages change the same things as the laptop's, so their writes need the same second secret.
-const APPROVAL_ROUTE = /^\/api\/(code-space\/(tool-calls\/[^/]+\/(approve|reject)|projects\/[^/]+\/permissions|permission-rules|access|skills\/pending\/decision|learning\/decision|memories(\/undo)?|schedules(\/[^/]+(\/run)?)?|mcp\/(connect|signout|servers|plugins))|alerts\/(settings|test)|analytics\/budgets|search\/(settings|keys)|browsers|mac-control|ask-key|remote|phone\/(act|start|push|research\/[^/]{1,200}\/(resume|followup)|settings\/(models|keys|alerts|schedules|tools)|analytics\/budgets))$/;
+const APPROVAL_ROUTE = /^\/api\/(code-space\/(tool-calls\/[^/]+\/(approve|reject)|projects\/[^/]+\/permissions|permission-rules|access|skills\/pending\/decision|learning\/decision|memories(\/undo)?|schedules(\/[^/]+(\/run)?)?|mcp\/(connect|signout|servers|plugins))|alerts\/(settings|test)|analytics\/budgets|search\/(settings|keys)|browsers|plugins|mac-control|ask-key|remote|phone\/(act|start|push|research\/[^/]{1,200}\/(resume|followup)|settings\/(models|keys|alerts|schedules|tools)|analytics\/budgets))$/;
 
 export function requiresApprovalAuthority(pathname: string): boolean {
   return APPROVAL_ROUTE.test(pathname);

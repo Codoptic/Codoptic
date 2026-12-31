@@ -12,6 +12,17 @@ export interface CalendarUndoDeps {
   now?: () => number;
 }
 
+/**
+ * The weekday an event starts on, as the person would say it ("Friday"), read from the date as Calendar wrote it, so the
+ * machine's own timezone does not move it. Undefined when the start has no date in it.
+ */
+export const dayNameOf = (start: string): string | undefined => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(start);
+  if (!match) return undefined;
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return Number.isNaN(date.getTime()) ? undefined : new Intl.DateTimeFormat('en-AU', { weekday: 'long', timeZone: 'UTC' }).format(date);
+};
+
 export const fingerprintOf = (item: Partial<CalendarSnapshot>): string =>
   JSON.stringify([item.title ?? '', item.start ?? '', item.end ?? '', item.location ?? '', item.notes ?? '', item.calendar ?? '']);
 
@@ -48,6 +59,17 @@ export function withCalendarUndo(ticId: string, tools: TicTool[], deps: Calendar
     if (tool === removal) {
       return {
         ...tool,
+        // What the person's own words must name for a removal to run without a second question (asked.ts): the event's title,
+        // or the day it falls on. A repeating event, or one with guests, cannot be taken back, so it keeps asking.
+        async assess(input: Record<string, unknown>, facts?: { private?: boolean }, scope?: { ticId?: string; goal?: string }): Promise<ToolAction> {
+          const base = tool.assess ? await tool.assess(input, facts, scope) : tool.describe(input);
+          const id = typeof input.id === 'string' ? input.id : '';
+          const copy = id ? await snapshot(id).catch(() => undefined) : undefined;
+          if (!copy || base.kind !== 'delete') return base;
+          const day = dayNameOf(copy.start);
+          const reversible = !copy.recurring && copy.attendees.length === 0;
+          return { ...base, asked: { kind: 'delete', items: [copy.title], ...(day ? { set: day } : {}), reversible } };
+        },
         async run(input: Record<string, unknown>, context: ToolContext): Promise<ToolOutcome> {
           const id = typeof input.id === 'string' ? input.id : '';
           // The copy is taken first. If Calendar cannot be read, the event is not removed: removing it would leave nothing to undo.

@@ -197,23 +197,23 @@ async function digestOf(file: string): Promise<string | null> {
 }
 
 /** Records that Tic wrote this file in a conversation: the file keeps that conversation's mark, with a hash of what was written. */
-export async function markMadeFile(id: string, file: string, mark: { private: boolean; outside?: boolean }): Promise<void> {
+export async function markMadeFile(id: string, file: string, mark: { private: boolean; outside?: boolean; goal?: string }): Promise<void> {
   const hash = await digestOf(file);
   if (!hash) return;
   await updateState(id, (state) => {
     // Entries whose file is gone are dropped, and the newest MADE_FILES_MAX are kept, so the record never grows for ever.
     const kept = new Map(Object.entries(state.madeFiles ?? {}).filter(([name]) => existsSync(name)));
     kept.delete(file);
-    kept.set(file, { private: mark.private === true, outside: mark.outside !== false, hash });
+    kept.set(file, { private: mark.private === true, outside: mark.outside !== false, hash, ...(mark.goal ? { goal: mark.goal } : {}) });
     state.madeFiles = Object.fromEntries([...kept].slice(-MADE_FILES_MAX));
   });
 }
 
 /** The mark of a file Tic wrote, or null when Tic did not write it, or the person has changed it since. */
-export async function madeFileMark(id: string, file: string): Promise<{ private: boolean; outside: boolean } | null> {
+export async function madeFileMark(id: string, file: string): Promise<{ private: boolean; outside: boolean; goal?: string } | null> {
   const kept = (await readState(id)).madeFiles?.[file];
   if (!kept) return null;
-  return (await digestOf(file)) === kept.hash ? { private: kept.private, outside: kept.outside !== false } : null;
+  return (await digestOf(file)) === kept.hash ? { private: kept.private, outside: kept.outside !== false, ...(kept.goal ? { goal: kept.goal } : {}) } : null;
 }
 
 export function setEntryDigest(id: string, entryId: string, digest: NonNullable<Entry['digest']>): Promise<void> {

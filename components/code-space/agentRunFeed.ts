@@ -46,6 +46,7 @@ export function runFeedEntryFromEvent(event: AgentSSEEvent, now = Date.now()): A
       detail: sanitizeAgentDetailText(event.status.detail),
       status: event.status.status,
       createdAt: event.status.createdAt,
+      ...(event.status.action ? { action: event.status.action } : {}),
     };
   }
   if (event.type === 'run_feed_entry') return event.entry;

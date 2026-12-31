@@ -1,4 +1,5 @@
 import type { McpManager } from '../mcp/manager';
+import type { AppRun } from '../mcp/appRun';
 import type { EffortLevel } from '@/lib/agent/providers/effort';
 import type { ProviderSession } from '@/lib/agent/providers';
 import type { ToolImage, ToolRefusal } from '@/lib/agent/providers/types';
@@ -123,6 +124,8 @@ export interface CodeAgentContext {
   liveSkills?: boolean;
   /** The run's MCP servers and tool catalogue. Absent means no MCP tool can run (MCP audit Phase 3). */
   mcp?: McpManager;
+  /** The Plugins page's answer for this run's apps on the person's list: what each tool may do (appRun.ts). Absent means today's rule. */
+  appRun?: AppRun;
   /** Set on a governed helper: edits outside it are refused at the write path (audit M-05). */
   ownership?: { allowedPaths: string[]; forbiddenPaths: string[] };
   /** Set by record_verdict on a critic's context. Read by the runner, never parsed from text. */

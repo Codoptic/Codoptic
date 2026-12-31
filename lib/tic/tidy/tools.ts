@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ToolSpec } from '@/lib/agent/providers/types';
 import { object, text, type TicTool, type ToolAction, type ToolOutcome } from '../tool';
+import { inGitProject, pathProblem, type AskedFor } from '../asked';
 import { applyPlan, undoRun, UNDO_DAYS } from './apply';
 import { listPlanForFolder, loadPlan, readMeta, runOfPlan, savePlan } from './journal';
 import { planDetail, type Plan } from './plan';
@@ -30,6 +31,19 @@ function previewOf(plan: Plan): string {
   const lines = plan.summary.split('\n').slice(0, 8);
   // A blank line first: under a bullet, the closing sentence would otherwise read as the end of that bullet.
   return [...lines, '', `Nothing is deleted or overwritten. Undo works for ${UNDO_DAYS} days.`].join('\n');
+}
+
+/**
+ * What a tidy-up acts on, for the person's own words (asked.ts): every file it moves, the folder's name as the person would say it,
+ * and what can be taken back (Put back, for 30 days). A move inside a folder at the top of home is judged item by item, so the
+ * folder itself is not treated as the thing being moved. A git project, Library or hidden item asks.
+ */
+export function askedOf(plan: Plan, home: string): AskedFor {
+  const moves = [...plan.moves, ...plan.duplicates];
+  // A file inside the folder: the walk starts at the folder itself, so a .git in the folder is seen.
+  const gitRoot = inGitProject(path.join(plan.root, 'placeholder'), home);
+  const problem = moves.map((move) => pathProblem(path.join(plan.root, move.from), { home, isDirectory: move.isDir === true, inGitProject: gitRoot })).find((item) => item !== undefined);
+  return { kind: 'move', items: moves.map((move) => path.basename(move.from)), set: path.basename(plan.root), reversible: true, ...(problem ? { problem } : {}) };
 }
 
 export function tidyTools(deps: TidyDeps = {}): TicTool[] {
@@ -87,7 +101,7 @@ export function tidyTools(deps: TidyDeps = {}): TicTool[] {
       if (!picked.ok) return { kind: 'move', preview: picked.text };
       const found = await loadPlan(picked.planId);
       if (!found) return { kind: 'move', preview: 'No tidy plan waits for that folder.' };
-      return { kind: 'move', target: found.root, preview: previewOf(found) };
+      return { kind: 'move', target: found.root, preview: previewOf(found), asked: askedOf(found, home) };
     },
     async detail(input) {
       const picked = await pickPlan(input, home);

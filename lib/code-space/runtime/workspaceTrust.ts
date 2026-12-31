@@ -185,16 +185,47 @@ export async function revokeHookTrust(root: string): Promise<void> {
   });
 }
 
-/** Whether the user approved this MCP server, under this name, for this exact fingerprint (Phase 2). */
-export async function isMcpServerApproved(root: string, name: string, fingerprint: string): Promise<boolean> {
-  const store = await readStore();
-  const record = store.mcp?.[await workspaceKey(root)]?.[name];
-  return Boolean(record) && typeof record?.fingerprint === 'string' && safeEqual(record.fingerprint, fingerprint);
+/** The scope a server came from. Only a server from the person's own list ('user') may use the person-wide record. */
+export type McpApprovalScope = 'project' | 'user' | 'plugin';
+
+/** The key a root's MCP approvals are kept under: the person-wide key for EVERY_PROJECT, else the folder's own key. */
+async function mcpKey(root: string): Promise<string> {
+  return root === EVERY_PROJECT ? EVERY_PROJECT : workspaceKey(root);
 }
 
+/**
+ * The record that approves a server for this root and scope, as its key. A project's server (or a plugin's) is approved only by its
+ * own folder's record. A server from the person's own list is approved by the person-wide record, or by its folder's record.
+ * With a fingerprint, only a record for exactly that definition counts.
+ */
+function approvalKeyIn(store: TrustStore, own: string, name: string, scope: McpApprovalScope, fingerprint?: string): string | undefined {
+  const candidates = scope === 'user' ? [EVERY_PROJECT, own] : [own];
+  for (const key of candidates) {
+    if (key === EVERY_PROJECT && scope !== 'user') continue;
+    const record = store.mcp?.[key]?.[name];
+    if (!record || typeof record.fingerprint !== 'string') continue;
+    if (fingerprint !== undefined && !safeEqual(record.fingerprint, fingerprint)) continue;
+    return key;
+  }
+  return undefined;
+}
+
+/**
+ * Whether the person approved this MCP server, under this name, for this exact fingerprint (Phase 2). The scope says where the server
+ * came from: the default, 'project', is the folder's own record only, so a project's server is never approved by the person-wide record.
+ */
+export async function isMcpServerApproved(root: string, name: string, fingerprint: string, scope: McpApprovalScope = 'project'): Promise<boolean> {
+  const store = await readStore();
+  return approvalKeyIn(store, await mcpKey(root), name, scope, fingerprint) !== undefined;
+}
+
+/**
+ * Approves a server for a root. EVERY_PROJECT records the person's own list entry for every project; that is the only way its
+ * server is approved for the person-wide record (see isMcpServerApproved).
+ */
 export async function grantMcpServerApproval(root: string, name: string, fingerprint: string): Promise<void> {
-  assertStoreOutside(root);
-  const key = await workspaceKey(root);
+  if (root !== EVERY_PROJECT) assertStoreOutside(root);
+  const key = await mcpKey(root);
   await updateStore((store) => {
     const mcp = { ...(store.mcp ?? {}) };
     const prior = mcp[key]?.[name];
@@ -206,10 +237,14 @@ export async function grantMcpServerApproval(root: string, name: string, fingerp
   });
 }
 
-/** The tool pins the person last accepted for this server, or undefined before its first listing. */
-export async function getMcpToolPins(root: string, name: string): Promise<Record<string, string> | undefined> {
+/**
+ * The tool pins the person last accepted for this server, or undefined before its first listing. The scope and fingerprint pick the
+ * record the same way isMcpServerApproved does, so the pins come from the record that approves the server.
+ */
+export async function getMcpToolPins(root: string, name: string, scope: McpApprovalScope = 'project', fingerprint?: string): Promise<Record<string, string> | undefined> {
   const store = await readStore();
-  const tools = store.mcp?.[await workspaceKey(root)]?.[name]?.tools;
+  const key = approvalKeyIn(store, await mcpKey(root), name, scope, fingerprint);
+  const tools = key === undefined ? undefined : store.mcp?.[key]?.[name]?.tools;
   return tools && typeof tools === 'object' ? { ...tools } : undefined;
 }
 
@@ -217,14 +252,20 @@ export async function getMcpToolPins(root: string, name: string): Promise<Record
  * Records tool pins for an approved server. With `merge`, the given pins replace those of the same tools and the rest are kept (the
  * person accepted these tools on a card); without it they replace all (the first listing). Only an approved server has a record to write to.
  */
-export async function setMcpToolPins(root: string, name: string, pins: Record<string, string>, options: { merge?: boolean; fingerprint?: string } = {}): Promise<boolean> {
-  assertStoreOutside(root);
-  const key = await workspaceKey(root);
+export async function setMcpToolPins(
+  root: string,
+  name: string,
+  pins: Record<string, string>,
+  options: { merge?: boolean; fingerprint?: string; scope?: McpApprovalScope } = {},
+): Promise<boolean> {
+  if (root !== EVERY_PROJECT) assertStoreOutside(root);
+  const own = await mcpKey(root);
   let written = false;
   await updateStore((store) => {
+    const key = approvalKeyIn(store, own, name, options.scope ?? 'project', options.fingerprint);
+    if (key === undefined) return;
     const record = store.mcp?.[key]?.[name];
     if (!record) return;
-    if (options.fingerprint !== undefined && !safeEqual(record.fingerprint, options.fingerprint)) return;
     const mcp = { ...(store.mcp ?? {}) };
     mcp[key] = { ...(mcp[key] ?? {}), [name]: { ...record, tools: options.merge ? { ...(record.tools ?? {}), ...pins } : { ...pins } } };
     store.mcp = mcp;
@@ -234,7 +275,7 @@ export async function setMcpToolPins(root: string, name: string, pins: Record<st
 }
 
 export async function revokeMcpServerApproval(root: string, name: string): Promise<void> {
-  const key = await workspaceKey(root);
+  const key = await mcpKey(root);
   await updateStore((store) => {
     const mcp = { ...(store.mcp ?? {}) };
     const servers = { ...(mcp[key] ?? {}) };

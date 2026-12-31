@@ -44,12 +44,14 @@ import { touchKeyboard, FileMentionInput, type MessageBox } from './FileMentionI
 import { PictureButton, PictureTray } from './pictures/PictureTray';
 import { PointingButton, PointingTray, usePointingDraft } from './pointing/PointingComposer';
 import { AttachedFiles } from '@/components/shared/AttachedFiles';
+import { draftWithAsk, focusAtEnd, takeAsk } from '@/lib/plugins/draft';
 import { isPictureFile, usePictureDraft, type DraftPicture } from './pictures/pictureDraft';
 import { FileButton, FileTray, useFileDraft } from '@/components/phone/FileDraft';
 import { DropCover, useFileDrop } from '@/components/composer/useFileDrop';
 import { BrowserEvidenceGroup } from './BrowserEvidenceCard';
 import { PlanClarificationPanel } from './PlanClarificationPanel';
 import { ToolApprovalCard } from './ToolApprovalCard';
+import { AppActionCard } from './AppActionCard';
 import { describeRunStatus, OFFLINE_RUNNING_TEXT, SLOW_REPLY_MS } from './workspace/runStatus';
 import { useOffline } from './workspace/useOffline';
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
@@ -710,6 +712,7 @@ export function AgentPanel({
   const drop = useFileDrop(attach);
   const [promptMentions, setPromptMentions] = useState<SelectedMention[]>(() => composerDrafts.get(session?.id ?? '')?.mentions ?? []);
   // The composer's words for the conversation shown now, and which conversation that is (see composerDrafts).
+  const composerForm = useRef<HTMLFormElement>(null);
   const composerNow = useRef({ text: prompt, mentions: promptMentions, pictures: [] as DraftPicture[] });
   const composerOwner = useRef(session?.id ?? '');
   const { items: pictureItems, replace: replacePictures } = pictureDraft;
@@ -726,6 +729,15 @@ export function AgentPanel({
     setPromptMentions(saved?.mentions ?? []);
     replacePictures(saved?.pictures ?? []);
   }, [session?.id, replacePictures]);
+  // "Ask in Code" from the Plugins page: the words go after the unsent draft in this composer, once, with the caret at the end.
+  useEffect(() => {
+    const asked = takeAsk('code');
+    if (asked === null) return;
+    setPrompt((current) => draftWithAsk(current, asked));
+    requestAnimationFrame(() => focusAtEnd(composerForm.current));
+    // Mounted once: the composer shows before a conversation or folder is open, so the words are taken at that point.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => () => {
     composerDrafts.set(composerOwner.current, composerNow.current);
   }, []);
@@ -1371,6 +1383,10 @@ export function AgentPanel({
       return <ToolGroup key={item.id} item={item} rootPath={projectRootPath} onOpenFile={onOpenDiffFile} onUndo={(token) => undoProjectMemoryChange(projectRootPath ?? '', token)} onPictureChange={changeWithPicture} onPictureUse={usePicture} />;
     }
 
+    if (item.kind === 'app_action') {
+      return <AppActionCard key={item.id} title={item.title} detail={item.detail} action={item.action} status={item.status} />;
+    }
+
     if (item.kind === 'run_details') {
       return <RunDetails key={item.id} item={item} />;
     }
@@ -1731,7 +1747,7 @@ export function AgentPanel({
           />
         </p>
       )}
-      <form data-agent-composer onSubmit={handleSubmit} className="shrink-0 pb-3 pt-2">
+      <form ref={composerForm} data-agent-composer onSubmit={handleSubmit} className="shrink-0 pb-3 pt-2">
         <div className="mx-auto w-full max-w-[780px] px-3 sm:px-6">
         {showSlashPicker ? (
           <SlashCommandPicker

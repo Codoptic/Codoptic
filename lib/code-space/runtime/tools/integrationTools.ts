@@ -2,6 +2,8 @@ import { attachmentId, storePictures } from '@/lib/remote/attachments';
 import { breakClosingTag } from '@/lib/security/untrustedFrame';
 import { type ToolCall } from '@/lib/agent/providers';
 import { parseMcpToolName } from '../mcpRuntime';
+import { catalogueWords, rankMcpTools } from '../mcp/toolRank';
+import { CATALOGUE } from '@/lib/plugins/catalogue';
 import { CodeAgentContext, ToolExecutionResult } from './context';
 import { str } from './shared';
 import { CODE_MODE_TOOL_SPECS } from './specs';
@@ -27,10 +29,10 @@ export function toolSearch(host: ToolHost, call: ToolCall, ctx?: CodeAgentContex
   const names = CODE_MODE_TOOL_SPECS.map((spec) => spec.name).filter(
     (name) => !query || name.includes(query),
   );
-  // Deferred MCP tools match on name or description. Their descriptions come back as tool output, never as instructions.
-  const mcp = (ctx?.mcp?.toolSpecs() ?? []).filter(
-    (spec) => !query || spec.name.includes(query) || spec.description.toLowerCase().includes(query),
-  );
+  // Deferred MCP tools are ranked by the words of the request: the tool's name, its app, the app's purpose and its description.
+  // Their descriptions come back as tool output, never as instructions. A tool the Plugins page blocks is not listed (appRun.ts).
+  const visible = (ctx?.mcp?.toolSpecs() ?? []).filter((spec) => ctx?.appRun?.visible(spec.name) ?? true);
+  const mcp = rankMcpTools(visible, query, catalogueWords(CATALOGUE));
   // A page of twenty MCP tools. The rest is counted, with the offset to ask for it, so a broad search is never silently cut short.
   const offset = Math.max(0, Math.floor(Number(call.input.offset) || 0));
   const shown = mcp.slice(offset, offset + 20);
