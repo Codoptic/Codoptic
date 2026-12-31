@@ -28,3 +28,17 @@ describe('the planning prompt', () => {
     expect(sys).toContain(`1 (opening, ${first.seconds}s, at most ${Math.floor((first.seconds * 170) / 60)} words)`);
   });
 });
+
+describe('the planning prompt for a told film', () => {
+  it('asks for a line in every shot, with no two in a row silent, when the words ask for a storyteller', () => {
+    const request = 'A 30 second advert for our bakery, told by a narrator.';
+    const sys = filmSystemPrompt(null, planShape({ request, kind: 'advert', seconds: 30 }), request);
+    expect(sys).toMatch(/Give every shot one short line of narration/);
+    expect(sys).toMatch(/No two shots in a row may be without a line/);
+  });
+
+  it('does not add the told-film rule to an advert that does not ask for a voice', () => {
+    const request = 'A 30 second advert for our bakery.';
+    expect(filmSystemPrompt(null, planShape({ request, kind: 'advert', seconds: 30 }), request)).not.toMatch(/storyteller/);
+  });
+});
