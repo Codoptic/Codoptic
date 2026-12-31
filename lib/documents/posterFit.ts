@@ -61,5 +61,5 @@ export function fitPoster(page: Page, theme: Theme, format: PosterFormat): Poste
   const overInches = worst ? worst.y + worst.h - limit : 0;
   const linesOver = Math.ceil(overInches / ((worst?.size ?? 14) * 1.2 / 72));
   const words = worst ? Math.max(1, linesOver * Math.max(1, Math.floor(perLine / 6))) : 0;
-  return { ...last!, fits: false, boxes, over: worst ? { block: worst.block!, text: worst.text.slice(0, 40), words } : undefined };
+  return { ...last!, fits: false, boxes, over: worst ? { block: worst.block!, text: worst.text.replace(/\s+/g, ' ').slice(0, 40), words } : undefined };
 }
