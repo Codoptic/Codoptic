@@ -1186,8 +1186,11 @@ export class CodeAgentLoop {
             else if (ctx.thinking !== 'off') await this.stopThinking(ctx);
           }
           if (!isReduciblePromptError(err)) {
-            const waitMs = transientTurnWait(err, this.transientTurnRetries, opts.unattendedWaitMs);
-            if (waitMs === undefined || turnSignal.aborted) throw err;
+            const statedWaitMs = transientTurnWait(err, this.transientTurnRetries, opts.unattendedWaitMs);
+            if (statedWaitMs === undefined || turnSignal.aborted) throw err;
+            // Up to a fifth longer, at random: writers refused together would otherwise all ask again together. Drawn once
+            // here, so the wait shown and the wait slept are the same number.
+            const waitMs = Math.round(statedWaitMs * (1 + Math.random() / 5));
             this.transientTurnRetries += 1;
             const reason = shortFailure(err);
             // An unattended run says so when it keeps the full wait the provider asked for, so the person knows why it is quiet.
@@ -1205,8 +1208,7 @@ export class CodeAgentLoop {
             // kind names the outage from the error's fields, so the bench never reads it from the prose reason.
             await ctx.emitRuntime('turn.retried', { attempt: this.transientTurnRetries, waitMs, reason, kind: providerFailureKind(err) });
             try {
-              // Up to a fifth longer, at random: writers refused together would otherwise all ask again together.
-              await abortableSleep(waitMs * (1 + Math.random() / 5), turnSignal);
+              await abortableSleep(waitMs, turnSignal);
             } catch {
               if (preempt.signal.aborted && !opts.signal?.aborted) {
                 preempted = true;
