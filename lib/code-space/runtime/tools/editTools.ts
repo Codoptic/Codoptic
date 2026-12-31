@@ -1218,7 +1218,7 @@ export async function createFiles(
   const continued = [...files].reverse().find((file) => file.more && !file.textFollows);
   // The first part of a new version of a file that has text waits for the rest, like one sent as plain replies: the file stays whole meanwhile.
   const begun = continued && !continued.append && !ctx.longWrite && current.get(continued.path)?.trim() ? continued : undefined;
-  if (begun) (ctx.writeDrafts ??= new Map()).set(begun.path, begun.content.endsWith('\n') ? begun.content : `${begun.content}\n`);
+  if (begun) (ctx.writeDrafts ??= new Map()).set(begun.path, { text: begun.content.endsWith('\n') ? begun.content : `${begun.content}\n`, over: current.get(begun.path) });
   const writing = files.filter((file) => !rewrites.has(file) && file !== begun);
 
   // Text this run wrote that a whole-file write is about to drop, so the result can say so (re-bench sys7: forty minutes of
@@ -1272,7 +1272,14 @@ export async function createFiles(
   const following = files.filter((file) => file.textFollows);
   const order = [...following, ...(continued ? [continued] : [])];
   if (order.length && !ctx.longWrite) {
-    const [first, ...rest] = order.map((file): { path: string; reason: string; replace?: true | 'if-again'; draft?: string } => ({ path: file.path, reason: file.reason, ...(ctx.writeDrafts?.has(file.path) ? { draft: ctx.writeDrafts.get(file.path)! } : rewrites.has(file) ? { replace: ctx.ledger.get(file.path)?.existedBefore === false ? 'if-again' as const : true as const } : {}) }));
+    // A draft goes on only over the text it was begun for. The file changed since, by any tool, so the old draft would undo that change.
+    for (const file of order) {
+      const draft = ctx.writeDrafts?.get(file.path);
+      if (!draft || draft.over === current.get(file.path)) continue;
+      ctx.writeDrafts!.delete(file.path);
+      notes.push(`${file.path} changed after its unfinished rewrite was kept aside, so that rewrite (${draft.text.length.toLocaleString('en-AU')} characters) is dropped: send the whole new text.`);
+    }
+    const [first, ...rest] = order.map((file): { path: string; reason: string; replace?: true | 'if-again'; draft?: string; over?: string } => ({ path: file.path, reason: file.reason, ...(current.has(file.path) ? { over: current.get(file.path) } : {}), ...(ctx.writeDrafts?.has(file.path) ? { draft: ctx.writeDrafts.get(file.path)!.text } : rewrites.has(file) ? { replace: ctx.ledger.get(file.path)?.existedBefore === false ? 'if-again' as const : true as const } : {}) }));
     ctx.longWrite = { ...first!, replies: 0, ...(rest.length ? { queue: rest } : {}) };
     for (const file of order) ctx.writeDrafts?.delete(file.path);
     const holds = first!.draft ?? ctx.ledger.get(first!.path)?.afterContent ?? ctx.proposedLedger.get(first!.path)?.afterContent ?? '';

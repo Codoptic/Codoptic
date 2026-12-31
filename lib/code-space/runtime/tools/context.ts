@@ -327,11 +327,11 @@ export interface CodeAgentContext {
    * its file (re-bench sys16 lost two such replies of 13,000 characters each). `queue` holds the files listed in the same
    * create_files call whose text follows this one's, in order.
    */
-  longWrite?: { path: string; reason: string; replies: number; /** Lines in the file after the last reply, and replies in a row that added none. */ lines?: number; quiet?: number; /** A rewrite: the file keeps its text until the first new text arrives, which replaces it. */ replace?: true | /** Only when what comes is the file again; anything else goes after what it holds. */ 'if-again'; /** The rewrite so far. The file keeps its old text until this is ended, so a run stopped in the middle leaves a whole file. */ draft?: string; /** Short unmarked replies in a row, none of them added. */ remarks?: number; held?: { text: string; finished: boolean; tries?: number; attempts?: number }; queue?: Array<{ path: string; reason: string; replace?: true | 'if-again'; draft?: string }> };
+  longWrite?: { path: string; reason: string; replies: number; /** Lines in the file after the last reply, and replies in a row that added none. */ lines?: number; quiet?: number; /** A rewrite: the file keeps its text until the first new text arrives, which replaces it. */ replace?: true | /** Only when what comes is the file again; anything else goes after what it holds. */ 'if-again'; /** The rewrite so far. The file keeps its old text until this is ended, so a run stopped in the middle leaves a whole file. */ draft?: string; /** What the file held when this write began. */ over?: string; /** Short unmarked replies in a row, none of them added. */ remarks?: number; held?: { text: string; finished: boolean; tries?: number; attempts?: number }; queue?: Array<{ path: string; reason: string; replace?: true | 'if-again'; draft?: string; over?: string }> };
   /** The write that ended because the model only talked. Its text often comes in the very next reply, and is then taken. */
   stoppedWrite?: CodeAgentContext['longWrite'];
   /** Rewrites that stopped before their end line, by file: create_files with that path and no content goes on with one. */
-  writeDrafts?: Map<string, string>;
+  writeDrafts?: Map<string, { text: string; /** What the file held when the rewrite began: a file changed since is not what the draft was written for. */ over?: string }>;
   /** Files whose plain-text write stopped without its end line. Named on later writes until each is added to. */
   unfinishedFiles?: Set<string>;
   /** Files whose text did not come as plain replies, with how often a call without the text was turned back since. Such a file is sent with its text. */

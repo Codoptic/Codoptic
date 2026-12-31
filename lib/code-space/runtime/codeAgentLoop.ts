@@ -1753,7 +1753,7 @@ export class CodeAgentLoop {
       const leftOut = finishedHere && remainder.trim().length > 200 ? ` The ${remainder.trim().length.toLocaleString('en-AU')} characters after the end line went into no file: if they are another file, write it with its own create_files call.` : '';
       notes.push(
         failure
-          ? `Writing ${write.path} stopped: the last part could not be added (${failure.slice(0, 300)}). ${write.draft !== undefined ? keepDraft(ctx, write) : 'Your tools are back.'}${write.queue?.length ? ` Not written yet: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`
+          ? `Writing ${write.path} stopped: the last part could not be added (${failure.slice(0, 300)}). ${write.draft !== undefined ? keepDraft(ctx, write, finishedHere) : 'Your tools are back.'}${write.queue?.length ? ` Not written yet: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`
           : finishedHere && (!holds || write.replace)
             ? `Nothing was added to ${write.path}. Your tools are back.`
             : finishedHere
@@ -2765,9 +2765,10 @@ function deadlineCreateFilesSpec(spec: ToolSpec): ToolSpec {
  * more, a model did so seven times over seven minutes, each time leaving the file as it was (31 Dec 2026).
  */
 /** Keeps a rewrite that stopped before its end, and says where it is: the file itself still holds its old text. */
-function keepDraft(ctx: CodeAgentContext, write: NonNullable<CodeAgentContext['longWrite']>): string {
+function keepDraft(ctx: CodeAgentContext, write: NonNullable<CodeAgentContext['longWrite']>, ended = false): string {
   const draft = write.draft ?? '';
-  (ctx.writeDrafts ??= new Map()).set(write.path, draft);
+  (ctx.writeDrafts ??= new Map()).set(write.path, { text: draft, over: write.over });
+  if (ended) return `${write.path} still holds its old text; its new text is complete (${draft.length.toLocaleString('en-AU')} characters) and kept aside. Your tools are back: once what stopped the write is put right, call create_files with that path and no content, then reply with only ${LONG_WRITE_END} to write it.`;
   return `${write.path} still holds its old text: its rewrite (${draft.length.toLocaleString('en-AU')} characters so far) was never marked finished, so it is kept aside. Your tools are back: to go on with it, call create_files with that path and no content; to change only a part of the old text, use edit_file.`;
 }
 
