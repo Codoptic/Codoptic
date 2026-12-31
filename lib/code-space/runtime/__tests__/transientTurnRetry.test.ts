@@ -41,6 +41,17 @@ afterEach(async () => {
   await rm(tmpDir, { recursive: true, force: true });
 });
 
+/** Virtual time for the loop's waits (the schedule is minutes long); the event loop stays live for file I/O. */
+async function drive<T>(promise: Promise<T>): Promise<T> {
+  let settled = false;
+  const tracked = promise.finally(() => (settled = true));
+  for (let step = 0; step < 40_000 && !settled; step += 1) {
+    await vi.advanceTimersByTimeAsync(1_000);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  return tracked;
+}
+
 async function run(script: Array<Partial<AssistantTurn> | (() => Error)>) {
   await writeFile(path.join(tmpDir, 'README.md'), '# x\n', 'utf8');
   let call = 0;
@@ -62,7 +73,9 @@ async function run(script: Array<Partial<AssistantTurn> | (() => Error)>) {
   } as unknown as CodeAgentContext;
   const loop = new CodeAgentLoop();
   loop.seed('System contract.', 'Task: read the readme');
-  const result = await loop.run(ctx, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 10), task: 'read the readme' });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  const result = await drive(loop.run(ctx, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 10), task: 'read the readme' }));
+  vi.useRealTimers();
   return { result, statuses, runtime, calls: call, messages: loop.messages };
 }
 

@@ -269,6 +269,14 @@ export class KeyPool {
    * waits as long as some key is only busy with other calls, so a large swarm queues for the keys instead of failing;
    * it gives up after two minutes only while every key is rate limited.
    */
+  /** Milliseconds until a key that is not invalid is ready again for this model: 0 when one is ready now. */
+  soonestReadyMs(model?: string): number {
+    const now = Date.now();
+    const live = this.slots.filter((s) => s.invalidUntil <= now);
+    if (!live.length) return 0;
+    return Math.min(...live.map((s) => Math.max(0, restsUntil(s, model?.trim() || undefined) - now)));
+  }
+
   async acquire(opts: { signal?: AbortSignal; maxWaitMs?: number; exclude?: Set<number>; model?: string } = {}): Promise<KeyLease> {
     if (!this.slots.length) throw new KeyPoolExhaustedError(`No API keys configured for ${this.id}.`, 401);
     const deadline = Date.now() + (opts.maxWaitMs ?? 120_000);

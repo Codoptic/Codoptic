@@ -79,15 +79,16 @@ async function runWithFailure(keys: number, respond: () => Promise<Response>) {
 describe('one user turn through the loop, during an outage', () => {
   for (const keys of [1, 3]) {
     it(`${keys} key(s), 503 on every request: one step sends ${MODEL_CALL_REQUESTS} requests in all, with the loop's waits`, async () => {
+      // The random extra is fixed at its middle (+10%), so the waits are exact.
+      vi.spyOn(Math, 'random').mockReturnValue(0.5);
       const { requests, retries, done } = await runWithFailure(keys, async () => new Response('upstream busy', { status: 503 }));
       expect('error' in done).toBe(true);
       // Every request of the step is counted once, in one budget, however many keys or loop tries.
       expect(requests).toBe(MODEL_CALL_REQUESTS);
-      // The loop's waits: 5, 10, 20, 40, 60, 120, 240, then 300 s each, until the step's requests are spent.
-      const schedule = [5_000, 10_000, 20_000, 40_000, 60_000, 120_000, 240_000, 300_000, 300_000, 300_000, 300_000];
-      expect(retries).toEqual(schedule.slice(0, retries.length));
-      // The first try uses one request per usable key; each later try is one request. So 1 key gives 11 waits, 3 keys gives 9.
-      expect(retries.length).toBe(keys === 1 ? 11 : 9);
+      // One key first: a 503 rests the key 10 s, so the first gap is that rest. Three keys: the second try is on key 2, after 5 s (5.5 s with the extra).
+      // Then 5, 10, 20, 40, 60, 120, 240 s and 300 s each, with the random extra (+10% here). 11 tries after the first.
+      const first = keys === 1 ? 11_000 : 5_500;
+      expect(retries).toEqual([first, 11_000, 22_000, 44_000, 66_000, 132_000, 264_000, 330_000, 330_000, 330_000, 330_000]);
     });
   }
 

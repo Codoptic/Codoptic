@@ -21,7 +21,7 @@ import {
   hasBrokenToolArguments, jsonProblem,
 } from './openaiCompat';
 import { makeRetryError } from './retry';
-import type { RetryBudget } from './requestBudget';
+import { failureNeedsAnotherKey, type RetryBudget } from './requestBudget';
 import { getKeyPool, isRotatableFailure, KeyPool, retryAfterOf, withKeyRotation, type KeyLease, type PoolId } from './keyPool';
 import { readSseData } from './sse';
 
@@ -404,6 +404,14 @@ export abstract class OpenAICompatibleProvider implements Provider {
           throw err;
         }
         if (!isRotatableFailure(err, { model })) throw err;
+        // A loop-owned step sends one request per key only for a failure another key can help with. For a server fault the
+        // round ends here; the loop waits at least until the soonest key is ready, and its next try takes that key.
+        if (params.budget?.isLoopOwned() && !failureNeedsAnotherKey(err)) {
+          const rest = this.pool.soonestReadyMs(model);
+          const stated = (err as { retryAfterMs?: number }).retryAfterMs ?? 0;
+          if (rest > stated) (err as { retryAfterMs?: number }).retryAfterMs = rest;
+          throw err;
+        }
         // A gateway whose keys reach the same models answers the next key as slowly: let the caller fall back.
         if (this.options.rungFailover && Date.now() - startedAt > SLOW_FAILURE_MS) throw err;
         if ((err as { timedOut?: boolean }).timedOut) {

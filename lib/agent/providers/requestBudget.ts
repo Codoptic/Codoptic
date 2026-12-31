@@ -44,6 +44,17 @@ interface Pot {
  * primary leg cannot use up the count a fallback or a later rung still needs. The last real failure is kept on the count,
  * so whichever layer runs out reports what went wrong.
  */
+/**
+ * A failure that another key can really help with: a rate limit, a key refused as invalid or not entitled, or a model one
+ * key cannot call. A server fault (5xx, a refused or dropped connection, a timeout) is the same for every key, so a loop-owned
+ * step tries one key for it and leaves the next try to the loop.
+ */
+export function failureNeedsAnotherKey(err: unknown): boolean {
+  const e = err as { status?: number; code?: string } | undefined;
+  if (e?.code === 'model_not_entitled') return true;
+  return e?.status === 401 || e?.status === 403 || e?.status === 404 || e?.status === 429;
+}
+
 export class RetryBudget {
   private readonly pot: Pot;
   private readonly keep: number;

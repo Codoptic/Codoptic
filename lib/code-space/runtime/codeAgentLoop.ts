@@ -1199,8 +1199,9 @@ export class CodeAgentLoop {
               if (!unattended) throw err;
               stepBudget = RetryBudget.forStep();
             }
-            // The wait shown is the wait slept. No jitter: the schedule is 5, 10, 20, 40, 60, 120, 240, then 300 s.
-            const waitMs = statedWaitMs;
+            // Up to a fifth longer, drawn once: helpers refused together would otherwise all ask again at the same moment.
+            // The wait shown is the wait slept.
+            const waitMs = Math.round(statedWaitMs * (1 + Math.random() / 5));
             this.transientTurnRetries += 1;
             const reason = shortFailure(err);
             // An unattended run says so when it keeps the full wait the provider asked for, so the person knows why it is quiet.
@@ -3191,7 +3192,9 @@ export function transientTurnWait(err: unknown, retriesSoFar: number, maxStatedW
   if (e?.code === 'model_not_entitled') return undefined;
   if (!e?.timedOut && !defaultIsRetryable(err)) return undefined;
   const backoff = TRANSIENT_RETRY_WAITS_MS[retriesSoFar] ?? TRANSIENT_WAIT_CAP_MS;
-  return typeof e?.retryAfterMs === 'number' && e.retryAfterMs > 0 ? Math.min(maxStatedWaitMs, Math.max(e.retryAfterMs, 1_000)) : backoff;
+  // A stated wait is a minimum: the step's schedule still applies, so repeated "retry after 5 s" spaces out like the rest.
+  const stated = typeof e?.retryAfterMs === 'number' && e.retryAfterMs > 0 ? Math.min(maxStatedWaitMs, Math.max(e.retryAfterMs, 1_000)) : 0;
+  return Math.max(backoff, stated);
 }
 
 export function shortFailure(err: unknown): string {
