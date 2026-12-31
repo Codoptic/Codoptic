@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, afterEach, beforeEach } from 'vitest';
+import { afterAll, afterEach, beforeEach, expect, vi } from 'vitest';
 
 // Runtime stores default to <cwd>/.codoptic-cache; keep test runs out of the developer's real cache.
 const cacheRoot = mkdtempSync(path.join(os.tmpdir(), 'codoptic-test-cache-'));
@@ -28,3 +28,7 @@ useTestFolders();
 beforeEach(useTestFolders);
 afterEach(useTestFolders);
 afterAll(() => rmSync(cacheRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+
+// Document tests write real Office files and have LibreOffice draw them. One takes about 5 s alone and passed 30 s when several test
+// runs shared the Mac (three times on 31 Dec 2026, a different test each time). What they check is not changed by waiting longer.
+if (expect.getState().testPath?.includes('/lib/documents/')) vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
