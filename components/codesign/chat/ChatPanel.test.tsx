@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatPanel } from './ChatPanel';
 import type { ChatPanelProps } from './props';
 import { TurnBody } from '@/lib/codesign/agent/turnBody';
+import { useDiagramStore } from '@/lib/state/store';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -63,9 +64,10 @@ describe('the design chat', () => {
   it('sends only what the agent route takes, whatever the editor knows', async () => {
     // Every message with a board selected was refused with a 400: the board's kind went with it, and the route takes no such field (31 Dec 2026).
     const scope = () => ({ boardId: 'board-1', selectedId: 'el-1', lastSeenRevision: 3, kind: 'Poster', boardKind: 'poster', boardEmpty: true });
+    useDiagramStore.getState().setProvider({ provider: 'nvidia', model: 'nvidia/some-model' });
     await show({ scope, draft: { text: 'A poster', nonce: 1, send: true } });
     expect(TurnBody.safeParse(asked[0]).error).toBeUndefined();
-    expect(asked[0]).toMatchObject({ boardId: 'board-1', selectedId: 'el-1', lastSeenRevision: 3, kind: 'Poster' });
+    expect(asked[0]).toMatchObject({ boardId: 'board-1', selectedId: 'el-1', lastSeenRevision: 3, kind: 'Poster', providerId: 'nvidia', model: 'nvidia/some-model' });
   });
 
   it('gives the words back with the reason when the agent cannot start', async () => {

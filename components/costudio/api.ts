@@ -4,6 +4,7 @@
  * screens use.
  */
 import type { Format, Job, MusicMood, Op, Project } from '@/lib/costudio/types';
+import { chosenModel } from '@/components/shared/chosenModel';
 import { markServerWork } from './client/ownRequests';
 import type { ClipSetupView } from '@/lib/costudio/clips/view';
 
@@ -186,7 +187,7 @@ export async function environment(): Promise<Environment> {
 export async function agent(input: AgentInput, onEvent: (e: AgentEvent) => void, signal?: AbortSignal): Promise<void> {
   let res: Response;
   try {
-    res = await fetch(`${BASE}/agent`, { method: 'POST', headers: json, body: JSON.stringify(input), signal });
+    res = await fetch(`${BASE}/agent`, { method: 'POST', headers: json, body: JSON.stringify({ ...input, ...chosenModel() }), signal });
   } catch (err) {
     if (signal?.aborted) return onEvent({ type: 'done', reason: 'stopped' });
     return onEvent({ type: 'error', message: err instanceof Error ? err.message : 'The agent could not start.' });

@@ -108,7 +108,7 @@ export function NeedAnswer({ item, onDetails, onLeave, onReload }: { item: NeedI
           {ask.several && picks.length > 0 && <Button tone="go" filled className="min-h-11" disabled={off} onClick={() => void answer(picks, '')}>Send {picks.length} picked</Button>}
           <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); if (own.trim()) void answer(picks, own.trim()); }}>
             <label className="sr-only" htmlFor={`own-${item.id}`}>Your own answer</label>
-            <input id={`own-${item.id}`} value={own} onChange={(event) => setOwn(event.target.value)} disabled={off} placeholder="Or type your answer" className="min-h-11 min-w-0 flex-1 rounded-lg border border-ink-700 bg-ink-850 px-3 text-[15px] text-ink-100 placeholder:text-ink-500" />
+            <input id={`own-${item.id}`} value={own} onChange={(event) => setOwn(event.target.value)} maxLength={8000} disabled={off} placeholder="Or type your answer" className="min-h-11 min-w-0 flex-1 rounded-lg border border-ink-700 bg-ink-850 px-3 text-[15px] text-ink-100 placeholder:text-ink-500" />
             <Button type="submit" className="min-h-11" disabled={off || !own.trim()}>Send</Button>
           </form>
         </div>

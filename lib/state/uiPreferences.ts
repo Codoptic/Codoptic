@@ -1,5 +1,6 @@
 'use client';
 
+import { PROVIDER_MODEL_ENV } from '@/lib/agent/utils/provider-models';
 import { reportSaveFailed, reportSaveOk } from './saveStatus';
 import type { LayoutStrategy } from '@/lib/layout/strategies';
 import type { ProviderId } from '@/lib/agent/providers/types';
@@ -58,7 +59,8 @@ const MODES = new Set<PersistedMode>(['editor', 'code-space', 'agent', 'multi-la
 const THEMES = new Set<PersistedTheme>(['dark', 'light']);
 const DIAGRAM_TYPES = new Set<PersistedDiagramType>(['architecture', 'sequence', 'class', 'data-flow', 'deployment']);
 const EDITOR_TABS = new Set<PersistedEditorTab>(['dsl', 'ir', 'diagnostics', 'fix']);
-const PROVIDERS = new Set<ProviderId>(['freerouter', 'openai', 'anthropic', 'gemini', 'grok', 'foundry', 'mistral', 'deepseek', 'nvidia', 'openrouter']);
+// Every provider there is. A list typed here by hand left out the local model, so that choice was lost on reload and work went online.
+const PROVIDERS = new Set(Object.keys(PROVIDER_MODEL_ENV) as ProviderId[]);
 const LAYOUT_STRATEGIES = new Set<LayoutStrategy>(['auto', 'layered', 'force-lite', 'grid-cluster', 'manual']);
 
 function canUseLocalStorage(): boolean {

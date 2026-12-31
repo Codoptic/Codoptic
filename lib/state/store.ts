@@ -200,6 +200,9 @@ export interface ProviderCheck {
   checkedAt: number;
 }
 
+/** Whether the saved model choice has been read, so a choice made since is never overwritten by it. */
+let providerLoaded = false;
+
 const DEFAULT_PROVIDER: ProviderConfig = {
   provider: 'freerouter',
   model: getProviderDefaultModel('freerouter'),
@@ -289,6 +292,11 @@ interface State {
   setFocusPrompt: (s: string) => void;
   setInstructionMarkdown: (markdown: string) => void;
   hydrateUiPreferences: () => void;
+  /**
+   * Loads the saved model choice, once, on any page. The other preferences belong to Code and Diagrams and load there; without
+   * this, a page opened directly (Codesign, Costudio, a research report) ran on the default model, whatever was picked.
+   */
+  hydrateProvider: () => void;
   startAgent: (sessionId: string) => void;
   pushAgentLog: (entry: Omit<State['agentLog'][number], 'ts'>) => void;
   setAgentStage: (stage: string | null) => void;
@@ -555,6 +563,7 @@ export const useDiagramStore = create<State>()(
       setViewport: (v) => set({ viewport: v }),
       setProvider: (cfg) =>
         set((state) => {
+          providerLoaded = true;
           const before = state.provider;
           const moved = cfg.provider !== undefined && cfg.provider !== before.provider;
           if (moved) typedFor.set(before.provider, { apiKey: before.apiKey, endpoint: before.endpoint, customModel: before.customModel });
@@ -587,7 +596,14 @@ export const useDiagramStore = create<State>()(
         writeUiPreference('focusPrompt', s);
         set({ focusPrompt: s });
       },
+      hydrateProvider: () => {
+        if (providerLoaded) return;
+        providerLoaded = true;
+        const saved = readUiPreference('provider');
+        if (saved) set((state) => ({ provider: { ...state.provider, ...saved, apiKey: state.provider.apiKey } }));
+      },
       hydrateUiPreferences: () => {
+        providerLoaded = true;
         const preferences = readUiPreferences();
         const generatedProjects = readStoredProjects();
         const activeProjectId = readActiveProjectId();

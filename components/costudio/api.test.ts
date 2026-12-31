@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AgentBody } from '@/lib/costudio/api';
+import { useDiagramStore } from '@/lib/state/store';
 import * as api from './api';
 
 const calls: Array<{ url: string; method: string; body?: unknown }> = [];
@@ -112,7 +114,11 @@ describe('the agent stream', () => {
   it('passes on the new film id, the words, tool lines, and a done', async () => {
     respond = () => stream([{ type: 'film', id: 'abcdef0123456789' }, { type: 'text', delta: 'Making it. ' }, { type: 'tool', name: 'plan_film', ok: true, summary: 'Planned 4 shots' }, { type: 'done', reason: 'answered', text: 'Made it.' }]);
     const seen: api.AgentEvent[] = [];
+    useDiagramStore.getState().setProvider({ provider: 'nvidia', model: 'nvidia/some-model' });
     await api.agent({ message: 'A bakery opens.', seconds: 30, formats: ['9:16'] }, (e) => seen.push(e));
+    // The model picked in the app goes with it, and the route takes every field that is sent.
+    expect(calls[0]?.body).toMatchObject({ providerId: 'nvidia', model: 'nvidia/some-model' });
+    expect(AgentBody.safeParse(calls[0]?.body).error).toBeUndefined();
     expect(seen).toEqual([
       { type: 'film', id: 'abcdef0123456789' },
       { type: 'text', delta: 'Making it. ' },

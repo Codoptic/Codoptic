@@ -166,7 +166,7 @@ function ReportReader({ id, onBack, onClose, onOpen }: { id: string; onBack: () 
       {asking && (
         <form className="mb-4 flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); if (question.trim() && !sending) void askFollowUp(); }}>
           <label className="flex flex-col gap-1 text-[13px] text-ink-300">Your follow-up question
-            <textarea value={question} onChange={(event) => setQuestion(event.target.value)} rows={3} className={`${field} text-base`} />
+            <textarea value={question} onChange={(event) => setQuestion(event.target.value)} maxLength={2000} rows={3} className={`${field} text-base`} />
           </label>
           <Button type="submit" tone="go" filled className="min-h-11 self-end" busy={sending} disabled={!question.trim() || sending} aria-label="Send the follow-up">Send</Button>
         </form>

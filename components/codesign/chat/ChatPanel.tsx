@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { chosenModel } from '@/components/shared/chosenModel';
 import { changeChat, emptyChat, holdTurn, readChat, stopTurn, watchChat, type ChatFile } from './chatStore';
 import { addUserLine, applyEvent, isProblem, parseLines, type Line } from './transcript';
 import type { ChatPanelProps } from './props';
@@ -44,7 +45,7 @@ export function ChatPanel({ designId, scope, onTurnDone, draft: offered }: ChatP
       const res = await fetch(`/api/codesign/${designId}/agent`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ message, history: sent, ...about, ...(attached.length ? { attachments: attached } : {}) }),
+        body: JSON.stringify({ message, history: sent, ...about, ...chosenModel(), ...(attached.length ? { attachments: attached } : {}) }),
         signal: abort.signal,
       });
       if (!res.ok || !res.body) {
