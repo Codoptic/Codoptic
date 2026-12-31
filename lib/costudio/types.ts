@@ -91,12 +91,18 @@ export interface Voice {
   /** Words a minute, 120 to 220. */
   rate: number;
 }
+/** The soft beds the code can compose (score.ts). */
+export const MUSIC_MOODS = ['warm', 'bright', 'calm', 'driving', 'tender'] as const;
+export type MusicMood = (typeof MUSIC_MOODS)[number];
+
 export interface Music {
-  /** A sound file in the project's assets, given by the person or made on this Mac. */
+  /** A sound file in the project's assets, given by the person or composed on this Mac. */
   asset: string | null;
   title: string;
   /** 0 to 1, before it is lowered under the voice. */
   level: number;
+  /** Set when the bed was composed by code: it is made again at the film's length when the film changes length. Null or absent for an uploaded file. */
+  made?: { mood: MusicMood; seed: number; seconds: number } | null;
 }
 export interface Captions { on: boolean; style: 'plain' | 'bold' | 'karaoke' }
 
