@@ -141,13 +141,19 @@ describe('sheets written the way small models write them', () => {
 describe('pages the person counted', () => {
   const four = (more: object) => (forgiveDocument({ kind: 'report', title: 'Garden', subtitle: 'Garden', theme: 'plain', pages: ['A', 'B', 'C', 'D'].map((title) => ({ title, newPage: true, blocks: [{ type: 'text', text: 'Few words.' }] })), ...more }) as { subtitle?: string; exactPages?: boolean; pages: { newPage?: boolean }[] });
 
-  it('gives each its own page when the person asked for that many', () => {
+  it('does not force a page break for each section when the person asked for a count', () => {
     // Without the count, short sections share a page (the first page's own mark has no effect).
     expect(four({}).pages.slice(1).filter((p) => p.newPage)).toHaveLength(0);
+    // The count never forces a break: four short sections still share one well-filled page, and the reply names the shortfall.
     const exact = four({ exactPages: true });
-    expect(exact.pages.map((p) => p.newPage)).toEqual([true, true, true, true]);
+    expect(exact.pages.slice(1).filter((p) => p.newPage)).toHaveLength(0);
     expect(exact.exactPages).toBeUndefined();
     expect(exact.subtitle).toBeUndefined();
+  });
+
+  it('leaves a deck page the model marked as its own page alone', () => {
+    const deck = forgiveDocument({ kind: 'deck', title: 'Garden', theme: 'plain', pages: ['A', 'B'].map((title) => ({ title, newPage: true, blocks: [{ type: 'text', text: 'Few words.' }] })) }) as { pages: { newPage?: boolean }[] };
+    expect(deck.pages.map((p) => p.newPage)).toEqual([true, true]);
   });
 
   it('leaves out a heading with nothing under it, and keeps one that holds a smaller heading', () => {

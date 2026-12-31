@@ -296,12 +296,12 @@ function oneFigure(block: unknown): unknown {
 }
 
 /**
- * A new section starts a new page only when the page before is at least about 60% full; otherwise it flows on. With `exact`, the
- * person asked for that many pages, so each one starts a new page.
+ * In a Word report a new section starts a new page only when the page before is at least about 60% full; otherwise it flows on.
+ * A deck's pages keep the marks the model gave them. A count the person asked for never forces a break: the reply names a shortfall.
  */
-function settlePageBreaks(pages: unknown[], exact: boolean): unknown[] {
+function settlePageBreaks(pages: unknown[], kind: unknown): unknown[] {
+  if (kind !== 'report') return pages;
   return pages.map((page, i) => {
-    if (exact && isObject(page)) return i === 0 ? page : { ...page, newPage: true };
     if (i === 0 || !isObject(page) || page.newPage !== true) return page;
     if (pageFill(pages[i - 1]) >= 0.6) return page;
     const { newPage: _drop, ...rest } = page;
@@ -372,7 +372,7 @@ export function forgiveDocument(input: unknown, name?: string): unknown {
     // A report draws its own title above page 1, so a first page titled with the same words would say it twice.
     const firstPage = pages[0];
     if (doc.kind === 'report' && isObject(firstPage) && echoes(firstPage.title, doc.title)) pages[0] = { ...firstPage, title: undefined };
-    out.pages = settlePageBreaks(pages, doc.exactPages === true);
+    out.pages = settlePageBreaks(pages, doc.kind);
   }
   delete out.exactPages;
   if (echoes(out.subtitle, out.title)) delete out.subtitle;

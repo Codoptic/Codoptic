@@ -114,19 +114,35 @@ describe('make_document', () => {
     const fourth = await runMakeDocument({ action: 'change', name: 'Deck.pptx', page: 2, replacement: { title: 'Two', blocks: [{ type: 'text', text: 'Fourth.' }] } }, folder, look);
     expect(fourth.text).toMatch(/already. Hand it over/);
   });
-  it('says when a report with four pages draws as one page, and why', async () => {
+  it('says nothing about the page count when the person named no count', async () => {
     const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
     const report = { kind: 'report', title: 'Four', theme: 'plain', pages: ['A', 'B', 'C', 'D'].map((t) => ({ title: t, blocks: [{ type: 'text', text: `Invented words on ${t}.` }] })) };
-    const oneDrawn: PageLook = async () => {
-      const picture = path.join(folder, 'one-page.png');
-      const png = new PNG({ width: 300, height: 200 });
-      png.data.fill(255);
-      await writeFile(picture, PNG.sync.write(png));
-      return { pictures: [picture] };
-    };
-    const out = await runMakeDocument({ action: 'create', name: 'Four', document: report }, folder, oneDrawn);
-    expect(out.text).toMatch(/draws as 1 page, not 4/);
-    expect(out.text).toMatch(/exactPages true/);
+    const out = await runMakeDocument({ action: 'create', name: 'Four', document: report }, folder, oneDrawn(folder));
+    expect(out.text).not.toMatch(/asked for/);
+    expect(out.text).not.toMatch(/exactPages/);
+  });
+
+  it('says once that a report came short of the pages the person asked for, and asks for more words in each section', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
+    const report = { kind: 'report', title: 'Four', theme: 'plain', pages: ['A', 'B', 'C', 'D'].map((t) => ({ title: t, blocks: [{ type: 'text', text: `Invented words on ${t}.` }] })) };
+    const out = await runMakeDocument({ action: 'create', name: 'Four', document: report }, folder, oneDrawn(folder), undefined, { given: () => ({ all: '', person: 'Make a four-page report.' }) });
+    expect(out.text.match(/came to 1 page, and 4 were asked for/g)).toHaveLength(1);
+    expect(out.text).toMatch(/write more in each section from what the person gave/);
+    expect(out.text).toMatch(/without new facts/);
+    expect(out.text).not.toMatch(/Say the real page count/);
+  });
+
+  it('on the second try still short, the file stands and the reply says to give the real page count', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
+    const drafts: Drafts = new Map();
+    const report = { kind: 'report', title: 'Four', theme: 'plain', pages: ['A', 'B', 'C', 'D'].map((t) => ({ title: t, blocks: [{ type: 'text', text: `Invented words on ${t}.` }] })) };
+    const given = { given: () => ({ all: '', person: 'Make a four-page report.' }) };
+    await runMakeDocument({ action: 'create', name: 'Four', document: report }, folder, oneDrawn(folder), drafts, given);
+    const second = await runMakeDocument({ action: 'create', name: 'Four', document: report }, folder, oneDrawn(folder), drafts, given);
+    expect(second.failed).toBeFalsy();
+    expect(second.files).toHaveLength(1);
+    expect(second.text).toMatch(/Say the real page count, 1, to the person/);
+    expect(second.text).not.toMatch(/write more in each section/);
   });
 
   it('takes a document sent again in the same run as the same file, and never touches one changed since', async () => {
@@ -161,6 +177,17 @@ describe('make_document', () => {
 });
 
 const nothingDrawn: PageLook = async () => ({ pictures: [], partial: 'LibreOffice is not installed' });
+
+/** A look that draws one blank page, whatever the file has: a report of four short sections comes out as one page. */
+function oneDrawn(folder: string): PageLook {
+  return async () => {
+    const picture = path.join(folder, 'one-page.png');
+    const png = new PNG({ width: 300, height: 200 });
+    png.data.fill(255);
+    await writeFile(picture, PNG.sync.write(png));
+    return { pictures: [picture] };
+  };
+}
 
 /** Writes one picture of the given ink (fractions of the page) per page and returns the look that gives them back. */
 async function fixedLook(folder: string, rect: [number, number, number, number]): Promise<PageLook> {
