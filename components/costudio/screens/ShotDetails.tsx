@@ -61,6 +61,8 @@ export function ShotDetails(props: ShotDetailsProps) {
   const cutName = useId();
   const titleLabel = useId();
   const [previewId, setPreviewId] = useState<string | null>(null);
+  // A preview plays when it is clicked; it starts by itself only when the system allows motion.
+  const [reduced] = useState(() => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const videoRef = useRef<HTMLVideoElement>(null);
   const previewTake = shot.takes.find((t) => t.id === previewId && t.kind === 'clip') ?? null;
 
@@ -135,7 +137,7 @@ export function ShotDetails(props: ShotDetailsProps) {
               key={previewTake.id}
               src={assetUrl(props.filmId, previewTake.asset)}
               muted
-              autoPlay
+              autoPlay={!reduced}
               loop
               playsInline
               preload="auto"

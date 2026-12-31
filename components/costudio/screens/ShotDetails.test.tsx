@@ -110,3 +110,35 @@ it('says a clip is older than its picture when the words changed since it was ma
   expect(box.textContent).toContain('Older than its picture');
   root.unmount();
 });
+
+it('does not start a clip preview by itself when the person asks for less motion; a click still plays it', async () => {
+  const original = window.matchMedia;
+  window.matchMedia = ((query: string) => ({ matches: query.includes('reduce'), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false })) as unknown as typeof window.matchMedia;
+  try {
+    const p = { ...props(shot({ takes: [take('t1'), clipTake('c1')], still: 't1', clip: null })), onUseStill: vi.fn() };
+    const root = createRoot(box);
+    await act(async () => root.render(<ShotDetails {...p} />));
+    await act(async () => box.querySelector<HTMLButtonElement>('[data-take="c1"]')!.click());
+    expect(box.querySelector<HTMLVideoElement>('video[aria-label="Clip, no sound"]')!.autoplay).toBe(false);
+    root.unmount();
+  } finally {
+    window.matchMedia = original;
+  }
+});
+
+it('keeps the clip controls in keyboard order: the make button, then the set-up panel, then the take', async () => {
+  const clip = { view: { state: 'notSetUp', why: null, downloadBytes: 1e9, freeBytes: 2e9, memoryNeededGb: 32, step: null, stepNumber: 0, steps: 4, says: null, licences: ['MIT'] }, panelOpen: true, pendingShot: null, note: null, openPanel: vi.fn(), closePanel: vi.fn(), request: vi.fn(async () => undefined), yes: vi.fn(async () => undefined), stop: vi.fn(async () => undefined) };
+  const p = { ...props(shot({ takes: [take('t1'), clipTake('c1')], still: 't1', clip: null })), clip, onStopJob: vi.fn(), onUseStill: vi.fn() };
+  const root = createRoot(box);
+  await act(async () => root.render(<ShotDetails {...p} />));
+  const els = [...box.querySelectorAll<HTMLElement>('button, video')];
+  const at = (match: (el: HTMLElement) => boolean) => els.findIndex(match);
+  const make = at((el) => el.textContent?.trim() === 'Make a real clip');
+  const yes = at((el) => el.textContent?.trim() === 'Yes, download and set up');
+  const clipAt = at((el) => el.getAttribute('data-take') === 'c1');
+  expect(make).toBeGreaterThanOrEqual(0);
+  expect(make).toBeLessThan(yes);
+  expect(yes).toBeLessThan(clipAt);
+  expect([...box.querySelectorAll('button')].every((b) => b.getAttribute('type') === 'button')).toBe(true);
+  root.unmount();
+});
