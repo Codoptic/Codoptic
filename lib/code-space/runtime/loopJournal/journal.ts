@@ -94,6 +94,9 @@ export interface NextAnswer {
   text: string;
 }
 
+/** One stage a reply took up to a third of a run (hard benchmark, 1 January 2027), so the first answer of a round says they may go together. */
+const TOGETHER = 'Do the work first, then record every stage it covered in one call: do "record" with "stages", a list in order. There is no need to ask for "next" in between.';
+
 /** What to do next: the stage due in the open round, and why it is that one. */
 export function nextAnswer(journal: Journal, now: number): NextAnswer {
   const round = openRound(journal, now);
@@ -102,7 +105,7 @@ export function nextAnswer(journal: Journal, now: number): NextAnswer {
   // A passed round is the end. Told to start the next one, a model recorded 28 rounds of "nothing left" (30 Dec 2026).
   if (last && last.decision === 'complete' && round !== last) return { round: round.n, stage, text: `Round ${last.n} is complete, so the journal needs nothing more: call attempt_completion now. Start round ${round.n} only for new work.` };
   const text = stage === 'Investigate' && round.entries.length === 0
-    ? `Round ${round.n}: start with Investigate. Record what you read and what the checks show now.`
+    ? `Round ${round.n}: start with Investigate. Record what you read and what the checks show now. ${TOGETHER}`
     : `Round ${round.n}: record ${stage} next.`;
   return { round: round.n, stage, text };
 }
@@ -118,7 +121,8 @@ export function recordEntry(journal: Journal, input: RecordInput, evidenceSince:
   if (stage !== due) return { ok: false, reason: `${stage} is out of order: ${due} is next in round ${round.n}. The one call that is right now: loop_journal with do "record" and stage "${due}", with a summary of what ${due} showed.` };
   const summary = (input.summary ?? '').trim();
   if (!summary) return { ok: false, reason: `Say what ${stage} did and what it showed.` };
-  if (!hasEvidence(summary)) return { ok: false, reason: `The ${stage} summary names no evidence. Give a count, a file, a command or an exit status.` };
+  // A stage that runs a command carries that command and its exit status, which say more than a number in the summary.
+  if (!NEEDS_COMMAND.has(stage) && !hasEvidence(summary)) return { ok: false, reason: `The ${stage} summary names no evidence. Give a count, a file, a command or an exit status.` };
   if (NEEDS_FINDINGS.has(stage) && (!Number.isInteger(input.findings) || (input.findings as number) < 0)) return { ok: false, reason: `${stage} needs findings: the number of problems found (0 if none).` };
   if (stage === 'Revalidate') {
     if (input.acceptance !== 'pass' && input.acceptance !== 'fail') return { ok: false, reason: 'Revalidate needs acceptance: "pass" or "fail".' };
@@ -148,6 +152,15 @@ export function recordEntry(journal: Journal, input: RecordInput, evidenceSince:
   return { ok: true, value: { journal: next, entry, round: round.n } };
 }
 
+/** What the round's commands showed, by the last run of each: which ended well, and which did not. A pass needs one that did, not all. */
+function exitedWell(evidence: Evidence[]): string {
+  const last = new Map(evidence.map((item) => [item.command, item.exitCode]));
+  const name = (command: string) => (command.length > 60 ? `${command.slice(0, 59)}…` : command);
+  const good = [...last].filter(([, code]) => code === 0).map(([command]) => name(command));
+  const bad = [...last].filter(([, code]) => code !== 0).map(([command, code]) => `${name(command)} ended with ${code ?? 'no status'}`);
+  return `${good.join(', ') || 'a check'} exited 0${bad.length ? `, and ${bad.join(', ')}` : ''}`;
+}
+
 export interface Decided {
   journal: Journal;
   decision: Decision;
@@ -165,7 +178,7 @@ export function decideRound(journal: Journal, now: number): Outcome<Decided> {
   const check = round.entries.find((entry) => entry.stage === 'Revalidate')!;
   const passed = check.acceptance === 'pass' && check.open === 0 && (check.evidence ?? []).some((item) => item.exitCode === 0);
   let decision: Decision = passed ? 'complete' : 'continue';
-  let note = passed ? `Round ${round.n} passed: every check ran and exited 0.` : `Round ${round.n} is not passing yet. Start the next round at Investigate.`;
+  let note = passed ? `Round ${round.n} passed: ${exitedWell(check.evidence)}.` : `Round ${round.n} is not passing yet. Start the next round at Investigate.`;
   if (!passed && check.signature) {
     const before = next.rounds.at(-2);
     const prior = before?.entries.find((entry) => entry.stage === 'Revalidate');

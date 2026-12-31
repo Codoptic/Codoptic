@@ -222,6 +222,15 @@ function formatSeconds(ms: number): string {
  * reviewers could not run anything ("no run_command tool"), and an export the spec named and the rebuild left out cost
  * 14 hidden tests, where one require would have shown it.
  */
+/**
+ * What the result line says about this shell. Beside a failed test, "project read-only" read as the reason it failed, and a writer copied
+ * the project to a temporary folder to test there (hard benchmark plain-2), so a failure names the limit only when it met it.
+ */
+function shellLimit(status: string, output: string): string {
+  if (status === 'passed') return ' · project read-only';
+  return /read-only file system|EROFS|EPERM|operation not permitted/i.test(output) ? ' · this shell cannot change the project: change files with your edit tools' : '';
+}
+
 async function runReadOnlyShell(call: ToolCall, ctx: CodeAgentContext, line: string, cwd: string): Promise<ToolExecutionResult> {
   if (call.input.background === true || call.input.run_in_background === true) {
     return { content: 'A reviewer runs commands in the foreground only: run it without background.', isError: true, recoverable: true };
@@ -243,7 +252,7 @@ async function runReadOnlyShell(call: ToolCall, ctx: CodeAgentContext, line: str
   );
   const status = ran.status === 'passed' ? 'Exit code 0' : ran.status === 'skipped' ? 'Not run' : `Failed (${ran.status})`;
   return {
-    content: `${status} · ${Math.round(ran.durationMs)}ms · project read-only\n$ ${line}\n${clipHeadTail(ran.output, MAX_TOOL_OUTPUT, 'reviewer') || '(no output)'}`,
+    content: `${status} · ${Math.round(ran.durationMs)}ms${shellLimit(ran.status, ran.output)}\n$ ${line}\n${clipHeadTail(ran.output, MAX_TOOL_OUTPUT, 'reviewer') || '(no output)'}`,
     isError: ran.status !== 'passed',
     recoverable: true,
     // The record a loop journal checks a stage against. Without it a helper's own checks never counted, and it was held until it gave up.

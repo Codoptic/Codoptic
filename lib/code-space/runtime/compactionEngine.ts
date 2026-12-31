@@ -132,10 +132,12 @@ function wipedStub(content: string, call: { name: string; input: Record<string, 
   const artifact = /artifact:[A-Za-z0-9_.:-]+/.exec(content)?.[0];
   const what = call ? `${call.name}${typeof call.input.path === 'string' ? ` ${call.input.path}` : ''}` : 'tool result';
   let how: string;
-  if (artifact) how = `read_artifact id=${artifact}`;
-  else if (call?.name === 'read_file') how = `read_file ${JSON.stringify(call.input)}`;
-  else how = 'nothing stored, so run the call again only if you need its output';
-  return `${head}\n[prior tool result wiped: ${what}, ${content.length} characters. Get it back exactly with ${how}.]`;
+  if (artifact) how = `Get it back exactly with read_artifact id=${artifact}.`;
+  else if (call?.name === 'read_file') how = `Get it back exactly with read_file ${JSON.stringify(call.input)}.`;
+  // Told to run a write again for its output, a model would write the file a second time (hard benchmark plain-3).
+  else if (call && WRITES.has(call.name)) how = 'Its text has nothing stored, but the change it made stands: read the file to see it, and do not make the change again.';
+  else how = 'There is nothing stored: run the call again only if you need its output.';
+  return `${head}\n[prior tool result wiped: ${what}, ${content.length} characters. ${how}]`;
 }
 
 function clip(text: string, max: number): string {

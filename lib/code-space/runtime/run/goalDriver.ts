@@ -54,6 +54,12 @@ const LONG_OUTAGE_WAIT_MIN = 60;
  * as the key pool skips a key that answered 404. The same holds after a step that already spaced its own tries over half an hour.
  */
 const SHORT_WAIT_MIN = 5;
+/**
+ * For the first half hour such a model is asked more often still: of 22 waits of one to five minutes in the hard benchmark of
+ * 1 January 2027, another run on the same gateway was answered during 15, in 12 of them within 20 seconds of the start.
+ */
+const MISSING_WAITS_MIN = [1 / 3, 2 / 3, 1];
+const MISSING_SOON_MIN = 30;
 /** Waits before the check is asked again when every model answered something unusable. Free models have such spells (26 Dec 2026). */
 const UNUSABLE_WAITS_MIN = [1, 5];
 
@@ -160,11 +166,13 @@ export async function throughOutages<T>(work: () => Promise<T>, again: () => Pro
         await tellLong?.(waited < 60 ? `The model provider cannot answer (${shortFailure(error)}). The work goes on by itself when it can.` : `The model provider has not answered for ${Math.round(waited / 60)} hours (${shortFailure(error)}). The work goes on by itself when it can.`).catch(() => undefined);
       }
       const usual = OUTAGE_WAITS_MIN[Math.min(failures, OUTAGE_WAITS_MIN.length - 1)]!;
-      const short = providerFailureKind(error) === 'model_missing' || (lastReplyAt !== undefined && tookMin > 10);
-      const minutes = long ? LONG_OUTAGE_WAIT_MIN : short ? Math.min(usual, SHORT_WAIT_MIN) : usual;
+      const missing = providerFailureKind(error) === 'model_missing';
+      const short = missing || (lastReplyAt !== undefined && tookMin > 10);
+      const soon = missing && waited < MISSING_SOON_MIN ? MISSING_WAITS_MIN[Math.min(failures, MISSING_WAITS_MIN.length - 1)] : undefined;
+      const minutes = long ? LONG_OUTAGE_WAIT_MIN : soon ?? (short ? Math.min(usual, SHORT_WAIT_MIN) : usual);
       failures += 1;
       waited += minutes;
-      const title = `The model provider cannot answer (${shortFailure(error)}). Trying again in ${minutes} min.`;
+      const title = `The model provider cannot answer (${shortFailure(error)}). Trying again in ${minutes < 1 ? `${Math.round(minutes * 60)} s` : `${minutes} min`}.`;
       await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:outage`, title, phase: 'model_turn', status: 'warning', createdAt: Date.now() } });
       await ctx.emitRuntime('turn.retried', { attempt: failures, waitMs: minutes * waitUnitMs, reason: title });
       await abortableSleep(minutes * waitUnitMs, signal ?? new AbortController().signal).catch(() => undefined);

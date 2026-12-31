@@ -49,6 +49,9 @@ describe('a wiped tool result leaves a stub that says how to get it back', () =>
     ]);
     const stub = stubOf(wipeOldToolResults(messages, 4), 'e1');
     expect(stub).toContain('nothing stored');
+    // Told to run the call again, a model would make the same change twice.
+    expect(stub).toMatch(/the change it made stands.*do not make the change again/);
+    expect(stub).not.toMatch(/run the call again|Get it back/);
     expect(stub).not.toMatch(/read_file \{/);
   });
 

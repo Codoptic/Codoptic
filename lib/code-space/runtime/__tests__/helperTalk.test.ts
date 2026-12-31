@@ -150,14 +150,20 @@ describe('a helper tells the main agent while it works (tell_main)', () => {
     expect(runner.views()[0]?.state).toBe('done');
   });
 
-  it('a foreground helper cannot send a note: the main agent reads its summary when it returns', async () => {
+  it('keeps a foreground helper\'s note for its report: the main agent waits for it and reads nothing before (hard benchmark plain-2)', async () => {
+    let turns = 0;
+    const told: string[] = [];
     mockedTurn.mockImplementation(async (_session, messages) => {
       if (!marked(messages, 'NOTE-FG')) throw new Error('unexpected model call');
-      return turn({ toolCalls: [{ id: 'tm-fg', name: 'tell_main', input: { kind: 'question', text: 'anything?' } }] });
+      turns += 1;
+      const last = (messages as Array<{ toolResults?: Array<{ content: string }> }>).at(-1)?.toolResults?.[0]?.content;
+      if (last) told.push(last);
+      return turns === 1 ? turn({ toolCalls: [{ id: 'tm-fg', name: 'tell_main', input: { kind: 'blocker', text: 'piano is not defined at line 1055', files: ['guards.ts'] } }] }) : finish('NOTE-FG looked');
     });
     const runner = runnerFor(makeParent());
     const result = await runner.spawn({ role: 'explorer', task: 'NOTE-FG look' });
-    expect(result.summary).toBeTruthy();
+    expect(told[0]).toMatch(/Kept for the main agent, which is waiting for you/);
+    expect(result.summary).toMatch(/What it reported while working:\n- piano is not defined at line 1055 \(guards\.ts\)/);
     expect(runner.views()).toEqual([]);
     expect(runner.takeNotes()).toBe('');
   });

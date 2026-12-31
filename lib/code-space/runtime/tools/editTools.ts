@@ -1123,7 +1123,7 @@ export async function createFiles(
     : [];
   const newDelegated: typeof files = [];
   for (const file of candidates) if ((await readDisk(ctx, file.path)) == null) newDelegated.push(file);
-  const enough = () => newDelegated.length > 0 && newDelegated.length + newFilesThisRun(ctx) >= WRITER_FANOUT_MIN && partOfBuild(newDelegated.map((file) => file.path), ctx);
+  const enough = () => newDelegated.length > 0 && buildSize(newDelegated.map((file) => file.path), ctx) >= WRITER_FANOUT_MIN && partOfBuild(newDelegated.map((file) => file.path), ctx);
   // Writers work at the same time only on files listed together, so the whole build is listed before the first start.
   // Also asked when a single new file is about to be written in plain replies: a model that names a build's files one at
   // a time otherwise writes the first ones itself (re-bench sysC12: six minutes repairing the first of nineteen).
@@ -1212,7 +1212,14 @@ export async function createFiles(
   // emptying or removing a file has its own tools.
   const rewrites = new Set(files.filter((file) => file !== heldFor && !file.append && current.has(file.path) && (file.textFollows || file.content === '')));
   for (const file of rewrites) file.textFollows = true;
-  const writing = files.filter((file) => !rewrites.has(file));
+  // The last file sent with more: true continues in the model's next replies, as plain text the loop appends to it.
+  // more: true beside files, not inside an entry, means the last file.
+  if (call.input.more === true || call.input.more === 'true') files[files.length - 1]!.more = true;
+  const continued = [...files].reverse().find((file) => file.more && !file.textFollows);
+  // The first part of a new version of a file that has text waits for the rest, like one sent as plain replies: the file stays whole meanwhile.
+  const begun = continued && !continued.append && !ctx.longWrite && current.get(continued.path)?.trim() ? continued : undefined;
+  if (begun) (ctx.writeDrafts ??= new Map()).set(begun.path, begun.content.endsWith('\n') ? begun.content : `${begun.content}\n`);
+  const writing = files.filter((file) => !rewrites.has(file) && file !== begun);
 
   // Text this run wrote that a whole-file write is about to drop, so the result can say so (re-bench sys7: forty minutes of
   // spec sections, each written over the last without append, alternating between the same two versions).
@@ -1261,17 +1268,15 @@ export async function createFiles(
   }
   for (const file of rewrites) ctx.unfinishedFiles?.delete(file.path);
   if (ctx.unfinishedFiles?.size) notes.push(`Still unfinished: ${[...ctx.unfinishedFiles].join(', ')} (its write stopped without its end line). Add what is missing before other work.`);
-  // The last file sent with more: true continues in the model's next replies, as plain text the loop appends to it.
-  // more: true beside files, not inside an entry, means the last file.
-  if (call.input.more === true || call.input.more === 'true') files[files.length - 1]!.more = true;
   // Files whose text follows are written in the order listed; a file sent with more: true goes after them.
   const following = files.filter((file) => file.textFollows);
-  const continued = [...files].reverse().find((file) => file.more && !file.textFollows);
   const order = [...following, ...(continued ? [continued] : [])];
   if (order.length && !ctx.longWrite) {
-    const [first, ...rest] = order.map((file) => ({ path: file.path, reason: file.reason, ...(rewrites.has(file) ? { replace: ctx.ledger.get(file.path)?.existedBefore === false ? 'if-again' as const : true as const } : {}) }));
+    const [first, ...rest] = order.map((file): { path: string; reason: string; replace?: true | 'if-again'; draft?: string } => ({ path: file.path, reason: file.reason, ...(ctx.writeDrafts?.has(file.path) ? { draft: ctx.writeDrafts.get(file.path)! } : rewrites.has(file) ? { replace: ctx.ledger.get(file.path)?.existedBefore === false ? 'if-again' as const : true as const } : {}) }));
     ctx.longWrite = { ...first!, replies: 0, ...(rest.length ? { queue: rest } : {}) };
-    const holds = ctx.ledger.get(first!.path)?.afterContent ?? ctx.proposedLedger.get(first!.path)?.afterContent ?? '';
+    for (const file of order) ctx.writeDrafts?.delete(file.path);
+    const holds = first!.draft ?? ctx.ledger.get(first!.path)?.afterContent ?? ctx.proposedLedger.get(first!.path)?.afterContent ?? '';
+    if (first!.draft !== undefined) notes.push(`${first!.path} keeps its old text until you end the new one, whose first ${first!.draft.length.toLocaleString('en-AU')} characters are kept aside.`);
     notes.push(longWriteStartNote(first!.path, rest.map((file) => file.path), first!.replace, holds));
   }
   return notes.length ? { ...result, content: [notes.join('\n'), result.content].filter(Boolean).join('\n\n') } : result;
@@ -1369,14 +1374,17 @@ export function withoutStrayClosers(text: string, held: string): string {
 export const WRITER_FANOUT_MIN = 3;
 
 /**
- * New files the run has made so far, by itself or by its writers. A build is recognised from its count, not from how the
- * model batches its calls: in re-bench sysC5 the main agent created one file per call, so a trigger on three files in
- * one call never fired and it wrote every module in its own growing context again.
+ * How many files count towards handing a build to writers: the new ones listed now and those the run has made so far, by itself or
+ * by its writers. A build is recognised from its count, not from how the model batches its calls: in re-bench sysC5 the main agent
+ * created one file per call, so a trigger on three files in one call never fired and it wrote every module in its own growing
+ * context again. Tests belong to the modules they check: one module and its three tests is one piece of work, and its writer read
+ * everything again while the main agent, which had just read it, waited (hard benchmark, 1 January 2027). A job of tests alone is
+ * as many pieces as it has files.
  */
-function newFilesThisRun(ctx: CodeAgentContext): number {
-  let count = 0;
-  for (const [filePath, entry] of ctx.ledger) if (!entry.existedBefore && !entry.deleted && !isAgentScratchPath(filePath)) count += 1;
-  return count;
+function buildSize(paths: string[], ctx: CodeAgentContext): number {
+  const made = [...ctx.ledger].filter(([filePath, entry]) => !entry.existedBefore && !entry.deleted && !isAgentScratchPath(filePath)).map(([filePath]) => filePath);
+  const all = [...new Set([...paths, ...made])];
+  return all.filter((filePath) => !isTestPath(filePath)).length || all.length;
 }
 
 /**
@@ -1403,7 +1411,7 @@ export function mayHandToWriters(call: ToolCall, ctx: CodeAgentContext): boolean
       .filter((filePath) => filePath && !isAgentScratchPath(filePath) && !ctx.ledger.has(filePath) && !ctx.proposedLedger.has(filePath)),
   );
   const textFollows = files.some((file) => Boolean(file) && typeof file === 'object' && (file as { content?: unknown }).content == null);
-  return paths.size > 0 && ((paths.size + newFilesThisRun(ctx) >= WRITER_FANOUT_MIN && partOfBuild([...paths], ctx)) || (textFollows && !ctx.buildListed && Boolean(ctx.planBuildList)));
+  return paths.size > 0 && ((buildSize([...paths], ctx) >= WRITER_FANOUT_MIN && partOfBuild([...paths], ctx)) || (textFollows && !ctx.buildListed && Boolean(ctx.planBuildList)));
 }
 
 /**

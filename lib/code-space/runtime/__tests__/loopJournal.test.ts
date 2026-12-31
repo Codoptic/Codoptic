@@ -89,6 +89,22 @@ describe('evidence', () => {
     expect(evidence).toEqual([expect.objectContaining({ command: 'npx vitest run src/app', exitCode: 1 })]);
   });
 
+  it('takes a plain summary for a stage that carries its own command, and says what each command showed', () => {
+    let j = emptyJournal(SESSION, NOW);
+    for (const stage of STAGES) {
+      noteRunCommand(SESSION, 'npm run typecheck', 0, NOW);
+      noteRunCommand(SESSION, 'npm test', 1, NOW);
+      const input = stage === 'Revalidate' ? { summary: 'Ran the typecheck and the tests again', acceptance: 'pass', open: 0 } : { summary: stage === 'Test' ? 'Ran the tests' : summary(stage), findings: 0 };
+      const out = recordEntry(j, { stage, ...input }, (since) => commandsSince(SESSION, since), 'run-j', NOW);
+      if (!out.ok) throw new Error(out.reason);
+      j = out.value.journal;
+    }
+    const decided = decideRound(j, NOW);
+    expect(decided).toMatchObject({ ok: true, value: { decision: 'complete' } });
+    // It said "every check ran and exited 0" with the tests failing.
+    expect((decided as { value: { note: string } }).value.note).toBe('Round 1 passed: npm run typecheck exited 0, and npm test ended with 1.');
+  });
+
   it('refuses a pass whose command did not exit 0', () => {
     let j = emptyJournal(SESSION, NOW);
     noteRunCommand(SESSION, 'npm test', 1, NOW);
@@ -194,6 +210,35 @@ describe('the tool, on disk', () => {
     // A new round is still allowed for new work, with a plain reminder that the last one passed.
     const again = await call({ do: 'record', stage: 'Investigate', summary: summary('Investigate') });
     expect(again.content).toMatch(/Round 1 already passed/);
+  });
+
+  // Hard benchmark of 1 January 2027: a stage per reply, and "next" between them, took up to 1,060 of a run's 2,700 seconds.
+  it('takes several stages in one call, each held to the same rules, and keeps those before a refused one', async () => {
+    noteRunCommand(SESSION, 'npm test', 0, Date.now());
+    const stages = STAGES.map((stage) => ({ stage, summary: summary(stage), findings: 0, ...(stage === 'Revalidate' ? { acceptance: 'pass', open: 0 } : {}) }));
+    const whole = await call({ do: 'record', stages });
+    expect(whole.isError).toBeFalsy();
+    expect(whole.content).toMatch(/Recorded Investigate.*Recorded Revalidate/s);
+    expect(whole.content).toMatch(/Round 1 is complete/);
+    expect((await loadJournal(SESSION)).rounds[0]!.decision).toBe('complete');
+
+    const part = await call({ do: 'record', stages: [{ stage: 'Investigate', summary: summary('Investigate') }, { stage: 'Design', summary: 'looks good' }, { stage: 'Implement', summary: summary('Implement') }] });
+    expect(part.isError).toBe(true);
+    expect(part.content).toMatch(/Recorded Investigate in round 2/);
+    expect(part.content).toMatch(/Design summary names no evidence/);
+    expect((await loadJournal(SESSION)).rounds[1]!.entries.map((entry) => entry.stage)).toEqual(['Investigate']);
+  });
+
+  it('never closes one round and opens the next in the same call', async () => {
+    noteRunCommand(SESSION, 'npm test', 0, Date.now());
+    const round = STAGES.map((stage) => ({ stage, summary: summary(stage), findings: 0, ...(stage === 'Revalidate' ? { acceptance: 'pass', open: 0 } : {}) }));
+    const out = await call({ do: 'record', stages: [...round, round[0]] });
+    expect((await loadJournal(SESSION)).rounds).toHaveLength(1);
+    expect(out.content).toMatch(/after Revalidate/);
+  });
+
+  it('says once that the stages may go together', async () => {
+    expect((await call({ do: 'next' })).content).toMatch(/"stages"/);
   });
 
   it('decide through the tool refuses before a Revalidate', async () => {

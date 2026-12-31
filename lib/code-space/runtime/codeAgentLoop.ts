@@ -775,7 +775,7 @@ export class CodeAgentLoop {
     });
     if (opened && !this.helperJournalTold) {
       this.helperJournalTold = true;
-      this.messages.push({ role: 'user', harness: 'note', content: 'Round 1 of your loop journal is already open. Call loop_journal with do "next", record each stage with evidence, and decide only after Revalidate. This helper cannot finish until the journal records a complete round.' });
+      this.messages.push({ role: 'user', harness: 'note', content: 'Round 1 of your loop journal is already open. Do the work, then record its stages in order with loop_journal, several in one call, each with its evidence; Revalidate comes last and decides the round. This helper cannot finish until the journal records a complete round.' });
     }
   }
 
@@ -1548,7 +1548,8 @@ export class CodeAgentLoop {
     // The history keeps the model's own reply word for word, and what the harness has to say about it follows as one user
     // message. Re-bench sysC6: a note written as the model's turn ("[Reply 4 to services/score.js: 2,610 characters
     // added.]") was copied by the model as its next reply, 32 times, and each copy was added to the file.
-    this.messages.push({ role: 'assistant', content: turn.text.trim() ? turn.text : LONG_WRITE_END });
+    // An empty reply leaves no turn of the model's: kept as the end line, it read as the model saying the file was finished.
+    if (turn.text.trim()) this.messages.push({ role: 'assistant', content: turn.text });
     const notes: string[] = [];
     await this.absorbLongWritePart(turn, ctx, notes);
     this.messages.push({ role: 'user', harness: 'note', content: notes.join('\n\n') || 'Your tools are back.' });
@@ -1560,10 +1561,12 @@ export class CodeAgentLoop {
     const cut = turn.stopReason === 'max_tokens';
     let text = turn.text.replace(/\r\n/g, '\n');
     // The end line closes this file; with more files to follow, what comes after it starts the next.
-    const endAt = longWriteEnd(text);
+    // With more files to follow and text in this one, a reply that opens with the end line ends this file before it starts the next:
+    // read as one file, a test went into the module it tests (hard benchmark plain-3).
+    const before = write.draft ?? (write.path ? (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '') : '');
+    const endAt = write.queue?.length && before.trim() && text.trimStart().split('\n', 1)[0]!.trim() === LONG_WRITE_END ? text.indexOf(LONG_WRITE_END) : longWriteEnd(text);
     // A reply that is only the closing tags of a call says the model takes the write to be over (proof-11 sent eight in a row).
     const spoken = longWriteText(text);
-    const before = write.path ? (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '') : '';
     const closedOnly = !cut && endAt === -1 && Boolean(before) && Boolean(spoken.trim()) && !withoutStrayClosers(spoken, before).trim();
     const finished = endAt !== -1 || closedOnly;
     const remainder = endAt !== -1 ? withoutLeadingClosers(text.slice(endAt + LONG_WRITE_END.length).replace(/^[^\S\n]*\n/, '').replace(/^(?:[^\S\n]*\n)+/, '')) : '';
@@ -1571,7 +1574,7 @@ export class CodeAgentLoop {
     if (closedOnly) text = '';
     const rewriting = Boolean(write.replace);
     const holding = write.replace === 'if-again' ? (ctx.ledger.get(write.path)?.afterContent ?? '') : '';
-    const started = write.path && !rewriting ? (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '') : '';
+    const started = write.draft ?? (write.path && !rewriting ? (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '') : '');
     // Later in a write, or when thinking used the whole reply, a short unmarked reply is the model talking while it has no
     // tools: taken as file text it went into the source, 13 times in one file (re-bench cmp2). Two in a row and the model
     // gets its tools back to read what the file holds.
@@ -1583,16 +1586,21 @@ export class CodeAgentLoop {
       const file = fileBelowTalk(write.path, started, text);
       if (file !== undefined) [text, talk] = [file, false];
     }
-    const remark = !marked && ((!finished && short) || talk);
+    const empty = !finished && !cut && !spoken.trim();
+    const remark = empty || (!marked && ((!finished && short) || talk));
     if (!carried && write.path && remark) {
       write.remarks = (write.remarks ?? 0) + 1;
       if (write.remarks < 2) {
-        notes.push(`Nothing was added: that reply had neither the ${LONG_WRITE_START} line nor the ${LONG_WRITE_END} line, and reads as a remark. ${longWriteStartNote(write.path, write.queue?.map((file) => file.path), write.replace, started || holding)}`);
+        notes.push(`${empty ? 'That reply was empty, so nothing was added.' : `Nothing was added: that reply had neither the ${LONG_WRITE_START} line nor the ${LONG_WRITE_END} line, and reads as a remark.`} ${longWriteStartNote(write.path, write.queue?.map((file) => file.path), write.replace, started || holding)}`);
         return;
       }
       ctx.longWrite = undefined;
       ctx.stoppedWrite = { ...write, replies: 0, remarks: 0 };
       (ctx.unfinishedFiles ??= new Set()).add(write.path);
+      if (write.draft !== undefined) {
+        notes.push(`${keepDraft(ctx, write)}${write.queue?.length ? ` Not written yet: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`);
+        return;
+      }
       const holds = ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '';
       notes.push(`${write.path} holds ${holds.length.toLocaleString('en-AU')} characters and was never marked finished. Your tools are back: ${plainWriteFailed(ctx, write.path, holds)}${write.queue?.length ? ` Not written yet: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`);
       return;
@@ -1611,6 +1619,8 @@ export class CodeAgentLoop {
     text = write.path ? longWriteText(text) : text.split('\n').filter((line) => line.trim() !== LONG_WRITE_START).join('\n');
     // The path comes first when the harness did not know the file (a cut-off with no file open): its first line names it.
     let replace = rewriting;
+    // Whether what comes takes the place of text that is there now.
+    let overText = rewriting;
     let finishedHere = finished;
     if (!write.path) {
       const body = text.replace(/^\s*```[\w.-]*\n/, '').replace(/^\s*\n/, '');
@@ -1674,28 +1684,42 @@ export class CodeAgentLoop {
       const existing = ctx.ledger.get(named)?.afterContent ?? (await readFile(nodePath.join(ctx.root, named), 'utf8').catch(() => ''));
       const firstOf = (value: string) => value.split('\n').find((line) => line.trim())?.trim() ?? '';
       replace = !existing.trim() || firstOf(existing) === firstOf(text);
+      overText = replace && Boolean(existing.trim());
       if (!replace && existing && !existing.endsWith('\n')) text = `\n${text}`;
     }
     // A file this run wrote and ended: more of it goes after what is there, unless what came is the file again.
     if (holding && text.trim() && !isFileAgain(holding, text)) {
       replace = false;
+      overText = false;
       if (!holding.endsWith('\n')) text = `\n${text}`;
     }
     // A model that wraps the file in a code fence despite being asked not to: the fence is not part of the file.
     if (write.replies === 1 || rewriting) text = text.replace(/^\s*```[\w.-]*\n/, '');
     if (!started && !(holding && !replace)) text = withoutLeadingClosers(text);
     if (finishedHere) text = withoutTrailingClosers(text).replace(/\n```\s*$/, '\n');
-    text = withoutStrayClosers(text, ctx.ledger.get(write.path)?.afterContent ?? '');
+    text = withoutStrayClosers(text, before);
     // A reply cut mid-line keeps its complete lines; the next reply starts the cut line again.
     if (cut && !finishedHere) text = text.slice(0, text.lastIndexOf('\n') + 1);
     if (finishedHere && text && !text.endsWith('\n')) text += '\n';
     let failure = '';
-    if (text) {
+    // A rewrite is gathered and written once it is ended. Its first part used to take the file's place at once: a run stopped in the
+    // middle left 290 lines where 1,075 had been, and nothing loaded (hard benchmark spec-2).
+    if (write.draft !== undefined || (replace && overText && !finishedHere && text)) {
+      const again = write.draft !== undefined && write.replies === 1 && isFileAgain(write.draft, text);
+      const whole = (again ? '' : (write.draft ?? '')) + text;
+      delete write.replace;
+      write.draft = whole;
+      if (finishedHere && whole) {
+        const result = await this.executor.execute({ id: `long-write:${ctx.runId}:${write.path}:${write.replies}`, name: 'create_files', input: { files: [{ path: write.path, content: whole, reason: write.reason }] } }, ctx);
+        if (result.isError) failure = result.content;
+        else delete write.draft;
+      }
+    } else if (text) {
       const result = await this.executor.execute({ id: `long-write:${ctx.runId}:${write.path}:${write.replies}`, name: 'create_files', input: { files: [{ path: write.path, content: text, reason: write.reason, append: !replace }] } }, ctx);
       if (result.isError) failure = result.content;
       else delete write.replace;
     }
-    const holds = (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '');
+    const holds = write.draft ?? (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '');
     const lines = holds ? holds.split('\n').length - (holds.endsWith('\n') ? 1 : 0) : 0;
     // Progress decides how long a file may take: replies that add no line in a row mean it has stalled.
     write.quiet = lines > (write.lines ?? 0) ? 0 : (write.quiet ?? 0) + 1;
@@ -1709,7 +1733,7 @@ export class CodeAgentLoop {
       // The next file listed in the same create_files call follows, in this reply or the next.
       const [next, ...rest] = write.queue;
       ctx.longWrite = { ...next!, replies: 0, ...(rest.length ? { queue: rest } : {}) };
-      const written = `${write.path} is written: ${holds.length.toLocaleString('en-AU')} characters, ${lines} lines.${broken}`;
+      const written = `${write.path} ${text ? 'is written' : 'is as it was, since no new text came for it'}: ${holds.length.toLocaleString('en-AU')} characters, ${lines} lines.${broken}`;
       // A model that names the next file before its content: the line is the path, not content.
       const named = remainder.split('\n', 1)[0]!.trim().replace(/^[#`'"*\s]+|[`'"*:\s]+$/g, '');
       const body = named === next!.path ? remainder.slice(remainder.indexOf('\n') + 1) : remainder;
@@ -1718,7 +1742,7 @@ export class CodeAgentLoop {
         await this.absorbLongWritePart({ ...turn, text: body }, ctx, notes, true);
         return;
       }
-      const nextHolds = ctx.ledger.get(next!.path)?.afterContent ?? ctx.proposedLedger.get(next!.path)?.afterContent ?? '';
+      const nextHolds = next!.draft ?? ctx.ledger.get(next!.path)?.afterContent ?? ctx.proposedLedger.get(next!.path)?.afterContent ?? '';
       notes.push(`${written} Now ${longWriteStartNote(next!.path, rest.map((file) => file.path), next!.replace, nextHolds)}`);
       return;
     }
@@ -1729,11 +1753,13 @@ export class CodeAgentLoop {
       const leftOut = finishedHere && remainder.trim().length > 200 ? ` The ${remainder.trim().length.toLocaleString('en-AU')} characters after the end line went into no file: if they are another file, write it with its own create_files call.` : '';
       notes.push(
         failure
-          ? `Writing ${write.path} stopped: the last part could not be added (${failure.slice(0, 300)}). Your tools are back.${write.queue?.length ? ` Not written yet: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`
+          ? `Writing ${write.path} stopped: the last part could not be added (${failure.slice(0, 300)}). ${write.draft !== undefined ? keepDraft(ctx, write) : 'Your tools are back.'}${write.queue?.length ? ` Not written yet: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`
           : finishedHere && (!holds || write.replace)
             ? `Nothing was added to ${write.path}. Your tools are back.`
             : finishedHere
             ? `${write.path} is written: ${holds.length.toLocaleString('en-AU')} characters, ${lines} lines, over ${write.replies} replies. Your tools are back.${leftOut}${broken}${write.replies > 1 && isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`
+            : write.draft !== undefined
+            ? `${write.quiet} replies in a row added nothing. ${keepDraft(ctx, write)}`
             : `${write.path} has had ${write.quiet} replies in a row that added nothing, without ${LONG_WRITE_END}, so writing it stopped at ${lines} lines. Your tools are back: ${plainWriteFailed(ctx, write.path, holds)}${isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`,
       );
       return;
@@ -1743,7 +1769,7 @@ export class CodeAgentLoop {
     const outline = isMarkdownPath(write.path) ? outlineNote(holds) : '';
     const repeated = this.fileRepeated ? 'That reply was stopped because it repeated the same lines; the first copy was kept. ' : '';
     this.fileRepeated = false;
-    notes.push(`${cut ? 'That reply reached the length limit; its complete lines were kept. ' : ''}${repeated}${write.path} now has ${lines} lines and ends with:\n${tail || '(nothing yet)'}\n\n${outline ? `${outline}\n\n` : ''}Continue it from exactly there, in plain text: do not repeat what is written, and add no commentary. If the file is already complete, reply with only the line ${LONG_WRITE_END}. End the reply that finishes the file with the line ${LONG_WRITE_END}.${write.queue?.length ? ` Still to follow after it: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`);
+    notes.push(`${cut ? 'That reply reached the length limit; its complete lines were kept. ' : ''}${repeated}${write.draft !== undefined ? `The new text of ${write.path} so far (it takes the place of the old when you end it)` : write.path} now has ${lines} lines and ends with:\n${tail || '(nothing yet)'}\n\n${outline ? `${outline}\n\n` : ''}Continue it from exactly there, in plain text: do not repeat what is written, and add no commentary. If the file is already complete, reply with only the line ${LONG_WRITE_END}. End the reply that finishes the file with the line ${LONG_WRITE_END}.${write.queue?.length ? ` Still to follow after it: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`);
   }
 
   /** The last reply was stopped for talking past LONG_TALK_CHARS, and how many were in a row. */
@@ -2738,6 +2764,13 @@ function deadlineCreateFilesSpec(spec: ToolSpec): ToolSpec {
  * A file whose text did not come as plain replies: the next call for it carries the text itself. Told to list it without its text once
  * more, a model did so seven times over seven minutes, each time leaving the file as it was (31 Dec 2026).
  */
+/** Keeps a rewrite that stopped before its end, and says where it is: the file itself still holds its old text. */
+function keepDraft(ctx: CodeAgentContext, write: NonNullable<CodeAgentContext['longWrite']>): string {
+  const draft = write.draft ?? '';
+  (ctx.writeDrafts ??= new Map()).set(write.path, draft);
+  return `${write.path} still holds its old text: its rewrite (${draft.length.toLocaleString('en-AU')} characters so far) was never marked finished, so it is kept aside. Your tools are back: to go on with it, call create_files with that path and no content; to change only a part of the old text, use edit_file.`;
+}
+
 function plainWriteFailed(ctx: CodeAgentContext, filePath: string, holds: string): string {
   (ctx.textInCall ??= new Map()).set(filePath, 0);
   return holds

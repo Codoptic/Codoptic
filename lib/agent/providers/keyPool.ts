@@ -61,7 +61,7 @@ const INVALID_MS = 30 * 60_000;
  * found" while a model's deployment is down (measured 22 Dec 2026: Ultra 404 on every key in the morning, 200 on
  * every key an hour later), so a long block would outlast the outage.
  */
-const MODEL_BLOCK_MS = 5 * 60_000;
+export const MODEL_BLOCK_MS = 5 * 60_000;
 const INVALID_CAP_MS = 24 * 60 * 60_000;
 /** A stored rejection is forgotten this long after its wait ended without the key being rejected again. */
 const HEALTH_RETENTION_MS = 7 * 24 * 60 * 60_000;

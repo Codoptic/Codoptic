@@ -22,7 +22,7 @@ import {
 } from './openaiCompat';
 import { makeRetryError } from './retry';
 import { failureNeedsAnotherKey, type RetryBudget } from './requestBudget';
-import { getKeyPool, isRotatableFailure, KeyPool, retryAfterOf, withKeyRotation, type KeyLease, type PoolId } from './keyPool';
+import { getKeyPool, isRotatableFailure, KeyPool, MODEL_BLOCK_MS, MODEL_UNAVAILABLE, retryAfterOf, withKeyRotation, type KeyLease, type PoolId } from './keyPool';
 import { readSseData } from './sse';
 
 /** Base addresses that sent a clean close with no end mark on two tries in a row, or on any try after that: they send no end mark. */
@@ -200,9 +200,9 @@ export abstract class OpenAICompatibleProvider implements Provider {
     if (lastRung) {
       // Nothing follows the last model, and a gateway also answers 404 while it has no upstream for a moment. The usual five
       // minutes of skipping refused every later turn without a call (31 Dec 2026: one 404 ended a whole deck run).
-      if (typeof err === 'object' && err !== null && (err as { status?: number }).status === 404) {
-        (err as { modelBlockMs?: number }).modelBlockMs = LAST_RUNG_BLOCK_MS;
-      }
+      // It says so in other words too, with a 503 or inside the stream: "No eligible upstream" (hard benchmark of 1 January 2027).
+      const e = typeof err === 'object' && err !== null ? (err as { status?: number; message?: string; modelBlockMs?: number }) : undefined;
+      if (e && (e.status === 404 || MODEL_UNAVAILABLE.test(e.message ?? ''))) e.modelBlockMs = Math.min(Math.max(retryAfterOf(err) ?? 0, LAST_RUNG_BLOCK_MS), MODEL_BLOCK_MS);
       return err;
     }
     if (!isRungFailure(err)) {

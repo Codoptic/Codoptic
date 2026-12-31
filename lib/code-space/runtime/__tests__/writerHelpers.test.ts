@@ -441,6 +441,26 @@ describe('a build whose files are named one at a time (re-bench sysC12)', () => 
     expect(ctx.longWrite).toBeUndefined();
   });
 
+  // Hard benchmark of 1 January 2027: one module and its three tests counted as a build of four, so the module went to a writer that read
+  // everything again while the main agent, which had just read it all, waited.
+  it('keeps one module and its tests with the main agent, and still hands out many tests or many modules', async () => {
+    const run = async (first: string[], planned: string[]) => {
+      const ctx = makeParent();
+      const owned: string[] = [];
+      ctx.spawnSubagent = async (request) => {
+        owned.push(request.ownedFiles![0]!);
+        await writeFile(path.join(tmpDir, request.ownedFiles![0]!), '// ok\n', 'utf8');
+        return { role: 'implementer', summary: 'done', success: true, toolCalls: 1 };
+      };
+      ctx.planBuildList = async () => planned.map((file) => ({ path: file, reason: 'x', uses: [] }));
+      await new ToolExecutor().execute({ id: 'cf', name: 'create_files', input: { files: first.map((file) => ({ path: file, reason: 'x' })) } }, ctx);
+      return { owned: owned.sort(), writing: ctx.longWrite?.path, queued: ctx.longWrite?.queue?.map((file) => file.path) ?? [] };
+    };
+    expect(await run(['guards.ts'], ['guards.test.ts', 'gate.test.ts', 'fingers.test.ts'])).toEqual({ owned: [], writing: 'guards.ts', queued: ['guards.test.ts', 'gate.test.ts', 'fingers.test.ts'] });
+    expect((await run(['one.test.ts', 'two.test.ts', 'three.test.ts'], [])).owned).toHaveLength(3);
+    expect((await run(['a.ts', 'b.ts', 'c.ts'], ['a.test.ts'])).owned).toHaveLength(4);
+  });
+
   it('leaves a single small job to the main agent when the list adds nothing', async () => {
     const ctx = makeParent();
     ctx.spawnSubagent = async () => { throw new Error('no writer expected'); };

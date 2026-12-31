@@ -11,6 +11,27 @@ const refuse = (content: string): ToolExecutionResult => ({ content, isError: tr
 const numberOf = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
 
 /**
+ * Several stages in one call, in order, each held to the rules of a call of its own. The first one refused ends it, with those before it
+ * kept, and so does Revalidate: what it decides has to be read before a new round begins.
+ */
+async function recordSeveral(call: ToolCall, stages: unknown[], ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  const said: string[] = [];
+  for (const [index, item] of stages.entries()) {
+    const one = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
+    const result = await loopJournalTool({ ...call, input: { ...one, stages: undefined, do: 'record' } }, ctx);
+    if (result.isError) return { ...result, content: [...said, result.content].join('\n') };
+    const more = index < stages.length - 1;
+    // What to do next is said once, after the last one.
+    said.push(more && str(one.stage) !== 'Revalidate' ? (result.content.split(' Evidence attached')[0] ?? result.content) : result.content);
+    if (more && str(one.stage) === 'Revalidate') {
+      said.push('The stages sent after Revalidate were not recorded: read what it decided first.');
+      break;
+    }
+  }
+  return { content: said.join('\n') };
+}
+
+/**
  * `loop_journal`: the stage record of long work. The order and the evidence rules are enforced here, not in the model's
  * wording: a stage out of turn, an empty summary, or a result with no command behind it is refused.
  */
@@ -35,6 +56,7 @@ export async function loopJournalTool(call: ToolCall, ctx: CodeAgentContext): Pr
     const lines = ['| Round | Stage | Result | Evidence |', '| --- | --- | --- | --- |', ...rows.map((row) => `| ${row.round} | ${row.stage} | ${row.result} | ${row.evidence || '-'} |`)];
     return { content: lines.join('\n') };
   }
+  if (action === 'record' && Array.isArray(input.stages) && input.stages.length) return recordSeveral(call, input.stages, ctx);
   if (action === 'record') {
     const outcome = await changeJournal(sessionId, async (journal: Journal) => {
       const result = recordEntry(

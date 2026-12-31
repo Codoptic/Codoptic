@@ -78,7 +78,8 @@ describe('a provider outage during an ordinary run', () => {
     expect(told).toHaveBeenCalledTimes(1);
   }, 60_000);
 
-  it('asks again within five minutes while the model is missing, and keeps the longer waits for a gateway that is down', async () => {
+  // Hard benchmark of 1 January 2027: waits of 5 minutes, while another run on the same gateway got its answers seconds after they began.
+  it('asks again within a minute while the model is missing, and keeps the longer waits for a gateway that is down', async () => {
     const waits = async (error: Error): Promise<number[]> => {
       const seen: number[] = [];
       let calls = 0;
@@ -92,8 +93,23 @@ describe('a provider outage during an ordinary run', () => {
       return seen;
     };
     const missing = Object.assign(new Error('No key can call the model'), { code: 'model_not_entitled', status: 404 });
-    expect(await waits(missing)).toEqual([1, 2, 5, 5, 5, 5, 5]);
+    expect(await waits(missing)).toEqual([1 / 3, 2 / 3, 1, 1, 1, 1, 1]);
     expect(await waits(outage())).toEqual([1, 2, 5, 10, 15, 30, 30]);
+  });
+
+  it('waits five minutes again once a model has been missing for half an hour', async () => {
+    const seen: number[] = [];
+    let calls = 0;
+    const missing = Object.assign(new Error('No key can call the model'), { code: 'model_not_entitled', status: 404 });
+    const work = async (): Promise<string> => {
+      calls += 1;
+      if (calls <= 34) throw missing;
+      return 'done';
+    };
+    const ctx = { runId: 'r', emit: async () => undefined, emitRuntime: async (_: string, payload: { waitMs: number }) => void seen.push(payload.waitMs) };
+    await throughOutages(work, work, () => 'stopped', ctx as never, { waitUnitMs: 1, onlyOutages: true, longAfterMin: Number.POSITIVE_INFINITY });
+    expect(seen.slice(2, 31).every((wait) => wait === 1)).toBe(true);
+    expect(seen.slice(31)).toEqual([5, 5, 5]);
   });
 
   it('cuts a long reason at a whole word', () => {

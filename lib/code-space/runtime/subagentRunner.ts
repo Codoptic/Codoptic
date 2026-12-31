@@ -914,7 +914,7 @@ export class SubagentRunner implements HelperControls {
    */
   tellMain(id: string, input: { kind: string; text: string; files?: string[] }): HelperActionResult {
     const record = this.tracked.get(id);
-    if (!record) return { ok: false, text: 'Only a background helper can tell the main agent something: this one is working in the foreground, so the main agent reads its summary when it returns.' };
+    if (!record) return this.noteForReport(id, input);
     if (record.state !== 'running') return { ok: false, text: `The main agent has already been given ${id}'s result; ${id} has ended, so the note was not sent.` };
     const kind = input.kind as HelperNoteKind;
     if (kind !== 'question' && kind !== 'blocker' && kind !== 'finding') return { ok: false, text: 'The kind must be question, blocker or finding.' };
@@ -928,6 +928,29 @@ export class SubagentRunner implements HelperControls {
     if (kind === 'question') return { ok: true, text: 'Sent to the main agent. Carry on with the most likely answer and say it as your assumption in your summary; an answer sent to you arrives as a message at your next step.' };
     if (kind === 'blocker') return { ok: true, text: 'Sent to the main agent. Carry on with whatever does not depend on it.' };
     return { ok: true, text: 'Sent to the main agent, which reads it at its next step. Carry on.' };
+  }
+
+  /** Notes of helpers the main agent is waiting for, by helper: they go with the helper's report. */
+  private readonly reportNotes = new Map<string, string[]>();
+
+  /**
+   * A helper working in the foreground: the main agent is waiting for it and can read nothing until it returns. Refused, a writer's
+   * two warnings about a fault in another file were lost (hard benchmark plain-2), so they are kept for its report.
+   */
+  private noteForReport(id: string, input: { kind: string; text: string; files?: string[] }): HelperActionResult {
+    const text = input.text.trim().slice(0, NOTE_MAX_CHARS);
+    if (!text) return { ok: false, text: 'The note is empty, so nothing was kept.' };
+    const files = (input.files ?? []).filter((file) => typeof file === 'string' && file.trim()).slice(0, 20);
+    this.reportNotes.set(id, [...(this.reportNotes.get(id) ?? []), `- ${text}${files.length ? ` (${files.join(', ')})` : ''}`].slice(-20));
+    return { ok: true, text: 'Kept for the main agent, which is waiting for you and reads it with your report. Carry on with whatever does not depend on an answer.' };
+  }
+
+  /** The report with the notes the helper left on the way. */
+  private withNotes(id: string, result: SubagentResult): SubagentResult {
+    const notes = this.reportNotes.get(id);
+    if (!notes) return result;
+    this.reportNotes.delete(id);
+    return { ...result, summary: `${result.summary}\n\nWhat it reported while working:\n${notes.join('\n')}` };
   }
 
   /** A message the main agent sent this helper, read at its next turn. */
@@ -1550,7 +1573,7 @@ export class SubagentRunner implements HelperControls {
         } finally {
           clearInterval(watch);
         }
-        if (outcome) return outcome;
+        if (outcome) return this.withNotes(helper.id, outcome);
         // Silent once: ended, and tried again from its last save on another route. Silent again: it is stopped (runHelper reports it).
         silences += 1;
         helper.model = this.otherRouteFor(helper);

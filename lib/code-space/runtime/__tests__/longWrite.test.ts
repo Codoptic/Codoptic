@@ -78,7 +78,7 @@ describe('a file written with create_files more: true', () => {
     expect(ctx.ledger.get('SPEC.md')?.afterContent).toContain('The cap is 3000.');
   });
 
-  it('keeps a file as it is until the first new text of a rewrite arrives (re-bench cmp1: 57,000 characters wiped by one call)', async () => {
+  it('keeps a file as it is until a rewrite of it is ended (re-bench cmp1: 57,000 characters wiped by one call)', async () => {
     const onDisk: string[] = [];
     const replies: AssistantTurn[] = [
       // The project had this file before the run.
@@ -105,8 +105,8 @@ describe('a file written with create_files more: true', () => {
 
     // Before the reply to the rewrite call, and after the remark, the file is untouched.
     expect(onDisk.slice(2, 4)).toEqual(['const a = 1;\n', 'const a = 1;\n']);
-    // The first text replaces it; the next is added.
-    expect(onDisk.slice(4, 6)).toEqual(['const b = 2;\n', 'const b = 2;\nconst c = 3;\n']);
+    // The new text takes its place once it is ended, not with its first part.
+    expect(onDisk.slice(4, 6)).toEqual(['const a = 1;\n', 'const b = 2;\nconst c = 3;\n']);
     // An empty string for a file that has text is the same request, not a request to empty it.
     expect(onDisk[6]).toBe('const b = 2;\nconst c = 3;\n');
     expect(await readFile(path.join(tmpDir, 'a.js'), 'utf8')).toBe('const d = 4;\n');
@@ -480,6 +480,122 @@ describe('a file written with create_files more: true', () => {
     expect(requests[2]!.last).toMatch(/lib\/b\.js now has 1 lines.*Still to follow after it: c\.js\./s);
     expect(requests[3]!.tools).toContain('create_files');
     expect(ctx.longWrite).toBeUndefined();
+  });
+
+  // Hard benchmark of 1 January 2027 (plain-3): the model ended the module and began its test, and the test's code was added to the module.
+  it('ends the file that is there and starts the next when a reply opens with the end line', async () => {
+    const module = "import { a } from './a';\n\nexport const LIMIT = 10;\n";
+    const test = "import { it } from 'vitest';\nit('works', () => {});\n";
+    const asked: string[] = [];
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'g.ts', reason: 'g' }] } }] }),
+      turn({ stopReason: 'end_turn', text: `${LONG_WRITE_START}\n${module}${LONG_WRITE_END}\n` }),
+      turn({ toolCalls: [{ id: 'c2', name: 'create_files', input: { files: [{ path: 'g.ts', reason: 'Rebuild g.ts' }, { path: 'g.test.ts', reason: 'Tests' }] } }] }),
+      turn({ stopReason: 'end_turn', text: '' }),
+      turn({ stopReason: 'end_turn', text: `${LONG_WRITE_END}\n${LONG_WRITE_START}\n${test}${LONG_WRITE_END}` }),
+      turn({ toolCalls: [{ id: 'c3', name: 'attempt_completion', input: { summary: 'Wrote both.' } }] }),
+    ];
+    const threads: string[] = [];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      const messages = args[1] as Array<{ role: string; content: string }>;
+      asked.push(messages.at(-1)?.content ?? '');
+      threads.push(messages.map((message) => `${message.role}:${message.content}`).join('\n---\n'));
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write g.ts');
+    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+
+    expect(await readFile(path.join(tmpDir, 'g.ts'), 'utf8')).toBe(module);
+    expect(await readFile(path.join(tmpDir, 'g.test.ts'), 'utf8')).toBe(test);
+    // An empty reply is told as one: not kept as the model saying the file is finished, and not followed by "continue from there".
+    expect(threads[4]).not.toContain(`assistant:${LONG_WRITE_END}`);
+    expect(asked[4]).toMatch(/That reply was empty/);
+    expect(asked[4]).toContain('To write g.ts anew instead, send the whole file from its first line');
+    // And a file that got no new text is not reported as written.
+    expect(asked[5]).toMatch(/g\.ts is as it was/);
+    expect(asked[5]).not.toMatch(/g\.ts is written/);
+  });
+
+  // Hard benchmark of 1 January 2027 (spec-2): the time ran out after the first part of a rewrite, and 290 lines stood where 1,075 had been.
+  it('keeps the old file whole until its rewrite is ended, however the rewrite was begun', async () => {
+    const old = 'const a = 1;\nconst b = 2;\n';
+    for (const begin of [
+      [turn({ toolCalls: [{ id: 'c2', name: 'create_files', input: { files: [{ path: 'a.js', reason: 'new' }] } }] }), turn({ stopReason: 'max_tokens', text: `${LONG_WRITE_START}\nconst x = 1;\n` })],
+      [turn({ toolCalls: [{ id: 'c2', name: 'create_files', input: { files: [{ path: 'a.js', content: 'const x = 1;', reason: 'new', more: true }] } }] })],
+    ]) {
+      await writeFile(path.join(tmpDir, 'a.js'), old);
+      const onDisk: string[] = [];
+      const told: string[] = [];
+      const replies = [
+        turn({ toolCalls: [{ id: 'c1', name: 'read_file', input: { path: 'a.js' } }] }),
+        ...begin,
+        turn({ stopReason: 'max_tokens', text: 'const y = 2;\nconst' }),
+        turn({ stopReason: 'end_turn', text: `const z = 3;\n${LONG_WRITE_END}\n` }),
+        turn({ toolCalls: [{ id: 'c4', name: 'attempt_completion', input: { summary: 'Rewrote a.js.' } }] }),
+      ];
+      const steps = replies.length;
+      vi.mocked(chatTurnWithTools).mockReset().mockImplementation(async (...args: unknown[]) => {
+        onDisk.push(await readFile(path.join(tmpDir, 'a.js'), 'utf8'));
+        told.push(JSON.stringify((args[1] as unknown[]).at(-1)));
+        return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+      });
+      const loop = new CodeAgentLoop();
+      loop.seed('System contract.', 'Task: rewrite a.js');
+      await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+      expect(onDisk.slice(0, steps - 1)).toEqual(Array(steps - 1).fill(old));
+      expect(await readFile(path.join(tmpDir, 'a.js'), 'utf8')).toBe('const x = 1;\nconst y = 2;\nconst z = 3;\n');
+      expect(told[steps - 2]).toMatch(/The new text of a\.js so far \(it takes the place of the old when you end it\) now has 2 lines/);
+      expect(told[steps - 1]).toMatch(/a\.js is written: 39 characters, 3 lines/);
+    }
+  });
+
+  it('keeps a rewrite that stopped aside, says so, and goes on with it when asked', async () => {
+    const old = 'const a = 1;\n';
+    await writeFile(path.join(tmpDir, 'a.js'), old);
+    const onDisk: string[] = [];
+    const told: string[] = [];
+    const ask = (id: string) => turn({ toolCalls: [{ id, name: 'create_files', input: { files: [{ path: 'a.js', reason: 'new' }] } }] });
+    const replies = [
+      turn({ toolCalls: [{ id: 'c1', name: 'read_file', input: { path: 'a.js' } }] }),
+      ask('c2'),
+      turn({ stopReason: 'max_tokens', text: `${LONG_WRITE_START}\nconst x = 1;\n` }),
+      turn({ stopReason: 'end_turn', text: '' }),
+      turn({ stopReason: 'end_turn', text: '' }),
+      ask('c3'),
+      turn({ stopReason: 'end_turn', text: `${LONG_WRITE_START}\nconst y = 2;\n${LONG_WRITE_END}` }),
+      turn({ toolCalls: [{ id: 'c4', name: 'attempt_completion', input: { summary: 'x' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      onDisk.push(await readFile(path.join(tmpDir, 'a.js'), 'utf8'));
+      told.push(JSON.stringify((args[1] as unknown[]).at(-1)));
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: rewrite a.js');
+    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+    expect(onDisk.slice(0, 7)).toEqual(Array(7).fill(old));
+    expect(told[5]).toMatch(/a\.js still holds its old text: its rewrite \(13 characters so far\) was never marked finished/);
+    expect(told[6]).toMatch(/a\.js already has 1 lines, and what you send now goes after them/);
+    expect(await readFile(path.join(tmpDir, 'a.js'), 'utf8')).toBe('const x = 1;\nconst y = 2;\n');
+  });
+
+  it('gives the tools back after two empty replies', async () => {
+    const tools: number[] = [];
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'g.ts', reason: 'g' }] } }] }),
+      turn({ stopReason: 'end_turn', text: '' }),
+      turn({ stopReason: 'end_turn', text: '\n' }),
+      turn({ toolCalls: [{ id: 'c3', name: 'attempt_completion', input: { summary: 'x' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      tools.push((args[2] as ToolSpec[]).length);
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write g.ts');
+    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+    expect(tools.slice(1, 4).map((count) => count > 0)).toEqual([false, false, true]);
   });
 
   it('asks for no thinking on the replies that continue a file, and only those (sys18: 4,456 tokens, 114 characters)', async () => {

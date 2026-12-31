@@ -575,7 +575,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   },
   {
     name: 'loop_journal',
-    description: 'Keep a loop journal: the stage record of long work that spans rounds: Investigate, Design, Implement, Execute, Test, Evaluate, Audit, Repair, Refine, Revalidate, in that order, each round. Use it for work that will take many turns or days, not for a short task. do: "next" says the stage due; "record" adds one (stage, summary with evidence, findings for Evaluate and Audit, acceptance "pass" or "fail" plus open for Revalidate, optional signature); "decide" ends the round after Revalidate; "show" prints the rounds. A command you run is attached with its exit status by Codoptic, so a test result needs a command run in this conversation.',
+    description: 'Keep a loop journal: the stage record of long work that spans rounds: Investigate, Design, Implement, Execute, Test, Evaluate, Audit, Repair, Refine, Revalidate, in that order, each round. Use it for work that will take many turns or days, not for a short task. do: "next" says the stage due; "record" adds one, or several at once with stages (stage, summary with evidence, findings for Evaluate and Audit, acceptance "pass" or "fail" plus open for Revalidate, optional signature); "decide" ends the round after Revalidate; "show" prints the rounds. A command you run is attached with its exit status by Codoptic, so a test result needs a command run in this conversation.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -586,6 +586,15 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
         acceptance: { type: 'string', enum: ['pass', 'fail'], description: 'Revalidate: whether every acceptance check passed on a fresh run.' },
         open: { type: 'number', description: 'Revalidate: findings still open (0 if none).' },
         signature: { type: 'string', description: 'Revalidate, on a fail: a short name for the failure, such as the failing test names.' },
+        stages: {
+          type: 'array',
+          description: 'record: several stages in one call, in order, each with the fields above. Use this for every stage whose work is done.',
+          items: {
+            type: 'object',
+            properties: { stage: { type: 'string' }, summary: { type: 'string' }, findings: { type: 'number' }, acceptance: { type: 'string', enum: ['pass', 'fail'] }, open: { type: 'number' }, signature: { type: 'string' } },
+            required: ['stage', 'summary'],
+          },
+        },
       },
       required: ['do'],
     },
