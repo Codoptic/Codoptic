@@ -10,6 +10,9 @@ import type { Theme } from './themes';
 
 export const POSTER_FLOOR_PT = 14;
 
+/** The paper of a flyer that names none: A4 upright, as the checks assume. */
+export const FLYER_PAPER: PosterFormat = { size: 'A4', orientation: 'portrait' };
+
 export interface PosterFit {
   boxes: Box[];
   fits: boolean;

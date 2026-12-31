@@ -5,7 +5,7 @@
 import PptxGenJS from 'pptxgenjs';
 import type { DocumentModel, Block, Page, SlideLayout } from './model';
 import { pageBoxes, posterSize, SLIDE_H, SLIDE_W, type Box } from './layout';
-import { fitPoster } from './posterFit';
+import { fitPoster, FLYER_PAPER } from './posterFit';
 import { isFigure } from './docx';
 import { themeFor, type Theme } from './themes';
 import { loadPicture, fitInside } from './image';
@@ -141,8 +141,10 @@ export async function loadDeckPictures(doc: DocumentModel): Promise<{ pictures: 
 export async function writeDeck(doc: DocumentModel, pictures: Map<string, { data: Buffer; type: 'png' | 'jpg'; width: number; height: number }>): Promise<Buffer> {
   const theme = themeFor(doc.theme);
   const pptx = new PptxGenJS();
-  if (doc.poster) {
-    const size = posterSize(doc.poster);
+  // A flyer with no paper is drawn on A4 upright, not as a slide.
+  const paper = doc.poster ?? (doc.kind === 'poster' ? FLYER_PAPER : undefined);
+  if (paper) {
+    const size = posterSize(paper);
     pptx.defineLayout({ name: 'POSTER', width: size.w, height: size.h });
     pptx.layout = 'POSTER';
   } else {
@@ -156,7 +158,7 @@ export async function writeDeck(doc: DocumentModel, pictures: Map<string, { data
     const slide = pptx.addSlide();
     slide.background = { color: hex(theme.colors.page) };
     let boxes: Box[];
-    if (doc.poster) boxes = fitPoster(page, theme, doc.poster).boxes;
+    if (paper) boxes = fitPoster(page, theme, paper).boxes;
     else {
       const laid = pageBoxes(page, i, theme, SLIDE_W, SLIDE_H, used);
       boxes = laid.boxes;

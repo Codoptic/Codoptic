@@ -13,6 +13,7 @@ import { findLayout } from '../codesign/layouts/catalogue';
 import { closeBrowser, openBrowser } from '../codesign/look/draw';
 import type { Board, Design, Token } from '../codesign/types';
 import type { PictureInfo } from './image';
+import { whenWhere } from './whenWhere';
 
 interface Plan { layout: string; content: Content }
 
@@ -80,7 +81,9 @@ function carriedText(content: unknown): string {
 function leftOutLines(page: Page, content: unknown, extra: string[] = []): string[] {
   // Compared without case: a label style may set capitals, and the words are still on the page.
   const carried = carriedText(content).replace(/\s+/g, ' ').toLowerCase();
-  return [...givenLines(page), ...extra].filter((line) => !carried.includes(line.replace(/\s+/g, ' ').toLowerCase()));
+  // A line is carried when it is on the board whole, or when each of its parts (sentences, bullet-separated pieces) is.
+  const has = (text: string): boolean => carried.includes(text.replace(/\s+/g, ' ').toLowerCase());
+  return [...givenLines(page), ...extra].filter((line) => !has(line) && !line.split(/\s*[\u2022\u00B7|]\s*|(?<=[.!?])\s+/).map((p) => p.trim()).filter(Boolean).every(has));
 }
 
 const initials = (name: string): string => name.split(/\s+/).map((w) => w[0] ?? '').join('').slice(0, 3).toUpperCase();
@@ -189,13 +192,14 @@ export function slidePlans(page: Page, index: number, deckTitle: string, picture
   if (chart && chart.series[0] && chart.categories.length >= 3) plans.push({ layout: 'slide-chart-hero', content: { title, chart: { kind: chart.kind === 'line' ? 'line' : chart.kind === 'pie' ? 'donut' : 'bars', labels: chart.categories, values: chart.series[0].values, unit }, takeaway: words[0] ?? chartSentence(chart, unit), source: '' } });
   if (stat) plans.push({ layout: 'slide-dark-metric', content: { figure: { value: stat.value, label: stat.label }, takeaway: words[0] ?? '' } });
   if (quoted) plans.push({ layout: 'slide-quote-initials', content: { kicker: page.title ? title : '', quote: quoted.text, initials: initials(quoted.by.split(',')[0]!), name: quoted.by, role: '' } });
-  if (list) plans.push({ layout: 'slide-agenda-rows', content: { title, items: list.items } });
+  // The rows layout takes a title of up to 40 characters; a longer one leaves the list to the words of a statement.
+  if (list && title.length <= 40) plans.push({ layout: 'slide-agenda-rows', content: { title, items: list.items } });
   if (picture) plans.push({ layout: 'slide-picture-band', content: { picture: { asset: picture, alt: title }, kicker: '', title, lead: words.join('\n') } });
   const lead = words.join('\n');
   // A page of words is one point: its title large, its words large under it. A colour panel or a big number would need words the page
   // does not have: "Section 12" over a thank-you page is a slide number dressed up as a section (31 Dec 2026).
-  // A list keeps its bullets here, so its items do not run on from the sentence before them.
-  const shown = words.map((word) => (list?.items.includes(word) ? `\u2022 ${word}` : word)).join('\n');
+  // Each word is set on its own line, so the lines of a list do not run on from the sentence before them. No bullet sign is typed in.
+  const shown = words.join('\n');
   if (lead) plans.push({ layout: 'slide-statement', content: { title, lead: shown } });
   const deckName = deckTitle.trim().toLowerCase();
   const nameAdds = deckName.length > 0 && !title.toLowerCase().includes(deckName) && !deckName.includes(title.toLowerCase());
@@ -221,12 +225,58 @@ function chunkRows<T>(rows: T[], limit = TABLE_ROWS_PER_SLIDE): T[][] {
   return out;
 }
 
+/** A title that names no subject. A deck's first page with one of these shows the document's title instead. */
+const GENERIC_TITLE = /^(project\s+)?(overview|introduction|welcome|summary|about(\s+(the|this)\s+project|\s+us)?)$/i;
+export const isGenericTitle = (title: string | undefined): boolean => GENERIC_TITLE.test((title ?? '').trim());
+
+/** Most bullets on one list board: a list of more is cut into boards of this many, so each keeps its own rows. */
+export const LIST_ROWS_PER_BOARD = 6;
+
+/**
+ * A page with more than one kind of content, split into boards that each take one layout. A stat keeps its first sentence and
+ * the rest goes on to the next board; a list gets its own board of rows, and words keep a board of their own. Tables, charts,
+ * quotes and pictures are not split here (the other rules keep them whole).
+ */
+function mixedBoards(page: Page): Page[] {
+  const blocks = page.blocks;
+  if (blocks.some((b) => b.type === 'table' || b.type === 'chart' || b.type === 'quote' || b.type === 'image')) return [page];
+  const stat = first(blocks, 'stat');
+  const bullets = first(blocks, 'bullets');
+  const words = blocks.filter((b) => b.type === 'text');
+  if (stat && blocks.length > 1) {
+    // The figure's layout takes a sentence of up to 120 characters beside the figure; a longer one goes to the next board.
+    const takeaway: Block[] = words.slice(0, 1).filter((b) => b.type === 'text' && b.text.length <= 120);
+    const head: Block[] = [stat, ...takeaway];
+    const rest = blocks.filter((b) => !head.includes(b));
+    return [{ title: page.title, blocks: head }, ...mixedBoards({ title: page.title, blocks: rest })];
+  }
+  if (bullets && words.length > 0) {
+    const others = blocks.filter((b) => b.type !== 'bullets');
+    const boards = chunkRows(bullets.items, LIST_ROWS_PER_BOARD).map((items) => ({ title: page.title, blocks: [{ type: 'bullets' as const, items }] }));
+    return [{ title: page.title, blocks: others }, ...boards];
+  }
+  return [page];
+}
+
+/**
+ * The boards of a deck's first page. A generic title ("Project Overview") is dropped: the cover shows the document's title, with the
+ * page's words as its subtitle. Anything else the first page holds goes on the boards after it.
+ */
+function coverBoards(page: Page, index: number, deckTitle: string): Page[] {
+  if (index !== 0 || !deckTitle || !isGenericTitle(page.title)) return mixedBoards(page);
+  const words: Block[] = page.blocks.filter((b) => b.type === 'text' || b.type === 'heading');
+  const rest = page.blocks.filter((b) => !words.includes(b));
+  const cover: Page = { title: deckTitle, blocks: words };
+  return rest.length ? [cover, ...mixedBoards({ title: deckTitle, blocks: rest })] : [cover];
+}
+
 /**
  * Splits a page into the boards that can carry it. A picture goes on its own board with its words, the other blocks follow on a
  * continued board. A table of more than four rows is cut into continued boards with its header repeated; a one-row table becomes
- * a list of "column: value" items, since no table layout takes one row.
+ * a list of "column: value" items, since no table layout takes one row. Mixed content is split by `mixedBoards`, and a generic first
+ * title by `coverBoards`.
  */
-function splitPage(page: Page, index: number): Part[] {
+export function splitPage(page: Page, index: number, deckTitle = ''): Part[] {
   const hasPicture = page.blocks.some((b) => b.type === 'image');
   const rest = page.blocks.filter((b) => b.type !== 'image' && b.type !== 'text' && b.type !== 'heading');
   const pages: { page: Page; continued: boolean }[] = [];
@@ -234,8 +284,9 @@ function splitPage(page: Page, index: number): Part[] {
     pages.push({ page: { ...page, blocks: page.blocks.filter((b) => b.type !== 'table' && b.type !== 'chart' && b.type !== 'bullets' && b.type !== 'stat' && b.type !== 'quote') }, continued: false });
     pages.push({ page: { title: page.title, blocks: rest }, continued: true });
   } else pages.push({ page, continued: false });
+  const boards = pages.flatMap((p) => coverBoards(p.page, index, deckTitle).map((q, k) => ({ page: q, continued: p.continued || k > 0 })));
   const out: Part[] = [];
-  for (const p of pages) {
+  for (const p of boards) {
     const table = first(p.page.blocks, 'table');
     const withoutTable = p.page.blocks.filter((b) => b !== table);
     const limit = (p.page.title?.length ?? 0) > TITLE_MAX ? TABLE_ROWS_TWO_LINE_TITLE : TABLE_ROWS_PER_SLIDE;
@@ -273,32 +324,51 @@ function titleLines(title: string): [string, string, string] {
   return [one, two, words.join(' ')];
 }
 
-/** Candidate layouts for a flyer: a programme for three to five items, else the type layout with the title large and the rest beneath. */
-function posterPlans(doc: DocumentModel, page: Page): Plan[] {
+/**
+ * Candidate layouts for a flyer. The date and time sit in the `when` slot under the title, and the place, price, contact and
+ * call to action in the foot. A flyer is drawn here only when a candidate keeps every line; otherwise the plain poster writer draws it.
+ */
+export function posterPlans(doc: DocumentModel, page: Page): Plan[] {
   const stat = first(page.blocks, 'stat');
   const list = first(page.blocks, 'bullets');
   const kicker = page.title && page.title !== doc.title ? page.title : '';
-  // The text blocks that fit the footer band of 80 characters, in order. The rest are named as left out.
-  // The figure's value and label are footer words too, so a layout that has no place for a figure still carries them.
-  const footer = packed([...texts(page.blocks), ...(stat ? [`${stat.value} ${stat.label}`] : [])], 80);
+  const ww = whenWhere(page);
+  const when = ww.when.join(' \u00B7 ');
+  const where = ww.where.join(' \u00B7 ');
+  // Every price, contact and call to act is on the foot. Empty parts are left out of a candidate, so no layout is asked for a slot the flyer does not fill.
+  const footer = [where, ...ww.take].filter(Boolean).join(' \u00B7 ');
+  const given = (content: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(content).filter(([, v]) => v !== '' && !(Array.isArray(v) && v.length === 0)));
   const plans: Plan[] = [];
-  if (list && list.items.length >= 3 && list.items.length <= 5) plans.push({ layout: 'poster-agenda', content: { kicker, title: doc.title, items: list.items, foot: footer } });
+  // A programme of three to five short items first, then the type alone, then one notice for a flyer with a single figure.
+  if (list && list.items.length >= 3 && list.items.length <= 5) plans.push({ layout: 'poster-agenda', content: given({ kicker, title: doc.title, when, items: list.items, foot: footer }) as Content });
   const [one, two, rest] = titleLines(doc.title);
   const beneath = [rest, list?.items.join(' \u00B7 ') ?? ''].filter(Boolean).join(' \u00B7 ');
-  plans.push({ layout: 'poster-type', content: { kicker, first: one, second: two, third: beneath, foot: footer } });
-  if (stat) plans.push({ layout: 'poster-notice', content: { message: doc.title, action: stat.value, detail: [stat.label, footer].filter(Boolean).join(' ') } });
+  plans.push({ layout: 'poster-type', content: given({ kicker, first: one, second: two, when, third: beneath, foot: footer }) as Content });
+  if (stat) plans.push({ layout: 'poster-notice', content: given({ message: doc.title, action: stat.value, detail: [stat.label, when, footer].filter(Boolean).join(' ') }) as Content });
   return plans;
 }
 
-/** As many of the lines as fit in `max` characters, joined in order. */
-function packed(lines: string[], max: number): string {
-  let out = '';
-  for (const line of lines) {
-    const next = out ? `${out} ${line}` : line;
-    if (next.length > max) break;
-    out = next;
-  }
-  return out;
+/** The pieces of a flyer that must be on its board: the date and time, the place, and every price, contact and call to act. */
+function essentialsOf(page: Page): string[] {
+  const ww = whenWhere(page);
+  return [...ww.when, ...ww.where, ...ww.take];
+}
+
+/** The theme a flyer or deck is drawn in: the one Codesign chooses for its kind, mood and length. */
+function themeOf(doc: DocumentModel, pages: Page[]): string {
+  const poster = doc.kind === 'poster';
+  return choose({ kind: poster ? 'poster' : 'deck', slides: pages.length, title: doc.title, mood: MOOD[doc.theme] ?? 'calm', dark: DARK.has(doc.theme) }).theme;
+}
+
+/**
+ * True when Codesign's layouts draw every page of this flyer with every one of its lines on the page. Judged without drawing, so
+ * the page checks can ask which writer will really draw a flyer. A flyer that fails here is drawn by the plain poster writer.
+ */
+export function posterDrawnByCodesign(doc: DocumentModel): boolean {
+  const pages = foldNotePages(doc.pages ?? []);
+  if (pages.length === 0) return false;
+  const theme = themeOf(doc, pages);
+  return pages.every((page) => 'ok' in fillFirst(posterPlans(doc, page), theme, 'poster', page, [doc.title], 0, essentialsOf(page)));
 }
 
 /** A page whose only content is speaker notes: no words, figures or pictures, just notes. */
@@ -353,7 +423,17 @@ function tightenFor(layoutId: string, attempt: number): Record<string, number> {
   return steps;
 }
 
-function fillFirst(plans: Plan[], theme: string, size: SizeKey, page: Page, extra: string[], attempt = 0): { ok: FillOk; content: Content } | { errors: string[] } {
+/** True when every essential piece (a date, time, place, price, contact or call to act) is on the board, whole or in its parts. */
+function essentialsCarried(content: unknown, essentials: string[]): boolean {
+  const carried = carriedText(content).replace(/\s+/g, ' ').toLowerCase();
+  return essentials.every((piece) => carried.includes(piece.replace(/\s+/g, ' ').toLowerCase()));
+}
+
+/**
+ * Fills the first candidate that fits. With `essentials` (a flyer) a candidate is used only when it carries every essential piece;
+ * the other lines may be left out, and are named in the speaker notes. Without it a candidate that keeps every line is preferred.
+ */
+function fillFirst(plans: Plan[], theme: string, size: SizeKey, page: Page, extra: string[], attempt = 0, essentials?: string[]): { ok: FillOk; content: Content } | { errors: string[] } {
   const errors: string[] = [];
   let fallback: { ok: FillOk; content: Content } | undefined;
   for (const [index, plan] of plans.entries()) {
@@ -364,9 +444,14 @@ function fillFirst(plans: Plan[], theme: string, size: SizeKey, page: Page, extr
       errors.push(`${plan.layout}: ${res.errors.join(' ')}`);
       continue;
     }
+    if (essentials) {
+      if (essentialsCarried(plan.content, essentials)) return { ok: res, content: plan.content };
+      continue;
+    }
     if (leftOutLines(page, plan.content, extra).length === 0) return { ok: res, content: plan.content };
     fallback ??= { ok: res, content: plan.content };
   }
+  if (essentials) return { errors: [...errors, 'no layout carries the date, time, place, price, contact or call to act'] };
   return fallback ?? { errors };
 }
 
@@ -416,15 +501,14 @@ async function drawDeck(doc: DocumentModel, pictures: Map<string, PictureInfo>, 
   if (pages.length === 0) return { ok: false, errors: ['there are no pages to draw'] };
   const poster = doc.kind === 'poster';
   const size: SizeKey = poster ? 'poster' : 'slide';
-  const picked = choose({ kind: poster ? 'poster' : 'deck', slides: pages.length, title: doc.title, mood: MOOD[doc.theme] ?? 'calm', dark: DARK.has(doc.theme) });
-  const theme = picked.theme;
+  const theme = themeOf(doc, pages);
   const { ids, assets, urls } = pictureAssets(pictures);
   const boards: Board[] = [];
   const tokens = new Map<string, Token>();
   const notes: string[] = [];
   let x = 0;
   // A page with a picture and other content becomes two boards: the picture with its words, then the rest, so the picture is shown.
-  const parts = poster ? pages.map((page, i) => ({ page, i, continued: false })) : pages.flatMap((page, i) => splitPage(page, i));
+  const parts = poster ? pages.map((page, i) => ({ page, i, continued: false })) : pages.flatMap((page, i) => splitPage(page, i, doc.title));
   const currency = currencyOf(pages);
   let previousLayout: string | undefined;
   for (const [n, part] of parts.entries()) {
@@ -432,7 +516,7 @@ async function drawDeck(doc: DocumentModel, pictures: Map<string, PictureInfo>, 
     const picture = page.blocks.map((b) => (b.type === 'image' ? ids.get(b.path) : undefined)).find(Boolean);
     const plans = avoidRepeat(poster ? posterPlans(doc, page) : slidePlans(page, continued ? i + 1 : i, doc.title, picture, currency), previousLayout);
     // A flyer's title is its document title: it must be carried too, so a layout that drops it is not chosen.
-    const filled = fillFirst(plans, theme, size, page, poster ? [doc.title] : [], attempt);
+    const filled = fillFirst(plans, theme, size, page, poster ? [doc.title] : [], attempt, poster ? essentialsOf(page) : undefined);
     if (!('ok' in filled)) return { ok: false, errors: [`page ${i + 1} would not fit any layout. ${filled.errors.join(' ')}`] };
     const res = filled.ok;
     const content = filled.content;
