@@ -88,8 +88,9 @@ async function copyIntoProject(root: string, sessionId: string): Promise<boolean
  * The summary's share of the person's messages: the newest in full within the budget (the latest always), and a pointer to the
  * file for the rest. `file` is the project-relative path the agent reads.
  */
-export async function summaryPersonMessages(root: string, sessionId: string, budget = SUMMARY_PERSON_CHARS): Promise<{ summary: string[]; file: string }> {
-  const all = await readPersonMessages(sessionId);
+export async function summaryPersonMessages(root: string, sessionId: string, budget = SUMMARY_PERSON_CHARS, exclude?: string): Promise<{ summary: string[]; file: string }> {
+  // `exclude` is a message the summary leaves out on purpose (the brief, which the seed carries): it takes no room and is not counted.
+  const all = (await readPersonMessages(sessionId)).filter((text) => text !== exclude);
   const file = path.join(FOLDER, personMessageFileName(sessionId));
   const chosen: string[] = [];
   let used = 0;
@@ -110,6 +111,16 @@ export async function summaryPersonMessages(root: string, sessionId: string, bud
  * taken off its front and the attached evidence left out. Later compactions hold the brief already, so the clipped copy the
  * seed carries is not recorded again as a message of its own.
  */
+/** The opening words that identify a brief in the file, also in the copy the seed clips. */
+const BRIEF_HEAD_CHARS = 200;
+
+/** Whether a logged line is this brief: the same request, or a clipped copy of it that the seed kept (same opening words). */
+function sameBrief(line: string, text: string): boolean {
+  const request = requestPartOf(text);
+  if (line === request) return true;
+  return request.length > BRIEF_HEAD_CHARS && line.startsWith(request.slice(0, BRIEF_HEAD_CHARS));
+}
+
 export async function carryPersonMessages(root: string, sessionId: string, messages: ChatMessage[], constitution?: string): Promise<{ summary: string[]; file: string }> {
   const prefix = constitution?.trim() ? constitutionPrefix(constitution) : undefined;
   const logged = await readPersonMessages(sessionId);
@@ -129,15 +140,14 @@ export async function carryPersonMessages(root: string, sessionId: string, messa
     }
     first = false;
   }
-  // The brief goes to the file once, in full (the attached evidence left out), at the first compaction. Later, the thread's copy is
-  // clipped by the seed, so it is not recorded again. The rest are recorded as they come.
-  let fresh = said;
-  if (briefInSaid && logged.length) fresh = said.slice(1);
-  else if (briefInSaid) fresh = [requestPartOf(said[0]!), ...said.slice(1)];
+  // A text is already in the file when the file holds it, or a copy of it that the seed clipped (same opening words). Only the
+  // thread's first message can be the brief; it is recorded in full, with the attached evidence left out, unless it is there already.
+  const isLogged = (text: string) => logged.some((line) => sameBrief(line, text));
+  const fresh = said.filter((text, index) => !(briefInSaid && index === 0 && isLogged(text))).map((text, index) => (briefInSaid && index === 0 ? requestPartOf(text) : text));
   await recordPersonMessages(sessionId, fresh);
   // The summary does not repeat the brief: the seed carries it, and the file the seed names holds it whole, even when it is the only message.
-  const brief = briefInSaid ? (await readPersonMessages(sessionId))[0] : undefined;
+  const now = await readPersonMessages(sessionId);
+  const brief = briefInSaid ? now.find((line) => sameBrief(line, said[0]!)) : undefined;
   if (brief !== undefined) await copyIntoProject(root, sessionId);
-  const { summary, file } = await summaryPersonMessages(root, sessionId);
-  return { summary: summary.filter((line) => line !== brief), file };
+  return summaryPersonMessages(root, sessionId, SUMMARY_PERSON_CHARS, brief);
 }
