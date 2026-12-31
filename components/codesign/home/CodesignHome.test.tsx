@@ -2,6 +2,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CodesignHome } from './CodesignHome';
+import { resetDesignListForTests } from '../client/designList';
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('next/navigation', () => ({ usePathname: () => '/codesign', useRouter: () => ({ push: nav.push }) }));
@@ -10,6 +11,8 @@ vi.mock('next/navigation', () => ({ usePathname: () => '/codesign', useRouter: (
 let box: HTMLDivElement;
 beforeEach(() => {
   nav.push.mockClear();
+  // The list of designs is shared for a few seconds, so each test starts without an answer from the one before.
+  resetDesignListForTests();
   box = document.body.appendChild(document.createElement('div'));
 });
 afterEach(() => {
