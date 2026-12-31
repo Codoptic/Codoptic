@@ -68,6 +68,13 @@ describe('kindOf', () => {
   it('makes anything else a write', () => {
     expect(kindOf({ name: 'create_issue' }, true)).toBe('write');
   });
+
+  it('counts an unlabelled tool as a read only in a catalogue app that takes no sign-in', () => {
+    expect(kindOf({ name: 'ask_wiki_question' }, true, true)).toBe('read');
+    expect(kindOf({ name: 'ask_wiki_question', annotations: { readOnlyHint: false } }, true, true)).toBe('write');
+    expect(kindOf({ name: 'delete_wiki' }, true, true)).toBe('delete');
+    expect(kindOf({ name: 'ask_wiki_question' }, false, true)).toBe('write');
+  });
 });
 
 describe('resolvePermission', () => {

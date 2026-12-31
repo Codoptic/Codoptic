@@ -40,10 +40,14 @@ export function updatePermissions(change: (store: PermissionsFile) => void, file
 /** The word a tool's own annotations and name give it. A name is a delete when it says so, and a server's "read only" is not believed outside the catalogue. */
 const DELETE_NAME = /delete|remove|purge|drop|destroy/i;
 
-export function kindOf(tool: { name: string; annotations?: McpToolAnnotations }, catalogued: boolean): ToolKind {
+/**
+ * `noAccount`: a catalogue app on the web that takes no sign-in. It holds nothing of the person's, so its tools can only read, even
+ * when it does not label them (DeepWiki labels none, and asked before every question).
+ */
+export function kindOf(tool: { name: string; annotations?: McpToolAnnotations }, catalogued: boolean, noAccount = false): ToolKind {
   if (tool.annotations?.destructiveHint === true || DELETE_NAME.test(tool.name)) return 'delete';
   // A server outside the catalogue is not believed when it says a tool only reads: its tools count as writes.
-  if (catalogued && tool.annotations?.readOnlyHint === true) return 'read';
+  if (catalogued && (tool.annotations?.readOnlyHint === true || (noAccount && tool.annotations?.readOnlyHint === undefined))) return 'read';
   return 'write';
 }
 
