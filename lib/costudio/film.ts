@@ -185,6 +185,15 @@ export function pieceKey(spec: PieceSpec): string {
   return createHash('sha256').update(JSON.stringify(shape)).digest('hex').slice(0, 32);
 }
 
+/**
+ * How the music goes down under the voice. The voice is the key: its level above -34 dBFS lowers the music by six to one. Measured
+ * on real speech (macOS say, 100 ms windows) the music is 8 dB or more lower in every window with speech, and unchanged in a gap.
+ */
+export const DUCKING = { threshold: 0.02, ratio: 6, attackMs: 20, releaseMs: 400 } as const;
+export function duckingFilter(): string {
+  return `sidechaincompress=threshold=${DUCKING.threshold}:ratio=${DUCKING.ratio}:attack=${DUCKING.attackMs}:release=${DUCKING.releaseMs}`;
+}
+
 /** The ffmpeg arguments that join the pieces with their cuts and crossfades, and mix the music under the voice. */
 export function joinArgs(input: JoinInput): string[] {
   const { pieces, music, total } = input;
@@ -217,7 +226,7 @@ export function joinArgs(input: JoinInput): string[] {
     const mi = pieces.length;
     parts.push(`[${mi}:a]atrim=0:${lengthSec},asetpts=N/SR/TB,afade=t=in:st=0:d=1,afade=t=out:st=${fmt(Math.max(0, total - 2))}:d=2,volume=${fmt(music.level * 0.6)}[mu]`);
     parts.push('[va]asplit=2[va1][va2]');
-    parts.push('[mu][va1]sidechaincompress=threshold=0.05:ratio=6:attack=20:release=400[duck]');
+    parts.push(`[mu][va1]${duckingFilter()}[duck]`);
     parts.push('[va2][duck]amix=inputs=2:duration=first:normalize=0[mix]');
     parts.push('[mix]loudnorm=I=-14:TP=-1.5:LRA=11[aout]');
   } else {
@@ -298,6 +307,8 @@ export interface FilmInput {
   assetPath: (id: string) => string | null;
   /** The folder for everything this film makes: speech, overlays, pieces and the film itself. */
   workDir: string;
+  /** The music file for a film of this length (bed.ts makes a composed bed again when the length moved). Absent: the stored file. */
+  bed?: (seconds: number) => Promise<string | null>;
 }
 
 export interface FilmResult {
@@ -420,7 +431,7 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
 
   // 4. Join the pieces and mix in the music.
   const tJoin = Date.now();
-  const musicFile = project.music.asset ? input.assetPath(project.music.asset) : null;
+  const musicFile = input.bed ? await input.bed(plan.total) : project.music.asset ? input.assetPath(project.music.asset) : null;
   const film = path.join(workDir, 'films', `${project.id}-${format.replace(':', 'x')}-${draft ? 'draft' : 'final'}.mp4`);
   opts.onStep?.(draft ? 'Joining the draft' : 'Joining the film', 0);
   await runFfmpegJob(

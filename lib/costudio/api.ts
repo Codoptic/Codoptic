@@ -1,6 +1,6 @@
 /** Input checks shared by the Costudio routes. Strict: an unknown field is refused, so a typo never changes a film silently. */
 import { z } from 'zod';
-import { FORMATS } from './types';
+import { FORMATS, MUSIC_MOODS } from './types';
 import { PROJECT_ID } from './store';
 import { SessionBody } from '@/lib/research/session';
 
@@ -42,6 +42,8 @@ export const VersionBody = z.object({ name: z.string().trim().max(60).optional()
 export const StepBody = z.object({ requestId: z.string().min(1).max(100).optional() }).strict();
 export const RevealBody = z.object({ hash: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
 export const ListenBody = z.object({ text: z.string().trim().min(1).max(600) }).strict();
+/** The music: a mood to compose in, a seed for another version, or off. Every field is optional: no body makes another version in the same mood. */
+export const MusicBody = z.object({ mood: z.enum(MUSIC_MOODS).optional(), seed: z.number().int().min(1).max(2147483647).optional(), off: z.boolean().optional(), requestId: z.string().min(1).max(100).optional() }).strict();
 
 export const notFound = (what = 'There is no such film.') => Response.json({ error: what }, { status: 404 });
 export const badRequest = (error: z.ZodError) => Response.json({ error: 'The request is not in the right form.', issues: error.issues.map((i) => i.path.join('.') + ': ' + i.message) }, { status: 400 });

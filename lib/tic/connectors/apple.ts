@@ -54,7 +54,7 @@ const schemas = {
   mailSend: z.object({ to: addressList, subject: line(300), body: z.string().min(1).max(50_000) }).strict(),
 };
 
-const SCRIPTS = {
+export const APPLE_SCRIPTS = {
   calendarEvents: `function run(argv) {
   const a = JSON.parse(argv[0]);
   const from = new Date(a.from), to = new Date(a.to);
@@ -74,13 +74,19 @@ const SCRIPTS = {
   const props = {summary: a.title, startDate: new Date(a.start), endDate: new Date(a.end)};
   if (a.location) props.location = a.location;
   if (a.notes) props.description = a.notes;
-  const target = a.calendar ? cal.calendars.byName(a.calendar) : cal.defaultCalendar();
-  if (a.calendar && !target.exists()) return JSON.stringify({error: 'no-calendar'});
+  // Calendar has no word for its default calendar, so an event with none named goes in the first one that takes events.
+  // Asked for all calendars at once: one question to Calendar for each of them took half a minute.
+  const every = cal.calendars.name(), takes = cal.calendars.writable();
+  const open = [], names = [];
+  every.forEach(function (name, i) { if (takes[i]) { open.push(i); names.push(name); } });
+  const wanted = String(a.calendar || '').trim().toLowerCase();
+  let at = wanted ? names.findIndex(function (n) { return n.toLowerCase() === wanted; }) : 0;
+  if (!open.length || at < 0) return JSON.stringify({error: 'no-calendar', calendars: names});
   const ev = cal.Event(props);
-  target.events.push(ev);
-  const result = {id: ev.uid(), invitesAdded: true};
+  cal.calendars[open[at]].events.push(ev);
+  const result = {id: ev.uid(), invitesAdded: true, calendar: names[at]};
   try {
-    for (const email of a.invitees || []) ev.attendees.push(cal.Attendee({emailAddress: email}));
+    for (const email of a.invitees || []) ev.attendees.push(cal.Attendee({email: email}));
   } catch (error) {
     result.invitesAdded = false;
     result.inviteError = String(error).slice(0, 200);
@@ -93,10 +99,12 @@ const SCRIPTS = {
     const found = c.events.whose({uid: a.id})();
     if (found.length) {
       let guests = [];
-      try { guests = found[0].attendees().map(function (x) { return x.emailAddress(); }); } catch (error) { guests = []; }
+      // Guests that cannot be read are still guests: a removal that looks free of them would run without a question.
+      try { guests = found[0].attendees().map(function (x) { return x.email() || 'a guest'; }); } catch (error) { guests = ['guests Tic could not read']; }
       let repeats = false;
-      try { repeats = !!found[0].recurrence(); } catch (error) { repeats = false; }
+      try { repeats = !!found[0].recurrence(); } catch (error) { repeats = true; }
       return JSON.stringify({id: a.id, title: found[0].summary() || '', start: found[0].startDate().toISOString(), end: found[0].endDate().toISOString(), location: found[0].location() || '', notes: (found[0].description() || '').slice(0, 5000), calendar: c.name(), attendees: guests, recurring: repeats});
+    }
   }
   return JSON.stringify({});
 }`,
@@ -245,7 +253,7 @@ export interface CalendarSnapshot {
 
 /** The event as it is in Calendar now, or undefined when no event has that id. */
 export async function calendarSnapshot(id: string, runner: JxaRunner = runOsascript): Promise<CalendarSnapshot | undefined> {
-  const found = (await callApp(runner, SCRIPTS.calendarFind, { id })) as Partial<CalendarSnapshot>;
+  const found = (await callApp(runner, APPLE_SCRIPTS.calendarFind, { id })) as Partial<CalendarSnapshot>;
   if (!found.title && !found.start) return undefined;
   return { id, title: found.title ?? '', start: found.start ?? '', end: found.end ?? '', location: found.location ?? '', notes: found.notes ?? '', calendar: found.calendar ?? '', attendees: found.attendees ?? [], recurring: found.recurring === true };
 }
@@ -261,19 +269,19 @@ export interface ReminderSnapshot {
 }
 
 export async function reminderSnapshot(id: string, runner: JxaRunner = runOsascript): Promise<ReminderSnapshot | undefined> {
-  const found = (await callApp(runner, SCRIPTS.reminderFind, { id })) as Partial<ReminderSnapshot>;
+  const found = (await callApp(runner, APPLE_SCRIPTS.reminderFind, { id })) as Partial<ReminderSnapshot>;
   if (!found.title && !found.list) return undefined;
   return { id, title: found.title ?? '', due: found.due ?? '', notes: found.notes ?? '', list: found.list ?? '', completed: found.completed === true };
 }
 
 /** Deletes a reminder by its id. Used only to take back a reminder Tic made. */
 export async function reminderRemove(id: string, runner: JxaRunner = runOsascript): Promise<boolean> {
-  return ((await callApp(runner, SCRIPTS.reminderDelete, { id })) as { deleted: boolean }).deleted;
+  return ((await callApp(runner, APPLE_SCRIPTS.reminderDelete, { id })) as { deleted: boolean }).deleted;
 }
 
 /** Marks a reminder not done again. Used only to take back a reminder Tic marked done. */
 export async function reminderReopenById(id: string, runner: JxaRunner = runOsascript): Promise<boolean> {
-  return ((await callApp(runner, SCRIPTS.reminderReopen, { id })) as { reopened: boolean }).reopened;
+  return ((await callApp(runner, APPLE_SCRIPTS.reminderReopen, { id })) as { reopened: boolean }).reopened;
 }
 
 function failure(app: string, error: unknown): ToolOutcome {
@@ -342,7 +350,7 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
       describe: () => ({ kind: 'read' }),
       app: 'Calendar',
       async run(data, run, ctx) {
-        const events = rows(await callApp(run, SCRIPTS.calendarEvents, data, ctx.signal));
+        const events = rows(await callApp(run, APPLE_SCRIPTS.calendarEvents, data, ctx.signal));
         const lines = events.map((e) => `- ${local(str(e.start))} to ${local(str(e.end))} · ${str(e.title)}${str(e.location) ? ` · ${str(e.location)}` : ''} (id ${str(e.id)}, ${str(e.calendar)})`);
         return lines.length
           ? { text: `${lines.length} event(s):\n${lines.join('\n')}`, private: true, untrusted: true }
@@ -352,7 +360,7 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
 
     define({
       name: 'calendar_add',
-      description: 'Add an event to the person’s default calendar. Invitees are emailed, so that is asked first.',
+      description: 'Add an event to the person’s Mac calendar. Name a calendar only when the person did; tell them which one it went in. Invitees are emailed, so that is asked first.',
       inputSchema: object({
         title: { type: 'string', maxLength: 300 },
         start: ISO('ISO 8601 with offset'),
@@ -360,21 +368,25 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
         location: { type: 'string', maxLength: 300 },
         notes: { type: 'string', maxLength: 5000 },
         invitees: { type: 'array', items: { type: 'string' }, maxItems: 50 },
+        calendar: { type: 'string', maxLength: 300 },
       }, ['title', 'start', 'end']),
       schema: schemas.calendarAdd,
       describe: (data) => {
         if (!data) return { kind: 'change' };
         const invitees = data.invitees ?? [];
-        const preview = [`Add to calendar: ${data.title}`, `Starts ${local(data.start)}`, `Ends ${local(data.end)}`, data.location ? `Where: ${data.location}` : '', invitees.length ? `Invites: ${invitees.join(', ')}` : '', data.notes ? `Notes: ${data.notes}` : ''].filter(Boolean).join('\n');
+        const preview = [`Add to calendar: ${data.title}`, `Starts ${local(data.start)}`, `Ends ${local(data.end)}`, data.location ? `Where: ${data.location}` : '', data.calendar ? `Calendar: ${data.calendar}` : '', invitees.length ? `Invites: ${invitees.join(', ')}` : '', data.notes ? `Notes: ${data.notes}` : ''].filter(Boolean).join('\n');
         if (!invitees.length) return { kind: 'change', preview };
         return { kind: 'send', target: targetOf(invitees), toOwner: false, preview };
       },
       app: 'Calendar',
       async run(data, run, ctx) {
-        const result = (await callApp(run, SCRIPTS.calendarAdd, data, ctx.signal)) as { id?: string; invitesAdded?: boolean; error?: string };
-        if (result.error === 'no-calendar') return { text: `The calendar “${data.calendar ?? ''}” is not there any more, so the event was not added.`, failed: true, private: true };
+        const result = (await callApp(run, APPLE_SCRIPTS.calendarAdd, data, ctx.signal)) as { id?: string; invitesAdded?: boolean; error?: string; calendar?: string; calendars?: string[] };
+        if (result.error === 'no-calendar') {
+          const others = result.calendars?.length ? ` Calendars that take events: ${result.calendars.join(', ')}.` : ' No calendar on this Mac takes new events.';
+          return { text: `${data.calendar ? `The calendar “${data.calendar}” is not there any more, so the event` : 'The event'} was not added.${others}`, failed: true, private: true };
+        }
         const invites = data.invitees?.length ? (result.invitesAdded ? ' Invitations were sent.' : ' The event is saved, but the invitations could not be added.') : '';
-        return { text: `Added “${data.title}” to the calendar (id ${result.id}).${invites}`, private: true };
+        return { text: `Added “${data.title}” to ${result.calendar ? `the ${result.calendar} calendar` : 'the calendar'} (id ${result.id}).${invites}`, private: true };
       },
     }, runner),
 
@@ -385,14 +397,14 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
       schema: schemas.id,
       describe: (data) => ({ kind: 'delete', preview: data ? `Delete calendar event ${data.id}. It cannot be undone by Tic.` : undefined }),
       async detail(data, run) {
-        const found = (await callApp(run, SCRIPTS.calendarFind, data)) as { title?: string; start?: string; calendar?: string; recurring?: boolean };
+        const found = (await callApp(run, APPLE_SCRIPTS.calendarFind, data)) as { title?: string; start?: string; calendar?: string; recurring?: boolean };
         if (!found.start) return undefined;
         const repeat = found.recurring ? ' It repeats: deleting it removes every repeat, and Tic cannot bring the repeats back.' : '';
         return `Delete “${found.title}”, ${local(found.start)}, from your ${found.calendar} calendar.${repeat} Tic cannot bring it back.`;
       },
       app: 'Calendar',
       async run(data, run, ctx) {
-        const result = (await callApp(run, SCRIPTS.calendarDelete, data, ctx.signal)) as { deleted: boolean; title?: string };
+        const result = (await callApp(run, APPLE_SCRIPTS.calendarDelete, data, ctx.signal)) as { deleted: boolean; title?: string };
         return result.deleted ? { text: `Deleted “${result.title ?? ''}”.`, private: true } : { text: 'No calendar event has that id.', failed: true, private: true };
       },
     }, runner),
@@ -405,7 +417,7 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
       describe: () => ({ kind: 'read' }),
       app: 'Reminders',
       async run(_data, run, ctx) {
-        const items = rows(await callApp(run, SCRIPTS.remindersList, {}, ctx.signal));
+        const items = rows(await callApp(run, APPLE_SCRIPTS.remindersList, {}, ctx.signal));
         const lines = items.map((r) => `- ${str(r.title)}${r.due ? ` · due ${local(str(r.due))}` : ''} (id ${str(r.id)}, ${str(r.list)})`);
         return lines.length
           ? { text: `${lines.length} open reminder(s):\n${lines.join('\n')}`, private: true, untrusted: true }
@@ -421,7 +433,7 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
       describe: (data) => ({ kind: 'change', preview: data ? `Add reminder: ${data.title}${data.due ? ` · due ${local(data.due)}` : ''}` : undefined }),
       app: 'Reminders',
       async run(data, run, ctx) {
-        const result = (await callApp(run, SCRIPTS.reminderAdd, data, ctx.signal)) as { id: string };
+        const result = (await callApp(run, APPLE_SCRIPTS.reminderAdd, data, ctx.signal)) as { id: string };
         return { text: `Added reminder “${data.title}” (id ${result.id}).`, private: true };
       },
     }, runner),
@@ -434,7 +446,7 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
       describe: (data) => ({ kind: 'change', preview: data ? `Mark reminder ${data.id} as done.` : undefined }),
       app: 'Reminders',
       async run(data, run, ctx) {
-        const result = (await callApp(run, SCRIPTS.reminderDone, data, ctx.signal)) as { done: boolean; title?: string };
+        const result = (await callApp(run, APPLE_SCRIPTS.reminderDone, data, ctx.signal)) as { done: boolean; title?: string };
         return result.done ? { text: `Marked “${result.title ?? ''}” as done.`, private: true } : { text: 'No reminder has that id.', failed: true, private: true };
       },
     }, runner),
@@ -447,7 +459,7 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
       describe: () => ({ kind: 'read' }),
       app: 'Contacts',
       async run(data, run, ctx) {
-        const people = rows(await callApp(run, SCRIPTS.contactsFind, data, ctx.signal));
+        const people = rows(await callApp(run, APPLE_SCRIPTS.contactsFind, data, ctx.signal));
         const lines = people.map((p) => {
           const emails = Array.isArray(p.emails) ? (p.emails as string[]).join(', ') : '';
           const phones = Array.isArray(p.phones) ? (p.phones as string[]).join(', ') : '';
@@ -467,7 +479,7 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
       describe: () => ({ kind: 'read' }),
       app: 'Notes',
       async run(data, run, ctx) {
-        const notes = rows(await callApp(run, SCRIPTS.notesSearch, data, ctx.signal));
+        const notes = rows(await callApp(run, APPLE_SCRIPTS.notesSearch, data, ctx.signal));
         const lines = notes.map((n) => `- ${str(n.title)} (id ${str(n.id)}): ${str(n.excerpt).replace(/\s+/g, ' ')}`);
         return lines.length
           ? { text: lines.join('\n'), private: true, untrusted: true }
@@ -483,7 +495,7 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
       describe: (data) => ({ kind: 'change', preview: data ? `Create note: ${data.title}` : undefined }),
       app: 'Notes',
       async run(data, run, ctx) {
-        const result = (await callApp(run, SCRIPTS.noteCreate, data, ctx.signal)) as { id: string };
+        const result = (await callApp(run, APPLE_SCRIPTS.noteCreate, data, ctx.signal)) as { id: string };
         return { text: `Created note “${data.title}” (id ${result.id}).`, private: true };
       },
     }, runner),
@@ -496,7 +508,7 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
       describe: () => ({ kind: 'read' }),
       app: 'Mail',
       async run(data, run, ctx) {
-        const found = rows(await callApp(run, SCRIPTS.mailSearch, data, ctx.signal));
+        const found = rows(await callApp(run, APPLE_SCRIPTS.mailSearch, data, ctx.signal));
         const lines = found.map((m) => `- ${local(str(m.date))} · ${str(m.sender)} · ${str(m.subject)} (id ${str(m.id)})`);
         return lines.length
           ? { text: lines.join('\n'), private: true, untrusted: true }
@@ -512,7 +524,7 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
       describe: () => ({ kind: 'read' }),
       app: 'Mail',
       async run(data, run, ctx) {
-        const mail = (await callApp(run, SCRIPTS.mailRead, { id: String(data.id) }, ctx.signal)) as Record<string, unknown>;
+        const mail = (await callApp(run, APPLE_SCRIPTS.mailRead, { id: String(data.id) }, ctx.signal)) as Record<string, unknown>;
         const to = Array.isArray(mail.to) ? (mail.to as string[]).join(', ') : '';
         return { text: `From: ${str(mail.sender)}\nTo: ${to}\nDate: ${local(str(mail.date))}\nSubject: ${str(mail.subject)}\n\n${str(mail.body)}`, private: true, untrusted: true };
       },
@@ -535,7 +547,7 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
       async run(data, run, ctx) {
         // A bad address is refused before Mail is asked to do anything, so the count is given back.
         if (!data.to.every((address) => /^[^\s@<>"',;]+@[^\s@<>"',;]+$/.test(address))) return { text: 'Give email addresses only.', failed: true, notSent: true };
-        await callApp(run, SCRIPTS.mailSend, data, ctx.signal);
+        await callApp(run, APPLE_SCRIPTS.mailSend, data, ctx.signal);
         return { text: `Sent “${data.subject}” to ${data.to.join(', ')}.`, private: true };
       },
     }, runner),

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Project } from '@/lib/costudio/types';
 import { FilmSettings } from './FilmSettings';
 
-const api = vi.hoisted(() => ({ listenVoice: vi.fn(async () => ({ ok: true })), uploadAsset: vi.fn(async () => ({ asset: 'data:ref' })) }));
+const api = vi.hoisted(() => ({ listenVoice: vi.fn(async () => ({ ok: true })), uploadAsset: vi.fn(async () => ({ asset: 'data:ref' })), setMusic: vi.fn(async () => ({ ok: true })), assetUrl: (film: string, hash: string) => `/api/costudio/${film}/assets/${hash}` }));
 vi.mock('../api', () => api);
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -46,5 +46,41 @@ it('changes the captions with one change to the film', async () => {
   await act(async () => root.render(<FilmSettings filmId="abcdef0123456789" project={project} onAct={onAct} onUpload={vi.fn()} />));
   await act(async () => box.querySelector<HTMLInputElement>('input[name="captions-on"]')!.click());
   expect(onAct).toHaveBeenCalledWith([{ op: 'set', fields: { captions: { on: true, style: 'plain' } } }], 'Captions');
+  root.unmount();
+});
+
+const composed: Project = { ...project, music: { asset: 'a'.repeat(64), title: 'Warm bed', level: 0.3, made: { mood: 'warm', seed: 4, seconds: 30 } } };
+
+it('offers a Music section with a player, Change, Another version and No music for a film with a bed', async () => {
+  const root = createRoot(box);
+  await act(async () => root.render(<FilmSettings filmId="abcdef0123456789" project={composed} onAct={vi.fn()} onUpload={vi.fn()} />));
+  const section = box.querySelector('[aria-label="Music"]')!;
+  expect(section.textContent).toContain('Warm bed');
+  expect(section.querySelector('audio')).not.toBeNull();
+  const labels = [...section.querySelectorAll('button')].map((b) => b.textContent);
+  expect(labels).toEqual(expect.arrayContaining(['Change', 'Another version', 'No music']));
+  root.unmount();
+});
+
+it('opens the mood menu from Change and composes the chosen mood', async () => {
+  api.setMusic.mockClear();
+  const root = createRoot(box);
+  await act(async () => root.render(<FilmSettings filmId="abcdef0123456789" project={composed} onAct={vi.fn()} onUpload={vi.fn()} />));
+  await act(async () => [...box.querySelectorAll('button')].find((b) => b.textContent === 'Change')!.click());
+  const menu = box.querySelector('[role="group"][aria-label="Mood"]')!;
+  expect([...menu.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Warm', 'Bright', 'Calm', 'Driving', 'Tender']);
+  await act(async () => [...menu.querySelectorAll('button')].find((b) => b.textContent === 'Bright')!.click());
+  expect(api.setMusic).toHaveBeenCalledWith('abcdef0123456789', { mood: 'bright' });
+  root.unmount();
+});
+
+it('makes another version with no mood, and turns the music off', async () => {
+  api.setMusic.mockClear();
+  const root = createRoot(box);
+  await act(async () => root.render(<FilmSettings filmId="abcdef0123456789" project={composed} onAct={vi.fn()} onUpload={vi.fn()} />));
+  await act(async () => [...box.querySelectorAll('button')].find((b) => b.textContent === 'Another version')!.click());
+  expect(api.setMusic).toHaveBeenLastCalledWith('abcdef0123456789', {});
+  await act(async () => [...box.querySelectorAll('button')].find((b) => b.textContent === 'No music')!.click());
+  expect(api.setMusic).toHaveBeenLastCalledWith('abcdef0123456789', { off: true });
   root.unmount();
 });
