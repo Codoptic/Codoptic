@@ -252,6 +252,22 @@ async function runReadOnlyShell(call: ToolCall, ctx: CodeAgentContext, line: str
   };
 }
 
+/** Whether the line runs sudo as a program, not as text in quotes or a comment. */
+const runsSudo = (line: string): boolean => /(^|[\s;&|(])sudo(\s|$)/.test(shellCodeOnly(line));
+/** What sudo says when it wants a password this shell cannot give. */
+const SUDO_NEEDS_PASSWORD = /a password is required|a terminal is required|no tty present|incorrect password|Sorry, try again/i;
+/**
+ * sudo needs a password or a terminal. Escalating the sandbox does not supply either, so the note says so instead of
+ * sending the model to escalateSandbox (audit A3, G8).
+ */
+const SUDO_NOTE = '\nsudo needs an administrator password, which this shell cannot enter, and escalateSandbox does not supply one. Do the step another way, or ask the person to run it in their own terminal.';
+
+/** The note after a command the sandbox stopped: the way out for a write, or the truth for sudo. */
+export function sandboxDeniedNote(line: string, runsAtOnce: boolean): string {
+  if (runsSudo(line)) return SUDO_NOTE;
+  return `\n${formatSandboxDenied('syscall', 'the shell sandbox stopped a write outside the project, temporary folders and tool caches')}\nIf this write is needed, run the command again with escalateSandbox:true. ${runsAtOnce ? 'It runs at once: nobody is asked. Do that before you report the step as impossible or done another way.' : 'The person approves it. Otherwise change it to write inside the project.'}`;
+}
+
 /** `serve &` as `serve`. An `&&`, an escaped `\&` and an `&` inside the line stay. */
 export const withoutTrailingAmpersand = (line: string): string => line.replace(/(?<![&\\|>])\s*&\s*(?:echo\b[^\n;&|]*\$![^\n;&|]*)?$/, '');
 
@@ -261,7 +277,7 @@ export const withoutTrailingAmpersand = (line: string): string => line.replace(/
  */
 export const leavesProcessBehind = (line: string): boolean => {
   const code = shellCodeOnly(line);
-  return /(?<![&>|\\])&[ \t]*(?:$|\n|\)|disown\b|echo\b[^\n]*\$!)/.test(code) && !/(?:^|[\n;&|({]|\b(?:then|do|else)\b)[ \t]*(?:kill|pkill|killall|wait)\b/.test(code) && !/\btrap\b/.test(code);
+  return /(?<![&>|\\])&[ \t]*(?:$|\n|\)|disown\b|echo\b)/.test(code) && !/(?:^|[\n;&|({]|\b(?:then|do|else)\b)[ \t]*(?:kill|pkill|killall|wait)\b/.test(code) && !/\btrap\b/.test(code);
 };
 
 /** A command line without what the shell does not run: the text of here-documents and comments, and what stands in quotes, but for $!. */
@@ -637,9 +653,8 @@ export async function runCommand(
           ? `FAILED: stage ${hidden.stage} of the pipe exited ${hidden.code}. The pipe itself ended with 0, which hides it (all stages: ${hidden.stages.join(', ')})`
         : `Exit code ${result.exitCode ?? 'unknown'}${stages && stages.length > 1 && stages.slice(0, -1).some((code) => code !== 0 && code !== SIGPIPE_STATUS) ? ` (the pipe's stages exited ${stages.join(', ')}: an earlier command failed, and the pipe hid it)` : ''}`;
   const denied = sandboxEnabled() && !escalate && sandboxDeniedOutput(result.status, result.output);
-  const sandboxNote = denied
-    ? `\n${formatSandboxDenied('syscall', 'the shell sandbox stopped a write outside the project, temporary folders and tool caches')}\nIf this write is needed, run the command again with escalateSandbox:true. ${neverAsks(ctx) ? 'It runs at once: nobody is asked. Do that before you report the step as impossible or done another way.' : 'The person approves it. Otherwise change it to write inside the project.'}`
-    : '';
+  const sudoStuck = !denied && result.status === 'failed' && runsSudo(line) && SUDO_NEEDS_PASSWORD.test(result.output);
+  const sandboxNote = denied ? sandboxDeniedNote(line, neverAsks(ctx)) : sudoStuck ? SUDO_NOTE : '';
   const toolNote = calledAsCommand(result.output, (name) => ctx.registry.get(name) !== undefined);
   const offlineNote = offline && result.status !== 'passed' ? '\n[code on the command line runs with no network. If it needs one, put it in a file and run that, or run it again with escalateSandbox:true, which the person approves]' : '';
   return {
