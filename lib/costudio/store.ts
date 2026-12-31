@@ -354,7 +354,7 @@ export async function restoreVersion(id: string, versionId: string): Promise<Cha
     await writeJson(fileOf(id, 'project.json'), restored);
     await writeJson(fileOf(id, 'stacks.json'), emptyStacks());
     await appendHistory(id, { at: Date.now(), by: 'person', rev: restored.rev, kind: 'restore', versionId });
-    bus.emit(`film:${id}`, { type: 'change', projectId: id, rev: restored.rev, by: 'person', changed: [] } satisfies ChangeEvent);
+    bus.emit(`film:${id}`, { type: 'change', projectId: id, rev: restored.rev, by: 'person', changed: [], requestId: `restore-${newId(4)}` } satisfies ChangeEvent);
     return { ok: true, project: restored, changed: [], replayed: false } as const;
   });
 }
@@ -444,6 +444,17 @@ export async function storeAsset(
   const exists = await fs.stat(target).then(() => true, () => false);
   if (!exists) await writeBytesAtomic(target, bytes);
   return { ok: true, hash, ext: checked.ext, mime: checked.mime, kind, size: bytes.byteLength };
+}
+
+/** Moves a finished upload into the film's files under its hash. A file already there is kept once, and the temporary copy is removed. */
+export async function adoptAssetFile(id: string, hash: string, ext: string, source: string): Promise<void> {
+  if (!PROJECT_ID.test(id) || !HASH.test(hash)) throw new Error('There is no such film.');
+  const dir = path.join(dirOf(id), 'assets');
+  await fs.mkdir(dir, { recursive: true });
+  const target = path.join(dir, `${hash}.${ext}`);
+  const exists = await fs.stat(target).then(() => true, () => false);
+  if (exists) await fs.rm(source, { force: true });
+  else await fs.rename(source, target);
 }
 
 /** The file for a hash, for a route to serve in pieces. Null when there is none. */
