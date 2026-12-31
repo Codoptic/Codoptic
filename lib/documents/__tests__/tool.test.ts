@@ -113,7 +113,8 @@ describe('make_document', () => {
     expect(third.text).toMatch(/Look 3 of 3 found.*last look/);
     const fourth = await runMakeDocument({ action: 'change', name: 'Deck.pptx', page: 2, replacement: { title: 'Two', blocks: [{ type: 'text', text: 'Fourth.' }] } }, folder, look);
     expect(fourth.text).toMatch(/already. Hand it over/);
-  });
+    // Four real slide files are written and measured: about 5 s alone, past 30 s when the Mac runs three test runs at once.
+  }, 120_000);
   it('says nothing about the page count when the person named no count', async () => {
     const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
     const report = { kind: 'report', title: 'Four', theme: 'plain', pages: ['A', 'B', 'C', 'D'].map((t) => ({ title: t, blocks: [{ type: 'text', text: `Invented words on ${t}.` }] })) };
