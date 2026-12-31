@@ -4,7 +4,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MODELS, chooseRoute } from '@/lib/media/catalog';
 import { createJob, type RunnerDeps } from '@/lib/media/runner';
 import { JobStore, type JobRecord } from '@/lib/media/store';
@@ -153,7 +153,8 @@ describe('Tic pictures', () => {
     const version = ((await readThread(ticId)).find((item) => item.id === entry.id)?.files ?? [])[1];
     expect(version?.from).toBe(first.id);
     expect(version?.name).toMatch(/^a-fox-in-the-snow(-\d+)?\.png$/);
-    expect((await store.load(result.job.id))?.delivered).toBe(true);
+    // The job is marked delivered only after its picture is in the chat, so the mark comes a moment later.
+    await vi.waitFor(async () => expect((await store.load(result.job.id))?.delivered).toBe(true), { timeout: 5_000, interval: 10 });
   });
 
   it('a private chat is tried again with a local model, even when the first picture was paid', async () => {
