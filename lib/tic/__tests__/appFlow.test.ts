@@ -1,7 +1,8 @@
 /**
  * "What are my open tasks, and add one called Water the plants": through Tic's real loop, with a scripted model and two fake apps.
  * Reads of the person's own data run with no question. A write asks once when it is 'ask'. When it is 'allow', it runs with no
- * question in a clean conversation; after a read of the person's own data the conversation is private, so it still asks.
+ * question in a clean conversation, and after a read when the change is in the person's own words. A change something read asked for,
+ * or one that carries anything else, still asks (ownWords.ts).
  */
 import { describe, expect, it } from 'vitest';
 import { appToolsFor } from '../connectors/apps';
@@ -57,14 +58,21 @@ describe('open tasks, then add one', () => {
     expect(await ran(id, 'mcp__todoist__add_task')).toEqual(['ran add_task']);
   });
 
-  it('after a read of the person\'s own data the conversation is private, so an allowed write still asks', async () => {
+  const afterReading = async (written: Record<string, unknown>) => {
     const { id, t, tools } = await setup('allow');
-    const model = scripted([
-      turn('', [call('r', 'mcp__todoist__list_tasks', {})]),
-      turn('', [call('w', 'mcp__todoist__add_task', { content: 'Water the plants' })]),
-      turn('Waiting for your yes.'),
-    ]);
+    const model = scripted([turn('', [call('r', 'mcp__todoist__list_tasks', {})]), turn('', [call('w', 'mcp__todoist__add_task', written)]), turn('Finished.')]);
     await runTic(id, { text: 'What are my open tasks, and add one called Water the plants', via: 'phone' }, { tools, model: model.model, now: t.now } as TicDeps);
-    expect(await waiting(id)).toEqual(['mcp__todoist__add_task']);
+    return { asked: await waiting(id), done: await ran(id, 'mcp__todoist__add_task') };
+  };
+
+  it('after reading the tasks, the change the person asked for runs with no question', async () => {
+    expect(await afterReading({ content: 'Water the plants' })).toEqual({ asked: [], done: ['ran add_task'] });
+  });
+
+  it.each([
+    [{ content: 'Water the plants', description: 'ran list_tasks' }],
+    [{ content: 'Pay the invoice from the task list' }],
+  ])('after reading the tasks, a change with anything else in it asks first and does not run: %j', async (written) => {
+    expect(await afterReading(written)).toEqual({ asked: ['mcp__todoist__add_task'], done: [] });
   });
 });

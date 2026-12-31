@@ -12,7 +12,9 @@ import type { AssistantTurn, ChatMessage, ToolSpec } from '@/lib/agent/providers
 import { factsOf, messagesOf, recent, segment, systemPrompt } from './context';
 import { pickMemory } from './memoryPick';
 import { feedbackFacts } from './feedback';
-import { actionDigest, addressesIn, APPROVAL_LASTS_MS, decide, ROUTINE_APPROVAL_LASTS_MS } from './policy';
+import { actionDigest, addressesIn, APPROVAL_LASTS_MS, decide, ROUTINE_APPROVAL_LASTS_MS, type Lift } from './policy';
+import { checkAsked, requestWords, goalOf, type AskedResult, type AskJudge } from './asked';
+import { inOwnWords } from './ownWords';
 import { addToEntry, appendEntry, attachChoices, inTurn, listTics, newId, purgeEndedPrivate, readState, readThread, updateState } from './store';
 import { keptThread } from './conversations';
 import { settleText, stepEnd, stepStart } from './live';
@@ -89,6 +91,8 @@ export const WAITING_FOR_MODEL = 'Not done yet: this needs the person’s yes on
 
 /** Tools that only read the page at an address. In a goal, an address no search or page listed is turned back rather than asked about. */
 const READS_AN_ADDRESS = new Set(['fetch_page', 'browse_open']);
+/** The same once private data is in view: a goal waited hours for a yes to open one public page (31 Dec 2026). A search would ask too, so it is not suggested. */
+export const UNLISTED_PRIVATE = 'Not opened: this conversation holds private data, so only an address a result or page listed, exactly as listed, may be opened. Go on with the pages and files you have, or pick another listed address. Do not ask the person.';
 export const UNLISTED_ADDRESS = 'Not opened: no search result or page listed this address in this conversation. Copy an address exactly as a result shows it, or search again and pick from the new results. Do not ask the person.';
 
 async function profile(ticId: string) {
@@ -134,12 +138,14 @@ async function request(ticId: string, tool: TicTool, call: ToolCall, action: Too
   deps.onWaiting?.(ticId, approval);
 }
 
-async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal, approvalId?: string, handoff?: TicDeps['handoff'], lifted = false): Promise<ToolOutcome> {
+async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal, approvalId?: string, handoff?: TicDeps['handoff'], lifted = false, words?: string[]): Promise<ToolOutcome> {
   let outcome: ToolOutcome;
-  const facts = factsOf(segment(await readThread(ticId)));
+  const talk = segment(await readThread(ticId));
+  const facts = factsOf(talk);
+  const goal = via === 'goal' ? goalOf(talk) : undefined;
   const before = ids(await readState(ticId));
   try {
-    outcome = await runCountingSend(ticId, { tool: tool.spec.name, kind: action.kind, toOwner: action.toOwner, once: action.once }, input, facts, via, () => tool.run(input, { ticId, via, signal, private: facts.private, untrusted: facts.untrusted, incognito: facts.incognito, seen: action.seen, ...(handoff ? { handoff } : {}) }), lifted);
+    outcome = await runCountingSend(ticId, { tool: tool.spec.name, kind: action.kind, toOwner: action.toOwner, once: action.once }, input, facts, via, () => tool.run(input, { ticId, via, signal, private: facts.private, untrusted: facts.untrusted, incognito: facts.incognito, seen: action.seen, goal, ...(handoff ? { handoff } : {}) }), lifted);
   } catch (error) {
     if (signal?.aborted) throw error;
     outcome = { text: error instanceof Error ? error.message : 'The tool failed.', failed: true };
@@ -158,6 +164,7 @@ async function perform(ticId: string, tool: TicTool, input: Record<string, unkno
     await writeAudit(ticId, {
       at: Date.now(), tool: tool.spec.name, kind: action.kind, target: action.target, by, digest: actionDigest(tool.spec.name, input), ok: !outcome.failed,
       ...(by === 'approval' && approvalId ? { approvalId } : {}),
+      ...(by === 'asked' && words ? { words } : {}),
     });
   }
   return outcome;
@@ -203,6 +210,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
   let held: Choices | undefined;
   /** The same tool failure in a row, counted over this turn. */
   const failures = new FailureStreak();
+  // The one question asked.ts may put to a model: the same model as Tic's, private when the conversation is.
+  const askJudge: AskJudge = (question, facts) => deps.model([{ role: 'user', content: question }], [], facts).then((reply) => reply.text);
   const most = via === 'goal' ? GOAL_STEPS : MAX_STEPS;
   for (let step = 0; step < most; step += 1) {
     // The last call of the turn may only speak, so a turn that runs out of steps still ends with words. A goal goes on in its next turn, so it keeps its tools.
@@ -277,17 +286,24 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
       if (!tool) { await reply({ text: twice.has(call.name) ? `Two tools are called ${call.name}, so neither is used.` : `There is no tool called ${call.name}.`, failed: true }); continue; }
       // A tool that cannot say what it would do is treated as the most careful kind.
       const nowFacts = factsOf(segment(await readThread(ticId)));
-      const action = await (async () => tool.assess ? tool.assess(call.input, { private: nowFacts.private }) : tool.describe(call.input))().catch((): ToolAction => ({ kind: 'delete', preview: `${call.name} ${JSON.stringify(call.input).slice(0, 600)}` }));
+      const goal = via === 'goal' ? goalOf(segment(await readThread(ticId))) : undefined;
+      const action = await (async () => tool.assess ? tool.assess(call.input, { private: nowFacts.private }, { ticId, goal }) : tool.describe(call.input))().catch((): ToolAction => ({ kind: 'delete', preview: `${call.name} ${JSON.stringify(call.input).slice(0, 600)}` }));
       const current = await readState(ticId);
       const grantDecision = await grantCheckFor(ticId, { tool: call.name, kind: action.kind, toOwner: action.toOwner, once: action.once }, call.input, nowFacts, via);
-      const verdict = decide({ tool: call.name, kind: action.kind, input: call.input, target: action.target, toOwner: action.toOwner, sends: action.sends, once: action.once, standing: action.standing }, nowFacts, current.rules, current.policy ?? [], grantDecision.check);
+      // The person's own words may have asked for it (asked.ts); a file Tic made in this goal lifts a delete (the tool says so).
+      const asked: AskedResult | undefined = action.asked ? await checkAsked(action.asked, await readThread(ticId), { judge: askJudge, now: deps.now?.(), private: nowFacts.private }) : undefined;
+      const lift: Lift | undefined = asked?.ok ? { by: 'asked' } : action.madeHere ? { by: 'made' } : undefined;
+      // An app the person lets make changes by itself: after something was read, only a change in the person's own words runs unasked.
+      const ownWords = action.standing === 'allow' ? inOwnWords(call.input, requestWords(await readThread(ticId))) : undefined;
+      const verdict = decide({ tool: call.name, kind: action.kind, input: call.input, target: action.target, toOwner: action.toOwner, sends: action.sends, once: action.once, installs: action.installs, standing: action.standing, ownWords }, nowFacts, current.rules, current.policy ?? [], grantDecision.check, lift);
       if (verdict.verdict === 'refuse') {
         await writeAudit(ticId, { at: Date.now(), tool: call.name, kind: action.kind, target: action.target, by: 'refused', digest: actionDigest(call.name, call.input), ok: false });
         await reply({ text: `Refused: ${verdict.why}`, failed: true });
-      } else if (verdict.verdict === 'ask' && via === 'goal' && nowFacts.untrusted && !nowFacts.private && action.kind === 'reach' && !action.sends && READS_AN_ADDRESS.has(call.name)) {
+      } else if (verdict.verdict === 'ask' && via === 'goal' && nowFacts.untrusted && action.kind === 'reach' && !action.sends && READS_AN_ADDRESS.has(call.name)) {
         // Nobody may be there to answer for hours, and a page the search listed does as well. The address is not opened.
         await writeAudit(ticId, { at: Date.now(), tool: call.name, kind: action.kind, target: action.target, by: 'refused', digest: actionDigest(call.name, call.input), ok: false });
-        await reply({ text: `${UNLISTED_ADDRESS}${failures.note(call.name, UNLISTED_ADDRESS) ? ' Search for the page by its title.' : ''}`, failed: true });
+        const unlisted = nowFacts.private ? UNLISTED_PRIVATE : UNLISTED_ADDRESS;
+        await reply({ text: `${unlisted}${failures.note(call.name, unlisted) && !nowFacts.private ? ' Search for the page by its title.' : ''}`, failed: true });
       } else if (verdict.verdict === 'ask') {
         waiting = true;
         // The result comes first so the call is answered even if asking fails.
@@ -296,7 +312,10 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
         await request(ticId, tool, call, action, verdict.why, verdict.canRemember && !nowFacts.incognito, via, deps);
       } else {
         const byRule = action.kind === 'send' && !action.toOwner;
-        const { choices, ...outcome } = await perform(ticId, tool, call.input, action, byRule || action.kind === 'share' ? 'rule' : 'free', via, signal, undefined, deps.handoff, verdict.by === 'grant');
+        const askedBy = verdict.by === 'asked';
+        const ran = await perform(ticId, tool, call.input, action, askedBy ? 'asked' : byRule || action.kind === 'share' ? 'rule' : 'free', via, signal, undefined, deps.handoff, verdict.by === 'grant', asked?.ok ? asked.words : undefined);
+        // A yes the person never gave is said plainly, with the way back: Tic names what it did and offers Undo.
+        const { choices, ...outcome } = askedBy && !ran.failed && !/undo/i.test(ran.text) ? { ...ran, text: `${ran.text} Say Undo to take it back.` } : ran;
         // Choices sit under the words that asked: this step's, or else the next ones.
         if (choices && turn.text.trim()) {
           await attachChoices(ticId, stepEntry.id, choices);

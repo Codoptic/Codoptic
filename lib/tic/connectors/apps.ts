@@ -73,7 +73,7 @@ export function ownDataApp(app: ConnectedApp): boolean {
  * | allow            | read, own-data app        | read       | no   | the person's own data, read as their mail is                     |
  * | allow            | read, other app           | reach      | no   | sends: words, so a private or outside-words conversation asks    |
  * | ask              | read or write             | send       | no   | asks, the same as any send to someone else                       |
- * | allow            | write                     | send       | no   | the person's own yes: decide() lifts it in a clean conversation  |
+ * | allow            | write                     | send       | no   | the person's own yes: runs in a clean conversation, or in their own words (ownWords.ts) |
  */
 export function judgeFor(tool: { kind: ToolKind; alwaysAsks: boolean }, permission: Permission, money: boolean, ownData = false): { kind: ActionKind; once: boolean; sends?: 'words'; standing?: 'allow' } {
   if (permission === 'block') return { kind: 'read', once: false };

@@ -1,3 +1,4 @@
+import os from 'node:os';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -5,7 +6,7 @@ import { buildCodeSystemPrompt } from '../codeAgentLoop';
 import { AppRun } from '../mcp/appRun';
 
 // The app line adds nothing when no app is connected, and one short line otherwise. The sizes are written to the scratchpad.
-const SCRATCH = process.env.P1_SCRATCH ?? '/private/tmp/claude-502/s/189133563012/scratchpad/p1code';
+const SCRATCH = path.join(os.tmpdir(), 'codoptic-app-prompt');
 
 function run(names: string[]): AppRun {
   return new AppRun(new Map(), names, () => new Set());

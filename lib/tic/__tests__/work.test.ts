@@ -81,7 +81,7 @@ const run = (tool: TicTool, input: Record<string, unknown>): Promise<ToolOutcome
 describe('workTools: the set', () => {
   it('offers every tool the brief names', () => {
     expect(Object.keys(tools()).sort()).toEqual([
-      'code_status', 'code_task', 'deep_research', 'file_delete', 'file_list', 'file_read', 'file_write',
+      'code_status', 'code_task', 'deep_research', 'file_delete', 'file_list', 'file_read', 'file_restore', 'file_write',
       'list_projects', 'make_document', 'read_file_elsewhere', 'research_report', 'research_status',
     ]);
   });

@@ -234,10 +234,12 @@ export interface AuditRow {
   tool: string;
   kind: ActionKind;
   target?: string;
-  /** How it was allowed: without asking, by a standing rule, by approval, or refused. */
-  by: 'free' | 'rule' | 'approval' | 'refused';
+  /** How it was allowed: without asking, by a standing rule, by approval, by the person's own words, or refused. */
+  by: 'free' | 'rule' | 'approval' | 'asked' | 'refused';
   /** The approval this ran under, when `by` is 'approval'. */
   approvalId?: string;
+  /** The person's words this ran on, when `by` is 'asked' (see asked.ts). */
+  words?: string[];
   digest: string;
   ok: boolean;
 }
@@ -272,7 +274,7 @@ export interface HandOut {
 export interface TicState {
   /** Files Tic wrote, by path: the mark of the conversation each was written in, and a hash of it as written (no hash: unknown, so private). */
   /** `outside: false` says no outside words were in that conversation; left out (an older record), the file is taken to hold some. */
-  madeFiles?: Record<string, { private: boolean; outside?: boolean; hash?: string }>;
+  madeFiles?: Record<string, { private: boolean; outside?: boolean; hash?: string; goal?: string }>;
   /** Folders Tic created in a conversation that was not private: inode and birth time, to tell them from a folder made again. */
   madeFolders?: Record<string, { ino: number; birth: number; outside?: boolean }>;
   memory: MemoryItem[];
