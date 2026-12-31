@@ -153,17 +153,17 @@ describe('outage table through the real loop', () => {
         const after = (r.answeredAt ?? Infinity) - endS * 1000;
         rows.push({ table: 'outage-end', outageEndSeconds: endS, keys, answeredAfterSeconds: r.answeredAt === undefined ? null : Math.round(after / 1000), requests: r.requests });
         expect(r.answeredAt).toBeDefined();
-        expect(after).toBeLessThanOrEqual(endS === 30 ? 40_000 : 360_000);
+        expect(after).toBeLessThanOrEqual(endS === 30 ? 40_000 : 300_000);
       }
     });
   }
 
-  it('a goal in a 3-hour outage still carries on when it ends, and counts its requests per hour', async () => {
+  // The goal itself goes on for as long as it takes: goalOutageTable.test.ts drives the real one through the same three hours.
+  it('hands a long outage to the goal after one step of twelve requests, no sooner than twenty-four minutes', async () => {
     const r = await run({ name: 'goal-3h', keys: 3, fallback: false, kind: '503', outageEndMs: 3 * HOUR, unattendedWaitMs: 6 * HOUR });
-    const requestsInOutage = r.requests - 1;
-    rows.push({ table: 'goal-3h', keys: 3, answeredAfterSeconds: r.answeredAt === undefined ? null : Math.round((r.answeredAt - 3 * HOUR) / 1000), requestsPerHourInOutage: Math.round((requestsInOutage / 3) * 10) / 10 });
-    expect(r.answeredAt).toBeDefined();
-    expect(r.error).toBeUndefined();
+    expect(r.answeredAt).toBeUndefined();
+    expect(r.error).toBeDefined();
+    expect(r.requests).toBeLessThanOrEqual(12);
   });
 
   it('writes the rows', async () => {

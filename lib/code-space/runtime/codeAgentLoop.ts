@@ -309,6 +309,8 @@ export class CodeAgentLoop {
   private overBudgetTurns = 0;
   /** Model turns retried in a row after a transient failure (rate limit, upstream error, stall); reset by a good turn. */
   private transientTurnRetries = 0;
+  /** When the model last answered a turn. A run that only waited has none since it began, however long it took. */
+  lastReplyAt = 0;
   /** A completion with no file changes is questioned once, then accepted (it may be an answer). */
   private noEditCompletionQuestioned = false;
   private doneQuestioned = false;
@@ -1163,7 +1165,6 @@ export class CodeAgentLoop {
       let preempted = false;
       // One count of requests for this model step, across its tries (see requestBudget.ts). The loop waits between tries.
       let stepBudget = RetryBudget.forStep();
-      const unattended = opts.unattendedWaitMs !== undefined;
       while (turn === undefined) {
         // Pause all holds a new model turn here; a stop still ends it, through turnSignal, once the wait is over.
         await waitWhilePaused(turnSignal).catch(() => undefined);
@@ -1193,15 +1194,11 @@ export class CodeAgentLoop {
           if (!isReduciblePromptError(err)) {
             const statedWaitMs = transientTurnWait(err, this.transientTurnRetries, opts.unattendedWaitMs);
             if (statedWaitMs === undefined || turnSignal.aborted) throw err;
-            // The step's count is spent: an interactive step ends here. An unattended run (a goal) begins a fresh count after the wait.
-            // Every try costs at least one request, so the try count is a backstop when a provider does not count its requests.
-            if (stepBudget.remaining() <= 0 || stepBudget.tryCount() >= MODEL_CALL_REQUESTS) {
-              if (!unattended) throw err;
-              stepBudget = RetryBudget.forStep();
-            }
-            // Up to a fifth longer, drawn once: helpers refused together would otherwise all ask again at the same moment.
-            // The wait shown is the wait slept.
-            const waitMs = Math.round(statedWaitMs * (1 + Math.random() / 5));
+            // The step's count is spent: the outage goes to the level above, which waits on, tells the person when it is long, and keeps
+            // the wait for a restart (throughOutages). Every try costs at least one request, so the try count is a backstop when a
+            // provider does not count its requests.
+            if (stepBudget.remaining() <= 0 || stepBudget.tryCount() >= MODEL_CALL_REQUESTS) throw err;
+            const waitMs = spreadWait(statedWaitMs, (err as { retryAfterMs?: number }).retryAfterMs);
             this.transientTurnRetries += 1;
             const reason = shortFailure(err);
             // An unattended run says so when it keeps the full wait the provider asked for, so the person knows why it is quiet.
@@ -1261,6 +1258,7 @@ export class CodeAgentLoop {
       }
 
       this.transientTurnRetries = 0;
+      this.lastReplyAt = Date.now();
       // A turn is a reply that arrived. A provider failure that is asked again is not work, so it does not push a short run into a mission.
       opts.budget.recordTurn();
       await this.openHelperJournal(ctx, opts.budget.turnsUsed);
@@ -3195,6 +3193,16 @@ export function transientTurnWait(err: unknown, retriesSoFar: number, maxStatedW
   // A stated wait is a minimum: the step's schedule still applies, so repeated "retry after 5 s" spaces out like the rest.
   const stated = typeof e?.retryAfterMs === 'number' && e.retryAfterMs > 0 ? Math.min(maxStatedWaitMs, Math.max(e.retryAfterMs, 1_000)) : 0;
   return Math.max(backoff, stated);
+}
+
+/**
+ * The wait with a random part, drawn once so that the wait shown is the wait slept: helpers refused together would otherwise all ask again
+ * at the same moment. Up to a fifth longer, but the longest wait is spread downwards, so the work goes on within five minutes of an
+ * outage's end. Never shorter than what the provider stated.
+ */
+export function spreadWait(waitMs: number, statedMs = 0): number {
+  const part = Math.random() / 5;
+  return Math.round(waitMs < TRANSIENT_WAIT_CAP_MS || statedMs >= waitMs ? waitMs * (1 + part) : Math.max(statedMs, waitMs * (1 - part)));
 }
 
 export function shortFailure(err: unknown): string {

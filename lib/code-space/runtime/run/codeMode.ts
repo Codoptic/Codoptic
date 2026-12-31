@@ -793,6 +793,7 @@ async function runCode(
     onlyOutages: true,
     tellAfterMin: 0,
     longAfterMin: Number.POSITIVE_INFINITY,
+    lastReplyAt: () => loop.lastReplyAt,
     tellLong: async (note) => void (await (await import('@/lib/alerts/service')).alertPerson(runId, note)),
   });
   let loopResult = goal && request.autonomy !== 'suggest_only'

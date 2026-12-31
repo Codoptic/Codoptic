@@ -88,7 +88,7 @@ describe('one user turn through the loop, during an outage', () => {
       // One key first: a 503 rests the key 10 s, so the first gap is that rest. Three keys: the second try is on key 2, after 5 s (5.5 s with the extra).
       // Then 5, 10, 20, 40, 60, 120, 240 s and 300 s each, with the random extra (+10% here). 11 tries after the first.
       const first = keys === 1 ? 11_000 : 5_500;
-      expect(retries).toEqual([first, 11_000, 22_000, 44_000, 66_000, 132_000, 264_000, 330_000, 330_000, 330_000, 330_000]);
+      expect(retries).toEqual([first, 11_000, 22_000, 44_000, 66_000, 132_000, 264_000, 270_000, 270_000, 270_000, 270_000]);
     });
   }
 

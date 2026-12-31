@@ -115,6 +115,8 @@ describe('a goal through a three-hour outage', () => {
     };
     rows.push(row);
     expect(carriedOn).toBe(true);
+    expect(row.secondsFromOutageEndToCarryingOn).toBeLessThanOrEqual(300);
+    expect(row.requestsPerHourInOutage).toBeLessThanOrEqual(24);
     if (process.env.OUTAGE_TABLE_OUT) await writeFile(`${process.env.OUTAGE_TABLE_OUT}.goal.json`, JSON.stringify(rows, null, 2), 'utf8');
   }, 120_000);
 });

@@ -49,9 +49,9 @@ const LONG_OUTAGE_WAIT_MIN = 60;
 /**
  * The longest of those waits when no key has the model just now (a 404). Being refused costs nothing and such a model comes and goes
  * within minutes, so half an hour between tries loses work: one run lost 93 of its 105 minutes that way (31 Dec 2026). It is as long
- * as the key pool skips a key that answered 404.
+ * as the key pool skips a key that answered 404. The same holds after a step that already spaced its own tries over half an hour.
  */
-const MODEL_MISSING_WAIT_MIN = 5;
+const SHORT_WAIT_MIN = 5;
 /** Waits before the check is asked again when every model answered something unusable. Free models have such spells (26 Dec 2026). */
 const UNUSABLE_WAITS_MIN = [1, 5];
 
@@ -98,6 +98,8 @@ export interface OutagePolicy {
   longAfterMin?: number;
   /** Any failure that is not an outage ends the run at once: the person is there to see it (an ordinary run). */
   onlyOutages?: boolean;
+  /** When the model last answered. A try that got an answer began a new outage; without this, one that took over ten minutes counts as such. */
+  lastReplyAt?: () => number;
   /** A failure that waiting cannot clear for this caller: it ends the work at once. */
   givesUp?: (error: unknown) => boolean;
   refused?: () => void;
@@ -109,7 +111,7 @@ export interface OutagePolicy {
  * runs with nobody watching; `refused` is called first when the provider would not take the request as it is.
  */
 export async function throughOutages<T>(work: () => Promise<T>, again: () => Promise<T>, stopped: () => T, ctx: CodeAgentContext, policy: OutagePolicy = {}): Promise<T> {
-  const { signal, waitUnitMs = 60_000, tellLong, tellAfterMin = LONG_OUTAGE_MIN, longAfterMin = LONG_OUTAGE_MIN, onlyOutages = false, givesUp, refused } = policy;
+  const { signal, waitUnitMs = 60_000, tellLong, tellAfterMin = LONG_OUTAGE_MIN, longAfterMin = LONG_OUTAGE_MIN, onlyOutages = false, givesUp, refused, lastReplyAt } = policy;
   let failures = 0;
   let others = 0;
   let alike = 0;
@@ -124,7 +126,9 @@ export async function throughOutages<T>(work: () => Promise<T>, again: () => Pro
     } catch (error) {
       if (signal?.aborted || (error as { name?: string } | null)?.name === 'AbortError' || isPermanentQuota(error) || givesUp?.(error)) throw error;
       // It worked for a while before this one, so it is a new outage, not the same one going on.
-      if (Date.now() - startedAt > 10 * waitUnitMs) {
+      // A step waits by itself for half an hour before it hands an outage over, so how long it took says nothing.
+      const tookMin = (Date.now() - startedAt) / waitUnitMs;
+      if (lastReplyAt ? lastReplyAt() >= startedAt : tookMin > 10) {
         failures = 0;
         others = 0;
         alike = 0;
@@ -147,13 +151,15 @@ export async function throughOutages<T>(work: () => Promise<T>, again: () => Pro
         next = again;
         continue;
       }
+      if (lastReplyAt) waited += tookMin;
       const long = waited >= longAfterMin;
       if (waited >= tellAfterMin && !told) {
         told = true;
         await tellLong?.(waited < 60 ? `The model provider cannot answer (${shortFailure(error)}). The work goes on by itself when it can.` : `The model provider has not answered for ${Math.round(waited / 60)} hours (${shortFailure(error)}). The work goes on by itself when it can.`).catch(() => undefined);
       }
       const usual = OUTAGE_WAITS_MIN[Math.min(failures, OUTAGE_WAITS_MIN.length - 1)]!;
-      const minutes = long ? LONG_OUTAGE_WAIT_MIN : providerFailureKind(error) === 'model_missing' ? Math.min(usual, MODEL_MISSING_WAIT_MIN) : usual;
+      const short = providerFailureKind(error) === 'model_missing' || (lastReplyAt !== undefined && tookMin > 10);
+      const minutes = long ? LONG_OUTAGE_WAIT_MIN : short ? Math.min(usual, SHORT_WAIT_MIN) : usual;
       failures += 1;
       waited += minutes;
       const title = `The model provider cannot answer (${shortFailure(error)}). Trying again in ${minutes} min.`;
@@ -271,7 +277,7 @@ export async function driveToGoal(input: {
   const judge = input.judge ?? judgeGoal;
   const tellLong = input.tellStuck && ((note: string) => input.tellStuck!(ctx.runId, note));
   const work = (start: () => Promise<CodeAgentLoopResult>) =>
-    throughOutages(start, () => loop.run(ctx, options), (): CodeAgentLoopResult => ({ completed: false, success: false, summary: 'Run stopped.', stopReason: 'aborted' }), ctx, { signal, waitUnitMs: input.waitUnitMs, tellLong, refused: () => loop.startAfresh() });
+    throughOutages(start, () => loop.run(ctx, options), (): CodeAgentLoopResult => ({ completed: false, success: false, summary: 'Run stopped.', stopReason: 'aborted' }), ctx, { signal, waitUnitMs: input.waitUnitMs, tellLong, refused: () => loop.startAfresh(), lastReplyAt: () => loop.lastReplyAt });
   let result = input.first ?? (await work(() => loop.run(ctx, options)));
   // Carried over from the run before: a goal that slept and woke, or was restarted, is as stuck as it was.
   let { idle, rests, mark, giveUps } = goal.stall ?? { idle: 0, rests: 0, mark: '', giveUps: 0 };

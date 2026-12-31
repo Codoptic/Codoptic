@@ -1657,6 +1657,7 @@ export class SubagentRunner implements HelperControls {
             onlyOutages: true,
             longAfterMin: Number.POSITIVE_INFINITY,
             waitUnitMs: this.outageWaitUnitMs,
+            lastReplyAt: () => loop.lastReplyAt,
             // A model that only this helper was given (a custom agent's) and nobody can call is a wrong name, not an outage: the caller is told.
             givesUp: (error) => providerFailureKind(error) === 'model_missing' && helper.model !== this.session.model,
           });
