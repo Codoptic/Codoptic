@@ -10,6 +10,8 @@ interface TrackedGroup {
   /** Unknown for the moment ps takes to answer. */
   started?: string;
   since: number;
+  /** When the leader ended with children still running in the group. */
+  endedAt?: number;
 }
 
 /** A group just started is still ours before ps has answered: a pid is not reused within this time. */
@@ -50,6 +52,18 @@ export function trackAs(pid: number, started: string): () => void {
   };
 }
 
+/**
+ * Says that a group's leader has ended. A group with nobody left is forgotten; one with children still running is kept, so shutdown
+ * stops them.
+ */
+export function leaderEnded(pid: number): void {
+  for (const entry of [...tracked]) {
+    if (entry.pid !== pid) continue;
+    if (groupAlive(pid)) entry.endedAt = Date.now();
+    else tracked.delete(entry);
+  }
+}
+
 /** True while some process still has this group id. The system does not reuse a pid while it is a live group's id. */
 function groupAlive(pid: number): boolean {
   try {
@@ -61,14 +75,33 @@ function groupAlive(pid: number): boolean {
 }
 
 /**
- * Sends the signal to each tracked group that is still ours. That is the leader with its recorded start time, or, once the
- * leader has ended, a group that still has members (children a finished job or shell left running). Returns how many.
+ * Whether a group whose leader has ended is still ours. Its id is free again once it is empty, so another program may have it since:
+ * a group is ours only while a member that already ran when the leader ended is in it.
+ */
+function leftBehind(entry: TrackedGroup): boolean {
+  if (!groupAlive(entry.pid)) return false;
+  if (entry.endedAt === undefined) return true;
+  const { endedAt } = entry;
+  try {
+    const rows = String(execFileSync('ps', ['-A', '-o', 'pgid=,lstart='], { ...PS_OPTIONS, stdio: ['ignore', 'pipe', 'ignore'] })).split('\n');
+    return rows.some((row) => {
+      const [, group, started] = /^\s*(\d+)\s+(.+)$/.exec(row) ?? [];
+      return Number(group) === entry.pid && Date.parse(started ?? '') <= endedAt;
+    });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Sends the signal to each tracked group that is still ours: its leader has the recorded start time, or the leader has ended and
+ * children it started are still running. Returns how many.
  */
 export function signalTrackedGroups(signal: NodeJS.Signals): number {
   let signalled = 0;
   for (const entry of [...tracked]) {
     const leader = entry.started ? processStarted(entry.pid) : undefined;
-    const ours = entry.started ? leader === entry.started || (leader === null && groupAlive(entry.pid)) : Date.now() - entry.since < JUST_STARTED_MS;
+    const ours = entry.started ? leader === entry.started || (leader === null && leftBehind(entry)) : Date.now() - entry.since < JUST_STARTED_MS;
     if (!ours) {
       tracked.delete(entry);
       continue;

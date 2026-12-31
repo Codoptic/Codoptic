@@ -4,7 +4,7 @@
  * must be cut is closed and reopened, so each piece renders on its own. Built on the same parser as telegram.ts and email.ts.
  */
 import type { Blockquote, Code, List, ListItem, PhrasingContent, RootContent, Table } from 'mdast';
-import { chunkByCharacters, escapeMarks, imageWords, linkAddress, MERMAID_LABEL, parseMarkdown, plainInline, tableText } from './markdown';
+import { chunkByCharacters, escapeMarks, imageWords, keptOpen, linkAddress, MERMAID_LABEL, parseMarkdown, plainInline, tableText } from './markdown';
 
 /** Slack's limit for text is about 40,000 characters, but long messages read badly. Pieces stay well under that. */
 export const SLACK_PIECE_LIMIT = 3500;
@@ -17,8 +17,7 @@ const words = (text: string): string => escapeSlack(escapeMarks(text));
 
 /** Text the person must see exactly as written (a command, a file name), with no Markdown read from it. */
 export function slackLiteral(heading: string, exact: string): string {
-  // Slack shows only ``` as a code block. A run of three inside it gets a zero-width space, so it cannot close the block early.
-  return `*${escapeSlack(heading)}*\n\`\`\`\n${escapeSlack(exact.replace(/`(?=`)/g, '`\u200B'))}\n\`\`\``;
+  return `*${escapeSlack(heading)}*\n${fenced(exact)}`;
 }
 
 /** An allow-listed HTML tag (see lib/markdown/html.ts) drawn as Slack markup. Tags with no Slack form keep their words. */
@@ -93,8 +92,8 @@ function codeText(node: Code): string {
   return fenced(node.value);
 }
 
-/** A code block. One that holds a fence would close early in Slack, and a backtick left in plain words would start formatting, so its backticks show as ˋ. */
-const fenced = (code: string) => (code.includes('```') ? code.replaceAll('`', 'ˋ').split('\n').map(words).join('\n') : `\`\`\`\n${escapeSlack(code)}\n\`\`\``);
+/** A code block. */
+const fenced = (code: string) => `\`\`\`\n${escapeSlack(keptOpen(code))}\n\`\`\``;
 
 /** A block-level allow-listed tag: a details block is its summary in bold, then its body. */
 function htmlBlock(node: HtmlElement, depth: number): string {

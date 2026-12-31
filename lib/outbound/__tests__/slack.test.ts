@@ -147,7 +147,10 @@ describe('Slack, the audit rows', () => {
     const out = slackText('````\nbefore\n```\ninside\n```\nafter\n````');
     expect(out).toContain('inside');
     expect(out).toContain('after');
-    expect(out.split('```').length - 1).toBe(0);
+    // One block: it opens before the first line and closes after the last.
+    expect(out.split('```').length - 1).toBe(2);
+    expect(out.indexOf('```')).toBeLessThan(out.indexOf('inside'));
+    expect(out.lastIndexOf('```')).toBeGreaterThan(out.indexOf('after'));
   });
 
   it('shows the state of a task list item', () => {
@@ -195,9 +198,11 @@ describe('code and links that hold markup characters', () => {
 describe('a code block that holds three backticks', () => {
   const sample = '````\nbefore\n```\ninside\n```\nafter\n````\n\nDone `ok` and *bold*';
 
-  it('shows the block whole, with no backtick left to start formatting, and the words after it still read', () => {
+  it('stays one code block to its end, and the words after it still read', () => {
     const out = slackText(sample);
-    expect(out.split('\n').slice(0, 5)).toEqual(['before', 'ˋˋˋ', 'inside', 'ˋˋˋ', 'after']);
+    const inner = '`\u200B`\u200B`';
+    expect(out.split('\n').slice(0, 7)).toEqual(['```', 'before', inner, 'inside', inner, 'after', '```']);
+    expect(out.match(/```/g)).toHaveLength(2);
     expect(out).toContain('Done `ok`');
   });
 

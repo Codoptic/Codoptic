@@ -1,6 +1,6 @@
 // Idempotency keys for run submissions (audit tool-loop: double submit on POST /agent). A client that retries a
 // submission sends the same Idempotency-Key; the second one is refused while the first is still remembered. Keys are
-// kept in this process for two days, so a retry after a restart is not caught (stated in the audit log).
+// kept in this process only, for two days: a retry after a restart is not caught (stated in the audit log).
 
 // Two days: a phone that was offline for a day still retries with the same key. The cap below bounds the memory.
 export const IDEMPOTENCY_TTL_MS = 2 * 24 * 3_600_000;
