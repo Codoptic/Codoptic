@@ -8,6 +8,7 @@ import type { Kind } from './shape';
 import type { Move, ShotTitle } from '../types';
 import { pictureWords } from './pictures';
 import { claimGiven, claimsIn } from './claims';
+import { repeatsIn } from './repeats';
 import { localiseSpelling, spellingFor, wrongSpellings } from './wording';
 
 /** The kinds of film that make claims about a real business. A story may invent what it likes. */
@@ -102,6 +103,13 @@ export function checkFilm(draft: Draft, opts: { given: string; rate: number; slo
     if (first !== undefined) problems.push(`Shots ${shotNo(first)} and ${shotNo(i)} have the same picture words. Give each shot its own picture.`);
     else seenPictures.set(key, i);
   });
+  // A line or a picture that says what an earlier shot already said is refused, whatever its exact words (repeats.ts).
+  for (const { shot, of } of repeatsIn(draft.shots.map((s) => ({ text: s.line, kind: 'line' as const })))) {
+    problems.push(`Shot ${shot} says what shot ${of} already says: "${draft.shots[of - 1]!.line}". Write shot ${shot} again with something new, or leave its line empty.`);
+  }
+  for (const { shot, of } of repeatsIn(draft.shots.map((s) => ({ text: s.picture, kind: 'picture' as const })))) {
+    if (words(draft.shots[shot - 1]!.picture) !== words(draft.shots[of - 1]!.picture)) problems.push(`Shot ${shot} shows what shot ${of} already shows: "${draft.shots[of - 1]!.picture}". Give shot ${shot} a different picture.`);
+  }
   const moves = new Set(draft.shots.map((s) => s.move));
   if (draft.shots.length >= 4 && moves.size < 3) problems.push('Use at least three different camera moves across the film.');
 

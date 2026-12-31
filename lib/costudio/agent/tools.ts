@@ -9,6 +9,10 @@ import { LIMITS, type Format, type Op, type Project, type Reference } from '../t
 import { completeCast, type CastKind, type CastRef } from './cast';
 import { pictureWords } from './pictures';
 import { localiseSpelling, plainName, spellingFor, type Spelling } from './wording';
+
+/** How many times each repeated slot was asked again, per port (one turn). A repeat is dropped after the second ask. */
+const repeatAsks = new WeakMap<object, Map<string, number>>();
+const REPEAT = /^Shot (\d+) (says what|shows what) shot \d+ already/;
 import { checkFilm, type Draft, type DraftShot, type SlotInfo } from './checks';
 import type { Shape } from './shape';
 
@@ -121,7 +125,23 @@ async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: Fil
   const slotInfo: SlotInfo[] = ctx.shape.shots.map((s) => ({ index: s.index, role: s.role, seconds: s.seconds, titleAllowed: s.titleAllowed, help: s.help }));
   const given = port.given();
   const checked = checkFilm(draft, { given, rate: ctx.rate, slots: slotInfo });
-  if (!checked.ok) return bad(`Fix these, then send plan_film again:\n- ${checked.problems.join('\n- ')}`);
+  let problems = checked.problems;
+  const counts = repeatAsks.get(port) ?? new Map<string, number>();
+  repeatAsks.set(port, counts);
+  for (const p of checked.problems) {
+    const m = REPEAT.exec(p);
+    if (!m) continue;
+    const key = `${p.includes('says what') ? 'line' : 'picture'}:${m[1]}`;
+    const count = counts.get(key) ?? 0;
+    if (count < 2) {
+      counts.set(key, count + 1);
+      continue;
+    }
+    // Asked twice already: a repeated line is dropped (a silent shot), a repeated picture is let through.
+    if (key.startsWith('line')) draft.shots[Number(m[1]) - 1]!.line = '';
+    problems = problems.filter((x) => x !== p);
+  }
+  if (problems.length) return bad(`Fix these, then send plan_film again:\n- ${problems.join('\n- ')}`);
 
   const refs = (Array.isArray(input.references) ? input.references : []) as Array<Record<string, unknown>>;
   const modelRefs: CastRef[] = refs
