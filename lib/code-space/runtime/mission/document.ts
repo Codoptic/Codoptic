@@ -29,6 +29,8 @@ export interface MissionRound {
 export interface GoalMission {
   /** Project-relative. Absent when the project's folder could not take the file. */
   file?: string;
+  /** Whether the person's words ask for the project's tests to pass, asked once when a check first needs it. */
+  askedTests?: { asks: boolean; quote: string | null };
   /** The text as Codoptic last wrote it: anything else in the file is the person's. */
   written?: string;
   checks: MissionCheck[];

@@ -1,6 +1,7 @@
 import { chatTurnWithTools, type ChatMessage, type ProviderSession, type ToolSpec } from '@/lib/agent/providers';
 import { getProviderFastModel } from '@/lib/agent/utils/provider-models';
 import { clip } from './goalEvidence';
+import { addMissingDemands, quoteIsInRequest } from './goalFinish';
 
 /**
  * Decides whether a goal's condition holds. It is a separate call with its own instructions, and it sees what the run's
@@ -200,8 +201,75 @@ export async function goalChecklist(session: ProviderSession, input: { condition
   return (await deriveList(session, input, signal)).value;
 }
 
-function deriveList(session: ProviderSession, input: { condition: string; request: string; projectFiles?: string[] }, signal?: AbortSignal): Promise<Asked<string[]>> {
-  return askModels(session, signal, CHECKLIST_INSTRUCTIONS, [`Condition:\n${input.condition}`, requestBlock(input, 'The request it refers to:'), filesBlock(input.projectFiles)].filter(Boolean).join('\n\n'), CHECKLIST_TOOL, readItems);
+/**
+ * The checklist as the model made it, with any demand of the person's words that it leaves out added in their own words. Each sentence of
+ * the request is asked about on its own, all together, once when the list is first made (see addMissingDemands).
+ */
+async function deriveList(session: ProviderSession, input: { condition: string; request: string; projectFiles?: string[] }, signal?: AbortSignal): Promise<Asked<string[]>> {
+  const asked = await askModels(session, signal, CHECKLIST_INSTRUCTIONS, [`Condition:\n${input.condition}`, requestBlock(input, 'The request it refers to:'), filesBlock(input.projectFiles)].filter(Boolean).join('\n\n'), CHECKLIST_TOOL, readItems);
+  if (!asked.value) return asked;
+  const request = input.request.trim() ? clip(input.request, REQUEST_CHARS) : input.condition;
+  const items = asked.value;
+  return { ...asked, value: await addMissingDemands(items, request, (sentence) => demandAnswer(session, { sentence, request, items }, signal)) };
+}
+
+const DEMAND_TOOL: ToolSpec = {
+  name: 'sentence_is_demand',
+  description: 'Two answers about one sentence of the request.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      must_hold: { type: 'boolean', description: 'True when the sentence says something that must be true of the result and can be checked.' },
+      missing: { type: 'boolean', description: 'True when that thing is not covered by any item of the checklist, even in other words.' },
+    },
+    required: ['must_hold', 'missing'],
+  },
+};
+const DEMAND_INSTRUCTIONS = `You read one sentence of a person's request to a coding agent, with the whole request and the checklist made from it. Feelings, background, deadlines, pasted errors, thanks and remarks about the person do not hold. Answer must_hold and missing for that one sentence only. Call sentence_is_demand once.`;
+
+/** Whether one sentence of the request is a demand the checklist leaves out. Both answers must be yes for it to be added. */
+async function demandAnswer(session: ProviderSession, input: { sentence: string; request: string; items: string[] }, signal?: AbortSignal): Promise<{ mustHold: boolean; missing: boolean }> {
+  const content = `The whole request:\n${input.request}\n\nThe checklist:\n${input.items.map((item, index) => `R${index + 1}. ${item}`).join('\n')}\n\nThe sentence:\n${input.sentence}`;
+  const asked = await askModels(session, signal, DEMAND_INSTRUCTIONS, content, DEMAND_TOOL, (row) => (typeof row?.must_hold === 'boolean' && typeof row?.missing === 'boolean' ? { mustHold: row.must_hold, missing: row.missing } : null));
+  return asked.value ?? { mustHold: false, missing: false };
+}
+
+const PASSING_TOOL: ToolSpec = {
+  name: 'passing_tests_asked',
+  description: 'Whether the person asks for the existing tests or checks to pass, and their words that say so.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      asks: { type: 'boolean' },
+      quote: { type: 'string', description: 'The words of the request that ask for it, copied word for word. Empty when none.' },
+    },
+    required: ['asks'],
+  },
+};
+const PASSING_INSTRUCTIONS = `A person asked a coding agent for a change. Decide whether their words ask that the project's existing tests or checks pass, for example "make the tests pass" or "fix the failing tests". Asking to write or add a test does not count, and neither does a test that passes some data, or a test that some page is green. If they ask, quote the words that ask for it, copied exactly from the request. Call passing_tests_asked once.`;
+
+/**
+ * Whether the person asks for the project's existing tests to pass, and their words that say so. The quote must be found word for word in
+ * the request, or the answer is no. `answered` is false when no model could say, so the caller can ask again later.
+ */
+export async function askedForPassingTests(session: ProviderSession, input: { request: string }, signal?: AbortSignal): Promise<{ asks: boolean; quote: string | null; answered: boolean }> {
+  const asked = await askModels(session, signal, PASSING_INSTRUCTIONS, `The request:\n${clip(input.request, REQUEST_CHARS)}`, PASSING_TOOL, (row) => (typeof row?.asks === 'boolean' ? { asks: row.asks, quote: typeof row.quote === 'string' ? row.quote.trim() : '' } : null));
+  if (!asked.value) return { asks: false, quote: null, answered: false };
+  const { asks, quote } = asked.value;
+  return asks && quoteIsInRequest(quote, input.request) ? { asks: true, quote, answered: true } : { asks: false, quote: null, answered: true };
+}
+
+const STILL_FAILS_TOOL: ToolSpec = {
+  name: 'still_fails',
+  description: 'Whether one sentence of a judge\'s reason says that something the user asked for still fails now.',
+  inputSchema: { type: 'object', properties: { yes: { type: 'boolean' } }, required: ['yes'] },
+};
+const STILL_FAILS_INSTRUCTIONS = `A judge found that a coding agent had finished a request. Here is the whole request and one sentence of the judge's reason. Answer yes only when that sentence says that something the user asked for still fails now. A sentence that says something passes, that a failure was fixed or was there before, or that a case of failure is handled, is no. Call still_fails once.`;
+
+/** Whether one sentence of a judge's reason says that something still fails. No answer is no. */
+export async function reasonSaysStillFails(session: ProviderSession, input: { sentence: string; request: string }, signal?: AbortSignal): Promise<boolean> {
+  const asked = await askModels(session, signal, STILL_FAILS_INSTRUCTIONS, `The whole request:\n${clip(input.request, REQUEST_CHARS)}\n\nThe sentence:\n${input.sentence}`, STILL_FAILS_TOOL, (row) => (typeof row?.yes === 'boolean' ? { yes: row.yes } : null));
+  return asked.value?.yes ?? false;
 }
 
 const POINT_ASKED_TOOL: ToolSpec = {
@@ -215,13 +283,14 @@ const POINT_ASKED_INSTRUCTIONS = `A user asked for a change. Somebody else now w
  * The unsettled points the request asks for, each asked about on its own. An invented demand sent back to the agent broke working
  * code: asked to make one input parse, it was told that bare digits are minutes, and dropped seconds to make that true (30 Dec
  * 2026). The free model, given all nine points at once, kept them all, or a different lot each time; asked one by one it dropped the
- * invented ones every time. A point is kept when no model answers, so an outage drops nothing.
+ * invented ones every time. A point no model could be asked about is dropped too, and the caller says so in the goal's record: a
+ * point that is not known to be asked for is never sent back (Q3.6, A11 G8).
  */
 export async function askedPoints(session: ProviderSession, input: { condition: string; request: string; points: string[] }, signal?: AbortSignal): Promise<string[]> {
   const request = [`The user's request, all of it:\n${clip(input.condition, REQUEST_CHARS)}`, requestBlock(input, 'What the user wrote:')].filter(Boolean).join('\n\n');
   const kept = await Promise.all(input.points.map(async (point) => {
     const { value } = await askModels(session, signal, POINT_ASKED_INSTRUCTIONS, `${request}\n\nThe thing wanted:\n${point}`, POINT_ASKED_TOOL, (row) => (typeof row?.user_asked_for_it === 'boolean' ? { asked: row.user_asked_for_it } : null));
-    return value?.asked ?? true;
+    return value?.asked ?? false;
   }));
   return input.points.filter((_point, index) => kept[index]);
 }

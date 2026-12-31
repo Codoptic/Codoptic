@@ -63,7 +63,9 @@ export interface GoalRecord {
   /** What the result is checked for, agreed before the work began. Kept, so a restarted run is held to the same list. */
   points?: Array<{ id: string; requirement: string; example: string; expected: string; asked?: string; passage?: string }>;
   /** How long it has got no further, kept so that a wait or a restart does not start the count again. */
-  stall?: { mark: string; idle: number; rests: number; giveUps: number };
+  stall?: { mark: string; idle: number; rests: number; giveUps: number; /** The failing reason of the last check, when it was the same as before (goalFinish.ts). */ sig?: string };
+  /** Doubtful finishes sent back so far. One return is allowed; a second doubtful finish ends the goal as needing a look (Q3.5). */
+  doubts?: number;
   /** Points the independent check left open that the agent was asked to show: `after` is the evidence number at the asking. */
   unsettled?: { points: string[]; after: number; asked: number };
   /** The mission document's facts beside the checklist: its checks, what was found on the way, its rounds (mission/document.ts). */
@@ -105,10 +107,11 @@ const RecordSchema = z.object({
   checkCount: z.number(),
   checklist: z.array(z.string()).optional(),
   points: z.array(z.object({ id: z.string(), requirement: z.string(), example: z.string(), expected: z.string(), asked: z.string().optional(), passage: z.string().optional() })).optional(),
-  stall: z.object({ mark: z.string(), idle: z.number(), rests: z.number(), giveUps: z.number() }).optional(),
+  stall: z.object({ mark: z.string(), idle: z.number(), rests: z.number(), giveUps: z.number(), sig: z.string().optional() }).optional(),
+  doubts: z.number().optional(),
   unsettled: z.object({ points: z.array(z.string()), after: z.number(), asked: z.number() }).optional(),
   mission: z.object({
-    file: z.string().optional(), written: z.string().optional(), unmet: z.array(z.number()).optional(), looked: z.boolean().optional(), roundCount: z.number(), outOfScope: z.array(z.string()),
+    file: z.string().optional(), written: z.string().optional(), askedTests: z.object({ asks: z.boolean(), quote: z.string().nullable() }).optional(), unmet: z.array(z.number()).optional(), looked: z.boolean().optional(), roundCount: z.number(), outOfScope: z.array(z.string()),
     checks: z.array(z.object({ command: z.string(), by: z.enum(['project', 'agent', 'person']), script: z.string().optional(), last: z.object({ at: z.number(), result: z.enum(['passed', 'failed', 'failed before too', 'not run']) }).optional() })),
     items: z.array(z.object({ text: z.string(), state: z.enum(['open', 'done', 'dropped']), why: z.string().optional() })),
     rounds: z.array(z.object({ n: z.number(), at: z.number(), ms: z.number(), shown: z.number(), of: z.number(), failed: z.array(z.string()), files: z.number(), note: z.string() })),
