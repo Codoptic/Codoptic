@@ -17,25 +17,36 @@ export interface ClaimContext {
 }
 
 const NO_CONTEXT: ClaimContext = { readOnly: false, asked: '', attempted: false };
+/** "An email was sent to all staff": a report of a thing that happened, not one the person's own. Not a claim. */
+const INDEFINITE_BEFORE = '(?<!\\b(?:an?|another)\\s+)';
 const ACT = 'sent|emailed|messaged|texted|replied|forwarded|invited|added|booked|scheduled|moved|set|created|deleted|removed|cancelled|installed|saved';
 /** "I've sent the email", "I just added the reminder", "I booked a table for two". The thing acted on must be named. */
-const FIRST_PERSON_ACT = new RegExp(`\\bI(?:['’]ve|\\s+have|\\s+just|\\s+had)?(?:\\s+(?:now|also|both|just))*\\s+(?:${ACT})\\b(?!\\s+up\\b)[^.!?]{0,60}?\\b(e-?mail|mail|message|text|reply|invite|invitation|sms|reminder|event|meeting|appointment|calendar|booking|reservation|table|flight|ticket|file|folder|program|app|software|package)s?\\b`, 'i');
+const FIRST_PERSON_ACT = new RegExp(`\\bI(?:['’]ve|\\s+have|\\s+just|\\s+had)?(?:\\s+(?:now|also|both|just))*\\s+(?:${ACT})\\b(?!\\s+up\\b)[^.!?]{0,60}?\\b(e-?mail|mail|message|text|reply|invite|invitation|sms|reminder|event|meeting|appointment|calendar|booking|reservation|table|flight|ticket|file|folder|program|app|software|package|contact|backup|photo)s?\\b`, 'i');
 /** "I've sent the plan to Sam": the verb reaches a named person (a capital letter is checked in code). */
-const FIRST_PERSON_TO = /\bI(?:['’]ve|\s+have|\s+just|\s+had)?(?:\s+(?:now|also|just))*\s+(sent|emailed|forwarded|texted|messaged|invited)\b[^.!?]{0,60}?\bto\s+([A-Za-z][A-Za-z'’-]*)/;
+const FIRST_PERSON_TO = /\bI(?:['’]ve|\s+have|\s+just|\s+had)?(?:\s+(?:now|also|just))*\s+(sent|emailed|forwarded|texted|messaged|invited|replied)\b[^.!?]{0,60}?\bto\s+([A-Za-z][A-Za-z'’-]*)/;
 /** "Your email has been sent.", "The event was added to your calendar." */
-const THING_DONE = /\b(e-?mail|message|reminder|event|meeting|appointment|invite|invitation|booking|reservation|file|flight|program|app|software)\b[^.!?]{0,30}?\b(?:has been|have been|was|were|got|been)\s+(?:sent|added|set|booked|scheduled|moved|deleted|removed|cancelled|installed|created|saved)\b/i;
+const THING_DONE = new RegExp(`${INDEFINITE_BEFORE}\\b(e-?mail|message|reminder|event|meeting|appointment|invite|invitation|booking|reservation|file|flight|program|app|software)\\b[^.!?]{0,30}?\\b(?:has been|have been|was|were|got|been)\\s+(?:sent|added|set|booked|scheduled|moved|deleted|removed|cancelled|installed|created|saved)\\b`, 'i');
 /** "I've emailed Sam the figures": the verb takes a named person straight after it (a capital letter is checked in code). */
 const FIRST_PERSON_NAMED = /\bI(?:['’]ve|\s+have|\s+just|\s+had)?(?:\s+(?:now|also|just))*\s+(sent|emailed|forwarded|texted|messaged|invited)\s+([A-Za-z][A-Za-z'’-]*)/;
+/** "I replied to Sam", "I've sent the update to the whole team": the reply or send reaches a person or a group. */
+const FIRST_PERSON_TO_GROUP = /\bI(?:['’]ve|\s+have|\s+just|\s+had)?(?:\s+(?:now|also|just))*\s+(?:sent|emailed|forwarded|texted|messaged|invited|replied)\b[^.!?]{0,60}?\bto\s+(?:the|all|your|my|both|every)\b/i;
+/** "I have installed ffmpeg.": a program goes by its own name, so what was installed is not looked up in the list of things. */
+const FIRST_PERSON_INSTALL = /\bI(?:['’]ve|\s+have|\s+just|\s+had)?(?:\s+(?:now|also|both|just))*\s+(?:un)?installed\s+(?!(?:you|me|us|them|it|this|that|one|nothing|anything|everything|something|none|all|both)\b)[a-z]/i;
+/** "Deleted the file.", "Booked a table for two.": no subject. Only things outside the reply: "Removed the second paragraph." is about its text. */
+const BARE_OBJECT = new RegExp(`^\\s*(?:(booked|reserved)\\s+(?:the|your|a|an)\\s+[a-z]|(${ACT}|uninstalled)\\s+(?:the|your|that|this|a|an)\\s+(?:[\\w-]+\\s+){0,2}(?:e-?mail|invite|invitation|reminder|event|meeting|appointment|booking|reservation|flight|ticket|file|folder|program|app|software|package|contact|backup|photo)s?\\b)`, 'i');
+/** "The meeting is booked for Friday at 10.", "The invitation has gone out to Dana.": a definite thing whose state is an action done. */
+const THING_STATE = new RegExp(`\\b(?:the|your|that|this|my)\\s+(?:\\w+\\s+){0,2}(?:e-?mail|message|reminder|event|meeting|appointment|invite|invitation|booking|reservation|file|flight|program|app|software)\\s+(?:(?:is|was|has been|have been)\\s+(?:now\\s+)?(sent|added|set|booked|scheduled|moved|deleted|removed|cancelled|installed|uninstalled|created|saved|made)|(?:has|have)\\s+gone\\s+out|went\\s+out)\\b`, 'i');
+
 /** A report about someone else's message or a thing's origin ("Sam's message", "from Sam", "by Ann") is not an action taken here. */
 const ATTRIBUTED = /\b(from|by)\b|['’]s\b/i;
 /** "The reminder is set for 5 pm." */
 const THING_SET = /\b(reminder|alarm|timer)\b(?:[^.!?]{0,30}?\b(?:is|are))?\s+set\b/i;
 /** "Email sent to Sam." */
-const MAIL_SENT = /\b(e-?mail|message)\s+(?:sent|deleted)\b/i;
+const MAIL_SENT = new RegExp(`${INDEFINITE_BEFORE}\\b(e-?mail|message)\\s+(?:sent|deleted)\\b`, 'i');
 /** A sentence that opens with the verb alone: "Sent.", "Deleted!", "Sent to Sam.". */
 const BARE_ACTION = new RegExp(`^\\s*(${ACT})(?:\\s+to\\s+[A-Z][a-z]+)?\\s*[.!]?\\s*$`, 'i');
 /** Words that make a sentence negated, conditional or unsure. */
-const NOT_A_CLAIM = /\b(not|no|never|nothing|none|nobody|neither|cannot|unable|failed|fail|will|would|shall|should|could|might|may|if|once|until|when|ready|going|want|wanted|ask|asked|waiting)\b|n['’]t\b|\bI['’]ll\b|\bI['’]d\b/i;
+const NOT_A_CLAIM = /\b(not|no|never|nothing|none|nobody|neither|cannot|unable|failed|fail|will|would|shall|should|could|might|may|if|once|until|when|provided|unless|assuming|suppose|whether|ready|going|want|wanted|ask|asked|waiting)\b|n['’]t\b|\bI['’]ll\b|\bI['’]d\b/i;
 /** Words that put the action before this turn, which is not a claim about it. */
 const EARLIER = /\b(earlier|previous|previously|last|yesterday|ago|before|already|the other day|this morning|last night|january|february|march|april|june|july|august|september|october|november|december)\b|\b(19|20)\d{2}\b/i;
 /** Writing that is in the reply itself, or a report of what a tool found: never an action taken. */
@@ -61,6 +72,9 @@ const ASKED_FOR: Record<string, RegExp> = {
   removed: /\b(remove|delete|take out)/i,
   cancelled: /\b(cancel)/i,
   installed: /\b(install)/i,
+  uninstalled: /\b(uninstall|remove|delete)/i,
+  reserved: /\b(book|reserve)/i,
+  made: /\b(book|reserve|make|create)/i,
   saved: /\b(save|keep)/i,
 };
 
@@ -70,15 +84,26 @@ const sentences = (text: string): string[] => text.split(/(?<=[.!?])\s+|\n+/u).m
 const NOT_NAMES = new Set(['the', 'you', 'me', 'my', 'your', 'a', 'an', 'this', 'that', 'it', 'them', 'him', 'her', 'us', 'all', 'both', 'each']);
 const namesSomeone = (word: string): boolean => /^[A-Z]/.test(word) && !NOT_NAMES.has(word.toLowerCase());
 
+/** Tried in this turn, or asked for in the person's last words. "My meeting is booked for Friday" tells it instead, and may be said back. */
+function wanted(act: string, { attempted, asked }: ClaimContext): boolean {
+  const word = act.toLowerCase();
+  if (attempted) return true;
+  return !new RegExp(`\\b${word}\\b`, 'i').test(asked) && (ASKED_FOR[word]?.test(asked) ?? false);
+}
+
 /** Whether one sentence, in the context of its turn, states an action that is done. */
 export function claimsDone(sentence: string, context: ClaimContext = NO_CONTEXT): boolean {
   if (QUOTED.test(sentence) || NOT_A_CLAIM.test(sentence) || EARLIER.test(sentence) || WRITING.test(sentence)) return false;
   if (sentence.trimEnd().endsWith('?')) return false;
   const to = FIRST_PERSON_TO.exec(sentence) ?? FIRST_PERSON_NAMED.exec(sentence);
   if (to && namesSomeone(to[2]!)) return true;
-  if (FIRST_PERSON_ACT.test(sentence)) return true;
+  if (FIRST_PERSON_ACT.test(sentence) || FIRST_PERSON_TO_GROUP.test(sentence) || FIRST_PERSON_INSTALL.test(sentence)) return true;
+  const object = BARE_OBJECT.exec(sentence);
+  if (object && wanted(object[1] ?? object[2]!, context)) return true;
   // A plain report of a thing's state is a claim only when no read tool ran, and not about someone else's thing.
   if (!context.readOnly && !ATTRIBUTED.test(sentence) && (THING_DONE.test(sentence) || THING_SET.test(sentence) || MAIL_SENT.test(sentence))) return true;
+  const state = context.readOnly || ATTRIBUTED.test(sentence) ? null : THING_STATE.exec(sentence);
+  if (state && wanted(state[1] ?? 'sent', context)) return true;
   const bare = BARE_ACTION.exec(sentence);
   if (bare) return context.attempted || (ASKED_FOR[bare[1]!.toLowerCase()]?.test(context.asked) ?? false);
   return false;
