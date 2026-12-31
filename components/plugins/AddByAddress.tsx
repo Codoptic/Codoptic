@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Button, Dialog, ErrorLine } from '@/components/ui';
 import { field } from '@/components/ui/Field';
+import { PLUGIN_KEY_MAX, PLUGIN_NAME_MAX, PLUGIN_WHERE_MAX } from '@/lib/plugins/actionSchema';
 import type { PluginAction, PluginAnswer } from '@/lib/plugins/types';
 
 type Run = (key: string, action: PluginAction) => Promise<PluginAnswer | null>;
@@ -50,15 +51,15 @@ export function AddByAddress({ run, onClose, onAdded, initialName = '' }: { run:
         </p>
         <label className="flex flex-col gap-1.5 text-[13px] font-medium text-ink-300">
           Name
-          <input value={name} onChange={(event) => setName(event.target.value)} className={field} data-autofocus={initialName === '' ? true : undefined} />
+          <input value={name} maxLength={PLUGIN_NAME_MAX} onChange={(event) => setName(event.target.value)} className={field} data-autofocus={initialName === '' ? true : undefined} />
         </label>
         <label className="flex flex-col gap-1.5 text-[13px] font-medium text-ink-300">
           Address or command
-          <input value={where} onChange={(event) => setWhere(event.target.value)} placeholder="https://… or a command" spellCheck={false} className={`${field} font-mono`} />
+          <input value={where} maxLength={PLUGIN_WHERE_MAX} onChange={(event) => setWhere(event.target.value)} placeholder="https://… or a command" spellCheck={false} className={`${field} font-mono`} />
         </label>
         <label className="flex flex-col gap-1.5 text-[13px] font-medium text-ink-300">
           Key, if it needs one
-          <input type="password" autoComplete="off" spellCheck={false} value={key} onChange={(event) => setKey(event.target.value)} className={field} />
+          <input type="password" autoComplete="off" spellCheck={false} maxLength={PLUGIN_KEY_MAX} value={key} onChange={(event) => setKey(event.target.value)} className={field} />
         </label>
         <p className="text-[13px] text-ink-400">A key is kept in your Mac&apos;s keychain.</p>
         <ErrorLine message={error} />
