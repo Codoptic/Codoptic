@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { SEARXNG_ADDRESS_MAX } from '@/lib/search/limits';
 import type { SearchSettingsView } from '@/lib/search/store';
 import { Check, CircleAlert, Download, FlaskConical, KeyRound, Play, Plus, Save, Square, Trash2, X } from 'lucide-react';
 import { Button, Field, IconButton, Switch, field } from '@/components/ui';
@@ -224,7 +225,7 @@ export function SearchSettings() {
         >
           <div className="min-w-0 flex-1">
             <Field label="Address of a SearXNG you run elsewhere">
-              <input type="url" inputMode="url" autoComplete="off" spellCheck={false} placeholder="https://search.example.net" className={field} value={address ?? searx?.address ?? ''} onChange={(event) => setAddress(event.target.value)} />
+              <input type="url" inputMode="url" autoComplete="off" spellCheck={false} maxLength={SEARXNG_ADDRESS_MAX} placeholder="https://search.example.net" className={field} value={address ?? searx?.address ?? ''} onChange={(event) => setAddress(event.target.value)} />
             </Field>
           </div>
           <IconButton icon={Save} tone="good" type="submit" label="Save address" disabled={busy !== null} />

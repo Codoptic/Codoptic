@@ -2,6 +2,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SearchSettings } from '../SearchSettings';
+import { SEARXNG_ADDRESS_MAX } from '@/lib/search/limits';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -108,5 +109,11 @@ describe('SearchSettings', () => {
     expect(el.querySelector('button[aria-label="Start SearXNG"]')).not.toBeNull();
     expect(el.querySelector('button[aria-label="Stop SearXNG"]')).toBeNull();
     expect(el.querySelector('section[aria-label="SearXNG"] input[type="url"]')).not.toBeNull();
+  });
+
+  it('stops the SearXNG address at the length the server keeps', async () => {
+    const searx = { status: { state: 'stopped' }, enabled: false, address: '', imageMb: 101 };
+    const el = await render(vi.fn(async (url: string) => (url === '/api/search/searxng' ? json(searx) : json(VIEW))));
+    expect(el.querySelector<HTMLInputElement>('section[aria-label="SearXNG"] input[type="url"]')!.maxLength).toBe(SEARXNG_ADDRESS_MAX);
   });
 });

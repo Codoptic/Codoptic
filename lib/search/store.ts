@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
+import { SEARXNG_ADDRESS_MAX } from '@/lib/search/limits';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { codopticEnv, collectPoolKeyEntries, getKeyPool, POOL_PREFIXES } from '@/lib/agent/providers/keyPool';
 
@@ -21,7 +22,7 @@ const KeysSchema = z.object({
 });
 const SettingsSchema = z.object({
   duckduckgo: z.boolean().default(false),
-  searxng: z.object({ enabled: z.boolean().default(false), address: z.string().max(300).default('') }).default({ enabled: false, address: '' }),
+  searxng: z.object({ enabled: z.boolean().default(false), address: z.string().max(SEARXNG_ADDRESS_MAX).default('') }).default({ enabled: false, address: '' }),
 });
 export type SearchSettingsFile = z.infer<typeof SettingsSchema>;
 

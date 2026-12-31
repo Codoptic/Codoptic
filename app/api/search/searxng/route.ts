@@ -1,12 +1,13 @@
 import { z } from 'zod';
 import { checkSearxngAddress, managedStatus, SearxngError, SEARXNG_IMAGE_MB, startManaged, stopManaged } from '@/lib/search/searxng';
+import { SEARXNG_ADDRESS_MAX } from '@/lib/search/limits';
 import { readSearxngSettings, setSearxngSettings } from '@/lib/search/store';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
 
 const Action = z.object({ action: z.enum(['start', 'stop']), download: z.boolean().optional() }).strict();
-const Address = z.object({ address: z.string().max(300) }).strict();
+const Address = z.object({ address: z.string().max(SEARXNG_ADDRESS_MAX) }).strict();
 
 /** The managed container's state and the typed address. Nothing here is a secret. */
 async function view(extra: Record<string, unknown> = {}) {
