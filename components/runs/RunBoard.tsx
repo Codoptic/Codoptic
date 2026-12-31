@@ -180,7 +180,7 @@ export function RunBoard() {
     if (runs.length === 0) {
       return (
         <StatePanel Icon={Activity} title="Nothing is running">
-          Nothing is running. Start a task in Code Space.
+          Start a task in Code, and it shows here while it works.
         </StatePanel>
       );
     }
@@ -202,7 +202,7 @@ export function RunBoard() {
         ) : (
           <>
             <RunGroup title="Needs you" runs={waiting} now={now} busy={busy} act={act} />
-            <RunGroup title="Working now" empty={filter === 'all' || filter === 'working' ? 'Nothing is running. Start a task in Code Space.' : undefined} runs={working} now={now} busy={busy} act={act} />
+            <RunGroup title="Working now" empty={filter === 'all' || filter === 'working' ? 'Nothing is running. Start a task in Code.' : undefined} runs={working} now={now} busy={busy} act={act} />
             <FinishedRuns runs={finished} now={now} busy={busy} act={act} />
           </>
         )}
