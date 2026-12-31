@@ -4,7 +4,8 @@
  * question in a clean conversation; after a read of the person's own data the conversation is private, so it still asks.
  */
 import { describe, expect, it } from 'vitest';
-import { appToolsFor, type ConnectedApp } from '../connectors/apps';
+import { appToolsFor } from '../connectors/apps';
+import type { CatalogueApp, ConnectedApp } from '@/lib/plugins/types';
 import { runTic, type TicDeps } from '../loop';
 import { firstTic, readState, readThread } from '../store';
 import { call, clock, scripted, standardTools, turn, useStateDir } from './adversary-harness';
@@ -12,8 +13,8 @@ import { appTool, connectedApp, fakeOpen, fakePort, listed } from './appFakes';
 
 useStateDir();
 
-const todoist: ConnectedApp['catalogue'] = { id: 'todoist', name: 'Todoist', purpose: 'Tasks.', category: 'Work and notes', signIn: 'browser', tries: [] };
-const notion: ConnectedApp['catalogue'] = { id: 'notion', name: 'Notion', purpose: 'Pages.', category: 'Work and notes', signIn: 'browser', tries: [] };
+const todoist: CatalogueApp = { id: 'todoist', name: 'Todoist', purpose: 'Tasks.', category: 'Work and notes', signIn: 'browser', tries: [] };
+const notion: CatalogueApp = { id: 'notion', name: 'Notion', purpose: 'Pages.', category: 'Work and notes', signIn: 'browser', tries: [] };
 
 async function setup(addPermission: 'ask' | 'allow') {
   const tic = await firstTic();
