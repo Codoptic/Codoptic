@@ -4,12 +4,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PermissionManager } from '../permissionManager';
 import { runTempDir } from '../runTempDir';
 import { TerminalRunner } from '../terminalRunner';
-import { ToolExecutor, type CodeAgentContext } from '../toolExecutor';
+import { personWrote, ToolExecutor, type CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { resolveApproval, takeParkedToolCall } from '../pendingToolApproval';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 
-// Q8 (31 Dec 2026). A request the person refused is not put to them again unchanged in the same run. A request that lapsed
+// A request the person refused is not put to them again unchanged in the same run. A request that lapsed
 // because nobody answered is not a refusal, and may be asked once more. A changed request may ask.
 
 const tag = `${process.pid}-${Date.now()}`;
@@ -80,6 +80,21 @@ describe('a refused request is not put to the person again in the same run', () 
     resolveApproval('ref-3', 'rejected');
     expect((await changed).refused).toBe('rejected');
     expect(existsSync(outside) || existsSync(other)).toBe(false);
+  }, 20_000);
+
+  it('may be put to the person again once they have written, and their words are kept with the request', async () => {
+    const ctx = context(`q8-refuse-${tag}`, 2_000);
+    const executor = new ToolExecutor();
+    const first = executor.execute({ id: 'mind-1', name: 'run_command', input: { command: line } }, ctx);
+    expect(await parkedCall('mind-1')).toBe(true);
+    resolveApproval('mind-1', 'rejected');
+    await first;
+    personWrote(ctx, ['Ok, do write that file.']);
+    expect(ctx.personSaid).toEqual(['Ok, do write that file.']);
+    const again = executor.execute({ id: 'mind-2', name: 'run_command', input: { command: line } }, ctx);
+    expect(await parkedCall('mind-2')).toBe(true);
+    resolveApproval('mind-2', 'rejected');
+    expect((await again).content).toContain('unless they write to you');
   }, 20_000);
 
   it('asks again after a lapsed call, because nobody answered is not a refusal', async () => {

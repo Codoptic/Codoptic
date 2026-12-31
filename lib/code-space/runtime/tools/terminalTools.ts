@@ -258,7 +258,7 @@ const runsSudo = (line: string): boolean => /(^|[\s;&|(])sudo(\s|$)/.test(shellC
 const SUDO_NEEDS_PASSWORD = /a password is required|a terminal is required|no tty present|incorrect password|Sorry, try again/i;
 /**
  * sudo needs a password or a terminal. Escalating the sandbox does not supply either, so the note says so instead of
- * sending the model to escalateSandbox (audit A3, G8).
+ * sending the model to escalateSandbox.
  */
 const SUDO_NOTE = '\nsudo needs an administrator password, which this shell cannot enter, and escalateSandbox does not supply one. Do the step another way, or ask the person to run it in their own terminal.';
 

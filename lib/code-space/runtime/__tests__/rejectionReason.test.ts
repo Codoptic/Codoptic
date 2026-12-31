@@ -58,7 +58,7 @@ describe('a rejected call returns the reason the person wrote', () => {
 
   it('without a reason, says only that it was declined, and not a failure', async () => {
     const result = await rejectWith('rj-2');
-    expect(result!.content).toBe('User rejected run_command. This is their decision, not a tool failure: change approach or ask before trying it again.');
+    expect(result!.content).toBe('User rejected run_command. This is their decision, not a tool failure: change approach. The same call will not be put to them again unless they write to you.');
   });
 
   it('forgets the reason once it has been given', async () => {

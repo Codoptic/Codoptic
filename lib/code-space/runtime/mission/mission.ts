@@ -7,6 +7,7 @@ import { testsAllSkipped, testsFailedInOutput, ranNoTests } from '../checkComman
 import { askedForPassingTests, goalChecklist } from '../goalJudge';
 import { loadGoal, updateGoal, type GoalRecord } from '../goalStore';
 import { loadMission } from '../missionStore';
+import { noChecksAsked } from '../independentTests/skipRule';
 import { listRepositoryFiles } from '../repoMap';
 import type { TerminalCommand } from '../terminalPolicy';
 import type { CodeAgentContext } from '../tools/context';
@@ -314,6 +315,11 @@ export class Mission {
         }
         // Changed by someone else: that is how the project is checked now.
         if (script) scripts.set(check.command, script);
+      }
+      // The person asked for nothing to be run: the check is left, and the goal is judged on what can be read.
+      if (noChecksAsked(this.ctx.personSaid)) {
+        results.set(check.command, { at: Date.now(), result: 'not run' });
+        continue;
       }
       const command = shell(this.ctx.root, check.command);
       const run = async () => (await this.runner.runValidationCommands(this.ctx.root, this.ctx.runId, [command], signal))[0];

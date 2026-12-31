@@ -7,6 +7,7 @@ import { listRepositoryFiles } from '../repoMap';
 import { closeRunTime, goalView, loadGoal, updateGoal, updateRun, type GoalRecord, type GoalStatus } from '../goalStore';
 import { checkVerdict, faultsForAgent, GOAL_ROUNDS, independentRound, independentSummary } from '../independentTests/round';
 import { doubtfulFinish, failureSignature } from '../goalFinish';
+import { noChecksAsked } from '../independentTests/skipRule';
 import { takeFinishRequest } from '../finishRequest';
 import { waitWhilePaused } from '../pauseSwitch';
 import type { CodeAgentContext } from '../toolExecutor';
@@ -362,7 +363,10 @@ export async function driveToGoal(input: {
     // An agent that says it is done is told both at once: what the judge misses, and what is wrong when its code is called. Kept for
     // after "met", the second came 75 minutes into a run that had gone wrong in its first ten.
     let needsLook: string | undefined;
-    if (checked.met || (result.success && !checks?.problem && ctx.agreedPoints?.length)) {
+    // Asked not to run anything, the independent check is left out too, and the goal's ending says so.
+    const noRun = noChecksAsked(ctx.personSaid);
+    if (noRun && checked.met) checked = { ...checked, reason: `${checked.reason}\nNothing was run to check it, as you asked.` };
+    if (!noRun && (checked.met || (result.success && !checks?.problem && ctx.agreedPoints?.length))) {
       const runCheck = (fresh: boolean) => (input.independent ?? independentRound)(ctx, { session: input.session, prompt: input.prompt, condition: goal.condition, answer: result.summary, signal, fresh });
       const agreed = ctx.agreedPoints?.length ?? 0;
       let second = await runCheck(false);

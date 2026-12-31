@@ -62,7 +62,7 @@ export class AgentProcess {
       const done = (code: number | null) => {
         running.delete(this);
         // Once it has ended, whatever it started in its group is ours to end too: with no pipe held, `close` comes at once and the
-        // exit timer below would then do nothing, so the group was never swept (audit A3, orphan leak).
+        // exit timer below would then do nothing, so the group was never swept.
         this.sweep();
         if (this.child.pid) forgetProgram(this.child.pid);
         resolve(code);

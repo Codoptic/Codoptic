@@ -239,6 +239,16 @@ const PRE_DISPATCH_GATED = new Set(['git_commit', 'exit_plan_mode', 'reverse_ope
 const declinedActs = new WeakMap<CodeAgentContext, Set<string>>();
 
 /**
+ * The person wrote while the run works. Their words count like the ones that began it ("don't run anything" holds from here on), and they
+ * may have changed their mind, so what they refused before may be put to them once more.
+ */
+export function personWrote(ctx: CodeAgentContext, texts: readonly string[]): void {
+  if (!texts.length) return;
+  ctx.personSaid = [...(ctx.personSaid ?? []), ...texts];
+  declinedActs.delete(ctx);
+}
+
+/**
  * Whether a call waits for the person. A check of a document writes nothing, so it does not wait; Plan and Ask still refuse
  * make_document through the mode rules before this is asked.
  */
@@ -818,8 +828,8 @@ export class ToolExecutor implements ToolHost {
       const reason = takeRejectionReason(call.id);
       declinedActs.set(ctx, (declinedActs.get(ctx) ?? new Set()).add(asked));
       const content = reason
-        ? `User rejected ${name}. They wrote:\n${reason}\nThis is their decision, not a tool failure: follow what they wrote, change approach, or ask before trying it again.`
-        : `User rejected ${name}. This is their decision, not a tool failure: change approach or ask before trying it again.`;
+        ? `User rejected ${name}. They wrote:\n${reason}\nThis is their decision, not a tool failure: follow what they wrote, or change approach. The same call will not be put to them again unless they write to you.`
+        : `User rejected ${name}. This is their decision, not a tool failure: change approach. The same call will not be put to them again unless they write to you.`;
       await runPermissionDeniedHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: name, reason: reason || 'declined' }).catch(() => undefined);
       return { refused: 'rejected', content, isError: true, recoverable: true };
     }

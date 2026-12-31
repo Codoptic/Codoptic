@@ -11,7 +11,7 @@ import { ToolExecutor, type CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 
-// Q8 (31 Dec 2026). Owner decision: writes in /tmp, /private/tmp and the folder in $TMPDIR no longer ask. Everything else stays as strict
+// Owner decision: writes in /tmp, /private/tmp and the folder in $TMPDIR no longer ask. Everything else stays as strict
 // as before. Each row says what must happen. The file tools are checked alongside the command path.
 
 const tag = `${process.pid}-${Date.now()}`;

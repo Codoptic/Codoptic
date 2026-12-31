@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { stripAnsi } from '../terminalRunner';
 import { leavesProcessBehind, sandboxDeniedNote } from '../tools/terminalTools';
 
-// Q8 (31 Dec 2026). The terminal advice tells the truth: sudo is not a sandbox problem, `server & echo started` is caught like
+// The terminal advice tells the truth: sudo is not a sandbox problem, `server & echo started` is caught like
 // `server &`, and man's bold overstrikes are not sent to the model.
 
 describe('terminal advice and output', () => {

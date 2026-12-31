@@ -859,4 +859,17 @@ describe('when a goal is done', () => {
     expect(secondSend).not.toHaveBeenCalled();
     expect(await loadGoal('s-goal')).toMatchObject({ status: 'waiting', doubts: 1, note: expect.stringMatching(/^Needs a look: .*3 tests failed/) });
   });
+
+  it('runs no independent check when the person asked for nothing to be run, and says so', async () => {
+    const { driveToGoal } = await import('../run/goalDriver');
+    const ok = { completed: true, success: true, summary: 'Done.', stopReason: 'completed' as const };
+    const goal = await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+    const independent = vi.fn(async () => null);
+    const ctx = (personSaid: string[]) => ({ runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined), personSaid });
+    const loop = { run: async () => ok, continueWith: async () => ok, startAfresh: () => undefined, failingTests: () => '', exportThread: () => [] };
+    const base = { goal, loop: loop as never, options: {} as never, session: { id: 'deepseek', model: 'm', apiKey: '' } as never, prompt: 'x', judge: (async () => ({ met: true, reason: 'The file reads as asked.' })) as never, independent: independent as never, newBudget: () => new ToolBudget(1, 1) };
+    await driveToGoal({ ...base, ctx: ctx(["Rename it. Don't run anything."]) as never });
+    expect(independent).not.toHaveBeenCalled();
+    expect(await loadGoal('s-goal')).toMatchObject({ status: 'met' });
+  });
 });
