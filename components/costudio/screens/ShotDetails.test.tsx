@@ -66,3 +66,47 @@ it('puts the clip button beside the picture buttons when the screen gives it the
   expect(labels.indexOf('Make a real clip')).toBeGreaterThan(labels.indexOf('New picture'));
   root.unmount();
 });
+
+const clipTake = (id: string, extra: Partial<Take> = {}): Take => ({ id, kind: 'clip', asset: `data:${id}`, mime: 'video/mp4', width: 832, height: 480, seconds: 5, by: 'local:fastwan2.2-ti2v-5b', prompt: 'rain on a window\n', costCents: 0, at: 9, ...extra });
+
+it('marks a clip with a film mark, and plays its preview muted when it is clicked, without choosing it', async () => {
+  const p = { ...props(shot({ takes: [take('t1'), clipTake('c1')], still: 't1', clip: null })), onUseStill: vi.fn() };
+  const root = createRoot(box);
+  await act(async () => root.render(<ShotDetails {...p} />));
+  const clipButton = box.querySelector<HTMLButtonElement>('[data-take="c1"]')!;
+  expect(clipButton.getAttribute('aria-label')).toMatch(/^Clip made on this Mac/);
+  expect(clipButton.querySelector('[data-film-mark]')).not.toBeNull();
+  await act(async () => clipButton.click());
+  const video = box.querySelector<HTMLVideoElement>('video[aria-label="Clip, no sound"]')!;
+  expect(video).not.toBeNull();
+  expect(video.muted).toBe(true);
+  expect(p.onUseTake).not.toHaveBeenCalled();
+  root.unmount();
+});
+
+it('uses a clip in one click, and puts the still back in one click', async () => {
+  const p = { ...props(shot({ takes: [take('t1'), clipTake('c1')], still: 't1', clip: null })), onUseStill: vi.fn() };
+  const root = createRoot(box);
+  await act(async () => root.render(<ShotDetails {...p} />));
+  await act(async () => box.querySelector<HTMLButtonElement>('[data-take="c1"]')!.click());
+  await act(async () => [...box.querySelectorAll('button')].find((b) => b.textContent === 'Use this clip')!.click());
+  expect(p.onUseTake).toHaveBeenCalledWith('c1', 'clip');
+  root.unmount();
+
+  const q = { ...props(shot({ takes: [take('t1'), clipTake('c1')], still: 't1', clip: 'c1' })), onUseStill: vi.fn() };
+  const root2 = createRoot(box);
+  await act(async () => root2.render(<ShotDetails {...q} />));
+  await act(async () => box.querySelector<HTMLButtonElement>('[data-take="c1"]')!.click());
+  await act(async () => [...box.querySelectorAll('button')].find((b) => b.textContent === 'Use the still')!.click());
+  expect(q.onUseStill).toHaveBeenCalledWith('t1');
+  root2.unmount();
+});
+
+it('says a clip is older than its picture when the words changed since it was made', async () => {
+  const p = { ...props(shot({ takes: [take('t1'), clipTake('c1', { prompt: 'an old window\n' })], still: 't1', clip: 'c1' })), onUseStill: vi.fn() };
+  const root = createRoot(box);
+  await act(async () => root.render(<ShotDetails {...p} />));
+  await act(async () => box.querySelector<HTMLButtonElement>('[data-take="c1"]')!.click());
+  expect(box.textContent).toContain('Older than its picture');
+  root.unmount();
+});

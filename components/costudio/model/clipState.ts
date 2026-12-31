@@ -1,4 +1,4 @@
-import type { Job, Shot } from '@/lib/costudio/types';
+import type { Job, Shot, Take } from '@/lib/costudio/types';
 import { chosenStill } from './shotState';
 import type { ClipSetupView } from './clipSetup';
 
@@ -32,4 +32,16 @@ export function failedClip(shot: Shot, jobs: Job[]): Job | undefined {
   const mine = jobs.filter((j) => j.kind === 'clip' && j.shot === shot.id).sort((a, b) => (b.endedAt ?? b.at) - (a.endedAt ?? a.at));
   const last = mine[0];
   return last && last.state === 'failed' ? last : undefined;
+}
+
+/** The words a clip is made from: the picture and what happens in it. A take keeps these, so a change shows as older. */
+export function clipWords(shot: Pick<Shot, 'picture' | 'action'>): string {
+  return `${shot.picture}\n${shot.action}`;
+}
+
+/** A clip is older than its picture when its words changed, or when a newer still was chosen after it was made. */
+export function clipIsOlder(take: Take, shot: Shot): boolean {
+  if (take.prompt !== clipWords(shot)) return true;
+  const still = chosenStill(shot);
+  return !!still && still.at > take.at;
 }

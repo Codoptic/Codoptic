@@ -225,7 +225,8 @@ export function Editor({ id }: { id: string }) {
       jobs={film.jobs}
       onSet={(fields) => setShot(fields)}
       onMakePicture={() => void pictureFor(selected.id)}
-      onUseTake={(take, kind) => film.act([{ op: 'use_take', shot: selected.id, take, kind }], 'Use a picture')}
+      onUseTake={(take, kind) => film.act([{ op: 'use_take', shot: selected.id, take, kind }], kind === 'clip' ? 'Use a clip' : 'Use a picture')}
+      onUseStill={(stillId) => film.act([{ op: 'use_take', shot: selected.id, take: stillId, kind: 'still' }, { op: 'use_take', shot: selected.id, take: null, kind: 'clip' }], 'Use the still')}
       onUpload={(file) => void uploadPicture(file)}
       clip={clip}
       onStopJob={(jobId) => void stopJob(id, jobId)}

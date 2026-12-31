@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Job, Shot, Take } from '@/lib/costudio/types';
 import type { ClipSetupView } from './clipSetup';
-import { clipStatus, failedClip } from './clipState';
+import { clipIsOlder, clipStatus, clipWords, failedClip } from './clipState';
 
 const take = (id: string, extra: Partial<Take> = {}): Take => ({ id, kind: 'still', asset: id, mime: 'image/png', width: 1, height: 1, by: 'local:zimage', prompt: 'rain on a window', costCents: 0, at: 1, ...extra });
 const shot = (extra: Partial<Shot> = {}): Shot => ({
@@ -54,5 +54,26 @@ describe('the last clip of a shot', () => {
   it('is not failed when a later clip of this shot was made, or the failure is of another shot', () => {
     expect(failedClip(shot(), [done({ state: 'failed', endedAt: 2 }), done({ id: 'c3', endedAt: 9, at: 9 })])).toBeUndefined();
     expect(failedClip(shot(), [done({ state: 'failed', shot: 's2' })])).toBeUndefined();
+  });
+});
+
+describe('a clip older than its picture', () => {
+  const clipTake = (prompt: string, at: number): Take => ({ id: 'c1', kind: 'clip', asset: 'v', mime: 'video/mp4', width: 832, height: 480, seconds: 5, by: 'local:fastwan2.2-ti2v-5b', prompt, costCents: 0, at });
+  const withStill = (stillAt: number): Shot => shot({ takes: [take('t1', { at: stillAt })], still: 't1' });
+
+  it('is older when its picture words changed since it was made', () => {
+    const s = withStill(1);
+    expect(clipIsOlder(clipTake(clipWords(s), 5), s)).toBe(false);
+    expect(clipIsOlder(clipTake('rain on a door\n', 5), s)).toBe(true);
+  });
+
+  it('is older when its action changed since it was made', () => {
+    const s = withStill(1);
+    expect(clipIsOlder(clipTake(clipWords(s), 5), { ...s, action: 'the drops run down' })).toBe(true);
+  });
+
+  it('is older when a newer still was chosen after the clip was made', () => {
+    expect(clipIsOlder(clipTake(clipWords(withStill(9)), 5), withStill(9))).toBe(true);
+    expect(clipIsOlder(clipTake(clipWords(withStill(1)), 5), withStill(1))).toBe(false);
   });
 });

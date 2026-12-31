@@ -22,3 +22,9 @@ describe('reference kinds', () => {
     expect(kindLabel('product')).toBe('product');
   });
 });
+
+describe('clip labels', () => {
+  it('calls a clip a clip, not a take, and says where it was made', () => {
+    expect(takeLabel({ at: Date.UTC(2026, 11, 31, 2, 33), by: 'local:fastwan2.2-ti2v-5b', kind: 'clip' })).toMatch(/^Clip made on this Mac at /);
+  });
+});
