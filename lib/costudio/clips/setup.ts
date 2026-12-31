@@ -11,7 +11,7 @@ import { processShared } from '@/lib/processShared';
 import { freeBytesAt, GB, runStep, type PythonInfo, type Runner } from '@/lib/media/localSetup';
 import { mediaRoot } from '@/lib/media/store';
 import { CLIP_MEMORY_GB, CLIP_NOT_SET_UP, type ClipSetupView } from './view';
-import { buildClipPlan, CLIP_MODEL, CLIP_PROGRAM, CLIP_TOKENIZER, CLIP_TOKENIZER_PATTERNS, clipPythonPath, clipRoot, type ClipStepId } from './plan';
+import { buildClipPlan, CLIP_MODEL, CLIP_PROGRAM, CLIP_TOKENIZER, clipPythonPath, clipRoot, type ClipStepId } from './plan';
 
 /** Room kept free beyond the download itself, for the caches and the clips. */
 const SPARE_BYTES = 2 * GB;

@@ -121,6 +121,21 @@ export function filmPort(opts: { projectId?: string; words: string; onCreate?: (
       }
       return { ok: true, ids };
     },
+    async makeClips(shots) {
+      if (!current) return { ok: false, error: 'There is no film yet. Plan it with plan_film.' };
+      const now = await readProject(current);
+      if (!now) return { ok: false, error: 'There is no such film.' };
+      const wanted = shots ?? now.shots.filter((s) => s.still && !s.clip).map((s) => s.id);
+      if (wanted.length === 0) return { ok: false, error: 'No shot has a picture to make a clip from yet. Make the pictures first.' };
+      const q = await jobQueue();
+      const ids: string[] = [];
+      for (const shot of wanted) {
+        const job = await q.enqueue('clip', current, { shot, format: now.formats[0] as Format, by });
+        if ('error' in job) return { ok: false, error: job.error };
+        ids.push(job.id);
+      }
+      return { ok: true, ids };
+    },
     given: () => opts.words,
   };
 }

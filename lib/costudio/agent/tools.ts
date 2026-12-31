@@ -1,5 +1,5 @@
 /**
- * The agent's four tools for a film. Each takes few arguments and reads input forgivingly. The code decides the shape (shape.ts)
+ * The agent's tools for a film (five, with make_clips). Each takes few arguments and reads input forgivingly. The code decides the shape (shape.ts)
  * and every check (checks.ts); the model writes the words. A refusal says what to fix, in plain words, and saves nothing.
  */
 import type { ToolSpec } from '@/lib/agent/providers/types';
@@ -28,6 +28,8 @@ export interface FilmPort {
   remove(id: string): Promise<void>;
   change(ops: unknown): Promise<ChangeOutcome>;
   makeStills(shots: string[] | undefined): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }>;
+  /** Makes moving clips of the shots given, or of the shots that have a picture when none are given. Optional: a route without it cannot make clips. */
+  makeClips?(shots: string[] | undefined): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }>;
   /** The person's own words so far: the request and anything they said after it. */
   given(): string;
   /** Whether a picture maker is set up. Optional: a route that does not say leaves the reply silent about pictures. */
@@ -83,6 +85,11 @@ export const TOOL_SPECS: ToolSpec[] = [
   {
     name: 'make_stills',
     description: 'Make the pictures for shots that have none yet, or for the shot ids given. Free or local picture models only; they appear as they are ready.',
+    inputSchema: { type: 'object', properties: { shots: { type: 'array', items: { type: 'string' } } } },
+  },
+  {
+    name: 'make_clips',
+    description: 'Make moving clips from the shots\' pictures. Use only when the person asks for moving clips. Free on this Mac; slow.',
     inputSchema: { type: 'object', properties: { shots: { type: 'array', items: { type: 'string' } } } },
   },
 ];
@@ -275,6 +282,14 @@ async function makeStills(input: Record<string, unknown>, port: FilmPort): Promi
   return { text: `Making ${made.ids.length} picture${made.ids.length === 1 ? '' : 's'}. They appear as they are ready.` };
 }
 
+async function makeClips(input: Record<string, unknown>, port: FilmPort): Promise<ToolOut> {
+  if (!port.makeClips) return bad('Clips cannot be made here.');
+  const shots = Array.isArray(input.shots) ? (input.shots as unknown[]).map((x) => String(x)) : undefined;
+  const made = await port.makeClips(shots);
+  if (!made.ok) return bad(made.error);
+  return { text: `Making ${made.ids.length} clip${made.ids.length === 1 ? '' : 's'}. They appear as they are ready.` };
+}
+
 /** Runs one tool call. Unknown names and bad input come back as a plain line for the model to act on. */
 export async function runFilmTool(name: string, input: Record<string, unknown>, port: FilmPort, ctx: FilmContext): Promise<ToolOut> {
   try {
@@ -287,8 +302,10 @@ export async function runFilmTool(name: string, input: Record<string, unknown>, 
         return await changeFilm(input, port, ctx);
       case 'make_stills':
         return await makeStills(input, port);
+      case 'make_clips':
+        return await makeClips(input, port);
       default:
-        return bad(`There is no tool called ${name}. Use read_film, plan_film, change_film or make_stills.`);
+        return bad(`There is no tool called ${name}. Use read_film, plan_film, change_film, make_stills or make_clips.`);
     }
   } catch (err) {
     return bad(err instanceof Error ? err.message : 'That did not work. Try again.');

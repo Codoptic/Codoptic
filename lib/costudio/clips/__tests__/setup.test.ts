@@ -96,7 +96,10 @@ describe('the set-up run', () => {
   function goodRunner(calls: string[][]): Runner {
     return async (argv, onLine) => {
       calls.push(argv);
-      if (argv[1] === '-m' && argv[2] === 'venv') mkdirSync(path.dirname(clipPythonPath()), { recursive: true }), writeFileSync(clipPythonPath(), '');
+      if (argv[1] === '-m' && argv[2] === 'venv') {
+        mkdirSync(path.dirname(clipPythonPath()), { recursive: true });
+        writeFileSync(clipPythonPath(), '');
+      }
       if (argv.some((a) => a.includes('snapshot_download'))) {
         const folder = path.join(root, 'snap', argv[argv.length - 2]!.replace('/', '--'));
         mkdirSync(folder, { recursive: true });
@@ -130,7 +133,10 @@ describe('the set-up run', () => {
     const calls: string[][] = [];
     const slow: Runner = async (argv, onLine, signal) => {
       calls.push(argv);
-      if (argv[1] === '-m' && argv[2] === 'venv') mkdirSync(path.dirname(clipPythonPath()), { recursive: true }), writeFileSync(clipPythonPath(), '');
+      if (argv[1] === '-m' && argv[2] === 'venv') {
+        mkdirSync(path.dirname(clipPythonPath()), { recursive: true });
+        writeFileSync(clipPythonPath(), '');
+      }
       if (argv.some((a) => a.includes('snapshot_download')) && argv.join(' ').includes(CLIP_MODEL.repo)) {
         await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
         return signal.aborted ? 1 : 0;

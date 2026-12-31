@@ -134,7 +134,7 @@ describe('change_film, read_film, make_stills', () => {
   });
 
   it('keeps tool descriptions short and each tool to few arguments', () => {
-    expect(TOOL_SPECS.map((t) => t.name)).toEqual(['read_film', 'plan_film', 'change_film', 'make_stills']);
+    expect(TOOL_SPECS.map((t) => t.name)).toEqual(['read_film', 'plan_film', 'change_film', 'make_stills', 'make_clips']);
     for (const t of TOOL_SPECS) expect(t.description.length).toBeLessThan(220);
   });
 });
