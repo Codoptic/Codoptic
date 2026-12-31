@@ -61,6 +61,9 @@ export class AgentProcess {
     this.ended = new Promise((resolve) => {
       const done = (code: number | null) => {
         running.delete(this);
+        // Once it has ended, whatever it started in its group is ours to end too: with no pipe held, `close` comes at once and the
+        // exit timer below would then do nothing, so the group was never swept (audit A3, orphan leak).
+        this.sweep();
         if (this.child.pid) forgetProgram(this.child.pid);
         resolve(code);
       };
@@ -116,6 +119,17 @@ export class AgentProcess {
   /** Says that no more input comes: a program that reads to the end then finishes. */
   endInput(): void {
     this.child.stdin!.end();
+  }
+
+  /** Ends what is still running in the program's own group after it has ended. A group that is already empty is left alone. */
+  private sweep(): void {
+    if (!this.child.pid || process.platform === 'win32') return;
+    try {
+      process.kill(-this.child.pid, 0);
+    } catch {
+      return;
+    }
+    this.kill('SIGKILL');
   }
 
   /** The whole group: the commands and servers it started go with it. */

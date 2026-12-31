@@ -77,3 +77,19 @@ describe('a program that ends and leaves something running', () => {
     await vi.waitFor(() => expect(alive(left)).toBe(false));
   });
 });
+
+describe('a program that quits on its own and left a child with no pipe', () => {
+  // Audit A3 (orphan leak): with no pipe held, `close` came at once and the exit timer returned early, so the child was never stopped.
+  it('leaves nothing running once it has ended', async () => {
+    let child: number | undefined;
+    const agent = new AgentProcess({
+      ...(await program(`import { spawn } from 'node:child_process';
+        const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+        process.stdout.write(JSON.stringify([other.pid]) + '\\n', () => process.exit(0));`)),
+      onLine: (value) => void ([child] = value as number[]),
+    });
+    expect(await agent.ended).toBe(0);
+    await vi.waitFor(() => expect(child).toBeGreaterThan(1), { timeout: 5_000 });
+    await vi.waitFor(() => expect(alive(child!)).toBe(false), { timeout: 5_000 });
+  }, 15_000);
+});
