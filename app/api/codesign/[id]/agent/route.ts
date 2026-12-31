@@ -1,9 +1,7 @@
-import { z } from 'zod';
-import { SessionBody } from '@/lib/research/session';
 import { runTurnWithRepair } from '@/lib/codesign/agent/repair';
 import { undoFromChat } from '@/lib/codesign/agent/undo';
 import { pictureMaker } from '@/lib/codesign/agent/pictures';
-import { MAX_ATTACHMENTS } from '@/lib/codesign/agent/attachments';
+import { TurnBody } from '@/lib/codesign/agent/turnBody';
 import { resolveProviderApiKey } from '@/lib/agent/providers/credentials';
 import { readMediaSettings } from '@/lib/media/settings';
 import { JobStore } from '@/lib/media/store';
@@ -14,18 +12,6 @@ import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-const TurnBody = SessionBody.extend({
-  message: z.string().min(1).max(4000),
-  boardId: z.string().max(64).optional(),
-  selectedId: z.string().max(64).optional(),
-  history: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(4000) })).max(12).optional(),
-  lastSeenRevision: z.number().int().min(0).optional(),
-  /** The kind chosen when the design was started, in words (such as "Web page"). The agent run may use it. */
-  kind: z.string().max(40).optional(),
-  /** Reference pictures or text files the person attached. Checked again by the agent run. */
-  attachments: z.array(z.object({ name: z.string().max(200), data: z.string().max(BODY_LIMITS.agentRun) })).max(MAX_ATTACHMENTS).optional(),
-}).strict();
 
 type Params = { params: Promise<{ id: string }> };
 

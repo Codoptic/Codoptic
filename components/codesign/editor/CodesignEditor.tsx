@@ -113,8 +113,8 @@ export function CodesignEditor({ id }: { id: string }) {
     hold(next);
     setBusy(next);
   }, [hold]);
-  const [draftText, setDraftText] = useState<{ text: string; nonce: number } | undefined>(undefined);
-  // The words typed in the Design home's box go into the chat, unsent, once this design opens.
+  const [draftText, setDraftText] = useState<{ text: string; nonce: number; send?: boolean } | undefined>(undefined);
+  // The words typed in the Design home's box go to the agent once this design opens.
   useEffect(() => {
     if (!designId) return;
     const key = OFFER_KEY(designId);
@@ -126,7 +126,7 @@ export function CodesignEditor({ id }: { id: string }) {
       text = null;
     }
     if (text) {
-      setDraftText({ text, nonce: Date.now() });
+      setDraftText({ text, nonce: Date.now(), send: true });
       setPanelState('chat');
     }
   }, [designId]);

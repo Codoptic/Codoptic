@@ -28,8 +28,9 @@ export interface ChatPanelProps {
   /** Called after each turn ends, whatever the outcome, so the editor can reload the design and the preview. */
   onTurnDone?: () => void;
   /**
-   * Words to put in the message box, never sent by themselves. A new `nonce` puts `text` in the box again, so the same
-   * words can be offered twice ("Fix it", a comment). The person edits and sends.
+   * Words to put in the message box, for the person to edit and send. A new `nonce` puts `text` in the box again, so the same
+   * words can be offered twice ("Fix it", a comment). With `send` they go to the agent at once: the person has already pressed
+   * "Start designing", and asking for Send as well would be asking twice.
    */
-  draft?: { text: string; nonce: number };
+  draft?: { text: string; nonce: number; send?: boolean };
 }

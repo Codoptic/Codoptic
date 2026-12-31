@@ -17,7 +17,7 @@ interface Props {
   select: (board: string, element: string | null) => void;
   selectElements?: (board: string, elements: string[]) => void;
   apply: (ops: DesignOp[], label: string, merge?: string) => void;
-  draftText?: { text: string; nonce: number };
+  draftText?: { text: string; nonce: number; send?: boolean };
   draft: (text: string) => void;
   onClose: () => void;
 }

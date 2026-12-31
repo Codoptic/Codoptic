@@ -21,7 +21,7 @@ export interface PanelProps {
   /** Put words in the chat's message box (not sent). */
   draft: (text: string) => void;
   /** The last words offered to the chat (see `draft`), with the nonce that makes a repeat land. */
-  draftText?: { text: string; nonce: number };
+  draftText?: { text: string; nonce: number; send?: boolean };
 }
 
 export interface PanelDef {

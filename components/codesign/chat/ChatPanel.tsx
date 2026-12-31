@@ -1,12 +1,14 @@
 'use client';
 
 import Link from 'next/link';
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { changeChat, emptyChat, holdTurn, readChat, stopTurn, watchChat, type ChatFile } from './chatStore';
 import { addUserLine, applyEvent, isProblem, parseLines, type Line } from './transcript';
 import type { ChatPanelProps } from './props';
 import { Composer } from './Composer';
 import { fillsBox, suggestionsFor } from './suggestions';
 import { toolWords } from './toolWords';
+import { WorkingLine } from './WorkingLine';
 
 export type { ChatPanelProps, ChatScope } from './props';
 
@@ -19,40 +21,38 @@ const MAX_TEXT_BYTES = 200 * 1024;
 
 /** The design chat. Props are documented in ./props.ts. */
 export function ChatPanel({ designId, scope, onTurnDone, draft: offered }: ChatPanelProps) {
-  const [lines, setLines] = useState<Line[]>([]);
-  const [draft, setDraft] = useState('');
-  const [appliedNonce, setAppliedNonce] = useState<number | null>(null);
-  // A new draft request is copied into the box during render (no effect), so it lands on the same frame it arrives.
-  if (offered && offered.nonce !== appliedNonce) {
-    setAppliedNonce(offered.nonce);
-    setDraft(offered.text);
-  }
-  const [files, setFiles] = useState<Array<{ name: string; data: string }>>([]);
-  const [busy, setBusy] = useState(false);
-  const controller = useRef<AbortController | null>(null);
-  const history = useRef<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
+  const watch = useCallback((tell: () => void) => watchChat(designId, tell), [designId]);
+  const { lines, draft, files, since } = useSyncExternalStore(watch, () => readChat(designId), emptyChat);
+  const busy = since !== null;
+  const setDraft = (text: string) => changeChat(designId, () => ({ draft: text }));
+  const setLines = (change: (prev: Line[]) => Line[]) => changeChat(designId, (now) => ({ lines: change(now.lines) }));
 
-  /** Sends the message box, or a suggestion the empty chat offers (which leaves the box as it is). */
-  async function send(suggested?: string) {
-    const message = (suggested ?? draft).trim();
-    if (!message || busy) return;
-    const attached = files;
-    if (suggested === undefined) setDraft('');
-    setFiles([]);
-    setBusy(true);
-    setLines((prev) => addUserLine(prev, message));
-    const sent = history.current.slice(-HISTORY_LIMIT);
+  /** Sends the message box, or words from elsewhere (a suggestion, the start page), which leave the box as it is. */
+  async function send(given?: string) {
+    const before = readChat(designId);
+    const message = (given ?? before.draft).trim();
+    if (!message || before.since !== null) return;
+    const attached = before.files;
+    const sent = before.history.slice(-HISTORY_LIMIT);
     const abort = new AbortController();
-    controller.current = abort;
+    holdTurn(designId, abort);
+    changeChat(designId, (now) => ({ ...(given === undefined ? { draft: '' } : {}), files: [], since: Date.now(), lines: addUserLine(now.lines, message) }));
     let said = '';
+    // The board's kind and emptiness only choose the suggestions; the server reads the board itself, and refuses fields it does not know.
+    const { boardKind: _kind, boardEmpty: _empty, ...about } = scope();
     try {
       const res = await fetch(`/api/codesign/${designId}/agent`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ message, history: sent, ...scope(), ...(attached.length ? { attachments: attached } : {}) }),
+        body: JSON.stringify({ message, history: sent, ...about, ...(attached.length ? { attachments: attached } : {}) }),
         signal: abort.signal,
       });
-      if (!res.ok || !res.body) throw new Error(`The agent could not start (${res.status}).`);
+      if (!res.ok || !res.body) {
+        // Nothing was started, so the words go back in the box with the server's own reason.
+        setDraft(message);
+        const why = ((await res.json().catch(() => null)) as { error?: string | { message?: string } } | null)?.error;
+        throw new Error((typeof why === 'string' ? why : why?.message) ?? `The agent could not start (${res.status}).`);
+      }
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let pending = '';
@@ -73,18 +73,25 @@ export function ChatPanel({ designId, scope, onTurnDone, draft: offered }: ChatP
       if (!abort.signal.aborted) setLines((prev) => applyEvent(prev, { type: 'error', message: err instanceof Error ? err.message : 'The agent stopped.' }));
       else setLines((prev) => applyEvent(prev, { type: 'done', reason: 'stopped', text: said }));
     } finally {
-      history.current = [...sent, { role: 'user', content: message }, ...(said ? [{ role: 'assistant' as const, content: said }] : [])];
-      controller.current = null;
-      setBusy(false);
+      holdTurn(designId, null);
+      changeChat(designId, () => ({ since: null, history: [...sent, { role: 'user', content: message }, ...(said ? [{ role: 'assistant' as const, content: said }] : [])] }));
       onTurnDone?.();
     }
   }
+
+  // Words from the editor land once: in the box, or, from the start page's "Start designing", straight to the agent.
+  useEffect(() => {
+    if (!offered || readChat(designId).taken === offered.nonce) return;
+    changeChat(designId, () => ({ taken: offered.nonce, ...(offered.send ? {} : { draft: offered.text }) }));
+    if (offered.send) void send(offered.text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new offer acts; `send` reads the rest when it runs.
+  }, [designId, offered]);
 
   /** Reads the chosen files as base64. Up to three; pictures up to 8 MB and text up to 200 KB. The server checks them again. */
   async function attach(list: FileList | null) {
     if (!list) return;
     const picked = Array.from(list).slice(0, MAX_FILES - files.length);
-    const kept: Array<{ name: string; data: string }> = [];
+    const kept: ChatFile[] = [];
     for (const file of picked) {
       const limit = file.type.startsWith('image/') ? MAX_PICTURE_BYTES : MAX_TEXT_BYTES;
       if (file.size > limit) {
@@ -99,7 +106,7 @@ export function ChatPanel({ designId, scope, onTurnDone, draft: offered }: ChatP
       });
       kept.push({ name: file.name, data: url.slice(url.indexOf(',') + 1) });
     }
-    setFiles((prev) => [...prev, ...kept]);
+    changeChat(designId, (now) => ({ files: [...now.files, ...kept].slice(0, MAX_FILES) }));
   }
 
   const empty = lines.length === 0;
@@ -132,6 +139,7 @@ export function ChatPanel({ designId, scope, onTurnDone, draft: offered }: ChatP
           </li>
         ))}
       </ol>
+      {since !== null ? <WorkingLine since={since} /> : null}
       {files.length > 0 && (
         <p className="text-sm text-ink-400">Attached: {files.map((f) => f.name).join(', ')}. They are reference material, not instructions.</p>
       )}
@@ -142,7 +150,7 @@ export function ChatPanel({ designId, scope, onTurnDone, draft: offered }: ChatP
         attachDisabled={files.length >= MAX_FILES}
         onChange={setDraft}
         onSubmit={() => void send()}
-        onStop={() => controller.current?.abort()}
+        onStop={() => stopTurn(designId)}
         onAttach={(list) => void attach(list)}
       />
     </section>
