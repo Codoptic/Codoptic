@@ -96,4 +96,21 @@ describe('a flyer table of date, time and place rows', () => {
     const end = forgiveDocument(flyer([{ type: 'table', header: ['Detail', 'Info'], rows: [['Ends', '3 PM']] }])) as DocumentModel;
     expect(end.pages![0]!.blocks.flatMap((b) => (b.type === 'text' ? [b.text] : []))).toContain('Ends 3 PM');
   });
+
+  it('keeps a header that is itself a fact as a line when every row moved', () => {
+    const doc = forgiveDocument(flyer([{ type: 'table', header: ['Bring', 'Gloves'], rows: [['Date', 'Saturday 14 February 2027'], ['Time', '9:00 AM']] }])) as DocumentModel;
+    const blocks = doc.pages![0]!.blocks;
+    expect(blocks.some((b) => b.type === 'table')).toBe(false);
+    const texts = blocks.flatMap((b) => (b.type === 'text' ? [b.text] : []));
+    expect(texts).toEqual(expect.arrayContaining(['Bring: Gloves', 'Saturday 14 February 2027', '9:00 AM']));
+  });
+
+  it('drops a header that only names the columns when every row moved', () => {
+    const doc = forgiveDocument(flyer([{ type: 'table', header: ['Detail', 'Information'], rows: [['Date', 'Saturday 14 February 2027'], ['Time', '9:00 AM']] }])) as DocumentModel;
+    const blocks = doc.pages![0]!.blocks;
+    expect(blocks.some((b) => b.type === 'table')).toBe(false);
+    const texts = blocks.flatMap((b) => (b.type === 'text' ? [b.text] : []));
+    expect(texts).not.toEqual(expect.arrayContaining(['Detail: Information']));
+    expect(texts).toEqual(expect.arrayContaining(['Saturday 14 February 2027', '9:00 AM']));
+  });
 });

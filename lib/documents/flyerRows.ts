@@ -32,6 +32,10 @@ function linesFor(rows: Cells[]): Block[] {
   return lines;
 }
 
+/** Header words that only name the columns of a table: a header of these is not a fact and is not drawn. */
+const COLUMN_NAMES = /^(detail|details|info|information|item|what|field|value|description|about)?$/i;
+const namesColumns = (header: Cells) => header.every((c) => COLUMN_NAMES.test(String(c ?? '').trim()));
+
 export function flyerRowsAsLines(blocks: Block[]): Block[] {
   const out: Block[] = [];
   for (const block of blocks) {
@@ -49,8 +53,12 @@ export function flyerRowsAsLines(blocks: Block[]): Block[] {
     }
     const headerMoved = rowKind(label(block.header), value(block.header)) !== undefined;
     out.push(...linesFor(moved));
-    // A header that only names the columns is not a row: with every data row moved, the table goes.
-    if (kept.length === 0 || (!headerMoved && kept.length === 1)) continue;
+    if (kept.length === 0) continue;
+    // With every data row moved, a header that only names the columns goes; a header that is itself a fact stays as a line.
+    if (!headerMoved && kept.length === 1) {
+      if (!namesColumns(block.header)) out.push(textBlock(`${label(block.header)}: ${value(block.header)}`.replace(/: $/, '')));
+      continue;
+    }
     let header = block.header;
     let body = kept.slice(1);
     if (headerMoved) {
