@@ -17,7 +17,7 @@ import { handoffTools, MAX_HANDS } from './tools/handoff';
 import { imageTools } from './tools/image';
 import { designTools } from './tools/design';
 import { cloudSession, inBackground, localSession, NoLocalModel, ticModel } from './model';
-import { answerApproval, lapseApprovals, runTic, type TicDeps } from './loop';
+import { answerApproval, lapseApprovals, markInterruptedApprovals, runTic, type TicDeps } from './loop';
 import { agentTools } from './tools/agents';
 import { allAgentCards, type AgentCard } from './agents/agentView';
 import { pauseAgentForFailures } from './agents/failurePause';
@@ -166,7 +166,10 @@ async function deps(ticId: string): Promise<TicDeps> {
     // The same model for Tic's own questions: nothing of them is shown, and loading is shown only for the turn.
     quietModel: modelFor(settings),
     handoff: handoffFor(ticId, [ticId]),
-    onWaiting: (id, approval) => void notify(id, 'Waiting for your yes', approval.preview, 'approval'),
+    onWaiting: (id, approval) => {
+      void notify(id, 'Waiting for your yes', approval.preview, 'approval');
+      scheduleLapse(id, approval.expiresAt);
+    },
   };
 }
 
@@ -378,6 +381,11 @@ export async function dropHandsTo(receiverId: string): Promise<void> {
 export async function recoverHands(): Promise<void> {
   const tics = await listTics();
   for (const tic of tics) {
+    // An approved action a restart cut off is marked unknown, and its chat says so: nothing runs again by itself.
+    await markInterruptedApprovals(tic.id).catch(() => undefined);
+    // A request that went unanswered while Codoptic was off lapses now; the rest keep their timers.
+    await lapseApprovals(tic.id).catch(() => undefined);
+    for (const item of (await readState(tic.id)).approvals.filter((approval) => approval.status === 'waiting')) scheduleLapse(tic.id, item.expiresAt);
     for (const hand of (await readState(tic.id)).handsOut ?? []) {
       const receiver = await readState(hand.toId);
       if ((receiver.queue ?? []).some((item) => item.handed?.id === hand.id) || busy(hand.toId)) continue;
@@ -390,6 +398,27 @@ export async function recoverHands(): Promise<void> {
   for (const tic of tics) {
     if ((await readState(tic.id)).queue?.length) afterTurn(tic.id);
   }
+}
+
+/** The last push about lapsed requests per Tic: a burst of lapses is told once, not once each. */
+const lapsePushed = shared('service.lapsePushed', () => new Map<string, number>());
+const LAPSE_PUSH_GAP_MS = 60_000;
+
+/**
+ * Lapses a request when its time is up, without anyone opening the page. The person is pushed once for a batch, and the chat
+ * shows the note. Channels are not sent it: a lapse is not a reply to anything they said.
+ */
+function scheduleLapse(ticId: string, at: number): void {
+  const timer = setTimeout(() => {
+    void lapseApprovals(ticId).then((lapsed) => {
+      if (!lapsed.length) return;
+      const now = Date.now();
+      if ((lapsePushed.get(ticId) ?? 0) + LAPSE_PUSH_GAP_MS > now) return;
+      lapsePushed.set(ticId, now);
+      return notify(ticId, 'No yes came in time', 'Nothing was done for a request. Open Tic to ask again if you still want it.', 'approval');
+    }).catch(() => undefined);
+  }, Math.max(0, at - Date.now()) + 1_000);
+  timer.unref?.();
 }
 
 /** Runs the messages that waited while Tic was busy, in order. Stops at pause, and keeps the rest for later. */

@@ -38,6 +38,8 @@ export function visibleEntries(entries: readonly Entry[]): Entry[] {
     // A tool result that made files keeps its file cards: the picture or document is in the chat where it was made.
     if (entry.role === 'tool') {
       if (entry.files?.length) out.push(entry);
+      // A failed action says so in the chat, in its own short words.
+      else if (entry.failed && entry.shown) out.push({ ...entry, role: 'note', text: entry.shown });
       continue;
     }
     if (!(entry.shown ?? entry.text).trim()) continue;

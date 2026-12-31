@@ -226,11 +226,14 @@ export interface Approval {
   picks?: string[];
   createdAt: number;
   expiresAt: number;
-  status: 'waiting' | 'approved' | 'declined' | 'lapsed' | 'done' | 'failed';
+  /** 'unknown': approved, but a restart cut its run off, so it may or may not have happened and is never run again by itself. */
+  status: 'waiting' | 'approved' | 'declined' | 'lapsed' | 'done' | 'failed' | 'unknown';
 }
 
 export interface AuditRow {
   at: number;
+  /** Written before the action runs; a later row for the same action closes it. Left open, the action may have run (see audit.ts). */
+  pending?: true;
   tool: string;
   kind: ActionKind;
   target?: string;
