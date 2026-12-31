@@ -3,6 +3,7 @@ import { FreeRouterProvider } from '../freerouter';
 import { FallbackProvider, freeRouterToNimModel, resetFallbackBreakers } from '../fallback';
 import { resetKeyPools } from '../keyPool';
 import { readSseData } from '../sse';
+import { resetUnmarkedEndMemory } from '../openaiCompatibleProvider';
 import type { ChatWithToolsStreamEvent, Provider } from '../types';
 
 function sseResponse(frames: string[], status = 200): Response {
@@ -26,6 +27,7 @@ async function collect(stream: AsyncIterable<ChatWithToolsStreamEvent>): Promise
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  resetUnmarkedEndMemory();
   resetKeyPools();
   resetFallbackBreakers();
   delete process.env.FREE_ROUTER_API_KEY_1;

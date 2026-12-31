@@ -25,6 +25,17 @@ import type { RetryBudget } from './requestBudget';
 import { getKeyPool, isRotatableFailure, KeyPool, retryAfterOf, withKeyRotation, type KeyLease, type PoolId } from './keyPool';
 import { readSseData } from './sse';
 
+/** Base addresses that sent a clean close with no end mark on two tries in a row, or on any try after that: they send no end mark. */
+const unmarkedEndBases = new Set<string>();
+/** Base addresses whose last reply closed cleanly with no end mark: the next try decides. */
+const bareCloseBases = new Set<string>();
+
+/** Test code only: forget which servers were seen to send no end mark. */
+export function resetUnmarkedEndMemory(): void {
+  unmarkedEndBases.clear();
+  bareCloseBases.clear();
+}
+
 function normalizeUrl(value?: string): string {
   const trimmed = value?.trim();
   if (!trimmed) return '';
@@ -429,6 +440,26 @@ export abstract class OpenAICompatibleProvider implements Provider {
   /* ------------------------------------------------------------ internals */
 
   /**
+   * A server that never sends a finish_reason or [DONE] closes every reply cleanly. A reply that holds text or complete tool
+   * calls is taken as finished when the same happens on the next try from this base address, and the base is remembered as
+   * one that sends no end mark. A cut-off tool call is never taken.
+   */
+  private acceptsUnmarkedEnd(text: string, calls: Array<{ name: string; argumentsText: string }>): boolean {
+    if (hasBrokenToolArguments(calls)) return false;
+    const hasContent = text.length > 0 || calls.length > 0;
+    if (!hasContent) return false;
+    const base = this.baseUrl;
+    if (unmarkedEndBases.has(base)) return true;
+    if (bareCloseBases.has(base)) {
+      bareCloseBases.delete(base);
+      unmarkedEndBases.add(base);
+      return true;
+    }
+    bareCloseBases.add(base);
+    return false;
+  }
+
+  /**
    * The request fields that turn thinking off for `model`, or undefined when there is no known switch (the default) or
    * the caller did not ask. Subclasses name their switch.
    */
@@ -678,9 +709,11 @@ export abstract class OpenAICompatibleProvider implements Provider {
     // A connection that closed before a finish_reason or [DONE] was dropped, not an output limit. Its words may be a
     // fragment, so it is raised as a dropped connection and retried like a reset. A provider that sends [DONE] without a
     // finish_reason is not affected.
-    if (!sawFinish && !sawDone) {
+    if (!sawFinish && !sawDone && !this.acceptsUnmarkedEnd(text, Array.from(toolParts.values()))) {
       throw Object.assign(new Error('The connection closed before the reply finished.'), { code: 'UND_ERR_SOCKET', dropped: true });
     }
+    // A reply with its end mark breaks any run of unmarked closes from this base: a server that drops now and then is not one that sends none.
+    if (sawFinish || sawDone) bareCloseBases.delete(this.baseUrl);
 
     // Arguments that do not parse are either cut off or badly written. A reply the provider finished, whose arguments end
     // with their closing brace, was written that way (an unescaped quote, say): calling it cut off told the model to make

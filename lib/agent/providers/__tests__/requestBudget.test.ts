@@ -5,6 +5,7 @@ import { resetKeyPools } from '../keyPool';
 import { OpenAICompatibleProvider } from '../openaiCompatibleProvider';
 import { MODEL_CALL_REQUESTS, RetryBudget } from '../requestBudget';
 import type { ChatWithToolsStreamEvent } from '../types';
+import { resetUnmarkedEndMemory } from '../openaiCompatibleProvider';
 
 // One model call sends at most MODEL_CALL_REQUESTS requests, whatever the number of keys. The fetch stub is the network
 // boundary: it counts every request the real provider code sends. Waits are virtual time.
@@ -46,6 +47,7 @@ beforeEach(() => {
   setKeys(0);
 });
 afterEach(() => {
+  resetUnmarkedEndMemory();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   setKeys(0);
