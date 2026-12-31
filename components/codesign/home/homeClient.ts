@@ -1,7 +1,7 @@
 /** The calls the Design home makes. Each one is a plain request to a Codesign route; nothing here calls a model. */
 import type { Design, DesignOp } from '@/lib/codesign/types';
 import { newRequestId } from '../client/planChange';
-import { BLANK_SIZES, blankBoard, kindChoice, kindOps, resolveKind, titleFromPrompt, type BlankSize } from './homeModel';
+import { BLANK_SIZES, kindChoice, kindOps, resolveKind, titleFromPrompt, type BlankSize } from './homeModel';
 
 export const OFFER_KEY = (id: string) => `codesign.offer.${id}`;
 /** The kind the person chose in the home box, in words (such as "Web page"), kept for the design's chat. */
@@ -67,15 +67,10 @@ export async function createFromBox(input: { prompt: string; kind: string; files
 /** A blank design of a size: one empty board at that size. */
 export async function createBlank(sizeId: string): Promise<Outcome<{ id: string }>> {
   const size: BlankSize = BLANK_SIZES.find((s) => s.id === sizeId) ?? BLANK_SIZES[0]!;
-  const made = await call<{ design: Design }>('', { method: 'POST', body: JSON.stringify({ kind: 'empty', title: 'Untitled design' }) });
-  if (made.status !== 201 || !made.body.design) return failure(made.body.error, 'The design could not be made. Try again.');
-  const design = made.body.design;
-  const added = await call(`/${design.id}/change`, {
-    method: 'POST',
-    body: JSON.stringify({ base: design.revision, by: 'person', ops: [{ op: 'board.add', board: blankBoard(size, design.pages[0]?.id ?? 'page-1') }], requestId: newRequestId() }),
-  });
-  if (added.status !== 200) return failure(added.body.error, 'The blank design could not be sized. Open it and try again.');
-  return { ok: true, id: design.id };
+  // The board comes with the design, so the first version holds it and there is no change for Take back to undo.
+  const made = await call<{ design: Design }>('', { method: 'POST', body: JSON.stringify({ kind: 'empty', title: 'Untitled design', size: { label: size.label, w: size.w, h: size.h, kind: size.kind } }) });
+  if (made.status !== 201 || !made.body.design) return failure(made.body.error, 'The blank design could not be made. Try again.');
+  return { ok: true, id: made.body.design.id };
 }
 
 export async function renameDesign(id: string, revision: number, title: string): Promise<Outcome> {

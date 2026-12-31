@@ -83,7 +83,7 @@ export function RecentDesigns({ designs, onChanged }: { designs: DesignSummary[]
         <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {shown.map((d) => (
             <li key={d.id} className="relative grid gap-2">
-              <Link href={`/codesign/${d.id}`} className="group block overflow-hidden rounded-xl border border-ink-700 bg-ink-950 hover:border-ink-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+              <Link href={`/codesign/${d.id}`} aria-label={`Open ${d.title}`} className="group block overflow-hidden rounded-xl border border-ink-700 bg-ink-950 hover:border-ink-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
                 <CardPicture src={thumbUrl(d.id, d.revision)} boards={d.boards} title={d.title} />
               </Link>
               <div className="flex items-start gap-2">

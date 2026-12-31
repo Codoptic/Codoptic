@@ -60,6 +60,8 @@ export interface TurnOutcome {
   refusals?: string[];
   saved?: ChangeResult;
   message?: string;
+  /** A machine-readable reason, when the person can act on it: `no_model` means a model is not set up yet. */
+  code?: 'no_model';
   /** Boards of the plan that could not be drawn. */
   missing?: string[];
   /** Words the claim check found that the person did not give. */
@@ -161,8 +163,8 @@ async function runTurn(designId: string, input: TurnInput, emit: (e: AgentEvent)
 
   let session: Awaited<ReturnType<typeof sessionFromBody>>;
   if (stream) session = { ok: true, session: { id: 'freerouter', model: 'fake', apiKey: 'fake' } };
-  else session = await sessionFromBody(input);
-  if (!session.ok) return { reason: 'error', text: '', message: session.error };
+  else session = await sessionFromBody(input, 'codesign');
+  if (!session.ok) return { reason: 'error', text: '', message: session.error, ...(session.code ? { code: session.code } : {}) };
 
   // What the person changed by hand after the version the model last saw, read from the store's history.
   const byHand = input.lastSeenRevision === undefined ? [] : elementsTouched((await readHistory(designId, input.lastSeenRevision)).filter((e) => e.by === 'person'));

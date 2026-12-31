@@ -47,15 +47,15 @@ describe('making a design from the box', () => {
 });
 
 describe('the other home actions', () => {
-  it('makes a blank design with one board of the chosen size', async () => {
-    let body: { ops: Array<{ op: string; board: { w: number; h: number } }> } = { ops: [] };
+  it('makes a blank design with one board of the chosen size, in the same request, and no change after it', async () => {
+    const calls: Array<{ url: string; body: unknown }> = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === '/api/codesign') return Response.json({ design: design('blank1') }, { status: 201 });
-      body = JSON.parse(String(init?.body));
-      return Response.json({ ok: true });
+      calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      return Response.json({ design: design('blank1') }, { status: 201 });
     }));
     expect(await createBlank('phone')).toEqual({ ok: true, id: 'blank1' });
-    expect(body.ops[0]).toMatchObject({ op: 'board.add', board: { w: 390, h: 844 } });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.body).toMatchObject({ kind: 'empty', size: { label: 'Phone', w: 390, h: 844, kind: 'screen' } });
   });
 
   it('refuses a blank title and says so', async () => {

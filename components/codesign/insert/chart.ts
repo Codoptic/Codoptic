@@ -108,11 +108,13 @@ function fallbacks(el: DesignElement): DesignElement {
 }
 
 /** A chart element at `at`: its drawing, with its numbers kept on it. */
-export function chartElement(id: string, spec: ChartSpec, at: { x: number; y: number }): DesignElement {
+export function chartElement(id: string, spec: ChartSpec, at: { x: number; y: number }, scale = 1): DesignElement {
+  // A chart is drawn at one size; `scale` (zoom) takes it to the size of its board, without changing its numbers.
+  const zoom: Record<string, string> = Math.abs(scale - 1) > 0.001 ? { zoom: String(Math.round(scale * 1000) / 1000) } : {};
   return {
     id,
     tag: 'div',
-    style: { position: 'absolute', left: `${Math.round(at.x)}px`, top: `${Math.round(at.y)}px`, 'max-width': '100%' },
+    style: { position: 'absolute', left: `${Math.round(at.x)}px`, top: `${Math.round(at.y)}px`, 'max-width': '100%', ...zoom },
     attrs: { [ATTR]: JSON.stringify(spec) },
     children: [fallbacks(drawn(`${id}-c`, spec))],
   };

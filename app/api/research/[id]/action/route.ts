@@ -39,8 +39,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   }
   if (body.action === 'resume') {
     // Carry on a report that stopped. Its finished questions are not researched again.
-    const session = await sessionFromBody(body);
-    if (!session.ok) return NextResponse.json({ error: session.error }, { status: 400 });
+    const session = await sessionFromBody(body, 'research');
+    if (!session.ok) return NextResponse.json({ error: session.error, ...(session.code ? { code: session.code } : {}) }, { status: 400 });
     const result = await resumeRun(id, { model: modelFromSession(session.session), ...liveSearchAndRead() });
     if (!result.ok) {
       if (result.reason === 'missing') return NextResponse.json({ error: 'There is no such report.' }, { status: 404 });

@@ -14,6 +14,10 @@ export interface ChatScope {
   lastSeenRevision?: number;
   /** The kind the person chose when the design was started, in words, such as "Web page" or "App screens". */
   kind?: string;
+  /** The kind of the board open in the editor: screen, slide, document, poster, social or free. */
+  boardKind?: string;
+  /** True when the board open in the editor has nothing on it yet. */
+  boardEmpty?: boolean;
 }
 
 export interface ChatPanelProps {

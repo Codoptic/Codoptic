@@ -4,6 +4,10 @@
  */
 import type { DesignElement } from '@/lib/codesign/types';
 import type { InsertKind } from './shortcuts';
+import { insertSizeFor, textSizeFor } from './insertScale';
+
+/** The words a new text element starts with. They are selected when it opens, so the first key replaces them. */
+export const TEXT_STANDIN = 'Text';
 
 export const INSERT_LABEL: Record<InsertKind, string> = { text: 'Text', rectangle: 'Rectangle', circle: 'Circle', line: 'Line', arrow: 'Arrow' };
 
@@ -30,12 +34,16 @@ export function arrowElement(id: string, at: { x: number; y: number }, w: number
   return { id, tag: 'div', style: { ...place, width: `${w}px`, height: '16px' }, children: [bar, head] };
 }
 
-/** A new element, placed absolutely at `at` on its board so it does not push the rest of the layout. */
-export function newElement(kind: InsertKind, id: string, at: { x: number; y: number }): DesignElement {
+/**
+ * A new element, placed absolutely at `at` on its board so it does not push the rest of the layout. Sized to `board` when it is
+ * given (text, shapes and lines scale with the board); otherwise the plain defaults. `text` is the words of a text element.
+ */
+export function newElement(kind: InsertKind, id: string, at: { x: number; y: number }, board?: { kind: string; w: number; h: number }, text = TEXT_STANDIN): DesignElement {
   const place = { position: 'absolute', left: `${Math.round(at.x)}px`, top: `${Math.round(at.y)}px` };
-  const { w, h } = INSERT_SIZE[kind];
+  const { w, h } = board ? insertSizeFor(kind, board) : INSERT_SIZE[kind];
   if (kind === 'text') {
-    return { id, tag: 'p', style: { ...place, margin: '0', width: `${w}px`, color: 'var(--colour-ink)', 'font-size': '24px', 'line-height': '1.3' }, children: [{ text: 'Text' }] };
+    const font = board ? textSizeFor(board) : 24;
+    return { id, tag: 'p', style: { ...place, margin: '0', width: `${w}px`, color: 'var(--colour-ink)', 'font-size': `${font}px`, 'line-height': '1.3' }, children: [{ text }] };
   }
   if (kind === 'arrow') return arrowElement(id, at, w);
   if (kind === 'line') {

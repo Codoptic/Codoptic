@@ -8,7 +8,7 @@ import { textOf } from '../editor/elements';
 /** The longest words a cell takes: a cell is for a value or a short label. */
 export const MAX_CELL = 200;
 
-const TABLE_STYLE = { 'border-collapse': 'collapse', 'font-family': 'var(--font-sans)', 'font-size': '16px', color: 'var(--colour-ink)' };
+const TABLE_STYLE = { 'border-collapse': 'collapse', 'font-family': 'var(--font-sans)', color: 'var(--colour-ink)' };
 const CELL_STYLE = { padding: '8px 12px', border: '1px solid var(--colour-line, var(--colour-muted))', 'text-align': 'left' };
 const HEAD_STYLE = { ...CELL_STYLE, 'font-weight': '600', 'background-color': 'var(--colour-surface)' };
 
@@ -17,7 +17,7 @@ function cell(id: string, tag: 'th' | 'td', value: string): DesignElement {
 }
 
 /** A table of the words given: the first row is the heading. Each row is one row of cells. */
-export function tableElement(id: string, grid: string[][], at: { x: number; y: number }): DesignElement {
+export function tableElement(id: string, grid: string[][], at: { x: number; y: number }, font = 16): DesignElement {
   const rows = grid.map((words, r) => ({
     id: `${id}-r${r}`,
     tag: 'tr' as const,
@@ -27,7 +27,7 @@ export function tableElement(id: string, grid: string[][], at: { x: number; y: n
   return {
     id,
     tag: 'table',
-    style: { position: 'absolute', left: `${Math.round(at.x)}px`, top: `${Math.round(at.y)}px`, ...TABLE_STYLE },
+    style: { position: 'absolute', left: `${Math.round(at.x)}px`, top: `${Math.round(at.y)}px`, ...TABLE_STYLE, 'font-size': `${font}px` },
     children: [
       { id: `${id}-head`, tag: 'thead', style: {}, children: rows.slice(0, 1) },
       { id: `${id}-body`, tag: 'tbody', style: {}, children: rows.slice(1) },

@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef } from 'react';
 import { useRegisterPaletteCommands } from '@/components/command-palette/CommandPaletteProvider';
-import { listDesigns } from '../client/api';
+import { sharedDesignList } from '../client/designList';
 import { designCommands, type DesignCommandInput } from './designCommands';
 
 const REFRESH_MS = 30000;
@@ -19,7 +19,7 @@ export function DesignPaletteSource() {
   useEffect(() => {
     let live = true;
     const load = () => {
-      listDesigns()
+      sharedDesignList()
         .then(({ status, body }) => {
           if (live && status === 200 && 'designs' in body) {
             listRef.current = body.designs.map((d) => ({ id: d.id, title: d.title, boards: d.boards }));

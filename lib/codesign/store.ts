@@ -15,7 +15,7 @@ import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { stateDir } from '@/lib/speech/paths';
 import { diffDesigns } from './diff';
 import { applyOps } from './ops';
-import { isTemplateKind, newDesign, type TemplateKind } from './template';
+import { blankBoard, isTemplateKind, newDesign, type TemplateKind } from './template';
 import type { Author, ChangeRequest, ChangeResult, Design, DesignOp, HistoryEntry, Version } from './types';
 
 export const DESIGN_ID = /^[a-f0-9]{16}$/;
@@ -223,11 +223,13 @@ export async function listDesigns(): Promise<DesignSummary[]> {
 
 // ---- creating, duplicating, deleting ---------------------------------------------------------------------------------
 
-export async function createDesign(input: { title?: string; kind?: unknown }): Promise<Design> {
+/** A new design. A `size` puts one blank board of that size in it, as part of the design itself: not a change, so nothing to take back. */
+export async function createDesign(input: { title?: string; kind?: unknown; size?: { label: string; w: number; h: number } }): Promise<Design> {
   const kind: TemplateKind = isTemplateKind(input.kind) ? input.kind : 'empty';
   const title = (input.title ?? '').trim().slice(0, 200) || 'Untitled design';
   const id = newId();
   const design = newDesign(id, title, kind, Date.now());
+  if (input.size) design.boards.push(blankBoard(input.size, design.pages[0]?.id ?? 'page-1'));
   await fs.mkdir(path.join(dirOf(id), 'assets'), { recursive: true });
   await saveDesign(id, design);
   return design;

@@ -107,9 +107,9 @@ export function filmPort(opts: { projectId?: string; words: string; onCreate?: (
 export { listProjects };
 
 /** The provider's stream for one agent turn, through the same path as Codesign and Code. */
-export async function filmStream(input: SessionInput): Promise<{ ok: true; stream: TurnStream } | { ok: false; error: string }> {
-  const session = await sessionFromBody(input);
-  if (!session.ok) return { ok: false, error: session.error };
+export async function filmStream(input: SessionInput): Promise<{ ok: true; stream: TurnStream } | { ok: false; error: string; code?: 'no_model' }> {
+  const session = await sessionFromBody(input, 'costudio');
+  if (!session.ok) return { ok: false, error: session.error, ...(session.code ? { code: session.code } : {}) };
   const stream: TurnStream = async function* (messages: ChatMessage[], tools, signal) {
     yield* chatTurnWithToolsStream(session.session, messages, tools, { signal, usage: { kind: 'chat', agent: 'codoptic' } }) as AsyncIterable<ChatWithToolsStreamEvent>;
   };

@@ -1,5 +1,6 @@
 /** What the Design home offers: the kinds, the examples that fill the box, blank sizes, and the search. Pure, so it is tested alone. */
-import type { Board, BoardKind, DesignElement, DesignOp } from '@/lib/codesign/types';
+import type { BoardKind, DesignOp } from '@/lib/codesign/types';
+export { blankBoard } from '@/lib/codesign/template';
 
 export interface KindChoice {
   id: string;
@@ -90,16 +91,18 @@ export interface BlankSize {
   label: string;
   w: number;
   h: number;
+  /** The kind of board it makes, so text and icons are sized for it (a slide is read from afar, a page at body size). */
+  kind: BoardKind;
 }
 
 export const BLANK_SIZES: BlankSize[] = [
-  { id: 'desktop', label: 'Desktop', w: 1440, h: 900 },
-  { id: 'tablet', label: 'Tablet', w: 768, h: 1024 },
-  { id: 'phone', label: 'Phone', w: 390, h: 844 },
-  { id: 'slide', label: 'Slide 16:9', w: 1920, h: 1080 },
-  { id: 'a4', label: 'A4 page', w: 794, h: 1123 },
-  { id: 'square', label: 'Square post', w: 1080, h: 1080 },
-  { id: 'story', label: 'Story', w: 1080, h: 1920 },
+  { id: 'desktop', label: 'Desktop', w: 1440, h: 900, kind: 'screen' },
+  { id: 'tablet', label: 'Tablet', w: 768, h: 1024, kind: 'screen' },
+  { id: 'phone', label: 'Phone', w: 390, h: 844, kind: 'screen' },
+  { id: 'slide', label: 'Slide 16:9', w: 1920, h: 1080, kind: 'slide' },
+  { id: 'a4', label: 'A4 page', w: 794, h: 1123, kind: 'document' },
+  { id: 'square', label: 'Square post', w: 1080, h: 1080, kind: 'social' },
+  { id: 'story', label: 'Story', w: 1080, h: 1920, kind: 'social' },
 ];
 
 /** A title from the first words of the box, with no more than eight words and no stray punctuation at the end. */
@@ -110,25 +113,6 @@ export function titleFromPrompt(prompt: string): string {
 }
 
 /** One empty board of a blank size, in the same shape the templates use. */
-export function blankBoard(size: BlankSize, page: string): Board {
-  const root: DesignElement = {
-    id: 'root',
-    tag: 'div',
-    style: {
-      width: `${size.w}px`,
-      height: `${size.h}px`,
-      background: 'var(--colour-paper)',
-      color: 'var(--colour-ink)',
-      'font-family': 'var(--font-sans)',
-      display: 'flex',
-      'flex-direction': 'column',
-      padding: '64px',
-      'box-sizing': 'border-box',
-    },
-    children: [],
-  };
-  return { id: 'board-1', name: `${size.label} 1`, page, kind: 'free', x: 0, y: 0, w: size.w, h: size.h, root };
-}
 
 export interface SearchableDesign {
   title: string;
@@ -142,16 +126,12 @@ export function filterDesigns<T extends SearchableDesign>(designs: T[], query: s
 }
 
 /** The sample design that shows what an example makes. Social has no sample yet, so its example has a stand-in. */
-const SAMPLE_FOR_KIND: Record<string, string | null> = { slide: 'deck', app: 'app', document: 'report', web: 'landing', poster: 'poster', social: null };
+/** The kinds that have a picture drawn by the server (lib/codesign/homeExamples.ts). Kept here, so the page does not load the layouts. */
+const PICTURED_KINDS = new Set(['slide', 'app', 'document', 'web', 'poster', 'social']);
 
-export function exampleSample(kind: string): string | null {
-  return SAMPLE_FOR_KIND[kind] ?? null;
-}
-
-/** The picture of an example, drawn from its sample by the server, or null when there is none. */
+/** The picture of an example, drawn by the server from its layout, or null when there is none. */
 export function examplePictureUrl(kind: string): string | null {
-  const sample = exampleSample(kind);
-  return sample ? `/api/codesign/examples/${sample}` : null;
+  return PICTURED_KINDS.has(kind) ? `/api/codesign/examples/${kind}` : null;
 }
 
 /**

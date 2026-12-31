@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DesignElement } from '@/lib/codesign/types';
-import { freeSpot, insertPoint, newElement } from './insertElement';
+import { freeSpot, insertPoint, newElement, TEXT_STANDIN } from './insertElement';
 
 describe('newElement', () => {
   it('makes a text element with the ink colour and a line of words to type over', () => {
@@ -46,5 +46,14 @@ describe('insertPoint', () => {
     expect(freeSpot({ x: 100, y: 100 }, [{ x: 90, y: 90, w: 50, h: 50 }, { x: 148, y: 148, w: 10, h: 10 }], size)).toEqual({ x: 172, y: 172 });
     // Nowhere clear on the board: the spot it was given, not some far corner of it.
     expect(freeSpot({ x: 100, y: 100 }, [{ x: 0, y: 0, w: 5000, h: 5000 }], size)).toEqual({ x: 100, y: 100 });
+  });
+});
+
+describe('newElement on a board', () => {
+  it('sizes text to the board and takes the words it is given, with the stand-in as the default', () => {
+    const slide = newElement('text', 'tx2', { x: 10, y: 20 }, { kind: 'slide', w: 1920, h: 1080 }, 'Garden open day');
+    expect(slide).toMatchObject({ children: [{ text: 'Garden open day' }] });
+    expect(slide.style).toMatchObject({ 'font-size': '54px' });
+    expect(newElement('text', 'tx3', { x: 0, y: 0 }, { kind: 'slide', w: 1920, h: 1080 })).toMatchObject({ children: [{ text: TEXT_STANDIN }] });
   });
 });

@@ -1,10 +1,11 @@
 'use client';
 
+import Link from 'next/link';
 import { useRef, useState } from 'react';
 import { addUserLine, applyEvent, isProblem, parseLines, type Line } from './transcript';
 import type { ChatPanelProps } from './props';
 import { Composer } from './Composer';
-import { suggestionsFor } from './suggestions';
+import { fillsBox, suggestionsFor } from './suggestions';
 import { toolWords } from './toolWords';
 
 export type { ChatPanelProps, ChatScope } from './props';
@@ -63,6 +64,8 @@ export function ChatPanel({ designId, scope, onTurnDone, draft: offered }: ChatP
         for (const event of parsed.events) {
           if (event.type === 'text') said += event.delta;
           if (event.type === 'reply') said = event.text;
+          // No model is set up yet: the words go back in the box, so nothing has to be typed again.
+          if (event.type === 'done' && event.code === 'no_model') setDraft(message);
           setLines((prev) => applyEvent(prev, event));
         }
       }
@@ -107,7 +110,7 @@ export function ChatPanel({ designId, scope, onTurnDone, draft: offered }: ChatP
           <p className="text-sm text-ink-300">Ask for a change, or a new board. Try one of these:</p>
           <div role="group" aria-label="Suggestions" className="flex flex-col items-start gap-2">
             {suggestionsFor(scope()).map((text) => (
-              <button key={text} type="button" disabled={busy} onClick={() => void send(text)} className="min-h-9 max-w-full truncate rounded-full border border-ink-600 px-3 text-left text-[13px] leading-5 text-ink-200 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50">
+              <button key={text} type="button" disabled={busy} onClick={() => (fillsBox(text) ? setDraft(text) : void send(text))} className="min-h-9 max-w-full truncate rounded-full border border-ink-600 px-3 text-left text-[13px] leading-5 text-ink-200 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50">
                 {text}
               </button>
             ))}
@@ -120,7 +123,12 @@ export function ChatPanel({ designId, scope, onTurnDone, draft: offered }: ChatP
             {line.kind === 'user' && <p className="ml-auto w-fit max-w-[85%] break-words rounded-2xl rounded-br-md bg-ink-800 px-4 py-2.5 text-ink-100">{line.text}</p>}
             {line.kind === 'assistant' && <p className="whitespace-pre-wrap text-ink-100">{line.text}</p>}
             {line.kind === 'tool' && <p className="text-sm text-ink-400">{line.ok ? '✓' : '✕'} {toolWords(line.summary, line.ok)}</p>}
-            {line.kind === 'notice' && <p className={line.tone === 'error' ? 'text-sm text-danger' : 'text-sm text-ink-400'}>{line.text}</p>}
+            {line.kind === 'notice' && (
+              <p className={line.tone === 'error' ? 'text-sm text-danger' : 'text-sm text-ink-400'}>
+                {line.text}
+                {line.action ? <Link href={line.action.href} className="ml-2 inline-flex min-h-9 items-center rounded-full border border-ink-600 px-3 text-[13px] text-ink-100 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">{line.action.label}</Link> : null}
+              </p>
+            )}
           </li>
         ))}
       </ol>
