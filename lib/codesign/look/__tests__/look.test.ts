@@ -56,12 +56,17 @@ describe('drawBoard in a real headless browser', () => {
   }, 60_000);
 
   it('reports the family that was drawn: an installed one by name, a missing one as the system fallback', async () => {
+    // Which families a computer has differs (Georgia is on the Mac, not on Linux), so several serif families are offered and the
+    // first one this browser draws is the one checked. The made-up family must always be the system fallback.
+    const offered = ['Georgia', 'Times New Roman', 'Liberation Serif', 'DejaVu Serif', 'Times'];
     const d = design(el('b1-root', 'div', [
-      el('have', 'p', [txt('Installed')], { style: { color: '#111111', 'font-family': 'Georgia', margin: '0' } }),
+      ...offered.map((family, i) => el(`have${i}`, 'p', [txt('Installed')], { style: { color: '#111111', 'font-family': family, margin: '0' } })),
       el('lack', 'p', [txt('Missing')], { style: { color: '#111111', 'font-family': 'Zzyzx Not A Font, sans-serif', margin: '0' } }),
     ], { style: { background: '#ffffff' } }));
     const { boxes } = await drawBoard(d, 'b1', { browser });
-    expect(boxes.boxes.have?.font).toBe('Georgia');
+    const drawn = offered.map((_, i) => boxes.boxes[`have${i}`]?.font).find((font) => font !== undefined && font !== 'system fallback');
+    expect(drawn).toBeDefined();
+    expect(offered).toContain(drawn!.replace(/["']/g, ''));
     expect(boxes.boxes.lack?.font).toBe('system fallback');
   }, 60_000);
 

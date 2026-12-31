@@ -121,7 +121,7 @@ describe('scanning a folder', () => {
     await mkdir(path.join(home, 'Repo', '.git'));
     expect(await guardFolder('/', home)).toMatch(/whole home folder/);
     expect(await guardFolder(home, home)).toMatch(/whole home folder/);
-    expect(await guardFolder('/System/Library', home)).toMatch(/system/);
+    expect(await guardFolder('/usr/share', home)).toMatch(/system/);
     expect(await guardFolder(path.join(home, 'Library'), home)).toMatch(/system/);
     expect(await guardFolder(path.join(home, '.codoptic'), home)).toMatch(/hidden/);
     expect(await guardFolder(path.join(home, 'Repo'), home)).toMatch(/inside a project with Git/);

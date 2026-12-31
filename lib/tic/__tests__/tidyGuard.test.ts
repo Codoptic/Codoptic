@@ -39,6 +39,8 @@ describe('which folders Tic will tidy', () => {
 
   it('refuses the Library folder whatever the letter case: "library" is the same folder on this Mac', async () => {
     await mkdir(path.join(home, 'Library'));
+    // On a case-sensitive disk (Linux) "library" is a folder of its own, so it is made here too; on this Mac the mkdir finds the same folder.
+    await mkdir(path.join(home, 'library')).catch(() => undefined);
     expect(await guardFolder(path.join(home, 'Library'), home)).toMatch(/system folder/);
     expect(await guardFolder(path.join(home, 'library'), home)).toMatch(/system folder/);
     expect(await guardFolder(path.join(home, 'LIBRARY', 'Mail'), home)).toMatch(/system folder|no folder/);

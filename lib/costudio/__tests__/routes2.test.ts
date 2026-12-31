@@ -111,8 +111,15 @@ describe('environment', () => {
 describe('reveal, listen and timing', () => {
   it('refuses to reveal a file that is not one of the film', async () => {
     const p = await film('Reveal');
-    const res = await reveal.POST(json('http://x', { hash: 'a'.repeat(64) }), at(p.id));
-    expect(res.status).toBe(404);
+    // Finder is only on the Mac, and the route answers 422 anywhere else before it looks for the file. This checks the 404 on any computer.
+    const real = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    try {
+      const res = await reveal.POST(json('http://x', { hash: 'a'.repeat(64) }), at(p.id));
+      expect(res.status).toBe(404);
+    } finally {
+      Object.defineProperty(process, 'platform', real);
+    }
   });
 
   it('refuses a listen line that is empty or too long', async () => {
