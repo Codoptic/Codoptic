@@ -67,7 +67,7 @@ export async function POST(req: Request) {
         const port = filmPort({ projectId: film.id, words });
         const recorded = turn;
         await runFilmTurn({
-          system: filmSystemPrompt(film, shape),
+          system: filmSystemPrompt(film, shape, words),
           user: body.message,
           history: turn.history,
           port,
