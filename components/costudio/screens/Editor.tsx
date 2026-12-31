@@ -10,6 +10,7 @@ import { assetUrl, environment, exportFilm, makePicture, revealFile, stopJob, up
 import { exportFileName } from '../model/fileName';
 import { useSpokenPlan } from '../client/plan';
 import { useFilm, type Sync } from '../client/useFilm';
+import { useFocusReturn } from '../client/focusReturn';
 import { markServerWork } from '../client/ownRequests';
 import { Player } from '../player/Player';
 import { shortcutFor } from '../model/shortcuts';
@@ -55,6 +56,8 @@ export function Editor({ id }: { id: string }) {
   const [phoneTab, setPhoneTab] = useState<'shots' | 'film' | 'chat'>('shots');
   const [sheet, setSheet] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const rememberExportOpener = useFocusReturn(exporting);
+  const rememberSheetOpener = useFocusReturn(sheet);
   const [exportIds, setExportIds] = useState<string[]>([]);
   const [ffmpeg, setFfmpeg] = useState<{ ok: boolean; command: string; finder: boolean }>({ ok: true, command: 'brew install ffmpeg', finder: true });
   const [playhead, setPlayhead] = useState(0);
@@ -115,6 +118,7 @@ export function Editor({ id }: { id: string }) {
 
   /** Checks this Mac each time the export opens, so a missing ffmpeg is seen when the person tries, not only on load. */
   const openExport = () => {
+    rememberExportOpener();
     setExporting(true);
     void environment().then((e) => setFfmpeg({ ok: e.ffmpeg, command: e.ffmpegCommand, finder: e.finder })).catch(() => {});
   };
@@ -290,7 +294,7 @@ export function Editor({ id }: { id: string }) {
           {phoneTab === 'shots' ? (
             <>
               {storyboard}
-              {selected ? <button type="button" onClick={() => setSheet(true)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-ink-600 text-sm text-ink-100"><ChevronDown size={16} aria-hidden />Details for shot {shotIndex + 1}</button> : null}
+              {selected ? <button type="button" onClick={() => { rememberSheetOpener(); setSheet(true); }} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-ink-600 text-sm text-ink-100"><ChevronDown size={16} aria-hidden />Details for shot {shotIndex + 1}</button> : null}
               {timeline}
             </>
           ) : null}
