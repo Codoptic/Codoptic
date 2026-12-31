@@ -1281,7 +1281,6 @@ export async function createFiles(
     }
     const [first, ...rest] = order.map((file): { path: string; reason: string; replace?: true | 'if-again'; draft?: string; over?: string } => ({ path: file.path, reason: file.reason, ...(current.has(file.path) ? { over: current.get(file.path) } : {}), ...(ctx.writeDrafts?.has(file.path) ? { draft: ctx.writeDrafts.get(file.path)!.text } : rewrites.has(file) ? { replace: ctx.ledger.get(file.path)?.existedBefore === false ? 'if-again' as const : true as const } : {}) }));
     ctx.longWrite = { ...first!, replies: 0, ...(rest.length ? { queue: rest } : {}) };
-    for (const file of order) ctx.writeDrafts?.delete(file.path);
     const holds = first!.draft ?? ctx.ledger.get(first!.path)?.afterContent ?? ctx.proposedLedger.get(first!.path)?.afterContent ?? '';
     if (first!.draft !== undefined) notes.push(`${first!.path} keeps its old text until you end the new one, whose first ${first!.draft.length.toLocaleString('en-AU')} characters are kept aside.`);
     notes.push(longWriteStartNote(first!.path, rest.map((file) => file.path), first!.replace, holds));

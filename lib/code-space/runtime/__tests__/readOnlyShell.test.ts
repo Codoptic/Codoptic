@@ -79,6 +79,13 @@ describe.skipIf(process.platform !== 'darwin' || !seatbeltWorks())('a reviewer r
     expect(result.content).toContain("[ 'a' ]");
   });
 
+  it('does not blame the project limit for a refusal that has nothing to do with files', async () => {
+    const port = await runCommand(host, { id: 'c1', name: 'run_command', input: { command: `node -e "console.log('Error: listen EPERM: operation not permitted 0.0.0.0:8080'); process.exit(1)"` } }, ctx());
+    expect(port.content).not.toMatch(/cannot change the project/);
+    const file = await runCommand(host, { id: 'c2', name: 'run_command', input: { command: `node -e "require('fs').writeFileSync('m.js', 'x')"` } }, ctx());
+    expect(file.content).toMatch(/this shell cannot change the project/);
+  });
+
   it('cannot change the project, and says the command failed', async () => {
     const result = await runCommand(host, { id: 'c2', name: 'run_command', input: { command: `node -e "require('fs').writeFileSync('m.js', 'x')"` } }, ctx());
     expect(result.isError).toBe(true);

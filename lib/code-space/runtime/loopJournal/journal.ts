@@ -135,8 +135,8 @@ export function recordEntry(journal: Journal, input: RecordInput, evidenceSince:
   if (NEEDS_COMMAND.has(stage) && evidence.length === 0) {
     return { ok: false, reason: `No command ran in this conversation${before ? ` since round ${before.n} ended` : ''}. Run the check first; its exit status is attached from the run itself.` };
   }
-  if (stage === 'Revalidate' && input.acceptance === 'pass' && !evidence.some((item) => item.exitCode === 0)) {
-    return { ok: false, reason: 'A pass needs a command in this round that exited 0. None did.' };
+  if (stage === 'Revalidate' && input.acceptance === 'pass' && ![...lastRuns(evidence).values()].includes(0)) {
+    return { ok: false, reason: 'A pass needs a command in this round that exited 0 when it last ran. None did.' };
   }
   const entry: Entry = {
     stage,
@@ -154,9 +154,12 @@ export function recordEntry(journal: Journal, input: RecordInput, evidenceSince:
   return { ok: true, value: { journal: next, entry, round: round.n } };
 }
 
+/** Each command with how it ended when it last ran. An earlier success says nothing once the same command has failed. */
+const lastRuns = (evidence: Evidence[]): Map<string, number | null> => new Map(evidence.map((item) => [item.command, item.exitCode]));
+
 /** What the round's commands showed, by the last run of each: which ended well, and which did not. A pass needs one that did, not all. */
 function exitedWell(evidence: Evidence[]): string {
-  const last = new Map(evidence.map((item) => [item.command, item.exitCode]));
+  const last = lastRuns(evidence);
   const name = (command: string) => (command.length > 60 ? `${command.slice(0, 59)}…` : command);
   const good = [...last].filter(([, code]) => code === 0).map(([command]) => name(command));
   const bad = [...last].filter(([, code]) => code !== 0).map(([command, code]) => `${name(command)} ended with ${code ?? 'no status'}`);
@@ -178,7 +181,7 @@ export function decideRound(journal: Journal, now: number): Outcome<Decided> {
   const round = next.rounds.at(-1);
   if (!round || !hasRevalidate(round)) return { ok: false, reason: `Revalidate has not run in round ${round?.n ?? 1}. Record it, then decide.` };
   const check = round.entries.find((entry) => entry.stage === 'Revalidate')!;
-  const passed = check.acceptance === 'pass' && check.open === 0 && (check.evidence ?? []).some((item) => item.exitCode === 0);
+  const passed = check.acceptance === 'pass' && check.open === 0 && [...lastRuns(check.evidence ?? []).values()].includes(0);
   let decision: Decision = passed ? 'complete' : 'continue';
   let note = passed ? `Round ${round.n} passed: ${exitedWell(check.evidence)}.` : `Round ${round.n} is not passing yet. Start the next round at Investigate.`;
   if (!passed && check.signature) {

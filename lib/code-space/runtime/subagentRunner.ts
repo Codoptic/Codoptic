@@ -938,7 +938,8 @@ export class SubagentRunner implements HelperControls {
    * two warnings about a fault in another file were lost (hard benchmark plain-2), so they are kept for its report.
    */
   private noteForReport(id: string, input: { kind: string; text: string; files?: string[] }): HelperActionResult {
-    const text = input.text.trim().slice(0, NOTE_MAX_CHARS);
+    // One line each: a line of pasted output that opens with FAIL would be read as a reviewer's verdict.
+    const text = input.text.replace(/\s*\n\s*/g, ' ').trim().slice(0, NOTE_MAX_CHARS);
     if (!text) return { ok: false, text: 'The note is empty, so nothing was kept.' };
     const files = (input.files ?? []).filter((file) => typeof file === 'string' && file.trim()).slice(0, 20);
     this.reportNotes.set(id, [...(this.reportNotes.get(id) ?? []), `- ${text}${files.length ? ` (${files.join(', ')})` : ''}`].slice(-20));

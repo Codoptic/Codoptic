@@ -250,6 +250,24 @@ describe('the tool, on disk', () => {
     }
   });
 
+  it('does not pass on a command that failed when it ran last', async () => {
+    noteRunCommand(SESSION, 'npm test', 0);
+    noteRunCommand(SESSION, 'npm test', 1);
+    const stages = STAGES.map((stage) => ({ stage, summary: summary(stage), findings: 0, ...(stage === 'Revalidate' ? { acceptance: 'pass', open: 0 } : {}) }));
+    const out = await call({ do: 'record', stages });
+    expect(out.isError).toBe(true);
+    expect(out.content).toMatch(/A pass needs a command in this round that exited 0 when it last ran/);
+    noteRunCommand(SESSION, 'npm test', 0);
+    expect((await call({ do: 'record', stages: stages.slice(-1) })).content).toMatch(/Round 1 is complete/);
+  });
+
+  it('takes the stages written as text, as some models send a list', async () => {
+    const out = await call({ do: 'record', stages: JSON.stringify([{ stage: 'Investigate', summary: summary('Investigate') }, { stage: 'Design', summary: summary('Design') }]) });
+    expect(out.isError).toBeFalsy();
+    expect(out.content).toMatch(/Recorded Design in round 1/);
+    expect((await call({ do: 'record', stages: 'Implement and Test' })).content).toMatch(/stages must be a list/);
+  });
+
   it('never closes one round and opens the next in the same call', async () => {
     noteRunCommand(SESSION, 'npm test', 0, Date.now());
     const round = STAGES.map((stage) => ({ stage, summary: summary(stage), findings: 0, ...(stage === 'Revalidate' ? { acceptance: 'pass', open: 0 } : {}) }));

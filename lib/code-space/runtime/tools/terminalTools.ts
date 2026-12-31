@@ -228,7 +228,8 @@ function formatSeconds(ms: number): string {
  */
 function shellLimit(status: string, output: string): string {
   if (status === 'passed') return ' · project read-only';
-  return /read-only file system|EROFS|EPERM|operation not permitted/i.test(output) ? ' · this shell cannot change the project: change files with your edit tools' : '';
+  // A port, a process or a socket that is refused is not the project.
+  return output.split('\n').some((line) => /read-only file system|EROFS|EPERM|operation not permitted/i.test(line) && !/\b(listen|bind|connect|kill|spawn|socket|setpriority)\b/i.test(line)) ? ' · this shell cannot change the project: change files with your edit tools' : '';
 }
 
 async function runReadOnlyShell(call: ToolCall, ctx: CodeAgentContext, line: string, cwd: string): Promise<ToolExecutionResult> {

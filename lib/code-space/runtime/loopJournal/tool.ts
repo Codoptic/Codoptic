@@ -10,6 +10,19 @@ const refuse = (content: string): ToolExecutionResult => ({ content, isError: tr
 
 const numberOf = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
 
+/** The stages as a list. Some models send the list as text. */
+function listOf(value: unknown): unknown[] | undefined {
+  let list = value;
+  if (typeof value === 'string') {
+    try {
+      list = JSON.parse(value);
+    } catch {
+      return undefined;
+    }
+  }
+  return Array.isArray(list) && list.length ? list : undefined;
+}
+
 /**
  * Several stages in one call, in order, each held to the rules of a call of its own. The first one refused ends it, with those before it
  * kept, and so does Revalidate: what it decides has to be read before a new round begins.
@@ -56,7 +69,10 @@ export async function loopJournalTool(call: ToolCall, ctx: CodeAgentContext): Pr
     const lines = ['| Round | Stage | Result | Evidence |', '| --- | --- | --- | --- |', ...rows.map((row) => `| ${row.round} | ${row.stage} | ${row.result} | ${row.evidence || '-'} |`)];
     return { content: lines.join('\n') };
   }
-  if (action === 'record' && Array.isArray(input.stages) && input.stages.length) return recordSeveral(call, input.stages, ctx);
+  if (action === 'record' && input.stages !== undefined && !str(input.stage)) {
+    const stages = listOf(input.stages);
+    return stages ? recordSeveral(call, stages, ctx) : refuse('stages must be a list, in order: [{"stage": "Investigate", "summary": "…"}, {"stage": "Design", "summary": "…"}]. For one stage, send stage and summary instead.');
+  }
   if (action === 'record') {
     const outcome = await changeJournal(sessionId, async (journal: Journal) => {
       const result = recordEntry(

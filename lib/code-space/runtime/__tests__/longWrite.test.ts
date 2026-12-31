@@ -642,6 +642,30 @@ describe('a file written with create_files more: true', () => {
     expect(await readFile(path.join(tmpDir, 'a.js'), 'utf8')).toBe('const x = 1;\nconst y = 2;\n');
   });
 
+  it('keeps the kept rewrite of a file that waits behind another whose write stopped', async () => {
+    await writeFile(path.join(tmpDir, 'a.js'), 'const a = 1;\n');
+    await writeFile(path.join(tmpDir, 'b.js'), 'const b = 1;\n');
+    const empty = () => turn({ stopReason: 'end_turn', text: '' });
+    const ask = (id: string, ...paths: string[]) => turn({ toolCalls: [{ id, name: 'create_files', input: { files: paths.map((file) => ({ path: file, reason: 'new' })) } }] });
+    const replies = [
+      turn({ toolCalls: [{ id: 'c1', name: 'read_file', input: { path: 'a.js' } }, { id: 'c1b', name: 'read_file', input: { path: 'b.js' } }] }),
+      ask('c2', 'b.js'),
+      turn({ stopReason: 'max_tokens', text: `${LONG_WRITE_START}\nconst x = 1;\n` }),
+      empty(), empty(),
+      ask('c3', 'a.js', 'b.js'),
+      empty(), empty(),
+      ask('c4', 'b.js'),
+      turn({ stopReason: 'end_turn', text: `${LONG_WRITE_START}\nconst y = 2;\n${LONG_WRITE_END}` }),
+      turn({ toolCalls: [{ id: 'c5', name: 'attempt_completion', input: { summary: 'x' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async () => replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' }));
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: rewrite both');
+    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(24, 12), evidenceGate: false });
+    expect(await readFile(path.join(tmpDir, 'b.js'), 'utf8')).toBe('const x = 1;\nconst y = 2;\n');
+    expect(await readFile(path.join(tmpDir, 'a.js'), 'utf8')).toBe('const a = 1;\n');
+  });
+
   it('gives the tools back after two empty replies', async () => {
     const tools: number[] = [];
     const replies: AssistantTurn[] = [

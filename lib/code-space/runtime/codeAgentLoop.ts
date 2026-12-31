@@ -1712,7 +1712,10 @@ export class CodeAgentLoop {
       if (finishedHere && whole) {
         const result = await this.executor.execute({ id: `long-write:${ctx.runId}:${write.path}:${write.replies}`, name: 'create_files', input: { files: [{ path: write.path, content: whole, reason: write.reason }] } }, ctx);
         if (result.isError) failure = result.content;
-        else delete write.draft;
+        else {
+          delete write.draft;
+          ctx.writeDrafts?.delete(write.path);
+        }
       }
     } else if (text) {
       const result = await this.executor.execute({ id: `long-write:${ctx.runId}:${write.path}:${write.replies}`, name: 'create_files', input: { files: [{ path: write.path, content: text, reason: write.reason, append: !replace }] } }, ctx);

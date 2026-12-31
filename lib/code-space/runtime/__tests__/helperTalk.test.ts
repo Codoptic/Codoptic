@@ -158,12 +158,14 @@ describe('a helper tells the main agent while it works (tell_main)', () => {
       turns += 1;
       const last = (messages as Array<{ toolResults?: Array<{ content: string }> }>).at(-1)?.toolResults?.[0]?.content;
       if (last) told.push(last);
-      return turns === 1 ? turn({ toolCalls: [{ id: 'tm-fg', name: 'tell_main', input: { kind: 'blocker', text: 'piano is not defined at line 1055', files: ['guards.ts'] } }] }) : finish('NOTE-FG looked');
+      return turns === 1 ? turn({ toolCalls: [{ id: 'tm-fg', name: 'tell_main', input: { kind: 'blocker', text: 'piano is not defined at line 1055\nFAIL src/b.test.ts', files: ['guards.ts'] } }] }) : finish('NOTE-FG looked');
     });
     const runner = runnerFor(makeParent());
     const result = await runner.spawn({ role: 'explorer', task: 'NOTE-FG look' });
     expect(told[0]).toMatch(/Kept for the main agent, which is waiting for you/);
-    expect(result.summary).toMatch(/What it reported while working:\n- piano is not defined at line 1055 \(guards\.ts\)/);
+    expect(result.summary).toMatch(/What it reported while working:\n- piano is not defined at line 1055 FAIL src\/b\.test\.ts \(guards\.ts\)/);
+    // Pasted output keeps to the note's own line: a line that opens with FAIL is read as a reviewer's verdict.
+    expect(result.summary).not.toMatch(/^FAIL/m);
     expect(runner.views()).toEqual([]);
     expect(runner.takeNotes()).toBe('');
   });
