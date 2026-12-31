@@ -48,7 +48,9 @@ function usePhone(): boolean {
 export function Editor({ id }: { id: string }) {
   const film = useFilm(id);
   const { project } = film;
-  const plan = useSpokenPlan(id, project);
+  // Bumped when a spoken line's real length is known, so the plan (and the shots' places in it) use the real length.
+  const [spokenRev, setSpokenRev] = useState(0);
+  const plan = useSpokenPlan(id, project, spokenRev);
   const phone = usePhone();
   const [pickedId, setSelectedId] = useState<string | null>(null);
   const [format, setFormat] = useState<Format | null>(null);
@@ -245,7 +247,7 @@ export function Editor({ id }: { id: string }) {
   );
 
   const player = (
-    <Player project={project} plan={plan} format={currentFormat} onFormat={setFormat} selectedIndex={selectedIndex} onSelectIndex={onSelectIndex} onTime={setPlayhead} phone={phone} />
+    <Player project={project} plan={plan} format={currentFormat} onFormat={setFormat} selectedIndex={selectedIndex} onSelectIndex={onSelectIndex} onTime={setPlayhead} onVoiceReady={() => setSpokenRev((n) => n + 1)} phone={phone} />
   );
 
   const timeline = (
