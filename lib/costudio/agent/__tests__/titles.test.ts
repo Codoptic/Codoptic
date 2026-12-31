@@ -39,6 +39,19 @@ describe('title cards', () => {
   });
 });
 
+describe('a title that only names its place in the plan', () => {
+  it('is dropped, and the opening shows the film’s name', () => {
+    const film = draft('story', 'The Keeper\'s Cat', [shot({ text: 'Opening', place: 'centre' }), shot({ text: 'Scene 2', place: 'centre' }), shot({ text: 'Ending', place: 'centre' })]);
+    addTitleCards(film, 'A story about a cat');
+    expect(film.shots.map((s) => s.title?.text ?? null)).toEqual(['The Keeper\'s Cat', null, null]);
+  });
+  it('is kept when it says something', () => {
+    const film = draft('story', 'The Keeper\'s Cat', [shot({ text: 'Opening night', place: 'centre' }), shot(), shot({ text: 'The End', place: 'centre' })]);
+    addTitleCards(film, 'A story about a cat');
+    expect(film.shots.map((s) => s.title?.text ?? null)).toEqual(['Opening night', null, 'The End']);
+  });
+});
+
 describe('picture words', () => {
   it('keeps an apostrophe, and still takes out a quoted sign', () => {
     const said = 'He settles his old driver\'s cap on the smallest boy\'s head while the others laugh.';
