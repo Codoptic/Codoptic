@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { listRepositoryFiles } from './repoMap';
 
 /**
  * Short notes a run reads beside a project memory. Two kinds, both only where code can tell with confidence:
@@ -57,7 +58,12 @@ async function missingPaths(root: string, content: string): Promise<string[]> {
     const absolute = path.resolve(root, candidate);
     if (path.relative(root, absolute).startsWith('..') || path.isAbsolute(path.relative(root, absolute))) continue;
     const present = await fs.stat(absolute).then(() => true, (error: NodeJS.ErrnoException) => error.code !== 'ENOENT');
-    if (!present) missing.push(candidate);
+    if (present) continue;
+    // Missing at the root may still be right in a package of a larger project: marked only when no known file ends with it.
+    // With no file list at hand, nothing is marked.
+    const known = await listRepositoryFiles(root).catch(() => [] as string[]);
+    if (!known.length) continue;
+    if (!known.some((file) => file === candidate || file.endsWith(`/${candidate}`))) missing.push(candidate);
   }
   return missing;
 }

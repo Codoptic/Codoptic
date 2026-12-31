@@ -46,6 +46,14 @@ describe('a memory that names a file', () => {
     expect(text).toMatch(/lib\/net\/retry\.ts[^\n]*not in the project/);
   });
 
+  it('is not marked when the same path exists under another package of the project', async () => {
+    await mkdir(path.join(root, 'packages', 'web', 'src', 'api'), { recursive: true });
+    await writeFile(path.join(root, 'packages', 'web', 'src', 'api', 'client.ts'), 'export const client = 1;\n');
+    await memory('project-notes.md', '# Notes\nThe API client is `src/api/client.ts`.\n');
+    const text = formatMemoryContext(await new MemoryManager().collectRelevant(root, 'Review the API client.'));
+    expect(text).not.toContain('not in the project');
+  });
+
   it('is not marked when the file is there', async () => {
     await memory('project-notes.md', '# Notes\nThe client is in `lib/present/real.ts`.\n');
     const text = formatMemoryContext(await new MemoryManager().collectRelevant(root, 'Review the client code.'));
