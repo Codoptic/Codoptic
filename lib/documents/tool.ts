@@ -171,7 +171,7 @@ function shortfallSentence(drawn: number, asked: number | undefined, retry: bool
   if (asked === undefined || drawn <= 0 || drawn >= asked) return '';
   const came = `The file came to ${drawn} ${drawn === 1 ? 'page' : 'pages'}, and ${asked} were asked for`;
   if (retry) return ` ${came}. Say the real page count, ${drawn}, to the person, not ${asked}.`;
-  return ` ${came}: write more in each section from what the person gave (reasons, what each cost buys, options, risks, what the council is asked to decide), without new facts.`;
+  return ` ${came}: write more in each section from what the person gave (reasons, what each cost buys, options, risks, what the reader is asked to decide), without new facts.`;
 }
 
 /** Draws and measures a saved file, and says in plain words what to fix. */
@@ -276,7 +276,9 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const isRecipe = typeof model.value === 'object' && model.value !== null && 'recipe' in model.value;
     const expected = isRecipe ? 0 : result.report?.numbers.pages ?? 1;
     const seen = await lookAt(result.path, String((model.value as { kind?: unknown }).kind), expected, folder, look, result.path, looked);
-    const short = isRecipe ? '' : shortfallSentence(seen.drawn, pagesAsked(options.given?.().person ?? ''), earlier !== undefined);
+    // Only a Word report is asked for a page count; a sheet, a deck or a flyer never gets this sentence.
+    const asked = !isRecipe && (model.value as { kind?: unknown }).kind === 'report' ? pagesAsked(options.given?.().person ?? '') : undefined;
+    const short = shortfallSentence(seen.drawn, asked, earlier !== undefined);
     const warn = result.report?.findings.filter((f) => f.check === 'title-claim' || f.check === 'repeated-title' || f.check === 'figures-in-text') ?? [];
     const advice = warn.length ? ` Also check: ${warn.map((f) => `${f.where}: ${f.detail}`).join('; ')}.` : '';
     const formulas = result.kind === 'xlsx' ? formulaSentence(await workOutFormulas(result.path)) : '';

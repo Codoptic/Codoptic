@@ -132,6 +132,17 @@ describe('make_document', () => {
     expect(out.text).not.toMatch(/Say the real page count/);
   });
 
+  it('asks for more words with "the reader", and only for a Word report', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
+    const pages = ['A', 'B', 'C', 'D'].map((t) => ({ title: t, blocks: [{ type: 'text', text: `Invented words on ${t}.` }] }));
+    const given = { given: () => ({ all: '', person: 'Make a four-page report.' }) };
+    const report = await runMakeDocument({ action: 'create', name: 'Four', document: { kind: 'report', title: 'Four', theme: 'plain', pages } }, folder, oneDrawn(folder), undefined, given);
+    expect(report.text).toMatch(/what the reader is asked to decide/);
+    expect(report.text).not.toMatch(/council/);
+    const deck = await runMakeDocument({ action: 'create', name: 'Four deck', document: { kind: 'deck', title: 'Four', theme: 'plain', pages } }, folder, oneDrawn(folder), undefined, given);
+    expect(deck.text).not.toMatch(/came to/);
+  });
+
   it('on the second try still short, the file stands and the reply says to give the real page count', async () => {
     const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
     const drafts: Drafts = new Map();
