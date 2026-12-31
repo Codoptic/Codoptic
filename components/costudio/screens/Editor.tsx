@@ -159,6 +159,9 @@ export function Editor({ id }: { id: string }) {
   // A film export still running (after a reload, say) is shown until it ends, not only the ones this window started.
   const exportJobs = film.jobs.filter((j) => j.kind === 'film' && (exportIds.includes(j.id) || j.state === 'running' || j.state === 'waiting'));
   const runningExports = exportJobs.filter((j) => j.state === 'running' || j.state === 'waiting').length;
+  // The latest film that was finished, from any export of this film, and whether the film has changed since it was made.
+  const finishedFilms = film.jobs.filter((j) => j.kind === 'film' && j.state === 'done' && j.result).sort((a, b) => (b.endedAt ?? b.at) - (a.endedAt ?? a.at));
+  const latestFilm = finishedFilms[0] ? { job: finishedFilms[0], changed: !!project && project.updatedAt > (finishedFilms[0].endedAt ?? finishedFilms[0].at) } : null;
   const missingPictures = shots.filter((x) => !x.still).map((x) => ({ id: x.id, name: x.name }));
   const planning = !!project && project.shots.length === 0;
 
@@ -269,6 +272,7 @@ export function Editor({ id }: { id: string }) {
           onStart={(c) => void startExport(c)}
           onShowFinder={(j) => void showJobInFinder(j)}
           onSave={saveJob}
+          latest={latestFilm}
         />
       ) : null}
       {sheet && selected && phone ? (
