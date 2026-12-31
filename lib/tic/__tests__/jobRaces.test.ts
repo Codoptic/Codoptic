@@ -28,14 +28,15 @@ describe('two jobs that want the browser at the same moment', () => {
     const tic = 'tic_race_together';
     const counter = { started: 0 };
     const [first, second] = await Promise.all([startJob(tic, browserJob(counter)), startJob(tic, browserJob(counter))]);
+    // One starts, however slow the machine; the pause after it is for the other, which must not.
+    await vi.waitFor(() => expect(counter.started).toBe(1), { timeout: 2000 });
     await sleep(50);
     expect(counter.started).toBe(1);
     const states = (await listJobs(tic)).map((job) => job.state).sort();
     expect(states).toEqual(['running', 'waiting']);
     await stopJob(tic, first.id);
     await waitForJobEnd(first.id);
-    await sleep(50);
-    expect(counter.started).toBe(2);
+    await vi.waitFor(() => expect(counter.started).toBe(2), { timeout: 2000 });
     await stopJob(tic, second.id);
     await waitForJobEnd(second.id);
   });
