@@ -79,19 +79,22 @@ export function telegramMessage(source: string): Formatted {
         pre(node.value, /^[\w+#.-]{1,32}$/.test(node.lang ?? '') ? node.lang! : undefined);
         break;
       case 'table': pre(tableText(node, plainInline)); break;
-      case 'list':
+      case 'list': {
+        // The parser can mark a list loose because of a blank line after it, such as one inside a quote. Only a blank between items counts.
+        const loose = node.spread && (hasGap(node.children) || node.children.some((item) => hasGap(item.children)));
         node.children.forEach((item, index) => {
-          if (index) write(node.spread ? '\n\n' : '\n');
+          if (index) write(loose ? '\n\n' : '\n');
           // A task item shows its box in place of the bullet; an ordered one keeps its number before the box.
           const box = typeof item.checked === 'boolean' ? (item.checked ? '☑ ' : '☐ ') : undefined;
           const bullet = node.ordered ? `${(node.start ?? 1) + index}. ${box ?? ''}` : (box ?? '• ');
           write(bullet);
           const outer = indent;
           indent += ' '.repeat(bullet.length);
-          blocks(item.children, item.spread ? '\n\n' : '\n');
+          blocks(item.children, item.spread && hasGap(item.children) ? '\n\n' : '\n');
           indent = outer;
         });
         break;
+      }
       case 'thematicBreak': write('──────────'); break;
       case 'html': write(node.value); break;
       default: if ('children' in node) blocks(node.children as RootContent[], '\n\n');
@@ -105,6 +108,15 @@ export function telegramMessage(source: string): Formatted {
   blocks(parseMarkdown(source).children, '\n\n');
   if (!text.trim()) return { text: source, entities: [] };
   return { text, entities: clearOfCode(entities).sort((a, b) => a.offset - b.offset || b.length - a.length) };
+}
+
+/** True when a blank line separates two of these blocks, judged by their lines in the source. */
+function hasGap(nodes: { position?: { start: { line: number }; end: { line: number } } }[]): boolean {
+  return nodes.some((node, index) => {
+    const before = nodes[index - 1]?.position;
+    const current = node.position;
+    return index > 0 && !!before && !!current && current.start.line - before.end.line > 1;
+  });
 }
 
 /** Telegram allows no bold, italic or strikethrough on code, so those are cut around it. */
