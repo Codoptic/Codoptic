@@ -228,7 +228,7 @@ function forgiveSheet(sheet: unknown, index = 0, title = ''): unknown {
     const sent = Array.isArray(sheet.rows) ? (sheet.rows as unknown[]) : [];
     const headers = sheet.columns.map((c) => (typeof c === 'string' ? c : String((isObject(c) && c.header) || '')));
     // A column's kind is its header with its type and format, so a money column is known by either.
-    const kinds = sheet.columns.map((c) => (isObject(c) ? `${headers[sheet.columns.indexOf(c)]} ${String(c.type ?? '')} ${String(c.format ?? '')}` : String(c)));
+    const kinds = sheet.columns.map((c, i) => (isObject(c) ? `${headers[i]} ${String(c.type ?? '')} ${String(c.format ?? '')}` : String(c)));
     const rows = sent.map((row) => (Array.isArray(row) ? row.map((cell, i) => bareFormula(cell, kinds[i] ?? '', row) ?? forgiveCell(cell, headers[i])) : row));
     out.rows = rows;
     out.columns = sheet.columns.map((c, i) => {
