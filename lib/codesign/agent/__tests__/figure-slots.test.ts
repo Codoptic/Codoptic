@@ -18,7 +18,7 @@ const WORDS_IN_FIGURE_SLOT = {
 describe('a slot made for figures takes only figures', () => {
   it('words in a figure slot are refused, and the error says what to give', async () => {
     const out = await fillBoardContent({ layout: 'slide-wall-facts', theme: THEMES[0]!.id, content: WORDS_IN_FIGURE_SLOT });
-    expect(out.ok).toBe(false);
+    if (out.ok) throw new Error('the words in a figure slot were drawn');
     expect(out.errors.join(' ')).toMatch(/is not a figure/);
   });
 
