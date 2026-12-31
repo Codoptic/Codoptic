@@ -1,5 +1,6 @@
 /** What the Design home offers: the kinds, the examples that fill the box, blank sizes, and the search. Pure, so it is tested alone. */
-import type { Board, BoardKind, DesignElement, DesignOp } from '@/lib/codesign/types';
+import type { BoardKind, DesignOp } from '@/lib/codesign/types';
+export { blankBoard } from '@/lib/codesign/template';
 
 export interface KindChoice {
   id: string;
@@ -110,25 +111,6 @@ export function titleFromPrompt(prompt: string): string {
 }
 
 /** One empty board of a blank size, in the same shape the templates use. */
-export function blankBoard(size: BlankSize, page: string): Board {
-  const root: DesignElement = {
-    id: 'root',
-    tag: 'div',
-    style: {
-      width: `${size.w}px`,
-      height: `${size.h}px`,
-      background: 'var(--colour-paper)',
-      color: 'var(--colour-ink)',
-      'font-family': 'var(--font-sans)',
-      display: 'flex',
-      'flex-direction': 'column',
-      padding: '64px',
-      'box-sizing': 'border-box',
-    },
-    children: [],
-  };
-  return { id: 'board-1', name: `${size.label} 1`, page, kind: 'free', x: 0, y: 0, w: size.w, h: size.h, root };
-}
 
 export interface SearchableDesign {
   title: string;

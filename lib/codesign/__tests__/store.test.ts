@@ -334,3 +334,12 @@ describe('assets', () => {
     expect(await readAsset(d.id, 'aaaaaaaaaaaa')).toBeNull();
   });
 });
+
+describe('a blank design starts with its board, and nothing to take back', () => {
+  it('has the chosen board in its first version, with no history step for it', async () => {
+    const made = await createDesign({ kind: 'empty', title: 'Blank', size: { label: 'Phone', w: 390, h: 844 } });
+    expect(made.boards).toHaveLength(1);
+    expect(made.boards[0]).toMatchObject({ name: 'Phone 1', page: 'page-1', w: 390, h: 844 });
+    expect(await readHistory(made.id)).toEqual([]);
+  });
+});
