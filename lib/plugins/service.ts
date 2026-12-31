@@ -1,4 +1,5 @@
 import { catalogueApp, CATALOGUE } from './catalogue';
+import { notePluginsChanged } from './changes';
 import { type PluginContext, clockOf, defaultContext, storeOf } from './context';
 import { listApp, type ListResult } from './probe';
 import { beginSignIn, cancelSignIn, hasPendingSignIn, type SignInOutcome } from './signIn';
@@ -442,6 +443,8 @@ export async function actWith(ctx: PluginContext, action: PluginAction): Promise
     return await next;
   } finally {
     if (queues.get(id) === next) queues.delete(id);
+    // Whatever the action did, a list of the apps made before it may be out of date.
+    notePluginsChanged();
   }
 }
 
