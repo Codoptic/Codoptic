@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Job, Shot, Take } from '@/lib/costudio/types';
-import type { ClipSetupView } from './clipSetup';
+import type { ClipSetupView } from '@/lib/costudio/clips/view';
 import { clipIsOlder, clipStatus, clipWords, failedClip } from './clipState';
 
 const take = (id: string, extra: Partial<Take> = {}): Take => ({ id, kind: 'still', asset: id, mime: 'image/png', width: 1, height: 1, by: 'local:zimage', prompt: 'rain on a window', costCents: 0, at: 1, ...extra });

@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Job, Shot, Take } from '@/lib/costudio/types';
-import type { ClipSetupView } from '../model/clipSetup';
+import type { ClipSetupView } from '@/lib/costudio/clips/view';
 import type { ClipControl } from '../client/useClipSetup';
 import { ClipMaker } from './ClipMaker';
 

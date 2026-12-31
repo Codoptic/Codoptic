@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { clipSetup, makeClip, startClipSetup, stopClipSetup } from '../api';
-import type { ClipSetupView } from '../model/clipSetup';
+import type { ClipSetupView } from '@/lib/costudio/clips/view';
 
 export const SETUP_POLL_MS = 4000;
 const STOPPED = 'Stopped. Finished steps are kept. Press Yes to carry on.';

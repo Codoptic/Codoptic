@@ -28,6 +28,7 @@ SIZES = {(832, 480), (480, 832), (640, 640)}
 MIN_FRAMES = 9
 MAX_FRAMES = 121
 MAX_PROMPT = 4000
+TOKENIZER = 'google/umt5-xxl'
 SIGMAS = [1.0, 0.757, 0.522, 0.0]
 PROGRAM_STAND_INS = ['mlx_vlm', 'mlx_vlm.models', 'mlx_vlm.models.gemma3', 'mlx_vlm.models.gemma3.config', 'mlx_vlm.models.gemma3.language', 'mlx_vlm.models.base', 'mlx_vlm.models.cache']
 
@@ -47,6 +48,8 @@ def check_args(args):
         return 'The clip length is not one Codoptic makes.'
     if not os.path.isdir(args.model_dir):
         return 'The clip model is not in the folder Codoptic gave.'
+    if not os.path.isdir(args.tokenizer_dir):
+        return 'The tokenizer files are not in the folder Codoptic gave.'
     if not os.path.isfile(args.picture):
         return 'The still for the clip is missing.'
     if not args.prompt.strip() or len(args.prompt) > MAX_PROMPT:
@@ -86,7 +89,7 @@ class DmdScheduler:
     def set_timesteps(self, steps, shift=1.0):
         self.sigmas = SIGMAS
         self.i = 0
-        self.timesteps = [s * self.n for s in SIGMAS[:-1]]
+        self.timesteps = MX.array([s * self.n for s in SIGMAS[:-1]])
 
     def step(self, v, t, x):
         s, nxt = self.sigmas[self.i], self.sigmas[self.i + 1]
@@ -115,7 +118,19 @@ def stand_in(name):
     return module
 
 
-def load_program():
+def use_local_tokenizer(folder):
+    """mlx-video asks for the tokenizer by its name on Hugging Face. It is given the folder the set-up fetched, so it needs no network."""
+    from transformers import AutoTokenizer
+
+    by_name = AutoTokenizer.from_pretrained
+
+    def from_folder(name, *args, **kwargs):
+        return by_name(folder if name == TOKENIZER else name, *args, **kwargs)
+
+    AutoTokenizer.from_pretrained = from_folder
+
+
+def load_program(tokenizer_dir):
     """Imports mlx-video's Wan 2.2 generator, with the stand-ins its other model needs, and the 3-step scheduler."""
     global MX
     for name in PROGRAM_STAND_INS:
@@ -125,6 +140,7 @@ def load_program():
     import mlx_video.models.wan_2.scheduler as scheduler_module
 
     MX = mx
+    use_local_tokenizer(tokenizer_dir)
     scheduler_module.FlowUniPCScheduler = generate_module.FlowUniPCScheduler = DmdScheduler
     return generate_module.generate_video
 
@@ -175,7 +191,7 @@ def colour_match(still, clip, out):
 def make_clip(args):
     """Makes the clip into args.out. The file is written only after the colours are matched. Returns the frames kept."""
     say(0.02, 'Loading the clip model. The first clip after a restart is the slowest.')
-    generate_video = load_program()
+    generate_video = load_program(args.tokenizer_dir)
     work = tempfile.mkdtemp(prefix='codoptic-clip-')
     try:
         raw = os.path.join(work, 'raw.mp4')
@@ -216,6 +232,7 @@ def watch_stdin():
 def parse_args(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('--model-dir', required=True)
+    parser.add_argument('--tokenizer-dir', required=True)
     parser.add_argument('--picture', required=True)
     parser.add_argument('--prompt', required=True)
     parser.add_argument('--out', required=True)

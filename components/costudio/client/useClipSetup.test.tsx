@@ -1,7 +1,7 @@
 import { act, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { ClipSetupView } from '../model/clipSetup';
+import type { ClipSetupView } from '@/lib/costudio/clips/view';
 import { useClipSetup, type ClipControl } from './useClipSetup';
 
 const api = vi.hoisted(() => ({

@@ -154,6 +154,8 @@ describe('the set-up run', () => {
     expect(running.stepNumber).toBe(5);
     expect(running.steps).toBe(6);
     expect(running.step).toMatch(/Download/);
+    // The download says how much has arrived, so a long one never looks stuck.
+    expect(running.says).toMatch(/^Downloading the model: \d+\.\d of \d+\.\d GB$/);
     expect(await startClipSetup({ python: PY, ...MAC, fetch: fakeFetch, freeBytes: roomy, approved: true }, { run: slow })).toEqual({ started: false });
     await stopClipSetup();
     const stopped = await clipSetupView({ python: PY, ...MAC, fetch: fakeFetch, freeBytes: roomy });

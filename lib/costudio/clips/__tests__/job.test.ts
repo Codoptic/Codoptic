@@ -104,7 +104,7 @@ function clipEnv(overrides: Partial<ClipEnv> & { spawn?: ClipSpawn; seen?: Seen 
     stopPictures: async () => {
       seen.order.push('stopPictures');
     },
-    program: async () => ({ modelDir: path.join(root, 'model'), python: '/venv/bin/python', script: '/runner/clipRunner.py', spawn: overrides.spawn ?? fakeChild(seen, { lines: [] }) }),
+    program: async () => ({ modelDir: path.join(root, 'model'), tokenizerDir: path.join(root, 'words'), python: '/venv/bin/python', script: '/runner/clipRunner.py', spawn: overrides.spawn ?? fakeChild(seen, { lines: [] }) }),
     ...overrides,
   };
 }

@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { z } from 'zod';
 import { processShared } from '@/lib/processShared';
-import { freeBytesAt, GB, runStep, type PythonInfo, type Runner } from '@/lib/media/localSetup';
+import { downloadedBytes, freeBytesAt, GB, runStep, type PythonInfo, type Runner } from '@/lib/media/localSetup';
 import { mediaRoot } from '@/lib/media/store';
 import { CLIP_MEMORY_GB, CLIP_NOT_SET_UP, type ClipSetupView } from './view';
 import { buildClipPlan, CLIP_MODEL, CLIP_PROGRAM, CLIP_TOKENIZER, clipPythonPath, clipRoot, type ClipStepId } from './plan';
@@ -102,11 +102,11 @@ export function clearClipSizeCacheForTests(): void {
 }
 
 /** The bytes of the files of a repository, read from Hugging Face's tree listing; `keep` picks the files that count. */
-async function treeBytes(repo: string, keep: (file: string) => boolean, fetcher: typeof fetch, now = Date.now()): Promise<number> {
-  const key = `${repo}:${keep.toString()}`;
+async function treeBytes(repo: string, revision: string, keep: (file: string) => boolean, fetcher: typeof fetch, now = Date.now()): Promise<number> {
+  const key = `${repo}:${revision}:${keep.toString()}`;
   const hit = sizeCache.get(key);
   if (hit && now - hit.at < SIZE_TTL_MS) return hit.bytes;
-  const res = await fetcher(`https://huggingface.co/api/models/${repo}/tree/main?recursive=true`, { signal: AbortSignal.timeout(15_000) });
+  const res = await fetcher(`https://huggingface.co/api/models/${repo}/tree/${revision}?recursive=true`, { signal: AbortSignal.timeout(15_000) });
   if (!res.ok) throw new Error(`Hugging Face answered ${res.status}`);
   const tree = (await res.json()) as Array<{ type?: string; path?: string; size?: number }>;
   const bytes = tree.filter((item) => item.type === 'file' && keep(item.path ?? '')).reduce((sum, item) => sum + (item.size ?? 0), 0);
@@ -117,9 +117,9 @@ async function treeBytes(repo: string, keep: (file: string) => boolean, fetcher:
 /** The download: every file of the model, plus the tokenizer files of google/umt5-xxl. Null when Hugging Face cannot say. */
 async function downloadBytesOf(fetcher: typeof fetch): Promise<number | null> {
   try {
-    const model = await treeBytes(CLIP_MODEL.repo, () => true, fetcher);
+    const model = await treeBytes(CLIP_MODEL.repo, CLIP_MODEL.revision, () => true, fetcher);
     const tokenizerFile = /(^|\/)(tokenizer[^/]*|spiece\.model|special_tokens_map\.json|config\.json)$/;
-    const tokenizer = await treeBytes(CLIP_TOKENIZER.repo, (file) => tokenizerFile.test(file), fetcher);
+    const tokenizer = await treeBytes(CLIP_TOKENIZER.repo, CLIP_TOKENIZER.revision, (file) => tokenizerFile.test(file), fetcher);
     return model + tokenizer;
   } catch {
     return null;
@@ -142,8 +142,9 @@ interface RunState {
   /** The 1-based number and label of the step that is running. */
   stepNumber: number;
   stepLabel: string | null;
+  stepId: ClipStepId | null;
 }
-const state = processShared('costudio.clipSetup', (): RunState => ({ status: 'idle', says: null, run: null, abort: null, done: new Set(), paths: {}, stepNumber: 0, stepLabel: null }));
+const state = processShared('costudio.clipSetup', (): RunState => ({ status: 'idle', says: null, run: null, abort: null, done: new Set(), paths: {}, stepNumber: 0, stepLabel: null, stepId: null }));
 
 export function resetClipSetupForTests(): void {
   state.status = 'idle';
@@ -155,6 +156,15 @@ export function resetClipSetupForTests(): void {
   state.stepNumber = 0;
   state.stepLabel = null;
   clearClipSizeCacheForTests();
+}
+
+/** How much of the model has arrived, while it is being fetched. Uses only the size already read for the plan. */
+function downloadLine(): string | null {
+  if (state.stepId !== 'model') return null;
+  const total = [...sizeCache.entries()].find(([key]) => key.startsWith(`${CLIP_MODEL.repo}:`))?.[1].bytes;
+  if (!total) return null;
+  const gb = (n: number) => (n / GB).toFixed(1);
+  return `Downloading the model: ${gb(Math.min(downloadedBytes(CLIP_MODEL.repo), total))} of ${gb(total)} GB`;
 }
 
 /** The view the screens read: what a yes would do, or how far the set-up is. Nothing is installed here. */
@@ -173,7 +183,7 @@ export async function clipSetupView(input: ClipSetupInput): Promise<ClipSetupVie
   const cannot = clipCannotReason(input);
   if (cannot) return { ...base, state: 'cannot', why: cannot };
   if (state.status === 'running') {
-    return { ...base, state: 'settingUp', why: null, step: state.stepLabel, stepNumber: state.stepNumber, says: state.stepLabel };
+    return { ...base, state: 'settingUp', why: null, step: state.stepLabel, stepNumber: state.stepNumber, says: downloadLine() ?? state.stepLabel };
   }
   if (isClipReady()) return { ...base, state: 'ready', why: null };
   const fetcher = input.fetch ?? fetch;
@@ -226,6 +236,7 @@ export async function startClipSetup(input: StartInput, opts: StartOptions = {})
       if (state.done.has(step.id)) continue;
       state.stepNumber = index + 1;
       state.stepLabel = step.label;
+      state.stepId = step.id;
       let lastOut = '';
       const code = await run(step.argv, (line, from) => { if (from === 'out') lastOut = line; }, abort.signal).catch(() => 1);
       if (abort.signal.aborted) break;
@@ -265,6 +276,7 @@ export async function startClipSetup(input: StartInput, opts: StartOptions = {})
     state.abort = null;
   })().finally(() => {
     state.run = null;
+    state.stepId = null;
   });
   if (opts.waitForRun) await state.run;
   return { started: true };

@@ -18,6 +18,7 @@ const GENERIC = 'The clip could not be made. Try again.';
 
 export interface ClipRun {
   modelDir: string;
+  tokenizerDir: string;
   picture: string;
   prompt: string;
   out: string;
@@ -61,7 +62,7 @@ export function materialiseClipRunner(dir: string): string {
 
 /** The arguments the program takes, in the order its parser reads them. */
 export function clipArgs(run: ClipRun): string[] {
-  return ['--model-dir', run.modelDir, '--picture', run.picture, '--prompt', run.prompt, '--out', run.out, '--width', String(run.width), '--height', String(run.height), '--frames', String(run.frames), '--seed', String(run.seed)];
+  return ['--model-dir', run.modelDir, '--tokenizer-dir', run.tokenizerDir, '--picture', run.picture, '--prompt', run.prompt, '--out', run.out, '--width', String(run.width), '--height', String(run.height), '--frames', String(run.frames), '--seed', String(run.seed)];
 }
 
 export type ClipLine =

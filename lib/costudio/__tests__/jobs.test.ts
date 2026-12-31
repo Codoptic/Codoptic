@@ -122,6 +122,34 @@ describe('still jobs', () => {
     await waitFor(async () => (await local.get(b.id))?.state === 'done', 5000);
   });
 
+  it('starts a picture asked for after a clip that is still waiting for its turn', async () => {
+    const { project, shotIds } = await filmWithShots(3);
+    const queue = new JobQueue(env(async () => ({ ok: true, bytes: png, by: 'test:fake' }), 2));
+    await queue.start();
+    const hold = gate();
+    let clips = 0;
+    queue.registerRunner('clip', async () => {
+      clips += 1;
+      await hold.promise;
+      return { ok: true };
+    });
+    for (const shot of shotIds) {
+      const still = await queue.enqueue('still', project.id, { shot, by: 'person' });
+      if (!('id' in still)) throw new Error(still.error);
+      await waitFor(() => queue.get(still.id)?.state === 'done');
+    }
+    const first = await queue.enqueue('clip', project.id, { shot: shotIds[0], by: 'person' });
+    const second = await queue.enqueue('clip', project.id, { shot: shotIds[1], by: 'person' });
+    if (!('id' in first) || !('id' in second)) throw new Error('enqueue failed');
+    await waitFor(() => clips === 1);
+    const later = await queue.enqueue('still', project.id, { shot: shotIds[2], by: 'person' });
+    if (!('id' in later)) throw new Error(later.error);
+    await waitFor(() => queue.get(later.id)?.state === 'done');
+    expect(queue.get(second.id)?.state).toBe('waiting');
+    hold.open();
+    await waitFor(() => queue.get(second.id)?.state === 'done');
+  });
+
   it('stops a waiting job so it never runs, and a running one at once', async () => {
     const { project, shotIds } = await filmWithShots(2);
     const hold = gate();

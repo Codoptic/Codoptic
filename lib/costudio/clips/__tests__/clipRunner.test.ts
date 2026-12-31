@@ -26,7 +26,7 @@ function py(snippet: string): string {
   }).trim();
 }
 
-const RUN: ClipRun = { modelDir: '/models/fast', picture: '/pics/still.png', prompt: 'A cat sits by a window. Fixed camera.', out: '/out/clip.mp4', width: 832, height: 480, frames: 101, seed: 7 };
+const RUN: ClipRun = { modelDir: '/models/fast', tokenizerDir: '/models/words', picture: '/pics/still.png', prompt: 'A cat sits by a window. Fixed camera.', out: '/out/clip.mp4', width: 832, height: 480, frames: 101, seed: 7 };
 
 describe('the Python source', () => {
   it('is the same text as the TypeScript copy shipped in the app', () => {
@@ -43,7 +43,7 @@ describe('the Python source', () => {
   });
 
   it('refuses sizes, lengths and paths that Codoptic does not make', () => {
-    const ok = `argparse.Namespace(model_dir=${JSON.stringify(scratch)}, picture=${JSON.stringify(PY_SOURCE)}, prompt='a cat', out='o.mp4', width=832, height=480, frames=101, seed=1)`;
+    const ok = `argparse.Namespace(model_dir=${JSON.stringify(scratch)}, tokenizer_dir=${JSON.stringify(scratch)}, picture=${JSON.stringify(PY_SOURCE)}, prompt='a cat', out='o.mp4', width=832, height=480, frames=101, seed=1)`;
     expect(py(`import argparse\nprint(r.check_args(${ok}))`)).toBe('None');
     expect(py(`import argparse\nprint(r.check_args(argparse.Namespace(**{**vars(${ok}), 'width': 512, 'height': 512})))`)).toContain('size');
     expect(py(`import argparse\nprint(r.check_args(argparse.Namespace(**{**vars(${ok}), 'frames': 100})))`)).toContain('length');
@@ -57,7 +57,7 @@ describe('the Python source', () => {
     const script = `
 import argparse, json, os, sys
 calls = []
-def fake_load():
+def fake_load(tokenizer_dir):
     def generate(**kw):
         calls.append(['generate', kw['num_frames'], kw['output_path']])
         open(kw['output_path'], 'wb').write(b'raw')
@@ -68,7 +68,7 @@ def fake_match(still, clip, dest):
     return 97
 r.load_program = fake_load
 r.colour_match = fake_match
-args = argparse.Namespace(model_dir=${JSON.stringify(scratch)}, picture=${JSON.stringify(still)}, prompt='a cat', out=${JSON.stringify(out)}, width=832, height=480, frames=101, seed=3)
+args = argparse.Namespace(model_dir=${JSON.stringify(scratch)}, tokenizer_dir=${JSON.stringify(scratch)}, picture=${JSON.stringify(still)}, prompt='a cat', out=${JSON.stringify(out)}, width=832, height=480, frames=101, seed=3)
 kept = r.make_clip(args)
 print(json.dumps({'kept': kept, 'calls': calls, 'out': open(${JSON.stringify(out)}, 'rb').read().decode()}))
 `;
@@ -77,6 +77,36 @@ print(json.dumps({'kept': kept, 'calls': calls, 'out': open(${JSON.stringify(out
     expect(result.calls[0]).toEqual(['generate', 101, expect.stringContaining('raw.mp4')]);
     expect(result.calls[1]).toEqual(['match', false]);
     expect(result.out).toBe('matched');
+  });
+
+  it('gives the program the tokenizer folder on this Mac in place of its name on Hugging Face', () => {
+    const script = `
+import sys, types
+asked = []
+class AutoTokenizer:
+    @classmethod
+    def from_pretrained(cls, name, *a, **k):
+        asked.append(name)
+module = types.ModuleType('transformers'); module.AutoTokenizer = AutoTokenizer
+sys.modules['transformers'] = module
+r.use_local_tokenizer('/words')
+AutoTokenizer.from_pretrained('google/umt5-xxl')
+AutoTokenizer.from_pretrained('other/model')
+print(asked)
+`;
+    expect(py(script)).toBe("['/words', 'other/model']");
+  });
+
+  it('gives the program its timesteps as the model library keeps numbers, not as a plain list', () => {
+    const script = `
+class MX:
+    @staticmethod
+    def array(v): return ('array', v)
+r.MX = MX
+s = r.DmdScheduler(); s.set_timesteps(3)
+print(s.timesteps[0], len(s.timesteps[1]))
+`;
+    expect(py(script)).toBe('array 3');
   });
 
   it('prints progress, done and failed lines the app can read', () => {
@@ -92,7 +122,7 @@ describe('the TypeScript child', () => {
   });
 
   it('gives the program its arguments in order, with the frames and size from the request', () => {
-    expect(clipArgs(RUN)).toEqual(['--model-dir', '/models/fast', '--picture', '/pics/still.png', '--prompt', 'A cat sits by a window. Fixed camera.', '--out', '/out/clip.mp4', '--width', '832', '--height', '480', '--frames', '101', '--seed', '7']);
+    expect(clipArgs(RUN)).toEqual(['--model-dir', '/models/fast', '--tokenizer-dir', '/models/words', '--picture', '/pics/still.png', '--prompt', 'A cat sits by a window. Fixed camera.', '--out', '/out/clip.mp4', '--width', '832', '--height', '480', '--frames', '101', '--seed', '7']);
   });
 
   it('reads the lines it knows and ignores the rest', () => {

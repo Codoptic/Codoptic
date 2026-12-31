@@ -1,7 +1,7 @@
 'use client';
 
 import { gigabytes } from '@/components/settings/PicturesSettings';
-import type { ClipSetupView } from '../model/clipSetup';
+import type { ClipSetupView } from '@/lib/costudio/clips/view';
 
 export interface ClipSetupPanelProps {
   view: ClipSetupView;

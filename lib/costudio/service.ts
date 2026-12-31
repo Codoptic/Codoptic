@@ -17,7 +17,7 @@ import { makeStill } from './still';
 import { makeClip } from './clips/job';
 import { materialiseClipRunner, spawnClipChild } from './clips/clipChild';
 import { clipPythonPath, clipRoot } from './clips/plan';
-import { clipModelPath, clipNotReadyReason, isClipReady } from './clips/setup';
+import { clipModelPath, clipNotReadyReason, clipTokenizerPath, isClipReady } from './clips/setup';
 import { withHeavyLock } from './clips/heavy';
 import { localRunner } from '@/lib/media/localSetup';
 import { environmentReport, type EnvironmentReport } from './environment';
@@ -48,8 +48,12 @@ export function jobQueue(): Promise<JobQueue> {
         changeProject: (id, req) => changeProject(id, req),
         storeAsset: (id, kind, bytes) => storeAsset(id, kind, bytes),
         // The same settings, keys and on-this-Mac picture program as Tic and Code use, read again for each picture.
-        // A local picture waits for a clip (heavy.ts): the two never use the memory at once.
-        still: async (signal, ctx) => (await withHeavyLock(async () => makeStill(await picturesDeps())(signal, ctx), signal)) ?? { ok: false, says: 'Stopped.' },
+        // A picture made on this Mac waits for a clip (heavy.ts): the two never use the memory at once. Any other picture does not wait.
+        still: async (signal, ctx) => {
+          const make = async () => makeStill(await picturesDeps())(signal, ctx);
+          if ((await pictureSlots()) > 1) return make();
+          return (await withHeavyLock(make, signal)) ?? { ok: false, says: 'Stopped.' };
+        },
         pictureSlots,
         clipGate: async () => clipNotReadyReason({}),
       };
@@ -64,8 +68,9 @@ export function jobQueue(): Promise<JobQueue> {
         stopPictures: () => localRunner().stop(),
         program: async () => {
           const modelDir = clipModelPath();
-          if (!isClipReady() || !modelDir) return null;
-          return { modelDir, python: clipPythonPath(), script: materialiseClipRunner(clipRoot()), spawn: spawnClipChild };
+          const tokenizerDir = clipTokenizerPath();
+          if (!isClipReady() || !modelDir || !tokenizerDir) return null;
+          return { modelDir, tokenizerDir, python: clipPythonPath(), script: materialiseClipRunner(clipRoot()), spawn: spawnClipChild };
         },
       }));
       await q.start();

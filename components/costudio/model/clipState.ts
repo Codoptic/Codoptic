@@ -1,6 +1,6 @@
 import type { Job, Shot, Take } from '@/lib/costudio/types';
 import { chosenStill } from './shotState';
-import type { ClipSetupView } from './clipSetup';
+import type { ClipSetupView } from '@/lib/costudio/clips/view';
 
 /** What the clip button of one shot says and does now, worked out from the shot, its jobs and the Mac's set-up. */
 export type ClipStatus =

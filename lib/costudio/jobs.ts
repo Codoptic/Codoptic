@@ -191,9 +191,17 @@ export class JobQueue {
     try {
       for (;;) {
         // A job taken here is marked as running before the first wait, so this loop never picks it up twice.
-        const next = [...this.jobs.values()].filter((j) => j.state === 'waiting' && !this.running.has(j.id)).sort((a, b) => a.at - b.at)[0];
-        if (!next || !(await this.limitFor(next))) return;
-        if (this.running.has(next.id)) continue;
+        const waiting = [...this.jobs.values()].filter((j) => j.state === 'waiting' && !this.running.has(j.id)).sort((a, b) => a.at - b.at);
+        let next: StoredJob | undefined;
+        // A clip that waits for its turn does not hold up a picture asked for after it.
+        for (const job of waiting) {
+          if (await this.limitFor(job)) {
+            next = job;
+            break;
+          }
+        }
+        if (!next) return;
+        if (this.running.has(next.id) || this.jobs.get(next.id)?.state !== 'waiting') continue;
         this.running.set(next.id, new AbortController());
         void this.run(next);
       }

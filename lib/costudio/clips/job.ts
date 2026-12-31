@@ -19,6 +19,7 @@ import { CLIP_NOT_SET_UP } from './view';
 
 export interface ClipProgram {
   modelDir: string;
+  tokenizerDir: string;
   python: string;
   script: string;
   spawn: ClipSpawn;
@@ -69,7 +70,7 @@ export function makeClip(env: ClipEnv): Runner {
       // The same seed for the same shot, moved on by each take, as a still does.
       const seed = (seedFor(project.id, shot.id) + shot.takes.length) % MAX_SEED;
       const run = await runClipChild(
-        { modelDir: program.modelDir, picture: picture.path, prompt: request.prompt, out, width: request.width, height: request.height, frames: request.frames, seed },
+        { modelDir: program.modelDir, tokenizerDir: program.tokenizerDir, picture: picture.path, prompt: request.prompt, out, width: request.width, height: request.height, frames: request.frames, seed },
         { python: program.python, script: program.script, spawn: program.spawn },
         { signal: ctx.signal, says: (line, progress) => void ctx.says(line, progress) },
       );

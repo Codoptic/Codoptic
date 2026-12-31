@@ -5,7 +5,7 @@
  */
 import type { Format, Job, MusicMood, Op, Project } from '@/lib/costudio/types';
 import { markServerWork } from './client/ownRequests';
-import type { ClipSetupView } from './model/clipSetup';
+import type { ClipSetupView } from '@/lib/costudio/clips/view';
 
 export interface FilmSummary { id: string; title: string; idea: string; rev: number; updatedAt: number; seconds: number; shots: number; poster: string | null; formats: Format[] }
 export interface VersionInfo { id: string; name: string; at: number }
