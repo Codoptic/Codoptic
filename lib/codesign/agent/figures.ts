@@ -50,6 +50,11 @@ export function onlyGivenPeople(content: Record<string, unknown>, given: string)
   return { ...content, people };
 }
 
+/** True when these words would put a person the brief does not name into a team slide's name slot. */
+export function isMadeUpPerson(slot: string | undefined, words: string, given: string): boolean {
+  return /^person_\d+_name$/.test(slot ?? '') && !/^name$/i.test(words.trim()) && !norm(given).includes(norm(words));
+}
+
 /** How many different figures the person gave. */
 export function figuresGiven(given: string): number {
   return new Set(factsIn(given, { plain: true }).filter((fact) => fact.kind === 'figure').map((fact) => fact.key)).size;

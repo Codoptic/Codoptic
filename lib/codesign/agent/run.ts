@@ -219,11 +219,14 @@ async function runTurn(designId: string, input: TurnInput, emit: (e: AgentEvent)
       run = await attempt(latest, factRepairPrompt(held, unsupported, given), [], []);
       // The reply is about the design the person asked for. What the repair says of itself ("removed all claims") is not always so.
       if (run.reason === 'answered' && first.text) run = { ...run, text: first.text };
-      // Boards the first pass could not draw are still missing, and a repair that failed does not undo a turn that worked.
-      run = { ...run, ...(run.reason === 'error' ? { reason: first.reason, text: first.text, message: first.message } : {}), missing: first.missing };
+      const redone = await readDesign(designId);
+      // A repair that failed does not undo a turn that worked. Boards the first pass could not draw are missing unless they are
+      // there now; words written before they were drawn ("could not be drawn") are left out, and the reply is written from the design.
+      const missing = first.missing.filter((name) => !redone?.boards.some((b) => b.name === name));
+      run = { ...run, ...(run.reason === 'error' ? { reason: first.reason, text: first.text, message: first.message } : {}), missing };
+      if (missing.length < first.missing.length) run = { ...run, text: '' };
       // A reworded sentence can still make the claim, so the boards are read once more and what is left is named in the reply.
-      const redone = claims.length && judge ? await readDesign(designId) : null;
-      if (redone && judge) claims = await checkClaims(linesToCheck(redone, given, changed), given, judge, signal);
+      if (redone && claims.length && judge) claims = await checkClaims(linesToCheck(redone, given, changed), given, judge, signal);
     }
   }
   const kept = saves.length > 0;
