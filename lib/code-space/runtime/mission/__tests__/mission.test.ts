@@ -197,6 +197,17 @@ describe('a mission', () => {
     expect(outcome.excused).toEqual(['npm run test']);
   });
 
+  it('does not read a description of the past run as a demand for passing tests', async () => {
+    await pkg({ test: "echo 'error: boom' && exit 1" });
+    ctx.ledger.set('notes.txt', { beforeContent: '', afterContent: 'x\n', existedBefore: false } as never);
+    vi.mocked(chatTurnWithTools).mockResolvedValue({ text: '', stopReason: 'tool_use', toolCalls: [{ id: '2', name: 'passing_tests_asked', input: { asks: true, quote: 'The previous run passed all the tests' } }] } as never);
+    const mission = await open(undefined, 'The previous run passed all the tests, so keep that behaviour.');
+    const outcome = await mission.check('a');
+    expect(outcome.askedForTests).toBe(false);
+    expect(outcome.failed).toEqual([]);
+    expect(outcome.excused).toEqual(['npm run test']);
+  });
+
   it('counts the same failure when the person asked for the tests to pass', async () => {
     await pkg({ test: "echo 'error: boom' && exit 1" });
     ctx.ledger.set('notes.txt', { beforeContent: '', afterContent: 'x\n', existedBefore: false } as never);
