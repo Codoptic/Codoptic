@@ -6,8 +6,8 @@ import { decideShellCommand } from '../shell/policy';
 import { ensureRunTempDir, runTempDir } from '../runTempDir';
 import { TerminalRunner } from '../terminalRunner';
 
-// QA pass 3 X7 and QA3-13 (decided with the user: "Own temp folder only"): the shell writes freely under its own per-run temp folder,
-// and asks about any other path under /tmp, /private/tmp or /var/folders. A command that hard-codes /tmp/out.txt asks.
+// QA pass 3 X7 and QA3-13: the shell writes freely under its own per-run temp folder. Owner decision (31 Dec 2026): /tmp, /private/tmp
+// and the folder in $TMPDIR are free too. Other folders under /var/folders still ask.
 
 let base: string;
 beforeEach(async () => {
@@ -51,12 +51,14 @@ describe('writes outside the project, with a run temp folder', () => {
     expect(verdict('echo hi > ${TMPDIR}/out.txt', tempDir)).toBe('allow');
     expect(verdict('echo hi > /dev/null', tempDir)).toBe('allow');
   });
-  it('asks about any other place under the temporary folders', () => {
-    expect(verdict('echo hi > /tmp/out.txt', tempDir)).toBe('ask');
-    expect(verdict('echo hi > /private/tmp/other/out.txt', tempDir)).toBe('ask');
+  it('writes in /tmp and /private/tmp without asking (owner decision, 31 Dec 2026)', () => {
+    expect(verdict('echo hi > /tmp/out.txt', tempDir)).toBe('allow');
+    expect(verdict('echo hi > /private/tmp/other/out.txt', tempDir)).toBe('allow');
+    expect(verdict('cp a.txt /tmp/b.txt', tempDir)).toBe('allow');
+  });
+  it('asks about other folders under /var/folders, and about a sibling of the run folder', () => {
     expect(verdict('echo hi > /var/folders/zz/abc/T/someone-elses.txt', tempDir)).toBe('ask');
     expect(verdict(`echo hi > ${tempDir}-sibling/out.txt`, tempDir)).toBe('ask');
-    expect(verdict('cp a.txt /tmp/b.txt', tempDir)).toBe('ask');
   });
   it('does not let ".." walk out of the folder', () => {
     expect(verdict(`echo hi > ${tempDir}/../elsewhere.txt`, tempDir)).toBe('ask');
