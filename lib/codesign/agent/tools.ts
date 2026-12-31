@@ -56,8 +56,11 @@ export interface Dropped {
 export type ParsedHtml = { ok: true; root: DesignElement; dropped?: Dropped[] } | { ok: false; error: string };
 
 export interface ToolOutput {
+  /** What the model is sent. It may name ids, which the model needs to make its next call. */
   text: string;
   isError?: boolean;
+  /** What the person reads in the chat, when it must differ from the model's text: the page's name, not its id. */
+  shown?: string;
 }
 
 export interface ToolSpec {
@@ -185,9 +188,9 @@ async function writeBoard(input: Record<string, unknown>, port: ToolPort): Promi
   const board: Board = { id: blank?.id ?? port.newId(), name, page: blank?.page ?? d.pages[0]?.id ?? 'p1', kind, x: blank?.x ?? x, y: blank?.y ?? 0, w, h, root: parsed.root };
   const put: DesignOp[] = blank ? [{ op: 'board.remove', board: blank.id }, { op: 'board.add', board, index: d.boards.indexOf(blank) }] : [{ op: 'board.add', board }];
   const res = port.apply(request(d, put, `Added ${name}`, port));
-  if (!res.ok) return refused(res, board.id, 'The board was not added');
+  if (!res.ok) return refused(res, board.id, 'The board was not added', board.name);
   const notes = [...resolved.notes.slice(0, 3), ...pictureNotes].map((n) => ` ${n}`).join('');
-  return { text: `Added ${board.id} "${name}" as ${kind} ${w}×${h}.${leftOut(parsed.dropped)}${notes} Check it with check_board before you finish.` };
+  return { text: `Added ${board.id} "${name}" as ${kind} ${w}×${h}.${leftOut(parsed.dropped)}${notes} Check it with check_board before you finish.`, shown: `Added "${name}" as ${kind} ${w}×${h}.` };
 }
 
 // --- changing -----------------------------------------------------------
@@ -236,12 +239,13 @@ function changeElements(input: Record<string, unknown>, port: ToolPort): ToolOut
     return { text: `Nothing to change: each change needs text, style, attrs, insert, move or remove.${why}`, isError: true };
   }
 
-  const res = port.apply(request(d, ops, `Changed ${touched.join(', ')}`, port));
+  const done = `Changed ${touched.length} element${touched.length === 1 ? '' : 's'} on ${board.name}`;
+  const res = port.apply(request(d, ops, done, port));
   // An edit is where a made-up address or a "100 more orchards" slipped in after the boards were built. Said at once, it is put right now.
   const added = factsAdded(board, ops, port.given?.());
   if (added.length) notes.push(`Not in the person's words: ${added.join(', ')}. If you made ${added.length === 1 ? 'it' : 'them'} up, say it in words with no figure, name or address.`);
   const noted = notes.length ? ` ${notes.join(' ')}` : '';
-  if (res.ok) return { text: `Changed ${touched.length} element${touched.length === 1 ? '' : 's'} on ${board.id}: ${touched.join(', ')}.${noted}` };
+  if (res.ok) return { text: `Changed ${touched.length} element${touched.length === 1 ? '' : 's'} on ${board.id}: ${touched.join(', ')}.${noted}`, shown: `${done}.` };
   if (res.why === 'stale') {
     const now = res.design;
     const states = res.touched.map((id) => port.elementHtml(now, board.id, id) ?? `${id}: gone from the board`);
@@ -250,7 +254,7 @@ function changeElements(input: Record<string, unknown>, port: ToolPort): ToolOut
       isError: true,
     };
   }
-  return refused(res, board.id, 'The change was not made');
+  return refused(res, board.id, 'The change was not made', board.name);
 }
 
 /** The facts these changes put on a board that tells the reader something is true, when the person never gave them. */
@@ -340,9 +344,9 @@ async function placePicture(input: Record<string, unknown>, port: ToolPort): Pro
   const set: Record<string, string> = { src: `asset:${assetId}` };
   const alt = text(input.alt).trim();
   if (alt) set.alt = alt;
-  const res = port.apply(request(d, [{ op: 'attrs', board: board.id, id, set }], `Put a picture in ${id}`, port));
-  if (!res.ok) return refused(res, board.id, 'The picture was not placed');
-  return { text: `Put picture ${assetId} into ${id} on ${board.id}.` };
+  const res = port.apply(request(d, [{ op: 'attrs', board: board.id, id, set }], `Put a picture on ${board.name}`, port));
+  if (!res.ok) return refused(res, board.id, 'The picture was not placed', board.name);
+  return { text: `Put picture ${assetId} into ${id} on ${board.id}.`, shown: `Put a picture on ${board.name}.` };
 }
 
 // --- checking -----------------------------------------------------------
@@ -434,9 +438,14 @@ function request(d: Design, ops: DesignOp[], label: string, port: ToolPort): Cha
   return { base: d.revision, by: 'agent', ops, label, requestId: port.newId() };
 }
 
-function refused(res: Exclude<ChangeResult, { ok: true }>, boardId: string, lead: string): ToolOutput {
+function refused(res: Exclude<ChangeResult, { ok: true }>, boardId: string, lead: string, boardName = boardId): ToolOutput {
   if (res.why === 'stale') return { text: `${lead}: the design changed since you read it. Read the board again and redo the change.`, isError: true };
-  return { text: `${lead}: ${res.why === 'gone' ? 'something it names is gone' : res.why === 'locked' ? 'something it names is locked' : res.detail || 'the change is not valid'}${boardId ? ` on ${boardId}` : ''}. Read the board again and try once more.`, isError: true };
+  const reason = res.why === 'gone' ? 'something it names is gone' : res.why === 'locked' ? 'something it names is locked' : res.detail || 'the change is not valid';
+  return {
+    text: `${lead}: ${reason}${boardId ? ` on ${boardId}` : ''}. Read the board again and try once more.`,
+    isError: true,
+    shown: `${lead}: ${reason}${boardId ? ` on ${boardName}` : ''}.`,
+  };
 }
 
 async function handOff(input: Record<string, unknown>, port: ToolPort): Promise<ToolOutput> {

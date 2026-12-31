@@ -1,5 +1,6 @@
 /** Request shapes and small helpers for the Codesign routes. Kept forgiving for small models: few fields, short messages. */
 import { z } from 'zod';
+import { LIMITS } from '@/lib/codesign/ops';
 import { VERSION_NAME_MAX } from '@/lib/codesign/types';
 import { requestProblem } from '@/lib/security/requestProblem';
 
@@ -7,7 +8,7 @@ export const ChangeBody = z
   .object({
     base: z.number().int().min(0),
     by: z.enum(['person', 'agent']),
-    ops: z.array(z.object({ op: z.string() }).passthrough()).max(500),
+    ops: z.array(z.object({ op: z.string() }).passthrough()).max(LIMITS.opsPerChange),
     label: z.string().max(200).optional(),
     merge: z.string().max(100).optional(),
     requestId: z.string().min(1).max(100),

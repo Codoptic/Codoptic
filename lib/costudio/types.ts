@@ -147,6 +147,8 @@ export type Op =
   | { op: 'duplicate_shot'; id: string }
   | { op: 'add_take'; shot: string; take: Take; use?: boolean }
   | { op: 'use_take'; shot: string; take: string | null; kind: 'still' | 'clip' }
+  /** Undo of add_take only. Not a name the model can send: parseOps accepts it when the store asks for an internal parse. */
+  | { op: 'remove_take'; shot: string; take: string }
   | { op: 'set_reference'; reference: Reference }
   | { op: 'remove_reference'; id: string };
 

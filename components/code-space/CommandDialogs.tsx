@@ -553,7 +553,7 @@ export function KeybindingsDialog({ onClose }: { onClose: () => void }) {
     <Dialog title="Keybindings" description="Shortcuts this page uses." onClose={onClose} width={520}>
       <ul className="divide-y divide-ink-700">
         {SHORTCUTS.map((item) => (
-          <li key={item.keys} className="flex items-baseline justify-between gap-4 py-2 text-[13px]">
+          <li key={item.id} className="flex items-baseline justify-between gap-4 py-2 text-[13px]">
             <span className="font-mono text-ink-100">{item.keys}</span>
             <span className="text-right text-ink-400">{item.does}</span>
           </li>

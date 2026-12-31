@@ -53,6 +53,13 @@ describe('applyOps', () => {
     expect(back.ok && back.project.shots[0]!.still).toBe('t1');
   });
 
+  it('takes an added take off again, as undo does', () => {
+    const take = { id: 't1', kind: 'still' as const, asset: 'h1', mime: 'image/png', width: 1920, height: 1080, by: 'upload', prompt: 'picture a', costCents: 0, at: 1 };
+    const added = applyOps(project([shot('a')]), [{ op: 'add_take', shot: 'a', take, use: true }], makeId);
+    const undone = applyOps(added.ok ? added.project : project([]), [{ op: 'use_take', shot: 'a', take: null, kind: 'still' }, { op: 'remove_take', shot: 'a', take: 't1' }], makeId);
+    expect(undone.ok && undone.project.shots[0]).toMatchObject({ takes: [], still: null });
+  });
+
   it('refuses an unknown shot and a film over the shot limit, and changes nothing', () => {
     const unknown = applyOps(project([shot('a')]), [{ op: 'remove_shot', id: 'zzz' }], makeId);
     expect(unknown.ok).toBe(false);

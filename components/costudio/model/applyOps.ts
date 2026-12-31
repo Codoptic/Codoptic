@@ -81,6 +81,12 @@ function applyOne(project: Project, op: Op, makeId: () => string): ApplyResult {
       const shot = project.shots[i]!;
       return replaceShot(project, i, op.kind === 'clip' ? { ...shot, clip: op.take } : { ...shot, still: op.take });
     }
+    case 'remove_take': {
+      const i = findShot(project, op.shot);
+      if (i < 0) return unknownShot(op.shot);
+      const shot = project.shots[i]!;
+      return replaceShot(project, i, { ...shot, takes: shot.takes.filter((take) => take.id !== op.take) });
+    }
     case 'set_reference': {
       const at = project.references.findIndex((r) => r.id === op.reference.id);
       const references = [...project.references];

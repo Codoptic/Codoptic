@@ -4,13 +4,14 @@
  */
 import { closeBrowser, drawBoard, openBrowser } from '../look/draw';
 import { faultKey, findingsOf, lookAndFix, type LookResult } from '../look/fix';
-import { applyChange, readDesign } from '../store';
+import { applyChange, readDesign, readHistory } from '../store';
 import { restoreOps } from './restore';
 import type { Board, Design, Finding } from '../types';
 import type { AgentEvent, TurnStream } from './loop';
 import { isBrokenBoard, replaceFreeBoard } from './fallback';
 import { grownIn, largestThatFits, rewordedIn, sizeNotes, withOldSizes, withRealSizes } from './ease';
 import { repairLayoutByCode } from './layout-repair';
+import { adjustedBoardIds } from './adjusted';
 import { isBlankBoard } from './layout-tools';
 import { runAgentTurn, type TurnInput, type TurnOutcome } from './run';
 import type { PictureMaker } from './pictures';
@@ -26,6 +27,8 @@ export interface RepairOptions {
    * drawn again from its layout: that threw away the change just asked for, and every edit made by hand (31 Dec 2026).
    */
   was?(boardId: string): Board | undefined;
+  /** A board the request made and then changed in a way a redraw would lose. Code does not draw it again from its layout. */
+  adjusted?(boardId: string): boolean;
   /** What the person asked for, so a repair keeps it. */
   request?: string;
 }
@@ -78,7 +81,7 @@ export async function repairBoards(designId: string, boardIds: string[], options
         const fitted = await largestThatFits(asked, [...grown, ...rewordedIn(was, asked)], async (b) => (await faultsOf(b)).length === 0);
         if (fitted) await put(fitted, 'Made the change fit');
       }
-      const picked = was ? undefined : await repairLayoutByCode(current, boardId, browser).catch(() => undefined);
+      const picked = was || options.adjusted?.(boardId) ? undefined : await repairLayoutByCode(current, boardId, browser).catch(() => undefined);
       if (picked?.changed) {
         const board = current.boards.find((b) => b.id === boardId);
         const saved = await applyChange(designId, { base: current.revision, by: 'agent', ops: picked.ops, label: `Drew ${board?.name ?? boardId} again with another layout`, merge: options.historyKey, requestId: `layout-${designId}-${boardId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` });
@@ -171,7 +174,9 @@ export async function runTurnWithRepair(designId: string, input: TurnInput, emit
   const requestInput: TurnInput = { ...input, historyKey, historyLabel: input.message };
   // The turn is over for the person only after the repairs, so its "done" waits for them, and the reply is sent once, as it stands
   // then: with the sample facts to check and the boards not drawn. Before 31 Dec 2026 that reply never left the server.
-  const start = new Map((await readDesign(designId))?.boards.map((b) => [b.id, b]) ?? []);
+  const before = await readDesign(designId);
+  const start = new Map(before?.boards.map((b) => [b.id, b]) ?? []);
+  const startRevision = before?.revision ?? 0;
   const turn = await runAgentTurn(designId, requestInput, (e) => { if (e.type !== 'done') emit(e); }, signal, stream, pictures);
   const close = (text: string): TurnOutcome => {
     // With no model set up nothing was tried, so there is nothing to say about the boards: the message alone says what to do.
@@ -190,10 +195,13 @@ export async function runTurnWithRepair(designId: string, input: TurnInput, emit
   };
   // What a repair says is not for the person: it said "Fixed both faults" of a repair that was then taken back.
   const onlyChanges = (e: AgentEvent) => { if (e.type === 'tool') emit(e); };
+  // The boards this request adjusted after making them: the layout repair leaves those as the person left them.
+  const adjusted = adjustedBoardIds(await readHistory(designId, startRevision), (await readDesign(designId)) ?? { boards: [] });
   const repair = await repairBoards(designId, boards, {
     historyKey,
     signal,
     was,
+    adjusted: (id) => adjusted.has(id),
     request: input.message,
     ask: async (message) => {
       // A repair may only change the board it is about: it cannot add or remove boards.
