@@ -166,3 +166,34 @@ describe('the change stream', () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe('the clip calls go to the clip routes', () => {
+  const setup = { state: 'notSetUp', why: null, downloadBytes: 24e9, freeBytes: 80e9, memoryNeededGb: 32, step: null, stepNumber: 0, steps: 4, says: null, licences: ['Apache-2.0'] };
+
+  it('reads the set-up state from the setup route', async () => {
+    respond = () => Response.json(setup);
+    expect(await api.clipSetup()).toEqual(setup);
+    expect(calls[0]).toMatchObject({ url: '/api/costudio/clips/setup', method: 'GET' });
+  });
+
+  it('starts the set-up only with an explicit yes, and stops it on the stop route', async () => {
+    respond = () => Response.json({ started: true });
+    expect(await api.startClipSetup()).toEqual({ ok: true });
+    expect(calls[0]).toMatchObject({ url: '/api/costudio/clips/setup', method: 'POST', body: { yes: true } });
+    expect(await api.stopClipSetup()).toEqual({ ok: true });
+    expect(calls[1]).toMatchObject({ url: '/api/costudio/clips/setup/stop', method: 'POST' });
+  });
+
+  it('reports a refused set-up with the plain sentence the server gave', async () => {
+    respond = () => Response.json({ error: 'Not enough free space on this Mac.' }, { status: 409 });
+    expect(await api.startClipSetup()).toEqual({ ok: false, detail: 'Not enough free space on this Mac.' });
+  });
+
+  it('queues a clip for one shot as a job, and reports the sentence when it cannot', async () => {
+    respond = () => Response.json({ job: { id: 'j1' } }, { status: 202 });
+    expect(await api.makeClip(project.id, 's1')).toEqual({ ok: true });
+    expect(calls[0]).toMatchObject({ url: `/api/costudio/${project.id}/jobs`, method: 'POST', body: { kind: 'clip', shot: 's1' } });
+    respond = () => Response.json({ error: 'This shot has no picture yet. Make a picture first.' }, { status: 409 });
+    expect(await api.makeClip(project.id, 's1')).toEqual({ ok: false, detail: 'This shot has no picture yet. Make a picture first.' });
+  });
+});

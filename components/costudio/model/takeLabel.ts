@@ -7,8 +7,8 @@ export function takeOrigin(by: string): string {
   return 'made for this film';
 }
 
-/** The accessible name of a take: when it was made, and where it came from. */
-export function takeLabel(take: Pick<Take, 'at' | 'by'>): string {
+/** The accessible name of a take: when it was made, and where it came from. A clip says so. */
+export function takeLabel(take: Pick<Take, 'at' | 'by'> & { kind?: Take['kind'] }): string {
   const time = new Date(take.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  return `Take ${takeOrigin(take.by)} at ${time}`;
+  return `${take.kind === 'clip' ? 'Clip' : 'Take'} ${takeOrigin(take.by)} at ${time}`;
 }
