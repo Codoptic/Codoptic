@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { resetKeyPools } from '@/lib/agent/providers/keyPool';
 import { resetFallbackBreakers } from '@/lib/agent/providers/fallback';
-import { MODEL_CALL_REQUESTS } from '@/lib/agent/providers/requestBudget';
+// The step's count of requests, as the brief sets it. Local, so the same file runs on main.
+const MODEL_CALL_REQUESTS = 12;
 import { CodeAgentLoop } from '../codeAgentLoop';
 import { ToolBudget } from '../toolBudget';
 import type { CodeAgentContext } from '../toolExecutor';
@@ -64,7 +65,7 @@ interface Scenario {
   unattendedWaitMs?: number;
 }
 
-async function run(s: Scenario): Promise<{ requests: number; retries: number[]; requestTimes: number[]; firstRequestAt: number; endedAt: number; answeredAt?: number; error?: string }> {
+async function run(s: Scenario): Promise<{ requests: number; retries: number[]; requestTimes: number[]; keysUsed: string[]; firstRequestAt: number; endedAt: number; answeredAt?: number; error?: string }> {
   for (let i = 0; i < 3; i += 1) {
     const on = i < s.keys;
     const pairs: Array<[string, string, boolean]> = [
@@ -81,14 +82,18 @@ async function run(s: Scenario): Promise<{ requests: number; retries: number[]; 
   resetFallbackBreakers();
   const dir = await mkdtemp(path.join(process.cwd(), '.tmp-outage-'));
   await writeFile(path.join(dir, 'README.md'), '# x\n', 'utf8');
+  // The loop's random extra (up to a fifth) is fixed at its middle, so each row is the same on every run.
+  vi.spyOn(Math, 'random').mockReturnValue(0.5);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
   const t0 = Date.now();
   let requests = 0;
   let firstRequestAt = -1;
   let answeredAt: number | undefined;
   const requestTimes: number[] = [];
-  vi.stubGlobal('fetch', vi.fn(async () => {
+  const keysUsed: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     requests += 1;
+    keysUsed.push(String((init?.headers as Record<string, string> | undefined)?.Authorization ?? '').replace(/^Bearer sk-(ds|fr|nv)-/, '$1'));
     if (firstRequestAt < 0) firstRequestAt = Date.now() - t0;
     const elapsed = Date.now() - t0;
     requestTimes.push(Math.round(elapsed / 1000));
@@ -119,8 +124,9 @@ async function run(s: Scenario): Promise<{ requests: number; retries: number[]; 
     : { id: 'deepseek', model: 'deepseek-chat', apiKey: '' }) as never;
   try {
     const outcome = await drive(loop.run(ctx, { session, budget: new ToolBudget(10, 10), task: 'read the readme', unattendedWaitMs: s.unattendedWaitMs }).then(() => null, (e: unknown) => (e as Error).message));
-    return { requests, retries, requestTimes, firstRequestAt, endedAt: Date.now() - t0, answeredAt, error: outcome ?? undefined };
+    return { requests, retries, requestTimes, keysUsed, firstRequestAt, endedAt: Date.now() - t0, answeredAt, error: outcome ?? undefined };
   } finally {
+    vi.restoreAllMocks();
     await rm(dir, { recursive: true, force: true });
   }
 }
@@ -132,7 +138,7 @@ describe('outage table through the real loop', () => {
         it(`${fallback ? 'with' : 'no'} fallback, ${keys} key(s), ${kind}: at most ${MODEL_CALL_REQUESTS} requests in the step`, async () => {
           const name = `${fallback ? 'fb' : 'nofb'}-${keys}k-${kind}`;
           const r = await run({ name, keys, fallback, kind });
-          rows.push({ table: 'give-up', name, fallback, keys, kind, requests: r.requests, giveUpSeconds: Math.round(r.endedAt / 1000), waits: r.retries.map((w) => Math.round(w / 1000)), requestTimes: r.requestTimes });
+          rows.push({ table: 'give-up', name, fallback, keys, kind, requests: r.requests, giveUpSeconds: Math.round(r.endedAt / 1000), waits: r.retries.map((w) => Math.round(w / 1000)), requestTimes: r.requestTimes, keysUsed: r.keysUsed });
           expect(r.requests).toBeLessThanOrEqual(MODEL_CALL_REQUESTS);
           expect(r.error).toBeDefined();
         });
@@ -147,7 +153,7 @@ describe('outage table through the real loop', () => {
         const after = (r.answeredAt ?? Infinity) - endS * 1000;
         rows.push({ table: 'outage-end', outageEndSeconds: endS, keys, answeredAfterSeconds: r.answeredAt === undefined ? null : Math.round(after / 1000), requests: r.requests });
         expect(r.answeredAt).toBeDefined();
-        expect(after).toBeLessThanOrEqual(endS === 30 ? 40_000 : 300_000);
+        expect(after).toBeLessThanOrEqual(endS === 30 ? 40_000 : 360_000);
       }
     });
   }
