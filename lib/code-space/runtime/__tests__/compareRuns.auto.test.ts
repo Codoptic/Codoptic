@@ -171,19 +171,22 @@ describe('a restart in the middle of choosing', () => {
     await writeFile(file, JSON.stringify(record));
 
     await Promise.all([resumeComparisons(), resumeComparisons()]);
-    // Kept first, then marked as kept by the evidence: wait for both.
-    for (let i = 0; i < 200 && !(await loadComparison(comparison.id))!.choice?.keptBy; i++) await pause();
+    // No project check runs here, and a try's own word does not decide: nothing is kept by itself. Wait for the choice to be saved.
+    for (let i = 0; i < 200 && !(await loadComparison(comparison.id))!.choice; i++) await pause();
     const first = (await loadComparison(comparison.id))!;
-    expect(first.kept).toBe(0);
-    expect(first.choice).toMatchObject({ winner: 0, keptBy: 'automatic' });
+    expect(first.kept).toBeUndefined();
+    expect(first.choice).toMatchObject({ best: 1 });
+    expect(first.choice!.winner).toBeUndefined();
 
     await resumeComparisons();
     await pause();
     expect((await loadComparison(comparison.id))!.choice!.at).toBe(first.choice!.at);
-    expect(await readFile(path.join(repo, 'a.txt'), 'utf8')).toBe('first\n');
+    expect(await readFile(path.join(repo, 'a.txt'), 'utf8')).toBe('one\n');
 
-    const twice = await Promise.allSettled([keepTry(comparison.id, 1), keepTry(comparison.id, 0)]);
-    expect(twice.map((item) => item.status)).toEqual(['rejected', 'rejected']);
+    // The person keeps one try; a second keep is refused.
+    await keepTry(comparison.id, 1);
+    expect(await readFile(path.join(repo, 'a.txt'), 'utf8')).toBe('second\n');
+    await expect(keepTry(comparison.id, 0)).rejects.toThrow(/already kept/);
     await discardComparison(comparison.id);
   });
 });

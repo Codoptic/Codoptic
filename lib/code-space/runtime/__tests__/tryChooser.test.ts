@@ -36,9 +36,13 @@ describe('(a) the project checks, compared with the same checks before the chang
     expect(choice.reason).toMatch(/No try passes/);
   });
 
-  it('uses the run’s own check result when the project has no check commands', async () => {
+  it('does not let a try’s own word that it was verified decide when the project has no check commands', async () => {
+    // Same size, so nothing else tells them apart: the self-report must not pick one, and nothing is kept by itself.
     const choice = await chooseTry([clean(0, { checks: [], ownVerified: false }), clean(1, { checks: [], ownVerified: true })], [], noJudge);
-    expect(choice.winner).toBe(1);
+    expect(choice.winner).toBeUndefined();
+    expect(choice.best).toBe(0);
+    expect(choice.reason).toMatch(/could not be told apart/);
+    expect(choice.reason).toMatch(/no project check ran/);
   });
 });
 
@@ -61,8 +65,24 @@ describe('penalties: deleting or weakening tests, unrelated files, finishing wit
     expect(choice.winner).toBe(0);
   });
 
-  it('ranks down a try that finished without its checks', async () => {
+  it('does not rank a try down for making no self-check claim, and nothing is kept on the word of either try', async () => {
+    // Without project checks, neither try's word about itself decides: the smaller try is shown first, and nothing is kept by itself.
     const choice = await chooseTry([clean(0, { checks: [], ownVerified: false }), clean(1, { checks: [], ownVerified: true, changedLines: 40 })], [], noJudge);
+    expect(choice.winner).toBeUndefined();
+    expect(choice.best).toBe(0);
+    expect(choice.reason).toMatch(/could not be told apart/);
+    expect(choice.ranking.find((item) => item.index === 1)!.reasons.join(' ')).not.toMatch(/finished without its checks/);
+  });
+
+  it('with no project checks, a judge decides between equal tries, and its answer holds in both orders', async () => {
+    const judge = async (first: string) => (first === 'diff 1' ? ('first' as const) : ('second' as const));
+    const choice = await chooseTry([clean(0, { checks: [], ownVerified: true, changedLines: 9 }), clean(1, { checks: [], ownVerified: false, changedLines: 9 })], [], { points: noJudge.points, judge, random: () => 0.9 });
+    expect(choice.winner).toBe(1);
+    expect(choice.judged).toBe('consistent');
+  });
+
+  it('with no project checks, a fault reproduced and fixed still beats a try that does not fix it', async () => {
+    const choice = await chooseTry([clean(0, { checks: [], reproduction: 'still_fails', changedLines: 1 }), clean(1, { checks: [], reproduction: 'fixed', changedLines: 20 })], [], noJudge);
     expect(choice.winner).toBe(1);
   });
 });

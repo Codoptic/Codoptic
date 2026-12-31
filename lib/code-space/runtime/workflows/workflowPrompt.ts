@@ -81,11 +81,31 @@ export function reviewPrompt(stepId: string, what: string, result: string): stri
   ].join('\n');
 }
 
+export type Verdict = 'pass' | 'fail' | 'unclear';
+
+/** A line with its markdown, quotes and a leading label ("Verdict:", "Result:") taken off, so **PASS**, `PASS` and "Result: PASS" read as PASS. */
+const bare = (line: string): string => line.replace(/[*_`#>]/g, '').replace(/^\s*(?:(?:verdict|result|outcome|review|status|check)\s*[:\-–]\s*)/i, '').trim();
+/** A pass that is denied: "not pass", "does not pass", "not a PASS", "could not pass", "fails to pass". */
+const DENIED_PASS = /\b(?:not|no|never|isn'?t|doesn'?t|don'?t|does not|did not|do not|could not|cannot|can'?t|fails? to|failed to)\s+(?:a\s+|be\s+|really\s+|yet\s+)?(?:\w+\s+){0,2}?pass(?:es|ed|ing)?\b/i;
+
+/**
+ * Reads a review reply. PASS passes only when it is the verdict: a line that starts with PASS, no FAIL word anywhere, and no
+ * pass that is denied. A line that starts with FAIL fails the review. Anything else is unclear, and the caller asks once more.
+ */
+export function classifyVerdict(reply: string): { verdict: Verdict; reason: string } {
+  const raw = reply.trim().split('\n').filter((line) => line.trim());
+  const lines = raw.map(bare);
+  const verdictIndex = lines.findIndex((line) => /^(PASS|FAIL)\b/i.test(line));
+  const verdictLine = verdictIndex >= 0 ? raw[verdictIndex]!.trim() : (raw[0] ?? '').trim();
+  const reason = (raw.filter((_line, index) => index !== verdictIndex).join(' ').trim() || verdictLine || 'no reason given').slice(0, 400);
+  if (DENIED_PASS.test(reply)) return { verdict: 'fail', reason };
+  if (lines.some((line) => /^FAIL\b/i.test(line))) return { verdict: 'fail', reason };
+  if (verdictIndex < 0) return { verdict: 'unclear', reason };
+  if (/\bFAIL\b/i.test(reply)) return { verdict: 'unclear', reason };
+  return { verdict: /^PASS\b/i.test(lines[verdictIndex]!) ? 'pass' : 'unclear', reason };
+}
+
 export function verdictOf(reply: string): { pass: boolean; reason: string } {
-  const lines = reply.trim().split('\n').filter((line) => line.trim());
-  const verdictLine = lines.find((line) => /\b(PASS|FAIL)\b/i.test(line)) ?? lines[0] ?? '';
-  const words = verdictLine.match(/\b(PASS|FAIL)\b/gi)?.map((word) => word.toUpperCase()) ?? [];
-  const pass = words.length === 1 && words[0] === 'PASS';
-  const reason = lines.filter((line) => line !== verdictLine).join(' ').trim() || verdictLine.trim() || 'no reason given';
-  return { pass, reason: reason.slice(0, 400) };
+  const { verdict, reason } = classifyVerdict(reply);
+  return { pass: verdict === 'pass', reason };
 }

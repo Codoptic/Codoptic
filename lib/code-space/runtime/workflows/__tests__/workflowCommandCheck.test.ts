@@ -60,6 +60,24 @@ describe('runCommandCheck', () => {
     }
   });
 
+  it('does not pass a command whose only tests were skipped, in any runner wording', async () => {
+    const outputs = [
+      ' Test Files  1 skipped (1)\n      Tests  6 skipped (6)',
+      'Tests: 6 skipped, 6 total',
+      '6 skipped in 0.12s',
+      '# tests 6\n# skip 6\n# pass 0',
+    ];
+    for (const output of outputs) {
+      const outcome = await runCommandCheck({ ...base, command: 'npm test' }, fake(runnerReturning('passed', output)));
+      expect(outcome.status, output).toBe('failed');
+    }
+  });
+
+  it('still passes when some tests passed and others were skipped: the run did test something', async () => {
+    const outcome = await runCommandCheck({ ...base, command: 'npm test' }, fake(runnerReturning('passed', 'Tests  20 passed | 6 skipped (26)')));
+    expect(outcome.status).toBe('passed');
+  });
+
   it('passes a workspace where one package has no tests and the others passed', async () => {
     const output = 'packages/a: No test files found, exiting with code 0\npackages/b: Test Files  2 passed (2)\n Tests  14 passed (14)';
     const outcome = await runCommandCheck({ ...base, command: 'npm test' }, fake(runnerReturning('passed', output)));
