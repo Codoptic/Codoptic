@@ -4,6 +4,7 @@
  */
 import { promises as fs } from 'node:fs';
 import type { AssetKind } from './assets';
+import { bedFileFor } from './bed';
 import { checkFilm } from './check';
 import { FilmJobError, renderFilm } from './film';
 import type { Runner } from './jobs';
@@ -45,7 +46,15 @@ export function makeFilm(env: FilmJobEnv): Runner {
     const workDir = env.workDirOf(project.id);
     try {
       const made = await render(
-        { project, format, draft, workDir, assetPath: (hash) => files.get(hash) ?? null },
+        {
+          project,
+          format,
+          draft,
+          workDir,
+          assetPath: (hash) => files.get(hash) ?? null,
+          // A composed bed is made again at this film's length; an uploaded file is used as it is.
+          bed: (seconds) => bedFileFor(project, seconds, { workDir, assetPath: (hash) => files.get(hash) ?? null }),
+        },
         { signal: ctx.signal, onStep: (says, fraction) => void ctx.says(`${says}.`, fraction) },
       );
       if (ctx.signal.aborted) return { ok: false, says: 'Stopped.' };

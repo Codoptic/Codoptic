@@ -298,6 +298,8 @@ export interface FilmInput {
   assetPath: (id: string) => string | null;
   /** The folder for everything this film makes: speech, overlays, pieces and the film itself. */
   workDir: string;
+  /** The music file for a film of this length (bed.ts makes a composed bed again when the length moved). Absent: the stored file. */
+  bed?: (seconds: number) => Promise<string | null>;
 }
 
 export interface FilmResult {
@@ -420,7 +422,7 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
 
   // 4. Join the pieces and mix in the music.
   const tJoin = Date.now();
-  const musicFile = project.music.asset ? input.assetPath(project.music.asset) : null;
+  const musicFile = input.bed ? await input.bed(plan.total) : project.music.asset ? input.assetPath(project.music.asset) : null;
   const film = path.join(workDir, 'films', `${project.id}-${format.replace(':', 'x')}-${draft ? 'draft' : 'final'}.mp4`);
   opts.onStep?.(draft ? 'Joining the draft' : 'Joining the film', 0);
   await runFfmpegJob(

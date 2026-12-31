@@ -7,7 +7,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { changeProject, readProject, storeAsset, type ChangeOutcome } from './store';
 import { composeScoreAsync, wavBytes } from './score';
-import { MUSIC_MOODS, type Music, type MusicMood, type Project } from './types';
+import type { Music, MusicMood, Project } from './types';
 
 /** Words that say the film is about grief or remembrance. Such a film is never bright or driving. */
 const MEMORIAL = /\b(memorial|memoriam|tribute|in memory|remember(?:ing|ed)?|funeral|farewell|condolence\w*|passed away|passing of|grief|mourn\w*|legacy|eulogy|obituary|rest in peace|we lost|lost (?:our|my|a|an))\b/gi;
@@ -90,11 +90,11 @@ export type BedChoice = { off: true } | { mood?: MusicMood; seed?: number };
  * Changes the film's music: a composed bed in a mood (a new seed for another version), or no music. The bed is kept as one of the
  * film's files and the film's music is set to it. The level and the uploaded files are not touched by a composed bed.
  */
-export async function setBed(id: string, choice: BedChoice): Promise<ChangeOutcome> {
+export async function setBed(id: string, choice: BedChoice, requestId?: string): Promise<ChangeOutcome> {
   const film = await readProject(id);
   if (!film) return { ok: false, why: 'gone', error: 'There is no such film.' };
   if ('off' in choice) {
-    return changeProject(id, { rev: film.rev, requestId: `bed-off-${Date.now().toString(36)}-${randomInt(1e6)}`, by: 'person', ops: [{ op: 'set', fields: { music: { asset: null, title: '', made: null } } }] });
+    return changeProject(id, { rev: film.rev, requestId: requestId ?? `bed-off-${Date.now().toString(36)}-${randomInt(1e6)}`, by: 'person', ops: [{ op: 'set', fields: { music: { asset: null, title: '', made: null } } }] });
   }
   const mood = choice.mood ?? film.music.made?.mood ?? moodFor(film);
   const seed = choice.seed ?? newSeed();
@@ -104,7 +104,7 @@ export async function setBed(id: string, choice: BedChoice): Promise<ChangeOutco
   if (!saved.ok) return { ok: false, why: 'invalid', error: saved.reason };
   const music: Partial<Music> = { asset: saved.hash, title: bedTitle(mood), made: { mood, seed, seconds } };
   const now = (await readProject(id)) ?? film;
-  return changeProject(id, { rev: now.rev, requestId: `bed-${seed}-${randomInt(1e6)}`, by: 'person', ops: [{ op: 'set', fields: { music } }] });
+  return changeProject(id, { rev: now.rev, requestId: requestId ?? `bed-${seed}-${randomInt(1e6)}`, by: 'person', ops: [{ op: 'set', fields: { music } }] });
 }
 
 /** Whether a composed bed must be made again for a film of this length: it fits the film exactly, or it does not. */
