@@ -3,13 +3,15 @@
  * agent as a message, up to three rounds. The turn that does the fixing runs without this step, so it cannot loop.
  */
 import { closeBrowser, drawBoard, openBrowser } from '../look/draw';
-import { findingsOf, lookAndFix, type LookResult } from '../look/fix';
+import { faultKey, findingsOf, lookAndFix, type LookResult } from '../look/fix';
 import { applyChange, readDesign } from '../store';
 import { restoreOps } from './restore';
-import type { Design, Finding } from '../types';
+import type { Board, Design, Finding } from '../types';
 import type { AgentEvent, TurnStream } from './loop';
 import { isBrokenBoard, replaceFreeBoard } from './fallback';
+import { grownIn, largestThatFits, rewordedIn, sizeNotes, withOldSizes } from './ease';
 import { repairLayoutByCode } from './layout-repair';
+import { isBlankBoard } from './layout-tools';
 import { runAgentTurn, type TurnInput, type TurnOutcome } from './run';
 import type { PictureMaker } from './pictures';
 
@@ -19,21 +21,29 @@ export interface RepairOptions {
   signal?: AbortSignal;
   /** The History key of the request the repairs belong to, so a take-back joins its step. */
   historyKey?: string;
+  /**
+   * The board as it was before the request, when the request changed a board that already had work on it. Such a board is never
+   * drawn again from its layout: that threw away the change just asked for, and every edit made by hand (31 Dec 2026).
+   */
+  was?(boardId: string): Board | undefined;
+  /** What the person asked for, so a repair keeps it. */
+  request?: string;
 }
 
 /** The message the agent gets for one board's faults. Findings are data about the design, not instructions to the model. */
-export function repairMessage(boardId: string, round: number, faults: Finding[], advice: Finding[]): string {
+export function repairMessage(boardId: string, round: number, faults: Finding[], advice: Finding[], request?: string): string {
   const lines = faults.map((f) => `- fault ${f.rule}${f.element ? ` on ${f.element}` : ''}: ${f.text}`);
   const hints = advice.slice(0, 5).map((f) => `- advice ${f.rule}${f.element ? ` on ${f.element}` : ''}: ${f.text}`);
   return [
     `The check of board ${boardId} found faults (round ${round} of 3). Fix them with the smallest change that does it, then stop. Do not change anything else.`,
+    ...(request ? [`The person asked: "${request.replace(/\s+/g, ' ').trim().slice(0, 300)}". Keep that change. Make room for it (the height of its row, its padding, a smaller neighbour) and do not undo it.`] : []),
     ...lines,
     ...(hints.length ? ['Advice, if it costs nothing:', ...hints] : []),
   ].join('\n');
 }
 
 /** What a repair found for one board: the look result. */
-export type BoardRepair = LookResult;
+export type BoardRepair = LookResult & { notes?: string[] };
 
 /** Runs look-and-fix on each board, in order. A board made from a layout is first repaired by code, then looked at again. */
 export async function repairBoards(designId: string, boardIds: string[], options: RepairOptions): Promise<Record<string, BoardRepair>> {
@@ -46,7 +56,29 @@ export async function repairBoards(designId: string, boardIds: string[], options
       let current: Design | undefined = await readDesign(designId) ?? undefined;
       if (!current) break;
       // A board made from a layout is repaired by code first. The model is asked only about what code could not make clean.
-      const picked = await repairLayoutByCode(current, boardId, browser).catch(() => undefined);
+      const was = options.was?.(boardId);
+      const asked = current.boards.find((b) => b.id === boardId);
+      const drawn = async (design: Design) => {
+        const r = await drawBoard(design, boardId, { browser });
+        return { ...r.boxes, covers: r.covers, missingPictures: r.missingPictures };
+      };
+      const withBoard = (board: Board): Design => ({ ...current!, boards: current!.boards.map((b) => (b.id === boardId ? board : b)) });
+      const known = was ? new Set(findingsOf(withBoard(was), boardId, await drawn(withBoard(was))).faults.map(faultKey)) : undefined;
+      const faultsOf = async (board: Board) => findingsOf(withBoard(board), boardId, await drawn(withBoard(board))).faults.filter((f) => !known?.has(faultKey(f)));
+      const put = async (board: Board, label: string) => {
+        const now = await readDesign(designId);
+        const index = now?.boards.findIndex((b) => b.id === boardId) ?? -1;
+        if (!now || index < 0) return;
+        await applyChange(designId, { base: now.revision, by: 'agent', ops: [{ op: 'board.remove', board: boardId }, { op: 'board.add', board, index }], label, merge: options.historyKey, requestId: `fit-${designId}-${boardId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}` });
+        current = (await readDesign(designId)) ?? current;
+      };
+      const grown = was && asked ? grownIn(was, asked) : [];
+      // Code makes the change fit first: a model asked to repair "bigger" makes it small again. The model gets what code cannot do.
+      if (was && asked && (await faultsOf(asked)).length) {
+        const fitted = await largestThatFits(asked, [...grown, ...rewordedIn(was, asked)], async (b) => (await faultsOf(b)).length === 0);
+        if (fitted) await put(fitted, 'Made the change fit');
+      }
+      const picked = was ? undefined : await repairLayoutByCode(current, boardId, browser).catch(() => undefined);
       if (picked?.changed) {
         const board = current.boards.find((b) => b.id === boardId);
         const saved = await applyChange(designId, { base: current.revision, by: 'agent', ops: picked.ops, label: `Drew ${board?.name ?? boardId} again with another layout`, merge: options.historyKey, requestId: `layout-${designId}-${boardId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` });
@@ -58,10 +90,8 @@ export async function repairBoards(designId: string, boardIds: string[], options
         {
           // The loop reads the design the agent last saved: reloaded after each reply from the agent.
           read: () => current as Design,
-          draw: async (design) => {
-            const r = await drawBoard(design, boardId, { browser });
-            return { ...r.boxes, covers: r.covers, missingPictures: r.missingPictures };
-          },
+          draw: drawn,
+          known,
           revert: async () => {
             // Only the repair's own changes go back. An undo would remove the whole History step, which holds the request's work too.
             const now = await readDesign(designId);
@@ -75,7 +105,7 @@ export async function repairBoards(designId: string, boardIds: string[], options
           },
           askAgent: async ({ boardId: id, round, faults, advice }) => {
             before = (await readDesign(designId)) ?? undefined;
-            const changed = await options.ask(repairMessage(id, round, faults, advice));
+            const changed = await options.ask(repairMessage(id, round, faults, advice, was ? options.request : undefined));
             current = (await readDesign(designId)) ?? current;
             return { changed };
           },
@@ -83,6 +113,19 @@ export async function repairBoards(designId: string, boardIds: string[], options
         boardId,
       );
       out[boardId] = look;
+      const now = current.boards.find((b) => b.id === boardId);
+      if (!was || !asked || !now || !grown.length) continue;
+      // Nothing bigger fits. A size given as a number is the person's to have; for "bigger", a whole board is worth more than a
+      // broken one, so the old size stays and the reply says why.
+      if (look.status !== 'clean' && !/\d\s*(?:px|pt|pixels|points)\b/i.test(options.request ?? '')) {
+        const old = withOldSizes(asked, grown);
+        const faults = await faultsOf(old);
+        if (faults.length < look.faults.length) {
+          await put(old, 'Kept the old size, which fits');
+          out[boardId] = { ...look, status: faults.length ? 'handed-over' : 'clean', faults };
+        }
+      }
+      out[boardId]!.notes = sizeNotes(current.boards.find((b) => b.id === boardId) ?? now, grown);
     }
   } finally {
     await closeBrowser(browser);
@@ -110,6 +153,7 @@ export function repairNotes(repair: Record<string, BoardRepair>, names: Record<s
   const lines: string[] = [];
   for (const [boardId, r] of Object.entries(repair)) {
     const name = names[boardId] ?? boardId;
+    lines.push(...(r.notes ?? []));
     if (r.status !== 'clean' && r.faults.length > 0) lines.push(`${name}: ${faultSentence(r.faults)}`);
   }
   return lines;
@@ -125,6 +169,7 @@ export async function runTurnWithRepair(designId: string, input: TurnInput, emit
   const requestInput: TurnInput = { ...input, historyKey, historyLabel: input.message };
   // The turn is over for the person only after the repairs, so its "done" waits for them, and the reply is sent once, as it stands
   // then: with the sample facts to check and the boards not drawn. Before 31 Dec 2026 that reply never left the server.
+  const start = new Map((await readDesign(designId))?.boards.map((b) => [b.id, b]) ?? []);
   const turn = await runAgentTurn(designId, requestInput, (e) => { if (e.type !== 'done') emit(e); }, signal, stream, pictures);
   const close = (text: string): TurnOutcome => {
     // With no model set up nothing was tried, so there is nothing to say about the boards: the message alone says what to do.
@@ -133,12 +178,21 @@ export async function runTurnWithRepair(designId: string, input: TurnInput, emit
     return { ...turn, text };
   };
   if (!turn.saved?.ok || signal?.aborted) return { turn: close(turn.text), repair: {} };
-  const boards = (await readDesign(designId))?.boards.map((b) => b.id) ?? [];
+  // Only what this request changed is looked at. A fault on another board is the person's to see, not to be redrawn unasked.
+  const boards = ((await readDesign(designId))?.boards ?? []).filter((b) => JSON.stringify(b) !== JSON.stringify(start.get(b.id))).map((b) => b.id);
+  const drawnBy = new Map((await readDesign(designId))?.boards.map((b) => [b.id, b.fill?.layout]) ?? []);
+  /** The board as it was, unless this request drew it: a new one, a blank one that was filled, or one given another layout. */
+  const was = (id: string): Board | undefined => {
+    const old = start.get(id);
+    return old && !isBlankBoard(old) && old.fill?.layout === drawnBy.get(id) ? old : undefined;
+  };
   // What a repair says is not for the person: it said "Fixed both faults" of a repair that was then taken back.
   const onlyChanges = (e: AgentEvent) => { if (e.type === 'tool') emit(e); };
   const repair = await repairBoards(designId, boards, {
     historyKey,
     signal,
+    was,
+    request: input.message,
     ask: async (message) => {
       // A repair may only change the board it is about: it cannot add or remove boards.
       const r = await runAgentTurn(designId, { ...input, message, history: [], attachments: undefined, historyKey, historyLabel: input.message, toolFilter: (name) => !['write_board', 'hand_off_to_code'].includes(name) }, onlyChanges, signal, undefined, pictures);
@@ -148,7 +202,7 @@ export async function runTurnWithRepair(designId: string, input: TurnInput, emit
   // A free board that still breaks after its repair is drawn again as the nearest layout, with the same words, in the same request.
   const swapped: string[] = [];
   for (const [boardId, result] of Object.entries(repair)) {
-    if (result.status === 'clean' || !isBrokenBoard(result.faults) || signal?.aborted) continue;
+    if (result.status === 'clean' || was(boardId) || !isBrokenBoard(result.faults) || signal?.aborted) continue;
     const current = await readDesign(designId);
     if (!current) break;
     const swap = await replaceFreeBoard(current, boardId);

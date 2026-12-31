@@ -148,4 +148,21 @@ describe('a change that was refused', () => {
     const { out } = await run(port, [line({ ops: [{ op: 'set_shot', id: 'nope', line: 'x' }] }), says('Done.'), line({ ops: [{ op: 'set_shot', id, line: 'She waits.' }] }), says('The line of shot 1 is changed.')]);
     expect(out).toMatchObject({ reason: 'answered', text: 'The line of shot 1 is changed.' });
   });
+
+  it('is not claimed when nothing was sent at all: the model is told, and then makes the change', async () => {
+    const port = withFilm();
+    const id = port.film!.shots[0]!.id;
+    const { out, seen } = await run(port, [says('Done. The spoken line is now: "She waits."'), line({ ops: [{ op: 'set_shot', id, line: 'She waits.' }] }), says('Done.')]);
+    expect(seen[1]!.at(-1)!.content).toMatch(/Nothing has been changed/);
+    expect(port.film!.shots[0]!.line).toBe('She waits.');
+    expect(out.text).toBe('Done.');
+  });
+
+  it('is corrected in the reply when the model claims it twice, and a plain answer is left alone', async () => {
+    const twice = await run(withFilm(), [says('Done. The line is now changed.')]);
+    expect(twice.out.text).toMatch(/Nothing in the film was changed this time\.$/);
+    const plain = await run(withFilm(), [says('The film has two shots and runs 8 seconds.')]);
+    expect(plain.seen).toHaveLength(1);
+    expect(plain.out.text).toBe('The film has two shots and runs 8 seconds.');
+  });
 });

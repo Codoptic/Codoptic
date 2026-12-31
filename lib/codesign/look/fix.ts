@@ -15,7 +15,12 @@ export interface LookPorts {
   askAgent(input: { boardId: string; round: number; faults: Finding[]; advice: Finding[]; picture?: Buffer }): Promise<{ changed: boolean }>;
   /** Takes back the agent's last change. Used when a round did not make the board better, or changed the list of boards. */
   revert?(): Promise<void>;
+  /** Faults that were there before the request, as `faultKey` names them. They are not the request's to fix. */
+  known?: ReadonlySet<string>;
 }
+
+/** One fault, by its rule and element, so the same fault is known again in a later drawing. */
+export const faultKey = (f: Finding): string => `${f.rule} ${f.element ?? ''}`;
 
 export interface LookResult {
   /**
@@ -61,7 +66,9 @@ export async function lookAndFix(ports: LookPorts, boardId: string): Promise<Loo
   for (;;) {
     const design = ports.read();
     const boxes = await ports.draw(design);
-    const { faults, advice } = findingsOf(design, boardId, boxes);
+    const found = findingsOf(design, boardId, boxes);
+    const faults = ports.known ? found.faults.filter((f) => !ports.known!.has(faultKey(f))) : found.faults;
+    const { advice } = found;
     const ids = design.boards.map((b) => b.id);
     if (previous) {
       const sameBoards = ids.length === previous.ids.length && ids.every((id, i) => id === previous!.ids[i]);

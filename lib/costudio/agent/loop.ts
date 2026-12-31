@@ -41,6 +41,9 @@ function forPerson(text: string): string {
   return plain || 'The change could not be made. Try saying it another way.';
 }
 
+/** Words that say something was changed. They are only true of a turn that saved something. */
+const CLAIMS_CHANGE = /\b(?:done|is now|are now|now (?:says|reads|shows)|(?:i(?:'ve| have)? |have |has been |been )?(?:changed|updated|replaced|added|removed|renamed|moved|shortened|made|set) (?:the|it|shot|shots|a|an|to|your)\b)/i;
+
 export async function runFilmTurn(args: TurnArgs): Promise<TurnResult> {
   const emit = args.emit ?? (() => undefined);
   const maxSteps = args.maxSteps ?? MAX_FILM_STEPS;
@@ -83,6 +86,16 @@ export async function runFilmTurn(args: TurnArgs): Promise<TurnResult> {
         if (reminded) return finish('error', '', `Nothing was changed. ${forPerson(refused)}`);
         reminded = true;
         const note: ChatMessage = { role: 'user', content: `Nothing was saved: every change was refused. The last reason: ${refused} Send the change again in a form that works.` };
+        messages.push(note);
+        added.push(note);
+        continue;
+      }
+      // "Done", with nothing sent at all: the model copied its last answer from the conversation. It is told once; if it still says
+      // so, the reply says plainly that nothing changed. A question about the film loses at most one step to this.
+      if (!saved && CLAIMS_CHANGE.test(turn.text)) {
+        if (reminded) return finish('answered', `${turn.text.trim()}\n\nNothing in the film was changed this time.`);
+        reminded = true;
+        const note: ChatMessage = { role: 'user', content: 'Nothing has been changed in this turn yet. If I asked for a change, read the film and send it with change_film now. If I only asked a question, answer it without saying that anything was changed.' };
         messages.push(note);
         added.push(note);
         continue;
