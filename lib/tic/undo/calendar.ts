@@ -13,18 +13,26 @@ export interface CalendarUndoDeps {
 }
 
 /**
- * The weekday an event starts on, as the person would say it ("Friday"), read from the date as Calendar wrote it, so the
- * machine's own timezone does not move it. Undefined when the start has no date in it.
+ * The weekday an event starts on, as the person would say it ("Friday"). Calendar's script gives the start in UTC ("…Z"), so
+ * that one is read in the Mac's own time zone: read as written, an event on Saturday morning in Sydney was called Friday, and
+ * "delete my Friday event" could have named the wrong one. A start with its own offset, or none, keeps the date it was written
+ * with. Undefined when the start has no date in it.
  */
 export const dayNameOf = (start: string): string | undefined => {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(start);
   if (!match) return undefined;
-  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
-  return Number.isNaN(date.getTime()) ? undefined : new Intl.DateTimeFormat('en-AU', { weekday: 'long', timeZone: 'UTC' }).format(date);
+  const utc = /Z$/i.test(start);
+  const date = utc ? new Date(start) : new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  if (Number.isNaN(date.getTime())) return undefined;
+  return new Intl.DateTimeFormat('en-AU', { weekday: 'long', ...(utc ? {} : { timeZone: 'UTC' }) }).format(date);
 };
 
 export const fingerprintOf = (item: Partial<CalendarSnapshot>): string =>
   JSON.stringify([item.title ?? '', item.start ?? '', item.end ?? '', item.location ?? '', item.notes ?? '', item.calendar ?? '']);
+
+/** The connector on its own cannot take a removal back; with this wrapper Tic can, so its warning is put right. A repeating event keeps it. */
+const CAN_ADD_BACK = `Tic can add it back for ${CHANGE_UNDO_DAYS} days, without its alerts or guests.`;
+const putRight = (text: string) => text.replace(/It cannot be undone by Tic\.|Tic cannot bring it back\.$/, CAN_ADD_BACK);
 
 /** The id a calendar add reports in its reply: "(id …)". Read from the reply the connector already writes. */
 const ID_IN_REPLY = /\(id ([^)]+)\)/;
@@ -59,6 +67,13 @@ export function withCalendarUndo(ticId: string, tools: TicTool[], deps: Calendar
     if (tool === removal) {
       return {
         ...tool,
+        spec: { ...tool.spec, description: putRight(tool.spec.description) },
+        ...(tool.detail
+          ? { detail: async (input: Record<string, unknown>) => {
+              const text = await tool.detail?.(input);
+              return text && !/It repeats:/.test(text) ? putRight(text) : text;
+            } }
+          : {}),
         // What the person's own words must name for a removal to run without a second question (asked.ts): the event's title,
         // or the day it falls on. A repeating event, or one with guests, cannot be taken back, so it keeps asking.
         async assess(input: Record<string, unknown>, facts?: { private?: boolean }, scope?: { ticId?: string; goal?: string }): Promise<ToolAction> {
@@ -68,7 +83,8 @@ export function withCalendarUndo(ticId: string, tools: TicTool[], deps: Calendar
           if (!copy || base.kind !== 'delete') return base;
           const day = dayNameOf(copy.start);
           const reversible = !copy.recurring && copy.attendees.length === 0;
-          return { ...base, asked: { kind: 'delete', items: [copy.title], ...(day ? { set: day } : {}), reversible } };
+          const preview = base.preview && !copy.recurring ? putRight(base.preview) : base.preview;
+          return { ...base, preview, asked: { kind: 'delete', items: [copy.title], ...(day ? { set: day } : {}), reversible } };
         },
         async run(input: Record<string, unknown>, context: ToolContext): Promise<ToolOutcome> {
           const id = typeof input.id === 'string' ? input.id : '';

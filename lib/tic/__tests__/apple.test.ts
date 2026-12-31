@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appleTools, type JxaRunner } from '../connectors/apple';
+import { APPLE_SCRIPTS, appleTools, type JxaRunner } from '../connectors/apple';
 import type { TicTool, ToolContext } from '../tool';
 
 const ctx: ToolContext = { ticId: 'test', via: 'mac' };
@@ -313,5 +313,19 @@ describe('reading results', () => {
     const { list, calls } = tools('{"sender":"s","subject":"x","date":"2026-12-28T00:00:00Z","to":[],"body":""}');
     await byName(list, 'mail_read').run({ id: 42 }, ctx);
     expect(JSON.parse(calls[0]!.args[0]!)).toEqual({ id: '42' });
+  });
+});
+
+describe('the scripts themselves', () => {
+  // The other tests give a fake runner the answer, so a script that cannot even be read would pass all of them: calendarFind had
+  // a bracket missing, and no real calendar event could be deleted or taken back.
+  it('are all valid JavaScript', () => {
+    const names = Object.keys(APPLE_SCRIPTS);
+    expect(names).toContain('calendarFind');
+    for (const name of names) {
+      const source = APPLE_SCRIPTS[name as keyof typeof APPLE_SCRIPTS];
+      expect(source, name).toContain('function run(');
+      expect(() => new Function(`${source}\nreturn run;`), name).not.toThrow();
+    }
   });
 });
