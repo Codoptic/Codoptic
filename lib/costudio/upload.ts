@@ -23,14 +23,15 @@ export async function keepUpload(id: string, kind: AssetKind, body: ReadableStre
   const temp = path.join(dir, `${randomBytes(8).toString('hex')}.part`);
   const hash = createHash('sha256');
   let size = 0;
-  let head = new Uint8Array(0);
+  let head: Uint8Array<ArrayBuffer> = new Uint8Array(0);
   let refused: UploadOutcome | null = null;
   const reader = body.getReader();
   const file = await fs.open(temp, 'w', 0o600);
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value: chunk } = await reader.read();
       if (done) break;
+      const value = chunk as Uint8Array<ArrayBuffer>;
       size += value.byteLength;
       if (size > limit) {
         refused = { ok: false, status: 413, reason: `A ${kind} can be at most ${limit / (1024 * 1024)} MB.` };
@@ -56,7 +57,7 @@ export async function keepUpload(id: string, kind: AssetKind, body: ReadableStre
   }
 }
 
-function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
+function concat(a: Uint8Array, b: Uint8Array): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(a.byteLength + b.byteLength);
   out.set(a, 0);
   out.set(b, a.byteLength);
