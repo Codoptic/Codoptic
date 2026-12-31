@@ -1,4 +1,5 @@
-import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { isTestPath } from '../completionEvidence';
 import type { TerminalCommand } from '../terminalPolicy';
@@ -114,52 +115,81 @@ export const showImport = (bench: TestBench) => (bench.kind === 'pytest' ? 'from
 // An error from the code under test is a result like any other. One in the probe itself fails before show is called.
 // Every call shown is kept, under the call as it was written. Only the last one was: a probe of 6.74 and 6.76 left "7", which was
 // read as the answer for 6.74, and a rebuild that was right was sent back for it (28 Dec 2026).
-const SHOW_SCRIPT = `import { writeFileSync } from 'node:fs';
+const SHOW_SCRIPT = `import { constants, cpSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import path from 'node:path';
+import * as path from 'node:path';
 const text = (value) => typeof value === 'string' ? value : value instanceof Uint8Array ? 'bytes: ' + Array.from(value).join(' ') : JSON.stringify(value, (_key, item) => item instanceof Map ? { map: [...item] } : item instanceof Set ? { set: [...item] } : typeof item === 'bigint' ? String(item) + 'n' : typeof item === 'number' && !Number.isFinite(item) ? String(item) : item === undefined ? 'undefined' : item, 1) ?? String(value);
-// A command-line program is run, never imported: it reads its arguments and may exit. Its exit code and output are shown.
-const PROGRAM_LIMIT_MS = 10000;
+// A command-line program is run, never imported: it reads its arguments and may exit. It runs in a copy of the project that is thrown
+// away, since it may write, change or delete files where it stands. Every call of one probe uses the same copy: "add", then "list".
+const PROGRAM_LIMIT_MS = 20000;
 const PROGRAM_CHARS = 20000;
-function collected() {
-  let text = '';
-  let dropped = 0;
-  return {
-    add(chunk) {
-      const piece = String(chunk);
-      const room = Math.max(0, PROGRAM_CHARS - text.length);
-      text += piece.slice(0, room);
-      dropped += piece.length - Math.min(piece.length, room);
-    },
-    text() { return dropped ? text + '\\n[' + dropped + ' more characters are not shown]' : text; },
-  };
+const MOST_FILES = 20000;
+const cut = (text, most) => text.length > most ? text.slice(0, most) + '\\n[' + (text.length - most) + ' more characters are not shown]' : text;
+const LEFT_BEHIND = new Set(['.git', '.agent', '.next', '.venv', 'venv', '__pycache__']);
+let copy;
+function projectCopy() {
+  if (copy) return copy;
+  const from = process.env.CODOPTIC_PROGRAM_ROOT;
+  const to = process.env.CODOPTIC_PROGRAM_COPY;
+  let files = 0;
+  cpSync(from, to, { recursive: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE, filter: (source, target) => {
+    const name = path.basename(source);
+    if (source !== from && LEFT_BEHIND.has(name)) return false;
+    if (name === 'node_modules') { symlinkSync(source, target); return false; }
+    files += 1;
+    if (files > MOST_FILES) throw new Error('The project is too large to run its program in a copy.');
+    return true;
+  } });
+  copy = to;
+  return copy;
 }
-export function runProgram(program, args = [], input = '') {
-  const root = process.env.CODOPTIC_PROGRAM_ROOT || process.cwd();
+function written(root, since) {
+  const found = {};
+  const look = (folder) => {
+    for (const item of readdirSync(folder, { withFileTypes: true })) {
+      const full = path.join(folder, item.name);
+      if (Object.keys(found).length >= 8) return;
+      if (item.isDirectory()) look(full);
+      else if (item.isFile() && statSync(full).mtimeMs >= since) found[path.relative(root, full)] = cut(readFileSync(full, 'utf8'), 2000);
+    }
+  };
+  look(root);
+  return found;
+}
+export function runProgram(program, args = [], given = '') {
+  const root = projectCopy();
+  const { input = '', files = {} } = typeof given === 'string' ? { input: given } : given ?? {};
+  for (const [name, content] of Object.entries(files)) {
+    const file = path.resolve(root, name);
+    if (path.relative(root, file).startsWith('..')) throw new Error('A file for the program must lie inside the project: ' + name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, content);
+  }
   const file = path.resolve(root, String(program));
-  const command = file.endsWith('.py') ? (process.env.CODOPTIC_PYTHON || 'python3') : process.execPath;
-  const words = (Array.isArray(args) ? args : []).map(String);
+  const words = (Array.isArray(args) ? args : [args]).map(String);
+  // File times may be kept to the millisecond only, and the files just given are not the program's own.
+  const wait = new Int32Array(new SharedArrayBuffer(4));
+  Atomics.wait(wait, 0, 0, 15);
+  const since = Date.now() - 5;
   return new Promise((resolve) => {
-    const out = collected();
-    const err = collected();
+    const out = [];
+    const err = [];
+    let size = 0;
     let timedOut = false;
-    let done = false;
-    let timer;
+    const keep = (list) => (chunk) => { size += chunk.length; if (size < 4 * 1024 * 1024) list.push(chunk); };
+    const child = spawn(file.endsWith('.py') ? (process.env.CODOPTIC_PYTHON || 'python3') : process.execPath, [file, ...words], { cwd: root, stdio: ['pipe', 'pipe', 'pipe'] });
     const finish = (exitCode, signal) => {
-      if (done) return;
-      done = true;
       clearTimeout(timer);
-      resolve({ exitCode, signal, timedOut, stdout: out.text(), stderr: err.text() });
+      resolve({ exitCode, signal, timedOut, stdout: cut(Buffer.concat(out).toString('utf8'), PROGRAM_CHARS), stderr: cut(Buffer.concat(err).toString('utf8'), PROGRAM_CHARS), filesWritten: written(root, since) });
     };
-    const child = spawn(command, [file, ...words], { cwd: root, env: process.env, stdio: ['pipe', 'pipe', 'pipe'] });
-    timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); finish(null, 'SIGKILL'); }, PROGRAM_LIMIT_MS);
-    child.stdout.on('data', (chunk) => out.add(chunk));
-    child.stderr.on('data', (chunk) => err.add(chunk));
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); finish(null, 'SIGKILL'); }, PROGRAM_LIMIT_MS);
+    child.stdout.on('data', keep(out));
+    child.stderr.on('data', keep(err));
     // Standard input is closed at once: a program that waits for it reads the end, and does not hang.
     child.stdin.on('error', () => {});
     child.stdin.end(String(input));
-    child.on('error', (error) => { err.add(String(error.message)); finish(null, null); });
-    child.on('close', (exitCode, signal) => finish(exitCode, signal));
+    child.on('error', (error) => { err.push(Buffer.from(String(error.message))); finish(null, null); });
+    child.on('close', finish);
   });
 }
 const results = [];
@@ -190,27 +220,62 @@ def show(run):
     results.append((called(run), out))
     with open(os.environ['CODOPTIC_SHOW_FILE'], 'w') as file:
         file.write(out if len(results) == 1 else '\\n\\n'.join(f'Call {at + 1}: {call}\\n{given}' for at, (call, given) in enumerate(results)))
-# A command-line program is run, never imported: it reads its arguments and may exit. Its exit code and output are shown.
+# A command-line program is run, never imported: it reads its arguments and may exit. It runs in a copy of the project that is thrown away.
+import shutil
 import subprocess
 import sys
-PROGRAM_CHARS = 20000
-PROGRAM_SECONDS = 10
-def _clip(text):
+import time
+PROGRAM_SECONDS = 20
+MOST_FILES = 20000
+LEFT_BEHIND = {'.git', '.agent', '.next', '.venv', 'venv', '__pycache__'}
+def _cut(text, most=20000):
     if isinstance(text, bytes):
         text = text.decode('utf-8', 'replace')
     text = text or ''
-    if len(text) <= PROGRAM_CHARS:
-        return text
-    return text[:PROGRAM_CHARS] + '\\n[' + str(len(text) - PROGRAM_CHARS) + ' more characters are not shown]'
-def run_program(program, args=(), input_text=''):
-    root = os.environ.get('CODOPTIC_PROGRAM_ROOT') or os.getcwd()
+    return text if len(text) <= most else text[:most] + '\\n[' + str(len(text) - most) + ' more characters are not shown]'
+_seen = [0]
+def _skip(folder, names):
+    _seen[0] += len(names)
+    if _seen[0] > MOST_FILES:
+        raise RuntimeError('The project is too large to run its program in a copy.')
+    return [name for name in names if name in LEFT_BEHIND or name == 'node_modules']
+def _copy():
+    source, target = os.environ['CODOPTIC_PROGRAM_ROOT'], os.environ['CODOPTIC_PROGRAM_COPY']
+    if not os.path.isdir(target):
+        shutil.copytree(source, target, symlinks=True, ignore=_skip)
+        if os.path.isdir(os.path.join(source, 'node_modules')):
+            os.symlink(os.path.join(source, 'node_modules'), os.path.join(target, 'node_modules'))
+    return target
+def _written(root, since):
+    found = {}
+    for folder, folders, names in os.walk(root):
+        folders[:] = [name for name in folders if name not in LEFT_BEHIND]
+        for name in names:
+            full = os.path.join(folder, name)
+            if len(found) < 8 and os.path.isfile(full) and os.path.getmtime(full) >= since:
+                with open(full, 'rb') as file:
+                    found[os.path.relpath(full, root)] = _cut(file.read(), 2000)
+    return found
+def run_program(program, args=(), input='', files=None):
+    root = _copy()
+    for name, content in (files or {}).items():
+        file = os.path.normpath(os.path.join(root, name))
+        if not file.startswith(root + os.sep):
+            raise ValueError('A file for the program must lie inside the project: ' + name)
+        os.makedirs(os.path.dirname(file), exist_ok=True)
+        with open(file, 'w') as out:
+            out.write(content)
     file = os.path.join(root, program)
-    command = [sys.executable if file.endswith('.py') else 'node', file] + [str(item) for item in args]
+    words = [args] if isinstance(args, str) else list(args)
+    command = [sys.executable if file.endswith('.py') else 'node', file] + [str(item) for item in words]
+    time.sleep(0.015)
+    since = time.time() - 0.005
     try:
-        done = subprocess.run(command, input=input_text, capture_output=True, text=True, cwd=root, timeout=PROGRAM_SECONDS)
-        return {'exitCode': done.returncode, 'signal': None, 'timedOut': False, 'stdout': _clip(done.stdout), 'stderr': _clip(done.stderr)}
+        done = subprocess.run(command, input=input, capture_output=True, text=True, cwd=root, timeout=PROGRAM_SECONDS)
+        result = {'exitCode': done.returncode, 'signal': None, 'timedOut': False, 'stdout': _cut(done.stdout), 'stderr': _cut(done.stderr)}
     except subprocess.TimeoutExpired as late:
-        return {'exitCode': None, 'signal': None, 'timedOut': True, 'stdout': _clip(late.stdout), 'stderr': _clip(late.stderr)}
+        result = {'exitCode': None, 'signal': None, 'timedOut': True, 'stdout': _cut(late.stdout), 'stderr': _cut(late.stderr)}
+    return {**result, 'filesWritten': _written(root, since)}
 `;
 
 /** Puts the helper beside the tests for as long as `work` takes, and removes it and anything a probe left. */
@@ -230,6 +295,8 @@ export async function runProbe(root: string, bench: TestBench, id: string, code:
   const full = path.join(root, file);
   const shownAt = path.join(root, '.agent', 'tests', `${NAME}-${id}-${process.pid}.txt`);
   await mkdir(path.dirname(shownAt), { recursive: true });
+  // Its real path: a program that asks whether it was started itself compares the two.
+  const away = await mkdtemp(path.join(await realpath(tmpdir()), 'codoptic-program-'));
   const local = path.posix.relative(bench.home || '.', file);
   const commands: Record<BenchKind, { command: string; args: string[] }> = {
     vitest: { command: 'npx', args: ['--no-install', 'vitest', 'run', local] },
@@ -240,12 +307,13 @@ export async function runProbe(root: string, bench: TestBench, id: string, code:
   try {
     await writeFile(full, code);
     const { command, args } = commands[bench.kind];
-    const ran = await terminal.run({ kind: 'test', command: 'env', args: [`CODOPTIC_SHOW_FILE=${shownAt}`, `CODOPTIC_PROGRAM_ROOT=${path.resolve(root)}`, command, ...args], cwd: path.join(root, bench.home), timeoutMs: TEST_LIMIT_MS, reason: 'Independent check of the request' } as TerminalCommand, root, signal, { sandbox: true, offline: true });
+    const ran = await terminal.run({ kind: 'test', command: 'env', args: [`CODOPTIC_SHOW_FILE=${shownAt}`, `CODOPTIC_PROGRAM_ROOT=${await realpath(root)}`, `CODOPTIC_PROGRAM_COPY=${path.join(away, 'project')}`, command, ...args], cwd: path.join(root, bench.home), timeoutMs: TEST_LIMIT_MS, reason: 'Independent check of the request' } as TerminalCommand, root, signal, { sandbox: true, offline: true });
     const shown = await readFile(shownAt, 'utf8').then((text) => text.slice(0, SHOWN_CHARS), () => null);
     return { shown, output: ran.output.slice(-3_000) };
   } finally {
     await rm(full, { force: true });
     await rm(shownAt, { force: true });
+    await rm(away, { recursive: true, force: true });
   }
 }
 

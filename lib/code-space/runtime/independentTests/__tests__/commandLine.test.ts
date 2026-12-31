@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -111,7 +112,7 @@ describe('a probe that runs a command-line program', () => {
     await withBench(root, bench, async () => {
       const started = Date.now();
       expect(JSON.parse((await runProbe(root, bench, 'P1', PROBE, undefined, terminal)).shown!)).toMatchObject({ timedOut: true });
-      expect(Date.now() - started).toBeLessThan(40_000);
+      expect(Date.now() - started).toBeLessThan(60_000);
     });
   }, 90_000);
 
@@ -125,16 +126,40 @@ describe('a probe that runs a command-line program', () => {
     });
   }, 60_000);
 
+  it('runs the program in a copy: the project is untouched, later calls see earlier ones, and what it wrote is shown', async () => {
+    await project(`import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+const [act, text] = process.argv.slice(2);
+const items = existsSync('todo.json') ? JSON.parse(readFileSync('todo.json', 'utf8')) : [];
+if (act === 'add') { writeFileSync('todo.json', JSON.stringify([...items, text])); writeFileSync('sales.csv', 'gone'); }
+else console.log(items.join(), readFileSync('given/in.txt', 'utf8'));
+`);
+    const code = `import { show, runProgram } from './codoptic-show.mjs';\nimport { it } from 'node:test';\nit('probe', async () => {\n  await show(() => runProgram('bin/report.mjs', ['add', 'milk']));\n  await show(() => runProgram('bin/report.mjs', ['list'], { files: { 'given/in.txt': 'GIVEN' } }));\n});\n`;
+    const bench = nodeBench();
+    const left = async () => (await readdir(await realpath(tmpdir()))).filter((name) => name.startsWith('codoptic-program-'));
+    const before = await left();
+    await withBench(root, bench, async () => {
+      const { shown, output } = await runProbe(root, bench, 'P1', code, undefined, terminal);
+      const flat = shown!.replace(/\n\s*/g, '');
+      expect(flat, output).toContain(String.raw`"filesWritten": {"sales.csv": "gone","todo.json": "[\"milk\"]"}`);
+      expect(flat).toContain(String.raw`"stdout": "milk GIVEN\n","stderr": "","filesWritten": {}`);
+      const outside = await runProbe(root, bench, 'P2', probe(`[], { files: { '../out.txt': 'x' } }`), undefined, terminal);
+      expect(outside.shown).toContain('must lie inside the project');
+    });
+    expect((await readdir(root)).sort()).toEqual(['.agent', 'bin', 'package.json', 'sales.csv', 'tests']);
+    expect(await readFile(path.join(root, 'sales.csv'), 'utf8')).toBe(CSV);
+    expect(await left()).toEqual(before);
+  }, 60_000);
+
   it('runs a Python script and shows its exit code', async () => {
     await project(RIGHT);
-    await writeFile(path.join(root, 'bin/report.py'), 'import sys\nprint("args", sys.argv[1:])\n');
+    await writeFile(path.join(root, 'bin/report.py'), 'import sys\nprint("args", sys.argv[1:], open("made/a.txt").read())\nopen("wrote.txt", "w").write("W")\n');
     const bench: TestBench = { kind: 'pytest', home: '', folder: 'tests', extension: '.py', python: { command: 'python3', args: ['-m', 'pytest'] } };
-    const code = "from codoptic_show import show, run_program\n\ndef test_probe():\n    show(lambda: run_program('bin/report.py', ['sales.csv']))\n";
+    const code = "from codoptic_show import show, run_program\n\ndef test_probe():\n    show(lambda: run_program('bin/report.py', ['sales.csv'], files={'made/a.txt': 'A'}))\n";
     await writeFile(path.join(root, 'tests/test_probe_placeholder.py'), '');
     await withBench(root, bench, async () => {
       const ran = await runProbe(root, bench, 'P1', code, undefined, terminal);
       expect(ran.shown, ran.output).toBeTruthy();
-      expect(JSON.parse(ran.shown!)).toMatchObject({ exitCode: 0, stdout: "args ['sales.csv']\n" });
+      expect(JSON.parse(ran.shown!)).toMatchObject({ exitCode: 0, stdout: "args ['sales.csv'] A\n", filesWritten: { 'wrote.txt': 'W' } });
     });
     expect(await readdir(path.join(root, 'tests'))).toEqual(['test_probe_placeholder.py']);
     expect(probeFile(bench, 'P1')).toBe('tests/test_codoptic_independent_P1.py');

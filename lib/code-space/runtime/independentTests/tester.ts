@@ -246,8 +246,8 @@ Call weigh_claim once.`;
 
 /** Said only where it applies: told to everyone, a model loaded seven of 47 typed modules with require(), and none of those probes ran. */
 const PROBE_COMMONJS = '\n- A file marked as a CommonJS module is loaded with require(); in an ES module test, make one with createRequire(import.meta.url).';
-/** Said only where a command-line program is listed: a probe that imports one runs it on import, and it reads its arguments and may exit. */
-const PROBE_PROGRAMS = '\n- A command-line program the interface lists is never imported. Run it with runProgram(program, [arguments], input), or run_program in Python, and show the result: its exitCode, stdout and stderr. Give the arguments the request describes, and a real input file the probe writes itself.';
+/** Said only where a command-line program is listed. */
+const PROBE_PROGRAMS = '\n- A command-line program the interface lists is never imported. Run it with runProgram, or run_program in Python, with the arguments the request describes, and show the result. Hand it any input file through files, and write none yourself.';
 const probeSystem = (interfaces: string) => `${PROBE_SYSTEM}${interfaces.includes(COMMON_JS_NOTE) ? PROBE_COMMONJS : ''}${interfaces.includes(PROGRAMS_MARK) ? PROBE_PROGRAMS : ''}`;
 
 export type Ask = { session: ProviderSession; signal?: AbortSignal };

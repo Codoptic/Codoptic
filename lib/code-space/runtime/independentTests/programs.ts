@@ -42,8 +42,8 @@ export function programsText(programs: CommandLineProgram[]): string {
   if (!programs.length) return '';
   const [first] = programs;
   return [
-    `${PROGRAMS_MARK} run one and show the result: runProgram('${first!.path}', ['<arguments>'], input) in a JavaScript or TypeScript probe, run_program('${first!.path}', ['<arguments>'], input) in a Python one.`,
-    'It gives exitCode, signal, timedOut, stdout and stderr. input is text for its standard input, empty by default.',
+    `${PROGRAMS_MARK} run one and show the result: runProgram('${first!.path}', ['<arguments>'], { input: '', files: { 'sample.csv': '...' } }) in a JavaScript or TypeScript probe, run_program('${first!.path}', ['<arguments>'], input='', files={'sample.csv': '...'}) in a Python one.`,
+    'It runs in a copy of the project, the same one for every call in a file. files are put there first; input is its standard input. It gives exitCode, signal, timedOut, stdout, stderr and filesWritten.',
     ...programs.map((item) => `program: ${item.path}`),
   ].join('\n');
 }
