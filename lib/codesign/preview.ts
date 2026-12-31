@@ -10,14 +10,14 @@
  * (what the frame may send) or checkHostMessage (what the host may send) before it is used. The bridge checks the same rules.
  * Words and sizes from the frame are data: the host never runs them as code or writes them as HTML.
  */
-import { createHash } from 'node:crypto';
 import { ASSET_MIME_SET, assetIdsIn, CSS_NAME_RE, CSS_PROPS, cssValueProblem, ID_RE, MAX_ASSET_BYTES } from './allow';
 import { BRIDGE_SOURCE } from './bridge';
 import { bundledFacesFor, faceCss } from './fonts';
 import { writeHtml } from './html';
 import type { Design, DesignElement, Interaction } from './types';
 
-export const BRIDGE_HASH = `sha256-${createHash('sha256').update(BRIDGE_SOURCE, 'utf8').digest('base64')}`;
+/** The hash of BRIDGE_SOURCE, written out because this module also runs in the browser. A test works it out again: change both together. */
+export const BRIDGE_HASH = 'sha256-HamiOXJAKmEE4WzaMR+Z10W7iiAwRqOjsI58GuL17Y4=';
 
 /** No network at all: no connections, frames, objects or outside pictures. Pictures and fonts come only as blob or data addresses. */
 export const PREVIEW_CSP = [

@@ -287,13 +287,14 @@ export const SLIDE_LAYOUTS: Layout[] = [
         const role = words(`person-${i}-role`, 'lead', p.label, c.theme, c.scale, 0, { colour: colour('muted'), extra: { 'font-size': px(roleSize) } });
         // Named for what they hold, so a name nobody gave is found and listed in the reply.
         name.name = `person_${i}_name`;
-        return group(`person-${i}`, stack(18, { 'justify-content': 'flex-end', 'min-width': '0' }), [badgeEl, name, role]);
+        return group(`person-${i}`, stack(18, { 'min-width': '0' }), [badgeEl, name, role]);
       });
       return root(c, [
         c.text('kicker', 'label', { colour: colour('accent') }),
         c.text('title', 'title', { extra: { 'font-size': px(titleSize) } }),
         people.length
-          ? group('people', { display: 'grid', 'grid-template-columns': `repeat(${n}, minmax(0, 1fr))`, 'grid-auto-rows': '1fr', gap: px(gap), flex: '1 1 auto', 'min-height': '0' }, cards)
+          // The row stands at the foot of the slide with every badge at one height, also when one role takes two lines.
+          ? group('people', { display: 'grid', 'grid-template-columns': `repeat(${n}, minmax(0, 1fr))`, 'align-content': 'end', 'align-items': 'start', gap: px(gap), flex: '1 1 auto', 'min-height': '0' }, cards)
           : undefined,
       ], { justify: 'flex-start', gap: 48 });
     },

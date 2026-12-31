@@ -155,3 +155,27 @@ describe('pages the person counted', () => {
     expect(out.pages[0]!.blocks.map((b) => b.text)).toEqual(['Infrastructure', 'x', 'Costs', 'Beds', 'y']);
   });
 });
+
+describe('a flyer written in the shapes a small model sends', () => {
+  it('reads string blocks, blocks with no type, rows as strings, and takes the title from the page', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'forgive-'));
+    const document = { kind: 'poster', theme: 'field', pages: [{ title: 'Garden Open Day', blocks: [1, 'Come and see the plots.', { text: 'Sign up for a bed' }, { header: ['When', 'Detail'], type: 'table', rows: ['Date,Saturday 14 February 2027', 'Cost,$1,200', ['Time'], { When: 'Place', Detail: 'Ellery Street' }, 'Bring | gloves, a hat'] }, { type: 'bullets', text: '- Tea\n- Cake' }] }] };
+    const read = forgiveDocument(document) as { title: string; pages: { blocks: { type: string; rows?: string[][]; items?: string[] }[] }[] };
+    expect(read.title).toBe('Garden Open Day');
+    expect(read.pages[0]!.blocks.map((b) => b.type)).toEqual(['text', 'text', 'table', 'bullets']);
+    expect(read.pages[0]!.blocks[2]!.rows).toEqual([['Date', 'Saturday 14 February 2027'], ['Cost', '$1,200'], ['Time', ''], ['Place', 'Ellery Street'], ['Bring', 'gloves, a hat']]);
+    expect(read.pages[0]!.blocks[3]!.items).toEqual(['Tea', 'Cake']);
+    const out = await runMakeDocument({ action: 'create', document }, folder, nothingDrawn);
+    expect(out.failed, out.text).toBeFalsy();
+  });
+});
+
+describe('a slide whose table has one row', () => {
+  const blockOf = (kind: string, rows: unknown[][]) => (forgiveDocument({ kind, title: 'Garden', pages: [{ title: 'Waiting', blocks: [{ type: 'table', header: ['Metric', 'Count'], rows }] }] }) as { pages: { blocks: unknown[] }[] }).pages[0]!.blocks[0];
+  it('shows a label and its figure as one number, and leaves every other table as it is', () => {
+    expect(blockOf('deck', [['Families on waiting list', '40']])).toEqual({ type: 'stat', value: '40', label: 'Families on waiting list' });
+    expect(blockOf('deck', [['Beds', '12'], ['Tanks', '1']])).toMatchObject({ type: 'table' });
+    expect(blockOf('deck', [['Rain tank', 'Funded']])).toMatchObject({ type: 'table' });
+    expect(blockOf('report', [['Families on waiting list', '40']])).toMatchObject({ type: 'table' });
+  });
+});

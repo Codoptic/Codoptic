@@ -228,14 +228,15 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
   }
 
   if (action === 'create') {
-    const name = typeof input.name === 'string' ? input.name.trim() : '';
+    const titled = forgiveDocument(documentFromCall(input)) as { title?: unknown } | undefined;
+    const name = [input.name, titled?.title].find((v): v is string => typeof v === 'string' && v.trim() !== '')?.trim() ?? '';
     if (!name) return fail('Give the file a name.');
     if (!input.document && !input.recipe) return fail('Send the whole document in `document`: an object with kind, title, theme and pages (or sheets), or a recipe such as letter with its fields.');
     const model = modelFromCall(input);
     if (!model.ok) return fail(`The document needs fixing: ${model.errors.join('; ')}`);
     const earlier = await draftOf(drafts, name);
     const looked = earlier ? await looksSoFar(earlier) : 0;
-    const result = await createDocument(forgiveDocument(model.value), folder, name, undefined, earlier);
+    const result = await createDocument(forgiveDocument(model.value, name), folder, name, undefined, earlier);
     if (!result.ok || !result.path || !result.kind) {
       const extra = result.report ? ` Fix these and try again: ${result.report.findings.map((f) => `${f.where}: ${f.detail}`).join('; ')}` : '';
       return fail(`The file was not made. ${(result.errors ?? []).join('; ')}${extra}`);
