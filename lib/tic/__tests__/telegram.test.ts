@@ -748,6 +748,9 @@ describe('stop and change of direction on Telegram', () => {
     const d = deps({ telegram });
     await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
     await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    // A message from the test before counts as the start of this run when it came within 50 ms of it, and the first message here
+    // is then joined to it instead of noted (seen on Linux, 31 Dec 2026).
+    await new Promise((resolve) => setTimeout(resolve, 60));
     const running = startTurn(TIC, 'mac');
     try {
       stops.push(startTelegram(TIC, d));
