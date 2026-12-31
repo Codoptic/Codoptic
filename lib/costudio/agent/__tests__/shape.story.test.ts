@@ -41,3 +41,7 @@ describe('planShape for the lighthouse story', () => {
     expect(shape.shots.reduce((sum, s) => sum + s.seconds, 0)).toBe(30);
   });
 });
+
+it('a voice alone does not make a film a story, where figures may be made up', () => {
+  for (const ask of ['A narrated film about our quarterly results', 'A film with narration on how our water plant works', 'A company update told by our director']) expect(detectKind(ask), ask).not.toBe('story');
+});

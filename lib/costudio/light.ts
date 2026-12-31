@@ -21,13 +21,13 @@ const TIMES: Array<[TimeOfDay, RegExp]> = [
 
 const SEASONS: Array<[Season, RegExp]> = [
   ['winter', /\bwinters?\b/i],
-  ['spring', /\bsprings?\b/i],
+  ['spring', /\b(?:in|this|last|next|each|every|early|late|of) spring\b|\bspring(?:time| (?:day|morning|evening|garden|rain|flowers?|blossom|sun|light))\b/i],
   ['summer', /\bsummers?\b/i],
   ['autumn', /\b(autumns?|in the fall|fall season)\b/i],
 ];
 
 /** Rooms and places under a roof: their light is lamp or stove light, not the sky. */
-const INDOORS = /\b(room|kitchen|inside|indoors?|stove|hearth|fireplace|cabin|hall|parlou?r|bedroom|counter|lamp|lamplight)\b/i;
+const INDOORS = /\b(room|kitchen|inside|indoors?|stove|hearth|fireplace|cabin|hall|parlou?r|bedroom|counter)\b/i;
 
 const SENTENCE: Record<TimeOfDay, { outdoors: string; indoors: string }> = {
   night: { outdoors: 'It is night, the sky dark and the scene lit only by the moon and a few lamps', indoors: 'It is night outside, dark in the room, the only light warm lamplight and the glow of the stove' },

@@ -46,3 +46,15 @@ describe('filmTimeFrom and lightLine', () => {
     expect(lightLine('a boat in winter', filmTimeFrom(''))).toBe('It is winter');
   });
 });
+
+describe('words that only look like a season or a room', () => {
+  it('does not read a jump or a mattress as spring', () => {
+    expect(seasonIn('The cat springs onto the wall')).toBeNull();
+    expect(seasonIn('A bed with old springs')).toBeNull();
+    expect(seasonIn('The garden in spring')).toBe('spring');
+  });
+
+  it('keeps a lamp on a pier out of doors', () => {
+    expect(lightLine('A single lamp at the end of the pier', { time: 'night', season: null })).toContain('moon');
+  });
+});
