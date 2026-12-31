@@ -18,13 +18,16 @@ export function sentencesOf(text: string): string[] {
   return text.split(/(?<=[.!?])\s+|\n+/).map((part) => part.trim()).filter(Boolean);
 }
 
-/** Failure counts that are certain by themselves: "3 failed", "0 passed, 3 failed", "one test fails", "2 failing tests". */
-const NUMBER_WORDS = 'one|two|three|four|five|six|seven|eight|nine|ten';
-const FAILURE_COUNT = new RegExp(`\\b(?:[1-9]\\d*|${NUMBER_WORDS})\\s+(?:\\w+\\s+)?(?:failed|failing|failures?|fails?)\\b`, 'i');
+/** Failure counts that are certain by themselves: "3 failed, 9 passed", "one test fails", "2 tests still fail". */
+const NUMBER = '(?:[1-9]\\d*|one|two|three|four|five|six|seven|eight|nine|ten)';
+const TESTS_FAIL = new RegExp(`\\b${NUMBER}\\s+(?:unit\\s+)?(?:tests?|specs?|checks?|suites?|test files?)\\s+(?:still\\s+|are\\s+|is\\s+)*(?:fails?|failed|failing)\\b`, 'i');
+const RUN_SUMMARY = /\b[1-9]\d*\s+failed\s*(?:[,.;|)]|$)/i;
+/** Words that put the failure in the past or say it was put right: "the 2 failing tests now pass". The model reads those. */
+const PUT_RIGHT = /\b(?:now|before|earlier|previous(?:ly)?|originally|initially|at first|first run|used to|no longer|fixed|repaired|resolved)\b/i;
 
 /** Whether a finish reason states a failure in a number, which is certain without asking a model. "No failures" is not one. */
 export function countsFailure(reason: string): boolean {
-  return sentencesOf(reason).some((sentence) => FAILURE_COUNT.test(sentence));
+  return sentencesOf(reason).some((sentence) => !PUT_RIGHT.test(sentence) && (TESTS_FAIL.test(sentence) || RUN_SUMMARY.test(sentence)));
 }
 
 /** The sentences of a reason with a fail word in them, which a model is asked about one at a time. */
