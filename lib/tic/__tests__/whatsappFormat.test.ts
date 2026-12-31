@@ -117,3 +117,11 @@ describe('toWhatsApp, nesting and fences', () => {
     expect(out).toContain('after');
   });
 });
+
+describe('a code block that holds three backticks on WhatsApp', () => {
+  it('shows the block whole, with no backtick left to start formatting, and the words after it still read', () => {
+    const out = toWhatsApp('````\nbefore\n```\ninside\n```\nafter\n````\n\nDone `ok` and *bold*');
+    expect(out.split('\n').slice(0, 5)).toEqual(['before', 'ˋˋˋ', 'inside', 'ˋˋˋ', 'after']);
+    expect(out).toContain('Done `ok`');
+  });
+});

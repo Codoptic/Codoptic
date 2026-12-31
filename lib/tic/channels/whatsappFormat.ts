@@ -34,9 +34,9 @@ function blocksText(nodes: RootContent[], source: string | undefined, tight = fa
   return out;
 }
 
-/** A code block is kept as written. One that holds a fence would close early, so its lines go out as plain words instead. */
+/** A code block is kept as written. One that holds a fence would close early, so its backticks show as ˋ and its lines go out as plain words. */
 function codeText(code: string): string {
-  return code.includes('```') ? code.split('\n').map(escapeMarks).join('\n') : `\`\`\`\n${code}\n\`\`\``;
+  return code.includes('```') ? code.replaceAll('`', 'ˋ').split('\n').map(escapeMarks).join('\n') : `\`\`\`\n${code}\n\`\`\``;
 }
 
 function blockText(node: RootContent, source: string | undefined): string {

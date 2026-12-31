@@ -17,8 +17,8 @@ const words = (text: string): string => escapeSlack(escapeMarks(text));
 
 /** Text the person must see exactly as written (a command, a file name), with no Markdown read from it. */
 export function slackLiteral(heading: string, exact: string): string {
-  const fence = exact.includes('```') ? '~~~' : '```';
-  return `*${escapeSlack(heading)}*\n${fence}\n${escapeSlack(exact)}\n${fence}`;
+  // Slack shows only ``` as a code block. A run of three inside it gets a zero-width space, so it cannot close the block early.
+  return `*${escapeSlack(heading)}*\n\`\`\`\n${escapeSlack(exact.replace(/`(?=`)/g, '`\u200B'))}\n\`\`\``;
 }
 
 /** An allow-listed HTML tag (see lib/markdown/html.ts) drawn as Slack markup. Tags with no Slack form keep their words. */
@@ -93,8 +93,8 @@ function codeText(node: Code): string {
   return fenced(node.value);
 }
 
-/** A code block. One that holds a fence would close early in Slack, so its lines go out as plain words instead. */
-const fenced = (code: string) => (code.includes('```') ? code.split('\n').map(words).join('\n') : `\`\`\`\n${escapeSlack(code)}\n\`\`\``);
+/** A code block. One that holds a fence would close early in Slack, and a backtick left in plain words would start formatting, so its backticks show as ˋ. */
+const fenced = (code: string) => (code.includes('```') ? code.replaceAll('`', 'ˋ').split('\n').map(words).join('\n') : `\`\`\`\n${escapeSlack(code)}\n\`\`\``);
 
 /** A block-level allow-listed tag: a details block is its summary in bold, then its body. */
 function htmlBlock(node: HtmlElement, depth: number): string {

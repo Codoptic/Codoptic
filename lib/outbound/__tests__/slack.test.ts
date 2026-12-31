@@ -191,3 +191,22 @@ describe('code and links that hold markup characters', () => {
     expect(slackText('[t](https://e.test/?q=a&amp;lt;b)')).toBe('<https://e.test/?q=a&amp;lt;b|t>');
   });
 });
+
+describe('a code block that holds three backticks', () => {
+  const sample = '````\nbefore\n```\ninside\n```\nafter\n````\n\nDone `ok` and *bold*';
+
+  it('shows the block whole, with no backtick left to start formatting, and the words after it still read', () => {
+    const out = slackText(sample);
+    expect(out.split('\n').slice(0, 5)).toEqual(['before', 'ˋˋˋ', 'inside', 'ˋˋˋ', 'after']);
+    expect(out).toContain('Done `ok`');
+  });
+
+  it('shows a literal block that holds three backticks in a real code block, exactly as written', () => {
+    const out = slackLiteral('Run:', 'echo ```x```');
+    expect(out.split('\n')[0]).toBe('*Run:*');
+    expect(out.split('\n')[1]).toBe('```');
+    expect(out.split('\n').at(-1)).toBe('```');
+    expect(out.match(/```/g)).toHaveLength(2);
+    expect(out).toContain('echo ');
+  });
+});
