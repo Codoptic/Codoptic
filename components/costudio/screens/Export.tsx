@@ -1,32 +1,44 @@
 'use client';
 
-import { Copy, Download, FolderOpen, Check } from 'lucide-react';
+import { Copy, Download, FolderOpen, Check, Square, ImagePlus } from 'lucide-react';
 import { useState } from 'react';
 import { FORMAT_SIZE, type Format, type Job } from '@/lib/costudio/types';
 import { Dialog } from '@/components/ui';
 import { formatLabel } from '../model/format';
+import { assetUrl } from '../api';
 
 export interface ExportProps {
+  filmId: string;
   formats: Format[];
   title: string;
   jobs: Job[];
   ffmpeg: boolean;
   ffmpegCommand: string;
   finder: boolean;
+  /** The shots that have no picture yet, by name. The film cannot be exported until each has one. */
+  missing: Array<{ id: string; name: string }>;
   onClose: () => void;
   onStart: (choice: { formats: Format[]; draft: boolean }) => void;
-  onShowFinder: (asset: string) => void;
-  onSave: (asset: string) => void;
+  onStop: (job: Job) => void;
+  onMakeMissing: () => void;
+  onShowFinder: (job: Job) => void;
+  onSave: (job: Job) => void;
 }
 
-/** Export: choose shapes and a draft or the full film, then see each shape's progress, the check in plain words, and Save or Show in Finder. */
-export function Export({ formats, title, jobs, ffmpeg, ffmpegCommand, finder, onClose, onStart, onShowFinder, onSave }: ExportProps) {
+/** The label of the start button when a picture is missing: which shot, in the person's words. */
+function missingLabel(missing: Array<{ name: string }>): string {
+  if (missing.length === 1) return `${missing[0]!.name} has no picture`;
+  return `${missing.length} shots have no picture`;
+}
+
+/** Export: choose shapes and a draft or the full film, then see each shape's progress, play it, and Save, Show in Finder or Stop. */
+export function Export({ filmId, formats, title, jobs, ffmpeg, ffmpegCommand, finder, missing, onClose, onStart, onStop, onMakeMissing, onShowFinder, onSave }: ExportProps) {
   const [chosen, setChosen] = useState<Format[]>(formats);
   const [draft, setDraft] = useState(true);
   const [copied, setCopied] = useState(false);
   const running = jobs.some((j) => j.state === 'running' || j.state === 'waiting');
   const done = jobs.filter((j) => j.state === 'done');
-  const canStart = ffmpeg && chosen.length > 0 && !running;
+  const canStart = ffmpeg && chosen.length > 0 && !running && missing.length === 0;
 
   const copyCommand = async () => {
     await navigator.clipboard?.writeText(ffmpegCommand).catch(() => {});
@@ -41,7 +53,7 @@ export function Export({ formats, title, jobs, ffmpeg, ffmpegCommand, finder, on
       width={560}
       actions={
         <button type="button" disabled={!canStart} onClick={() => onStart({ formats: formats.filter((f) => chosen.includes(f)), draft })} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-accent px-5 text-sm font-medium text-ink-950 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-          Start export
+          {missing.length > 0 ? missingLabel(missing) : 'Start export'}
         </button>
       }
     >
@@ -55,6 +67,13 @@ export function Export({ formats, title, jobs, ffmpeg, ffmpegCommand, finder, on
                 {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}{copied ? 'Copied' : 'Copy command'}
               </button>
             </div>
+          </div>
+        ) : null}
+
+        {missing.length > 0 ? (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent-warm/50 p-3 text-sm text-ink-200">
+            <p>{missing.map((m) => m.name).join(', ')} {missing.length === 1 ? 'has' : 'have'} no picture yet. The film needs one for every shot.</p>
+            <button type="button" onClick={onMakeMissing} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-ink-600 px-3 text-sm text-ink-100 md:min-h-8"><ImagePlus size={14} aria-hidden />Make the missing pictures</button>
           </div>
         ) : null}
 
@@ -93,18 +112,26 @@ export function Export({ formats, title, jobs, ffmpeg, ffmpegCommand, finder, on
                   <span className={j.state === 'failed' ? 'text-red-300' : 'text-ink-300'}>{j.says}</span>
                 </div>
                 {j.state === 'running' || j.state === 'waiting' ? (
-                  <div className="h-1 rounded bg-ink-800" role="progressbar" aria-label={`${j.format ?? 'Film'} progress`} aria-valuenow={Math.round((j.progress ?? 0) * 100)} aria-valuemin={0} aria-valuemax={100}>
-                    <div className="h-full rounded bg-accent" style={{ width: `${Math.round((j.progress ?? 0.05) * 100)}%` }} />
-                  </div>
+                  <>
+                    <div className="h-1 rounded bg-ink-800" role="progressbar" aria-label={`${j.format ?? 'Film'} progress`} aria-valuenow={Math.round((j.progress ?? 0) * 100)} aria-valuemin={0} aria-valuemax={100}>
+                      <div className="h-full rounded bg-accent" style={{ width: `${Math.round((j.progress ?? 0.05) * 100)}%` }} />
+                    </div>
+                    <div>
+                      <button type="button" aria-label={`Stop ${j.format ?? 'film'} export`} onClick={() => onStop(j)} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-ink-600 px-3 text-sm md:min-h-8"><Square size={12} aria-hidden />Stop</button>
+                    </div>
+                  </>
                 ) : null}
                 {j.state === 'done' && j.result && j.format ? (
                   <p className="text-xs text-ink-400">Checked: {FORMAT_SIZE[j.format].width / (j.draft ? 2 : 1)} × {FORMAT_SIZE[j.format].height / (j.draft ? 2 : 1)} ({j.format}), {j.result.seconds} seconds, with sound.</p>
                 ) : null}
                 {j.state === 'done' && j.result ? (
-                  <div className="flex flex-wrap gap-2">
-                    <button type="button" onClick={() => onSave(j.result!.asset)} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-ink-600 px-3 text-sm md:min-h-8"><Download size={14} aria-hidden />Save</button>
-                    {finder ? <button type="button" onClick={() => onShowFinder(j.result!.asset)} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-ink-600 px-3 text-sm md:min-h-8"><FolderOpen size={14} aria-hidden />Show in Finder</button> : null}
-                  </div>
+                  <>
+                    <video aria-label={`${j.format ? formatLabel(j.format) : 'Film'} finished film`} controls playsInline preload="metadata" src={assetUrl(filmId, j.result.asset)} className="w-full rounded-lg bg-black" />
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={() => onSave(j)} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-ink-600 px-3 text-sm md:min-h-8"><Download size={14} aria-hidden />Save</button>
+                      {finder ? <button type="button" onClick={() => onShowFinder(j)} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-ink-600 px-3 text-sm md:min-h-8"><FolderOpen size={14} aria-hidden />Show in Finder</button> : null}
+                    </div>
+                  </>
                 ) : null}
               </li>
             ))}
