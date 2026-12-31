@@ -89,6 +89,20 @@ export function testsFailedInOutput(output: string): boolean {
   );
 }
 
+/**
+ * Whether a test run's own summary says every test was skipped and none passed or failed (vitest "Tests  3 skipped (3)", jest
+ * "3 skipped, 3 total", pytest "3 skipped in", TAP "# skipped 3" with "# pass 0"). Such a run exits 0 and proves nothing, so it is not a
+ * pass. A run where some tests passed is left alone: a skipped test beside passing ones is normal.
+ */
+export function testsAllSkipped(output: string): boolean {
+  if (!output) return false;
+  const skipped = Array.from(output.matchAll(/\b(\d+) skipped\b/g), (match) => Number(match[1])).reduce((sum, n) => sum + n, 0)
+    + Number(/^\s*# skipped (\d+)\s*$/m.exec(output)?.[1] ?? 0);
+  const passed = Array.from(output.matchAll(/\b(\d+) passed\b/g), (match) => Number(match[1])).reduce((sum, n) => sum + n, 0)
+    + Number(/^\s*# pass (\d+)\s*$/m.exec(output)?.[1] ?? 0);
+  return skipped > 0 && passed === 0 && !testsFailedInOutput(output) && !/\b[1-9]\d* failed\b/.test(output);
+}
+
 const FAILED_NAME_CHARS = 80;
 /** Names shown with a failure; the rest are counted, and the full output is in the artifact. */
 export const FAILED_NAMES_SHOWN = 20;
