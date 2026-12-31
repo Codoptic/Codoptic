@@ -19,8 +19,9 @@ import { stagePack } from '../handoff/stage';
 import { checkAttachments, referencePictures, referenceText, refusals, type Attachment, type Checked } from './attachments';
 import { buildPlan, plannedPositions } from './build';
 import { inventedFacts, samplesLine, type Sample } from './invented';
-import { factRepairPrompt, factsOwed, notHeldLine, unsupportedClaims } from './brief-facts';
+import { factsOwed, notHeldLine, unsupportedClaims } from './brief-facts';
 import { checkClaims, linesToCheck } from './claim-check';
+import { repairLines } from './line-repair';
 import { turnChanges, turnReply } from './reply';
 import type { DesignPlan } from './plan';
 import { measureBoardBoxes, measureFilled } from './measure-filled';
@@ -201,32 +202,39 @@ async function runTurn(designId: string, input: TurnInput, emit: (e: AgentEvent)
       return { reason: 'answered', text: run.text, refusals: notes, message: 'The model did not design anything, so nothing was changed. Try again, or choose another model.' };
     }
   }
+  // Boards of the plan that could not be drawn are asked for once more, by name.
+  if (run.missing.length > 0 && saves.length > 0 && (run.reason === 'answered' || run.reason === 'steps') && !signal?.aborted) {
+    const first = run;
+    const latest = (await readDesign(designId)) ?? original;
+    run = await attempt(latest, `${input.message}\n\nThe design is drawn except for ${first.missing.join(', ')}. Draw ${first.missing.length === 1 ? 'that board' : 'each of those boards'} with fill_board. Change nothing else.`, [], []);
+    const drawn = await readDesign(designId);
+    const missing = first.missing.filter((name) => !drawn?.boards.some((b) => b.name === name));
+    // Words written before a board was drawn ("could not be drawn") are left out, and the reply is written from the design.
+    run = { ...run, reason: run.reason === 'stopped' ? 'stopped' : first.reason, message: first.message, text: missing.length < first.missing.length ? '' : first.text, missing };
+  }
   let claims: string[] = [];
-  // One repair pass when the brief gives facts that no board holds, or a changed board makes a claim it does not back.
+  // The words are put right once: a fact of the brief that no board holds, or a line that claims what the brief does not back.
   // A turn that ran out of steps needs it most: the deck that lost its $2.4m ended that way (31 Dec 2026).
   if ((run.reason === 'answered' || run.reason === 'steps') && saves.length > 0 && !signal?.aborted) {
     const latest = (await readDesign(designId)) ?? original;
     const given = givenWords(input);
     const was = new Map(original.boards.map((b) => [b.id, JSON.stringify(b)]));
     const changed = new Set(latest.boards.filter((b) => was.get(b.id) !== JSON.stringify(b)).map((b) => b.id));
-    const held = factsOwed(original, latest, given, input.message);
+    const missing = factsOwed(original, latest, given, input.message);
     // A scripted turn (tests) has no second model to ask, unless it brings one.
     const judge = claimStream ?? (stream ? undefined : modelStream);
     claims = judge ? await checkClaims(linesToCheck(latest, given, changed), given, judge, signal) : [];
     const unsupported = [...new Set([...claims, ...unsupportedClaims(latest, given, changed)])];
-    if (held.length || unsupported.length) {
-      const first = run;
-      run = await attempt(latest, factRepairPrompt(held, unsupported, given), [], []);
-      // The reply is about the design the person asked for. What the repair says of itself ("removed all claims") is not always so.
-      if (run.reason === 'answered' && first.text) run = { ...run, text: first.text };
-      const redone = await readDesign(designId);
-      // A repair that failed does not undo a turn that worked. Boards the first pass could not draw are missing unless they are
-      // there now; words written before they were drawn ("could not be drawn") are left out, and the reply is written from the design.
-      const missing = first.missing.filter((name) => !redone?.boards.some((b) => b.name === name));
-      run = { ...run, ...(run.reason === 'error' ? { reason: first.reason, text: first.text, message: first.message } : {}), missing };
-      if (missing.length < first.missing.length) run = { ...run, text: '' };
-      // A reworded sentence can still make the claim, so the boards are read once more and what is left is named in the reply.
-      if (redone && claims.length && judge) claims = await checkClaims(linesToCheck(redone, given, changed), given, judge, signal);
+    if (missing.length || unsupported.length) {
+      const ops = await repairLines(latest, { missing, claims: unsupported, given, ...(changed.size ? { boards: changed } : {}) }, modelStream, signal);
+      const saved = ops.length ? await applyChange(designId, { base: latest.revision, by: 'agent', ops, label, merge: historyKey, requestId: `agent-${designId}-${historyKey}-words` }) : undefined;
+      if (saved?.ok) {
+        saves.push(saved);
+        lastSaved = saved;
+        // A reworded sentence can still make the claim, so the boards are read once more and what is left is named in the reply.
+        const redone = await readDesign(designId);
+        if (redone && claims.length && judge) claims = await checkClaims(linesToCheck(redone, given, changed), given, judge, signal);
+      }
     }
   }
   const kept = saves.length > 0;
