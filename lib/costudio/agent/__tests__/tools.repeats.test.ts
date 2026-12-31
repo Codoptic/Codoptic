@@ -40,7 +40,7 @@ describe('plan_film asks again for a repeated line, at most twice, then drops it
     const p = port(SAID);
     const shape = planShape({ request: SAID, kind: 'advert', seconds: 15 });
     const lines = ['Fresh bread every morning.', 'We bake with care.', 'Baked fresh every single morning.'];
-    const make = () => shape.shots.map((s, i) => ({ name: `Shot ${s.index}`, picture: ['the bakery window at dawn', 'a tray of rolls cooling', 'a baker at the oven'][s.index - 1] ?? 'the street', line: s.index === 1 ? lines[0] : s.index === 3 ? lines[2] : lines[1] }));
+    const make = () => shape.shots.map((s) => ({ name: `Shot ${s.index}`, picture: ['the bakery window at dawn', 'a tray of rolls cooling', 'a baker at the oven'][s.index - 1] ?? 'the street', line: s.index === 1 ? lines[0] : s.index === 3 ? lines[2] : lines[1] }));
     const ctx = { shape, rate: 170, request: SAID };
 
     const first = await runFilmTool('plan_film', { title: 'Bakery', shots: make() }, p, ctx);

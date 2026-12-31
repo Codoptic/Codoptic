@@ -5,7 +5,7 @@
 import type { ToolSpec } from '@/lib/agent/providers/types';
 import { apply } from '../ops';
 import type { ChangeOutcome } from '../store';
-import { LIMITS, type Format, type Op, type Project, type Reference } from '../types';
+import { LIMITS, type Format, type Op, type Project } from '../types';
 import { completeCast, type CastKind, type CastRef } from './cast';
 import { pictureWords } from './pictures';
 import { planReply } from './reply';
