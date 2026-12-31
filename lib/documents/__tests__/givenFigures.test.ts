@@ -167,3 +167,20 @@ describe('figures the run was given, or that follow from them: not flagged', () 
     expect(figures(page(text('Raised 2400000 dollars.')), 'We raised £2.4m.')).toEqual([]);
   });
 });
+
+describe('a long file, and today', () => {
+  it('reads a request with thousands of numbers quickly, and still finds an invented one', () => {
+    const rows = Array.from({ length: 6000 }, (_, i) => `${1000 + i * 7},${(i * 13) % 97}%`).join('\n');
+    const started = performance.now();
+    const found = figuresNotGiven({ pages: [{ blocks: [{ type: 'text', text: 'We raised $987,654,321 last year.' }] }] }, `Write it up: 40 families, $7,200.\n${rows}`);
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(found.map((item) => item.figure)).toEqual(['$987,654,321']);
+  });
+
+  it('never calls today’s date invented, but does the wrong year', () => {
+    const now = new Date(2026, 11, 31);
+    const letter = (date: string) => figuresNotGiven({ pages: [{ blocks: [{ type: 'text', text: date }] }] }, 'Write to the council about the garden.', { now });
+    expect(letter('31 December 2026')).toEqual([]);
+    expect(letter('31 December 2025').map((item) => item.figure)).toEqual(['2025']);
+  });
+});

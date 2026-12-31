@@ -82,7 +82,20 @@ interface Given {
   hours: Set<number>;
 }
 
-function givenOf(text: string): Given {
+/**
+ * How many given numbers are paired up to see what can be worked out from them. A run that read a long file holds thousands:
+ * every pair of those takes minutes, and allows nearly any number. The person's words come first, so theirs are kept.
+ */
+const PAIRED = 160;
+const PAIRED_PERCENTAGES = 8;
+
+/** Today, which a letter, an invoice or a report carries without anybody saying so. */
+function addToday(g: Given, now: Date): void {
+  g.dates.add(`d${now.getMonth() + 1}-${now.getDate()}`);
+  g.any.add(now.getFullYear());
+}
+
+function givenOf(text: string, now: Date): Given {
   const g: Given = { any: new Set(), pct: new Set(), derived: new Set(), pctDerived: new Set(), dates: new Set(), times: new Set(), hours: new Set() };
   const clean = text.replace(PHONE, ' ').replace(POSTCODE, ' ');
   const facts = factsIn(clean, { plain: true });
@@ -126,8 +139,8 @@ function givenOf(text: string): Given {
   // GST is 10 per cent in Australia: a document may work it out when the words say GST.
   if (/\bGST\b/i.test(text)) g.pct.add(10);
   // Percentages are worked out from figures and counts the words give as digits, never from numbers in words ("six-slide").
-  const strong = [...strongValues].filter((v) => v > 0 && v < 1e12);
-  const base = [...g.any].filter((v) => v > 0 && v < 1e12);
+  const strong = [...strongValues].filter((v) => v > 0 && v < 1e12).slice(0, PAIRED);
+  const base = [...g.any].filter((v) => v > 0 && v < 1e12).slice(0, PAIRED);
   const sums: number[] = [];
   const products: number[] = [];
   for (let i = 0; i < base.length; i++) {
@@ -141,7 +154,7 @@ function givenOf(text: string): Given {
   }
   const basis = [...base, ...sums, ...products];
   for (const v of basis) g.derived.add(round(v));
-  for (const p of g.pct) {
+  for (const p of [...g.pct].slice(0, PAIRED_PERCENTAGES)) {
     for (const a of basis) {
       g.derived.add(round((a * p) / 100));
       g.derived.add(round(a * (1 + p / 100)));
@@ -156,6 +169,8 @@ function givenOf(text: string): Given {
       g.pctDerived.add(Math.round((a / (a + b)) * 100));
     }
   }
+  // After the pairs, so today's year is not added to anything.
+  addToday(g, now);
   return g;
 }
 
@@ -206,10 +221,10 @@ function listsOf(node: unknown, acc = new Set<number>()): Set<number> {
 }
 
 /** Every figure in a document that `given` does not hold, in document order. `firstPage` numbers a single replaced page. */
-export function figuresNotGiven(document: unknown, given: string, opts: { firstPage?: number } = {}): FigureFinding[] {
+export function figuresNotGiven(document: unknown, given: string, opts: { firstPage?: number; now?: Date } = {}): FigureFinding[] {
   const out: FigureFinding[] = [];
   if (!document || typeof document !== 'object') return out;
-  const g = givenOf(given);
+  const g = givenOf(given, opts.now ?? new Date());
   const seen = new Set<string>();
   const found = (figure: string, scope: Scope, sentence: string) => {
     const where = scope.label ?? scope.where;
