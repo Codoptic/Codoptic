@@ -20,6 +20,8 @@ export interface VoiceClipsOptions {
 }
 
 interface Entry {
+  /** The line and the voice it is said in: a change to either makes a new sound. */
+  key: string;
   text: string;
   status: ClipStatus;
   result: ClipResult | null;
@@ -38,17 +40,22 @@ export class VoiceClips {
     this.concurrency = Math.max(1, opts.concurrency ?? 2);
   }
 
-  /** The shot's line as it reads now. A changed line gets a new sound once it has been still for `quietMs`. */
-  request(shot: string, text: string): void {
+  /**
+   * The shot's line as it reads now, and the voice it is said in (`tag`, such as the name and speed). A changed line or voice gets a new
+   * sound once it has been still for `quietMs`.
+   */
+  request(shot: string, text: string, tag = ''): void {
     const clean = text.trim();
+    const key = `${tag}\n${clean}`;
     let e = this.entries.get(shot);
     if (!e) {
-      e = { text: '', status: 'none', result: null, timer: null };
+      e = { key: '', text: '', status: 'none', result: null, timer: null };
       this.entries.set(shot, e);
     }
-    if (e.text === clean && e.status !== 'none') return;
+    if (e.key === key && e.status !== 'none') return;
     if (e.timer) clearTimeout(e.timer);
     e.timer = null;
+    e.key = key;
     e.text = clean;
     e.result = null;
     if (!clean) {

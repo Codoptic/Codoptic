@@ -79,6 +79,22 @@ describe('voice clips', () => {
     expect(clips.status('a')).toBe('ready');
   });
 
+  it('makes a new sound when the voice or its speed changes, and keeps the one that is there otherwise', async () => {
+    const listen = vi.fn(async (text: string): Promise<ClipResult> => ({ asset: text, seconds: 1 }));
+    const clips = new VoiceClips({ listen, quietMs: 10 });
+    clips.request('s1', 'Same words.', 'Karen|180');
+    await vi.advanceTimersByTimeAsync(20);
+    await flush();
+    clips.request('s1', 'Same words.', 'Karen|180');
+    await vi.advanceTimersByTimeAsync(20);
+    expect(listen).toHaveBeenCalledTimes(1);
+    clips.request('s1', 'Same words.', 'Karen|200');
+    await vi.advanceTimersByTimeAsync(20);
+    await flush();
+    expect(listen).toHaveBeenCalledTimes(2);
+    expect(clips.status('s1')).toBe('ready');
+  });
+
   it('forgets the lines of shots that were removed, and an empty line has no sound', async () => {
     const listen = vi.fn(async (text: string): Promise<ClipResult> => ({ asset: text, seconds: 1 }));
     const clips = new VoiceClips({ listen, quietMs: 10 });
