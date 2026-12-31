@@ -1,12 +1,13 @@
 /**
- * The calls the Costudio screens make. Until the project store, agent and routes exist, every call is answered by the
- * in-memory fake in ./fake/fakeStore.ts, which runs the same rules (ops, revisions, undo) as the server will. Replace the
- * bodies with fetch calls to /api/costudio; the names and shapes here are the contract.
+ * The calls the Costudio screens make to the Costudio routes (app/api/costudio). A network failure comes back as an `offline`
+ * result rather than a throw; a refusal comes back with the reason the server gave. The names and result shapes are the ones the
+ * screens use.
  */
 import type { Format, Job, Op, Project } from '@/lib/costudio/types';
-import * as fake from './fake/fakeStore';
 
 export interface FilmSummary { id: string; title: string; idea: string; rev: number; updatedAt: number; seconds: number; shots: number; poster: string | null; formats: Format[] }
+export interface VersionInfo { id: string; name: string; at: number }
+export interface Environment { ffmpeg: boolean; finder: boolean; ffmpegCommand: string; picture: { ok: true; label: string } | { ok: false; why: string } }
 
 export type ChangeResult =
   | { ok: true; rev: number; project: Project }
@@ -19,40 +20,225 @@ export type FilmEvent =
   | { type: 'job'; job: Job };
 
 export type AgentEvent =
+  | { type: 'film'; id: string }
   | { type: 'text'; delta: string }
   | { type: 'tool'; summary: string; ok: boolean }
   | { type: 'done'; reason: 'done' | 'stopped' }
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string; code?: 'no_model' | 'busy' };
+
+/** The words and the length and shapes the start page sends. Without a film id the turn makes the film. */
+export interface AgentInput { projectId?: string; message: string; seconds?: number; formats?: Format[] }
+
+const BASE = '/api/costudio';
+const json = { 'content-type': 'application/json' } as const;
+
+async function send<T>(path: string, init?: RequestInit): Promise<{ status: number; body: T }> {
+  const res = await fetch(`${BASE}${path}`, { ...init, headers: { ...json, ...init?.headers } });
+  const body = (await res.json().catch(() => ({}))) as T;
+  return { status: res.status, body };
+}
+
+const offline = (detail: string): ChangeResult => ({ ok: false, why: 'offline', detail });
 
 /** Films that are not in the trash, newest first. */
-export const listFilms = (): Promise<{ films: FilmSummary[] }> => fake.listFilms(false);
-export const listTrash = (): Promise<{ films: FilmSummary[] }> => fake.listFilms(true);
-/** Makes a film from one sentence. Planning starts with plan(). */
-export const createFilm = (input: { idea: string; seconds: number; formats: Format[] }): Promise<{ id: string }> => fake.createFilm(input);
-export const trashFilm = (id: string): Promise<{ ok: boolean }> => fake.trashFilm(id);
-export const restoreFilm = (id: string): Promise<{ ok: boolean }> => fake.restoreFilm(id);
+export async function listFilms(): Promise<{ films: FilmSummary[] }> {
+  return (await send<{ films: FilmSummary[] }>('')).body;
+}
+export async function listTrash(): Promise<{ films: FilmSummary[] }> {
+  return (await send<{ films: FilmSummary[] }>('?trash=1')).body;
+}
+export async function trashFilm(id: string): Promise<{ ok: boolean }> {
+  const { status } = await send(`/${id}/trash`, { method: 'POST' });
+  return { ok: status === 200 };
+}
+export async function restoreFilm(id: string): Promise<{ ok: boolean }> {
+  const { status } = await send(`/${id}/restore`, { method: 'POST' });
+  return { ok: status === 200 };
+}
+export async function duplicateFilm(id: string): Promise<{ id: string } | { error: string }> {
+  const { status, body } = await send<{ film?: Project; error?: string }>(`/${id}/duplicate`, { method: 'POST' });
+  return status === 201 && body.film ? { id: body.film.id } : { error: body.error ?? 'The film could not be copied.' };
+}
+
 /** The film, its jobs, and whether it exists. */
-export const readFilm = (id: string): Promise<{ project: Project; jobs: Job[] } | { missing: true }> => fake.readFilm(id);
+export async function readFilm(id: string): Promise<{ project: Project; jobs: Job[] } | { missing: true }> {
+  const { status, body } = await send<{ film?: Project; jobs?: Job[] }>(`/${id}`);
+  if (status === 404 || !body.film) return { missing: true };
+  return { project: body.film, jobs: body.jobs ?? [] };
+}
+
+function changeFrom(status: number, body: { ok?: boolean; why?: string; error?: string; project?: Project }): ChangeResult {
+  if (body.ok && body.project) return { ok: true, rev: body.project.rev, project: body.project };
+  const why = body.why === 'gone' ? 'missing' : body.why === 'busy' ? 'stale' : body.why === 'stale' ? 'stale' : 'invalid';
+  const detail = body.error ?? (status === 404 ? 'This film is gone. It may have been moved to the trash.' : 'The change could not be made.');
+  return body.project ? { ok: false, why, detail, project: body.project } : { ok: false, why, detail };
+}
+
 /** One change. The rev is the one the screen last saw; a change on an older rev is refused with the present film. */
-export const change = (id: string, request: ChangeRequest): Promise<ChangeResult> => fake.change(id, request);
-export const undo = (id: string, requestId: string): Promise<ChangeResult> => fake.step(id, 'undo', requestId);
-export const redo = (id: string, requestId: string): Promise<ChangeResult> => fake.step(id, 'redo', requestId);
-export const history = (id: string): Promise<{ canUndo: boolean; canRedo: boolean }> => fake.history(id);
-/** Plans the shots from the sentence. The shots arrive as change events, one by one. */
-export const plan = (id: string, requestId: string): Promise<{ ok: boolean; detail?: string }> => fake.plan(id, requestId);
-/** Makes a new picture for a shot: a new take, which is chosen and never replaces an older one. */
-export const makePicture = (id: string, shot: string, requestId: string): Promise<{ ok: boolean; detail?: string }> => fake.makePicture(id, shot, requestId);
-/** Keeps a file the person gave (a picture or sound) and returns its asset name. */
-export const uploadAsset = (id: string, file: File): Promise<{ asset: string }> => fake.uploadAsset(id, file);
-/** Exports the chosen formats, as a draft (half size) or the full film. One job per format. */
-export const exportFilm = (id: string, input: { formats: Format[]; draft: boolean; requestId: string }): Promise<{ jobs: Job[] }> => fake.exportFilm(id, input);
-/** What this Mac can do. ffmpeg missing means export cannot run and says the one command to run. */
-export const environment = (): Promise<{ ffmpeg: boolean; finder: boolean; ffmpegCommand: string }> => fake.environment();
-/** Asks the agent. Its words and changes arrive as events; a change it makes comes as a change event with its own request id. */
-export const agent = (id: string, message: string, requestId: string, onEvent: (e: AgentEvent) => void, signal?: AbortSignal): Promise<void> => fake.agent(id, message, requestId, onEvent, signal);
-/** Says a line in the chosen voice, on this Mac. Returns false when speech is not there. */
-export const listenVoice = (text: string): Promise<{ ok: boolean; detail?: string }> => fake.listenVoice(text);
+export async function change(id: string, request: ChangeRequest): Promise<ChangeResult> {
+  try {
+    const { status, body } = await send<{ ok?: boolean; why?: string; error?: string; project?: Project }>(`/${id}`, {
+      method: 'POST',
+      body: JSON.stringify({ rev: request.rev, requestId: request.requestId, ops: request.ops }),
+    });
+    return changeFrom(status, body);
+  } catch (err) {
+    return offline(err instanceof Error ? err.message : 'The change could not reach this Mac.');
+  }
+}
+
+async function step(id: string, kind: 'undo' | 'redo', requestId: string): Promise<ChangeResult> {
+  try {
+    const { status, body } = await send<{ ok?: boolean; why?: string; error?: string; project?: Project }>(`/${id}/${kind}`, { method: 'POST', body: JSON.stringify({ requestId }) });
+    return changeFrom(status, body);
+  } catch (err) {
+    return offline(err instanceof Error ? err.message : 'The change could not reach this Mac.');
+  }
+}
+export const undo = (id: string, requestId: string): Promise<ChangeResult> => step(id, 'undo', requestId);
+export const redo = (id: string, requestId: string): Promise<ChangeResult> => step(id, 'redo', requestId);
+
+export async function history(id: string): Promise<{ canUndo: boolean; canRedo: boolean }> {
+  const { body } = await send<{ canUndo: boolean; canRedo: boolean }>(`/${id}/history`);
+  return { canUndo: !!body.canUndo, canRedo: !!body.canRedo };
+}
+
+export async function listVersions(id: string): Promise<VersionInfo[]> {
+  return (await send<{ versions: VersionInfo[] }>(`/${id}/versions`)).body.versions ?? [];
+}
+export async function createVersion(id: string, name: string): Promise<{ ok: boolean; version?: VersionInfo }> {
+  const { status, body } = await send<{ version?: VersionInfo }>(`/${id}/versions`, { method: 'POST', body: JSON.stringify({ name }) });
+  return status === 201 && body.version ? { ok: true, version: body.version } : { ok: false };
+}
+export async function restoreVersion(id: string, versionId: string): Promise<ChangeResult> {
+  try {
+    const { status, body } = await send<{ ok?: boolean; why?: string; error?: string; project?: Project }>(`/${id}/versions/${versionId}/restore`, { method: 'POST' });
+    return changeFrom(status, body);
+  } catch (err) {
+    return offline(err instanceof Error ? err.message : 'The version could not be restored.');
+  }
+}
+
+/** Makes a still of one shot as a job. The picture arrives as a change event. */
+export async function makePicture(id: string, shot: string, _requestId: string): Promise<{ ok: boolean; detail?: string }> {
+  const { status, body } = await send<{ error?: string }>(`/${id}/jobs`, { method: 'POST', body: JSON.stringify({ kind: 'still', shot }) });
+  return status === 202 ? { ok: true } : { ok: false, detail: body.error ?? 'The picture could not be made.' };
+}
+
+/** Keeps a file the person gave (a picture, a sound or a clip) as one of the film's files, and returns its hash. */
+export async function uploadAsset(id: string, file: File): Promise<{ asset: string }> {
+  const kind = file.type.startsWith('audio/') ? 'sound' : file.type.startsWith('video/') ? 'clip' : 'picture';
+  const res = await fetch(`${BASE}/${id}/assets?kind=${kind}`, { method: 'POST', headers: { 'content-type': file.type || 'application/octet-stream' }, body: file });
+  const body = (await res.json().catch(() => ({}))) as { asset?: { hash: string }; error?: string };
+  if (!res.ok || !body.asset) throw new Error(body.error ?? 'The file could not be kept.');
+  return { asset: body.asset.hash };
+}
+
+/** Exports the chosen shapes, as a draft (half size) or the full film. One job per shape. */
+export async function exportFilm(id: string, input: { formats: Format[]; draft: boolean; requestId: string }): Promise<{ jobs: Job[]; error?: string }> {
+  const jobs: Job[] = [];
+  let error: string | undefined;
+  for (const format of input.formats) {
+    const { status, body } = await send<{ job?: Job; error?: string }>(`/${id}/jobs`, { method: 'POST', body: JSON.stringify({ kind: 'film', format, draft: input.draft }) });
+    if (status === 202 && body.job) jobs.push(body.job);
+    else error = body.error ?? 'The film could not be exported.';
+  }
+  return error ? { jobs, error } : { jobs };
+}
+
+/** Stops one job of the film. */
+export async function stopJob(id: string, jobId: string): Promise<{ ok: boolean }> {
+  const { status } = await send(`/${id}/jobs`, { method: 'POST', body: JSON.stringify({ stop: jobId }) });
+  return { ok: status === 200 };
+}
+
+/** Shows one of the film's files in Finder. Only on the Mac itself. */
+export async function revealFile(id: string, hash: string): Promise<{ ok: boolean; error?: string }> {
+  const { status, body } = await send<{ error?: string }>(`/${id}/reveal`, { method: 'POST', body: JSON.stringify({ hash }) });
+  return status === 200 ? { ok: true } : { ok: false, error: body.error ?? 'Finder could not show it.' };
+}
+
+/** What this Mac can do for films: ffmpeg, a picture maker, Finder. */
+export async function environment(): Promise<Environment> {
+  return (await send<Environment>('/environment')).body;
+}
+
+/**
+ * Asks the agent. With no projectId the turn makes the film from the sentence first, and its id comes as a `film` event. Each line
+ * of the stream is one event; the request stops when the signal is aborted, and the server stops the model call too.
+ */
+export async function agent(input: AgentInput, onEvent: (e: AgentEvent) => void, signal?: AbortSignal): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}/agent`, { method: 'POST', headers: json, body: JSON.stringify(input), signal });
+  } catch (err) {
+    if (signal?.aborted) return onEvent({ type: 'done', reason: 'stopped' });
+    return onEvent({ type: 'error', message: err instanceof Error ? err.message : 'The agent could not start.' });
+  }
+  if (!res.body) return onEvent({ type: 'error', message: `The agent could not start (${res.status}).` });
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = '';
+  let finished = false;
+  const handle = (line: string) => {
+    if (!line.trim()) return;
+    const raw = JSON.parse(line) as { type: string; [k: string]: unknown };
+    if (raw.type === 'film') return onEvent({ type: 'film', id: String(raw.id) });
+    if (raw.type === 'text') return onEvent({ type: 'text', delta: String(raw.delta ?? '') });
+    if (raw.type === 'tool') return onEvent({ type: 'tool', summary: String(raw.summary ?? ''), ok: raw.ok !== false });
+    if (raw.type === 'error') {
+      finished = true;
+      return onEvent({ type: 'error', message: String(raw.message ?? 'The agent stopped.'), ...(raw.code === 'no_model' || raw.code === 'busy' ? { code: raw.code } : {}) });
+    }
+    if (raw.type === 'done') {
+      finished = true;
+      if (raw.reason === 'error') return onEvent({ type: 'error', message: String(raw.message ?? 'The agent stopped.') });
+      return onEvent({ type: 'done', reason: raw.reason === 'stopped' ? 'stopped' : 'done' });
+    }
+  };
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const parts = (pending + decoder.decode(value, { stream: true })).split('\n');
+      pending = parts.pop() ?? '';
+      for (const line of parts) handle(line);
+    }
+    handle(pending);
+  } catch (err) {
+    if (signal?.aborted) return onEvent({ type: 'done', reason: 'stopped' });
+    return onEvent({ type: 'error', message: err instanceof Error ? err.message : 'The agent stopped.' });
+  }
+  if (!finished) onEvent({ type: 'done', reason: signal?.aborted ? 'stopped' : 'done' });
+}
+
+/** Says one line in the film's voice, kept as a file of the film. The page plays it from the asset address. */
+export async function listenVoice(id: string, text: string): Promise<{ ok: boolean; asset?: string; detail?: string }> {
+  const { status, body } = await send<{ asset?: string; error?: string }>(`/${id}/listen`, { method: 'POST', body: JSON.stringify({ text }) });
+  return status === 201 && body.asset ? { ok: true, asset: body.asset } : { ok: false, detail: body.error ?? 'The line could not be spoken.' };
+}
+
 /** Changes and jobs of one film from any window. Returns the function that stops listening. */
-export const subscribe = (id: string, onEvent: (e: FilmEvent) => void): (() => void) => fake.subscribe(id, onEvent);
-/** Where an asset can be shown from. */
-export const assetUrl = (asset: string): string => fake.assetUrl(asset);
+export function subscribe(id: string, onEvent: (e: FilmEvent) => void): () => void {
+  if (typeof EventSource === 'undefined') return () => undefined;
+  const source = new EventSource(`${BASE}/${id}/events`);
+  source.addEventListener('change', (ev) => {
+    const data = JSON.parse((ev as MessageEvent).data) as { rev: number; requestId: string };
+    onEvent({ type: 'change', rev: data.rev, requestId: data.requestId });
+  });
+  source.addEventListener('job', (ev) => {
+    onEvent({ type: 'job', job: JSON.parse((ev as MessageEvent).data) as Job });
+  });
+  return () => source.close();
+}
+
+/** The real spoken length of each line that has been spoken on this Mac. A line not yet spoken has no entry. */
+export async function timings(id: string): Promise<{ spoken: Record<string, { seconds: number; words: { text: string; start: number; end: number }[] }> }> {
+  const { status, body } = await send<{ spoken?: Record<string, { seconds: number; words: { text: string; start: number; end: number }[] }> }>(`/${id}/timing`);
+  return status === 200 && body.spoken ? { spoken: body.spoken } : { spoken: {} };
+}
+
+/** Where a file of the film can be shown from. */
+export function assetUrl(id: string, asset: string): string {
+  return `${BASE}/${id}/assets/${asset}`;
+}

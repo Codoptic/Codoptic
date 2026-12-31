@@ -5,9 +5,9 @@ import { useRouter } from 'next/navigation';
 import { Clapperboard, Plus, Send, Trash2, RotateCcw } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { FORMATS, type Format } from '@/lib/costudio/types';
-import { createFilm, listFilms, listTrash, plan, restoreFilm, trashFilm, assetUrl, type FilmSummary } from '../api';
+import { listFilms, listTrash, restoreFilm, trashFilm, assetUrl, type FilmSummary } from '../api';
+import { runTurn } from '../client/turns';
 import { DEFAULT_LENGTH, LENGTH_PRESETS, formatLabel, parseSeconds } from '../model/format';
-import { markServerWork } from '../client/ownRequests';
 
 /** Starts a film in the words people use. Each one fills the sentence box and can be changed before Make film. */
 const EXAMPLES = ['A product in 30 seconds, for people who work from home', 'A story about a first day at a new school', 'How to make coffee at home, in 60 seconds', 'A promise to a town, told by its baker'];
@@ -23,6 +23,7 @@ export function StartPage() {
   const [trash, setTrash] = useState<FilmSummary[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [needsModel, setNeedsModel] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const ideaId = useId();
   const typedId = useId();
@@ -36,19 +37,21 @@ export function StartPage() {
     void listFilms().then((r) => setFilms(r.films)).catch(() => setFilms([]));
   }, []);
 
-  const makeFilm = async () => {
+  /** The agent makes the film from the sentence. The page opens as soon as the film exists, and its shots arrive there as they are planned. */
+  const makeFilm = () => {
     if (!seconds.ok) return;
     setBusy(true);
     setError(null);
-    try {
-      const made = await createFilm({ idea: idea.trim(), seconds: seconds.seconds, formats: FORMATS.filter((f) => shapes.includes(f)) });
-      markServerWork(`plan-${made.id}`);
-      await plan(made.id, `plan-${made.id}`);
-      router.push(`/costudio/${made.id}`);
-    } catch {
-      setError('Could not start the film. Check that Codoptic is running on this Mac, then try again.');
-      setBusy(false);
-    }
+    setNeedsModel(false);
+    void runTurn({ message: idea.trim(), seconds: seconds.seconds, formats: FORMATS.filter((f) => shapes.includes(f)) }, (e) => {
+      if (e.type === 'film') router.push(`/costudio/${e.id}`);
+      if (e.type === 'error') {
+        setError(e.message);
+        setNeedsModel(e.code === 'no_model');
+        setBusy(false);
+      }
+      if (e.type === 'done') setBusy(false);
+    }).finally(() => setBusy(false));
   };
 
   const openTrash = async () => {
@@ -139,12 +142,17 @@ export function StartPage() {
         </div>
 
         <div className="flex justify-end">
-          <button type="button" onClick={() => void makeFilm()} disabled={!canMake} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-accent px-5 text-sm font-medium text-ink-950 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+          <button type="button" onClick={() => makeFilm()} disabled={!canMake} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-accent px-5 text-sm font-medium text-ink-950 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
             <Send size={16} strokeWidth={1.8} aria-hidden />
             {busy ? 'Starting…' : 'Make film'}
           </button>
         </div>
-        {error ? <p role="alert" className="text-sm text-red-300">{error}</p> : null}
+        {error ? (
+          <p role="alert" className="text-sm text-red-300">
+            {error}
+            {needsModel ? <> <Link href="/settings#models" className="text-accent underline-offset-2 hover:underline">Open Settings</Link></> : null}
+          </p>
+        ) : null}
       </section>
 
       {message ? <p role="status" className="text-sm text-ink-300">{message}</p> : null}
@@ -179,7 +187,7 @@ export function StartPage() {
               <li key={f.id}>
                 <Link href={`/costudio/${f.id}`} className="group grid overflow-hidden rounded-xl border border-ink-700 bg-ink-950 hover:border-ink-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
                   <span className="grid aspect-video place-items-center overflow-hidden bg-ink-900">
-                    {f.poster ? <img src={assetUrl(f.poster)} alt="" loading="lazy" className="h-full w-full object-cover" /> : <Clapperboard size={28} strokeWidth={1.4} className="text-ink-600" aria-hidden />}
+                    {f.poster ? <img src={assetUrl(f.id, f.poster)} alt="" loading="lazy" className="h-full w-full object-cover" /> : <Clapperboard size={28} strokeWidth={1.4} className="text-ink-600" aria-hidden />}
                   </span>
                   <span className="grid gap-0.5 p-3">
                     <span className="truncate text-sm font-medium text-ink-100">{f.title}</span>

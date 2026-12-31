@@ -15,7 +15,8 @@ const api = vi.hoisted(() => ({
   listenVoice: vi.fn(async () => ({ ok: true })),
   uploadAsset: vi.fn(async () => ({ asset: 'data:x' })),
   agent: vi.fn(async () => {}),
-  assetUrl: (a: string) => a,
+  assetUrl: (_id: string, a: string) => a,
+  timings: vi.fn(async () => ({ spoken: {} })),
 }));
 vi.mock('../api', () => api);
 vi.mock('next/navigation', () => ({ usePathname: () => '/costudio/f1', useRouter: () => ({ push: vi.fn() }) }));

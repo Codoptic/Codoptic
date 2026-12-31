@@ -3,10 +3,11 @@
 import { Play, Trash2, Plus, Upload } from 'lucide-react';
 import { useId, useState } from 'react';
 import type { Op, Project, Reference } from '@/lib/costudio/types';
-import { listenVoice } from '../api';
+import { assetUrl, listenVoice } from '../api';
 import { CommitText } from './Commit';
 
 export interface FilmSettingsProps {
+  filmId: string;
   project: Project;
   onAct: (ops: Op[], label?: string) => void;
   onUpload: (file: File) => Promise<string>;
@@ -21,13 +22,20 @@ const CHECK = 'inline-flex min-h-11 items-center gap-2 text-sm text-ink-100 md:m
 const FIELD = 'h-11 w-full min-w-0 rounded-lg border border-ink-700 bg-ink-950 px-3 text-sm text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:h-9';
 
 /** The film's settings: the look, the people and products, the voice, the music, the captions, and the colours and font. */
-export function FilmSettings({ project, onAct, onUpload }: FilmSettingsProps) {
+export function FilmSettings({ filmId, project, onAct, onUpload }: FilmSettingsProps) {
   const [name, setName] = useState('');
   const [kind, setKind] = useState<Reference['kind']>('person');
   const [look, setLook] = useState('');
   const [refAsset, setRefAsset] = useState<string | null>(null);
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
   const uid = useId();
+  /** Says a line in the chosen voice: the film's own voice file, played here, so a phone hears it too. */
+  const listen = async () => {
+    const said = await listenVoice(filmId, 'This is how your film will sound.');
+    if (!said.ok || !said.asset) return setVoiceNote(said.detail ?? 'The line could not be spoken.');
+    setVoiceNote(null);
+    await new Audio(assetUrl(filmId, said.asset)).play().catch(() => setVoiceNote('The line was made, but this window would not play it.'));
+  };
 
   const addReference = () => {
     if (!name.trim()) return;
@@ -82,7 +90,7 @@ export function FilmSettings({ project, onAct, onUpload }: FilmSettingsProps) {
           <select aria-label="Voice name" value={project.voice.name} onChange={(e) => onAct([{ op: 'set', fields: { voice: { ...project.voice, name: e.target.value } } }], 'Voice')} className={`${FIELD} md:w-48`}>
             {VOICES.map((v) => <option key={v} value={v}>{v}</option>)}
           </select>
-          <button type="button" onClick={async () => setVoiceNote((await listenVoice('This is how your film will sound.')).detail ?? null)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-ink-600 px-3 text-sm text-ink-100 md:min-h-8"><Play size={14} aria-hidden />Listen</button>
+          <button type="button" onClick={() => void listen()} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-ink-600 px-3 text-sm text-ink-100 md:min-h-8"><Play size={14} aria-hidden />Listen</button>
         </div>
         <label className="grid gap-1 text-xs text-ink-300"><span>Speed: {project.voice.rate} words a minute</span>
           <input type="range" min={120} max={220} step={5} value={project.voice.rate} onChange={(e) => onAct([{ op: 'set', fields: { voice: { ...project.voice, rate: Number(e.target.value) } } }], 'Voice speed')} className="h-11 accent-accent md:h-6" />

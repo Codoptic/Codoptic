@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { FORMAT_SIZE, type Format, type Project } from '@/lib/costudio/types';
 import { IconButton } from '@/components/ui/Button';
 import { assetUrl } from '../api';
-import { placeShots } from '../model/timing';
+import type { Plan } from '@/lib/costudio/timeline';
 import { formatLabel, safeArea } from '../model/format';
 import { motionNote } from '../model/motion';
 import { shortcutFor } from '../model/shortcuts';
@@ -15,6 +15,8 @@ import { placeTitle } from './titleBox';
 
 export interface PlayerProps {
   project: Project;
+  /** The film's plan (lib/costudio/timeline.ts): where each shot sits, the same as the exported film. */
+  plan: Plan;
   format: Format;
   onFormat: (f: Format) => void;
   /** The shot the player is on. The storyboard selects the same shot. */
@@ -34,8 +36,8 @@ function seconds(t: number): string {
  * The draft film, drawn in the browser from the stills, camera moves, titles, captions and sound, so Play works before any file
  * is made. Two picture layers, one clock: the frame is worked out from the time, and a cut or a crossfade switches layers.
  */
-export function Player({ project, format, onFormat, selectedIndex, onSelectIndex, onTime, phone }: PlayerProps) {
-  const placed = useMemo(() => placeShots(project.shots, project.voice.rate), [project.shots, project.voice.rate]);
+export function Player({ project, plan, format, onFormat, selectedIndex, onSelectIndex, onTime, phone }: PlayerProps) {
+  const placed = plan.placed;
   const total = filmSeconds(placed);
   const placedRef = useRef(placed);
   const [playing, setPlaying] = useState(false);
@@ -73,7 +75,7 @@ export function Player({ project, format, onFormat, selectedIndex, onSelectIndex
       const outgoing = layers.current[front.current];
       const url = shot.still ? shot.takes.find((k) => k.id === shot.still)?.asset : undefined;
       if (incoming) {
-        incoming.style.backgroundImage = url ? `url("${assetUrl(url)}")` : 'none';
+        incoming.style.backgroundImage = url ? `url("${assetUrl(project.id, url)}")` : 'none';
         incoming.style.opacity = p.overlap > 0 ? '0' : '1';
         incoming.style.zIndex = '2';
       }
@@ -112,8 +114,8 @@ export function Player({ project, format, onFormat, selectedIndex, onSelectIndex
       return;
     }
     if (project.music.asset) {
-      if (!audio.current) audio.current = new Audio(assetUrl(project.music.asset));
-      audio.current.src = assetUrl(project.music.asset);
+      if (!audio.current) audio.current = new Audio(assetUrl(project.id, project.music.asset!));
+      audio.current.src = assetUrl(project.id, project.music.asset!);
       audio.current.volume = Math.min(1, Math.max(0, project.music.level * 0.5));
       void audio.current.play().catch(() => {});
     }

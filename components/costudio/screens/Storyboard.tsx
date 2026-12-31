@@ -6,6 +6,7 @@ import type { Job, Shot } from '@/lib/costudio/types';
 import { ShotCard } from './ShotCard';
 
 export interface StoryboardProps {
+  filmId: string;
   shots: Shot[];
   jobs: Job[];
   selectedId: string | null;
@@ -39,6 +40,7 @@ export function Storyboard(props: StoryboardProps) {
       {shots.map((shot, i) => (
         <li key={shot.id} className={phone ? 'w-[78%] shrink-0 snap-center' : ''}>
           <ShotCard
+            filmId={props.filmId}
             shot={shot}
             number={i + 1}
             total={shots.length}

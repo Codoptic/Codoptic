@@ -18,7 +18,7 @@ beforeEach(() => {
 afterEach(() => box.remove());
 
 const props = (shots: Shot[], jobs: Job[] = []) => ({
-  shots, jobs, selectedId: null, onSelect: vi.fn(), onMove: vi.fn(), onMakePicture: vi.fn(), onRemove: vi.fn(), onDuplicate: vi.fn(), onAdd: vi.fn(), phone: false,
+  filmId: 'abcdef0123456789', shots, jobs, selectedId: null, onSelect: vi.fn(), onMove: vi.fn(), onMakePicture: vi.fn(), onRemove: vi.fn(), onDuplicate: vi.fn(), onAdd: vi.fn(), phone: false,
 });
 
 it('lists the shots in order with their numbers', async () => {

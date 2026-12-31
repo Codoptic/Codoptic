@@ -24,7 +24,7 @@ afterEach(() => box.remove());
 
 it('shows the look, the people and products, the voice, the music, the captions and the colours', async () => {
   const root = createRoot(box);
-  await act(async () => root.render(<FilmSettings project={project} onAct={vi.fn()} onUpload={vi.fn()} />));
+  await act(async () => root.render(<FilmSettings filmId="abcdef0123456789" project={project} onAct={vi.fn()} onUpload={vi.fn()} />));
   for (const name of ['Look', 'People and products', 'Voice', 'Music', 'Captions', 'Colours and font']) {
     expect(box.querySelector(`[aria-label="${name}"]`)).not.toBeNull();
   }
@@ -34,7 +34,7 @@ it('shows the look, the people and products, the voice, the music, the captions 
 
 it('listens to the voice from its own button', async () => {
   const root = createRoot(box);
-  await act(async () => root.render(<FilmSettings project={project} onAct={vi.fn()} onUpload={vi.fn()} />));
+  await act(async () => root.render(<FilmSettings filmId="abcdef0123456789" project={project} onAct={vi.fn()} onUpload={vi.fn()} />));
   await act(async () => [...box.querySelectorAll('button')].find((b) => b.textContent?.includes('Listen'))!.click());
   expect(api.listenVoice).toHaveBeenCalled();
   root.unmount();
@@ -43,7 +43,7 @@ it('listens to the voice from its own button', async () => {
 it('changes the captions with one change to the film', async () => {
   const onAct = vi.fn();
   const root = createRoot(box);
-  await act(async () => root.render(<FilmSettings project={project} onAct={onAct} onUpload={vi.fn()} />));
+  await act(async () => root.render(<FilmSettings filmId="abcdef0123456789" project={project} onAct={onAct} onUpload={vi.fn()} />));
   await act(async () => box.querySelector<HTMLInputElement>('input[name="captions-on"]')!.click());
   expect(onAct).toHaveBeenCalledWith([{ op: 'set', fields: { captions: { on: true, style: 'plain' } } }], 'Captions');
   root.unmount();

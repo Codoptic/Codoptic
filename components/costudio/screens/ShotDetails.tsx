@@ -4,14 +4,16 @@ import { ImagePlus, RefreshCw } from 'lucide-react';
 import { useId, useRef } from 'react';
 import { CUTS, MOVES, TITLE_PLACES, type Cut, type Job, type Move, type Shot, type ShotFields, type Take } from '@/lib/costudio/types';
 import { assetUrl } from '../api';
-import { lengthNote } from '../model/timing';
+import type { Plan } from '@/lib/costudio/timeline';
 import { chosenStill, pictureState } from '../model/shotState';
 import { CommitText } from './Commit';
 
 export interface ShotDetailsProps {
+  filmId: string;
   shot: Shot;
   number: number;
-  wordsPerMinute: number;
+  /** The film's plan: the real or estimated length of this shot's line. */
+  plan: Plan;
   jobs: Job[];
   onSet: (fields: ShotFields) => void;
   onMakePicture: () => void;
@@ -40,9 +42,9 @@ const LABEL = 'text-xs font-medium uppercase tracking-wide text-ink-400';
 
 /** One shot's details: its picture and its words, the spoken line against its length, the title, the camera, the cut, and its takes. */
 export function ShotDetails(props: ShotDetailsProps) {
-  const { shot, number, wordsPerMinute, jobs, onSet } = props;
+  const { shot, number, plan, jobs, onSet } = props;
   const picture = pictureState(shot, jobs);
-  const note = lengthNote(shot, wordsPerMinute);
+  const note = lengthNote(shot, plan);
   const chosen = chosenStill(shot);
   const picker = useRef<HTMLInputElement>(null);
   const moveName = useId();
@@ -87,7 +89,7 @@ export function ShotDetails(props: ShotDetailsProps) {
                 aria-label={`Take made ${new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} by ${t.by}`}
                 onClick={() => props.onUseTake(t.id, 'still')}
                 className={`relative h-16 w-28 shrink-0 overflow-hidden rounded-md border bg-ink-900 bg-cover bg-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${on ? 'border-accent ring-2 ring-accent/40' : 'border-ink-700 hover:border-ink-500'}`}
-                style={{ backgroundImage: `url("${assetUrl(t.asset)}")` }}
+                style={{ backgroundImage: `url("${assetUrl(props.filmId, t.asset)}")` }}
               >
                 {on ? <span className="absolute bottom-0.5 right-0.5 rounded bg-accent px-1 text-[10px] font-semibold text-ink-950">In film</span> : null}
               </button>
@@ -152,4 +154,15 @@ export function ShotDetails(props: ShotDetailsProps) {
       </section>
     </div>
   );
+}
+
+/** The note under a line that is longer than its shot, or null when the shot is long enough for its line. */
+export function lengthNote(shot: Shot, plan: Plan): string | null {
+  const placed = plan.placed.find((p) => p.shot === shot.id);
+  const last = placed?.words[placed.words.length - 1];
+  if (!placed || !last) return null;
+  // The line's own length, from its first word to its last: the shot's length is not the line's.
+  const spoken = last.end - placed.start;
+  if (spoken <= shot.seconds) return null;
+  return `${spoken.toFixed(1)} of ${shot.seconds} s: the shot will be longer`;
 }
