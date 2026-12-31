@@ -39,4 +39,18 @@ describe('CardPicture', () => {
     expect(host.querySelector('img')).toBeNull();
     expect(host.querySelector('[role="img"][aria-label="Pitch: no picture yet"]')).not.toBeNull();
   });
+
+  it('shows a picture that had already arrived before the page came alive', () => {
+    const complete = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'complete');
+    const width = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'naturalWidth');
+    Object.defineProperty(HTMLImageElement.prototype, 'complete', { configurable: true, get: () => true });
+    Object.defineProperty(HTMLImageElement.prototype, 'naturalWidth', { configurable: true, get: () => 1280 });
+    try {
+      show(1);
+      expect(host.querySelector('[data-picture="ready"]')).not.toBeNull();
+    } finally {
+      if (complete) Object.defineProperty(HTMLImageElement.prototype, 'complete', complete);
+      if (width) Object.defineProperty(HTMLImageElement.prototype, 'naturalWidth', width);
+    }
+  });
 });

@@ -16,6 +16,10 @@ export function CardPicture({ src, boards, title }: { src: string; boards: numbe
           src={src}
           alt=""
           loading="lazy"
+          // A picture that arrived before the page came alive never says "loaded" again: three example cards stayed blank (31 Dec 2026).
+          ref={(el) => {
+            if (el?.complete && state === 'loading') setState(el.naturalWidth > 0 ? 'ready' : 'failed');
+          }}
           onLoad={() => setState('ready')}
           onError={() => setState('failed')}
           className={`h-full w-full object-cover object-top transition-opacity ${state === 'ready' ? 'opacity-100' : 'opacity-0'}`}

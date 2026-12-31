@@ -38,10 +38,6 @@ export function CodesignHome() {
     void load();
   }, [load]);
 
-  useEffect(() => {
-    document.title = 'Codesign · Codoptic';
-  }, []);
-
   const blank = async (sizeId: string) => {
     setBlankError(null);
     const made = await createBlank(sizeId);
