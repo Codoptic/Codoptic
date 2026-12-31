@@ -133,7 +133,10 @@ export function checkVerdict(state: IndependentState | null, agreed: number, aut
   switch (result.status) {
     case 'failed': return { kind: 'faults' };
     // The tester already refuses to pass when too little could be checked. What is left open is named: a run says it, a goal has it shown.
-    case 'passed': return result.open.length ? { kind: 'held', open: result.points.filter((point) => result.open.includes(point.id)).map((point) => point.requirement) } : { kind: 'held' };
+    case 'passed': {
+      const open = [...result.points.filter((point) => result.open.includes(point.id)).map((point) => point.requirement), ...(result.unread ? [unreadWords(result.unread)] : [])];
+      return open.length ? { kind: 'held', open } : { kind: 'held' };
+    }
     case 'no_runner': return { kind: 'not_checkable', reason: note || 'this project has no test runner the check can use' };
     case 'nothing_to_check':
       return agreed ? { kind: 'unsettled', reason: 'the check found nothing to call, though the request has agreed points' } : { kind: 'not_checkable', reason: note || 'the request asks for nothing that calling the code shows' };
@@ -144,11 +147,13 @@ export function checkVerdict(state: IndependentState | null, agreed: number, aut
   }
 }
 
+const unreadWords = (parts: number) => `${parts} part${parts === 1 ? '' : 's'} of the document it follows ${parts === 1 ? 'was' : 'were'} not read in time`;
+
 export function independentSummary(result: IndependentResult): string {
   if (result.status === 'nothing_to_check') return 'Nothing in the request could be checked by calling the code';
   if (result.status === 'no_runner') return 'Nothing here can run the independent check: no test runner';
   if (result.status === 'unavailable') return result.points.length ? `Independent check: too little could be checked (${result.held.length} of ${result.points.length})` : 'The independent check could not run';
-  const open = result.open.length ? `, ${result.open.length} not settled` : '';
+  const open = `${result.open.length ? `, ${result.open.length} not settled` : ''}${result.unread ? `, ${unreadWords(result.unread)}` : ''}`;
   return result.faults.length ? `Independent check: ${result.faults.length} of ${result.points.length} points are wrong${open}` : `Independent check: ${result.held.length} of ${result.points.length} points hold${open}`;
 }
 

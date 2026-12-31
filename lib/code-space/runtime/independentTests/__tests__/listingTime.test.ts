@@ -3,7 +3,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chatTurnWithTools, type AssistantTurn, type ChatMessage, type ToolSpec } from '@/lib/agent/providers';
-import { independentRound } from '../round';
+import { checkVerdict, independentRound, independentSummary } from '../round';
 import { testIndependently } from '../tester';
 
 // The listing of what a request demands: what runs side by side, how long it may take, and what the check reports about its time.
@@ -167,12 +167,41 @@ describe('the listing has a time limit', () => {
     expect(result.cut).toBeUndefined();
   }, 60_000);
 
-  it('keeps the points it has when a document part hangs, and is not passed for the missing ones', async () => {
+  it('counts a document part that hangs as one point left open: one held against one unread does not pass, and it is named', async () => {
     scripted();
     plan = (kind) => (kind === 'part' ? 'hang' : 0);
     const result = await drive(testIndependently(input()), 600_000);
-    expect(result).toMatchObject({ status: 'unavailable', cut: true, held: ['P1'], faults: [] });
+    expect(result).toMatchObject({ status: 'unavailable', unread: 1, held: ['P1'], faults: [] });
+    expect(result.cut).toBeUndefined();
     expect(result.note).toMatch(/cut short/);
+    // The next round goes on from the same points: a slow provider does not cost another four minutes of listing each time.
+    requests.length = 0;
+    const next = await drive(testIndependently(input({ previous: result })), 600_000);
+    expect(next).toMatchObject({ status: 'unavailable', unread: 1 });
+    expect(requests).not.toContain('points');
+    expect(requests).not.toContain('part');
+  }, 60_000);
+
+  it('passes when most is settled, and says which part was not read', async () => {
+    scripted();
+    const two = [1, 2].map((n) => ({ asked: 'Double a number', requirement: `It doubles a number, case ${n}.`, example: String(n), expected: String(2 * n) }));
+    const answer = mocked.getMockImplementation()!;
+    mocked.mockImplementation(async (...args) => {
+      const content = (args[1] as ChatMessage[]).map((message) => message.content).join('\n');
+      const out = await answer(...args);
+      return (args[2] as ToolSpec[])[0]?.name === 'points_to_check' && !content.includes('The part:') ? call('points_to_check', { points: two }) : out;
+    });
+    plan = (kind) => (kind === 'part' ? 'hang' : 0);
+    const result = await drive(testIndependently(input()), 600_000);
+    expect(result).toMatchObject({ status: 'passed', unread: 1, held: ['P1', 'P2'] });
+    expect(checkVerdict({ result, mark: '', rounds: 1 }, 0)).toEqual({ kind: 'held', open: ['1 part of the document it follows was not read in time'] });
+    expect(independentSummary(result)).toBe('Independent check: 2 of 2 points hold, 1 part of the document it follows was not read in time');
+  }, 60_000);
+
+  it('does not rest on a list made early that was cut short: it is asked again', async () => {
+    scripted();
+    const prepared = async () => ({ names: 'double', follow: false, interfaces: '', calls: '', own: null, madeUp: false, points: [], followed: [], drafts: new Map(), cut: true });
+    expect(await drive(testIndependently(input({ prepared })), 300_000)).toMatchObject({ status: 'passed', held: ['P1'] });
   }, 60_000);
 });
 

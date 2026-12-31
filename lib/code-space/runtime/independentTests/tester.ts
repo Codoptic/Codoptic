@@ -49,10 +49,10 @@ export interface IndependentResult {
   bench?: TestBench;
   /** Whether the request leaves its demands to comments. Settled once. */
   follow?: boolean;
-  /** The listing ran past its time limit and was cut short: some demands were never listed, so nothing here passes. */
+  /** The request itself was not listed in time: its demands are not known, so nothing here passes and it is listed again next time. */
   cut?: boolean;
-  /** Wall time and calls of each phase, in small numbers only. */
-  timing?: Record<'listing' | 'probing' | 'reading', { ms: number; calls: number; longest: number }>;
+  /** Parts of the documents that were not read in time. Each counts as a point left open, and is named beside the result. */
+  unread?: number;
   /** The documents the request leaves its demands to, by path. Settled once. */
   documents?: string[];
 }
@@ -649,13 +649,15 @@ async function shownFor(input: Ask & { root: string; request: string; projectFil
  * What the documents demand, part by part, each point with the passage it comes from. Shown the code's declarations beside a whole
  * document, a model quoted the declarations, 35 of 35 times: so it is given the names alone.
  */
-async function pointsOfDocuments(input: Ask, documents: NamedDocument[], names: string[], atOnce = AT_ONCE_MANY, stopped?: () => boolean): Promise<Point[]> {
+async function pointsOfDocuments(input: Ask, documents: NamedDocument[], names: string[], atOnce = AT_ONCE_MANY, stopped?: () => boolean): Promise<{ points: Point[]; unread: number }> {
   const parts = documentParts(documents, names);
   const lists: Point[][] = parts.map(() => []);
+  let unread = 0;
   await eachAtOnce(parts.map((part, index) => ({ part, index })), atOnce, async ({ part, index }) => {
     const listed = await ask(input, PART_SYSTEM, `The part:\n${part}\n\nNames the check can call or read: ${names.join(', ') || '(not known yet)'}`, PART_TOOL, (row) => pointsFor('', part)(row)).catch((error: unknown) => {
-      if (stopped?.()) return null;
-      throw error;
+      if (!stopped?.()) throw error;
+      unread += 1;
+      return null;
     });
     lists[index] = (listed ?? []).filter((point) => !names.length || names.includes(point.calls ?? '')).slice(0, POINTS_OF_A_PART).map(({ calls, ...point }) => {
       // Someone who writes a call from one quoted sentence puts the arguments in the wrong places: 4 false faults in a rebuild that was right.
@@ -666,7 +668,7 @@ async function pointsOfDocuments(input: Ask, documents: NamedDocument[], names: 
   });
   // One from each part in turn, so a long document is covered to its end when there are too many.
   const turns = Array.from({ length: POINTS_OF_A_PART }, (_, turn) => lists.flatMap((list) => (list[turn] ? [list[turn]!] : []))).flat();
-  return turns.slice(0, POINTS_OF_DOCUMENTS);
+  return { points: turns.slice(0, POINTS_OF_DOCUMENTS), unread };
 }
 
 /**
@@ -698,9 +700,9 @@ export async function agreePoints(input: Ask & { root: string; request: string; 
       const points = (await ask(input, system, known, POINTS_TOOL, pointsFor(input.request, comments))) ?? [];
       return points.length ? withLeftOut(input, points, comments) : [];
     })(),
-    documents.length ? pointsOfDocuments(input, documents, []) : [],
+    documents.length ? pointsOfDocuments(input, documents, []) : { points: [] },
   ]);
-  return numbered([...settledByDocuments(own, documents), ...ofDocuments]);
+  return numbered([...settledByDocuments(own, documents), ...ofDocuments.points]);
 }
 
 /** What is to be checked, and the first probes for it. The model makes both from the request and the names the code offers alone. */
@@ -711,8 +713,10 @@ export interface Prepared {
   interfaces: string;
   /** How the documents and the project call it. */
   calls: string;
-  /** The listing was cut short by its time limit. */
+  /** The request itself was not listed in time. */
   cut?: boolean;
+  /** Parts of the documents that were not read in time. */
+  unread?: number;
   own: Point[] | null;
   madeUp: boolean;
   points: Point[];
@@ -741,6 +745,7 @@ async function listPoints(input: ToPrepare, atOnce = AT_ONCE_MANY): Promise<Prep
     const names = await namesOffered(root, input.changed);
     const calls = await knownCalls({ ...input, names: names.split(' '), documents: followed });
     let madeUp = false;
+    let ownCut = false;
     const read = pointsFor(request, comments);
     // The whole-request list and the parts of the documents need nothing from each other: they run side by side.
     const [own, ofDocuments] = await Promise.all([
@@ -750,13 +755,14 @@ async function listPoints(input: ToPrepare, atOnce = AT_ONCE_MANY): Promise<Prep
         // With a document to go by, the request often asks for nothing itself.
         return asked ?? (followed.length ? [] : null);
       }).catch((error: unknown) => {
-        if (cutOff()) return null;
-        throw error;
+        if (!cutOff()) throw error;
+        ownCut = true;
+        return null;
       }),
       // Only what the work itself offers: a document about a whole project says much about code nobody touched.
-      followed.length ? pointsOfDocuments(listing, followed, names.split(' ').filter(Boolean), atOnce, cutOff) : [],
+      followed.length ? pointsOfDocuments(listing, followed, names.split(' ').filter(Boolean), atOnce, cutOff) : { points: [], unread: 0 },
     ]);
-    return { names, follow, interfaces, calls, own, madeUp, points: numbered([...settledByDocuments(own ?? [], followed), ...ofDocuments]), followed, drafts: new Map(), ...(cutOff() ? { cut: true } : {}) };
+    return { names, follow, interfaces, calls, own, madeUp, points: numbered([...settledByDocuments(own ?? [], followed), ...ofDocuments.points]), followed, drafts: new Map(), ...(ownCut ? { cut: true } : {}), ...(ofDocuments.unread ? { unread: ofDocuments.unread } : {}) };
   } catch (error) {
     // Cut before anything was listed: there is nothing to go on with.
     if (!cutOff()) throw error;
@@ -795,13 +801,16 @@ export async function testIndependently(input: TesterInput): Promise<Independent
   const { root, request, signal, previous } = input;
   const bench = previous?.bench ?? (await findBench(root, input));
   if (!bench) return nothing('no_runner', 'This kind of project has no test runner the independent check can use.');
-  // A listing that was cut short is listed again: the demands it never reached are not agreed for the rounds after.
+  // A request that was not listed in time is listed again.
   const agreed = previous?.points.length && !previous.cut ? previous.points : input.points?.length ? input.points : null;
-  const ready = agreed ? null : await input.prepared?.(await namesOffered(root, input.changed));
+  const early = agreed ? null : await input.prepared?.(await namesOffered(root, input.changed));
+  // Made beside the author, who had the model first: what did not get its turn then is asked again now.
+  const ready = early?.cut || early?.unread ? null : early;
   // The author may have changed what the calls take since: the interface shown is always the present one.
   const shown = agreed || ready ? await shownFor({ ...input, follow: ready?.follow }) : null;
   const listed = ready ?? (agreed ? null : await timed(input.clock, 'listing', () => listPoints(input)));
   const cut = Boolean(listed?.cut);
+  const unread = listed?.unread ?? (agreed === previous?.points ? previous?.unread : 0) ?? 0;
   const follow = shown?.follow ?? listed!.follow;
   const followed = listed?.followed ?? [];
   const documents = agreed ? previous?.documents : followed.map((item) => item.path);
@@ -810,7 +819,7 @@ export async function testIndependently(input: TesterInput): Promise<Independent
   const points = agreed ?? listed!.points;
   const calls = listed?.calls ?? await knownCalls({ ...input, names: (await namesOffered(root, input.changed)).split(' '), documents: await wholeDocuments() });
   const interfaces = [shown?.interfaces ?? listed!.interfaces, calls].filter(Boolean).join('\n\n');
-  if (!points.length && cut) return { ...nothing('unavailable', LISTING_CUT), cut: true };
+  if (!points.length && (cut || unread)) return { ...nothing('unavailable', LISTING_CUT), cut: true };
   if (!points.length && listed?.madeUp) return nothing('nothing_to_check', 'What was listed is not something the request asks for.');
   if (!points.length && !listed?.own) return nothing('unavailable', 'The model did not list anything to check.');
   if (!points.length) return nothing('nothing_to_check', 'The request changes nothing that can be seen by calling the code.');
@@ -982,10 +991,9 @@ export async function testIndependently(input: TesterInput): Promise<Independent
   const known = new Set([...held, ...faults.map((fault) => fault.point.id)]);
   const open = points.map((point) => point.id).filter((id) => !known.has(id));
   // Most must be settled. What is left open is named beside the result, never counted as held.
-  // A listing cut short left demands unlisted: it never passes, whatever was held.
-  const status = faults.length ? 'failed' : held.length > open.length && !cut ? 'passed' : 'unavailable';
+  const status = faults.length ? 'failed' : held.length > open.length + unread && !cut ? 'passed' : 'unavailable';
   const order = (id: string) => Number(id.slice(1));
-  return { status, points, held: held.sort((a, b) => order(a) - order(b)), faults: faults.sort((a, b) => order(a.point.id) - order(b.point.id)), open, probes, outputs, bench, follow, documents, ...(cut ? { cut: true, note: LISTING_CUT } : problem && open.length ? { note: problem } : {}) };
+  return { status, points, held: held.sort((a, b) => order(a) - order(b)), faults: faults.sort((a, b) => order(a.point.id) - order(b.point.id)), open, probes, outputs, bench, follow, documents, ...(unread ? { unread } : {}), ...(cut ? { cut: true, note: LISTING_CUT } : unread ? { note: LISTING_CUT } : problem && open.length ? { note: problem } : {}) };
 }
 
 async function eachAtOnce<T>(items: T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
