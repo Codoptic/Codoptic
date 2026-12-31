@@ -235,7 +235,7 @@ function loadTools(call: ToolCall, ctx: CodeAgentContext): ToolExecutionResult {
 /** Tools whose handler does not call decide, so the executor gates them before dispatch. */
 const PRE_DISPATCH_GATED = new Set(['git_commit', 'exit_plan_mode', 'reverse_open', 'reverse_native']);
 
-/** What the person declined in each run, for acts that are asked every time. */
+/** What the person declined in each run. A declined act is refused at once if the same call comes again in that run. */
 const declinedActs = new WeakMap<CodeAgentContext, Set<string>>();
 
 /**
@@ -737,7 +737,9 @@ export class ToolExecutor implements ToolHost {
     const input = call.input as Record<string, unknown>;
     // The same act in a browser or an app, declined a moment ago: the answer stands for this run, and the person is not asked again.
     const asked = sessionApprovalKey(name, input, ctx.runId);
-    if (options.everyTime && declinedActs.get(ctx)?.has(asked)) {
+    // Any refusal by the person stands for the rest of this run, not only the ones asked every time: the same call is refused at once.
+    // A changed call is a new act and may ask. A lapsed ask (nobody answered) is not in this list.
+    if (declinedActs.get(ctx)?.has(asked)) {
       await runPermissionDeniedHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: name, reason: 'already declined in this run' }).catch(() => undefined);
       return { refused: 'rejected', content: 'The person already said no to exactly this in this run, so they were not asked again and nothing was done. Go on without it, or finish and say what is left for them to decide.', isError: true, recoverable: true };
     }
@@ -814,7 +816,7 @@ export class ToolExecutor implements ToolHost {
     if (verdict !== 'approved') {
       // The person's own words, verbatim, when they gave a reason; the model follows them and is not told it failed.
       const reason = takeRejectionReason(call.id);
-      if (options.everyTime) declinedActs.set(ctx, (declinedActs.get(ctx) ?? new Set()).add(asked));
+      declinedActs.set(ctx, (declinedActs.get(ctx) ?? new Set()).add(asked));
       const content = reason
         ? `User rejected ${name}. They wrote:\n${reason}\nThis is their decision, not a tool failure: follow what they wrote, change approach, or ask before trying it again.`
         : `User rejected ${name}. This is their decision, not a tool failure: change approach or ask before trying it again.`;
