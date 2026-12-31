@@ -1,5 +1,6 @@
 'use client';
 
+import { takeLabel } from '../model/takeLabel';
 import { ImagePlus, RefreshCw } from 'lucide-react';
 import { useId, useRef } from 'react';
 import { CUTS, MOVES, TITLE_PLACES, type Cut, type Job, type Move, type Shot, type ShotFields, type Take } from '@/lib/costudio/types';
@@ -86,7 +87,7 @@ export function ShotDetails(props: ShotDetailsProps) {
                 type="button"
                 data-take={t.id}
                 aria-pressed={on}
-                aria-label={`Take made ${new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} by ${t.by}`}
+                aria-label={takeLabel(t)} title={t.by}
                 onClick={() => props.onUseTake(t.id, 'still')}
                 className={`relative h-16 w-28 shrink-0 overflow-hidden rounded-md border bg-ink-900 bg-cover bg-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${on ? 'border-accent ring-2 ring-accent/40' : 'border-ink-700 hover:border-ink-500'}`}
                 style={{ backgroundImage: `url("${assetUrl(props.filmId, t.asset)}")` }}

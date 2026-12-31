@@ -12,8 +12,10 @@ import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { ffmpegPath, run } from './exec';
 import { place, type Plan, type Spoken } from './timeline';
-import { FORMAT_SIZE, FPS, type Format, type Move, type Project, type Shot } from './types';
-import { captionCues, drawOverlays, titleLines, type OverlayJob } from './words';
+import { FPS, type Format, type Move, type Project, type Shot } from './types';
+import { PAN_ZOOM, ZOOM_RANGE, focusOf } from './camera';
+import { captionCues, captionOptions, frameSize, titleLines, titleWrap } from './overlayRules';
+import { drawOverlays, type OverlayJob } from './words';
 import { speakLine, voiceFor, type SpokenFile } from './voice';
 
 export interface PieceOverlay {
@@ -74,11 +76,7 @@ function ease(n: number): string {
  * than reusing old ones.
  */
 export const PIECE_VERSION = 3;
-/** How far a still zooms in a move: from 1 to 1 + ZOOM_RANGE over the shot, eased at both ends. */
-const ZOOM_RANGE = 0.2;
 const ZOOM_TOP = 1 + ZOOM_RANGE;
-/** The zoom held while a still pans or tilts, so there is room to move across it. */
-const PAN_ZOOM = 1.2;
 
 /** The zoom and pan expressions for one move. None uses a comma, which ffmpeg's filter syntax would read as a new option. */
 function moveExpressions(move: Move, n: number, fx: number, fy: number): { z: string; x: string; y: string } {
@@ -328,9 +326,7 @@ export interface RenderOptions extends Omit<JobOptions, 'totalSeconds'> {
 export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Promise<FilmResult> {
   const t0 = Date.now();
   const { project, format, draft, workDir } = input;
-  const size = FORMAT_SIZE[format];
-  const W = draft ? Math.round(size.width / 2 / 2) * 2 : size.width;
-  const H = draft ? Math.round(size.height / 2 / 2) * 2 : size.height;
+  const { width: W, height: H } = frameSize(format, draft);
   await fs.mkdir(path.join(workDir, 'pieces'), { recursive: true });
   await fs.mkdir(path.join(workDir, 'overlays'), { recursive: true });
   await fs.mkdir(path.join(workDir, 'films'), { recursive: true });
@@ -373,7 +369,7 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
     }
     if (project.captions.on && p.words.length > 0) {
       const rel = p.words.map((w) => ({ text: w.text, start: w.start - p.start, end: w.end - p.start }));
-      const cues = captionCues(rel, { style: project.captions.style, maxChars: format === '9:16' ? 22 : 40, holdSeconds: 0.35 });
+      const cues = captionCues(rel, captionOptions(format, project.captions.style));
       cues.forEach((cue, i) => {
         const job: OverlayJob = { file: '', kind: 'caption', caption: { cue, style: project.captions.style } };
         const key = overlayKey(job, titleOverlaySize);
@@ -404,7 +400,7 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
     const shot = project.shots.find((s) => s.id === p.shot)!;
     const source = pictureOf(shot, input.assetPath);
     if (!source) throw new FilmJobError(`Shot "${shot.name}" has no picture yet. Add a still or a clip for it.`, 'failed');
-    const focus = { x: 0.5, y: hasPerson(project, shot) ? 0.33 : 0.5 };
+    const focus = focusOf(project, shot);
     const spec: PieceSpec = {
       key: '',
       source,
@@ -454,7 +450,7 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
 }
 
 function titleOf(shot: Shot, format: Format): string[] {
-  return titleLines(shot.title?.text ?? '', format === '9:16' ? 16 : 30);
+  return titleLines(shot.title?.text ?? '', titleWrap(format));
 }
 
 function overlayKey(job: OverlayJob, o: { format: Format; width: number; height: number }): string {
@@ -463,10 +459,6 @@ function overlayKey(job: OverlayJob, o: { format: Format; width: number; height:
 
 function transitionOf(cut: Shot['cut']): 'fade' | 'fadeblack' {
   return cut === 'fade_black' ? 'fadeblack' : 'fade';
-}
-
-function hasPerson(project: Project, shot: Shot): boolean {
-  return shot.references.some((id) => project.references.find((r) => r.id === id)?.kind === 'person');
 }
 
 /** The picture a shot uses: its chosen clip, else its chosen still. Null when neither is there. */

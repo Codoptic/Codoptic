@@ -246,6 +246,12 @@ export async function listenVoice(id: string, text: string): Promise<{ ok: boole
   return status === 201 && body.asset ? { ok: true, asset: body.asset } : { ok: false, detail: body.error ?? 'The line could not be spoken.' };
 }
 
+/** Says one line in the film's voice, with the sound's real length, for the player. Null when the sound cannot be made. */
+export async function listenLine(id: string, text: string): Promise<{ asset: string; seconds: number } | null> {
+  const { status, body } = await send<{ asset?: string; seconds?: number }>(`/${id}/listen`, { method: 'POST', body: JSON.stringify({ text }) });
+  return status === 201 && body.asset && typeof body.seconds === 'number' ? { asset: body.asset, seconds: body.seconds } : null;
+}
+
 /** Changes and jobs of one film from any window. Returns the function that stops listening. */
 export function subscribe(id: string, onEvent: (e: FilmEvent) => void): () => void {
   if (typeof EventSource === 'undefined') return () => undefined;
