@@ -82,7 +82,7 @@ export function ProjectBar({ projects, activeProject, onSelectProject, onOpenFol
           trigger={(props) => (
             <button {...props} type="button" aria-label={activeProject ? `Project folder: ${activeProject.name}. Switch` : 'Choose a project folder'} className={CHIP}>
               <Folder size={16} strokeWidth={1.9} aria-hidden className="shrink-0 text-accent-warm" />
-              <span className="min-w-[6ch] truncate">{activeProject?.name ?? 'Choose a folder'}</span>
+              <span className="truncate">{activeProject?.name ?? 'Choose a folder'}</span>
               <ChevronDown size={14} aria-hidden className="shrink-0 text-ink-500 ui-fit-roomy" />
             </button>
           )}
