@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CodeAgentContext } from '../tools/context';
 import { commandsSince, forgetRunCommands, noteRunCommand } from '../loopJournal/evidence';
 import { decideRound, dueStage, emptyJournal, hasEvidence, journalDigest, loopHoldNote, nextAnswer, recordEntry, STAGES, type Journal } from '../loopJournal/journal';
@@ -227,6 +227,27 @@ describe('the tool, on disk', () => {
     expect(part.content).toMatch(/Recorded Investigate in round 2/);
     expect(part.content).toMatch(/Design summary names no evidence/);
     expect((await loadJournal(SESSION)).rounds[1]!.entries.map((entry) => entry.stage)).toEqual(['Investigate']);
+  });
+
+  // The round opened with its first record, so work done before it had no command behind it, and every such call was refused.
+  it('counts the commands that ran before the call, and none from before the round before', async () => {
+    const now = vi.spyOn(Date, 'now');
+    try {
+      now.mockReturnValue(NOW);
+      noteRunCommand(SESSION, 'npm test', 0);
+      now.mockReturnValue(NOW + 60_000);
+      const stages = STAGES.map((stage) => ({ stage, summary: summary(stage), findings: 0, ...(stage === 'Revalidate' ? { acceptance: 'pass', open: 0 } : {}) }));
+      expect((await call({ do: 'record', stages })).content).toMatch(/Round 1 is complete/);
+      now.mockReturnValue(NOW + 120_000);
+      const stale = await call({ do: 'record', stages });
+      expect(stale.isError).toBe(true);
+      expect(stale.content).toMatch(/No command ran in this conversation since round 1 ended/);
+      noteRunCommand(SESSION, 'npm run build', 0);
+      now.mockReturnValue(NOW + 180_000);
+      expect((await call({ do: 'record', stages: stages.slice(3) })).content).toMatch(/npm run build exited 0/);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('never closes one round and opens the next in the same call', async () => {

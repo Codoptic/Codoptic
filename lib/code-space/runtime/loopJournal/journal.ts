@@ -129,9 +129,11 @@ export function recordEntry(journal: Journal, input: RecordInput, evidenceSince:
     if (!Number.isInteger(input.open) || (input.open as number) < 0) return { ok: false, reason: 'Revalidate needs open: the number of findings still open (0 if none).' };
     if (input.acceptance === 'pass' && input.open !== 0) return { ok: false, reason: 'A pass with findings still open is not a pass.' };
   }
-  const evidence = NEEDS_COMMAND.has(stage) ? evidenceSince(round.startedAt).slice(-EVIDENCE_KEPT) : [];
+  // Counted from the end of the round before, not from this round's first record: work is often done first and recorded after.
+  const before = next.rounds[next.rounds.indexOf(round) - 1];
+  const evidence = NEEDS_COMMAND.has(stage) ? evidenceSince(before?.entries.at(-1)?.at ?? 0).slice(-EVIDENCE_KEPT) : [];
   if (NEEDS_COMMAND.has(stage) && evidence.length === 0) {
-    return { ok: false, reason: `No command ran in this conversation since round ${round.n} began. Run the check first; its exit status is attached from the run itself.` };
+    return { ok: false, reason: `No command ran in this conversation${before ? ` since round ${before.n} ended` : ''}. Run the check first; its exit status is attached from the run itself.` };
   }
   if (stage === 'Revalidate' && input.acceptance === 'pass' && !evidence.some((item) => item.exitCode === 0)) {
     return { ok: false, reason: 'A pass needs a command in this round that exited 0. None did.' };
