@@ -144,7 +144,8 @@ export async function carryPersonMessages(root: string, sessionId: string, messa
   // A text is already in the file when the file holds it, or a copy of it that the seed clipped (same opening and ending). Only the
   // thread's first message can be the brief; it is recorded in full, with the attached evidence left out, unless it is there already.
   const isLogged = (text: string) => logged.some((line) => sameBrief(line, text));
-  const [opening, ...later] = briefInSaid ? said : [undefined, ...said];
+  const opening = briefInSaid ? said[0]! : undefined;
+  const later = briefInSaid ? said.slice(1) : said;
   const fresh = opening === undefined || isLogged(opening) ? later : [requestPartOf(opening), ...later];
   await recordPersonMessages(sessionId, fresh);
   // The summary does not repeat the brief: the seed carries it, and the file the seed names holds it whole, even when it is the only message.
