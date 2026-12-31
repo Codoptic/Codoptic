@@ -37,6 +37,8 @@ function replies(list: string[][]) {
 async function settle<T>(promise: Promise<T>): Promise<T> {
   let done = false;
   const tracked = promise.finally(() => (done = true));
+  // Handled here too: the failure may come before the caller awaits it.
+  tracked.catch(() => undefined);
   for (let i = 0; i < 2_000 && !done; i += 1) {
     await vi.advanceTimersByTimeAsync(60_000);
     await new Promise((resolve) => setImmediate(resolve));

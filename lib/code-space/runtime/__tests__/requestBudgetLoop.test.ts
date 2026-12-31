@@ -25,6 +25,8 @@ let tmpDir: string;
 async function drive<T>(promise: Promise<T>): Promise<T> {
   let settled = false;
   const tracked = promise.finally(() => (settled = true));
+  // Handled here too: the failure may come before the caller awaits it.
+  tracked.catch(() => undefined);
   for (let step = 0; step < 4_000 && !settled; step += 1) {
     await vi.advanceTimersByTimeAsync(60_000);
     await new Promise((resolve) => setImmediate(resolve));
