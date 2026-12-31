@@ -37,6 +37,8 @@ function slowLocal(store: JobStore, stopLocal: () => Promise<void>, seen: string
         generate: (_m: unknown, _r: unknown, call: ProviderCall) =>
           new Promise<Uint8Array[]>((_resolve, reject) => {
             seen.push('making');
+            // Stop can come between the saved stage and this call; a real request refuses a signal that is already stopped.
+            if (call.signal!.aborted) return reject(new Error('stopped'));
             call.signal!.addEventListener('abort', () => reject(new Error('stopped')));
           }),
       },

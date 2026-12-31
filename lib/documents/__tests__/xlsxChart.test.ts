@@ -43,3 +43,54 @@ describe('sheet chart: a real chart part in the workbook', () => {
     expect(wb.getWorksheet('Budget')!.getCell('A1').value).toBe('First-year budget (invented)');
   });
 });
+
+describe('sheet look: chart clear of the table, axis in the column format, a print setup that fills the page', () => {
+  it('puts the chart below the table, clear of the header band, starting at column A', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'xchart-'));
+    const r = await createDocument(budget, dir, 'budget-place');
+    const zip = await unzipper.Open.buffer(await readFile(r.path!));
+    const drawing = (await zip.files.find((f) => f.path === 'xl/drawings/drawing1.xml')!.buffer()).toString('utf8');
+    const col = Number(/<xdr:from><xdr:col>(\d+)</.exec(drawing)?.[1]);
+    const row = Number(/<xdr:from>[\s\S]*?<xdr:row>(\d+)</.exec(drawing)?.[1]);
+    expect(col).toBe(0);
+    // Title row 1, header row 2, three data rows and a total row: the chart starts after row 6 with a gap.
+    expect(row).toBeGreaterThanOrEqual(7);
+  });
+
+  it('gives the value axis the number format of its column, not the raw number', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'xchart-'));
+    const r = await createDocument(budget, dir, 'budget-axis');
+    const zip = await unzipper.Open.buffer(await readFile(r.path!));
+    const chart = (await zip.files.find((f) => f.path === 'xl/charts/chart1.xml')!.buffer()).toString('utf8');
+    expect(chart).toMatch(/<c:valAx>[\s\S]*?<c:numFmt formatCode="&quot;\$&quot;#,##0" sourceLinked="0"\/>/);
+  });
+
+  it('prints a narrow sheet in portrait at a scale that fills the width, and a wide sheet landscape fitted to width', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'xchart-'));
+    const narrow: DocumentModel = { kind: 'sheet', title: 'Narrow', theme: 'plain', sheets: [{ name: 'Only', title: 'Only (invented)', columns: [{ header: 'Item' }, { header: 'Amount', format: 'currency' }], rows: [['Seed', 12], ['Total', { formula: 'SUM(B3:B3)' }]] }] };
+    const wide: DocumentModel = { kind: 'sheet', title: 'Wide', theme: 'plain', sheets: [{ name: 'Wide', title: 'Wide (invented)', columns: Array.from({ length: 9 }, (_, i) => ({ header: `Column heading number ${i + 1}`, format: 'currency' as const })), rows: [Array.from({ length: 9 }, () => 1000)] }] };
+    const n = await createDocument(narrow, dir, 'narrow');
+    const w = await createDocument(wide, dir, 'wide');
+    const sheetXml = async (p: string) => (await (await unzipper.Open.buffer(await readFile(p))).files.find((f) => f.path === 'xl/worksheets/sheet1.xml')!.buffer()).toString('utf8');
+    const ns = await sheetXml(n.path!);
+    const ws = await sheetXml(w.path!);
+    expect(ns).toMatch(/orientation="portrait"/);
+    expect(ns).toMatch(/scale="\d+"/);
+    expect(ws).toMatch(/orientation="landscape"/);
+    expect(ws).toMatch(/fitToWidth="1"/);
+  });
+
+  it('prints the chart with its table: the print area reaches the chart bottom and right edge', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'xchart-'));
+    const r = await createDocument(budget, dir, 'budget-print');
+    const zip = await unzipper.Open.buffer(await readFile(r.path!));
+    const drawing = (await zip.files.find((f) => f.path === 'xl/drawings/drawing1.xml')!.buffer()).toString('utf8');
+    const to = /<xdr:to><xdr:col>(\d+)<\/xdr:col>[\s\S]*?<xdr:row>(\d+)<\/xdr:row>/.exec(drawing);
+    const workbook = (await zip.files.find((f) => f.path === 'xl/workbook.xml')!.buffer()).toString('utf8');
+    const area = /Print_Area[^>]*>[^<]*!\$A\$?1:\$([A-Z]+)\$?(\d+)</.exec(workbook);
+    expect(to && area).toBeTruthy();
+    const colNumber = (letters: string) => [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
+    expect(Number(area![2])).toBeGreaterThanOrEqual(Number(to![2]));
+    expect(colNumber(area![1]!)).toBeGreaterThanOrEqual(Number(to![1]));
+  });
+});

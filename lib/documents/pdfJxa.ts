@@ -20,7 +20,10 @@ ObjC.import('PDFKit');
 function run(argv) {
   const mode = argv[0];
   const doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[1]));
-  if (!doc || doc.pageCount === 0) return mode === 'text' ? '[]' : '0';
+  // A locked file, or one PDFKit cannot read, says so: the text reader then reports why instead of giving no text.
+  if (!doc) return mode === 'text' ? JSON.stringify({ error: 'cannot-open' }) : '0';
+  if (doc.isLocked) return mode === 'text' ? JSON.stringify({ error: 'locked' }) : '0';
+  if (!(doc.pageCount > 0)) return mode === 'text' ? JSON.stringify({ error: 'cannot-open' }) : '0';
   const count = doc.pageCount;
   if (mode === 'text') {
     const texts = [];
@@ -60,32 +63,45 @@ function run(argv) {
 }
 `;
 
+/** Output from osascript can be large: the text of a long PDF runs to megabytes. The limit is generous, not unbounded. */
+const OUTPUT_LIMIT = 512 * 1024 * 1024;
+
 async function osascript(mode: string, pdf: string, outDir: string, dpi: number, pages?: number[]): Promise<string> {
   const work = await mkdtemp(path.join(os.tmpdir(), 'pdf-jxa-'));
   try {
     const script = path.join(work, 'pdf-pages.js');
     await writeFile(script, PDF_PAGES_JXA);
     const extra = pages ? [pages.join(',')] : [];
-    const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', script, mode, pdf, outDir, String(dpi), ...extra], { timeout: 120_000 });
+    const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', script, mode, pdf, outDir, String(dpi), ...extra], { timeout: 120_000, maxBuffer: OUTPUT_LIMIT });
     return stdout.trim();
   } finally {
     await rm(work, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
-/** The text of each page of a PDF, or undefined when PDFKit cannot read it. */
-export async function pdfPageTexts(pdf: Buffer): Promise<string[] | undefined> {
+export type PageTexts = { ok: true; texts: string[] } | { ok: false; reason: string };
+
+/** The text of each page of a PDF. A locked or unreadable file says so, rather than giving empty text. */
+export async function pdfPageTextsResult(pdf: Buffer): Promise<PageTexts> {
   const work = await mkdtemp(path.join(os.tmpdir(), 'pdf-text-'));
   try {
     const pdfPath = path.join(work, 'render.pdf');
     await writeFile(pdfPath, pdf);
     const parsed = JSON.parse(await osascript('text', pdfPath, work, 0)) as unknown;
-    return Array.isArray(parsed) ? (parsed as string[]) : undefined;
-  } catch {
-    return undefined;
+    if (Array.isArray(parsed)) return { ok: true, texts: parsed as string[] };
+    if ((parsed as { error?: string })?.error === 'locked') return { ok: false, reason: 'The PDF is locked with a password, so its text cannot be read.' };
+    return { ok: false, reason: 'The PDF cannot be read.' };
+  } catch (error) {
+    return { ok: false, reason: `The PDF cannot be read: ${error instanceof Error ? error.message.slice(0, 160) : 'osascript failed'}` };
   } finally {
     await rm(work, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+/** The text of each page of a PDF, or undefined when it cannot be read. */
+export async function pdfPageTexts(pdf: Buffer): Promise<string[] | undefined> {
+  const r = await pdfPageTextsResult(pdf);
+  return r.ok ? r.texts : undefined;
 }
 
 /**

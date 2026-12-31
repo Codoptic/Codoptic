@@ -15,6 +15,7 @@ import { scheduleLearning } from './learn';
 import { currentUndo, offerReplaced, offerUndo } from './memoryUndo';
 import { handoffTools, MAX_HANDS } from './tools/handoff';
 import { imageTools } from './tools/image';
+import { designTools } from './tools/design';
 import { cloudSession, inBackground, localSession, NoLocalModel, ticModel } from './model';
 import { answerApproval, lapseApprovals, runTic, type TicDeps } from './loop';
 import { agentTools } from './tools/agents';
@@ -97,7 +98,7 @@ function serverTools(): Promise<TicTool[]> {
 
 /** Every tool name a person may write a rule for. Built the same way as the tools Tic is given, without the tool servers. */
 export function knownToolNames(): string[] {
-  const all = [...coreTools(), ...routineTools(), ...appleTools(true), ...googleTools(true), ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(true), ...watchTools(), ...imageTools()];
+  const all = [...coreTools(), ...routineTools(), ...appleTools(true), ...googleTools(true), ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(true), ...watchTools(), ...imageTools(), ...designTools()];
   return [...new Set(all.map((tool) => tool.spec.name))].sort();
 }
 
@@ -153,7 +154,7 @@ const askAgentModel = (settings: TicSettings) => async (prompt: string, context:
 async function deps(ticId: string): Promise<TicDeps> {
   const settings = await readSettings(ticId);
   const tools: TicTool[] = [...coreTools(), ...routineTools(), ...withReminderUndo(ticId, withCalendarUndo(ticId, appleTools(settings.apple?.on === true)), { runner: runOsascript }), ...meetingTools({ ticId }), ...googleTools(settings.google?.on === true),
-      ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...handoffTools(), ...tidyTools(), ...scriptTools(), ...downloadTools(), ...installTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames, allTools: () => tools, runExample: (instruction, exampleTools, isPrivate) => runExampleThroughLoop({ instruction, tools: exampleTools, model: modelFor(settings), private: isPrivate }) }), ...connectServerTools(), ...(await serverTools())];
+      ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...designTools(), ...handoffTools(), ...tidyTools(), ...scriptTools(), ...downloadTools(), ...installTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames, allTools: () => tools, runExample: (instruction, exampleTools, isPrivate) => runExampleThroughLoop({ instruction, tools: exampleTools, model: modelFor(settings), private: isPrivate }) }), ...connectServerTools(), ...(await serverTools())];
   return {
     tokensToday: ticTokensToday,
     tools,

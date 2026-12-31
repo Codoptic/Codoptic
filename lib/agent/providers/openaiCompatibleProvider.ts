@@ -106,6 +106,8 @@ export function isThinkingSwitchRefusal(err: unknown): boolean {
 
 /** How long a rung the gateway answers 404 for is passed over, on the keys that refused it. */
 export const MISSING_MODEL_BLOCK_MS = 60 * 60_000;
+/** How long the last model on a gateway's ladder is skipped after a 404: long enough not to hammer it, short enough to try again. */
+const LAST_RUNG_BLOCK_MS = 5_000;
 /** How long a rate-limited rung is passed over when the gateway gives no Retry-After. */
 const RUNG_RATE_LIMIT_MS = 60_000;
 /** The longest a rung refused again and again is passed over: a daily quota resets at a fixed hour, not in a minute. */
@@ -180,7 +182,15 @@ export abstract class OpenAICompatibleProvider implements Provider {
    * ladder moves on at once, and the model is skipped on every key for a few minutes.
    */
   private asRungFailure(err: unknown, model: string, lastRung: boolean): unknown {
-    if (!this.options.rungFailover || lastRung) return err;
+    if (!this.options.rungFailover) return err;
+    if (lastRung) {
+      // Nothing follows the last model, and a gateway also answers 404 while it has no upstream for a moment. The usual five
+      // minutes of skipping refused every later turn without a call (31 Dec 2026: one 404 ended a whole deck run).
+      if (typeof err === 'object' && err !== null && (err as { status?: number }).status === 404) {
+        (err as { modelBlockMs?: number }).modelBlockMs = LAST_RUNG_BLOCK_MS;
+      }
+      return err;
+    }
     if (!isRungFailure(err)) {
       // The keys of a rung gateway share one account, so a 404 for a model means the gateway does not have it. The key that
       // refused it skips the model for MISSING_MODEL_BLOCK_MS (the pool's default is 5 minutes, which re-asked it every few

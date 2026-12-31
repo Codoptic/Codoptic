@@ -11,7 +11,7 @@ export type Block =
   | { type: 'heading'; text: string; level?: 1 | 2 | 3 }
   | { type: 'text'; text: string }
   | { type: 'bullets'; items: string[] }
-  | { type: 'table'; header: string[]; rows: (string | number)[][]; caption?: string }
+  | { type: 'table'; header: string[]; rows: (string | number)[][]; caption?: string; plain?: boolean; summaryRows?: number }
   | { type: 'chart'; kind: 'bar' | 'line' | 'pie'; title?: string; categories: string[]; series: { name: string; values: number[] }[] }
   | { type: 'image'; path: string; alt: string; width?: number }
   | { type: 'quote'; text: string; by?: string }
@@ -30,6 +30,8 @@ export interface Page {
   source?: string;
   /** Starts a new Word page. Word sections otherwise run on. */
   newPage?: boolean;
+  /** A brief's side column: the ask. Other formats leave it out. */
+  aside?: Block[];
 }
 
 export type ColumnFormat = 'text' | 'number' | 'currency' | 'percent';
@@ -76,11 +78,18 @@ export interface PosterFormat {
 export type FormKind = 'letter' | 'minutes' | 'brief';
 
 export interface LetterDetails {
+  /** The sender's lines, from the top: name, role, address. */
+  from?: string[];
   date?: string;
   to?: string[];
+  /** The subject line, in bold above the greeting. */
+  subject?: string;
   greeting?: string;
   signOff?: string;
   signer?: string;
+  signerRole?: string;
+  /** Written after the signature. Nothing else follows the signature, for example "Enclosed: budget". */
+  enclosed?: string;
 }
 
 export interface MinutesDetails {
@@ -88,6 +97,8 @@ export interface MinutesDetails {
   date?: string;
   place?: string;
   attendees?: string[];
+  /** Shown in the details at the top, beside the date and place. */
+  nextMeeting?: string;
 }
 
 export interface DocumentModel {
@@ -95,6 +106,8 @@ export interface DocumentModel {
   title: string;
   theme: ThemeName;
   author?: string;
+  /** A quiet line under the title, such as the owner of a plan or the audience of a report. */
+  subtitle?: string;
   poster?: PosterFormat;
   /** For a report: set to write a letter or meeting minutes in their own layouts. */
   form?: FormKind;
@@ -144,6 +157,7 @@ function checkBlock(block: unknown, where: string, errors: string[]): void {
     case 'table': {
       if (!Array.isArray(block.header) || !block.header.every(str)) errors.push(`${where}: a table needs a header list`);
       if (!Array.isArray(block.rows)) errors.push(`${where}: a table needs rows`);
+      else if ((block as { summaryRows?: unknown }).summaryRows !== undefined && (!Number.isInteger((block as { summaryRows?: unknown }).summaryRows) || Number((block as { summaryRows?: unknown }).summaryRows) < 0)) errors.push(`${where}: summaryRows must be a whole number`);
       else if (block.rows.some((r) => !Array.isArray(r) || r.length !== (block.header as unknown[])?.length)) errors.push(`${where}: every table row must match the header width`);
       return;
     }
@@ -178,6 +192,10 @@ function checkPage(page: unknown, where: string, errors: string[]): void {
   if (page.title !== undefined && (!str(page.title) || page.title.length > 300)) errors.push(`${where}: a page title must be text up to 300 characters`);
   if (!Array.isArray(page.blocks)) return void errors.push(`${where}: a page needs a blocks list`);
   page.blocks.forEach((b, i) => checkBlock(b, `${where} block ${i + 1}`, errors));
+  if (page.aside !== undefined) {
+    if (!Array.isArray(page.aside)) errors.push(`${where}: aside must be a list of blocks`);
+    else page.aside.forEach((b, i) => checkBlock(b, `${where} side block ${i + 1}`, errors));
+  }
 }
 
 /** Checks the shape of a document. It returns a clean model or the list of things to fix, each naming the page or sheet. */
@@ -202,7 +220,10 @@ export function validateDocument(input: unknown): ValidResult {
     else
       input.sheets.forEach((s: unknown, i) => {
         if (!isObject(s) || !str(s.name) || !s.name.trim() || s.name.length > 31) return void errors.push(`sheet ${i + 1}: needs a name up to 31 characters`);
-        if (!Array.isArray(s.columns) || s.columns.length === 0) return void errors.push(`sheet "${s.name}": needs columns`);
+        if (!Array.isArray(s.columns) || s.columns.length === 0) {
+          const hint = 'cells' in s ? ' A sheet takes columns and rows, not cells: columns is a list of headers, rows is a list of rows.' : '';
+          return void errors.push(`sheet "${s.name}": needs columns, a list of headers.${hint}`);
+        }
         if (!Array.isArray(s.rows)) return void errors.push(`sheet "${s.name}": needs rows`);
         if (s.chart !== undefined) {
           const ch = s.chart as Record<string, unknown>;

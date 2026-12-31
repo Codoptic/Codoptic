@@ -2,13 +2,13 @@
  * Checks run in code before a file is handed over. Each finding names the page or sheet and the element, so the agent
  * can fix exactly that. Thresholds: contrast 4.5:1 for text, smallest text from the theme (never under 10 pt).
  */
-import type { DocumentModel, Block, SlideLayout } from './model';
+import type { DocumentModel, Block, Cell, SlideLayout } from './model';
 import { formulaProblem } from './model';
 import { pageBoxes, posterBoxes, boxProblems, SLIDE_H, SLIDE_W } from './layout';
 import { themeFor, type Theme } from './themes';
 
 export interface Finding {
-  check: 'contrast' | 'min-size' | 'overflow' | 'outside' | 'overlap' | 'placeholder' | 'empty-page' | 'formula' | 'chart-data' | 'empty-title' | 'title-claim' | 'repeated-title';
+  check: 'contrast' | 'min-size' | 'overflow' | 'outside' | 'overlap' | 'placeholder' | 'empty-page' | 'formula' | 'chart-data' | 'empty-title' | 'title-claim' | 'repeated-title' | 'title-wrap' | 'figures-in-text' | 'figure-mismatch';
   where: string;
   detail: string;
 }
@@ -21,7 +21,17 @@ export interface CheckReport {
 }
 
 /** Findings that are reported to the agent to act on, but do not stop a file from being written. */
-export const NON_BLOCKING: Finding['check'][] = ['title-claim', 'repeated-title'];
+/** Says when a sum adds up cells that hold words: the total shows 0, and nothing in the file says why. Row 1 of the sheet is the header. */
+function wordsAddedUp(formula: string, rows: readonly (readonly Cell[])[]): string | undefined {
+  const m = /^=?(?:SUM|AVERAGE)\(([A-Z])(\d+):\1(\d+)\)$/i.exec(formula.trim());
+  if (!m) return undefined;
+  const column = m[1]!.toUpperCase().charCodeAt(0) - 65;
+  const cells = rows.slice(Math.max(0, Number(m[2]) - 2), Number(m[3]) - 1).map((row) => row[column]);
+  const word = cells.find((cell): cell is string => typeof cell === 'string' && cell.trim() !== '');
+  return word === undefined ? undefined : `${formula} adds up cells that hold words ("${word.slice(0, 20)}"), so its total leaves them out: write amounts as numbers`;
+}
+
+export const NON_BLOCKING: Finding['check'][] = ['title-claim', 'repeated-title', 'title-wrap', 'figures-in-text', 'figure-mismatch'];
 
 const RISE = /\b(rises?|rising|rose|grew|grows?|growth|increases?|increasing)\b/i;
 const FALL = /\b(falls?|falling|fell|drops?|dropped|declines?|declining|decreases?|decreasing)\b/i;
@@ -56,7 +66,35 @@ export function titleClaim(title: string, values: number[], categories: string[]
   return undefined;
 }
 
-const PLACEHOLDER = /\b(lorem ipsum|click to add|add text here|xxx+|todo|tbd|placeholder)\b/i;
+/**
+ * Average width of a title character in em. The layout estimates 0.6; a drawn bold deck title (LibreOffice, Arial-like)
+ * measured about 0.46, so a deck title is checked at that.
+ */
+export const DECK_TITLE_EM = 0.46;
+
+/**
+ * True when a title, wrapped greedily to a box of the given width and size, ends on a line of one word. Lines hold
+ * `em` em per character (0.6 unless the caller measured a face).
+ */
+export function oneWordLastLine(title: string, widthIn: number, sizePt: number, em = 0.6): boolean {
+  const perLine = Math.max(1, Math.floor((widthIn * 72) / (sizePt * em)));
+  const lines: string[][] = [];
+  let line: string[] = [];
+  for (const word of title.split(/\s+/).filter(Boolean)) {
+    const candidate = [...line, word].join(' ');
+    if (candidate.length > perLine && line.length > 0) {
+      lines.push(line);
+      line = [word];
+    } else {
+      line = [...line, word];
+    }
+  }
+  if (line.length) lines.push(line);
+  return lines.length > 1 && lines[lines.length - 1]!.length === 1;
+}
+
+// Words, bracketed or angled placeholders, and a date or number left as XX: none may reach a person.
+const PLACEHOLDER = /\b(lorem ipsum|click to add|add text here|xxx+|todo|tbd|placeholder)\b|\[(?:[^\]]{0,40})\]|<(?:your|insert|name|company)[^>]*>|\bXX\b/i;
 
 function channel(c: number): number {
   const v = c / 255;
@@ -108,6 +146,38 @@ function blockStrings(block: Block): string[] {
   }
 }
 
+/** A total said in a paragraph ("total ... $10,600") must be one the document's tables give: a row value or a column sum. */
+function figureMismatchFindings(doc: DocumentModel): Finding[] {
+  const tables: number[][] = [];
+  const sumList: number[] = [];
+  const texts: { where: string; text: string }[] = [];
+  (doc.pages ?? []).forEach((page, i) => {
+    for (const b of page.blocks as { type: string; text?: string; header?: string[]; rows?: (string | number)[][] }[]) {
+      if (b.type === 'table' && b.rows) {
+        const cols = (b.rows[0] ?? []).length;
+        const values = b.rows.map((r) => r.map((c) => Number(String(c).replace(/[$,%\s]/g, ''))));
+        tables.push(...Array.from({ length: cols }, (_, c) => values.map((r) => r[c]).filter((v): v is number => v !== undefined && Number.isFinite(v))));
+        const sums = Array.from({ length: cols }, (_, c) => values.reduce((sum, r) => sum + (r[c] !== undefined && Number.isFinite(r[c]) ? r[c] : 0), 0));
+        tables.push(sums.filter((x) => x > 0));
+        sumList.push(...sums.filter((x) => x > 0));
+      }
+      if (b.type === 'text' && typeof b.text === 'string') texts.push({ where: `page ${i + 1}`, text: b.text });
+    }
+  });
+  if (tables.length === 0) return [];
+  const known = new Set(tables.flat().map((v) => Math.round(v * 100)));
+  const out: Finding[] = [];
+  for (const { where, text } of texts) {
+    for (const m of text.matchAll(/total[^$\d]{0,40}\$?([\d,]+(?:\.\d+)?)/gi)) {
+      const value = Number(m[1]!.replace(/,/g, ''));
+      if (Number.isFinite(value) && value > 0 && !known.has(Math.round(value * 100))) {
+        out.push({ check: 'figure-mismatch', where, detail: `the text says the total is ${m[1]}, but the table column totals are ${[...new Set(sumList)].map((x) => x.toLocaleString('en-AU')).join(', ')}; check both agree` });
+      }
+    }
+  }
+  return out;
+}
+
 export function checkDocument(doc: DocumentModel): CheckReport {
   const theme = themeFor(doc.theme);
   const findings: Finding[] = [];
@@ -126,6 +196,8 @@ export function checkDocument(doc: DocumentModel): CheckReport {
             numbers.formulas++;
             const problem = formulaProblem(cell.formula);
             if (problem) findings.push({ check: 'formula', where: `${sheet.name} R${r + 1}C${c + 1}`, detail: problem });
+            const words = wordsAddedUp(cell.formula, sheet.rows);
+            if (words) findings.push({ check: 'formula', where: `${sheet.name} R${r + 1}C${c + 1}`, detail: words });
           } else if (typeof cell === 'string' && PLACEHOLDER.test(cell))
             findings.push({ check: 'placeholder', where: `${sheet.name} R${r + 1}C${c + 1}`, detail: 'sample or placeholder words' });
         }),
@@ -144,10 +216,16 @@ export function checkDocument(doc: DocumentModel): CheckReport {
       if (b.type === 'chart') numbers.charts++;
       for (const s of blockStrings(b)) {
         if (PLACEHOLDER.test(s)) findings.push({ check: 'placeholder', where, detail: `sample or placeholder words: "${s.slice(0, 40)}"` });
+        // Figures read best in a table, a number row or a chart; a paragraph with four or more is hard to check.
+        const figures = (s.match(/\$?\d[\d,.]*%?/g) ?? []).length;
+        if (figures >= 4) findings.push({ check: 'figures-in-text', where, detail: `this paragraph holds ${figures} figures: put them in a table, a number row or a chart` });
       }
     });
     // A deck's cover may carry the deck title; any other page that repeats it is reported.
     if (doc.title && page.title === doc.title && !(doc.kind === 'deck' && i === 0)) findings.push({ check: 'repeated-title', where, detail: 'the title repeats the document title' });
+    // A title ending on one word reads as a widow: advice, with the width of a content line on a 13.3 in slide or a 6.9 in page.
+    if (page.title && (doc.kind === 'deck' ? oneWordLastLine(page.title, 13.333 - 2 * theme.margin, theme.scale.title, DECK_TITLE_EM) : oneWordLastLine(page.title, 6.9, theme.scale.title)))
+      findings.push({ check: 'title-wrap', where, detail: 'the title ends on one word on its last line; shorten or lengthen it' });
     const chart = page.blocks.find((b) => b.type === 'chart');
     if (chart && chart.type === 'chart' && chart.series.length === 1 && page.title) {
       const claim = titleClaim(page.title, chart.series[0]!.values, chart.categories);
@@ -172,5 +250,6 @@ export function checkDocument(doc: DocumentModel): CheckReport {
       if (sizes.some((s) => s < theme.scale.min)) findings.push({ check: 'min-size', where, detail: `text under ${theme.scale.min} pt` });
     }
   });
+  findings.push(...figureMismatchFindings(doc));
   return { ok: findings.every((f) => NON_BLOCKING.includes(f.check)), findings, numbers };
 }

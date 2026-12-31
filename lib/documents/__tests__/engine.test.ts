@@ -1,3 +1,4 @@
+import { sidecarPath } from '../sidecar';
 import { describe, expect, it, beforeAll } from 'vitest';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -141,7 +142,8 @@ describe('writing files', () => {
   it('writes a deck with native slides, a chart, a table, notes and a picture', async () => {
     const withPicture: DocumentModel = { ...deck, pages: [...deck.pages!, { title: 'Picture', blocks: [{ type: 'image', path: picture, alt: 'Grey test square' }] }] };
     const folder = await mkdtemp(path.join(dir, 'deck-'));
-    const result = await createDocument(withPicture, folder, 'Garden plan');
+    // Speaker notes and a native chart are the slide writer's: this test pins that writer. Codesign decks are in codesignSlides.test.ts.
+    const result = await createDocument(withPicture, folder, 'Garden plan', 'slides');
     expect(result.ok).toBe(true);
     const parts = await entries(result.path!);
     const slides = Object.keys(parts).filter((p) => /^ppt\/slides\/slide\d+\.xml$/.test(p));
@@ -214,10 +216,11 @@ describe('writing files', () => {
     const first = await createDocument(deck, folder, 'Plan');
     const changed = await changePage(first.path!, 2, { title: 'Why now (revised)', blocks: [{ type: 'text', text: 'Waitlist is now 52 households.' }] });
     expect(changed.ok).toBe(true);
-    const model = JSON.parse(await readFile(`${changed.path}.model.json`, 'utf8')) as DocumentModel;
+    const model = JSON.parse(await readFile(sidecarPath(changed.path!, 'model'), 'utf8')) as DocumentModel;
     expect(model.pages?.[1]?.title).toBe('Why now (revised)');
     expect(model.pages?.[3]?.title).toBe('Spend by quarter');
-    expect(changed.path).not.toBe(first.path);
+    // A change is made in place: the file keeps its name and folder, so there is one file to send.
+    expect(changed.path).toBe(first.path);
   });
 
   it('draws bullet marks in the theme ink, not the default black (poster fault)', async () => {
@@ -229,7 +232,8 @@ describe('writing files', () => {
       pages: [{ title: 'Open day', blocks: [{ type: 'bullets', items: ['Free tours', 'Seed swap'] }] }],
     };
     const folder = await mkdtemp(path.join(dir, 'bullet-'));
-    const result = await createDocument(poster, folder, 'Poster');
+    // The bullet marks are the slide writer's; a flyer drawn with Codesign layouts is in codesignSlides.test.ts.
+    const result = await createDocument(poster, folder, 'Poster', 'slides');
     expect(result.ok).toBe(true);
     const xml = (await entries(result.path!))['ppt/slides/slide1.xml'] ?? '';
     const inkRun = /<a:r><a:rPr[^>]*><a:solidFill><a:srgbClr val="E6EDF3"\/><\/a:solidFill>[\s\S]*?<a:t>\u2022/;

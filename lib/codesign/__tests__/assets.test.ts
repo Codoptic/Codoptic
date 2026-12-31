@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanSvg, limitFor, sniffAsset } from '../assets';
+import { cleanSvg, limitFor, parsePictureInsert, sniffAsset } from '../assets';
 
 const bytes = (...xs: number[]) => Uint8Array.from(xs);
 const pngHeader = (w: number, h: number) =>
@@ -38,5 +38,23 @@ describe('cleanSvg', () => {
 
   it('refuses a file that is not an SVG', () => {
     expect(() => cleanSvg('<div>not svg</div>')).toThrow(/not an SVG/);
+  });
+});
+
+describe('parsePictureInsert: the place a picture is put, sent with it', () => {
+  const assetId = 'a1b2c3d4e5f6';
+  const element = { id: 'pic1', tag: 'img', style: { position: 'absolute', left: '0px', top: '0px' }, attrs: { src: `asset:${assetId}`, alt: 'logo' }, children: [] };
+  const good = JSON.stringify({ board: 'bd1', at: { parent: 'root1', index: 2 }, element });
+
+  it('reads one insert of an image that points at the picture being stored', () => {
+    expect(parsePictureInsert(good, assetId)).toEqual([{ op: 'insert', board: 'bd1', at: { parent: 'root1', index: 2 }, element }]);
+  });
+
+  it('refuses a missing place, another kind of element, or a picture that is not the one stored', () => {
+    expect(parsePictureInsert(undefined, assetId)).toEqual([]);
+    expect(() => parsePictureInsert('not json', assetId)).toThrow(/place/);
+    expect(() => parsePictureInsert(JSON.stringify({ board: 'bd1', at: { parent: 'r' }, element: { ...element, tag: 'div' } }), assetId)).toThrow(/picture/);
+    expect(() => parsePictureInsert(JSON.stringify({ board: 'bd1', at: { parent: 'r' }, element: { ...element, attrs: { src: 'asset:bbbbbbbbbbbb' } } }), assetId)).toThrow(/picture/);
+    expect(() => parsePictureInsert(JSON.stringify({ at: { parent: 'r' }, element }), assetId)).toThrow(/place/);
   });
 });

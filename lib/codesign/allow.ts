@@ -10,7 +10,7 @@ export const TAG_SET: ReadonlySet<string> = new Set<string>(ELEMENT_TAGS);
 export const CANONICAL_TAG: ReadonlyMap<string, ElementTag> = new Map(ELEMENT_TAGS.map((tag) => [tag.toLowerCase(), tag]));
 
 export const ATTR_SET: ReadonlySet<string> = new Set([
-  'href', 'src', 'alt', 'type', 'placeholder', 'value', 'name', 'for', 'title', 'colspan', 'rowspan', 'scope',
+  'href', 'src', 'alt', 'type', 'placeholder', 'value', 'name', 'for', 'title', 'colspan', 'rowspan', 'scope', 'data-sample', 'data-chart',
   'd', 'viewBox', 'points', 'x', 'y', 'x1', 'x2', 'y1', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'width', 'height',
   'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'opacity', 'transform',
   'offset', 'stop-color', 'stop-opacity', 'gradientUnits', 'gradientTransform', 'clip-path', 'preserveAspectRatio',
@@ -46,6 +46,9 @@ const CSS_LIST = [
   'transform', 'transform-origin', 'rotate', 'scale', 'transition', 'filter', 'backdrop-filter', 'mix-blend-mode',
   'clip-path', 'mask-image', '-webkit-mask-image',
   'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-dasharray', 'visibility', 'cursor', 'list-style', 'pointer-events',
+
+  // Per-side borders, word spacing and list markers: what a model page's own rules resolve to on a board (import/resolve.ts).
+  'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width', 'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style', 'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color', 'word-spacing', 'text-decoration-line', 'list-style-type',
 ];
 
 /** CSS properties an element may set. Everything else is refused, so a design cannot load fonts, scripts or outside pictures. */

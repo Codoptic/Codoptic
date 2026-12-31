@@ -10,13 +10,14 @@
  * (what the frame may send) or checkHostMessage (what the host may send) before it is used. The bridge checks the same rules.
  * Words and sizes from the frame are data: the host never runs them as code or writes them as HTML.
  */
-import { createHash } from 'node:crypto';
 import { ASSET_MIME_SET, assetIdsIn, CSS_NAME_RE, CSS_PROPS, cssValueProblem, ID_RE, MAX_ASSET_BYTES } from './allow';
 import { BRIDGE_SOURCE } from './bridge';
+import { bundledFacesFor, faceCss } from './fonts';
 import { writeHtml } from './html';
 import type { Design, DesignElement, Interaction } from './types';
 
-export const BRIDGE_HASH = `sha256-${createHash('sha256').update(BRIDGE_SOURCE, 'utf8').digest('base64')}`;
+/** The hash of BRIDGE_SOURCE, written out because this module also runs in the browser. A test works it out again: change both together. */
+export const BRIDGE_HASH = 'sha256-HamiOXJAKmEE4WzaMR+Z10W7iiAwRqOjsI58GuL17Y4=';
 
 /** No network at all: no connections, frames, objects or outside pictures. Pictures and fonts come only as blob or data addresses. */
 export const PREVIEW_CSP = [
@@ -69,7 +70,7 @@ function walk(el: DesignElement, visit: (el: DesignElement) => void): void {
 }
 
 /** The asset ids the board uses, in its styles or as a picture. */
-function assetIdsOf(root: DesignElement): Set<string> {
+export function assetIdsOf(root: DesignElement): Set<string> {
   const ids = new Set<string>();
   walk(root, (el) => {
     for (const value of Object.values(el.style)) for (const id of assetIdsIn(value)) ids.add(id);
@@ -118,7 +119,7 @@ export function previewDocument(design: Design, boardId: string, options: Previe
   }
 
   // An export has no host to send its fonts, so they are written into the page.
-  const faces = Object.entries(fonts).flatMap(([id, font]) => {
+  const uploaded = Object.entries(fonts).flatMap(([id, font]) => {
     const url = exported[id];
     if (!url || !DATA_FONT_RE.test(url)) return [];
     const weight = font.weight && WEIGHT_RE.test(font.weight) ? font.weight : 'normal';
@@ -126,13 +127,20 @@ export function previewDocument(design: Design, boardId: string, options: Previe
     return [`@font-face { font-family: "${font.family}"; src: url("${url}") format("woff2"); font-weight: ${weight}; font-style: ${style}; }`];
   });
 
+  // The bundled faces the design uses, when their bytes came as data addresses (the editor and the exports give them so).
+  const bundled = bundledFacesFor(design).flatMap((face) => {
+    const url = exported[face.id];
+    return url && DATA_FONT_RE.test(url) ? [faceCss(face, url)] : [];
+  });
+  const faces = [...bundled, ...uploaded];
+
   const data = { board: board.id, revision: design.revision, states: design.states, elements: play, fonts };
   return [
     '<!doctype html>',
     '<html lang="en"><head><meta charset="utf-8">',
     `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">`,
     '<meta name="referrer" content="no-referrer">',
-    `<style>${faces.length ? `${faces.join(' ')} ` : ''}:root { ${[tokens, ...vars].join(' ')} } html, body { margin: 0; } [hidden] { display: none !important; } img[data-asset]:not([src]) { background: #eef0f4; }</style>`,
+    `<style>${faces.length ? `${faces.join(' ')} ` : ''}:root { ${[tokens, ...vars].join(' ')} } html, body { margin: 0; background: var(--colour-paper, #ffffff); } [hidden] { display: none !important; } img[data-asset]:not([src]) { background: #eef0f4; }</style>`,
     '</head><body>',
     `<main data-board="${board.id}">${html}</main>`,
     `<script type="application/json" id="cdx-play">${safeJson(data)}</script>`,
@@ -165,6 +173,8 @@ export interface BoxReport {
 export type FrameMessage =
   | { v: 1; type: 'ready' }
   | { v: 1; type: 'under'; seq: number; id: string | null }
+  /** The character offset in an element's words under a point, or null when the point is not on its words. */
+  | { v: 1; type: 'at'; seq: number; offset: number | null }
   | { v: 1; type: 'press'; id: string; do: 'go' | 'back' | 'set' | 'open'; board?: string; state?: string; value?: string; href?: string }
   | { v: 1; type: 'boxes'; board: string; revision: number; boxes: Record<string, BoxReport> };
 
@@ -172,6 +182,7 @@ export type HostMessage =
   | { v: 1; type: 'init' }
   | { v: 1; type: 'set'; id: string; style?: Record<string, string>; text?: string }
   | { v: 1; type: 'point'; seq: number; x: number; y: number }
+  | { v: 1; type: 'caret'; seq: number; id: string; x: number; y: number }
   | { v: 1; type: 'state'; name: string; value: string }
   | { v: 1; type: 'play'; on: boolean }
   | { v: 1; type: 'asset'; id: string; mime: string; bytes: ArrayBuffer };
@@ -197,6 +208,10 @@ export function checkFrameMessage(data: unknown): FrameMessage | null {
   switch (m.type) {
     case 'ready':
       return only(m, ['v', 'type']) ? { v: 1, type: 'ready' } : null;
+    case 'at':
+      if (!only(m, ['v', 'type', 'seq', 'offset']) || !numOk(m.seq, 0, 1e9)) return null;
+      if (!(m.offset === null || (numOk(m.offset, 0, 1e6) && Number.isInteger(m.offset)))) return null;
+      return { v: 1, type: 'at', seq: m.seq, offset: m.offset as number | null };
     case 'under':
       if (!only(m, ['v', 'type', 'seq', 'id']) || !numOk(m.seq, 0, 1e9) || !(m.id === null || idOk(m.id))) return null;
       return { v: 1, type: 'under', seq: m.seq, id: m.id ?? null };
@@ -242,6 +257,8 @@ export function checkHostMessage(data: unknown): HostMessage | null {
       if (m.style !== undefined && !styleOk(m.style)) return null;
       return m as unknown as HostMessage;
     }
+    case 'caret':
+      return only(m, ['v', 'type', 'seq', 'id', 'x', 'y']) && numOk(m.seq, 0, 1e9) && idOk(m.id) && numOk(m.x, -1e5, 1e5) && numOk(m.y, -1e5, 1e5) ? (m as unknown as HostMessage) : null;
     case 'point':
       return only(m, ['v', 'type', 'seq', 'x', 'y']) && numOk(m.seq, 0, 1e9) && numOk(m.x, -1e5, 1e5) && numOk(m.y, -1e5, 1e5) ? (m as unknown as HostMessage) : null;
     case 'state':

@@ -28,6 +28,15 @@ export type Interaction =
   | { on: 'press' | 'change'; do: 'set'; state: string; value: string }
   | { on: 'press'; do: 'open'; href: string };
 
+/** The data behind a chart drawn in a design: its kind, labels, series, unit and the colour of each series or point. */
+export interface ChartSpec {
+  kind: 'bars' | 'line' | 'donut';
+  labels: string[];
+  series: Array<{ name: string; values: number[] }>;
+  unit?: string;
+  colours: string[];
+}
+
 export interface DesignElement {
   /** Never reused and never changed for the life of the element, also when the agent rewrites what surrounds it. */
   id: string;
@@ -44,6 +53,8 @@ export interface DesignElement {
   interactions?: Interaction[];
   /** Shown only while a named state has this value. */
   when?: { state: string; is: string };
+  /** A chart's numbers, kept with it so the PowerPoint export can write a native, editable chart. Set by the chart builders only. */
+  chart?: ChartSpec;
   /** An empty place for a picture; its words say which. A dropped picture fills it. */
   slot?: string;
   /** This element is a copy of a shared component; `overrides` are its own changes, by the component's element id. */
@@ -51,6 +62,16 @@ export interface DesignElement {
 }
 
 export type DesignNode = DesignElement | { text: string };
+
+/** The words and choices a layout board was filled with. */
+export interface FillRecord {
+  layout: string;
+  theme: string;
+  size: string;
+  content: Record<string, unknown>;
+  /** Slots whose words are sample words the brief did not give. Listed once for the person to check. */
+  samples?: string[];
+}
 
 export interface Board {
   id: string;
@@ -68,6 +89,8 @@ export interface Board {
   locked?: boolean;
   /** Speaker notes on a slide. */
   notes?: string;
+  /** How a board built from a layout was filled: the layout, theme, size and words. Kept so a layout switch keeps the words. */
+  fill?: FillRecord;
   guides?: Guide[];
 }
 
@@ -235,11 +258,11 @@ export interface Version {
 export interface BoardBoxes {
   board: string;
   revision: number;
-  boxes: Record<string, { x: number; y: number; w: number; h: number; scrollW: number; scrollH: number; lines?: number; font?: string; size?: number; colour?: string; behind?: string }>;
+  boxes: Record<string, { x: number; y: number; w: number; h: number; scrollW: number; scrollH: number; lines?: number; broken?: string[]; font?: string; size?: number; colour?: string; behind?: string; lastWords?: number; card?: string; spill?: number }>;
 }
 
 export interface Finding {
-  rule: 'overflow' | 'outside' | 'overlap' | 'contrast' | 'small-text' | 'small-target' | 'placeholder' | 'stray-value' | 'empty' | 'font' | 'image' | 'link';
+  rule: 'overflow' | 'outside' | 'overlap' | 'contrast' | 'small-text' | 'small-target' | 'placeholder' | 'stray-value' | 'empty' | 'font' | 'image' | 'link' | 'composition' | 'spacing' | 'footer-name' | 'covered' | 'edge' | 'word-split' | 'clipped' | 'empty-page';
   level: 'fault' | 'advice';
   board: string;
   element?: string;

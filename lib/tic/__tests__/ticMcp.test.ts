@@ -74,9 +74,9 @@ const byName = (list: TicTool[], name: string): TicTool => {
 
 const ctx: ToolContext = { ticId: 'test', via: 'mac' };
 
-const originalHome = process.env.HOME;
+const originalFile = process.env.CODOPTIC_USER_MCP_FILE;
 afterEach(() => {
-  process.env.HOME = originalHome;
+  process.env.CODOPTIC_USER_MCP_FILE = originalFile;
 });
 
 describe('mcpTools: which servers', () => {
@@ -103,7 +103,7 @@ describe('mcpTools: which servers', () => {
     const home = await mkdtemp(path.join(os.tmpdir(), 'tic-mcp-home-'));
     await mkdir(path.join(home, '.codoptic'), { recursive: true });
     await writeFile(path.join(home, '.codoptic', 'mcp.json'), JSON.stringify({ mcpServers: { gamma: { command: 'node', args: ['gamma.js'] } } }));
-    process.env.HOME = home;
+    process.env.CODOPTIC_USER_MCP_FILE = path.join(home, '.codoptic', 'mcp.json');
     const servers: Record<string, FakeServer> = { gamma: { tools: [tool('lookup')] } };
     const opened: string[] = [];
     const list = await mcpTools({ approvedRoots: async () => ['/work/a'], isApproved: approvedFor('gamma'), pinsOf: accepting(servers), open: fakeOpen(servers, opened) });

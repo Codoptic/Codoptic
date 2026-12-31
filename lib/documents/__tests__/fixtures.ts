@@ -69,7 +69,8 @@ export const SHEET = {
 export async function makeFile(kind: 'report' | 'deck' | 'sheet', name: string, dir?: string): Promise<string> {
   const folder = dir ?? (await tempDir());
   const model = kind === 'report' ? REPORT : kind === 'deck' ? DECK : SHEET;
-  const result = await createDocument(model, folder, name);
+  // The deck fixture uses the slide writer: these tests read its native chart and table objects, which Codesign's layouts do not write.
+  const result = await createDocument(model, folder, name, kind === 'deck' ? 'slides' : undefined);
   if (!result.ok || !result.path) throw new Error(`fixture not made: ${result.errors?.join('; ')}`);
   return result.path;
 }

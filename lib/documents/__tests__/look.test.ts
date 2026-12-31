@@ -51,4 +51,34 @@ describe('look: text that touches or leaves the page', () => {
     const m = lookAtPicture(page([[0.1, 0.97, 0.6, 0.03]]));
     expect(lookFindings(1, m, 'poster').map((f) => f.check)).toContain('edge-clip');
   });
+
+  it('finds a last page of a report that has only a few lines, and not a full one', () => {
+    const few = lookAtPicture(page([[0.08, 0.1, 0.8, 0.05]]));
+    expect(lookFindings(3, few, 'report', false, true).map((f) => f.check)).toContain('short-last-page');
+    const full = lookAtPicture(page([[0.08, 0.1, 0.8, 0.7]]));
+    expect(lookFindings(3, full, 'report', false, true).map((f) => f.check)).not.toContain('short-last-page');
+    expect(lookFindings(2, few, 'report', false, false).map((f) => f.check)).not.toContain('short-last-page');
+  });
+});
+
+describe('look: what a person would see at once', () => {
+  it('says a page is more than half empty when its ink is in two small bands with a blank middle', () => {
+    const m = lookAtPicture(page([[0.08, 0.05, 0.84, 0.06], [0.08, 0.86, 0.84, 0.04]]));
+    expect(lookFindings(1, m, 'poster').map((f) => f.check)).toContain('half-empty');
+  });
+
+  it('does not call a full page half empty', () => {
+    const m = lookAtPicture(page([[0.08, 0.05, 0.84, 0.2], [0.08, 0.3, 0.84, 0.3], [0.08, 0.65, 0.84, 0.25]]));
+    expect(lookFindings(1, m, 'poster').map((f) => f.check)).not.toContain('half-empty');
+  });
+
+  it('finds text that runs to the top edge of a deck slide', () => {
+    const m = lookAtPicture(page([[0.08, 0, 0.84, 0.04], [0.08, 0.4, 0.84, 0.2]]));
+    expect(lookFindings(1, m, 'deck').map((f) => f.check)).toContain('edge-clip');
+  });
+
+  it('lets a full-bleed band reach the edge of a deck slide', () => {
+    const m = lookAtPicture(page([[0, 0, 1, 1]]));
+    expect(lookFindings(1, m, 'deck').map((f) => f.check)).not.toContain('edge-clip');
+  });
 });

@@ -12,7 +12,7 @@ vi.mock('@/components/command-palette/CommandPaletteProvider', () => ({ usePalet
 
 beforeEach(() => { document.body.innerHTML = ''; });
 
-it.each([['/code', 'Code'], ['/plan', 'Diagrams'], ['/runs', 'Runs']])('lights the place the address %s is in, whatever mode was stored', async (path, label) => {
+it.each([['/code', 'Code'], ['/plan', 'Diagrams'], ['/runs', 'Runs'], ['/codesign', 'Codesign'], ['/codesign/abc', 'Codesign']])('lights the place the address %s is in, whatever mode was stored', async (path, label) => {
   at.path = path;
   useDiagramStore.setState({ mode: 'settings' });
   const box = document.body.appendChild(document.createElement('div'));

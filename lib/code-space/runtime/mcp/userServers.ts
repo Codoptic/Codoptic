@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import { constants, promises as fs } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { withFileLock } from '../fileLock';
 import { McpError } from './errors';
@@ -15,7 +14,7 @@ import type { TokenStore } from './oauth';
  * checked before it is replaced, so a bad entry never leaves the file unreadable.
  */
 
-export const USER_MCP_FILE = () => path.join(os.homedir(), '.codoptic', 'mcp.json');
+export { USER_MCP_FILE } from './userFile';
 
 type Raw = { mcpServers: Record<string, Record<string, unknown>> };
 

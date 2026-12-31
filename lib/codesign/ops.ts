@@ -144,7 +144,7 @@ function checkElement(value: unknown, depth = 1): DesignElement {
   need(depth <= LIMITS.depth, `Elements may nest at most ${LIMITS.depth} levels deep.`);
   need(isObj(el.style), `The element "${el.id}" needs a style object.`);
   for (const [prop, val] of Object.entries(el.style)) {
-    need(CSS_NAME_RE.test(prop) && CSS_PROPS.has(prop), `The style "${prop}" is not allowed.`);
+    need(CSS_NAME_RE.test(prop) && CSS_PROPS.has(prop), `The style "${prop}" is not allowed.${/[A-Z]/.test(prop) ? ` Write it as the CSS name with dashes, such as ${prop.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}.` : ''}`);
     need(typeof val === 'string', `The style "${prop}" must be text.`);
     const problem = cssValueProblem(val as string, prop);
     need(!problem, `The style "${prop}": ${problem}`);
@@ -512,7 +512,7 @@ class Draft {
     const before = found.el;
     const inverse: Record<string, string> = {};
     for (const [prop, val] of Object.entries(op.set)) {
-      need(CSS_NAME_RE.test(prop) && CSS_PROPS.has(prop), `The style "${prop}" is not allowed.`);
+      need(CSS_NAME_RE.test(prop) && CSS_PROPS.has(prop), `The style "${prop}" is not allowed.${/[A-Z]/.test(prop) ? ` Write it as the CSS name with dashes, such as ${prop.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}.` : ''}`);
       need(typeof val === 'string', `The style "${prop}" must be text.`);
       const problem = cssValueProblem(val, prop);
       need(!problem, `The style "${prop}": ${problem}`);
