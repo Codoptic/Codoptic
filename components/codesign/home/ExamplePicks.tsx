@@ -20,7 +20,7 @@ export function ExamplePicks({ onPick }: { onPick: (text: string, kind: string) 
                 type="button"
                 onClick={() => onPick(e.text, e.kind)}
                 aria-label={`${kindChoice(e.kind).label}: ${e.text}`}
-                className="grid w-full gap-2 overflow-hidden rounded-xl border border-ink-800 bg-ink-900 text-left hover:border-ink-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                className="grid h-full w-full content-start gap-2 overflow-hidden rounded-xl border border-ink-800 bg-ink-900 text-left hover:border-ink-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
               >
                 <CardPicture src={picture ?? ''} boards={picture ? 1 : 0} title={kindChoice(e.kind).label} fit={e.kind === 'web' ? 'cover' : 'contain'} />
                 <span className="grid gap-1 px-3 pb-3">
