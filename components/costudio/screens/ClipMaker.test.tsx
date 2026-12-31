@@ -38,7 +38,7 @@ it('offers "Make a real clip" with its tooltip when the Mac is ready, and asks f
   const clip = control(setup('ready'));
   const root = await render({ clip });
   const b = button('Make a real clip')!;
-  expect(b.getAttribute('title')).toBe('About 5 minutes, free on this Mac');
+  expect(b.getAttribute('title')).toBe('5 to 10 minutes, free on this Mac');
   await act(async () => b.click());
   expect(clip.request).toHaveBeenCalledWith('s1');
   root.unmount();

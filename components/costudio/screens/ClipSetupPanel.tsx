@@ -23,7 +23,7 @@ export function ClipSetupPanel({ view, waiting, onYes, onStop, onClose }: ClipSe
       {view.state === 'notSetUp' ? (
         <>
           <p>
-            A free video model on this Mac turns this shot&apos;s picture into a short moving clip. It is about {view.downloadBytes === null ? 'an unknown size' : gigabytes(view.downloadBytes)} to download, and {view.freeBytes === null ? 'the free space is unknown' : `${gigabytes(view.freeBytes)} is free here`}. It is free and stays on this Mac. A clip takes about 5 minutes.
+            A free video model on this Mac turns this shot&apos;s picture into a short moving clip. It is about {view.downloadBytes === null ? 'an unknown size' : gigabytes(view.downloadBytes)} to download, and {view.freeBytes === null ? 'the free space is unknown' : `${gigabytes(view.freeBytes)} is free here`}. It is free and stays on this Mac. A clip takes 5 to 10 minutes.
           </p>
           <p className="text-xs text-ink-400">Needs {view.memoryNeededGb} GB of memory. Licences: {view.licences.join(', ')}.</p>
           <div className="flex flex-wrap gap-2">

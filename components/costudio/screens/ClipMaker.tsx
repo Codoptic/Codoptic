@@ -20,7 +20,7 @@ const BUTTON = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border
 export function ClipMaker({ shot, number, jobs, clip, onStopJob }: ClipMakerProps) {
   const status = clipStatus(shot, jobs, clip.view);
   const failed = failedClip(shot, jobs);
-  const tip = 'About 5 minutes, free on this Mac';
+  const tip = '5 to 10 minutes, free on this Mac';
   const panel = clip.panelOpen && clip.view ? (
     <ClipSetupPanel view={clip.view} waiting={clip.pendingShot === shot.id} onYes={() => void clip.yes()} onStop={() => void clip.stop()} onClose={clip.closePanel} />
   ) : null;
