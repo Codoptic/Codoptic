@@ -8,6 +8,8 @@ import { assetUrl } from '../api';
 import type { Plan } from '@/lib/costudio/timeline';
 import { chosenStill, pictureState } from '../model/shotState';
 import { CommitText } from './Commit';
+import { ClipMaker } from './ClipMaker';
+import type { ClipControl } from '../client/useClipSetup';
 
 export interface ShotDetailsProps {
   filmId: string;
@@ -20,6 +22,10 @@ export interface ShotDetailsProps {
   onMakePicture: () => void;
   onUseTake: (take: string, kind: 'still' | 'clip') => void;
   onUpload: (file: File) => void;
+  /** The clip maker of this film. Without it the shot shows no clip button. */
+  clip?: ClipControl;
+  /** Stops one clip job of the film. */
+  onStopJob?: (jobId: string) => void;
 }
 
 const MOVE_NAMES: Record<Move, string> = { hold: 'Still', push_in: 'Move in', pull_out: 'Move out', pan_left: 'Pan left', pan_right: 'Pan right', tilt_up: 'Tilt up', tilt_down: 'Tilt down' };
@@ -73,6 +79,7 @@ export function ShotDetails(props: ShotDetailsProps) {
           </button>
           <input ref={picker} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) props.onUpload(f); e.target.value = ''; }} />
         </div>
+        {props.clip ? <ClipMaker shot={shot} number={number} jobs={jobs} clip={props.clip} onStopJob={props.onStopJob ?? (() => undefined)} /> : null}
       </section>
 
       <section className={SECTION} aria-label="Takes">

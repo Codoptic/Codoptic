@@ -10,6 +10,7 @@ import { assetUrl, environment, exportFilm, makePicture, revealFile, stopJob, up
 import { exportFileName } from '../model/fileName';
 import { useSpokenPlan } from '../client/plan';
 import { useFilm, type Sync } from '../client/useFilm';
+import { useClipSetup } from '../client/useClipSetup';
 import { useFocusReturn } from '../client/focusReturn';
 import { markServerWork } from '../client/ownRequests';
 import { Player } from '../player/Player';
@@ -48,6 +49,7 @@ function usePhone(): boolean {
 export function Editor({ id }: { id: string }) {
   const film = useFilm(id);
   const { project } = film;
+  const clip = useClipSetup(id);
   // Bumped when a spoken line's real length is known, so the plan (and the shots' places in it) use the real length.
   const [spokenRev, setSpokenRev] = useState(0);
   const plan = useSpokenPlan(id, project, spokenRev);
@@ -225,6 +227,8 @@ export function Editor({ id }: { id: string }) {
       onMakePicture={() => void pictureFor(selected.id)}
       onUseTake={(take, kind) => film.act([{ op: 'use_take', shot: selected.id, take, kind }], 'Use a picture')}
       onUpload={(file) => void uploadPicture(file)}
+      clip={clip}
+      onStopJob={(jobId) => void stopJob(id, jobId)}
     />
   ) : (
     <p className="text-sm text-ink-400">Choose a shot to see its words, picture and camera.</p>

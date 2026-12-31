@@ -55,3 +55,14 @@ it('makes a new picture with its own button, and offers the camera moves and cut
   expect([...box.querySelectorAll('input[name="cut"]')].map((i) => i.getAttribute('value'))).toEqual(['cut', 'crossfade', 'fade_black']);
   root.unmount();
 });
+
+it('puts the clip button beside the picture buttons when the screen gives it the clip maker', async () => {
+  const clip = { view: { state: 'ready', why: null, downloadBytes: null, freeBytes: null, memoryNeededGb: 32, step: null, stepNumber: 0, steps: 4, says: null, licences: [] }, panelOpen: false, pendingShot: null, note: null, openPanel: vi.fn(), closePanel: vi.fn(), request: vi.fn(async () => undefined), yes: vi.fn(async () => undefined), stop: vi.fn(async () => undefined) };
+  const p = { ...props(shot()), clip, onStopJob: vi.fn() };
+  const root = createRoot(box);
+  await act(async () => root.render(<ShotDetails {...p} />));
+  const labels = [...box.querySelectorAll('button')].map((b) => b.textContent?.trim());
+  expect(labels).toContain('Make a real clip');
+  expect(labels.indexOf('Make a real clip')).toBeGreaterThan(labels.indexOf('New picture'));
+  root.unmount();
+});

@@ -1,0 +1,46 @@
+import { describe, expect, it } from 'vitest';
+import type { Job, Shot, Take } from '@/lib/costudio/types';
+import type { ClipSetupView } from './clipSetup';
+import { clipStatus } from './clipState';
+
+const take = (id: string, extra: Partial<Take> = {}): Take => ({ id, kind: 'still', asset: id, mime: 'image/png', width: 1, height: 1, by: 'local:zimage', prompt: 'rain on a window', costCents: 0, at: 1, ...extra });
+const shot = (extra: Partial<Shot> = {}): Shot => ({
+  id: 's1', name: 'Rain', scene: '', picture: 'rain on a window', action: '', references: [], line: '', title: null,
+  seconds: 5, move: 'hold', cut: 'cut', takes: [take('t1')], still: 't1', clip: null, ...extra,
+});
+const view = (state: ClipSetupView['state'], extra: Partial<ClipSetupView> = {}): ClipSetupView => ({
+  state, why: null, downloadBytes: null, freeBytes: null, memoryNeededGb: 32, step: null, stepNumber: 0, steps: 4, says: null, licences: [], ...extra,
+});
+const job = (extra: Partial<Job> = {}): Job => ({ id: 'j1', project: 'f1', kind: 'clip', shot: 's1', state: 'running', progress: 0.4, says: 'Making the clip, 40%', at: 1, ...extra });
+
+describe('the clip button says what to do next for one shot', () => {
+  it('shows the job while a clip of this shot is being made, before anything else', () => {
+    expect(clipStatus(shot(), [job()], view('cannot', { why: 'Too little memory.' }))).toEqual({ kind: 'making', says: 'Making the clip, 40%', progress: 0.4, job: 'j1' });
+  });
+
+  it('ignores a clip job of another shot and a finished one', () => {
+    expect(clipStatus(shot(), [job({ shot: 's2' }), job({ state: 'done' })], view('ready'))).toEqual({ kind: 'ready' });
+  });
+
+  it('says why a Mac that cannot make clips cannot, instead of offering a button', () => {
+    expect(clipStatus(shot(), [], view('cannot', { why: 'This Mac has 16 GB of memory. Clips need 32 GB.' }))).toEqual({ kind: 'cannot', says: 'This Mac has 16 GB of memory. Clips need 32 GB.' });
+  });
+
+  it('asks for a picture first when the shot has no still', () => {
+    expect(clipStatus(shot({ still: null }), [], view('ready'))).toEqual({ kind: 'noStill' });
+  });
+
+  it('offers the one-time set-up when not set up, and shows its step while it runs', () => {
+    expect(clipStatus(shot(), [], view('notSetUp'))).toEqual({ kind: 'notSetUp' });
+    expect(clipStatus(shot(), [], view('settingUp', { step: 'Downloading the model', stepNumber: 2 }))).toEqual({ kind: 'settingUp', says: 'Setting up: Downloading the model' });
+    expect(clipStatus(shot(), [], view('settingUp', { says: 'Step 2 of 4' }))).toEqual({ kind: 'settingUp', says: 'Step 2 of 4' });
+  });
+
+  it('is ready when the set-up is done and the shot has a still', () => {
+    expect(clipStatus(shot(), [], view('ready'))).toEqual({ kind: 'ready' });
+  });
+
+  it('is loading until the set-up has been read', () => {
+    expect(clipStatus(shot(), [], null)).toEqual({ kind: 'loading' });
+  });
+});
