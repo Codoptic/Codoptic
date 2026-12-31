@@ -81,6 +81,8 @@ const projectsRoot = () => path.join(costudioRoot(), 'projects');
 const trashRoot = () => path.join(costudioRoot(), 'trash');
 const dirOf = (id: string) => (PROJECT_ID.test(id) ? path.join(projectsRoot(), id) : path.join(projectsRoot(), '__none__'));
 const fileOf = (id: string, name: string) => path.join(dirOf(id), name);
+/** The chat file of a film. It sits in the film's folder, so trash and restore carry it. */
+export const chatFileOf = (id: string) => fileOf(id, 'chat.json');
 
 /** Calls `listener` after every change to the film, so a screen can show it at once. Returns the way to stop listening. */
 export function onProjectChange(id: string, listener: (event: ChangeEvent) => void): () => void {
