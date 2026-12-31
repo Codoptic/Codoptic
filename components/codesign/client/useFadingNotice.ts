@@ -8,7 +8,9 @@ import { useEffect, useRef } from 'react';
  */
 export function useFadingNotice(notice: string | null, clear: () => void, ms = 4000) {
   const clearRef = useRef(clear);
-  clearRef.current = clear;
+  useEffect(() => {
+    clearRef.current = clear;
+  });
   useEffect(() => {
     if (!notice) return;
     const t = setTimeout(() => clearRef.current(), ms);
