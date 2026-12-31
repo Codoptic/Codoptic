@@ -8,6 +8,7 @@ import { claimLines, claimsNotGiven } from '../claimGate';
 import { cutClaim, unsourcedLine } from '../figureGate';
 import type { GivenWords } from '../givenFigures';
 import { runMakeDocument, type Drafts, type PageLook } from '../tool';
+import { runDocumentRequest, type DocTurn } from '../agentLoop';
 
 const PERSON = 'Write a letter to the grants panel for our community garden. We have run it for three years and 40 families are on the waiting list.';
 const given = (person = PERSON, all = person): GivenWords => ({ person, all });
@@ -201,5 +202,32 @@ describe('make_document with the claim check', () => {
     expect(long.startsWith(cut)).toBe(true);
     expect(long[cut.length]).toBe(' ');
     expect(cutClaim('Short claim here')).toBe('Short claim here');
+  });
+});
+
+describe('the document-run loop checks claims with the model it is given', () => {
+  const call = (id: string, input: Record<string, unknown>): AssistantTurn => ({ text: '', toolCalls: [{ id, name: 'make_document', input }], stopReason: 'tool_use' });
+  const done = (text: string): AssistantTurn => ({ text, toolCalls: [], stopReason: 'end_turn' });
+  const steps = (turns: AssistantTurn[]): DocTurn => {
+    let i = 0;
+    return async () => turns[i++] ?? done('Done.');
+  };
+
+  it('returns the claims it names as unsourced, using the ask it is given', async () => {
+    const asked: number[] = [];
+    const ask: TurnStream = async function* (messages, tools, signal) {
+      asked.push(messages.length);
+      yield* scripted(BOTH)(messages, tools, signal);
+    };
+    const run = await runDocumentRequest(PERSON, steps([call('a', { action: 'create', name: 'Grant letter', document: LETTER }), done('The letter is ready.')]), await folder(), nothingDrawn, 10, ask);
+    expect(run.files).toHaveLength(1);
+    expect(asked).toHaveLength(1);
+    expect(run.unsourced.get('Grant letter.docx')).toEqual(BOTH);
+  });
+
+  it('without an ask, nothing is checked', async () => {
+    const run = await runDocumentRequest(PERSON, steps([call('a', { action: 'create', name: 'Grant letter', document: LETTER }), done('The letter is ready.')]), await folder(), nothingDrawn);
+    expect(run.files).toHaveLength(1);
+    expect(run.unsourced.get('Grant letter.docx')).toEqual([]);
   });
 });
