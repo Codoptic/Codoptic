@@ -150,3 +150,20 @@ describe('the player plays the film as it is exported', () => {
     expect(box.textContent).toContain('uses this Mac’s voice');
   });
 });
+
+describe('a shot with a clip in the film', () => {
+  it('plays the clip in the picture layer, not the still, and holds the clip still for the shot', async () => {
+    const clipTake = { id: 'c1', kind: 'clip' as const, asset: 'c'.repeat(64), mime: 'video/mp4', width: 832, height: 480, seconds: 5, by: 'local:fastwan2.2-ti2v-5b', prompt: 'picture of s1\n', costCents: 0, at: 9 };
+    const stillTake = { id: 't1', kind: 'still' as const, asset: 's'.repeat(64), mime: 'image/png', width: 1920, height: 1080, by: 'local:zimage', prompt: 'picture of s1', costCents: 0, at: 1 };
+    await mount(film({ shots: [fixtureShot('s1', { line: '', seconds: 4, takes: [stillTake, clipTake], still: 't1', clip: 'c1' }), fixtureShot('s2', { seconds: 6 }), fixtureShot('s3', { seconds: 4 })] }));
+    const videos = [...box.querySelectorAll<HTMLVideoElement>('video')];
+    expect(videos.length).toBe(2);
+    const shown = videos.find((v) => v.style.display === 'block')!;
+    expect(shown).toBeDefined();
+    expect(shown.getAttribute('src') ?? shown.src).toContain('/assets/' + 'c'.repeat(64));
+    expect(shown.muted).toBe(true);
+    const layer = shown.parentElement as HTMLElement;
+    expect(layer.style.backgroundImage).toBe('none');
+    expect(layer.style.transform).not.toMatch(/scale|translate/);
+  });
+});

@@ -35,6 +35,31 @@ export interface PlayerProps {
   phone: boolean;
 }
 
+/** Shows a clip in one picture layer, or hides it. A clip is muted, and the picture is the clip, not the still. */
+function showClip(v: HTMLVideoElement | null, src: string | null): void {
+  if (!v) return;
+  if (!src) {
+    v.pause?.();
+    v.style.display = 'none';
+    return;
+  }
+  if (v.getAttribute('data-src') !== src) {
+    v.setAttribute('data-src', src);
+    v.src = src;
+  }
+  v.style.display = 'block';
+}
+
+/**
+ * Keeps a clip at the shot's own time, as the film is exported: from its first frame, and held on its last frame when the shot is
+ * longer. It plays only while the film plays, and is not started again once it has ended.
+ */
+function syncClip(v: HTMLVideoElement, local: number, playing: boolean, seek: boolean): void {
+  if (seek || Math.abs(v.currentTime - local) > 0.3) v.currentTime = local;
+  if (playing && v.paused && !v.ended) void v.play?.()?.catch?.(() => undefined);
+  if (!playing && !v.paused) v.pause?.();
+}
+
 function seconds(t: number): string {
   const s = Math.floor(t);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -59,6 +84,7 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
   const [sound] = useState(() => new FilmSound((src) => new Audio(src)));
   const clock = useRef(0);
   const layers = useRef<[HTMLDivElement | null, HTMLDivElement | null]>([null, null]);
+  const videos = useRef<[HTMLVideoElement | null, HTMLVideoElement | null]>([null, null]);
   const front = useRef(0);
   const shownIndex = useRef(-1);
   const playingRef = useRef(false);
@@ -130,14 +156,17 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
     const shot = p0.shots[index];
     const p = list[index];
     if (!shot || !p) return;
+    const clipTake = shot.clip ? shot.takes.find((t) => t.id === shot.clip && t.kind === 'clip') ?? null : null;
     if (index !== shownIndex.current) {
       shownIndex.current = index;
       const next = 1 - front.current;
       const incoming = layers.current[next];
       const outgoing = layers.current[front.current];
       const url = shot.still ? shot.takes.find((k) => k.id === shot.still)?.asset : undefined;
+      videos.current[front.current]?.pause?.();
       if (incoming) {
-        incoming.style.backgroundImage = url ? `url("${assetUrl(p0.id, url)}")` : 'none';
+        incoming.style.backgroundImage = !clipTake && url ? `url("${assetUrl(p0.id, url)}")` : 'none';
+        showClip(videos.current[next], clipTake ? assetUrl(p0.id, clipTake.asset) : null);
         const focus = focusOf(p0, shot);
         incoming.style.backgroundPosition = `${focus.x * 100}% ${focus.y * 100}%`;
         incoming.style.opacity = p.overlap > 0 ? '0' : '1';
@@ -153,9 +182,12 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
       }
       if (playingRef.current && selectedRef.current !== index) onSelectRef.current(index);
     }
+    const topClip = videos.current[front.current];
+    if (clipTake && topClip) syncClip(topClip, local, playingRef.current, seek);
     const top = layers.current[front.current];
     if (top) {
-      const camera = cameraStyleFor(shot.move, shot.seconds > 0 ? local / Math.max(p.seconds, 0.01) : 0, reduced, focusOf(p0, shot));
+      // A clip is its own motion, so the camera holds on it, as the export does.
+      const camera = cameraStyleFor(clipTake ? 'hold' : shot.move, shot.seconds > 0 ? local / Math.max(p.seconds, 0.01) : 0, reduced, focusOf(p0, shot));
       top.style.transform = camera.transform;
       top.style.transformOrigin = camera.origin === 'top left' ? '0 0' : '50% 50%';
       top.style.opacity = '1';
@@ -281,7 +313,9 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
           style={{ width: stageWidth, aspectRatio: `${size.width} / ${size.height}`, maxWidth: '100%', containerType: 'size' }}
         >
           {[0, 1].map((k) => (
-            <div key={k} ref={(el) => { layers.current[k] = el; }} className="absolute inset-0 bg-ink-900 bg-cover bg-center" style={{ opacity: k === 0 ? 1 : 0, zIndex: k === 0 ? 2 : 1, willChange: 'transform, opacity' }} />
+            <div key={k} ref={(el) => { layers.current[k] = el; }} className="absolute inset-0 bg-ink-900 bg-cover bg-center" style={{ opacity: k === 0 ? 1 : 0, zIndex: k === 0 ? 2 : 1, willChange: 'transform, opacity' }}>
+              <video ref={(el) => { videos.current[k] = el; if (el) el.muted = true; }} playsInline preload="auto" aria-hidden tabIndex={-1} className="absolute inset-0 h-full w-full object-cover" style={{ display: 'none' }} />
+            </div>
           ))}
           {!shot ? <span className="absolute inset-0 grid place-items-center text-sm text-ink-400">Nothing to play yet</span> : null}
           {titleText && shot?.title ? (
