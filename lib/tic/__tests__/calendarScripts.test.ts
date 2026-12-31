@@ -11,7 +11,7 @@ import type { ToolContext } from '../tool';
  * place, so two faults passed them all: a script that could not be read, and a command Calendar does not know
  * (`defaultCalendar`). On a real Mac no event could be added, deleted or taken back (31 Dec 2026).
  */
-interface FakeEvent { uid: string; summary: string; startDate: Date; endDate: Date; location?: string; description?: string }
+interface FakeEvent { uid: string; summary: string; startDate: Date; endDate: Date; location?: string; description?: string; guests?: string[]; unreadable?: boolean }
 interface FakeCalendar { name: string; writable: boolean; events: FakeEvent[] }
 
 let calendars: FakeCalendar[];
@@ -24,7 +24,7 @@ const eventOf = (calendar: FakeCalendar, event: FakeEvent) => ({
   endDate: () => event.endDate,
   location: () => event.location ?? null,
   description: () => event.description ?? null,
-  attendees: () => [],
+  attendees: () => { if (event.unreadable) throw new Error('no answer'); return (event.guests ?? []).map((email) => ({ email: () => email })); },
   recurrence: () => null,
   remove: () => calendar.events.splice(calendar.events.indexOf(event), 1),
 });
@@ -46,7 +46,12 @@ function application(name: string) {
     calendars: list,
     Event: (props: Omit<FakeEvent, 'uid'>) => {
       const event: FakeEvent = { ...props, uid: '' };
-      return { bind: (calendar: FakeCalendar) => { made += 1; event.uid = `EV${made}`; calendar.events.push(event); }, uid: () => event.uid, attendees: { push: () => undefined } };
+      return { bind: (calendar: FakeCalendar) => { made += 1; event.uid = `EV${made}`; calendar.events.push(event); }, uid: () => event.uid, attendees: { push: (guest: { email: string }) => (event.guests = [...(event.guests ?? []), guest.email]) } };
+    },
+    Attendee: (props: Record<string, string>) => {
+      // Calendar's guest has an email, a display name and a status, and refuses any other word.
+      if (!Object.keys(props).every((key) => ['email', 'displayName', 'participationStatus'].includes(key))) throw new Error("Can't get object.");
+      return props;
     },
     delete: (event: { remove(): void }) => event.remove(),
   };
@@ -105,6 +110,19 @@ describe('the real calendar scripts', () => {
     expect(all()).toEqual([]);
     await tool('calendar_undo').run({}, ctx);
     expect(all()).toEqual(['Club: Design review']);
+  });
+
+  it('invite the guests by email, and see them on the event afterwards', async () => {
+    const outcome = await tool('calendar_add').run({ ...review, invitees: ['sam@example.com'] }, ctx);
+    expect(outcome.text).toContain('Invitations were sent');
+    expect((await calendarSnapshot('EV1', runner))?.attendees).toEqual(['sam@example.com']);
+  });
+
+  it('never call an event with guests, or guests that cannot be read, one that can be put back', async () => {
+    await tool('calendar_add').run({ ...review, invitees: ['sam@example.com'] }, ctx);
+    await tool('calendar_add').run({ ...review, title: 'Other' }, ctx);
+    calendars[1]!.events[1]!.unreadable = true;
+    for (const id of ['EV1', 'EV2']) expect((await tool('calendar_delete').assess!({ id }, {})).asked).toMatchObject({ reversible: false });
   });
 
   it('do not tell the person a deletion is for good when Tic can add the event back', async () => {

@@ -86,7 +86,7 @@ export const APPLE_SCRIPTS = {
   cal.calendars[open[at]].events.push(ev);
   const result = {id: ev.uid(), invitesAdded: true, calendar: names[at]};
   try {
-    for (const email of a.invitees || []) ev.attendees.push(cal.Attendee({emailAddress: email}));
+    for (const email of a.invitees || []) ev.attendees.push(cal.Attendee({email: email}));
   } catch (error) {
     result.invitesAdded = false;
     result.inviteError = String(error).slice(0, 200);
@@ -99,9 +99,10 @@ export const APPLE_SCRIPTS = {
     const found = c.events.whose({uid: a.id})();
     if (found.length) {
       let guests = [];
-      try { guests = found[0].attendees().map(function (x) { return x.emailAddress(); }); } catch (error) { guests = []; }
+      // Guests that cannot be read are still guests: a removal that looks free of them would run without a question.
+      try { guests = found[0].attendees().map(function (x) { return x.email() || 'a guest'; }); } catch (error) { guests = ['guests Tic could not read']; }
       let repeats = false;
-      try { repeats = !!found[0].recurrence(); } catch (error) { repeats = false; }
+      try { repeats = !!found[0].recurrence(); } catch (error) { repeats = true; }
       return JSON.stringify({id: a.id, title: found[0].summary() || '', start: found[0].startDate().toISOString(), end: found[0].endDate().toISOString(), location: found[0].location() || '', notes: (found[0].description() || '').slice(0, 5000), calendar: c.name(), attendees: guests, recurring: repeats});
     }
   }
