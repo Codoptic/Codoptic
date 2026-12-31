@@ -27,7 +27,7 @@ export interface RepairOptions {
    * drawn again from its layout: that threw away the change just asked for, and every edit made by hand (31 Dec 2026).
    */
   was?(boardId: string): Board | undefined;
-  /** A board the request made and then adjusted (its words, style or picture). Code does not draw it again from its layout. */
+  /** A board the request made and then changed in a way a redraw would lose. Code does not draw it again from its layout. */
   adjusted?(boardId: string): boolean;
   /** What the person asked for, so a repair keeps it. */
   request?: string;
@@ -196,7 +196,7 @@ export async function runTurnWithRepair(designId: string, input: TurnInput, emit
   // What a repair says is not for the person: it said "Fixed both faults" of a repair that was then taken back.
   const onlyChanges = (e: AgentEvent) => { if (e.type === 'tool') emit(e); };
   // The boards this request adjusted after making them: the layout repair leaves those as the person left them.
-  const adjusted = adjustedBoardIds(await readHistory(designId, startRevision));
+  const adjusted = adjustedBoardIds(await readHistory(designId, startRevision), (await readDesign(designId)) ?? { boards: [] });
   const repair = await repairBoards(designId, boards, {
     historyKey,
     signal,

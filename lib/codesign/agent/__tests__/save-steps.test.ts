@@ -118,13 +118,19 @@ describe('saves are made as the turn goes (j) and re-read before each save (l)',
       { text: 'Done.' },
     ]);
     const events: AgentEvent[] = [];
-    await runAgentTurn(id, { message: 'a poster' }, (e) => events.push(e), undefined, stream);
+    const sent: ChatMessage[][] = [];
+    const heard: TurnStream = (messages, ...rest) => { sent.push(structuredClone(messages)); return stream(messages, ...rest); };
+    await runAgentTurn(id, { message: 'a poster' }, (e) => events.push(e), undefined, heard);
     const after = (await readDesign(id))!;
     const added = after.boards.filter((b) => !before.boards.some((o) => o.id === b.id));
     expect(added).toHaveLength(1);
     expect(added[0]!.id).not.toMatch(/-\d+$/);
     const said = events.find((e) => e.type === 'tool' && e.name === 'write_board');
-    expect(said && 'summary' in said ? said.summary : '').toContain(added[0]!.id);
+    const given = sent.flat().flatMap((message) => message.toolResults ?? []).find((result) => result.toolCallId === 'c1');
+    expect(given?.content).toContain(added[0]!.id);
+    // The person reads the board's name, never its id.
+    expect(said && 'summary' in said ? said.summary : '').toContain('Poster');
+    expect(said && 'summary' in said ? said.summary : '').not.toContain(added[0]!.id);
   });
 
   it('refuses a board that carries a bracketed placeholder, and adds nothing', async () => {

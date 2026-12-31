@@ -30,6 +30,8 @@ vi.mock('../layout-repair', () => layoutRepair);
 
 import { repairBoards } from '../repair';
 import { adjustedBoardIds } from '../adjusted';
+import { contentOfBoard } from '../fill';
+import { findLayout } from '../../layouts';
 
 const made = (): Board => ({
   id: 'b1', name: 'Pricing', page: 'p1', kind: 'screen', x: 0, y: 0, w: 390, h: 844, fill: { layout: 'web-hero', theme: 'cobalt', size: 'desktop', content: {} },
@@ -52,7 +54,7 @@ describe('the layout repair after a request', () => {
       { revision: 6, ops: [{ op: 'board.add', board: made(), index: 0 }], label: 'Added Pricing' } as unknown as HistoryEntry,
       { revision: 7, ops: [{ op: 'style', board: 'b1', id: 'title', set: { color: '#c00000' } }], label: 'Changed 1 element on Pricing' } as unknown as HistoryEntry,
     ];
-    const adjusted = adjustedBoardIds(state.history as HistoryEntry[]);
+    const adjusted = adjustedBoardIds(state.history as HistoryEntry[], state.design as Design);
     expect([...adjusted]).toEqual(['b1']);
     await repairBoards('d1', ['b1'], { ask: async () => false, was: () => undefined, adjusted: (id) => adjusted.has(id) });
     expect(layoutRepair.repairLayoutByCode).not.toHaveBeenCalled();
@@ -61,7 +63,7 @@ describe('the layout repair after a request', () => {
 
   it('still lays out a new board that was only made, as before', async () => {
     state.history = [{ revision: 6, ops: [{ op: 'board.add', board: made(), index: 0 }], label: 'Added Pricing' } as unknown as HistoryEntry];
-    const adjusted = adjustedBoardIds(state.history as HistoryEntry[]);
+    const adjusted = adjustedBoardIds(state.history as HistoryEntry[], state.design as Design);
     expect(adjusted.size).toBe(0);
     await repairBoards('d1', ['b1'], { ask: async () => false, was: () => undefined, adjusted: (id) => adjusted.has(id) });
     expect(layoutRepair.repairLayoutByCode).toHaveBeenCalledTimes(1);
@@ -80,7 +82,28 @@ describe('what counts as an adjustment (ordinary cases that must stay as they we
   ];
   for (const [name, entries] of cases) {
     it(`does not count ${name}`, () => {
-      expect(adjustedBoardIds(entries).has('b1')).toBe(false);
+      expect(adjustedBoardIds(entries, state.design as Design).has('b1')).toBe(false);
     });
   }
+});
+
+describe('changes a redraw keeps, or that only try to make the words fit', () => {
+  const slot = findLayout('web-hero')!.slots.find((item) => item.kind === 'text')!.name;
+  const el = (id: string, name?: string) => ({ id, tag: 'p', style: {}, children: [{ text: 'Words' }], ...(name ? { name } : {}) });
+  const design = () => ({ boards: [{ ...made(), root: { id: 'b1-root', tag: 'div', style: {}, children: [el('said', slot), el('loose')] } }] }) as unknown as Design;
+  const adjusts = (op: DesignOp) => adjustedBoardIds([{ revision: 7, ops: [op], label: 'x' } as unknown as HistoryEntry], design()).has('b1');
+
+  it.each<[string, DesignOp, boolean]>([
+    ['new words in a text slot', { op: 'text', board: 'b1', id: 'said', text: 'Better words' }, false],
+    ['smaller type and tighter spacing', { op: 'style', board: 'b1', id: 'said', set: { 'font-size': '20px', 'padding-top': '4px', 'line-height': '1.1' } }, false],
+    ['new words in an element the layout does not know', { op: 'text', board: 'b1', id: 'loose', text: 'Note' }, true],
+    ['a colour', { op: 'style', board: 'b1', id: 'said', set: { color: '#c00000' } }, true],
+    ['a colour together with a size', { op: 'style', board: 'b1', id: 'said', set: { 'font-size': '20px', color: '#c00000' } }, true],
+    ['a picture placed in it', { op: 'attrs', board: 'b1', id: 'said', set: { src: 'asset:a1' } }, true],
+    ['an element taken away', { op: 'remove', board: 'b1', id: 'loose' }, true],
+  ])('%s', (_name, op, counted) => expect(adjusts(op)).toBe(counted));
+
+  it('is true of what a redraw reads: the slot\'s words come from the board', () => {
+    expect(contentOfBoard(design().boards[0]!)?.content[slot]).toBe('Words');
+  });
 });
