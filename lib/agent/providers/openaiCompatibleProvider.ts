@@ -675,6 +675,13 @@ export abstract class OpenAICompatibleProvider implements Provider {
       }
     }
 
+    // A connection that closed before a finish_reason or [DONE] was dropped, not an output limit. Its words may be a
+    // fragment, so it is raised as a dropped connection and retried like a reset. A provider that sends [DONE] without a
+    // finish_reason is not affected.
+    if (!sawFinish && !sawDone) {
+      throw Object.assign(new Error('The connection closed before the reply finished.'), { code: 'UND_ERR_SOCKET', dropped: true });
+    }
+
     // Arguments that do not parse are either cut off or badly written. A reply the provider finished, whose arguments end
     // with their closing brace, was written that way (an unescaped quote, say): calling it cut off told the model to make
     // smaller calls, and it sent the same broken quote again.
@@ -695,9 +702,6 @@ export abstract class OpenAICompatibleProvider implements Provider {
     // loop never executes half-written arguments.
     // A dropped connection leaves half-written JSON arguments: treat the turn as truncated too.
     if (hasBrokenToolArguments(Array.from(toolParts.values()).filter((call) => !written(call)))) stopReason = 'max_tokens';
-    // A connection that closed before a finish_reason or [DONE] cut the reply off: its words may be a fragment, so it is
-    // reported as truncated, not as a finished turn. Providers that send finish_reason without [DONE] are unaffected.
-    if (!sawFinish && !sawDone) stopReason = 'max_tokens';
     if (toolCalls.length && stopReason !== 'max_tokens') stopReason = 'tool_use';
     if (!text && !toolCalls.length && stopReason === 'max_tokens' && reasoningChars > 0) {
       yield { type: 'status', message: 'The model used its whole output budget on reasoning; raise max tokens.' };

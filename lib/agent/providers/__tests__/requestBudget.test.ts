@@ -149,6 +149,43 @@ describe('RetryBudget', () => {
   });
 });
 
+function sseFrames(frames: string[]) {
+  return async () => sse(frames);
+}
+const frame = (obj: unknown) => `data: ${JSON.stringify(obj)}\n\n`;
+
+describe('a connection that closes early is a dropped connection, not an output limit', () => {
+  const runStream = async (frames: string[]) => {
+    setKeys(1);
+    resetKeyPools();
+    vi.stubGlobal('fetch', vi.fn(sseFrames(frames)));
+    const events: ChatWithToolsStreamEvent[] = [];
+    for await (const event of chatTurnWithToolsStreamOnce()) events.push(event);
+    return events;
+  };
+  const chatTurnWithToolsStreamOnce = () => {
+    const provider = new (class extends OpenAICompatibleProvider {
+      readonly id = 'deepseek' as never;
+      readonly name = 'Dropped';
+    })({ apiKey: 'sk-drop' }, 'https://drop.invalid/v1', { poolId: 'deepseek' } as never);
+    return provider.chatWithToolsStream({ model: 'm', messages, tools: [] } as never);
+  };
+
+  it('a reply cut off with no finish_reason and no [DONE] is raised, so the turn is asked again', async () => {
+    await expect(runStream([frame({ choices: [{ delta: { content: 'The answer is in the midd' } }] })])).rejects.toMatchObject({ dropped: true, code: 'UND_ERR_SOCKET' });
+  });
+
+  it('a real output limit (finish_reason length) is still max_tokens', async () => {
+    const events = await runStream([frame({ choices: [{ delta: { content: 'cut at the limit' }, finish_reason: 'length' }] }), 'data: [DONE]\n\n']);
+    expect(events.at(-1)).toMatchObject({ type: 'final', turn: { stopReason: 'max_tokens' } });
+  });
+
+  it('a provider that sends [DONE] without a finish_reason is still finished', async () => {
+    const events = await runStream([frame({ choices: [{ delta: { content: 'Done.' } }] }), 'data: [DONE]\n\n']);
+    expect(events.at(-1)).toMatchObject({ type: 'final', turn: { stopReason: 'end_turn', text: 'Done.' } });
+  });
+});
+
 describe('a refused request is not sent again without streaming', () => {
   it('a 404 is sent once, not again as a non-streamed call', async () => {
     setKeys(3);

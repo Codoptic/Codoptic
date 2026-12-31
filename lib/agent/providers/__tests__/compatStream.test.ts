@@ -448,7 +448,7 @@ describe('FallbackProvider breaker scope', () => {
 });
 
 describe('streamed tool calls cut off mid-arguments', () => {
-  it('reports max_tokens (never tool_use) so half-written arguments are not executed', async () => {
+  it('raises a connection dropped mid-arguments, so half-written arguments are never run', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
@@ -459,9 +459,10 @@ describe('streamed tool calls cut off mid-arguments', () => {
       ),
     );
     const provider = new FreeRouterProvider({ apiKey: 'sk-fr-test' });
-    const events = await collect(provider.chatWithToolsStream!({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }], tools: [] }));
-    const final = events.find((event) => event.type === 'final');
-    expect(final && final.type === 'final' ? final.turn.stopReason : null).toBe('max_tokens');
+    await expect(collect(provider.chatWithToolsStream!({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }], tools: [] }))).rejects.toMatchObject({
+      dropped: true,
+      code: 'UND_ERR_SOCKET',
+    });
   });
 
   it('calls a finished reply with badly written arguments invalid, not cut off', async () => {
@@ -534,8 +535,12 @@ describe('stream end without a finish_reason or [DONE]', () => {
     return final && final.type === 'final' ? final.turn.stopReason : null;
   };
 
-  it('treats a text reply cut off before any finish as truncated, not finished', async () => {
-    expect(await run([frame({ choices: [{ delta: { content: 'The answer is in the midd' } }] })])).toBe('max_tokens');
+  it('raises a text reply cut off before any finish as a dropped connection, not as an output limit', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponse([frame({ choices: [{ delta: { content: 'The answer is in the midd' } }] })])));
+    const provider = new FreeRouterProvider({ apiKey: 'sk-fr-test' });
+    await expect(collect(provider.chatWithToolsStream!({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }], tools: [] }))).rejects.toMatchObject({
+      dropped: true,
+    });
   });
 
   it('keeps a reply that sends finish_reason but no [DONE] as finished', async () => {
