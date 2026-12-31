@@ -7,6 +7,7 @@ import type { CodeAgentContext } from '../toolExecutor';
 import { asBefore } from '../validationBaseline';
 import { onlyCommentsChanged } from '../verificationPolicy';
 import { faultReport, testIndependently, type IndependentResult } from './tester';
+import { CheckClock } from './checkClock';
 
 /** One round of the independent check inside a run: whether it applies, what it is asked, and what is said about it. */
 
@@ -58,6 +59,7 @@ export async function independentRound(ctx: Ctx, input: { session?: ProviderSess
   await status('Checking the result against your request', 'running');
   await ctx.emitRuntime('review.started', { critic: 'independent-tests' });
   const timeUp = AbortSignal.timeout(ROUND_LIMIT_MS);
+  const timing = new CheckClock();
   const over = new AbortController();
   const deadline = over.signal;
   let clock = setTimeout(() => over.abort(), ROUND_LIMIT_MS + WIND_UP_MS);
@@ -65,6 +67,7 @@ export async function independentRound(ctx: Ctx, input: { session?: ProviderSess
   try {
     result = await (input.test ?? testIndependently)({
       session,
+      clock: timing,
       root: ctx.root,
       request: requestText(input.prompt, ctx.personSaid, input.condition),
       changed,
@@ -101,7 +104,7 @@ export async function independentRound(ctx: Ctx, input: { session?: ProviderSess
   }
   ctx.independent = { result, mark, rounds: (ctx.independent?.rounds ?? 0) + 1 };
   const settled = result.status === 'passed' || result.status === 'failed';
-  await ctx.emitRuntime('review.completed', { critic: 'independent-tests', summary: independentSummary(result), success: result.status !== 'unavailable', verdict: result.status === 'failed' ? 'concerns' : settled ? 'pass' : 'unknown', transcript: false });
+  await ctx.emitRuntime('review.completed', { critic: 'independent-tests', summary: independentSummary(result), success: result.status !== 'unavailable', verdict: result.status === 'failed' ? 'concerns' : settled ? 'pass' : 'unknown', transcript: false, timing: timing.report() });
   await status(independentSummary(result), settled ? 'success' : 'warning');
   return ctx.independent;
 }
@@ -130,7 +133,10 @@ export function checkVerdict(state: IndependentState | null, agreed: number, aut
   switch (result.status) {
     case 'failed': return { kind: 'faults' };
     // The tester already refuses to pass when too little could be checked. What is left open is named: a run says it, a goal has it shown.
-    case 'passed': return result.open.length ? { kind: 'held', open: result.points.filter((point) => result.open.includes(point.id)).map((point) => point.requirement) } : { kind: 'held' };
+    case 'passed': {
+      const open = [...result.points.filter((point) => result.open.includes(point.id)).map((point) => point.requirement), ...(result.unread ? [unreadWords(result.unread)] : [])];
+      return open.length ? { kind: 'held', open } : { kind: 'held' };
+    }
     case 'no_runner': return { kind: 'not_checkable', reason: note || 'this project has no test runner the check can use' };
     case 'nothing_to_check':
       return agreed ? { kind: 'unsettled', reason: 'the check found nothing to call, though the request has agreed points' } : { kind: 'not_checkable', reason: note || 'the request asks for nothing that calling the code shows' };
@@ -141,11 +147,13 @@ export function checkVerdict(state: IndependentState | null, agreed: number, aut
   }
 }
 
+const unreadWords = (parts: number) => `${parts} part${parts === 1 ? '' : 's'} of the document it follows ${parts === 1 ? 'was' : 'were'} not read in time`;
+
 export function independentSummary(result: IndependentResult): string {
   if (result.status === 'nothing_to_check') return 'Nothing in the request could be checked by calling the code';
   if (result.status === 'no_runner') return 'Nothing here can run the independent check: no test runner';
   if (result.status === 'unavailable') return result.points.length ? `Independent check: too little could be checked (${result.held.length} of ${result.points.length})` : 'The independent check could not run';
-  const open = result.open.length ? `, ${result.open.length} not settled` : '';
+  const open = `${result.open.length ? `, ${result.open.length} not settled` : ''}${result.unread ? `, ${unreadWords(result.unread)}` : ''}`;
   return result.faults.length ? `Independent check: ${result.faults.length} of ${result.points.length} points are wrong${open}` : `Independent check: ${result.held.length} of ${result.points.length} points hold${open}`;
 }
 
