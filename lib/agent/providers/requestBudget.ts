@@ -33,6 +33,10 @@ interface Pot {
   left: number;
   last?: unknown;
   attempts: number;
+  /** Loop tries begun in this step (the first try is 1). */
+  tries: number;
+  /** True for the count the agent loop makes per step: the loop owns the waiting between tries (see codeAgentLoop). */
+  loopOwned: boolean;
 }
 
 /**
@@ -45,8 +49,30 @@ export class RetryBudget {
   private readonly keep: number;
 
   constructor(total: number, keep = 0, pot?: Pot) {
-    this.pot = pot ?? { left: Math.max(0, Math.floor(total)), attempts: 0 };
+    this.pot = pot ?? { left: Math.max(0, Math.floor(total)), attempts: 0, tries: 0, loopOwned: false };
     this.keep = Math.max(0, keep);
+  }
+
+  /** The count for one model step of the agent loop. The loop makes one per step and makes a fresh one after a shrink. */
+  static forStep(): RetryBudget {
+    const budget = new RetryBudget(MODEL_CALL_REQUESTS);
+    budget.pot.loopOwned = true;
+    return budget;
+  }
+
+  /** True for the count a loop step owns: a provider does not back off inside it, the loop does. */
+  isLoopOwned(): boolean {
+    return this.pot.loopOwned;
+  }
+
+  /** Called when the loop starts a try of its step. */
+  beginTry(): void {
+    this.pot.tries += 1;
+  }
+
+  /** Tries the loop has begun in this step. */
+  tryCount(): number {
+    return this.pot.tries;
   }
 
   /** Spends one request. Returns false when none is left above what is kept back. */

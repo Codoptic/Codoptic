@@ -301,6 +301,8 @@ type StreamTurnOptions = {
   maxTokens?: number;
   /** See RetryOptions.maxStatedWaitMs. Set by an unattended run. */
   maxStatedWaitMs?: number;
+  /** The requests this model step may send, when the agent loop owns the step (see requestBudget.ts). */
+  budget?: RetryBudget;
   /** See ChatWithToolsParams.thinking. */
   thinking?: 'off' | 'on';
   /** See ChatWithToolsParams.silentThinkingMs. */
@@ -384,7 +386,7 @@ async function* liveChatTurnWithToolsStream(
   });
   const names = prepareToolNames(tools, messages, opts.toolChoice !== 'none');
   // One count of requests for this model call: the stream and any non-stream retry spend from it (see requestBudget.ts).
-  const retryBudget = new RetryBudget(MODEL_CALL_REQUESTS);
+  const retryBudget = opts.budget ?? new RetryBudget(MODEL_CALL_REQUESTS);
   const params = {
     model: session.model,
     messages: names.messages,
@@ -423,6 +425,9 @@ async function* liveChatTurnWithToolsStream(
       // A refusal (a 4xx that another try will not change) is the same on the non-streamed call: sending it again only
       // doubles the requests. Only a fault that may pass (408, 409, 425, 429 or a 5xx) gets the non-streamed try.
       if (isRefusal(err)) throw err;
+      // A loop-owned step's retry is the loop's next try, which waits first. A non-streamed try here would spend one of the
+      // step's requests straight away, so the waits would be shorter than the step's schedule.
+      if (retryBudget.isLoopOwned()) throw err;
       yield { type: 'status', message: 'Streaming unavailable; falling back to a stable model turn.' };
     }
   }

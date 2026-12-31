@@ -78,17 +78,16 @@ async function runWithFailure(keys: number, respond: () => Promise<Response>) {
 
 describe('one user turn through the loop, during an outage', () => {
   for (const keys of [1, 3]) {
-    it(`${keys} key(s), 503 on every request: each model call sends at most ${MODEL_CALL_REQUESTS}, and the loop still tries as before`, async () => {
+    it(`${keys} key(s), 503 on every request: one step sends ${MODEL_CALL_REQUESTS} requests in all, with the loop's waits`, async () => {
       const { requests, retries, done } = await runWithFailure(keys, async () => new Response('upstream busy', { status: 503 }));
       expect('error' in done).toBe(true);
-      // The loop's retry schedule is unchanged: five retries, waits of 5, 10, 20, 40 and 60 s, each up to a fifth longer.
-      expect(retries).toHaveLength(5);
-      [5_000, 10_000, 20_000, 40_000, 60_000].forEach((stated, i) => {
-        expect(retries[i]).toBeGreaterThanOrEqual(stated);
-        expect(retries[i]).toBeLessThanOrEqual(Math.round(stated * 1.2));
-      });
-      // Six model calls (one first try and five loop retries), each within its own count.
-      expect(requests).toBe(6 * MODEL_CALL_REQUESTS);
+      // Every request of the step is counted once, in one budget, however many keys or loop tries.
+      expect(requests).toBe(MODEL_CALL_REQUESTS);
+      // The loop's waits: 5, 10, 20, 40, 60, 120, 240, then 300 s each, until the step's requests are spent.
+      const schedule = [5_000, 10_000, 20_000, 40_000, 60_000, 120_000, 240_000, 300_000, 300_000, 300_000, 300_000];
+      expect(retries).toEqual(schedule.slice(0, retries.length));
+      // The first try uses one request per usable key; each later try is one request. So 1 key gives 11 waits, 3 keys gives 9.
+      expect(retries.length).toBe(keys === 1 ? 11 : 9);
     });
   }
 

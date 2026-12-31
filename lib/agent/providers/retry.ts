@@ -166,7 +166,8 @@ export async function withRetry<T>(fn: () => Promise<T>, opts: RetryOptions = {}
   const base = opts.baseDelayMs ?? 2000;
   const cap = opts.capDelayMs ?? 60_000;
   // With a budget, the budget is the limit (one key gets the same count as three); the 8-retry default is for calls without one.
-  const maxAttempts = opts.maxAttempts ?? (opts.retryBudget ? MODEL_CALL_REQUESTS : 8);
+  // A step the agent loop owns gets one attempt here: the loop waits between tries and counts them (see codeAgentLoop).
+  const maxAttempts = opts.maxAttempts ?? (opts.retryBudget?.isLoopOwned() ? 0 : opts.retryBudget ? MODEL_CALL_REQUESTS : 8);
   const maxTimeoutRetries = opts.maxTimeoutRetries ?? 1;
   let attempt = 0;
   let timeouts = 0;
