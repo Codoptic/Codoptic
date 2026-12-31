@@ -14,8 +14,8 @@ import { drawPages } from './pagePictures';
 import { lookAtPicture, lookFindings, type LookFinding } from './look';
 import { THEME_NAMES, themeFor } from './themes';
 import { renderedFontFindings } from './renderedFonts';
-import { candidateNames, documentFromCall, forgiveDocument, forgiveReplacement } from './forgiving';
-import { recipeToDocument } from './recipes';
+import { candidateNames, documentFromCall, forgiveDocument, forgiveReplacement, textFault } from './forgiving';
+import { RECIPES, recipeToDocument } from './recipes';
 import { formulaSentence, workOutFormulas } from './recalculate';
 import { convertAction, editAction, readAction } from './fileActions';
 
@@ -43,14 +43,21 @@ export const MAKE_DOCUMENT_DESCRIPTION =
 export function modelFromCall(input: Record<string, unknown>): { ok: true; value: unknown; checks?: string[] } | { ok: false; errors: string[] } {
   const raw = documentFromCall(input);
   const recipe = typeof input.recipe === 'string' ? input.recipe : undefined;
+  if (typeof raw === 'string') return { ok: false, errors: [textFault(raw) ?? 'the document must be an object'] };
   if (typeof raw !== 'object' || raw === null) return { ok: true, value: raw };
-  const named = recipe ? { ...(raw as Record<string, unknown>), recipe } : (raw as Record<string, unknown>);
-  // A recipe sent as its fields instead of its name: the kind says which recipe they are for.
+  const named: Record<string, unknown> = { ...(raw as Record<string, unknown>), ...(recipe ? { recipe } : {}) };
+  // A recipe sent as its fields instead of its name: the key inside names it ({ brief: { ... } }), or the kind does.
   if (typeof named.recipe === 'object' && named.recipe !== null && !Array.isArray(named.recipe)) {
+    const sent = named.recipe as Record<string, unknown>;
+    const key = RECIPES.find((name) => typeof sent[name] === 'object' && sent[name] !== null && !Array.isArray(sent[name]));
     const byKind = named.kind === 'sheet' ? 'budget' : named.kind === 'report' ? 'report' : undefined;
-    const fields = named.recipe as Record<string, unknown>;
-    if (byKind) Object.assign(named, fields, { recipe: typeof fields.recipe === 'string' ? fields.recipe : byKind });
+    const fields = key ? (sent[key] as Record<string, unknown>) : sent;
+    const name = key ?? (typeof fields.recipe === 'string' ? fields.recipe : byKind);
+    // The document's own title is the one the person will see; the recipe's fields fill the rest.
+    if (name) Object.assign(named, fields, { recipe: name, title: named.title ?? fields.title });
   }
+  // A report sent as its sections, with no pages and no recipe named, is the report recipe.
+  if (named.recipe === undefined && named.kind === 'report' && !Array.isArray(named.pages) && Array.isArray(named.sections)) named.recipe = 'report';
   if (typeof named.recipe !== 'string') return { ok: true, value: raw };
   const out = recipeToDocument(named);
   return out.ok ? { ok: true, value: out.document, checks: out.checks } : { ok: false, errors: out.errors };

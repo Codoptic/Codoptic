@@ -56,7 +56,7 @@ function briefRecipe(r: Loose, theme: ThemeName): RecipeResult {
   const title = clean(r.title);
   const summary = clean(r.summary);
   const facts = (Array.isArray(r.facts) ? r.facts : []).filter(isObject).map((f) => ({ label: clean(f.label), value: clean(f.value) })).filter((f) => f.label && f.value);
-  const sections = (Array.isArray(r.sections) ? r.sections : []).filter(isObject).map((s) => ({ heading: clean(s.heading), text: paragraphsOf(s.text) })).filter((s) => s.heading && s.text.length);
+  const sections = (Array.isArray(r.sections) ? r.sections : []).filter(isObject).map((s) => ({ heading: clean(s.heading), text: paragraphsOf(s.text ?? s.paragraphs) })).filter((s) => s.heading && s.text.length);
   const ask = clean(r.ask);
   if (!title) errors.push('a brief needs a title');
   if (!summary) errors.push('a brief needs a one-sentence summary');
