@@ -38,7 +38,11 @@ export interface CommandCheckDeps {
 const NO_TESTS = /\bno tests? (?:were |was )?found\b|\bno test files found\b|\bno tests ran\b|^#\s*tests\s+0\b/im;
 /** A count of passed tests anywhere in the output: one package of a workspace may have none while another ran. */
 const RAN = /\b[1-9]\d* passed\b|#\s*pass\s+[1-9]/i;
-const TEST_PROGRAMS = /^(test|vitest|jest|pytest|mocha|ava|tap)$/;
+/** Tests that were skipped or left to do, in the common runners' wording. Alone, they mean nothing was tested. */
+const SKIPPED = /\b[1-9]\d* (?:skipped|todo|pending)\b|#\s*(?:skip|todo)\s+[1-9]/i;
+const TEST_PROGRAMS = /^(test|vitest|jest|pytest|mocha|ava|tap|--test)$/;
+/** The output of a test runner's summary, so that "3 skipped" from a build tool or "2 pending" from a migration is not read as tests. */
+const TEST_SUMMARY = /\bTests?\s*[:\s]\s*\d+|\bTest Files\b|#\s*tests\s+\d+|\b\d+ (?:passing|failing)\b|\b\d+ skipped, \d+ total\b|\b\d+ skipped in \d/i;
 const OPERATOR = /[&|;<>`$()]/;
 const REFUSED_OPERATOR = 'a command check runs one program, so use several check: command: lines instead of && | ; < > or $( )';
 
@@ -130,5 +134,8 @@ export async function runCommandCheck(input: CommandCheckInput, given: Partial<C
   // Nothing ran: no passed-test count anywhere. An empty run of a test command is nothing run too; a silent lint is not.
   const nothingRan = !RAN.test(result.output) && (NO_TESTS.test(result.output) || (result.output.trim() === '' && [command.command, ...command.args].some((word) => TEST_PROGRAMS.test(word))));
   if (nothingRan) return { status: 'failed', command: shown, lines: tailOf(result.output), reason: 'no tests found' };
+  // Only skipped tests and no passed one: the command ran, but it tested nothing. Some passed and some skipped still counts.
+  const isTestRun = [command.command, ...command.args].some((word) => TEST_PROGRAMS.test(word)) || TEST_SUMMARY.test(result.output);
+  if (!RAN.test(result.output) && SKIPPED.test(result.output) && isTestRun) return { status: 'failed', command: shown, lines: tailOf(result.output), reason: 'only skipped tests ran' };
   return { status: 'passed', command: shown };
 }

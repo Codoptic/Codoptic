@@ -43,7 +43,10 @@ export interface TryEvidence {
   filesChanged: string[];
   changedLines: number;
   checks: CheckOutcome[];
-  /** The run's own checks passed after its last edit. Used only when the project has no check commands. */
+  /**
+   * The run's own word that its checks passed after its last edit. Shown to the person, never used to decide: with no project
+   * check commands, a try's word about itself does not beat another try's.
+   */
   ownVerified: boolean;
   deletedTests: boolean;
   /** Files the try changed that the request does not name and most tries did not touch. */
@@ -116,11 +119,12 @@ function score(ev: TryEvidence, broke: number): Scored {
   const reproFails = ev.reproduction === 'still_fails';
   const penalties: string[] = [];
   if (ev.deletedTests) penalties.push('deletes or weakens tests');
-  if (noChecks && !ev.ownVerified) penalties.push('finished without its checks');
   const unrelated = ev.unrelatedFiles.length;
   // A check that failed before and still fails is an old failure: it passes this test neither way, but it is not held against the try.
-  const green = noChecks ? ev.ownVerified : ev.checks.every((check) => check.after || check.before === false);
-  const progress = noChecks ? ev.ownVerified : fixed > 0 || ev.checks.every((check) => check.after);
+  // With no project checks nothing can be shown to pass: only a reproduced fault that is fixed counts for a try, and the judge
+  // may choose among the rest. The try's own word about itself decides nothing.
+  const green = noChecks || ev.checks.every((check) => check.after || check.before === false);
+  const progress = noChecks ? ev.reproduction === 'fixed' : fixed > 0 || ev.checks.every((check) => check.after);
   const passes = candidate && broke === 0 && regressions.length === 0 && penalties.length === 0 && green && progress && !reproFails;
 
   const reasons: string[] = [];
@@ -128,6 +132,7 @@ function score(ev: TryEvidence, broke: number): Scored {
   else if (!ev.filesChanged.length) reasons.push('changed no files');
   if (regressions.length) reasons.push(`breaks ${plural(regressions.length, 'check')} that passed before: ${regressions.map((item) => item.name).join(', ')}`);
   reasons.push(...penalties);
+  if (noChecks) reasons.push('no project check ran on it');
   if (unrelated) reasons.push(`also changes files the request does not name: ${ev.unrelatedFiles.slice(0, 3).join(', ')}`);
   if (broke) reasons.push(`fails ${plural(broke, 'test')} that the other tries agree on`);
   if (reproFails) reasons.push('does not fix the reported fault');
@@ -169,6 +174,7 @@ const STAGE_WORDS = [
 /** Ranks the tries and says why. The caller keeps the winner only when there is one. */
 export async function chooseTry(tries: TryEvidence[], tests: NewTest[], options: ChooseOptions): Promise<Choice> {
   const random = options.random ?? Math.random;
+  const noProjectChecks = tries.every((item) => item.checks.length === 0);
   const candidates = tries.filter((item) => item.done && item.filesChanged.length > 0);
   const broke = agreedBreaks(candidates, tests);
   const scored = tries.map((ev) => score(ev, broke.get(ev.index) ?? 0));
@@ -189,7 +195,9 @@ export async function chooseTry(tries: TryEvidence[], tests: NewTest[], options:
     while (end < scored.length && scored[start]!.candidate && scored[end]!.candidate && sameKeys(scored[start]!.keys, scored[end]!.keys)) end++;
     const group = scored.slice(start, end);
     // The judge decides only between tries that pass: where none passes, nothing is kept and the judge would only reorder the display.
-    if (group.length > 1 && options.judge && group[0]!.passes) {
+    // Judged only between tries that pass, or, with no project checks, between candidates the fault does not rule out.
+    const judgeable = group[0]!.passes || (noProjectChecks && group[0]!.candidate && !group[0]!.reproFails);
+    if (group.length > 1 && options.judge && judgeable) {
       let champion = group[0]!;
       for (const challenger of group.slice(1)) {
         const result = await duel(champion, challenger, options.judge, options.points, random);
@@ -209,8 +217,16 @@ export async function chooseTry(tries: TryEvidence[], tests: NewTest[], options:
   const ranking: RankedTry[] = ordered.map((item) => ({ index: item.ev.index, passes: item.passes, reasons: item.reasons }));
   const top = ordered[0];
   const topCandidate = top?.candidate ? top : undefined;
+  const runnerUp = ordered[1];
+  if (noProjectChecks && topCandidate) {
+    const n = topCandidate.ev.index + 1;
+    if (judgedWinners.has(topCandidate.ev.index)) return { winner: topCandidate.ev.index, ranking, reason: `No project check ran, and a judge preferred Try ${n}'s change, with the same answer in both orders.`, judged };
+    if (topCandidate.passes) return { winner: topCandidate.ev.index, ranking, reason: `No project check ran, but Try ${n} reproduces the reported fault and fixes it.`, judged };
+    // Nothing separates the tries but their own word, so nothing is kept by itself. The smallest change is shown first.
+    const others = runnerUp?.candidate ? `; Try ${runnerUp.ev.index + 1} is the next closest` : '';
+    return { best: topCandidate.ev.index, ranking, reason: `The tries could not be told apart: no project check ran, and no judge preferred one. Nothing was kept by itself; Try ${n} is shown first${others}.`, judged };
+  }
   if (topCandidate?.passes) {
-    const runnerUp = ordered[1];
     const stage = describeStage(topCandidate, runnerUp, judgedWinners.has(topCandidate.ev.index));
     const reason = `Try ${topCandidate.ev.index + 1} passes the checks${runnerUp ? ` and ${stage}` : ''}.`;
     return { winner: topCandidate.ev.index, ranking, reason, judged };

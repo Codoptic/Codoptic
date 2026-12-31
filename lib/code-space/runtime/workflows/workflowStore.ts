@@ -51,6 +51,9 @@ export interface NodeRecord {
   changedFiles?: string[];
   /** The merge commit that brought this node's branch into the project, once merged. Undo reverts it. */
   mergeCommit?: string;
+  /** The project's commit and the model the run asked for, when this step ran. A resume checks them before it reuses the step. */
+  commit?: string;
+  model?: string;
   detail?: string;
   finishedAt: number;
 }

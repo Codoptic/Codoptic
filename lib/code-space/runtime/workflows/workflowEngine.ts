@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { SubagentResult, SubagentSpawnRequest } from '../subagentRunner';
 import type { Workflow, WorkflowStep } from './workflowFormat';
-import { isLimit, isRetryable, parseList, renderPrompt, reviewPrompt, verdictOf } from './workflowPrompt';
+import { classifyVerdict, isLimit, isRetryable, parseList, renderPrompt, reviewPrompt, verdictOf } from './workflowPrompt';
+import { commitOf as projectCommitOf, envChangeReason, type RunEnvironment } from './workflowReuse';
 import { limitFromError, MODEL_MISSING_WAIT_MS, modelMissingWait, type LimitSignal } from './workflowLimits';
 import { withKeptWork } from '../helperOutcome';
 import { providerFailureKind } from '@/lib/agent/providers/retry';
@@ -65,6 +66,10 @@ export interface WorkflowOptions {
   approved?: string[];
   /** Replaces the copies and the command runs of a command check. For tests. */
   checks?: Partial<WorkflowCheckDeps>;
+  /** The model the person asked for this run. A finished step saved on another model runs again on resume. */
+  model?: string;
+  /** Reads the project's commit. For tests; the default reads the project folder's HEAD. */
+  commitOf?: (root: string) => string;
   onEvent?: (event: WorkflowEvent) => void;
 }
 
@@ -229,6 +234,10 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
   saveRun(runsDir, run);
 
   const nodes = new Map<string, Node>();
+  /** The commit and model this run works on: saved with each finished step, and checked on resume. */
+  const env: RunEnvironment = { commit: options.projectRoot ? (options.commitOf ?? projectCommitOf)(options.projectRoot) : '', model: options.model ?? '' };
+  /** Merge commits this run made into the project, saved on its steps: the project moving to one of them is not a change. */
+  const ownCommits = new Set([...prior.values()].flatMap((record) => (record.mergeCommit ? [record.mergeCommit] : [])));
   for (const step of workflow.steps) {
     nodes.set(step.id, { name: step.id, step, children: [], expanded: false, state: 'waiting' });
   }
@@ -263,6 +272,8 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       ...(node.branch ? { branch: node.branch } : {}),
       ...(node.changedFiles ? { changedFiles: node.changedFiles } : {}),
       ...(node.detail ? { detail: node.detail } : {}),
+      commit: env.commit,
+      model: env.model,
     };
     saveNode(runsDir, runId, record);
   };
@@ -391,6 +402,16 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     return checkStep('final-check', start.ref, commands).finally(() => start.release());
   };
 
+  /**
+   * A review's reply. One that starts with neither PASS nor FAIL is asked once more for one word; a reply that still says neither
+   * fails the step. A reviewer that says FAIL, or that a result does not pass, is not asked again.
+   */
+  const reviewAgain = async (request: SubagentSpawnRequest): Promise<HelperReply> => {
+    const first = await runner.spawn(request);
+    if (!first.success || classifyVerdict(first.summary ?? '').verdict !== 'unclear') return first;
+    return runner.spawn({ ...request, task: `${request.task}\n\nYour last reply did not start with PASS or FAIL. Reply with one word, PASS or FAIL, on the first line, then one line of reason.` });
+  };
+
   const attemptStep = async (node: Node, prompt: string): Promise<Attempt> => {
     const start = baseFor(node);
     if (!start.ok) return { ok: false, reason: start.reason };
@@ -462,7 +483,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       let verdict: HelperReply;
       try {
         // The review reads the same copy the step read, so it sees the work the step made.
-        verdict = await runner.spawn({ role: 'critic', task: reviewPrompt(node.step.id, node.step.check.what, text), readOnly: true, disallowedTools: ['loop_journal'], ...(base ? { isolation: 'worktree' as const, baseBranch: base } : {}), ...(signal ? { signal } : {}) });
+        verdict = await reviewAgain({ role: 'critic', task: reviewPrompt(node.step.id, node.step.check.what, text), readOnly: true, disallowedTools: ['loop_journal'], ...(base ? { isolation: 'worktree' as const, baseBranch: base } : {}), ...(signal ? { signal } : {}) });
       } catch (error) {
         return { ok: false, reason: `Failed: the check could not run: ${error instanceof Error ? error.message : String(error)}`, ...typedFailure(undefined, error) };
       }
@@ -488,7 +509,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     if (node.step.check.kind !== 'review') return { ok: false, reason: `Stopped early, and the step has no check to confirm its work. ${kept}`, stalled: true, branch };
     let verdict: HelperReply;
     try {
-      verdict = await runner.spawn({ role: 'critic', task: reviewPrompt(node.step.id, node.step.check.what, reply.summary ?? ''), readOnly: true, disallowedTools: ['loop_journal'], isolation: 'worktree', baseBranch: branch, ...(signal ? { signal } : {}) });
+      verdict = await reviewAgain({ role: 'critic', task: reviewPrompt(node.step.id, node.step.check.what, reply.summary ?? ''), readOnly: true, disallowedTools: ['loop_journal'], isolation: 'worktree', baseBranch: branch, ...(signal ? { signal } : {}) });
     } catch (error) {
       return { ok: false, reason: `Stopped early, and its check could not run: ${error instanceof Error ? error.message : String(error)}. ${kept}`, stalled: true, branch };
     }
@@ -581,7 +602,10 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
         node.resumeFrom = saved.branch;
         node.resumeFiles = saved.changedFiles;
       }
-      if (saved && saved.state === 'done' && saved.key === node.key) {
+      // A finished step saved on another commit or model runs again, and says why. One whose work is already in the project is kept,
+      // and so is any step that may act: it could have pushed or sent something, which must not happen twice. Only a step that reads is repeated.
+      const why = saved && saved.state === 'done' && saved.key === node.key ? envChangeReason(saved, env, ownCommits) : null;
+      if (saved && saved.state === 'done' && saved.key === node.key && (!why || saved.mergeCommit || node.step.mode === 'write')) {
         node.state = 'done';
         node.result = saved.result;
         node.list = saved.list;
@@ -589,13 +613,13 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
         node.changedFiles = saved.changedFiles;
         reused += 1;
         if (node.group) refreshGroup(dep(node.group)!);
-        emit(node, 'reused');
+        emit(node, 'reused', why ? (saved.mergeCommit ? 'kept: its work is already in the project' : `kept from before: ${why}, but this step may have pushed or sent something, so it is not repeated`) : undefined);
         reusedAny = true;
         continue;
       }
       if (conflicts(node)) continue;
       node.state = 'running';
-      emit(node, 'running');
+      emit(node, 'running', why ? `runs again: ${why}` : undefined);
       const started = execute(node).finally(() => running.delete(node.name));
       running.set(node.name, started);
     }

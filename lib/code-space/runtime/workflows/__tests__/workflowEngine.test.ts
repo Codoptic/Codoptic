@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SubagentResult, SubagentSpawnRequest } from '../../subagentRunner';
 import { runWorkflow, runWorkflowToEnd, type WorkflowEvent, type WorkflowHelperRunner } from '../workflowEngine';
+import { loadRun, saveNode } from '../workflowStore';
 import type { LimitSignal } from '../workflowLimits';
 import { parseWorkflow, type Workflow } from '../workflowFormat';
 
@@ -615,5 +616,165 @@ Change a.ts.
     const node = ran.nodes.find((n) => n.node === 'edit')!;
     expect(node.state).toBe('failed');
     expect(node.detail).toMatch(/check did not pass/);
+  });
+});
+
+describe('a review reads only a clear PASS, and is asked for one word once when its reply is unclear', () => {
+  const reviewed = `${HEAD}
+## find
+- check: review: every finding names a line
+List the findings.
+`;
+  const critics = (replies: string[]) => {
+    let seen = 0;
+    return fakeRunner((_step, request) => {
+      if (request.role !== 'critic') return { summary: 'one finding' };
+      seen += 1;
+      return { summary: replies[Math.min(seen, replies.length) - 1] };
+    });
+  };
+
+  it('a reviewer who says PASS after a vague first reply passes once it is asked for one word', async () => {
+    const fake = critics(['I think it is fine.', 'PASS\nEvery finding names a line.']);
+    const outcome = await runWorkflow({ workflow: workflowOf(reviewed), inputs: { target: 'x' }, runner: fake.runner, runsDir });
+    expect(outcome.status).toBe('done');
+    const reviews = fake.calls.filter((call) => call.request.role === 'critic');
+    expect(reviews).toHaveLength(2);
+    expect(reviews[1]!.request.task).toMatch(/PASS or FAIL/);
+  });
+
+  it('a reviewer still unclear after the one more ask fails the step, with no third ask', async () => {
+    const fake = critics(['I think it is fine.', 'Looks good to me.']);
+    const outcome = await runWorkflow({ workflow: workflowOf(reviewed), inputs: { target: 'x' }, runner: fake.runner, runsDir });
+    expect(outcome.status).toBe('failed');
+    expect(outcome.nodes.find((node) => node.node === 'find')!.state).toBe('failed');
+    expect(fake.calls.filter((call) => call.request.role === 'critic')).toHaveLength(2);
+  });
+
+  it('a reviewer who says the result does not pass fails at once, and is not asked again', async () => {
+    const fake = critics(['The result does not pass review.']);
+    const outcome = await runWorkflow({ workflow: workflowOf(reviewed), inputs: { target: 'x' }, runner: fake.runner, runsDir });
+    expect(outcome.status).toBe('failed');
+    expect(fake.calls.filter((call) => call.request.role === 'critic')).toHaveLength(1);
+  });
+});
+
+describe('resuming with a changed project or model', () => {
+  const wf = workflowOf(`${HEAD}
+## a
+Step a.
+
+## b
+- needs: a
+Step b.
+`);
+  /** A run that finished step a and failed at b, on the given project commit and model. */
+  const failedRun = async (runId: string, commit: string, model?: string) => {
+    const first = fakeRunner((step) => (step === 'b' ? { success: false, summary: 'Failed: the tool timed out badly' } : { summary: 'a result' }));
+    await runWorkflow({ workflow: wf, inputs: { target: 'x' }, runner: first.runner, runsDir, runId, projectRoot: runsDir, commitOf: () => commit, ...(model ? { model } : {}) });
+    return first;
+  };
+  const resumeWith = async (runId: string, commit: string, model?: string) => {
+    const events: WorkflowEvent[] = [];
+    const again = fakeRunner();
+    const outcome = await runWorkflow({ workflow: wf, inputs: { target: 'x' }, runner: again.runner, runsDir, resume: runId, projectRoot: runsDir, commitOf: () => commit, onEvent: (event) => events.push(event), ...(model ? { model } : {}) });
+    return { outcome, again, events };
+  };
+
+  it('when the project commit changed, the finished step runs again and the run says why', async () => {
+    await failedRun('wf-env-commit', 'commit-one');
+    const { outcome, again, events } = await resumeWith('wf-env-commit', 'commit-two');
+    expect(again.steps()).toEqual(['a', 'b']);
+    expect(outcome.reused).toBe(0);
+    expect(events.find((event) => event.node === 'a' && event.state === 'running')!.detail).toMatch(/project changed/);
+  });
+
+  it('when the model changed, the finished step runs again and the run says why', async () => {
+    await failedRun('wf-env-model', 'commit-one', 'model-one');
+    const { again, events } = await resumeWith('wf-env-model', 'commit-one', 'model-two');
+    expect(again.steps()).toEqual(['a', 'b']);
+    expect(events.find((event) => event.node === 'a' && event.state === 'running')!.detail).toMatch(/model changed/);
+  });
+
+  it('when nothing changed, the finished step is reused and no helper runs for it', async () => {
+    await failedRun('wf-env-same', 'commit-one', 'model-one');
+    const { outcome, again } = await resumeWith('wf-env-same', 'commit-one', 'model-one');
+    expect(again.steps()).toEqual(['b']);
+    expect(outcome.reused).toBe(1);
+  });
+
+  it('a finished step whose work was already merged into the project is kept, even when the project changed', async () => {
+    await failedRun('wf-env-merged', 'commit-one');
+    const stored = loadRun(runsDir, 'wf-env-merged')!.nodes.get('a')!;
+    saveNode(runsDir, 'wf-env-merged', { ...stored, mergeCommit: 'merge-sha' });
+    const { outcome, again, events } = await resumeWith('wf-env-merged', 'commit-two');
+    expect(again.steps()).toEqual(['b']);
+    expect(outcome.reused).toBe(1);
+    expect(events.find((event) => event.node === 'a' && event.state === 'reused')!.detail).toMatch(/already in the project/);
+  });
+});
+
+describe('resume after this run\'s own merge', () => {
+  // Merges happen only when a run ends done or failed, so a pause after a merge is simulated by saving the merge commit on the record.
+  const chain = workflowOf(`${HEAD}
+## a
+Step a.
+
+## b
+- needs: a
+Step b, a read.
+
+## c
+- needs: b
+Step c.
+`);
+  const failedAfterMerge = async (runId: string) => {
+    const first = fakeRunner((step) => (step === 'c' ? { success: false, summary: 'Failed: the tool timed out badly' } : { summary: `${step} result` }));
+    await runWorkflow({ workflow: chain, inputs: { target: 'x' }, runner: first.runner, runsDir, runId, projectRoot: runsDir, commitOf: () => 'commit-before' });
+    const stored = loadRun(runsDir, runId)!.nodes.get('a')!;
+    saveNode(runsDir, runId, { ...stored, mergeCommit: 'merge-of-a' });
+  };
+  const resumeAt = async (runId: string, commit: string) => {
+    const events: WorkflowEvent[] = [];
+    const again = fakeRunner();
+    const outcome = await runWorkflow({ workflow: chain, inputs: { target: 'x' }, runner: again.runner, runsDir, resume: runId, projectRoot: runsDir, commitOf: () => commit, onEvent: (event) => events.push(event) });
+    return { outcome, again, events };
+  };
+
+  it('a finished step that may act is not repeated after the project changed, since it could have pushed or sent something', async () => {
+    const acting = workflowOf(`${HEAD}
+## a
+- mode: write
+- files: notes/
+Publish the notes.
+
+## b
+- needs: a
+Step b.
+`);
+    const first = fakeRunner((step) => (step === 'b' ? { success: false, summary: 'Failed: the tool timed out badly' } : { summary: `${step} result` }));
+    await runWorkflow({ workflow: acting, inputs: { target: 'x' }, runner: first.runner, runsDir, runId: 'wf-acting', projectRoot: runsDir, commitOf: () => 'commit-one' });
+    const stored = loadRun(runsDir, 'wf-acting')!.nodes.get('a')!;
+    saveNode(runsDir, 'wf-acting', { ...stored, state: 'done' });
+    const events: WorkflowEvent[] = [];
+    const again = fakeRunner();
+    await runWorkflow({ workflow: acting, inputs: { target: 'x' }, runner: again.runner, runsDir, resume: 'wf-acting', projectRoot: runsDir, commitOf: () => 'commit-two', onEvent: (event) => events.push(event) });
+    expect(again.steps()).not.toContain('a');
+    expect(events.find((event) => event.node === 'a' && event.state === 'reused')!.detail).toMatch(/may have pushed or sent/);
+  });
+
+  it('with the project still at this run\'s own merge commit, the finished steps do not run again', async () => {
+    await failedAfterMerge('wf-own-merge-only');
+    const { outcome, again } = await resumeAt('wf-own-merge-only', 'merge-of-a');
+    expect(again.steps()).toEqual(['c']);
+    expect(outcome.reused).toBe(2);
+  });
+
+  it('after a commit of the person\'s on top, the read-only step runs again and says why; the merged step is kept', async () => {
+    await failedAfterMerge('wf-own-merge-person');
+    const { again, events } = await resumeAt('wf-own-merge-person', 'person-commit');
+    expect(again.steps()).toEqual(['b', 'c']);
+    expect(events.find((event) => event.node === 'b' && event.state === 'running')!.detail).toMatch(/project changed/);
+    expect(events.find((event) => event.node === 'a' && event.state === 'reused')!.detail).toMatch(/already in the project/);
   });
 });
