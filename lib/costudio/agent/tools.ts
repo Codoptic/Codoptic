@@ -6,6 +6,7 @@ import type { ToolSpec } from '@/lib/agent/providers/types';
 import { apply } from '../ops';
 import type { ChangeOutcome } from '../store';
 import { LIMITS, type Format, type Op, type Project, type Reference } from '../types';
+import { completeCast, type CastKind, type CastRef } from './cast';
 import { checkFilm, type Draft, type DraftShot, type SlotInfo } from './checks';
 import type { Shape } from './shape';
 
@@ -117,19 +118,26 @@ async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: Fil
   if (!checked.ok) return bad(`Fix these, then send plan_film again:\n- ${checked.problems.join('\n- ')}`);
 
   const refs = (Array.isArray(input.references) ? input.references : []) as Array<Record<string, unknown>>;
+  const modelRefs: CastRef[] = refs
+    .map((r) => {
+      const name = str(r.name, LIMITS.words.name);
+      return { id: str(r.id, 40) || name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name, kind: kindOf(str(r.kind, 20)), look: str(r.look) };
+    })
+    .filter((r) => r.name);
+  // Code fills in the cast the model left out, and names the shots that show each one.
+  const cast = completeCast(
+    shots.map((raw, i) => ({ picture: draft.shots[i]!.picture, line: draft.shots[i]!.line, references: Array.isArray(raw.references) ? raw.references.map((x) => String(x)) : [] })),
+    modelRefs,
+  );
   const project = await port.create({ idea: ctx.request ?? given, title: draft.title || 'Untitled film', purpose: draft.purpose, audience: draft.audience, formats: ['16:9'] });
   const ops: Op[] = [{ op: 'set', fields: { title: draft.title || project.title, purpose: draft.purpose, audience: draft.audience, look: str(input.look) } }];
-  for (const r of refs) {
-    const kind = str(r.kind, 20).toLowerCase();
-    ops.push({ op: 'set_reference', reference: { id: str(r.id, 40), name: str(r.name, LIMITS.words.name), kind: (['person', 'product', 'place', 'style'].includes(kind) ? kind : 'person') as Reference['kind'], look: str(r.look), asset: null } });
-  }
+  for (const r of cast.references) ops.push({ op: 'set_reference', reference: { id: r.id, name: r.name, kind: r.kind, look: r.look, asset: null } });
   shots.forEach((raw, i) => {
     const slot = slots[i]!;
-    const shotRefs = Array.isArray(raw.references) ? (raw.references as unknown[]).map((x) => String(x)) : [];
     const d = draft.shots[i]!;
     ops.push({
       op: 'add_shot',
-      shot: { name: d.name || `Shot ${slot.index}`, picture: d.picture, line: d.line, title: d.title, seconds: slot.seconds, move: ctx.shape!.shots[i]!.move, cut: ctx.shape!.shots[i]!.cut, references: shotRefs, scene: 'main' },
+      shot: { name: d.name || `Shot ${slot.index}`, picture: d.picture, line: d.line, title: d.title, seconds: slot.seconds, move: ctx.shape!.shots[i]!.move, cut: ctx.shape!.shots[i]!.cut, references: cast.shotRefs[i] ?? [], scene: 'main' },
     });
   });
   const made = await port.change(ops);
@@ -138,8 +146,14 @@ async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: Fil
     return bad(made.error);
   }
   const total = draft.shots.reduce((sum, s) => sum + s.seconds, 0);
-  const asks = checked.gaps.length ? ` Ask the person, once: ${checked.gaps.join(' ')}` : '';
-  return { text: `Made "${draft.title || project.title}": ${draft.shots.length} shots, about ${total} seconds.${asks}` };
+  const asks = [...checked.gaps, ...cast.asks];
+  const question = asks.length ? ` Ask the person, once: ${asks[0]}` : '';
+  return { text: `Made "${draft.title || project.title}": ${draft.shots.length} shots, about ${total} seconds.${question}` };
+}
+
+function kindOf(k: string): CastKind {
+  const kind = k.toLowerCase();
+  return (['person', 'product', 'place', 'style'].includes(kind) ? kind : 'person') as CastKind;
 }
 
 /** The film as the checks read it: its words, lengths and moves, with a title allowed on the first and last shot only. */
