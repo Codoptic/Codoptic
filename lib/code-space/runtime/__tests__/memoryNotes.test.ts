@@ -103,6 +103,12 @@ describe('the memory budget and what was left out', () => {
     expect(context.budget.usedChars).toBe(sent);
     const text = formatMemoryContext(context);
     expect(text).toMatch(/Left out of this run[^\n]*deploy-[56]\.md/);
+    // The note must point at a tool that can really fetch one of them.
+    expect(text).toContain('read_memory');
+    const { ToolExecutor } = await import('../toolExecutor');
+    const read = await new ToolExecutor().execute({ id: 'm1', name: 'read_memory', input: { path: 'memories/deploy-6.md' } }, { root, runId: 'run-notes', autonomy: 'auto_safe_tools', emit: () => undefined, emitRuntime: async () => undefined } as never);
+    expect(read.isError).toBeFalsy();
+    expect(read.content).toContain('Deploy notes for project part 6');
   });
 });
 

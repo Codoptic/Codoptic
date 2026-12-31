@@ -233,7 +233,7 @@ export function normalizeMemoryPath(memoryPath: string): string {
 export function formatMemoryContext(context: MemoryContext): string {
   const lessons = formatLessons(context.lessons ?? []);
   const budget = formatBudget(context.budget);
-  const left = context.omitted?.length ? [`Left out of this run to keep within the limit (not shown): ${context.omitted.join(', ')}. Ask for one by name if it matters.`] : [];
+  const left = context.omitted?.length ? [`Left out of this run to keep within the limit (not shown): ${context.omitted.join(', ')}. Read one with read_memory and its path if it matters.`] : [];
   if (!context.entries.length) {
     return [
       'Project memories: none found.',
