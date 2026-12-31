@@ -69,13 +69,14 @@ describe('composeScore', () => {
     }
   });
 
-  it('is loud enough to be heard: its level is near the target', () => {
+  it('is near the loudness target, about -16 LUFS', () => {
     const [L, R] = composeScore({ mood: 'warm', seconds: 20, seed: 4 });
     let s = 0;
     for (let i = 0; i < L.length; i++) s += L[i]! * L[i]! + R[i]! * R[i]!;
     const rms = Math.sqrt(s / (2 * L.length));
-    expect(rms).toBeGreaterThan(0.1);
-    expect(rms).toBeLessThan(0.16);
+    // About -16 LUFS: an RMS near -19 dBFS (0.108) for these beds.
+    expect(rms).toBeGreaterThan(0.09);
+    expect(rms).toBeLessThan(0.13);
   });
 
   it('composes 60 seconds in under 3 seconds', () => {

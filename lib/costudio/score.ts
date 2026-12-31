@@ -15,7 +15,7 @@ export const MAX_SECONDS = 600;
 /** How far a chord change may move from its bar line to meet a shot's start. */
 const SNAP_SECONDS = 0.3;
 /** Loudness target by RMS, and the true-ish peak ceiling (about -1.5 dBFS). */
-const TARGET_RMS = 0.14;
+const TARGET_RMS = 0.108;
 const PEAK_CEILING = 0.84;
 /** The ring-out at the end: the home chord fades over this many seconds. */
 const RING_OUT = 2.4;
@@ -185,8 +185,9 @@ export function planScore(opts: ScoreOptions): Plan {
   const total = Math.round(seconds * SAMPLE_RATE);
   const rand = generator(opts.seed);
   const segs = segmentsOf(opts.mood, seconds, opts.cuts ?? []);
-  const sortedCuts = (opts.cuts ?? []).filter((c) => c > 0 && c < seconds).sort((a, b) => a - b);
-  const layerAt = Math.min(Math.max(sortedCuts[1] ?? seconds * 0.3, seconds * 0.1), seconds * 0.7);
+  // The layers come in at the second shot: the starts are the first shot at 0 and every cut after it, in order.
+  const starts = [...new Set([0, ...(opts.cuts ?? []).filter((c) => c > 0 && c < seconds)])].sort((a, b) => a - b);
+  const layerAt = Math.min(Math.max(starts[1] ?? seconds * 0.3, seconds * 0.1), seconds * 0.7);
   const thinAt = segs[segs.length - 1]!.start;
   const events: Event[] = [];
   const at = (t: number) => Math.round(t * SAMPLE_RATE);
@@ -223,7 +224,7 @@ export function planScore(opts: ScoreOptions): Plan {
     const root = seg.voices[0]! - 12;
     for (let b = 0; b < spec.bass; b++) {
       const t = seg.start + (len * b) / spec.bass + (rand() - 0.5) * 0.012;
-      events.push({ kind: 'bass', n0: at(t), n1: at(Math.min(seconds, t + len / spec.bass + 0.3)), f: hz(root - 12 + (b === 1 ? 7 : 0)), amp: 0.2 * (0.9 + rand() * 0.2) });
+      events.push({ kind: 'bass', n0: at(t), n1: at(Math.min(seconds, t + len / spec.bass + 0.3)), f: hz(root - 12 + (b === 1 ? 7 : 0)), amp: 0.15 * (0.9 + rand() * 0.2) });
     }
   }
   // Shaker: sixteenth notes, the offbeats a touch louder, very soft.
@@ -232,7 +233,7 @@ export function planScore(opts: ScoreOptions): Plan {
     const hits = Math.round(seconds / bar) * 8;
     for (let h = 0; h < hits; h++) {
       const t = (h * seconds) / hits + (rand() - 0.5) * 0.008;
-      events.push({ kind: 'hit', n0: at(t), n1: at(t + 0.07), amp: (h % 2 === 1 ? 0.028 : 0.018) * (0.85 + rand() * 0.3), salt: salt + h });
+      events.push({ kind: 'hit', n0: at(t), n1: at(t + 0.07), amp: (h % 2 === 1 ? 0.016 : 0.01) * (0.85 + rand() * 0.3), salt: salt + h });
     }
   }
   return { total, events, layerAt, thinAt, seed: opts.seed };
