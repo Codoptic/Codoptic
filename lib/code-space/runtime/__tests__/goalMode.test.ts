@@ -867,7 +867,7 @@ describe('when a goal is done', () => {
     const independent = vi.fn(async () => null);
     const ctx = (personSaid: string[]) => ({ runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined), personSaid });
     const loop = { run: async () => ok, continueWith: async () => ok, startAfresh: () => undefined, failingTests: () => '', exportThread: () => [] };
-    const base = { goal, loop: loop as never, options: {} as never, session: { id: 'deepseek', model: 'm', apiKey: '' } as never, prompt: 'x', judge: (async () => ({ met: true, reason: 'The file reads as asked.' })) as never, independent: independent as never, newBudget: () => new ToolBudget(1, 1) };
+    const base = { goal, loop: loop as never, options: {} as never, session: { id: 'deepseek', model: 'm', apiKey: '' } as never, prompt: 'x', judge: (async () => ({ met: true, reason: 'The file reads as asked.' })) as never, independent: independent as never, newBudget: () => new (class { turnsUsed = 0; })() as never };
     await driveToGoal({ ...base, ctx: ctx(["Rename it. Don't run anything."]) as never });
     expect(independent).not.toHaveBeenCalled();
     expect(await loadGoal('s-goal')).toMatchObject({ status: 'met' });
