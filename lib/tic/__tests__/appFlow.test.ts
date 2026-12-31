@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { appToolsFor } from '../connectors/apps';
-import type { CatalogueApp, ConnectedApp } from '@/lib/plugins/types';
+import type { CatalogueApp } from '@/lib/plugins/types';
 import { runTic, type TicDeps } from '../loop';
 import { firstTic, readState, readThread } from '../store';
 import { call, clock, scripted, standardTools, turn, useStateDir } from './adversary-harness';
