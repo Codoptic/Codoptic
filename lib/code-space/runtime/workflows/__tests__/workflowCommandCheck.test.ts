@@ -73,6 +73,25 @@ describe('runCommandCheck', () => {
     }
   });
 
+  it('leaves a build or migration command alone: \"skipped\" or \"pending\" from it is not a test run', async () => {
+    const harmless: Array<[string, string]> = [
+      ['npx tsc --noEmit', 'Compiled with 3 skipped modules'],
+      ['npm run build', 'built 12 pages, 3 skipped (unchanged)'],
+      ['npm run db:status', '2 pending migrations, 0 applied'],
+    ];
+    for (const [command, output] of harmless) {
+      const outcome = await runCommandCheck({ ...base, command }, fake(runnerReturning('passed', output)));
+      expect(outcome.status, command).toBe('passed');
+    }
+  });
+
+  it('a test summary that only skipped fails even when the command name is not a test program', async () => {
+    const outcome = await runCommandCheck({ ...base, command: 'npx vitest run' }, fake(runnerReturning('passed', 'Tests  4 skipped (4)')));
+    expect(outcome.status).toBe('failed');
+    const reported = await runCommandCheck({ ...base, command: 'npm run check' }, fake(runnerReturning('passed', 'Tests  4 skipped (4)')));
+    expect(reported.status).toBe('failed');
+  });
+
   it('still passes when some tests passed and others were skipped: the run did test something', async () => {
     const outcome = await runCommandCheck({ ...base, command: 'npm test' }, fake(runnerReturning('passed', 'Tests  20 passed | 6 skipped (26)')));
     expect(outcome.status).toBe('passed');
