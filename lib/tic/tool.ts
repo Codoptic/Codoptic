@@ -63,6 +63,8 @@ export interface ToolContext {
   private?: boolean;
   /** The conversation holds words someone else wrote: what is noted from them stays marked as theirs. */
   untrusted?: boolean;
+  /** The address this step opens was one a search or a page listed, as written (see publicRead.ts). */
+  listed?: boolean;
   /** A private chat: nothing is remembered or learned from it, so memory tools refuse to write. */
   incognito?: boolean;
   /** The goal this turn belongs to, when it is one: a file made in it may be deleted later in the same goal (see file_delete). */

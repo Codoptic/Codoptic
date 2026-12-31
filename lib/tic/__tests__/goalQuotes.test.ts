@@ -104,3 +104,24 @@ describe('citations', () => {
     expect((await checkFacts(GOAL, folder)).quotes.join(' ')).not.toContain('cites');
   });
 });
+
+describe('quotes from a PDF', () => {
+  beforeEach(() => mkdir(path.join(folder, 'pdf'), { recursive: true }));
+  const pdf = (text: string) => [{ tool: 'fetch_page', text: `Report\nhttps://pages.example/pdf\n\n${text}` }];
+
+  it('finds a quote whose words a PDF split at a line end with a hyphen, and one that runs over a page mark', async () => {
+    const pages = pdf('[page 1]\nLight paving stays cooler than dark and the heat-\nwave of the summer.\n\n[page 2]\nShade trees cool the street and the air.');
+    await writeFile(path.join(folder, 'pdf', 'note.md'), 'Title: Report\nURL: https://pages.example/pdf\nQuote: Light paving stays cooler than dark and the heatwave of the summer.\nPoint: It helps.\n');
+    expect((await checkQuotes(GOAL, path.join(folder, 'pdf'), pages)).problem).toBeNull();
+    await writeFile(path.join(folder, 'pdf', 'note.md'), 'Title: Report\nURL: https://pages.example/pdf\nQuote: the summer. Shade trees cool the street.\nPoint: It helps.\n');
+    expect((await checkQuotes(GOAL, path.join(folder, 'pdf'), pages)).problem).toBeNull();
+  });
+
+  it('drops a soft hyphen on either side, and never accepts words the page does not hold', async () => {
+    const pages = pdf('The informa\u00ad\ntion shows that shade-\ntrees cool the street.');
+    await writeFile(path.join(folder, 'pdf', 'note.md'), 'Title: Report\nURL: https://pages.example/pdf\nQuote: The information shows that shade trees cool the street.\nPoint: It helps.\n');
+    expect((await checkQuotes(GOAL, path.join(folder, 'pdf'), pages)).problem).toBeNull();
+    await writeFile(path.join(folder, 'pdf', 'note.md'), 'Title: Report\nURL: https://pages.example/pdf\nQuote: The informations show that shade trees cool the street.\nPoint: It helps.\n');
+    expect((await checkQuotes(GOAL, path.join(folder, 'pdf'), pages)).problem).toContain('note.md');
+  });
+});

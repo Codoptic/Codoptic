@@ -78,5 +78,5 @@ describe('an Office file a person sends is kept for Tic and never read into the 
     const checked = await checkTicFile(copy!, folder);
     expect(checked.ok).toBe(true);
     expect(await readFile(path.join(folder, 'Received', 'Budget.docx'))).toEqual(bytes);
-  });
+  }, 120_000); // It starts LibreOffice, a real program that is slow to open the first time.
 });

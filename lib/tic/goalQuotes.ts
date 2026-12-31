@@ -18,6 +18,25 @@ const SHOWN = 6;
 /** Letters and figures only, so curly quotes, dashes, line breaks and Markdown marks do not make a true quote look false. */
 const plain = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
+/**
+ * The words of a page as a quote may copy them. A PDF marks its pages "[page 2]", and a word it split at a line end is one
+ * word: with a soft hyphen or a real hyphen at the break, both joins are tried, and the text as it lies is tried too. Nothing
+ * else is joined, so no word is added that the page does not hold.
+ */
+const pageForms = (text: string): string[] => {
+  const marked = text.replace(/\[page \d+\]/gu, '\n');
+  const forms = new Set<string>();
+  for (const soft of [false, true]) {
+    for (const real of [false, true]) {
+      let form = marked;
+      if (soft) form = form.replace(/(\p{L})\u00ad[ \t]*\r?\n[ \t]*(\p{L})/gu, '$1$2');
+      if (real) form = form.replace(/(\p{L})-[ \t]*\r?\n[ \t]*(\p{L})/gu, '$1$2');
+      forms.add(plain(form.replace(/\u00ad/gu, '')));
+    }
+  }
+  return [...forms].map((form) => ` ${form} `);
+};
+
 /** Tic's own files and its own earlier words prove nothing about a page. */
 const fromOutside = (page: ReadPage) => !/^(?:file_|search_history$|remember|recall|make_document)/u.test(page.tool);
 
@@ -49,7 +68,7 @@ export interface QuoteCheck { problem: string | null; told: string | null }
 export async function checkQuotes(condition: string, folder: string, pages: readonly ReadPage[]): Promise<QuoteCheck> {
   if (!ASKS_EXACT.test(condition)) return { problem: null, told: null };
   const names = (await readdir(folder).catch(() => [] as string[])).filter((name) => /\.(?:md|txt)$/iu.test(name)).sort();
-  const read = pages.filter(fromOutside).map((page) => ({ words: ` ${plain(page.text)} `, raw: page.text.toLowerCase() }));
+  const read = pages.filter(fromOutside).map((page) => ({ forms: pageForms(page.text), raw: page.text.toLowerCase() }));
   const wrong: string[] = [];
   let right = 0;
   let sameAddress = 0;
@@ -59,10 +78,11 @@ export async function checkQuotes(condition: string, folder: string, pages: read
     const address = ADDRESS.exec(body)?.[1];
     // A quote with no address may come from anywhere, such as a file the person gave.
     if (!quote || !address) continue;
-    const parts = quote.split(/\s*(?:…|\.{3}|\[[^\]]*\])\s*/u).map(plain).filter((part) => part.split(' ').length >= MIN_WORDS);
+    const parts = quote.split(/\s*(?:…|\.{3}|\[[^\]]*\])\s*/u).map((part) => plain(part.replace(/\u00ad/gu, ''))).filter((part) => part.split(' ').length >= MIN_WORDS);
     if (!parts.length) continue;
-    const holds = (page: { words: string }) => parts.every((part) => page.words.includes(` ${part} `));
-    if (!parts.every((part) => read.some((page) => page.words.includes(` ${part} `)))) { wrong.push(`${name} (${address})`); continue; }
+    const found = (part: string, page: { forms: string[] }) => page.forms.some((form) => form.includes(` ${part} `));
+    const holds = (page: { forms: string[] }) => parts.every((part) => found(part, page));
+    if (!parts.every((part) => read.some((page) => found(part, page)))) { wrong.push(`${name} (${address})`); continue; }
     right += 1;
     if (read.some((page) => page.raw.includes(bare(address)) && holds(page))) sameAddress += 1;
   }

@@ -12,7 +12,7 @@ import type { AssistantTurn, ChatMessage, ToolSpec } from '@/lib/agent/providers
 import { factsOf, messagesOf, recent, segment, systemPrompt } from './context';
 import { pickMemory } from './memoryPick';
 import { feedbackFacts } from './feedback';
-import { actionDigest, addressesIn, APPROVAL_LASTS_MS, decide, ROUTINE_APPROVAL_LASTS_MS, type Lift } from './policy';
+import { actionDigest, addressesIn, APPROVAL_LASTS_MS, asAddress, decide, ROUTINE_APPROVAL_LASTS_MS, type Lift } from './policy';
 import { checkAsked, requestWords, goalOf, type AskedResult, type AskJudge } from './asked';
 import { inOwnWords } from './ownWords';
 import { addToEntry, appendEntry, attachChoices, inTurn, listTics, newId, purgeEndedPrivate, readState, readThread, updateState } from './store';
@@ -143,9 +143,11 @@ async function perform(ticId: string, tool: TicTool, input: Record<string, unkno
   const talk = segment(await readThread(ticId));
   const facts = factsOf(talk);
   const goal = via === 'goal' ? goalOf(talk) : undefined;
+  // Whether the address this step opens was listed by a search or a page, as written: a page reached that way may be public.
+  const listed = action.target !== undefined && (facts.offeredAddresses?.has(asAddress(action.target)) ?? false);
   const before = ids(await readState(ticId));
   try {
-    outcome = await runCountingSend(ticId, { tool: tool.spec.name, kind: action.kind, toOwner: action.toOwner, once: action.once }, input, facts, via, () => tool.run(input, { ticId, via, signal, private: facts.private, untrusted: facts.untrusted, incognito: facts.incognito, seen: action.seen, goal, ...(handoff ? { handoff } : {}) }), lifted);
+    outcome = await runCountingSend(ticId, { tool: tool.spec.name, kind: action.kind, toOwner: action.toOwner, once: action.once }, input, facts, via, () => tool.run(input, { ticId, via, signal, private: facts.private, untrusted: facts.untrusted, incognito: facts.incognito, seen: action.seen, goal, listed, ...(handoff ? { handoff } : {}) }), lifted);
   } catch (error) {
     if (signal?.aborted) throw error;
     outcome = { text: error instanceof Error ? error.message : 'The tool failed.', failed: true };
