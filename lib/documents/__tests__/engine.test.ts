@@ -236,9 +236,15 @@ describe('writing files', () => {
     const result = await createDocument(poster, folder, 'Poster', 'slides');
     expect(result.ok).toBe(true);
     const xml = (await entries(result.path!))['ppt/slides/slide1.xml'] ?? '';
-    const inkRun = /<a:r><a:rPr[^>]*><a:solidFill><a:srgbClr val="E6EDF3"\/><\/a:solidFill>[\s\S]*?<a:t>\u2022/;
-    expect(xml).toMatch(inkRun);
-    expect(xml).not.toContain('<a:buChar');
+    // Each item is a native bullet: its mark names the theme ink itself, and a wrapped line starts under the words.
+    const items = xml.match(/<a:p>[\s\S]*?<\/a:p>/g)!.filter((p) => /Free tours|Seed swap/.test(p));
+    expect(items).toHaveLength(2);
+    for (const item of items) {
+      expect(item).toMatch(/<a:buClr><a:srgbClr val="E6EDF3"\/><\/a:buClr><a:buSzPct[^>]*\/><a:buChar/);
+      const [, left, hang] = /<a:pPr[^>]*marL="(\d+)" indent="-(\d+)"/.exec(item)!;
+      expect(Number(left)).toBeGreaterThan(0);
+      expect(hang).toBe(left);
+    }
   });
 
   it('draws a report chart as a themed picture with a caption, not as a second table', async () => {

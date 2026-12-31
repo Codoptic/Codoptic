@@ -23,6 +23,7 @@ import { figureGate, type OpenFigures } from './figureGate';
 import type { GivenWords } from './givenFigures';
 import { claimsNotGiven } from './claimGate';
 import type { TurnStream } from '@/lib/codesign/agent/loop';
+import { pagesAsked } from './pageCount';
 
 export interface MakeDocumentOutcome {
   text: string;
@@ -57,7 +58,7 @@ function claimsInBackground(value: unknown, given: GivenWords | undefined, optio
 }
 
 export const MAKE_DOCUMENT_DESCRIPTION =
-  'Make or change a PowerPoint deck, Word report, Excel sheet or poster. action "create" writes a new file from `document`; "change" replaces one page (`page` number, `replacement`) of a file made earlier, by its name (with or without .docx); "check" tests `document` and writes nothing. action "read", "edit" and "convert" work on files the person has: read gives a Word, PowerPoint, Excel or PDF file’s text (`path`); edit applies `ops` and saves a copy; convert makes Word from .md, Excel from .csv, or PDF from Office files. A document has kind (deck, report, poster or sheet), title, theme (plain, editorial, night, field or signal), and either pages (each with title and blocks) or sheets. A report page shares the page before it unless the page sets newPage true, so set it on each page that should start a new page. When the person asks for a number of pages, send that many pages and set document.exactPages true. Costs, dates, comparisons and lists of three or more facts go in a table block, not in a sentence, for example {"type": "table", "header": ["Item", "Cost"], "rows": [["Raised beds", "$7,200"]]}. Words go in a block\'s `text`. Block types: heading (text), text (text), bullets (items), table (header, rows), chart (kind bar, line or pie; categories; series with values), image (path to a PNG or JPEG, alt), quote (text, by), stat (value, label). A sheet has columns (a list of headers) and rows (lists of cells); a formula is written like SUM(B2:B4), without an equals sign. For a letter, brief, report, budget, minutes, invoice, quote or plan, send document.recipe with its named fields instead of pages: letter (from, to, date, subject, greeting, paragraphs, closing, signature, enclosed); brief (title, summary, facts of 3 to 5 with label and value, sections of 1 to 3, ask, contact); report (title, subtitle, summary, sections with heading and paragraphs, table, list, chart or quote, nextSteps); budget (title, columns with header and type text, number, money or percent, total true to total a column, rows); minutes (title, meeting, date, place, attendees, items with heading, discussion, decision, actions with action, owner, due, nextMeeting); invoice (title, number, date, dueDate, from, to, items with description, quantity, unitPrice, taxName, taxRate, payment, notes); quote (title, number, date, validUntil, from, to, scope, items as for invoice, taxRate, timeline, notIncluded); plan (title, owner, summary, goal, phases with name, dates, deliverables, risks with risk and handling, nextSteps). Totals and tax are worked out for you. Leave out any field you do not have; the reply then says what to check. After create or change the pages are looked at: if the reply names a page, fix that page with action "change". Do not make the file again to fix a page.';
+  'Make or change a PowerPoint deck, Word report, Excel sheet or poster. action "create" writes a new file from `document`; "change" replaces one page (`page` number, `replacement`) of a file made earlier, by its name (with or without .docx); "check" tests `document` and writes nothing. action "read", "edit" and "convert" work on files the person has: read gives a Word, PowerPoint, Excel or PDF file’s text (`path`); edit applies `ops` and saves a copy; convert makes Word from .md, Excel from .csv, or PDF from Office files. A document has kind (deck, report, poster or sheet), title, theme (plain, editorial, night, field or signal), and either pages (each with title and blocks) or sheets. A report page shares the page before it unless the page sets newPage true, so set it on each page that should start a new page. When the person asks for a number of pages, write enough in each section from what they gave to make that many pages: sections share pages, and the reply says once when the count comes out short. Costs, dates, comparisons and lists of three or more facts go in a table block, not in a sentence, for example {"type": "table", "header": ["Item", "Cost"], "rows": [["Raised beds", "$7,200"]]}. Words go in a block\'s `text`. Block types: heading (text), text (text), bullets (items), table (header, rows), chart (kind bar, line or pie; categories; series with values), image (path to a PNG or JPEG, alt), quote (text, by), stat (value, label). A sheet has columns (a list of headers) and rows (lists of cells); a formula is written like SUM(B2:B4), without an equals sign. For a letter, brief, report, budget, minutes, invoice, quote or plan, send document.recipe with its named fields instead of pages: letter (from, to, date, subject, greeting, paragraphs, closing, signature, enclosed); brief (title, summary, facts of 3 to 5 with label and value, sections of 1 to 3, ask, contact); report (title, subtitle, summary, sections with heading and paragraphs, table, list, chart or quote, nextSteps); budget (title, columns with header and type text, number, money or percent, total true to total a column, rows); minutes (title, meeting, date, place, attendees, items with heading, discussion, decision, actions with action, owner, due, nextMeeting); invoice (title, number, date, dueDate, from, to, items with description, quantity, unitPrice, taxName, taxRate, payment, notes); quote (title, number, date, validUntil, from, to, scope, items as for invoice, taxRate, timeline, notIncluded); plan (title, owner, summary, goal, phases with name, dates, deliverables, risks with risk and handling, nextSteps). Totals and tax are worked out for you. Leave out any field you do not have; the reply then says what to check. After create or change the pages are looked at: if the reply names a page, fix that page with action "change". Do not make the file again to fix a page.';
 
 /**
  * The document a call names, with a recipe turned into the model. A recipe is set as document.recipe (or a top-level
@@ -175,6 +176,17 @@ interface LookReport {
   drawn: number;
 }
 
+/**
+ * One sentence when a report draws with fewer pages than the person asked for. The first try asks for more words in each section;
+ * a second try still short stands, and the reply says to give the real page count.
+ */
+function shortfallSentence(drawn: number, asked: number | undefined, retry: boolean): string {
+  if (asked === undefined || drawn <= 0 || drawn >= asked) return '';
+  const came = `The file came to ${drawn} ${drawn === 1 ? 'page' : 'pages'}, and ${asked} were asked for`;
+  if (retry) return ` ${came}. Say the real page count, ${drawn}, to the person, not ${asked}.`;
+  return ` ${came}: write more in each section from what the person gave (reasons, what each cost buys, options, risks, what the reader is asked to decide), without new facts.`;
+}
+
 /** Draws and measures a saved file, and says in plain words what to fix. */
 async function lookAt(file: string, docKind: string, expectedPages: number, folder: string, look: PageLook, countedAt: string, previous: number): Promise<LookReport> {
   const round = previous + 1;
@@ -187,8 +199,6 @@ async function lookAt(file: string, docKind: string, expectedPages: number, fold
   if (drawn.pictures.length === 0) {
     return { text: `The pages were not drawn, so they were not looked at (${drawn.partial ?? 'no picture was made'}). The file passed the checks.`, files: [], drawn: 0 };
   }
-  // A page with no newPage: true shares the page before it, so the file can draw shorter than the pages asked for.
-  const shortNote = drawn.pictures.length < expectedPages ? ` The file draws as ${drawn.pictures.length} page${drawn.pictures.length === 1 ? '' : 's'}, not ${expectedPages}, because short sections share a page. That is right unless the person asked for ${expectedPages} pages: then send the same document once more, with the same name and exactPages true.` : '';
   const findings: { page: number; picture: string; finding: LookFinding }[] = [];
   for (const [i, picture] of drawn.pictures.entries()) {
     const measured = lookAtPicture(await readFile(picture));
@@ -201,7 +211,7 @@ async function lookAt(file: string, docKind: string, expectedPages: number, fold
   const fontNote = await fontsNote(file, outDir);
   if (findings.length === 0) {
     const note = drawn.partial ? ` ${drawn.partial}` : '';
-    return { text: `Look ${round} of ${MAX_LOOKS}: no empty lower areas or edge runs on the drawn pages.${note}${shortNote}${fontNote}`, files, drawn: drawn.pictures.length };
+    return { text: `Look ${round} of ${MAX_LOOKS}: no empty lower areas or edge runs on the drawn pages.${note}${fontNote}`, files, drawn: drawn.pictures.length };
   }
   const flagged = [...new Set(findings.map((f) => f.page))];
   for (const page of flagged) {
@@ -210,7 +220,7 @@ async function lookAt(file: string, docKind: string, expectedPages: number, fold
   }
   const list = findings.map((f) => `page ${f.page}: ${f.finding.detail}`).join('; ');
   const last = round === MAX_LOOKS ? ' This was the last look: hand the file over and say what is still open.' : ' Fix these with a change to each named page, then the file is looked at again.';
-  return { text: `Look ${round} of ${MAX_LOOKS} found: ${list}.${last}${shortNote}${fontNote}`, files, drawn: drawn.pictures.length };
+  return { text: `Look ${round} of ${MAX_LOOKS} found: ${list}.${last}${fontNote}`, files, drawn: drawn.pictures.length };
 }
 
 /**
@@ -283,6 +293,9 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const seen = await lookAt(result.path, String((model.value as { kind?: unknown }).kind), expected, folder, look, result.path, looked);
     const figures = figureGate(model.value, given, firstTry, undefined, await claiming);
     if (drafts) drafts.set(draftKey(name), { path: result.path, changed, checked: drafts.get(draftKey(name))?.checked === true || figures.note !== '' });
+    // Only a Word report is asked for a page count; a sheet, a deck or a flyer never gets this sentence.
+    const asked = !isRecipe && (model.value as { kind?: unknown }).kind === 'report' ? pagesAsked(given?.person ?? '') : undefined;
+    const short = shortfallSentence(seen.drawn, asked, earlier !== undefined);
     const warn = result.report?.findings.filter((f) => f.check === 'title-claim' || f.check === 'repeated-title' || f.check === 'figures-in-text') ?? [];
     const advice = warn.length ? ` Also check: ${warn.map((f) => `${f.where}: ${f.detail}`).join('; ')}.` : '';
     const formulas = result.kind === 'xlsx' ? formulaSentence(await workOutFormulas(result.path)) : '';
@@ -290,7 +303,7 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const drawnSentence = seen.drawn > 0 ? `${path.basename(result.path)} with ${seen.drawn} ${seen.drawn === 1 ? 'page' : 'pages'}` : path.basename(result.path);
     const toCheck = model.checks?.length ? ` Check these: ${[...new Set(model.checks)].join('; ')}.` : '';
     const drawnNotes = result.notes?.length ? ` ${result.notes.join(' ')}` : '';
-    return { text: `Made ${drawnSentence}${earlier ? ', in place of the draft made a moment ago' : ''}. Checks passed.${formulas}${advice}${toCheck}${drawnNotes} ${seen.text}${figures.note ? ` ${figures.note}` : ''}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files, ...(options.given ? { unsourced: { file: path.basename(result.path), open: figures.unsourced } } : {}) };
+    return { text: `Made ${drawnSentence}${earlier ? ', in place of the draft made a moment ago' : ''}. Checks passed.${formulas}${advice}${toCheck}${drawnNotes} ${seen.text}${short}${figures.note ? ` ${figures.note}` : ''}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files, ...(options.given ? { unsourced: { file: path.basename(result.path), open: figures.unsourced } } : {}) };
   }
 
   if (action === 'change') {

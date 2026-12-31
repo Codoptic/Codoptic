@@ -35,6 +35,23 @@ export const isCallToAct = (line: string): boolean => ACT.test(line);
 const WHERE_LABEL = /^(where|location|venue|place|address)$/i;
 const WHEN_LABEL = /^(when|date|time|times|starts?|ends?|hours|dates)$/i;
 
+/** Whether words hold a date or a time. */
+export function holdsWhenWords(text: string): boolean {
+  return DATE.test(text) || TIME.test(text);
+}
+
+/**
+ * What a row of a two-column label and value table says, by the same rules as a line of words: a date or time row (its value reads
+ * as a date or a time), a place row (any value), or neither. A row of neither stays in its table.
+ */
+export function rowKind(label: string, value: string): 'when' | 'where' | undefined {
+  const l = label.trim();
+  const v = value.trim();
+  if (WHEN_LABEL.test(l) && (DATE.test(v) || TIME.test(v))) return 'when';
+  if (WHERE_LABEL.test(l) && v !== '') return 'where';
+  return undefined;
+}
+
 /** The words split into the pieces a flyer would set on their own: sentences, bullet-separated parts and lines. */
 function pieces(text: string): string[] {
   return text
