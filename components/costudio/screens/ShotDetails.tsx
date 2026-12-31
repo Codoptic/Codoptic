@@ -108,6 +108,7 @@ export function ShotDetails(props: ShotDetailsProps) {
                   onClick={() => { setPreviewId(t.id); void videoRef.current?.play?.()?.catch?.(() => undefined); }}
                   className={`relative grid h-16 w-28 shrink-0 content-end overflow-hidden rounded-md border bg-ink-900 p-1 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${previewId === t.id ? 'border-accent ring-2 ring-accent/40' : 'border-ink-700 hover:border-ink-500'}`}
                 >
+                  <video src={assetUrl(props.filmId, t.asset)} muted playsInline preload="metadata" aria-hidden tabIndex={-1} className="pointer-events-none absolute inset-0 h-full w-full object-cover" />
                   <span data-film-mark className="absolute left-1 top-1 inline-flex items-center gap-1 rounded bg-ink-950/80 px-1 text-[10px] text-ink-100"><Film size={10} strokeWidth={2} aria-hidden />Clip</span>
                   <span className="text-[10px] tabular-nums text-ink-300">{clipSeconds(t.seconds ?? shot.seconds)}</span>
                   {inFilm ? <span className="absolute bottom-0.5 right-0.5 rounded bg-accent px-1 text-[10px] font-semibold text-ink-950">In film</span> : null}

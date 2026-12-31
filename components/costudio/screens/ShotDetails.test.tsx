@@ -151,3 +151,15 @@ it('shows a clip length as whole seconds, not 4.041666', async () => {
   expect(box.textContent).not.toContain('4.041666');
   root.unmount();
 });
+
+it('shows the first frame of a clip take as its thumbnail, loaded from its metadata, with no sound', async () => {
+  const p = { ...props(shot({ takes: [take('t1'), clipTake('c1', { asset: 'clipasset' })], still: 't1', clip: null })), onUseStill: vi.fn() };
+  const root = createRoot(box);
+  await act(async () => root.render(<ShotDetails {...p} />));
+  const thumb = box.querySelector<HTMLVideoElement>('[data-take="c1"] video')!;
+  expect(thumb).not.toBeNull();
+  expect(thumb.getAttribute('preload')).toBe('metadata');
+  expect(thumb.muted).toBe(true);
+  expect(thumb.getAttribute('src')).toContain('clipasset');
+  root.unmount();
+});
