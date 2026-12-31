@@ -17,16 +17,14 @@ CI is started by hand, once for each large batch, to save the free GitHub quota 
 
 Until the last step below is ticked, the live app on port 3230 is still the build of `36b15255`, and GitHub CI has not run on anything newer.
 
-**On `main`:** helpers that survive a restart, best of several tries, saved workflows, run control from the terminal, issue to pull request with proof and watching after the merge, pictures, documents, folder tidying with undo, more watches and meeting notes, agents made from a description, the Plugins page, answering from the phone, pointing at the preview, the ask-from-anywhere box, Codesign, and Costudio with still pictures, a voice and composed music.
+**On `main`:** helpers that survive a restart, best of several tries, saved workflows, run control from the terminal, issue to pull request with proof and watching after the merge, pictures, documents, folder tidying with undo, more watches and meeting notes, agents made from a description, the Plugins page, answering from the phone, pointing at the preview, the ask-from-anywhere box, Codesign, and Costudio with still pictures, a voice, composed music and real moving clips.
 
-**On `c2-costudio`** (worktree `~/Downloads/codoptic-tk/c2-costudio`), to be merged next:
-- Costudio makes real moving clips on the Mac. It needs Apple silicon with 32 GB or more, and one 24 GB download that the person starts on the page. A 4-second clip takes 5 to 7 minutes and about 25 GB of memory. Seen working through the page, in the player and in an exported film. The download from inside the app has **not** been tried: the trial used a copy already on the disk.
-- New slide, page and flyer layouts, drawn in all 13 themes.
-- Documents: no broken words in flyer tables, money totals shown as money. Being finished: reports that run on, the flyer's date, and a check for claims the person never gave.
+- **Clips** need Apple silicon with 32 GB or more, and one 24 GB download that the person starts on the page. A 4-second clip took 7 and 8 minutes in two trials and uses about 25 GB of memory. Making, stopping, playing, exporting and going back to the still were all seen working through the page. The download from inside the app has **not** been tried: the trials used a copy already on the disk.
+- **Documents** name the claims the person never gave: a model gives a verdict on every line (`lib/codesign/agent/claim-check.ts`), and the reply lists what is new. Free models still write such claims into files, so the reply is a warning, not a guarantee.
 
 **Release steps**
-- [ ] Full tests in three parts, with `CODESIGN_ALL_THEMES=1`
-- [ ] Merge to `main` and push
+- [x] Full tests in three parts, with `CODESIGN_ALL_THEMES=1` (19,273 passed; one timed out on a busy Mac and passed alone)
+- [x] Merge to `main` and push (`cbb24456`)
 - [ ] `tools/ci-linux.sh` on the final code (it takes a branch name). The first repeat failed 28 tests in 19 files; most need a Mac program
 - [ ] One GitHub CI run
 - [ ] Build in `~/Downloads/codoptic-tk/live`, browser smoke test, then `tools/golive.sh`
@@ -34,6 +32,8 @@ Until the last step below is ticked, the live app on port 3230 is still the buil
 **Trials on free models** (in `~/Downloads/codoptic-agent-bench/tools`): `docs-live.mjs` (six documents, look at every page), `costudio-full.mjs` (a film from one sentence), `clip-page.mts` and `clip-view.mts` (make and play a clip through the page), `codesign-live-n.mjs` (a deck several times), `tic-ledgers.mjs`, `tic-sources.mjs`, `tic-memory-live.mjs`. Each uses its own state folder.
 
 **Learnt this round**
+- Asked only for a list of problems, a free model answers "none" (9 of 9 times on pages full of them). Ask for a verdict on every line.
+- Anything a forgiving step drops is a lost fact. A brief lost its three facts, a flyer its date and a deck its cost table, each reported as "Checks passed". Say what was left out.
 - A free model writes good words and poor layouts. Code picks the layout; the model only fills it.
 - Builders test against fakes. Every feature that touched a real program (Calendar, video, LibreOffice) had faults that only a real run showed.
 - Tests must never use the real `~/.codoptic`. Two did, and emptied the user's list of tool servers for all projects.
@@ -56,6 +56,8 @@ Until the last step below is ticked, the live app on port 3230 is still the buil
 6. Talk mode: most noise no longer becomes words, but knocks, typing and music can still come back as "Thank you."
 7. Gaps 2 and 7 to 9 in `reports/Agent harness gaps December 2026.md` (approvals that wait for ever, compaction handoff, prompts in piped commands, the retry header).
 8. Compaction still writes a no-match search as failed. Cosmetic.
+9. Documents: a flyer's place is small and easy to miss; slides with little to say are more than half empty; a report asked for four pages from two facts comes to two.
+10. Costudio: a clip waiting for set-up is lost when the page reloads; the movement does not always follow the words.
 
 ### Older items, not checked
 - Making or editing agents from `/agents`; `/rename <name>` and `/branch <name>` with the name given.
