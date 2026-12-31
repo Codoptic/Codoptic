@@ -68,8 +68,8 @@ export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('decline'), requestId, toolCallId: id, say: text.optional() }),
   // Takes back a memory save or forget the run made, inside its few seconds. The server checks the memory is still as it was.
   z.strictObject({ do: z.literal('memory.undo'), requestId, runId: id, token: z.string().regex(/^[a-f0-9]{32}$/) }),
-  z.strictObject({ do: z.literal('answer'), requestId, runId: id, questionId: id, picks: z.array(z.string().max(2_000)).max(12), text: text.optional() }),
-  z.strictObject({ do: z.literal('answers'), requestId, runId: id, answers: z.array(z.strictObject({ questionId: id, picks: z.array(z.string().max(2_000)).max(12), text: text.optional() })).min(1).max(20) }),
+  z.strictObject({ do: z.literal('answer'), requestId, runId: id, questionId: id, picks: z.array(z.string().max(2_000)).max(100), text: text.optional() }),
+  z.strictObject({ do: z.literal('answers'), requestId, runId: id, answers: z.array(z.strictObject({ questionId: id, picks: z.array(z.string().max(2_000)).max(100), text: text.optional() })).min(1).max(20) }),
   z.strictObject({ do: z.literal('review'), requestId, runId: id, keep: z.boolean() }),
   z.strictObject({
     do: z.literal('say'), requestId, runId: id, text, images: PicturesSchema.optional(), files: AttachmentsSchema.optional(),

@@ -26,7 +26,7 @@ const Question = z.strictObject({
   id: z.string().startsWith('question:').min(10).max(300),
   runId: z.string().min(1).max(200),
   questionId: z.string().min(1).max(200),
-  picks: z.array(z.string().max(2_000)).max(12),
+  picks: z.array(z.string().max(2_000)).max(100),
   text: z.string().trim().max(8_000).optional(),
 });
 const Body = z.union([Approval, Question]);
