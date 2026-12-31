@@ -17,6 +17,8 @@ export interface WorkflowTurnDeps {
   signal?: AbortSignal;
   /** The conversation the run was started in. Kept on the run record so Needs you can open it. */
   sessionId?: string;
+  /** The model the person chose for this run. A finished step saved on another model runs again on resume. */
+  model?: string;
   /** For tests: a fixed run id, and a sleep that does not wait. */
   newId?: () => string;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -68,6 +70,7 @@ export async function runWorkflowTurn(call: WorkflowRunCall, deps: WorkflowTurnD
       // The engine pauses on a limit and resumes by itself, so a step's helper reports it instead of waiting.
       runner: { spawn: (request) => deps.spawn({ ...request, endOnOutage: true }) },
       runsDir: deps.runsDir,
+      ...(deps.model !== undefined ? { model: deps.model } : {}),
       runId,
       ...(call.resume !== undefined ? { resume: call.resume } : {}),
       ...(call.rerunFrom !== undefined ? { rerunFrom: call.rerunFrom } : {}),

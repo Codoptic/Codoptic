@@ -543,6 +543,7 @@ async function runCode(
       projectRoot: root,
       runsDir: workflowRunsDir(root),
       sessionId: ctx.sessionId,
+      model: request.model,
       spawn: (subRequest) => subagentRunner.spawn(subRequest),
       emitRuntime,
       emit,
