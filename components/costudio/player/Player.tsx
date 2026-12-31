@@ -155,7 +155,7 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
     }
     const top = layers.current[front.current];
     if (top) {
-      const camera = cameraStyleFor(shot.move, shot.seconds > 0 ? local / Math.max(p.seconds, 0.01) : 0, reduced);
+      const camera = cameraStyleFor(shot.move, shot.seconds > 0 ? local / Math.max(p.seconds, 0.01) : 0, reduced, focusOf(p0, shot));
       top.style.transform = camera.transform;
       top.style.transformOrigin = camera.origin === 'top left' ? '0 0' : '50% 50%';
       top.style.opacity = '1';

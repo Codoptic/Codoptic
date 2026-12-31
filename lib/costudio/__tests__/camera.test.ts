@@ -16,6 +16,7 @@ describe('camera rules shared by the film and the player', () => {
     expect(cameraStyle('push_in', 1)).toEqual({ transform: 'scale(1.2)', origin: 'center' });
     expect(cameraStyle('pull_out', 0)).toEqual({ transform: 'scale(1.2)', origin: 'center' });
     expect(cameraStyle('hold', 0.4)).toEqual({ transform: 'none', origin: 'center' });
+    expect(cameraStyle('tilt_up', 0, { x: 0.5, y: 0.33 }).transform).toBe('translate3d(-10%, -20%, 0) scale(1.2)');
   });
 
   it('keeps a person in the upper third of the picture, and anything else in the middle', () => {

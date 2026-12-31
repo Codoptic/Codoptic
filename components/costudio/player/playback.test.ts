@@ -28,10 +28,13 @@ describe('camera and captions', () => {
     expect(cameraTransform('push_in', 1, false)).toBe('scale(1.2)');
     expect(cameraTransform('pull_out', 1, false)).toBe('scale(1)');
     expect(cameraTransform('pull_out', 0, false)).toBe('scale(1.2)');
-    expect(cameraTransform('pan_right', 1, false)).toBe('translate3d(-20%, 0%, 0) scale(1.2)');
-    expect(cameraTransform('pan_left', 0, false)).toBe('translate3d(-20%, 0%, 0) scale(1.2)');
-    expect(cameraTransform('pan_left', 1, false)).toBe('translate3d(0%, 0%, 0) scale(1.2)');
-    expect(cameraTransform('tilt_down', 1, false)).toBe('translate3d(0%, -20%, 0) scale(1.2)');
+    // A pan keeps the window at the focus on the other axis: the middle (0.5) moves it by 10%, a person (0.33) by 6.6%.
+    expect(cameraTransform('pan_right', 1, false)).toBe('translate3d(-20%, -10%, 0) scale(1.2)');
+    expect(cameraTransform('pan_left', 0, false)).toBe('translate3d(-20%, -10%, 0) scale(1.2)');
+    expect(cameraTransform('pan_left', 1, false)).toBe('translate3d(0%, -10%, 0) scale(1.2)');
+    expect(cameraTransform('tilt_up', 1, false, { x: 0.5, y: 0.33 })).toBe('translate3d(-10%, 0%, 0) scale(1.2)');
+    expect(cameraTransform('tilt_up', 0, false, { x: 0.5, y: 0.33 })).toBe('translate3d(-10%, -20%, 0) scale(1.2)');
+    expect(cameraTransform('tilt_down', 1, false, { x: 0.5, y: 0.33 })).toBe('translate3d(-10%, -20%, 0) scale(1.2)');
     expect(cameraTransform('push_in', 1, true)).toBe('none');
   });
 

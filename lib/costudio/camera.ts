@@ -30,10 +30,12 @@ export interface CameraStyle {
 
 /**
  * The camera at a point in a shot (0 to 1), in the export's own terms. A push or a pull zooms about the centre. A pan or a tilt holds
- * the picture at PAN_ZOOM and moves its window across it, so the window's left (or top) edge is ZOOM-scaled exactly as zoompan does.
+ * the picture at PAN_ZOOM and moves its window across it. The window's place on the other axis is kept at the focus, as zoompan's
+ * crop is (film.ts: x and y are the focus times the spare picture).
  */
-export function cameraStyle(move: Move, progress: number): CameraStyle {
+export function cameraStyle(move: Move, progress: number, focus: { x: number; y: number } = { x: 0.5, y: 0.5 }): CameraStyle {
   const e = ease(progress);
+  const spare = PAN_ZOOM - 1;
   const none: CameraStyle = { transform: 'none', origin: 'center' };
   switch (move) {
     case 'push_in':
@@ -41,13 +43,13 @@ export function cameraStyle(move: Move, progress: number): CameraStyle {
     case 'pull_out':
       return { transform: `scale(${num(PAN_ZOOM - ZOOM_RANGE * e)})`, origin: 'center' };
     case 'pan_right':
-      return pan(-(PAN_ZOOM - 1) * e, 0);
+      return pan(-spare * e, -spare * focus.y);
     case 'pan_left':
-      return pan(-(PAN_ZOOM - 1) * (1 - e), 0);
+      return pan(-spare * (1 - e), -spare * focus.y);
     case 'tilt_down':
-      return pan(0, -(PAN_ZOOM - 1) * e);
+      return pan(-spare * focus.x, -spare * e);
     case 'tilt_up':
-      return pan(0, -(PAN_ZOOM - 1) * (1 - e));
+      return pan(-spare * focus.x, -spare * (1 - e));
     default:
       return none;
   }
