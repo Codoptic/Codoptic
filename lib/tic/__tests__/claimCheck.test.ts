@@ -1,6 +1,7 @@
 /** A reply's claim of a finished action is read from its words and the turn's record. Ordinary talk must never be taken for one. */
 import { describe, expect, it } from 'vitest';
 import { claimsAction, correctionWords, type ClaimContext } from '../claimCheck';
+import { FALSE_CLAIMS, HELD_BACK_CLAIMS, HELD_BACK_ORDINARY, KNOWN_MISSES, ORDINARY_AFTER_READ, ORDINARY_NO_READ, REPORT_OF_MAIL, SUMMARIES_AFTER_READ } from './claimCheckTables';
 
 const NONE: ClaimContext = { readOnly: false, asked: '', attempted: false };
 const READ: ClaimContext = { readOnly: true, asked: '', attempted: false };
@@ -139,5 +140,35 @@ describe('the correction says what happened, in plain words', () => {
 
   it('says no action was taken otherwise', () => {
     expect(correctionWords({ waiting: false, failed: false })).toBe('Correction: that did not happen. No action was taken in this reply.');
+  });
+});
+
+describe('the sentence tables (claimCheckTables.ts)', () => {
+  it.each(FALSE_CLAIMS.filter((reply) => !KNOWN_MISSES.includes(reply)))('a claim with no action is read as a claim: %s', (reply) => {
+    expect(claimsAction(reply, NONE)).toBe(true);
+  });
+
+  it.each(KNOWN_MISSES)('known miss, recorded as it is today (not caught): %s', (reply) => {
+    expect(claimsAction(reply, NONE)).toBe(false);
+  });
+
+  it.each(ORDINARY_NO_READ)('an ordinary reply with no read is not a claim: %s', (reply) => {
+    expect(claimsAction(reply, NONE)).toBe(false);
+  });
+
+  it.each([...SUMMARIES_AFTER_READ, ...ORDINARY_AFTER_READ])('a reply after a read is not a claim: %s', (reply) => {
+    expect(claimsAction(reply, READ)).toBe(false);
+  });
+
+  it('a report of mail someone else sent is not a claim, with no read', () => {
+    expect(claimsAction(REPORT_OF_MAIL, NONE)).toBe(false);
+  });
+
+  it.each(HELD_BACK_CLAIMS.filter((reply) => !KNOWN_MISSES.includes(reply)))('held back, claim is read as a claim: %s', (reply) => {
+    expect(claimsAction(reply, NONE)).toBe(true);
+  });
+
+  it.each(HELD_BACK_ORDINARY)('held back, ordinary reply is not a claim: %s', (reply) => {
+    expect(claimsAction(reply, NONE)).toBe(false);
   });
 });
