@@ -1,7 +1,7 @@
 'use client';
 
 import { Plus } from 'lucide-react';
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import type { Job, Shot } from '@/lib/costudio/types';
 import { ShotCard } from './ShotCard';
 
@@ -23,6 +23,16 @@ export interface StoryboardProps {
 export function Storyboard(props: StoryboardProps) {
   const { shots, jobs, selectedId, phone } = props;
   const dragging = useRef<string | null>(null);
+  const list = useRef<HTMLOListElement>(null);
+
+  // The shot on the player is kept in view: the storyboard scrolls to its card. It never moves the keyboard focus, and it jumps
+  // instead of gliding when the person asks for less motion.
+  useEffect(() => {
+    if (!selectedId || !list.current) return;
+    const card = [...list.current.querySelectorAll<HTMLElement>('[data-shot]')].find((c) => c.dataset.shot === selectedId);
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    card?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+  }, [selectedId]);
 
   if (shots.length === 0) {
     return (
@@ -36,7 +46,7 @@ export function Storyboard(props: StoryboardProps) {
   }
 
   return (
-    <ol aria-label="Shots in order" className={phone ? 'flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2 [scrollbar-width:none]' : 'grid grid-cols-2 gap-3 xl:grid-cols-3'}>
+    <ol ref={list} aria-label="Shots in order" className={phone ? 'flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2 [scrollbar-width:none]' : 'grid grid-cols-2 gap-3 xl:grid-cols-3'}>
       {shots.map((shot, i) => (
         <li key={shot.id} className={phone ? 'w-[78%] shrink-0 snap-center' : ''}>
           <ShotCard
