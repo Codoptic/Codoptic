@@ -8,6 +8,8 @@ import { CUTS, FORMATS, LIMITS, MOVES, MUSIC_MOODS, TITLE_PLACES, type Cut, type
 export interface ApplyOptions {
   /** Makes the id of a new shot, take or reference when none is given. Tests pass a counter. */
   newId?: () => string;
+  /** Set by undo and redo, whose operations this module wrote: they may include remove_take, which the model cannot send. */
+  internal?: boolean;
 }
 
 export type ApplyResult = { ok: true; project: Project; inverse: Op[]; changed: string[] } | { ok: false; error: string };
@@ -187,13 +189,17 @@ function minutesAndSeconds(total: number): string {
 }
 
 /** Makes the list of changes into the internal form: names fixed, aliases resolved, inline fields gathered. */
-export function parseOps(raw: unknown): ParseResult {
+export function parseOps(raw: unknown, internal = false): ParseResult {
   const list = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? [raw] : null;
   if (!list) return { ok: false, error: 'The changes must be a list of changes, each with an "op" name.' };
   const ops: Op[] = [];
   for (const item of list) {
     if (!item || typeof item !== 'object') return { ok: false, error: 'Each change must be an object with an "op" name.' };
     const rec = item as Record<string, unknown>;
+    if (internal && rec.op === 'remove_take') {
+      ops.push({ op: 'remove_take', shot: String(rec.shot ?? ''), take: String(rec.take ?? '') });
+      continue;
+    }
     const name = ALIASES[word(rec.op)] ?? word(rec.op);
     if (!(OP_NAMES as readonly string[]).includes(name)) {
       return { ok: false, error: `I do not know the change "${String(rec.op)}". Use ${OP_NAMES.slice(0, -1).join(', ')} or set.` };
@@ -247,7 +253,7 @@ export function isStale(shot: Shot, take: Take): boolean {
 
 /** Runs a list of changes in order. Either all of them apply, or none does and one sentence says why. */
 export function apply(input: Project, rawOps: unknown, options: ApplyOptions = {}): ApplyResult {
-  const parsed = Array.isArray(rawOps) || (rawOps && typeof rawOps === 'object') ? parseOps(rawOps) : ({ ok: false, error: 'The changes must be a list.' } as const);
+  const parsed = Array.isArray(rawOps) || (rawOps && typeof rawOps === 'object') ? parseOps(rawOps, options.internal) : ({ ok: false, error: 'The changes must be a list.' } as const);
   if (!parsed.ok) return parsed;
   const newId = options.newId ?? (() => Math.random().toString(36).slice(2, 10));
   let project: Project = { ...input, shots: input.shots.map((s) => ({ ...s, takes: [...s.takes], references: [...s.references] })), references: [...input.references] };
@@ -392,11 +398,24 @@ function runOp(project: Project, op: Op, newId: () => string): Step {
         else updated.still = id;
       }
       const prior = take.kind === 'clip' ? shot.clip : shot.still;
-      // A take is never deleted from a shot: the history of takes is kept. Undo puts the choice back.
+      // A take is never deleted from a shot by a person or the model: the history of takes is kept. Undo puts the choice back,
+      // then takes the new take off the shot, as if it was never added. Its media file is not touched.
       inverse.push({ op: 'use_take', shot: shot.id, take: prior, kind: take.kind === 'clip' ? 'clip' : 'still' });
+      inverse.push({ op: 'remove_take', shot: shot.id, take: id });
       const shots = [...project.shots];
       shots[index] = updated;
       return { project: withShots(project, shots), inverse, changed: [shot.id] };
+    }
+    case 'remove_take': {
+      const index = locate(project, op.shot);
+      const shot = project.shots[index]!;
+      const t = shot.takes.find((x) => x.id === op.take);
+      if (!t) return { project, inverse: [], changed: [] };
+      if (shot.still === op.take || shot.clip === op.take) refuse(`Take "${op.take}" is in use on shot "${shot.id}". Choose another take first.`);
+      const updated: Shot = { ...shot, takes: shot.takes.filter((x) => x.id !== op.take) };
+      const shots = [...project.shots];
+      shots[index] = updated;
+      return { project: withShots(project, shots), inverse: [{ op: 'add_take', shot: shot.id, take: t }], changed: [shot.id] };
     }
     case 'use_take': {
       const index = locate(project, op.shot);

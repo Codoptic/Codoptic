@@ -282,7 +282,7 @@ async function step(id: string, by: Who, direction: 'undo' | 'redo', requestId?:
       return { ok: false, why: 'invalid', error: direction === 'undo' ? 'There is nothing to undo.' : 'There is nothing to redo.' } as const;
     }
     const ops = direction === 'undo' ? entry.inverse : entry.forward;
-    const result = apply(current, ops);
+    const result = apply(current, ops, { internal: true });
     if (!result.ok) {
       return { ok: false, why: 'invalid', error: `That change no longer fits the film, so it cannot be ${direction === 'undo' ? 'undone' : 'redone'}: ${result.error}` } as const;
     }
