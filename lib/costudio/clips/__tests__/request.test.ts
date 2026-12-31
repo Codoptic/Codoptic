@@ -18,6 +18,9 @@ describe('the words for a clip', () => {
     const p = project();
     expect(clipWordsFor(p, shot('s1', { action: 'Rain falls.', move: 'hold' }))).toContain('Fixed camera.');
     expect(clipWordsFor(p, shot('s1', { action: '', picture: 'A red door on a brick wall.', move: 'hold' }))).toContain('A red door on a brick wall.');
+    // With nothing said about movement, the clip still moves.
+    expect(clipWordsFor(p, shot('s1', { action: '', picture: 'A red door on a brick wall.', move: 'hold' }))).toContain('moves gently and naturally');
+    expect(clipWordsFor(p, shot('s1', { action: '', move: 'hold' }))).not.toContain('stays still');
   });
 
   it('names a reference only when the shot names it, in one plain clause', () => {

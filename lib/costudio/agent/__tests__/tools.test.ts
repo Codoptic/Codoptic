@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { runFilmTool, TOOL_SPECS, type FilmPort } from '../tools';
 import { planShape } from '../shape';
 import { apply } from '../../ops';
-import { project } from '../../__tests__/fixtures';
+import { project, shot } from '../../__tests__/fixtures';
 import type { Project } from '../../types';
 
 /** A port that keeps the film in memory and applies changes with the real ops. */
@@ -136,6 +136,27 @@ describe('change_film, read_film, make_stills', () => {
   it('keeps tool descriptions short and each tool to few arguments', () => {
     expect(TOOL_SPECS.map((t) => t.name)).toEqual(['read_film', 'plan_film', 'change_film', 'make_stills', 'make_clips']);
     for (const t of TOOL_SPECS) expect(t.description.length).toBeLessThan(220);
+  });
+});
+
+describe('make_clips', () => {
+  const film = () => project({ id: 'p1', references: [], shots: [shot('a', { action: '' }), shot('b', { action: 'Rain falls.' })] });
+
+  it('saves what moves in a shot before its clip is asked for, and takes plain ids too', async () => {
+    const asked: (string[] | undefined)[] = [];
+    const port = { ...memoryPort(film()), makeClips: async (shots: string[] | undefined) => (asked.push(shots), { ok: true as const, ids: shots ?? [] }) };
+    const out = await runFilmTool('make_clips', { shots: [{ id: 'a', moves: 'The cat turns its head.' }, 'b'] }, port, { shape: null, rate: 170 });
+    expect(out.isError).toBeFalsy();
+    expect(asked).toEqual([['a', 'b']]);
+    const now = await port.read();
+    expect(now!.shots.map((s) => s.action)).toEqual(['The cat turns its head.', 'Rain falls.']);
+  });
+
+  it('asks for every shot with a picture when none is named', async () => {
+    const asked: (string[] | undefined)[] = [];
+    const port = { ...memoryPort(film()), makeClips: async (shots: string[] | undefined) => (asked.push(shots), { ok: true as const, ids: ['x'] }) };
+    await runFilmTool('make_clips', {}, port, { shape: null, rate: 170 });
+    expect(asked).toEqual([undefined]);
   });
 });
 

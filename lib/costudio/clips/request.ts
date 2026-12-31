@@ -60,7 +60,8 @@ export function clipWordsFor(project: Project, shot: Shot): string {
     project.look.trim() ? sentence(project.look.trim()) : '',
     ...people,
     subject ? sentence(subject) : '',
-    'The rest of the picture stays still.',
+    // Without words for what moves, a clip hardly moves at all. Nothing new is named: what the still does not show comes out badly drawn.
+    shot.action.trim() ? 'The rest of the picture stays still.' : 'What is in the picture moves gently and naturally.',
     CAMERA[shot.move],
   ]
     .filter(Boolean)

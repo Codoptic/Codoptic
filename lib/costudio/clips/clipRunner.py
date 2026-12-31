@@ -22,6 +22,7 @@ import threading
 import types
 
 DROP = 4  # the first frames are the still itself
+EDGE = 8  # the model can leave a thin line along an edge, so this many pixels are cut from each side
 FPS = 24
 STEPS = 3  # the distilled model's steps
 SIZES = {(832, 480), (480, 832), (640, 640)}
@@ -94,7 +95,8 @@ class DmdScheduler:
     def step(self, v, t, x):
         s, nxt = self.sigmas[self.i], self.sigmas[self.i + 1]
         self.i += 1
-        say(0.1 + 0.75 * self.i / STEPS, f"Making the clip, step {self.i} of {STEPS}.")
+        # Drawing the frames comes after the last step and takes most of the time, so the bar leaves room for it.
+        say(0.2 + 0.2 * self.i / STEPS, 'Drawing the frames. This is the longest part.' if self.i == STEPS else f'Making the clip, step {self.i} of {STEPS}.')
         clean = x - s * v
         return clean if nxt == 0 else (1 - nxt) * clean + nxt * MX.random.normal(x.shape)
 
@@ -154,8 +156,8 @@ def ffmpeg_exe():
         return 'ffmpeg'
 
 
-def colour_match(still, clip, out):
-    """Matches the clip's colours to the still, after dropping the still's own frames. Returns the frames kept."""
+def colour_match(still, clip, out, size):
+    """Matches the clip's colours to the still, after dropping the still's own frames and the edges. Returns the frames kept."""
     import numpy as np
 
     ffmpeg = ffmpeg_exe()
@@ -181,7 +183,7 @@ def colour_match(still, clip, out):
 
     lut = f"format=rgb24,lutrgb=r='{channel(0)}':g='{channel(1)}':b='{channel(2)}'"
     subprocess.run(
-        [ffmpeg, '-v', 'error', '-y', '-i', clip, '-vf', f"trim=start_frame={DROP},setpts=PTS-STARTPTS,{lut},format=yuv420p", '-c:v', 'libx264', '-crf', '16', out],
+        [ffmpeg, '-v', 'error', '-y', '-i', clip, '-vf', f"trim=start_frame={DROP},setpts=PTS-STARTPTS,crop=iw-2*{EDGE}:ih-2*{EDGE},scale={size[0]}:{size[1]}:flags=lanczos,{lut},format=yuv420p", '-c:v', 'libx264', '-crf', '16', out],
         check=True,
         stdin=subprocess.DEVNULL,
     )
@@ -214,7 +216,7 @@ def make_clip(args):
         )
         say(0.9, 'Matching the colours to the picture.')
         matched = os.path.join(work, 'matched.mp4')
-        kept = colour_match(args.picture, raw, matched)
+        kept = colour_match(args.picture, raw, matched, (args.width, args.height))
         shutil.move(matched, args.out)
         return kept
     finally:

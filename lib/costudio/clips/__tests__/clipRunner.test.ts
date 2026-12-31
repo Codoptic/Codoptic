@@ -62,7 +62,7 @@ def fake_load(tokenizer_dir):
         calls.append(['generate', kw['num_frames'], kw['output_path']])
         open(kw['output_path'], 'wb').write(b'raw')
     return generate
-def fake_match(still, clip, dest):
+def fake_match(still, clip, dest, size):
     calls.append(['match', os.path.exists(${JSON.stringify(out)})])
     open(dest, 'wb').write(b'matched')
     return 97

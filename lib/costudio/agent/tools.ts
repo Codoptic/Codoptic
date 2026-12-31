@@ -89,8 +89,8 @@ export const TOOL_SPECS: ToolSpec[] = [
   },
   {
     name: 'make_clips',
-    description: 'Make moving clips from the shots\' pictures. Use only when the person asks for moving clips. Free on this Mac; slow.',
-    inputSchema: { type: 'object', properties: { shots: { type: 'array', items: { type: 'string' } } } },
+    description: 'Make moving clips from pictures, only when the person asks for clips. For each shot: its id, and moves, one short sentence on what moves. Name only things its picture shows. Free on this Mac; slow.',
+    inputSchema: { type: 'object', properties: { shots: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, moves: { type: 'string' } } } } } },
   },
 ];
 
@@ -284,8 +284,17 @@ async function makeStills(input: Record<string, unknown>, port: FilmPort): Promi
 
 async function makeClips(input: Record<string, unknown>, port: FilmPort): Promise<ToolOut> {
   if (!port.makeClips) return bad('Clips cannot be made here.');
-  const shots = Array.isArray(input.shots) ? (input.shots as unknown[]).map((x) => String(x)) : undefined;
-  const made = await port.makeClips(shots);
+  // Each entry is a shot id, or an object with its id and what moves in it.
+  const wanted = (Array.isArray(input.shots) ? (input.shots as unknown[]) : []).map((x) => {
+    const entry = (x && typeof x === 'object' ? x : { id: x }) as Record<string, unknown>;
+    return { id: String(entry.id ?? entry.shot ?? ''), moves: str(entry.moves ?? entry.action) };
+  }).filter((x) => x.id);
+  const moving = wanted.filter((x) => x.moves);
+  if (moving.length > 0) {
+    const saved = await port.change(moving.map((x) => ({ op: 'set_shot', id: x.id, fields: { action: x.moves } })));
+    if (!saved.ok) return bad(saved.error);
+  }
+  const made = await port.makeClips(wanted.length > 0 ? wanted.map((x) => x.id) : undefined);
   if (!made.ok) return bad(made.error);
   return { text: `Making ${made.ids.length} clip${made.ids.length === 1 ? '' : 's'}. They appear as they are ready.` };
 }
