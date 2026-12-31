@@ -1,13 +1,14 @@
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { CreateBody, badRequest } from '@/lib/costudio/api';
-import { createProject, listProjects } from '@/lib/costudio/store';
+import { createProject, listProjects, listTrash } from '@/lib/costudio/store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-/** Every film on this Mac, most recently changed first. */
-export async function GET() {
-  return Response.json({ films: await listProjects() });
+/** Every film on this Mac, most recently changed first. With ?trash=1, the films in the trash. */
+export async function GET(req?: Request) {
+  const trashed = req ? new URL(req.url).searchParams.get('trash') === '1' : false;
+  return Response.json({ films: trashed ? await listTrash() : await listProjects() });
 }
 
 /** Starts a film from one sentence. Nothing is made or spent yet. */

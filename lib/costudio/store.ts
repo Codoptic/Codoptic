@@ -182,7 +182,7 @@ export async function readProject(id: string): Promise<Project | null> {
   return readJson<Project>(fileOf(id, 'project.json'));
 }
 
-function defaultProject(id: string, idea: string, extra: { title?: string; purpose?: string; audience?: string; formats?: Format[] }): Project {
+function defaultProject(id: string, idea: string, extra: { title?: string; purpose?: string; audience?: string; formats?: Format[]; targetSeconds?: number }): Project {
   const now = Date.now();
   const title = (extra.title ?? '').trim() || idea.slice(0, 40).trim();
   return {
@@ -192,6 +192,7 @@ function defaultProject(id: string, idea: string, extra: { title?: string; purpo
     purpose: extra.purpose ?? '',
     audience: extra.audience ?? '',
     formats: extra.formats?.length ? extra.formats : ['16:9'],
+    ...(extra.targetSeconds ? { targetSeconds: extra.targetSeconds } : {}),
     look: '',
     brand: { ink: '#111111', paper: '#ffffff', accent: '#c2410c', font: 'Inter' },
     references: [],
@@ -207,7 +208,7 @@ function defaultProject(id: string, idea: string, extra: { title?: string; purpo
 }
 
 /** Starts a film from one sentence. Nothing is spent. */
-export async function createProject(input: { idea: string; title?: string; purpose?: string; audience?: string; formats?: Format[] }): Promise<Project> {
+export async function createProject(input: { idea: string; title?: string; purpose?: string; audience?: string; formats?: Format[]; targetSeconds?: number }): Promise<Project> {
   const idea = (input.idea ?? '').trim();
   if (!idea) throw new Error('Say what the film is about first.');
   if (idea.length > 2000) throw new Error('The idea is longer than 2,000 characters. Shorten it to the main point.');
