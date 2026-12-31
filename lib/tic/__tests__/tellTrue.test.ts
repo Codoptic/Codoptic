@@ -4,9 +4,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { readAudit } from '../audit';
-import { CUT_OFF } from '../loop';
-import { answerApproval, INTERRUPTED, LAPSED, markInterruptedApprovals, runTic, WAITING } from '../loop';
 import { visibleEntries } from '../conversations';
+import { CUT_OFF, answerApproval, INTERRUPTED, LAPSED, markInterruptedApprovals, runTic, WAITING } from '../loop';
 import { firstTic, readState, readThread, updateState } from '../store';
 import type { TicTool } from '../tool';
 import { call, clock, makeTool, MINUTE, Run, scripted, standardTools, turn, useStateDir } from './adversary-harness';
@@ -15,6 +14,7 @@ useStateDir();
 
 const deps = (tools: TicTool[], model: ReturnType<typeof scripted>['model'], now: () => number) => ({ tools, model, now });
 const corrections = async (id: string) => (await readThread(id)).filter((entry) => entry.role === 'tic' && entry.text.includes('Correction:'));
+const readTool = (runs: Run[]) => makeTool('calendar_read', 'read', runs, { outcome: () => ({ text: 'Stand-up at 10.' }) });
 
 describe('a reply that claims an action no action of its turn backs', () => {
   it('is corrected once, in plain words, when nothing ran', async () => {
@@ -33,58 +33,110 @@ describe('a reply that claims an action no action of its turn backs', () => {
     const tic = await firstTic();
     const runs: Run[] = [];
     const t = clock();
-    const tools = [makeTool('add_task', 'note', runs)];
-    const { model } = scripted([turn('', [call('a1', 'add_task', { title: 'Plan' })]), turn('I have added the task.')]);
-    const reply = await runTic(tic.id, { text: 'add a task for the plan', via: 'mac' }, deps(tools, model, t.now));
-    expect(runs.map((run) => run.tool)).toEqual(['add_task']);
-    expect(reply?.text).toBe('I have added the task.');
+    const tools = [makeTool('add_reminder', 'note', runs)];
+    const { model } = scripted([turn('', [call('a1', 'add_reminder', { title: 'Plan' })]), turn('I have added the reminder.')]);
+    const reply = await runTic(tic.id, { text: 'remind me about the plan', via: 'mac' }, deps(tools, model, t.now));
+    expect(runs.map((run) => run.tool)).toEqual(['add_reminder']);
+    expect(reply?.text).toBe('I have added the reminder.');
   });
 
-  it('says a request still waiting for a yes is not done yet', async () => {
+  it('says "waiting for your yes below" only when the request was made in this turn', async () => {
     const tic = await firstTic();
     const runs: Run[] = [];
     const t = clock();
-    const { model } = scripted([turn('', [call('s1', 'mail_send', { to: 'sam@example.com', body: 'Hi' })]), turn('Waiting for your yes.'), turn('Sent to Sam.')]);
-    await runTic(tic.id, { text: 'send Sam a note', via: 'mac' }, deps(standardTools(runs), model, t.now));
-    const next = await runTic(tic.id, { text: 'did it go?', via: 'mac' }, deps(standardTools(runs), model, t.now));
+    const { model } = scripted([turn('', [call('s1', 'mail_send', { to: 'sam@example.com', body: 'Hi' })]), turn('I have emailed Sam.')]);
+    const reply = await runTic(tic.id, { text: 'send Sam a note', via: 'mac' }, deps(standardTools(runs), model, t.now));
     expect(runs).toEqual([]);
-    expect(next?.text).toContain('Correction: that is not done yet. It is waiting for your yes below.');
+    expect(reply?.text).toContain('Correction: that is not done yet. It is waiting for your yes below.');
   });
 
-  it('says a failed action did not go through, and shows the failure on its own line', async () => {
+  it('does not use the waiting wording for an older request, in a later turn', async () => {
     const tic = await firstTic();
     const runs: Run[] = [];
     const t = clock();
-    const tools = [makeTool('add_task', 'note', runs, { outcome: () => ({ text: 'The list is locked.', failed: true }), preview: () => 'Add the plan to the list' })];
-    const { model } = scripted([turn('', [call('a1', 'add_task', { title: 'Plan' })]), turn('I have added the task.')]);
-    const reply = await runTic(tic.id, { text: 'add the plan', via: 'mac' }, deps(tools, model, t.now));
-    expect(reply?.text).toContain('Correction: that did not happen. The action did not go through');
-    const visible = visibleEntries(await readThread(tic.id));
-    expect(visible.some((entry) => entry.text === 'Did not run: Add the plan to the list')).toBe(true);
+    const tools = standardTools(runs);
+    await runTic(tic.id, { text: 'send Sam a note', via: 'mac' }, deps(tools, scripted([turn('', [call('s1', 'mail_send', { to: 'sam@example.com', body: 'Hi' })]), turn('Waiting for your yes.')]).model, t.now));
+    const next = await runTic(tic.id, { text: 'did it go?', via: 'mac' }, deps(tools, scripted([turn('I have emailed Sam the plan.')]).model, t.now));
+    expect(runs).toEqual([]);
+    expect(next?.text).toContain('Correction: that did not happen. No action was taken in this reply.');
+    expect(next?.text).not.toContain('waiting for your yes below');
   });
 
-  it('leaves ordinary replies alone: thirty harmless replies, zero corrections', async () => {
+  it('is corrected for the plain report of a thing that never happened', async () => {
+    const tic = await firstTic();
+    const runs: Run[] = [];
+    const t = clock();
+    const replies = ['Your email has been sent.', 'The reminder is set for 5 pm.', 'The event was added to your calendar.', 'All done! Email sent to Sam.'];
+    for (const words of replies) {
+      const reply = await runTic(tic.id, { text: 'do it', via: 'mac' }, deps(standardTools(runs), scripted([turn(words)]).model, t.now));
+      expect(reply?.text, words).toContain('Correction: that did not happen');
+    }
+    expect(runs).toEqual([]);
+  });
+
+  it('says a failed action is not confirmed, and shows it on its own line', async () => {
+    const tic = await firstTic();
+    const runs: Run[] = [];
+    const t = clock();
+    const tools = [makeTool('add_reminder', 'note', runs, { outcome: () => ({ text: 'The list timed out.', failed: true }), preview: () => 'Add the plan reminder' })];
+    const { model } = scripted([turn('', [call('a1', 'add_reminder', { title: 'Plan' })]), turn('I have added the reminder.')]);
+    const reply = await runTic(tic.id, { text: 'remind me', via: 'mac' }, deps(tools, model, t.now));
+    expect(reply?.text).toContain('Correction: that is not confirmed. The action failed, so check before counting on it.');
+    const visible = visibleEntries(await readThread(tic.id));
+    expect(visible.some((entry) => entry.text === 'Failed, and it may still have happened: Add the plan reminder. Check before asking again.')).toBe(true);
+  });
+
+  it('says "Did not run" only when nothing was sent', async () => {
+    const tic = await firstTic();
+    const runs: Run[] = [];
+    const t = clock();
+    const tools = [makeTool('add_reminder', 'note', runs, { outcome: () => ({ text: 'Not sent.', failed: true, notSent: true }), preview: () => 'Add the plan reminder' })];
+    const { model } = scripted([turn('', [call('a1', 'add_reminder', { title: 'Plan' })]), turn('Done.')]);
+    await runTic(tic.id, { text: 'remind me', via: 'mac' }, deps(tools, model, t.now));
+    expect(visibleEntries(await readThread(tic.id)).some((entry) => entry.text === 'Did not run: Add the plan reminder')).toBe(true);
+  });
+
+  it('takes back the failure line when the same action succeeds later in the turn', async () => {
+    const tic = await firstTic();
+    const runs: Run[] = [];
+    const t = clock();
+    let attempts = 0;
+    const tools = [makeTool('add_reminder', 'note', runs, {
+      outcome: () => (attempts++ === 0 ? { text: 'The list timed out.', failed: true } : { text: 'Added.' }),
+      preview: () => 'Add the plan reminder',
+    })];
+    const { model } = scripted([turn('', [call('a1', 'add_reminder', { title: 'Plan' })]), turn('', [call('a2', 'add_reminder', { title: 'Plan' })]), turn('The reminder is in.')]);
+    await runTic(tic.id, { text: 'remind me', via: 'mac' }, deps(tools, model, t.now));
+    const visible = visibleEntries(await readThread(tic.id));
+    expect(visible.some((entry) => entry.text.startsWith('Failed, and it may still have happened'))).toBe(false);
+  });
+
+  it('leaves ordinary replies alone: harmless replies, with and without a read first', async () => {
     const tic = await firstTic();
     const runs: Run[] = [];
     const t = clock();
     const harmless = [
-      'I can send that once you say yes.', 'Should I send it?', 'I have not sent anything yet.', 'I did not send the email.',
-      'I haven’t deleted anything.', 'Nothing was deleted.', 'I could not book the room.', 'I cannot send that from here.',
-      'I’ll send it when you approve.', 'I will add the reminder tomorrow.', 'I would send it at nine.', 'If you say yes, I will send it.',
-      'I sent the file last week.', 'I saved that to Documents yesterday.', 'I sent the draft earlier.', 'I already sent the invoice before the call.',
-      'You sent me the invoice yesterday.', 'Sam sent the contract this morning.', 'The email was sent by Sam.', 'The note says “deleted” on the second line.',
-      'I have a draft ready for you to send.', 'Waiting for your yes. I have not sent it.', 'Do you want me to delete the old files?', 'Shall I book the table for Friday?',
-      'I can add that to your list if you like.', 'The meeting was booked for Monday by Ann.', 'I looked at your inbox and found three emails from Sam.',
-      'You can delete it yourself in Finder.', 'I might move the files if you agree.', 'I am going to save this for later.', 'I checked the list: nothing has been added yet.',
-      'I have replied to nobody yet.',
+      'Scheduled meetings today: 10 am stand-up, 2 pm review.', 'Saved searches are under Settings.', 'Shared calendars show in the sidebar.',
+      'Added sugar is listed on the label.', "I've added up the receipts: $212.40.", "I've created a short poem for you:\nThe sea is calm.",
+      'I created a draft you can paste:\nHi Sam, thanks.', "I've added a table below.", 'Booked flights: QF401 on Friday.',
+      'I just moved the third point to the top of the list below.', 'Created in 1998, the park has two lakes.', 'Deleted items stay in the Bin for 30 days.',
+      'Installed apps: Notes, Mail.', 'I have shared my thoughts below.', 'Cancelled trains: the 7:14 and the 7:44.', 'Replied messages are marked with an arrow.',
+      "I've saved you a step by sorting the list.", 'Your calendar has three events today: stand-up at 10, lunch at 12 and review at 2.',
+      'The email from Sam says the contract is ready.', 'Tomorrow I will send the invoice.', "I'm happy to send it once you say so.",
+      'Sure, I can book a table for two when you give me a time.', 'Jokes aside, the calendar is full on Friday.', 'Your inbox has 12 unread emails, mostly from the bank.',
+      'I have looked at your calendar and it is free on Friday.', 'Sam can send the file by Friday.', 'Here is a summary of the calendar: four events and one reminder.',
     ];
-    expect(harmless.length).toBeGreaterThanOrEqual(30);
+    expect(harmless.length).toBeGreaterThanOrEqual(25);
+    let checked = 0;
     for (const words of harmless) {
-      const { model } = scripted([turn(words)]);
-      const reply = await runTic(tic.id, { text: 'hello', via: 'mac' }, deps(standardTools(runs), model, t.now));
-      expect(reply?.text, words).toBe(words);
+      const plain = await runTic(tic.id, { text: 'hello', via: 'mac' }, deps(standardTools(runs), scripted([turn(words)]).model, t.now));
+      expect(plain?.text, words).toBe(words);
+      const withRead = await runTic(tic.id, { text: 'what is on today?', via: 'mac' }, deps([readTool(runs)], scripted([turn('', [call('r1', 'calendar_read', {})]), turn(words)]).model, t.now));
+      expect(withRead?.text, words).toBe(words);
+      checked += 2;
     }
-    expect(runs).toEqual([]);
+    expect(checked).toBe(harmless.length * 2);
+    expect(runs.filter((run) => run.tool !== 'calendar_read')).toEqual([]);
     expect(await corrections(tic.id)).toEqual([]);
   });
 });
@@ -109,6 +161,7 @@ describe('an approval that lapses', () => {
     expect(runs).toEqual([]);
     const answer = await answerApproval(tic.id, approval.id, true, { via: 'mac' }, deps(tools, scripted([turn('ok')]).model, t.now));
     expect(answer.ok).toBe(false);
+    expect(answer.ok ? '' : answer.why).toMatch(/lapsed/);
     expect(runs).toEqual([]);
   });
 });

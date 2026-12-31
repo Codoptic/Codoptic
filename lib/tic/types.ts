@@ -228,6 +228,8 @@ export interface Approval {
   expiresAt: number;
   /** 'unknown': approved, but a restart cut its run off, so it may or may not have happened and is never run again by itself. */
   status: 'waiting' | 'approved' | 'declined' | 'lapsed' | 'done' | 'failed' | 'unknown';
+  /** The chat channel the request came from, if any: a lapse is told back there in one line. */
+  replyTo?: ReplyTo;
 }
 
 export interface AuditRow {
