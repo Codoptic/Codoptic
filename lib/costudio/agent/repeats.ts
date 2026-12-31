@@ -13,7 +13,8 @@ const SAME: Record<string, string> = {
   morning: 'daily', mornings: 'daily', daily: 'daily', everyday: 'daily',
 };
 const MIN_SHARED = 2;
-const MIN_RATIO = 0.4;
+/** Lines may share a little more of their meaning than pictures, which share their light and place as a matter of course. */
+export const MIN_RATIO = { line: 0.4, picture: 0.6 } as const;
 
 /** The words that carry a text's meaning, joined where they mean the same. */
 export function meaningWords(text: string): string[] {
@@ -37,20 +38,21 @@ export function meaningWords(text: string): string[] {
 }
 
 /** True when two texts share at least two meaning words, and at least two in five of the shorter text's. */
-export function sameMeaning(a: string, b: string): boolean {
+export function sameMeaning(a: string, b: string, ratio: number = MIN_RATIO.line): boolean {
   const x = new Set(meaningWords(a));
   const y = meaningWords(b);
   if (x.size === 0 || y.length === 0) return false;
   const shared = y.filter((w) => x.has(w)).length;
-  return shared >= MIN_SHARED && shared / Math.min(x.size, y.length) >= MIN_RATIO;
+  return shared >= MIN_SHARED && shared / Math.min(x.size, y.length) >= ratio;
 }
 
 /** Each shot (1-based) that says what an earlier shot already said, with the first such earlier shot. Empty lines never repeat. */
 export function repeatsIn(items: Array<{ text: string; kind: 'line' | 'picture' }>): Array<{ shot: number; of: number }> {
+  const ratio = MIN_RATIO[items[0]?.kind ?? 'line'];
   const found: Array<{ shot: number; of: number }> = [];
   items.forEach((item, i) => {
     if (!item.text.trim()) return;
-    const j = items.slice(0, i).findIndex((earlier) => earlier.text.trim() && sameMeaning(earlier.text, item.text));
+    const j = items.slice(0, i).findIndex((earlier) => earlier.text.trim() && sameMeaning(earlier.text, item.text, ratio));
     if (j >= 0) found.push({ shot: i + 1, of: j + 1 });
   });
   return found;

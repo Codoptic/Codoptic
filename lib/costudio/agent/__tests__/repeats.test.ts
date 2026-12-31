@@ -33,3 +33,12 @@ describe('repeatsIn on the recorded bakery advert (plan-1)', () => {
     expect(repeatsIn([{ text: 'The boat leaves at dawn.', kind: 'line' }, { text: 'Gulls follow the nets.', kind: 'line' }, { text: 'Come home before dark.', kind: 'line' }])).toEqual([]);
   });
 });
+
+describe('repeatsIn for pictures: they share light and place, so they need more in common than lines', () => {
+  it('does not call two pictures a repeat for sharing only the morning light', () => {
+    expect(repeatsIn([
+      { text: 'Golden crusty loaves of freshly baked bread resting on a rustic wooden counter bathed in morning light', kind: 'picture' },
+      { text: 'A welcoming bakery storefront on Hill Street in the morning light', kind: 'picture' },
+    ])).toEqual([]);
+  });
+});
