@@ -138,3 +138,35 @@ describe('change_film, read_film, make_stills', () => {
     for (const t of TOOL_SPECS) expect(t.description.length).toBeLessThan(220);
   });
 });
+
+describe('change_film with music', () => {
+  it('changes the music in one field, with no ops', async () => {
+    const seen: unknown[] = [];
+    const port = { ...memoryPort(project({ id: 'p1', shots: [], references: [] })), setMusic: async (choice: unknown) => (seen.push(choice), { ok: true as const, project: project({ id: 'p1' }), changed: ['music'], replayed: false }) };
+    const out = await runFilmTool('change_film', { music: 'Driving' }, port, { shape: null, rate: 170 });
+    expect(out.isError).toBeFalsy();
+    expect(seen).toEqual([{ mood: 'driving' }]);
+    expect(out.text).toContain('music');
+  });
+
+  it('reads "another" as a new version, and "no music" as off', async () => {
+    const seen: unknown[] = [];
+    const port = { ...memoryPort(project({ id: 'p1', shots: [], references: [] })), setMusic: async (choice: unknown) => (seen.push(choice), { ok: true as const, project: project({ id: 'p1' }), changed: [], replayed: false }) };
+    await runFilmTool('change_film', { music: 'another' }, port, { shape: null, rate: 170 });
+    await runFilmTool('change_film', { music: 'no music' }, port, { shape: null, rate: 170 });
+    expect(seen).toEqual([{}, { off: true }]);
+  });
+
+  it('answers a mood it does not know with the choices, and changes nothing', async () => {
+    const port = { ...memoryPort(project({ id: 'p1', shots: [], references: [] })), setMusic: async () => { throw new Error('should not change'); } };
+    const out = await runFilmTool('change_film', { music: 'jazzy' }, port, { shape: null, rate: 170 });
+    expect(out.isError).toBe(true);
+    expect(out.text).toContain('warm, bright, calm, driving or tender');
+  });
+
+  it('asks for ops or music when it has neither', async () => {
+    const port = memoryPort(project({ id: 'p1', shots: [], references: [] }));
+    const out = await runFilmTool('change_film', {}, port, { shape: null, rate: 170 });
+    expect(out.isError).toBe(true);
+  });
+});

@@ -5,7 +5,7 @@
 import type { ToolSpec } from '@/lib/agent/providers/types';
 import { apply } from '../ops';
 import type { ChangeOutcome } from '../store';
-import { LIMITS, type Format, type Op, type Project } from '../types';
+import { LIMITS, MUSIC_MOODS, type Format, type MusicMood, type Op, type Project } from '../types';
 import { completeCast, type CastKind, type CastRef } from './cast';
 import { pictureWords } from './pictures';
 import { planReply } from './reply';
@@ -29,6 +29,8 @@ export interface FilmPort {
   given(): string;
   /** Whether a picture maker is set up. Optional: a route that does not say leaves the reply silent about pictures. */
   pictureMaker?(): boolean;
+  /** Composes the film's music bed in a mood, or another version, or turns the music off. Optional: a route without it cannot change music. */
+  setMusic?(choice: { mood?: MusicMood; off?: true }): Promise<ChangeOutcome>;
 }
 
 export interface FilmContext {
@@ -72,8 +74,8 @@ export const TOOL_SPECS: ToolSpec[] = [
   },
   {
     name: 'change_film',
-    description: 'Change the film. ops is a list of changes, each with an "op": set_shot, add_shot, remove_shot, move_shot, duplicate_shot, set (project fields), set_reference or use_take.',
-    inputSchema: { type: 'object', properties: { ops: { type: 'array', items: { type: 'object' } } }, required: ['ops'] },
+    description: 'Change the film. ops: changes, each with an "op" (set_shot, add_shot, remove_shot, move_shot, duplicate_shot, set, set_reference, use_take). music: warm, bright, calm, driving, tender, another or off.',
+    inputSchema: { type: 'object', properties: { ops: { type: 'array', items: { type: 'object' } }, music: { type: 'string' } } },
   },
   {
     name: 'make_stills',
@@ -205,22 +207,47 @@ function draftOf(p: Project, kind: Shape['kind']): Draft {
   };
 }
 
+/** The music a change asks for: a mood, a new version, or off. Undefined when the change does not touch the music. */
+function musicOf(raw: unknown): { mood?: MusicMood; off?: true } | 'another' | 'bad' | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const word = String(raw).trim().toLowerCase();
+  if (/\b(off|no|none|silent|silence|mute|without)\b/.test(word)) return { off: true };
+  if (/\b(another|new|again|other|different)\b/.test(word)) return 'another';
+  const mood = (MUSIC_MOODS as readonly string[]).find((m) => word.includes(m));
+  return mood ? { mood: mood as MusicMood } : 'bad';
+}
+
 async function changeFilm(input: Record<string, unknown>, port: FilmPort, ctx: FilmContext): Promise<ToolOut> {
   const current = await port.read();
   if (!current) return bad('There is no film yet. Plan it with plan_film.');
-  const dry = apply(current, input.ops ?? []);
-  if (!dry.ok) return bad(dry.error);
-  const kind = ctx.shape?.kind ?? 'explainer';
-  const slotsOf = (p: Project): SlotInfo[] => p.shots.map((s, i, all) => ({ index: i + 1, role: 'detail', seconds: s.seconds, titleAllowed: i === 0 || i === all.length - 1, help: '' }));
-  const given = port.given();
-  const before = checkFilm(draftOf(current, kind), { given, rate: ctx.rate, slots: slotsOf(current) });
-  const after = checkFilm(draftOf(dry.project, kind), { given, rate: ctx.rate, slots: slotsOf(dry.project) });
-  // Only what this change adds is refused: a problem the film already had is not the change's to fix.
-  const added = after.problems.filter((p) => !before.problems.includes(p));
-  if (added.length) return bad(`Not saved. Fix these, then send change_film again:\n- ${added.join('\n- ')}`);
-  const made = await port.change(input.ops ?? []);
-  if (!made.ok) return bad(made.error);
-  const names = made.changed.length ? ` Changed: ${made.changed.join(', ')}.` : '';
+  const ops = Array.isArray(input.ops) ? input.ops : [];
+  const music = musicOf(input.music);
+  if (music === 'bad') return bad('Music is warm, bright, calm, driving or tender. Say another for a new version, or off for no music.');
+  if (ops.length === 0 && music === undefined) return bad('Give ops, or music.');
+  const changed: string[] = [];
+  if (ops.length > 0) {
+    const dry = apply(current, ops);
+    if (!dry.ok) return bad(dry.error);
+    const kind = ctx.shape?.kind ?? 'explainer';
+    const slotsOf = (p: Project): SlotInfo[] => p.shots.map((s, i, all) => ({ index: i + 1, role: 'detail', seconds: s.seconds, titleAllowed: i === 0 || i === all.length - 1, help: '' }));
+    const given = port.given();
+    const before = checkFilm(draftOf(current, kind), { given, rate: ctx.rate, slots: slotsOf(current) });
+    const after = checkFilm(draftOf(dry.project, kind), { given, rate: ctx.rate, slots: slotsOf(dry.project) });
+    // Only what this change adds is refused: a problem the film already had is not the change's to fix.
+    const added = after.problems.filter((p) => !before.problems.includes(p));
+    if (added.length) return bad(`Not saved. Fix these, then send change_film again:\n- ${added.join('\n- ')}`);
+    const made = await port.change(ops);
+    if (!made.ok) return bad(made.error);
+    changed.push(...made.changed);
+  }
+  if (music !== undefined) {
+    if (!port.setMusic) return bad('The music cannot be changed here.');
+    const choice = music === 'another' ? {} : music;
+    const made = await port.setMusic(choice);
+    if (!made.ok) return bad(made.error);
+    changed.push('music');
+  }
+  const names = changed.length ? ` Changed: ${changed.join(', ')}.` : '';
   return { text: `Changed the film.${names}` };
 }
 
