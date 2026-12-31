@@ -47,7 +47,7 @@ export function figureGate(document: unknown, given: GivenWords | undefined, fir
   if (list.length === 0) return { note: '', unsourced: [] };
   const quoted = list.map((item) => `"${item}"`).join(', ');
   if (firstTry) {
-    const blank = claims.length > 0 ? ' For a fact the person must supply, put a clear blank such as "[how long the garden has run]" where it goes.' : '';
+    const blank = claims.length > 0 ? ' Leave a line out when nothing given is left in it, and keep every fact the person gave.' : '';
     return { note: `These were not in the request or in anything you read: ${quoted}. Send the same document again without them, or, when the person asked you to estimate, mark each one "(estimate)" in the document.${blank}`, unsourced: list };
   }
   return { note: `These are still not in what the person gave you or in anything you read: ${quoted}. Do not make the file again for them. Tell the person they were not in what they gave you and must be checked before they send it.`, unsourced: list };

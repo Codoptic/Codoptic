@@ -42,6 +42,21 @@ describe('a recipe one level too deep', () => {
     expect(out).toMatchObject({ ok: true, value: { form: 'letter', letter: { signer: 'Invented Person' } } });
   });
 
+  it('reads a brief sent as its fields, with no recipe named, as a brief, and keeps its facts, ask and contact', () => {
+    // Twice in live trials (31 Dec 2026) this was drawn as a report: the facts the person asked for were gone, and nothing said so.
+    const fields = { summary: 'Key facts for the garden.', facts: [{ label: 'Waiting list', value: '40 families' }, { label: 'Rain tank', value: 'Funded' }, { label: 'Grant deadline', value: '12 March' }], sections: [{ heading: 'Next step', paragraphs: ['Send the grant form.'] }], ask: 'Approve the grant form.', contact: 'Garden Committee' };
+    for (const document of [{ kind: 'report', title: 'Garden brief', recipe: fields }, { kind: 'report', title: 'Garden brief', ...fields }]) {
+      const out = modelFromCall({ document });
+      const text = JSON.stringify(out);
+      for (const words of ['40 families', 'Funded', '12 March', 'Approve the grant form.', 'Garden Committee']) expect(text).toContain(words);
+    }
+  });
+
+  it('says what a recipe has no place for', () => {
+    const out = modelFromCall({ document: { recipe: 'report', title: 'Garden', summary: 'x', sections: [{ heading: 'A', paragraphs: ['b'] }], contact: 'Garden Committee' } });
+    expect(out.ok && out.checks).toContain('a report has no place for "contact", so it is not in the file');
+  });
+
   it('reads a report sent as its sections, with no pages and no recipe named', () => {
     const out = modelFromCall({ document: { kind: 'report', title: 'Garden', summary: 'Where it stands.', sections: [{ heading: 'Why now', paragraphs: ['The grant closes 12 March.'] }] } });
     expect(out).toMatchObject({ ok: true, value: { pages: [{ title: 'Summary' }, { title: 'Why now' }] } });

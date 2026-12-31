@@ -17,6 +17,38 @@ export type { RecipeResult };
 export const RECIPES = ['letter', 'brief', 'report', 'budget', 'minutes', 'invoice', 'quote', 'plan'] as const;
 export type RecipeName = (typeof RECIPES)[number];
 
+/** The fields each recipe draws. Anything else sent with it has no place in the file, and the reply says so. */
+const FIELDS: Record<RecipeName, readonly string[]> = {
+  letter: ['closing', 'date', 'enclosed', 'from', 'greeting', 'paragraphs', 'signature', 'subject', 'to'],
+  brief: ['ask', 'contact', 'facts', 'sections', 'summary'],
+  report: ['nextSteps', 'sections', 'subtitle', 'summary'],
+  budget: ['columns', 'rows', 'sheet'],
+  minutes: ['actions', 'attendees', 'date', 'items', 'meeting', 'nextMeeting', 'place'],
+  invoice: ['date', 'dueDate', 'from', 'items', 'notes', 'number', 'payment', 'taxName', 'taxRate', 'to'],
+  quote: ['date', 'from', 'items', 'notIncluded', 'number', 'scope', 'taxName', 'taxRate', 'timeline', 'to', 'validUntil'],
+  plan: ['goal', 'nextSteps', 'owner', 'phases', 'risks', 'summary'],
+};
+/** Settings of a document, not words in it. */
+const SETTINGS = new Set(['recipe', 'kind', 'title', 'name', 'theme', 'author', 'format', 'poster', 'pages', 'sheets', 'exactPages', 'type']);
+/** A field only one recipe has, in the order they are tried. */
+const TELLS: readonly [string, RecipeName][] = [['facts', 'brief'], ['phases', 'plan'], ['attendees', 'minutes'], ['nextMeeting', 'minutes'], ['validUntil', 'quote'], ['scope', 'quote'], ['dueDate', 'invoice'], ['payment', 'invoice'], ['greeting', 'letter'], ['paragraphs', 'letter'], ['columns', 'budget']];
+
+const filled = (value: unknown): boolean => value !== undefined && value !== null && value !== '' && !(Array.isArray(value) && value.length === 0);
+
+/**
+ * The recipe a set of fields belongs to when none is named. A brief sent as its fields was read as a report, which has no facts,
+ * ask or contact: all three were lost, and the reply said "Checks passed" (31 Dec 2026).
+ */
+export function recipeOfFields(fields: Loose): RecipeName | undefined {
+  return TELLS.find(([field]) => filled(fields[field]))?.[1];
+}
+
+/** What was sent and has no place in this recipe, as one line for the reply. */
+function unplaced(name: RecipeName, input: Loose): string[] {
+  const left = Object.keys(input).filter((key) => filled(input[key]) && !SETTINGS.has(key) && !FIELDS[name].includes(key));
+  return left.length ? [`a ${name} has no place for ${left.map((key) => `"${key}"`).join(', ')}, so ${left.length === 1 ? 'it is' : 'they are'} not in the file`] : [];
+}
+
 function letterRecipe(r: Loose, theme: ThemeName): RecipeResult {
   const errors: string[] = [];
   const subject = clean(r.subject);
@@ -182,10 +214,16 @@ export function recipeToDocument(input: unknown): RecipeResult {
   if (!isObject(input)) return { ok: false, errors: ['a recipe must be an object with a recipe name'] };
   const name = String(input.recipe ?? '');
   const theme = (THEME_NAMES.includes(input.theme as ThemeName) ? input.theme : 'plain') as ThemeName;
+  if (!RECIPES.includes(name as RecipeName)) return { ok: false, errors: [`recipe must be one of ${RECIPES.join(', ')}`] };
+  const out = drawRecipe(name as RecipeName, input, theme);
+  const left = unplaced(name as RecipeName, input);
+  return out.ok && left.length ? { ...out, checks: [...(out.checks ?? []), ...left] } : out;
+}
+
+function drawRecipe(name: RecipeName, input: Loose, theme: ThemeName): RecipeResult {
   if (name === 'letter') return letterRecipe(input, theme);
   if (name === 'brief') return briefRecipe(input, theme);
   if (name === 'report') return reportRecipe(input, theme);
   if (name === 'budget') return budgetRecipe(input, theme);
-  if (name === 'minutes' || name === 'invoice' || name === 'quote' || name === 'plan') return formRecipe(name, input, theme);
-  return { ok: false, errors: [`recipe must be one of ${RECIPES.join(', ')}`] };
+  return formRecipe(name, input, theme);
 }

@@ -16,7 +16,7 @@ import { THEME_NAMES, themeFor } from './themes';
 import { renderedFontFindings } from './renderedFonts';
 import { candidateNames, documentFromCall, forgiveDocument, forgiveReplacement, textFault } from './forgiving';
 import { letterRedirect } from './letterRedirect';
-import { RECIPES, recipeToDocument } from './recipes';
+import { RECIPES, recipeOfFields, recipeToDocument } from './recipes';
 import { formulaSentence, workOutFormulas } from './recalculate';
 import { convertAction, editAction, readAction } from './fileActions';
 import { figureGate, type OpenFigures } from './figureGate';
@@ -76,12 +76,13 @@ export function modelFromCall(input: Record<string, unknown>): { ok: true; value
     const key = RECIPES.find((name) => typeof sent[name] === 'object' && sent[name] !== null && !Array.isArray(sent[name]));
     const byKind = named.kind === 'sheet' ? 'budget' : named.kind === 'report' ? 'report' : undefined;
     const fields = key ? (sent[key] as Record<string, unknown>) : sent;
-    const name = key ?? (typeof fields.recipe === 'string' ? fields.recipe : byKind);
+    const name = key ?? (typeof fields.recipe === 'string' ? fields.recipe : recipeOfFields(fields) ?? byKind);
     // The document's own title is the one the person will see; the recipe's fields fill the rest.
     if (name) Object.assign(named, fields, { recipe: name, title: named.title ?? fields.title });
   }
   // A report sent as its sections, with no pages and no recipe named, is the report recipe.
-  if (named.recipe === undefined && named.kind === 'report' && !Array.isArray(named.pages) && Array.isArray(named.sections)) named.recipe = 'report';
+  // One with a brief's or a plan's own fields is that instead, so nothing sent with it is lost.
+  if (named.recipe === undefined && named.kind === 'report' && !Array.isArray(named.pages) && Array.isArray(named.sections)) named.recipe = recipeOfFields(named) ?? 'report';
   if (typeof named.recipe !== 'string') return { ok: true, value: raw };
   const out = recipeToDocument(named);
   return out.ok ? { ok: true, value: out.document, checks: out.checks } : { ok: false, errors: out.errors };

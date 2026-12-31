@@ -41,7 +41,8 @@ const DEADLINE = /(?<!\w)(by|before|until|due)\s+(today|tomorrow|tonight)(?!\w)/
 const COUNT_UNIT = /^(?:%|per cent|percent|(?:days?|weeks?|months?|years?|hours?|minutes?|nights?|people|guests|spots?|seats?|places?|times?|customers?|clients?|members?|stores?|locations?|growers?|farms?)(?!\w))/i;
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 const WEB = /(?<![\w@.])(?:https?:\/\/)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com\.au|com|net|org|io|co|au|nz|dev|app|example|test))(?![\w-])(?:\/\S*)?/gi;
-const ADDRESS = /\b\d{1,5}[A-Za-z]?\s+(?:[A-Z][\w'’-]*\s+){1,3}(?:Street|St|Road|Rd|Avenue|Ave|Lane|Ln|Drive|Dr|Close|Court|Ct|Place|Pl|Way|Terrace|Parade|Highway|Hwy|Crescent|Cres)\b/g;
+// On one line, and never the minutes of a time: "9:00 AM" above "Ellery Street" is not an address.
+const ADDRESS = /(?<!:)\b\d{1,5}[A-Za-z]?[^\S\n]+(?:[A-Z][\w'’-]*[^\S\n]+){1,3}(?:Street|St|Road|Rd|Avenue|Ave|Lane|Ln|Drive|Dr|Close|Court|Ct|Place|Pl|Way|Terrace|Parade|Highway|Hwy|Crescent|Cres)\b/g;
 const QUOTE = /[“"]([^“”"]{12,})[”"]/g;
 const NAME = /\b([A-Z][a-z'’-]+(?:\s+[A-Z][a-z'’-]+){1,2})\b/g;
 /** A name after an em dash, as in a sign-off: "— Dana Okafor, Owner". */

@@ -97,6 +97,9 @@ describe('the figure gate', () => {
 
   it('gives nothing when there is nothing to check, and the final line is empty when nothing is open', () => {
     expect(figureGate(corrected, given, true)).toEqual({ note: '', unsourced: [] });
+    // A time on the line above a street is not a street number.
+    const said = 'Open day, Saturday 14 February 2027 at 9am, Ellery Street';
+    expect(figureGate({ pages: [{ title: 'Open day', blocks: [{ type: 'text', text: 'Saturday 14 February 2027 • 9:00 AM\nEllery Street' }] }] }, { all: said, person: said }, true).unsourced).toEqual([]);
     expect(unsourcedLine(new Map())).toBe('');
     expect(unsourcedLine(new Map([['a.docx', ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8']]]))).toContain('a5; a6; and 2 more.');
     expect(unsourcedLine(new Map([['a.docx', ['2025', '2025']], ['b.docx', []]]))).toBe('Check these before you send it, they were not in what you gave me: 2025.');

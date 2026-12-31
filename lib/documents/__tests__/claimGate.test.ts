@@ -117,7 +117,7 @@ describe('make_document with the claim check', () => {
     expect(out.text.match(/These were not in the request/g)).toHaveLength(1);
     expect(out.text).toContain('"proven track record"');
     expect(out.text).toContain('"Local schools are seeking outdoor classroom space"');
-    expect(out.text).toContain('put a clear blank such as "[how long the garden has run]" where it goes');
+    expect(out.text).toContain('Leave a line out when nothing given is left in it');
     expect(out.unsourced).toEqual({ file: 'Grant letter.docx', open: BOTH });
   });
 
@@ -129,7 +129,7 @@ describe('make_document with the claim check', () => {
     expect(second.failed).toBeFalsy();
     expect(second.text).toContain('still not in what the person gave you');
     expect(second.text).not.toContain('Send the same document again');
-    expect(second.text).not.toContain('clear blank');
+    expect(second.text).not.toContain('Leave a line out');
     expect(unsourcedLine(new Map([[second.unsourced!.file, second.unsourced!.open]]))).toBe(`Check these before you send it, they were not in what you gave me: ${BOTH.join('; ')}.`);
   });
 
