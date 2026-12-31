@@ -23,6 +23,7 @@ import type { Routine } from '@/lib/tic/types';
 import { Header, type PanelTab } from './Header';
 import { History } from './History';
 import { type FaceLook } from './Face';
+import { goingJobs, JobStrip, jobStatus } from './JobStrip';
 import { choiceOpen, faceStateOf, JUST_REPLIED_MS, lastIndexWhere, STALL_MS, STATUS_WORDS } from './liveState';
 import { COLOURS, greetingOf } from './labels';
 import type { ChatAction } from './liveTypes';
@@ -244,7 +245,8 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
   const paused = view.settings.paused === true;
   const queued = view.queued ?? [];
   const asking = view.approvals.length > 0 || entries.some((_, index) => choiceOpen(entries, index));
-  const faceState = faceStateOf({ paused, asking, live, busy, recording, replied });
+  const going = goingJobs(view.jobs ?? []);
+  const faceState = faceStateOf({ paused, asking, live, busy, recording, replied, jobs: going.length > 0 });
   const look: FaceLook = view.settings.look ?? 'orbit';
   const colour = COLOURS[tic.colour].hex;
 
@@ -338,7 +340,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
         live={reachable && !pausing}
         face={faceState}
         look={look}
-        status={STATUS_WORDS[faceState]}
+        status={faceState === 'working' && going.length > 0 ? jobStatus(going) : STATUS_WORDS[faceState]}
       />
       {paused && (
         <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-warn/50 bg-warn/10 px-4 py-2.5">
@@ -412,6 +414,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
           />
           {view.private && <p className="shrink-0 px-4 pt-1 text-[13px] leading-5 text-ink-400">Private conversation: read only by the model on this Mac.</p>}
           {view.incognito && <p role="status" className="shrink-0 px-4 pt-1 text-[13px] leading-5 text-ink-300">Private chat: Tic does not learn from it or keep memories from it.</p>}
+          <JobStrip jobs={view.jobs ?? []} live={reachable} onOpen={() => setPanel('jobs')} onStop={(id) => void run({ do: 'job.stop', tic: tic.id, id })} />
           <Composer
             ref={box}
             name={tic.name}

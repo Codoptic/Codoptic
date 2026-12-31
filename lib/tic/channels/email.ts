@@ -16,6 +16,9 @@ import { answersAlert, isAutomatic, parseHeaders, replyText, senderAddress, with
 import { markdownMailWithPictures } from '@/lib/outbound/email';
 import type { MessageStructureObject } from 'imapflow';
 import { ask, channelMessage } from '../service';
+import { closeOpen, openMessage, queuedOpenKey, takeCutOff } from '../openMessages';
+import { registerChannelSender } from '../channelReplies';
+import { takeJobNotices } from '../jobs';
 import { attachedFacts, composeMessage } from '../attachments';
 import { TIC_FILE_BYTES_MAX } from '@/components/tic/attachFormat';
 import { readSettings, saveSettings } from '../settings';
@@ -375,16 +378,26 @@ async function handleMessage(ticId: string, client: MailClient, config: Stored, 
   const inReplyTo = headers.find((header) => header.name === 'in-reply-to')?.value.match(/<[^<>\s]{1,300}>/)?.[0];
   const about = await pictureForReply(ticId, 'email', sender.toLowerCase(), inReplyTo);
 
+  if (repliesInLastHour(runtime, deps.now()) >= REPLIES_PER_HOUR) return void (runtime.counts.held += 1);
+
   // The words of an attached file are as untrusted as a forward: anybody can have written them. The shared rule marks them.
   const facts = { private: true, ...attachedFacts(words), ...(quoted || forwarded ? { untrusted: true } : {}) };
+  // Open until its answer is sent, so a restart in between says so (openMessages.ts). Mail is never answered in a chat, so the
+  // queue's own close is not used: this handler closes it.
+  const openKey = `em:${message.uid}`;
+  await openMessage(ticId, { key: openKey, channel: 'email', target: sender, ...(messageIdOf(headers) ? { thread: messageIdOf(headers) } : {}), at: deps.now() });
   // A stop or a change of direction is read now, so the next check is not held up by a reply still being made.
-  const handled = await channelMessage(ticId, words, 'email', facts, { sayFailure: true, ...(about ? { about: replyContext(about) } : {}) }, deps.ask);
+  const handled = await channelMessage(ticId, words, 'email', facts, { sayFailure: true, openKey, replyTo: { channel: 'email', target: sender }, ...(about ? { about: replyContext(about) } : {}) }, deps.ask);
   if (handled.text) await sendAnswer(ticId, config, sender, headers, handled.text, deps, runtime);
-  if (!handled.reply) return;
+  if (!handled.reply) return void (await closeOpen(ticId, openKey));
   track(handled.reply.then(async (entry: Entry | null) => {
-    // A paused Tic has already said so once this hour; that is not a failure.
-    if (!entry?.text) return void ((await readSettings(ticId)).paused ? (runtime.counts.held += 1) : (runtime.counts.failed += 1));
-    await sendAnswer(ticId, config, sender, headers, entry.text, deps, runtime);
+    try {
+      // A paused Tic has already said so once this hour; that is not a failure.
+      if (!entry?.text) return void ((await readSettings(ticId)).paused ? (runtime.counts.held += 1) : (runtime.counts.failed += 1));
+      await sendAnswer(ticId, config, sender, headers, entry.text, deps, runtime);
+    } finally {
+      await closeOpen(ticId, openKey);
+    }
   }));
 }
 
@@ -402,20 +415,18 @@ export async function settleEmailReplies(): Promise<void> {
 }
 
 /** Sends one reply in the same thread to the owner, marked as automatic. */
-async function sendAnswer(ticId: string, config: Stored, sender: string, headers: ReturnType<typeof parseHeaders>, text: string, deps: EmailDeps, runtime: Runtime): Promise<void> {
-  // No code goes back out: a reply to Tic's answer is talk with Tic, not an answer to the alert.
-  const subject = cleanLine(withoutAlertCode(headers.find((header) => header.name === 'subject')?.value ?? ''), 200);
+/** Sends one automatic mail from Tic's mailbox. Only the owner is ever written to: callers pass an owner address. */
+async function deliver(config: Stored, deps: EmailDeps, runtime: Runtime, mail: { to: string; subject: string; text: string; inReplyTo?: string; references?: string }): Promise<void> {
   try {
     const transport = await deps.transport(config, await readPassword(deps));
     try {
       await transport.sendMail({
         from: config.address,
-        // Only the person is ever written to: the verified address that wrote, never one named inside the mail.
-        to: sender,
-        subject: /^re:/i.test(subject) ? subject : `Re: ${subject || 'your message'}`,
-        ...(await markdownMailWithPictures(text)),
-        inReplyTo: messageIdOf(headers),
-        references: referencesOf(headers),
+        to: mail.to,
+        subject: mail.subject,
+        ...(await markdownMailWithPictures(mail.text)),
+        inReplyTo: mail.inReplyTo,
+        references: mail.references,
         headers: { 'Auto-Submitted': 'auto-replied' },
       });
     } finally {
@@ -427,6 +438,38 @@ async function sendAnswer(ticId: string, config: Stored, sender: string, headers
   } catch {
     runtime.counts.failed += 1;
     runtime.sendProblem = 'A reply could not be sent, so the owner has not had it. Tic will try the next message.';
+  }
+}
+
+async function sendAnswer(ticId: string, config: Stored, sender: string, headers: ReturnType<typeof parseHeaders>, text: string, deps: EmailDeps, runtime: Runtime): Promise<void> {
+  // No code goes back out: a reply to Tic's answer is talk with Tic, not an answer to the alert.
+  const subject = cleanLine(withoutAlertCode(headers.find((header) => header.name === 'subject')?.value ?? ''), 200);
+  // Only the person is ever written to: the verified address that wrote, never one named inside the mail.
+  await deliver(config, deps, runtime, {
+    to: sender,
+    subject: /^re:/i.test(subject) ? subject : `Re: ${subject || 'your message'}`,
+    text,
+    inReplyTo: messageIdOf(headers),
+    references: referencesOf(headers),
+  });
+}
+
+const INTERRUPTED_MAIL = 'Tic restarted while working on your last message. Send it again if you still need it.';
+
+/**
+ * Mail open when the last process ended is said to be cut off, once, in its own thread (openMessages.ts). Queued mail is answered
+ * as usual and is not reported. A mail whose owner address was since removed is dropped without a word.
+ */
+async function reportCutOff(ticId: string, config: Stored, deps: EmailDeps, runtime: Runtime): Promise<void> {
+  const cut = await takeCutOff(ticId, 'email', (key) => queuedOpenKey(ticId, key)).catch(() => []);
+  for (const item of cut) {
+    if (!config.ownerAddresses.includes(item.target)) continue;
+    await deliver(config, deps, runtime, { to: item.target, subject: 'Re: your message', text: INTERRUPTED_MAIL, inReplyTo: item.thread, references: item.thread });
+  }
+  // One mail per job cut off by a restart, to the owner address the job came from (jobs.ts).
+  for (const notice of await takeJobNotices(ticId, 'email').catch(() => [])) {
+    const to = notice.job.channel?.target;
+    if (to && config.ownerAddresses.includes(to)) await deliver(config, deps, runtime, { to, subject: 'Re: your task', text: notice.text });
   }
 }
 
@@ -458,6 +501,12 @@ async function checkOnce(ticId: string, deps: EmailDeps): Promise<void> {
       client.on('error', () => undefined);
       clients.set(ticId, client);
     }
+    // A reply to a mail queued before a restart goes back to its owner through this mailbox.
+    registerChannelSender('email', ticId, (target, text) => {
+      if (!stored.ownerAddresses.includes(target)) return Promise.resolve();
+      return deliver(stored, deps, runtime, { to: target, subject: 'Re: your message', text });
+    });
+    await reportCutOff(ticId, stored, deps, runtime);
     const found = await client.search({ uid: `${stored.lastUid + 1}:*` }, { uid: true });
     const uids = (Array.isArray(found) ? found : []).filter((uid) => uid > stored.lastUid).sort((a, b) => a - b).slice(0, MAX_NEW_PER_CHECK);
     if (uids.length) {

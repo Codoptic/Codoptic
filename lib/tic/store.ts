@@ -2,8 +2,9 @@
  * Tic's records, on this Mac only: one folder per Tic under Codoptic's own folder, with the conversation as one line per
  * entry and the rest as one JSON file written atomically. Writes to one Tic happen in turn.
  */
-import { appendFile, mkdir, readFile, rm } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
+import { appendFile, mkdir, readFile, rm, stat } from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
@@ -152,6 +153,69 @@ export function attachChoices(id: string, entryId: string, choices: Choices): Pr
 }
 
 /** Marks a saved reply as one a routine wrote (a brief or a research digest). */
+/** Adds words to the end of a saved entry, so one reply can carry an extra line written after it was made. */
+export function addToEntry(id: string, entryId: string, words: string): Promise<void> {
+  const file = threadFile(id);
+  return inTurn(file, async () => {
+    const entries = await readThread(id);
+    const index = entries.findIndex((entry) => entry.id === entryId);
+    if (index < 0) return;
+    entries[index] = { ...entries[index]!, text: `${entries[index]!.text}\n\n${words}` };
+    await writeFileAtomic(file, entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''), 0o600);
+    changed(id);
+  });
+}
+
+/** The most made files the record keeps; an older one is forgotten and reads back as the person's own. */
+const MADE_FILES_MAX = 500;
+
+/** Records that Tic itself created this folder, by its inode and birth time, so a folder the person renamed or made again does not match. */
+export async function markMadeFolder(id: string, folder: string, outside = true): Promise<void> {
+  const info = await stat(folder).catch(() => null);
+  if (!info?.isDirectory()) return;
+  await updateState(id, (state) => {
+    const kept = Object.entries(state.madeFolders ?? {}).filter(([name]) => existsSync(name));
+    kept.push([folder, { ino: info.ino, birth: info.birthtimeMs, outside }]);
+    state.madeFolders = Object.fromEntries(kept.slice(-MADE_FILES_MAX));
+  });
+}
+
+/** The mark of a folder only when Tic created this very one: the record exists and the inode and birth time still match. */
+export async function madeFolderMark(id: string, folder: string): Promise<{ outside: boolean } | null> {
+  const kept = (await readState(id)).madeFolders?.[folder];
+  if (!kept) return null;
+  const info = await stat(folder).catch(() => null);
+  return info?.isDirectory() && info.ino === kept.ino && info.birthtimeMs === kept.birth ? { outside: kept.outside !== false } : null;
+}
+
+async function digestOf(file: string): Promise<string | null> {
+  try {
+    return createHash('sha256').update(await readFile(file)).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+/** Records that Tic wrote this file in a conversation: the file keeps that conversation's mark, with a hash of what was written. */
+export async function markMadeFile(id: string, file: string, mark: { private: boolean; outside?: boolean }): Promise<void> {
+  const hash = await digestOf(file);
+  if (!hash) return;
+  await updateState(id, (state) => {
+    // Entries whose file is gone are dropped, and the newest MADE_FILES_MAX are kept, so the record never grows for ever.
+    const kept = new Map(Object.entries(state.madeFiles ?? {}).filter(([name]) => existsSync(name)));
+    kept.delete(file);
+    kept.set(file, { private: mark.private === true, outside: mark.outside !== false, hash });
+    state.madeFiles = Object.fromEntries([...kept].slice(-MADE_FILES_MAX));
+  });
+}
+
+/** The mark of a file Tic wrote, or null when Tic did not write it, or the person has changed it since. */
+export async function madeFileMark(id: string, file: string): Promise<{ private: boolean; outside: boolean } | null> {
+  const kept = (await readState(id)).madeFiles?.[file];
+  if (!kept) return null;
+  return (await digestOf(file)) === kept.hash ? { private: kept.private, outside: kept.outside !== false } : null;
+}
+
 export function setEntryDigest(id: string, entryId: string, digest: NonNullable<Entry['digest']>): Promise<void> {
   const file = threadFile(id);
   return inTurn(file, async () => {

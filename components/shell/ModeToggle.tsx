@@ -19,7 +19,7 @@ export const MODES: Array<{ id: Mode; label: string; hint: string }> = [
   { id: 'agent', label: 'Diagram from a repository', hint: 'A repository as one diagram' },
   { id: 'multi-layer', label: 'Layered diagrams from a repository', hint: 'A repository as a set of linked layers' },
   { id: 'custom-prompt', label: 'Diagram from an idea', hint: 'Describe it, answer a few questions, get a diagram' },
-  { id: 'runs', label: 'Runs', hint: 'Runs, reviews, comparisons and schedules' },
+  { id: 'runs', label: 'Runs', hint: 'Runs, research, reviews, comparisons and schedules' },
   { id: 'tic', label: 'Tic', hint: 'Your personal assistant: conversation, tasks, routines and memory' },
   { id: 'design', label: 'Codesign', hint: 'Boards, slides and documents, designed by hand or in chat' },
   { id: 'costudio', label: 'Costudio', hint: 'Films from one sentence: a storyboard, a draft to play, and export' },
@@ -45,7 +45,7 @@ export const MODE_ROUTES: Record<Mode, string> = {
 const PLACES: Array<{ id: Mode; label: string; hint: string; icon: LucideIcon; covers: Mode[] }> = [
   { id: 'code-space', label: 'Code', hint: 'Give the agent a task and review its work', icon: Code2, covers: ['code-space'] },
   { id: 'editor', label: 'Diagrams', hint: 'Draw, generate and edit diagrams', icon: Workflow, covers: ['editor', 'agent', 'multi-layer', 'custom-prompt'] },
-  { id: 'runs', label: 'Runs', hint: 'Runs, reviews, comparisons and schedules', icon: Activity, covers: ['runs'] },
+  { id: 'runs', label: 'Runs', hint: 'Runs, research, reviews, comparisons and schedules', icon: Activity, covers: ['runs'] },
   { id: 'tic', label: 'Tic', hint: 'Your personal assistant: conversation, tasks, routines and memory', icon: Bot, covers: ['tic'] },
   { id: 'design', label: 'Codesign', hint: 'Boards, slides and documents, designed by hand or in chat', icon: PenTool, covers: ['design'] },
   { id: 'costudio', label: 'Costudio', hint: 'Films from one sentence: a storyboard, a draft to play, and export', icon: Clapperboard, covers: ['costudio'] },
@@ -56,7 +56,7 @@ const PLACES: Array<{ id: Mode; label: string; hint: string; icon: LucideIcon; c
 /** On a phone these two are under More, so the other places keep room for a finger. */
 const UNDER_MORE: Mode[] = ['design', 'costudio', 'analytics', 'settings'];
 
-const ITEM = 'flex shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg text-[13px] leading-[18px] transition-colors duration-150';
+const ITEM = 'flex min-w-0 shrink-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-lg px-0.5 text-xs leading-[18px] transition-colors duration-150 md:text-[13px]';
 
 /** Where you are and the other places: a rail on the left, or a bar along the bottom edge of a phone. */
 export function ModeToggle() {

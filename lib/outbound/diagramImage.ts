@@ -42,7 +42,10 @@ async function draw(source: string): Promise<Buffer | null> {
   try {
     // Throws for a diagram kind the converter does not know, which is the "not supported" case.
     // This converter also takes a bracket inside a label for its own, so labels are quoted first.
-    dsl = convertMermaid(quoteMermaidLabels(source) ?? source).dsl;
+    const converted = convertMermaid(quoteMermaidLabels(source) ?? source);
+    // A statement that could not be read is missing from the picture, so the source is shown instead of a picture without it.
+    if (converted.issues.some((issue) => issue.dropped)) return null;
+    dsl = converted.dsl;
   } catch {
     return null;
   }

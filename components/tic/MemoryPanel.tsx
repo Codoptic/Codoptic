@@ -20,7 +20,7 @@ export function MemoryPanel({ tic, memory, live, act, onExport }: { tic: TicProf
         <EmptyNote>Tic remembers what you tell it, and what you confirm. Nothing is stored yet. Try: “Remember that I like the 7 am train.”</EmptyNote>
       ) : (
         <ul aria-label="Memory" className="space-y-3">
-          {memory.map((item) => <MemoryRow key={item.id} tic={tic} item={item} live={live} act={act} />)}
+          {memory.map((item) => <MemoryRow key={item.id} tic={tic} item={item} newer={item.replacedBy ? memory.find((entry) => entry.id === item.replacedBy) : undefined} live={live} act={act} />)}
         </ul>
       )}
     </div>
@@ -29,13 +29,14 @@ export function MemoryPanel({ tic, memory, live, act, onExport }: { tic: TicProf
 
 /** Where the memory came from, in the person's words. What Tic read elsewhere waits for a Keep. */
 function originWords(item: MemoryItem): string {
+  if (item.replacedBy) return 'Replaced · not used';
   if (item.origin === 'you') return 'Confirmed · You told Tic';
   if (item.origin === 'outside') return 'Tic read this in words someone else wrote';
   const noted = item.private ? 'Tic noted this from your mail, messages or files' : 'Tic noted this from a conversation';
   return `Not confirmed yet · ${noted}`;
 }
 
-function MemoryRow({ tic, item, live, act }: { tic: TicProfile; item: MemoryItem; live: boolean; act: Act }) {
+function MemoryRow({ tic, item, newer, live, act }: { tic: TicProfile; item: MemoryItem; newer?: MemoryItem; live: boolean; act: Act }) {
   const [editing, setEditing] = useState(false);
   const [words, setWords] = useState(item.text);
   const [forgetting, setForgetting] = useState(false);
@@ -64,8 +65,16 @@ function MemoryRow({ tic, item, live, act }: { tic: TicProfile; item: MemoryItem
     if (!reply.ok) setProblem(reply.error);
   };
 
+  // An older fact is put back in use; the one that took its place becomes the history.
+  const restore = async () => {
+    setBusy(true);
+    const reply = await act({ do: 'memory.restore', tic: tic.id, id: item.id });
+    setBusy(false);
+    if (!reply.ok) setProblem(reply.error);
+  };
+
   return (
-    <li className="rounded-2xl border border-ink-700 p-3.5">
+    <li className={`rounded-2xl border border-ink-700 p-3.5 ${item.replacedBy ? 'opacity-70' : ''}`}>
       {editing ? (
         <div className="space-y-2">
           <label className="block">
@@ -85,19 +94,25 @@ function MemoryRow({ tic, item, live, act }: { tic: TicProfile; item: MemoryItem
               <span>{originWords(item)}</span>
               {item.private && <span className="inline-flex items-center gap-1"><Lock size={12} aria-hidden />Only read on this Mac</span>}
             </p>
-            {item.origin === 'outside' && (
+            {item.replacedBy && (
+              <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                <p className="min-w-0 text-[13px] leading-5 text-ink-400">{newer ? `Now: “${newer.text}”` : 'A newer fact took its place'}</p>
+                <Button className="min-h-11" busy={busy} disabled={!live} aria-label={`Use again: ${item.text}`} onClick={() => void restore()}>Use again</Button>
+              </div>
+            )}
+            {item.origin === 'outside' && !item.replacedBy && (
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[13px] leading-5 text-ink-300">Tic ignores it until you keep it.</span>
                 <Button tone="good" filled className="min-h-11" busy={busy} disabled={!live} aria-label={`Keep: ${item.text}`} onClick={() => void keep()}>Keep</Button>
               </div>
             )}
-            {item.origin === 'tic' && (
+            {item.origin === 'tic' && !item.replacedBy && (
               <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
                 <Button className="min-h-11" busy={busy} disabled={!live} aria-label={`Keep: ${item.text}`} onClick={() => void keep()}>Keep</Button>
               </div>
             )}
           </div>
-          <IconButton icon={Pencil} label={`Change: ${item.text}`} tip="Change" tone="change" className="!h-11 !w-11 shrink-0" disabled={!live || busy} onClick={() => { setWords(item.text); setEditing(true); }} />
+          {!item.replacedBy && <IconButton icon={Pencil} label={`Change: ${item.text}`} tip="Change" tone="change" className="!h-11 !w-11 shrink-0" disabled={!live || busy} onClick={() => { setWords(item.text); setEditing(true); }} />}
           <IconButton icon={Trash2} label={`Forget: ${item.text}`} tip="Forget" tone="stop" className="!h-11 !w-11 shrink-0" disabled={!live || busy} onClick={() => setForgetting(true)} />
         </div>
       )}

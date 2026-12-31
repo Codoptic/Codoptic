@@ -26,3 +26,9 @@ export function waitedFor(since: number, now: number): string {
 
 /** The line under each row: "Waiting 12 min" for what waits, "2 h ago" for the rest. */
 export const sinceLine = (group: NeedGroup, since: number, now: number): string => (group === 'waiting' ? `Waiting ${waitedFor(since, now)}` : `${waitedFor(since, now)} ago`);
+
+/** The phone's answers in place. Plain words; each one says what happened to the request. */
+export const ALREADY_ON_MAC = 'Already answered on your Mac.';
+export const CHANGED = 'This request changed since you saw it, so nothing ran. Read it again, then answer.';
+export const RISKY = 'This one needs its full details first. Open it to approve.';
+export const OFFLINE = 'Could not send that. Check the connection and try again.';

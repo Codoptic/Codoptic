@@ -5,7 +5,8 @@ It listens on a loopback address only and answers GET /health and POST /v1/image
 `data[].b64_json` PNG pictures and the `seeds` used. Every request must carry the run's token (header x-codoptic-token,
 from the CODOPTIC_RUNNER_TOKEN environment variable, never from the arguments), and a request with an Origin header
 (a web page) is refused. The model loads once, from the folder the set-up step fetched (--model-path); the model is a
-community conversion, quantised in its weights, so no quantize flag is passed. Pictures are made one at a time.
+community conversion, quantised in its weights, so no quantize flag is passed. Pictures are made one at a time, all on the main
+thread: MLX ties the loaded model to the thread that loaded it, so a second picture on another thread fails.
 The program exits when its stdin closes, so a Codoptic that stops or crashes does not leave the model in memory.
 Nothing here downloads: HF_HUB_OFFLINE is set by Codoptic.
 """
@@ -14,6 +15,7 @@ import base64
 import hmac
 import json
 import os
+import queue
 import random
 import sys
 import tempfile
@@ -25,14 +27,14 @@ MAX_BODY = 64 * 1024
 MAX_SEED = 2**31 - 1
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
-_lock = threading.Lock()  # one picture at a time, and one model load
+_work = queue.Queue()  # pictures waiting for the main thread, which makes them one at a time
 _model = None
 _model_path = None
 _token = ""
 
 
 def load_model():
-    """Loads mflux's Z-Image Turbo once. The caller must hold _lock."""
+    """Loads mflux's Z-Image Turbo once. Only the main thread calls it."""
     global _model
     if _model is None:
         from mflux.models.z_image import ZImageTurbo  # documented import in mflux's README
@@ -58,22 +60,44 @@ def make_pictures(prompt, count, size, seed=None):
     base = seed if seed is not None else random.randrange(1, MAX_SEED - count)
     seeds = [base + index for index in range(count)]
     out = []
-    with _lock:
-        model = load_model()
-        for used in seeds:
-            image = model.generate_image(
-                prompt=prompt,
-                seed=used,
-                num_inference_steps=MODEL_STEPS,
-                width=width,
-                height=height,
-            )
-            with tempfile.TemporaryDirectory() as folder:
-                path = os.path.join(folder, "picture.png")
-                image.save(path)
-                with open(path, "rb") as handle:
-                    out.append(base64.b64encode(handle.read()).decode("ascii"))
+    model = load_model()
+    for used in seeds:
+        image = model.generate_image(
+            prompt=prompt,
+            seed=used,
+            num_inference_steps=MODEL_STEPS,
+            width=width,
+            height=height,
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "picture.png")
+            image.save(path)
+            with open(path, "rb") as handle:
+                out.append(base64.b64encode(handle.read()).decode("ascii"))
     return out, seeds
+
+
+def ask(prompt, count, size, seed):
+    """Hands a request to the main thread and waits for its pictures. Raises what the main thread raised."""
+    done = threading.Event()
+    answer = {}
+    _work.put((prompt, count, size, seed, answer, done))
+    done.wait()
+    if "error" in answer:
+        raise answer["error"]
+    return answer["pictures"]
+
+
+def work_forever():
+    """The main thread: loads the model with the first picture, and makes every picture itself."""
+    while True:
+        prompt, count, size, seed, answer, done = _work.get()
+        try:
+            answer["pictures"] = make_pictures(prompt, count, size, seed)
+        except Exception as error:  # handed back to the request that asked
+            answer["error"] = error
+        finally:
+            done.set()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -124,7 +148,7 @@ class Handler(BaseHTTPRequestHandler):
         seed = body.get("seed")
         seed = seed if isinstance(seed, int) and 0 <= seed <= MAX_SEED - 8 else None
         try:
-            pictures, seeds = make_pictures(prompt, count, body.get("size"), seed)
+            pictures, seeds = ask(prompt, count, body.get("size"), seed)
         except Exception as error:  # the message is shown to the person; no traceback is sent
             return self._send(500, {"error": {"message": f"The picture could not be made: {type(error).__name__}."}})
         return self._send(200, {"data": [{"b64_json": picture} for picture in pictures], "seeds": seeds})
@@ -158,8 +182,10 @@ def main():
     _model_path = args.model_path
     threading.Thread(target=watch_parent, daemon=True).start()
     server = ThreadingHTTPServer((args.host, args.port), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        server.serve_forever()
+        work_forever()
     finally:
         server.server_close()
 

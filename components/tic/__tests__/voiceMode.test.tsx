@@ -93,6 +93,12 @@ describe('turnReducer', () => {
     expect(s.queue).toEqual([]);
   });
 
+  it('goes back to listening quietly when the sound was not speech: no note, nothing sent', () => {
+    const thinking = { ...listening(), phase: 'thinking' as const, heard: false, note: null };
+    expect(turnReducer(thinking, { type: 'quiet' })).toMatchObject({ phase: 'listening', sending: false, note: null });
+    expect(turnReducer(listening(), { type: 'quiet' })).toMatchObject({ phase: 'listening' });
+  });
+
   it('turns an empty or failed transcription into a short note and listens again', () => {
     const thinking = { ...listening(), phase: 'thinking' as const, heard: false };
     expect(turnReducer(thinking, { type: 'nothing-heard' })).toMatchObject({ phase: 'listening', note: 'No words were heard. Try again.' });
@@ -430,6 +436,38 @@ describe('VoiceMode', () => {
     await sayTurn();
     expect(note()).toBe('No words were heard. Try again.');
     expect(status()).toBe('Listening');
+  });
+
+  it('listens again quietly when the server heard only noise: no note and no message', async () => {
+    transcribe.mockImplementationOnce(async () => ({ ok: true, text: '' }));
+    await render();
+    await sayTurn();
+    expect(say).not.toHaveBeenCalled();
+    expect(note()).toBe('');
+    expect(status()).toBe('Listening');
+  });
+
+  it('does not send a steady tone, and listens again quietly', async () => {
+    await render();
+    level = 0.2;
+    await time(3000);
+    level = 0;
+    await time(1400);
+    expect(transcribe).not.toHaveBeenCalled();
+    expect(say).not.toHaveBeenCalled();
+    expect(note()).toBe('');
+    expect(status()).toBe('Listening');
+  });
+
+  it('sends speech whose loudness rises and falls, even when it is quiet', async () => {
+    await render();
+    for (const loud of [0.02, 0.05, 0.03, 0.045, 0.02, 0.04, 0.025, 0.05, 0.02, 0.04, 0.03, 0.045, 0.02, 0.04, 0.03, 0.05, 0.02, 0.04, 0.03, 0.045]) {
+      level = loud;
+      await time(100);
+    }
+    level = 0;
+    await time(1400);
+    expect(transcribe).toHaveBeenCalledTimes(1);
   });
 
   it('shows a note when transcription fails, and listens again', async () => {

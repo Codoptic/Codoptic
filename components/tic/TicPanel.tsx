@@ -16,11 +16,14 @@ import { TasksPanel } from './TasksPanel';
 import { UsagePanel } from './UsagePanel';
 import type { Act } from './shared';
 import type { PanelTab } from './Header';
+import { TabsRow } from './TabsRow';
+import { JobsPanel } from './JobsPanel';
 import type { TicView } from '@/lib/tic/service';
 import type { LiveTurn } from './liveTypes';
 
 const PANELS: ReadonlyArray<{ id: PanelTab; label: string }> = [
   { id: 'tasks', label: 'Tasks' },
+  { id: 'jobs', label: 'Jobs' },
   { id: 'routines', label: 'Routines' },
   { id: 'watching', label: 'Watching' },
   { id: 'agents', label: 'Agents' },
@@ -66,16 +69,19 @@ export function TicPanel({ tab, onTab, onWrite, onClose, view, working, live, ac
   return (
     <Dialog title={tic.name} description={`What ${tic.name} keeps for you.`} onClose={onClose} width={640}>
       <div className="space-y-5">
-        <Segmented
-          as="tabs"
-          label={`${tic.name}'s places`}
-          value={tab}
-          options={PANELS.map((item) => (item.id === 'tasks' && open > 0 ? { ...item, count: open } : item))}
-          onChange={onTab}
-          className="w-full flex-wrap"
-        />
+        <TabsRow>
+          <Segmented
+            as="tabs"
+            label={`${tic.name}'s places`}
+            value={tab}
+            options={PANELS.map((item) => (item.id === 'tasks' && open > 0 ? { ...item, count: open } : item))}
+            onChange={onTab}
+            className="w-full"
+          />
+        </TabsRow>
         <UndoNotice undo={view.memoryUndo} onUndo={(token) => void act({ do: 'memory.undo', tic: tic.id, token })} />
         {tab === 'tasks' && <TasksPanel tic={tic} tasks={view.tasks} live={live} act={act} />}
+        {tab === 'jobs' && <JobsPanel tic={tic} jobs={view.jobs} live={live} act={act} />}
         {tab === 'routines' && <RoutinesPanel tic={tic} routines={view.routines} watches={view.watches} history={view.history} channels={view.channels} research={view.settings.research ?? null} briefPreferences={view.briefPreferences} live={live} act={act} />}
         {tab === 'watching' && <WatchingPanel tic={tic} view={view.watching} now={now} live={live} act={act} onExample={(text) => onWrite?.(text)} />}
         {tab === 'agents' && <AgentsPanel ticId={tic.id} agents={view.agents} connections={view.connections} live={live} act={act} onWrite={(text) => onWrite?.(text)} />}

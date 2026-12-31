@@ -3,6 +3,7 @@
  * local model is used when it can; a paid model asks first, with the model and the cost shown. A private chat may use only
  * the local runner. The picture is saved in Tic's folder, and its path is returned.
  */
+import { existsSync } from 'node:fs';
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ToolSpec } from '@/lib/agent/providers/types';
@@ -14,6 +15,7 @@ import { EXTENSION, MAX_REFERENCE_BYTES, MAX_REFERENCES, MIME, outputFormatOf, s
 import { planImage, startIfFree } from '@/lib/media/service';
 import { approveJob, runJob, type RunnerDeps } from '@/lib/media/runner';
 import { JobStore, type JobRecord } from '@/lib/media/store';
+import { markMadeFile, markMadeFolder } from '../store';
 import type { MediaProvider } from '@/lib/media/types';
 import { ticFilesFolder } from './work';
 import { addLiveJob } from '../live';
@@ -123,7 +125,11 @@ export function imageTools(deps: ImageToolDeps = {}): TicTool[] {
       }
       if (job.status !== 'done') return fail(`The picture was not made: ${job.error ?? job.progress}`);
       const saved: string[] = [];
-      await mkdir(path.join(folder, 'images'), { recursive: true, mode: 0o700 });
+      // The images folder is Tic's own when Tic creates it in a conversation that is not private (see folder marks in store.ts).
+      const imagesDir = path.join(folder, 'images');
+      const existed = existsSync(imagesDir);
+      await mkdir(imagesDir, { recursive: true, mode: 0o700 });
+      if (!existed && !privateChat) await markMadeFolder(context.ticId, imagesDir, context.untrusted !== false);
       const files: TicFile[] = [];
       for (const [index, output] of job.outputs.entries()) {
         const bytes = new Uint8Array(await readFile(output.file));
@@ -131,6 +137,8 @@ export function imageTools(deps: ImageToolDeps = {}): TicTool[] {
         if (!type) return fail('The picture bytes do not match a PNG, JPEG or WebP, so nothing was saved.');
         const rel = path.posix.join('images', `${job.id}-${index + 1}.${EXTENSION[type]}`);
         await writeFile(path.join(folder, rel), bytes, { mode: 0o600 });
+        // A picture Tic made keeps the mark of the conversation it was made in (its prompt may hold private words).
+        await markMadeFile(context.ticId, path.join(folder, rel), { private: privateChat, outside: context.untrusted !== false });
         saved.push(rel);
         files.push({ path: rel, mime: MIME[type], name: path.posix.basename(rel), size: bytes.length, job: job.id });
       }

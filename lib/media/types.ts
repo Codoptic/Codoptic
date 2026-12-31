@@ -12,6 +12,8 @@ export interface ImageRequest {
   count: number;
   size?: string;
   aspect?: string;
+  /** The same seed and words give the same picture where the model allows it. Only the local model takes it. */
+  seed?: number;
   /** Reference pictures (edit or style). Bytes only; the type is read from the bytes. */
   references: Uint8Array[];
   mask?: Uint8Array;

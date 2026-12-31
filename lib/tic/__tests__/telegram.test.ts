@@ -580,6 +580,110 @@ describe('replies and updates that go wrong', () => {
     expect(d.asks).toHaveLength(0);
   });
 
+  it('shows a job in the owner’s chat as one message that is edited to its result, with how to stop it', async () => {
+    const { startJob, waitForJobs } = await import('../jobs');
+    // The app gives each message its id, so an edit can be checked against the message it changes.
+    const telegram = servingBatches([], (method) => (method === 'sendMessage' ? ok({ message_id: 900 }) : undefined));
+    const d = deps({ telegram });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => telegram.of('getUpdates').length >= 1);
+    await startJob(TIC, {
+      name: 'Office leases',
+      kind: 'research',
+      channel: { channel: 'telegram', target: String(OWNER) },
+      run: async (run) => {
+        await run.progress('Reading sources.');
+        return { state: 'done', summary: 'Office leases is ready.' };
+      },
+    });
+    await waitForJobs(TIC);
+    const shown = telegram.of('sendMessage').filter((call) => String(call.body.text).startsWith('Office leases:'));
+    expect(shown).toHaveLength(1);
+    expect(String(shown[0]!.body.text)).toContain('Say “stop Office leases” to stop it.');
+    // The progress message ends as one short line, and the result is a new message the app notifies about.
+    await until(() => telegram.of('editMessageText').some((call) => call.body.text === 'Done: Office leases.'));
+    const finalEdit = telegram.of('editMessageText').find((call) => call.body.text === 'Done: Office leases.');
+    expect(finalEdit!.body).toMatchObject({ chat_id: OWNER, message_id: 900 });
+    await until(() => telegram.of('sendMessage').some((call) => call.body.text === 'Office leases is ready.'));
+  });
+
+  it('after a restart, reports a cut-off reply and a cut-off job to the owner, once each', async () => {
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const { ticFolder } = await import('../store');
+    await mkdir(ticFolder(TIC), { recursive: true });
+    // A message the owner sent before the restart, that Tic had not answered yet: written as the last process left it.
+    await writeFile(join(ticFolder(TIC), 'open-messages.json'), JSON.stringify({ open: [{ key: 'tg:cut1', channel: 'telegram', target: String(OWNER), at: Date.now() - 60_000 }] }));
+    const job = { id: 'job_tg_cut', name: 'Office leases', kind: 'research', state: 'lost', progress: 'Reading sources.', startedAt: 1, updatedAt: 2, trail: [], channel: { channel: 'telegram', target: String(OWNER) }, request: 'Office leases in Brisbane?', safe: true, pendingNotice: true };
+    await writeFile(join(ticFolder(TIC), 'jobs.json'), JSON.stringify({ jobs: [job] }));
+    const telegram = servingBatches([[]]);
+    const d = deps({ telegram });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('Tic restarted while working on your last message')));
+    await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('Tic restarted while “Office leases”')));
+    const sent = telegram.of('sendMessage').map((call) => String(call.body.text));
+    expect(sent.filter((text) => text.includes('Tic restarted while working on your last message'))).toHaveLength(1);
+    expect(sent.filter((text) => text.includes('Tic restarted while “Office leases”'))).toHaveLength(1);
+  });
+
+  it('after a restart, tells the owner once what a cut-off job had got to, with Continue, and Continue starts it again', async () => {
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const { ticFolder } = await import('../store');
+    const { registerRestart, startJob } = await import('../jobs');
+    await mkdir(ticFolder(TIC), { recursive: true });
+    const job = { id: 'job_tg1', name: 'Office leases', kind: 'research', state: 'lost', progress: 'Reading sources.', startedAt: 1, updatedAt: 2, trail: [], channel: { channel: 'telegram', target: String(OWNER) }, request: 'Office leases in Brisbane?', safe: true, pendingNotice: true };
+    await writeFile(join(ticFolder(TIC), 'jobs.json'), JSON.stringify({ jobs: [job] }));
+    registerRestart('research', (ticId, restarted) => startJob(ticId, { name: restarted.name, kind: 'research', request: restarted.request, safe: true, channel: restarted.channel, run: async () => ({ state: 'done', summary: 'Office leases is ready.' }) }));
+    const press = { update_id: 201, callback_query: { id: 'cbj', from: { id: OWNER }, data: 'jb:job_tg1', message: { chat: { id: OWNER, type: 'private' }, message_id: 5 } } };
+    const telegram = servingBatches([[press]]);
+    const d = deps({ telegram });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('Tic restarted while “Office leases”')));
+    const notices = telegram.of('sendMessage').filter((call) => String(call.body.text).includes('Tic restarted while'));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]!.body.reply_markup).toEqual({ inline_keyboard: [[{ text: 'Continue', callback_data: 'jb:job_tg1' }]] });
+    await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('Started “Office leases” again')));
+    expect(telegram.of('sendMessage').filter((call) => String(call.body.text).includes('Tic restarted while'))).toHaveLength(1);
+  });
+
+  it('puts a Stop button under a running job, and pressing it stops the job and ends its message', async () => {
+    const { startJob, listJobs } = await import('../jobs');
+    let pressed = false;
+    const telegram = fakeTelegram((method, body, call) => {
+      if (method === 'getMe') return ok({ id: 1, is_bot: true, username: 'tic_test_bot' });
+      if (method === 'sendMessage') return ok({ message_id: 900 });
+      if (method !== 'getUpdates') return ok({});
+      // The owner presses the Stop button that the app shows on the job's message, and only that.
+      const shown = telegram.of('sendMessage').find((call) => call.body.reply_markup)?.body.reply_markup as { inline_keyboard: Array<Array<{ callback_data: string }>> } | undefined;
+      if (!shown || pressed) return ok([]);
+      pressed = true;
+      return ok([{ update_id: 301, callback_query: { id: 'cbs', from: { id: OWNER }, data: shown.inline_keyboard[0]![0]!.callback_data, message: { chat: { id: OWNER, type: 'private' }, message_id: 900 } } }]);
+    });
+    const d = deps({ telegram });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => telegram.of('getUpdates').length >= 1);
+    const job = await startJob(TIC, {
+      name: 'Office leases',
+      kind: 'research',
+      channel: { channel: 'telegram', target: String(OWNER) },
+      run: (run) => new Promise((resolve) => run.signal.addEventListener('abort', () => resolve({ state: 'done', summary: 'Stopped.' }))),
+    });
+    await until(() => telegram.of('sendMessage').some((call) => call.body.reply_markup !== undefined));
+    expect(telegram.of('sendMessage').find((call) => call.body.reply_markup)!.body.reply_markup).toEqual({ inline_keyboard: [[{ text: 'Stop', callback_data: `js:${job.id}` }]] });
+    for (let i = 0; i < 300 && (await listJobs(TIC)).find((item) => item.id === job.id)?.state !== 'stopped'; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    await until(() => telegram.of('editMessageText').some((call) => call.body.text === 'Stopped: Office leases.'));
+    expect(telegram.of('editMessageText').find((call) => call.body.text === 'Stopped: Office leases.')!.body.reply_markup).toEqual({ inline_keyboard: [] });
+  });
+
   it('tells the owner when a message could not be handled, and moves on to the next', async () => {
     const { telegram } = await runBatches([[privateMessage(1, OWNER, 'hi')]], { ask: async () => { throw new Error('boom'); } });
     await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('could not be handled')));

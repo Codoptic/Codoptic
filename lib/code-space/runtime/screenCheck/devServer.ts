@@ -3,6 +3,7 @@ import path from 'node:path';
 import { isOwnServerUrl } from '@/lib/security/ownServer';
 import { detectPackageManager } from '../validationRunner';
 import { stripAnsi, type TerminalRunner } from '../terminalRunner';
+import { rememberPreview } from '@/lib/code-space/pointing/preview';
 import type { TerminalCommand } from '../terminalPolicy';
 
 /** How long a dev server may take to print its address, and how long the whole server may run for one check. */
@@ -104,6 +105,7 @@ export async function startDevServer(input: {
     await stop();
     return { ok: false, reason: `the server printed ${found}, which is Codoptic's own address, so the agent does not open it` };
   }
+  rememberPreview(input.root, found);
   return { ok: true, origin: found, stop };
 }
 

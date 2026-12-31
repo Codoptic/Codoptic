@@ -487,6 +487,30 @@ describe('AgentPanel', () => {
       expect(composerText(container)).toContain('use the other API');
     });
 
+    it('keeps the words-only points in the box when a Send now is refused, and clears them only once it is sent', async () => {
+      const key = 'codoptic.pointed.session-1';
+      sessionStorage.setItem(key, JSON.stringify([{ id: 'pt-1', note: 'make this bigger', tag: 'button', role: 'button', name: 'Save', text: 'Save', selector: '#save', selectorKind: 'id', box: { x: 1, y: 2, width: 3, height: 4 }, styles: {}, url: 'http://localhost:5173/', title: '', source: null, picture: null }]));
+      const onSteer = vi.fn()
+        .mockResolvedValueOnce({ ok: false, error: 'Run is no longer active' })
+        .mockResolvedValueOnce({ ok: true });
+      try {
+        const { container } = renderPanel(vi.fn(), { isRunning: true, onSteer, draftPrompt: 'use a bigger size', draftPromptVersion: 1 });
+        const tray = () => container.querySelector('[data-pointing-tray]')?.textContent ?? '';
+        const sendNow = () => act(() => (container.querySelector('button[aria-label^="Send now"]') as HTMLButtonElement).click());
+        expect(tray()).toContain('make this bigger');
+        sendNow();
+        await flush();
+        expect(tray()).toContain('make this bigger');
+        expect(composerText(container)).toContain('use a bigger size');
+        sendNow();
+        await flush();
+        expect(onSteer.mock.calls[1]?.[0]).toContain('make this bigger');
+        expect(tray()).not.toContain('make this bigger');
+      } finally {
+        sessionStorage.removeItem(key);
+      }
+    });
+
     it('says the run is waiting for an approval when the steer reply reports it, and clears the note once the run is no longer running', async () => {
       const onSteer = vi.fn().mockResolvedValue({ ok: true, waitingForApproval: true });
       const { container } = renderPanel(vi.fn(), { isRunning: true, onSteer, draftPrompt: 'also add a test', draftPromptVersion: 1 });

@@ -147,11 +147,19 @@ describe('Tic folder: paths stay inside it', () => {
 });
 
 describe('Tic folder: writes, versions and deletes', () => {
-  it('reads what it wrote, and marks the read private and untrusted', async () => {
+  it('reads what it wrote; a file written in a private conversation reads back private and untrusted', async () => {
     const t = tools();
-    expect((await run(t.file_write!, { path: 'notes/today.md', content: 'hello' })).failed).toBeUndefined();
+    const written = await t.file_write!.run({ path: 'notes/today.md', content: 'hello' }, { ...ctx, private: true });
+    expect(written.failed).toBeUndefined();
     const read = await run(t.file_read!, { path: 'notes/today.md' });
     expect(read).toMatchObject({ text: 'hello', private: true, untrusted: true });
+  });
+
+  it('a file written in a conversation that was not private reads back without making it private', async () => {
+    const t = tools();
+    await t.file_write!.run({ path: 'notes/plain.md', content: 'hello' }, { ...ctx, private: false });
+    const read = await run(t.file_read!, { path: 'notes/plain.md' });
+    expect(read).toMatchObject({ text: 'hello', private: false, untrusted: true });
   });
 
   it('keeps the old copy under .versions when it overwrites a file', async () => {
@@ -163,6 +171,18 @@ describe('Tic folder: writes, versions and deletes', () => {
     const versions = await readdir(path.join(folder, '.versions'));
     expect(versions).toHaveLength(1);
     expect(await readFile(path.join(folder, '.versions', versions[0]!), 'utf8')).toBe('one');
+  });
+
+  it('answers a delete of a file that is not there at once, and asks only for one that is', async () => {
+    const t = tools();
+    expect(await t.file_delete!.assess!({ path: 'trial/add_item' })).toMatchObject({ kind: 'read', seen: 'nothing there' });
+    expect(await t.file_delete!.assess!({ path: '../x' })).toMatchObject({ kind: 'read' });
+    await run(t.file_write!, { path: 'real.txt', content: 'x' });
+    expect(await t.file_delete!.assess!({ path: 'real.txt' })).toMatchObject({ kind: 'delete', target: 'real.txt' });
+    // The file came after it was judged as missing: nobody was asked, so it stays.
+    const late = await t.file_delete!.run({ path: 'real.txt' }, { ticId: 'x', via: 'app', seen: 'nothing there' } as never);
+    expect(late).toMatchObject({ failed: true, text: expect.stringMatching(/nothing to delete/) });
+    expect((await run(t.file_read!, { path: 'real.txt' })).failed).toBeFalsy();
   });
 
   it('keeps a copy when it deletes a file', async () => {
@@ -189,7 +209,8 @@ describe('Tic folder: writes, versions and deletes', () => {
     await run(t.file_write!, { path: 'sub/b.txt', content: '3' });
     const listed = await run(t.file_list!, {});
     expect(listed.text.split('\n').sort()).toEqual(['a.txt', 'sub/']);
-    expect(listed).toMatchObject({ private: true, untrusted: true });
+    // sub/ is a folder Tic created, and its only file is one Tic wrote in a clean conversation, so the listing is not private.
+    expect(listed).toMatchObject({ private: false, untrusted: true });
   });
 
   it('describes writes and deletes with the kinds the rules judge', () => {
@@ -251,9 +272,9 @@ describe('read_file_elsewhere', () => {
 });
 
 describe('deep_research', () => {
-  it('is always a reach with the question as target and preview', () => {
+  it('is a reach by default, with the exact words that leave this Mac as its preview', () => {
     const described = tools().deep_research!.describe({ question: 'Solar rebates in NSW' });
-    expect(described).toMatchObject({ kind: 'reach', target: 'Solar rebates in NSW', preview: 'Solar rebates in NSW' });
+    expect(described).toMatchObject({ kind: 'reach', target: 'Solar rebates in NSW', preview: 'This sends these exact words to the web: “Solar rebates in NSW”' });
   });
 
   it('asks in a private conversation that has read outside words, and not otherwise', () => {
@@ -306,6 +327,22 @@ describe('research_status and research_report', () => {
   it('shows a run still going as running', async () => {
     const result = await run(tools(fakeResearch(records).port).research_status!, { id: 'running00000a' });
     expect(result.text).toContain('running');
+  });
+
+  it('in a goal, waits for the report instead of being asked again and again, and lists pages that may be opened', async () => {
+    const page = { title: 'Cool roofs', address: 'https://listed.example/roofs' } as ResearchRecord['sources'][number];
+    let asks = 0;
+    const port: ResearchPort = { ...fakeResearch({ abcdef012345: { status: 'complete', sources: [page] } }).port, running: async () => (asks += 1) < 2 };
+    const status = workTools({ folder, research: port, code: fakeCode().port, statusWaitMs: 60 }).find((tool) => tool.spec.name === 'research_status')!;
+    const result = await status.run({ id: 'abcdef012345' }, { ...ctx, via: 'goal' });
+    expect(result.text).toContain('complete');
+    expect(result.addresses).toEqual(['https://listed.example/roofs']);
+    // Stop ends the wait at once.
+    const stop = new AbortController();
+    stop.abort();
+    await expect(run(tools({ ...port, running: async () => true }).research_status!, { id: 'abcdef012345' })).resolves.toBeDefined();
+    const stopped = await workTools({ folder, research: { ...port, running: async () => true }, code: fakeCode().port, statusWaitMs: 60 }).find((tool) => tool.spec.name === 'research_status')!.run({ id: 'abcdef012345' }, { ...ctx, via: 'goal', signal: stop.signal });
+    expect(stopped.failed).toBe(true);
   });
 
   it('fails for an unknown report', async () => {
@@ -381,6 +418,13 @@ describe('code_task', () => {
 });
 
 describe('code_status and list_projects', () => {
+  it('an empty project list holds nothing of the person\'s, so it does not make the conversation private', async () => {
+    const code = fakeCode([]);
+    const result = await run(tools(undefined, code.port).list_projects!, {});
+    expect(result.text).toBe('No projects yet.');
+    expect(result.private).toBe(false);
+  });
+
   it('shows a run and marks it private and untrusted', async () => {
     const code = fakeCode([], { run_9: { state: 'waiting', note: 'Needs a yes', answer: 'Done the header.' } });
     const result = await run(tools(undefined, code.port).code_status!, { runId: 'run_9' });
@@ -398,5 +442,45 @@ describe('code_status and list_projects', () => {
     const result = await run(tools(undefined, code.port).list_projects!, {});
     expect(result.text).toBe('- Site (/work/site)');
     expect(result.private).toBe(true);
+  });
+});
+
+describe('several files in one write', () => {
+  it('writes them all and names each', async () => {
+    const files = Array.from({ length: 30 }, (_, index) => ({ path: `many/ledger-${index + 1}.txt`, content: `Total: ${index}` }));
+    const result = await run(tools().file_write!, { files });
+    expect(result.failed).toBeFalsy();
+    expect(result.text).toContain('30 of 30 files saved.');
+    expect((await run(tools().file_read!, { path: 'many/ledger-30.txt' })).text).toContain('Total: 29');
+  });
+
+  it('saves the good ones and says which were not saved and why', async () => {
+    const result = await run(tools().file_write!, { files: [{ path: 'ok.txt', content: 'x' }, { path: '../out.txt', content: 'x' }, { path: 'empty.txt' }] });
+    expect(result.failed).toBe(true);
+    expect(result.text).toContain('1 of 3 files saved.');
+    expect(result.text).toContain('../out.txt:');
+    expect(result.text).toContain('empty.txt:');
+  });
+
+  it('writes the first 200 of a longer list and says how many are left, and shows every name before it writes', async () => {
+    const files = Array.from({ length: 203 }, (_, index) => ({ path: `f${index}.txt`, content: 'x' }));
+    const long = await run(tools().file_write!, { files });
+    expect(long).toMatchObject({ failed: true, text: expect.stringMatching(/200 of 200 files saved[\s\S]*The last 3: at most 200 files/) });
+    expect(tools().file_write!.describe!({ files: files.slice(0, 2) })).toMatchObject({ target: 'f0.txt, f1.txt' });
+  });
+
+  it('saves the complete files of a list that breaks off, and says where to go on', async () => {
+    const whole = JSON.stringify([{ path: 'l/1.txt', content: 'Item: "a" {1}\nTotal: 2' }, { path: 'l/2.txt', content: '2' }]);
+    for (const list of [`${whole.slice(0, -1)}, {"path": "l/list_files</path>}]`, `${whole.slice(0, -1)}, {"path": "l/3.txt", "content": "ha`]) {
+      const result = await run(tools().file_write!, { files: list });
+      expect(result).toMatchObject({ failed: true, text: expect.stringMatching(/2 of 2 files saved[\s\S]*after l\/2\.txt/) });
+      expect((await run(tools().file_read!, { path: 'l/1.txt' })).text).toContain('Item: "a" {1}');
+    }
+    expect((await run(tools().file_write!, { files: 'not a list' })).text).toMatch(/Give path and content/);
+  });
+
+  it('reads a list sent as text', async () => {
+    const result = await run(tools().file_write!, { files: JSON.stringify([{ path: 'a.txt', content: '1' }, { path: 'b.txt', content: '2' }]) });
+    expect(result.text).toContain('2 of 2 files saved.');
   });
 });

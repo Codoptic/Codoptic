@@ -792,7 +792,7 @@ export function routineTools(): TicTool[] {
     run(_input, context) {
       return guard(async () => {
         const routines = await listRoutines(context.ticId);
-        if (!routines.length) return { text: 'No routines yet.', private: true };
+        if (!routines.length) return { text: 'No routines yet.' };
         const lines = routines.map((item) => {
           const next = item.nextAt === null ? 'not scheduled' : whenFormat(item.nextAt);
           return `- ${item.title} (id ${item.id}, ${item.enabled ? 'on' : 'off'}): ${describeTiming(item.timing)}; next ${next}`;

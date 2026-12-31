@@ -88,6 +88,12 @@ describe('the Z-Image runner script', () => {
     expect(inits).toHaveLength(1);
   });
 
+  it('makes a second and a third picture after the first, not only the first', async () => {
+    const { url, log } = await start('again');
+    for (const prompt of ['one', 'two', 'three']) expect((await ask(url, { prompt, n: 1, size: '1360x768', seed: 5 })).status).toBe(200);
+    expect(readFileSync(log, 'utf8').match(/size=1360x768/g)).toHaveLength(3);
+  });
+
   it('exits when its stdin closes, so Codoptic stopping or crashing does not leave the model running', async () => {
     const { child } = await start('pipe');
     const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));

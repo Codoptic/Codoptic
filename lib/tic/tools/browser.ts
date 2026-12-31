@@ -3,6 +3,7 @@
  * untrusted; what the person typed or pressed in a page is theirs, so reads are private. Passwords and card or ID numbers
  * are never typed by Tic: the person types those in the window.
  */
+import { asHeldJob } from '../toolJobs';
 import { mkdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium, type Page } from '@playwright/test';
@@ -1098,7 +1099,8 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
     },
   };
 
-  return [open, read, fill, fillForm, click, wait, scroll, key, nav, file];
+  // Each step runs as a job that holds the browser (toolJobs.ts): one at a time, with Stop and a crash releasing it.
+  return [open, read, fill, fillForm, click, wait, scroll, key, nav, file].map((tool) => asHeldJob(tool, 'browser'));
 }
 
 /** Going back and listing or switching tabs only look; closing a tab asks, because what was typed there is lost. */
