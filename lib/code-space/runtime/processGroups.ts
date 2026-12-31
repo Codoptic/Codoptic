@@ -50,11 +50,25 @@ export function trackAs(pid: number, started: string): () => void {
   };
 }
 
-/** Sends the signal to each tracked group whose leader still has its recorded start time. Returns how many. */
+/** True while some process still has this group id. The system does not reuse a pid while it is a live group's id. */
+function groupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/**
+ * Sends the signal to each tracked group that is still ours. That is the leader with its recorded start time, or, once the
+ * leader has ended, a group that still has members (children a finished job or shell left running). Returns how many.
+ */
 export function signalTrackedGroups(signal: NodeJS.Signals): number {
   let signalled = 0;
   for (const entry of [...tracked]) {
-    const ours = entry.started ? processStarted(entry.pid) === entry.started : Date.now() - entry.since < JUST_STARTED_MS;
+    const leader = entry.started ? processStarted(entry.pid) : undefined;
+    const ours = entry.started ? leader === entry.started || (leader === null && groupAlive(entry.pid)) : Date.now() - entry.since < JUST_STARTED_MS;
     if (!ours) {
       tracked.delete(entry);
       continue;

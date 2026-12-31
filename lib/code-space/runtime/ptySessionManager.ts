@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import * as pty from '@lydell/node-pty';
 import os from 'node:os';
 import { ensureRunTempDir } from './runTempDir';
+import { trackProcessGroup } from './processGroups';
 import { safeTest } from './safeRegex';
 import { emptyTypedInput, foldTerminalInput, typesCd, type TypedInput } from './terminalInput';
 import { unknownFolder, type FolderState } from './terminalFolder';
@@ -125,6 +126,8 @@ export function createPtySession(rootPath: string, cols = 80, rows = 24, ownerRu
     env: scrubbedChildEnv(process.env, { TERM: 'xterm-256color', COLORTERM: 'truecolor', ...(ownerRunId && ensureRunTempDir(ownerRunId) ? { TMPDIR: ensureRunTempDir(ownerRunId)! } : {}) }) as Record<string, string>,
   });
 
+  // A shell an agent run opened is stopped at shutdown too. It leads its own group, so the group is what gets signalled.
+  if (ownerRunId && ptyProcess.pid !== undefined) trackProcessGroup(ptyProcess.pid);
   const now = Date.now();
   const session: PtySession = {
     id,

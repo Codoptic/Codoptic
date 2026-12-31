@@ -60,3 +60,45 @@ describe('shutdown stops the process groups this server started', () => {
     untrack();
   });
 });
+
+const groupAlive = (pid: number) => {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+};
+
+describe('shutdown also stops what a finished job left running, and an agent shell, but nothing else', () => {
+  it('signals the children a finished job left running in its group, and leaves an unrelated process alone', async () => {
+    // The job's own shell exits at once; its sleep keeps the group alive after the job is finished.
+    const job = sleeper('sleep 30 & exit 0');
+    const untrack = trackProcessGroup(job.pid!);
+    await exitOf(job);
+    const unrelated = sleeper('sleep 30');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(groupAlive(job.pid!)).toBe(true);
+    expect(signalTrackedGroups('SIGTERM')).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(groupAlive(job.pid!)).toBe(false);
+    expect(alive(unrelated)).toBe(true);
+    untrack();
+  });
+
+  it('closes an agent-owned shell at shutdown, and leaves a shell the person opened alone', async () => {
+    const { createPtySession, getPtySession, disposePtySession } = await import('../ptySessionManager');
+    const owned = createPtySession(process.cwd(), 80, 24, 'run-shutdown');
+    const user = createPtySession(process.cwd());
+    try {
+      signalTrackedGroups('SIGTERM');
+      const deadline = Date.now() + 5_000;
+      while (getPtySession(owned.id)?.exitedAt === undefined && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(getPtySession(owned.id)?.exitedAt).toBeDefined();
+      expect(getPtySession(user.id)?.exitedAt).toBeUndefined();
+    } finally {
+      disposePtySession(owned.id);
+      disposePtySession(user.id);
+    }
+  });
+});

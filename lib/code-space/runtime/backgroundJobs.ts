@@ -291,7 +291,8 @@ export function completeJob(jobId: string, end: { exitCode?: number | null; stop
   Object.assign(job, end);
   job.done = true;
   job.finishedAt = Date.now();
-  groupUntrack.get(jobId)?.();
+  // The group stays tracked: the job's shell may end while children it started keep running, and shutdown must still stop them.
+  // A group with no members left is dropped at the next shutdown.
   groupUntrack.delete(jobId);
   persistJobs();
   jobEvents.emit(jobId);
