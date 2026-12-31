@@ -5,6 +5,8 @@
  */
 import type { AssistantTurn, ChatMessage, ToolResultMessage, ToolSpec } from '@/lib/agent/providers/types';
 import { MAKE_DOCUMENT_SPEC, runMakeDocument, type PageLook, type Drafts } from './tool';
+import { noteOpenFigures } from './figureGate';
+import { givenOfMessages } from './givenWords';
 
 /** One model step: the messages so far and the tools, and the reply. */
 export type DocTurn = (messages: ChatMessage[], tools: ToolSpec[]) => Promise<AssistantTurn>;
@@ -18,6 +20,8 @@ export interface DocRun {
   final: string;
   /** The finished file only, for the chat. */
   files: { path: string; mime: string; name: string }[];
+  /** Figures the run was never given that are still in each file. Nothing is appended to `final` here. */
+  unsourced: Map<string, string[]>;
 }
 
 export const DOCUMENT_SYSTEM = 'You make Word reports, PowerPoint decks, Excel workbooks and letters with the make_document tool. Use only the facts the person gave. After each call, read the result: if it names a page to fix, change only that page. When the file is right, reply in one short sentence and stop calling tools.';
@@ -33,6 +37,7 @@ export async function runDocumentRequest(request: string, turn: DocTurn, folder:
   let final = '';
   let finished = false;
   let files: DocRun['files'] = [];
+  const unsourced = new Map<string, string[]>();
   for (let step = 0; step < maxSteps; step++) {
     const reply = await turn(messages, tools);
     if (reply.toolCalls.length === 0) {
@@ -53,11 +58,12 @@ export async function runDocumentRequest(request: string, turn: DocTurn, folder:
         continue;
       }
       calls++;
-      const out = await runMakeDocument(call.input, folder, look, drafts);
+      const out = await runMakeDocument(call.input, folder, look, drafts, { given: () => givenOfMessages(messages) });
       if (!out.failed && out.files?.length) files = out.files;
+      if (!out.failed) noteOpenFigures(unsourced, out.unsourced);
       results.push({ toolCallId: call.id, content: out.text, isError: out.failed });
     }
     messages.push({ role: 'tool', content: '', toolResults: results });
   }
-  return { finished, calls, final, files };
+  return { finished, calls, final, files, unsourced };
 }

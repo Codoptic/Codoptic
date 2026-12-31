@@ -293,6 +293,10 @@ export interface CodeAgentContext {
   toldOfOthers?: Set<string>;
   /** Every message the person sent in this conversation, oldest first. */
   personSaid?: string[];
+  /** What this run was given, for the figure check of a made document (documents/givenFigures.ts). Unset: nothing is checked. */
+  given?: () => import('@/lib/documents/givenFigures').GivenWords;
+  /** For each document this run made, the figures it holds that the run was never given: the final answer says so once. */
+  unsourced?: Map<string, string[]>;
   /** The latest independent check of this run's result (independentTests/round.ts). */
   independent?: import('../independentTests/round').IndependentState;
   /** The list for that check, made while the work goes on (independentTests/ahead.ts). */

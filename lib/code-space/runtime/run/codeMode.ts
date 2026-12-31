@@ -1,4 +1,6 @@
 import { CheckAhead } from '../independentTests/ahead';
+import { givenOfMessages } from '@/lib/documents/givenWords';
+import { unsourcedLine } from '@/lib/documents/figureGate';
 import { runEffortFor } from '../runEffort';
 import { redactSecretText } from '@/lib/security/secrets';
 import { readBrowserSettings } from '@/lib/browser-bridge/install';
@@ -471,6 +473,7 @@ async function runCode(
     frozenTestRoots: [`.agent/tests/${runFolderName(runId)}/`],
     userRequest: prompt,
     personSaid: request.messages.filter((message) => message.role === 'user').map((message) => message.content),
+    given: () => givenOfMessages(holder.loop?.exportThread() ?? [], request.messages.filter((message) => message.role === 'user').map((message) => message.content)),
     scratchFiles: new Set<string>(),
     spendMeter: createRunSpendMeter(request.providerId),
     userHooks: await loadUserHooks(root),
@@ -795,6 +798,9 @@ async function runCode(
   let loopResult = goal && request.autonomy !== 'suggest_only'
     ? await driveToGoal({ goal, loop, ctx, options: loopOptions, session, prompt, signal, newBudget, tellStuck: async (id, note) => (await import('@/lib/alerts/service')).alertNoProgress(id, note) })
     : request.unattended ? await loop.run(ctx, loopOptions) : await waitOut();
+  // Figures in a made document that the person never gave: one plain line ends the answer.
+  const openFigures = unsourcedLine(ctx.unsourced, loopResult.summary);
+  if (openFigures) loopResult = { ...loopResult, summary: [loopResult.summary.trim(), openFigures].filter(Boolean).join('\n\n') };
   // Assigned by the mission tool while the loop ran, which the compiler does not see.
   let adopted = goal as GoalRecord | undefined;
   // Long ordinary work becomes a mission even when the model never called start, including research that changed no files.

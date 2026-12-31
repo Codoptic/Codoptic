@@ -4,6 +4,7 @@
  * the registry asks for approval before it runs. Every file it makes is recorded in the change ledger as a new file,
  * so undo removes it. The original is never changed.
  */
+import { noteOpenFigures } from '@/lib/documents/figureGate';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -29,8 +30,10 @@ export async function runReadDocument(call: ToolCall, ctx: CodeAgentContext): Pr
 
 export async function runMakeDocumentCode(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
   if (call.input.action === 'read') return { content: 'Use read_document to read a file.', isError: true, recoverable: true };
-  const out = call.input.action === 'edit' ? await editAction(call.input, ctx.root) : await runMakeDocument(call.input, ctx.root, drawAllPages, draftsOf(ctx));
+  const made = call.input.action === 'edit' ? undefined : await runMakeDocument(call.input, ctx.root, drawAllPages, draftsOf(ctx), ctx.given ? { given: ctx.given } : {});
+  const out = made ?? (await editAction(call.input, ctx.root));
   if (out.failed) return { content: out.text, isError: true, recoverable: true };
+  if (made?.unsourced) noteOpenFigures((ctx.unsourced ??= new Map()), made.unsourced);
   for (const file of out.files ?? []) {
     if (!WRITTEN.has(path.extname(file.path).toLowerCase())) continue;
     const rel = path.relative(ctx.root, file.path).split(path.sep).join('/');
