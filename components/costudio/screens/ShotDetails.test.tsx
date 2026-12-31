@@ -142,3 +142,12 @@ it('keeps the clip controls in keyboard order: the make button, then the set-up 
   expect([...box.querySelectorAll('button')].every((b) => b.getAttribute('type') === 'button')).toBe(true);
   root.unmount();
 });
+
+it('shows a clip length as whole seconds, not 4.041666', async () => {
+  const p = { ...props(shot({ takes: [take('t1'), clipTake('c1', { seconds: 4.041666 })], still: 't1', clip: null })), onUseStill: vi.fn() };
+  const root = createRoot(box);
+  await act(async () => root.render(<ShotDetails {...p} />));
+  expect(box.querySelector('[data-take="c1"]')!.textContent).toContain('4 s');
+  expect(box.textContent).not.toContain('4.041666');
+  root.unmount();
+});

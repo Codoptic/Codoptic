@@ -8,6 +8,7 @@ import { assetUrl } from '../api';
 import type { Plan } from '@/lib/costudio/timeline';
 import { chosenStill, pictureState } from '../model/shotState';
 import { clipIsOlder } from '../model/clipState';
+import { clipSeconds } from '../model/format';
 import { CommitText } from './Commit';
 import { ClipMaker } from './ClipMaker';
 import type { ClipControl } from '../client/useClipSetup';
@@ -108,7 +109,7 @@ export function ShotDetails(props: ShotDetailsProps) {
                   className={`relative grid h-16 w-28 shrink-0 content-end overflow-hidden rounded-md border bg-ink-900 p-1 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${previewId === t.id ? 'border-accent ring-2 ring-accent/40' : 'border-ink-700 hover:border-ink-500'}`}
                 >
                   <span data-film-mark className="absolute left-1 top-1 inline-flex items-center gap-1 rounded bg-ink-950/80 px-1 text-[10px] text-ink-100"><Film size={10} strokeWidth={2} aria-hidden />Clip</span>
-                  <span className="text-[10px] tabular-nums text-ink-300">{t.seconds ?? shot.seconds} s</span>
+                  <span className="text-[10px] tabular-nums text-ink-300">{clipSeconds(t.seconds ?? shot.seconds)}</span>
                   {inFilm ? <span className="absolute bottom-0.5 right-0.5 rounded bg-accent px-1 text-[10px] font-semibold text-ink-950">In film</span> : null}
                 </button>
               );

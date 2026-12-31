@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LENGTH_PRESETS, formatLabel, parseSeconds, safeArea } from './format';
+import { LENGTH_PRESETS, clipSeconds, formatLabel, parseSeconds, safeArea } from './format';
 
 describe('format', () => {
   it('offers 15, 30 and 60 seconds, and defaults to 30', () => {
@@ -25,5 +25,13 @@ describe('format', () => {
   it('names each format in plain words', () => {
     expect(formatLabel('9:16')).toBe('9:16 phone');
     expect(formatLabel('16:9')).toBe('16:9 landscape');
+  });
+});
+
+describe('a clip length in seconds', () => {
+  it('shows a whole number of seconds without a decimal, and one decimal only when it matters', () => {
+    expect(clipSeconds(4.041666)).toBe('4 s');
+    expect(clipSeconds(5)).toBe('5 s');
+    expect(clipSeconds(4.25)).toBe('4.3 s');
   });
 });
