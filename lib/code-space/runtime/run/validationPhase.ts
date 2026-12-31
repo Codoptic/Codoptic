@@ -1,5 +1,5 @@
 import { checkVerdict, faultLines, faultsForAgent, independentRound, markOf, requestText, RUN_ROUNDS } from '../independentTests/round';
-import { noChecksAsked, noteTestRuns, skipIndependentCheck } from '../independentTests/skipRule';
+import { commandRanIn, noChecksAsked, noteCommandRun, noteTestRuns, skipIndependentCheck } from '../independentTests/skipRule';
 import { runEffortFor } from '../runEffort';
 import { hashContent } from '../patchReview';
 import { keepProposals, proposalsToRevert, wasOnlyProposed } from '../keepProposals';
@@ -567,7 +567,8 @@ export async function runValidationPhase(
   // The one place a run's closing words are written. When the verdict is not verified, what failed comes first, by command, so the
   // agent's own words (which may say "done") cannot stand alone above a failed build.
   const answer = [
-    noRun ? 'Nothing was run, because you asked for no checks. The change is not verified.' : '',
+    // Only when something changed: with no change there is nothing to be unverified. What is said depends on whether a command ran anyway.
+    noRun && ctx.ledger.size ? (commandRanIn(ctx) ? 'Codoptic ran no checks, because you asked for none. The change is not verified.' : 'Nothing was run, because you asked for no checks. The change is not verified.') : '',
     verdict.status === 'needs_review' ? verdictLead({ blockers: sanitizedVerdictBlockers }, validationRuns) : '',
     buildCodeFinalResponse({
       projectName,
@@ -1001,6 +1002,7 @@ export async function runAndEmitValidation(
     ctx ? Array.from(ctx.ledger.keys()) : [],
   ).then((results) => (ctx ? withBaseline(host, root, runId, ctx, validationCommands, results, signal) : results));
   if (ctx) noteTestRuns(ctx, markOf(ctx), validationRuns);
+  if (ctx && validationRuns.length) noteCommandRun(ctx);
   for (const result of validationRuns) {
     if (ctx) {
       if (result.artifact)
