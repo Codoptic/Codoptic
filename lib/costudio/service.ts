@@ -14,6 +14,12 @@ import { addDefaultBed, setBed } from './bed';
 import { JobQueue, type JobEnv } from './jobs';
 import { makeFilm } from './filmJob';
 import { makeStill } from './still';
+import { makeClip } from './clips/job';
+import { materialiseClipRunner, spawnClipChild } from './clips/clipChild';
+import { clipPythonPath, clipRoot } from './clips/plan';
+import { clipModelPath, clipNotReadyReason, isClipReady } from './clips/setup';
+import { withHeavyLock } from './clips/heavy';
+import { localRunner } from '@/lib/media/localSetup';
 import { environmentReport, type EnvironmentReport } from './environment';
 import { processShared } from '@/lib/processShared';
 import { findFfmpeg } from '@/lib/speech/paths';
@@ -42,11 +48,26 @@ export function jobQueue(): Promise<JobQueue> {
         changeProject: (id, req) => changeProject(id, req),
         storeAsset: (id, kind, bytes) => storeAsset(id, kind, bytes),
         // The same settings, keys and on-this-Mac picture program as Tic and Code use, read again for each picture.
-        still: async (signal, ctx) => makeStill(await picturesDeps())(signal, ctx),
+        // A local picture waits for a clip (heavy.ts): the two never use the memory at once.
+        still: async (signal, ctx) => (await withHeavyLock(async () => makeStill(await picturesDeps())(signal, ctx), signal)) ?? { ok: false, says: 'Stopped.' },
         pictureSlots,
+        clipGate: async () => clipNotReadyReason({}),
       };
       const q = new JobQueue(env);
       q.registerRunner('film', makeFilm({ readProject, readAsset, storeAsset, workDirOf: (id) => path.join(costudioRoot(), 'work', id) }));
+      q.registerRunner('clip', makeClip({
+        readProject,
+        readAsset,
+        changeProject: (id, req) => changeProject(id, req),
+        storeAsset: (id, kind, bytes) => storeAsset(id, kind, bytes),
+        workDirOf: (id) => path.join(costudioRoot(), 'work', id),
+        stopPictures: () => localRunner().stop(),
+        program: async () => {
+          const modelDir = clipModelPath();
+          if (!isClipReady() || !modelDir) return null;
+          return { modelDir, python: clipPythonPath(), script: materialiseClipRunner(clipRoot()), spawn: spawnClipChild };
+        },
+      }));
       await q.start();
       return q;
     })();
@@ -95,6 +116,21 @@ export function filmPort(opts: { projectId?: string; words: string; onCreate?: (
       const ids: string[] = [];
       for (const shot of wanted) {
         const job = await q.enqueue('still', current, { shot, format: now.formats[0] as Format, by });
+        if ('error' in job) return { ok: false, error: job.error };
+        ids.push(job.id);
+      }
+      return { ok: true, ids };
+    },
+    async makeClips(shots) {
+      if (!current) return { ok: false, error: 'There is no film yet. Plan it with plan_film.' };
+      const now = await readProject(current);
+      if (!now) return { ok: false, error: 'There is no such film.' };
+      const wanted = shots ?? now.shots.filter((s) => s.still && !s.clip).map((s) => s.id);
+      if (wanted.length === 0) return { ok: false, error: 'No shot has a picture to make a clip from yet. Make the pictures first.' };
+      const q = await jobQueue();
+      const ids: string[] = [];
+      for (const shot of wanted) {
+        const job = await q.enqueue('clip', current, { shot, format: now.formats[0] as Format, by });
         if ('error' in job) return { ok: false, error: job.error };
         ids.push(job.id);
       }

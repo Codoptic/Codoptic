@@ -12,6 +12,7 @@ import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { FORMAT_SIZE, type Format, type Job, type Project, type Shot } from './types';
 import type { AssetKind } from './assets';
 import type { ChangeOutcome, Who } from './store';
+import { clipRequestFor } from './clips/request';
 
 export type JobKind = Job['kind'];
 export type StillResult = { ok: true; bytes: Uint8Array; by: string } | { ok: false; says: string };
@@ -27,6 +28,8 @@ export interface JobEnv {
   still(signal: AbortSignal, ctx: { project: Project; shot: Shot; format: Format }): Promise<StillResult>;
   /** How many pictures may run at once: 2, or 1 when the picture route is local. */
   pictureSlots(): Promise<number>;
+  /** The plain reason a clip cannot be asked for right now (not set up, or too little memory), or null when one can. Optional. */
+  clipGate?(): Promise<string | null>;
 }
 
 export interface StoredJob extends Job {
@@ -124,6 +127,17 @@ export class JobQueue {
     if (kind === 'still') {
       if (!opts.shot || !project.shots.some((s) => s.id === opts.shot)) return { error: `There is no shot "${opts.shot ?? ''}" in this film.` };
     }
+    if (kind === 'clip') {
+      const shot = project.shots.find((s) => s.id === opts.shot);
+      if (!opts.shot || !shot) return { error: `There is no shot "${opts.shot ?? ''}" in this film.` };
+      if (!shot.still) return { error: `Make the picture for "${shot.name}" first.` };
+      const request = clipRequestFor(project, shot, opts.format ?? project.formats[0] ?? '16:9');
+      if (!request.ok) return { error: request.says };
+      const gate = (await this.env.clipGate?.()) ?? null;
+      if (gate) return { error: gate };
+      const same = this.list(projectId).find((j) => j.kind === 'clip' && j.shot === opts.shot && (j.state === 'waiting' || j.state === 'running'));
+      if (same) return same;
+    }
     if (kind === 'film') {
       if (project.shots.length === 0) return { error: 'This film has no shots yet.' };
       const bare = project.shots.filter((s) => !s.still && !s.clip).map((s) => s.name);
@@ -137,7 +151,7 @@ export class JobQueue {
       project: projectId,
       kind,
       ...(opts.shot ? { shot: opts.shot } : {}),
-      ...(kind === 'still' || kind === 'film' ? { format: opts.format ?? project.formats[0] ?? '16:9' } : {}),
+      ...(kind === 'still' || kind === 'film' || kind === 'clip' ? { format: opts.format ?? project.formats[0] ?? '16:9' } : {}),
       ...(kind === 'film' ? { draft: opts.draft === true } : {}),
       state: 'waiting',
       progress: null,
