@@ -15,7 +15,7 @@ CI is started by hand, once for each large batch, to save the free GitHub quota 
 
 ## Round 5 (30 and 31 December): where it stands
 
-**Live since 31 December 2026, 19:35:** port 3230 runs the build of `92bd5872`. GitHub CI passed on `a6cfa4bc`, which differs from it only in tests, the CI file and this file.
+**Live since 31 December 2026, 19:20:** port 3230 runs the build of `92bd5872`. GitHub CI passed on `a6cfa4bc`, which differs from it only in tests, the CI file and this file.
 
 **On `main`:** helpers that survive a restart, best of several tries, saved workflows, run control from the terminal, issue to pull request with proof and watching after the merge, pictures, documents, folder tidying with undo, more watches and meeting notes, agents made from a description, the Plugins page, answering from the phone, pointing at the preview, the ask-from-anywhere box, Codesign, and Costudio with still pictures, a voice, composed music and real moving clips.
 
