@@ -2,7 +2,7 @@
 
 _Updated: 30 December 2026, late evening (UTC+11). Covers 28 to 30 December. Next actions are in [takeover.md](takeover.md)._
 
-**Start here:** CI on `main` passes for code commit `36b15255`, and that build is live on port 3230. The long goal from 28 December (below) is **not complete**. Read `takeover.md` and continue from its first item.
+**Start here:** CI on `main` passes for `a6cfa4bc`, and the build of `92bd5872` (the same app code) is live on port 3230. The long goal from 28 December (below) is **not complete**. Read `takeover.md` and continue from its first item.
 
 ## 1. Goal and scope
 

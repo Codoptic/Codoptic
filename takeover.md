@@ -15,7 +15,7 @@ CI is started by hand, once for each large batch, to save the free GitHub quota 
 
 ## Round 5 (30 and 31 December): where it stands
 
-Until the last step below is ticked, the live app on port 3230 is still the build of `36b15255`, and GitHub CI has not run on anything newer.
+**Live since 31 December 2026, 19:35:** port 3230 runs the build of `92bd5872`. GitHub CI passed on `a6cfa4bc`, which differs from it only in tests, the CI file and this file.
 
 **On `main`:** helpers that survive a restart, best of several tries, saved workflows, run control from the terminal, issue to pull request with proof and watching after the merge, pictures, documents, folder tidying with undo, more watches and meeting notes, agents made from a description, the Plugins page, answering from the phone, pointing at the preview, the ask-from-anywhere box, Codesign, and Costudio with still pictures, a voice, composed music and real moving clips.
 
@@ -26,8 +26,10 @@ Until the last step below is ticked, the live app on port 3230 is still the buil
 - [x] Full tests in three parts, with `CODESIGN_ALL_THEMES=1` (19,273 passed; one timed out on a busy Mac and passed alone)
 - [x] Merge to `main` and push (`cbb24456`)
 - [x] `tools/ci-linux.sh` on the final code, `92bd5872` (it takes a branch name): every CI step passed
-- [ ] One GitHub CI run. The first failed on two dependency cycles (fixed in `92bd5872`). The second hit the 20-minute limit with half the tests done, so the tests now run in four parts side by side
-- [ ] Build in `~/Downloads/codoptic-tk/live`, browser smoke test, then `tools/golive.sh`
+- [x] GitHub CI, passed on the third run (`a6cfa4bc`, seven minutes). The first failed on two dependency cycles (fixed in `92bd5872`). The second hit the 20-minute limit with half the tests done, so the tests now run in four parts side by side
+- [x] Build in `~/Downloads/codoptic-tk/live`, browser smoke test, then `tools/golive.sh`
+
+**Known fault in this build:** the note the main agent gets after every helper says "Checks: none recorded." even when checks ran (`subagentRunner.ts`, a fixed sentence since `dfccf546`). It is first on the harness round's list.
 
 **Trials on free models** (in `~/Downloads/codoptic-agent-bench/tools`): `docs-live.mjs` (six documents, look at every page), `costudio-full.mjs` (a film from one sentence), `clip-page.mts` and `clip-view.mts` (make and play a clip through the page), `codesign-live-n.mjs` (a deck several times), `tic-ledgers.mjs`, `tic-sources.mjs`, `tic-memory-live.mjs`. Each uses its own state folder.
 
