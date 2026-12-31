@@ -1,9 +1,9 @@
 import { constants, promises as fs } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { MCP_SERVER_NAME_PATTERN } from '../mcpApproval';
 import { DuplicateKeyError, parseJsonStrict } from './jsonStrict';
 import { McpError } from './errors';
+import { USER_MCP_FILE } from './userFile';
 import { expandTemplates, fillTemplates, hasTemplate, templateProblem } from './envTemplate';
 import { parseCodexMcpServers } from './codexToml';
 import { isOwnServerUrl } from '@/lib/security/ownServer';
@@ -274,7 +274,7 @@ export async function readCodexConfigFile(file: string, scope: McpScope = 'proje
  * repository (Claude Code's `.mcp.json`, Cursor's `.cursor/mcp.json`, Codex's `.codex/config.toml`), each under the same approval.
  * A name taken by an earlier file keeps the first one and reports the later as shadowed.
  */
-export async function loadMcpServers(root: string, userFile = path.join(os.homedir(), '.codoptic', 'mcp.json')): Promise<{ servers: McpServerSpec[]; findings: string[] }> {
+export async function loadMcpServers(root: string, userFile = USER_MCP_FILE()): Promise<{ servers: McpServerSpec[]; findings: string[] }> {
   const findings: string[] = [];
   const servers: McpServerSpec[] = [];
   const names = new Set<string>();

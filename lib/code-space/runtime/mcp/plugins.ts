@@ -6,6 +6,7 @@ import { mcpServerFingerprint, MCP_SERVER_NAME_PATTERN } from '../mcpApproval';
 import { EVERY_PROJECT, grantMcpServerApproval, grantPluginApproval, isPluginApproved, revokeMcpServerApproval, revokePluginApproval } from '../workspaceTrust';
 import { parseMcpConfig, type McpServerSpec } from './configFile';
 import { McpError } from './errors';
+import { USER_MCP_FILE } from './userFile';
 import { defaultTokenStore, type TokenStore } from './oauth';
 
 /**
@@ -374,7 +375,7 @@ export function pluginFolders(root: string, userFile: string): Array<{ dir: stri
 }
 
 /** Every plugin in the three folders. A name listed twice keeps its first listing; the second says so. */
-export async function readPlugins(root: string, userFile = path.join(os.homedir(), '.codoptic', 'mcp.json')): Promise<PluginRead[]> {
+export async function readPlugins(root: string, userFile = USER_MCP_FILE()): Promise<PluginRead[]> {
   const out: PluginRead[] = [];
   const seen = new Set<string>();
   for (const { dir, source } of pluginFolders(root, userFile)) {
