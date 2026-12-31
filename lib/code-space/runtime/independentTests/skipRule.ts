@@ -15,55 +15,82 @@ type LedgerLike = ReadonlyMap<string, { beforeContent?: string; afterContent: st
 
 /* ---------- what the person said ---------- */
 
-// A negation right before a run word, with the thing not run after it. "Don't run away" has no such object, so it does not count.
-const NEGATED_RUN = /\b(?:(?:don['’]?t|do\s+not|never|please\s+don['’]?t|please\s+do\s+not|needn['’]?t)(?:\s+(?:need|have|want)(?:\s+you)?\s+to)?|no\s+need\s+to|not\s+to|without|skip(?:ping)?|avoid(?:ing)?|stop|refrain\s+from)\s+(?:this\s+time\s+|now\s+|at\s+all\s+|yet\s+|ever\s+|be\s+)?(?:run|running|runs|execute|executing|launch|launching|start|starting)\b/i;
-// "Run nothing", "run anything": the same negation written the other way round.
-const RUN_NOTHING = /\b(?:run|execute|launch)\s+(?:nothing|anything|everything)\b/i;
+// Only an instruction spoken to the agent counts: the clause itself starts with the negation, after a few words such as "please" or "you".
+// Quoted text, code and pasted blocks are removed first, and "when in doubt" means no: an unwanted check is a small harm, a missing one is a big harm.
+const QUOTED = /```[\s\S]*?```|<pasted_content[\s\S]*?<\/pasted_content>|"[^"\n]*"|\u201c[^\u201d\n]*\u201d|`[^`\n]*`/g;
+const FILLERS = /^(?:(?:please|just|and|but|you|also|now|so|ok|okay|yes|then|simply|can\s+you|could\s+you)\s+)*/i;
+const DONT = "(?:don['\u2019]?t|do\\s+not|never|please\\s+don['\u2019]?t|please\\s+do\\s+not|needn['\u2019]?t|no\\s+need\\s+to|(?:don['\u2019]?t|do\\s+not)\\s+(?:need|have|want)(?:\\s+you)?\\s+to)";
+const NEGATED_RUN = new RegExp(`^${DONT}\\s+(?:(?:this\\s+time|for\\s+now|yet|now|at\\s+all|ever|be)\\s+)*(run|running|runs|execute|executing|launch|launching|test|testing)\\b(.*)$`, 'i');
 // What is not run must be all of it, or the checks themselves. "The build" is not in the list, so "don't run the build" leaves the tests on.
 const ALL_OR_CHECKS = /^\s*(?:(?:any|all|of|the|these|those|your|every|this|that|my|our)\s+)*(?:anything|everything|nothing|commands?|checks?|tests?|test\s+suite|testing|validation|code|scripts?|programs?)(?![\w-])/i;
-const SKIP_CHECKS = /\bskip\s+(?:all\s+|any\s+|the\s+)?(?:checks?|tests?|testing|validation)\b/i;
-// A request to run something, at the start of a clause, after words like "ok" or "please". Never a negated one.
-const ASKS_TO_RUN = /^\s*(?:(?:ok|okay|yes|yeah|now|please|and|then|also|just|so|can\s+you|could\s+you|would\s+you|you\s+can|you\s+should|go\s+ahead\s+and|feel\s+free\s+to|let'?s|let\s+us|i\s+want\s+you\s+to|i\s+need\s+you\s+to|do|go\s+and)\s+)*(?:run|execute|launch|re-?run)\b/i;
+const RUN_NOTHING = /^(?:run|execute|launch)\s+(?:nothing|anything)(?:\s+(?:at\s+all|else|here|please))?\s*$/i;
+const ASKS_TO_RUN = /^(?:run|execute|launch|re-?run)\b/i;
+const NO_TESTS_PLEASE = /^no\s+(?:tests?|checks?|testing|validation)\s+please\b/i;
+const WITHOUT_RUNNING_ANYTHING = /^without\s+running\s+anything\b/i;
+const EDIT_ASKED = /\b(?:edit|change|fix|update|rename|modify|rewrite)\b/i;
+const LIMITED = /\b(?:this\s+time|for\s+now|yet)\b/i;
 // Where the run is meant: production or a server is not the person's own checks here.
 const SCOPED_ELSEWHERE = /\b(?:in|on|against|to)\s+(?:the\s+)?(?:production|prod|live|staging|server|remote|customers?)\b/i;
 
 function clauses(text: string): string[] {
-  return text.split(/[.!?;\n]+|,|\bbut\b/i).map((part) => part.trim()).filter(Boolean);
+  return text.split(/[.!?;\n]+|,/).map((part) => part.trim()).filter(Boolean);
 }
 
-function stopsAllRuns(clause: string): boolean {
-  if (SCOPED_ELSEWHERE.test(clause)) return false;
-  if (SKIP_CHECKS.test(clause)) return true;
-  if (RUN_NOTHING.test(clause)) return true;
-  const negated = NEGATED_RUN.exec(clause);
-  return Boolean(negated && ALL_OR_CHECKS.test(clause.slice(negated.index + negated[0].length)));
+function negatedRunOf(body: string): boolean {
+  const match = NEGATED_RUN.exec(body);
+  if (!match) return false;
+  const rest = match[2] ?? '';
+  if (ALL_OR_CHECKS.test(rest)) return true;
+  // "don't test it" and "don't run them" are about the same checks; "it" is not allowed after "run", which may mean the app.
+  return /^test/i.test(match[1] ?? '') ? /^\s*(?:it|them)\b/i.test(rest) : /^\s*them\b/i.test(rest);
 }
 
-/** "stop" or "run" when a message decides it, null when it says nothing either way. A request to run wins over a negation in the same message. */
-function verdictOf(text: string): 'stop' | 'run' | null {
+/** "stop" or "run" when a message decides it, null when it says nothing either way. Lifted by a request to run; "this time", "for now" and "yet" limit a stop to that message. */
+function verdictOf(message: string): { verdict: 'stop' | 'run' | null; limited: boolean } {
+  const plain = message.replace(QUOTED, ' ');
+  const editAsked = EDIT_ASKED.test(plain);
   let stop = false;
-  for (const clause of clauses(text)) {
-    if (ASKS_TO_RUN.test(clause) && !RUN_NOTHING.test(clause)) return 'run';
-    if (stopsAllRuns(clause)) stop = true;
+  for (const clause of clauses(plain)) {
+    const body = clause.replace(FILLERS, '');
+    if (ASKS_TO_RUN.test(body) && !RUN_NOTHING.test(body)) return { verdict: 'run', limited: false };
+    if (SCOPED_ELSEWHERE.test(clause)) continue;
+    const stops = negatedRunOf(body) || RUN_NOTHING.test(body) || (editAsked && (NO_TESTS_PLEASE.test(body) || WITHOUT_RUNNING_ANYTHING.test(body)));
+    if (stops) stop = true;
   }
-  return stop ? 'stop' : null;
+  return { verdict: stop ? 'stop' : null, limited: LIMITED.test(plain) };
 }
 
-/** True when the person's latest word on running says not to run anything (or the checks). Read from the person's own messages only. */
+/** True when the person's latest word on running says not to run anything (or the checks). Read from the person's own messages only, latest first. */
 export function noChecksAsked(messages: readonly string[] = []): boolean {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const verdict = verdictOf(messages[index] ?? '');
-    if (verdict) return verdict === 'stop';
+    const { verdict, limited } = verdictOf(messages[index] ?? '');
+    if (verdict === 'run') return false;
+    if (verdict === 'stop') {
+      // "this time", "for now" and "yet" hold for that message only: a later message starts fresh.
+      if (limited && index !== messages.length - 1) continue;
+      return true;
+    }
   }
   return false;
+}
+
+const commandRecords = new WeakSet<object>();
+/** Records that a command actually ran in this run (the agent's own run_command, or a check). Read when the closing words are written. */
+export function noteCommandRun(holder: object): void {
+  commandRecords.add(holder);
+}
+export function commandRanIn(holder: object): boolean {
+  return commandRecords.has(holder);
 }
 
 /* ---------- how much changed ---------- */
 
 function lineCounts(text: string): Map<string, number> {
   const counts = new Map<string, number>();
-  if (!text) return counts;
-  for (const line of text.split('\n')) counts.set(line, (counts.get(line) ?? 0) + 1);
+  // A final newline ends the last line; it does not start another.
+  const body = text.endsWith('\n') ? text.slice(0, -1) : text;
+  if (!body) return counts;
+  for (const line of body.split('\n')) counts.set(line, (counts.get(line) ?? 0) + 1);
   return counts;
 }
 
