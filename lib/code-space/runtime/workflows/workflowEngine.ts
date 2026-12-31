@@ -602,9 +602,10 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
         node.resumeFrom = saved.branch;
         node.resumeFiles = saved.changedFiles;
       }
-      // A finished step saved on another commit or model runs again, and says why. One whose work is already in the project is kept.
+      // A finished step saved on another commit or model runs again, and says why. One whose work is already in the project is kept,
+      // and so is any step that may act: it could have pushed or sent something, which must not happen twice. Only a step that reads is repeated.
       const why = saved && saved.state === 'done' && saved.key === node.key ? envChangeReason(saved, env, ownCommits) : null;
-      if (saved && saved.state === 'done' && saved.key === node.key && (!why || saved.mergeCommit)) {
+      if (saved && saved.state === 'done' && saved.key === node.key && (!why || saved.mergeCommit || node.step.mode === 'write')) {
         node.state = 'done';
         node.result = saved.result;
         node.list = saved.list;
@@ -612,7 +613,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
         node.changedFiles = saved.changedFiles;
         reused += 1;
         if (node.group) refreshGroup(dep(node.group)!);
-        emit(node, 'reused', why ? 'kept: its work is already in the project' : undefined);
+        emit(node, 'reused', why ? (saved.mergeCommit ? 'kept: its work is already in the project' : `kept from before: ${why}, but this step may have pushed or sent something, so it is not repeated`) : undefined);
         reusedAny = true;
         continue;
       }

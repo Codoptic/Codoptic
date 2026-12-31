@@ -105,6 +105,8 @@ export function classifyVerdict(reply: string): { verdict: Verdict; reason: stri
   if (lines.some((line) => /^FAIL\b/i.test(line))) return { verdict: 'fail', reason };
   if (verdictIndex < 0) return { verdict: DENIED_PASS.test(reply) ? 'fail' : 'unclear', reason };
   if (DENIED_PASS.test(verdictLine)) return { verdict: 'fail', reason };
+  // "It does not pass." and then PASS says both, so it is asked again. Words after the verdict are its reason, and may mention failing.
+  if (/^PASS\b/i.test(verdictLine) && DENIED_PASS.test(raw.slice(0, verdictIndex).join('\n'))) return { verdict: 'unclear', reason };
   return { verdict: /^PASS\b/i.test(verdictLine) ? 'pass' : 'unclear', reason };
 }
 

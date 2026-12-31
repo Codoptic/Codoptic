@@ -54,7 +54,6 @@ describe('the verdict of a review: decided by the verdict line', () => {
     'PASS\nBefore the fix the test failed; now it does not fail.',
     'PASS; the earlier FAIL is fixed.',
     'PASS\nNot one finding is missing a line.',
-    'It does not pass.\nPASS',
   ])('reads %j as a pass', (reply) => {
     expect(classifyVerdict(reply).verdict).toBe('pass');
     expect(verdictOf(reply).pass).toBe(true);
@@ -78,7 +77,7 @@ describe('the verdict of a review: decided by the verdict line', () => {
   });
 
   // No verdict line and nothing denied: asked once more. These never pass on their own.
-  it.each(['I think it is fine.', 'Looks good to me', 'PASS but FAIL on the second file', 'PASS is not possible here, the file is missing.', ''])('reads %j as unclear, which does not pass', (reply) => {
+  it.each(['I think it is fine.', 'Looks good to me', 'It does not pass.\nPASS', 'PASS but FAIL on the second file', 'PASS is not possible here, the file is missing.', ''])('reads %j as unclear, which does not pass', (reply) => {
     expect(classifyVerdict(reply).verdict).toBe('unclear');
     expect(verdictOf(reply).pass).toBe(false);
   });

@@ -741,6 +741,28 @@ Step c.
     return { outcome, again, events };
   };
 
+  it('a finished step that may act is not repeated after the project changed, since it could have pushed or sent something', async () => {
+    const acting = workflowOf(`${HEAD}
+## a
+- mode: write
+- files: notes/
+Publish the notes.
+
+## b
+- needs: a
+Step b.
+`);
+    const first = fakeRunner((step) => (step === 'b' ? { success: false, summary: 'Failed: the tool timed out badly' } : { summary: `${step} result` }));
+    await runWorkflow({ workflow: acting, inputs: { target: 'x' }, runner: first.runner, runsDir, runId: 'wf-acting', projectRoot: runsDir, commitOf: () => 'commit-one' });
+    const stored = loadRun(runsDir, 'wf-acting')!.nodes.get('a')!;
+    saveNode(runsDir, 'wf-acting', { ...stored, state: 'done' });
+    const events: WorkflowEvent[] = [];
+    const again = fakeRunner();
+    await runWorkflow({ workflow: acting, inputs: { target: 'x' }, runner: again.runner, runsDir, resume: 'wf-acting', projectRoot: runsDir, commitOf: () => 'commit-two', onEvent: (event) => events.push(event) });
+    expect(again.steps()).not.toContain('a');
+    expect(events.find((event) => event.node === 'a' && event.state === 'reused')!.detail).toMatch(/may have pushed or sent/);
+  });
+
   it('with the project still at this run\'s own merge commit, the finished steps do not run again', async () => {
     await failedAfterMerge('wf-own-merge-only');
     const { outcome, again } = await resumeAt('wf-own-merge-only', 'merge-of-a');
