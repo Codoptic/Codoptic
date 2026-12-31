@@ -251,7 +251,7 @@ const PARTIALS = [1, 2, 3, 4];
 const PARTIAL_AMP = [1, 0.32, 0.12, 0.05];
 const PARTIAL_DECAY = [0.7, 1.1, 1.8, 2.8];
 
-/** One felt-piano pluck: four decaying partials, the upper ones dying first, cached per pitch. */
+/** One felt-piano pluck: four decaying partials, the upper ones dying first, cached per pitch. Built by recurrence, so no sample calls sin or exp. */
 function pluckWave(f: number, cache: Map<number, Float32Array>): Float32Array {
   const key = Math.round(f * 100);
   const hit = cache.get(key);
@@ -260,13 +260,29 @@ function pluckWave(f: number, cache: Map<number, Float32Array>): Float32Array {
   const out = new Float32Array(len);
   let norm = 0;
   for (const a of PARTIAL_AMP) norm += a;
+  for (let k = 0; k < PARTIALS.length; k++) {
+    // Each partial is a rotating phasor that shrinks a little each sample: the sine and the decay are both kept by recurrence.
+    const w = (2 * Math.PI * f * PARTIALS[k]!) / SAMPLE_RATE;
+    const cw = Math.cos(w);
+    const sw = Math.sin(w);
+    const decay = Math.exp(-PARTIAL_DECAY[k]! / SAMPLE_RATE);
+    const gain = PARTIAL_AMP[k]! / norm;
+    let c = 1;
+    let s = 0;
+    let env = 1;
+    for (let n = 0; n < len; n++) {
+      out[n]! += gain * env * s;
+      const nc = c * cw - s * sw;
+      s = s * cw + c * sw;
+      c = nc;
+      env *= decay;
+    }
+  }
   for (let n = 0; n < len; n++) {
     const t = n / SAMPLE_RATE;
-    let y = 0;
-    for (let k = 0; k < PARTIALS.length; k++) y += PARTIAL_AMP[k]! * Math.exp(-PARTIAL_DECAY[k]! * t) * Math.sin(2 * Math.PI * f * PARTIALS[k]! * t);
     const attack = Math.min(1, t / 0.004);
     const tail = Math.min(1, (len - n) / (0.4 * SAMPLE_RATE));
-    out[n] = (y / norm) * attack * tail;
+    out[n] = out[n]! * attack * tail;
   }
   cache.set(key, out);
   return out;
