@@ -126,16 +126,12 @@ export function filterDesigns<T extends SearchableDesign>(designs: T[], query: s
 }
 
 /** The sample design that shows what an example makes. Social has no sample yet, so its example has a stand-in. */
-const SAMPLE_FOR_KIND: Record<string, string | null> = { slide: 'deck', app: 'app', document: 'report', web: 'landing', poster: 'poster', social: null };
+/** The kinds that have a picture drawn by the server (lib/codesign/homeExamples.ts). Kept here, so the page does not load the layouts. */
+const PICTURED_KINDS = new Set(['slide', 'app', 'document', 'web', 'poster', 'social']);
 
-export function exampleSample(kind: string): string | null {
-  return SAMPLE_FOR_KIND[kind] ?? null;
-}
-
-/** The picture of an example, drawn from its sample by the server, or null when there is none. */
+/** The picture of an example, drawn by the server from its layout, or null when there is none. */
 export function examplePictureUrl(kind: string): string | null {
-  const sample = exampleSample(kind);
-  return sample ? `/api/codesign/examples/${sample}` : null;
+  return PICTURED_KINDS.has(kind) ? `/api/codesign/examples/${kind}` : null;
 }
 
 /**
