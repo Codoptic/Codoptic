@@ -1,4 +1,5 @@
 import { notFound } from '@/lib/costudio/api';
+import { onChatChange } from '@/lib/costudio/chat';
 import { jobQueue } from '@/lib/costudio/service';
 import { onProjectChange, PROJECT_ID, readProject } from '@/lib/costudio/store';
 
@@ -7,7 +8,7 @@ export const dynamic = 'force-dynamic';
 
 const HEARTBEAT_MS = 15_000;
 
-/** A stream of changes and job updates for one film, as server-sent events, so a screen shows them as they happen. */
+/** A stream of changes, chat updates and job updates for one film, as server-sent events, so a screen shows them as they happen. */
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!PROJECT_ID.test(id) || !(await readProject(id))) return notFound();
@@ -18,6 +19,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     async start(controller) {
       const write = (event: string, data: unknown) => controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
       stops.push(onProjectChange(id, (e) => write('change', e)));
+      stops.push(onChatChange(id, () => write('chat', {})));
       stops.push((await jobQueue()).onJobChange(id, (job) => write('job', job)));
       heartbeat = setInterval(() => controller.enqueue(encoder.encode(': ping\n\n')), HEARTBEAT_MS);
     },
