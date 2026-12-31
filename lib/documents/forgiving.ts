@@ -6,39 +6,77 @@
 type Loose = Record<string, unknown>;
 const isObject = (v: unknown): v is Loose => !!v && typeof v === 'object' && !Array.isArray(v);
 
-/** The closers a JSON text is missing, read from its brackets outside strings. Empty when the brackets already balance. */
-function missingClosers(text: string): string {
-  const stack: string[] = [];
-  let inString = false;
+/**
+ * JSON text with its brackets put right: a closer that skips an open bracket closes that one first, a closer with nothing to
+ * close is left out, a comma before a closer is dropped, a line break inside words is escaped, and what is still open at the
+ * end is closed. No word is changed. Undefined when the text stops inside a string, because part of it is missing.
+ */
+export function repairJson(text: string): string | undefined {
+  const open: string[] = [];
+  let out = '';
+  const dropComma = () => { out = out.replace(/,\s*$/, ''); };
   for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (inString) {
-      if (ch === '\\') i++;
-      else if (ch === '"') inString = false;
-    } else if (ch === '"') inString = true;
-    else if (ch === '{') stack.push('}');
-    else if (ch === '[') stack.push(']');
-    else if (ch === '}' || ch === ']') stack.pop();
+    const ch = text[i]!;
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      if (j >= text.length) return undefined;
+      out += text.slice(i, j + 1).replace(/\n/g, '\\n').replace(/\r/g, '').replace(/\t/g, '\\t');
+      i = j;
+    } else if (ch === '{' || ch === '[') {
+      open.push(ch === '{' ? '}' : ']');
+      out += ch;
+    } else if (ch === '}' || ch === ']') {
+      if (!open.includes(ch)) continue;
+      dropComma();
+      while (open.at(-1) !== ch) out += open.pop();
+      out += open.pop();
+    } else out += ch;
   }
-  return inString ? '' : stack.reverse().join('');
+  dropComma();
+  return out + open.reverse().join('');
 }
 
-/** A document may arrive as its JSON text, sometimes missing its last closing brackets. Anything else is returned as it was. */
+/** A document may arrive as its JSON text, sometimes with a bracket missing or one too many. Anything else is returned as it was. */
 function unwrapText(value: unknown): unknown {
   if (typeof value !== 'string') return value;
   try {
     return JSON.parse(value) as unknown;
   } catch {
-    const closers = missingClosers(value);
-    if (closers) {
-      try {
-        return JSON.parse(value + closers) as unknown;
-      } catch {
-        return value;
-      }
+    const repaired = repairJson(value);
+    if (repaired === undefined) return value;
+    try {
+      return JSON.parse(repaired) as unknown;
+    } catch {
+      return value;
     }
-    return value;
   }
+}
+
+/** Why a document sent as text could not be read, with the words around the fault, so the next try can put it right. */
+export function textFault(value: unknown): string | undefined {
+  if (typeof value !== 'string' || typeof unwrapText(value) !== 'string') return undefined;
+  if (repairJson(value) === undefined) return 'the document was sent as text and stops in the middle of a sentence. Send it as an object, not as text, and make it shorter';
+  let near = '';
+  try {
+    JSON.parse(value);
+  } catch (err) {
+    const at = Number(/position (\d+)/.exec(err instanceof Error ? err.message : '')?.[1]);
+    if (Number.isFinite(at)) near = ` near: ${value.slice(Math.max(0, at - 60), at + 30).replace(/\s+/g, ' ')}`;
+  }
+  return `the document was sent as text that is not valid JSON${near}. Send it as an object, not as text`;
+}
+
+/** Words that say what kind of paper it is, not what it is about. */
+const PAPER_WORDS = new Set(['a', 'an', 'the', 'of', 'for', 'and', 'on', 'to', 'brief', 'report', 'update', 'overview', 'document', 'project', 'community', 'proposal', 'introduction', 'about']);
+const aboutWords = (text: string): Set<string> => new Set((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => !PAPER_WORDS.has(w)));
+
+/** True when a heading only says the title again: the same words, or the same subject with another word for the paper. */
+export function echoes(heading: unknown, title: unknown): boolean {
+  if (typeof heading !== 'string' || typeof title !== 'string') return false;
+  if (heading.trim().toLowerCase() === title.trim().toLowerCase()) return true;
+  const [h, t] = [aboutWords(heading), aboutWords(title)];
+  return h.size >= 2 && h.size === t.size && [...h].every((w) => t.has(w));
 }
 
 const PARTS: [string, string][] = [['items', 'bullets'], ['rows', 'table'], ['series', 'chart'], ['categories', 'chart'], ['path', 'image'], ['label', 'stat'], ['by', 'quote'], ['text', 'text']];
@@ -88,7 +126,7 @@ export function forgivePage(page: unknown): unknown {
   let blocks = page.blocks.filter((block) => typeof block !== 'number').map(forgiveBlock);
   // The page title is already drawn as the page's heading, so a first heading with the same words is dropped.
   const first = blocks[0];
-  if (typeof page.title === 'string' && isObject(first) && first.type === 'heading' && typeof first.text === 'string' && first.text.trim().toLowerCase() === page.title.trim().toLowerCase()) {
+  if (isObject(first) && first.type === 'heading' && echoes(first.text, page.title)) {
     blocks = blocks.slice(1);
   }
   // A heading followed at once by another of its own level has nothing under it, so it is left out.
@@ -208,7 +246,7 @@ function dropTitleEcho(page: unknown, title: unknown): unknown {
   if (!isObject(page) || !Array.isArray(page.blocks) || typeof title !== 'string' || !title.trim()) return page;
   const t = title.trim().toLowerCase();
   let blocks = page.blocks as Loose[];
-  while (blocks.length && isObject(blocks[0]) && blocks[0].type === 'heading' && typeof blocks[0].text === 'string' && blocks[0].text.trim().toLowerCase().startsWith(t)) {
+  while (blocks.length && isObject(blocks[0]) && blocks[0].type === 'heading' && typeof blocks[0].text === 'string' && (blocks[0].text.trim().toLowerCase().startsWith(t) || echoes(blocks[0].text, title))) {
     blocks = blocks.slice(1);
   }
   return { ...page, blocks };
@@ -252,11 +290,13 @@ export function forgiveDocument(input: unknown, name?: string): unknown {
       return doc.kind === 'deck' && isObject(out) && Array.isArray(out.blocks) ? { ...out, blocks: out.blocks.map(oneFigure) } : out;
     };
     const pages = doc.pages.map((page, i) => (i === 0 ? dropTitleEcho(read(page), doc.title) : read(page)));
+    // A report draws its own title above page 1, so a first page titled with the same words would say it twice.
+    const firstPage = pages[0];
+    if (doc.kind === 'report' && isObject(firstPage) && echoes(firstPage.title, doc.title)) pages[0] = { ...firstPage, title: undefined };
     out.pages = settlePageBreaks(pages, doc.exactPages === true);
   }
   delete out.exactPages;
-  const same = (a: unknown, b: unknown) => typeof a === 'string' && typeof b === 'string' && a.trim().toLowerCase() === b.trim().toLowerCase();
-  if (same(out.subtitle, out.title)) delete out.subtitle;
+  if (echoes(out.subtitle, out.title)) delete out.subtitle;
   if (Array.isArray(doc.sheets)) out.sheets = doc.sheets.map((sheet, i) => forgiveSheet(sheet, i));
   // A sheet document sent with its columns and rows at the top level: they become its one sheet.
   else if (doc.kind === 'sheet' && (Array.isArray(doc.columns) || Array.isArray(doc.rows))) {

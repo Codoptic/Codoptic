@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chatTurnWithToolsStream, resolveProviderApiKey, type ProviderSession } from '@/lib/agent/providers';
 import { FREE_ROUTER_DEFAULT_BASE_URL } from '@/lib/agent/providers/freerouter';
+import { NVIDIA_NIM_DEFAULT_BASE_URL } from '@/lib/agent/providers/nvidia';
 import type { AssistantTurn, ChatMessage, ToolSpec } from '@/lib/agent/providers/types';
 import { runDocumentRequest, type DocTurn } from '../agentLoop';
 import { drawPages } from '../pagePictures';
@@ -16,6 +17,9 @@ import { drawPages } from '../pagePictures';
 const LIVE = process.env.DOCS_LIVE === '1';
 const OUT = process.env.DOCS_LIVE_OUT ?? path.join(os.tmpdir(), 'docs-live');
 const MODEL = process.env.DOCS_LIVE_MODEL ?? 'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b';
+
+/** 'nvidia' runs the same trial on NVIDIA's free models, for when FreeRouter is off. */
+const PROVIDER = process.env.DOCS_LIVE_PROVIDER === 'nvidia' ? ('nvidia' as const) : ('freerouter' as const);
 
 const REQUESTS: [string, string][] = [
   ['brief', 'Make me a one-page brief for the Ellery Street garden: 40 families are on the waiting list, the rain tank is funded, the grant closes 12 March. Word file, called Garden brief.'],
@@ -35,7 +39,7 @@ function freeRouterTurn(session: ProviderSession, log: unknown[]): DocTurn {
     }
     if (!final) throw new Error('The model sent no final reply.');
     const lastResults = messages.filter((m) => m.role === 'tool').at(-1)?.toolResults ?? [];
-    log.push({ resultsFromLastStep: lastResults.map((r) => ({ isError: r.isError, content: r.content })), reply: final.text.slice(0, 300), calls: final.toolCalls.map((c) => ({ name: c.name, input: JSON.stringify(c.input).slice(0, 1500), invalid: c.invalidArguments ?? null })) });
+    log.push({ resultsFromLastStep: lastResults.map((r) => ({ isError: r.isError, content: r.content })), reply: final.text.slice(0, 300), calls: final.toolCalls.map((c) => ({ name: c.name, input: JSON.stringify(c.input).slice(0, 20_000), invalid: c.invalidArguments ?? null })) });
     return final;
   };
 }
@@ -43,10 +47,10 @@ function freeRouterTurn(session: ProviderSession, log: unknown[]): DocTurn {
 describe.skipIf(!LIVE)('documents with a real free model', () => {
   it('makes six ordinary documents, and records time, calls and every page', async () => {
     const session: ProviderSession = {
-      id: 'freerouter',
+      id: PROVIDER,
       model: MODEL,
-      endpoint: process.env.FREE_ROUTER_BASE_URL?.trim() || FREE_ROUTER_DEFAULT_BASE_URL,
-      apiKey: resolveProviderApiKey('freerouter'),
+      endpoint: PROVIDER === 'nvidia' ? NVIDIA_NIM_DEFAULT_BASE_URL : process.env.FREE_ROUTER_BASE_URL?.trim() || FREE_ROUTER_DEFAULT_BASE_URL,
+      apiKey: resolveProviderApiKey(PROVIDER),
     };
     const results: Record<string, unknown>[] = [];
     for (const [name, request] of REQUESTS) {
