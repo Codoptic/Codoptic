@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { forgiveDocument, echoes, BARE_FORMULA } from '../forgiving';
+import { forgiveDocument, echoes, BARE_FORMULA, columnLetter } from '../forgiving';
 import { letterRedirect } from '../letterRedirect';
 import { checkDocument } from '../check';
 
@@ -114,5 +114,32 @@ describe('check reports a total that is missing', () => {
   it('is not blocking for a sheet with a total row', () => {
     const doc = forgiveDocument({ kind: 'sheet', title: 'Budget', sheets: [{ name: 'Budget', columns: budgetCols, rows: [['Seed', 1, 1500, 'B2*C2']] }] }) as never;
     expect(checkDocument(doc).ok).toBe(true);
+  });
+});
+
+describe('number headers and sums (second pass)', () => {
+  it('leaves "Unit number" and "Phone number" text columns as words', () => {
+    const r = sheet([{ header: 'Item', type: 'text' }, { header: 'Unit number', type: 'text' }, { header: 'Phone number', type: 'text' }], [['x', 'B2-4', 'A1+A2']]).sheets[0]!.rows;
+    expect(r[0]).toEqual(['x', 'B2-4', 'A1+A2']);
+  });
+  it('does not sum unit prices, quantities or rates', () => {
+    const cols = [{ header: 'Item', type: 'text' }, { header: 'Quantity', type: 'number' }, { header: 'Unit price', type: 'money' }, { header: 'Total', type: 'money' }];
+    const rows = sheet(cols, [['Seed', 2, 5, 10], ['Tank', 1, 2400, 2400]]).sheets[0]!.rows;
+    expect(rows.length).toBe(3);
+    expect(rows[2]).toEqual(['Total', '', '', { formula: 'SUM(D2:D3)' }]);
+  });
+  it('adds no total when the last row is a grand total or a SUM formula is already there', () => {
+    expect(sheet(budgetCols, [['A', 1, 2, 'B2*C2'], ['B', 1, 2, 'B3*C3'], ['Grand total', '', '', 4]]).sheets[0]!.rows.length).toBe(3);
+    expect(sheet(budgetCols, [['A', 1, 2, 'B2*C2'], ['B', 1, 2, '=SUM(D2:D3)']]).sheets[0]!.rows.length).toBe(2);
+  });
+  it('writes column letters past Z correctly', () => {
+    expect(columnLetter(0)).toBe('A');
+    expect(columnLetter(25)).toBe('Z');
+    expect(columnLetter(26)).toBe('AA');
+    expect(columnLetter(27)).toBe('AB');
+  });
+  it('counts total rows from the header row even when the sheet has a title', () => {
+    const doc = forgiveDocument({ kind: 'sheet', title: 'Garden budget', sheets: [{ name: 'Budget', title: 'Budget for 2027', columns: budgetCols, rows: [['A', 1, 2, 'B2*C2'], ['B', 1, 3, 'B3*C3']] }] }) as { sheets: { rows: unknown[][] }[] };
+    expect(doc.sheets[0]!.rows[2]).toEqual(['Total', '', '', { formula: 'SUM(D2:D3)' }]);
   });
 });

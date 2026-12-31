@@ -180,23 +180,40 @@ function inferFormat(header: string, values: unknown[]): string | undefined {
 
 /** Cell arithmetic sent without its equals sign, such as B2*C2 or (A2+A3)/2. Only a cell reference and an operator count. */
 export const BARE_FORMULA = /^\(?\$?[A-Z]{1,2}\$?\d+\)?(?:\s*[-+*/]\s*\(?\$?[A-Z]{1,2}\$?\d+\)?|\s*[-+*/]\s*\d+(?:\.\d+)?)*$/;
-const MONEY_COLUMN = /money|number|total|amount|cost|price|qty|quantity|budget|spend|fee|revenue|\$|£|€|%/i;
+/** Words that make a column an amount. The word "number" alone does not: a unit number or phone number is not arithmetic. */
+const AMOUNT_WORDS = /money|currency|total|amount|cost|budget|spend|fee|revenue|\$|£|€/i;
+/** Columns whose figures are rates or counts, never summed into a total. */
+const UNIT_WORDS = /unit|each|per|price|rate|%|percent|qty|quantity|hours|number/i;
+const NUMERIC_TYPES = /^(money|currency|number|percent)$/i;
+
+/** A column letter from its index: 0 is A, 25 is Z, 26 is AA. */
+export const columnLetter = (index: number): string => {
+  let n = index + 1;
+  let out = '';
+  while (n > 0) {
+    const r = (n - 1) % 26;
+    out = String.fromCharCode(65 + r) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+};
 
 /** A column number from its letters: A is 0, Z is 25, AA is 26. */
 const columnIndex = (letters: string): number => [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
 
 /**
- * Cell arithmetic written without its equals sign becomes a formula when the column is a money or number column, or when every
- * cell it refers to in the row holds a number. A text column is never changed, so "A4-A5" stays words there.
+ * Cell arithmetic written without its equals sign becomes a formula when the column is typed as an amount or number, when its
+ * header names an amount, or when every cell it refers to in the row holds a number. A text column is never changed.
  */
-function bareFormula(cell: unknown, kind: string, row: unknown[]): unknown {
-  if (typeof cell !== 'string' || CODE_COLUMN.test(kind)) return undefined;
+function bareFormula(cell: unknown, header: string, typed: string, row: unknown[]): unknown {
+  if (typeof cell !== 'string' || CODE_COLUMN.test(header)) return undefined;
   const text = cell.trim().toUpperCase();
   if (!BARE_FORMULA.test(text) || !/[-+*/]/.test(text)) return undefined;
   const refs = [...text.matchAll(/([A-Z]{1,2})\$?\d+/g)].map((m) => columnIndex(m[1]!));
   if (refs.length === 0) return undefined;
-  const numeric = refs.every((i) => typeof row[i] === 'number');
-  return MONEY_COLUMN.test(kind) || numeric ? { formula: text.replace(/\$/g, '') } : undefined;
+  const numeric = refs.every((i) => typeof row[i] === 'number' || (isObject(row[i]) && typeof (row[i] as Loose).formula === 'string'));
+  const amount = NUMERIC_TYPES.test(typed.trim()) || AMOUNT_WORDS.test(header);
+  return amount || numeric ? { formula: text.replace(/\$/g, '') } : undefined;
 }
 
 /** Whether a sheet's totals are asked for: a column named total (or marked so), or the title says total. */
@@ -204,19 +221,25 @@ function wantsTotal(columns: Loose[], title: string): boolean {
   return columns.some((c) => c.total === true || /total/i.test(String(c.header ?? ''))) || /total/i.test(title);
 }
 
+const SUM_TEXT = /SUM\(/i;
+const TOTAL_LABEL = /^(grand\s+total|total|sum|subtotal|overall)\b/i;
+
 /**
- * A sheet that asks for a total but has no row that sums it gets a Total row, with =SUM over the rows of each total column
- * (or each money column when no column is named total). A sheet with a Total row already is left alone.
+ * A sheet that asks for a total but has no row that sums it gets a Total row, with =SUM over the data rows of each amount column.
+ * Unit prices, rates, counts and percentages are never summed. A sheet that already has a total row, or any SUM formula, is left alone.
  */
 function addTotalRow(columns: Loose[], rows: unknown[][], title: string): unknown[][] {
   if (rows.length < 2 || !wantsTotal(columns, title)) return rows;
-  if (rows.some((r) => typeof r[0] === 'string' && /^total\b/i.test(r[0].trim()))) return rows;
+  const hasTotal = rows.some((r) => typeof r[0] === 'string' && TOTAL_LABEL.test(r[0].trim()));
+  const hasSum = rows.some((r) => r.some((c) => (typeof c === 'string' && SUM_TEXT.test(c)) || (isObject(c) && typeof c.formula === 'string' && SUM_TEXT.test(c.formula))));
+  if (hasTotal || hasSum) return rows;
   const counted = (i: number) => rows.filter((r) => typeof r[i] === 'number' || isObject(r[i])).length;
-  const named = columns.map((c, i) => i).filter((i) => /total/i.test(String(columns[i]?.header ?? '')) && counted(i) >= 2);
-  const money = columns.map((c, i) => i).filter((i) => (columns[i]?.format === 'currency' || MONEY_COLUMN.test(String(columns[i]?.header ?? ''))) && counted(i) >= 2);
+  const isAmount = (c: Loose) => !UNIT_WORDS.test(String(c.header ?? '')) && (c.format === 'currency' || AMOUNT_WORDS.test(String(c.header ?? '')) || AMOUNT_WORDS.test(String(c.type ?? '')));
+  const named = columns.map((_, i) => i).filter((i) => /total/i.test(String(columns[i]?.header ?? '')) && !UNIT_WORDS.test(String(columns[i]?.header ?? '')) && counted(i) >= 2);
+  const money = columns.map((_, i) => i).filter((i) => i > 0 && isAmount(columns[i]!) && counted(i) >= 2);
   const targets = named.length ? named : money;
   if (targets.length === 0) return rows;
-  const total: unknown[] = columns.map((_, i) => (i === 0 ? 'Total' : targets.includes(i) ? { formula: `SUM(${String.fromCharCode(65 + i)}2:${String.fromCharCode(65 + i)}${rows.length + 1})` } : ''));
+  const total: unknown[] = columns.map((_, i) => (i === 0 ? 'Total' : targets.includes(i) ? { formula: `SUM(${columnLetter(i)}2:${columnLetter(i)}${rows.length + 1})` } : ''));
   return [...rows, total];
 }
 
@@ -228,8 +251,8 @@ function forgiveSheet(sheet: unknown, index = 0, title = ''): unknown {
     const sent = Array.isArray(sheet.rows) ? (sheet.rows as unknown[]) : [];
     const headers = sheet.columns.map((c) => (typeof c === 'string' ? c : String((isObject(c) && c.header) || '')));
     // A column's kind is its header with its type and format, so a money column is known by either.
-    const kinds = sheet.columns.map((c, i) => (isObject(c) ? `${headers[i]} ${String(c.type ?? '')} ${String(c.format ?? '')}` : String(c)));
-    const rows = sent.map((row) => (Array.isArray(row) ? row.map((cell, i) => bareFormula(cell, kinds[i] ?? '', row) ?? forgiveCell(cell, headers[i])) : row));
+    const typed = sheet.columns.map((c) => (isObject(c) ? `${String(c.type ?? '')}${String(c.format ?? '')}` : ''));
+    const rows = sent.map((row) => (Array.isArray(row) ? row.map((cell, i) => bareFormula(cell, headers[i] ?? '', typed[i] ?? '', row) ?? forgiveCell(cell, headers[i])) : row));
     out.rows = rows;
     out.columns = sheet.columns.map((c, i) => {
       const col: Loose = typeof c === 'string' ? { header: c } : { ...(c as Loose) };
