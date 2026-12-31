@@ -1,5 +1,6 @@
 // @vitest-environment node
 /** The clip job end to end on the real film store, with a fake child program: the queue's rules, the take it adds, Stop, failure and a stale revision. */
+import { availableGb, MEMORY_LOW } from '../freeMemory';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -104,6 +105,8 @@ function clipEnv(overrides: Partial<ClipEnv> & { spawn?: ClipSpawn; seen?: Seen 
     stopPictures: async () => {
       seen.order.push('stopPictures');
     },
+    // Fixed, so the words do not depend on the machine the tests run on.
+    memoryGb: async () => 64,
     program: async () => ({ modelDir: path.join(root, 'model'), tokenizerDir: path.join(root, 'words'), python: '/venv/bin/python', script: '/runner/clipRunner.py', spawn: overrides.spawn ?? fakeChild(seen, { lines: [] }) }),
     ...overrides,
   };
@@ -282,5 +285,39 @@ describe('making a clip', () => {
     const job = await finished(q, await q.enqueue('clip', project.id, { shot: shotId, by: 'person' }));
     expect(job.state).toBe('done');
     expect((await readProject(project.id))!.shots[0]!.clip).not.toBeNull();
+  });
+});
+
+describe('a Mac that is short of memory', () => {
+  const vmStat = (free: number, inactive: number) => `Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:  ${free}.\nPages active:  900000.\nPages inactive:  ${inactive}.\nPages speculative:  0.\nPages purgeable:  0.\n`;
+
+  it('reads the memory that could be given to a clip', () => {
+    expect(availableGb(vmStat(655360, 655360))).toBeCloseTo(20, 5);
+    expect(availableGb('nothing useful')).toBeNull();
+  });
+
+  it('says why the clip is slow and what helps, on every step, and still makes it', async () => {
+    const { project, shotId } = await filmWithStill();
+    const heard: string[] = [];
+    const env = clipEnv({ memoryGb: async () => 9, spawn: fakeChild({ command: '', args: [], kills: [], order: [] }, { lines: ['PROGRESS 0.400 Making the clip, step 1 of 3.'], hold: true }) });
+    const stop = new AbortController();
+    const running = makeClip(env)({ id: 'j1', kind: 'clip', project: project.id, shot: shotId, by: 'person' } as never, { signal: stop.signal, says: async (line: string) => void heard.push(line) } as never);
+    await waitFor(() => heard.length >= 2);
+    stop.abort();
+    await running;
+    expect(heard).toEqual([`Making the clip. ${MEMORY_LOW}`, `Making the clip, step 1 of 3. ${MEMORY_LOW}`]);
+  });
+
+  it('says nothing about memory when there is enough, or when it cannot be read', async () => {
+    for (const memoryGb of [async () => 40, async () => null]) {
+      const { project, shotId } = await filmWithStill();
+      const heard: string[] = [];
+      const stop = new AbortController();
+      const running = makeClip(clipEnv({ memoryGb, spawn: fakeChild({ command: '', args: [], kills: [], order: [] }, { lines: [], hold: true }) }))({ id: 'j2', kind: 'clip', project: project.id, shot: shotId, by: 'person' } as never, { signal: stop.signal, says: async (line: string) => void heard.push(line) } as never);
+      await waitFor(() => heard.length >= 1);
+      stop.abort();
+      await running;
+      expect(heard).toEqual(['Making the clip.']);
+    }
   });
 });

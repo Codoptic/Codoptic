@@ -12,6 +12,7 @@ import type { RunOutcome, Runner } from '../jobs';
 import { seedFor } from '../prompt';
 import type { Project, Shot, Take } from '../types';
 import { runClipChild, type ClipSpawn } from './clipChild';
+import { availableMemoryGb, CLIP_WANTS_GB, MEMORY_LOW } from './freeMemory';
 import { withHeavyLock } from './heavy';
 import { CLIP_FPS, clipRequestFor } from './request';
 import { CLIP_MODEL } from './plan';
@@ -36,6 +37,8 @@ export interface ClipEnv {
   program(): Promise<ClipProgram | null>;
   /** Stops the local picture program, so the clip has the memory. */
   stopPictures(): Promise<void>;
+  /** The memory available now, in GB, or null when unknown. Read after the picture program has stopped. */
+  memoryGb?(): Promise<number | null>;
 }
 
 /** The words a take keeps: the shot's own picture and action, so a later change of the shot shows the take is older. */
@@ -64,7 +67,9 @@ export function makeClip(env: ClipEnv): Runner {
     const made = await withHeavyLock(async (): Promise<RunOutcome> => {
       if (ctx.signal.aborted) return { ok: false, says: 'Stopped.' };
       await env.stopPictures();
-      await ctx.says('Making the clip.', 0.02);
+      const memory = await (env.memoryGb ?? availableMemoryGb)().catch(() => null);
+      const slow = memory !== null && memory < CLIP_WANTS_GB ? ` ${MEMORY_LOW}` : '';
+      await ctx.says(`Making the clip.${slow}`, 0.02);
       const out = path.join(env.workDirOf(project.id), `clip-${job.id}.mp4`);
       await fs.mkdir(path.dirname(out), { recursive: true });
       // The same seed for the same shot, moved on by each take, as a still does.
@@ -72,7 +77,7 @@ export function makeClip(env: ClipEnv): Runner {
       const run = await runClipChild(
         { modelDir: program.modelDir, tokenizerDir: program.tokenizerDir, picture: picture.path, prompt: request.prompt, out, width: request.width, height: request.height, frames: request.frames, seed },
         { python: program.python, script: program.script, spawn: program.spawn },
-        { signal: ctx.signal, says: (line, progress) => void ctx.says(line, progress) },
+        { signal: ctx.signal, says: (line, progress) => void ctx.says(`${line}${slow}`, progress) },
       );
       if (!run.ok) return run.stopped ? { ok: false, says: 'Stopped.' } : { ok: false, says: run.says };
       let bytes: Uint8Array;
