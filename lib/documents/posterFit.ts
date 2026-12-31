@@ -41,7 +41,8 @@ function variants(theme: Theme, scale: number): { name: string; opts: PosterOpti
   const out: { name: string; opts: PosterOptions }[] = [];
   for (const gap of [1, 0.6]) for (const text of steps.slice(0, 1)) out.push({ name: `gap ${gap}`, opts: { gap, text } });
   for (const text of steps.slice(1)) out.push({ name: `text ${text.toFixed(2)}`, opts: { gap: 0.6, text } });
-  for (const text of steps) out.push({ name: `two columns, text ${text.toFixed(2)}`, opts: { gap: 0.6, text, columns: 2 } });
+  // Two columns, with the title smaller in each step: a tight page gives up title height before it gives up a line.
+  for (const title of [1, 0.8, 0.65]) for (const text of steps) out.push({ name: title === 1 ? `two columns, text ${text.toFixed(2)}` : `two columns, title ${title}, text ${text.toFixed(2)}`, opts: { gap: 0.6, text, columns: 2, title } });
   return out;
 }
 

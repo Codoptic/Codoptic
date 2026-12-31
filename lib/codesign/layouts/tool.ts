@@ -39,6 +39,7 @@ const SHORT: Record<string, string> = {
   'poster-blocks': 'colour blocks, title, date',
   'poster-drawing': 'drawn motif, title, lead',
   'poster-agenda': 'header, numbered rows',
+  'poster-details': 'title, date, rows, foot',
   'poster-picture': 'picture, title band',
   'poster-notice': 'one message, one action',
   'social-announce': 'news and action',

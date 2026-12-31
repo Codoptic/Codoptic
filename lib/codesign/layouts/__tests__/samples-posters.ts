@@ -42,6 +42,13 @@ const TEXTS: Record<string, Texts> = {
     lead: ['Music, food and boats along the wharf, free to enter.', 'Music and food, free.'],
     foot: ['Harbour wharf, 19 to 21 September'],
   },
+  'poster-details': {
+    kicker: ['Community open day'],
+    title: ['Ellery Street Garden Open Day', 'Garden open day'],
+    when: ['Saturday 14 February 2027, 9am', 'Saturday, 9am'],
+    lead: ['Join us for a morning in the garden: tours, a seed swap and morning tea.', 'Tours and a seed swap.'],
+    foot: ['Ellery Street Community Garden, 12 Ellery Street. Email garden@example.org', 'Ellery Street, free to enter'],
+  },
   'poster-agenda': {
     kicker: ['Saturday 19 September'],
     title: ['Lantern Fair programme', 'Community evening'],
@@ -99,6 +106,7 @@ const TEXTS: Record<string, Texts> = {
 
 const LISTS: Record<string, Lists> = {
   'poster-agenda': { items: ['6pm Welcome and music', '6:30pm Food stalls', '7pm Lantern walk', '7:30pm Storytelling', '8:30pm Close'] },
+  'poster-details': { details: ['Plot size: 3 m x 3 m', 'Cost per season: $40', 'Includes: water and tools', 'Bring: ID and payment', 'Garden tours every hour', 'Kids planting corner', 'Morning tea provided', 'Plot sign-up on site'] },
 };
 
 const FIGURES: Record<string, Figures> = {

@@ -8,6 +8,7 @@
  */
 import type { Block, Page, PosterFormat, SlideLayout } from './model';
 import type { Theme } from './themes';
+import { whenWhere } from './whenWhere';
 
 export const SLIDE_W = 13.333;
 export const SLIDE_H = 7.5;
@@ -377,6 +378,16 @@ export interface PosterOptions {
   gap?: number;
   text?: number;
   columns?: 1 | 2;
+  /** The title's size as a share of the largest size it may take. Tight variants use less. */
+  title?: number;
+}
+
+/** Height in inches of a table at its wrapped rows: each row is as tall as its tallest cell in that cell's column, plus the cell margin. */
+export function tableHeight(block: Extract<Block, { type: 'table' }>, widthIn: number, sizePt: number): number {
+  const margin = 0.2;
+  const colW = widthIn / Math.max(1, block.header.length) - margin;
+  const rows = [block.header, ...block.rows.map((r) => r.map(String))];
+  return rows.reduce((n, row) => n + Math.max(0, ...row.map((cell) => textHeight(cell, colW, sizePt))) + margin, 0);
 }
 
 /** Boxes for a poster: a title that fills about a third of the height, one picture slot, the text, and a date and place band. */
@@ -391,7 +402,7 @@ export function posterBoxes(page: Page, theme: Theme, format: PosterFormat, opts
   const bandY = h - bandH;
   const boxes: Box[] = [];
   const titleText = page.title ?? '';
-  // The largest size at which the title's wrapped lines take no more than a third of the poster.
+  // The largest size at which the title's wrapped lines take no more than a third of the poster, scaled down by the variant.
   let titleSize = Math.round(theme.scale.display * scale * 0.9);
   for (let s = 200; s >= 40; s -= 4) {
     if (textHeight(titleText, W, s) <= h / 3) {
@@ -399,22 +410,37 @@ export function posterBoxes(page: Page, theme: Theme, format: PosterFormat, opts
       break;
     }
   }
+  titleSize = Math.round(titleSize * (opts.title ?? 1));
   const titleH = Math.max(1.5, textHeight(titleText, W, titleSize) + 0.2);
   boxes.push({ role: 'title', x: m, y: m, w: W, h: titleH, size: titleSize, text: titleText, tone: 'ink', bold: true });
   let y = m + titleH + 0.3 * gap;
   const all: [Block, number][] = page.blocks.map((b, i) => [b, i]);
+  // The date and time are set large in the accent colour, straight under the title, so they read from across the room.
+  const when = whenWhere(page).when;
+  const whenBlocks = all.filter(([b]) => isWhenText(b, when));
+  for (const [block, index] of whenBlocks) {
+    const text = block.type === 'text' ? block.text : '';
+    // At least twice the body size, and 40% of the title, so it reads from across a room whatever the title's size.
+    let size = Math.round(Math.max(titleSize * 0.4, (theme.scale.body + 2) * scale * textK * 2));
+    while (size > 20 && textHeight(text, W, size) > h * 0.12) size -= 2;
+    const bh = textHeight(text, W, size) + 0.2;
+    boxes.push({ role: 'title', block: index, x: m, y, w: W, h: bh, size, text, tone: 'accent', bold: true });
+    y += bh + 0.2 * gap;
+  }
   const pictures = all.filter(([b]) => b.type === 'image');
   if (pictures.length) {
     const slotH = Math.max(2, (bandY - y - 2.2) * 0.6);
     pictures.slice(0, 1).forEach(([block, index]) => boxes.push({ role: 'image', block: index, x: m, y, w: W, h: slotH, size: 0, text: block.type === 'image' ? block.alt : '' }));
     y += slotH + 0.3 * gap;
   }
-  const body = all.filter(([b]) => b.type !== 'image');
+  // A heading that repeats the title is already on the board, so it is not drawn twice.
+  const body = all.filter(([b]) => b.type !== 'image' && !isWhenText(b, when) && !(b.type === 'heading' && b.text.trim().toLowerCase() === (page.title ?? '').trim().toLowerCase()));
   const colW = columns === 2 ? (W - 0.4) / 2 : W;
   const sized = body.map(([block, index]) => {
     const size = Math.round((block.type === 'bullets' ? theme.scale.body + 6 : theme.scale.body + 2) * scale * textK);
     const text = block.type === 'bullets' ? block.items.join('\n') : block.type === 'text' || block.type === 'quote' ? block.text : block.type === 'heading' ? block.text : blockText(block);
-    const bh = textHeight(text, colW, size) + 0.2;
+    // A table is as tall as its wrapped rows, and a clear gap follows it, so the words after it never touch its last row.
+    const bh = block.type === 'table' ? tableHeight(block, colW, size) + 0.3 : textHeight(text, colW, size) + 0.2;
     return { block, index, size, text, bh };
   });
   const place = (items: typeof sized, x: number, top: number) => {
@@ -427,15 +453,19 @@ export function posterBoxes(page: Page, theme: Theme, format: PosterFormat, opts
   };
   if (columns === 1) place(sized, m, y);
   else {
-    // Two columns: the blocks fill the left column to about half the height, then the right column takes the rest.
-    const total = sized.reduce((n, b) => n + b.bh + 0.2 * gap, 0);
-    let run = 0;
+    // Two columns: the split leaves the taller column as short as it can. A heading never ends the left column: it moves across with the block it names.
+    const heights = sized.map((b) => b.bh + 0.2 * gap);
+    const total = heights.reduce((n, v) => n + v, 0);
     let split = sized.length;
-    for (let i = 0; i < sized.length; i++) {
-      run += sized[i]!.bh + 0.2 * gap;
-      if (run >= total / 2) {
-        split = i + 1;
-        break;
+    let best = Infinity;
+    let left = 0;
+    for (let k = 1; k < sized.length; k++) {
+      left += heights[k - 1]!;
+      if (sized[k - 1]!.block.type === 'heading') continue;
+      const taller = Math.max(left, total - left);
+      if (taller < best) {
+        best = taller;
+        split = k;
       }
     }
     place(sized.slice(0, split), m, y);
@@ -449,6 +479,11 @@ export function posterBoxes(page: Page, theme: Theme, format: PosterFormat, opts
     if (format.place) boxes.push({ role: 'kicker', x: m + W * 0.5, y: bandY + 0.25, w: W * 0.5, h: bandTextH, size: bandSize, text: format.place, tone: 'onAccent', align: 'right' });
   }
   return { w, h, boxes };
+}
+
+/** A short text block that is a date or time, to be set large under the title. */
+function isWhenText(block: Block, when: string[]): boolean {
+  return block.type === 'text' && block.text.length <= 80 && when.some((w) => block.text.includes(w));
 }
 
 /** Finds boxes that spill past the page, or text that needs more height than its box has. */

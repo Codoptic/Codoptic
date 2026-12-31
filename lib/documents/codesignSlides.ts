@@ -13,7 +13,9 @@ import { findLayout } from '../codesign/layouts/catalogue';
 import { closeBrowser, openBrowser } from '../codesign/look/draw';
 import type { Board, Design, Token } from '../codesign/types';
 import type { PictureInfo } from './image';
-import { whenWhere } from './whenWhere';
+import { whenWhere, type WhenWhere } from './whenWhere';
+import { fitPoster, FLYER_PAPER } from './posterFit';
+import { themeFor } from './themes';
 
 interface Plan { layout: string; content: Content }
 
@@ -368,6 +370,8 @@ export function posterPlans(doc: DocumentModel, page: Page): Plan[] {
   const plans: Plan[] = [];
   // A programme of three to five short items first, then the type alone, then one notice for a flyer with a single figure.
   if (list && list.items.length >= 3 && list.items.length <= 5) plans.push({ layout: 'poster-agenda', content: given({ kicker, title: doc.title, when, items: list.items, foot: footer }) as Content });
+  const details = flyerDetails(ww);
+  plans.push({ layout: 'poster-details', content: given({ kicker, title: doc.title, when: details.when, lead: details.lead, details: details.rows, foot: details.foot }) as Content });
   const [one, two, rest] = titleLines(doc.title);
   const beneath = [rest, list?.items.join(' \u00B7 ') ?? ''].filter(Boolean).join(' \u00B7 ');
   plans.push({ layout: 'poster-type', content: given({ kicker, first: one, second: two, when, third: beneath, foot: footer }) as Content });
@@ -375,10 +379,35 @@ export function posterPlans(doc: DocumentModel, page: Page): Plan[] {
   return plans;
 }
 
-/** The pieces of a flyer that must be on its board: the date and time, the place, and every price, contact and call to act. */
-function essentialsOf(page: Page): string[] {
-  const ww = whenWhere(page);
-  return [...ww.when, ...ww.where, ...ww.take];
+/** Longest detail row and longest foot band, in characters, for poster-details (its slot limits). Longer pieces of words are its lead. */
+const DETAIL_ROW_MAX = 40;
+const FOOT_MAX = 120;
+
+/** Joins the pieces of a line: a sentence ends with a space, and short pieces (a date, a time) are set apart by a middle dot. */
+function joinPieces(pieces: string[]): string {
+  return pieces.reduce((out, piece, i) => (i === 0 ? piece : `${out}${/[.!?]$/.test(pieces[i - 1]!) ? ' ' : ' \u00B7 '}${piece}`), '');
+}
+
+/**
+ * The parts of a flyer's details layout. The date and time under the title are the short ones; a longer date sentence is the lead.
+ * The foot band takes the place first, then prices, contacts and calls to act while they fit. Other short pieces are detail rows;
+ * longer ones are the lead. Nothing is dropped here: a piece that fits nowhere is left for the fill check to refuse.
+ */
+function flyerDetails(ww: WhenWhere): { when: string; lead: string; rows: string[]; foot: string } {
+  const when = ww.when.filter((p) => p.length <= 60);
+  const lead = [...ww.lead, ...ww.when.filter((p) => p.length > 60)];
+  const rows = [...ww.details];
+  const foot: string[] = [];
+  let footLength = 0;
+  for (const piece of [...ww.where, ...ww.take]) {
+    const next = foot.length ? footLength + 3 + piece.length : piece.length;
+    if (next <= FOOT_MAX) {
+      foot.push(piece);
+      footLength = next;
+    } else if (piece.length > DETAIL_ROW_MAX) lead.push(piece);
+    else rows.push(piece);
+  }
+  return { when: joinPieces(when), lead: lead.join(' '), rows, foot: foot.join(' \u00B7 ') };
 }
 
 /** The theme a flyer or deck is drawn in: the one Codesign chooses for its kind, mood and length. */
@@ -395,7 +424,7 @@ export function posterDrawnByCodesign(doc: DocumentModel): boolean {
   const pages = foldNotePages(doc.pages ?? []);
   if (pages.length === 0) return false;
   const theme = themeOf(doc, pages);
-  return pages.every((page) => 'ok' in fillFirst(posterPlans(doc, page), theme, 'poster', page, [doc.title], 0, essentialsOf(page)));
+  return pages.every((page) => 'ok' in fillFirst(posterPlans(doc, page), theme, 'poster', page, [doc.title], 0, flyerRule(doc, page)));
 }
 
 /** A page whose only content is speaker notes: no words, figures or pictures, just notes. */
@@ -451,17 +480,32 @@ function tightenFor(layoutId: string, attempt: number): Record<string, number> {
   return steps;
 }
 
-/** True when every essential piece (a date, time, place, price, contact or call to act) is on the board, whole or in its parts. */
+/**
+ * The rule for a flyer: a candidate that drops a line is used only when no candidate keeps every line AND the plain writer cannot fit
+ * every line either. Otherwise the flyer is left to the plain writer, which keeps every line.
+ */
+interface FlyerRule {
+  /** The date and time, the place, and every price, contact and call to act: a candidate without one of them is never used. */
+  essentials: string[];
+  plainFits: () => boolean;
+}
+
+/** True when every essential piece is on the board, whole or in its parts. */
 function essentialsCarried(content: unknown, essentials: string[]): boolean {
   const carried = carriedText(content).replace(/\s+/g, ' ').toLowerCase();
   return essentials.every((piece) => carried.includes(piece.replace(/\s+/g, ' ').toLowerCase()));
 }
 
+function flyerRule(doc: DocumentModel, page: Page): FlyerRule {
+  const ww = whenWhere(page);
+  return { essentials: [...ww.when, ...ww.where, ...ww.take], plainFits: () => fitPoster(page, themeFor(doc.theme), FLYER_PAPER).fits };
+}
+
 /**
- * Fills the first candidate that fits. With `essentials` (a flyer) a candidate is used only when it carries every essential piece;
- * the other lines may be left out, and are named in the speaker notes. Without it a candidate that keeps every line is preferred.
+ * Fills the first candidate that fits and keeps every line the page gives. A candidate that fits but leaves a line out is used
+ * only when no candidate keeps them all, and for a flyer only when the plain writer cannot fit them either. Returns the reasons when none fits.
  */
-function fillFirst(plans: Plan[], theme: string, size: SizeKey, page: Page, extra: string[], attempt = 0, essentials?: string[]): { ok: FillOk; content: Content } | { errors: string[] } {
+function fillFirst(plans: Plan[], theme: string, size: SizeKey, page: Page, extra: string[], attempt = 0, flyer?: FlyerRule): { ok: FillOk; content: Content } | { errors: string[] } {
   const errors: string[] = [];
   let fallback: { ok: FillOk; content: Content } | undefined;
   for (const [index, plan] of plans.entries()) {
@@ -472,15 +516,12 @@ function fillFirst(plans: Plan[], theme: string, size: SizeKey, page: Page, extr
       errors.push(`${plan.layout}: ${res.errors.join(' ')}`);
       continue;
     }
-    if (essentials) {
-      if (essentialsCarried(plan.content, essentials)) return { ok: res, content: plan.content };
-      continue;
-    }
     if (leftOutLines(page, plan.content, extra).length === 0) return { ok: res, content: plan.content };
-    fallback ??= { ok: res, content: plan.content };
+    if (!flyer || essentialsCarried(plan.content, flyer.essentials)) fallback ??= { ok: res, content: plan.content };
   }
-  if (essentials) return { errors: [...errors, 'no layout carries the date, time, place, price, contact or call to act'] };
-  return fallback ?? { errors };
+  if (!flyer) return fallback ?? { errors };
+  if (fallback && !flyer.plainFits()) return fallback;
+  return { errors: [...errors, 'no layout carries the date, time, place, price, contact or call to act and every other line, so the plain writer draws it'] };
 }
 
 /** A picture the document holds, as a design asset id and its data address, for the export. */
@@ -544,7 +585,7 @@ async function drawDeck(doc: DocumentModel, pictures: Map<string, PictureInfo>, 
     const picture = page.blocks.map((b) => (b.type === 'image' ? ids.get(b.path) : undefined)).find(Boolean);
     const plans = avoidRepeat(poster ? posterPlans(doc, page) : slidePlans(page, continued ? i + 1 : i, doc.title, picture, currency), previousLayout);
     // A flyer's title is its document title: it must be carried too, so a layout that drops it is not chosen.
-    const filled = fillFirst(plans, theme, size, page, poster ? [doc.title] : [], attempt, poster ? essentialsOf(page) : undefined);
+    const filled = fillFirst(plans, theme, size, page, poster ? [doc.title] : [], attempt, poster ? flyerRule(doc, page) : undefined);
     if (!('ok' in filled)) return { ok: false, errors: [`page ${i + 1} would not fit any layout. ${filled.errors.join(' ')}`] };
     const res = filled.ok;
     const content = filled.content;
