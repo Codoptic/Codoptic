@@ -1,5 +1,5 @@
 /**
- * Figures in a document that the run was never given: money, percentages, counts, years, clock times and dates. The figure
+ * Figures in a document that the run was never given: money, percentages, counts, years, clock times, dates and street addresses. The figure
  * reading is the one the boards use (codesign/agent/invented.ts: factsIn), so a figure is read the same way here. A figure is
  * not a finding when the given words hold it in any writing ("$10,000", "10000", "ten thousand"), when it is a sum, difference,
  * product, or simple percentage of given figures, or when a table's own given cells add up to it. Phone numbers, postcodes,
@@ -85,6 +85,8 @@ interface Given {
   dates: Set<string>;
   times: Set<string>;
   hours: Set<number>;
+  /** Every word given, in plain small letters, for a street address. */
+  words: string;
 }
 
 /**
@@ -100,8 +102,11 @@ function addToday(g: Given, now: Date): void {
   g.any.add(now.getFullYear());
 }
 
+/** Small letters and single spaces, with the common short street words written out: "12 Ellery St." is "12 ellery street". */
+const plainWords = (text: string) => ` ${text.toLowerCase().replace(/\bst\b\.?/g, 'street').replace(/\brd\b\.?/g, 'road').replace(/\bave\b\.?/g, 'avenue').replace(/[^a-z0-9]+/g, ' ').trim()} `;
+
 function givenOf(text: string, now: Date): Given {
-  const g: Given = { any: new Set(), pct: new Set(), derived: new Set(), pctDerived: new Set(), dates: new Set(), times: new Set(), hours: new Set() };
+  const g: Given = { any: new Set(), pct: new Set(), derived: new Set(), pctDerived: new Set(), dates: new Set(), times: new Set(), hours: new Set(), words: plainWords(text) };
   const clean = datesApart(text.replace(PHONE, ' ').replace(POSTCODE, ' '));
   const facts = factsIn(clean, { plain: true });
   const strongValues = new Set<number>();
@@ -253,6 +258,9 @@ export function figuresNotGiven(document: unknown, given: string, opts: { firstP
       } else if (fact.kind === 'time') {
         const minutes = Number(fact.key.slice(1));
         if (!g.times.has(fact.key) && !hourCandidates(minutes).some((h) => g.hours.has(h))) found(fact.shown, scope, clean);
+      } else if (fact.kind === 'address') {
+        // A flyer sent people to a house number nobody gave (31 Dec 2026).
+        if (!g.words.includes(plainWords(fact.shown))) found(fact.shown.trim(), scope, clean);
       } else if (fact.kind === 'figure') {
         if (fact.key.endsWith('x')) continue;
         const v = parseFloat(fact.key);

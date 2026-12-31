@@ -209,3 +209,15 @@ describe('what a real run got wrong (31 Dec 2026)', () => {
     expect(names(page({ type: 'text', text: 'Watering: June 16-30.' }))).toEqual(['June 16', 'June 30']);
   });
 });
+
+describe('street addresses', () => {
+  const names = (text: string, given: string) => figuresNotGiven({ pages: [{ blocks: [{ type: 'text', text }] }] }, given).map((item) => item.figure);
+
+  it('names a house number nobody gave', () => {
+    expect(names('Ellery Street Community Garden, 12 Ellery Street', 'A flyer for the Ellery Street garden open day at 9am.')).toEqual(['12 Ellery Street']);
+  });
+
+  it('allows the address the person gave, in either writing', () => {
+    expect(names('Meet at 12 Ellery Street.', 'The garden is at 12 Ellery St, Newtown.')).toEqual([]);
+  });
+});
