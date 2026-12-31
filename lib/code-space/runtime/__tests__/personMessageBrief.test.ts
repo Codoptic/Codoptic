@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '@/lib/agent/providers';
 import { constitutionPrefix } from '../compactionEngine';
-import { carryPersonMessages, personMessageFile, recordPersonMessages } from '../personMessageLog';
+import { carryPersonMessages, personMessageFile, readPersonMessages, recordPersonMessages } from '../personMessageLog';
 
 // Which message of a thread is the brief is decided by its content, not by whether the log is empty: a conversation whose log
 // holds only follow-up messages (a saved thread shortened without the rules) must still get its brief into the file.
@@ -37,4 +37,19 @@ describe('the brief of a thread whose log holds other messages', () => {
     expect(file).toContain('.agent/person-messages/');
     expect((await readFile(path.join(root, file), 'utf8')).split('MIDDLE-BRIEF-2').length - 1).toBe(1);
   });
+});
+
+it('keeps two long tasks that open with the same words apart, and does not cut a follow-up', async () => {
+  const opening = 'Follow the house template for this task. '.repeat(20);
+  const first = `${opening}${'a'.repeat(300)} MIDDLE-ONE ${'b'.repeat(300)} end of the first`;
+  const second = `${opening}${'c'.repeat(300)} MIDDLE-TWO ${'d'.repeat(300)} end of the second`;
+  const followUp = 'Here is my note:\n--- FILE names stay as they are, please.';
+  const user = (content: string) => ({ role: 'user' as const, content });
+  await carryPersonMessages(root, 'template-session', [user(first)]);
+  await carryPersonMessages(root, 'template-session', [user(second)]);
+  await carryPersonMessages(root, 'template-session', [user(second), user(followUp)]);
+  const kept = await readPersonMessages('template-session');
+  expect(kept.filter((text) => text.includes('MIDDLE-ONE'))).toHaveLength(1);
+  expect(kept.filter((text) => text.includes('MIDDLE-TWO'))).toHaveLength(1);
+  expect(kept).toContain(followUp);
 });
