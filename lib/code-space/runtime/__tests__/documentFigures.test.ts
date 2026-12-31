@@ -18,12 +18,12 @@ describe('Code Space make_document: figures the person never gave', () => {
     const first = await runMakeDocumentCode({ id: 'a', name: 'make_document', input }, ctx);
     expect(first.isError).toBeFalsy();
     expect(first.content).toContain('These were not in the request or in anything you read: "2025"');
-    expect(ctx.unsourced).toBeUndefined();
+    expect(ctx.unsourced?.get('Garden.docx')).toEqual(['2025']);
     const second = await runMakeDocumentCode({ id: 'b', name: 'make_document', input }, ctx);
     expect(second.isError).toBeFalsy();
     expect(second.content).toContain('still not in what the person gave you');
-    expect(ctx.unsourced).toEqual(['2025']);
-    expect(unsourcedLine(ctx.unsourced ?? [])).toBe('Check these before you send it, they were not in what you gave me: 2025.');
+    expect(ctx.unsourced?.get('Garden.docx')).toEqual(['2025']);
+    expect(unsourcedLine(ctx.unsourced)).toBe('Check these before you send it, they were not in what you gave me: 2025.');
   });
 
   it('a context with no given words is not checked', async () => {

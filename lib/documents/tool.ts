@@ -18,7 +18,7 @@ import { candidateNames, documentFromCall, forgiveDocument, forgiveReplacement, 
 import { RECIPES, recipeToDocument } from './recipes';
 import { formulaSentence, workOutFormulas } from './recalculate';
 import { convertAction, editAction, readAction } from './fileActions';
-import { figureGate } from './figureGate';
+import { figureGate, type OpenFigures } from './figureGate';
 import type { GivenWords } from './givenFigures';
 
 export interface MakeDocumentOutcome {
@@ -33,8 +33,8 @@ export interface MakeDocumentOutcome {
   pictures?: { path: string; mime: string; name: string }[];
   /** For read: the full path of the file read. */
   read?: string;
-  /** Figures still not in what the run was given, on a second try: the caller adds one plain line to the final answer. */
-  unsourced?: string[];
+  /** The figures this file holds that the run was not given (none, once put right): the caller keeps the latest for each file. */
+  unsourced?: OpenFigures;
 }
 
 /** What the caller can add: what the run was given, for the figure check. Left out, nothing is checked. */
@@ -270,7 +270,7 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const drawnSentence = seen.drawn > 0 ? `${path.basename(result.path)} with ${seen.drawn} ${seen.drawn === 1 ? 'page' : 'pages'}` : path.basename(result.path);
     const toCheck = model.checks?.length ? ` Check these: ${[...new Set(model.checks)].join('; ')}.` : '';
     const drawnNotes = result.notes?.length ? ` ${result.notes.join(' ')}` : '';
-    return { text: `Made ${drawnSentence}${earlier ? ', in place of the draft made a moment ago' : ''}. Checks passed.${formulas}${advice}${toCheck}${drawnNotes} ${seen.text}${figures.note ? ` ${figures.note}` : ''}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files, ...(figures.unsourced.length ? { unsourced: figures.unsourced } : {}) };
+    return { text: `Made ${drawnSentence}${earlier ? ', in place of the draft made a moment ago' : ''}. Checks passed.${formulas}${advice}${toCheck}${drawnNotes} ${seen.text}${figures.note ? ` ${figures.note}` : ''}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files, ...(options.given ? { unsourced: { file: path.basename(result.path), open: figures.unsourced } } : {}) };
   }
 
   if (action === 'change') {
@@ -285,7 +285,12 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const result = await changePage(file, pageNumber, forgiveReplacement(input.replacement));
     if (!result.ok || !result.path || !result.kind) return fail(`The page was not changed. ${(result.errors ?? []).join('; ')}`);
     const draft = drafts?.get(draftKey(path.basename(file).replace(/\.[a-z]+$/i, '')));
-    const figures = figureGate({ pages: [forgiveReplacement(input.replacement)] }, options.given?.(), draft?.checked !== true, pageNumber);
+    // A file made in this run is read whole, so what an earlier try left on another page is still known. In an older file only the
+    // new page is this run's doing.
+    const madeNow = draft && draft.path === file ? await readFile(sidecarPath(result.path, 'model'), 'utf8').then((t) => JSON.parse(t) as unknown, () => undefined) : undefined;
+    const figures = madeNow
+      ? figureGate(madeNow, options.given?.(), draft?.checked !== true)
+      : figureGate({ pages: [forgiveReplacement(input.replacement)] }, options.given?.(), draft?.checked !== true, pageNumber);
     if (draft && draft.path === file) {
       draft.changed = (await stat(file)).mtimeMs;
       draft.checked = draft.checked === true || figures.note !== '';
@@ -293,7 +298,7 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const looks = await looksSoFar(file);
     const pages = (await readFile(sidecarPath(result.path!, 'model'), 'utf8').then((t) => (JSON.parse(t) as { pages?: unknown[] }).pages?.length ?? 1, () => 1));
     const seen = await lookAt(result.path, await docKindOf(file), pages, folder, look, file, looks);
-    return { text: `Changed page ${pageNumber} of ${path.basename(result.path)}. ${seen.text}${figures.note ? ` ${figures.note}` : ''}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files, ...(figures.unsourced.length ? { unsourced: figures.unsourced } : {}) };
+    return { text: `Changed page ${pageNumber} of ${path.basename(result.path)}. ${seen.text}${figures.note ? ` ${figures.note}` : ''}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files, ...(options.given ? { unsourced: { file: path.basename(result.path), open: figures.unsourced } } : {}) };
   }
 
   return fail(`Unknown action. Use create, change or check. Themes: ${THEME_NAMES.join(', ')}.`);

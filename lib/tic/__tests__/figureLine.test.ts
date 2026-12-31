@@ -37,15 +37,24 @@ describe('Tic: figures the person never gave', () => {
     expect(entry?.text).toBe('The costs file is ready.');
   });
 
-  it('the tool outcome carries unsourced only on the second try', async () => {
+  it('the line is there too when the model ignores the note and does not try again', async () => {
+    const folder = await tempDir();
+    const tic = await firstTic();
+    const t = clock();
+    const model = scripted([turn('', [call('a', 'make_document', input)]), turn('The garden deck is ready.')]);
+    const entry = await runTic(tic.id, { text: BRIEF, via: 'phone' }, { tools: [makeDocumentTicTool(folder)], model: model.model, now: t.now }, new AbortController().signal);
+    expect(entry?.text).toContain('they were not in what you gave me: 2025.');
+  });
+
+  it('the tool outcome carries what the file holds on every try', async () => {
     const folder = await tempDir();
     const tool = makeDocumentTicTool(folder);
     const context = { ticId: 'tic_figures', via: 'phone', signal: new AbortController().signal, given: () => ({ all: BRIEF, person: BRIEF }) } as ToolContext;
     const first = await tool.run(input, context);
-    expect(first.unsourced).toBeUndefined();
+    expect(first.unsourced?.open).toEqual(['2025']);
     expect(first.text).toContain('"2025"');
     const second = await tool.run(input, context);
-    expect(second.unsourced).toEqual(['2025']);
+    expect(second.unsourced?.open).toEqual(['2025']);
     expect(second.failed).toBeFalsy();
   });
 });

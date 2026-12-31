@@ -32,6 +32,11 @@ const PAGE_OF = /\b(?:page|slide|step|section|part|item|question)\s+\d+\s+of\s+\
 const LIST_PREFIX = /^\s*\d{1,2}[.)]\s+/;
 const ISO_DATE = /\b(\d{4})-(\d{1,2})-(\d{1,2})\b/g;
 const DAY_MONTH_YEAR = /\b(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})\b/g;
+const MONTHS = '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)';
+const MONTH_RANGE = new RegExp(`\\b(${MONTHS})\\s+(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:-|–|—|to)\\s*(\\d{1,2})(?:st|nd|rd|th)?\\b(?!\\s*${MONTHS})`, 'g');
+const RANGE_MONTH = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:-|–|—|to)\\s*(\\d{1,2})(?:st|nd|rd|th)?\\s+(${MONTHS})\\b`, 'g');
+/** "June 1-15" and "1 to 15 June" as two dates each, so the second day is not read as the number minus fifteen. */
+const datesApart = (text: string) => text.replace(MONTH_RANGE, '$1 $2 and $1 $3').replace(RANGE_MONTH, '$1 $3 and $2 $3');
 const BARE_NUMBER = /\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g;
 
 const UNITS: Record<string, number> = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
@@ -97,7 +102,7 @@ function addToday(g: Given, now: Date): void {
 
 function givenOf(text: string, now: Date): Given {
   const g: Given = { any: new Set(), pct: new Set(), derived: new Set(), pctDerived: new Set(), dates: new Set(), times: new Set(), hours: new Set() };
-  const clean = text.replace(PHONE, ' ').replace(POSTCODE, ' ');
+  const clean = datesApart(text.replace(PHONE, ' ').replace(POSTCODE, ' '));
   const facts = factsIn(clean, { plain: true });
   const strongValues = new Set<number>();
   for (const fact of facts) {
@@ -205,6 +210,8 @@ interface Scope {
   lists: Set<number>;
   /** The table's given sums. */
   extra: Set<number>;
+  /** Inside a page chart's series, whose values are drawn. */
+  series?: boolean;
 }
 
 /** The lengths of the lists (items) and tables (rows) on a page, so a number that counts them is left alone. */
@@ -237,7 +244,7 @@ export function figuresNotGiven(document: unknown, given: string, opts: { firstP
 
   const checkText = (raw: string, scope: Scope) => {
     if (ESTIMATE.test(raw) || FORMULA.test(raw)) return;
-    let clean = raw.replace(PHONE, ' ').replace(POSTCODE, ' ').replace(PAGE_OF, ' ').replace(LIST_PREFIX, '');
+    let clean = datesApart(raw.replace(PHONE, ' ').replace(POSTCODE, ' ').replace(PAGE_OF, ' ').replace(LIST_PREFIX, ''));
     const lead = /^(\d+)\s+/.exec(clean);
     if (lead && scope.lists.has(Number(lead[1]))) clean = clean.slice(lead[0].length);
     for (const fact of factsIn(clean, { plain: true })) {
@@ -261,7 +268,10 @@ export function figuresNotGiven(document: unknown, given: string, opts: { firstP
     if (SKIP_KEYS.has(key)) return;
     if (typeof node === 'string') return checkText(node, scope);
     if (typeof node === 'number') {
-      if (Number.isFinite(node) && !allowedValue(node, scope)) found(String(node), scope, String(node));
+      // Only a table cell and a chart's values are numbers the reader sees. The rest are settings: a heading's level, a width,
+      // the columns a sheet's chart reads. A heading of level 2 was called an invented "2" (31 Dec 2026).
+      const drawn = key === 'cell' || (key === 'values' && scope.series === true);
+      if (drawn && Number.isFinite(node) && !allowedValue(node, scope)) found(String(node), scope, String(node));
       return;
     }
     if (Array.isArray(node)) {
@@ -273,11 +283,13 @@ export function figuresNotGiven(document: unknown, given: string, opts: { firstP
       for (const row of node) {
         if (!Array.isArray(row)) continue;
         const label = typeof row[0] === 'string' ? row[0].trim() : undefined;
+        // A row named "Soil (estimate)" says it of every figure in it.
+        if (label && ESTIMATE.test(label)) continue;
         row.forEach((cell, index) => walk(cell, 'cell', { ...scope, extra, label: index === 0 || !label ? undefined : label }));
       }
       return;
     }
-    if (node && typeof node === 'object') for (const [k, v] of Object.entries(node)) walk(v, k, scope);
+    if (node && typeof node === 'object') for (const [k, v] of Object.entries(node)) walk(v, k, key === 'series' ? { ...scope, series: true } : scope);
   };
 
   for (const [key, value] of Object.entries(document as Record<string, unknown>)) {

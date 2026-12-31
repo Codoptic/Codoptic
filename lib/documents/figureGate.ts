@@ -1,8 +1,8 @@
 /**
  * What make_document says about figures the run was never given. The first create or change of a file that has such figures
- * is still made, and the reply names them once, so the model can send it again without them or mark them "(estimate)". If the
- * second try still has them, nothing is refused again: they are returned as `unsourced`, and Tic and Code add one plain line to
- * the final answer. Off when the person asked for samples, examples, a template or an estimate. Pure.
+ * is still made, and the reply names them once, so the model can send it again without them or mark them "(estimate)". Nothing
+ * is refused a second time. Whatever the file still holds at the end, whether the model tried again or not, goes to the person in
+ * one plain line under the final answer (a real model ignored the first note and said nothing, 31 Dec 2026). Off when the person asked for samples, examples, a template or an estimate. Pure.
  */
 import { figuresNotGiven, type FigureFinding, type GivenWords } from './givenFigures';
 
@@ -28,7 +28,7 @@ export function describeFinding(finding: FigureFinding): string {
 
 /**
  * The gate for one create or change. `firstTry` is true when this is the first create or change of the file in this run:
- * then the figures are named and the file is kept. Otherwise they are returned as unsourced for the final line.
+ * then the figures are named and the file is kept. `unsourced` is what the file holds now, on any try.
  */
 export function figureGate(document: unknown, given: GivenWords | undefined, firstTry: boolean, firstPage?: number): FigureGate {
   if (!given || asksForSamples(given.person)) return { note: '', unsourced: [] };
@@ -37,13 +37,27 @@ export function figureGate(document: unknown, given: GivenWords | undefined, fir
   const list = [...new Set(found.map(describeFinding))];
   const quoted = list.map((item) => `"${item}"`).join(', ');
   if (firstTry) {
-    return { note: `These were not in the request or in anything you read: ${quoted}. Send the same document again without them, or, when the person asked you to estimate, mark each one "(estimate)" in the document.`, unsourced: [] };
+    return { note: `These were not in the request or in anything you read: ${quoted}. Send the same document again without them, or, when the person asked you to estimate, mark each one "(estimate)" in the document.`, unsourced: list };
   }
   return { note: `These are still not in what the person gave you or in anything you read: ${quoted}. Do not make the file again for them. Tell the person they were not in what they gave you and must be checked before they send it.`, unsourced: list };
 }
 
-/** The one plain line the final answer gets in Tic and in Code. Empty when nothing is left open. */
-export function unsourcedLine(list: readonly string[]): string {
-  const items = [...new Set(list)];
+/** What one made or changed file still holds that the run was never given. Empty once it is put right. */
+export interface OpenFigures {
+  file: string;
+  open: string[];
+}
+
+/** Keeps the latest answer for each file, so a figure taken out on a second try is not reported, and one left in is. */
+export function noteOpenFigures(kept: Map<string, string[]>, latest: OpenFigures | undefined): void {
+  if (latest) kept.set(latest.file, latest.open);
+}
+
+/**
+ * The one plain line the final answer gets in Tic and in Code. Empty when nothing is left open, or when the answer already names
+ * every figure itself: a report's answer listed its estimates, and the same list again under it is noise.
+ */
+export function unsourcedLine(kept: ReadonlyMap<string, readonly string[]> | undefined, answer = ''): string {
+  const items = [...new Set([...(kept?.values() ?? [])].flat())].filter((item) => !answer.includes(item.replace(/ \(.*$/, '')));
   return items.length ? `Check these before you send it, they were not in what you gave me: ${items.join('; ')}.` : '';
 }

@@ -798,8 +798,9 @@ async function runCode(
   let loopResult = goal && request.autonomy !== 'suggest_only'
     ? await driveToGoal({ goal, loop, ctx, options: loopOptions, session, prompt, signal, newBudget, tellStuck: async (id, note) => (await import('@/lib/alerts/service')).alertNoProgress(id, note) })
     : request.unattended ? await loop.run(ctx, loopOptions) : await waitOut();
-  // Figures in a made document that the person never gave, still open on a second try: one plain line ends the answer.
-  if (ctx.unsourced?.length) loopResult = { ...loopResult, summary: [loopResult.summary.trim(), unsourcedLine(ctx.unsourced)].filter(Boolean).join('\n\n') };
+  // Figures in a made document that the person never gave: one plain line ends the answer.
+  const openFigures = unsourcedLine(ctx.unsourced, loopResult.summary);
+  if (openFigures) loopResult = { ...loopResult, summary: [loopResult.summary.trim(), openFigures].filter(Boolean).join('\n\n') };
   // Assigned by the mission tool while the loop ran, which the compiler does not see.
   let adopted = goal as GoalRecord | undefined;
   // Long ordinary work becomes a mission even when the model never called start, including research that changed no files.

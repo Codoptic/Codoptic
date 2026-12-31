@@ -184,3 +184,28 @@ describe('a long file, and today', () => {
     expect(letter('31 December 2025').map((item) => item.figure)).toEqual(['2025']);
   });
 });
+
+describe('what a real run got wrong (31 Dec 2026)', () => {
+  const page = (...blocks: unknown[]) => ({ pages: [{ blocks }] });
+  const brief = 'Make a report on the garden: raised beds $7,200, irrigation $3,400. Planting is June 1 to 15.';
+  const names = (document: unknown) => figuresNotGiven(document, brief).map((item) => item.figure);
+
+  it('reads settings as settings: a heading level, a width, the columns a sheet chart reads', () => {
+    expect(names(page({ type: 'heading', level: 2, text: 'Costs' }, { type: 'image', path: 'a.png', alt: 'Beds', width: 460 }))).toEqual([]);
+    expect(names({ sheets: [{ name: 'Costs', columns: [{ header: 'Item', width: 31 }], rows: [], chart: { labels: 0, values: [6, 9] } }] })).toEqual([]);
+  });
+
+  it('still reads a page chart’s own values', () => {
+    expect(names(page({ type: 'chart', kind: 'bar', categories: ['Beds', 'Tank'], series: [{ name: 'Cost', values: [7200, 9999] }] }))).toEqual(['9999']);
+  });
+
+  it('takes “(estimate)” on a row’s name for the whole row, and only that row', () => {
+    const rows = [['Raised beds', '$7,200'], ['Soil (estimate)', '$2,800'], ['Tools', '$1,650']];
+    expect(names(page({ type: 'table', header: ['Item', 'Cost'], rows }))).toEqual(['$1,650']);
+  });
+
+  it('reads a range of days as two dates', () => {
+    expect(names(page({ type: 'text', text: 'Planting: June 1-15.' }, { type: 'text', text: 'Planting: 1–15 June.' }))).toEqual([]);
+    expect(names(page({ type: 'text', text: 'Watering: June 16-30.' }))).toEqual(['June 16', 'June 30']);
+  });
+});

@@ -28,7 +28,7 @@ describe('make_document with the figure check', () => {
     expect(out.failed).toBeFalsy();
     expect(out.files).toHaveLength(1);
     expect(out.text).toContain('These were not in the request or in anything you read: "2025". Send the same document again without them');
-    expect(out.unsourced).toBeUndefined();
+    expect(out.unsourced).toEqual({ file: 'Garden.docx', open: ['2025'] });
   });
 
   it('second try with the same figure: the file is still made, nothing is refused, and the outcome carries it as unsourced', async () => {
@@ -40,7 +40,7 @@ describe('make_document with the figure check', () => {
     expect(out.files).toHaveLength(1);
     expect(out.text).toContain('still not in what the person gave you');
     expect(out.text).toContain('must be checked before they send it');
-    expect(out.unsourced).toEqual(['2025']);
+    expect(out.unsourced).toEqual({ file: 'Garden.docx', open: ['2025'] });
   });
 
   it('a second try without the figure: no note and nothing unsourced', async () => {
@@ -51,7 +51,7 @@ describe('make_document with the figure check', () => {
     expect(out.failed).toBeFalsy();
     expect(out.text).not.toContain('not in the request');
     expect(out.text).not.toContain('still not');
-    expect(out.unsourced).toBeUndefined();
+    expect(out.unsourced).toEqual({ file: 'Garden.docx', open: [] });
   });
 
   it('a change of one page with a new figure gets the first-try note, then the second-try outcome', async () => {
@@ -62,9 +62,11 @@ describe('make_document with the figure check', () => {
     const first = await runMakeDocument({ action: 'change', name: 'Garden.docx', page: 1, replacement }, dir, nothingDrawn, drafts, { given: () => given });
     expect(first.failed).toBeFalsy();
     expect(first.text).toContain('These were not in the request or in anything you read: "2025"');
-    expect(first.unsourced).toBeUndefined();
+    expect(first.unsourced?.open).toEqual(['2025']);
     const second = await runMakeDocument({ action: 'change', name: 'Garden.docx', page: 1, replacement }, dir, nothingDrawn, drafts, { given: () => given });
-    expect(second.unsourced).toEqual(['2025']);
+    expect(second.unsourced?.open).toEqual(['2025']);
+    const put = await runMakeDocument({ action: 'change', name: 'Garden.docx', page: 1, replacement: { title: 'Dates', blocks: [{ type: 'text', text: 'The grant closes 12 March.' }] } }, dir, nothingDrawn, drafts, { given: () => given });
+    expect(put.unsourced?.open).toEqual([]);
   });
 
   it('a file with no given words passed in is not checked', async () => {
@@ -95,8 +97,16 @@ describe('the figure gate', () => {
 
   it('gives nothing when there is nothing to check, and the final line is empty when nothing is open', () => {
     expect(figureGate(corrected, given, true)).toEqual({ note: '', unsourced: [] });
-    expect(unsourcedLine([])).toBe('');
-    expect(unsourcedLine(['2025', '2025'])).toBe('Check these before you send it, they were not in what you gave me: 2025.');
+    expect(unsourcedLine(new Map())).toBe('');
+    expect(unsourcedLine(new Map([['a.docx', ['2025', '2025']], ['b.docx', []]]))).toBe('Check these before you send it, they were not in what you gave me: 2025.');
+  });
+});
+
+describe('the line under the answer', () => {
+  it('names only what the answer itself did not', () => {
+    const open = new Map([['Report.docx', ['$2,800 (Soil)', 'June 30']]]);
+    expect(unsourcedLine(open, 'Soil at $2,800 is my estimate.')).toBe('Check these before you send it, they were not in what you gave me: June 30.');
+    expect(unsourcedLine(open, 'I added $2,800 for soil and the date June 30.')).toBe('');
   });
 });
 
@@ -114,7 +124,7 @@ describe('the document-run loop (agentLoop)', () => {
     };
     const run = await runDocumentRequest(BRIEF, turn, await folder(), nothingDrawn);
     expect(run.calls).toBe(2);
-    expect(run.unsourced).toEqual(['2025']);
+    expect([...run.unsourced]).toEqual([['Garden.docx', ['2025']]]);
     expect(run.final).toBe('The file is ready.');
     const last = seen[seen.length - 1] ?? [];
     const results = last.filter((m) => m.role === 'tool').flatMap((m) => m.toolResults ?? []);

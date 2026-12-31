@@ -21,7 +21,7 @@ import { settleText, stepEnd, stepStart } from './live';
 import type { TicTool, ToolAction, ToolContext, ToolOutcome } from './tool';
 import { deliverFiles } from './deliverFiles';
 import { givenOfEntries } from '@/lib/documents/givenWords';
-import { unsourcedLine } from '@/lib/documents/figureGate';
+import { noteOpenFigures, unsourcedLine } from '@/lib/documents/figureGate';
 import type { Approval, AuditRow, Entry, TicState, ToolCall, Via, Choices, TicFile } from './types';
 import { writeAudit } from './audit';
 import { readSettings } from './settings';
@@ -196,11 +196,11 @@ export function leavesOutAgents(via: Via, asked: string | undefined): boolean {
 /** Works through the turn, then sends each file that could still be redrawn while it ran, once and as it ended up. */
 async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal): Promise<Entry | null> {
   const finished = new Map<string, TicFile>();
-  const openFigures: string[] = [];
+  const openFigures = new Map<string, string[]>();
   try {
     const entry = await workThrough(ticId, via, deps, finished, signal, openFigures);
-    // Figures in a made document that the person never gave, still open on a second try: one plain line ends the answer.
-    const line = unsourcedLine(openFigures);
+    // Figures in a made document that the person never gave: one plain line ends the answer.
+    const line = unsourcedLine(openFigures, entry?.text);
     if (!line || !entry || signal?.aborted) return entry;
     await addToEntry(ticId, entry.id, line).catch(() => undefined);
     return { ...entry, text: `${entry.text}\n\n${line}` };
@@ -211,7 +211,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
 }
 
 /** The model works until it answers without asking for a tool. */
-async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map<string, TicFile>, signal: AbortSignal | undefined, openFigures: string[]): Promise<Entry | null> {
+async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map<string, TicFile>, signal: AbortSignal | undefined, openFigures: Map<string, string[]>): Promise<Entry | null> {
   const tic = await profile(ticId);
   // Two tools under one name could let a harmless-looking one stand in for another, so neither is offered.
   const twice = new Set(deps.tools.map((tool) => tool.spec.name).filter((name, index, all) => all.indexOf(name) !== index));
@@ -338,7 +338,7 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
         const ran = await perform(ticId, tool, call.input, action, askedBy ? 'asked' : byRule || action.kind === 'share' ? 'rule' : 'free', via, signal, undefined, deps.handoff, verdict.by === 'grant', asked?.ok ? asked.words : undefined);
         // A yes the person never gave is said plainly, with the way back: Tic names what it did and offers Undo.
         const { choices, unsourced, ...outcome } = askedBy && !ran.failed && !/undo/i.test(ran.text) ? { ...ran, text: `${ran.text} Say Undo to take it back.` } : ran;
-        if (unsourced?.length) openFigures.push(...unsourced);
+        noteOpenFigures(openFigures, unsourced);
         // Choices sit under the words that asked: this step's, or else the next ones.
         if (choices && turn.text.trim()) {
           await attachChoices(ticId, stepEntry.id, choices);

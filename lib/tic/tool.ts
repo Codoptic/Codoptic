@@ -3,6 +3,7 @@ import type { ToolSpec } from '@/lib/agent/providers/types';
 import type { ActionKind } from './policy';
 import type { AskedFor } from './asked';
 import type { Choices, TicCard, TicFile, Via } from './types';
+import type { OpenFigures } from '@/lib/documents/figureGate';
 import type { GivenWords } from '@/lib/documents/givenFigures';
 
 export type { TicFile };
@@ -47,8 +48,8 @@ export interface ToolOutcome {
   choices?: Choices;
   /** Cards to show under the reply: see TicCard. */
   cards?: TicCard[];
-  /** Figures a made document holds that the person never gave, still open on a second try: the final answer says so once. */
-  unsourced?: string[];
+  /** The figures a made document holds that the person never gave (none, once put right): the final answer says so once. */
+  unsourced?: OpenFigures;
 }
 
 /** A task this Tic may hand on to another of the person's Tics. The flags come from the conversation, never from the model. */
