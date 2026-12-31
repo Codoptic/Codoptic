@@ -146,6 +146,7 @@ export function useFilm(id: string): FilmView {
         setJobsState((prev) => [...prev.filter((j) => j.id !== e.job.id), e.job]);
         return;
       }
+      if (e.type === 'chat') return; // The chat screen reads its own chat when this changes.
       if (isOwnRequest(e.requestId)) return;
       const quiet = isServerWork(e.requestId);
       if (queue.current.length > 0) {
