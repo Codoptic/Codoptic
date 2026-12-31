@@ -8,6 +8,7 @@ import type { ChangeOutcome } from '../store';
 import { LIMITS, MUSIC_MOODS, type Format, type MusicMood, type Op, type Project } from '../types';
 import { completeCast, type CastKind, type CastRef } from './cast';
 import { pictureWords } from './pictures';
+import { fitLine, fitOps } from './fit';
 import { planReply } from './reply';
 import { addTitleCards } from './titles';
 import { localiseSpelling, plainName, spellingFor, type Spelling } from './wording';
@@ -102,7 +103,7 @@ async function readFilm(port: FilmPort): Promise<ToolOut> {
 }
 
 /** The film's words as the checks read them: pictures without words, names a person can read, and the person's spelling. */
-function draftFrom(input: Record<string, unknown>, shape: Shape, shots: Array<Record<string, unknown>>, variant: Spelling): Draft {
+function draftFrom(input: Record<string, unknown>, shape: Shape, shots: Array<Record<string, unknown>>, variant: Spelling, rate: number): Draft {
   const spell = (text: string) => localiseSpelling(text, variant);
   const draftShots: DraftShot[] = shots.map((raw, i) => {
     const slot = shape.shots[i]!;
@@ -111,7 +112,8 @@ function draftFrom(input: Record<string, unknown>, shape: Shape, shots: Array<Re
     return {
       name: plainName(spell(str(raw.name, LIMITS.words.name)), picture, slot.index),
       picture,
-      line: spell(str(raw.line, LIMITS.words.line)),
+      // A line too long for its shot is cut to whole sentences here, not refused (fit.ts).
+      line: fitLine(spell(str(raw.line, LIMITS.words.line)), slot.seconds, rate),
       title: title ? { text: title, place: 'centre' as const } : null,
       seconds: slot.seconds,
       move: slot.move,
@@ -128,15 +130,19 @@ async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: Fil
   if (!ctx.shape) return bad('The film has no plan yet. Ask the person what they want first.');
   const slots = ctx.shape.slots;
   const shots = Array.isArray(input.shots) ? (input.shots as Array<Record<string, unknown>>) : [];
-  if (shots.length !== slots.length) {
-    const lines = slots.map((s) => `${s.index} (${s.role}): ${s.help}`).join('\n');
-    return bad(`Write ${slots.length} shots, one per slot, not ${shots.length}. The slots are:\n${lines}`);
-  }
-  const draft = draftFrom(input, ctx.shape, shots, spellingFor(port.given()));
-  addTitleCards(draft, port.given());
   const slotInfo: SlotInfo[] = ctx.shape.shots.map((s) => ({ index: s.index, role: s.role, seconds: s.seconds, titleAllowed: s.titleAllowed, help: s.help }));
   const given = port.given();
   const narrated = isNarrated(given, ctx.shape.kind);
+  if (shots.length !== slots.length) {
+    // The count is named first, and the shots there are are checked too, so one refusal names every fault.
+    const lines = slots.map((s) => `${s.index} (${s.role}): ${s.help}`).join('\n');
+    const count = `Write ${slots.length} shots, one per slot, not ${shots.length}. The slots are:\n${lines}`;
+    const part = shots.slice(0, slots.length);
+    const more = part.length ? checkFilm(draftFrom(input, ctx.shape, part, spellingFor(given), ctx.rate), { given, rate: ctx.rate, slots: slotInfo, narrated }).problems : [];
+    return bad(more.length ? `${count}\nAlso fix these in the shots you wrote:\n- ${more.join('\n- ')}` : count);
+  }
+  const draft = draftFrom(input, ctx.shape, shots, spellingFor(given), ctx.rate);
+  addTitleCards(draft, given);
   const checked = checkFilm(draft, { given, rate: ctx.rate, slots: slotInfo, narrated });
   let problems = checked.problems;
   const dropped: number[] = [];
@@ -235,7 +241,9 @@ async function changeFilm(input: Record<string, unknown>, port: FilmPort, ctx: F
   if (ops.length === 0 && music === undefined) return bad('Give ops, or music.');
   const changed: string[] = [];
   if (ops.length > 0) {
-    const dry = apply(current, ops);
+    // A line too long for its shot is cut to whole sentences first, so the change is not refused for its length (fit.ts).
+    const fitted = fitOps(ops as Op[], current, ctx.rate);
+    const dry = apply(current, fitted);
     if (!dry.ok) return bad(dry.error);
     const kind = ctx.shape?.kind ?? 'explainer';
     const slotsOf = (p: Project): SlotInfo[] => p.shots.map((s, i, all) => ({ index: i + 1, role: 'detail', seconds: s.seconds, titleAllowed: i === 0 || i === all.length - 1, help: '' }));
@@ -245,7 +253,7 @@ async function changeFilm(input: Record<string, unknown>, port: FilmPort, ctx: F
     // Only what this change adds is refused: a problem the film already had is not the change's to fix.
     const added = after.problems.filter((p) => !before.problems.includes(p));
     if (added.length) return bad(`Not saved. Fix these, then send change_film again:\n- ${added.join('\n- ')}`);
-    const made = await port.change(ops);
+    const made = await port.change(fitted);
     if (!made.ok) return bad(made.error);
     changed.push(...made.changed);
   }

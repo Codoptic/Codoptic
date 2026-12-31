@@ -107,6 +107,31 @@ describe('plan_film in a told film: a repeated line is asked again with what to 
   });
 });
 
+describe('plan_film repairs form and names every fault at once', () => {
+  it('cuts a line too long for its shot to whole sentences, and saves it', async () => {
+    const p = port(STORY);
+    const shape = planShape({ request: STORY });
+    const lines = [...LINES];
+    lines[0] = 'The cat waits. The boat is late. It comes at last when the tide turns and the light is on.';
+    const out = await runFilmTool('plan_film', { title: "The Keeper's Cat", shots: shotsWith(lines) }, p, { shape, rate: 170, request: STORY });
+    expect(out.isError).toBeFalsy();
+    expect(p.film!.shots[0]!.line).toBe('The cat waits. The boat is late.');
+  });
+
+  it('names the wrong count and the faults in the shots there are, in one refusal', async () => {
+    const p = port(STORY);
+    const shape = planShape({ request: STORY });
+    const lines = [...LINES].slice(0, 5);
+    lines[1] = '';
+    lines[2] = '';
+    const out = await runFilmTool('plan_film', { title: 'x', shots: shotsWith(lines).slice(0, 5) }, p, { shape, rate: 170, request: STORY });
+    expect(out.isError).toBe(true);
+    expect(out.text).toMatch(/^Write 6 shots, one per slot, not 5\. The slots are:\n1 \(opening/);
+    expect(out.text).toContain('Also fix these in the shots you wrote:');
+    expect(out.text).toContain('Shots 2 and 3 have no line.');
+  });
+});
+
 describe('plan_film for a story: invented times, figures and characters are allowed, a real contact is still checked', () => {
   it('saves a story whose lines carry a time and a number the person did not give', async () => {
     const p = port(STORY);
