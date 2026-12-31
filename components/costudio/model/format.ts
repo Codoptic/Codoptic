@@ -23,3 +23,9 @@ const NAMES: Record<Format, string> = { '16:9': 'landscape', '9:16': 'phone', '1
 export function formatLabel(format: Format): string {
   return `${format} ${NAMES[format]}`;
 }
+
+/** A clip's own length for the person: whole seconds with no decimal, one decimal only when it matters (4.04 is "4 s"). */
+export function clipSeconds(seconds: number): string {
+  const tenths = Math.round(seconds * 10) / 10;
+  return `${Number.isInteger(tenths) ? tenths.toFixed(0) : tenths.toFixed(1)} s`;
+}

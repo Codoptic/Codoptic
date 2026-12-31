@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Plan } from '@/lib/costudio/timeline';
 import { project as fixtureProject, shot as fixtureShot } from '@/lib/costudio/__tests__/fixtures';
-import { Player } from './Player';
+import { Player, syncClip } from './Player';
 
 const api = vi.hoisted(() => ({
   listenLine: vi.fn(async (): Promise<{ asset: string; seconds: number } | null> => ({ asset: 'a'.repeat(64), seconds: 2 })),
@@ -148,5 +148,44 @@ describe('the player plays the film as it is exported', () => {
     await wait(50);
     expect(spoken).toHaveBeenCalledTimes(1);
     expect(box.textContent).toContain('uses this Mac’s voice');
+  });
+});
+
+describe('a shot with a clip in the film', () => {
+  it('plays the clip in the picture layer, not the still, and holds the clip still for the shot', async () => {
+    const clipTake = { id: 'c1', kind: 'clip' as const, asset: 'c'.repeat(64), mime: 'video/mp4', width: 832, height: 480, seconds: 5, by: 'local:fastwan2.2-ti2v-5b', prompt: 'picture of s1\n', costCents: 0, at: 9 };
+    const stillTake = { id: 't1', kind: 'still' as const, asset: 's'.repeat(64), mime: 'image/png', width: 1920, height: 1080, by: 'local:zimage', prompt: 'picture of s1', costCents: 0, at: 1 };
+    await mount(film({ shots: [fixtureShot('s1', { line: '', seconds: 4, takes: [stillTake, clipTake], still: 't1', clip: 'c1' }), fixtureShot('s2', { seconds: 6 }), fixtureShot('s3', { seconds: 4 })] }));
+    const videos = [...box.querySelectorAll<HTMLVideoElement>('video')];
+    expect(videos.length).toBe(2);
+    const shown = videos.find((v) => v.style.display === 'block')!;
+    expect(shown).toBeDefined();
+    expect(shown.getAttribute('src') ?? shown.src).toContain('/assets/' + 'c'.repeat(64));
+    expect(shown.muted).toBe(true);
+    const layer = shown.parentElement as HTMLElement;
+    // The still waits behind the clip until it has loaded.
+    expect(layer.style.backgroundImage).toContain('s'.repeat(64));
+    expect(layer.style.transform).not.toMatch(/scale|translate/);
+  });
+
+  it('stops the clip when the film is paused', async () => {
+    const clipTake = { id: 'c1', kind: 'clip' as const, asset: 'c'.repeat(64), mime: 'video/mp4', width: 832, height: 480, seconds: 5, by: 'local:x', prompt: 'p\n', costCents: 0, at: 9 };
+    await mount(film({ shots: [fixtureShot('s1', { line: '', seconds: 4, takes: [clipTake], clip: 'c1' })] }));
+    const pause = vi.fn();
+    for (const v of box.querySelectorAll('video')) v.pause = pause;
+    const press = (name: string) => act(async () => [...box.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === name)!.click());
+    await press('Play');
+    pause.mockClear();
+    await press('Pause');
+    expect(pause).toHaveBeenCalled();
+  });
+
+  it('stays on the last frame when the shot is longer than its clip, without asking for a later time again and again', () => {
+    const asked: number[] = [];
+    let at = 0;
+    const v = { duration: 2, paused: true, ended: true, play: vi.fn(), pause: vi.fn(), get currentTime() { return at; }, set currentTime(t: number) { asked.push(t); at = t; } } as unknown as HTMLVideoElement;
+    for (const local of [3, 3.1, 3.2, 5]) syncClip(v, local, true, false);
+    expect(asked).toEqual([1.95]);
+    expect(v.play).not.toHaveBeenCalled();
   });
 });

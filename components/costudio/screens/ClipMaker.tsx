@@ -36,9 +36,7 @@ export function ClipMaker({ shot, number, jobs, clip, onStopJob }: ClipMakerProp
         </div>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        {status.kind === 'cannot' ? null : status.kind === 'making' ? (
-          <button type="button" disabled className={BUTTON}><Film size={16} strokeWidth={1.8} aria-hidden />Making the clip…</button>
-        ) : status.kind === 'loading' ? (
+        {status.kind === 'cannot' || status.kind === 'making' ? null : status.kind === 'loading' ? (
           <button type="button" disabled className={BUTTON}><Film size={16} strokeWidth={1.8} aria-hidden />Checking this Mac…</button>
         ) : status.kind === 'settingUp' ? (
           <button type="button" aria-expanded={clip.panelOpen} onClick={() => (clip.panelOpen ? clip.closePanel() : clip.openPanel())} title={tip} className={BUTTON}><Film size={16} strokeWidth={1.8} aria-hidden />Set-up running</button>
