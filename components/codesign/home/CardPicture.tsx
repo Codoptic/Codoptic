@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 /**
  * The picture at the top of a design card. While the picture is drawn, a quiet board-shaped placeholder shows. A design with no
@@ -8,6 +8,15 @@ import { useState } from 'react';
  */
 export function CardPicture({ src, boards, title }: { src: string; boards: number; title: string }) {
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>(boards === 0 ? 'failed' : 'loading');
+  const picture = useRef<HTMLImageElement>(null);
+  // A picture that arrived before the page came alive never says "loaded" again: three example cards stayed blank (31 Dec 2026).
+  // One that failed that early is asked for once more, so its answer is heard.
+  useEffect(() => {
+    const el = picture.current;
+    if (!el?.complete) return;
+    if (el.naturalWidth > 0) setState('ready');
+    else el.src = src;
+  }, [src]);
   const frame = 'aspect-[16/10] w-full overflow-hidden bg-ink-800';
   return (
     <div className={frame} data-picture={state}>
@@ -16,10 +25,7 @@ export function CardPicture({ src, boards, title }: { src: string; boards: numbe
           src={src}
           alt=""
           loading="lazy"
-          // A picture that arrived before the page came alive never says "loaded" again: three example cards stayed blank (31 Dec 2026).
-          ref={(el) => {
-            if (el?.complete && state === 'loading') setState(el.naturalWidth > 0 ? 'ready' : 'failed');
-          }}
+          ref={picture}
           onLoad={() => setState('ready')}
           onError={() => setState('failed')}
           className={`h-full w-full object-cover object-top transition-opacity ${state === 'ready' ? 'opacity-100' : 'opacity-0'}`}
