@@ -8,6 +8,7 @@ import type { ChangeOutcome } from '../store';
 import { LIMITS, type Format, type Op, type Project, type Reference } from '../types';
 import { completeCast, type CastKind, type CastRef } from './cast';
 import { pictureWords } from './pictures';
+import { localiseSpelling, plainName, spellingFor, type Spelling } from './wording';
 import { checkFilm, type Draft, type DraftShot, type SlotInfo } from './checks';
 import type { Shape } from './shape';
 
@@ -88,19 +89,23 @@ async function readFilm(port: FilmPort): Promise<ToolOut> {
   return p ? { text: summary(p) } : bad('There is no film yet. Plan it with plan_film.');
 }
 
-function draftFrom(input: Record<string, unknown>, shape: Shape, shots: Array<Record<string, unknown>>): Draft {
+/** The film's words as the checks read them: pictures without words, names a person can read, and the person's spelling. */
+function draftFrom(input: Record<string, unknown>, shape: Shape, shots: Array<Record<string, unknown>>, variant: Spelling): Draft {
+  const spell = (text: string) => localiseSpelling(text, variant);
   const draftShots: DraftShot[] = shots.map((raw, i) => {
     const slot = shape.shots[i]!;
+    const picture = spell(pictureWords(str(raw.picture)).text);
+    const title = slot.titleAllowed && str(raw.title, LIMITS.words.title) ? spell(str(raw.title, LIMITS.words.title)) : '';
     return {
-      name: str(raw.name, LIMITS.words.name),
-      picture: pictureWords(str(raw.picture)).text,
-      line: str(raw.line, LIMITS.words.line),
-      title: slot.titleAllowed && str(raw.title, LIMITS.words.title) ? { text: str(raw.title, LIMITS.words.title), place: 'centre' as const } : null,
+      name: plainName(spell(str(raw.name, LIMITS.words.name)), picture, slot.index),
+      picture,
+      line: spell(str(raw.line, LIMITS.words.line)),
+      title: title ? { text: title, place: 'centre' as const } : null,
       seconds: slot.seconds,
       move: slot.move,
     };
   });
-  return { kind: shape.kind, purpose: str(input.purpose), audience: str(input.audience), title: str(input.title, LIMITS.words.name), shots: draftShots };
+  return { kind: shape.kind, purpose: spell(str(input.purpose)), audience: spell(str(input.audience)), title: spell(str(input.title, LIMITS.words.name)), shots: draftShots };
 }
 
 async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: FilmContext): Promise<ToolOut> {
@@ -112,7 +117,7 @@ async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: Fil
     const lines = slots.map((s) => `${s.index} (${s.role}): ${s.help}`).join('\n');
     return bad(`Write ${slots.length} shots, one per slot, not ${shots.length}. The slots are:\n${lines}`);
   }
-  const draft = draftFrom(input, ctx.shape, shots);
+  const draft = draftFrom(input, ctx.shape, shots, spellingFor(port.given()));
   const slotInfo: SlotInfo[] = ctx.shape.shots.map((s) => ({ index: s.index, role: s.role, seconds: s.seconds, titleAllowed: s.titleAllowed, help: s.help }));
   const given = port.given();
   const checked = checkFilm(draft, { given, rate: ctx.rate, slots: slotInfo });

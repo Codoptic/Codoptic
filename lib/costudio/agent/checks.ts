@@ -7,6 +7,11 @@ import { factsIn, givenSet, isGiven } from '@/lib/codesign/agent/invented';
 import type { Kind } from './shape';
 import type { Move, ShotTitle } from '../types';
 import { pictureWords } from './pictures';
+import { claimGiven, claimsIn } from './claims';
+import { localiseSpelling, spellingFor, wrongSpellings } from './wording';
+
+/** The kinds of film that make claims about a real business. A story may invent what it likes. */
+const CLAIM_KINDS: ReadonlyArray<Kind> = ['advert', 'event', 'product'];
 
 export interface DraftShot {
   name: string;
@@ -67,6 +72,13 @@ export function checkFilm(draft: Draft, opts: { given: string; rate: number; slo
     for (const { text, name } of texts) {
       for (const fact of factsIn(text)) {
         if (!isGiven(fact, given)) problems.push(`Shot ${n}: "${fact.shown}" in ${name} is not in the person's words. Take it out, or ask for it.`);
+      }
+    }
+    const variant = spellingFor(opts.given);
+    for (const { text, name } of [...texts, { text: shot.picture, name: 'the picture' }]) {
+      for (const word of wrongSpellings(text, variant)) problems.push(`Shot ${n}: "${word}" in ${name} does not match the person's spelling. Use "${localiseSpelling(word, variant)}".`);
+      if (CLAIM_KINDS.includes(draft.kind)) {
+        for (const label of claimsIn(text)) if (!claimGiven(label, opts.given)) problems.push(`Shot ${n}: "${label}" in ${name} is a claim the person did not give. Take it out, or ask for it.`);
       }
     }
     const pw = pictureWords(shot.picture);
