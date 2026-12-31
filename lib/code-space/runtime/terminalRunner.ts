@@ -92,8 +92,11 @@ function killTree(child: ChildProcess, signal: NodeJS.Signals): void {
 /** Colour and cursor escape sequences: useful in a terminal, noise (and tokens) for the model. */
 const ANSI_PATTERN = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
 
+/** Overstrikes that man, less and others print for bold and underline: `N\bNA\bAM\bME\bE` is NAME. Kept only the last letter. */
+const OVERSTRIKE_PATTERN = /[^\n\x08]\x08/g;
+
 export function stripAnsi(text: string): string {
-  return text.replace(ANSI_PATTERN, '');
+  return text.replace(ANSI_PATTERN, '').replace(OVERSTRIKE_PATTERN, '').replace(/\x08/g, '');
 }
 
 /** How long to wait for output after the shell exits before treating an open pipe as a background job. */

@@ -23,6 +23,8 @@ const expected = 'Basic ' + Buffer.from('opencode:' + process.env.OPENCODE_SERVE
 log({ argv, keys: Object.keys(process.env).filter((name) => /KEY/.test(name)) });
 const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
 log({ grandchild: grandchild.pid });
+// The grandchild is this server's own: when the server exits (a crash too), it is stopped by its exact number, so none is left behind.
+process.on('exit', () => { try { process.kill(grandchild.pid, 'SIGKILL'); } catch { /* already gone */ } });
 const sessions = new Set();
 const subscribers = new Set();
 const active = new Map();

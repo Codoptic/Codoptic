@@ -63,7 +63,32 @@ function isInside(root: string, target: string): boolean {
 }
 
 const DEVICE_TARGETS = /^\/dev\/(null|stdout|stderr|tty|fd\/\d+)$/;
-const SAFE_WRITE_TARGETS = [DEVICE_TARGETS, /^\/tmp\//, /^\/private\/tmp\//, /^\/var\/folders\//];
+/** The temporary folders a command may write in without asking: /tmp, /private/tmp and the folder in $TMPDIR (owner's decision, 31 Dec 2026). */
+const TEMP_ROOTS = ['/tmp', '/private/tmp'];
+/** Set when a line changes TMPDIR or runs code in this shell, so `$TMPDIR` in it is not the run's folder. */
+const CHANGES_TMPDIR = /\bTMPDIR\s*[:+]?=|\b(?:export|declare|typeset|local|readonly|read|unset|printf\s+-v)\b[^;&|\n]*\bTMPDIR\b|\b(?:source|eval)\b|(?:^|[;&|(\n])\s*\.\s/;
+
+/** The folder in $TMPDIR, resolved, or null when it would hold the home folder or the whole disk. */
+function osTempRoot(): string | null {
+  const real = resolveReal(process.env.TMPDIR || os.tmpdir());
+  const home = resolveReal(os.homedir());
+  if (real === path.parse(real).root || home === real || home.startsWith(`${real}${path.sep}`)) return null;
+  return real;
+}
+
+/** True when a resolved path lies inside a folder, not the folder itself: deleting a temporary folder as a whole still asks. */
+function strictlyUnder(real: string, folder: string): boolean {
+  return real.startsWith(`${resolveReal(folder)}${path.sep}`);
+}
+
+/** Whether a resolved path is a place a command may write in without asking, outside the project. */
+function inFreeTempPlace(real: string, tempDir?: string): boolean {
+  if (DEVICE_TARGETS.test(real)) return true;
+  // Without a run folder, the older rule still applies: /var/folders is free as it was (a person typing in the terminal pane).
+  if (!tempDir && /^\/(private\/)?var\/folders\//.test(real)) return true;
+  const roots = [...TEMP_ROOTS, ...(osTempRoot() ? [osTempRoot()!] : []), ...(tempDir ? [tempDir] : [])];
+  return roots.some((root) => strictlyUnder(real, root));
+}
 
 /** What is wrong with writing to one path, or null. `deny` is for Codoptic's own token and trust state. */
 interface WriteIssue {
@@ -76,23 +101,23 @@ interface WriteIssue {
  * trust state is refused, a path that cannot be read is asked about, a place outside the project is asked about, and so is
  * a file that shapes later runs (git hooks and config, instruction files, hooks and MCP config) even inside the project.
  */
-function judgeWritePath(target: string, root: string, cwd: string, verb: string, tempDir?: string): WriteIssue | null {
-  // The run's own temp folder is where TMPDIR points, so `$TMPDIR/x` is a path this policy can read (QA pass 3 X7).
-  if (tempDir) target = target.replace(/^(\$TMPDIR|\$\{TMPDIR\})(?=\/|$)/, tempDir);
+function judgeWritePath(target: string, root: string, cwd: string, verb: string, tempDir?: string, changesTmpdir = false): WriteIssue | null {
+  // The run's own temp folder is where TMPDIR points, so `$TMPDIR/x` is a path this policy can read (QA pass 3 X7). Not when the line itself changes TMPDIR.
+  if (tempDir && !changesTmpdir) target = target.replace(/^(\$TMPDIR|\$\{TMPDIR\})(?=\/|$)/, tempDir);
   if (referencesTokenLocation(target)) return { level: 'deny', text: `writes to the API token location (${target})` };
   if (/\$|`/.test(target) || /^~[^/]/.test(target)) return { level: 'ask', text: `${verb} a path built from a variable (${target})` };
   const expanded = target.startsWith('~') ? path.join(process.env.HOME ?? '/nonexistent', target.slice(1)) : target;
   const abs = path.resolve(cwd, expanded);
   if (!isInside(root, abs)) {
     // The temporary folders are safe places to write, but only outside the project: a project that itself sits under
-    // /tmp still gets the project checks below (QA2-09).
-    if (tempDir) {
-      // With a run temp folder, that folder is the only free place outside the project: /tmp, /private/tmp and the rest ask (QA3-13).
-      if (DEVICE_TARGETS.test(abs) || isInside(tempDir, abs)) return null;
-      return { level: 'ask', text: `${verb} outside the project and the run's temp folder (${target})` };
+    // /tmp still gets the project checks below (QA2-09). Judged where the path really leads, so a link out of /tmp asks.
+    const real = resolveReal(abs);
+    if (inFreeTempPlace(real, tempDir)) {
+      // A wide pattern there could take another program's files, so it asks, unless it is inside this run's own folder.
+      if (!(hasPattern(target) && !(tempDir && strictlyUnder(real, tempDir)))) return null;
+      return { level: 'ask', text: `${verb} a pattern in a temporary folder that is not this run's (${target})` };
     }
-    if (SAFE_WRITE_TARGETS.some((re) => re.test(abs)) || (process.env.TMPDIR && abs.startsWith(process.env.TMPDIR))) return null;
-    return { level: 'ask', text: `${verb} outside the project (${target})` };
+    return { level: 'ask', text: `${verb} outside the project${tempDir ? ' and its temporary folders' : ''} (${target})` };
   }
   // Judged as written and as it really resolves, so a link to .git/hooks is the hooks folder (QA2-06).
   const spelled = path.relative(root, abs);
@@ -113,9 +138,9 @@ function judgeWritePath(target: string, root: string, cwd: string, verb: string,
   return null;
 }
 
-function judgeRedirect(op: string, target: string, root: string, cwd: string, tempDir?: string): WriteIssue | null {
+function judgeRedirect(op: string, target: string, root: string, cwd: string, tempDir?: string, changesTmpdir = false): WriteIssue | null {
   if (!/>/.test(op) || target.startsWith('&') || /^\d+$/.test(target)) return null;
-  return judgeWritePath(target, root, cwd, 'writes to', tempDir);
+  return judgeWritePath(target, root, cwd, 'writes to', tempDir, changesTmpdir);
 }
 
 /** Option letters that take the next word as a value, per program, so the value is not read as a file. */
@@ -268,8 +293,10 @@ interface Judgement {
   deletable?: string[];
   /** When given, a delete must also name one of these project-relative paths: what the caller itself created. */
   created?: Set<string>;
-  /** The run's own temp folder. When given it is the only free place outside the project (QA pass 3 X7). */
+  /** The run's own temp folder: free to write, with /tmp, /private/tmp and the $TMPDIR folder (QA pass 3 X7, owner's decision 31 Dec 2026). */
   tempDir?: string;
+  /** The line itself changes TMPDIR or runs code in this shell, so `$TMPDIR` is not read as the run's folder. */
+  changesTmpdir?: boolean;
 }
 
 /**
@@ -400,7 +427,7 @@ function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, 
     if (script) judgeScriptFile(script, root, cwd.value, reasons, depth);
   }
   for (const redirect of cmd.redirects) {
-    const issue = judgeRedirect(redirect.op, redirect.target, root, cwd.value, reasons.tempDir);
+    const issue = judgeRedirect(redirect.op, redirect.target, root, cwd.value, reasons.tempDir, reasons.changesTmpdir);
     if (issue) (issue.level === 'deny' ? reasons.deny : reasons.ask).push(issue.text);
   }
   if (!argv.length) return;
@@ -425,7 +452,7 @@ function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, 
     if (push) (push.verdict === 'deny' ? reasons.deny : reasons.ask).push(`${push.reason} (${display.slice(0, 80)})`);
   }
   for (const target of writeTargets(name, argv.slice(1))) {
-    const issue = judgeWritePath(target, root, cwd.value, 'writes', reasons.tempDir);
+    const issue = judgeWritePath(target, root, cwd.value, 'writes', reasons.tempDir, reasons.changesTmpdir);
     if (issue) (issue.level === 'deny' ? reasons.deny : reasons.ask).push(issue.text);
   }
   if (name === 'cd' || name === 'pushd') {
@@ -500,7 +527,7 @@ export function decideShellCommand(line: string, opts: { root: string; cwd?: str
   const original = line;
   // `$'cp'` is `cp`. Judge the line as the shell will read it (QA3-01).
   line = decodeAnsiCQuotes(line);
-  const reasons: Judgement = { deny: [], ask: [], unjudged: [], inline: [], ...(opts.deletableUnder?.length ? { deletable: opts.deletableUnder } : {}), ...(opts.tempDir ? { tempDir: opts.tempDir } : {}), ...(opts.createdPaths ? { created: opts.createdPaths } : {}) };
+  const reasons: Judgement = { deny: [], ask: [], unjudged: [], inline: [], ...(opts.deletableUnder?.length ? { deletable: opts.deletableUnder } : {}), ...(opts.tempDir ? { tempDir: opts.tempDir } : {}), ...(opts.createdPaths ? { created: opts.createdPaths } : {}), ...(CHANGES_TMPDIR.test(line) ? { changesTmpdir: true } : {}) };
   const commands: string[] = [];
   if (FORK_BOMB.test(line)) reasons.deny.push('fork bomb');
   if (hasAnsiCQuoting(original)) reasons.unjudged.push("uses $'...' or $\"...\" quoting");
