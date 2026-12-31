@@ -11,6 +11,8 @@ import { chosenStill } from '../model/shotState';
 
 export interface ShotCardProps {
   shot: Shot;
+  /** The film the shot belongs to: its pictures are addressed from it. */
+  filmId: string;
   number: number;
   jobs: Job[];
   selected: boolean;
@@ -57,7 +59,7 @@ export function ShotCard(props: ShotCardProps) {
       className={`group relative grid cursor-pointer gap-2 rounded-xl border bg-ink-950 p-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${selected ? 'border-accent' : 'border-ink-700 hover:border-ink-500'} ${over ? 'ring-2 ring-accent/60' : ''}`}
     >
       <div className="relative grid aspect-video place-items-center overflow-hidden rounded-lg bg-ink-900">
-        {still ? <img src={assetUrl(still.asset)} alt="" loading="lazy" className="h-full w-full object-cover" /> : <Camera size={22} strokeWidth={1.4} className="text-ink-600" aria-hidden />}
+        {still ? <img src={assetUrl(props.filmId, still.asset)} alt="" loading="lazy" className="h-full w-full object-cover" /> : <Camera size={22} strokeWidth={1.4} className="text-ink-600" aria-hidden />}
         {job ? (
           <span className="absolute inset-x-0 bottom-0 h-1 bg-ink-800" role="progressbar" aria-label="Picture progress" aria-valuenow={job.progress === null ? undefined : Math.round(job.progress * 100)} aria-valuemin={0} aria-valuemax={100}>
             <span className="block h-full bg-accent" style={{ width: `${Math.round((job.progress ?? 0.15) * 100)}%` }} />

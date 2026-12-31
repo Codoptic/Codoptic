@@ -14,7 +14,7 @@ import { ffmpegPath, run } from './exec';
 import { place, type Plan, type Spoken } from './timeline';
 import { FORMAT_SIZE, FPS, type Format, type Move, type Project, type Shot } from './types';
 import { captionCues, drawOverlays, titleLines, type OverlayJob } from './words';
-import { speakLine, type SpokenFile } from './voice';
+import { speakLine, voiceFor, type SpokenFile } from './voice';
 
 export interface PieceOverlay {
   key: string;
@@ -198,7 +198,8 @@ export function joinArgs(input: JoinInput): string[] {
     const aout = `aj${k}`;
     if (p.overlap > 0) {
       const t = p.transition ?? input.transition;
-      parts.push(`[${acc}][${k}:v]xfade=transition=${t}:duration=${fmt(p.overlap)}:offset=${fmt(p.start)}[${vout}]`);
+      // Both inputs go on one timebase first: a cut before this point leaves the video on ffmpeg's microsecond timebase, and xfade refuses two.
+      parts.push(`[${acc}]settb=1/90000[xa${k}];[${k}:v]settb=1/90000[xb${k}];[xa${k}][xb${k}]xfade=transition=${t}:duration=${fmt(p.overlap)}:offset=${fmt(p.start)}[${vout}]`);
       parts.push(`[${accA}][${k}:a]acrossfade=d=${fmt(p.overlap)}:c1=tri:c2=tri[${aout}]`);
     } else {
       parts.push(`[${acc}][${k}:v]concat=n=2:v=1:a=0[${vout}]`);
@@ -333,7 +334,7 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
       const line = shot.line.trim();
       if (!line) continue;
       opts.onStep?.(`Speaking shot "${shot.name}"`, null);
-      const made = await speakLine(line, { voice: project.voice.name, rate: project.voice.rate, cacheDir: workDir, signal: opts.signal });
+      const made = await speakLine(line, { voice: voiceFor(project.voice.name), rate: project.voice.rate, cacheDir: workDir, signal: opts.signal });
       voiceFiles[shot.id] = made;
       spoken[shot.id] = { seconds: made.seconds, words: made.words };
     }

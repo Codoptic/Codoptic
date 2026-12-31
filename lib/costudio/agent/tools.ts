@@ -117,7 +117,10 @@ function draftFrom(input: Record<string, unknown>, shape: Shape, shots: Array<Re
 }
 
 async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: FilmContext): Promise<ToolOut> {
-  if (await port.read()) return bad('This film already exists. Use change_film to change it.');
+  // The start page makes the film first, with the length and shapes the person chose, and the agent plans into it. A film with
+  // shots is changed with change_film, never planned again.
+  const existing = await port.read();
+  if (existing && existing.shots.length > 0) return bad('This film already has shots. Use change_film to change it.');
   if (!ctx.shape) return bad('The film has no plan yet. Ask the person what they want first.');
   const slots = ctx.shape.slots;
   const shots = Array.isArray(input.shots) ? (input.shots as Array<Record<string, unknown>>) : [];
@@ -164,7 +167,7 @@ async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: Fil
     shots.map((raw, i) => ({ picture: draft.shots[i]!.picture, line: draft.shots[i]!.line, references: Array.isArray(raw.references) ? raw.references.map((x) => String(x)) : [] })),
     modelRefs,
   );
-  const project = await port.create({ idea: ctx.request ?? given, title: draft.title || 'Untitled film', purpose: draft.purpose, audience: draft.audience, formats: ['16:9'] });
+  const project = existing ?? (await port.create({ idea: ctx.request ?? given, title: draft.title || 'Untitled film', purpose: draft.purpose, audience: draft.audience, formats: ['16:9'] }));
   const ops: Op[] = [{ op: 'set', fields: { title: draft.title || project.title, purpose: draft.purpose, audience: draft.audience, look: str(input.look) } }];
   for (const r of cast.references) ops.push({ op: 'set_reference', reference: { id: r.id, name: r.name, kind: r.kind, look: r.look, asset: null } });
   shots.forEach((raw, i) => {
@@ -177,7 +180,8 @@ async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: Fil
   });
   const made = await port.change(ops);
   if (!made.ok) {
-    await port.remove(project.id);
+    // Only a film this plan made is taken away again. A film the start page made is the person's, and stays.
+    if (!existing) await port.remove(project.id);
     return bad(made.error);
   }
   const total = draft.shots.reduce((sum, s) => sum + s.seconds, 0);

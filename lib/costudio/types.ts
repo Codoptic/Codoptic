@@ -109,6 +109,8 @@ export interface Project {
   purpose: string;
   audience: string;
   formats: Format[];
+  /** The length the person asked for on the start page, in seconds. Optional: films made before it have none. */
+  targetSeconds?: number;
   /** The style every picture shares: medium, light, colour, lens. */
   look: string;
   /** Colours and font for titles and captions. */

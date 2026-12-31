@@ -5,11 +5,13 @@ import { StartPage } from './StartPage';
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }));
 const api = vi.hoisted(() => ({
-  createFilm: vi.fn(async () => ({ id: 'f9' })),
+  agent: vi.fn(async (_input: unknown, onEvent: (e: unknown) => void) => {
+    onEvent({ type: 'film', id: 'f9' });
+    onEvent({ type: 'done', reason: 'done' });
+  }),
   listFilms: vi.fn(async () => ({ films: [] as unknown[] })),
   listTrash: vi.fn(async () => ({ films: [] as unknown[] })),
   restoreFilm: vi.fn(async () => ({ ok: true })),
-  plan: vi.fn(async () => ({ ok: true })),
   trashFilm: vi.fn(async () => ({ ok: true })),
   assetUrl: (a: string) => a,
 }));
@@ -20,7 +22,7 @@ vi.mock('../api', () => api);
 let box: HTMLDivElement;
 beforeEach(() => {
   nav.push.mockClear();
-  api.createFilm.mockClear();
+  api.agent.mockClear();
   api.listFilms.mockResolvedValue({ films: [] });
   box = document.body.appendChild(document.createElement('div'));
 });
@@ -64,9 +66,27 @@ it('makes the film with the sentence, the length and the shapes chosen, then ope
   await act(async () => box.querySelector<HTMLInputElement>('input[name="length"][value="60"]')!.click());
   await act(async () => box.querySelector<HTMLInputElement>('input[name="shape"][value="9:16"]')!.click());
   await act(async () => button('Make film').click());
-  expect(api.createFilm).toHaveBeenCalledWith({ idea: 'A rainy window and a cup of tea', seconds: 60, formats: ['16:9', '9:16'] });
-  expect(api.plan).toHaveBeenCalledWith('f9', 'plan-f9');
+  expect(api.agent).toHaveBeenCalledWith({ message: 'A rainy window and a cup of tea', seconds: 60, formats: ['16:9', '9:16'] }, expect.any(Function), expect.anything());
   expect(nav.push).toHaveBeenCalledWith('/costudio/f9');
+  root.unmount();
+});
+
+it('with no model set up, says so with a link to Settings, keeps the sentence, and makes no film', async () => {
+  api.agent.mockImplementationOnce(async (_input: unknown, onEvent: (e: unknown) => void) => {
+    onEvent({ type: 'error', code: 'no_model', message: 'No model is chosen. Set up a model in Settings, then send this again.' });
+  });
+  const root = createRoot(box);
+  await act(async () => root.render(<StartPage />));
+  await flush();
+  const area = box.querySelector('textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, 'A bakery at dawn');
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => button('Make film').click());
+  expect(box.querySelector<HTMLAnchorElement>('[role="alert"] a[href="/settings#models"]')?.textContent).toContain('Settings');
+  expect(box.querySelector('textarea')!.value).toBe('A bakery at dawn');
+  expect(nav.push).not.toHaveBeenCalled();
   root.unmount();
 });
 

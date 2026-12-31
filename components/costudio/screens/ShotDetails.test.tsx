@@ -1,8 +1,9 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { Shot, Take } from '@/lib/costudio/types';
+import type { Project, Shot, Take } from '@/lib/costudio/types';
 import { ShotDetails } from './ShotDetails';
+import { planFor } from '../client/plan';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -18,8 +19,10 @@ beforeEach(() => {
 });
 afterEach(() => box.remove());
 
+/** The film's plan for one shot, at 150 words a minute, the same plan the screen uses. */
+const planOf = (s: Shot) => planFor({ shots: [s], voice: { on: true, engine: 'mac', name: '', rate: 150 } } as unknown as Project, {});
 const props = (s: Shot) => ({
-  shot: s, number: 1, wordsPerMinute: 150, jobs: [], onSet: vi.fn(), onMakePicture: vi.fn(), onUseTake: vi.fn(), onUpload: vi.fn(),
+  filmId: 'abcdef0123456789', shot: s, number: 1, plan: planOf(s), jobs: [], onSet: vi.fn(), onMakePicture: vi.fn(), onUseTake: vi.fn(), onUpload: vi.fn(),
 });
 
 it('says in plain words when the spoken line is longer than the shot', async () => {

@@ -1,0 +1,43 @@
+/**
+ * Says one line in the film's voice, with the voice files of voice.ts, and keeps the sound as one of the film's files, so the
+ * page plays it from the same address as a picture and a phone can hear it too. Nothing is sent anywhere.
+ */
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { costudioRoot, readProject, storeAsset } from './store';
+import { speakLine, voiceFor } from './voice';
+import { ToolMissingError } from './exec';
+
+export interface ListenDeps {
+  readProject: typeof readProject;
+  storeAsset: typeof storeAsset;
+  speak: typeof speakLine;
+  workDir: (id: string) => string;
+}
+
+export const realListenDeps: ListenDeps = {
+  readProject,
+  storeAsset,
+  speak: speakLine,
+  workDir: (id) => path.join(costudioRoot(), 'work', id),
+};
+
+export type ListenResult =
+  | { ok: true; asset: string; seconds: number }
+  | { ok: false; why: 'gone' | 'failed'; error: string };
+
+/** Speaks one line and keeps it as a sound of the film. The same line in the same voice is made once. */
+export async function listenTo(id: string, text: string, deps: ListenDeps = realListenDeps): Promise<ListenResult> {
+  const film = await deps.readProject(id);
+  if (!film) return { ok: false, why: 'gone', error: 'There is no such film.' };
+  try {
+    const made = await deps.speak(text.trim(), { voice: voiceFor(film.voice.name), rate: film.voice.rate, cacheDir: deps.workDir(id) });
+    const bytes = new Uint8Array(await fs.readFile(made.file));
+    const saved = await deps.storeAsset(id, 'sound', bytes);
+    if (!saved.ok) return { ok: false, why: 'failed', error: saved.reason };
+    return { ok: true, asset: saved.hash, seconds: made.seconds };
+  } catch (err) {
+    const error = err instanceof ToolMissingError ? err.message : 'The voice could not speak this line. Check the voice in the film settings.';
+    return { ok: false, why: 'failed', error };
+  }
+}

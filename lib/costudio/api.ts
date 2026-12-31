@@ -32,7 +32,16 @@ export const JobBody = z.union([
 export const AgentBody = SessionBody.extend({
   message: z.string().trim().min(1).max(4000),
   projectId: z.string().regex(PROJECT_ID).optional(),
+  /** The length and shapes the person chose on the start page; they reach the shape and the film, not only the words. */
+  seconds: z.number().int().min(5).max(600).optional(),
+  formats: z.array(z.enum(FORMATS)).min(1).max(4).optional(),
 }).strict();
+
+/** A name for a saved version, a request id for an undo or redo, a hash of one of the film's files, and a line to say. */
+export const VersionBody = z.object({ name: z.string().trim().max(60).optional() }).strict();
+export const StepBody = z.object({ requestId: z.string().min(1).max(100).optional() }).strict();
+export const RevealBody = z.object({ hash: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
+export const ListenBody = z.object({ text: z.string().trim().min(1).max(600) }).strict();
 
 export const notFound = (what = 'There is no such film.') => Response.json({ error: what }, { status: 404 });
 export const badRequest = (error: z.ZodError) => Response.json({ error: 'The request is not in the right form.', issues: error.issues.map((i) => i.path.join('.') + ': ' + i.message) }, { status: 400 });

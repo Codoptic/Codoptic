@@ -108,6 +108,17 @@ describe('joinArgs', () => {
     expect(f).toContain('acrossfade=d=0.5');
   });
 
+  it('puts both inputs of a crossfade on one timebase, so a cut before it does not stop ffmpeg', () => {
+    // A cut (concat) before a crossfade leaves the video on ffmpeg's microsecond timebase; xfade then refuses the piece's own timebase.
+    const cutThenFade = [
+      { file: '/p0.mp4', seconds: 4, start: 0, overlap: 0 },
+      { file: '/p1.mp4', seconds: 4, start: 4, overlap: 0 },
+      { file: '/p2.mp4', seconds: 4, start: 7.5, overlap: 0.5 },
+    ];
+    const f = filterOf(joinArgs({ pieces: cutThenFade, music: null, total: 11.5, out: '/f.mp4', width: 1920, height: 1080, draft: false, transition: 'fade' }));
+    expect(f).toMatch(/\[vj1\]settb=1\/90000\[xa2\];\[2:v\]settb=1\/90000\[xb2\];\[xa2\]\[xb2\]xfade/);
+  });
+
   it('mixes music under the voice with sidechain ducking and normalises the whole to -14 LUFS, -1 dB true peak', () => {
     const f = filterOf(joinArgs({ pieces, music: { file: '/m.mp3', level: 0.3 }, total: 11.5, out: '/f.mp4', width: 1920, height: 1080, draft: false, transition: 'fade' }));
     expect(f).toContain('sidechaincompress');

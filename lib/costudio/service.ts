@@ -13,6 +13,9 @@ import { checkAsset } from './assets';
 import { JobQueue, type JobEnv } from './jobs';
 import { makeFilm } from './filmJob';
 import { makeStill } from './still';
+import { environmentReport, type EnvironmentReport } from './environment';
+import { processShared } from '@/lib/processShared';
+import { findFfmpeg } from '@/lib/speech/paths';
 import { costudioRoot, changeProject, createProject, listProjects, readAsset, readProject, storeAsset, trashProject, type ChangeOutcome, type Who } from './store';
 import { planShape, type Shape } from './agent/shape';
 import type { FilmPort } from './agent/tools';
@@ -107,6 +110,33 @@ export async function filmStream(input: SessionInput): Promise<{ ok: true; strea
 }
 
 /** The shape for a first message, so the agent can plan the film in the slots it is given. */
-export function shapeFor(request: string): Shape {
-  return planShape({ request });
+export function shapeFor(request: string, seconds?: number): Shape {
+  return planShape({ request, seconds });
+}
+
+/** What this Mac can do for films right now: ffmpeg, a picture maker, and whether Finder is here. */
+export async function environmentNow(): Promise<EnvironmentReport> {
+  return environmentReport({
+    platform: process.platform,
+    hasFfmpeg: () => findFfmpeg() !== null,
+    picture: async () => {
+      const deps = await picturesDeps();
+      const route = chooseRoute({ op: 'generate', count: 1, references: [] }, deps.availability);
+      return 'error' in route ? { why: route.error } : { label: route.model.label };
+    },
+  });
+}
+
+const busyFilms = processShared('costudio.busyFilms', () => new Set<string>());
+
+/** Marks a film as having a turn running. Returns the way to finish, or null when a turn already runs on it. */
+export function beginTurn(projectId: string): (() => void) | null {
+  if (busyFilms.has(projectId)) return null;
+  busyFilms.add(projectId);
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    busyFilms.delete(projectId);
+  };
 }
