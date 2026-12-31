@@ -35,6 +35,11 @@ export const isCallToAct = (line: string): boolean => ACT.test(line);
 const WHERE_LABEL = /^(where|location|venue|place|address)$/i;
 const WHEN_LABEL = /^(when|date|time|times|starts?|ends?|hours|dates)$/i;
 
+/** Whether words hold a date or a time. */
+export function holdsWhenWords(text: string): boolean {
+  return DATE.test(text) || TIME.test(text);
+}
+
 /**
  * What a row of a two-column label and value table says, by the same rules as a line of words: a date or time row (its value reads
  * as a date or a time), a place row (any value), or neither. A row of neither stays in its table.

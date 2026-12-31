@@ -66,4 +66,34 @@ describe('a flyer table of date, time and place rows', () => {
     const report: DocumentModel = { kind: 'report', title: 'Garden', theme: 'plain', pages: [{ title: 'Dates', blocks: [dateTimePlace()] }] };
     expect(blocksOf(report)).toEqual([dateTimePlace()]);
   });
+
+  it('moves a date or time held in the header row, and keeps every value', () => {
+    const doc = forgiveDocument(flyer([{ type: 'table', header: ['Date', 'Saturday 14 February 2027'], rows: [['Time', '9:00 AM'], ['Location', 'Ellery Street Community Garden']] }])) as DocumentModel;
+    const blocks = doc.pages![0]!.blocks;
+    expect(blocks.some((b) => b.type === 'table')).toBe(false);
+    const texts = blocks.flatMap((b) => (b.type === 'text' ? [b.text] : []));
+    expect(texts).toEqual(expect.arrayContaining(['Saturday 14 February 2027', '9:00 AM', 'Ellery Street Community Garden']));
+  });
+
+  it('gives the table left a header of its own when the header row moved', () => {
+    const doc = forgiveDocument(flyer([{ type: 'table', header: ['Date', 'Saturday 14 February 2027'], rows: [['Time', '9:00 AM'], ['Parking', 'Behind the shed'], ['Entry', 'Free']] }])) as DocumentModel;
+    const table = doc.pages![0]!.blocks.find((b): b is Extract<Block, { type: 'table' }> => b.type === 'table');
+    expect(table?.header).toEqual(['Parking', 'Behind the shed']);
+    expect(table?.rows).toEqual([['Entry', 'Free']]);
+  });
+
+  it('uses Detail and Information as the header when the first row left holds a fact of its own', () => {
+    const doc = forgiveDocument(flyer([{ type: 'table', header: ['Date', 'Saturday 14 February 2027'], rows: [['Doors', 'Open from 9 AM'], ['Entry', 'Free'], ['Parking', 'Behind the shed']] }])) as DocumentModel;
+    const table = doc.pages![0]!.blocks.find((b): b is Extract<Block, { type: 'table' }> => b.type === 'table');
+    expect(table?.header).toEqual(['Detail', 'Information']);
+    expect(table?.rows).toEqual([['Doors', 'Open from 9 AM'], ['Entry', 'Free'], ['Parking', 'Behind the shed']]);
+  });
+
+  it('keeps the meaning of a start and an end time', () => {
+    const both = forgiveDocument(flyer([{ type: 'table', header: ['Detail', 'Info'], rows: [['Starts', '9 AM'], ['Ends', '3 PM']] }])) as DocumentModel;
+    const texts = both.pages![0]!.blocks.flatMap((b) => (b.type === 'text' ? [b.text] : []));
+    expect(texts).toContain('9 AM to 3 PM');
+    const end = forgiveDocument(flyer([{ type: 'table', header: ['Detail', 'Info'], rows: [['Ends', '3 PM']] }])) as DocumentModel;
+    expect(end.pages![0]!.blocks.flatMap((b) => (b.type === 'text' ? [b.text] : []))).toContain('Ends 3 PM');
+  });
 });
