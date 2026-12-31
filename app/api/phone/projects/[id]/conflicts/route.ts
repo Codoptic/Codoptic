@@ -15,17 +15,19 @@ const Choice = z.union([
   z.object({ pick: z.literal('both') }).strict(),
   z.object({ pick: z.literal('manual'), text: z.string().max(1_000_000) }).strict(),
 ]);
+/** An empty slot is a conflict not picked yet. The browser sends it as null, which JSON cannot hold as undefined. */
+const Pick = Choice.nullish().transform((choice) => choice ?? undefined);
 const Body = z.object({
   target: z.union([z.object({ kind: z.literal('folder') }).strict(), z.object({ kind: z.literal('copy'), sessionId: z.string().trim().min(1).max(200) }).strict()]),
   request: z.union([
     z.object({ action: z.literal('state') }).strict(),
-    z.object({ action: z.literal('preview'), path: z.string().min(1).max(1_000), choices: z.array(Choice.optional()).max(500) }).strict(),
+    z.object({ action: z.literal('preview'), path: z.string().min(1).max(1_000), choices: z.array(Pick).max(500) }).strict(),
     z.object({
       action: z.literal('save'),
       path: z.string().min(1).max(1_000),
       hash: z.string().regex(/^[0-9a-f]{64}$/),
       how: z.union([
-        z.object({ kind: z.literal('choices'), choices: z.array(Choice.optional()).max(500) }).strict(),
+        z.object({ kind: z.literal('choices'), choices: z.array(Pick).max(500) }).strict(),
         z.object({ kind: z.literal('whole'), side: z.enum(['ours', 'theirs']) }).strict(),
         z.object({ kind: z.literal('deleted'), keep: z.boolean() }).strict(),
       ]),
