@@ -7,14 +7,15 @@ export type ChatEvent =
   | { type: 'text'; delta: string }
   | { type: 'tool'; name: string; ok: boolean; summary: string }
   | { type: 'reply'; text: string }
-  | { type: 'done'; reason: 'answered' | 'steps' | 'stopped' | 'error'; text: string; message?: string }
+  | { type: 'done'; reason: 'answered' | 'steps' | 'stopped' | 'error'; text: string; message?: string; code?: 'no_model' }
   | { type: 'error'; message: string };
 
 export type Line =
   | { kind: 'user'; text: string }
   | { kind: 'assistant'; text: string }
   | { kind: 'tool'; name: string; ok: boolean; summary: string }
-  | { kind: 'notice'; tone: 'info' | 'error'; text: string };
+  /** `action` is a link the person can follow from the notice, such as to Settings. */
+  | { kind: 'notice'; tone: 'info' | 'error'; text: string; action?: { label: string; href: string } };
 
 /** Keeps whole lines: a chunk may end half way through one, which waits for the next chunk. */
 export function parseLines(pending: string, chunk: string): { events: ChatEvent[]; rest: string } {
@@ -60,6 +61,7 @@ export function applyEvent(lines: Line[], event: ChatEvent): Line[] {
 }
 
 function doneNotice(lines: Line[], event: Extract<ChatEvent, { type: 'done' }>): Line[] {
+  if (event.code === 'no_model') return [...lines, { kind: 'notice', tone: 'error', text: event.message ?? 'A model is needed. Add one in Settings.', action: { label: 'Open Settings', href: '/settings#models' } }];
   if (event.message) return [...lines, { kind: 'notice', tone: 'error', text: event.message }];
   if (event.reason === 'stopped') return [...lines, { kind: 'notice', tone: 'info', text: 'Stopped. Nothing from this turn was saved unless a change is shown above.' }];
   if (event.reason === 'steps') return [...lines, { kind: 'notice', tone: 'info', text: 'The agent reached its step limit. Ask it to carry on from here.' }];

@@ -26,7 +26,7 @@ export async function POST(req: Request) {
   // The model is checked before anything is made, so a missing model leaves no empty film behind.
   const model = await filmStream(body);
   if (!model.ok) {
-    const line = JSON.stringify({ type: 'error', code: 'no_model', message: `${model.error} Set up a model in Settings, then send this again.` });
+    const line = JSON.stringify({ type: 'error', code: model.code ?? 'no_model', message: model.error });
     return new Response(`${line}\n`, { headers: { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' } });
   }
 

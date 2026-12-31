@@ -16,7 +16,21 @@ export const SessionBody = z.object({
 
 export type SessionInput = z.infer<typeof SessionBody>;
 
-export async function sessionFromBody(body: SessionInput): Promise<{ ok: true; session: ProviderSession } | { ok: false; error: string }> {
+/** Who asks for a model. Each one gets its own words when no model is set up, so the person knows which screen they were in. */
+export type SessionCaller = 'codesign' | 'costudio' | 'research' | 'other';
+
+/** The words for a missing model, per caller. Plain, and each says where to add one. */
+const NO_MODEL_WORDS: Record<SessionCaller, string> = {
+  codesign: 'Codesign needs a model to answer. Add one in Settings.',
+  costudio: 'Costudio needs a model to answer. Add one in Settings, then send this again.',
+  research: 'Research needs a model to run. Add one in Settings.',
+  other: 'A model is needed to run this. Add one in Settings.',
+};
+
+/** Why a session could not be made. `no_model` is the machine-readable code a screen can act on (for example, with a link to Settings). */
+export type SessionFailure = { ok: false; error: string; code?: 'no_model' };
+
+export async function sessionFromBody(body: SessionInput, caller: SessionCaller = 'other'): Promise<{ ok: true; session: ProviderSession } | SessionFailure> {
   const providerId = body.providerId ?? 'freerouter';
   let credentials: { apiKey: string; endpoint?: string };
   try {
@@ -24,11 +38,11 @@ export async function sessionFromBody(body: SessionInput): Promise<{ ok: true; s
   } catch (error) {
     return { ok: false, error: clientMessage(error) };
   }
-  if (!credentials.apiKey && providerId !== 'local') return { ok: false, error: `No API key is set for ${providerId}, so the research cannot run.` };
+  if (!credentials.apiKey && providerId !== 'local') return { ok: false, error: NO_MODEL_WORDS[caller], code: 'no_model' };
   // The provider's own default, as a run gets it. For FreeRouter that is an alias with a ladder of models behind it: one exact
   // model named here failed every follow-up once it left the gateway (404, 31 Dec 2026).
   const model = body.model || getProviderDefaultModel(providerId);
-  if (!model) return { ok: false, error: `No model is chosen for ${providerId}. Pick one in Settings, then try again.` };
+  if (!model) return { ok: false, error: `No model is chosen for ${providerId}. Pick one in Settings, then try again.`, code: 'no_model' };
   return { ok: true, session: { id: providerId, model, endpoint: credentials.endpoint, apiKey: credentials.apiKey } };
 }
 
