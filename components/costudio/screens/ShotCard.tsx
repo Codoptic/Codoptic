@@ -4,6 +4,7 @@ import { GripVertical, MoreHorizontal, RefreshCw, Copy, Trash2, Camera, Clock } 
 import { useState, type DragEvent, type KeyboardEvent } from 'react';
 import type { Job, Shot } from '@/lib/costudio/types';
 import { firstWords, pictureState } from '../model/shotState';
+import { failedClip } from '../model/clipState';
 import { keyboardMove } from '../model/reorder';
 import { Menu } from '@/components/ui';
 import { assetUrl } from '../api';
@@ -24,6 +25,8 @@ export interface ShotCardProps {
   onRemove: () => void;
   onDragStart: () => void;
   onDrop: () => void;
+  /** Stops one clip job of the film. */
+  onStopJob?: (jobId: string) => void;
 }
 
 /** One shot on the storyboard: its still, number, length, the first words of its line, and its picture's state. */
@@ -32,7 +35,9 @@ export function ShotCard(props: ShotCardProps) {
   const [over, setOver] = useState(false);
   const picture = pictureState(shot, jobs);
   const still = chosenStill(shot);
-  const job = jobs.find((j) => j.shot === shot.id && (j.state === 'running' || j.state === 'waiting'));
+  const job = jobs.find((j) => j.kind !== 'clip' && j.shot === shot.id && (j.state === 'running' || j.state === 'waiting'));
+  const clipJob = jobs.find((j) => j.kind === 'clip' && j.shot === shot.id && (j.state === 'running' || j.state === 'waiting'));
+  const failed = clipJob ? undefined : failedClip(shot, jobs);
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!e.altKey) return;
@@ -65,6 +70,11 @@ export function ShotCard(props: ShotCardProps) {
             <span className="block h-full bg-accent" style={{ width: `${Math.round((job.progress ?? 0.15) * 100)}%` }} />
           </span>
         ) : null}
+        {clipJob ? (
+          <span className="absolute inset-x-0 bottom-0 h-1 bg-ink-800" role="progressbar" aria-label={`Clip progress for shot ${number}`} aria-valuenow={clipJob.progress === null ? undefined : Math.round(clipJob.progress * 100)} aria-valuemin={0} aria-valuemax={100}>
+            <span className="block h-full bg-accent motion-safe:transition-[width]" style={{ width: `${Math.round((clipJob.progress ?? 0.15) * 100)}%` }} />
+          </span>
+        ) : null}
         <span className="absolute left-1.5 top-1.5 rounded bg-ink-950/80 px-1.5 text-xs font-semibold text-ink-100">{number}</span>
       </div>
 
@@ -92,6 +102,13 @@ export function ShotCard(props: ShotCardProps) {
       </div>
 
       <p className={`text-xs ${picture.state === 'failed' ? 'text-red-300' : picture.state === 'older' ? 'text-accent-warm' : 'text-ink-500'}`}>{picture.says}</p>
+      {clipJob ? (
+        <div className="grid gap-1">
+          <p role="status" className="text-xs text-ink-300">{clipJob.says}</p>
+          <button type="button" onClick={(e) => { e.stopPropagation(); props.onStopJob?.(clipJob.id); }} className="inline-flex min-h-11 w-fit items-center rounded-md border border-ink-600 px-3 text-xs text-ink-100 hover:border-ink-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:min-h-8">Stop the clip</button>
+        </div>
+      ) : null}
+      {failed ? <p className="text-xs text-red-300">Clip failed: {failed.says}</p> : null}
       {picture.state === 'failed' ? (
         <button type="button" onClick={(e) => { e.stopPropagation(); props.onMakePicture(); }} className="inline-flex min-h-11 w-fit items-center rounded-md border border-ink-600 px-3 text-xs text-ink-100 hover:border-ink-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:min-h-8">Try again</button>
       ) : null}

@@ -3,7 +3,7 @@
 import { Film } from 'lucide-react';
 import type { Job, Shot } from '@/lib/costudio/types';
 import type { ClipControl } from '../client/useClipSetup';
-import { clipStatus } from '../model/clipState';
+import { clipStatus, failedClip } from '../model/clipState';
 import { ClipSetupPanel } from './ClipSetupPanel';
 
 export interface ClipMakerProps {
@@ -19,6 +19,7 @@ const BUTTON = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border
 /** The "Make a real clip" button of one shot, what it says about the clip, its progress and Stop, and the one-time set-up panel. */
 export function ClipMaker({ shot, number, jobs, clip, onStopJob }: ClipMakerProps) {
   const status = clipStatus(shot, jobs, clip.view);
+  const failed = failedClip(shot, jobs);
   const tip = 'About 5 minutes, free on this Mac';
   const panel = clip.panelOpen && clip.view ? (
     <ClipSetupPanel view={clip.view} waiting={clip.pendingShot === shot.id} onYes={() => void clip.yes()} onStop={() => void clip.stop()} onClose={clip.closePanel} />
@@ -52,6 +53,7 @@ export function ClipMaker({ shot, number, jobs, clip, onStopJob }: ClipMakerProp
       </div>
       {status.kind === 'cannot' ? <p role="status" className="text-xs text-ink-400">{status.says}</p> : null}
       {status.kind === 'noStill' ? <p className="text-xs text-ink-400">Make a picture first.</p> : null}
+      {failed && status.kind !== 'making' ? <p className="text-xs text-red-300">Clip failed: {failed.says}</p> : null}
       {clip.note ? <p role="status" className="text-xs text-ink-300">{clip.note}</p> : null}
       {panel}
     </div>

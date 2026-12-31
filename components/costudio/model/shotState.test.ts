@@ -44,3 +44,12 @@ describe('shot picture state', () => {
     expect(firstWords('')).toBe('');
   });
 });
+
+describe('a clip job is not a picture job', () => {
+  it('does not make the picture look like it is being made, or failed, when a clip is', () => {
+    const clipJob = (state: 'running' | 'failed'): Job => ({ id: 'c1', project: 'p', kind: 'clip', shot: 's1', state, progress: 0.3, says: 'Making the clip', at: 1 });
+    const shot = { id: 's1', picture: 'rain', takes: [], still: null } as unknown as Shot;
+    expect(pictureState(shot, [clipJob('running')])).toEqual({ state: 'empty', says: 'No picture yet' });
+    expect(pictureState(shot, [clipJob('failed')])).toEqual({ state: 'empty', says: 'No picture yet' });
+  });
+});

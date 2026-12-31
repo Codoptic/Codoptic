@@ -12,7 +12,8 @@ export function chosenStill(shot: Shot): Take | undefined {
  * ready, or older than its words. A job wins over the picture so the person sees what is happening now.
  */
 export function pictureState(shot: Shot, jobs: Job[]): { state: PictureState; says: string } {
-  const job = jobs.find((j) => j.shot === shot.id && (j.state === 'running' || j.state === 'waiting' || j.state === 'failed'));
+  // A clip job is shown by the clip, not by the picture: the picture's state is about the still only.
+  const job = jobs.find((j) => j.kind !== 'clip' && j.shot === shot.id && (j.state === 'running' || j.state === 'waiting' || j.state === 'failed'));
   if (job && (job.state === 'running' || job.state === 'waiting')) return { state: 'making', says: job.says };
   if (job && job.state === 'failed') return { state: 'failed', says: job.says };
   const still = chosenStill(shot);

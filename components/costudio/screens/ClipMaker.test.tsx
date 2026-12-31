@@ -121,3 +121,11 @@ it('is disabled and says it is checking while the set-up has not been read', asy
   expect(button('Checking this Mac…')!.disabled).toBe(true);
   root.unmount();
 });
+
+it('says the last clip of this shot failed, with its reason, beside the button that makes another', async () => {
+  const clip = control(setup('ready'));
+  const root = await render({ clip, jobs: [job({ id: 'c9', state: 'failed', progress: null, says: 'This Mac ran out of memory. Close other apps and try again.', endedAt: 5 })] });
+  expect(box.textContent).toContain('Clip failed: This Mac ran out of memory. Close other apps and try again.');
+  expect(button('Make a real clip')).not.toBeNull();
+  root.unmount();
+});

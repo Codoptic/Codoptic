@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Job, Shot, Take } from '@/lib/costudio/types';
 import type { ClipSetupView } from './clipSetup';
-import { clipStatus } from './clipState';
+import { clipStatus, failedClip } from './clipState';
 
 const take = (id: string, extra: Partial<Take> = {}): Take => ({ id, kind: 'still', asset: id, mime: 'image/png', width: 1, height: 1, by: 'local:zimage', prompt: 'rain on a window', costCents: 0, at: 1, ...extra });
 const shot = (extra: Partial<Shot> = {}): Shot => ({
@@ -42,5 +42,17 @@ describe('the clip button says what to do next for one shot', () => {
 
   it('is loading until the set-up has been read', () => {
     expect(clipStatus(shot(), [], null)).toEqual({ kind: 'loading' });
+  });
+});
+
+describe('the last clip of a shot', () => {
+  const done = (extra: Partial<Job> = {}): Job => ({ id: 'c0', project: 'f1', kind: 'clip', shot: 's1', state: 'done', progress: 1, says: 'Clip ready', at: 1, endedAt: 2, ...extra });
+  it('is failed when the last clip job of this shot failed, with its reason', () => {
+    const failed = done({ id: 'c2', state: 'failed', says: 'This Mac ran out of memory. Close other apps and try again.', at: 5, endedAt: 6 });
+    expect(failedClip(shot(), [done(), failed])).toEqual(failed);
+  });
+  it('is not failed when a later clip of this shot was made, or the failure is of another shot', () => {
+    expect(failedClip(shot(), [done({ state: 'failed', endedAt: 2 }), done({ id: 'c3', endedAt: 9, at: 9 })])).toBeUndefined();
+    expect(failedClip(shot(), [done({ state: 'failed', shot: 's2' })])).toBeUndefined();
   });
 });

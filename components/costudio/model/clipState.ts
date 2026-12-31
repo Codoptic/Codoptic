@@ -26,3 +26,10 @@ export function clipStatus(shot: Shot, jobs: Job[], view: ClipSetupView | null):
   if (view.state === 'notSetUp') return { kind: 'notSetUp' };
   return { kind: 'ready' };
 }
+
+/** The last clip job of one shot, if it failed: its plain reason is shown, until a later clip of the shot is made. */
+export function failedClip(shot: Shot, jobs: Job[]): Job | undefined {
+  const mine = jobs.filter((j) => j.kind === 'clip' && j.shot === shot.id).sort((a, b) => (b.endedAt ?? b.at) - (a.endedAt ?? a.at));
+  const last = mine[0];
+  return last && last.state === 'failed' ? last : undefined;
+}

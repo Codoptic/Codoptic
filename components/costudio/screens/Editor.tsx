@@ -247,6 +247,7 @@ export function Editor({ id }: { id: string }) {
       onRemove={(shotId) => film.act([{ op: 'remove_shot', id: shotId }], 'Remove a shot')}
       onDuplicate={(shotId) => film.act([{ op: 'duplicate_shot', id: shotId }], 'Duplicate a shot')}
       onAdd={() => film.act([{ op: 'add_shot', shot: {} } as Op], 'Add a shot')}
+      onStopJob={(jobId) => void stopJob(id, jobId)}
     />
   );
 

@@ -17,6 +17,7 @@ export interface StoryboardProps {
   onRemove: (id: string) => void;
   onDuplicate: (id: string) => void;
   onAdd: () => void;
+  onStopJob?: (jobId: string) => void;
 }
 
 /** The shots in order as a grid (on a phone, one at a time with a swipe). Drag with the mouse or move with Alt and the arrow keys. */
@@ -62,6 +63,7 @@ export function Storyboard(props: StoryboardProps) {
             onDuplicate={() => props.onDuplicate(shot.id)}
             onRemove={() => props.onRemove(shot.id)}
             onDragStart={() => { dragging.current = shot.id; }}
+            onStopJob={props.onStopJob}
             onDrop={() => {
               const from = dragging.current;
               dragging.current = null;
