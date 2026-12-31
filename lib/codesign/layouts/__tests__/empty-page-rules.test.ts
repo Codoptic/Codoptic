@@ -20,7 +20,7 @@ import { sampleContent } from './samples';
 /**
  * A theme may name a family that only the Mac has (Iowan Old Style, Helvetica Neue). On another computer it would draw in a
  * different face, with other widths. Each such first family is given a stand-in face here (a bundled serif for a serif stack,
- * a bundled sans otherwise), so every computer measures the same words the same way.
+ * a bundled sans otherwise), so other computers measure close to what the Mac does, whatever fonts they have.
  */
 const SERIF_STAND_IN = '@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2';
 const SANS_STAND_IN = '@fontsource/inter/files/inter-latin-400-normal.woff2';
@@ -30,6 +30,8 @@ async function standInFaces(stacks: string[]): Promise<{ assets: Design['assets'
   const root = path.join(process.cwd(), 'node_modules');
   const assets: Design['assets'] = {};
   const urls: Record<string, string> = {};
+  // The Mac has these families, so there the real faces are measured.
+  if (process.platform === 'darwin') return { assets, urls };
   for (const stack of new Set(stacks)) {
     const family = (stack.split(',')[0] ?? '').trim().replace(/^['"]|['"]$/g, '');
     if (!family || BUNDLED.includes(family.toLowerCase())) continue;
