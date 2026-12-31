@@ -1,4 +1,5 @@
-import { checkVerdict, faultLines, faultsForAgent, independentRound, requestText, RUN_ROUNDS } from '../independentTests/round';
+import { checkVerdict, faultLines, faultsForAgent, independentRound, markOf, requestText, RUN_ROUNDS } from '../independentTests/round';
+import { noChecksAsked, noteTestRuns, skipIndependentCheck } from '../independentTests/skipRule';
 import { runEffortFor } from '../runEffort';
 import { hashContent } from '../patchReview';
 import { keepProposals, proposalsToRevert, wasOnlyProposed } from '../keepProposals';
@@ -132,7 +133,7 @@ export async function runValidationPhase(
     prompt,
     runId,
     todos,
-    validationCommands,
+    validationCommands: wantedCommands,
     ctx,
     loop,
     loopOptions,
@@ -141,6 +142,10 @@ export async function runValidationPhase(
     emitRuntime,
     signal,
   } = params;
+  // "Don't run anything" from the person: no check of any kind is run, and the run says so at the end.
+  const noRun = noChecksAsked(ctx.personSaid);
+  const validationCommands = noRun ? [] : wantedCommands;
+  if (noRun) await emitRuntime('validation.completed', { command: 'checks', status: 'skipped', reason: 'the person asked for no checks to be run' });
   const store = getCodeSpaceStore();
   const persistCheckpoint = async (checkpoint: FileCheckpoint) => {
     await store.upsert('checkpoints', {
@@ -177,7 +182,7 @@ export async function runValidationPhase(
   // command; one that was there before is reported only. The picture is described once per run, and only the first time.
   let pictureDescribed = false;
   const runScreenChecks = async (): Promise<ValidationRunResult[]> => {
-    if (documentationOnly || signal?.aborted) return [];
+    if (documentationOnly || noRun || signal?.aborted) return [];
     // The live view opens itself on this event, so it is sent with the first real page, not before one is known to exist.
     let opened = false;
     const outcome = await runScreenCheck({
@@ -281,7 +286,7 @@ export async function runValidationPhase(
   const goalChecked = Boolean(ctx.independent);
   let readersDone = () => {};
   const readers = new Promise<void>((resolve) => { readersDone = resolve; });
-  const checkedBeside = documentationOnly || goalChecked || !helperPolicy.run
+  const checkedBeside = documentationOnly || noRun || goalChecked || !helperPolicy.run || skipIndependentCheck(ctx, ctx, markOf(ctx))
     ? null
     : independentRound(ctx, { session: loopOptions.session, prompt, validation: validationCommands, signal, readers }).catch(() => null);
   if (helperPolicy.run)
@@ -433,7 +438,10 @@ export async function runValidationPhase(
   // Not beside the reviewers: it writes its probes into the project and puts the original files back for a moment to compare.
   // Last, on the code as it will be left: does it do what was asked? Its author's tests cannot say, and neither can a review of the diff.
   // Nothing changed since it ran beside the reviewers: that result stands.
-  let independent = documentationOnly ? null : await independentRound(ctx, { session: loopOptions.session, prompt, validation: validationCommands, signal, ...(foundBeside && followUp ? { answer: followUp.summary } : {}) });
+  // A small change whose project tests passed after its last edit is not checked again; the record says why (round.ts, skipRule.ts).
+  const skippedCheck = documentationOnly || noRun || ctx.independent?.mark === markOf(ctx) ? null : skipIndependentCheck(ctx, ctx, markOf(ctx));
+  if (skippedCheck) await emitRuntime('review.completed', { critic: 'independent-tests', skipped: true, reason: `Skipped: ${skippedCheck}.` });
+  let independent = documentationOnly || noRun || skippedCheck ? null : await independentRound(ctx, { session: loopOptions.session, prompt, validation: validationCommands, signal, ...(foundBeside && followUp ? { answer: followUp.summary } : {}) });
   for (let round = foundBeside && followUp ? 1 : 0; round < RUN_ROUNDS && independent?.result.status === 'failed' && !goalChecked && !signal?.aborted; round += 1) {
     corrections += 1;
     const fixed = await loop.continueWith(faultsForAgent(independent.result), ctx, loopOptions);
@@ -445,7 +453,7 @@ export async function runValidationPhase(
   // What only shows on a page is tried on the page, as the person will. What does not work goes back once.
   const tryOnPage = async (): Promise<UseResult | null> => {
     const session = loopOptions.session;
-    if (documentationOnly || signal?.aborted || !session || ctx.autonomy === 'suggest_only') return null;
+    if (documentationOnly || noRun || signal?.aborted || !session || ctx.autonomy === 'suggest_only') return null;
     const status = (title: string, state: 'running' | 'success' | 'warning') => emit({ type: 'agent_status', status: { id: `status:${runId}:use`, title, phase: 'independent_check', status: state, createdAt: Date.now() } });
     await status('Trying it in a browser', 'running');
     await emitRuntime('review.started', { critic: 'browser-use' });
@@ -528,7 +536,7 @@ export async function runValidationPhase(
     reviewUnavailable,
     independentFaults,
     // A check that ran and did not settle, or could not run where the request has points, blocks: "no fault" is not "held".
-    independentUnsettled: documentationOnly ? undefined : (() => {
+    independentUnsettled: documentationOnly || noRun || skippedCheck ? undefined : (() => {
       const outcome = checkVerdict(independent, ctx.agreedPoints?.length ?? 0, ctx.autonomy);
       return outcome.kind === 'unsettled' ? outcome.reason : undefined;
     })(),
@@ -559,6 +567,7 @@ export async function runValidationPhase(
   // The one place a run's closing words are written. When the verdict is not verified, what failed comes first, by command, so the
   // agent's own words (which may say "done") cannot stand alone above a failed build.
   const answer = [
+    noRun ? 'Nothing was run, because you asked for no checks. The change is not verified.' : '',
     verdict.status === 'needs_review' ? verdictLead({ blockers: sanitizedVerdictBlockers }, validationRuns) : '',
     buildCodeFinalResponse({
       projectName,
@@ -952,6 +961,7 @@ export async function runAndEmitValidation(
   emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>,
   ctx?: CodeAgentContext,
 ): Promise<ValidationRunResult[]> {
+  if (ctx && noChecksAsked(ctx.personSaid)) return [];
   const validationRuns = await host.validation.runValidationCommands(
     root,
     runId,
@@ -990,6 +1000,7 @@ export async function runAndEmitValidation(
     // The changed files let the syntax fallback check them when no test or build exists (GM-2).
     ctx ? Array.from(ctx.ledger.keys()) : [],
   ).then((results) => (ctx ? withBaseline(host, root, runId, ctx, validationCommands, results, signal) : results));
+  if (ctx) noteTestRuns(ctx, markOf(ctx), validationRuns);
   for (const result of validationRuns) {
     if (ctx) {
       if (result.artifact)
