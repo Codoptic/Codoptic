@@ -36,7 +36,7 @@ function scripted(phrases: string[], seen: ChatMessage[][] = []): TurnStream {
     seen.push(messages);
     const lines = (messages[1]?.content ?? '').split('\n').map((l) => /^(\d+)\. (.*)$/.exec(l)).filter((m): m is RegExpExecArray => m !== null);
     const claims = lines.flatMap((m) => phrases.filter((p) => m[2]!.includes(p)).map((p) => ({ line: Number(m[1]), words: p })));
-    const calls: ToolCall[] = claims.length ? [{ id: 'c1', name: 'report_claims', input: { claims } }] : [];
+    const calls: ToolCall[] = claims.length ? [{ id: 'c1', name: 'report_claims', input: { verdicts: lines.map((m) => claims.find((c) => c.line === Number(m[1])) ? { ...claims.find((c) => c.line === Number(m[1])), verdict: 'new' } : { line: Number(m[1]), verdict: 'general' }) } }] : [];
     yield { type: 'final', turn: { text: '', toolCalls: calls, stopReason: 'tool_use' } as AssistantTurn } as ChatWithToolsStreamEvent;
   };
 }

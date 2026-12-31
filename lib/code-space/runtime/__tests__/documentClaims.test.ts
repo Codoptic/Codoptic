@@ -27,7 +27,7 @@ function namesProofOfRecord() {
   streamSpy.mockImplementation(async function* (_session: unknown, messages: Array<{ content: string }>) {
     const lines = (messages[1]?.content ?? '').split('\n').map((l) => /^(\d+)\. (.*)$/.exec(l)).filter((m): m is RegExpExecArray => m !== null);
     const hit = lines.find((m) => m[2]!.includes('proven track record'));
-    const calls = hit ? [{ id: 'c', name: 'report_claims', input: { claims: [{ line: Number(hit[1]), words: 'proven track record' }] } }] : [];
+    const calls = hit ? [{ id: 'c', name: 'report_claims', input: { verdicts: Array.from({ length: 80 }, (_, i) => (i + 1 === Number(hit[1]) ? { line: i + 1, verdict: 'new', words: 'proven track record' } : { line: i + 1, verdict: 'general' })) } }] : [];
     yield { type: 'final', turn: { text: '', toolCalls: calls, stopReason: 'tool_use' } as AssistantTurn } as ChatWithToolsStreamEvent;
   });
 }

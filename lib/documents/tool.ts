@@ -187,6 +187,14 @@ function shortfallSentence(drawn: number, asked: number | undefined, retry: bool
   return ` ${came}: write more in each section from what the person gave (reasons, what each cost buys, options, risks, what the reader is asked to decide), without new facts.`;
 }
 
+/** The same for a deck, where one page is one slide, so both too few and too many are said. */
+function slideCountSentence(drawn: number, asked: number | undefined, retry: boolean): string {
+  if (asked === undefined || drawn <= 0 || drawn === asked) return '';
+  const came = `The deck has ${drawn} ${drawn === 1 ? 'slide' : 'slides'}, and ${asked} were asked for`;
+  if (retry) return ` ${came}. Say the real count, ${drawn}, to the person, not ${asked}.`;
+  return drawn < asked ? ` ${came}: give one of the points they named its own slide, without new facts.` : ` ${came}: join slides that say little, and leave no fact out.`;
+}
+
 /** Draws and measures a saved file, and says in plain words what to fix. */
 async function lookAt(file: string, docKind: string, expectedPages: number, folder: string, look: PageLook, countedAt: string, previous: number): Promise<LookReport> {
   const round = previous + 1;
@@ -293,9 +301,11 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const seen = await lookAt(result.path, String((model.value as { kind?: unknown }).kind), expected, folder, look, result.path, looked);
     const figures = figureGate(model.value, given, firstTry, undefined, await claiming);
     if (drafts) drafts.set(draftKey(name), { path: result.path, changed, checked: drafts.get(draftKey(name))?.checked === true || figures.note !== '' });
-    // Only a Word report is asked for a page count; a sheet, a deck or a flyer never gets this sentence.
-    const asked = !isRecipe && (model.value as { kind?: unknown }).kind === 'report' ? pagesAsked(given?.person ?? '') : undefined;
-    const short = shortfallSentence(seen.drawn, asked, earlier !== undefined);
+    // Only a Word report has a page count to reach, and a deck a slide count; a sheet or a flyer never gets this sentence.
+    const docKind = isRecipe ? undefined : (model.value as { kind?: unknown }).kind;
+    const words = given?.person ?? '';
+    const again = earlier !== undefined;
+    const short = docKind === 'report' ? shortfallSentence(seen.drawn, pagesAsked(words), again) : docKind === 'deck' ? slideCountSentence(seen.drawn, pagesAsked(words, 'slide'), again) : '';
     const warn = result.report?.findings.filter((f) => f.check === 'title-claim' || f.check === 'repeated-title' || f.check === 'figures-in-text') ?? [];
     const advice = warn.length ? ` Also check: ${warn.map((f) => `${f.where}: ${f.detail}`).join('; ')}.` : '';
     const formulas = result.kind === 'xlsx' ? formulaSentence(await workOutFormulas(result.path)) : '';
@@ -315,7 +325,8 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const exists = found !== '';
     // A change finds the file by its name and folder, so a renamed or moved file has no record: say what to do.
     if (!exists) return fail(`No document called ${name} was made in this folder. If it was renamed or moved, a page cannot be changed; make it again with create from the model, then change the page.`);
-    const result = await changePage(file, pageNumber, forgiveReplacement(input.replacement));
+    const replacement = forgiveReplacement(input.replacement, await docKindOf(file).catch(() => undefined));
+    const result = await changePage(file, pageNumber, replacement);
     if (!result.ok || !result.path || !result.kind) return fail(`The page was not changed. ${(result.errors ?? []).join('; ')}`);
     const draft = drafts?.get(draftKey(path.basename(file).replace(/\.[a-z]+$/i, '')));
     // A file made in this run is read whole, so what an earlier try left on another page is still known. In an older file only the
@@ -323,7 +334,7 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const madeNow = draft && draft.path === file ? await readFile(sidecarPath(result.path, 'model'), 'utf8').then((t) => JSON.parse(t) as unknown, () => undefined) : undefined;
     const given = options.given?.();
     const firstTry = draft?.checked !== true;
-    const claiming = claimsInBackground(madeNow ?? { pages: [forgiveReplacement(input.replacement)] }, given, options);
+    const claiming = claimsInBackground(madeNow ?? { pages: [replacement] }, given, options);
     const changed = (await stat(file)).mtimeMs;
     const looks = await looksSoFar(file);
     const pages = (await readFile(sidecarPath(result.path!, 'model'), 'utf8').then((t) => (JSON.parse(t) as { pages?: unknown[] }).pages?.length ?? 1, () => 1));
@@ -331,7 +342,7 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const claims = await claiming;
     const figures = madeNow
       ? figureGate(madeNow, given, firstTry, undefined, claims)
-      : figureGate({ pages: [forgiveReplacement(input.replacement)] }, given, firstTry, pageNumber, claims);
+      : figureGate({ pages: [replacement] }, given, firstTry, pageNumber, claims);
     if (draft && draft.path === file) {
       draft.changed = changed;
       draft.checked = draft.checked === true || figures.note !== '';

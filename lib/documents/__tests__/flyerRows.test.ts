@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { forgiveDocument } from '../forgiving';
+import { forgiveDocument, forgiveReplacement } from '../forgiving';
 import { posterBoxes } from '../layout';
 import { fitPoster, FLYER_PAPER } from '../posterFit';
 import type { Block, DocumentModel } from '../model';
@@ -139,5 +139,53 @@ describe('a full flyer whose date sits in a table', () => {
     const others = words.filter((b) => b.text !== page.title && b.text !== '9:00 AM' && b !== date);
     expect(date.size).toBeGreaterThan(Math.max(...others.map((b) => b.size)));
     expect(new Set(words.map((b) => b.block).filter((b) => b !== undefined)).size).toBe(page.blocks.length);
+  });
+});
+
+describe('a flyer whose date is a heading of its own', () => {
+  // The real one from a live trial (31 Dec 2026): the date was left out as a heading with nothing under it, and the title ran off the page.
+  const page = {
+    title: 'Open Day Flyer',
+    blocks: [
+      { type: 'heading', text: 'Garden Open Day' },
+      { type: 'text', text: 'Join us for a community garden open day.' },
+      { type: 'heading', text: '📅 Saturday 14 February 2027 • 9:00 AM' },
+      { type: 'heading', text: '📍 Ellery Street Community Garden' },
+      { type: 'text', text: 'Activities:\n• Guided tours\n• Morning tea' },
+    ],
+  };
+
+  it('keeps the date, set large, and turns a list typed into the words into a real list', () => {
+    for (const read of [(forgiveDocument({ kind: 'poster', title: 'Garden Open Day', theme: 'field', pages: [page] }) as DocumentModel).pages![0]!, forgiveReplacement(page, 'poster') as NonNullable<DocumentModel['pages']>[number]]) {
+      const { boxes } = fitPoster(read, themeFor('field'), FLYER_PAPER);
+      const date = boxes.find((b) => b.text.includes('14 February 2027'))!;
+      expect(date.tone).toBe('accent');
+      expect(date.text).toBe('Saturday 14 February 2027 • 9:00 AM');
+      expect(read.blocks).toContainEqual({ type: 'bullets', items: ['Guided tours', 'Morning tea'] });
+      expect(read.blocks).toContainEqual({ type: 'text', text: 'Activities:' });
+    }
+  });
+
+  it('is titled with the event, not with the word for the paper', () => {
+    const read = forgiveDocument({ kind: 'poster', title: 'Garden Open Day', theme: 'field', pages: [page] }) as DocumentModel;
+    expect(read.pages![0]!.title).toBe('Garden Open Day');
+    expect(read.pages![0]!.blocks.some((b) => b.type === 'heading' && b.text === 'Garden Open Day')).toBe(false);
+    // A title of its own stays, and so does the event's name under it.
+    const own = forgiveDocument({ kind: 'poster', title: 'Garden Open Day', theme: 'field', pages: [{ ...page, title: 'Come and dig' }] }) as DocumentModel;
+    expect(own.pages![0]!.title).toBe('Come and dig');
+    expect(own.pages![0]!.blocks[0]).toMatchObject({ type: 'heading', text: 'Garden Open Day' });
+  });
+
+  it('sizes a short title by how wide bold capitals really are', () => {
+    const { boxes } = posterBoxes({ title: 'Open Day Flyer', blocks: [{ type: 'text', text: 'x' }] }, themeFor('field'), FLYER_PAPER);
+    const title = boxes[0]!;
+    // "Open Day" in bold Georgia is 4.97 em wide: it must fit its line, or the title is drawn on more lines than its box has.
+    const lines = Math.round((title.h - 0.2) / ((title.size * 1.2) / 72));
+    if (lines < 3) expect((title.size * 4.97) / 72).toBeLessThanOrEqual(title.w);
+  });
+
+  it('a report keeps a lone heading that holds a number, as words', () => {
+    const doc = forgiveDocument({ kind: 'report', title: 'T', pages: [{ blocks: [{ type: 'heading', text: 'Closes 12 March' }, { type: 'heading', text: 'Costs' }, { type: 'text', text: 'x' }] }] }) as DocumentModel;
+    expect(doc.pages![0]!.blocks[0]).toEqual({ type: 'text', text: 'Closes 12 March' });
   });
 });

@@ -8,6 +8,8 @@ describe('a document sent as text', () => {
   it('closes a bracket that was skipped, drops one too many and a comma before a closer, and changes no word', () => {
     expect(JSON.parse(repairJson('{"pages":[{"rows":[["a","b"],["c, } d","e"]}]}')!)).toEqual({ pages: [{ rows: [['a', 'b'], ['c, } d', 'e']] }] });
     expect(JSON.parse(repairJson('{"a":[1,2]],"b":3}}')!)).toEqual({ a: [1, 2], b: 3 });
+    // A section that was never closed before the next one starts.
+    expect(JSON.parse(repairJson('{"sections":[{"heading":"Costs","table":{"rows":[["Beds"]]}, {"heading":"Next"}]}')!)).toEqual({ sections: [{ heading: 'Costs', table: { rows: [['Beds']] } }, { heading: 'Next' }] });
     expect(JSON.parse(repairJson('{"a":[1,2,],"b":"two\nlines",}')!)).toEqual({ a: [1, 2], b: 'two\nlines' });
     expect(repairJson('{"a":"the end is miss')).toBeUndefined();
   });

@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { pagesAsked } from '../pageCount';
 
 describe('pagesAsked: the page count the person wrote', () => {
+  it('reads slides for a deck, and never a page as a slide', () => {
+    expect(pagesAsked('Make a six-slide deck for the council', 'slide')).toBe(6);
+    expect(pagesAsked('a one page summary', 'slide')).toBeUndefined();
+    expect(pagesAsked('Make a six-slide deck')).toBeUndefined();
+  });
+
   it('reads digits and words before "page" or "pages"', () => {
     expect(pagesAsked('Please make a 4 page report')).toBe(4);
     expect(pagesAsked('a four-page report on the garden')).toBe(4);

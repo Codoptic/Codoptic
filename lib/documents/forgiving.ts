@@ -12,7 +12,7 @@ const isObject = (v: unknown): v is Loose => !!v && typeof v === 'object' && !Ar
 /**
  * JSON text with its brackets put right: a closer that skips an open bracket closes that one first, a closer with nothing to
  * close is left out, a comma before a closer is dropped, a line break inside words is escaped, and what is still open at the
- * end is closed. No word is changed. Undefined when the text stops inside a string, because part of it is missing.
+ * end is closed. A new object that starts where an object's next field should be closes that one first. No word is changed. Undefined when the text stops inside a string, because part of it is missing.
  */
 export function repairJson(text: string): string | undefined {
   const open: string[] = [];
@@ -27,6 +27,11 @@ export function repairJson(text: string): string | undefined {
       out += text.slice(i, j + 1).replace(/\n/g, '\\n').replace(/\r/g, '').replace(/\t/g, '\\t');
       i = j;
     } else if (ch === '{' || ch === '[') {
+      // `{"rows": []}, {"heading"` inside a section: the section was never closed (31 Dec 2026, sent the same way three times).
+      if (open.length > 1 && open.at(-1) === '}' && /,\s*$/.test(out)) {
+        dropComma();
+        out += `${open.pop()}, `;
+      }
       open.push(ch === '{' ? '}' : ']');
       out += ch;
     } else if (ch === '}' || ch === ']') {
@@ -123,19 +128,46 @@ function forgiveBlock(sent: unknown): unknown {
   return block;
 }
 
-export function forgivePage(page: unknown): unknown {
+/** Words in a text block written as a list ("Activities:\n• Tours\n• Morning tea") become the words and a real list. */
+function listsInText(block: unknown): unknown[] {
+  if (!isObject(block) || block.type !== 'text' || typeof block.text !== 'string') return [block];
+  const mark = /^\s*[-*•]\s+/;
+  const lines = block.text.split('\n');
+  if (lines.filter((line) => mark.test(line)).length < 2) return [block];
+  const out: Loose[] = [];
+  for (const line of lines.filter((l) => l.trim())) {
+    const last = out.at(-1);
+    if (mark.test(line)) {
+      if (last?.type === 'bullets') (last.items as string[]).push(line.replace(mark, '').trim());
+      else out.push({ type: 'bullets', items: [line.replace(mark, '').trim()] });
+    } else if (last?.type === 'text') last.text = `${String(last.text)}\n${line}`;
+    else out.push({ ...block, text: line });
+  }
+  return out;
+}
+
+export function forgivePage(page: unknown, kind?: unknown): unknown {
   if (!isObject(page) || !Array.isArray(page.blocks)) return page;
   // A bare number is the place of a block in the list, not a block.
-  let blocks = page.blocks.filter((block) => typeof block !== 'number').map(forgiveBlock);
+  let blocks = page.blocks.filter((block) => typeof block !== 'number').map(forgiveBlock).flatMap(listsInText);
   // The page title is already drawn as the page's heading, so a first heading with the same words is dropped.
   const first = blocks[0];
   if (isObject(first) && first.type === 'heading' && echoes(first.text, page.title)) {
     blocks = blocks.slice(1);
   }
-  // A heading followed at once by another of its own level has nothing under it, so it is left out.
+  // A heading followed at once by another of its own level has nothing under it, so it is left out. On a flyer such a line is the
+  // date or the place itself, and anywhere a number in it is a fact: those stay, as words (a real flyer lost its date, 31 Dec 2026).
   const level = (b: unknown) => (isObject(b) && b.type === 'heading' ? Number(b.level ?? 2) : undefined);
-  blocks = blocks.filter((b, i) => level(b) === undefined || level(b) !== level(blocks[i + 1]));
-  return { ...page, blocks };
+  blocks = blocks.flatMap((b, i) => {
+    if (level(b) === undefined || level(b) !== level(blocks[i + 1])) return [b];
+    const text = isObject(b) && typeof b.text === 'string' ? b.text.trim() : '';
+    return text && (kind === 'poster' || /\d/.test(text)) && !echoes(text, page.title) ? [{ type: 'text', text }] : [];
+  });
+  if (kind !== 'poster') return { ...page, blocks };
+  // The calendar emoji is drawn with a date of its own (17 July), which on a flyer reads as a second, wrong date.
+  blocks = blocks.map((b) => (isObject(b) && typeof b.text === 'string' ? { ...b, text: b.text.replace(/[\u{1F4C5}\u{1F4C6}\u{1F5D3}]\uFE0F?\s*/gu, '') } : b));
+  // A flyer's date, time and place rows are set as lines under the title, the way a short date line is.
+  return { ...page, blocks: flyerRowsAsLines(blocks as Block[]) };
 }
 
 /** Codes that look like numbers: a phone number, a postcode or an order number is never turned into one. */
@@ -313,6 +345,8 @@ function settlePageBreaks(pages: unknown[], kind: unknown): unknown[] {
 }
 
 /** A first slide titled with one of these words says nothing about the document, so the document's title is shown instead. */
+/** A title that says what the paper is. */
+const NAMES_PAPER = /\b(?:flyer|flier|poster|leaflet|handout)\b/i;
 const GENERIC_COVER = /^(overview|introduction|title|cover|welcome|agenda)$/i;
 
 /** The first page's leading headings that only repeat the document title (or start with it) are dropped: the title is drawn once. */
@@ -320,7 +354,7 @@ function dropTitleEcho(page: unknown, title: unknown): unknown {
   if (!isObject(page) || !Array.isArray(page.blocks) || typeof title !== 'string' || !title.trim()) return page;
   const t = title.trim().toLowerCase();
   let blocks = page.blocks as Loose[];
-  while (blocks.length && isObject(blocks[0]) && blocks[0].type === 'heading' && typeof blocks[0].text === 'string' && (blocks[0].text.trim().toLowerCase().startsWith(t) || echoes(blocks[0].text, title))) {
+  while (blocks.length && isObject(blocks[0]) && blocks[0].type === 'heading' && typeof blocks[0].text === 'string' && ((blocks[0].text.trim().toLowerCase().startsWith(t) && !/\d/.test(blocks[0].text.trim().slice(t.length))) || echoes(blocks[0].text, title))) {
     blocks = blocks.slice(1);
   }
   return { ...page, blocks };
@@ -360,14 +394,15 @@ export function forgiveDocument(input: unknown, name?: string): unknown {
   const out: Loose = { ...doc };
   if (Array.isArray(doc.pages)) {
     const read = (page: unknown) => {
-      const out = forgivePage(page);
+      const out = forgivePage(page, doc.kind);
       if (!isObject(out) || !Array.isArray(out.blocks)) return out;
-      // A flyer's date, time and place rows are set as lines under the title, the way a short date line is.
-      if (doc.kind === 'poster') return { ...out, blocks: flyerRowsAsLines(out.blocks as Block[]) };
       return doc.kind === 'deck' ? { ...out, blocks: out.blocks.map(oneFigure) } : out;
     };
     const pages = doc.pages.map((page, i) => {
       const out = read(page);
+      // A flyer draws its page's title, never the document's: "Open Day Flyer" gives way to the event's own name.
+      if (i === 0 && doc.kind === 'poster' && isObject(out) && typeof out.title === 'string' && out.title.trim())
+        return typeof doc.title === 'string' && NAMES_PAPER.test(out.title) && !NAMES_PAPER.test(doc.title) ? { ...out, title: doc.title } : out;
       if (i === 0) return dropTitleEcho(out, doc.title);
       return out;
     });
@@ -395,8 +430,8 @@ export function forgiveDocument(input: unknown, name?: string): unknown {
 }
 
 /** A replacement page, read leniently: a JSON string, or a page with `content` words. */
-export function forgiveReplacement(input: unknown): unknown {
-  return forgivePage(unwrapText(input));
+export function forgiveReplacement(input: unknown, kind?: string): unknown {
+  return forgivePage(unwrapText(input), kind);
 }
 
 /** The file a change means, given with or without its extension. Returns the first candidate that exists, else the name as given. */

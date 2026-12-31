@@ -1,8 +1,9 @@
 /**
  * Asks the model which lines of a design state something about the person's own subject that the person never said. A word list
- * cannot do this: one written from a farming brief caught 10 of 20 unseen claims. The model only points: code keeps an answer
- * when the quoted words stand in that line and not in the person's words. A check that fails or takes too long finds nothing,
- * and never stops the turn.
+ * cannot do this: one written from a farming brief caught 10 of 20 unseen claims. The model gives every line a verdict: asked only
+ * for a list of claims, a real model answered "none" nine times out of nine on pages full of them (31 Dec 2026). Code keeps the
+ * claiming words when they stand in that line, else the line itself. A check that fails or takes too long finds nothing, and
+ * never stops the turn.
  */
 import type { ChatMessage, ToolCall, ToolSpec as ProviderToolSpec } from '@/lib/agent/providers/types';
 import { directTextOf, walkVisible } from '../checks/context';
@@ -17,24 +18,31 @@ const MIN_WORDS = 3;
 
 const TOOL: ProviderToolSpec = {
   name: 'report_claims',
-  description: 'Report every claim the person did not give. Send an empty list when there is none.',
+  description: 'Give one verdict for every line, in order, with none left out.',
   inputSchema: {
     type: 'object',
     properties: {
-      claims: {
+      verdicts: {
         type: 'array',
-        items: { type: 'object', properties: { line: { type: 'integer' }, words: { type: 'string', description: 'The words that make the claim, copied exactly from that line.' } }, required: ['line', 'words'] },
+        items: {
+          type: 'object',
+          properties: { line: { type: 'integer' }, verdict: { type: 'string', enum: ['said', 'general', 'new'] }, words: { type: 'string', description: 'For "new" only: the words that make the claim, copied exactly from that line.' } },
+          required: ['line', 'verdict'],
+        },
       },
     },
-    required: ['claims'],
+    required: ['verdicts'],
   },
 };
 
 const rulesFor = (noun: string) => [
   `You check the words of a ${noun} against what the person said, before the person shows it to others.`,
-  'Report a line when it states something specific about the person\'s own product, company, people, customers or event that their words do not say and do not clearly mean: a feature or specification, a result, a number, a past event, a customer, an award, a guarantee, a method, a team background.',
-  'Do not report: what their words say in other words; a general remark about the world or the field; an invitation, question, wish or heading; a plain description that promises nothing.',
-  'Copy the claiming words exactly from the line, as few as carry the claim. Call report_claims once.',
+  'Give every line one verdict:',
+  '"said": the person\'s words say it or clearly mean it, in any wording.',
+  '"general": it states nothing specific about their subject: a heading, an invitation, a question, a wish, a request, a general remark about the world, or a plain description that promises nothing.',
+  '"new": it states something specific about the person\'s own product, company, people, partners, customers, plans or event that their words do not say: a feature, a result, a number, a past event, who supports or takes part, a guarantee, a method, an enclosure, a deadline, a background.',
+  'A line that is only likely or sensible is still "new" when their words do not say it. For "new", copy the claiming words exactly from the line, as few as carry the claim.',
+  'Call report_claims once, with one verdict for each line and none left out.',
 ].join('\n');
 
 /** What a check may be given: the design's own words by default, and a document's (with the files it read) at 40,000 characters. */
@@ -59,17 +67,27 @@ export function linesToCheck(design: Design, given: string, boardIds?: ReadonlyS
   return [...out].slice(0, MAX_LINES);
 }
 
-/** The answers that hold: words that stand in the line they name, and not in what the person said. */
+interface Verdict { line: number; verdict: unknown; words: string }
+
+/** The verdicts in an answer, for lines that exist. Undefined when the model did not answer with the tool at all. */
+function verdictsOf(calls: readonly ToolCall[], count: number): Verdict[] | undefined {
+  const own = calls.filter((call) => call.name === TOOL.name);
+  if (own.length === 0) return undefined;
+  return own
+    .flatMap((call) => (Array.isArray(call.input?.verdicts) ? (call.input.verdicts as Array<Record<string, unknown> | null>) : []))
+    .map((v) => ({ line: Number(v?.line), verdict: v?.verdict, words: typeof v?.words === 'string' ? v.words.replace(/\s+/g, ' ').trim().replace(/[.,;:!]+$/, '') : '' }))
+    .filter((v) => Number.isInteger(v.line) && v.line >= 1 && v.line <= count);
+}
+
+/** The claims an answer names: the quoted words when they stand in their line, else the whole line. Never words the person said. */
 export function heldClaims(calls: readonly ToolCall[], lines: readonly string[], given: string): string[] {
   const said = norm(given);
   const out = new Set<string>();
-  for (const call of calls) {
-    const claims = call.name === TOOL.name && Array.isArray(call.input?.claims) ? (call.input.claims as Array<{ line?: unknown; words?: unknown }>) : [];
-    for (const claim of claims) {
-      const line = lines[Number(claim?.line) - 1];
-      const words = typeof claim?.words === 'string' ? claim.words.replace(/\s+/g, ' ').trim().replace(/[.,;:!]+$/, '') : '';
-      if (line && words.length > 2 && norm(line).includes(norm(words)) && !said.includes(norm(words))) out.add(words);
-    }
+  for (const { line, verdict, words } of verdictsOf(calls, lines.length) ?? []) {
+    if (verdict !== 'new') continue;
+    const text = lines[line - 1]!;
+    const claim = words.length > 2 && norm(text).includes(norm(words)) ? words : text.replace(/[.,;:!]+$/, '');
+    if (!said.includes(norm(claim))) out.add(claim);
   }
   return [...out];
 }
@@ -78,16 +96,29 @@ export async function checkClaims(lines: readonly string[], given: string, strea
   if (lines.length === 0) return [];
   const noun = options.noun ?? 'design';
   const limit = AbortSignal.timeout(LIMIT_MS);
-  const messages: ChatMessage[] = [
-    { role: 'system', content: rulesFor(noun) },
-    { role: 'user', content: `What the person said:\n<<<\n${given.slice(0, options.maxGiven ?? 12_000)}\n>>>\n\nThe lines of the ${noun}:\n${lines.map((line, i) => `${i + 1}. ${line}`).join('\n')}` },
-  ];
+  const until = signal ? AbortSignal.any([signal, limit]) : limit;
+  const found = new Set<string>();
+  let open = lines.map((_, i) => i + 1);
   try {
-    for await (const event of stream(messages, [TOOL], signal ? AbortSignal.any([signal, limit]) : limit)) {
-      if (event.type === 'final') return heldClaims(event.turn.toolCalls, lines, given);
+    // A second ask covers only the lines the first answer left out, so a short answer never passes for a clean page.
+    for (let ask = 0; ask < 2 && open.length > 0; ask++) {
+      const messages: ChatMessage[] = [
+        { role: 'system', content: rulesFor(noun) },
+        { role: 'user', content: `What the person said:\n<<<\n${given.slice(0, options.maxGiven ?? 12_000)}\n>>>\n\nThe lines of the ${noun}:\n${open.map((n) => `${n}. ${lines[n - 1]}`).join('\n')}` },
+      ];
+      let answered: Verdict[] | undefined;
+      for await (const event of stream(messages, [TOOL], until)) {
+        if (event.type !== 'final') continue;
+        answered = verdictsOf(event.turn.toolCalls, lines.length);
+        for (const claim of heldClaims(event.turn.toolCalls, lines, given)) found.add(claim);
+        break;
+      }
+      if (!answered) break;
+      const done = new Set(answered.map((v) => v.line));
+      open = open.filter((n) => !done.has(n));
     }
   } catch {
-    // No answer in time, or a refusal: the design stands, with the samples the plain checks found.
+    // No answer in time, or a refusal: what was found so far stands.
   }
-  return [];
+  return [...found];
 }

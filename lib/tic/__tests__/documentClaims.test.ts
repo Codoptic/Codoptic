@@ -51,7 +51,7 @@ describe('a Tic claim check for a document', () => {
     const seen: boolean[] = [];
     const ask = await askFromATurn(false, async (_messages, _specs, facts) => {
       seen.push(facts.private);
-      return turn('', [call('r', REPORT.name, { claims: [{ line: 1, words: 'proven track record' }] })]);
+      return turn('', [call('r', REPORT.name, { verdicts: [{ line: 1, verdict: 'new', words: 'proven track record' }] })]);
     });
     const events = await drain(ask([{ role: 'user', content: 'check the letter' }], [REPORT]));
     expect(seen).toEqual([false]);
@@ -82,7 +82,7 @@ describe('a Tic claim check for a document', () => {
       if (!specs.some((spec) => spec.name === REPORT.name)) return turns.model(messages, specs, facts, signal);
       const hit = (messages[1]?.content ?? '').split('\n').map((l) => /^(\d+)\. (.*)$/.exec(l)).find((m) => m && m[2]!.includes('proven track record'));
       checked.push(hit ? 'named' : 'none');
-      return Promise.resolve(turn('', hit ? [call('r', REPORT.name, { claims: [{ line: Number(hit[1]), words: 'proven track record' }] })] : []));
+      return Promise.resolve(turn('', hit ? [call('r', REPORT.name, { verdicts: Array.from({ length: 80 }, (_, i) => (i + 1 === Number(hit[1]) ? { line: i + 1, verdict: 'new', words: 'proven track record' } : { line: i + 1, verdict: 'general' })) })] : []));
     };
     const entry = await runTic(tic.id, { text: BRIEF, via: 'phone' }, { tools: [makeDocumentTicTool(folder)], model, now: t.now }, new AbortController().signal);
     expect(checked).toEqual(['named']);

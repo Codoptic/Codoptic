@@ -73,9 +73,12 @@ export function chooseLayout(page: Page, index: number, previous: SlideLayout[] 
 /** A conservative average glyph width in em, bold serif or sans. Words wrap whole, as a renderer wraps them. */
 export const GLYPH_EM = 0.6;
 
+/** The same for a poster's title and date line: short, bold and mostly capitals, so wider. "Open Day" in a bold serif is 0.62. */
+const TITLE_EM = 0.68;
+
 /** Lines a run of text takes when its words wrap whole across the width. */
-export function wrappedLines(text: string, widthIn: number, sizePt: number): number {
-  const perLine = Math.max(1, Math.floor((widthIn * 72) / (sizePt * GLYPH_EM)));
+export function wrappedLines(text: string, widthIn: number, sizePt: number, em = GLYPH_EM): number {
+  const perLine = Math.max(1, Math.floor((widthIn * 72) / (sizePt * em)));
   let lines = 0;
   for (const para of text.split('\n')) {
     lines++;
@@ -101,8 +104,8 @@ export function wrappedLines(text: string, widthIn: number, sizePt: number): num
 }
 
 /** Height in inches of a text run at its wrapped lines: line height 1.2 em. */
-export function textHeight(text: string, widthIn: number, sizePt: number): number {
-  return (wrappedLines(text, widthIn, sizePt) * sizePt * 1.2) / 72;
+export function textHeight(text: string, widthIn: number, sizePt: number, em = GLYPH_EM): number {
+  return (wrappedLines(text, widthIn, sizePt, em) * sizePt * 1.2) / 72;
 }
 
 /** The space one title line takes, in inches: the clear gap kept under every title. */
@@ -434,13 +437,13 @@ export function posterBoxes(page: Page, theme: Theme, format: PosterFormat, opts
   // The largest size at which the title's wrapped lines take no more than a third of the poster, scaled down by the variant.
   let titleSize = Math.round(theme.scale.display * scale * 0.9);
   for (let s = 200; s >= 40; s -= 4) {
-    if (textHeight(titleText, W, s) <= h / 3) {
+    if (textHeight(titleText, W, s, TITLE_EM) <= h / 3) {
       titleSize = s;
       break;
     }
   }
   titleSize = Math.round(titleSize * (opts.title ?? 1));
-  const titleH = Math.max(1.5, textHeight(titleText, W, titleSize) + 0.2);
+  const titleH = Math.max(1.5, textHeight(titleText, W, titleSize, TITLE_EM) + 0.2);
   boxes.push({ role: 'title', x: m, y: m, w: W, h: titleH, size: titleSize, text: titleText, tone: 'ink', bold: true });
   let y = m + titleH + 0.3 * gap;
   const all: [Block, number][] = page.blocks.map((b, i) => [b, i]);
@@ -451,8 +454,8 @@ export function posterBoxes(page: Page, theme: Theme, format: PosterFormat, opts
     const text = block.type === 'text' ? block.text : '';
     // At least twice the body size, and 40% of the title, so it reads from across a room whatever the title's size.
     let size = Math.round(Math.max(titleSize * 0.4, (theme.scale.body + 2) * scale * textK * 2) * (opts.lead ?? 1));
-    while (size > 20 && textHeight(text, W, size) > h * 0.12) size -= 2;
-    const bh = textHeight(text, W, size) + 0.2;
+    while (size > 20 && textHeight(text, W, size, TITLE_EM) > h * 0.12) size -= 2;
+    const bh = textHeight(text, W, size, TITLE_EM) + 0.2;
     boxes.push({ role: 'title', block: index, x: m, y, w: W, h: bh, size, text, tone: 'accent', bold: true });
     y += bh + 0.2 * gap;
   }

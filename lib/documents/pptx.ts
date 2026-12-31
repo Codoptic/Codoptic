@@ -173,7 +173,7 @@ export async function writeDeck(doc: DocumentModel, pictures: Map<string, { data
         continue;
       }
       if (box.role === 'title') {
-        slide.addText(box.text, { x: box.x, y: box.y, w: box.w, h: box.h, fontFace: theme.fonts.heading, fontSize: box.size, bold: box.bold ?? true, color: toneHex(theme, box.tone), valign: 'bottom', margin: 0, align: box.align ?? 'left' });
+        slide.addText(box.text, { x: box.x, y: box.y, w: box.w, h: box.h, fontFace: theme.fonts.heading, fontSize: box.size, bold: box.bold ?? true, color: toneHex(theme, box.tone), valign: paper && box.block === undefined ? 'top' : 'bottom', margin: 0, align: box.align ?? 'left' });
         continue;
       }
       if (box.role === 'point') {

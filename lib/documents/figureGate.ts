@@ -64,11 +64,16 @@ export function noteOpenFigures(kept: Map<string, string[]>, latest: OpenFigures
   if (latest) kept.set(latest.file, latest.open);
 }
 
+/** The most items the line names: a long list is not read. */
+const LINE_ITEMS = 6;
+
 /**
  * The one plain line the final answer gets in Tic and in Code. Empty when nothing is left open, or when the answer already names
  * every figure itself: a report's answer listed its estimates, and the same list again under it is noise.
  */
 export function unsourcedLine(kept: ReadonlyMap<string, readonly string[]> | undefined, answer = ''): string {
   const items = [...new Set([...(kept?.values() ?? [])].flat())].filter((item) => !answer.includes(item.replace(/ \(.*$/, '')));
-  return items.length ? `Check these before you send it, they were not in what you gave me: ${items.join('; ')}.` : '';
+  if (items.length === 0) return '';
+  const more = items.length - LINE_ITEMS;
+  return `Check these before you send it, they were not in what you gave me: ${items.slice(0, LINE_ITEMS).join('; ')}${more > 0 ? `; and ${more} more` : ''}.`;
 }
