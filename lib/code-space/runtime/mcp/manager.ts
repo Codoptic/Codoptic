@@ -192,7 +192,7 @@ export class McpManager {
     const session = this.sessions.get(serverName);
     if (!session || session.state !== 'ready') return;
     const { tools, rejected } = await session.listTools();
-    const accepted = await getMcpToolPins(this.options.root, serverName);
+    const accepted = await this.pinsOf(serverName);
     this.serverNotes.set(serverName, rejected.map((item) => (item.code === 'mcp_tools_over_limit' ? item.reason : `${item.name}: ${item.reason}`)));
     this.dropCatalogue(serverName);
     this.replaceCatalogue(serverName, tools, accepted);
@@ -460,9 +460,21 @@ export class McpManager {
     return `mcp__${server}__${tool}`;
   }
 
+  /** The tool pins of a server, read from the record that approves it: its folder's, or the person-wide one for a server from the person's list. */
+  private pinsOf(server: McpServerSpec | string): Promise<Record<string, string> | undefined> {
+    const named = typeof server === 'string' ? this.specs.get(server) : server;
+    if (!named) return Promise.resolve(undefined);
+    return getMcpToolPins(this.options.root, named.name, named.scope, mcpServerFingerprint(named));
+  }
+
+  /** Where pins are written: the record that approves this exact definition of the server. */
+  private pinWrite(server: McpServerSpec, merge = false): { merge?: boolean; scope: McpServerSpec['scope']; fingerprint: string } {
+    return { ...(merge ? { merge: true } : {}), scope: server.scope, fingerprint: mcpServerFingerprint(server) };
+  }
+
   private async isApproved(spec: McpServerSpec): Promise<boolean> {
     if (!this.options.workspaceTrusted) return false;
-    return isMcpServerApproved(this.options.root, spec.name, mcpServerFingerprint(spec));
+    return isMcpServerApproved(this.options.root, spec.name, mcpServerFingerprint(spec), spec.scope);
   }
 
   /** Whether a server may be started now: at once for its first failures in this run, then after a pause that grows. */
@@ -528,15 +540,15 @@ export class McpManager {
       await session.start();
       const { tools, rejected } = await session.listTools();
       this.serverNotes.set(spec.name, rejected.map((item) => (item.code === 'mcp_tools_over_limit' ? item.reason : `${item.name}: ${item.reason}`)));
-      const stored = await getMcpToolPins(this.options.root, spec.name);
+      const stored = await this.pinsOf(configured);
       this.replaceCatalogue(spec.name, tools, stored);
       if (stored) {
         const upgrade = legacyPinsToUpgrade(stored, tools);
-        if (Object.keys(upgrade).length > 0) await setMcpToolPins(this.options.root, spec.name, upgrade, { merge: true }).catch(() => undefined);
+        if (Object.keys(upgrade).length > 0) await setMcpToolPins(this.options.root, spec.name, upgrade, this.pinWrite(configured, true)).catch(() => undefined);
       }
       await this.addBuiltins(spec.name, session);
       // The first listing after approval is what the person approved the server for: pin it. A later difference is held, not pinned.
-      if (!stored) await setMcpToolPins(this.options.root, spec.name, Object.fromEntries(tools.map((tool) => [tool.name, pinOf(tool)])));
+      if (!stored) await setMcpToolPins(this.options.root, spec.name, Object.fromEntries(tools.map((tool) => [tool.name, pinOf(tool)])), this.pinWrite(configured));
     } catch (error) {
       // Keep why: a server that cannot start must not look like a server with no tools (live probe P37).
       const reason = (error instanceof Error ? error.message : String(error)).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);

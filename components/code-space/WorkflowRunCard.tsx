@@ -143,14 +143,21 @@ export function WorkflowRunCard({
       </header>
 
       {run.waiting?.kind === 'model_missing' && (
-        <p className="mt-2 text-warning">
-          {run.waiting.detail}{' '}
-          {run.waiting.long ? 'Check the model name, or use another model.' : `It tries again in ${Math.round(run.waiting.ms / 60_000)} min. Use another model, or Stop.`}
-        </p>
+        <div className="mt-2">
+          <p className="text-warning">
+            {plainWords(run.waiting.detail)}
+            {run.waiting.long ? '' : ` It tries again in ${Math.round(run.waiting.ms / 60_000)} min.`}
+          </p>
+          {/* The run keeps the model it started with. Resume is a new message, so it takes the model chosen in the menu. */}
+          <p className="text-ink-300">To switch now, change the model, then press Stop and Resume. Finished steps are kept.</p>
+          <button type="button" onClick={openModelMenu} className={`${SMALL} mt-1`}>
+            Change model
+          </button>
+        </div>
       )}
       {run.waiting && run.waiting.kind !== 'model_missing' && (
         <p className="mt-2 text-warning">
-          Waiting {duration(run.waiting.ms)} for a model limit to reset. {run.waiting.detail}
+          Waiting {duration(run.waiting.ms)} for a model limit to reset. {plainWords(run.waiting.detail)}
         </p>
       )}
 
@@ -174,7 +181,7 @@ export function WorkflowRunCard({
 
       {run.failure && (
         <p className="mt-3 text-danger">
-          Failed at {run.failure.step}: {run.failure.reason.replace(/^Failed: /, '')}
+          Failed at {run.failure.step}: {plainWords(run.failure.reason.replace(/^Failed: /, ''))}
         </p>
       )}
       {run.failure && <p className="mt-1 text-ink-300">You can run again from {plainStepName(run.failure.step)}, or stop here and change the step.</p>}
@@ -185,7 +192,7 @@ export function WorkflowRunCard({
           {run.merged.length > 0 && <p className="text-ink-300">The project’s checks passed on these changes.</p>}
           {run.held.map((item) => (
             <p key={`${item.node}-${item.branch}`} className="text-warning">
-              Not merged: {plainStepName(item.node)}. {item.reason}
+              Not merged: {plainStepName(item.node)}. {plainWords(item.reason)}
             </p>
           ))}
         </div>
@@ -225,6 +232,16 @@ export function WorkflowRunCard({
   );
 }
 
+/** Reasons are written with the command in backticks for the log. The card is plain text, so the marks are dropped here. */
+export function plainWords(text: string): string {
+  return text.replace(/`/g, '');
+}
+
+/** The composer's model menu, opened as its own control opens it. */
+function openModelMenu(): void {
+  document.querySelector<HTMLButtonElement>('[data-model-picker]')?.click();
+}
+
 function StepRow({ step, current, waitingForLimit, showDetails, canRerun, disabled, approving, anyPending, onRerun, onApprove }: { step: WorkflowStepView; current: boolean; waitingForLimit: boolean; showDetails: boolean; canRerun: boolean; disabled: boolean; approving: boolean; anyPending: boolean; onRerun: () => void; onApprove: () => void }) {
   // A failed step offers the rerun directly. A finished step keeps it in its own menu, so the list stays quiet; the menu is a
   // button, so it works from the keyboard and by touch.
@@ -250,7 +267,7 @@ function StepRow({ step, current, waitingForLimit, showDetails, canRerun, disabl
           ))}
         </span>
       )}
-      {step.reason && <span className="basis-full pl-6 text-danger">{step.reason}</span>}
+      {step.reason && <span className="basis-full pl-6 text-danger">{plainWords(step.reason)}</span>}
       {step.waitingCommand && (
         <span className="flex basis-full flex-wrap items-center gap-2 pl-6">
           <span className="text-warning">Waiting for your OK to run {step.waitingCommand}.</span>

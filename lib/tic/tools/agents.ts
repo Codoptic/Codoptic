@@ -139,7 +139,7 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
     },
   };
   const make: TicTool = {
-    spec: { name: 'make_agent', description: 'Make an agent from a sentence about what it should do. It is saved paused and sends nothing until agreed.', inputSchema: object({ sentence: { type: 'string', maxLength: 2000 } }, ['sentence']) },
+    spec: { name: 'make_agent', description: 'Make a standing agent that works again and again, on a schedule or when called, when the person asks for an agent. For work you were asked to do now, do it yourself. It is saved paused and sends nothing until agreed.', inputSchema: object({ sentence: { type: 'string', maxLength: 2000 } }, ['sentence']) },
     describe: () => ({ kind: 'change', preview: 'Make a new agent. It stays paused and sends nothing until you agree it.' }),
     async run(input, context) {
       const sentence = text(input.sentence, 2000);

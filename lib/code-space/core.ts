@@ -118,6 +118,8 @@ export interface AgentRunFeedEntry {
   title: string;
   detail?: string;
   status?: 'running' | 'success' | 'error' | 'warning' | 'pending';
+  /** One button on a progress line, such as Sign in again or Connect Neon. */
+  action?: { label: string; href: string };
   filePath?: string;
   command?: string;
   added?: number;

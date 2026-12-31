@@ -20,7 +20,7 @@ export interface TicProfile {
 }
 
 /** Where a message came from, or what woke Tic. 'tic' is a task another Tic of the person's handed over: its words are that Tic's, never the person's. */
-export type Via = 'phone' | 'mac' | 'telegram' | 'slack' | 'whatsapp' | 'email' | 'routine' | 'checkin' | 'tic';
+export type Via = 'phone' | 'mac' | 'telegram' | 'slack' | 'whatsapp' | 'email' | 'routine' | 'goal' | 'checkin' | 'tic';
 
 /** Where a handed-over task came from, and the Tics it has passed through (the first is where it began). */
 export interface HandedFrom {
@@ -83,6 +83,8 @@ export interface Entry {
   addresses?: string[];
   /** Tap-to-pick options offered under this reply, from the offer_choices tool. */
   choices?: Choices;
+  /** Small cards under this reply: a button that opens a page, such as connecting an app or signing in again. */
+  cards?: TicCard[];
   /** The id the screen gave the message it sent, so the screen can tell it has reached the server. */
   clientId?: string;
   /** The person's rating of this reply. Kept on this Mac with the thread, never sent anywhere else. */
@@ -102,6 +104,8 @@ export interface LearnedFact {
   from: string[];
   /** The person's answer. Unset while it waits for them, which leaves it in use. */
   decided?: 'kept' | 'forgotten';
+  /** The older fact this one replaced, shown as "Replaced: …". */
+  replaced?: string;
 }
 
 /** A good or bad mark on one of Tic's replies. The reason is the person's own words, given only with a bad mark. */
@@ -115,6 +119,14 @@ export interface Feedback {
 export const FEEDBACK_REASON_MAX = 200;
 /** Most reasons from bad replies that go into the prompt, newest first. */
 export const FEEDBACK_FACTS_MAX = 10;
+
+/** A small card in the chat with one button that opens a page in Codoptic. The words are the app's or Tic's own, plain text. */
+export interface TicCard {
+  title: string;
+  text: string;
+  button: string;
+  href: string;
+}
 
 export interface Choices {
   options: string[];
@@ -165,6 +177,18 @@ export interface MemoryItem {
   origin: 'you' | 'tic' | 'outside';
   /** Learned from the person's mail, messages or files, so it only goes to a model on this Mac. */
   private?: boolean;
+  /** Set when a newer fact about the same thing took its place: the old fact is kept as history, out of the prompt. Holds the newer item's id. */
+  replacedBy?: string;
+  /** Saved because the person asked Tic to remember it, so a learned fact never replaces it. */
+  typed?: boolean;
+}
+
+/** A learned fact that took the place of an older one, as the undo needs it. */
+export interface Replacement {
+  oldId: string;
+  oldText: string;
+  newId: string;
+  newText: string;
 }
 
 /** Most memories Tic keeps. */
@@ -210,10 +234,12 @@ export interface AuditRow {
   tool: string;
   kind: ActionKind;
   target?: string;
-  /** How it was allowed: without asking, by a standing rule, by approval, or refused. */
-  by: 'free' | 'rule' | 'approval' | 'refused';
+  /** How it was allowed: without asking, by a standing rule, by approval, by the person's own words, or refused. */
+  by: 'free' | 'rule' | 'approval' | 'asked' | 'refused';
   /** The approval this ran under, when `by` is 'approval'. */
   approvalId?: string;
+  /** The person's words this ran on, when `by` is 'asked' (see asked.ts). */
+  words?: string[];
   digest: string;
   ok: boolean;
 }
@@ -246,6 +272,11 @@ export interface HandOut {
 }
 
 export interface TicState {
+  /** Files Tic wrote, by path: the mark of the conversation each was written in, and a hash of it as written (no hash: unknown, so private). */
+  /** `outside: false` says no outside words were in that conversation; left out (an older record), the file is taken to hold some. */
+  madeFiles?: Record<string, { private: boolean; outside?: boolean; hash?: string; goal?: string }>;
+  /** Folders Tic created in a conversation that was not private: inode and birth time, to tell them from a folder made again. */
+  madeFolders?: Record<string, { ino: number; birth: number; outside?: boolean }>;
   memory: MemoryItem[];
   tasks: Task[];
   rules: StandingRule[];
@@ -257,7 +288,6 @@ export interface TicState {
   /** Tasks this Tic handed to another of the person's Tics that have not come back yet. Ended exactly once. */
   handsOut?: HandOut[];
   /** Files Tic made, by full path, with whether the conversation that made them was private. Reading one keeps that mark. */
-  madeFiles?: Record<string, { private: boolean }>;
 }
 
 export interface TicSettings {

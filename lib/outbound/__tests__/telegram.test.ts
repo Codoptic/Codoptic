@@ -140,3 +140,11 @@ describe('splitting', () => {
     expect(withoutFormatting(telegramMessage('**see** [docs](https://x.test/a) and [more](https://x.test/b).'))).toBe('see docs (https://x.test/a) and more (https://x.test/b).');
   });
 });
+
+describe('task list items in Telegram', () => {
+  it('shows the box in place of the bullet', () => {
+    expect(telegramMessage('- [x] done').text).toBe('☑ done');
+    expect(telegramMessage('- [ ] open').text).toBe('☐ open');
+    expect(telegramMessage('1. [ ] step').text).toBe('1. ☐ step');
+  });
+});

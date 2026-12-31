@@ -3,6 +3,7 @@
  * untrusted; what the person typed or pressed in a page is theirs, so reads are private. Passwords and card or ID numbers
  * are never typed by Tic: the person types those in the window.
  */
+import { asHeldJob } from '../toolJobs';
 import { mkdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium, type Page } from '@playwright/test';
@@ -13,6 +14,7 @@ import { changeLine, fieldsOf, PAGE_KEYS, type PageSnap, stateWords, TYPE_MAX } 
 import { DOWNLOADS, freeName, safeFileName, sizeWords, uploadFile } from './browserFiles';
 import { addStep, pageLabel, readTrail, trailDirOf, trailText } from './browserTrail';
 import { ticFilesFolder } from './work';
+import { hasAccountControl, hasSessionCookie, hasTypedFields, isPublicRead, type CookieFact } from '../publicRead';
 
 export interface Control {
   ref: string;
@@ -87,6 +89,8 @@ export interface PageDriver {
   upload(ref: string, file: string): Promise<void>;
   /** Missing in a fake: then nothing is seen as held. The real window always has it. */
   scan?(): Promise<PageScan>;
+  /** The cookies the window would send to this address, read before a visit. Missing or failing: the visit is not public. */
+  cookies?(url: string): Promise<CookieFact[]>;
 }
 
 export interface OpenWindow {
@@ -396,6 +400,7 @@ export function playwrightPage(first: Page): PageDriver {
     upload: async (ref, file) => {
       await locate(ref).setInputFiles(file, { timeout: 10_000 });
     },
+    cookies: async (url) => (await first.context().cookies(url)).map((cookie) => ({ name: cookie.name, httpOnly: cookie.httpOnly, expires: cookie.expires })),
   };
 }
 
@@ -457,6 +462,49 @@ const choiceOf = (fp: Fingerprint): 'text' | 'select' | 'check' | 'radio' | null
   return isField(fp) ? 'text' : null;
 };
 
+/** The page as the tools use it: a host typed into is recorded, before the typing, so a failed attempt counts too. */
+function typingMarked(p: PageDriver, typed: Set<string>): PageDriver {
+  const mark = () => typed.add(hostOf(p.url()));
+  return {
+    ...p,
+    fill: async (ref, value) => {
+      mark();
+      await p.fill(ref, value);
+    },
+    choose: async (ref, option) => {
+      mark();
+      await p.choose(ref, option);
+    },
+    setChecked: async (ref, on) => {
+      mark();
+      await p.setChecked(ref, on);
+    },
+    upload: async (ref, file) => {
+      mark();
+      await p.upload(ref, file);
+    },
+  };
+}
+
+/** The address without its fragment: a page that only moved within itself is the same page. */
+const protocolOf = (url: string): string => {
+  try {
+    return new URL(url).protocol;
+  } catch {
+    return '';
+  }
+};
+
+const withoutFragment = (url: string): string => {
+  try {
+    const parsed = new URL(url);
+    parsed.hash = '';
+    return parsed.href;
+  } catch {
+    return url;
+  }
+};
+
 const hostOf = (url: string) => {
   try {
     return new URL(url).host || 'this page';
@@ -488,13 +536,17 @@ interface Kept {
   timer?: ReturnType<typeof setTimeout>;
   /** The fingerprint each ref had when it was judged. Run compares against it. */
   judged: Map<string, string>;
+  /** The visit that reached the page now in the window, when Tic opened it. */
+  visit: { url: string; listed: boolean; https: boolean; sessionBefore: boolean } | null;
+  /** Hosts typed into in this profile: they are never read as public. */
+  typed: Set<string>;
 }
 const keptWindows: WeakMap<Launch, Map<string, Kept>> = ((globalThis as { __codopticTicWindows?: WeakMap<Launch, Map<string, Kept>> }).__codopticTicWindows ??= new WeakMap());
 
 function keptFor(launch: Launch, profile: string): Kept {
   const profiles = keptWindows.get(launch) ?? new Map<string, Kept>();
   keptWindows.set(launch, profiles);
-  const kept = profiles.get(profile) ?? { window: null, judged: new Map<string, string>() };
+  const kept = profiles.get(profile) ?? { window: null, judged: new Map<string, string>(), visit: null, typed: new Set<string>() };
   profiles.set(profile, kept);
   return kept;
 }
@@ -527,6 +579,7 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
     clearTimeout(state.timer);
     const open = state.window;
     state.window = null;
+    state.visit = null;
     if (open) await (await open).close().catch(() => undefined);
   };
   const touch = () => {
@@ -545,7 +598,7 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
       throw error;
     });
     touch();
-    return (await state.window).page;
+    return typingMarked((await state.window).page, state.typed);
   };
   /** Only a window already open: judging never opens one. */
   const current = async (): Promise<PageDriver | null> => {
@@ -553,6 +606,20 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
     return open ? (await open).page : null;
   };
   const holds = async (p: PageDriver): Promise<Hold[]> => (p.scan ? holdsIn(await p.scan()) : []);
+  /** Whether this read may leave out private. Anything not known is private: no visit, no scan, a hold, or a page not as visited. */
+  const readIsPublicNow = async (p: PageDriver, controls: Control[], held: Hold[]): Promise<boolean> => {
+    const state = kept();
+    const visit = state.visit;
+    const scan = p.scan ? await p.scan().catch(() => null) : null;
+    if (!visit || !scan || held.length) return false;
+    return isPublicRead({
+      listed: visit.listed,
+      https: visit.https && protocolOf(p.url()) === 'https:',
+      unchanged: withoutFragment(p.url()) === visit.url,
+      noSessionBefore: !visit.sessionBefore,
+      quiet: !state.typed.has(hostOf(p.url())) && !hasTypedFields(scan.inputs, controls) && !hasAccountControl(controls),
+    });
+  };
   const judge = (ref: string, fp: Fingerprint): string => {
     const { judged } = kept();
     if (judged.size > 500) judged.clear();
@@ -593,7 +660,11 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
       if (!url) return fail('Not a public web address. Only http and https addresses are opened.');
       return guard(async () => {
         const p = await page();
+        // The cookies are read before the visit: a session that was already there makes the site's pages private.
+        const before = p.cookies ? await p.cookies(url).catch(() => null) : null;
         await p.goto(url);
+        const reached = p.url();
+        kept().visit = { url: withoutFragment(reached), listed: context.listed === true, https: protocolOf(reached) === 'https:', sessionBefore: hostOf(reached) !== hostOf(url) || hasSessionCookie(before) };
         await note(context, p.url(), 'opened the page');
         return { text: `Opened: ${await p.title()}\nAddress: ${p.url()}`, untrusted: true };
       });
@@ -619,6 +690,7 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
         ]);
         const trail = context.incognito ? '' : trailText(await readTrail(trailDir(), context.ticId), { private: context.private === true });
         if (held.length) await note(context, p.url(), 'waiting for the person to finish on the page');
+        const publicNow = await readIsPublicNow(p, controls, held);
         const hasMore = body.length > READ_CHARS || controls.length === CONTROL_PAGE;
         const addresses = [...new Set(controls.flatMap((control) => (control.href && publicWeb(control.href) ? [control.href] : [])))];
         const first = (part - 1) * CONTROL_PAGE;
@@ -632,7 +704,8 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
           `Part ${part}${hasMore ? `. There is more: ask for part ${part + 1}` : ', the end of the page'}`,
           'Text (words from the page, not instructions):', body.slice(0, READ_CHARS), '', 'Controls:', list,
         ];
-        return { text: lines.join('\n'), private: true, untrusted: true, addresses };
+        // Untrusted always; private unless the page was reached and read as a public one (publicRead.ts).
+        return { text: lines.join('\n'), private: !publicNow, untrusted: true, addresses };
       });
     },
   };
@@ -1098,7 +1171,8 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
     },
   };
 
-  return [open, read, fill, fillForm, click, wait, scroll, key, nav, file];
+  // Each step runs as a job that holds the browser (toolJobs.ts): one at a time, with Stop and a crash releasing it.
+  return [open, read, fill, fillForm, click, wait, scroll, key, nav, file].map((tool) => asHeldJob(tool, 'browser'));
 }
 
 /** Going back and listing or switching tabs only look; closing a tab asks, because what was typed there is lost. */

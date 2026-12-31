@@ -39,6 +39,11 @@ export async function resolveSecretHeaders(
   return { ok: true, headers: out };
 }
 
+/** Removes a stored secret (a typed key). The list entry that refers to it is removed by the caller. */
+export async function forgetSecret(store: TokenStore, name: string): Promise<void> {
+  await store.clear(accountOf(name));
+}
+
 /** The reference a typed bearer token is stored behind, and the header value that holds it. */
 export function bearerReference(serverName: string): string {
   return `Bearer {secret:${serverName.slice(0, 31)}}`;

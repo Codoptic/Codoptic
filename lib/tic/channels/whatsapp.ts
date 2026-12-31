@@ -15,6 +15,9 @@ import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { messagePieces, type MessagePiece } from '@/lib/outbound/diagramImage';
 import { ask, answer as answerApproval, channelMessage } from '../service';
 import { closeOpen, openMessage, queuedOpenKey, takeCutOff, trackReply } from '../openMessages';
+import { registerChannelSender } from '../channelReplies';
+import { takeJobNotices } from '../jobs';
+import { registerProgressPort } from '../jobProgress';
 import { readSettings, saveSettings } from '../settings';
 import { readState, ticFolder } from '../store';
 import type { Approval, Entry } from '../types';
@@ -409,12 +412,20 @@ async function deliverReply(ticId: string, link: Link, deps: WhatsAppDeps, repli
   await sendApprovals(ticId, link, deps, started);
 }
 
+/**
+ * Messages open when the last process ended are said to be cut off, once, as soon as WhatsApp connects (openMessages.ts).
+ * Queued ones are answered as usual, and are not reported.
+ */
+async function reportCutOffOnce(ticId: string, link: Link, deps: WhatsAppDeps): Promise<void> {
+  const cutOff = await takeCutOff(ticId, 'whatsapp', (key) => queuedOpenKey(ticId, key)).catch(() => []);
+  for (let index = 0; index < cutOff.length; index += 1) await sendText(ticId, link, deps, INTERRUPTED).catch(() => false);
+  // One notice per job cut off by a restart. WhatsApp has no buttons here, so the words say how to continue (jobs.ts).
+  for (const notice of await takeJobNotices(ticId, 'whatsapp').catch(() => [])) await sendText(ticId, link, deps, notice.text).catch(() => false);
+}
+
 /** Handles a batch from the library. Only the owner's own chat is read; anything else is dropped before it is looked at. */
 async function onMessages(ticId: string, link: Link, upsert: Upsert, deps: WhatsAppDeps): Promise<void> {
   const linkedAt = (await readJsonFile<{ at: number }>(linkedFile(ticId)))?.at ?? 0;
-  // Messages open when the last process ended are said to be cut off, once (openMessages.ts); queued ones are answered as usual.
-  const cutOff = await takeCutOff(ticId, 'whatsapp', (key) => queuedOpenKey(ticId, key)).catch(() => []);
-  for (let index = 0; index < cutOff.length; index += 1) await sendText(ticId, link, deps, INTERRUPTED).catch(() => false);
   for (const message of upsert.messages ?? []) {
     const remote = message.key?.remoteJid;
     const id = message.key?.id;
@@ -487,8 +498,26 @@ function connectionOnce(ticId: string, sock: WhatsAppSocket, creds: Creds, dir: 
         // Usable only once the switch is saved, so the first answer is not refused for want of it.
         void saveSettings(ticId, { whatsapp: { on: true, jid } }).then(() => {
           if (settled) return;
-          links.set(ticId, { sock, jid, selfIds });
+          const link = { sock, jid, selfIds };
+          links.set(ticId, link);
           setStatus(ticId, { state: 'running', qr: undefined, lastError: undefined });
+          void reportCutOffOnce(ticId, link, deps);
+          // A finished job's result goes to the owner's own chat, as an answer does (sendText).
+          registerChannelSender('whatsapp', ticId, (_target, text) => sendText(ticId, link, deps, text).then(() => undefined));
+          // A job's progress is one message in the owner's own chat, edited in place (Baileys edits a message by its key, jobProgress.ts).
+          // WhatsApp has no buttons here, so the Stop words are in the line itself. Edits are kept five seconds apart.
+          registerProgressPort('whatsapp', ticId, {
+            gapMs: 5_000,
+            send: async (_target, text) => {
+              const id = newMessageId();
+              await sendToOwn(link, link.jid, { text }, id);
+              return JSON.stringify({ remoteJid: link.jid, fromMe: true, id });
+            },
+            edit: async (_target, ref, text) => {
+              await sendToOwn(link, link.jid, { text, edit: JSON.parse(ref) as Obj }, newMessageId());
+              return true;
+            },
+          });
         }).catch(() => setStatus(ticId, { state: 'offline', lastError: 'Tic could not save the WhatsApp settings. Tic will keep trying.' }));
       }
       if (update.connection === 'close') finish(update.lastDisconnect?.error?.output?.statusCode ?? 0);

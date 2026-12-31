@@ -7,7 +7,7 @@ import { segment } from '../context';
 import { keptThread } from '../conversations';
 import { newId, readState, readThread, updateState } from '../store';
 import { MEMORY_MAX, type Entry, type MemoryItem, type Task } from '../types';
-import { offerUndo } from '../memoryUndo';
+import { offerReplaced, offerUndo } from '../memoryUndo';
 import { object, text, type TicTool, type ToolAction, type ToolOutcome } from '../tool';
 
 export interface WebHit {
@@ -78,15 +78,16 @@ export function coreTools(deps: Partial<CoreToolDeps> = {}): TicTool[] {
     {
       spec: spec(
         'remember',
-        'Save one fact about the person for later conversations. Use it for things they told you or confirmed. Set private to true when the fact came from their mail, messages, calendar or files. Duplicates are not saved twice.',
+        'Save one fact about the person for later conversations. Use it for things they told you or confirmed. Set private to true when the fact came from their mail, messages, calendar or files. Duplicates are not saved twice. When it corrects something you already remember about the same thing, give the older words in replaces.',
         {
           text: prop('string', 'The fact, in one short sentence.'),
           private: prop('boolean', 'True when the fact came from the person’s mail, messages, calendar or files.'),
+          replaces: prop('string', 'Only for a correction: the older fact, in the words you remember it by.'),
         },
         ['text'],
       ),
       describe: (input): ToolAction => ({ kind: 'remember', preview: text(input.text, 500) }),
-      run: async (input, { ticId, private: held, incognito }) => {
+      run: async (input, { ticId, private: held, untrusted, incognito }) => {
         // A private chat writes no memory, so nothing said in it outlives it.
         if (incognito) return { text: 'Not saved: this is a private chat, and Tic keeps no memories from one.' };
         const body = text(input.text, 500);
@@ -94,19 +95,30 @@ export function coreTools(deps: Partial<CoreToolDeps> = {}): TicTool[] {
         const isPrivate = input.private === true || held === true;
         try {
           const result = await updateState(ticId, (state) => {
-            const existing = state.memory.find((item) => sameWords(item.text) === sameWords(body));
+            const existing = state.memory.find((item) => !item.replacedBy && sameWords(item.text) === sameWords(body));
             if (existing) {
+              // The stored fact keeps its own mark. This call is private only when it holds private words itself.
               if (isPrivate) existing.private = true;
-              return { id: existing.id, added: false, private: existing.private === true };
+              // The person asked for it, so only their own words about the same thing may correct it.
+              existing.typed = true;
+              return { id: existing.id, added: false, private: isPrivate };
             }
             if (state.memory.length >= MEMORY_MAX) return null;
-            const item: MemoryItem = { id: newId('m'), text: body, at: Date.now(), origin: 'tic', ...(isPrivate ? { private: true } : {}) };
+            const item: MemoryItem = { id: newId('m'), text: body, at: Date.now(), origin: 'tic', typed: true, ...(isPrivate ? { private: true } : {}) };
             state.memory.push(item);
+            // Words from outside never put a fact aside: with any in view, the older fact stays beside the new one.
+            const older = untrusted ? '' : sameWords(text(input.replaces, 500));
+            const old = older ? state.memory.find((entry) => entry.id !== item.id && !entry.replacedBy && entry.origin !== 'outside' && Boolean(entry.private) === isPrivate && sameWords(entry.text) === older) : undefined;
+            if (old) {
+              old.replacedBy = item.id;
+              offerReplaced(ticId, { oldId: old.id, oldText: old.text, newId: item.id, newText: body });
+              return { id: item.id, added: true, private: isPrivate, replaced: old.text };
+            }
             offerUndo(ticId, { kind: 'added', id: item.id, text: body }, `Remembered “${body}”`);
             return { id: item.id, added: true, private: isPrivate };
           });
           if (!result) return failed(`Memory is full (${MEMORY_MAX} items). Ask the person what to forget first.`);
-          return { text: result.added ? `Remembered (${result.id}).` : `Already remembered (${result.id}).`, private: result.private };
+          return { text: result.added ? `Remembered (${result.id}).${'replaced' in result ? ` It takes the place of “${result.replaced}”.` : ''}` : `Already remembered (${result.id}).`, private: result.private };
         } catch (error) {
           return problem(error);
         }
@@ -154,9 +166,10 @@ export function coreTools(deps: Partial<CoreToolDeps> = {}): TicTool[] {
       run: async (_input, { ticId }) => {
         try {
           const state = await readState(ticId);
-          if (!state.memory.length) return { text: 'Nothing remembered yet.' };
-          const lines = state.memory.map((item) => `${item.id} · ${ORIGIN_LABEL[item.origin]}${item.private ? ' · private' : ''}: ${item.text}`);
-          return { text: lines.join('\n'), private: state.memory.some((item) => item.private) };
+          const current = state.memory.filter((item) => !item.replacedBy);
+          if (!current.length) return { text: 'Nothing remembered yet.' };
+          const lines = current.map((item) => `${item.id} · ${ORIGIN_LABEL[item.origin]}${item.private ? ' · private' : ''}: ${item.text}`);
+          return { text: lines.join('\n'), private: current.some((item) => item.private) };
         } catch (error) {
           return problem(error);
         }

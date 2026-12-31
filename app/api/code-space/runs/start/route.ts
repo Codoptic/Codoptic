@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { startDetachedRun } from '@/lib/code-space/runtime/detachedRun';
+import { followSession } from '@/lib/code-space/runtime/followSession';
 import { RunAgentSchema } from '@/lib/code-space/runtime/run/schemas';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { guardPath } from '@/lib/security/pathGuard';
@@ -33,6 +34,8 @@ const StartBody = z
     copyFrom: z.string().trim().min(1).max(200).optional(),
     /** Another coding agent on this Mac that does the work. */
     agent: RunAgentSchema.optional(),
+    /** The conversation to write into. One that has had a run is carried on, with all that was said; otherwise it starts. */
+    sessionId: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/, { message: 'The conversation id is not valid.' }).optional(),
   })
   .strict()
   .refine((value) => !value.agent || value.mode === 'code', { message: 'Another agent works in mode code.', path: ['agent'] })
@@ -50,6 +53,9 @@ export async function POST(req: Request) {
     return Response.json({ error: guarded.ok ? 'That project folder does not exist on this Mac.' : (guarded.reason ?? 'That project folder is not allowed.') }, { status: 400 });
   }
 
+  const followed = parsed.data.sessionId ? await followSession(parsed.data.sessionId, parsed.data.prompt) : null;
+  if (followed) return followed.ok ? Response.json({ runId: followed.runId }, { status: 201 }) : Response.json({ error: followed.message }, { status: 409 });
+
   const started = await startDetachedRun({
     projectRoot: guarded.resolved,
     projectName: path.basename(guarded.resolved),
@@ -59,6 +65,7 @@ export async function POST(req: Request) {
     ownCopy: parsed.data.ownCopy,
     copyFrom: parsed.data.copyFrom,
     agent: parsed.data.agent,
+    sessionId: parsed.data.sessionId,
   });
   // Busy is not a fault: a caller can wait and try again, which a 500 does not tell it. A busy git project can also start
   // its own copy, which the caller is told it may do.

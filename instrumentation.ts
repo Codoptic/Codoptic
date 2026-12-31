@@ -8,6 +8,8 @@ export async function register(): Promise<void> {
   // Looking at a project must not lock its git index: an agent's own `git add` at that moment failed with "index.lock: File exists".
   process.env.GIT_OPTIONAL_LOCKS ??= '0';
   (await import('@/lib/code-space/runtime/macSleep')).watchForSleep();
+  // A shutdown stops the process groups this server started, so no command or job outlives it unnoticed.
+  (await import('@/lib/code-space/runtime/processGroups')).installShutdownCleanup();
   // Runs that recorded their own ending may not have written their last event yet (a Stop that raced the restart), so their logs are left alone.
   const { endedByItself, listRunRecords } = await import('@/lib/code-space/runtime/runIndex');
   const ended = new Set((await listRunRecords(() => false, Number.POSITIVE_INFINITY)).filter(endedByItself).map((run) => run.runId));
@@ -68,4 +70,7 @@ export async function register(): Promise<void> {
   // Tic's brief, check-ins and routines: what fell due while the server was off runs once or is marked missed.
   const { startTic } = await import('@/lib/tic/service');
   await startTic().catch((error: unknown) => console.error('[tic] start failed', error));
+  // The ask box's helper connects here: listen now, and start the helper if it is not running. Does nothing when the box is off.
+  const { resumeAskKeyAtBoot } = await import('@/lib/ask-key/runtime');
+  resumeAskKeyAtBoot();
 }

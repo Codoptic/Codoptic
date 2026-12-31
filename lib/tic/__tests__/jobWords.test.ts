@@ -9,8 +9,8 @@ describe('jobWords', () => {
     ['how far is it?', { kind: 'progress' }],
     ['How far along is it', { kind: 'progress' }],
     ['how is the research going?', { kind: 'progress' }],
-    ['stop the research one', { kind: 'stop', name: 'research' }],
-    ['cancel the battery job.', { kind: 'stop', name: 'battery' }],
+    ['stop the research one', { kind: 'stop', name: 'research', word: 'one' }],
+    ['cancel the battery job.', { kind: 'stop', name: 'battery', word: 'job' }],
   ])('reads %j', (text, expected) => {
     expect(jobWords(text)).toEqual(expected);
   });

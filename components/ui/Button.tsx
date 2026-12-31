@@ -30,7 +30,7 @@ const FILLED: Record<Tone, string> = {
 };
 
 const BASE =
-  'inline-flex shrink-0 items-center justify-center rounded-md font-medium transition-[background-color,filter,transform] duration-150 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100 aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:active:scale-100';
+  'inline-flex shrink-0 items-center justify-center rounded-md font-medium transition-[background-color,filter,transform] duration-150 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60 disabled:active:scale-100 aria-disabled:cursor-not-allowed aria-disabled:opacity-60 aria-disabled:active:scale-100';
 
 /**
  * A busy control stays focusable and says so, and ignores presses. A disabled button would drop the keyboard focus in the middle

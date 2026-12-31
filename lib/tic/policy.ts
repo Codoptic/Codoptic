@@ -52,6 +52,15 @@ export interface Action {
   sends?: 'search' | 'link' | 'words';
   /** One yes is for this once: the target is too broad to stand for later ones, as a button press on a whole site is. */
   once?: boolean;
+  /**
+   * The person set this tool to allow in its app. It lifts a send question the way an allow rule does: in a clean conversation, or when
+   * the change is in the person's own words (`ownWords`), never in a hand-over, and never for a buy, a move, a delete or a once action.
+   */
+  standing?: 'allow';
+  /** Every word this change would write is in the person's current request (ownWords.ts), so nothing read elsewhere is carried by it. */
+  ownWords?: boolean;
+  /** A reach that installs software or packages (add_package, install_software): it may run free only when the person named it. */
+  installs?: boolean;
 }
 
 export interface ThreadFacts {
@@ -75,7 +84,15 @@ export interface StandingRule {
 }
 
 /** `by: 'grant'` marks a send that an agreed grant lifted from a question; every other allow is the person's own yes or a rule. */
-export type Verdict = { verdict: 'allow'; by?: 'grant' } | { verdict: 'ask'; why: string; canRemember: boolean } | { verdict: 'refuse'; why: string };
+/**
+ * What lifts a built-in question for one action, decided outside this file: `asked` when the person named it in their own words
+ * (asked.ts), `made` when Tic made the file in this same goal and nobody changed it since (a delete only).
+ */
+export interface Lift {
+  by: 'asked' | 'made';
+}
+
+export type Verdict = { verdict: 'allow'; by?: 'grant' | 'asked' | 'made' } | { verdict: 'ask'; why: string; canRemember: boolean } | { verdict: 'refuse'; why: string };
 
 const ALLOW: Verdict = { verdict: 'allow' };
 const ask = (why: string, canRemember = false): Verdict => ({ verdict: 'ask', why, canRemember });
@@ -126,7 +143,7 @@ export const NEVER_WORDS = 'Tic never moves money, trades, changes security sett
  * built-in judgement; then the person's "ask" rule, which can only add a question; then an "allow" rule, which lifts a
  * built-in question only when the conversation has no outside words and no private data, and never for a once action.
  */
-export function decide(action: Action, thread: ThreadFacts, rules: readonly StandingRule[] = [], policy: readonly PolicyRule[] = [], grant?: GrantCheck): Verdict {
+export function decide(action: Action, thread: ThreadFacts, rules: readonly StandingRule[] = [], policy: readonly PolicyRule[] = [], grant?: GrantCheck, lift?: Lift): Verdict {
   if (action.kind === 'never') return { verdict: 'refuse', why: NEVER_WORDS };
   const effect = effectFor(action, policy);
   if (effect === 'never') return { verdict: 'refuse', why: 'You told Tic never to do this. Change it under Rules in Settings.' };
@@ -134,9 +151,25 @@ export function decide(action: Action, thread: ThreadFacts, rules: readonly Stan
   if (effect === 'ask' && base.verdict === 'allow') return ask('You asked Tic to check this first.');
   // A purchase needs the person's yes every time, so no rule of theirs can lift it.
   if (effect === 'allow' && base.verdict === 'ask' && action.kind !== 'buy' && action.kind !== 'move' && !action.once && !thread.private && !thread.untrusted) return ALLOW;
+  // The person's own yes for this app tool: the same lift as an allow rule, and also for a change in the person's own words; never in a hand-over.
+  if (action.standing === 'allow' && base.verdict === 'ask' && action.kind === 'send' && !action.once && !thread.handed && (action.ownWords || (!thread.private && !thread.untrusted))) return ALLOW;
   // An agreed grant lifts only a send question, and only for a named recipient on a clean conversation. Nothing else changes.
   if (base.verdict === 'ask' && effect !== 'ask' && grantLifts(action, thread, grant)) return { verdict: 'allow', by: 'grant' };
+  // A delete or move the person named in their own words, or a file Tic made in this goal, runs without a second question.
+  if (base.verdict === 'ask' && effect !== 'ask' && lift && liftable(action, thread, lift)) return { verdict: 'allow', by: lift.by };
+  // An install never runs on Tic's own judgement: it runs only when the person named it and nothing outside is in view.
+  if (action.installs && base.verdict !== 'refuse' && effect !== 'ask') {
+    return lift && liftable(action, thread, lift) ? { verdict: 'allow', by: lift.by } : ask('This installs software from the internet, so it needs your yes.');
+  }
   return base;
+}
+
+/** Only deletes, moves and installs can be lifted, never a hand-over, and a file Tic made lifts only a delete. */
+function liftable(action: Action, thread: ThreadFacts, lift: Lift): boolean {
+  if (thread.handed) return false;
+  if (lift.by === 'made') return action.kind === 'delete';
+  if (action.installs) return action.kind === 'reach' && lift.by === 'asked' && !thread.untrusted;
+  return action.kind === 'delete' || action.kind === 'move';
 }
 
 /** A grant covers one send that is not to the person, not once-only, not from a hand-over, and not in a conversation with private or outside words. */

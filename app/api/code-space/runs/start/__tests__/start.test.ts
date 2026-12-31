@@ -7,6 +7,10 @@ type Start = { ok: boolean; runId?: string; error?: string; refusal?: string; of
 const started = vi.fn(async (_input: unknown): Promise<Start> => ({ ok: true, runId: 'run:1:abc' }));
 vi.mock('@/lib/code-space/runtime/detachedRun', () => ({ startDetachedRun: (input: unknown) => started(input) }));
 
+type Followed = { ok: true; runId: string } | { ok: false; reason: string; message: string } | null;
+const followed = vi.fn(async (_session: string, _words: string): Promise<Followed> => null);
+vi.mock('@/lib/code-space/runtime/followSession', () => ({ followSession: (session: string, words: string) => followed(session, words) }));
+
 const made: string[] = [];
 let project = '';
 let file = '';
@@ -33,6 +37,27 @@ describe('POST /api/code-space/runs/start', () => {
     expect(response.status).toBe(201);
     expect(await response.json()).toEqual({ runId: 'run:1:abc' });
     expect(started).toHaveBeenCalledWith(expect.objectContaining({ projectRoot: project, prompt: 'Add a test for the parser', mode: 'code' }));
+  });
+
+  it('passes on the conversation a follow-up joins, and refuses an id that is not a plain word', async () => {
+    const response = await post({ ...valid(), sessionId: 'sess_follow_1' });
+    expect(response.status).toBe(201);
+    expect(started).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess_follow_1' }));
+    started.mockClear();
+    expect((await post({ ...valid(), sessionId: 'has a space and ../' })).status).toBe(400);
+    expect(started).not.toHaveBeenCalled();
+  });
+
+  it('carries on a conversation that has had a run, rather than starting it again with no memory', async () => {
+    followed.mockResolvedValueOnce({ ok: true, runId: 'run:2:def' });
+    const response = await post({ ...valid(), sessionId: 'sess_follow_1' });
+    expect(await response.json()).toEqual({ runId: 'run:2:def' });
+    expect(followed).toHaveBeenLastCalledWith('sess_follow_1', 'Add a test for the parser');
+    expect(started).not.toHaveBeenCalled();
+    followed.mockResolvedValueOnce({ ok: false, reason: 'gone', message: 'The conversation has moved on.' });
+    const refused = await post({ ...valid(), sessionId: 'sess_follow_1' });
+    expect([refused.status, await refused.json()]).toEqual([409, { error: 'The conversation has moved on.' }]);
+    expect(started).not.toHaveBeenCalled();
   });
 
   it('refuses an autonomy or an unknown setting from the caller, rather than silently ignoring it', async () => {

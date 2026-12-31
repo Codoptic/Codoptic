@@ -59,6 +59,16 @@ describe('Tic picture tool', () => {
     expect(outcome.files).toEqual([{ path: saved, mime: 'image/jpeg', name: path.basename(saved!), size: JPEG.length, job: expect.stringMatching(/^img_/) }]);
   });
 
+  it('a picture made in a private chat is marked private, so reading it back keeps the chat private', async () => {
+    const { madeFileMark } = await import('../store');
+    await saveMediaSettings({ localEndpoint: 'http://127.0.0.1:8190' });
+    process.env.OPENAI_API_KEY = 'test-openai-key';
+    const fetchMock = vi.fn(async (..._args: unknown[]) => new Response(JSON.stringify({ data: [{ b64_json: JPEG.toString('base64') }] }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    const outcome = await tool(fetchMock as unknown as typeof fetch).run({ prompt: 'a fox' }, ctx({ private: true }));
+    const rel = outcome.files![0]!.path;
+    expect(await madeFileMark('t1', path.join(folder, rel))).toEqual({ private: true, outside: true });
+  });
+
   it('asks for a paid picture with the model and an unknown cost shown', async () => {
     process.env.OPENAI_API_KEY = 'test-openai-key';
     const action = await tool().assess!({ prompt: 'a fox', count: 2 });

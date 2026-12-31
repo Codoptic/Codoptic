@@ -1,6 +1,7 @@
 'use client';
 
-import { BellRing, Blocks, CalendarClock, ChartNoAxesColumn, ChevronLeft, ChevronRight, Cpu, Gauge, HeartPulse, KeyRound, Sparkles } from 'lucide-react';
+import { BellRing, Blocks, CalendarClock, ChartNoAxesColumn, ChevronLeft, ChevronRight, Cpu, Gauge, HeartPulse, KeyRound, Puzzle, Sparkles } from 'lucide-react';
+import { PhonePluginsPage } from '@/components/plugins/PhonePlugins';
 import { AnalyticsView } from '@/components/analytics/AnalyticsView';
 import type { ActResult } from '@/lib/remote/types';
 import type { Line } from '../connection';
@@ -30,6 +31,7 @@ const PAGES = [
   { id: 'schedules', label: 'Schedules', hint: 'Work that starts by itself', icon: CalendarClock, page: SchedulesPage },
   { id: 'tools', label: 'Skills and tools', hint: 'Skills, plugins and tool servers', icon: Blocks, page: ToolsPage },
   { id: 'health', label: 'Health', hint: 'Checks, and what to do about each', icon: HeartPulse, page: HealthPage },
+  { id: 'plugins', label: 'Plugins', hint: 'Outside apps that Code and Tic can use', icon: Puzzle, page: PhonePluginsPage },
 ] as const;
 
 /** The list of settings pages, for More. Analytics is not a setting: More gives it its own place at the top. */

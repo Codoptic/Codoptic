@@ -11,7 +11,8 @@ import { clampCommandTimeout, stripAnsi, type TerminalRunResult } from '../termi
 import { collapseCarriageReturns } from '../liveOutput';
 import { isRecognisedCheckCommand, ranNoTests } from '../checkCommands';
 import { relatedTestsLine } from '../testSelection';
-import { changedStateHash, checkCacheKey, lookupCheck, markCheckUnsure, storeCheck } from '../checkCache';
+import { checkCacheKey, lookupCheck, markCheckUnsure, storeCheck } from '../checkCache';
+import { runStateKey } from '../workingTreeStamp';
 import { waitForJob, backgroundJobsOfRun, jobControllers, STOPPED_BY_PERSON, stopJobsOf, type BackgroundJob } from '../backgroundJobs';
 import { armForegroundDetach, clearForegroundDetach } from '../foregroundDetach';
 
@@ -504,7 +505,7 @@ export async function runCommand(
   const tracked: TerminalCommand = { ...command, args: ['-c', `${everyPipe ? `__codoptic_pipes=; trap '__codoptic_pipes="$__codoptic_pipes;\${PIPESTATUS[*]}"' DEBUG; ` : ''}${line}\n${statusLine}; exit $__codoptic_status`] };
   // A check run again with no file changed since its last clean run gives that result: the same process is not started again.
   // The person's model can force a real run, and the final gate never goes through here.
-  const stateBefore = isRecognisedCheckCommand(line) ? changedStateHash(ctx.ledger) : undefined;
+  const stateBefore = isRecognisedCheckCommand(line) ? await runStateKey(ctx.ledger, ctx.root) : undefined;
   const checkKey = stateBefore ? checkCacheKey(line, cwd, stateBefore) : undefined;
   const earlier = checkKey && call.input.force !== true ? lookupCheck(ctx.ledger, checkKey) : undefined;
   if (earlier) {
@@ -618,7 +619,7 @@ export async function runCommand(
   ctx.artifacts.set(artifact.artifactId, artifact);
   ctx.contextLedger?.addArtifact('terminal', artifact, `${result.command}: ${result.status}`);
   // Stored only when the command wrote nothing and the files it was run against are still the same as before it ran.
-  if (checkKey && stateBefore && !shellChanged.length && !keptForOthers.length && !ran.detached && changedStateHash(ctx.ledger) === stateBefore) {
+  if (checkKey && stateBefore && !shellChanged.length && !keptForOthers.length && !ran.detached && (await runStateKey(ctx.ledger, ctx.root)) === stateBefore) {
     storeCheck(ctx.ledger, checkKey, result, artifact.artifactId);
   }
   const preview = clipHeadTail(result.output, MAX_TOOL_OUTPUT, artifact.artifactId);
@@ -906,12 +907,12 @@ export async function terminalStart(
       isError: true,
     };
   }
-  const session = createPtySession(
-    cwd,
-    Number(call.input.cols) || 100,
-    Number(call.input.rows) || 30,
-    ctx.runId,
-  );
+  let session: ReturnType<typeof createPtySession>;
+  try {
+    session = createPtySession(cwd, Number(call.input.cols) || 100, Number(call.input.rows) || 30, ctx.runId);
+  } catch (error) {
+    return { content: error instanceof Error ? error.message : 'No terminal could be started.', isError: true, recoverable: true };
+  }
   await ctx.emitRuntime('terminal.started', {
     sessionId: session.id,
     cwd,

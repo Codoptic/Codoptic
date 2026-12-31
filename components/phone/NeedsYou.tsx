@@ -7,6 +7,7 @@ import { COULD_NOT_DISMISS, COULD_NOT_LOAD, COULD_NOT_SEND, EMPTY_NOTE, GONE, GR
 import type { NeedItem, NeedsYouView } from '@/lib/needsYou/types';
 import type { HomeView, NeedView } from '@/lib/remote/types';
 import { useNow } from './parts';
+import { NeedAnswer } from './NeedAnswer';
 import { WorkflowSheet } from './WorkflowSheet';
 
 const EMPTY: NeedsYouView = { groups: { waiting: [], ready: [], wrong: [] }, count: 0, unreadable: [] };
@@ -161,12 +162,14 @@ export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, o
                   <p className="text-[13px] leading-5 text-ink-400">{item.who}</p>
                   <p className="break-words text-[15px] leading-6 text-ink-100">{item.what}</p>
                   <p className="text-[13px] leading-5 text-ink-400">{sinceLine(group, item.since, now)}</p>
+                  <NeedAnswer item={item} onDetails={() => open(item)} onLeave={leave} onReload={() => void load()} />
                   <div className="flex items-center gap-1 pt-1">
                     {item.resume && <button type="button" onClick={() => void resumeRun(item)} className="min-h-11 rounded-lg px-3 text-[15px] font-semibold text-accent">
                       {item.resume.approve ? 'Approve and run' : 'Resume'}
                     </button>}
-                    {item.kind !== 'tic_private' && <button type="button" onClick={() => open(item)} className="min-h-11 rounded-lg px-3 text-[15px] font-semibold text-accent">
-                      {item.kind === 'approval' || item.kind === 'question' ? 'Answer' : 'Open'}
+                    {/* A risky approval's full details open from its own answer row. Elsewhere a row opens where it is asked. */}
+                    {item.kind !== 'tic_private' && !(item.decide && item.risky) && <button type="button" onClick={() => open(item)} className="min-h-11 rounded-lg px-3 text-[15px] font-semibold text-accent">
+                      {item.kind === 'approval' || item.kind === 'question' ? (item.decide?.fingerprint || item.ask ? 'See details' : 'Answer') : 'Open'}
                     </button>}
                     {item.dismissable && <IconButton icon={X} label={`Dismiss: ${item.what}`} tip="Dismiss" className="!h-11 !w-11 ml-auto" onClick={() => void dismissItem(item)} />}
                   </div>

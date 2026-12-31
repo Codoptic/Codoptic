@@ -17,6 +17,8 @@ import { pinAccepts, pinOf } from '@/lib/code-space/runtime/mcp/manager';
 import { MCP_SERVER_NAME_PATTERN, mcpServerFingerprint } from '@/lib/code-space/runtime/mcpApproval';
 import { getMcpToolPins, isMcpServerApproved, trustStorePath } from '@/lib/code-space/runtime/workspaceTrust';
 import type { ActionKind } from '../policy';
+import { appToolsFor, type AppsDeps } from './apps';
+import { suggestAppTools } from '../tools/suggestApp';
 import type { TicTool, ToolAction, ToolContext, ToolOutcome } from '../tool';
 
 export const MCP_TOOL_LIMIT = 60;
@@ -36,11 +38,13 @@ export interface McpDeps {
   servers?: McpServerSpec[];
   /** Workspace folders whose approvals count. Without it, every workspace in the trust store is used. */
   approvedRoots?: () => Promise<string[]>;
-  isApproved?: (root: string, name: string, fingerprint: string) => Promise<boolean>;
-  pinsOf?: (root: string, name: string) => Promise<Record<string, string> | undefined>;
+  isApproved?: (root: string, name: string, fingerprint: string, scope?: 'project' | 'user' | 'plugin') => Promise<boolean>;
+  pinsOf?: (root: string, name: string, scope?: 'project' | 'user' | 'plugin', fingerprint?: string) => Promise<Record<string, string> | undefined>;
   open?: (spec: McpServerSpec) => McpLike;
   listTimeoutMs?: number;
   callTimeoutMs?: number;
+  /** The apps the person connected on the Plugins page. Without a port, none are offered. */
+  apps?: AppsDeps;
 }
 
 /** What a server says a tool does. A destructive hint wins over a read-only claim: when the server contradicts itself, Tic asks. */
@@ -94,7 +98,7 @@ async function approvingRoot(spec: McpServerSpec, roots: string[], deps: McpDeps
   const fingerprint = mcpServerFingerprint(spec);
   const isApproved = deps.isApproved ?? isMcpServerApproved;
   for (const root of roots) {
-    if (await isApproved(root, spec.name, fingerprint).catch(() => false)) return root;
+    if (await isApproved(root, spec.name, fingerprint, spec.scope).catch(() => false)) return root;
   }
   return undefined;
 }
@@ -113,7 +117,7 @@ async function listOffered(spec: McpServerSpec, root: string, deps: McpDeps): Pr
   return withSession(spec, deps, async (session) => {
     await within(session.start(), ms);
     const { tools } = await within(session.listTools(), ms);
-    const pins = (await (deps.pinsOf ?? getMcpToolPins)(root, spec.name)) ?? {};
+    const pins = (await (deps.pinsOf ?? getMcpToolPins)(root, spec.name, spec.scope, mcpServerFingerprint(spec))) ?? {};
     return tools.filter((tool) => acceptedBy(tool, pins));
   });
 }
@@ -135,7 +139,7 @@ async function runServerTool(spec: McpServerSpec, toolName: string, root: string
     const outcome = await withSession(spec, deps, async (session): Promise<CallOutcome | null> => {
       await within(session.start(), listMs);
       const { tools } = await within(session.listTools(), listMs);
-      const pins = (await (deps.pinsOf ?? getMcpToolPins)(root, spec.name)) ?? {};
+      const pins = (await (deps.pinsOf ?? getMcpToolPins)(root, spec.name, spec.scope, mcpServerFingerprint(spec))) ?? {};
       const current = tools.find((tool) => tool.name === toolName);
       if (!current || !acceptedBy(current, pins)) return null;
       return within(session.callTool(toolName, input, { signal: context.signal }), callMs);
@@ -174,6 +178,17 @@ function toTicTool(spec: McpServerSpec, root: string, tool: DiscoveredTool, deps
  * start or list is skipped; this never throws.
  */
 export async function mcpTools(deps: McpDeps = {}): Promise<TicTool[]> {
+  const apps = await appTools(deps);
+  return [...(await localTools(deps)), ...apps];
+}
+
+/** The connected apps' tools, find_app_tools when there are many, and suggest_app. Never throws. */
+async function appTools(deps: McpDeps): Promise<TicTool[]> {
+  if (!deps.apps?.port) return [];
+  return [...(await appToolsFor(deps.apps)), ...suggestAppTools({ port: deps.apps.port })];
+}
+
+async function localTools(deps: McpDeps): Promise<TicTool[]> {
   try {
     const servers = deps.servers ?? (await userServers());
     const roots = await (deps.approvedRoots ?? storedApprovalRoots)();

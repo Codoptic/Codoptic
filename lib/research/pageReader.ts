@@ -1,6 +1,7 @@
 import { createPinnedFetch } from '@/lib/code-space/runtime/mcp/ssrf';
 import type { PageRead } from './book';
 import { assertPublicUrl } from './publicUrl';
+import { DocumentNotRead, isPdfBytes, isZipBytes, PAGE_FILE_MAX_BYTES, readPdfPage, readWordPage, type DocumentPage } from './pageDocument';
 import { isoDay } from './text';
 
 /**
@@ -69,12 +70,17 @@ function matches(pattern: string, path: string): boolean {
 type Get = (url: string, init: RequestInit) => Promise<Response>;
 const publicGet: Get = createPinnedFetch({ publicHttp: true, timeoutMs: TIMEOUT_MS });
 
+/** The types a page read may open: text (also Markdown and CSV), a PDF, a Word file, and any type that may be one of these (the bytes decide). */
+const READABLE = /^(?:text\/|application\/(?:xhtml\+xml|pdf|octet-stream|zip|x-zip-compressed|vnd\.openxmlformats-officedocument\.wordprocessingml\.document)|$)/i;
+const WORD = /application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document/i;
+const TEXT_KINDS = /text\/|xhtml/i;
+
 /** `get` is for tests. In use it refuses every address that is not public, and follows no redirect itself. */
 export async function readPlainPage(url: string, signal?: AbortSignal, get: Get = publicGet): Promise<PageRead> {
   const timeout = AbortSignal.timeout(TIMEOUT_MS);
   const init: RequestInit = {
     redirect: 'manual',
-    headers: { 'user-agent': USER_AGENT, accept: 'text/html,application/xhtml+xml,text/plain;q=0.9', 'accept-encoding': 'gzip' },
+    headers: { 'user-agent': USER_AGENT, accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,application/pdf;q=0.8,*/*;q=0.1', 'accept-encoding': 'gzip' },
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   };
   const mayRead = new Map<string, string>();
@@ -92,13 +98,51 @@ export async function readPlainPage(url: string, signal?: AbortSignal, get: Get 
     }
     if ([401, 403, 429].includes(res.status)) throw new PageBlocked(`The site answered ${res.status}, so the page was not read.`);
     if (!res.ok) throw new Error(`The page answered ${res.status}.`);
-    const type = res.headers.get('content-type') ?? '';
-    if (!/text\/html|application\/xhtml|text\/plain/i.test(type)) throw new Error('The address is not a text page.');
-    const raw = await readCapped(res, MAX_BYTES);
-    return /text\/plain/i.test(type) ? { title: null, text: raw, date: null } : htmlToPage(raw);
+    const type = (res.headers.get('content-type') ?? '').trim();
+    if (!READABLE.test(type)) throw new Error('The address is not a text page.');
+    const { bytes, over } = await readBody(res);
+    // The bytes say what the file is, whatever the header says: a PDF sent as text is still a PDF.
+    if (isPdfBytes(bytes)) return pdfOf(bytes, over);
+    if (isZipBytes(bytes) && (WORD.test(type) || /\.docx$/i.test(at.pathname))) return wordOf(bytes, over, at);
+    if (!TEXT_KINDS.test(type) && !(type === '' && isTextBytes(bytes))) throw new Error('The address is not a text page.');
+    const raw = new TextDecoder(charsetOf(type)).decode(bytes.subarray(0, MAX_BYTES));
+    if (/html/i.test(type) || type === '') return htmlToPage(raw);
+    return /markdown/i.test(type) || /\.md$/i.test(at.pathname) ? markdownOf(raw) : { title: null, text: raw, date: null };
   }
   throw new Error('The page redirects too many times.');
 }
+
+async function pdfOf(bytes: Buffer, over: boolean): Promise<PageRead> {
+  if (over) throw new DocumentNotRead(`This PDF is larger than ${PAGE_FILE_MAX_BYTES >> 20} MB, so it was not read.`);
+  return withDate(await readPdfPage(bytes));
+}
+
+async function wordOf(bytes: Buffer, over: boolean, at: URL): Promise<PageRead> {
+  if (over) throw new DocumentNotRead(`This Word file is larger than ${PAGE_FILE_MAX_BYTES >> 20} MB, so it was not read.`);
+  return withDate(await readWordPage(bytes, /\.docx$/i.test(at.pathname) ? decodeURIComponent(at.pathname.split('/').pop() ?? 'page.docx') : 'page.docx'));
+}
+
+/** A Markdown file's first heading is its title. The text is shown as written. */
+function markdownOf(text: string): PageRead {
+  const heading = /^#\s+(.+)$/m.exec(text)?.[1]?.trim() ?? null;
+  return { title: heading && heading.length <= 120 ? heading : null, text, date: null };
+}
+
+const withDate = (page: DocumentPage): PageRead => ({ title: page.title, text: page.text, date: null });
+
+const charsetOf = (type: string): string => {
+  const charset = /charset=["']?([\w-]+)/i.exec(type)?.[1] ?? 'utf-8';
+  try {
+    new TextDecoder(charset);
+    return charset;
+  } catch {
+    // A character set this computer does not know.
+    return 'utf-8';
+  }
+};
+
+/** Plain text with no control characters in its first kilobyte: how a file sent with no type is told from a picture. */
+const isTextBytes = (bytes: Uint8Array): boolean => bytes.subarray(0, 1024).every((byte) => byte === 9 || byte === 10 || byte === 13 || (byte >= 32 && byte !== 127));
 
 /** A site's robots.txt, following its own redirects. A site without one allows everything. */
 async function robotsOf(origin: string, get: Get, init: RequestInit): Promise<string> {
@@ -118,6 +162,39 @@ async function robotsOf(origin: string, get: Get, init: RequestInit): Promise<st
     throw new Error(`robots.txt could not be checked (${res.status}), so the page was not read.`);
   }
   throw new Error('robots.txt redirects too many times, so the page was not read.');
+}
+
+/**
+ * The body of a page, read up to the size its first bytes allow: a PDF or Word file up to 25 MB, anything else up to 2 MB.
+ * `over` is set when the body is larger than the size allowed, so a file that is too big is said so rather than cut.
+ */
+async function readBody(res: Response): Promise<{ bytes: Buffer; over: boolean }> {
+  if (!res.body) return { bytes: Buffer.alloc(0), over: false };
+  const packed = res.headers.get('content-encoding')?.trim().toLowerCase() || 'identity';
+  if (packed !== 'identity' && packed !== 'gzip') throw new Error(`The page is packed as ${packed}, which was not asked for.`);
+  const body = packed === 'gzip' ? res.body.pipeThrough(new DecompressionStream('gzip') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>) : res.body;
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let cap = -1;
+  let over = false;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done || !value) break;
+    chunks.push(value);
+    total += value.byteLength;
+    if (cap < 0 && total >= 5) {
+      const head = Buffer.concat(chunks).subarray(0, 5);
+      cap = isPdfBytes(head) || (head[0] === 0x50 && head[1] === 0x4b) ? PAGE_FILE_MAX_BYTES : MAX_BYTES;
+    }
+    if (cap >= 0 && total > cap) {
+      over = true;
+      break;
+    }
+  }
+  await reader.cancel().catch(() => undefined);
+  const bytes = Buffer.concat(chunks);
+  return { bytes: over ? bytes.subarray(0, cap) : bytes, over };
 }
 
 async function readCapped(res: Response, most: number): Promise<string> {

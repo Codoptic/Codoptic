@@ -69,6 +69,8 @@ export async function createJob(
     count: req.count,
     prompt: req.prompt.slice(0, 4000),
     ...(req.size ? { size: req.size } : {}),
+    ...(req.aspect ? { aspect: req.aspect } : {}),
+    ...(req.seed !== undefined ? { seed: req.seed } : {}),
     format: req.format,
     estimate: route.estimate,
     inputs,
@@ -88,7 +90,7 @@ async function loadRequest(store: JobStore, job: JobRecord): Promise<ImageReques
   const dir = store.dir(job.id);
   const references = await Promise.all(job.inputs.map((name) => readFile(path.join(dir, name)).then((b) => new Uint8Array(b))));
   const mask = job.mask ? new Uint8Array(await readFile(path.join(dir, job.mask))) : undefined;
-  return { prompt: job.prompt, op: job.op, count: job.count, size: job.size, references, mask, format: job.format, model: job.model };
+  return { prompt: job.prompt, op: job.op, count: job.count, size: job.size, aspect: job.aspect, seed: job.seed, references, mask, format: job.format, model: job.model };
 }
 
 /** The person approves a paid job once, with its cap. A null cap approves a job whose price is unknown. */

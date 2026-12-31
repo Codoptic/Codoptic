@@ -2,7 +2,8 @@ import { InstructionLoader } from '../instructionLoader';
 import { isMcpServerApproved } from '../workspaceTrust';
 import { mcpServerFingerprint } from '../mcpApproval';
 import { loadMcpServers, type McpServerSpec } from './configFile';
-import { defaultTokenStore, TokenStore, tokenKey } from './oauth';
+import { defaultTokenStore, TokenStore } from './oauth';
+import { signInKeyFor } from './signInKey';
 import { serverConfigCard } from './manager';
 import { mcpWorkspaceTrusted, startRunMcp } from './runtime';
 import { redactSecretText } from '@/lib/security/secrets';
@@ -70,7 +71,7 @@ export async function serverStatuses(root: string, options: ServerStatusOptions 
     const rows: ServerStatus[] = [];
     for (const spec of servers) {
       const base = { name: spec.name, scope: spec.scope, transport: spec.transport, target: displayTarget(spec), disabled: spec.disabled === true, tools: [] as string[] };
-      const entry = spec.transport === 'http' ? await store.read(tokenKey(root, spec.name)) : undefined;
+      const entry = spec.transport === 'http' ? await store.read(await signInKeyFor(store, root, spec)) : undefined;
       const signedIn = entry ? Boolean(entry.tokens) : undefined;
       if (spec.disabled) {
         rows.push({ ...base, state: 'off', ...(signedIn !== undefined ? { signedIn } : {}) });
@@ -80,7 +81,7 @@ export async function serverStatuses(root: string, options: ServerStatusOptions 
         rows.push({ ...base, state: 'untrusted_folder', reason: 'Trust this folder first. Its servers do not start until it is trusted.', ...(signedIn !== undefined ? { signedIn } : {}) });
         continue;
       }
-      if (!(await isMcpServerApproved(root, spec.name, mcpServerFingerprint(spec)))) {
+      if (!(await isMcpServerApproved(root, spec.name, mcpServerFingerprint(spec), spec.scope))) {
         rows.push({ ...base, state: 'needs_approval', reason: 'It does not run until you approve it.', approval: { card: redactSecretText(serverConfigCard(spec)), fingerprint: mcpServerFingerprint(spec) }, ...(signedIn !== undefined ? { signedIn } : {}) });
         continue;
       }

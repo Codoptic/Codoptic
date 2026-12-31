@@ -54,7 +54,7 @@ export function visibleEntries(entries: readonly Entry[]): Entry[] {
 
 /** The words a background turn was started with. A failure note, or a note with its own shown words, is not one. */
 function isAwayAsk(entry: Entry): boolean {
-  return (entry.role === 'you' || entry.role === 'note') && (entry.via === 'checkin' || entry.via === 'routine') && entry.shown === undefined && !entry.failed;
+  return (entry.role === 'you' || entry.role === 'note') && (entry.via === 'checkin' || entry.via === 'routine' || entry.via === 'goal') && entry.shown === undefined && !entry.failed;
 }
 
 /** The thread cut into conversations, oldest first. The last one is the current conversation. */

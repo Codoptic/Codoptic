@@ -118,3 +118,12 @@ describe('Python dunder names', () => {
     expect(container.textContent).toContain('__main__');
   });
 });
+
+describe('footnotes', () => {
+  it('keeps the Footnotes heading for screen readers only, not visible on the page', () => {
+    const { container } = renderMarkdown('A claim[^1].\n\n[^1]: The source.');
+    const heading = [...container.querySelectorAll('h2')].find((element) => element.textContent === 'Footnotes');
+    expect(heading).toBeDefined();
+    expect(heading?.classList.contains('sr-only')).toBe(true);
+  });
+});

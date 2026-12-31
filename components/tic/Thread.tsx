@@ -11,6 +11,7 @@ import { splitAttachedText } from './attachFormat';
 import { Rating } from './Rating';
 import type { ChoiceEntry, Choices } from './liveTypes';
 import { FileCards } from './FileCards';
+import { TicCards } from './TicCards';
 import type { JobView } from '@/lib/media/jobView';
 import type { LearnedFact, TicFile } from '@/lib/tic/types';
 
@@ -48,8 +49,8 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
   // The last thing the person sent. Its file contents are not shown or sent again, so Try again is not offered for it.
   const sent = entries.filter((entry) => entry.role === 'you' || (entry.role === 'note' && splitAttachedText(entry.text).attached)).at(-1);
   const lastYou = sent && !splitAttachedText(sent.text).attached ? sent.text : null;
-  // A tool's words stay out of the chat; the files it made are shown as cards.
-  const shown = entries.filter((entry) => entry.role !== 'tool' || (entry.files?.length ?? 0) > 0);
+  // A tool's words stay out of the chat; the files it made, and any card it offers, are shown.
+  const shown = entries.filter((entry) => entry.role !== 'tool' || (entry.files?.length ?? 0) > 0 || (entry.cards?.length ?? 0) > 0);
   // Once a chat has read outside words, every later reply carries the mark. Saying so once, where it starts, is enough.
   const marked = shown.find((entry) => entry.role === 'tic' && entry.untrusted && entry.text)?.id;
   return (
@@ -62,13 +63,14 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
         return (
           <li key={entry.id} className="space-y-3">
             {newDay && <p className="pt-1 text-center text-[13px] font-medium leading-5 text-ink-400">{dayOf(entry.at, actions.now)}</p>}
-            {entry.role === 'tool' ? <FileCards files={entry.files ?? []} onUse={actions.onUseFile} onPictureChange={actions.onPictureChange} onPictureUse={actions.onPictureUse} /> : <><Bubble
+            {entry.role === 'tool' ? <><FileCards files={entry.files ?? []} onUse={actions.onUseFile} onPictureChange={actions.onPictureChange} onPictureUse={actions.onPictureUse} />{entry.cards?.length ? <TicCards cards={entry.cards} /> : null}</> : <><Bubble
               entry={entry}
               outsideFrom={entry.id === marked}
               {...actions}
-              tryAgain={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.via !== 'checkin' && entry.via !== 'routine' && at === newestTic ? lastYou : null}
+              tryAgain={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.via !== 'checkin' && entry.via !== 'routine' && entry.via !== 'goal' && at === newestTic ? lastYou : null}
               saveable={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.canSave === true}
               choices={choices}
+              between={entry.via === 'goal' && entries.slice(at + 1).find((later) => later.role === 'you' || (later.role === 'tic' && later.text))?.role === 'tic'}
             />{entry.files?.length ? <FileCards files={entry.files} onUse={actions.onUseFile} onPictureChange={actions.onPictureChange} onPictureUse={actions.onPictureUse} /> : null}</>}
           </li>
         );
@@ -77,7 +79,8 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
   );
 }
 
-function Bubble({ entry, outsideFrom, tryAgain, saveable, choices, ...actions }: ThreadActions & { entry: ChoiceEntry; outsideFrom: boolean; tryAgain: string | null; saveable: boolean; choices: Choices | null }) {
+/** `between`: a step on the way to a goal, with more after it. It is the end that is worth marking or keeping, so a step has Copy only. */
+function Bubble({ entry, outsideFrom, tryAgain, saveable, choices, between, ...actions }: ThreadActions & { entry: ChoiceEntry; outsideFrom: boolean; tryAgain: string | null; saveable: boolean; choices: Choices | null; between: boolean }) {
   // A message with files is written as a note for the model, but the person sent it: it is shown as their own words.
   const parts = entry.role === 'tic' ? null : splitAttachedText(entry.text);
   const attached = parts?.attached === true;
@@ -131,19 +134,19 @@ function Bubble({ entry, outsideFrom, tryAgain, saveable, choices, ...actions }:
           <div className="flex flex-wrap items-center">
             <CopyButton text={words} label={yours ? 'Copy message' : 'Copy reply'} />
             {yours && actions.onEdit && !attached && <IconButton icon={Pencil} label="Edit this message" tip="Edit" tone="change" className="!h-11 !w-11" onClick={() => actions.onEdit?.(words)} />}
-            {!yours && <ReadAloud text={words} />}
+            {!yours && !between && <ReadAloud text={words} />}
             {!yours && tryAgain && actions.onRetry && (
               <IconButton icon={RotateCw} label="Try again" tip="Try again" tone="warn" className="!h-11 !w-11" onClick={() => actions.onRetry?.(tryAgain)} />
             )}
             {!yours && entry.offer === 'record' && actions.onStartRecording && (
               <button type="button" onClick={() => actions.onStartRecording?.()} className="mt-2 min-h-11 rounded-xl border border-ink-600 px-3 text-[15px] text-ink-100">Show Tic how</button>
             )}
-            {saveable && actions.onSaveSkill && (
+            {saveable && !between && actions.onSaveSkill && (
               <IconButton icon={BookmarkPlus} label="Save as a skill" tip="Save as a skill" tone="plain" className="!h-11 !w-11" busy={actions.savingSkill === entry.id} onClick={() => actions.onSaveSkill?.(entry.id)} />
             )}
           </div>
         )}
-        {!yours && !actions.readOnly && actions.onRate && (
+        {!yours && !between && !actions.readOnly && actions.onRate && (
           <Rating feedback={entry.feedback} brief={entry.digest === 'brief'} onRate={(rating, reason) => actions.onRate?.(entry.id, rating, reason)} />
         )}
       </div>
@@ -164,7 +167,7 @@ function Learned({ facts, readOnly, onKeep, onForget }: { facts: LearnedFact[]; 
       <ul className="mt-1 space-y-1">
         {facts.map((fact) => (
           <li key={fact.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="min-w-0 flex-1 break-words text-ink-200">{fact.text}</span>
+            <span className="min-w-0 flex-1 break-words text-ink-200">{fact.text}{fact.replaced ? <span className="block text-ink-400">Replaced: {fact.replaced}</span> : null}</span>
             {fact.decided ? (
               <span className="text-ink-400">{fact.decided === 'kept' ? 'Kept' : 'Forgotten'}</span>
             ) : !readOnly && onKeep && onForget ? (

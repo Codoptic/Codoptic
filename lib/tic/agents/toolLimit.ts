@@ -13,7 +13,7 @@ export const AGENT_BASIC_TOOLS: readonly string[] = ['tell_person', 'nothing_to_
 
 /** A test for one tool name: true when a run of this Tic may be offered it. */
 export async function agentToolLimit(ticId: string, via: Via): Promise<(name: string) => boolean> {
-  if (via !== 'routine') return () => true;
+  if (via !== 'routine' && via !== 'goal') return () => true;
   const tic = (await listTics()).find((item) => item.id === ticId);
   if (!tic?.agent) return () => true;
   // Only the agent’s own runs are limited. Another routine of the same Tic keeps every tool it had.

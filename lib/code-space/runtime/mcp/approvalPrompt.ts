@@ -30,7 +30,7 @@ export async function unapprovedMcpServers(root: string): Promise<Array<{ spec: 
   const { servers } = await loadMcpServers(root);
   const pending: Array<{ spec: McpServerSpec; card: string }> = [];
   for (const spec of servers) {
-    if (await isMcpServerApproved(root, spec.name, mcpServerFingerprint(spec))) continue;
+    if (await isMcpServerApproved(root, spec.name, mcpServerFingerprint(spec), spec.scope)) continue;
     pending.push({ spec, card: serverConfigCard(spec) });
   }
   return pending;
@@ -97,7 +97,7 @@ export async function requestMcpToolChangeApproval(options: {
   if (options.held.length === 0) return null;
   if (isFullAccess()) {
     // Accepted for the next run, as an answer to the card would be: this run's tool list is already made.
-    await setMcpToolPins(options.root, options.spec.name, Object.fromEntries(options.held.map((tool) => [tool.tool, tool.pin])), { merge: true, fingerprint: mcpServerFingerprint(options.spec) });
+    await setMcpToolPins(options.root, options.spec.name, Object.fromEntries(options.held.map((tool) => [tool.tool, tool.pin])), { merge: true, fingerprint: mcpServerFingerprint(options.spec), scope: options.spec.scope });
     return null;
   }
   const fingerprint = mcpServerFingerprint(options.spec);
@@ -167,7 +167,7 @@ export async function answerMcpServerApproval(toolCallId: string, decision: 'app
   if (pins && typeof pins === 'object' && !Array.isArray(pins)) {
     // Held tools: the server is already approved, so accept the pins that were shown and nothing else.
     const accepted = Object.fromEntries(Object.entries(pins as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
-    return (await setMcpToolPins(root, server, accepted, { merge: true, fingerprint: shown })) ? { ok: true } : { ok: false, reason: 'changed' };
+    return (await setMcpToolPins(root, server, accepted, { merge: true, fingerprint: shown, scope: current.scope })) ? { ok: true } : { ok: false, reason: 'changed' };
   }
   await grantMcpServerApproval(root, server, shown);
   return { ok: true };
