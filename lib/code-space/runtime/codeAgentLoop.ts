@@ -24,7 +24,7 @@ import { LONG_WORK_TURNS, ToolBudget, isCommandTool, isMutatingTool } from './to
 import { coerceToolInput, foreignWriteRefusal, mapForeignToolCall, rebaseToolPaths } from './inputCoercion';
 import { salvageCutOffWrite, salvageNote } from './cutOffWrite';
 import { CompletionEvidence, isTestPath, isValidationCommand, namedFilesOf, unnamedNewFiles } from './completionEvidence';
-import { noChecksAsked } from './independentTests/skipRule';
+import { noChecksAsked, noteCommandRun } from './independentTests/skipRule';
 import { failedNamesLine, failedTestList, isRecognisedCheckCommand, ranNoTests, testsFailedInOutput } from './checkCommands';
 import { modelCopy } from './rtk';
 import { REPEAT_HARD_THRESHOLD, RepeatGuard, nearRepeatWarning, repeatBlockedMessage, repeatWarning } from './repeatGuard';
@@ -2458,6 +2458,7 @@ export class CodeAgentLoop {
     } else {
       // A prefetched read is used only for the same name and input (audit M3); a shared id runs nothing (audit M4).
       result = await (prefetched.get(callIdentity(call)) ?? this.executor.execute(call, ctx));
+      if (call.name === 'run_command') noteCommandRun(ctx);
       // A failed attempt that ran still counts: otherwise a model could retry a failing edit without limit
       // (audit TL-7). Calls blocked by a hook, the repeat guard or the budget never reach this point.
       if (mutating) {
