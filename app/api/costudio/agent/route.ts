@@ -36,10 +36,8 @@ export async function POST(req: Request) {
     return new Response(`${line}\n`, { status: 409, headers: { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' } });
   }
 
-  // Stop from another window, or the person leaving this page, both stop the turn; the answer is saved either way.
+  // Only Stop ends a turn. A reload or a closed page does not: the turn goes on, its answer is saved, and the film shows it.
   const stopper = new AbortController();
-  if (req.signal.aborted) stopper.abort();
-  else req.signal.addEventListener('abort', () => stopper.abort(), { once: true });
 
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({

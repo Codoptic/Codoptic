@@ -2,7 +2,7 @@
 
 import { ArrowUp, RotateCcw, Square } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
-import { chatOf, stopFilmTurn, subscribe, type AgentEvent, type ChatLine, type ChatState } from '../api';
+import { chatOf, subscribe, type AgentEvent, type ChatLine, type ChatState } from '../api';
 import { runTurn, stopTurn, useTurn } from '../client/turns';
 
 /** What this window is still writing: the agent's words, its tool lines, a stop, or an error. The saved chat holds the rest. */
@@ -110,12 +110,13 @@ export function Chat({ filmId, onTurnDone }: { filmId: string; onTurnDone?: () =
     void run(message);
   };
 
-  const stop = () => {
-    if (turn.running) stopTurn(filmId);
-    else void stopFilmTurn(filmId).then(() => refresh()).catch(() => undefined);
-  };
+  const stop = () => void stopTurn(filmId).then(() => refresh());
 
   const running = turn.running || remote.running;
+  // A screen reader hears the start and the end of a turn, never each word as it streams.
+  const [ran, setRan] = useState(false);
+  if (running && !ran) setRan(true);
+  const status = running ? 'The agent is working on the film.' : ran ? 'The agent has finished. Its answer is at the end of the chat.' : '';
   const latestTool = [...live].reverse().find((l) => l.role === 'tool')?.text ?? remote.latest;
   const lastPerson = (i: number) => {
     for (let j = i - 1; j >= 0; j--) if (saved[j]!.who === 'person') return saved[j]!.text;
@@ -124,7 +125,7 @@ export function Chat({ filmId, onTurnDone }: { filmId: string; onTurnDone?: () =
 
   return (
     <section aria-label="Film chat" className="flex h-full min-h-0 flex-col gap-3">
-      <ol ref={list} onScroll={onScroll} aria-live="polite" className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
+      <ol ref={list} onScroll={onScroll} className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
         {saved.length === 0 && live.length === 0 && !running ? <li className="text-sm text-ink-400">Ask for a change in plain words: “make the first shot calmer”, “add a title to the last shot”.</li> : null}
         {saved.map((l, i) => {
           if (l.who === 'person') {
@@ -153,6 +154,7 @@ export function Chat({ filmId, onTurnDone }: { filmId: string; onTurnDone?: () =
         {running ? <li className="text-sm text-ink-300">Working on it</li> : null}
         {running && latestTool ? <li>{toolRow(latestTool, true)}</li> : null}
       </ol>
+      <p role="status" className="sr-only">{status}</p>
       <form className="flex items-end gap-2 rounded-2xl border border-ink-600 bg-ink-900 p-2 focus-within:border-accent" onSubmit={(e) => { e.preventDefault(); send(); }}>
         <label className="sr-only" htmlFor={`film-chat-${filmId}`}>Ask the film agent</label>
         <textarea

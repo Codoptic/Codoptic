@@ -3,7 +3,7 @@
  * start page's turn moves to its film when the film is made, so the film page can show it, and Stop works from either place.
  */
 import { useMemo, useSyncExternalStore } from 'react';
-import { agent, type AgentEvent, type AgentInput } from '../api';
+import { agent, stopFilmTurn, type AgentEvent, type AgentInput } from '../api';
 
 export const BUSY_LINE = 'The agent is already working on this film. Wait for it to finish, or press Stop.';
 
@@ -34,8 +34,9 @@ export function useTurn(filmId: string): TurnState {
   }, [key]);
 }
 
-/** Stops the turn that runs on this film, if one does. The server stops its model call too. */
-export function stopTurn(filmId: string): void {
+/** Stops the turn that runs on this film. The server is told, because closing this window's stream leaves the turn running. */
+export async function stopTurn(filmId: string): Promise<void> {
+  await stopFilmTurn(filmId).catch(() => undefined);
   running.get(filmId)?.abort.abort();
 }
 
