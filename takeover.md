@@ -25,8 +25,8 @@ Until the last step below is ticked, the live app on port 3230 is still the buil
 **Release steps**
 - [x] Full tests in three parts, with `CODESIGN_ALL_THEMES=1` (19,273 passed; one timed out on a busy Mac and passed alone)
 - [x] Merge to `main` and push (`cbb24456`)
-- [ ] `tools/ci-linux.sh` on the final code (it takes a branch name). The first repeat failed 28 tests in 19 files; most need a Mac program
-- [ ] One GitHub CI run
+- [x] `tools/ci-linux.sh` on the final code, `92bd5872` (it takes a branch name): every CI step passed
+- [ ] One GitHub CI run. The first failed on two dependency cycles (fixed in `92bd5872`). The second hit the 20-minute limit with half the tests done, so the tests now run in four parts side by side
 - [ ] Build in `~/Downloads/codoptic-tk/live`, browser smoke test, then `tools/golive.sh`
 
 **Trials on free models** (in `~/Downloads/codoptic-agent-bench/tools`): `docs-live.mjs` (six documents, look at every page), `costudio-full.mjs` (a film from one sentence), `clip-page.mts` and `clip-view.mts` (make and play a clip through the page), `codesign-live-n.mjs` (a deck several times), `tic-ledgers.mjs`, `tic-sources.mjs`, `tic-memory-live.mjs`. Each uses its own state folder.

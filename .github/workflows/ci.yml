@@ -14,6 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Two kinds of job side by side. In one job the tests alone passed 20 minutes when the suite reached 18,000 (31 Dec 2026).
   verify:
     # Pinned: ubuntu-latest is 26.04, which Playwright 1.60 cannot install Chromium on.
     runs-on: ubuntu-24.04
@@ -43,15 +44,42 @@ jobs:
       # Definition of done G6: a dependency cycle fails the change, not only a manual run.
       - name: Dependency cycles
         run: npm run -s check:cycles
-      - name: Unit and integration tests
-        run: npm test
-        env:
-          # Tests must never reach a real provider.
-          FREE_ROUTER_API_KEY: ''
-          NVIDIA_API_KEY: ''
       # Definition of done G6: one pass through the real page on a stub model provider (scripts/e2e/smoke.ts). It opens a folder,
       # sends a task and waits for the answer, so a broken wiring between the pieces fails here even when every unit test passes.
       - name: Build
         run: npm run build
       - name: Browser smoke test
         run: npm run test:e2e
+
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      # One failing part must not hide what the others would have found.
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      # Both actions declare the Node 24 runtime (checkout v6.1.0, setup-node v7.2.0); v4 targets the deprecated Node 20.
+      - uses: actions/checkout@v6.1.0
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      # ripgrep backs search_text; the tests exercise it rather than only the in-process fallback. lsof is how a probe sees a port.
+      - run: sudo apt-get update && sudo apt-get install -y ripgrep lsof
+      - run: npm ci
+      # The screen check and feature tests open real pages, and so does the smoke test after the build.
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      # The tests that merge and commit run git as the runner does for a person, who has a name set.
+      - name: Git identity for the tests
+        run: |
+          git config --global user.name 'Codoptic CI'
+          git config --global user.email 'ci@codoptic.invalid'
+      - name: Unit and integration tests
+        run: npm test -- --shard=${{ matrix.part }}/4
+        env:
+          # Tests must never reach a real provider.
+          FREE_ROUTER_API_KEY: ''
+          NVIDIA_API_KEY: ''
