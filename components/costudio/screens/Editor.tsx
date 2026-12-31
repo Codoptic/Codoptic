@@ -6,7 +6,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Format, Job, Op, Shot, Take } from '@/lib/costudio/types';
 import { IconButton } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui';
-import { environment, exportFilm, makePicture, uploadAsset } from '../api';
+import { assetUrl, environment, exportFilm, makePicture, revealFile, stopJob, uploadAsset } from '../api';
+import { exportFileName } from '../model/fileName';
+import { useSpokenPlan } from '../client/plan';
 import { useFilm, type Sync } from '../client/useFilm';
 import { markServerWork } from '../client/ownRequests';
 import { Player } from '../player/Player';
@@ -45,6 +47,7 @@ function usePhone(): boolean {
 export function Editor({ id }: { id: string }) {
   const film = useFilm(id);
   const { project } = film;
+  const plan = useSpokenPlan(id, project);
   const phone = usePhone();
   const [pickedId, setSelectedId] = useState<string | null>(null);
   const [format, setFormat] = useState<Format | null>(null);
@@ -69,7 +72,6 @@ export function Editor({ id }: { id: string }) {
   const selectedIndex = Math.max(0, shotIndex);
   const selected: Shot | null = shotIndex >= 0 ? shots[shotIndex]! : null;
   const currentFormat: Format = format ?? project?.formats[0] ?? '16:9';
-  const wordsPerMinute = project?.voice.rate ?? 160;
 
   const onSelectIndex = useCallback((i: number) => {
     const shot = shots[i];
@@ -121,11 +123,39 @@ export function Editor({ id }: { id: string }) {
     const requestId = `export-${Date.now().toString(36)}`;
     markServerWork(requestId);
     const r = await exportFilm(id, { ...choice, requestId });
+    if (r.error) setNote(r.error);
     setExportIds(r.jobs.map((j) => j.id));
     film.setJobs((prev: Job[]) => [...prev.filter((j) => !r.jobs.some((n) => n.id === j.id)), ...r.jobs]);
   };
 
-  const exportJobs = film.jobs.filter((j) => j.kind === 'film' && exportIds.includes(j.id));
+  /** Makes a picture for each shot that has none, one after another. */
+  const makeMissingPictures = async () => {
+    for (const shot of shots.filter((x) => !x.still)) await pictureFor(shot.id);
+  };
+
+  /** Saves a finished film under a sensible name: the browser downloads it from the film's own address. */
+  const saveJob = (job: Job) => {
+    if (!job.result || !project) return;
+    const link = document.createElement('a');
+    link.href = assetUrl(id, job.result.asset);
+    link.download = exportFileName(project.title, { format: job.format ?? project.formats[0] ?? '16:9', draft: !!job.draft });
+    link.click();
+  };
+
+  const showJobInFinder = async (job: Job) => {
+    if (!job.result) return;
+    const r = await revealFile(id, job.result.asset);
+    if (!r.ok) setNote(r.error ?? 'Finder could not show it.');
+  };
+
+  const stopExportJob = async (job: Job) => {
+    await stopJob(id, job.id);
+  };
+
+  // A film export still running (after a reload, say) is shown until it ends, not only the ones this window started.
+  const exportJobs = film.jobs.filter((j) => j.kind === 'film' && (exportIds.includes(j.id) || j.state === 'running' || j.state === 'waiting'));
+  const runningExports = exportJobs.filter((j) => j.state === 'running' || j.state === 'waiting').length;
+  const missingPictures = shots.filter((x) => !x.still).map((x) => ({ id: x.id, name: x.name }));
   const planning = !!project && project.shots.length === 0;
 
   if (film.sync === 'missing') {
@@ -153,6 +183,7 @@ export function Editor({ id }: { id: string }) {
       </span>
       <IconButton icon={Undo2} label="Take back" tip="Take back (⌘Z)" size="sm" disabled={!film.canUndo} onClick={film.undo} />
       <IconButton icon={Redo2} label="Put back" tip="Put back (⇧⌘Z)" size="sm" disabled={!film.canRedo} onClick={film.redo} />
+      {runningExports > 0 ? <span role="status" className="text-xs text-ink-300">Exporting {runningExports === 1 ? 'a film' : `${runningExports} films`}…</span> : null}
       <button type="button" onClick={openExport} disabled={shots.length === 0} className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-ink-950 disabled:opacity-40 md:min-h-8">
         <Download size={16} strokeWidth={1.8} aria-hidden />Export
       </button>
@@ -176,9 +207,10 @@ export function Editor({ id }: { id: string }) {
 
   const details = selected ? (
     <ShotDetails
+      filmId={id}
       shot={selected}
       number={shotIndex + 1}
-      wordsPerMinute={wordsPerMinute}
+      plan={plan}
       jobs={film.jobs}
       onSet={(fields) => setShot(fields)}
       onMakePicture={() => void pictureFor(selected.id)}
@@ -191,6 +223,7 @@ export function Editor({ id }: { id: string }) {
 
   const storyboard = (
     <Storyboard
+      filmId={id}
       shots={shots}
       jobs={film.jobs}
       selectedId={selectedId}
@@ -205,19 +238,23 @@ export function Editor({ id }: { id: string }) {
   );
 
   const player = (
-    <Player project={project} format={currentFormat} onFormat={setFormat} selectedIndex={selectedIndex} onSelectIndex={onSelectIndex} onTime={setPlayhead} phone={phone} />
+    <Player project={project} plan={plan} format={currentFormat} onFormat={setFormat} selectedIndex={selectedIndex} onSelectIndex={onSelectIndex} onTime={setPlayhead} phone={phone} />
   );
 
   const timeline = (
     <Timeline shots={shots} selectedId={selectedId} music={project.music.asset ? project.music.title || 'Music' : null} voiceOn={project.voice.on} playhead={playhead} onSelect={setSelectedId} onSeconds={(shotId, seconds) => film.act([{ op: 'set_shot', id: shotId, fields: { seconds } }], 'Change a length')} />
   );
 
-  const settings = <FilmSettings project={project} onAct={(ops, label) => film.act(ops, label)} onUpload={async (f) => (await uploadAsset(id, f)).asset} />;
+  const settings = <FilmSettings filmId={id} project={project} onAct={(ops, label) => film.act(ops, label)} onUpload={async (f) => (await uploadAsset(id, f)).asset} />;
 
   const dialogs = (
     <>
       {exporting ? (
         <Export
+          filmId={id}
+          missing={missingPictures}
+          onMakeMissing={() => void makeMissingPictures()}
+          onStop={(j) => void stopExportJob(j)}
           formats={project.formats}
           title={project.title}
           jobs={exportJobs}
@@ -226,8 +263,8 @@ export function Editor({ id }: { id: string }) {
           finder={ffmpeg.finder}
           onClose={() => setExporting(false)}
           onStart={(c) => void startExport(c)}
-          onShowFinder={() => setNote('Show in Finder opens the folder of the real export. This preview makes no file.')}
-          onSave={() => setNote('Save copies the real export. This preview makes no file.')}
+          onShowFinder={(j) => void showJobInFinder(j)}
+          onSave={saveJob}
         />
       ) : null}
       {sheet && selected && phone ? (
