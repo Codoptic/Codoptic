@@ -23,6 +23,13 @@ export interface ExportProps {
   onMakeMissing: () => void;
   onShowFinder: (job: Job) => void;
   onSave: (job: Job) => void;
+  /** The latest finished film of this project, if any, and whether the film has changed since it was made. */
+  latest?: { job: Job; changed: boolean } | null;
+}
+
+/** When a finished film was made, in the person's words: "31 Dec, 1:33 pm". */
+function madeWhen(job: Job): string {
+  return new Date(job.endedAt ?? job.at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 }
 
 /** The label of the start button when a picture is missing: which shot, in the person's words. */
@@ -32,9 +39,9 @@ function missingLabel(missing: Array<{ name: string }>): string {
 }
 
 /** Export: choose shapes and a draft or the full film, then see each shape's progress, play it, and Save, Show in Finder or Stop. */
-export function Export({ filmId, formats, title, jobs, ffmpeg, ffmpegCommand, finder, missing, onClose, onStart, onStop, onMakeMissing, onShowFinder, onSave }: ExportProps) {
+export function Export({ filmId, formats, title, jobs, ffmpeg, ffmpegCommand, finder, missing, onClose, onStart, onStop, onMakeMissing, onShowFinder, onSave, latest }: ExportProps) {
   const [chosen, setChosen] = useState<Format[]>(formats);
-  const [draft, setDraft] = useState(true);
+  const [draft, setDraft] = useState(false);
   const [copied, setCopied] = useState(false);
   const running = jobs.some((j) => j.state === 'running' || j.state === 'waiting');
   const done = jobs.filter((j) => j.state === 'done');
@@ -75,6 +82,21 @@ export function Export({ filmId, formats, title, jobs, ffmpeg, ffmpegCommand, fi
             <p>{missing.map((m) => m.name).join(', ')} {missing.length === 1 ? 'has' : 'have'} no picture yet. The film needs one for every shot.</p>
             <button type="button" onClick={onMakeMissing} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-ink-600 px-3 text-sm text-ink-100 md:min-h-8"><ImagePlus size={14} aria-hidden />Make the missing pictures</button>
           </div>
+        ) : null}
+
+        {latest && latest.job.result && !jobs.some((j) => j.id === latest.job.id) ? (
+          <section aria-label="Latest finished film" className="grid gap-2 rounded-lg border border-ink-700 p-3 text-sm">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <span className="text-ink-100">Latest film{latest.job.format ? `, ${formatLabel(latest.job.format)}` : ''}</span>
+              <span className="text-xs text-ink-400">Made {madeWhen(latest.job)}{latest.job.draft ? ', draft' : ', full size'}</span>
+            </div>
+            {latest.changed ? <p role="status" className="text-xs text-accent-warm">The film has changed since it was made. Export again to see the changes.</p> : null}
+            <video aria-label="Latest finished film" controls playsInline preload="metadata" src={assetUrl(filmId, latest.job.result.asset)} className="w-full rounded-lg bg-black" />
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => onSave(latest.job)} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-ink-600 px-3 text-sm md:min-h-8"><Download size={14} aria-hidden />Save</button>
+              {finder ? <button type="button" onClick={() => onShowFinder(latest.job)} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-ink-600 px-3 text-sm md:min-h-8"><FolderOpen size={14} aria-hidden />Show in Finder</button> : null}
+            </div>
+          </section>
         ) : null}
 
         <fieldset className="grid gap-2">

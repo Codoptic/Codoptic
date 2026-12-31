@@ -19,4 +19,9 @@ describe('gridSpot', () => {
     expect(spot.top).toBeLessThanOrEqual(room.h - 8 - 240);
     expect(spot.top).toBeGreaterThanOrEqual(8);
   });
+
+  it('goes under a wide element, never on top of it, and over it when it is low', () => {
+    expect(gridSpot({ x: 200, y: 200, w: 600, h: 100 }, room)).toEqual({ left: 200, top: 312 });
+    expect(gridSpot({ x: 200, y: 500, w: 600, h: 100 }, room)).toEqual({ left: 200, top: 500 - 12 - 240 });
+  });
 });

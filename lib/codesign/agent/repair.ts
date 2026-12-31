@@ -128,7 +128,7 @@ export async function runTurnWithRepair(designId: string, input: TurnInput, emit
   const turn = await runAgentTurn(designId, requestInput, (e) => { if (e.type !== 'done') emit(e); }, signal, stream, pictures);
   const close = (text: string): TurnOutcome => {
     if (text.trim()) emit({ type: 'reply', text });
-    emit({ type: 'done', reason: turn.reason === 'stale' || turn.reason === 'missing' ? 'error' : turn.reason, text, ...(turn.message ? { message: turn.message } : {}) });
+    emit({ type: 'done', reason: turn.reason === 'stale' || turn.reason === 'missing' ? 'error' : turn.reason, text, ...(turn.message ? { message: turn.message } : {}), ...(turn.code ? { code: turn.code } : {}) });
     return { ...turn, text };
   };
   if (!turn.saved?.ok || signal?.aborted) return { turn: close(turn.text), repair: {} };

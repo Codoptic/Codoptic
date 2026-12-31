@@ -8,6 +8,8 @@ describe('a document sent as text', () => {
   it('closes a bracket that was skipped, drops one too many and a comma before a closer, and changes no word', () => {
     expect(JSON.parse(repairJson('{"pages":[{"rows":[["a","b"],["c, } d","e"]}]}')!)).toEqual({ pages: [{ rows: [['a', 'b'], ['c, } d', 'e']] }] });
     expect(JSON.parse(repairJson('{"a":[1,2]],"b":3}}')!)).toEqual({ a: [1, 2], b: 3 });
+    // A section that was never closed before the next one starts.
+    expect(JSON.parse(repairJson('{"sections":[{"heading":"Costs","table":{"rows":[["Beds"]]}, {"heading":"Next"}]}')!)).toEqual({ sections: [{ heading: 'Costs', table: { rows: [['Beds']] } }, { heading: 'Next' }] });
     expect(JSON.parse(repairJson('{"a":[1,2,],"b":"two\nlines",}')!)).toEqual({ a: [1, 2], b: 'two\nlines' });
     expect(repairJson('{"a":"the end is miss')).toBeUndefined();
   });
@@ -38,6 +40,21 @@ describe('a recipe one level too deep', () => {
   it('reads a letter the same way', () => {
     const out = modelFromCall({ document: { kind: 'report', recipe: { letter: { subject: 'Garden grant', to: 'Grants Team', date: '4 January 2027', paragraphs: ['We ask for $10,000.'], signature: 'Invented Person' } } } });
     expect(out).toMatchObject({ ok: true, value: { form: 'letter', letter: { signer: 'Invented Person' } } });
+  });
+
+  it('reads a brief sent as its fields, with no recipe named, as a brief, and keeps its facts, ask and contact', () => {
+    // Twice in live trials (31 Dec 2026) this was drawn as a report: the facts the person asked for were gone, and nothing said so.
+    const fields = { summary: 'Key facts for the garden.', facts: [{ label: 'Waiting list', value: '40 families' }, { label: 'Rain tank', value: 'Funded' }, { label: 'Grant deadline', value: '12 March' }], sections: [{ heading: 'Next step', paragraphs: ['Send the grant form.'] }], ask: 'Approve the grant form.', contact: 'Garden Committee' };
+    for (const document of [{ kind: 'report', title: 'Garden brief', recipe: fields }, { kind: 'report', title: 'Garden brief', ...fields }]) {
+      const out = modelFromCall({ document });
+      const text = JSON.stringify(out);
+      for (const words of ['40 families', 'Funded', '12 March', 'Approve the grant form.', 'Garden Committee']) expect(text).toContain(words);
+    }
+  });
+
+  it('says what a recipe has no place for', () => {
+    const out = modelFromCall({ document: { recipe: 'report', title: 'Garden', summary: 'x', sections: [{ heading: 'A', paragraphs: ['b'] }], contact: 'Garden Committee' } });
+    expect(out.ok && out.checks).toContain('a report has no place for "contact", so it is not in the file');
   });
 
   it('reads a report sent as its sections, with no pages and no recipe named', () => {

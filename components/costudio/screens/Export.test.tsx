@@ -87,3 +87,27 @@ it('says which shot has no picture on the start button, and offers to make the m
   expect(onMakeMissing).toHaveBeenCalled();
   root.unmount();
 });
+
+it('starts on the full size, not the draft', async () => {
+  const onStart = vi.fn();
+  const root = createRoot(box);
+  await act(async () => root.render(<Export {...base} onStart={onStart} />));
+  expect(box.querySelector<HTMLInputElement>('input[name="export-quality"][value="full"]')!.checked).toBe(true);
+  await act(async () => [...box.querySelectorAll('button')].find((b) => b.textContent?.includes('Start export'))!.click());
+  expect(onStart).toHaveBeenCalledWith({ formats: ['16:9', '9:16'], draft: false });
+  root.unmount();
+});
+
+it('shows the latest finished film with when it was made, and says when the film has changed since', async () => {
+  const made: Job = { id: 'old1', project: 'f', kind: 'film', format: '16:9', draft: false, state: 'done', progress: 1, says: 'Ready', at: Date.UTC(2026, 11, 30, 3, 0), endedAt: Date.UTC(2026, 11, 30, 3, 5), result: { asset: HASH, seconds: 30, bytes: 1 } };
+  const root = createRoot(box);
+  await act(async () => root.render(<Export {...base} latest={{ job: made, changed: false }} />));
+  const section = box.querySelector<HTMLElement>('section[aria-label="Latest finished film"]');
+  expect(section).not.toBeNull();
+  expect(section!.textContent).toContain('Made ');
+  expect(section!.textContent).not.toContain('has changed');
+  expect(section!.querySelector('video')!.getAttribute('src')).toContain(HASH);
+  await act(async () => root.render(<Export {...base} latest={{ job: made, changed: true }} />));
+  expect(box.textContent).toContain('The film has changed since it was made');
+  root.unmount();
+});

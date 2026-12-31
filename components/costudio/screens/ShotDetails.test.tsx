@@ -55,3 +55,132 @@ it('makes a new picture with its own button, and offers the camera moves and cut
   expect([...box.querySelectorAll('input[name="cut"]')].map((i) => i.getAttribute('value'))).toEqual(['cut', 'crossfade', 'fade_black']);
   root.unmount();
 });
+
+it('puts the clip button beside the picture buttons when the screen gives it the clip maker', async () => {
+  const clip = { view: { state: 'ready' as const, why: null, downloadBytes: null, freeBytes: null, memoryNeededGb: 32, step: null, stepNumber: 0, steps: 4, says: null, licences: [] }, panelOpen: false, pendingShot: null, note: null, openPanel: vi.fn(), closePanel: vi.fn(), request: vi.fn(async () => undefined), yes: vi.fn(async () => undefined), stop: vi.fn(async () => undefined) };
+  const p = { ...props(shot()), clip, onStopJob: vi.fn() };
+  const root = createRoot(box);
+  await act(async () => root.render(<ShotDetails {...p} />));
+  const labels = [...box.querySelectorAll('button')].map((b) => b.textContent?.trim());
+  expect(labels).toContain('Make a real clip');
+  expect(labels.indexOf('Make a real clip')).toBeGreaterThan(labels.indexOf('New picture'));
+  root.unmount();
+});
+
+const clipTake = (id: string, extra: Partial<Take> = {}): Take => ({ id, kind: 'clip', asset: `data:${id}`, mime: 'video/mp4', width: 832, height: 480, seconds: 5, by: 'local:fastwan2.2-ti2v-5b', prompt: 'rain on a window\n', costCents: 0, at: 9, ...extra });
+
+it('marks a clip with a film mark, and plays its preview muted when it is clicked, without choosing it', async () => {
+  const p = { ...props(shot({ takes: [take('t1'), clipTake('c1')], still: 't1', clip: null })), onUseStill: vi.fn() };
+  const root = createRoot(box);
+  await act(async () => root.render(<ShotDetails {...p} />));
+  const clipButton = box.querySelector<HTMLButtonElement>('[data-take="c1"]')!;
+  expect(clipButton.getAttribute('aria-label')).toMatch(/^Clip made on this Mac/);
+  expect(clipButton.querySelector('[data-film-mark]')).not.toBeNull();
+  await act(async () => clipButton.click());
+  const video = box.querySelector<HTMLVideoElement>('video[aria-label="Clip, no sound"]')!;
+  expect(video).not.toBeNull();
+  expect(video.muted).toBe(true);
+  expect(p.onUseTake).not.toHaveBeenCalled();
+  root.unmount();
+});
+
+it('uses a clip in one click, and puts the still back in one click', async () => {
+  const p = { ...props(shot({ takes: [take('t1'), clipTake('c1')], still: 't1', clip: null })), onUseStill: vi.fn() };
+  const root = createRoot(box);
+  await act(async () => root.render(<ShotDetails {...p} />));
+  await act(async () => box.querySelector<HTMLButtonElement>('[data-take="c1"]')!.click());
+  await act(async () => [...box.querySelectorAll('button')].find((b) => b.textContent === 'Use this clip')!.click());
+  expect(p.onUseTake).toHaveBeenCalledWith('c1', 'clip');
+  root.unmount();
+
+  const q = { ...props(shot({ takes: [take('t1'), clipTake('c1')], still: 't1', clip: 'c1' })), onUseStill: vi.fn() };
+  const root2 = createRoot(box);
+  await act(async () => root2.render(<ShotDetails {...q} />));
+  await act(async () => box.querySelector<HTMLButtonElement>('[data-take="c1"]')!.click());
+  await act(async () => [...box.querySelectorAll('button')].find((b) => b.textContent === 'Use the still')!.click());
+  expect(q.onUseStill).toHaveBeenCalledWith('t1');
+  root2.unmount();
+});
+
+it('says a clip is older than its picture when the words changed since it was made', async () => {
+  const p = { ...props(shot({ takes: [take('t1'), clipTake('c1', { prompt: 'an old window\n' })], still: 't1', clip: 'c1' })), onUseStill: vi.fn() };
+  const root = createRoot(box);
+  await act(async () => root.render(<ShotDetails {...p} />));
+  await act(async () => box.querySelector<HTMLButtonElement>('[data-take="c1"]')!.click());
+  expect(box.textContent).toContain('Older than its picture');
+  root.unmount();
+});
+
+it('does not start a clip preview by itself when the person asks for less motion; a click still plays it', async () => {
+  const original = window.matchMedia;
+  window.matchMedia = ((query: string) => ({ matches: query.includes('reduce'), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false })) as unknown as typeof window.matchMedia;
+  try {
+    const p = { ...props(shot({ takes: [take('t1'), clipTake('c1')], still: 't1', clip: null })), onUseStill: vi.fn() };
+    const root = createRoot(box);
+    await act(async () => root.render(<ShotDetails {...p} />));
+    await act(async () => box.querySelector<HTMLButtonElement>('[data-take="c1"]')!.click());
+    expect(box.querySelector<HTMLVideoElement>('video[aria-label="Clip, no sound"]')!.autoplay).toBe(false);
+    root.unmount();
+  } finally {
+    window.matchMedia = original;
+  }
+});
+
+it('keeps the clip controls in keyboard order: the make button, then the set-up panel, then the take', async () => {
+  const clip = { view: { state: 'notSetUp' as const, why: null, downloadBytes: 1e9, freeBytes: 2e9, memoryNeededGb: 32, step: null, stepNumber: 0, steps: 4, says: null, licences: ['MIT'] }, panelOpen: true, pendingShot: null, note: null, openPanel: vi.fn(), closePanel: vi.fn(), request: vi.fn(async () => undefined), yes: vi.fn(async () => undefined), stop: vi.fn(async () => undefined) };
+  const p = { ...props(shot({ takes: [take('t1'), clipTake('c1')], still: 't1', clip: null })), clip, onStopJob: vi.fn(), onUseStill: vi.fn() };
+  const root = createRoot(box);
+  await act(async () => root.render(<ShotDetails {...p} />));
+  const els = [...box.querySelectorAll<HTMLElement>('button, video')];
+  const at = (match: (el: HTMLElement) => boolean) => els.findIndex(match);
+  const make = at((el) => el.textContent?.trim() === 'Make a real clip');
+  const yes = at((el) => el.textContent?.trim() === 'Yes, download and set up');
+  const clipAt = at((el) => el.getAttribute('data-take') === 'c1');
+  expect(make).toBeGreaterThanOrEqual(0);
+  expect(make).toBeLessThan(yes);
+  expect(yes).toBeLessThan(clipAt);
+  expect([...box.querySelectorAll('button')].every((b) => b.getAttribute('type') === 'button')).toBe(true);
+  root.unmount();
+});
+
+it('shows a clip length as whole seconds, not 4.041666', async () => {
+  const p = { ...props(shot({ takes: [take('t1'), clipTake('c1', { seconds: 4.041666 })], still: 't1', clip: null })), onUseStill: vi.fn() };
+  const root = createRoot(box);
+  await act(async () => root.render(<ShotDetails {...p} />));
+  expect(box.querySelector('[data-take="c1"]')!.textContent).toContain('4 s');
+  expect(box.textContent).not.toContain('4.041666');
+  root.unmount();
+});
+
+it('shows the first frame of a clip take as its thumbnail, loaded from its metadata, with no sound', async () => {
+  const p = { ...props(shot({ takes: [take('t1'), clipTake('c1', { asset: 'clipasset' })], still: 't1', clip: null })), onUseStill: vi.fn() };
+  const root = createRoot(box);
+  await act(async () => root.render(<ShotDetails {...p} />));
+  const thumb = box.querySelector<HTMLVideoElement>('[data-take="c1"] video')!;
+  expect(thumb).not.toBeNull();
+  expect(thumb.getAttribute('preload')).toBe('metadata');
+  expect(thumb.muted).toBe(true);
+  expect(thumb.getAttribute('src')).toContain('clipasset');
+  root.unmount();
+});
+
+it('has an optional "What moves" box above the clip button, saved to the shot\'s action when the person leaves it', async () => {
+  const p = { ...props(shot({ action: '' })), clip: { view: { state: 'ready' as const, why: null, downloadBytes: null, freeBytes: null, memoryNeededGb: 32, step: null, stepNumber: 0, steps: 4, says: null, licences: [] }, panelOpen: false, pendingShot: null, note: null, openPanel: vi.fn(), closePanel: vi.fn(), request: vi.fn(async () => undefined), yes: vi.fn(async () => undefined), stop: vi.fn(async () => undefined) } };
+  const root = createRoot(box);
+  await act(async () => root.render(<ShotDetails {...p} />));
+  const field = box.querySelector<HTMLTextAreaElement>('textarea[aria-label="What moves"]')!;
+  expect(field).not.toBeNull();
+  expect(field.getAttribute('placeholder')).toBe('The cat turns its head');
+  // The placeholder goes once something is typed, so the box has a label that stays.
+  expect(box.textContent).toContain('What moves in a clip');
+  const sectionOrder = [...box.querySelectorAll<HTMLElement>('textarea, button')];
+  expect(sectionOrder.indexOf(field)).toBeLessThan(sectionOrder.findIndex((el) => el.textContent?.trim() === 'Make a real clip'));
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+  await act(async () => {
+    setValue.call(field, 'The cat turns its head');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+  });
+  expect(p.onSet).toHaveBeenCalledWith({ action: 'The cat turns its head' });
+  root.unmount();
+});

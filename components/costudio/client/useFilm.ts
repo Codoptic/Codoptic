@@ -10,7 +10,7 @@ import type { Job, Op, Project } from '@/lib/costudio/types';
 import { change, history, readFilm, redo as redoOnServer, subscribe, undo as undoOnServer, type ChangeResult, type FilmEvent } from '../api';
 import { applyOps } from '../model/applyOps';
 import { drainQueue, type SendResult } from '../model/syncQueue';
-import { isOwnRequest, isServerWork, markOwnRequest } from './ownRequests';
+import { isJobWork, isOwnRequest, isServerWork, markOwnRequest } from './ownRequests';
 
 export type Sync = 'loading' | 'ready' | 'saving' | 'offline' | 'missing';
 
@@ -148,7 +148,7 @@ export function useFilm(id: string): FilmView {
       }
       if (e.type === 'chat') return; // The chat screen reads its own chat when this changes.
       if (isOwnRequest(e.requestId)) return;
-      const quiet = isServerWork(e.requestId);
+      const quiet = isServerWork(e.requestId) || isJobWork(e.requestId);
       if (queue.current.length > 0) {
         // A change is being sent: the film is taken in once the queue has gone, so nothing here is overwritten.
         if (quiet || e.rev > serverRev.current) pendingReload.current = pendingReload.current || (quiet ? 'quiet' : 'outside');

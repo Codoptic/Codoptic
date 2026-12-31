@@ -60,3 +60,43 @@ it('shows a plain start when the film has no shots yet', async () => {
   expect(box.textContent).toContain('No shots yet');
   root.unmount();
 });
+
+it('scrolls the shot on the player into view without moving the keyboard focus', async () => {
+  const scrolled: Array<{ id: string | undefined; behavior: unknown }> = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (this: Element, options?: ScrollIntoViewOptions) {
+    scrolled.push({ id: (this as HTMLElement).dataset.shot, behavior: options?.behavior });
+  };
+  try {
+    const root = createRoot(box);
+    const shots = [shot('a'), shot('b'), shot('c'), shot('d')];
+    await act(async () => root.render(<Storyboard {...props(shots)} selectedId="c" />));
+    expect(scrolled).toEqual([{ id: 'c', behavior: 'smooth' }]);
+    const focusBefore = document.activeElement;
+    await act(async () => root.render(<Storyboard {...props(shots)} selectedId="d" />));
+    expect(scrolled.at(-1)).toEqual({ id: 'd', behavior: 'smooth' });
+    expect(document.activeElement).toBe(focusBefore);
+    root.unmount();
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
+});
+
+it('jumps rather than glides to the shot when the person asks for less motion', async () => {
+  const scrolled: unknown[] = [];
+  const original = Element.prototype.scrollIntoView;
+  const originalMatch = window.matchMedia;
+  Element.prototype.scrollIntoView = function (this: Element, options?: ScrollIntoViewOptions) {
+    scrolled.push(options?.behavior);
+  };
+  window.matchMedia = ((query: string) => ({ matches: query.includes('reduce'), media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+  try {
+    const root = createRoot(box);
+    await act(async () => root.render(<Storyboard {...props([shot('a'), shot('b')])} selectedId="b" />));
+    expect(scrolled).toEqual(['auto']);
+    root.unmount();
+  } finally {
+    Element.prototype.scrollIntoView = original;
+    window.matchMedia = originalMatch;
+  }
+});

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -23,8 +23,22 @@ describe('runFfmpegJob', () => {
   });
 
   it('removes its partial file and reports the failure when ffmpeg cannot read its input', async () => {
+    // A stand-in ffmpeg, first on PATH: it writes the partial file it is given, then fails as ffmpeg does on an unreadable input.
+    // Real ffmpeg is not needed, so this checks the same thing on any computer.
+    const bin = path.join(dir, 'bin');
+    await mkdir(bin);
+    const fake = path.join(bin, 'ffmpeg');
+    await writeFile(fake, '#!/bin/sh\nfor last; do :; done\n: > "$last"\necho "Invalid data found when processing input" >&2\nexit 1\n');
+    await chmod(fake, 0o755);
+    const before = process.env.PATH;
+    process.env.PATH = `${bin}${path.delimiter}${before ?? ''}`;
     const out = path.join(dir, 'film.mp4');
-    await expect(runFfmpegJob(['-hide_banner', '-y', '-i', path.join(dir, 'missing.mp4'), out], out, { totalSeconds: 1 })).rejects.toThrow(/could not make the film/);
+    try {
+      await expect(runFfmpegJob(['-hide_banner', '-y', '-i', path.join(dir, 'missing.mp4'), out], out, { totalSeconds: 1 })).rejects.toThrow(/could not make the film/);
+    } finally {
+      if (before === undefined) delete process.env.PATH;
+      else process.env.PATH = before;
+    }
     expect(existsSync(path.join(dir, 'film.part.mp4'))).toBe(false);
     expect(existsSync(out)).toBe(false);
   });

@@ -47,7 +47,11 @@ function openingCard(title: string): string {
   return head.length <= OPENING_MAX ? head : '';
 }
 
+/** A card that names its place in the plan, not anything in the film: "Opening" was drawn over a real film's first shot (31 Dec 2026). "The End" is a card. */
+const SLOT_NAME = /^(?:the\s+)?(?:opening|ending|closing|intro(?:duction)?|outro|title(?:\s+card)?|hook|set-?up|middle|resolution|climax|cold open|(?:shot|scene|slot|part)\s*\d+)(?:\s+(?:shot|scene|card|title))?[.:]?$/i;
+
 export function addTitleCards(draft: Draft, request: string): void {
+  for (const shot of draft.shots) if (shot.title && SLOT_NAME.test(shot.title.text.trim())) shot.title = null;
   const first = draft.shots[0];
   const last = draft.shots.at(-1);
   if (!first || !last) return;

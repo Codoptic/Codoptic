@@ -17,6 +17,7 @@ export const CreateBody = z
   .object({
     title: z.string().max(200).optional(),
     kind: z.string().max(20).optional(),
+    size: z.object({ label: z.string().max(40), w: z.number().int().min(100).max(4000), h: z.number().int().min(100).max(4000), kind: z.enum(['screen', 'slide', 'document', 'poster', 'social', 'free']).optional() }).strict().optional(),
   })
   .strict();
 

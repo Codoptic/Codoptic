@@ -11,8 +11,6 @@ import path from 'node:path';
 
 export type SidecarKind = 'model' | 'looks';
 
-const within = (child: string, parent: string) => child === parent || child.startsWith(parent + path.sep);
-
 /**
  * The documents state folder. CODOPTIC_STATE_DIR when a script or test sets it; otherwise the app's default folder,
  * but only inside the Next.js server (NEXT_RUNTIME is replaced with 'nodejs' by the build, and instrumentation.ts

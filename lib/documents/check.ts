@@ -4,11 +4,13 @@
  */
 import type { DocumentModel, Block, Cell, SlideLayout } from './model';
 import { formulaProblem } from './model';
-import { pageBoxes, posterBoxes, boxProblems, SLIDE_H, SLIDE_W } from './layout';
+import { pageBoxes, boxProblems, SLIDE_H, SLIDE_W } from './layout';
+import { fitPoster, FLYER_PAPER, POSTER_FLOOR_PT } from './posterFit';
+import { posterDrawnByCodesign } from './codesignSlides';
 import { themeFor, type Theme } from './themes';
 
 export interface Finding {
-  check: 'contrast' | 'min-size' | 'overflow' | 'outside' | 'overlap' | 'placeholder' | 'empty-page' | 'formula' | 'chart-data' | 'empty-title' | 'title-claim' | 'repeated-title' | 'title-wrap' | 'figures-in-text' | 'figure-mismatch';
+  check: 'contrast' | 'min-size' | 'overflow' | 'outside' | 'overlap' | 'placeholder' | 'empty-page' | 'formula' | 'chart-data' | 'empty-title' | 'title-claim' | 'repeated-title' | 'title-wrap' | 'figures-in-text' | 'figure-mismatch' | 'poster-fit';
   where: string;
   detail: string;
 }
@@ -231,12 +233,14 @@ export function checkDocument(doc: DocumentModel): CheckReport {
       const claim = titleClaim(page.title, chart.series[0]!.values, chart.categories);
       if (claim) findings.push({ check: 'title-claim', where, detail: claim });
     }
-    if (doc.kind === 'poster' && doc.poster) {
-      const { boxes: pb, w, h } = posterBoxes(page, theme, doc.poster);
-      for (const p of boxProblems(pb, w, h)) findings.push({ check: p.kind === 'outside' ? 'outside' : p.kind === 'overflow' ? 'overflow' : 'overlap', where, detail: p.detail });
-      const bad = pb.filter((b) => b.role !== 'panel' && b.size > 0 && b.size < theme.scale.min);
+    // A flyer that Codesign's layouts draw with every line is judged by the drawn file, not by the plain writer's boxes: only the plain writer's boxes are checked here.
+    if (doc.kind === 'poster' && !posterDrawnByCodesign(doc)) {
+      // A poster without a paper size is fitted on A4 portrait. Text that cannot fit at the floor is named, with the words to cut.
+      const fit = fitPoster(page, theme, doc.poster ?? FLYER_PAPER);
+      if (!fit.fits && fit.over) findings.push({ check: 'poster-fit', where, detail: `the content is taller than the page even with smaller gaps, smaller text (floor ${POSTER_FLOOR_PT} pt on A4) and two columns: shorten "${fit.over.text}..." by about ${fit.over.words} words` });
+      const bad = fit.boxes.filter((b) => b.role !== 'panel' && b.size > 0 && b.size < theme.scale.min);
       if (bad.length) findings.push({ check: 'min-size', where, detail: `text under ${theme.scale.min} pt` });
-      const left = pb.filter((b) => b.role !== 'panel' && b.x < theme.margin * 0.5 - 1e-6);
+      const left = fit.boxes.filter((b) => b.role !== 'panel' && b.x < theme.margin * 0.5 - 1e-6);
       if (left.length) findings.push({ check: 'outside', where, detail: 'text starts outside the left margin' });
     }
     if (doc.kind === 'deck') {

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import type { Board, DesignElement, DesignOp } from '@/lib/codesign/types';
-import { chartElement, chartSpecOf, parseValue, type ChartKind, type ChartSpec } from './chart';
+import { chartElement, chartScaleOf, chartSpecOf, parseValue, type ChartKind, type ChartSpec } from './chart';
 
 const FIELD = 'w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1 text-sm text-ink-100 tabular-nums';
 const KINDS: Array<{ id: ChartKind; label: string }> = [{ id: 'bars', label: 'Bars' }, { id: 'line', label: 'Line' }, { id: 'donut', label: 'Donut' }];
@@ -26,7 +26,7 @@ export function ChartGrid({ board, element, act }: { board: Board; element: Desi
 
   const apply = (next: ChartSpec, label: string, merge: string) => {
     const at = { x: parseFloat(element.style.left ?? '0') || 0, y: parseFloat(element.style.top ?? '0') || 0 };
-    act([{ op: 'replace', board: board.id, id: element.id, element: chartElement(element.id, next, at) }], label, merge);
+    act([{ op: 'replace', board: board.id, id: element.id, element: chartElement(element.id, next, at, chartScaleOf(element)) }], label, merge);
   };
 
   return (

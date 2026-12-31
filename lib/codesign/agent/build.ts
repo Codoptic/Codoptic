@@ -5,6 +5,8 @@
  * Each board is saved as soon as it is ready, at its planned place on the canvas.
  */
 import { fromJsonText } from '../layouts/forgive';
+import { fillLayout } from '../layouts/fill';
+import type { Content } from '../layouts/types';
 import type { AssistantTurn, ChatMessage, ToolCall } from '@/lib/agent/providers/types';
 import { findLayout, layoutsOf, SIZES } from '../layouts';
 import type { Layout, SizeKey } from '../layouts';
@@ -187,6 +189,8 @@ async function drawNearby(plan: DesignPlan, board: PlanBoard, x: number, failed:
     .map((l) => ({ l, shared: l.slots.filter((s) => keys.has(s.name)).length, moved: remapContent(failed.content, from, l) }))
     // The layout that keeps the most of what was written comes first: a slide that keeps only its title is no way out.
     .sort((a, b) => a.moved.left.length - b.moved.left.length || b.shared - a.shared || a.l.id.localeCompare(b.l.id))
+    // One that refuses the words outright is no way out either, and must not use up a try.
+    .filter(({ l, moved }) => fillLayout(l.id, { theme: plan.theme, content: moved.content as Content }).ok)
     .slice(0, MAX_NEARBY);
   for (const { l, moved } of candidates) {
     const size = l.sizes.includes(board.size) ? board.size : undefined;

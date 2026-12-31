@@ -46,9 +46,9 @@ function themeFor(facts: BriefFacts, seed: number): string {
 
 function slidePools(f: BriefFacts): { open: string[]; dense: string[] } {
   const open = ["slide-section", "slide-colour-edge", "slide-giant-word"];
-  const dense = ["slide-card-grid", "slide-before-after"];
+  const dense = ["slide-card-grid", "slide-words-list", "slide-before-after"];
   if (f.hasPictures) open.push("slide-picture-band");
-  if (f.hasNumbers) open.push("slide-dark-metric");
+  if (f.hasNumbers) open.push("slide-dark-metric", "slide-figures");
   if (f.hasQuote) open.push("slide-quote-initials");
   if (f.hasSteps) dense.push("slide-steps-icons", "slide-agenda-rows");
   if (f.hasChart) dense.push("slide-chart-hero");

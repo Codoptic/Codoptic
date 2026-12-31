@@ -1,12 +1,17 @@
 'use client';
 
-import { ImagePlus, RefreshCw } from 'lucide-react';
-import { useId, useRef } from 'react';
+import { takeLabel } from '../model/takeLabel';
+import { Film, ImagePlus, RefreshCw } from 'lucide-react';
+import { useId, useRef, useState } from 'react';
 import { CUTS, MOVES, TITLE_PLACES, type Cut, type Job, type Move, type Shot, type ShotFields, type Take } from '@/lib/costudio/types';
 import { assetUrl } from '../api';
 import type { Plan } from '@/lib/costudio/timeline';
 import { chosenStill, pictureState } from '../model/shotState';
+import { clipIsOlder } from '../model/clipState';
+import { clipSeconds } from '../model/format';
 import { CommitText } from './Commit';
+import { ClipMaker } from './ClipMaker';
+import type { ClipControl } from '../client/useClipSetup';
 
 export interface ShotDetailsProps {
   filmId: string;
@@ -18,7 +23,13 @@ export interface ShotDetailsProps {
   onSet: (fields: ShotFields) => void;
   onMakePicture: () => void;
   onUseTake: (take: string, kind: 'still' | 'clip') => void;
+  /** Uses a still and puts the clip back: one step. Without it a still is used with onUseTake. */
+  onUseStill?: (stillId: string) => void;
   onUpload: (file: File) => void;
+  /** The clip maker of this film. Without it the shot shows no clip button. */
+  clip?: ClipControl;
+  /** Stops one clip job of the film. */
+  onStopJob?: (jobId: string) => void;
 }
 
 const MOVE_NAMES: Record<Move, string> = { hold: 'Still', push_in: 'Move in', pull_out: 'Move out', pan_left: 'Pan left', pan_right: 'Pan right', tilt_up: 'Tilt up', tilt_down: 'Tilt down' };
@@ -50,6 +61,11 @@ export function ShotDetails(props: ShotDetailsProps) {
   const moveName = useId();
   const cutName = useId();
   const titleLabel = useId();
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  // A preview plays when it is clicked; it starts by itself only when the system allows motion.
+  const [reduced] = useState(() => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const previewTake = shot.takes.find((t) => t.id === previewId && t.kind === 'clip') ?? null;
 
   return (
     <div className="grid gap-5">
@@ -72,6 +88,9 @@ export function ShotDetails(props: ShotDetailsProps) {
           </button>
           <input ref={picker} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) props.onUpload(f); e.target.value = ''; }} />
         </div>
+        <p className={`${LABEL} mt-2`}>What moves in a clip</p>
+        <CommitText multiline label="What moves" value={shot.action} onCommit={(action) => onSet({ action })} placeholder="The cat turns its head" />
+        {props.clip ? <ClipMaker shot={shot} number={number} jobs={jobs} clip={props.clip} onStopJob={props.onStopJob ?? (() => undefined)} /> : null}
       </section>
 
       <section className={SECTION} aria-label="Takes">
@@ -79,15 +98,34 @@ export function ShotDetails(props: ShotDetailsProps) {
         {shot.takes.length === 0 ? <p className="text-sm text-ink-400">No takes yet. A new picture adds one here.</p> : null}
         <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 md:flex-wrap">
           {shot.takes.map((t: Take) => {
-            const on = chosen?.id === t.id;
+            if (t.kind === 'clip') {
+              const inFilm = shot.clip === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  data-take={t.id}
+                  aria-pressed={previewId === t.id}
+                  aria-label={takeLabel(t)} title="Clip. Click to see it, with no sound."
+                  onClick={() => { setPreviewId(t.id); void videoRef.current?.play?.()?.catch?.(() => undefined); }}
+                  className={`relative grid h-16 w-28 shrink-0 content-end overflow-hidden rounded-md border bg-ink-900 p-1 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${previewId === t.id ? 'border-accent ring-2 ring-accent/40' : 'border-ink-700 hover:border-ink-500'}`}
+                >
+                  <video src={assetUrl(props.filmId, t.asset)} muted playsInline preload="metadata" aria-hidden tabIndex={-1} className="pointer-events-none absolute inset-0 h-full w-full object-cover" />
+                  <span data-film-mark className="absolute left-1 top-1 inline-flex items-center gap-1 rounded bg-ink-950/80 px-1 text-[10px] text-ink-100"><Film size={10} strokeWidth={2} aria-hidden />Clip</span>
+                  <span className="relative justify-self-start rounded bg-ink-950/80 px-1 text-[10px] tabular-nums text-ink-100">{clipSeconds(t.seconds ?? shot.seconds)}</span>
+                  {inFilm ? <span className="absolute bottom-0.5 right-0.5 rounded bg-accent px-1 text-[10px] font-semibold text-ink-950">In film</span> : null}
+                </button>
+              );
+            }
+            const on = !shot.clip && chosen?.id === t.id;
             return (
               <button
                 key={t.id}
                 type="button"
                 data-take={t.id}
                 aria-pressed={on}
-                aria-label={`Take made ${new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} by ${t.by}`}
-                onClick={() => props.onUseTake(t.id, 'still')}
+                aria-label={takeLabel(t)} title={t.by}
+                onClick={() => (props.onUseStill ? props.onUseStill(t.id) : props.onUseTake(t.id, 'still'))}
                 className={`relative h-16 w-28 shrink-0 overflow-hidden rounded-md border bg-ink-900 bg-cover bg-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${on ? 'border-accent ring-2 ring-accent/40' : 'border-ink-700 hover:border-ink-500'}`}
                 style={{ backgroundImage: `url("${assetUrl(props.filmId, t.asset)}")` }}
               >
@@ -96,6 +134,33 @@ export function ShotDetails(props: ShotDetailsProps) {
             );
           })}
         </div>
+        {previewTake ? (
+          <div className="grid gap-2 rounded-lg border border-ink-700 p-2" aria-label="Clip preview">
+            <video
+              ref={videoRef}
+              key={previewTake.id}
+              src={assetUrl(props.filmId, previewTake.asset)}
+              muted
+              autoPlay={!reduced}
+              loop
+              playsInline
+              preload="auto"
+              aria-label="Clip, no sound"
+              className="aspect-video w-full rounded bg-ink-900 object-contain"
+            />
+            <p className="text-xs text-ink-400">{shot.clip === previewTake.id ? 'The film uses this clip. It has no sound.' : 'A clip with no sound. It is not in the film yet.'}</p>
+            {clipIsOlder(previewTake, shot) ? <p role="status" className="text-xs text-accent-warm">Older than its picture</p> : null}
+            <div className="flex flex-wrap gap-2">
+              {shot.clip === previewTake.id ? (
+                shot.still && props.onUseStill ? (
+                  <button type="button" onClick={() => props.onUseStill?.(shot.still!)} className="inline-flex min-h-11 items-center rounded-lg border border-ink-600 px-3 text-sm text-ink-100 hover:border-ink-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:min-h-9">Use the still</button>
+                ) : null
+              ) : (
+                <button type="button" onClick={() => props.onUseTake(previewTake.id, 'clip')} className="inline-flex min-h-11 items-center rounded-lg bg-accent px-3 text-sm font-medium text-ink-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:min-h-9">Use this clip</button>
+              )}
+            </div>
+          </div>
+        ) : null}
       </section>
 
       <section className={SECTION} aria-label="Spoken line">

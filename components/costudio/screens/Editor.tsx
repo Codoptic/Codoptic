@@ -10,6 +10,7 @@ import { assetUrl, environment, exportFilm, makePicture, revealFile, stopJob, up
 import { exportFileName } from '../model/fileName';
 import { useSpokenPlan } from '../client/plan';
 import { useFilm, type Sync } from '../client/useFilm';
+import { useClipSetup } from '../client/useClipSetup';
 import { useFocusReturn } from '../client/focusReturn';
 import { markServerWork } from '../client/ownRequests';
 import { Player } from '../player/Player';
@@ -48,7 +49,10 @@ function usePhone(): boolean {
 export function Editor({ id }: { id: string }) {
   const film = useFilm(id);
   const { project } = film;
-  const plan = useSpokenPlan(id, project);
+  const clip = useClipSetup(id);
+  // Bumped when a spoken line's real length is known, so the plan (and the shots' places in it) use the real length.
+  const [spokenRev, setSpokenRev] = useState(0);
+  const plan = useSpokenPlan(id, project, spokenRev);
   const phone = usePhone();
   const [pickedId, setSelectedId] = useState<string | null>(null);
   const [format, setFormat] = useState<Format | null>(null);
@@ -159,6 +163,9 @@ export function Editor({ id }: { id: string }) {
   // A film export still running (after a reload, say) is shown until it ends, not only the ones this window started.
   const exportJobs = film.jobs.filter((j) => j.kind === 'film' && (exportIds.includes(j.id) || j.state === 'running' || j.state === 'waiting'));
   const runningExports = exportJobs.filter((j) => j.state === 'running' || j.state === 'waiting').length;
+  // The latest film that was finished, from any export of this film, and whether the film has changed since it was made.
+  const finishedFilms = film.jobs.filter((j) => j.kind === 'film' && j.state === 'done' && j.result).sort((a, b) => (b.endedAt ?? b.at) - (a.endedAt ?? a.at));
+  const latestFilm = finishedFilms[0] ? { job: finishedFilms[0], changed: !!project && project.updatedAt > (finishedFilms[0].endedAt ?? finishedFilms[0].at) } : null;
   const missingPictures = shots.filter((x) => !x.still).map((x) => ({ id: x.id, name: x.name }));
   const planning = !!project && project.shots.length === 0;
 
@@ -218,8 +225,11 @@ export function Editor({ id }: { id: string }) {
       jobs={film.jobs}
       onSet={(fields) => setShot(fields)}
       onMakePicture={() => void pictureFor(selected.id)}
-      onUseTake={(take, kind) => film.act([{ op: 'use_take', shot: selected.id, take, kind }], 'Use a picture')}
+      onUseTake={(take, kind) => film.act([{ op: 'use_take', shot: selected.id, take, kind }], kind === 'clip' ? 'Use a clip' : 'Use a picture')}
+      onUseStill={(stillId) => film.act([{ op: 'use_take', shot: selected.id, take: stillId, kind: 'still' }, { op: 'use_take', shot: selected.id, take: null, kind: 'clip' }], 'Use the still')}
       onUpload={(file) => void uploadPicture(file)}
+      clip={clip}
+      onStopJob={(jobId) => void stopJob(id, jobId)}
     />
   ) : (
     <p className="text-sm text-ink-400">Choose a shot to see its words, picture and camera.</p>
@@ -238,11 +248,12 @@ export function Editor({ id }: { id: string }) {
       onRemove={(shotId) => film.act([{ op: 'remove_shot', id: shotId }], 'Remove a shot')}
       onDuplicate={(shotId) => film.act([{ op: 'duplicate_shot', id: shotId }], 'Duplicate a shot')}
       onAdd={() => film.act([{ op: 'add_shot', shot: {} } as Op], 'Add a shot')}
+      onStopJob={(jobId) => void stopJob(id, jobId)}
     />
   );
 
   const player = (
-    <Player project={project} plan={plan} format={currentFormat} onFormat={setFormat} selectedIndex={selectedIndex} onSelectIndex={onSelectIndex} onTime={setPlayhead} phone={phone} />
+    <Player project={project} plan={plan} format={currentFormat} onFormat={setFormat} selectedIndex={selectedIndex} onSelectIndex={onSelectIndex} onTime={setPlayhead} onVoiceReady={() => setSpokenRev((n) => n + 1)} phone={phone} />
   );
 
   const timeline = (
@@ -269,6 +280,7 @@ export function Editor({ id }: { id: string }) {
           onStart={(c) => void startExport(c)}
           onShowFinder={(j) => void showJobInFinder(j)}
           onSave={saveJob}
+          latest={latestFilm}
         />
       ) : null}
       {sheet && selected && phone ? (

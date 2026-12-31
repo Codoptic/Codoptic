@@ -25,7 +25,7 @@ export function planFor(project: Project, real: Spoken): Plan {
 }
 
 /** The film's plan, kept up to date as the film changes and as lines are spoken. */
-export function useSpokenPlan(filmId: string, project: Project | null): Plan {
+export function useSpokenPlan(filmId: string, project: Project | null, refresh = 0): Plan {
   const [real, setReal] = useState<Spoken>({});
   useEffect(() => {
     let live = true;
@@ -35,6 +35,6 @@ export function useSpokenPlan(filmId: string, project: Project | null): Plan {
     return () => {
       live = false;
     };
-  }, [filmId, project?.rev, project?.voice.name, project?.voice.rate]);
+  }, [filmId, project?.rev, project?.voice.name, project?.voice.rate, refresh]);
   return useMemo(() => (project ? planFor(project, real) : { placed: [], total: 0 }), [project, real]);
 }

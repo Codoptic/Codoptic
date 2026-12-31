@@ -21,8 +21,8 @@ export async function POST(req: Request) {
   if (!read.ok) return read.response;
   const parsed = Body.safeParse(read.value ?? {});
   if (!parsed.success) return NextResponse.json({ error: 'Type a question first.' }, { status: 400 });
-  const session = await sessionFromBody(parsed.data);
-  if (!session.ok) return NextResponse.json({ error: session.error }, { status: 400 });
+  const session = await sessionFromBody(parsed.data, 'research');
+  if (!session.ok) return NextResponse.json({ error: session.error, ...(session.code ? { code: session.code } : {}) }, { status: 400 });
   const { id, saved } = startResearch({ question: parsed.data.question, reviewPlan: parsed.data.reviewPlan ?? true, ranOn: { providerId: session.session.id, model: session.session.model }, deps: { model: modelFromSession(session.session), ...liveSearchAndRead() } });
   await saved.catch(() => undefined);
   return NextResponse.json({ id }, { status: 202 });

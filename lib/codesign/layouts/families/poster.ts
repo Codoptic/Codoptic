@@ -46,16 +46,18 @@ export const POSTER_LAYOUTS: Layout[] = [
       { kind: 'text', name: 'kicker', required: false, hint: 'A short label on the foot, up to 32 characters.', max: 32, role: 'label' },
       { kind: 'text', name: 'first', required: true, hint: 'The first line, up to 14 characters. It fills the width.', max: 14, role: 'hero' },
       { kind: 'text', name: 'second', required: false, hint: 'The second line, up to 24 characters. It fills the width.', max: 24, role: 'title' },
+      { kind: 'text', name: 'when', required: false, hint: 'The date and time, up to 60 characters. Set large under the title.', max: 60, role: 'title' },
       { kind: 'text', name: 'third', required: false, hint: 'The last line, up to 60 characters. It wraps.', max: 60, role: 'heading' },
-      { kind: 'text', name: 'foot', required: false, hint: 'Where and when, up to 80 characters.', max: 80, role: 'lead' },
+      { kind: 'text', name: 'foot', required: false, hint: 'Where and how to take part, up to 120 characters.', max: 120, role: 'lead' },
     ],
     build(c) {
       const inner = c.size.w - c.size.margin * 2;
       const first = c.text('first', 'hero', { extra: { 'font-size': px(lineFit(c.content.first, inner, Math.min(c.scale.hero.size * 2.6, c.size.h * 0.34), c.size.key === 'poster-wide' ? 0.6 : 0.64)), 'line-height': c.size.key === 'poster-wide' ? '1.1' : '1.14', 'white-space': 'nowrap', 'text-align': 'center' } });
       const second = c.text('second', 'title', { extra: { 'font-size': px(lineFit(c.content.second, inner, Math.min(c.scale.title.size * 2.4, c.size.h * 0.16), c.size.key === 'poster-wide' ? 0.6 : 0.64)), 'line-height': c.size.key === 'poster-wide' ? '1.1' : '1.12', 'white-space': 'nowrap', 'text-align': 'center' } });
+      const when = c.text('when', 'title', { colour: colour('accent'), extra: { 'text-align': 'center' } });
       const third = c.text('third', 'heading', { colour: colour('muted'), extra: { 'text-align': 'center' } });
       return root(c, [
-        body('type', [first, second, third], { gap: px(c.size.key === 'poster-wide' ? 44 : 88) }),
+        body('type', [first, second, when, third], { gap: px(c.size.key === 'poster-wide' ? 44 : 88) }),
         footer('foot', c.text('kicker', 'label', { colour: colour('accent') }), c.text('foot', 'lead', { colour: colour('muted') })),
       ], { justify: 'space-between' });
     },
@@ -206,8 +208,9 @@ export const POSTER_LAYOUTS: Layout[] = [
     slots: [
       { kind: 'text', name: 'kicker', required: false, hint: 'A label in the header, up to 32 characters.', max: 32, role: 'label' },
       { kind: 'text', name: 'title', required: true, hint: 'The programme title, up to 40 characters.', max: 40, role: 'title' },
+      { kind: 'text', name: 'when', required: false, hint: 'The date and time, up to 60 characters. Set large under the title.', max: 60, role: 'heading' },
       { kind: 'list', name: 'items', required: true, hint: 'Three to five items, up to 22 characters each.', max: 22, items: [3, 5] },
-      { kind: 'text', name: 'foot', required: false, hint: 'Where and when, up to 80 characters.', max: 80, role: 'lead' },
+      { kind: 'text', name: 'foot', required: false, hint: 'Where and how to take part, up to 120 characters.', max: 120, role: 'lead' },
     ],
     build(c) {
       const m = c.size.margin;
@@ -243,6 +246,7 @@ export const POSTER_LAYOUTS: Layout[] = [
       const header = group('header', stack(18, { background: colour('accent'), padding: `${px(m)} ${px(m)}` }), [
         c.text('kicker', 'label', { colour: colour('on-accent') }),
         c.text('title', 'heading', { colour: colour('on-accent') }),
+        c.text('when', 'heading', { colour: colour('on-accent') }),
       ]);
       const list = group('items', stack(0, { flex: '1 1 auto', 'min-height': '0' }), rows);
       return root(c, [
@@ -250,6 +254,75 @@ export const POSTER_LAYOUTS: Layout[] = [
         list,
         group('foot-wrap', { padding: `${px(m * 0.6)} ${px(m)} ${px(m)}` }, [c.text('foot', 'lead', { colour: colour('muted') })]),
       ], { pad: 0, justify: 'flex-start', gap: 0 });
+    },
+  }),
+
+  defineLayout({
+    id: 'poster-details', family: 'poster', sizes: [...SIZES_POSTER], defaultSize: 'poster', density: 'dense',
+    purpose: 'A flyer with its details: a large title, the date and time in accent under it, a short lead, detail rows and a foot band.',
+    avoidWhen: 'There are more than six details, a detail runs past 40 characters, or the lead or foot runs past 120 characters.',
+    slots: [
+      { kind: 'text', name: 'kicker', required: false, hint: 'A short label above the title, up to 32 characters.', max: 32, role: 'label' },
+      { kind: 'text', name: 'title', required: true, hint: 'The title, up to 50 characters. It is set large and wraps.', max: 50, role: 'hero' },
+      { kind: 'text', name: 'when', required: false, hint: 'The date and time, up to 60 characters. Set large in the accent colour under the title.', max: 60, role: 'title' },
+      { kind: 'text', name: 'lead', required: false, hint: 'A short description, up to 120 characters.', max: 120, role: 'lead' },
+      { kind: 'list', name: 'details', required: false, hint: 'Up to six details, each "Label: value", up to 40 characters.', max: 40, items: [1, 6] },
+      { kind: 'text', name: 'foot', required: false, hint: 'The place, price, contact and call to action, up to 120 characters.', max: 120, role: 'lead' },
+    ],
+    build(c) {
+      const m = c.size.margin;
+      const wide = c.size.key === 'poster-wide';
+      const rows = c.list('details', 'body', { colour: colour('ink') });
+      // Detail rows alternate a tint, so each reads as one line of a table. Two columns only on the wide poster, and only past four rows.
+      const rowEls = (items: typeof rows, offset: number) => items.map((item, i) => group(`row-${i + offset}`, { background: colour((i + offset) % 2 === 0 ? 'surface' : 'paper'), padding: `${px(c.size.gutter * 0.2)} ${px(c.size.gutter * 0.5)}` }, [item]));
+      if (wide) {
+        // With no detail rows the words fill the whole width, so the panel is the poster; otherwise the rows take the right side.
+        const sparseWide = rows.length === 0;
+        const panelW = sparseWide ? c.size.w : Math.round(c.size.w * 0.42);
+        const panelInner = panelW - m * 2;
+        const titleSize = fitSize(String(c.content.title ?? ''), panelInner, c.size.h * 0.42, c.scale.hero.size * (sparseWide ? 0.9 : 0.6), 1.12);
+        const whenSize = fitSize(String(c.content.when ?? ''), panelInner, c.size.h * 0.2, c.scale.title.size * 0.9, 1.2);
+        const onAccent = colour('on-accent');
+        const panel = group('panel', stack(28, { background: colour('accent'), padding: px(m), 'justify-content': sparseWide ? 'center' : 'space-between', width: px(panelW), 'flex-shrink': '0', 'min-width': '0' }), [
+          col('panel-top', [
+            c.text('kicker', 'label', { colour: onAccent, extra: { 'line-height': '1.4' } }),
+            c.text('title', 'hero', { colour: onAccent, extra: { 'font-size': px(titleSize), 'line-height': '1.12' } }),
+            c.text('when', 'title', { colour: onAccent, extra: { 'font-size': px(whenSize), 'line-height': '1.2' } }),
+            c.text('lead', 'lead', { colour: onAccent }),
+          ], 28),
+          c.text('foot', 'lead', { colour: onAccent }),
+        ]);
+        const half = Math.ceil(rows.length / 2);
+        const twoColumns = rows.length > 4;
+        if (sparseWide) return root(c, [panel], { pad: 0, direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0 });
+        const listEl = twoColumns
+          ? group('details-columns', row(c.size.gutter, { 'align-items': 'flex-start' }), [
+            group('details-a', stack(0, { flex: '1 1 0', 'min-width': '0' }), rowEls(rows.slice(0, half), 0)),
+            group('details-b', stack(0, { flex: '1 1 0', 'min-width': '0' }), rowEls(rows.slice(half), half)),
+          ])
+          : body('details', rowEls(rows, 0), { gap: px(0) });
+        const right = group('details-area', stack(0, { flex: '1 1 0', 'min-width': '0', padding: px(m), 'justify-content': 'center' }), [listEl]);
+        return root(c, [panel, right], { pad: 0, direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0 });
+      }
+      // Each block has a share of the poster's height, and its type is fitted to that share. The kicker, the gaps and the foot's padding are counted too:
+      // the title 15%, the date 7%, the lead 8%, the foot 9%, and up to six rows of about 63 px. With no detail rows the words are few, so the head takes more room and sits in the middle.
+      const h = c.size.h;
+      const inner = c.size.w - m * 2;
+      const sparse = rows.length === 0;
+      const titleSize = fitSize(String(c.content.title ?? ''), inner, h * (sparse ? 0.26 : 0.15), c.scale.hero.size * 0.6, 1.12);
+      const whenSize = fitSize(String(c.content.when ?? ''), inner, h * (sparse ? 0.12 : 0.07), c.scale.title.size * 0.9, 1.2);
+      const leadSize = fitSize(String(c.content.lead ?? ''), inner, h * (sparse ? 0.26 : 0.08), sparse ? c.scale.hero.size * 0.28 : c.scale.lead.size, 1.4);
+      const footInner = inner - c.size.gutter * 1.2;
+      const footSize = fitSize(String(c.content.foot ?? ''), footInner, h * 0.09, c.scale.body.size + 4, 1.35);
+      const head = col('head', [
+        c.text('kicker', 'label', { colour: colour('accent'), extra: { 'line-height': '1.4' } }),
+        c.text('title', 'hero', { extra: { 'font-size': px(titleSize), 'line-height': '1.12' } }),
+        c.text('when', 'title', { colour: colour('accent'), extra: { 'font-size': px(whenSize), 'line-height': '1.2' } }),
+        c.text('lead', 'lead', { colour: colour('muted'), extra: { 'font-size': px(leadSize), 'line-height': '1.4' } }),
+      ], 16, { 'flex-shrink': '0' });
+      const foot = c.text('foot', 'lead', { colour: colour('on-accent'), extra: { 'font-size': px(footSize), 'line-height': '1.35' } });
+      const band = foot ? group('foot-band', { background: colour('accent'), 'border-radius': px(c.theme.radius.md), padding: `${px(c.size.gutter * 0.6)} ${px(m * 0.6)}`, 'flex-shrink': '0' }, [foot]) : undefined;
+      return root(c, [head, body('details', rowEls(rows, 0), { gap: px(0) }), band], { justify: sparse && !band ? 'center' : 'space-between', gap: 16 });
     },
   }),
 

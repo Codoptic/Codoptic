@@ -5,6 +5,7 @@
  */
 import type { Format, Job, MusicMood, Op, Project } from '@/lib/costudio/types';
 import { markServerWork } from './client/ownRequests';
+import type { ClipSetupView } from '@/lib/costudio/clips/view';
 
 export interface FilmSummary { id: string; title: string; idea: string; rev: number; updatedAt: number; seconds: number; shots: number; poster: string | null; formats: Format[] }
 export interface VersionInfo { id: string; name: string; at: number }
@@ -246,6 +247,12 @@ export async function listenVoice(id: string, text: string): Promise<{ ok: boole
   return status === 201 && body.asset ? { ok: true, asset: body.asset } : { ok: false, detail: body.error ?? 'The line could not be spoken.' };
 }
 
+/** Says one line in the film's voice, with the sound's real length, for the player. Null when the sound cannot be made. */
+export async function listenLine(id: string, text: string): Promise<{ asset: string; seconds: number } | null> {
+  const { status, body } = await send<{ asset?: string; seconds?: number }>(`/${id}/listen`, { method: 'POST', body: JSON.stringify({ text }) });
+  return status === 201 && body.asset && typeof body.seconds === 'number' ? { asset: body.asset, seconds: body.seconds } : null;
+}
+
 /** Changes and jobs of one film from any window. Returns the function that stops listening. */
 export function subscribe(id: string, onEvent: (e: FilmEvent) => void): () => void {
   if (typeof EventSource === 'undefined') return () => undefined;
@@ -270,4 +277,28 @@ export async function timings(id: string): Promise<{ spoken: Record<string, { se
 /** Where a file of the film can be shown from. */
 export function assetUrl(id: string, asset: string): string {
   return `${BASE}/${id}/assets/${asset}`;
+}
+
+/** The clip maker's set-up state on this Mac. Reading it changes nothing. */
+export async function clipSetup(): Promise<ClipSetupView | null> {
+  const { status, body } = await send<ClipSetupView>('/clips/setup');
+  return status === 200 && body && typeof body === 'object' && 'state' in body ? body : null;
+}
+
+/** Starts the one-time set-up. Only a yes from the person calls this; a later yes carries on where it stopped. */
+export async function startClipSetup(): Promise<{ ok: boolean; detail?: string }> {
+  const { status, body } = await send<{ error?: string }>('/clips/setup', { method: 'POST', body: JSON.stringify({ yes: true }) });
+  return status === 200 || status === 202 ? { ok: true } : { ok: false, detail: body.error ?? 'The set-up did not start.' };
+}
+
+/** Stops the set-up. Finished steps are kept. */
+export async function stopClipSetup(): Promise<{ ok: boolean }> {
+  const { status } = await send('/clips/setup/stop', { method: 'POST' });
+  return { ok: status === 200 };
+}
+
+/** Queues a clip of one shot. It is made from the shot's chosen still, as a job; progress comes as job events. */
+export async function makeClip(id: string, shot: string): Promise<{ ok: boolean; detail?: string }> {
+  const { status, body } = await send<{ error?: string }>(`/${id}/jobs`, { method: 'POST', body: JSON.stringify({ kind: 'clip', shot }) });
+  return status === 202 ? { ok: true } : { ok: false, detail: body.error ?? 'The clip could not be made.' };
 }

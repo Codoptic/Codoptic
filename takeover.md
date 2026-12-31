@@ -15,25 +15,36 @@ CI is started by hand, once for each large batch, to save the free GitHub quota 
 
 ## Round 5 (30 and 31 December): where it stands
 
-The live app on port 3230 is still the build of `36b15255`. Everything below is newer and **not live**, and GitHub CI has not run on it.
+Until the last step below is ticked, the live app on port 3230 is still the build of `36b15255`, and GitHub CI has not run on anything newer.
 
-**On `main`:** helpers that survive a restart, best of several tries, saved workflows, run control from the terminal, issue to pull request with proof and watching after the merge, pictures, Word, Excel, PowerPoint and PDF files, tidying folders with undo, more watches and meeting notes, agents made in the person's own words, comments on changed lines, answers from notifications, and rendering fixes for each chat app.
+**On `main`:** helpers that survive a restart, best of several tries, saved workflows, run control from the terminal, issue to pull request with proof and watching after the merge, pictures, documents, folder tidying with undo, more watches and meeting notes, agents made from a description, the Plugins page, answering from the phone, pointing at the preview, the ask-from-anywhere box, Codesign, and Costudio with still pictures, a voice and composed music.
 
-**On branches, with worktrees in `~/Downloads/codoptic-tk`:**
-| Branch | Holds | Before merging |
-| --- | --- | --- |
-| `f5-ticjobs` | Tic goals that run for hours, corrected memories, the running-goal line | The 15-source research goal passes |
-| `g1-codesign-join` | Codesign: agent, editor, layouts, exports | `l1-slides` and `l1-pages`: no layout spills its words |
-| `i1-docs-join` | The document and slide designs | Merge the newest `g1-codesign-join` into it, then real model runs |
+**On `c2-costudio`** (worktree `~/Downloads/codoptic-tk/c2-costudio`), to be merged next:
+- Costudio makes real moving clips on the Mac. It needs Apple silicon with 32 GB or more, and one 24 GB download that the person starts on the page. A 4-second clip takes 5 to 7 minutes and about 25 GB of memory. Seen working through the page, in the player and in an exported film. The download from inside the app has **not** been tried: the trial used a copy already on the disk.
+- New slide, page and flyer layouts, drawn in all 13 themes.
+- Documents: no broken words in flyer tables, money totals shown as money. Being finished: reports that run on, the flyer's date, and a check for claims the person never gave.
 
-**Then:** Costudio (not started), the QA cycle, the comparison tasks, `fretboard-guards`, the Linux repeat of CI, one GitHub CI run, and going live. The Linux repeat needs Docker, which is off: start it only when the user says so.
+**Release steps**
+- [ ] Full tests in three parts, with `CODESIGN_ALL_THEMES=1`
+- [ ] Merge to `main` and push
+- [ ] `tools/ci-linux.sh` on the final code (it takes a branch name). The first repeat failed 28 tests in 19 files; most need a Mac program
+- [ ] One GitHub CI run
+- [ ] Build in `~/Downloads/codoptic-tk/live`, browser smoke test, then `tools/golive.sh`
 
-**Runners** (in `~/Downloads/codoptic-agent-bench/tools`): `tic-ledgers.mjs` (120 files, adds them up itself), `tic-sources.mjs` (opens every address and looks for the quote), `tic-memory-live.mjs` (says facts, corrects them, asks), `codesign-live.mjs` (design briefs). All use free models and their own state folder and port.
+**Trials on free models** (in `~/Downloads/codoptic-agent-bench/tools`): `docs-live.mjs` (six documents, look at every page), `costudio-full.mjs` (a film from one sentence), `clip-page.mts` and `clip-view.mts` (make and play a clip through the page), `codesign-live-n.mjs` (a deck several times), `tic-ledgers.mjs`, `tic-sources.mjs`, `tic-memory-live.mjs`. Each uses its own state folder.
+
+**Learnt this round**
+- A free model writes good words and poor layouts. Code picks the layout; the model only fills it.
+- Builders test against fakes. Every feature that touched a real program (Calendar, video, LibreOffice) had faults that only a real run showed.
+- Tests must never use the real `~/.codoptic`. Two did, and emptied the user's list of tool servers for all projects.
+- Never stop programs by name. A builder's `pkill` took down about 190 programs, this app and Docker among them.
 
 ## A. Waiting on the user
-- **Browser extension:** reload it on the extensions page to get 1.5.2, then share a tab with it. The demonstration recorder needs that.
+- **Browser extension:** reload it on the extensions page to get 1.6.0. Pointing at the preview and the demonstration recorder need it.
+- **FreeRouter:** off since the Mac restarted. Starting it opens a public link to the Mac, so the user starts it (`pnpm remote:start` in its folder). NVIDIA's free models work meanwhile.
+- **Tool servers for all projects:** the list was emptied by our tests. If the user had one there, it has to be connected again.
 - **Voice:** talk to Tic and speak over its reply, since the fix.
-- FreeRouter's Vercel deployment answers 402 (billing). Cursor and Grok Build sign-in. Trying Tic on the phone.
+- FreeRouter's Vercel deployment answers 402 (billing). Cursor and Grok Build sign-in.
 - Slack is on hold: the user has no Slack account.
 
 ## B. Open work

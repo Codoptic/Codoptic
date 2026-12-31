@@ -15,9 +15,15 @@ import { lookAtPicture, lookFindings, type LookFinding } from './look';
 import { THEME_NAMES, themeFor } from './themes';
 import { renderedFontFindings } from './renderedFonts';
 import { candidateNames, documentFromCall, forgiveDocument, forgiveReplacement, textFault } from './forgiving';
-import { RECIPES, recipeToDocument } from './recipes';
+import { letterRedirect } from './letterRedirect';
+import { RECIPES, recipeOfFields, recipeToDocument } from './recipes';
 import { formulaSentence, workOutFormulas } from './recalculate';
 import { convertAction, editAction, readAction } from './fileActions';
+import { figureGate, type OpenFigures } from './figureGate';
+import type { GivenWords } from './givenFigures';
+import { claimsNotGiven } from './claimGate';
+import type { TurnStream } from '@/lib/codesign/agent/loop';
+import { pagesAsked } from './pageCount';
 
 export interface MakeDocumentOutcome {
   text: string;
@@ -31,10 +37,28 @@ export interface MakeDocumentOutcome {
   pictures?: { path: string; mime: string; name: string }[];
   /** For read: the full path of the file read. */
   read?: string;
+  /** The figures this file holds that the run was not given (none, once put right): the caller keeps the latest for each file. */
+  unsourced?: OpenFigures;
+}
+
+/**
+ * What the caller can add. `given` is what the run was given, for the figure check: left out, nothing is checked. `ask` is the run's
+ * own model, for the claim check (claimGate.ts): left out, no claim is checked. `signal` is the run's stop signal.
+ */
+export interface MakeDocumentOptions {
+  given?: () => GivenWords;
+  ask?: TurnStream;
+  signal?: AbortSignal;
+}
+
+/** The claims the run was not given, checked in the background so the file and its pictures do not wait for it. Nothing without a model. */
+function claimsInBackground(value: unknown, given: GivenWords | undefined, options: MakeDocumentOptions): Promise<string[]> {
+  if (!given || !options.ask) return Promise.resolve([]);
+  return claimsNotGiven(value, given, options.ask, options.signal).catch((): string[] => []);
 }
 
 export const MAKE_DOCUMENT_DESCRIPTION =
-  'Make or change a PowerPoint deck, Word report, Excel sheet or poster. action "create" writes a new file from `document`; "change" replaces one page (`page` number, `replacement`) of a file made earlier, by its name (with or without .docx); "check" tests `document` and writes nothing. action "read", "edit" and "convert" work on files the person has: read gives a Word, PowerPoint, Excel or PDF file’s text (`path`); edit applies `ops` and saves a copy; convert makes Word from .md, Excel from .csv, or PDF from Office files. A document has kind (deck, report, poster or sheet), title, theme (plain, editorial, night, field or signal), and either pages (each with title and blocks) or sheets. A report page shares the page before it unless the page sets newPage true, so set it on each page that should start a new page. When the person asks for a number of pages, send that many pages and set document.exactPages true. Costs, dates, comparisons and lists of three or more facts go in a table block, not in a sentence, for example {"type": "table", "header": ["Item", "Cost"], "rows": [["Raised beds", "$7,200"]]}. Words go in a block\'s `text`. Block types: heading (text), text (text), bullets (items), table (header, rows), chart (kind bar, line or pie; categories; series with values), image (path to a PNG or JPEG, alt), quote (text, by), stat (value, label). A sheet has columns (a list of headers) and rows (lists of cells); a formula is written like SUM(B2:B4), without an equals sign. For a letter, brief, report, budget, minutes, invoice, quote or plan, send document.recipe with its named fields instead of pages: letter (from, to, date, subject, greeting, paragraphs, closing, signature, enclosed); brief (title, summary, facts of 3 to 5 with label and value, sections of 1 to 3, ask, contact); report (title, subtitle, summary, sections with heading and paragraphs, table, list, chart or quote, nextSteps); budget (title, columns with header and type text, number, money or percent, total true to total a column, rows); minutes (title, meeting, date, place, attendees, items with heading, discussion, decision, actions with action, owner, due, nextMeeting); invoice (title, number, date, dueDate, from, to, items with description, quantity, unitPrice, taxName, taxRate, payment, notes); quote (title, number, date, validUntil, from, to, scope, items as for invoice, taxRate, timeline, notIncluded); plan (title, owner, summary, goal, phases with name, dates, deliverables, risks with risk and handling, nextSteps). Totals and tax are worked out for you. Leave out any field you do not have; the reply then says what to check. After create or change the pages are looked at: if the reply names a page, fix that page with action "change". Do not make the file again to fix a page.';
+  'Make or change a PowerPoint deck, Word report, Excel sheet or poster. action "create" writes a new file from `document`; "change" replaces one page (`page` number, `replacement`) of a file made earlier, by its name (with or without .docx); "check" tests `document` and writes nothing. action "read", "edit" and "convert" work on files the person has: read gives a Word, PowerPoint, Excel or PDF file’s text (`path`); edit applies `ops` and saves a copy; convert makes Word from .md, Excel from .csv, or PDF from Office files. A document has kind (deck, report, poster or sheet), title, theme (plain, editorial, night, field or signal), and either pages (each with title and blocks) or sheets. A report page shares the page before it unless the page sets newPage true, so set it on each page that should start a new page. When the person asks for a number of pages, write enough in each section from what they gave to make that many pages: sections share pages, and the reply says once when the count comes out short. Costs, dates, comparisons and lists of three or more facts go in a table block, not in a sentence, for example {"type": "table", "header": ["Item", "Cost"], "rows": [["Raised beds", "$7,200"]]}. Words go in a block\'s `text`. Block types: heading (text), text (text), bullets (items), table (header, rows), chart (kind bar, line or pie; categories; series with values), image (path to a PNG or JPEG, alt), quote (text, by), stat (value, label). A sheet has columns (a list of headers) and rows (lists of cells); a formula is written like SUM(B2:B4), without an equals sign. For a letter, brief, report, budget, minutes, invoice, quote or plan, send document.recipe with its named fields instead of pages: letter (from, to, date, subject, greeting, paragraphs, closing, signature, enclosed); brief (title, summary, facts of 3 to 5 with label and value, sections of 1 to 3, ask, contact); report (title, subtitle, summary, sections with heading and paragraphs, table, list, chart or quote, nextSteps); budget (title, columns with header and type text, number, money or percent, total true to total a column, rows); minutes (title, meeting, date, place, attendees, items with heading, discussion, decision, actions with action, owner, due, nextMeeting); invoice (title, number, date, dueDate, from, to, items with description, quantity, unitPrice, taxName, taxRate, payment, notes); quote (title, number, date, validUntil, from, to, scope, items as for invoice, taxRate, timeline, notIncluded); plan (title, owner, summary, goal, phases with name, dates, deliverables, risks with risk and handling, nextSteps). Totals and tax are worked out for you. Leave out any field you do not have; the reply then says what to check. After create or change the pages are looked at: if the reply names a page, fix that page with action "change". Do not make the file again to fix a page.';
 
 /**
  * The document a call names, with a recipe turned into the model. A recipe is set as document.recipe (or a top-level
@@ -52,12 +76,13 @@ export function modelFromCall(input: Record<string, unknown>): { ok: true; value
     const key = RECIPES.find((name) => typeof sent[name] === 'object' && sent[name] !== null && !Array.isArray(sent[name]));
     const byKind = named.kind === 'sheet' ? 'budget' : named.kind === 'report' ? 'report' : undefined;
     const fields = key ? (sent[key] as Record<string, unknown>) : sent;
-    const name = key ?? (typeof fields.recipe === 'string' ? fields.recipe : byKind);
+    const name = key ?? (typeof fields.recipe === 'string' ? fields.recipe : recipeOfFields(fields) ?? byKind);
     // The document's own title is the one the person will see; the recipe's fields fill the rest.
     if (name) Object.assign(named, fields, { recipe: name, title: named.title ?? fields.title });
   }
   // A report sent as its sections, with no pages and no recipe named, is the report recipe.
-  if (named.recipe === undefined && named.kind === 'report' && !Array.isArray(named.pages) && Array.isArray(named.sections)) named.recipe = 'report';
+  // One with a brief's or a plan's own fields is that instead, so nothing sent with it is lost.
+  if (named.recipe === undefined && named.kind === 'report' && !Array.isArray(named.pages) && Array.isArray(named.sections)) named.recipe = recipeOfFields(named) ?? 'report';
   if (typeof named.recipe !== 'string') return { ok: true, value: raw };
   const out = recipeToDocument(named);
   return out.ok ? { ok: true, value: out.document, checks: out.checks } : { ok: false, errors: out.errors };
@@ -152,6 +177,25 @@ interface LookReport {
   drawn: number;
 }
 
+/**
+ * One sentence when a report draws with fewer pages than the person asked for. The first try asks for more words in each section;
+ * a second try still short stands, and the reply says to give the real page count.
+ */
+function shortfallSentence(drawn: number, asked: number | undefined, retry: boolean): string {
+  if (asked === undefined || drawn <= 0 || drawn >= asked) return '';
+  const came = `The file came to ${drawn} ${drawn === 1 ? 'page' : 'pages'}, and ${asked} were asked for`;
+  if (retry) return ` ${came}. Say the real page count, ${drawn}, to the person, not ${asked}.`;
+  return ` ${came}: write more in each section from what the person gave (reasons, what each cost buys, options, risks, what the reader is asked to decide), without new facts.`;
+}
+
+/** The same for a deck, where one page is one slide, so both too few and too many are said. */
+function slideCountSentence(drawn: number, asked: number | undefined, retry: boolean): string {
+  if (asked === undefined || drawn <= 0 || drawn === asked) return '';
+  const came = `The deck has ${drawn} ${drawn === 1 ? 'slide' : 'slides'}, and ${asked} were asked for`;
+  if (retry) return ` ${came}. Say the real count, ${drawn}, to the person, not ${asked}.`;
+  return drawn < asked ? ` ${came}: give one of the points they named its own slide, without new facts.` : ` ${came}: join slides that say little, and leave no fact out.`;
+}
+
 /** Draws and measures a saved file, and says in plain words what to fix. */
 async function lookAt(file: string, docKind: string, expectedPages: number, folder: string, look: PageLook, countedAt: string, previous: number): Promise<LookReport> {
   const round = previous + 1;
@@ -164,8 +208,6 @@ async function lookAt(file: string, docKind: string, expectedPages: number, fold
   if (drawn.pictures.length === 0) {
     return { text: `The pages were not drawn, so they were not looked at (${drawn.partial ?? 'no picture was made'}). The file passed the checks.`, files: [], drawn: 0 };
   }
-  // A page with no newPage: true shares the page before it, so the file can draw shorter than the pages asked for.
-  const shortNote = drawn.pictures.length < expectedPages ? ` The file draws as ${drawn.pictures.length} page${drawn.pictures.length === 1 ? '' : 's'}, not ${expectedPages}, because short sections share a page. That is right unless the person asked for ${expectedPages} pages: then send the same document once more, with the same name and exactPages true.` : '';
   const findings: { page: number; picture: string; finding: LookFinding }[] = [];
   for (const [i, picture] of drawn.pictures.entries()) {
     const measured = lookAtPicture(await readFile(picture));
@@ -178,7 +220,7 @@ async function lookAt(file: string, docKind: string, expectedPages: number, fold
   const fontNote = await fontsNote(file, outDir);
   if (findings.length === 0) {
     const note = drawn.partial ? ` ${drawn.partial}` : '';
-    return { text: `Look ${round} of ${MAX_LOOKS}: no empty lower areas or edge runs on the drawn pages.${note}${shortNote}${fontNote}`, files, drawn: drawn.pictures.length };
+    return { text: `Look ${round} of ${MAX_LOOKS}: no empty lower areas or edge runs on the drawn pages.${note}${fontNote}`, files, drawn: drawn.pictures.length };
   }
   const flagged = [...new Set(findings.map((f) => f.page))];
   for (const page of flagged) {
@@ -187,14 +229,14 @@ async function lookAt(file: string, docKind: string, expectedPages: number, fold
   }
   const list = findings.map((f) => `page ${f.page}: ${f.finding.detail}`).join('; ');
   const last = round === MAX_LOOKS ? ' This was the last look: hand the file over and say what is still open.' : ' Fix these with a change to each named page, then the file is looked at again.';
-  return { text: `Look ${round} of ${MAX_LOOKS} found: ${list}.${last}${shortNote}${fontNote}`, files, drawn: drawn.pictures.length };
+  return { text: `Look ${round} of ${MAX_LOOKS} found: ${list}.${last}${fontNote}`, files, drawn: drawn.pictures.length };
 }
 
 /**
  * The files made in one run, by name. A model that sends its document again to fix it means the same file, so the new one takes the
  * draft's place: a four-page report asked for once left seven files in the folder (31 Dec 2026).
  */
-export type Drafts = Map<string, { path: string; changed: number }>;
+export type Drafts = Map<string, { path: string; changed: number; checked?: boolean }>;
 
 const draftKey = (name: string) => name.toLowerCase().replace(/\.(docx|pptx|xlsx|pdf)$/, '').replace(/[^\p{L}\p{N}]+/gu, '');
 
@@ -207,7 +249,7 @@ async function draftOf(drafts: Drafts | undefined, name: string): Promise<string
 }
 
 /** Runs one action. `folder` is where new files go; a change only touches a file that already sits in it. */
-export async function runMakeDocument(input: Record<string, unknown>, folder: string, look: PageLook = drawAllPages, drafts?: Drafts): Promise<MakeDocumentOutcome> {
+export async function runMakeDocument(input: Record<string, unknown>, folder: string, look: PageLook = drawAllPages, drafts?: Drafts, options: MakeDocumentOptions = {}): Promise<MakeDocumentOutcome> {
   const action = input.action;
   if (action === 'read') {
     const out = await readAction(input, folder);
@@ -238,21 +280,33 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const titled = forgiveDocument(documentFromCall(input)) as { title?: unknown } | undefined;
     const name = [input.name, titled?.title].find((v): v is string => typeof v === 'string' && v.trim() !== '')?.trim() ?? '';
     if (!name) return fail('Give the file a name.');
+    const redirect = letterRedirect(input, name);
+    if (redirect) return fail(redirect);
     if (!input.document && !input.recipe) return fail('Send the whole document in `document`: an object with kind, title, theme and pages (or sheets), or a recipe such as letter with its fields.');
     const model = modelFromCall(input);
     if (!model.ok) return fail(`The document needs fixing: ${model.errors.join('; ')}`);
     const earlier = await draftOf(drafts, name);
     const looked = earlier ? await looksSoFar(earlier) : 0;
+    const given = options.given?.();
+    const firstTry = drafts?.get(draftKey(name))?.checked !== true;
     const result = await createDocument(forgiveDocument(model.value, name), folder, name, undefined, earlier);
     if (!result.ok || !result.path || !result.kind) {
       const extra = result.report ? ` Fix these and try again: ${result.report.findings.map((f) => `${f.where}: ${f.detail}`).join('; ')}` : '';
       return fail(`The file was not made. ${(result.errors ?? []).join('; ')}${extra}`);
     }
-    if (drafts) drafts.set(draftKey(name), { path: result.path, changed: (await stat(result.path)).mtimeMs });
+    const changed = (await stat(result.path)).mtimeMs;
+    const claiming = claimsInBackground(model.value, given, options);
     // A recipe's sections flow on shared pages as the engine decides, so the model's section count is not a page count.
     const isRecipe = typeof model.value === 'object' && model.value !== null && 'recipe' in model.value;
     const expected = isRecipe ? 0 : result.report?.numbers.pages ?? 1;
     const seen = await lookAt(result.path, String((model.value as { kind?: unknown }).kind), expected, folder, look, result.path, looked);
+    const figures = figureGate(model.value, given, firstTry, undefined, await claiming);
+    if (drafts) drafts.set(draftKey(name), { path: result.path, changed, checked: drafts.get(draftKey(name))?.checked === true || figures.note !== '' });
+    // Only a Word report has a page count to reach, and a deck a slide count; a sheet or a flyer never gets this sentence.
+    const docKind = isRecipe ? undefined : (model.value as { kind?: unknown }).kind;
+    const words = given?.person ?? '';
+    const again = earlier !== undefined;
+    const short = docKind === 'report' ? shortfallSentence(seen.drawn, pagesAsked(words), again) : docKind === 'deck' ? slideCountSentence(seen.drawn, pagesAsked(words, 'slide'), again) : '';
     const warn = result.report?.findings.filter((f) => f.check === 'title-claim' || f.check === 'repeated-title' || f.check === 'figures-in-text') ?? [];
     const advice = warn.length ? ` Also check: ${warn.map((f) => `${f.where}: ${f.detail}`).join('; ')}.` : '';
     const formulas = result.kind === 'xlsx' ? formulaSentence(await workOutFormulas(result.path)) : '';
@@ -260,7 +314,7 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const drawnSentence = seen.drawn > 0 ? `${path.basename(result.path)} with ${seen.drawn} ${seen.drawn === 1 ? 'page' : 'pages'}` : path.basename(result.path);
     const toCheck = model.checks?.length ? ` Check these: ${[...new Set(model.checks)].join('; ')}.` : '';
     const drawnNotes = result.notes?.length ? ` ${result.notes.join(' ')}` : '';
-    return { text: `Made ${drawnSentence}${earlier ? ', in place of the draft made a moment ago' : ''}. Checks passed.${formulas}${advice}${toCheck}${drawnNotes} ${seen.text}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files };
+    return { text: `Made ${drawnSentence}${earlier ? ', in place of the draft made a moment ago' : ''}. Checks passed.${formulas}${advice}${toCheck}${drawnNotes} ${seen.text}${short}${figures.note ? ` ${figures.note}` : ''}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files, ...(options.given ? { unsourced: { file: path.basename(result.path), open: figures.unsourced } } : {}) };
   }
 
   if (action === 'change') {
@@ -272,14 +326,29 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const exists = found !== '';
     // A change finds the file by its name and folder, so a renamed or moved file has no record: say what to do.
     if (!exists) return fail(`No document called ${name} was made in this folder. If it was renamed or moved, a page cannot be changed; make it again with create from the model, then change the page.`);
-    const result = await changePage(file, pageNumber, forgiveReplacement(input.replacement));
+    const replacement = forgiveReplacement(input.replacement, await docKindOf(file).catch(() => undefined));
+    const result = await changePage(file, pageNumber, replacement);
     if (!result.ok || !result.path || !result.kind) return fail(`The page was not changed. ${(result.errors ?? []).join('; ')}`);
     const draft = drafts?.get(draftKey(path.basename(file).replace(/\.[a-z]+$/i, '')));
-    if (draft && draft.path === file) draft.changed = (await stat(file)).mtimeMs;
+    // A file made in this run is read whole, so what an earlier try left on another page is still known. In an older file only the
+    // new page is this run's doing.
+    const madeNow = draft && draft.path === file ? await readFile(sidecarPath(result.path, 'model'), 'utf8').then((t) => JSON.parse(t) as unknown, () => undefined) : undefined;
+    const given = options.given?.();
+    const firstTry = draft?.checked !== true;
+    const claiming = claimsInBackground(madeNow ?? { pages: [replacement] }, given, options);
+    const changed = (await stat(file)).mtimeMs;
     const looks = await looksSoFar(file);
     const pages = (await readFile(sidecarPath(result.path!, 'model'), 'utf8').then((t) => (JSON.parse(t) as { pages?: unknown[] }).pages?.length ?? 1, () => 1));
     const seen = await lookAt(result.path, await docKindOf(file), pages, folder, look, file, looks);
-    return { text: `Changed page ${pageNumber} of ${path.basename(result.path)}. ${seen.text}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files };
+    const claims = await claiming;
+    const figures = madeNow
+      ? figureGate(madeNow, given, firstTry, undefined, claims)
+      : figureGate({ pages: [replacement] }, given, firstTry, pageNumber, claims);
+    if (draft && draft.path === file) {
+      draft.changed = changed;
+      draft.checked = draft.checked === true || figures.note !== '';
+    }
+    return { text: `Changed page ${pageNumber} of ${path.basename(result.path)}. ${seen.text}${figures.note ? ` ${figures.note}` : ''}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files, ...(options.given ? { unsourced: { file: path.basename(result.path), open: figures.unsourced } } : {}) };
   }
 
   return fail(`Unknown action. Use create, change or check. Themes: ${THEME_NAMES.join(', ')}.`);

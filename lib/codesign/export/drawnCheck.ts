@@ -12,6 +12,19 @@ import { checkTableFit } from './tableFit';
 
 const run = promisify(execFile);
 
+/** The same sentence the other LibreOffice checks give when it is not on this computer. */
+const NOT_INSTALLED = 'LibreOffice is not installed, so the look of the file could not be checked';
+
+/** Runs LibreOffice. When it cannot be started at all, the error says plainly that it is not installed instead of "spawn soffice ENOENT". */
+async function runSoffice(args: string[], timeout: number): Promise<void> {
+  try {
+    await run('soffice', args, { timeout });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(NOT_INSTALLED);
+    throw error;
+  }
+}
+
 export interface DrawnBox {
   text: string;
   x0: number;
@@ -100,7 +113,7 @@ export async function drawWithLibreOffice(file: Uint8Array, name: string): Promi
   try {
     const src = join(dir, name);
     await writeFile(src, file);
-    await run('soffice', ['-env:UserInstallation=file://' + join(dir, 'profile'), '--headless', '--convert-to', 'pdf', '--outdir', dir, src], { timeout: 120_000 });
+    await runSoffice(['-env:UserInstallation=file://' + join(dir, 'profile'), '--headless', '--convert-to', 'pdf', '--outdir', dir, src], 120_000);
     return new Uint8Array(await readFile(join(dir, name.replace(/\.[^.]+$/, '') + '.pdf')));
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -123,7 +136,7 @@ export async function checkDrawnFiles(files: Array<{ name: string; bytes: Uint8A
       await writeFile(src, f.bytes);
       paths.push(src);
     }
-    await run('soffice', ['-env:UserInstallation=file://' + join(dir, 'profile'), '--headless', '--convert-to', 'pdf', '--outdir', dir, ...paths], { timeout: 600_000 });
+    await runSoffice(['-env:UserInstallation=file://' + join(dir, 'profile'), '--headless', '--convert-to', 'pdf', '--outdir', dir, ...paths], 600_000);
     const out: DrawnIssue[][] = [];
     for (const f of files) {
       const pdf = new Uint8Array(await readFile(join(dir, f.name.replace(/\.[^.]+$/, '') + '.pdf')));

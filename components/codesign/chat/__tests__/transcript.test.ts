@@ -49,3 +49,17 @@ describe('the design chat transcript', () => {
     expect(second.rest).toBe('');
   });
 });
+
+describe('a turn that cannot run without a model', () => {
+  it('shows the words with a way to Settings, and says nothing more', () => {
+    const lines = applyEvent([], { type: 'done', reason: 'error', text: '', message: 'Codesign needs a model to answer. Add one in Settings.', code: 'no_model' });
+    expect(lines).toEqual([
+      { kind: 'notice', tone: 'error', text: 'Codesign needs a model to answer. Add one in Settings.', action: { label: 'Open Settings', href: '/settings#models' } },
+    ]);
+  });
+
+  it('leaves other failures as they were', () => {
+    const lines = applyEvent([], { type: 'done', reason: 'error', text: '', message: 'Something else.' });
+    expect(lines).toEqual([{ kind: 'notice', tone: 'error', text: 'Something else.' }]);
+  });
+});

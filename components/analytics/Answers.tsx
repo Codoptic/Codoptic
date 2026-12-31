@@ -74,9 +74,7 @@ function Card({ icon: Icon, label, estimate, note, tone, cache, children }: { ic
         {Trend ? <Trend size={16} strokeWidth={2} aria-hidden className="mt-0.5 shrink-0" /> : null}
         <span>{note}</span>
       </p>
-      <p className="text-[13px] leading-5 text-ink-400">
-        {formatShort(cache)} of it re-read from cache
-      </p>
+      {cache > 0 ? <p className="text-[13px] leading-5 text-ink-400">{formatShort(cache)} of it re-read from cache</p> : null}
     </div>
   );
 }

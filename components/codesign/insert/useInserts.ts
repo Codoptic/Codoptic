@@ -3,19 +3,29 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import type { Board, Design, DesignElement, DesignOp } from '@/lib/codesign/types';
 import { newRequestId } from '../client/planChange';
-import { freeSpot, insertPoint } from '../editor/insertElement';
+import { boardInView, chartSizeFor, clearSpot, iconSizeFor, placeAt, tableSizeFor, textSizeFor, visibleSpot, type Box } from '../editor/insertScale';
 import { iconElement } from './icons';
-import { chartElement, sampleChart, type ChartKind } from './chart';
+import { CHART_DRAWN_WIDTH, chartElement, sampleChart, type ChartKind } from './chart';
 import { tableElement } from './table';
 import { altFromName, checkPictureFile, pictureElement, pictureSize, targetBoard } from './picture';
 import { naturalSize, newAssetId, sendPicture } from './pictureUpload';
 import { screenToWorld, type View } from '../canvas/viewport';
+
+/** The part of the view, in board coordinates, and its centre. */
+function viewRectOf(c: { view: View; size: { w: number; h: number } }) {
+  const a = screenToWorld(c.view, { x: 0, y: 0 });
+  const b = screenToWorld(c.view, { x: c.size.w, y: c.size.h });
+  const rect = { x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y };
+  return { ...rect, centre: { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 } };
+}
 
 export interface InsertContext {
   design: Design | null;
   page: string | null;
   view: View;
   size: { w: number; h: number };
+  /** The measured boxes of the elements, by board, in board pixels. */
+  boxes: Record<string, Record<string, Box>>;
   /** Says a thing in the live line for a screen reader. */
   announce: (text: string) => void;
   /** Selects the element just placed, on its board. */
@@ -24,9 +34,15 @@ export interface InsertContext {
   act: (ops: DesignOp[], label: string) => void;
 }
 
-/** The boxes of the elements on a board, from their left and top and the size they were given. */
-function takenBoxes(board: Board): Array<{ x: number; y: number; w: number; h: number }> {
-  return board.root.children.flatMap((ch) => ('tag' in ch ? [{ x: parseFloat(ch.style.left ?? '') || 0, y: parseFloat(ch.style.top ?? '') || 0, w: parseFloat(ch.style.width ?? '') || 0, h: parseFloat(ch.style.height ?? '') || 0 }] : []));
+/** The boxes of the elements straight on a board, as measured on screen; from their own style until they have been measured. */
+export function takenBoxes(board: Board, measured: Record<string, Box> = {}): Box[] {
+  return board.root.children.flatMap((ch) => {
+    if (!('tag' in ch)) return [];
+    const box = measured[ch.id];
+    if (box) return [{ x: box.x, y: box.y, w: box.w, h: box.h }];
+    const size = (name: string) => parseFloat(ch.style[name] ?? '') || 0;
+    return [{ x: size('left'), y: size('top'), w: size('width'), h: size('height') }];
+  });
 }
 
 /**
@@ -52,8 +68,8 @@ export function useInserts(ctx: InsertContext) {
     }
     if (!c.design || !c.page) return;
     const boards = c.design.boards.filter((b) => b.page === c.page);
-    const centre = screenToWorld(c.view, { x: c.size.w / 2, y: c.size.h / 2 });
-    const board = targetBoard(boards, pointer ?? centre, centre);
+    const rect = viewRectOf(c);
+    const board = pointer ? targetBoard(boards, pointer, rect.centre) : boardInView(boards, rect);
     if (!board) {
       const words = 'Move the view over a board first, then add the picture.';
       setNote(words);
@@ -61,9 +77,9 @@ export function useInserts(ctx: InsertContext) {
       return;
     }
     const size = pictureSize(await naturalSize(file), board.w);
-    const first = insertPoint(board, { x: centre.x - board.x, y: centre.y - board.y }, size);
-    const spot = freeSpot(first, takenBoxes(board), size);
-    const at = { x: Math.min(spot.x, Math.max(0, board.w - size.w)), y: Math.min(spot.y, Math.max(0, board.h - size.h)) };
+    // Dropped on a board: where it lands. Otherwise the part of the board in view. Never over the last thing added.
+    const first = pointer ? placeAt(board, { x: pointer.x - board.x, y: pointer.y - board.y }, size) : visibleSpot(board, rect, size);
+    const at = clearSpot(first, takenBoxes(board, c.boxes[board.id]), size, board);
     const assetId = newAssetId();
     const id = newRequestId().slice(0, 12);
     const element: DesignElement = pictureElement(id, assetId, altFromName(file.name), size, at);
@@ -79,46 +95,44 @@ export function useInserts(ctx: InsertContext) {
   }, []);
 
   /**
-   * Puts one element made by `build` at the middle of the view, on the board there, and selects it. One History step. Says
-   * what was added in the live line, or why it could not be added.
+   * Puts one element made by `build` on the board most in view, in the part of it that is in view, and selects it. The size is
+   * given per board, so the element suits the board it lands on. One History step. Says what was added, or why it could not be.
    */
-  const placeAtView = useCallback((label: string, size: { w: number; h: number }, build: (id: string, at: { x: number; y: number }) => DesignElement) => {
+  const placeAtView = useCallback((label: string, sizeFor: (board: Board) => { w: number; h: number }, build: (id: string, at: { x: number; y: number }, board: Board) => DesignElement) => {
     const c = latest.current;
     if (!c.design || !c.page) return;
     const boards = c.design.boards.filter((b) => b.page === c.page);
-    const centre = screenToWorld(c.view, { x: c.size.w / 2, y: c.size.h / 2 });
-    const board = targetBoard(boards, centre, centre);
+    const rect = viewRectOf(c);
+    const board = boardInView(boards, rect);
     if (!board) {
       const words = `Move the view over a board first, then add ${label}.`;
       setNote(words);
       c.announce(words);
       return;
     }
-    const first = insertPoint(board, { x: centre.x - board.x, y: centre.y - board.y }, size);
-    // Where the elements of the board already start, so the new one steps aside rather than covering the last.
-    const spot = freeSpot(first, takenBoxes(board), size);
-    const at = { x: Math.min(spot.x, Math.max(0, board.w - size.w)), y: Math.min(spot.y, Math.max(0, board.h - size.h)) };
+    const size = sizeFor(board);
+    const at = clearSpot(visibleSpot(board, rect, size), takenBoxes(board, c.boxes[board.id]), size, board);
     const id = newRequestId().slice(0, 12);
-    c.act([{ op: 'insert', board: board.id, at: { parent: board.root.id, index: board.root.children.length }, element: build(id, at) }], `Added ${label}`);
+    c.act([{ op: 'insert', board: board.id, at: { parent: board.root.id, index: board.root.children.length }, element: build(id, at, board) }], `Added ${label}`);
     c.select(board.id, id);
     setNote(null);
   }, []);
 
-  /** Puts an icon at the middle of the view. */
+  /** Puts an icon in the part of the board in view, a size to suit the board. */
   const placeIcon = useCallback((name: string) => {
     setIconsOpen(false);
-    placeAtView(`the ${name} icon`, { w: 64, h: 64 }, (id, at) => iconElement(id, name, at));
+    placeAtView(`the ${name} icon`, (b) => ({ w: iconSizeFor(b), h: iconSizeFor(b) }), (id, at, b) => iconElement(id, name, at, iconSizeFor(b)));
   }, [placeAtView]);
 
-  /** Puts a table of three by three at the middle of the view: a heading row and two blank rows. */
+  /** Puts a table of three by three in the part of the board in view: a heading row and two blank rows, text sized to the board. */
   const placeTable = useCallback(() => {
     const grid = [['Heading 1', 'Heading 2', 'Heading 3'], ['', '', ''], ['', '', '']];
-    placeAtView('a table', { w: 420, h: 120 }, (id, at) => tableElement(id, grid, at));
+    placeAtView('a table', tableSizeFor, (id, at, b) => tableElement(id, grid, at, textSizeFor(b)));
   }, [placeAtView]);
 
-  /** Puts a chart of a kind, with sample numbers to type over, at the middle of the view. */
+  /** Puts a chart of a kind, with sample numbers to type over, in the part of the board in view, sized to the board. */
   const placeChart = useCallback((kind: ChartKind) => {
-    placeAtView(kind === 'donut' ? 'a donut chart' : kind === 'line' ? 'a line chart' : 'a bar chart', { w: 432, h: 240 }, (id, at) => chartElement(id, sampleChart(kind), at));
+    placeAtView(kind === 'donut' ? 'a donut chart' : kind === 'line' ? 'a line chart' : 'a bar chart', chartSizeFor, (id, at, b) => chartElement(id, sampleChart(kind), at, chartSizeFor(b).w / CHART_DRAWN_WIDTH));
   }, [placeAtView]);
 
   /** The Picture item: opens the file chooser for one picture. */

@@ -8,7 +8,8 @@ import { nextMidnight } from './usage';
 import { grantCheckFor, runCountingSend } from './agents/grantRun';
 import { agentToolLimit } from './agents/toolLimit';
 import { loadedAppNames, loadedOnCall } from './connectors/appFind';
-import type { AssistantTurn, ChatMessage, ToolSpec } from '@/lib/agent/providers/types';
+import type { AssistantTurn, ChatMessage, ChatWithToolsStreamEvent, ToolSpec } from '@/lib/agent/providers/types';
+import type { TurnStream } from '@/lib/codesign/agent/loop';
 import { factsOf, messagesOf, recent, segment, systemPrompt } from './context';
 import { pickMemory } from './memoryPick';
 import { feedbackFacts } from './feedback';
@@ -20,6 +21,8 @@ import { keptThread } from './conversations';
 import { settleText, stepEnd, stepStart } from './live';
 import type { TicTool, ToolAction, ToolContext, ToolOutcome } from './tool';
 import { deliverFiles } from './deliverFiles';
+import { givenOfEntries } from '@/lib/documents/givenWords';
+import { noteOpenFigures, unsourcedLine } from '@/lib/documents/figureGate';
 import type { Approval, AuditRow, Entry, TicState, ToolCall, Via, Choices, TicFile } from './types';
 import { writeAudit } from './audit';
 import { readSettings } from './settings';
@@ -41,9 +44,21 @@ export const GOAL_STEPS = 40;
 /** A model that may read this: `private` sends it only to a model on this Mac. */
 export type TicModel = (messages: ChatMessage[], tools: ToolSpec[], facts: { private: boolean }, signal?: AbortSignal) => Promise<AssistantTurn>;
 
+/**
+ * The model as a stream, for a tool's claim check (documents/claimGate.ts). It is the turn's own model with the turn's private flag, so a
+ * private conversation's check reaches only the model on this Mac, exactly as the turn does. A model that answers once is one event.
+ */
+export function askFrom(model: TicModel, isPrivate: boolean): TurnStream {
+  return async function* (messages, tools, signal) {
+    yield { type: 'final', turn: await model(messages, tools, { private: isPrivate }, signal) } as ChatWithToolsStreamEvent;
+  };
+}
+
 export interface TicDeps {
   tools: readonly TicTool[];
   model: TicModel;
+  /** The same model with nothing shown on the screen, for questions Tic asks itself (checks, summaries). Left out, `model` is used. */
+  quietModel?: TicModel;
   now?: () => number;
   /** Told when something is waiting for the person, so it can reach their phone. */
   onWaiting?: (ticId: string, approval: Approval) => void;
@@ -138,16 +153,17 @@ async function request(ticId: string, tool: TicTool, call: ToolCall, action: Too
   deps.onWaiting?.(ticId, approval);
 }
 
-async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal, approvalId?: string, handoff?: TicDeps['handoff'], lifted = false, words?: string[]): Promise<ToolOutcome> {
+async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal, approvalId?: string, handoff?: TicDeps['handoff'], lifted = false, words?: string[], model?: TicModel): Promise<ToolOutcome> {
   let outcome: ToolOutcome;
-  const talk = segment(await readThread(ticId));
+  const thread = await readThread(ticId);
+  const talk = segment(thread);
   const facts = factsOf(talk);
   const goal = via === 'goal' ? goalOf(talk) : undefined;
   // Whether the address this step opens was listed by a search or a page, as written: a page reached that way may be public.
   const listed = action.target !== undefined && (facts.offeredAddresses?.has(asAddress(action.target)) ?? false);
   const before = ids(await readState(ticId));
   try {
-    outcome = await runCountingSend(ticId, { tool: tool.spec.name, kind: action.kind, toOwner: action.toOwner, once: action.once }, input, facts, via, () => tool.run(input, { ticId, via, signal, private: facts.private, untrusted: facts.untrusted, incognito: facts.incognito, seen: action.seen, goal, listed, ...(handoff ? { handoff } : {}) }), lifted);
+    outcome = await runCountingSend(ticId, { tool: tool.spec.name, kind: action.kind, toOwner: action.toOwner, once: action.once }, input, facts, via, () => tool.run(input, { ticId, via, signal, private: facts.private, untrusted: facts.untrusted, incognito: facts.incognito, seen: action.seen, goal, listed, given: () => givenOfEntries(thread), ...(model ? { ask: askFrom(model, facts.private === true) } : {}), ...(handoff ? { handoff } : {}) }), lifted);
   } catch (error) {
     if (signal?.aborted) throw error;
     outcome = { text: error instanceof Error ? error.message : 'The tool failed.', failed: true };
@@ -193,8 +209,14 @@ export function leavesOutAgents(via: Via, asked: string | undefined): boolean {
 /** Works through the turn, then sends each file that could still be redrawn while it ran, once and as it ended up. */
 async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal): Promise<Entry | null> {
   const finished = new Map<string, TicFile>();
+  const openFigures = new Map<string, string[]>();
   try {
-    return await workThrough(ticId, via, deps, finished, signal);
+    const entry = await workThrough(ticId, via, deps, finished, signal, openFigures);
+    // Figures in a made document that the person never gave: one plain line ends the answer.
+    const line = unsourcedLine(openFigures, entry?.text);
+    if (!line || !entry || signal?.aborted) return entry;
+    await addToEntry(ticId, entry.id, line).catch(() => undefined);
+    return { ...entry, text: `${entry.text}\n\n${line}` };
   } finally {
     // A turn that failed still made these; one the person stopped sends nothing more.
     if (finished.size && !signal?.aborted) await deliverFiles(ticId, via, [...finished.values()]).catch(() => undefined);
@@ -202,7 +224,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
 }
 
 /** The model works until it answers without asking for a tool. */
-async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map<string, TicFile>, signal?: AbortSignal): Promise<Entry | null> {
+async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map<string, TicFile>, signal: AbortSignal | undefined, openFigures: Map<string, string[]>): Promise<Entry | null> {
   const tic = await profile(ticId);
   // Two tools under one name could let a harmless-looking one stand in for another, so neither is offered.
   const twice = new Set(deps.tools.map((tool) => tool.spec.name).filter((name, index, all) => all.indexOf(name) !== index));
@@ -224,7 +246,7 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
   /** The same tool failure in a row, counted over this turn. */
   const failures = new FailureStreak();
   // The one question asked.ts may put to a model: the same model as Tic's, private when the conversation is.
-  const askJudge: AskJudge = (question, facts) => deps.model([{ role: 'user', content: question }], [], facts).then((reply) => reply.text);
+  const askJudge: AskJudge = (question, facts) => (deps.quietModel ?? deps.model)([{ role: 'user', content: question }], [], facts).then((reply) => reply.text);
   const most = via === 'goal' ? GOAL_STEPS : MAX_STEPS;
   for (let step = 0; step < most; step += 1) {
     // The last call of the turn may only speak, so a turn that runs out of steps still ends with words. A goal goes on in its next turn, so it keeps its tools.
@@ -257,7 +279,7 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
     // A stop that came while the reads above were running is honoured before the model is called.
     signal?.throwIfAborted();
     // Notes on what has dropped out of the window. They take the flags of what they cover, and never stop the reply.
-    const earlier = await refreshEarlier(ticId, talk, deps.model, facts.private, signal);
+    const earlier = await refreshEarlier(ticId, talk, deps.quietModel ?? deps.model, facts.private, signal);
     signal?.throwIfAborted();
     // What the person said was wrong with earlier replies holds across conversations.
     const feedback = feedbackFacts(keptThread(thread), { cloud: !facts.private });
@@ -326,9 +348,10 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
       } else {
         const byRule = action.kind === 'send' && !action.toOwner;
         const askedBy = verdict.by === 'asked';
-        const ran = await perform(ticId, tool, call.input, action, askedBy ? 'asked' : byRule || action.kind === 'share' ? 'rule' : 'free', via, signal, undefined, deps.handoff, verdict.by === 'grant', asked?.ok ? asked.words : undefined);
+        const ran = await perform(ticId, tool, call.input, action, askedBy ? 'asked' : byRule || action.kind === 'share' ? 'rule' : 'free', via, signal, undefined, deps.handoff, verdict.by === 'grant', asked?.ok ? asked.words : undefined, deps.quietModel ?? deps.model);
         // A yes the person never gave is said plainly, with the way back: Tic names what it did and offers Undo.
-        const { choices, ...outcome } = askedBy && !ran.failed && !/undo/i.test(ran.text) ? { ...ran, text: `${ran.text} Say Undo to take it back.` } : ran;
+        const { choices, unsourced, ...outcome } = askedBy && !ran.failed && !/undo/i.test(ran.text) ? { ...ran, text: `${ran.text} Say Undo to take it back.` } : ran;
+        noteOpenFigures(openFigures, unsourced);
         // Choices sit under the words that asked: this step's, or else the next ones.
         if (choices && turn.text.trim()) {
           await attachChoices(ticId, stepEntry.id, choices);
@@ -453,7 +476,7 @@ export function answerApproval(ticId: string, approvalId: string, yes: boolean, 
     const matches = tool && actionDigest(approval.tool, approval.input) === approval.digest;
     // Written first: if Codoptic stops half way, the next turn knows the result is not known.
     if (matches) await appendEntry(ticId, { role: 'note', approvalId, shown: '', text: `The person approved: ${approval.preview}\nDoing it now. If no result follows, Codoptic stopped before it finished, so check before doing it again.` });
-    const outcome = matches ? await perform(ticId, tool, approval.input, { kind: approval.kind, target: approval.target, seen: approval.seen }, 'approval', opts.via, signal, approval.id, deps.handoff) : { text: 'It could not run: the request no longer matches what was shown.', failed: true };
+    const outcome = matches ? await perform(ticId, tool, approval.input, { kind: approval.kind, target: approval.target, seen: approval.seen }, 'approval', opts.via, signal, approval.id, deps.handoff, false, undefined, deps.quietModel ?? deps.model) : { text: 'It could not run: the request no longer matches what was shown.', failed: true };
     await updateState(ticId, (state) => {
       const found = state.approvals.find((item) => item.id === approvalId);
       if (found) found.status = outcome.failed ? 'failed' : 'done';

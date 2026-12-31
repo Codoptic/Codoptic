@@ -31,7 +31,8 @@ const roomy = async () => 500 * GB;
 
 describe('the plan shown before a yes', () => {
   it('pins mflux, names the model and its licences, and computes the size from Hugging Face', async () => {
-    const view = await localSetupView({ python: PY312, fetch: treeFetch as unknown as typeof fetch, freeBytes: roomy });
+    // The memory is given, not read: a Mac with 16 GB or less gets the q4 conversion, so this checks q8 on any computer.
+    const view = await localSetupView({ python: PY312, fetch: treeFetch as unknown as typeof fetch, freeBytes: roomy, totalMemoryBytes: 64 * GB });
     expect(MFLUX_VERSION).toBe('0.25.0');
     expect(view.steps.find((s) => s.id === 'install')!.argv.join(' ')).toContain('mflux==0.25.0');
     expect(view.model).toMatchObject({ upstream: 'Tongyi-MAI/Z-Image-Turbo', licence: 'Apache-2.0', runtimeLicence: 'MIT' });

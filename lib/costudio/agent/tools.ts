@@ -1,5 +1,5 @@
 /**
- * The agent's four tools for a film. Each takes few arguments and reads input forgivingly. The code decides the shape (shape.ts)
+ * The agent's tools for a film (five, with make_clips). Each takes few arguments and reads input forgivingly. The code decides the shape (shape.ts)
  * and every check (checks.ts); the model writes the words. A refusal says what to fix, in plain words, and saves nothing.
  */
 import type { ToolSpec } from '@/lib/agent/providers/types';
@@ -8,14 +8,17 @@ import type { ChangeOutcome } from '../store';
 import { LIMITS, MUSIC_MOODS, type Format, type MusicMood, type Op, type Project } from '../types';
 import { completeCast, type CastKind, type CastRef } from './cast';
 import { pictureWords } from './pictures';
+import { fitLine, fitOps } from './fit';
 import { planReply } from './reply';
 import { addTitleCards } from './titles';
 import { localiseSpelling, plainName, spellingFor, type Spelling } from './wording';
 
 /** How many times each repeated slot was asked again, per port (one turn). A repeat is dropped after the second ask. */
 const repeatAsks = new WeakMap<object, Map<string, number>>();
-const REPEAT = /^Shot (\d+) (says what|shows what) shot \d+ already/;
+const REPEAT = /^Shot (\d+) (says what|shows what) shot (\d+) already/;
 import { checkFilm, type Draft, type DraftShot, type SlotInfo } from './checks';
+import { isNarrated, silentRunAfter } from './narration';
+import { nearlySameLine } from './repeats';
 import type { Shape } from './shape';
 
 /** What the tools need from the store. The route wires the real one; tests pass a memory one. */
@@ -25,6 +28,8 @@ export interface FilmPort {
   remove(id: string): Promise<void>;
   change(ops: unknown): Promise<ChangeOutcome>;
   makeStills(shots: string[] | undefined): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }>;
+  /** Makes moving clips of the shots given, or of the shots that have a picture when none are given. Optional: a route without it cannot make clips. */
+  makeClips?(shots: string[] | undefined): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }>;
   /** The person's own words so far: the request and anything they said after it. */
   given(): string;
   /** Whether a picture maker is set up. Optional: a route that does not say leaves the reply silent about pictures. */
@@ -82,6 +87,11 @@ export const TOOL_SPECS: ToolSpec[] = [
     description: 'Make the pictures for shots that have none yet, or for the shot ids given. Free or local picture models only; they appear as they are ready.',
     inputSchema: { type: 'object', properties: { shots: { type: 'array', items: { type: 'string' } } } },
   },
+  {
+    name: 'make_clips',
+    description: 'Make moving clips from pictures, only when the person asks for clips. For each shot: its id, and moves, one short sentence on what moves. Name only things its picture shows. Free on this Mac; slow.',
+    inputSchema: { type: 'object', properties: { shots: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, moves: { type: 'string' } } } } } },
+  },
 ];
 
 function summary(p: Project): string {
@@ -100,7 +110,7 @@ async function readFilm(port: FilmPort): Promise<ToolOut> {
 }
 
 /** The film's words as the checks read them: pictures without words, names a person can read, and the person's spelling. */
-function draftFrom(input: Record<string, unknown>, shape: Shape, shots: Array<Record<string, unknown>>, variant: Spelling): Draft {
+function draftFrom(input: Record<string, unknown>, shape: Shape, shots: Array<Record<string, unknown>>, variant: Spelling, rate: number): Draft {
   const spell = (text: string) => localiseSpelling(text, variant);
   const draftShots: DraftShot[] = shots.map((raw, i) => {
     const slot = shape.shots[i]!;
@@ -109,7 +119,8 @@ function draftFrom(input: Record<string, unknown>, shape: Shape, shots: Array<Re
     return {
       name: plainName(spell(str(raw.name, LIMITS.words.name)), picture, slot.index),
       picture,
-      line: spell(str(raw.line, LIMITS.words.line)),
+      // A line too long for its shot is cut to whole sentences here, not refused (fit.ts).
+      line: fitLine(spell(str(raw.line, LIMITS.words.line)), slot.seconds, rate),
       title: title ? { text: title, place: 'centre' as const } : null,
       seconds: slot.seconds,
       move: slot.move,
@@ -126,15 +137,20 @@ async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: Fil
   if (!ctx.shape) return bad('The film has no plan yet. Ask the person what they want first.');
   const slots = ctx.shape.slots;
   const shots = Array.isArray(input.shots) ? (input.shots as Array<Record<string, unknown>>) : [];
-  if (shots.length !== slots.length) {
-    const lines = slots.map((s) => `${s.index} (${s.role}): ${s.help}`).join('\n');
-    return bad(`Write ${slots.length} shots, one per slot, not ${shots.length}. The slots are:\n${lines}`);
-  }
-  const draft = draftFrom(input, ctx.shape, shots, spellingFor(port.given()));
-  addTitleCards(draft, port.given());
   const slotInfo: SlotInfo[] = ctx.shape.shots.map((s) => ({ index: s.index, role: s.role, seconds: s.seconds, titleAllowed: s.titleAllowed, help: s.help }));
   const given = port.given();
-  const checked = checkFilm(draft, { given, rate: ctx.rate, slots: slotInfo });
+  const narrated = isNarrated(given, ctx.shape.kind);
+  if (shots.length !== slots.length) {
+    // The count is named first, and the shots there are are checked too, so one refusal names every fault.
+    const lines = slots.map((s) => `${s.index} (${s.role}): ${s.help}`).join('\n');
+    const count = `Write ${slots.length} shots, one per slot, not ${shots.length}. The slots are:\n${lines}`;
+    const part = shots.slice(0, slots.length);
+    const more = part.length ? checkFilm(draftFrom(input, ctx.shape, part, spellingFor(given), ctx.rate), { given, rate: ctx.rate, slots: slotInfo, narrated }).problems : [];
+    return bad(more.length ? `${count}\nAlso fix these in the shots you wrote:\n- ${more.join('\n- ')}` : count);
+  }
+  const draft = draftFrom(input, ctx.shape, shots, spellingFor(given), ctx.rate);
+  addTitleCards(draft, given);
+  const checked = checkFilm(draft, { given, rate: ctx.rate, slots: slotInfo, narrated });
   let problems = checked.problems;
   const dropped: number[] = [];
   const counts = repeatAsks.get(port) ?? new Map<string, number>();
@@ -148,10 +164,16 @@ async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: Fil
       counts.set(key, count + 1);
       continue;
     }
-    // Asked twice already: a repeated line is dropped (a silent shot), a repeated picture is let through.
+    // Asked twice already: a repeated line is dropped (a silent shot), a repeated picture is let through. In a told film a repeated
+    // line is kept, unless it says the same thing as the earlier one and no two shots in a row would then be silent.
     if (key.startsWith('line')) {
-      draft.shots[Number(m[1]) - 1]!.line = '';
-      dropped.push(Number(m[1]));
+      const i = Number(m[1]) - 1;
+      const lines = draft.shots.map((x) => x.line);
+      const dropIt = !narrated || (nearlySameLine(draft.shots[Number(m[3]) - 1]!.line, lines[i]!) && !silentRunAfter(lines, i));
+      if (dropIt) {
+        draft.shots[i]!.line = '';
+        dropped.push(Number(m[1]));
+      }
     }
     problems = problems.filter((x) => x !== p);
   }
@@ -226,7 +248,9 @@ async function changeFilm(input: Record<string, unknown>, port: FilmPort, ctx: F
   if (ops.length === 0 && music === undefined) return bad('Give ops, or music.');
   const changed: string[] = [];
   if (ops.length > 0) {
-    const dry = apply(current, ops);
+    // A line too long for its shot is cut to whole sentences first, so the change is not refused for its length (fit.ts).
+    const fitted = fitOps(ops as Op[], current, ctx.rate);
+    const dry = apply(current, fitted);
     if (!dry.ok) return bad(dry.error);
     const kind = ctx.shape?.kind ?? 'explainer';
     const slotsOf = (p: Project): SlotInfo[] => p.shots.map((s, i, all) => ({ index: i + 1, role: 'detail', seconds: s.seconds, titleAllowed: i === 0 || i === all.length - 1, help: '' }));
@@ -236,7 +260,7 @@ async function changeFilm(input: Record<string, unknown>, port: FilmPort, ctx: F
     // Only what this change adds is refused: a problem the film already had is not the change's to fix.
     const added = after.problems.filter((p) => !before.problems.includes(p));
     if (added.length) return bad(`Not saved. Fix these, then send change_film again:\n- ${added.join('\n- ')}`);
-    const made = await port.change(ops);
+    const made = await port.change(fitted);
     if (!made.ok) return bad(made.error);
     changed.push(...made.changed);
   }
@@ -258,6 +282,23 @@ async function makeStills(input: Record<string, unknown>, port: FilmPort): Promi
   return { text: `Making ${made.ids.length} picture${made.ids.length === 1 ? '' : 's'}. They appear as they are ready.` };
 }
 
+async function makeClips(input: Record<string, unknown>, port: FilmPort): Promise<ToolOut> {
+  if (!port.makeClips) return bad('Clips cannot be made here.');
+  // Each entry is a shot id, or an object with its id and what moves in it.
+  const wanted = (Array.isArray(input.shots) ? (input.shots as unknown[]) : []).map((x) => {
+    const entry = (x && typeof x === 'object' ? x : { id: x }) as Record<string, unknown>;
+    return { id: String(entry.id ?? entry.shot ?? ''), moves: str(entry.moves ?? entry.action) };
+  }).filter((x) => x.id);
+  const moving = wanted.filter((x) => x.moves);
+  if (moving.length > 0) {
+    const saved = await port.change(moving.map((x) => ({ op: 'set_shot', id: x.id, fields: { action: x.moves } })));
+    if (!saved.ok) return bad(saved.error);
+  }
+  const made = await port.makeClips(wanted.length > 0 ? wanted.map((x) => x.id) : undefined);
+  if (!made.ok) return bad(made.error);
+  return { text: `Making ${made.ids.length} clip${made.ids.length === 1 ? '' : 's'}. They appear as they are ready.` };
+}
+
 /** Runs one tool call. Unknown names and bad input come back as a plain line for the model to act on. */
 export async function runFilmTool(name: string, input: Record<string, unknown>, port: FilmPort, ctx: FilmContext): Promise<ToolOut> {
   try {
@@ -270,8 +311,10 @@ export async function runFilmTool(name: string, input: Record<string, unknown>, 
         return await changeFilm(input, port, ctx);
       case 'make_stills':
         return await makeStills(input, port);
+      case 'make_clips':
+        return await makeClips(input, port);
       default:
-        return bad(`There is no tool called ${name}. Use read_film, plan_film, change_film or make_stills.`);
+        return bad(`There is no tool called ${name}. Use read_film, plan_film, change_film, make_stills or make_clips.`);
     }
   } catch (err) {
     return bad(err instanceof Error ? err.message : 'That did not work. Try again.');

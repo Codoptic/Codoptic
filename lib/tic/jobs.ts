@@ -186,6 +186,14 @@ export async function listJobs(ticId: string): Promise<Job[]> {
   return readJobs(ticId);
 }
 
+/** How long a job waits for its first chat message. A chat that hangs must not hold the work back. */
+const FIRST_MESSAGE_MS = 5_000;
+
+function atMost(work: Promise<unknown>, ms: number): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([work, new Promise((resolve) => { timer = setTimeout(resolve, ms); })]).finally(() => clearTimeout(timer));
+}
+
 export async function startJob(ticId: string, spec: JobSpec): Promise<Job> {
   // Read before the claim below, which must stay in one synchronous step with the holder check.
   const previous = spec.reuseId ? (await readJobs(ticId)).find((item) => item.id === spec.reuseId) : undefined;
@@ -219,8 +227,12 @@ export async function startJob(ticId: string, spec: JobSpec): Promise<Job> {
     else jobs.push(job);
   });
   active.add(job.id);
+  const channel = spec.channel;
+  // A chat that can edit shows the job in one message from its start. That message is sent before the run begins, so a run that
+  // ends at once still finds it to change to its result. Started after the run, a fast finish left "Starting" on screen (Linux, 31 Dec 2026).
+  const shownStart = channel ? saved.then(() => startProgress(ticId, job.id, channel, spec.thread, progressWords(spec.name, job.progress)).catch(() => false)) : undefined;
   const start = () => {
-    const work = saved.then(() => execute(ticId, job.id, spec));
+    const work = saved.then(() => (shownStart ? atMost(shownStart, FIRST_MESSAGE_MS) : undefined)).then(() => execute(ticId, job.id, spec));
     pending.set(job.id, { ticId, work });
     void work.finally(() => pending.delete(job.id));
   };
@@ -231,12 +243,12 @@ export async function startJob(ticId: string, spec: JobSpec): Promise<Job> {
     start();
   }
   await saved;
-  if (spec.channel) {
+  if (channel) {
     // A chat that can edit shows the job in one message from here on; any other chat is told it started.
-    const shownAtStart = await startProgress(ticId, job.id, spec.channel, spec.thread, progressWords(spec.name, job.progress)).catch(() => false);
+    const shownAtStart = await shownStart;
     if (!shownAtStart) {
       const note = holder ? job.progress : 'I will message you when it is done.';
-      await sendToChannel(ticId, spec.channel, `Started ${spec.name}. ${note} Ask “how far is it?” any time.`).catch(() => false);
+      await sendToChannel(ticId, channel, `Started ${spec.name}. ${note} Ask “how far is it?” any time.`).catch(() => false);
     }
   }
   return job;

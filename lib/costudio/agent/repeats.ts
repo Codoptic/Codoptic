@@ -15,6 +15,8 @@ const SAME: Record<string, string> = {
 const MIN_SHARED = 2;
 /** Lines may share a little more of their meaning than pictures, which share their light and place as a matter of course. */
 export const MIN_RATIO = { line: 0.4, picture: 0.6 } as const;
+/** Two lines that share this much of their meaning are the same line: a told film keeps its words only when they say something new. */
+export const NEARLY_SAME = 0.8;
 
 /** The words that carry a text's meaning, joined where they mean the same. */
 export function meaningWords(text: string): string[] {
@@ -44,6 +46,11 @@ export function sameMeaning(a: string, b: string, ratio: number = MIN_RATIO.line
   if (x.size === 0 || y.length === 0) return false;
   const shared = y.filter((w) => x.has(w)).length;
   return shared >= MIN_SHARED && shared / Math.min(x.size, y.length) >= ratio;
+}
+
+/** True when two lines say the same thing: at least 80 in 100 of the shorter line's meaning words are in the other. */
+export function nearlySameLine(a: string, b: string): boolean {
+  return sameMeaning(a, b, NEARLY_SAME);
 }
 
 /** Each shot (1-based) that says what an earlier shot already said, with the first such earlier shot. Empty lines never repeat. */

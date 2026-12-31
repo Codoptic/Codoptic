@@ -4,7 +4,9 @@
  */
 import PptxGenJS from 'pptxgenjs';
 import type { DocumentModel, Block, Page, SlideLayout } from './model';
-import { pageBoxes, posterBoxes, posterSize, SLIDE_H, SLIDE_W, type Box } from './layout';
+import { readZip, writeZip } from './zip';
+import { bulletIndent, pageBoxes, posterSize, SLIDE_H, SLIDE_W, tableColumns, type Box } from './layout';
+import { fitPoster, FLYER_PAPER } from './posterFit';
 import { isFigure } from './docx';
 import { themeFor, type Theme } from './themes';
 import { loadPicture, fitInside } from './image';
@@ -33,6 +35,7 @@ function writeTable(slide: PptxGenJS.Slide, block: Extract<Block, { type: 'table
     x: box.x,
     y: box.y,
     w: box.w,
+    colW: tableColumns(block, box.w, box.size).widths,
     rowH: box.h / rows,
     fontFace: theme.fonts.body,
     fontSize: box.size,
@@ -56,12 +59,9 @@ function writeBlock(pptx: PptxGenJS, slide: PptxGenJS.Slide, block: Block, box: 
       slide.addText(`\u201C${block.text}\u201D${block.by ? `\n${block.by}` : ''}`, { ...base, fontFace: theme.fonts.heading, fontSize: box.size, italic: true, align: 'center', valign: 'middle' });
       return;
     case 'bullets':
-      // The bullet mark is a run in the theme ink: a native bullet would take the default black on dark themes.
+      // PowerPoint's own bullets, so a wrapped line starts under the words and the list stays a list when it is edited.
       slide.addText(
-        block.items.flatMap((t, i) => [
-          { text: '\u2022  ', options: { color: ink, fontSize: box.size, bold: true } },
-          { text: t, options: { color: ink, fontSize: box.size, breakLine: i < block.items.length - 1 } },
-        ]),
+        block.items.map((t, i) => ({ text: t, options: { color: ink, fontSize: box.size, breakLine: i < block.items.length - 1, bullet: { characterCode: '2022', indent: bulletIndent(box.size) * 72 } } })),
         { ...base, fontSize: box.size },
       );
       return;
@@ -140,8 +140,10 @@ export async function loadDeckPictures(doc: DocumentModel): Promise<{ pictures: 
 export async function writeDeck(doc: DocumentModel, pictures: Map<string, { data: Buffer; type: 'png' | 'jpg'; width: number; height: number }>): Promise<Buffer> {
   const theme = themeFor(doc.theme);
   const pptx = new PptxGenJS();
-  if (doc.poster) {
-    const size = posterSize(doc.poster);
+  // A flyer with no paper is drawn on A4 upright, not as a slide.
+  const paper = doc.poster ?? (doc.kind === 'poster' ? FLYER_PAPER : undefined);
+  if (paper) {
+    const size = posterSize(paper);
     pptx.defineLayout({ name: 'POSTER', width: size.w, height: size.h });
     pptx.layout = 'POSTER';
   } else {
@@ -155,7 +157,7 @@ export async function writeDeck(doc: DocumentModel, pictures: Map<string, { data
     const slide = pptx.addSlide();
     slide.background = { color: hex(theme.colors.page) };
     let boxes: Box[];
-    if (doc.poster) boxes = posterBoxes(page, theme, doc.poster).boxes;
+    if (paper) boxes = fitPoster(page, theme, paper).boxes;
     else {
       const laid = pageBoxes(page, i, theme, SLIDE_W, SLIDE_H, used);
       boxes = laid.boxes;
@@ -171,7 +173,7 @@ export async function writeDeck(doc: DocumentModel, pictures: Map<string, { data
         continue;
       }
       if (box.role === 'title') {
-        slide.addText(box.text, { x: box.x, y: box.y, w: box.w, h: box.h, fontFace: theme.fonts.heading, fontSize: box.size, bold: box.bold ?? true, color: toneHex(theme, box.tone), valign: 'bottom', margin: 0, align: box.align ?? 'left' });
+        slide.addText(box.text, { x: box.x, y: box.y, w: box.w, h: box.h, fontFace: theme.fonts.heading, fontSize: box.size, bold: box.bold ?? true, color: toneHex(theme, box.tone), valign: paper && box.block === undefined ? 'top' : 'bottom', margin: 0, align: box.align ?? 'left' });
         continue;
       }
       if (box.role === 'point') {
@@ -193,5 +195,21 @@ export async function writeDeck(doc: DocumentModel, pictures: Map<string, { data
     if (page.notes) slide.addNotes(page.notes);
   });
   const out = await pptx.write({ outputType: 'nodebuffer' });
-  return Buffer.isBuffer(out) ? out : Buffer.from(out as ArrayBuffer);
+  return inkBullets(Buffer.isBuffer(out) ? out : Buffer.from(out as ArrayBuffer));
+}
+
+/** Gives each native bullet the colour of its own words: without one, some programs draw it black, which is lost on a dark theme. */
+async function inkBullets(bytes: Buffer): Promise<Buffer> {
+  // A deck too large for the reader's limits is kept as it is: its bullets then take the colour the program gives them.
+  const entries = await readZip(bytes).catch(() => []);
+  if (!entries.some((e) => /^ppt\/slides\/slide\d+\.xml$/.test(e.path) && e.data.includes('<a:buChar'))) return bytes;
+  return writeZip(
+    entries.map((e) => (/^ppt\/slides\/slide\d+\.xml$/.test(e.path) ? { path: e.path, data: Buffer.from(e.data.toString('utf8').replace(/<a:p>[\s\S]*?<\/a:p>/g, inkBullet), 'utf8') } : e)),
+  );
+}
+
+function inkBullet(paragraph: string): string {
+  if (!paragraph.includes('<a:buChar') || paragraph.includes('<a:buClr>')) return paragraph;
+  const colour = /<a:rPr[^>]*>\s*<a:solidFill><a:srgbClr val="([0-9A-Fa-f]{6})"/.exec(paragraph)?.[1];
+  return colour ? paragraph.replace('<a:buSzPct', `<a:buClr><a:srgbClr val="${colour}"/></a:buClr><a:buSzPct`) : paragraph;
 }

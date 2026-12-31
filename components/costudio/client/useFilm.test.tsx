@@ -115,3 +115,24 @@ it('takes a change from another window and says so, but not a change this window
   expect(seen.current!.notice).toBeNull();
   root.unmount();
 });
+
+it('takes a change made by a clip or picture job quietly: no notice, since this page is showing that job', async () => {
+  let listener: ((e: { type: string; rev: number; requestId: string }) => void) | null = null;
+  api.subscribe.mockImplementation((_id: string, fn: unknown) => {
+    listener = fn as typeof listener;
+    return () => {};
+  });
+  api.readFilm.mockResolvedValueOnce({ project: project(1), jobs: [] }).mockResolvedValueOnce({ project: project(2, 'Made'), jobs: [] });
+  const root = createRoot(box);
+  await act(async () => root.render(<Probe onView={capture} />));
+  await flush();
+  await act(async () => listener!({ type: 'change', rev: 2, requestId: 'clip-j1b2c3-0' }));
+  await flush();
+  expect(seen.current!.project?.title).toBe('Made');
+  expect(seen.current!.notice).toBeNull();
+  api.readFilm.mockResolvedValueOnce({ project: project(3, 'Still made'), jobs: [] });
+  await act(async () => listener!({ type: 'change', rev: 3, requestId: 'still-j9-1' }));
+  await flush();
+  expect(seen.current!.notice).toBeNull();
+  root.unmount();
+});

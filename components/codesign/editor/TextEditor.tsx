@@ -14,13 +14,14 @@ interface Props {
   caret?: number;
   /** The look of the words on the board: family, size, colour and background. Only the outline is the editor's. */
   look?: CSSProperties;
+  /** Selects every word when the editor opens, so typing replaces them (a new text element's stand-in). */
+  selectAll?: boolean;
 }
 
 /**
- * Edits an element's words in place. Enter saves, Shift+Enter starts a new line, Escape leaves the words as they were,
- * and leaving the field saves. The field is a plain text area, so it works with the keyboard and with screen readers.
+ * Edits an element's words in place. Enter, Escape and leaving the field save; Shift+Enter starts a new line. The field is a plain text area, so it works with the keyboard and with screen readers.
  */
-export function TextEditor({ text, at, size, onCommit, onCancel, caret, look }: Props) {
+export function TextEditor({ text, at, size, onCommit, onCancel, caret, look, selectAll }: Props) {
   const [value, setValue] = useState(text);
   const field = useRef<HTMLTextAreaElement>(null);
   const done = useRef(false);
@@ -37,9 +38,13 @@ export function TextEditor({ text, at, size, onCommit, onCancel, caret, look }: 
     const el = field.current;
     if (!el) return;
     el.focus();
+    if (selectAll) {
+      el.setSelectionRange(0, text.length);
+      return;
+    }
     const at = Math.min(caret ?? text.length, text.length);
     el.setSelectionRange(at, at);
-  }, [caret, text.length]);
+  }, [caret, selectAll, text.length]);
 
   const finish = (save: boolean) => {
     if (done.current) return;

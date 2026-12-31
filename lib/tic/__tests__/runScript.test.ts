@@ -1,5 +1,5 @@
 import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -61,7 +61,15 @@ describe('run_script: the parts that need no sandbox', () => {
 
   it('finds the interpreter’s own folder, never the root or the home folder', () => {
     expect(interpreterPrefixOf('/usr/bin/python3', '/Users/someone')).toBe('/usr');
-    expect(interpreterPrefixOf('/bin/sh', '/Users/someone')).toBe('/bin');
+    // A real file in a folder named bin, made here: on Linux /bin is a link to /usr/bin, so the system's own /bin/sh is not used.
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'tic-interp-'));
+    try {
+      mkdirSync(path.join(dir, 'lib', 'bin'), { recursive: true });
+      writeFileSync(path.join(dir, 'lib', 'bin', 'sh'), '');
+      expect(interpreterPrefixOf(path.join(dir, 'lib', 'bin', 'sh'), '/Users/someone')).toBe(path.join(realpathSync(dir), 'lib'));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
     expect(interpreterFor('python', () => false)).toBeUndefined();
     expect(interpreterFor('python', (file) => file === '/opt/homebrew/bin/python3')).toEqual({ command: '/opt/homebrew/bin/python3', args: ['-I', '-B'] });
     // Without Apple's tools this one is a stub that opens an install window.
@@ -84,6 +92,8 @@ describe('run_script: the parts that need no sandbox', () => {
 });
 
 describe('run_script: the tool, with a fake runner', () => {
+  // The fake runner never starts a program, so the interpreter is a name: whether this computer has Python is not what is checked here.
+  const fakeInterpreter = () => ({ command: '/fake/python3', args: ['-I', '-B'] });
   const fakeRun = (result: Partial<RunResult> = {}) => {
     const calls: RunInput[] = [];
     const run = async (input: RunInput): Promise<RunResult> => {
@@ -97,7 +107,7 @@ describe('run_script: the tool, with a fake runner', () => {
 
   it('saves the script, runs it, and reports the exit code and the files it made', async () => {
     const { run, calls } = fakeRun();
-    const tool = scriptTools({ folder, available: true, run })[0]!;
+    const tool = scriptTools({ folder, available: true, interpreter: fakeInterpreter, run })[0]!;
     const outcome = await tool.run({ language: 'python', code: 'print("done")', name: 'Totals', seconds: 9999 }, ctx());
     expect(outcome.failed).toBeUndefined();
     expect(outcome.text).toContain('Exit code 0.');
@@ -111,7 +121,7 @@ describe('run_script: the tool, with a fake runner', () => {
 
   it('caps the time at ten minutes, and uses sixty seconds when none is given', async () => {
     const { run, calls } = fakeRun();
-    const tool = scriptTools({ folder, available: true, run })[0]!;
+    const tool = scriptTools({ folder, available: true, interpreter: fakeInterpreter, run })[0]!;
     await tool.run({ language: 'js', code: 'console.log(1)' }, ctx());
     await tool.run({ language: 'js', code: 'console.log(1)', seconds: 0.2 }, ctx());
     expect(calls.map((call) => call.seconds)).toEqual([60, 1]);
@@ -119,22 +129,22 @@ describe('run_script: the tool, with a fake runner', () => {
 
   it('marks the output private when the conversation is private, and outside when outside words are in view', async () => {
     const { run } = fakeRun();
-    const tool = scriptTools({ folder, available: true, run })[0]!;
+    const tool = scriptTools({ folder, available: true, interpreter: fakeInterpreter, run })[0]!;
     expect(await tool.run({ language: 'python', code: 'print(1)' }, ctx({ private: true }))).toMatchObject({ private: true });
     expect(await tool.run({ language: 'python', code: 'print(1)' }, ctx({ untrusted: true }))).toMatchObject({ untrusted: true });
   });
 
   it('is a failure when the script exits with an error, or is stopped', async () => {
-    const tool = scriptTools({ folder, available: true, run: fakeRun({ code: 2, stderr: 'boom' }).run })[0]!;
+    const tool = scriptTools({ folder, available: true, interpreter: fakeInterpreter, run: fakeRun({ code: 2, stderr: 'boom' }).run })[0]!;
     const failed = await tool.run({ language: 'python', code: 'raise SystemExit(2)' }, ctx());
     expect(failed).toMatchObject({ failed: true });
     expect(failed.text).toContain('Errors:\nboom');
-    const stopped = scriptTools({ folder, available: true, run: fakeRun({ code: null, timedOut: true }).run })[0]!;
+    const stopped = scriptTools({ folder, available: true, interpreter: fakeInterpreter, run: fakeRun({ code: null, timedOut: true }).run })[0]!;
     expect((await stopped.run({ language: 'python', code: 'while True: pass', seconds: 1 }, ctx())).text).toContain('stopped after 1 seconds');
   });
 
   it('refuses an unknown language, an empty script and one too long', async () => {
-    const tool = scriptTools({ folder, available: true, run: fakeRun().run })[0]!;
+    const tool = scriptTools({ folder, available: true, interpreter: fakeInterpreter, run: fakeRun().run })[0]!;
     expect(await tool.run({ language: 'ruby', code: 'x' }, ctx())).toMatchObject({ failed: true });
     expect(await tool.run({ language: 'python', code: '  ' }, ctx())).toMatchObject({ failed: true });
     expect(await tool.run({ language: 'python', code: 'x'.repeat(200_001) }, ctx())).toMatchObject({ failed: true });

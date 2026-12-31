@@ -1,5 +1,6 @@
 'use client';
 
+import { kindLabel } from '../model/referenceKind';
 import { Play, Trash2, Plus, Upload } from 'lucide-react';
 import { useId, useState } from 'react';
 import type { MusicMood, Op, Project, Reference } from '@/lib/costudio/types';
@@ -79,7 +80,7 @@ export function FilmSettings({ filmId, project, onAct, onUpload }: FilmSettingsP
             <li key={r.id} className="flex items-start gap-2 rounded-lg border border-ink-700 p-2">
               {r.asset ? <span className="h-10 w-10 shrink-0 rounded bg-cover bg-center" style={{ backgroundImage: `url("${r.asset}")` }} aria-hidden /> : null}
               <div className="grid min-w-0 flex-1 gap-0.5">
-                <span className="truncate text-sm text-ink-100">{r.name} <span className="text-xs text-ink-400">· {r.kind}</span></span>
+                <span className="truncate text-sm text-ink-100">{r.name} <span className="text-xs text-ink-400">· {kindLabel(r.kind)}</span></span>
                 <span className="break-words text-xs text-ink-400">{r.look || 'No words yet'}</span>
               </div>
               <button type="button" aria-label={`Remove ${r.name}`} onClick={() => onAct([{ op: 'remove_reference', id: r.id }], 'Remove a person or product')} className="inline-flex h-11 w-11 items-center justify-center rounded-md text-ink-400 hover:bg-ink-800 hover:text-danger focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:h-8 md:w-8"><Trash2 size={16} strokeWidth={1.8} aria-hidden /></button>
@@ -89,7 +90,7 @@ export function FilmSettings({ filmId, project, onAct, onUpload }: FilmSettingsP
         <div className="grid gap-2 rounded-lg border border-dashed border-ink-700 p-3">
           <label className="grid gap-1 text-xs text-ink-300"><span>Name</span><input value={name} onChange={(e) => setName(e.target.value)} className={FIELD} placeholder="Ana, or the blue bottle" /></label>
           <label className="grid gap-1 text-xs text-ink-300"><span>Kind</span>
-            <select value={kind} onChange={(e) => setKind(e.target.value as Reference['kind'])} className={FIELD}>{KINDS.map((k) => <option key={k} value={k}>{k}</option>)}</select>
+            <select value={kind} onChange={(e) => setKind(e.target.value as Reference['kind'])} className={FIELD}>{KINDS.map((k) => <option key={k} value={k}>{kindLabel(k)}</option>)}</select>
           </label>
           <label className="grid gap-1 text-xs text-ink-300"><span>Words for every picture</span><textarea value={look} onChange={(e) => setLook(e.target.value)} rows={2} className="w-full rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" placeholder="Short dark hair, green coat" /></label>
           <div className="flex flex-wrap items-center gap-2">

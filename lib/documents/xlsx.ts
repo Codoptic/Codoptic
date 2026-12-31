@@ -42,7 +42,7 @@ export function shiftFormula(formula: string, ownOffset: number, offsets: Map<st
 }
 
 /** The widest a column gets on its own. Text longer than this wraps onto more lines rather than widening the column. */
-const MAX_COLUMN_WIDTH = 60;
+const MAX_COLUMN_WIDTH = 45;
 /** A formula's result is not known until it is calculated: a placeholder as wide as a large money total. */
 const FORMULA_PLACEHOLDER = '$000,000,000.00';
 
@@ -63,7 +63,31 @@ export function printedText(value: unknown, format: string | undefined): string 
   return String(value ?? '');
 }
 
-function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme, offsets: Map<string, number>): void {
+/**
+ * The sheet with a format for each column of formulas that names none: money when a formula reads a money column of this sheet
+ * (quantity times unit cost), else a plain number. Totals under a money column would otherwise print as bare figures.
+ */
+export function withFormulaFormats(sheet: Sheet): Sheet {
+  const isMoney = (i: number) => sheet.columns[i]?.format === 'currency';
+  const columns = sheet.columns.map((column, i) => {
+    if (column.format) return column;
+    const cells = sheet.rows.map((r) => r[i]).filter((c) => c !== undefined && c !== '');
+    const formulas = cells.flatMap((c) => (typeof c === 'object' && c !== null ? [c.formula] : []));
+    // A column that also holds words is left alone.
+    if (formulas.length === 0 || cells.some((c) => typeof c === 'string')) return column;
+    const readsMoney = formulas.some((f) => [...f.replace(/'[^']*'![^,)]*|\b\w+![^,)]*/g, '').matchAll(/\$?([A-Z]{1,2})\$?\d+/g)].some((m) => isMoney(columnNumber(m[1]!) - 1)));
+    const divides = formulas.some((f) => f.includes('/'));
+    return { ...column, format: readsMoney && !divides ? ('currency' as const) : ('number' as const) };
+  });
+  return { ...sheet, columns };
+}
+
+function columnNumber(letters: string): number {
+  return [...letters].reduce((n, c) => n * 26 + (c.charCodeAt(0) - 64), 0);
+}
+
+function writeSheet(wb: ExcelJS.Workbook, given: Sheet, theme: Theme, offsets: Map<string, number>): void {
+  const sheet = withFormulaFormats(given);
   const ws = wb.addWorksheet(sheet.name);
   const cols = sheet.columns.length;
   ws.columns = sheet.columns.map((c, i) => {
@@ -72,7 +96,7 @@ function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme, offsets: M
     const longest = [c.header, ...sheet.rows.map((r) => printedText(r[i], c.format))].reduce((n, t) => Math.max(n, t.length), 0);
     // The first column also holds the sheet title, which is set larger than the body.
     const titled = i === 0 && sheet.title ? Math.ceil(sheet.title.length * 1.3) : 0;
-    return { header: c.header, width: c.width ?? Math.max(12, Math.min(MAX_COLUMN_WIDTH, Math.ceil(longest * 1.15) + 2), Math.min(MAX_COLUMN_WIDTH, titled)) };
+    return { header: c.header, width: c.width ?? Math.max(12, Math.min(MAX_COLUMN_WIDTH, Math.ceil(longest * 1.3) + 3), Math.min(MAX_COLUMN_WIDTH, titled)) };
   });
   // A title takes row 1; the header moves to row 2. Formulas in the model count from the header, so they shift down too.
   const offset = sheet.title ? 1 : 0;
@@ -131,8 +155,8 @@ function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme, offsets: M
     const lines = row.reduce<number>((n, cell, i) => {
       if (typeof cell !== 'string' || isFigure(i)) return n;
       const width = Number(ws.getColumn(i + 1).width) || 12;
-      // About three quarters of a width unit holds one character of body text, so a line holds fewer characters than the width.
-      return Math.max(n, Math.ceil(cell.length / Math.max(4, width * 0.75)));
+      // A drawn width unit holds about 0.6 characters of body text, so a line holds fewer characters than the width.
+      return Math.max(n, Math.ceil(cell.length / Math.max(4, width * 0.6)));
     }, 1);
     r.height = Math.max(20, lines * 14 + 8);
     // A figure is right-aligned so its indent is the right edge gap; text is left-aligned with the same indent.

@@ -4,6 +4,28 @@
  */
 import type { Board, BoardKind, Design, DesignElement } from './types';
 
+/** A blank board of a size, for a design that starts empty. Its root is the paper and ink of the house look, with room to write. */
+export function blankBoard(size: { label: string; w: number; h: number; kind?: BoardKind }, page: string): Board {
+  const root: DesignElement = {
+    id: 'root',
+    tag: 'div',
+    style: {
+      width: `${size.w}px`,
+      height: `${size.h}px`,
+      background: 'var(--colour-paper)',
+      color: 'var(--colour-ink)',
+      'font-family': 'var(--font-sans)',
+      display: 'flex',
+      'flex-direction': 'column',
+      padding: '64px',
+      'box-sizing': 'border-box',
+    },
+    children: [],
+  };
+  return { id: 'board-1', name: `${size.label} 1`, page, kind: size.kind ?? 'free', x: 0, y: 0, w: size.w, h: size.h, root };
+}
+
+
 /** `empty` makes a design with no boards. Other values make one board of that kind. */
 export type TemplateKind = 'empty' | BoardKind;
 

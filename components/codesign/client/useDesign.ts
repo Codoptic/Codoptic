@@ -128,6 +128,9 @@ export function useDesign(id: string) {
     }
   }, [reload, adopt]);
 
+  // Whether there is a step to take back: true at once after a change here, and read from the history once it is stored.
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
   /** Applies at once; sends in the background. `merge` joins a run of changes with the same key into one History step. Returns false when the change does not fit the design. */
   const act = useCallback((ops: DesignOp[], label?: string, merge?: string): boolean => {
     const current = latest.current;
@@ -138,6 +141,8 @@ export function useDesign(id: string) {
       return false;
     }
     show(plan.next);
+    setCanUndo(true);
+    setCanRedo(false);
     ownRequests.current.add(plan.request.requestId);
     queue.current.push({
       run: async () => {
@@ -171,11 +176,10 @@ export function useDesign(id: string) {
     return true;
   }, [drain, id, refuse, show]);
 
-  // Whether there is a step to take back: read from the history after each change, take-back or put-back.
-  const [canUndo, setCanUndo] = useState(false);
-  const [canRedo, setCanRedo] = useState(false);
   const revision = design?.revision;
   useEffect(() => {
+    // The history is read once a change is stored. Read while it was on its way, it had no such step yet, and Take back went grey.
+    if (sync !== 'ready') return;
     let live = true;
     fetch(`/api/codesign/${id}/history`)
       .then((r) => (r.ok ? r.json() : { entries: [] }))
@@ -189,7 +193,7 @@ export function useDesign(id: string) {
     return () => {
       live = false;
     };
-  }, [id, revision]);
+  }, [id, revision, sync]);
 
   /** Undo and redo are the server's own steps, so they run after anything still waiting to go. */
   const step = useCallback((kind: 'undo' | 'redo') => {

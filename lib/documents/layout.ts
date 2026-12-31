@@ -8,6 +8,7 @@
  */
 import type { Block, Page, PosterFormat, SlideLayout } from './model';
 import type { Theme } from './themes';
+import { whenWhere } from './whenWhere';
 
 export const SLIDE_W = 13.333;
 export const SLIDE_H = 7.5;
@@ -72,9 +73,12 @@ export function chooseLayout(page: Page, index: number, previous: SlideLayout[] 
 /** A conservative average glyph width in em, bold serif or sans. Words wrap whole, as a renderer wraps them. */
 export const GLYPH_EM = 0.6;
 
+/** The same for a poster's title and date line: short, bold and mostly capitals, so wider. "Open Day" in a bold serif is 0.62. */
+const TITLE_EM = 0.68;
+
 /** Lines a run of text takes when its words wrap whole across the width. */
-export function wrappedLines(text: string, widthIn: number, sizePt: number): number {
-  const perLine = Math.max(1, Math.floor((widthIn * 72) / (sizePt * GLYPH_EM)));
+export function wrappedLines(text: string, widthIn: number, sizePt: number, em = GLYPH_EM): number {
+  const perLine = Math.max(1, Math.floor((widthIn * 72) / (sizePt * em)));
   let lines = 0;
   for (const para of text.split('\n')) {
     lines++;
@@ -100,8 +104,8 @@ export function wrappedLines(text: string, widthIn: number, sizePt: number): num
 }
 
 /** Height in inches of a text run at its wrapped lines: line height 1.2 em. */
-export function textHeight(text: string, widthIn: number, sizePt: number): number {
-  return (wrappedLines(text, widthIn, sizePt) * sizePt * 1.2) / 72;
+export function textHeight(text: string, widthIn: number, sizePt: number, em = GLYPH_EM): number {
+  return (wrappedLines(text, widthIn, sizePt, em) * sizePt * 1.2) / 72;
 }
 
 /** The space one title line takes, in inches: the clear gap kept under every title. */
@@ -163,7 +167,7 @@ function stack(items: [Block, number][], x: number, y: number, w: number, bottom
       const rowH = block.rows.length <= 5 ? Math.min(1.0, Math.max(0.42, (bottom - cursor - gap) / n)) : 0.42;
       h = n * rowH;
     } else if (block.type === 'stat') h = textHeight(block.value, w, size) + textHeight(block.label, w, theme.scale.body) + 0.2;
-    else h = textHeight(text, w - (block.type === 'bullets' ? 0.35 : 0), size) + 0.1;
+    else h = textHeight(text, w - (block.type === 'bullets' ? Math.max(0.35, bulletIndent(size)) : 0), size) + 0.1;
     const role: Box['role'] = block.type === 'heading' ? 'title' : block.type === 'stat' ? 'stat' : block.type === 'quote' ? 'quote' : block.type === 'bullets' ? 'bullets' : (block.type as Box['role']);
     out.push({ role, block: index, x, y: cursor, w, h, size, text });
     cursor += h + gap;
@@ -372,40 +376,140 @@ export function posterSize(format: PosterFormat): { w: number; h: number; scale:
   return { w, h, scale: Math.min(w, h) / 8.27 };
 }
 
+/** How a poster's space is spent: the gap scale, the body text scale, and one or two columns for the blocks under the title. */
+export interface PosterOptions {
+  gap?: number;
+  text?: number;
+  columns?: 1 | 2;
+  /** The title's size as a share of the largest size it may take. Tight variants use less. */
+  title?: number;
+  /** For the fullest pages: the date line's size as a share of its usual one, still larger than everything but the title. Bullets are then the size of the text. */
+  lead?: number;
+}
+
+/** The space a bullet mark takes before its words, in inches. Lines after the first start there too, under the words. */
+export const bulletIndent = (sizePt: number): number => (sizePt * 1.1) / 72;
+
+/** Height in inches of a table at its wrapped rows: each row is as tall as its tallest cell in that cell's column, plus the cell margin. */
+export function tableHeight(block: Extract<Block, { type: 'table' }>, widthIn: number, sizePt: number): number {
+  const { widths } = tableColumns(block, widthIn, sizePt);
+  const rows = [block.header, ...block.rows.map((r) => r.map(String))];
+  return rows.reduce((n, row) => n + Math.max(0, ...row.map((cell, i) => textHeight(cell, (widths[i] ?? widthIn) - TABLE_CELL_MARGIN, sizePt))) + TABLE_CELL_MARGIN, 0);
+}
+
+/** The space beside the words of a table cell, both sides together, in inches. */
+const TABLE_CELL_MARGIN = 0.2;
+
+/**
+ * The width of each column of a table, in inches. A column is never narrower than its longest word, so no word breaks in the
+ * middle; the space left goes to the columns with the most to say. `fits` is false when the longest words alone need more width.
+ */
+export function tableColumns(block: Extract<Block, { type: 'table' }>, widthIn: number, sizePt: number): { widths: number[]; fits: boolean } {
+  const count = Math.max(1, block.header.length);
+  const rows = [block.header, ...block.rows.map((r) => r.map(String))];
+  // Bold capitals are wider than the average letter, so a word is given a little more than the average.
+  const wide = (chars: number) => (chars * sizePt * 0.62) / 72 + TABLE_CELL_MARGIN;
+  const cells = Array.from({ length: count }, (_, i) => rows.map((r) => r[i] ?? ''));
+  const least = cells.map((c) => wide(Math.max(1, ...c.flatMap((t) => t.split(/\s+/)).map((word) => word.length))));
+  const wanted = cells.map((c, i) => Math.max(least[i]!, wide(Math.max(1, ...c.map((t) => t.length)))));
+  const needed = least.reduce((n, v) => n + v, 0);
+  if (needed > widthIn + 0.01) return { widths: least.map((v) => (v / needed) * widthIn), fits: false };
+  const spare = widthIn - needed;
+  const more = wanted.map((v, i) => v - least[i]!);
+  const total = more.reduce((n, v) => n + v, 0);
+  // With room for every line whole, the rest is shared equally.
+  if (total <= spare) return { widths: wanted.map((v) => v + (spare - total) / count), fits: true };
+  return { widths: least.map((v, i) => v + (more[i]! / total) * spare), fits: true };
+}
+
 /** Boxes for a poster: a title that fills about a third of the height, one picture slot, the text, and a date and place band. */
-export function posterBoxes(page: Page, theme: Theme, format: PosterFormat): { w: number; h: number; boxes: Box[] } {
+export function posterBoxes(page: Page, theme: Theme, format: PosterFormat, opts: PosterOptions = {}): { w: number; h: number; boxes: Box[] } {
   const { w, h, scale } = posterSize(format);
+  const gap = opts.gap ?? 1;
+  const textK = opts.text ?? 1;
+  const columns = opts.columns ?? 1;
   const m = 0.8;
   const W = w - 2 * m;
   const bandH = format.date || format.place ? 1.5 : 0;
   const bandY = h - bandH;
   const boxes: Box[] = [];
   const titleText = page.title ?? '';
-  // The largest size at which the title's wrapped lines take no more than a third of the poster.
+  // The largest size at which the title's wrapped lines take no more than a third of the poster, scaled down by the variant.
   let titleSize = Math.round(theme.scale.display * scale * 0.9);
   for (let s = 200; s >= 40; s -= 4) {
-    if (textHeight(titleText, W, s) <= h / 3) {
+    if (textHeight(titleText, W, s, TITLE_EM) <= h / 3) {
       titleSize = s;
       break;
     }
   }
-  const titleH = Math.max(1.5, textHeight(titleText, W, titleSize) + 0.2);
+  titleSize = Math.round(titleSize * (opts.title ?? 1));
+  const titleH = Math.max(1.5, textHeight(titleText, W, titleSize, TITLE_EM) + 0.2);
   boxes.push({ role: 'title', x: m, y: m, w: W, h: titleH, size: titleSize, text: titleText, tone: 'ink', bold: true });
-  let y = m + titleH + 0.3;
+  let y = m + titleH + 0.3 * gap;
   const all: [Block, number][] = page.blocks.map((b, i) => [b, i]);
+  // The date and time are set large in the accent colour, straight under the title, so they read from across the room.
+  const when = whenWhere(page).when;
+  const whenBlocks = all.filter(([b]) => isWhenText(b, when));
+  for (const [block, index] of whenBlocks) {
+    const text = block.type === 'text' ? block.text : '';
+    // At least twice the body size, and 40% of the title, so it reads from across a room whatever the title's size.
+    let size = Math.round(Math.max(titleSize * 0.4, (theme.scale.body + 2) * scale * textK * 2) * (opts.lead ?? 1));
+    while (size > 20 && textHeight(text, W, size, TITLE_EM) > h * 0.12) size -= 2;
+    const bh = textHeight(text, W, size, TITLE_EM) + 0.2;
+    boxes.push({ role: 'title', block: index, x: m, y, w: W, h: bh, size, text, tone: 'accent', bold: true });
+    y += bh + 0.2 * gap;
+  }
   const pictures = all.filter(([b]) => b.type === 'image');
   if (pictures.length) {
     const slotH = Math.max(2, (bandY - y - 2.2) * 0.6);
     pictures.slice(0, 1).forEach(([block, index]) => boxes.push({ role: 'image', block: index, x: m, y, w: W, h: slotH, size: 0, text: block.type === 'image' ? block.alt : '' }));
-    y += slotH + 0.3;
+    y += slotH + 0.3 * gap;
   }
-  const body = all.filter(([b]) => b.type !== 'image');
-  for (const [block, index] of body) {
-    const size = Math.round((block.type === 'bullets' ? theme.scale.body + 6 : theme.scale.body + 2) * scale);
+  // A heading that repeats the title is already on the board, so it is not drawn twice.
+  const body = all.filter(([b]) => b.type !== 'image' && !isWhenText(b, when) && !(b.type === 'heading' && b.text.trim().toLowerCase() === (page.title ?? '').trim().toLowerCase()));
+  const colW = columns === 2 ? (W - 0.4) / 2 : W;
+  const sized = body.map(([block, index]) => {
+    // Bullets are set a little larger than the text, except on the fullest pages (those that also use a smaller date line).
+    const size = Math.round((block.type === 'bullets' && opts.lead === undefined ? theme.scale.body + 6 : theme.scale.body + 2) * scale * textK);
     const text = block.type === 'bullets' ? block.items.join('\n') : block.type === 'text' || block.type === 'quote' ? block.text : block.type === 'heading' ? block.text : blockText(block);
-    const bh = textHeight(text, W, size) + 0.2;
-    boxes.push({ role: block.type === 'heading' ? 'title' : block.type === 'bullets' ? 'bullets' : 'text', block: index, x: m, y, w: W, h: bh, size, text, tone: 'ink' });
-    y += bh + 0.2;
+    // A table is as tall as its wrapped rows, and a clear gap follows it, so the words after it never touch its last row.
+    const bh = block.type === 'table' ? tableHeight(block, colW, size) + 0.3 : textHeight(text, colW - (block.type === 'bullets' ? bulletIndent(size) : 0), size) + 0.2;
+    return { block, index, size, text, bh };
+  });
+  const place = (items: typeof sized, x: number, top: number, width = colW) => {
+    let cur = top;
+    for (const { block, index, size, text, bh } of items) {
+      boxes.push({ role: block.type === 'heading' ? 'title' : block.type === 'bullets' ? 'bullets' : 'text', block: index, x, y: cur, w: width, h: bh, size, text, tone: 'ink' });
+      cur += bh + 0.2 * gap;
+    }
+    return cur;
+  };
+  if (columns === 1) place(sized, m, y);
+  else {
+    // Two columns: the split leaves the taller column as short as it can. A heading never ends the left column: it moves across with the block it names.
+    // A table whose words would break in half the width goes under both columns at the full width, with the heading that names it.
+    const isWide = (b: (typeof sized)[number] | undefined) => b?.block.type === 'table' && !tableColumns(b.block, colW, b.size).fits;
+    const wide = sized
+      .filter((b, i) => isWide(b) || (b.block.type === 'heading' && isWide(sized[i + 1])))
+      .map((b) => ({ ...b, bh: b.block.type === 'table' ? tableHeight(b.block, W, b.size) + 0.3 : textHeight(b.text, W, b.size) + 0.2 }));
+    const wideAt = new Set(wide.map((b) => b.index));
+    const inColumns = sized.filter((b) => !wideAt.has(b.index));
+    const heights = inColumns.map((b) => b.bh + 0.2 * gap);
+    const total = heights.reduce((n, v) => n + v, 0);
+    let split = inColumns.length;
+    let best = Infinity;
+    let left = 0;
+    for (let k = 1; k < inColumns.length; k++) {
+      left += heights[k - 1]!;
+      if (inColumns[k - 1]!.block.type === 'heading') continue;
+      const taller = Math.max(left, total - left);
+      if (taller < best) {
+        best = taller;
+        split = k;
+      }
+    }
+    const below = Math.max(place(inColumns.slice(0, split), m, y), place(inColumns.slice(split), m + colW + 0.4, y));
+    place(wide, m, below, W);
   }
   if (bandH) {
     boxes.push({ role: 'panel', x: 0, y: bandY, w, h: bandH, size: 0, text: '', tone: 'accent' });
@@ -417,13 +521,18 @@ export function posterBoxes(page: Page, theme: Theme, format: PosterFormat): { w
   return { w, h, boxes };
 }
 
+/** A short text block that is a date or time, to be set large under the title. */
+function isWhenText(block: Block, when: string[]): boolean {
+  return block.type === 'text' && block.text.length <= 80 && when.some((w) => block.text.includes(w));
+}
+
 /** Finds boxes that spill past the page, or text that needs more height than its box has. */
 export function boxProblems(boxes: Box[], slideW = SLIDE_W, slideH = SLIDE_H): { kind: 'outside' | 'overflow' | 'overlap'; detail: string }[] {
   const problems: { kind: 'outside' | 'overflow' | 'overlap'; detail: string }[] = [];
   boxes.forEach((b, i) => {
     if (b.x < 0 || b.y < 0 || b.x + b.w > slideW + 1e-6 || b.y + b.h > slideH + 1e-6) problems.push({ kind: 'outside', detail: `${b.role} box ${i}` });
     if (b.role === 'panel' || b.role === 'step') return;
-    let needed = textHeight(b.text, b.w, b.size) + 0.05;
+    let needed = textHeight(b.text, b.w - (b.role === 'bullets' ? bulletIndent(b.size) : 0), b.size) + 0.05;
     if (b.role === 'stat') {
       const [value = '', ...rest] = b.text.split('\n');
       needed = textHeight(value, b.w, b.size) + textHeight(rest.join('\n'), b.w, 16) + 0.05;

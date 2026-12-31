@@ -18,6 +18,8 @@ import { ancestorsOf, levelDown, marqueeHits, outermostOf, outermostOfEach, togg
 import { screenToWorld } from '../canvas/viewport';
 import { handleCursor, keepsRatioByDefault, resizeRect, scaleInGroup, type Handle, type Rect } from '../canvas/resize';
 import { TextEditor } from './TextEditor';
+import { TEXT_STANDIN } from './insertElement';
+import type { PendingText } from './pendingText';
 import { editingLook } from './textEditLook';
 
 const MARGIN = 240;
@@ -68,6 +70,11 @@ interface Props {
   onEditing: (edit: { board: string; id: string; caret?: number } | null) => void;
   /** Told when a drag starts and ends, so other people's changes wait for it. */
   onBusy: (busy: boolean) => void;
+  /** A text box open for its first words, if any. `onPendingText` gets the words, or null when the box is closed with nothing to keep. */
+  pendingText?: PendingText | null;
+  onPendingText?: (text: string | null) => void;
+  /** A double-click on an empty place of a board: starts a text box there, at the point. */
+  onTextAt?: (board: string, at: { x: number; y: number }) => void;
 }
 
 /** A pointer press that is still being decided: the board, and where it started. */
@@ -127,7 +134,7 @@ function dropFor(root: DesignElement, dragged: string, boxes: Record<string, Box
  * are not mounted.
  */
 export function Canvas(props: Props) {
-  const { design, pageId, view, onView, boardSel, onBoardSel, elSel, onElSel, boxes, onBoxes, onAct, panHeld, onSize, editing, onEditing, onBusy } = props;
+  const { design, pageId, view, onView, boardSel, onBoardSel, elSel, onElSel, boxes, onBoxes, onAct, panHeld, onSize, editing, onEditing, onBusy, pendingText, onPendingText, onTextAt } = props;
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
   const [live, setLive] = useState<Live | null>(null);
@@ -357,6 +364,14 @@ export function Canvas(props: Props) {
         const at = { board: board.id, id: element.id };
         void links.current.get(board.id)?.caretAt(element.id, px, py).then((caret) => onEditing({ ...at, caret: caret ?? undefined }));
         if (!links.current.get(board.id)) onEditing(at);
+        return;
+      }
+      // A double-click on an empty place starts a text box there, rather than doing nothing.
+      if (!element && double && !metaKey && !shiftKey && onTextAt) {
+        picked.current = null;
+        onElSel(null);
+        onBoardSel([], false);
+        onTextAt(board.id, { x: px, y: py });
         return;
       }
       if (!element) {
@@ -701,6 +716,21 @@ export function Canvas(props: Props) {
           onCancel={() => onEditing(null)}
         />
       ) : null}
+      {pendingText && !editing && design.boards.some((b) => b.id === pendingText.board) ? (() => {
+        const pb = design.boards.find((b) => b.id === pendingText.board)!;
+        return (
+          <TextEditor
+            key={`new-${pendingText.id}`}
+            text={TEXT_STANDIN}
+            selectAll
+            look={editingLook(pendingText.el, { colour: 'var(--colour-ink)', font: 'var(--font-sans)' }, view.zoom)}
+            at={worldToScreen(view, { x: pb.x + pendingText.at.x, y: pb.y + pendingText.at.y })}
+            size={{ w: pendingText.size.w * view.zoom, h: pendingText.size.h * view.zoom }}
+            onCommit={(text) => onPendingText?.(text)}
+            onCancel={() => onPendingText?.(null)}
+          />
+        );
+      })() : null}
       {notes.map((note) => (
         <NoteView key={note.id} note={note} view={view} />
       ))}

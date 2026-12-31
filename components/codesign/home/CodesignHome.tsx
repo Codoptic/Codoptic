@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useId, useState } from 'react';
 import type { DesignSummary } from '@/lib/codesign/store';
-import { listDesigns } from '../client/api';
+import { sharedDesignList } from '../client/designList';
 import { createBlank } from './homeClient';
 import { BLANK_SIZES, DEFAULT_KIND } from './homeModel';
 import { ExamplePicks } from './ExamplePicks';
@@ -21,8 +21,9 @@ export function CodesignHome() {
   const [blankError, setBlankError] = useState<string | null>(null);
   const blankId = useId();
 
-  const load = useCallback(() => {
-    return listDesigns()
+  // One shared read of the list: `fresh` after a change the person made (rename, copy, trash), otherwise a recent answer is reused.
+  const load = useCallback((fresh = false) => {
+    return sharedDesignList({ fresh })
       .then(({ status, body }) => {
         if (status === 200 && 'designs' in body) {
           setDesigns(body.designs);
@@ -37,10 +38,6 @@ export function CodesignHome() {
   useEffect(() => {
     void load();
   }, [load]);
-
-  useEffect(() => {
-    document.title = 'Codesign · Codoptic';
-  }, []);
 
   const blank = async (sizeId: string) => {
     setBlankError(null);
@@ -75,7 +72,7 @@ export function CodesignHome() {
 
       {failed ? <p role="alert" className="text-sm text-red-300">Could not load your designs. Check that Codoptic is running on this Mac.</p> : null}
       {designs === null && !failed ? <p role="status" className="text-sm text-ink-400">Loading your designs…</p> : null}
-      {designs !== null ? <RecentDesigns designs={designs} onChanged={() => void load()} /> : null}
+      {designs !== null ? <RecentDesigns designs={designs} onChanged={() => void load(true)} /> : null}
 
       <ExamplePicks onPick={pick} />
 
