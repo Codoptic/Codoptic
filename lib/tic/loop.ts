@@ -14,7 +14,7 @@ import { keptThread } from './conversations';
 import { settleText, stepEnd, stepStart } from './live';
 import type { TicTool, ToolAction, ToolContext, ToolOutcome } from './tool';
 import { deliverFiles } from './deliverFiles';
-import type { Approval, AuditRow, Entry, TicState, ToolCall, Via, Choices } from './types';
+import type { Approval, AuditRow, Entry, TicState, ToolCall, Via, Choices, TicFile } from './types';
 import { writeAudit } from './audit';
 import { readSettings } from './settings';
 import { refreshEarlier } from './checkpoint';
@@ -155,8 +155,19 @@ const ids = (state: TicState) => new Set([...state.memory, ...state.tasks].map((
 /** Calls taken from one reply; a model that asks for more is told to send the rest after. */
 const CALLS_PER_STEP = 10;
 
-/** The model works until it answers without asking for a tool. */
+/** Works through the turn, then sends each file that could still be redrawn while it ran, once and as it ended up. */
 async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal): Promise<Entry | null> {
+  const finished = new Map<string, TicFile>();
+  try {
+    return await workThrough(ticId, via, deps, finished, signal);
+  } finally {
+    // A turn that failed still made these; one the person stopped sends nothing more.
+    if (finished.size && !signal?.aborted) await deliverFiles(ticId, via, [...finished.values()]).catch(() => undefined);
+  }
+}
+
+/** The model works until it answers without asking for a tool. */
+async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map<string, TicFile>, signal?: AbortSignal): Promise<Entry | null> {
   const tic = await profile(ticId);
   // Two tools under one name could let a harmless-looking one stand in for another, so neither is offered.
   const twice = new Set(deps.tools.map((tool) => tool.spec.name).filter((name, index, all) => all.indexOf(name) !== index));
@@ -263,7 +274,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
         } else if (choices) held = choices;
         await reply(outcome);
         // Files go to the channel the request came from; the app shows them in the chat itself.
-        if (outcome.files?.length) await deliverFiles(ticId, via, outcome.files).catch(() => undefined);
+        if (outcome.sendWhenDone && !outcome.failed) for (const file of outcome.files ?? []) finished.set(file.path, file);
+        else if (outcome.files?.length) await deliverFiles(ticId, via, outcome.files).catch(() => undefined);
       }
     }
     // A question with its choices is complete: another reply would only say it twice.

@@ -9,10 +9,18 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ToolCall } from '@/lib/agent/providers';
 import { readAction, editAction } from '@/lib/documents/fileActions';
-import { runMakeDocument } from '@/lib/documents/tool';
+import { drawAllPages, runMakeDocument, type Drafts } from '@/lib/documents/tool';
 import type { CodeAgentContext, ToolExecutionResult } from './context';
 
 const WRITTEN = new Set(['.docx', '.pptx', '.xlsx', '.pdf']);
+
+/** The files each run has made, so a document sent again takes the place of its draft. Kept only as long as the run is. */
+const DRAFTS = new WeakMap<CodeAgentContext, Drafts>();
+function draftsOf(ctx: CodeAgentContext): Drafts {
+  const kept = DRAFTS.get(ctx) ?? new Map();
+  DRAFTS.set(ctx, kept);
+  return kept;
+}
 
 export async function runReadDocument(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
   const out = await readAction(call.input, ctx.root);
@@ -21,7 +29,7 @@ export async function runReadDocument(call: ToolCall, ctx: CodeAgentContext): Pr
 
 export async function runMakeDocumentCode(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
   if (call.input.action === 'read') return { content: 'Use read_document to read a file.', isError: true, recoverable: true };
-  const out = call.input.action === 'edit' ? await editAction(call.input, ctx.root) : await runMakeDocument(call.input, ctx.root);
+  const out = call.input.action === 'edit' ? await editAction(call.input, ctx.root) : await runMakeDocument(call.input, ctx.root, drawAllPages, draftsOf(ctx));
   if (out.failed) return { content: out.text, isError: true, recoverable: true };
   for (const file of out.files ?? []) {
     if (!WRITTEN.has(path.extname(file.path).toLowerCase())) continue;

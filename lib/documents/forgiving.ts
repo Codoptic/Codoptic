@@ -59,13 +59,44 @@ export function forgivePage(page: unknown): unknown {
   if (typeof page.title === 'string' && isObject(first) && first.type === 'heading' && typeof first.text === 'string' && first.text.trim().toLowerCase() === page.title.trim().toLowerCase()) {
     blocks = blocks.slice(1);
   }
+  // A heading followed at once by another of its own level has nothing under it, so it is left out.
+  const level = (b: unknown) => (isObject(b) && b.type === 'heading' ? Number(b.level ?? 2) : undefined);
+  blocks = blocks.filter((b, i) => level(b) === undefined || level(b) !== level(blocks[i + 1]));
   return { ...page, blocks };
 }
 
-/** A formula is written without its leading equals sign: "=SUM(B2:B4)" becomes "SUM(B2:B4)". */
-function forgiveCell(cell: unknown): unknown {
+/** Codes that look like numbers: a phone number, a postcode or an order number is never turned into one. */
+const CODE_COLUMN = /phone|mobile|post ?code|zip|\b(?:id|ref|code|abn|acn|sku|account)\b|number$|\bno\.?$/i;
+const FORMULA_WORDS = /^(?:SUM|AVERAGE|MIN|MAX|COUNT|COUNTA|ROUND|PRODUCT|IF|SUMIF|SUMPRODUCT)\(.*\)$/i;
+const AMOUNT = /^(-|\()?\s*([$£€])?\s*(-?\d{1,3}(?:,\d{3})+|-?\d+)(\.\d+)?\s*(%)?\)?$/;
+
+/**
+ * A formula is written without its leading equals sign, and an amount written as words ("$7,200", "6%") becomes the number it is:
+ * kept as words, a total under it adds up to nothing (31 Dec 2026, a real budget).
+ */
+function forgiveCell(cell: unknown, header = ''): unknown {
   if (isObject(cell) && typeof cell.formula === 'string' && cell.formula.startsWith('=')) return { ...cell, formula: cell.formula.slice(1) };
-  return cell;
+  if (typeof cell !== 'string') return cell;
+  const words = cell.trim();
+  if (/^=./.test(words)) return { formula: words.slice(1) };
+  if (FORMULA_WORDS.test(words)) return { formula: words };
+  const amount = AMOUNT.exec(words);
+  if (!amount || CODE_COLUMN.test(header)) return cell;
+  const [, minus, sign, whole, part = '', percent] = amount;
+  if (!sign && !percent && /^-?0\d/.test(whole!)) return cell;
+  if (minus === '(' && !words.endsWith(')')) return cell;
+  const n = Number(whole!.replace(/,/g, '') + part) * (minus ? -1 : 1);
+  return percent ? Number((n / 100).toPrecision(12)) : n;
+}
+
+/** The sign a column's amounts are written with, read before they become numbers. */
+function signOf(values: unknown[]): string | undefined {
+  for (const v of values) {
+    if (typeof v !== 'string') continue;
+    const m = AMOUNT.exec(v.trim());
+    if (m?.[2] ?? m?.[5]) return m![2] ?? m![5];
+  }
+  return undefined;
 }
 
 /** A format read from the header and the values: money words give currency, percent words or fractions give percent, other numbers give number. */
@@ -82,14 +113,25 @@ function forgiveSheet(sheet: unknown, index = 0): unknown {
   const out: Loose = { ...sheet };
   if (typeof sheet.name !== 'string' || !sheet.name.trim()) out.name = `Sheet${index + 1}`;
   if (Array.isArray(sheet.columns)) {
-    const rows = Array.isArray(sheet.rows) ? (sheet.rows as unknown[]) : [];
+    const sent = Array.isArray(sheet.rows) ? (sheet.rows as unknown[]) : [];
+    const headers = sheet.columns.map((c) => (typeof c === 'string' ? c : String((isObject(c) && c.header) || '')));
+    const rows = sent.map((row) => (Array.isArray(row) ? row.map((cell, i) => forgiveCell(cell, headers[i])) : row));
+    out.rows = rows;
     out.columns = sheet.columns.map((c, i) => {
       const col: Loose = typeof c === 'string' ? { header: c } : { ...(c as Loose) };
+      const sign = signOf(sent.map((r) => (Array.isArray(r) ? r[i] : undefined)));
+      if (!col.format && sign === '$') col.format = 'currency';
+      if (!col.format && sign === '%') col.format = 'percent';
+      // The sheet writes amounts with a dollar sign only, so another currency is named in the header and never shown as dollars.
+      if (sign === '£' || sign === '€') {
+        if (!col.format || col.format === 'currency') col.format = 'number';
+        if (!String(col.header ?? '').includes(sign)) col.header = `${String(col.header ?? '').trim()} (${sign})`.trim();
+      }
       if (!col.format) col.format = inferFormat(String(col.header ?? ''), rows.map((r) => (Array.isArray(r) ? r[i] : undefined)));
       return col;
     });
   }
-  if (Array.isArray(sheet.rows)) out.rows = sheet.rows.map((row) => (Array.isArray(row) ? row.map(forgiveCell) : row));
+  else if (Array.isArray(sheet.rows)) out.rows = sheet.rows.map((row) => (Array.isArray(row) ? row.map((cell) => forgiveCell(cell)) : row));
   return out;
 }
 
@@ -106,9 +148,13 @@ function pageFill(page: unknown): number {
   return lines / 46;
 }
 
-/** A new section starts a new page only when the page before is at least about 60% full; otherwise it flows on. */
-function settlePageBreaks(pages: unknown[]): unknown[] {
+/**
+ * A new section starts a new page only when the page before is at least about 60% full; otherwise it flows on. With `exact`, the
+ * person asked for that many pages, so each one starts a new page.
+ */
+function settlePageBreaks(pages: unknown[], exact: boolean): unknown[] {
   return pages.map((page, i) => {
+    if (exact && isObject(page)) return i === 0 ? page : { ...page, newPage: true };
     if (i === 0 || !isObject(page) || page.newPage !== true) return page;
     if (pageFill(pages[i - 1]) >= 0.6) return page;
     const { newPage: _drop, ...rest } = page;
@@ -148,8 +194,11 @@ export function forgiveDocument(input: unknown): unknown {
   const out: Loose = { ...doc };
   if (Array.isArray(doc.pages)) {
     const pages = doc.pages.map((page, i) => (i === 0 ? dropTitleEcho(forgivePage(page), doc.title) : forgivePage(page)));
-    out.pages = settlePageBreaks(pages);
+    out.pages = settlePageBreaks(pages, doc.exactPages === true);
   }
+  delete out.exactPages;
+  const same = (a: unknown, b: unknown) => typeof a === 'string' && typeof b === 'string' && a.trim().toLowerCase() === b.trim().toLowerCase();
+  if (same(out.subtitle, out.title)) delete out.subtitle;
   if (Array.isArray(doc.sheets)) out.sheets = doc.sheets.map((sheet, i) => forgiveSheet(sheet, i));
   // A sheet document sent with its columns and rows at the top level: they become its one sheet.
   else if (doc.kind === 'sheet' && (Array.isArray(doc.columns) || Array.isArray(doc.rows))) {

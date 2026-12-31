@@ -4,7 +4,7 @@
  * is passed in: a scripted one in tests, the free provider in the live run.
  */
 import type { AssistantTurn, ChatMessage, ToolResultMessage, ToolSpec } from '@/lib/agent/providers/types';
-import { MAKE_DOCUMENT_SPEC, runMakeDocument, type PageLook } from './tool';
+import { MAKE_DOCUMENT_SPEC, runMakeDocument, type PageLook, type Drafts } from './tool';
 
 /** One model step: the messages so far and the tools, and the reply. */
 export type DocTurn = (messages: ChatMessage[], tools: ToolSpec[]) => Promise<AssistantTurn>;
@@ -29,6 +29,7 @@ export async function runDocumentRequest(request: string, turn: DocTurn, folder:
     { role: 'user', content: request },
   ];
   let calls = 0;
+  const drafts: Drafts = new Map();
   let final = '';
   let finished = false;
   let files: DocRun['files'] = [];
@@ -52,7 +53,7 @@ export async function runDocumentRequest(request: string, turn: DocTurn, folder:
         continue;
       }
       calls++;
-      const out = await runMakeDocument(call.input, folder, look);
+      const out = await runMakeDocument(call.input, folder, look, drafts);
       if (!out.failed && out.files?.length) files = out.files;
       results.push({ toolCallId: call.id, content: out.text, isError: out.failed });
     }

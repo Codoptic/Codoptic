@@ -2,7 +2,7 @@
  * Checks run in code before a file is handed over. Each finding names the page or sheet and the element, so the agent
  * can fix exactly that. Thresholds: contrast 4.5:1 for text, smallest text from the theme (never under 10 pt).
  */
-import type { DocumentModel, Block, SlideLayout } from './model';
+import type { DocumentModel, Block, Cell, SlideLayout } from './model';
 import { formulaProblem } from './model';
 import { pageBoxes, posterBoxes, boxProblems, SLIDE_H, SLIDE_W } from './layout';
 import { themeFor, type Theme } from './themes';
@@ -21,6 +21,16 @@ export interface CheckReport {
 }
 
 /** Findings that are reported to the agent to act on, but do not stop a file from being written. */
+/** Says when a sum adds up cells that hold words: the total shows 0, and nothing in the file says why. Row 1 of the sheet is the header. */
+function wordsAddedUp(formula: string, rows: readonly (readonly Cell[])[]): string | undefined {
+  const m = /^=?(?:SUM|AVERAGE)\(([A-Z])(\d+):\1(\d+)\)$/i.exec(formula.trim());
+  if (!m) return undefined;
+  const column = m[1]!.toUpperCase().charCodeAt(0) - 65;
+  const cells = rows.slice(Math.max(0, Number(m[2]) - 2), Number(m[3]) - 1).map((row) => row[column]);
+  const word = cells.find((cell): cell is string => typeof cell === 'string' && cell.trim() !== '');
+  return word === undefined ? undefined : `${formula} adds up cells that hold words ("${word.slice(0, 20)}"), so its total leaves them out: write amounts as numbers`;
+}
+
 export const NON_BLOCKING: Finding['check'][] = ['title-claim', 'repeated-title', 'title-wrap', 'figures-in-text', 'figure-mismatch'];
 
 const RISE = /\b(rises?|rising|rose|grew|grows?|growth|increases?|increasing)\b/i;
@@ -186,6 +196,8 @@ export function checkDocument(doc: DocumentModel): CheckReport {
             numbers.formulas++;
             const problem = formulaProblem(cell.formula);
             if (problem) findings.push({ check: 'formula', where: `${sheet.name} R${r + 1}C${c + 1}`, detail: problem });
+            const words = wordsAddedUp(cell.formula, sheet.rows);
+            if (words) findings.push({ check: 'formula', where: `${sheet.name} R${r + 1}C${c + 1}`, detail: words });
           } else if (typeof cell === 'string' && PLACEHOLDER.test(cell))
             findings.push({ check: 'placeholder', where: `${sheet.name} R${r + 1}C${c + 1}`, detail: 'sample or placeholder words' });
         }),

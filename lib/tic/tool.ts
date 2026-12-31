@@ -31,6 +31,8 @@ export interface ToolOutcome {
   addresses?: string[];
   /** Files to show and send with this result: pictures, documents. Only files in Tic's folder are sent. */
   files?: TicFile[];
+  /** The files may still be redrawn in this turn, so they are sent once, when the turn is over. */
+  sendWhenDone?: boolean;
   /** Options to show under the reply this step belongs to. */
   choices?: Choices;
 }
