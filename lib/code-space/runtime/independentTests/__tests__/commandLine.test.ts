@@ -14,6 +14,9 @@ const mocked = vi.mocked(chatTurnWithTools);
 const turn = (partial: Partial<AssistantTurn>): AssistantTurn => ({ text: '', toolCalls: [], stopReason: 'tool_use' , ...partial });
 const call = (name: string, input: Record<string, unknown>) => turn({ toolCalls: [{ id: name, name, input }] });
 
+/** The Python probe runs under pytest, which a machine may not have. */
+const havePytest = spawnSync('python3', ['-m', 'pytest', '--version'], { stdio: 'ignore' }).status === 0;
+
 let root: string;
 beforeEach(async () => {
   root = await mkdtemp(path.join(process.cwd(), '.tmp-cli-'));
@@ -150,7 +153,7 @@ else console.log(items.join(), readFileSync('given/in.txt', 'utf8'));
     expect(await left()).toEqual(before);
   }, 60_000);
 
-  it('runs a Python script and shows its exit code', async () => {
+  it.skipIf(!havePytest)('runs a Python script and shows its exit code', async () => {
     await project(RIGHT);
     await writeFile(path.join(root, 'bin/report.py'), 'import sys\nprint("args", sys.argv[1:], open("made/a.txt").read())\nopen("wrote.txt", "w").write("W")\n');
     const bench: TestBench = { kind: 'pytest', home: '', folder: 'tests', extension: '.py', python: { command: 'python3', args: ['-m', 'pytest'] } };

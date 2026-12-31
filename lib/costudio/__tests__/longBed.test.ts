@@ -11,6 +11,15 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bedFileFor, MAX_STORED_SECONDS } from '../bed';
 import { ffmpegPath, ffprobePath } from '../exec';
 
+/** The film maker's own program: without it there is nothing to measure. */
+const haveFfmpeg = (() => {
+  try {
+    return Boolean(ffmpegPath());
+  } catch {
+    return false;
+  }
+})();
+
 let dir = '';
 beforeAll(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), 'long-bed-'));
@@ -29,7 +38,7 @@ function tailMeanDb(file: string, total: number): number {
   return match ? Number(match[1]) : -Infinity;
 }
 
-describe('the music of a film longer than the stored bed', () => {
+describe.skipIf(!haveFfmpeg)('the music of a film longer than the stored bed', () => {
   it('is still playing in the last ten seconds of a 300-second film', async () => {
     const total = 300;
     expect(total).toBeGreaterThan(MAX_STORED_SECONDS);

@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { leaderEnded, signalTrackedGroups, stopTrackedGroups, trackAs, trackProcessGroup } from '../processGroups';
+import { leaderEnded, processStarted, signalTrackedGroups, stopTrackedGroups, trackAs, trackProcessGroup } from '../processGroups';
 
 // Each test starts its own short-lived process in its own group and signals it by that exact pid. Nothing else is touched.
 const children: ChildProcess[] = [];
@@ -88,8 +88,9 @@ describe('shutdown also stops what a finished job left running, and an agent she
   });
 
   it('leaves alone a group that took the number later: nobody in it ran when the job ended', async () => {
-    const later = sleeper('sleep 30 & exit 0');
-    const untrack = trackProcessGroup(later.pid!);
+    // Tracked with its start time already read: a group whose start is not known yet counts as just started, whatever the clock says.
+    const later = sleeper('sleep 30 & sleep 1; exit 0');
+    const untrack = trackAs(later.pid!, processStarted(later.pid!)!);
     await exitOf(later);
     const now = Date.now();
     const clock = vi.spyOn(Date, 'now').mockReturnValue(now - 60_000);
@@ -114,7 +115,8 @@ describe('shutdown also stops what a finished job left running, and an agent she
     const owned = createPtySession(process.cwd(), 80, 24, 'run-shutdown');
     const user = createPtySession(process.cwd());
     try {
-      signalTrackedGroups('SIGTERM');
+      // The whole of what a shutdown does: bash, the usual shell on Linux, ignores the first signal and ends at the second.
+      await stopTrackedGroups(200);
       const deadline = Date.now() + 5_000;
       while (getPtySession(owned.id)?.exitedAt === undefined && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
       expect(getPtySession(owned.id)?.exitedAt).toBeDefined();
