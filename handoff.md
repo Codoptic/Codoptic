@@ -84,6 +84,19 @@ Decisions taken by the agent during the CI work (not put to the user):
 - **Goals and helpers:** goal time survives restarts and waits; helper folders with ignored output are kept; queued writers can be stopped.
 - **Tools:** no-match searches are not failures; finished but invalid arguments are called invalid, not cut off; a note after eight failed calls in a row.
 
+**Round 5 (30 and 31 December)**
+- **Code Space:** helpers that resume after a restart, best of several tries, saved workflows, run control from Terminal, issue to pull request, proof on pull requests, watch after merge.
+- **Tic:** interrupt and several jobs at once, documents and sheets, tidy files with undo, watches and meetings, own small scripts, pictures, user-described agents, plugins.
+- **New products:** Codesign (chat and a full editor, with export) and Costudio (script, storyboard, voice, music, and free video clips made on the Mac).
+- **Interface:** answer from phone notifications, notes on changed lines, point at the preview, ask from anywhere, a Plugins page.
+- What the last trials showed is in `takeover.md`.
+
+**Found by using the release build, after every test had passed**
+- The model picked in Settings was not sent by Codesign and Costudio, and "Local Model" was forgotten on reload. Use `chosenModel()` for every request that runs a model.
+- Codesign's chat sent two keys its route refused. Hold what a page sends against the route's own schema in a test.
+- A new design's blank board had the name the plan wanted, so nothing was drawn. `planSpots` now puts the first board on it.
+- Costudio crashed on a change written flat, and the model then said "Done". A turn whose every change was refused now says so.
+
 ### Measured
 - Comparison with other agents, one run each on 15 tasks: OpenCode (free model) 14, Claude Code on Haiku 14, Codex on gpt-6-luna 13, Codoptic 13 (12 before the fixes), Codex (free model) 12. Median time for Codoptic fell from 319 s to 143 s; OpenCode took 85 s. Times are rough: the Mac was busy.
 - `fretboard-guards`: 60, 30 and 20 of 122, then 74 after a fix for stuck helpers. Target 116. Not run since.
@@ -97,6 +110,8 @@ Decisions taken by the agent during the CI work (not put to the user):
 
 ## 5. Failed attempts and traps
 - Asked for a list of which points a request asks for, the free model kept invented ones. Asked about one point at a time, it was steady. Replay a new model check on recorded cases before relying on it.
+- Tests of a page and tests of its route can both pass while the two do not fit. Drive the real page with a real model before a release.
+- A test inside 50 ms of the one before it can share Tic's "same message" window. Wait it out, or use another Tic id.
 - Shell edits are not in the run's ledger, so an empty ledger does not mean nothing changed.
 - Tests for `mission/` live in `mission/__tests__/`, not in `runtime/__tests__/`. Run both.
 - A test server's token file changes at start: send one request, then read it.
