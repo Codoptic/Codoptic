@@ -70,14 +70,14 @@ describe('a request made from a chat channel that lapses', () => {
     expect(sent).toHaveLength(1);
   });
 
-  it('a request made in the chat does not send anything to a chat that is not running', async () => {
+  it('a lapse for a chat that is not running still lapses the request, and does not fail', async () => {
     const tic = await firstTic();
     const runs: Run[] = [];
     const t = clock();
     await requestSend(tic.id, runs, t, { channel: 'telegram', target: '999' }, 'bo@example.com');
     t.advance(31 * MINUTE);
     const lapsed = await lapseAndTell(tic.id, t.now(), {});
-    expect(lapsed.length).toBeGreaterThanOrEqual(1);
+    expect(lapsed.length).toBe(1);
     expect(runs).toEqual([]);
   });
 });

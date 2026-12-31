@@ -108,7 +108,8 @@ describe('a reply that claims an action no action of its turn backs', () => {
     const { model } = scripted([turn('', [call('a1', 'add_reminder', { title: 'Plan' })]), turn('', [call('a2', 'add_reminder', { title: 'Plan' })]), turn('The reminder is in.')]);
     await runTic(tic.id, { text: 'remind me', via: 'mac' }, deps(tools, model, t.now));
     const visible = visibleEntries(await readThread(tic.id));
-    expect(visible.some((entry) => entry.text.startsWith('Failed, and it may still have happened'))).toBe(false);
+    // Neither failure line is left: the earlier one is taken back, and the success is not shown as a failure.
+    expect(visible.some((entry) => /^(Did not run|Failed, and it may still have happened)/.test(entry.text))).toBe(false);
   });
 
   it('leaves ordinary replies alone: harmless replies, with and without a read first', async () => {
