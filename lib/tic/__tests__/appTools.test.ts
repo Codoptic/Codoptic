@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { appToolsFor, judgeFor, ownDataApp, runAppTool, appToolName } from '../connectors/apps';
 import { LOADED_CAP, LOADED_LINE, loadedAppNames, matchTools } from '../connectors/appFind';
 import { suggestAppTools } from '../tools/suggestApp';
+import { visibleEntries } from '../conversations';
+import { CATALOGUE } from '@/lib/plugins/catalogue';
 import { McpError } from '@/lib/code-space/runtime/mcp/errors';
 import type { Entry } from '../types';
 import type { TicTool, ToolContext } from '../tool';
@@ -205,6 +207,28 @@ describe('suggest_app', () => {
     const result = await tool.run({ need: 'postgres database' }, ctx);
     expect(result.cards).toEqual([{ title: 'Connect Neon', text: 'Run SQL on Postgres databases.', button: 'Connect', href: '/plugins?app=neon' }]);
     expect(calls.act).toBe(0);
+  });
+
+  // A real chat of 1 January 2027: GitHub and Sentry were offered for sending an email, and no card was on the screen.
+  it('offers only apps about the need, and the card stays in what the chat shows', async () => {
+    const { port } = fakePort([], [...CATALOGUE]);
+    const result = await byName(suggestAppTools({ port }), 'suggest_app').run({ need: 'sending email to dana@example.invalid' }, ctx);
+    const titles = (result.cards ?? []).map((card) => card.title);
+    expect(titles).toContain('Connect Resend');
+    expect(titles).not.toContain('Connect GitHub');
+    expect(titles).not.toContain('Connect Sentry');
+    const tool: Entry = { id: 'e2', at: 2, role: 'tool', toolName: 'suggest_app', text: result.text, cards: result.cards };
+    const shown = visibleEntries([{ id: 'e1', at: 1, role: 'you', text: 'Email Dana.' }, tool, { id: 'e3', at: 3, role: 'tic', text: 'A Connect card is shown.' }]);
+    expect(shown.map((entry) => entry.id)).toEqual(['e1', 'e2', 'e3']);
+    expect(shown[1]!.cards).toEqual(result.cards);
+  });
+
+  it('shows the card of a failed action as well as its words, and says nothing of a card when there is none', async () => {
+    const card = { title: 'Neon needs you to sign in again', text: 'Tic cannot use it until you do.', button: 'Sign in again', href: '/plugins?app=neon' };
+    const shown = visibleEntries([{ id: 'e1', at: 1, role: 'tool', text: 'Sign-in ended.', shown: 'Neon did not answer.', failed: true, cards: [card] }]);
+    expect(shown.map((entry) => entry.role)).toEqual(['tool', 'note']);
+    const { port } = fakePort([connectedApp('neon', [])], catalogue);
+    expect((await byName(suggestAppTools({ port }), 'suggest_app').run({ need: 'neon sql' }, ctx)).text).not.toContain('card');
   });
 
   it('refuses when the request came with words from outside, such as a page or a message', async () => {

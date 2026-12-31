@@ -6,9 +6,9 @@ import type { AppsPort } from '../connectors/apps';
 import { readThread } from '../store';
 import { object, text, type TicTool, type ToolOutcome } from '../tool';
 import type { TicCard } from '../types';
-import type { CatalogueApp, ConnectedApp } from '@/lib/plugins/types';
-
-const LIMIT = 3;
+import type { ConnectedApp } from '@/lib/plugins/types';
+import { matchUnconnectedApps } from '@/lib/code-space/runtime/mcp/suggestApp';
+import { requestWords } from '@/lib/code-space/runtime/mcp/toolRank';
 
 const words = (value: string): string[] => [...new Set(value.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 1))];
 
@@ -37,25 +37,23 @@ export function suggestAppTools(options: { port?: AppsPort }): TicTool[] {
       if (!options.port) return { text: 'The Plugins page is not available, so no app can be suggested.', failed: true };
       const view = await options.port.pluginsView().catch(() => null);
       if (!view) return { text: 'The Plugins page is not available, so no app can be suggested.', failed: true };
-      const score = (haystack: string): number => need.filter((word) => haystack.toLowerCase().includes(word)).length;
-      const connected = view.connected
-        .map((app: ConnectedApp) => ({ app, hits: score(`${app.name} ${app.id} ${app.catalogue?.purpose ?? ''}`) }))
-        .filter((item) => item.hits > 0);
-      const offered = view.catalogue
-        .filter((app: CatalogueApp) => !view.connected.some((item) => item.id === app.id))
-        .map((app: CatalogueApp) => ({ app, hits: score(`${app.name} ${app.id} ${app.purpose} ${app.category}`) }))
-        .filter((item) => item.hits > 0)
-        .sort((a, b) => b.hits - a.hits);
+      // Whole words that say something: matched inside other words, the "to" of "sending email to Dana" offered GitHub for its repositories.
+      const asked = requestWords(text(input.need, 100));
+      const connected = view.connected.filter((app: ConnectedApp) => {
+        const about = new Set(requestWords(`${app.name} ${app.id} ${app.catalogue?.purpose ?? ''}`));
+        return asked.some((word) => about.has(word));
+      });
+      const offered = matchUnconnectedApps(text(input.need, 100), new Set(view.connected.map((app) => app.id)), view.catalogue);
       if (!connected.length && !offered.length) return { text: 'No app matches that. Ask the person to name the app, or to add it by address on the Plugins page.' };
-      const cards: TicCard[] = offered.slice(0, LIMIT).map(({ app }) => ({
+      const cards: TicCard[] = offered.map((app) => ({
         title: `Connect ${app.name}`,
         text: app.purpose,
         button: 'Connect',
         href: `/plugins?app=${encodeURIComponent(app.id)}`,
       }));
-      const already = connected.map(({ app }) => `${app.name} is already connected.`);
-      const lines = [...already, ...offered.slice(0, LIMIT).map(({ app }) => `${app.name} is not connected yet: ${app.purpose}`)];
-      return { text: `${lines.join(' ')} A Connect card is shown for the new ones. Connecting is the person's choice.`, ...(cards.length ? { cards } : {}) };
+      const already = connected.map((app) => `${app.name} is already connected.`);
+      const lines = [...already, ...offered.map((app) => `${app.name} is not connected yet: ${app.purpose}`)];
+      return { text: `${lines.join(' ')}${cards.length ? ' A Connect card is shown for the new ones. Connecting is the person\'s choice.' : ''}`, ...(cards.length ? { cards } : {}) };
     },
   };
   return [suggest];
