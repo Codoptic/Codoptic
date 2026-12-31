@@ -109,13 +109,59 @@ const shared = (a: string, b: string) => {
 export const probeFile = (bench: TestBench, id: string) => path.posix.join(bench.folder, bench.kind === 'pytest' ? `test_${NAME.replace('-', '_')}_${id}.py` : `${NAME}-${id}${bench.extension}`);
 const helperFile = (bench: TestBench) => path.posix.join(bench.folder, bench.kind === 'pytest' ? 'codoptic_show.py' : `codoptic-show.${/\.tsx?$/.test(bench.extension) ? 'ts' : 'mjs'}`);
 /** How a probe imports `show`, as written in its first line. */
-export const showImport = (bench: TestBench) => (bench.kind === 'pytest' ? 'from codoptic_show import show' : `import { show } from './${/\.tsx?$/.test(bench.extension) && bench.kind !== 'node' ? 'codoptic-show' : path.posix.basename(helperFile(bench))}';`);
+export const showImport = (bench: TestBench) => (bench.kind === 'pytest' ? 'from codoptic_show import show, run_program' : `import { show, runProgram } from './${/\.tsx?$/.test(bench.extension) && bench.kind !== 'node' ? 'codoptic-show' : path.posix.basename(helperFile(bench))}';`);
 
 // An error from the code under test is a result like any other. One in the probe itself fails before show is called.
 // Every call shown is kept, under the call as it was written. Only the last one was: a probe of 6.74 and 6.76 left "7", which was
 // read as the answer for 6.74, and a rebuild that was right was sent back for it (28 Dec 2026).
 const SHOW_SCRIPT = `import { writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import path from 'node:path';
 const text = (value) => typeof value === 'string' ? value : value instanceof Uint8Array ? 'bytes: ' + Array.from(value).join(' ') : JSON.stringify(value, (_key, item) => item instanceof Map ? { map: [...item] } : item instanceof Set ? { set: [...item] } : typeof item === 'bigint' ? String(item) + 'n' : typeof item === 'number' && !Number.isFinite(item) ? String(item) : item === undefined ? 'undefined' : item, 1) ?? String(value);
+// A command-line program is run, never imported: it reads its arguments and may exit. Its exit code and output are shown.
+const PROGRAM_LIMIT_MS = 10000;
+const PROGRAM_CHARS = 20000;
+function collected() {
+  let text = '';
+  let dropped = 0;
+  return {
+    add(chunk) {
+      const piece = String(chunk);
+      const room = Math.max(0, PROGRAM_CHARS - text.length);
+      text += piece.slice(0, room);
+      dropped += piece.length - Math.min(piece.length, room);
+    },
+    text() { return dropped ? text + '\\n[' + dropped + ' more characters are not shown]' : text; },
+  };
+}
+export function runProgram(program, args = [], input = '') {
+  const root = process.env.CODOPTIC_PROGRAM_ROOT || process.cwd();
+  const file = path.resolve(root, String(program));
+  const command = file.endsWith('.py') ? (process.env.CODOPTIC_PYTHON || 'python3') : process.execPath;
+  const words = (Array.isArray(args) ? args : []).map(String);
+  return new Promise((resolve) => {
+    const out = collected();
+    const err = collected();
+    let timedOut = false;
+    let done = false;
+    let timer;
+    const finish = (exitCode, signal) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ exitCode, signal, timedOut, stdout: out.text(), stderr: err.text() });
+    };
+    const child = spawn(command, [file, ...words], { cwd: root, env: process.env, stdio: ['pipe', 'pipe', 'pipe'] });
+    timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); finish(null, 'SIGKILL'); }, PROGRAM_LIMIT_MS);
+    child.stdout.on('data', (chunk) => out.add(chunk));
+    child.stderr.on('data', (chunk) => err.add(chunk));
+    // Standard input is closed at once: a program that waits for it reads the end, and does not hang.
+    child.stdin.on('error', () => {});
+    child.stdin.end(String(input));
+    child.on('error', (error) => { err.add(String(error.message)); finish(null, null); });
+    child.on('close', (exitCode, signal) => finish(exitCode, signal));
+  });
+}
 const results = [];
 // How the call was written, without what a test runner makes of an imported name.
 const called = (run) => String(run).replace(/\\(0,\\s*([\\w$.]+)\\)/g, '$1').replace(/__vi_\\w+__\\./g, '').replace(/^\\s*(?:async\\s*)?\\(\\)\\s*=>\\s*/, '').replace(/\\s+/g, ' ').slice(0, 300);
@@ -144,6 +190,27 @@ def show(run):
     results.append((called(run), out))
     with open(os.environ['CODOPTIC_SHOW_FILE'], 'w') as file:
         file.write(out if len(results) == 1 else '\\n\\n'.join(f'Call {at + 1}: {call}\\n{given}' for at, (call, given) in enumerate(results)))
+# A command-line program is run, never imported: it reads its arguments and may exit. Its exit code and output are shown.
+import subprocess
+import sys
+PROGRAM_CHARS = 20000
+PROGRAM_SECONDS = 10
+def _clip(text):
+    if isinstance(text, bytes):
+        text = text.decode('utf-8', 'replace')
+    text = text or ''
+    if len(text) <= PROGRAM_CHARS:
+        return text
+    return text[:PROGRAM_CHARS] + '\\n[' + str(len(text) - PROGRAM_CHARS) + ' more characters are not shown]'
+def run_program(program, args=(), input_text=''):
+    root = os.environ.get('CODOPTIC_PROGRAM_ROOT') or os.getcwd()
+    file = os.path.join(root, program)
+    command = [sys.executable if file.endswith('.py') else 'node', file] + [str(item) for item in args]
+    try:
+        done = subprocess.run(command, input=input_text, capture_output=True, text=True, cwd=root, timeout=PROGRAM_SECONDS)
+        return {'exitCode': done.returncode, 'signal': None, 'timedOut': False, 'stdout': _clip(done.stdout), 'stderr': _clip(done.stderr)}
+    except subprocess.TimeoutExpired as late:
+        return {'exitCode': None, 'signal': None, 'timedOut': True, 'stdout': _clip(late.stdout), 'stderr': _clip(late.stderr)}
 `;
 
 /** Puts the helper beside the tests for as long as `work` takes, and removes it and anything a probe left. */
@@ -173,7 +240,7 @@ export async function runProbe(root: string, bench: TestBench, id: string, code:
   try {
     await writeFile(full, code);
     const { command, args } = commands[bench.kind];
-    const ran = await terminal.run({ kind: 'test', command: 'env', args: [`CODOPTIC_SHOW_FILE=${shownAt}`, command, ...args], cwd: path.join(root, bench.home), timeoutMs: TEST_LIMIT_MS, reason: 'Independent check of the request' } as TerminalCommand, root, signal, { sandbox: true, offline: true });
+    const ran = await terminal.run({ kind: 'test', command: 'env', args: [`CODOPTIC_SHOW_FILE=${shownAt}`, `CODOPTIC_PROGRAM_ROOT=${path.resolve(root)}`, command, ...args], cwd: path.join(root, bench.home), timeoutMs: TEST_LIMIT_MS, reason: 'Independent check of the request' } as TerminalCommand, root, signal, { sandbox: true, offline: true });
     const shown = await readFile(shownAt, 'utf8').then((text) => text.slice(0, SHOWN_CHARS), () => null);
     return { shown, output: ran.output.slice(-3_000) };
   } finally {
@@ -246,6 +313,8 @@ export async function misuseIn(root: string, bench: TestBench, id: string, code:
  * was read as a function that gives its input back. Read from its imports alone, so a probe is turned back only when none of them is used.
  */
 export function usesProject(code: string): boolean {
+  // A command-line program of the project is run by the probe, which is a call into the project as much as an import is.
+  if (/(?<![\w$])run_?[Pp]rogram\s*\(/.test(code)) return true;
   const own = /codoptic[-_]show|^(?:vitest|@jest\/globals|pytest|unittest|assert)$|^node:/;
   const imports = [
     ...code.matchAll(/^\s*import\s+([^;'"]*?)\s*from\s*['"]([^'"]+)['"]/gm),

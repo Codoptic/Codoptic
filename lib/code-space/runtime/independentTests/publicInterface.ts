@@ -3,6 +3,7 @@ import path from 'node:path';
 import ts from 'typescript';
 import { isTestPath } from '../completionEvidence';
 import { skeletonizeFileContent } from '../contextWindowManager';
+import { commandLinePrograms, programsText } from './programs';
 
 /** What a caller of a file can see: its exported names and types, with every body left out. */
 
@@ -204,5 +205,8 @@ export async function interfacesFor({ root, changed, projectFiles, request, maxC
     parts.push(`--- ${file}\n${shown}`);
     size += shown.length;
   }
+  // A program cannot be imported: the probe is told it exists and how to run it.
+  const programs = programsText(await commandLinePrograms({ root, changed, projectFiles, request }));
+  if (programs) parts.push(programs);
   return parts.join('\n\n');
 }
