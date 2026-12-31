@@ -171,6 +171,8 @@ it('has an optional "What moves" box above the clip button, saved to the shot\'s
   const field = box.querySelector<HTMLTextAreaElement>('textarea[aria-label="What moves"]')!;
   expect(field).not.toBeNull();
   expect(field.getAttribute('placeholder')).toBe('The cat turns its head');
+  // The placeholder goes once something is typed, so the box has a label that stays.
+  expect(box.textContent).toContain('What moves in a clip');
   const sectionOrder = [...box.querySelectorAll<HTMLElement>('textarea, button')];
   expect(sectionOrder.indexOf(field)).toBeLessThan(sectionOrder.findIndex((el) => el.textContent?.trim() === 'Make a real clip'));
   const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;

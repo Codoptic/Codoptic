@@ -88,6 +88,7 @@ export function ShotDetails(props: ShotDetailsProps) {
           </button>
           <input ref={picker} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) props.onUpload(f); e.target.value = ''; }} />
         </div>
+        <p className={`${LABEL} mt-2`}>What moves in a clip</p>
         <CommitText multiline label="What moves" value={shot.action} onCommit={(action) => onSet({ action })} placeholder="The cat turns its head" />
         {props.clip ? <ClipMaker shot={shot} number={number} jobs={jobs} clip={props.clip} onStopJob={props.onStopJob ?? (() => undefined)} /> : null}
       </section>
@@ -111,7 +112,7 @@ export function ShotDetails(props: ShotDetailsProps) {
                 >
                   <video src={assetUrl(props.filmId, t.asset)} muted playsInline preload="metadata" aria-hidden tabIndex={-1} className="pointer-events-none absolute inset-0 h-full w-full object-cover" />
                   <span data-film-mark className="absolute left-1 top-1 inline-flex items-center gap-1 rounded bg-ink-950/80 px-1 text-[10px] text-ink-100"><Film size={10} strokeWidth={2} aria-hidden />Clip</span>
-                  <span className="text-[10px] tabular-nums text-ink-300">{clipSeconds(t.seconds ?? shot.seconds)}</span>
+                  <span className="relative justify-self-start rounded bg-ink-950/80 px-1 text-[10px] tabular-nums text-ink-100">{clipSeconds(t.seconds ?? shot.seconds)}</span>
                   {inFilm ? <span className="absolute bottom-0.5 right-0.5 rounded bg-accent px-1 text-[10px] font-semibold text-ink-950">In film</span> : null}
                 </button>
               );
