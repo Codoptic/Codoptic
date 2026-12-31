@@ -124,7 +124,7 @@ export async function runDesignTurn(args: TurnArgs): Promise<TurnResult> {
     const results = [];
     for (const call of turn.toolCalls) {
       const out = await runTool(call.name, call.input ?? {}, args.port);
-      emit({ type: 'tool', name: call.name, ok: !out.isError, summary: out.text.split('\n')[0]?.slice(0, 160) ?? '' });
+      emit({ type: 'tool', name: call.name, ok: !out.isError, summary: (out.shown ?? out.text).split('\n')[0]?.slice(0, 160) ?? '' });
       results.push({ toolCallId: call.id, content: out.text, isError: out.isError === true });
     }
     const toolMessage: ChatMessage = { role: 'tool', content: '', toolResults: results };
