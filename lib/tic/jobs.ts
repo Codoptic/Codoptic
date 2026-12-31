@@ -186,6 +186,14 @@ export async function listJobs(ticId: string): Promise<Job[]> {
   return readJobs(ticId);
 }
 
+/** How long a job waits for its first chat message. A chat that hangs must not hold the work back. */
+const FIRST_MESSAGE_MS = 5_000;
+
+function atMost(work: Promise<unknown>, ms: number): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([work, new Promise((resolve) => { timer = setTimeout(resolve, ms); })]).finally(() => clearTimeout(timer));
+}
+
 export async function startJob(ticId: string, spec: JobSpec): Promise<Job> {
   // Read before the claim below, which must stay in one synchronous step with the holder check.
   const previous = spec.reuseId ? (await readJobs(ticId)).find((item) => item.id === spec.reuseId) : undefined;
@@ -224,7 +232,7 @@ export async function startJob(ticId: string, spec: JobSpec): Promise<Job> {
   // ends at once still finds it to change to its result. Started after the run, a fast finish left "Starting" on screen (Linux, 31 Dec 2026).
   const shownStart = channel ? saved.then(() => startProgress(ticId, job.id, channel, spec.thread, progressWords(spec.name, job.progress)).catch(() => false)) : undefined;
   const start = () => {
-    const work = (shownStart ?? saved).then(() => execute(ticId, job.id, spec));
+    const work = saved.then(() => (shownStart ? atMost(shownStart, FIRST_MESSAGE_MS) : undefined)).then(() => execute(ticId, job.id, spec));
     pending.set(job.id, { ticId, work });
     void work.finally(() => pending.delete(job.id));
   };

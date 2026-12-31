@@ -1,5 +1,5 @@
 /** A job's progress in a chat: one message per job, edited in place as it goes, and ending in its result. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { registerProgressPort, type ProgressPort } from '../jobProgress';
 import { registerChannelSender } from '../channelReplies';
 import { startJob, waitForJobs } from '../jobs';
@@ -63,4 +63,24 @@ describe('one progress message per job', () => {
     expect(chat.edits.at(-1)).toBe('Done: Battery prices.');
     expect(chat.messages.at(-1)).toBe('Battery prices is ready.');
   });
+
+  it('a job that ends at once still changes its own message, even when the chat is slow to take it', async () => {
+    const chat = editingChat(0);
+    registerProgressPort('telegram', TIC, {
+      gapMs: 0,
+      send: async (_target, text) => { await sleep(60); chat.messages.push(text); return '1'; },
+      edit: async (_target, _ref, text) => { chat.edits.push(text); return true; },
+    });
+    await startJob(TIC, { name: 'Quick one', kind: 'task', channel: { channel: 'telegram', target: '42' }, run: async () => ({ state: 'done', summary: 'Quick one is ready.' }) });
+    await waitForJobs(TIC);
+    expect(chat.edits.at(-1)).toBe('Done: Quick one.');
+  });
+
+  it('a chat that never answers does not hold the job back', async () => {
+    editingChat(0);
+    registerProgressPort('telegram', TIC, { gapMs: 0, send: () => new Promise(() => undefined), edit: async () => true });
+    let ran = false;
+    void startJob(TIC, { name: 'Stuck chat', kind: 'task', channel: { channel: 'telegram', target: '42' }, run: async () => { ran = true; return { state: 'done', summary: 'Stuck chat is ready.' }; } });
+    await vi.waitFor(() => expect(ran).toBe(true), { timeout: 9_000, interval: 100 });
+  }, 12_000);
 });
