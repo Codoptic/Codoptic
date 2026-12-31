@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Design, DesignElement, DesignOp, HistoryEntry } from '@/lib/codesign/types';
+import { VERSION_NAME_MAX, type Design, type DesignElement, type DesignOp, type HistoryEntry } from '@/lib/codesign/types';
 import { applyOps } from '@/lib/codesign/ops';
 import { buildSample } from '@/lib/codesign/samples/build';
 import { SAMPLES } from '@/lib/codesign/samples';
@@ -104,5 +104,13 @@ describe('HistoryPanel', () => {
     await act(async () => root.render(<HistoryPanel design={d0} boardId={d0.boards[0]!.id} apply={vi.fn()} />));
     await act(async () => {});
     expect(host.textContent).toContain('No changes yet.');
+  });
+
+  it('stops the name of a point at the length the server keeps', async () => {
+    const { d1 } = withHistory();
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ entries: [], versions: [] }))) as unknown as typeof fetch;
+    await act(async () => root.render(<HistoryPanel design={d1} boardId={d1.boards[0]!.id} apply={vi.fn()} />));
+    await act(async () => {});
+    expect(host.querySelector<HTMLInputElement>('#version-name')!.maxLength).toBe(VERSION_NAME_MAX);
   });
 });

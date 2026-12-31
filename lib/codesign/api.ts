@@ -1,5 +1,6 @@
 /** Request shapes and small helpers for the Codesign routes. Kept forgiving for small models: few fields, short messages. */
 import { z } from 'zod';
+import { VERSION_NAME_MAX } from '@/lib/codesign/types';
 import { requestProblem } from '@/lib/security/requestProblem';
 
 export const ChangeBody = z
@@ -28,7 +29,7 @@ export const WhoBody = z
   })
   .strict();
 
-export const VersionBody = z.object({ name: z.string().max(200).optional() }).strict();
+export const VersionBody = z.object({ name: z.string().max(VERSION_NAME_MAX).optional() }).strict();
 
 /** Uploads are bytes. The most any one may be is the largest kind allowed (video). */
 export const UPLOAD_LIMIT = 50 * 1024 * 1024;

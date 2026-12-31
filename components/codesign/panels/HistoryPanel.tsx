@@ -6,7 +6,7 @@
  * named as a version and compared later.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Board, Design, DesignOp, HistoryEntry, Version } from '@/lib/codesign/types';
+import { VERSION_NAME_MAX, type Board, type Design, type DesignOp, type HistoryEntry, type Version } from '@/lib/codesign/types';
 import { previewDocument } from '@/lib/codesign/preview';
 import { agoText, designBefore, goBackOps, groupHistory } from '@/lib/codesign/panels/history';
 import { CONTROL } from './fields';
@@ -124,7 +124,7 @@ export function HistoryPanel({ design, boardId, apply }: HistoryPanelProps) {
       <div className="space-y-2">
         <label htmlFor="version-name" className="text-xs text-ink-400">Name this point</label>
         <div className="flex gap-2">
-          <input id="version-name" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void nameVersion(); }} placeholder="Version name" className={CONTROL} />
+          <input id="version-name" value={name} maxLength={VERSION_NAME_MAX} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void nameVersion(); }} placeholder="Version name" className={CONTROL} />
           <button type="button" onClick={nameVersion} className={BUTTON}>Name</button>
         </div>
         {versions.length ? (

@@ -269,3 +269,6 @@ export interface Finding {
   /** One plain sentence with the number that failed. */
   text: string;
 }
+
+/** The longest name a person can give a saved point. The History box and the route both read it. */
+export const VERSION_NAME_MAX = 200;
