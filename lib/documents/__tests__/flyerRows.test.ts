@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { forgiveDocument } from '../forgiving';
 import { posterBoxes } from '../layout';
-import { FLYER_PAPER } from '../posterFit';
+import { fitPoster, FLYER_PAPER } from '../posterFit';
 import type { Block, DocumentModel } from '../model';
 import { themeFor } from '../themes';
 
@@ -112,5 +112,32 @@ describe('a flyer table of date, time and place rows', () => {
     const texts = blocks.flatMap((b) => (b.type === 'text' ? [b.text] : []));
     expect(texts).not.toEqual(expect.arrayContaining(['Detail: Information']));
     expect(texts).toEqual(expect.arrayContaining(['Saturday 14 February 2027', '9:00 AM']));
+  });
+});
+
+describe('a full flyer whose date sits in a table', () => {
+  // The real one from a live trial (31 Dec 2026): with the date set large it no longer fitted, and the file was refused.
+  const full = flyer([
+    { type: 'text', text: 'Join us for a community open day. Tour plots, meet gardeners, sign up for your own plot.' },
+    dateTimePlace(),
+    { type: 'heading', text: "What's Happening" },
+    { type: 'bullets', items: ['Guided tours every 30 min', 'Seed swap: bring packets', 'Composting demo 10:00 AM', "Kids' planting corner", 'Morning tea provided'] },
+    { type: 'heading', text: 'Plot Sign-Up' },
+    { type: 'text', text: '2027 season plots available. Standard 3 m by 3 m, $40 a year (water and tools included).' },
+    { type: 'table', header: ['Plot type', 'Size', 'Fee', 'Available'], rows: [['Standard', '3 m × 3 m', '$40', '12'], ['Raised bed', '2 m × 1 m', '$30', '6'], ['Accessible', '1 m × 2 m', '$30', '4']] },
+    { type: 'text', text: 'Sign up: email garden@example.org or scan the code at the sign-up table. First come, first served.' },
+    { type: 'text', text: 'Garden Committee | garden@example.org | 0400 000 000' },
+  ]);
+
+  it('fits, keeps every line, and still has the date as the largest words after the title', () => {
+    const doc = forgiveDocument(full) as DocumentModel;
+    const page = doc.pages![0]!;
+    const fit = fitPoster(page, themeFor('field'), FLYER_PAPER);
+    expect(fit.fits).toBe(true);
+    const words = fit.boxes.filter((b) => b.text);
+    const date = words.find((b) => b.text === 'Saturday 14 February 2027')!;
+    const others = words.filter((b) => b.text !== page.title && b.text !== '9:00 AM' && b !== date);
+    expect(date.size).toBeGreaterThan(Math.max(...others.map((b) => b.size)));
+    expect(new Set(words.map((b) => b.block).filter((b) => b !== undefined)).size).toBe(page.blocks.length);
   });
 });

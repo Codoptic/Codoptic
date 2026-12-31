@@ -164,7 +164,7 @@ function stack(items: [Block, number][], x: number, y: number, w: number, bottom
       const rowH = block.rows.length <= 5 ? Math.min(1.0, Math.max(0.42, (bottom - cursor - gap) / n)) : 0.42;
       h = n * rowH;
     } else if (block.type === 'stat') h = textHeight(block.value, w, size) + textHeight(block.label, w, theme.scale.body) + 0.2;
-    else h = textHeight(text, w - (block.type === 'bullets' ? 0.35 : 0), size) + 0.1;
+    else h = textHeight(text, w - (block.type === 'bullets' ? Math.max(0.35, bulletIndent(size)) : 0), size) + 0.1;
     const role: Box['role'] = block.type === 'heading' ? 'title' : block.type === 'stat' ? 'stat' : block.type === 'quote' ? 'quote' : block.type === 'bullets' ? 'bullets' : (block.type as Box['role']);
     out.push({ role, block: index, x, y: cursor, w, h, size, text });
     cursor += h + gap;
@@ -380,7 +380,12 @@ export interface PosterOptions {
   columns?: 1 | 2;
   /** The title's size as a share of the largest size it may take. Tight variants use less. */
   title?: number;
+  /** For the fullest pages: the date line's size as a share of its usual one, still larger than everything but the title. Bullets are then the size of the text. */
+  lead?: number;
 }
+
+/** The space a bullet mark takes before its words, in inches. Lines after the first start there too, under the words. */
+export const bulletIndent = (sizePt: number): number => (sizePt * 1.1) / 72;
 
 /** Height in inches of a table at its wrapped rows: each row is as tall as its tallest cell in that cell's column, plus the cell margin. */
 export function tableHeight(block: Extract<Block, { type: 'table' }>, widthIn: number, sizePt: number): number {
@@ -445,7 +450,7 @@ export function posterBoxes(page: Page, theme: Theme, format: PosterFormat, opts
   for (const [block, index] of whenBlocks) {
     const text = block.type === 'text' ? block.text : '';
     // At least twice the body size, and 40% of the title, so it reads from across a room whatever the title's size.
-    let size = Math.round(Math.max(titleSize * 0.4, (theme.scale.body + 2) * scale * textK * 2));
+    let size = Math.round(Math.max(titleSize * 0.4, (theme.scale.body + 2) * scale * textK * 2) * (opts.lead ?? 1));
     while (size > 20 && textHeight(text, W, size) > h * 0.12) size -= 2;
     const bh = textHeight(text, W, size) + 0.2;
     boxes.push({ role: 'title', block: index, x: m, y, w: W, h: bh, size, text, tone: 'accent', bold: true });
@@ -461,10 +466,11 @@ export function posterBoxes(page: Page, theme: Theme, format: PosterFormat, opts
   const body = all.filter(([b]) => b.type !== 'image' && !isWhenText(b, when) && !(b.type === 'heading' && b.text.trim().toLowerCase() === (page.title ?? '').trim().toLowerCase()));
   const colW = columns === 2 ? (W - 0.4) / 2 : W;
   const sized = body.map(([block, index]) => {
-    const size = Math.round((block.type === 'bullets' ? theme.scale.body + 6 : theme.scale.body + 2) * scale * textK);
+    // Bullets are set a little larger than the text, except on the fullest pages (those that also use a smaller date line).
+    const size = Math.round((block.type === 'bullets' && opts.lead === undefined ? theme.scale.body + 6 : theme.scale.body + 2) * scale * textK);
     const text = block.type === 'bullets' ? block.items.join('\n') : block.type === 'text' || block.type === 'quote' ? block.text : block.type === 'heading' ? block.text : blockText(block);
     // A table is as tall as its wrapped rows, and a clear gap follows it, so the words after it never touch its last row.
-    const bh = block.type === 'table' ? tableHeight(block, colW, size) + 0.3 : textHeight(text, colW, size) + 0.2;
+    const bh = block.type === 'table' ? tableHeight(block, colW, size) + 0.3 : textHeight(text, colW - (block.type === 'bullets' ? bulletIndent(size) : 0), size) + 0.2;
     return { block, index, size, text, bh };
   });
   const place = (items: typeof sized, x: number, top: number, width = colW) => {
@@ -523,7 +529,7 @@ export function boxProblems(boxes: Box[], slideW = SLIDE_W, slideH = SLIDE_H): {
   boxes.forEach((b, i) => {
     if (b.x < 0 || b.y < 0 || b.x + b.w > slideW + 1e-6 || b.y + b.h > slideH + 1e-6) problems.push({ kind: 'outside', detail: `${b.role} box ${i}` });
     if (b.role === 'panel' || b.role === 'step') return;
-    let needed = textHeight(b.text, b.w, b.size) + 0.05;
+    let needed = textHeight(b.text, b.w - (b.role === 'bullets' ? bulletIndent(b.size) : 0), b.size) + 0.05;
     if (b.role === 'stat') {
       const [value = '', ...rest] = b.text.split('\n');
       needed = textHeight(value, b.w, b.size) + textHeight(rest.join('\n'), b.w, 16) + 0.05;

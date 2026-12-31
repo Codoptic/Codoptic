@@ -43,6 +43,8 @@ function variants(theme: Theme, scale: number): { name: string; opts: PosterOpti
   for (const text of steps.slice(1)) out.push({ name: `text ${text.toFixed(2)}`, opts: { gap: 0.6, text } });
   // Two columns, with the title smaller in each step: a tight page gives up title height before it gives up a line.
   for (const title of [1, 0.8, 0.65]) for (const text of steps) out.push({ name: title === 1 ? `two columns, text ${text.toFixed(2)}` : `two columns, title ${title}, text ${text.toFixed(2)}`, opts: { gap: 0.6, text, columns: 2, title } });
+  // Last, a smaller date line: about one and a half times the body, so still the largest words after the title.
+  for (const text of steps) out.push({ name: `two columns, title 0.65, date 0.75, text ${text.toFixed(2)}`, opts: { gap: 0.6, text, columns: 2, title: 0.65, lead: 0.75 } });
   return out;
 }
 
