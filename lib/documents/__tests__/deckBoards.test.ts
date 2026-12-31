@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isGenericTitle, splitPage } from '../codesignSlides';
+import { isGenericTitle, slidePlans, splitPage } from '../codesignSlides';
 import type { Page } from '../model';
 
 const items = (n: number) => Array.from({ length: n }, (_, i) => `Invented item ${i + 1} for the plan`);
@@ -37,19 +37,31 @@ describe('a deck page is split into boards that each take one layout', () => {
     expect(sizes.reduce((n, k) => n + k, 0)).toBe(8);
   });
 
-  it('gives a stat its first sentence and passes the rest on to the next board', () => {
-    const page: Page = { title: 'Demand', blocks: [{ type: 'stat', value: '40', label: 'Families on Waiting List' }, { type: 'text', text: 'All live within walking distance.' }, { type: 'bullets', items: items(3) }] };
-    const boards = splitPage(page, 1, 'Garden');
-    expect(boards[0]!.page.blocks.map((b) => b.type)).toEqual(['stat', 'text']);
-    expect(boards.at(-1)!.page.blocks.map((b) => b.type)).toEqual(['bullets']);
+  it('keeps one figure, its words and a short list on one board', () => {
+    const page: Page = { title: 'Demand', blocks: [{ type: 'heading', text: 'Community demand' }, { type: 'stat', value: '40', label: 'Families on Waiting List' }, { type: 'text', text: 'All live within walking distance.' }, { type: 'bullets', items: items(3) }] };
+    expect(splitPage(page, 1, 'Garden')).toHaveLength(1);
+    const plan = slidePlans(page, 1, 'Garden')[0]!;
+    expect(plan.layout).toBe('slide-words-list');
+    expect(plan.content).toMatchObject({ kicker: 'Community demand', figure: { value: '40', label: 'Families on Waiting List' }, lead: 'All live within walking distance.', items: items(3) });
   });
 
-  it('keeps a long sentence beside a stat off the figure board, so the figure takes only what its layout holds', () => {
-    const long = 'Strong local interest demonstrates clear community need for accessible green space and food-growing opportunities across the street.';
-    const page: Page = { title: 'Demand', blocks: [{ type: 'stat', value: '40', label: 'Families on Waiting List' }, { type: 'text', text: long }] };
-    const boards = splitPage(page, 1, 'Garden');
-    expect(boards[0]!.page.blocks.map((b) => b.type)).toEqual(['stat']);
-    expect(boards.at(-1)!.page.blocks).toEqual([{ type: 'text', text: long }]);
+  it('puts two to four figures and their words on one board, and a list after them', () => {
+    const figures = ['214', '38', '$6,480'].map((value) => ({ type: 'stat' as const, value, label: 'An invented label' }));
+    const boards = splitPage({ title: 'The year', blocks: [...figures, { type: 'text', text: 'A good year.' }, { type: 'bullets', items: items(3) }] }, 1, 'Club');
+    expect(boards.map((b) => b.page.blocks.map((x) => x.type))).toEqual([['text', 'stat', 'stat', 'stat'], ['bullets']]);
+    expect(slidePlans(boards[0]!.page, 1, 'Club')[0]).toMatchObject({ layout: 'slide-figures', content: { lead: 'A good year.', facts: [{ value: '214' }, { value: '38' }, { value: '$6,480' }] } });
+  });
+
+  it('gives words too long to stand beside a list a board of their own, and loses none', () => {
+    const long = 'Strong local interest demonstrates clear need. '.repeat(9).trim();
+    const boards = splitPage({ title: 'Demand', blocks: [{ type: 'stat', value: '40', label: 'Families' }, { type: 'text', text: long }, { type: 'bullets', items: items(3) }] }, 1, 'Garden');
+    expect(boards.map((b) => b.page.blocks.map((x) => x.type))).toEqual([['stat'], ['text'], ['bullets']]);
+  });
+
+  it('sets a sub-heading above the title, and a second one among the words', () => {
+    const page: Page = { title: 'Costs', blocks: [{ type: 'heading', text: 'Garden' }, { type: 'heading', text: 'What we need' }, { type: 'heading', text: 'And when' }, { type: 'text', text: 'By May.' }] };
+    const plan = slidePlans(page, 1, 'Garden').find((p) => p.layout === 'slide-colour-edge')!;
+    expect(plan.content).toMatchObject({ kicker: 'What we need', lead: 'And when\nBy May.' });
   });
 
   it('leaves a page of one kind of content whole', () => {

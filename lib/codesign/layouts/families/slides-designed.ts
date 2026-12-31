@@ -5,7 +5,7 @@
  * up when its words are missing, through group().
  */
 import { el, colour, group, px, stack, token, words as roleWords } from '../build';
-import type { ChartData, Layout } from '../types';
+import type { BuildCtx, ChartData, Layout } from '../types';
 import { icon, sparkline } from '../parts';
 import { fitSize } from '../parts-posters';
 import { bar, body, defineLayout, root } from './common';
@@ -33,6 +33,55 @@ function words(id: string, face: 'font-sans' | 'font-display', size: number, col
 /** The same element with its text colour set, for words that sit on a coloured half. */
 function inColour(e: DesignElement | undefined, colourValue: string): DesignElement | undefined {
   return e ? { ...e, style: { ...e.style, color: colourValue } } : undefined;
+}
+
+/** The gap under a title, between two columns, and between list rows; the padding of a row and of a figure's tile; a row's mark. */
+const TITLE_GAP = 36;
+const COLUMN_GAP = 56;
+const ROW_GAP = 12;
+const ROW_PAD = 24;
+const FACT_PAD = 32;
+const MARK = 12;
+/** The gap between a figure and the label beside it. */
+const LABEL_GAP = 24;
+/** The smallest type on a slide: 16 px of a 1280 px slide is 12 points in the PowerPoint file. */
+const MIN_PX = 16;
+
+/** The height left under the title (and the label above it) for the rest of a slide. */
+function roomUnderTitle(c: BuildCtx, w: number): number {
+  const titleH = displayHeight(String(c.content.title ?? ''), c.scale.title.size, w);
+  const kickerH = c.has('kicker') ? c.scale.label.size * 1.35 + 8 : 0;
+  return c.size.h - 2 * c.size.margin - titleH - kickerH - TITLE_GAP - SLACK;
+}
+
+/** The title with its label above it. */
+function titleBlock(c: BuildCtx): DesignElement | undefined {
+  return region('head', { display: 'flex', 'flex-direction': 'column', gap: px(8), 'flex-shrink': '0' }, [c.text('kicker', 'label', { colour: colour('accent') }), c.text('title', 'title')]);
+}
+
+/** The first of a run of smaller and smaller tries whose height fits; the smallest when none does. */
+function stepDown<T extends { height: number }>(make: (k: number) => T, room: number): T {
+  for (let k = 1; k > 0.3; k -= 0.04) {
+    const out = make(k);
+    if (out.height <= room) return out;
+  }
+  return make(0.3);
+}
+
+/** The height of a large figure as drawn: its line, and the padding a display face has above and below. */
+const FIGURE_LINE = 1.15 + DISPLAY_PAD;
+
+/** The height of words in the theme's body face, counted with that face's own width. */
+function wordsHeight(c: BuildCtx, text: string, size: number, w: number): number {
+  return text.split('\n').reduce((sum, part) => sum + linesOf(part, size, w, charEm(c.theme.fonts.body)), 0) * size * BODY_LINE;
+}
+
+/** A large figure in the accent colour with its label under it, or beside it, at the sizes given. */
+function figureBlock(c: BuildCtx, id: string, f: { value: string; label: string }, value: number, labelSize: number, beside = false): DesignElement | undefined {
+  return region(id, beside ? { display: 'flex', 'flex-direction': 'row', 'align-items': 'center', gap: px(LABEL_GAP) } : { display: 'flex', 'flex-direction': 'column', gap: px(8) }, [
+    roleWords(`${id}-value`, 'figure', f.value, c.theme, c.scale, 0, { colour: colour('accent'), extra: { 'font-size': px(Math.floor(value)), 'line-height': '1.15', 'white-space': 'nowrap', 'flex-shrink': '0' } }),
+    roleWords(`${id}-label`, 'body', f.label, c.theme, c.scale, 0, { colour: colour('muted'), extra: { 'font-size': px(labelSize) } }),
+  ]);
 }
 
 export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
@@ -384,6 +433,7 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
     purpose: 'An agenda as large numbered rows across the full width, alternate rows lightly tinted.',
     avoidWhen: 'There are more than six items, or the items need times and places in columns.',
     slots: [
+      { kind: 'text', name: 'kicker', required: false, hint: 'A label above the title, up to 40 characters.', max: 40 },
       { kind: 'text', name: 'title', required: true, hint: 'The agenda title, up to 40 characters.', max: 40 },
       { kind: 'list', name: 'items', required: true, hint: 'Three to six agenda items, up to 48 characters each.', max: 48, items: [3, 6] },
     ],
@@ -392,7 +442,8 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       const items = (c.content.items as string[] | undefined) ?? [];
       const n = Math.max(1, items.length);
       const titleH = displayHeight(String(c.content.title ?? ''), c.scale.title.size, c.size.w - 2 * c.size.margin);
-      const rowsH = c.size.h - 2 * c.size.margin - titleH - 36;
+      const kickerH = c.has('kicker') ? c.scale.label.size * 1.35 + 8 : 0;
+      const rowsH = c.size.h - 2 * c.size.margin - titleH - kickerH - 36;
       // A row has 8 px of padding above and below its words.
       const rowInner = rowsH / n - 16;
       const textW = c.size.w - 2 * c.size.margin - 80 - 88 - 40;
@@ -404,7 +455,7 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
         words(`row-${i}-no`, 'font-display', numberSize, 'accent', String(i + 1).padStart(2, '0'), { width: px(88), 'flex-shrink': '0' }),
         text,
       ]));
-      return root(c, [c.text('title', 'title'), region('rows', { display: 'flex', 'flex-direction': 'column', flex: '1 1 auto', 'min-height': '0' }, rows)], { gap: 36 });
+      return root(c, [titleBlock(c), region('rows', { display: 'flex', 'flex-direction': 'column', flex: '1 1 auto', 'min-height': '0' }, rows)], { gap: 36 });
     },
   }),
 
@@ -467,6 +518,104 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
         c.text('title', 'heading'),
         region('wall', { display: 'grid', 'grid-template-columns': `repeat(${columns}, minmax(0, 1fr))`, 'grid-auto-rows': 'minmax(0, 1fr)', gap: px(c.size.gutter), flex: '1 1 auto', 'min-height': '0' }, tiles),
       ], { gap: 40 });
+    },
+  }),
+
+  defineLayout({
+    id: 'slide-words-list', family: 'slide', sizes: [...sizes], defaultSize: 'slide', density: 'dense', ground: 'paper',
+    purpose: 'Words on the left, with one large figure when there is one, and a short list in rows on the right.',
+    avoidWhen: 'There is only a list (use slide-agenda-rows), or the items are steps in order.',
+    slots: [
+      { kind: 'text', name: 'kicker', required: false, hint: 'A label above the title, up to 40 characters.', max: 40 },
+      { kind: 'text', name: 'title', required: true, hint: 'The title, up to 40 characters.', max: 40 },
+      { kind: 'figure', name: 'figure', numeric: true, required: false, hint: 'One figure and its label, such as value "40" and label "families waiting".', max: 8, labelMax: 40 },
+      { kind: 'text', name: 'lead', required: true, hint: 'The words beside the list, up to 200 characters.', max: 200 },
+      { kind: 'list', name: 'items', required: true, hint: 'Two to six items, up to 60 characters each.', max: 60, items: [2, 6] },
+    ],
+    build(c) {
+      const W = c.size.w - 2 * c.size.margin;
+      const H = roomUnderTitle(c, W);
+      const leftW = Math.round((W - COLUMN_GAP) * 0.46);
+      const rightW = W - COLUMN_GAP - leftW;
+      const figure = c.has('figure') ? (c.content.figure as { value: string; label: string }) : undefined;
+      const lead = String(c.content.lead ?? '');
+      // The left column steps down as one until its figure, label and words fit the height the title leaves.
+      const left = stepDown((k) => {
+        // The label stands beside the figure, so the figure takes at most half the column.
+        const value = figure ? Math.min(144 * k, (leftW * 0.5) / (figure.value.length * 0.62)) : 0;
+        const size = Math.max(MIN_PX, 34 * k);
+        const labelSize = Math.max(20, 28 * k);
+        const labelW = figure ? leftW - LABEL_GAP - value * figure.value.length * 0.62 : leftW;
+        const height = (figure ? Math.max(value * FIGURE_LINE, wordsHeight(c, figure.label, labelSize, labelW)) + 28 : 0) + wordsHeight(c, lead, size, leftW);
+        return { value, size, labelSize, height };
+      }, H);
+      const items = (c.content.items as string[] | undefined) ?? [];
+      const n = Math.max(1, items.length);
+      const textW = rightW - 2 * ROW_PAD - MARK - 20;
+      const right = stepDown((k) => {
+        const size = Math.max(MIN_PX, 30 * k);
+        // Every row is as tall as the tallest, so that one is what has to fit.
+        return { size, height: n * (Math.max(...items.map((t) => wordsHeight(c, t, size, textW)), 0) + 20) + (n - 1) * ROW_GAP };
+      }, H);
+      const rows = c.list('items', 'body', { colour: colour('ink'), extra: { 'font-size': px(right.size), flex: '1 1 0', 'min-width': '0' } }).map((text, i) => el(`row-${i}`, 'div', {
+        display: 'flex', 'flex-direction': 'row', 'align-items': 'center', gap: px(20), padding: `${px(10)} ${px(ROW_PAD)}`, 'box-sizing': 'border-box',
+        flex: '1 1 0', 'min-height': '0', background: colour('surface'), 'border-radius': px(c.theme.radius.md),
+      }, [bar(`row-${i}-mark`, px(MARK), MARK), text]));
+      return root(c, [
+        titleBlock(c),
+        region('columns', { display: 'flex', 'flex-direction': 'row', gap: px(COLUMN_GAP), flex: '1 1 auto', 'min-height': '0' }, [
+          region('words', { flex: `0 0 ${px(leftW)}`, display: 'flex', 'flex-direction': 'column', 'justify-content': 'center', gap: px(28), 'min-width': '0' }, [
+            figure ? figureBlock(c, 'figure', figure, left.value, left.labelSize, true) : undefined,
+            c.text('lead', 'lead', { colour: colour('ink'), extra: { 'font-size': px(left.size) } }),
+          ]),
+          region('rows', { flex: '1 1 0', display: 'flex', 'flex-direction': 'column', gap: px(ROW_GAP), 'min-width': '0' }, rows),
+        ]),
+      ], { gap: TITLE_GAP });
+    },
+  }),
+
+  defineLayout({
+    id: 'slide-figures', family: 'slide', sizes: [...sizes], defaultSize: 'slide', density: 'open', ground: 'paper',
+    purpose: 'One to four large figures in a row under the title, with a sentence on what they mean.',
+    avoidWhen: 'There are more than four figures (use slide-wall-facts), or the figures are a trend (use a chart).',
+    slots: [
+      { kind: 'text', name: 'kicker', required: false, hint: 'A label above the title, up to 40 characters.', max: 40 },
+      { kind: 'text', name: 'title', required: true, hint: 'What the figures add up to, up to 40 characters.', max: 40 },
+      { kind: 'figure', name: 'facts', numeric: true, required: true, hint: 'One to four figures: value up to 8 characters, label up to 40.', max: 8, labelMax: 40, items: [1, 4] },
+      { kind: 'text', name: 'lead', required: false, hint: 'What the figures mean, up to 200 characters.', max: 200 },
+    ],
+    build(c) {
+      const facts = (c.content.facts as Array<{ value: string; label: string }> | undefined) ?? [];
+      const n = Math.max(1, facts.length);
+      const W = c.size.w - 2 * c.size.margin;
+      const H = roomUnderTitle(c, W);
+      const lead = c.has('lead') ? String(c.content.lead) : '';
+      // One figure stands beside its words; two to four share a row above them.
+      const beside = n === 1 && lead !== '';
+      const tileW = (beside ? (W - COLUMN_GAP) * 0.46 : (W - c.size.gutter * (n - 1)) / n) - 2 * FACT_PAD;
+      const leadW = beside ? (W - COLUMN_GAP) * 0.54 : W;
+      const fit = stepDown((k) => {
+        const size = Math.max(MIN_PX, (beside ? 34 : 30) * k);
+        const labelSize = Math.max(MIN_PX, 26 * k);
+        const value = Math.min(168 * k, ...facts.map((f) => tileW / (f.value.length * 0.62)));
+        const tile = value * FIGURE_LINE + 8 + Math.max(...facts.map((f) => wordsHeight(c, f.label, labelSize, tileW)), 0) + 2 * FACT_PAD;
+        const words_ = lead ? wordsHeight(c, lead, size, leadW) : 0;
+        return { size, labelSize, value, height: beside ? Math.max(tile, words_) : tile + (lead ? 32 + words_ : 0) };
+      }, H);
+      const tiles = facts.map((f, i) => region(`fact-${i}`, {
+        flex: '1 1 0', 'min-width': '0', background: colour('surface'), 'border-radius': px(c.theme.radius.lg), padding: px(FACT_PAD), 'box-sizing': 'border-box',
+        display: 'flex', 'flex-direction': 'column', 'justify-content': 'center',
+      }, [figureBlock(c, `facts-${i}`, f, fit.value, fit.labelSize)]));
+      const wordsEl = c.text('lead', 'lead', { colour: colour('ink'), extra: { 'font-size': px(fit.size) } });
+      const row = region('facts-row', { display: 'flex', 'flex-direction': 'row', gap: px(c.size.gutter), flex: beside ? `0 0 ${px(Math.round((W - COLUMN_GAP) * 0.46))}` : '1 1 auto', 'min-height': '0' }, tiles);
+      return root(c, [
+        titleBlock(c),
+        beside
+          ? region('columns', { display: 'flex', 'flex-direction': 'row', gap: px(COLUMN_GAP), flex: '1 1 auto', 'min-height': '0' }, [
+            row, region('words', { flex: '1 1 0', display: 'flex', 'flex-direction': 'column', 'justify-content': 'center', 'min-width': '0' }, [wordsEl]),
+          ])
+          : region('stack', { display: 'flex', 'flex-direction': 'column', gap: px(32), flex: '1 1 auto', 'min-height': '0' }, [row, wordsEl]),
+      ], { gap: TITLE_GAP });
     },
   }),
 ];

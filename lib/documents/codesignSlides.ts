@@ -42,7 +42,21 @@ export interface CodesignSlides { ok: true; bytes: Buffer; notes: string[] }
 const MOOD: Record<string, Mood> = { editorial: 'serious', night: 'bold', signal: 'bold', field: 'calm', plain: 'calm' };
 const DARK = new Set(['night']);
 
-const texts = (blocks: Block[]): string[] => blocks.flatMap((b) => (b.type === 'text' ? [b.text] : []));
+const plain = (text: string): string => text.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** The longest sub-heading set as the label above a slide's title. A longer one is a line of the slide's words. */
+const LABEL_MAX = 40;
+/** A slide's first sub-heading, which goes above its title, unless it only repeats the title or the name of the deck. */
+function labelOf(page: Page, deckTitle: string): string {
+  const says = page.blocks.flatMap((b) => (b.type === 'heading' && b.text.trim() && ![plain(page.title ?? ''), plain(deckTitle)].includes(plain(b.text)) ? [b.text.trim()] : []));
+  return says[0] && says[0].length <= LABEL_MAX ? says[0] : '';
+}
+/** The lines of words of a slide, in order: its text, and every sub-heading that is not its label or a repeat of its title. */
+function linesOfWords(page: Page, deckTitle: string): string[] {
+  const label = labelOf(page, deckTitle);
+  const skip = [plain(page.title ?? ''), plain(deckTitle), plain(label)];
+  return page.blocks.flatMap((b) => (b.type === 'text' ? [b.text] : b.type === 'heading' && b.text.trim() && !skip.includes(plain(b.text)) ? [b.text.trim()] : []));
+}
 const first = <T extends Block['type']>(blocks: Block[], type: T) => blocks.find((b): b is Extract<Block, { type: T }> => b.type === type);
 /** Every line of words a page gives, so none can be lost without a word in the reply. */
 function givenLines(page: Page): string[] {
@@ -55,6 +69,7 @@ function givenLines(page: Page): string[] {
       const quoted = splitQuote(b.text);
       return quoted ? [quoted.quote, quoted.by] : [b.text];
     }
+    if (b.type === 'heading') return [b.text];
     if (b.type === 'bullets') return b.items;
     if (b.type === 'quote') return [b.text, b.by ?? ''];
     if (b.type === 'stat') return [b.value, b.label];
@@ -171,7 +186,8 @@ export function slidePlans(page: Page, index: number, deckTitle: string, picture
   const cut = title === fullTitle ? '' : index === 0 ? fullTitle.slice(title.length).trim() : fullTitle;
   // A quote's words and a stat's figure are kept as words too, so a generic layout carries them when the quote or figure layout cannot take the title.
   const quoteWords = blocks.flatMap((b) => (b.type === 'quote' ? [b.text, b.by ?? ''] : []));
-  const words = [...(cut ? [cut] : []), ...texts(blocks), ...(list?.items ?? []), ...quoteWords];
+  const said = [...(cut ? [cut] : []), ...linesOfWords(page, deckTitle)];
+  const words = [...said, ...(list?.items ?? []), ...quoteWords];
   // A chart layout takes three to eight points. A chart with fewer keeps its figures as words, and the reply says so.
   const stat = first(blocks, 'stat');
   // A stat is kept as words too, so a generic layout still shows its figure when no figure layout takes its label.
@@ -190,6 +206,10 @@ export function slidePlans(page: Page, index: number, deckTitle: string, picture
   if (index === 0) plans.push({ layout: 'slide-cover-centre', content: { title: page.title || deckTitle, subtitle: words[0] ?? '', meta: words[1] ?? '' } });
   if (table) plans.push({ layout: 'slide-table', content: { title, table: { columns: table.header, rows: table.rows.map((r) => r.map(String)) }, source: words.at(-1) ?? '' } });
   if (chart && chart.series[0] && chart.categories.length >= 3) plans.push({ layout: 'slide-chart-hero', content: { title, chart: { kind: chart.kind === 'line' ? 'line' : chart.kind === 'pie' ? 'donut' : 'bars', labels: chart.categories, values: chart.series[0].values, unit }, takeaway: words[0] ?? chartSentence(chart, unit), source: '' } });
+  const figures = blocks.flatMap((b) => (b.type === 'stat' ? [{ value: b.value, label: b.label }] : []));
+  // Words beside a list, with the figure large over the words: one full slide, where two would each be half empty.
+  if (list && said.length > 0 && figures.length <= 1) plans.push({ layout: 'slide-words-list', content: { title, ...(figures[0] ? { figure: figures[0] } : {}), lead: said.join('\n'), items: list.items } });
+  if (!list && figures.length > 0) plans.push({ layout: 'slide-figures', content: { title, facts: figures, lead: said.join('\n') } });
   if (stat) plans.push({ layout: 'slide-dark-metric', content: { figure: { value: stat.value, label: stat.label }, takeaway: words[0] ?? '' } });
   if (quoted) plans.push({ layout: 'slide-quote-initials', content: { kicker: page.title ? title : '', quote: quoted.text, initials: initials(quoted.by.split(',')[0]!), name: quoted.by, role: '' } });
   // The rows layout takes a title of up to 40 characters; a longer one leaves the list to the words of a statement.
@@ -206,7 +226,10 @@ export function slidePlans(page: Page, index: number, deckTitle: string, picture
   // A page with only a title opens a part of the deck.
   plans.push({ layout: 'slide-colour-edge', content: { title, lead, meta: nameAdds ? deckTitle : '' } });
   if (title.length <= 40) plans.push({ layout: 'slide-section', content: { title, lead } });
-  return plans;
+  const label = labelOf(page, deckTitle);
+  if (!label) return plans;
+  // The sub-heading goes above the title in every layout that has a place for it.
+  return plans.map((plan) => (findLayout(plan.layout)?.slots.some((slot) => slot.name === 'kicker') && !plan.content.kicker ? { ...plan, content: { ...plan.content, kicker: label } } : plan));
 }
 
 interface Part { page: Page; i: number; continued: boolean }
@@ -232,31 +255,34 @@ export const isGenericTitle = (title: string | undefined): boolean => GENERIC_TI
 /** Most bullets on one list board: a list of more is cut into boards of this many, so each keeps its own rows. */
 export const LIST_ROWS_PER_BOARD = 6;
 
+/** What the slide with words beside a list takes: characters of words, and of each item, at its smallest type. */
+const WORDS_BESIDE_LIST = 280;
+const ITEM_BESIDE_WORDS = 85;
+/** Most figures on one slide of figures. */
+const FIGURES_PER_BOARD = 4;
+
 /**
- * A page with more than one kind of content, split into boards that each take one layout. A stat keeps its first sentence and
- * the rest goes on to the next board; a list gets its own board of rows, and words keep a board of their own. Tables, charts,
- * quotes and pictures are not split here (the other rules keep them whole).
+ * A page of words, figures and a list, split into as few boards as hold it. Words, one figure and up to six short items share
+ * one board; so do up to four figures and their words. What is longer is split: figures and words first, then the list in
+ * boards of its own rows. Tables, charts, quotes and pictures are not split here (the other rules keep them whole).
  */
 function mixedBoards(page: Page): Page[] {
   const blocks = page.blocks;
   if (blocks.some((b) => b.type === 'table' || b.type === 'chart' || b.type === 'quote' || b.type === 'image')) return [page];
-  const stat = first(blocks, 'stat');
-  const bullets = first(blocks, 'bullets');
-  const words = blocks.filter((b) => b.type === 'text');
-  if (stat && blocks.length > 1) {
-    // The figure's layout takes a sentence of up to 120 characters beside the figure; a longer one goes to the next board.
-    const takeaway: Block[] = words.slice(0, 1).filter((b) => b.type === 'text' && b.text.length <= 120);
-    const head: Block[] = [stat, ...takeaway];
-    const rest = blocks.filter((b) => !head.includes(b));
-    return [{ title: page.title, blocks: head }, ...mixedBoards({ title: page.title, blocks: rest })];
-  }
-  // A list of six or fewer rows stays on the board of its words: the statement layout sets both on one slide.
-  if (bullets && words.length > 0 && bullets.items.length > LIST_ROWS_PER_BOARD) {
-    const others = blocks.filter((b) => b.type !== 'bullets');
-    const boards = chunkRows(bullets.items, LIST_ROWS_PER_BOARD).map((items) => ({ title: page.title, blocks: [{ type: 'bullets' as const, items }] }));
-    return [{ title: page.title, blocks: others }, ...boards];
-  }
-  return [page];
+  const board = (own: Block[]): Page => ({ title: page.title, blocks: own });
+  const figures = blocks.filter((b) => b.type === 'stat');
+  const words = blocks.filter((b) => b.type === 'text' || b.type === 'heading');
+  const items = blocks.flatMap((b) => (b.type === 'bullets' ? b.items : []));
+  const length = words.reduce((sum, b) => sum + (b.type === 'text' ? b.text.length : 0), 0);
+  const besideList = length > 0 && length <= WORDS_BESIDE_LIST && items.length >= 2 && items.length <= LIST_ROWS_PER_BOARD && items.every((t) => t.length <= ITEM_BESIDE_WORDS);
+  if (items.length > 0 && figures.length <= 1 && besideList) return [page];
+  if (items.length > 0 && figures.length === 0 && length === 0 && items.length <= LIST_ROWS_PER_BOARD) return [page];
+  const lists = items.length ? chunkRows(items, LIST_ROWS_PER_BOARD).map((own) => board([{ type: 'bullets', items: own }])) : [];
+  if (figures.length === 0) return words.length ? [length === 0 && lists.length ? board([...words, ...lists.shift()!.blocks]) : board(words), ...lists] : lists.length ? lists : [page];
+  // The figures' words stand under them when they are short enough to; longer words take a board of their own.
+  const rows = chunkRows(figures, FIGURES_PER_BOARD);
+  const together = length <= WORDS_BESIDE_LIST;
+  return [...rows.map((own, k) => board(k === 0 && together ? [...words, ...own] : own)), ...(together ? [] : [board(words)]), ...lists];
 }
 
 /**
@@ -407,7 +433,8 @@ export function foldNotePages(pages: Page[]): Page[] {
 
 /** The candidates with any layout the slide before already uses moved to the back, so neighbouring slides differ when another layout fits. */
 export function avoidRepeat<T extends { layout: string }>(plans: T[], previous: string | undefined): T[] {
-  if (!previous) return plans;
+  // These two are chosen by what the page holds. The next best would run the list or the figures into the words.
+  if (!previous || previous === 'slide-words-list' || previous === 'slide-figures') return plans;
   return [...plans.filter((p) => p.layout !== previous), ...plans.filter((p) => p.layout === previous)];
 }
 
