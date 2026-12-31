@@ -42,7 +42,9 @@ import { jumpTarget, KIND_NAME, newBoardFrom, nextBoardPlace, wrapRows } from '.
 import { boardView, LABEL_ROOM, openingView, sheetView } from '../canvas/openingView';
 import { boardNameRect } from './boardNames';
 import { loadView, saveView } from './savedView';
-import { INSERT_LABEL, INSERT_SIZE, insertPoint, newElement } from './insertElement';
+import { INSERT_LABEL, newElement } from './insertElement';
+import { boardInView, insertSizeFor, placeAt, visibleSpot } from './insertScale';
+import { wordsToKeep, type PendingText } from './pendingText';
 import { alignOps, distributeOps, duplicateBoard, nudgeOps, type AlignMode } from '../canvas/arrange';
 import { alignElementOps, distributeElementOps, duplicateElementOps, groupOps, lockOps, orderOps, ungroupOps, type ArrangeItem } from '../canvas/elementArrange';
 import type { Rect } from '../canvas/resize';
@@ -130,6 +132,8 @@ export function CodesignEditor({ id }: { id: string }) {
   }, [designId]);
   const [boxes, setBoxes] = useState<Boxes>({});
   const [editing, setEditing] = useState<{ board: string; id: string; caret?: number } | null>(null);
+  // A text box open for its first words; it becomes an element only when it has words.
+  const [pendingText, setPendingText] = useState<PendingText | null>(null);
   /** The board whose name is being typed in the bar, if any. */
   const [renaming, setRenaming] = useState<string | null>(null);
   useEffect(() => {
@@ -344,20 +348,58 @@ export function CodesignEditor({ id }: { id: string }) {
     if (fitted) saveView(id, view);
   }, [fitted, id, view]);
 
-  // A new element lands where the person is looking: centred on the middle of the view, on the board there, and selected.
+  /** The part of the board area that is in view, in board coordinates (the page's coordinates, as boards are placed). */
+  const viewRect = () => {
+    const a = screenToWorld(view, { x: 0, y: 0 });
+    const b = screenToWorld(view, { x: size.w, y: size.h });
+    return { x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y };
+  };
+
+  /**
+   * A text box opens for its first words on a board: at `at` (a click, board pixels) or in the part of the board in view. Nothing
+   * is added to the design until the box has words, so an empty one leaves no step behind.
+   */
+  const startText = (boardId: string, at?: { x: number; y: number }) => {
+    if (!design) return;
+    const board = design.boards.find((b) => b.id === boardId);
+    if (!board) return;
+    const box = insertSizeFor('text', board);
+    const spot = at ? placeAt(board, at, box) : visibleSpot(board, viewRect(), box);
+    const id = newRequestId().slice(0, 12);
+    setPendingText({ board: board.id, id, at: spot, size: box, el: newElement('text', id, spot, board) });
+    setSelected([]);
+    setElSel(null);
+  };
+
+  /** Ends the text box: its words become an element in one change, or nothing is added when there are no words. */
+  const finishText = (typed: string | null) => {
+    const pending = pendingText;
+    setPendingText(null);
+    const words = wordsToKeep(typed);
+    const board = pending && design ? design.boards.find((b) => b.id === pending.board) : undefined;
+    if (!pending || !words || !board) return;
+    act([{ op: 'insert', board: board.id, at: { parent: board.root.id, index: board.root.children.length }, element: { ...pending.el, children: [{ text: words }] } }], 'Added text');
+    setSelected([]);
+    setElSel({ board: board.id, ids: [pending.id] });
+  };
+
+  // A new element lands where the person is looking: in the part of the board in view, sized to that board, and selected.
   const insertKind = (kind: InsertKind) => {
     if (!design || !page) return;
-    const mid = screenToWorld(view, { x: size.w / 2, y: size.h / 2 });
     const onPage = design.boards.filter((b) => b.page === page);
-    const board = onPage.find((b) => mid.x >= b.x && mid.x <= b.x + b.w && mid.y >= b.y && mid.y <= b.y + b.h) ?? onPage[0];
+    const rect = viewRect();
+    const board = boardInView(onPage, rect) ?? onPage[0];
     if (!board) return;
-    const at = insertPoint(board, { x: mid.x - board.x, y: mid.y - board.y }, INSERT_SIZE[kind]);
+    if (kind === 'text') {
+      startText(board.id);
+      return;
+    }
+    const box = insertSizeFor(kind, board);
+    const at = visibleSpot(board, rect, box);
     const id = newRequestId().slice(0, 12);
-    act([{ op: 'insert', board: board.id, at: { parent: board.root.id, index: board.root.children.length }, element: newElement(kind, id, at) }], `Added ${INSERT_LABEL[kind].toLowerCase()}`);
+    act([{ op: 'insert', board: board.id, at: { parent: board.root.id, index: board.root.children.length }, element: newElement(kind, id, at, board) }], `Added ${INSERT_LABEL[kind].toLowerCase()}`);
     setSelected([]);
     setElSel({ board: board.id, ids: [id] });
-    // A text element opens for typing at once, so the person can write straight away.
-    if (kind === 'text') setEditing({ board: board.id, id });
   };
 
   // Pictures from a file, the clipboard or a drop; the hook places them and says what it did.
@@ -692,28 +734,6 @@ export function CodesignEditor({ id }: { id: string }) {
       </div>
       {design ? <ExportMenu designId={design.id} boards={readingOrder(design.boards, design.pages).map((b) => ({ id: b.id, name: b.name, w: b.w, h: b.h }))} open={exporting} onOpenChange={setExporting} /> : null}
       {design && handing ? <HandToCode designId={design.id} title={design.title} onClose={() => setHanding(false)} /> : null}
-      {chosen.length > 0 ? (
-        <div role="toolbar" aria-label="Selection" className="flex flex-wrap items-center gap-1 border-b border-ink-800 bg-ink-900 px-3 py-1">
-          <span className="mr-2 text-xs text-ink-300">{chosen.length === 1 ? chosen[0]!.name : `${chosen.length} boards`}</span>
-          {chosen.length > 1 ? (
-            <>
-              <IconButton label="Align left edges" icon={AlignStartVertical} onClick={() => alignSelected('left')} />
-              <IconButton label="Align centres across" icon={AlignCenterVertical} onClick={() => alignSelected('centre-x')} />
-              <IconButton label="Align right edges" icon={AlignEndVertical} onClick={() => alignSelected('right')} />
-              <IconButton label="Align tops" icon={AlignStartHorizontal} onClick={() => alignSelected('top')} />
-              <IconButton label="Align middles" icon={AlignCenterHorizontal} onClick={() => alignSelected('centre-y')} />
-              <IconButton label="Align bottoms" icon={AlignEndHorizontal} onClick={() => alignSelected('bottom')} />
-              <IconButton label="Space evenly across" icon={AlignHorizontalDistributeCenter} onClick={() => distributeSelected('x')} />
-              <IconButton label="Space evenly down" icon={AlignVerticalDistributeCenter} onClick={() => distributeSelected('y')} />
-            </>
-          ) : null}
-          <IconButton label="Duplicate" shortcut="⌘D" icon={Copy} onClick={duplicateSelected} />
-          <IconButton label="Copy" shortcut="⌘C" icon={Copy} onClick={copySelected} />
-          <IconButton label="Paste" shortcut="⌘V" icon={ClipboardPaste} onClick={pasteBoards} />
-          <IconButton label={chosen.some((b) => !b.locked) ? 'Lock' : 'Unlock'} icon={chosen.some((b) => !b.locked) ? Lock : Unlock} onClick={toggleLock} />
-          <IconButton label="Delete" shortcut="Delete" icon={Trash2} onClick={deleteSelected} />
-        </div>
-      ) : null}
       {notice ? (
         <div role="alert" className="flex items-center justify-between gap-3 border-b border-ink-800 bg-ink-900 px-3 py-2 text-sm text-ink-100">
           <span>{notice}</span>
@@ -728,7 +748,29 @@ export function CodesignEditor({ id }: { id: string }) {
         </div>
       ) : null}
       <div className="relative flex min-h-0 flex-1" {...inserts.dropProps}>
-        <div className={panel && !sheetOpen ? 'hidden min-h-0 flex-1 md:flex' : sheetOpen ? 'flex min-h-0 flex-1 max-md:h-[40%] max-md:w-full max-md:flex-none' : 'flex min-h-0 flex-1'}>
+        <div className={panel && !sheetOpen ? 'relative hidden min-h-0 flex-1 md:flex' : sheetOpen ? 'relative flex min-h-0 flex-1 max-md:h-[40%] max-md:w-full max-md:flex-none' : 'relative flex min-h-0 flex-1'}>
+          {chosen.length > 0 ? (
+            <div role="toolbar" aria-label="Selection" className="absolute inset-x-0 top-0 z-30 flex flex-wrap items-center gap-1 border-b border-ink-800 bg-ink-900/95 px-3 py-1">
+              <span className="mr-2 text-xs text-ink-300">{chosen.length === 1 ? chosen[0]!.name : `${chosen.length} boards`}</span>
+              {chosen.length > 1 ? (
+                <>
+                  <IconButton label="Align left edges" icon={AlignStartVertical} onClick={() => alignSelected('left')} />
+                  <IconButton label="Align centres across" icon={AlignCenterVertical} onClick={() => alignSelected('centre-x')} />
+                  <IconButton label="Align right edges" icon={AlignEndVertical} onClick={() => alignSelected('right')} />
+                  <IconButton label="Align tops" icon={AlignStartHorizontal} onClick={() => alignSelected('top')} />
+                  <IconButton label="Align middles" icon={AlignCenterHorizontal} onClick={() => alignSelected('centre-y')} />
+                  <IconButton label="Align bottoms" icon={AlignEndHorizontal} onClick={() => alignSelected('bottom')} />
+                  <IconButton label="Space evenly across" icon={AlignHorizontalDistributeCenter} onClick={() => distributeSelected('x')} />
+                  <IconButton label="Space evenly down" icon={AlignVerticalDistributeCenter} onClick={() => distributeSelected('y')} />
+                </>
+              ) : null}
+              <IconButton label="Duplicate" shortcut="⌘D" icon={Copy} onClick={duplicateSelected} />
+              <IconButton label="Copy" shortcut="⌘C" icon={Copy} onClick={copySelected} />
+              <IconButton label="Paste" shortcut="⌘V" icon={ClipboardPaste} onClick={pasteBoards} />
+              <IconButton label={chosen.some((b) => !b.locked) ? 'Lock' : 'Unlock'} icon={chosen.some((b) => !b.locked) ? Lock : Unlock} onClick={toggleLock} />
+              <IconButton label="Delete" shortcut="Delete" icon={Trash2} onClick={deleteSelected} />
+            </div>
+          ) : null}
         <Canvas
           design={design}
           pageId={page}
@@ -746,6 +788,9 @@ export function CodesignEditor({ id }: { id: string }) {
           editing={editing}
           onEditing={setEditing}
           onBusy={holdOther}
+          pendingText={pendingText}
+          onPendingText={finishText}
+          onTextAt={(boardId, at) => startText(boardId, at)}
         />
         </div>
         {panel ? (

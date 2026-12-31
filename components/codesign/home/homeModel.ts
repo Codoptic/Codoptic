@@ -91,16 +91,18 @@ export interface BlankSize {
   label: string;
   w: number;
   h: number;
+  /** The kind of board it makes, so text and icons are sized for it (a slide is read from afar, a page at body size). */
+  kind: BoardKind;
 }
 
 export const BLANK_SIZES: BlankSize[] = [
-  { id: 'desktop', label: 'Desktop', w: 1440, h: 900 },
-  { id: 'tablet', label: 'Tablet', w: 768, h: 1024 },
-  { id: 'phone', label: 'Phone', w: 390, h: 844 },
-  { id: 'slide', label: 'Slide 16:9', w: 1920, h: 1080 },
-  { id: 'a4', label: 'A4 page', w: 794, h: 1123 },
-  { id: 'square', label: 'Square post', w: 1080, h: 1080 },
-  { id: 'story', label: 'Story', w: 1080, h: 1920 },
+  { id: 'desktop', label: 'Desktop', w: 1440, h: 900, kind: 'screen' },
+  { id: 'tablet', label: 'Tablet', w: 768, h: 1024, kind: 'screen' },
+  { id: 'phone', label: 'Phone', w: 390, h: 844, kind: 'screen' },
+  { id: 'slide', label: 'Slide 16:9', w: 1920, h: 1080, kind: 'slide' },
+  { id: 'a4', label: 'A4 page', w: 794, h: 1123, kind: 'document' },
+  { id: 'square', label: 'Square post', w: 1080, h: 1080, kind: 'social' },
+  { id: 'story', label: 'Story', w: 1080, h: 1920, kind: 'social' },
 ];
 
 /** A title from the first words of the box, with no more than eight words and no stray punctuation at the end. */

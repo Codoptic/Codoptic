@@ -68,7 +68,7 @@ export async function createFromBox(input: { prompt: string; kind: string; files
 export async function createBlank(sizeId: string): Promise<Outcome<{ id: string }>> {
   const size: BlankSize = BLANK_SIZES.find((s) => s.id === sizeId) ?? BLANK_SIZES[0]!;
   // The board comes with the design, so the first version holds it and there is no change for Take back to undo.
-  const made = await call<{ design: Design }>('', { method: 'POST', body: JSON.stringify({ kind: 'empty', title: 'Untitled design', size: { label: size.label, w: size.w, h: size.h } }) });
+  const made = await call<{ design: Design }>('', { method: 'POST', body: JSON.stringify({ kind: 'empty', title: 'Untitled design', size: { label: size.label, w: size.w, h: size.h, kind: size.kind } }) });
   if (made.status !== 201 || !made.body.design) return failure(made.body.error, 'The blank design could not be made. Try again.');
   return { ok: true, id: made.body.design.id };
 }

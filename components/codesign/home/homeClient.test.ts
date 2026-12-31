@@ -55,7 +55,7 @@ describe('the other home actions', () => {
     }));
     expect(await createBlank('phone')).toEqual({ ok: true, id: 'blank1' });
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.body).toMatchObject({ kind: 'empty', size: { label: 'Phone', w: 390, h: 844 } });
+    expect(calls[0]!.body).toMatchObject({ kind: 'empty', size: { label: 'Phone', w: 390, h: 844, kind: 'screen' } });
   });
 
   it('refuses a blank title and says so', async () => {

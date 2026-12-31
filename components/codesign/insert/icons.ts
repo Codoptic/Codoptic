@@ -17,8 +17,8 @@ export function filterIcons(words: string): string[] {
 }
 
 /** An icon of 64 by 64 in the accent colour, placed absolutely at `at`. */
-export function iconElement(id: string, name: string, at: { x: number; y: number }): DesignElement {
-  const el = icon(id, name, { size: 64, colourName: 'accent' });
+export function iconElement(id: string, name: string, at: { x: number; y: number }, size = 64): DesignElement {
+  const el = icon(id, name, { size, colourName: 'accent' });
   return {
     ...el,
     style: { ...el.style, position: 'absolute', left: `${Math.round(at.x)}px`, top: `${Math.round(at.y)}px` },

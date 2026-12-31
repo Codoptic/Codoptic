@@ -5,7 +5,7 @@
 import type { Board, BoardKind, Design, DesignElement } from './types';
 
 /** A blank board of a size, for a design that starts empty. Its root is the paper and ink of the house look, with room to write. */
-export function blankBoard(size: { label: string; w: number; h: number }, page: string): Board {
+export function blankBoard(size: { label: string; w: number; h: number; kind?: BoardKind }, page: string): Board {
   const root: DesignElement = {
     id: 'root',
     tag: 'div',
@@ -22,7 +22,7 @@ export function blankBoard(size: { label: string; w: number; h: number }, page: 
     },
     children: [],
   };
-  return { id: 'board-1', name: `${size.label} 1`, page, kind: 'free', x: 0, y: 0, w: size.w, h: size.h, root };
+  return { id: 'board-1', name: `${size.label} 1`, page, kind: size.kind ?? 'free', x: 0, y: 0, w: size.w, h: size.h, root };
 }
 
 
