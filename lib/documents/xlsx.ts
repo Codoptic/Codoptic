@@ -4,6 +4,7 @@
  * formula error shows there; the engine's own check only looks at formula syntax.
  */
 import ExcelJS from 'exceljs';
+import { columnLetter } from './columnLetter';
 import type { DocumentModel, Sheet } from './model';
 import { themeFor, type Theme } from './themes';
 import { addSheetCharts } from './xlsxChart';
@@ -13,18 +14,6 @@ const hex = (c: string): string => c.replace('#', '');
 const SHADED_NOTE = 'Shaded cells are for you to fill in.';
 // A negative money amount (an overspend) shows a minus sign and turns red, so it is not told by colour alone.
 const FORMATS: Record<string, string> = { currency: '"$"#,##0.00;[Red]-"$"#,##0.00', number: '#,##0.##', percent: '0.0%', text: '@' };
-
-/** Column letters for a 1-based index: 1 is A, 27 is AA. */
-export function columnLetter(n: number): string {
-  let s = '';
-  let v = n;
-  while (v > 0) {
-    const m = (v - 1) % 26;
-    s = String.fromCharCode(65 + m) + s;
-    v = Math.floor((v - 1) / 26);
-  }
-  return s;
-}
 
 /**
  * Moves the rows of a formula down by the title rows of the sheet each reference points at. The model counts rows from

@@ -4,7 +4,7 @@ import { Check, LoaderCircle, Square, TriangleAlert } from 'lucide-react';
 import { Words } from '@/components/phone/parts';
 import { Face, type FaceLook, type FaceState } from './Face';
 import { toolWords, VIA_WORDS } from './labels';
-import { groupLabel, groupSteps } from './stepGroups';
+import { groupLabel, groupSteps, STEP_WORDS, type StepStatus, type StepView } from './stepGroups';
 import type { LiveTurn } from './liveTypes';
 
 export interface LiveReplyProps {
@@ -13,19 +13,6 @@ export interface LiveReplyProps {
   state: FaceState;
   colour: string;
   look: FaceLook;
-}
-
-/** How one step stands: running now, finished, failed, or stopped before it finished. */
-export type StepStatus = 'running' | 'done' | 'failed' | 'stopped';
-
-/** How a step's status reads after its name: "Searched email, done". */
-export const STEP_WORDS: Record<StepStatus, string> = { running: 'in progress', done: 'done', failed: 'did not work', stopped: 'stopped' };
-
-/** A step as the lists show it: the tool's name and its status. Never what the tool read or wrote. */
-export interface StepView {
-  id?: string;
-  tool: string;
-  status: StepStatus;
 }
 
 /** The status of a step that is still in a running reply. */

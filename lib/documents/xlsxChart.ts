@@ -4,7 +4,7 @@
  * Rows from the first Total row down are left out of the chart.
  */
 import type { DocumentModel, Sheet, SheetChart } from './model';
-import { columnLetter } from './xlsx';
+import { columnLetter } from './columnLetter';
 import { themeFor } from './themes';
 import { readZip, writeZip, type ZipEntry } from './zip';
 

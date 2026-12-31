@@ -6,7 +6,8 @@ import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { attachedLabel } from './attachFormat';
 import { ALLOWED_WORDS, clockOf, toolWords, VIA_WORDS, whenOf } from './labels';
 import { EmptyNote } from './shared';
-import { StepList, type StepView } from './LiveReply';
+import { StepList } from './LiveReply';
+import type { StepView } from './stepGroups';
 import type { LiveTurn } from './liveTypes';
 
 export interface ActivityPanelProps {

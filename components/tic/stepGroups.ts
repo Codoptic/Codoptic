@@ -2,8 +2,20 @@
  * Steps of one kind in a row are one line with a count ("File write, 34 times"), not 34 lines. The count says how many ran, how
  * many did not work, and whether any is still running. A single step reads as it always did.
  */
-import { STEP_WORDS, type StepStatus, type StepView } from './LiveReply';
 import { toolWords } from './labels';
+
+/** How one step stands: running now, finished, failed, or stopped before it finished. */
+export type StepStatus = 'running' | 'done' | 'failed' | 'stopped';
+
+/** How a step's status reads after its name: "Searched email, done". */
+export const STEP_WORDS: Record<StepStatus, string> = { running: 'in progress', done: 'done', failed: 'did not work', stopped: 'stopped' };
+
+/** A step as the lists show it: the tool's name and its status. Never what the tool read or wrote. */
+export interface StepView {
+  id?: string;
+  tool: string;
+  status: StepStatus;
+}
 
 export interface StepGroup {
   tool: string;

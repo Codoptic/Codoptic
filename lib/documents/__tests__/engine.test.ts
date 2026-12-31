@@ -8,7 +8,7 @@ import { PNG } from 'pngjs';
 import { checkDocument, contrastRatio } from '../check';
 import { chooseLayout, pageBoxes, boxProblems, textHeight } from '../layout';
 import { pictureSize } from '../image';
-import { columnLetter } from '../xlsx';
+import { columnLetter } from '../columnLetter';
 import { createDocument, changePage, freshPath, safeName } from '../index';
 import { THEMES } from '../themes';
 import type { DocumentModel } from '../model';
