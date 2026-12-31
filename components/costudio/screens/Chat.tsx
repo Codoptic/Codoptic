@@ -35,9 +35,6 @@ export function Chat({ filmId, onTurnDone }: { filmId: string; onTurnDone?: () =
   const [live, setLive] = useState<Live[]>([]);
   const [draft, setDraft] = useState('');
   const turn = useTurn(filmId);
-  const savedRef = useRef<ChatLine[]>([]);
-  const runningRef = useRef(false);
-  runningRef.current = turn.running;
   const list = useRef<HTMLOListElement>(null);
   const atEnd = useRef(true);
 
@@ -45,7 +42,6 @@ export function Chat({ filmId, onTurnDone }: { filmId: string; onTurnDone?: () =
   const refresh = useCallback(async (): Promise<ChatState | null> => {
     try {
       const state = await chatOf(filmId);
-      savedRef.current = state.lines;
       setSaved(state.lines);
       setRemote({ running: state.running, latest: state.latest });
       return state;
@@ -54,9 +50,20 @@ export function Chat({ filmId, onTurnDone }: { filmId: string; onTurnDone?: () =
     }
   }, [filmId]);
 
+  // The saved chat is read when the film page opens, and again each time the film's stream says it changed.
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    let mounted = true;
+    void chatOf(filmId)
+      .then((state) => {
+        if (!mounted) return;
+        setSaved(state.lines);
+        setRemote({ running: state.running, latest: state.latest });
+      })
+      .catch(() => undefined);
+    return () => {
+      mounted = false;
+    };
+  }, [filmId]);
 
   // A turn that starts or ends in another window reaches this screen through the film's stream, so the answer appears with no reload.
   useEffect(() => subscribe(filmId, (e) => {
@@ -74,10 +81,9 @@ export function Chat({ filmId, onTurnDone }: { filmId: string; onTurnDone?: () =
   };
 
   const run = async (message: string) => {
-    const before = savedRef.current.filter((l) => l.who === 'agent').length;
-    atEnd.current = true;
+    const before = saved.filter((l) => l.who === 'agent').length;
     // A second message sent while a turn runs must not wipe that turn's words; its refusal is added below.
-    if (!runningRef.current) setLive([]);
+    if (!turn.running) setLive([]);
     const onEvent = (e: AgentEvent) => {
       if (e.type === 'saved') void refresh();
       if (e.type === 'text') setLive((l) => addText(l, e.delta));
@@ -100,6 +106,7 @@ export function Chat({ filmId, onTurnDone }: { filmId: string; onTurnDone?: () =
     const message = draft.trim();
     if (!message) return;
     setDraft('');
+    atEnd.current = true;
     void run(message);
   };
 
