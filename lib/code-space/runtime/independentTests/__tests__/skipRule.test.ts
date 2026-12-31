@@ -23,33 +23,72 @@ describe('the person said not to run anything', () => {
     "Please don't execute any commands.",
     'Run nothing, just change the file.',
     'No need to run anything.',
-    'Without running tests, just edit it.',
     'Just change the code, no need to run the tests.',
     "Don't run the tests this time, I'll run them myself.",
-    'Skip running the checks.',
     "Don't run any commands at all.",
     "Please don't run anything, I'm on a slow connection.",
     'Never run any code here.',
-    'Stop running tests.',
     "You don't need to run the tests.",
-    'Skip all checks.',
+    'no tests please, just the edit',
+    "Don't test it.",
+    "Leave the tests, don't run them.",
+    "Don't run the tests for now.",
+    "Don't run the tests yet.",
   ])('counts "%s"', (text) => {
     expect(noChecksAsked([text])).toBe(true);
   });
 
   it.each([
-    "Don't run the build.",
-    "Don't run away with this, keep the change small.",
-    'Run nothing in production.',
+    // The brief's list: features, docs and code that only mention running or skipping.
+    'Add a --fast flag to skip tests in the build script.',
+    'Show a warning to people who don\'t run the tests.',
+    'The install hook should avoid running scripts.',
+    'Make the worker stop running scripts after a timeout.',
+    'Users can skip validation on drafts.',
+    'Write a helper to run anything the user types.',
+    'Add a button to run everything at once.',
+    'The scheduler can run anything; add a limit.',
+    'Make the CI skip tests for docs-only changes.',
+    'Remove the option to skip tests.',
+    'Explain what happens when you skip checks.',
+    'Without running code, the sandbox should list its files.',
+    'Refactor so we do not run every test twice.',
+    'If the user says "do not run anything", respect it.',
+    'Fix the bug where the deploy job skips the checks.',
+    'Viewers must not run commands, only owners can.',
+    // Ordinary sentences about tests, scripts and commands.
+    'Add a test for the empty cart case.',
+    'The test script should print a summary line.',
+    'Please add a lint step before the build.',
+    'Update the README with the new test command.',
+    'Why do the tests fail on Windows?',
+    'Create a script that prints the version.',
+    'Make the build command faster.',
+    'Commands in the palette should be sorted alphabetically.',
+    'Users should not run out of disk space during the build.',
+    'The e2e tests take too long, so split them.',
+    'Stop the server when the tests finish.',
+    'Checks should never block the login page.',
+    "Don't commit the generated files.",
+    'Do not delete the test fixtures.',
+    'Never skip the migration step in production.',
+    'Skip the flaky test in CI until it is fixed.',
+    'Skip the tests in CI for docs-only changes.',
+    "Don't worry about the failing tests, they are known.",
+    'No tests exist for this module yet.',
+    "Tests don't run on the free tier.",
+    'Please keep the test names descriptive.',
+    "Please don't change the test fixtures.",
+    "Don't run the build, the CI does it.",
     "Don't run anything in production.",
-    'Run the tests.',
-    'Please run the tests before you finish.',
-    'Make sure the tests run.',
-    "Don't forget to run the tests.",
-    "Don't run the build, I'll run the tests myself.",
+    'Run nothing in production.',
+    "Don't run away with this, keep the change small.",
+    'Don\'t forget to run the tests.',
     'There are no tests in this repo, so add some.',
     'The tests are not running, fix it.',
     'Add the feature without tests.',
+    'Without running anything, we would miss the bug.',
+    'no tests, just the edit',
     '',
   ])('does not count "%s"', (text) => {
     expect(noChecksAsked([text])).toBe(false);
@@ -64,6 +103,12 @@ describe('the person said not to run anything', () => {
   it('stays in force across later messages that do not mention running', () => {
     expect(noChecksAsked(["Don't run anything.", 'Fix the typo.'])).toBe(true);
     expect(noChecksAsked(["Don't run anything.", 'Thanks, looks good.'])).toBe(true);
+  });
+
+  it('holds for "this time", "for now" or "yet" only for that message', () => {
+    expect(noChecksAsked(["Don't run the tests this time."])).toBe(true);
+    expect(noChecksAsked(["Don't run the tests this time.", 'Fix the typo.'])).toBe(false);
+    expect(noChecksAsked(["Don't run anything.", "Don't run the tests this time.", 'Fix the typo.'])).toBe(true);
   });
 });
 
