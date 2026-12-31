@@ -16,15 +16,18 @@ import { feedbackFacts } from './feedback';
 import { actionDigest, addressesIn, APPROVAL_LASTS_MS, asAddress, decide, ROUTINE_APPROVAL_LASTS_MS, type Lift } from './policy';
 import { checkAsked, requestWords, goalOf, type AskedResult, type AskJudge } from './asked';
 import { inOwnWords } from './ownWords';
-import { addToEntry, appendEntry, attachChoices, inTurn, listTics, newId, purgeEndedPrivate, readState, readThread, updateState } from './store';
+import { addToEntry, appendEntry, attachChoices, inTurn, listTics, newId, patchEntry, purgeEndedPrivate, readState, readThread, updateState } from './store';
 import { keptThread } from './conversations';
 import { settleText, stepEnd, stepStart } from './live';
 import type { TicTool, ToolAction, ToolContext, ToolOutcome } from './tool';
 import { deliverFiles } from './deliverFiles';
 import { givenOfEntries } from '@/lib/documents/givenWords';
 import { noteOpenFigures, unsourcedLine } from '@/lib/documents/figureGate';
-import type { Approval, AuditRow, Entry, TicState, ToolCall, Via, Choices, TicFile } from './types';
-import { writeAudit } from './audit';
+import type { Approval, AuditRow, Entry, ReplyTo, TicState, ToolCall, Via, Choices, TicFile } from './types';
+import { readAudit, writeAudit } from './audit';
+import { asksForAction, claimsAction, correctionWords } from './claimCheck';
+import { sendToChannel } from './channelReplies';
+import { readChanges } from './undo/changes';
 import { readSettings } from './settings';
 import { refreshEarlier } from './checkpoint';
 import type { SkillRef } from './skillFacts';
@@ -62,6 +65,10 @@ export interface TicDeps {
   now?: () => number;
   /** Told when something is waiting for the person, so it can reach their phone. */
   onWaiting?: (ticId: string, approval: Approval) => void;
+  /** The chat channel this turn's message came from, if any: a request made here lapses with a line sent back to it. */
+  replyTo?: ReplyTo;
+  /** Told once when requests lapse, so the person can be pushed once for a batch. */
+  onLapsed?: (ticId: string, lapsed: Approval[]) => void;
   /** Tokens Tic has used today. Checked against the person's daily limit before each model call. */
   tokensToday?: () => number;
   /** Preferences for this run only (a morning brief's). Put in the prompt, never saved in the thread. */
@@ -118,12 +125,79 @@ async function profile(ticId: string) {
 
 /** Marks requests nobody answered in time. Silence means no. */
 export async function lapseApprovals(ticId: string, now = Date.now()): Promise<Approval[]> {
-  return updateState(ticId, (state) => {
+  const lapsed = await updateState(ticId, (state) => {
     const lapsed = state.approvals.filter((item) => item.status === 'waiting' && item.expiresAt <= now);
     for (const item of lapsed) item.status = 'lapsed';
     return lapsed;
   });
+  // The note that says so replaces "Waiting for your yes" on screen (the latest note of a request is the one shown), and tells the model.
+  for (const item of lapsed) {
+    await appendEntry(ticId, { role: 'note', approvalId: item.id, text: `The person did not answer in time, so this did not run: ${item.preview}\nDo not do it unless the person asks again.`, shown: LAPSED });
+  }
+  return lapsed;
 }
+
+/** Lapses requests whose time is up, tells the chat channel each one came from (one line each), and tells the caller once. */
+export async function lapseAndTell(ticId: string, now: number, deps: Pick<TicDeps, 'onLapsed'> = {}): Promise<Approval[]> {
+  const lapsed = await lapseApprovals(ticId, now);
+  if (!lapsed.length) return lapsed;
+  const targets = new Map<string, ReplyTo>();
+  for (const item of lapsed) if (item.replyTo) targets.set(`${item.replyTo.channel} ${item.replyTo.target}`, item.replyTo);
+  for (const replyTo of targets.values()) await sendToChannel(ticId, replyTo, LAPSED_LINE).catch(() => false);
+  deps.onLapsed?.(ticId, lapsed);
+  return lapsed;
+}
+
+/** The one line a chat channel gets when a request from it lapses: short, and the same on every channel. */
+export const LAPSED_LINE = 'No yes came in time, so nothing was done. Ask again if you still want it.';
+
+/** Shown in place of "Waiting for your yes" once no answer came in time. */
+export const LAPSED = 'Lapsed, not done: no yes came in time. Ask again if you still want it.';
+/** Shown after a restart cut off an approved action: it may have run, so the person checks and no one runs it again by itself. */
+export const INTERRUPTED = 'Stopped before it finished, so it may have happened. Check before asking for it again.';
+/** Added to a reply the model cut off before its end. */
+export const CUT_OFF = 'This reply was cut off before the end. Ask me to carry on and I will finish it.';
+
+/**
+ * An approved action whose run a restart cut off: it is marked unknown and never run again by itself. Called once at start,
+ * when nothing is running.
+ */
+export async function markInterruptedApprovals(ticId: string): Promise<Approval[]> {
+  const cut = await updateState(ticId, (state) => {
+    const found = state.approvals.filter((item) => item.status === 'approved');
+    for (const item of found) item.status = 'unknown';
+    return found;
+  });
+  for (const item of cut) {
+    await appendEntry(ticId, { role: 'note', approvalId: item.id, text: `The person approved this, and Codoptic stopped before it finished, so it may or may not have happened. Do not run it again unless the person asks; check first.\n${item.preview}`, shown: INTERRUPTED });
+  }
+  return cut;
+}
+
+/** What one turn did, read by its own reply's check (claimCheck.ts): nothing is judged from the model's wording alone. */
+export interface TurnLedger {
+  /** An action other than a read succeeded in this turn. */
+  done: boolean;
+  /** An action failed in this turn, and the last one that did not succeed. */
+  failed: boolean;
+  /** Something was put to the person for a yes in this turn. */
+  waiting: boolean;
+  /** A read-only tool ran successfully in this turn. */
+  readOnly: boolean;
+  /** An action other than a read was tried or is waiting in this turn. */
+  attempted: boolean;
+  /** The words the model wrote in each step of this turn, checked at the end. */
+  texts: string[];
+  /** The failed results of each tool this turn: their "Did not run" line is taken back if the same tool then succeeds. */
+  failedIds: Map<string, string[]>;
+}
+
+export const newLedger = (): TurnLedger => ({ done: false, failed: false, waiting: false, readOnly: false, attempted: false, texts: [], failedIds: new Map() });
+
+/** What the chat shows for a failed action, on its own result: the person is not left with the reply's words alone. */
+const didNotRun = (what: string): string => `Did not run: ${inShort(what)}`;
+/** A failure that may still have happened (it failed after it was sent): true whether or not it did. */
+const notConfirmed = (what: string): string => `Failed, and it may still have happened: ${inShort(what)}. Check before asking again.`;
 
 async function request(ticId: string, tool: TicTool, call: ToolCall, action: ToolAction, why: string, canRemember: boolean, via: Via, deps: TicDeps): Promise<void> {
   const now = deps.now?.() ?? Date.now();
@@ -139,6 +213,7 @@ async function request(ticId: string, tool: TicTool, call: ToolCall, action: Too
     id: newId('a'), tool: tool.spec.name, kind: action.kind, input: call.input, target: action.target, digest, why: action.why ?? why, canRemember, seen: action.seen,
     ...(recipients ? { picks: recipients } : {}),
     ...(deps.handoff ? { chain: deps.handoff.chain } : {}),
+    ...(deps.replyTo ? { replyTo: deps.replyTo } : {}),
     preview: unshown.length ? `${shown}\nThe request also names: ${unshown.join(', ')}` : shown,
     createdAt: now, expiresAt: now + (away ? ROUTINE_APPROVAL_LASTS_MS : APPROVAL_LASTS_MS), status: 'waiting',
   };
@@ -162,6 +237,10 @@ async function perform(ticId: string, tool: TicTool, input: Record<string, unkno
   // Whether the address this step opens was listed by a search or a page, as written: a page reached that way may be public.
   const listed = action.target !== undefined && (facts.offeredAddresses?.has(asAddress(action.target)) ?? false);
   const before = ids(await readState(ticId));
+  // Written before the effect: if Codoptic stops half way, the record shows the action may have started (see audit.ts).
+  if (action.kind !== 'read' && action.kind !== 'note') {
+    await writeAudit(ticId, { at: Date.now(), tool: tool.spec.name, kind: action.kind, target: action.target, by, digest: actionDigest(tool.spec.name, input), ok: false, pending: true, ...(by === 'approval' && approvalId ? { approvalId } : {}) });
+  }
   try {
     outcome = await runCountingSend(ticId, { tool: tool.spec.name, kind: action.kind, toOwner: action.toOwner, once: action.once }, input, facts, via, () => tool.run(input, { ticId, via, signal, private: facts.private, untrusted: facts.untrusted, incognito: facts.incognito, seen: action.seen, goal, listed, given: () => givenOfEntries(thread), ...(model ? { ask: askFrom(model, facts.private === true) } : {}), ...(handoff ? { handoff } : {}) }), lifted);
   } catch (error) {
@@ -207,16 +286,24 @@ export function leavesOutAgents(via: Via, asked: string | undefined): boolean {
 }
 
 /** Works through the turn, then sends each file that could still be redrawn while it ran, once and as it ended up. */
-async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal): Promise<Entry | null> {
+async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal, ledger: TurnLedger = newLedger()): Promise<Entry | null> {
   const finished = new Map<string, TicFile>();
   const openFigures = new Map<string, string[]>();
   try {
-    const entry = await workThrough(ticId, via, deps, finished, signal, openFigures);
+    const entry = await workThrough(ticId, via, deps, finished, signal, openFigures, ledger);
+    // A reply that claims an action no successful action of this turn backs is corrected once, in plain words.
+    // The person's last words say what they asked for, so a bare "Sent." is checked against them (claimCheck.ts).
+    const asked = (await readThread(ticId)).findLast((item) => item.role === 'you')?.text ?? '';
+    const claimed = claimsAction(ledger.texts.join('\n'), { readOnly: ledger.readOnly, asked, attempted: ledger.attempted });
+    // A true report of an earlier turn's action ("Yes, I sent it") is left alone, unless this turn was asked to act or tried to.
+    const reportsEarlier = claimed && !ledger.attempted && !ledger.failed && (via === 'goal' || !asksForAction(asked)) && ((await readThread(ticId)).some((item) => item.acted) || (await readAudit(ticId)).some((row) => row.ok));
+    const correction = entry && claimed && !reportsEarlier && !ledger.done && !signal?.aborted ? correctionWords({ waiting: ledger.waiting, failed: ledger.failed }) : undefined;
     // Figures in a made document that the person never gave: one plain line ends the answer.
     const line = unsourcedLine(openFigures, entry?.text);
-    if (!line || !entry || signal?.aborted) return entry;
-    await addToEntry(ticId, entry.id, line).catch(() => undefined);
-    return { ...entry, text: `${entry.text}\n\n${line}` };
+    const added = [correction, line].filter((item): item is string => Boolean(item));
+    if (!added.length || !entry || signal?.aborted) return entry;
+    for (const words of added) await addToEntry(ticId, entry.id, words).catch(() => undefined);
+    return { ...entry, text: [entry.text, ...added].join('\n\n') };
   } finally {
     // A turn that failed still made these; one the person stopped sends nothing more.
     if (finished.size && !signal?.aborted) await deliverFiles(ticId, via, [...finished.values()]).catch(() => undefined);
@@ -224,7 +311,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
 }
 
 /** The model works until it answers without asking for a tool. */
-async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map<string, TicFile>, signal: AbortSignal | undefined, openFigures: Map<string, string[]>): Promise<Entry | null> {
+async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map<string, TicFile>, signal: AbortSignal | undefined, openFigures: Map<string, string[]>, ledger: TurnLedger): Promise<Entry | null> {
   const tic = await profile(ticId);
   // Two tools under one name could let a harmless-looking one stand in for another, so neither is offered.
   const twice = new Set(deps.tools.map((tool) => tool.spec.name).filter((name, index, all) => all.indexOf(name) !== index));
@@ -287,7 +374,10 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
     const turn = await deps.model([{ role: 'system', content: system }, ...messagesOf(window)], wordsOnly ? [] : offered.map((tool) => tool.spec), { private: facts.private }, signal);
     signal?.throwIfAborted();
     if (wordsOnly) turn.toolCalls = [];
-    const stepEntry = await appendEntry(ticId, { role: 'tic', text: turn.toolCalls.some((call) => call.name === 'offer_choices') ? withoutChoiceLabel(turn.text) : turn.text, ...(turn.toolCalls.length ? { toolCalls: turn.toolCalls } : {}), ...(facts.private ? { private: true } : {}), ...(facts.untrusted ? { untrusted: true } : {}) });
+    // A reply the model stopped for its length is marked, not shown as finished.
+    const cutOff = turn.stopReason === 'max_tokens' && !turn.toolCalls.length && turn.text.trim() ? `\n\n${CUT_OFF}` : '';
+    if (turn.text.trim()) ledger.texts.push(turn.text);
+    const stepEntry = await appendEntry(ticId, { role: 'tic', text: (turn.toolCalls.some((call) => call.name === 'offer_choices') ? withoutChoiceLabel(turn.text) : turn.text) + cutOff, ...(turn.toolCalls.length ? { toolCalls: turn.toolCalls } : {}), ...(facts.private ? { private: true } : {}), ...(facts.untrusted ? { untrusted: true } : {}) });
     // The words are saved now, so the live copy is cleared: the same words never show twice.
     settleText(ticId);
     last = stepEntry;
@@ -314,6 +404,8 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
         stepEnd(ticId, call.id, value.failed === true);
         return saved;
       };
+      // A call the model's reply cut off before its arguments were whole is not run.
+      if (call.partialArguments !== undefined) { ledger.failed = true; await reply({ text: 'Not run: the request was cut off before it was complete. Ask again in shorter parts.', failed: true, shown: didNotRun('a request the reply cut off') }); continue; }
       const atOnce = call.name === 'file_read' ? READS_PER_STEP : CALLS_PER_STEP;
       if (index >= atOnce) { await reply({ text: `Not run: only ${atOnce} steps at a time. Ask for the rest next.`, failed: true }); continue; }
       // An app tool that is not loaded yet is loaded now; the model calls it again on its next step.
@@ -341,6 +433,8 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
         await reply({ text: `${unlisted}${failures.note(call.name, unlisted) && !nowFacts.private ? ' Search for the page by its title.' : ''}`, failed: true });
       } else if (verdict.verdict === 'ask') {
         waiting = true;
+        ledger.waiting = true;
+        ledger.attempted = true;
         // The result comes first so the call is answered even if asking fails.
         await reply({ text: WAITING_FOR_MODEL });
         // A private chat leaves nothing behind, so an approval it gives is for this once and is never remembered.
@@ -348,9 +442,19 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
       } else {
         const byRule = action.kind === 'send' && !action.toOwner;
         const askedBy = verdict.by === 'asked';
+        const changesBefore = askedBy ? new Set((await readChanges(ticId)).map((change) => change.id)) : undefined;
         const ran = await perform(ticId, tool, call.input, action, askedBy ? 'asked' : byRule || action.kind === 'share' ? 'rule' : 'free', via, signal, undefined, deps.handoff, verdict.by === 'grant', asked?.ok ? asked.words : undefined, deps.quietModel ?? deps.model);
         // A yes the person never gave is said plainly, with the way back: Tic names what it did and offers Undo.
-        const { choices, unsourced, ...outcome } = askedBy && !ran.failed && !/undo/i.test(ran.text) ? { ...ran, text: `${ran.text} Say Undo to take it back.` } : ran;
+        // "Say Undo" is said only when the change was written to the undo record (undo/changes.ts), so it is never a false promise.
+        const undoable = changesBefore ? (await readChanges(ticId)).some((change) => change.state === 'open' && !changesBefore.has(change.id)) : false;
+        const { choices, unsourced, ...outcome } = askedBy && !ran.failed && undoable && !/undo/i.test(ran.text) ? { ...ran, text: `${ran.text} Say Undo to take it back.` } : ran;
+        if (action.kind === 'read') {
+          if (!ran.failed) ledger.readOnly = true;
+        } else {
+          ledger.attempted = true;
+          if (ran.failed) ledger.failed = true;
+          else ledger.done = true;
+        }
         noteOpenFigures(openFigures, unsourced);
         // Choices sit under the words that asked: this step's, or else the next ones.
         if (choices && turn.text.trim()) {
@@ -365,7 +469,18 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
           const thread = await readThread(ticId);
           hint = unsavedNote(thread.findLast((entry) => entry.role === 'you' && entry.via === 'goal')?.text ?? '', thread, READS_AN_ADDRESS) ?? undefined;
         }
-        await reply(hint ? { ...outcome, text: `${outcome.text}\n${hint}` } : outcome);
+        // A failed action is shown in the chat, on its own result, not only in the model's words.
+        // "Did not run" only when nothing was sent; a failure after the send may still have happened, and is said so.
+        const what = action.preview ?? 'an action';
+        const failedShown = ran.failed && action.kind !== 'read' ? { shown: ran.notSent ? didNotRun(what) : notConfirmed(what) } : {};
+        const saved = await reply({ ...(hint ? { ...outcome, text: `${outcome.text}\n${hint}` } : outcome), ...failedShown });
+        if (!ran.failed && action.kind !== 'read') await patchEntry(ticId, saved.id, (entry) => { entry.acted = true; });
+        if (ran.failed && action.kind !== 'read') ledger.failedIds.set(call.name, [...(ledger.failedIds.get(call.name) ?? []), saved.id]);
+        // The same action succeeding this turn takes back the failure line, so the person is not left with only that.
+        if (!ran.failed && action.kind !== 'read') {
+          for (const id of ledger.failedIds.get(call.name) ?? []) await patchEntry(ticId, id, (entry) => { delete entry.shown; });
+          ledger.failedIds.delete(call.name);
+        }
         // Files go to the channel the request came from; the app shows them in the chat itself.
         if (outcome.sendWhenDone && !outcome.failed) for (const file of outcome.files ?? []) finished.set(file.path, file);
         else if (outcome.files?.length) await deliverFiles(ticId, via, outcome.files).catch(() => undefined);
@@ -399,7 +514,7 @@ export function runTic(ticId: string, incoming: Incoming, deps: TicDeps, signal?
   return inTurn(`run:${ticId}`, async () => {
     // Nothing is written for a Tic that does not exist.
     await profile(ticId);
-    await lapseApprovals(ticId, deps.now?.() ?? Date.now());
+    await lapseAndTell(ticId, deps.now?.() ?? Date.now(), deps);
     // What was heard of the last reply comes before the person's words, so the model reads it first.
     if (incoming.interrupted) {
       await appendEntry(ticId, { role: 'note', text: interruptedNote(incoming.interrupted), shown: '' });
@@ -429,7 +544,7 @@ export type Answer = { ok: true; reply: Entry | null } | { ok: false; why: strin
 export function answerApproval(ticId: string, approvalId: string, yes: boolean, opts: { remember?: boolean; via: Via; only?: string[] }, deps: TicDeps, signal?: AbortSignal): Promise<Answer> {
   return inTurn(`run:${ticId}`, async () => {
     const now = deps.now?.() ?? Date.now();
-    await lapseApprovals(ticId, now);
+    await lapseAndTell(ticId, now, deps);
     const claimed = await updateState(ticId, (state) => {
       const found = state.approvals.find((item) => item.id === approvalId);
       if (!found || found.status !== 'waiting') return found ? { gone: found.status } : null;
@@ -490,7 +605,7 @@ export function answerApproval(ticId: string, approvalId: string, yes: boolean, 
     });
     // Files from an approved result go to the channel too, as files from a tool that needed no yes do.
     if (!outcome.failed && outcome.files?.length) await deliverFiles(ticId, opts.via, outcome.files).catch(() => undefined);
-    const reply = await work(ticId, opts.via, deps, signal);
+    const reply = await work(ticId, opts.via, deps, signal, { ...newLedger(), done: !outcome.failed, failed: outcome.failed === true, attempted: true });
     // The result's choices (such as Put it back) go under the words that report it, as they do for a result that needed no yes.
     if (outcome.choices && reply) {
       await attachChoices(ticId, reply.id, outcome.choices);

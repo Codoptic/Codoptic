@@ -10,7 +10,8 @@ import { createKeepTidy, keepTidyPass, rulesFile } from '../tidy/keepTidy';
 
 const dirs: string[] = [];
 let home: string;
-const T0 = Date.parse('2026-12-31T09:00:00Z');
+// The files are written now, and one changed in the last minute is left alone, so the clock starts from now.
+const T0 = Date.now();
 const LATER = T0 + 31 * 60_000;
 const gate = { paused: async () => false, quiet: async () => false };
 

@@ -110,7 +110,9 @@ export function ActivityPanel({ rows, now, live, queued = [], approvals = [], re
             {rows.map((row, index) => {
               const to = row.target && (row.kind === 'send' || row.kind === 'share');
               // A failed step says so in words; a refused one already says Refused.
-              const failed = !row.ok && row.by !== 'refused';
+              // A row written before the step ran, with no closing row, is a start with no recorded end: not a failure.
+              const started = row.pending === true;
+              const failed = !row.ok && !started && row.by !== 'refused';
               return (
                 <li key={`${row.at}-${row.tool}-${index}`} className="space-y-1 py-3">
                   <p className="flex flex-wrap items-baseline justify-between gap-x-3 text-[13px] leading-5 text-ink-400">
@@ -120,6 +122,7 @@ export function ActivityPanel({ rows, now, live, queued = [], approvals = [], re
                   <p className="break-words text-base leading-6 text-ink-100">{toolWords(row.tool)}</p>
                   {row.target && <p className="break-words text-[15px] leading-6 text-ink-300">{to ? `To ${row.target}` : row.target}</p>}
                   {failed && <p className="text-[13px] font-semibold leading-5 text-danger">Failed</p>}
+                  {started && <p className="text-[13px] leading-5 text-ink-400">Started. No end was recorded.</p>}
                 </li>
               );
             })}

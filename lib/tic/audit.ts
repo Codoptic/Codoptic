@@ -22,7 +22,9 @@ export async function readAudit(ticId: string, limit = 200): Promise<AuditRow[]>
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw error;
   }
-  return text.split('\n').filter(Boolean).slice(-limit).flatMap((line) => {
+  const rows = text.split('\n').filter(Boolean).slice(-limit).flatMap((line) => {
     try { return [JSON.parse(line) as AuditRow]; } catch { return []; }
-  }).reverse();
+  });
+  // A "started" row is dropped once its action has a closing row; one with no closing row stays, so the record shows it may have run.
+  return rows.filter((row) => !row.pending || !rows.some((later) => !later.pending && later.tool === row.tool && later.digest === row.digest && later.at >= row.at)).reverse();
 }

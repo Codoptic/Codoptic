@@ -63,6 +63,8 @@ export interface Entry {
   toolName?: string;
   /** A tool result that failed or was refused. */
   failed?: boolean;
+  /** A tool result of an action that was done, not a look: a later reply may truthfully say so (see claimCheck.ts). */
+  acted?: true;
   /** Files the tool result carries, shown in the app and sent to the channel the request came from. */
   files?: TicFile[];
   /** Holds the person's mail, messages, calendar, contacts or files. */
@@ -226,11 +228,16 @@ export interface Approval {
   picks?: string[];
   createdAt: number;
   expiresAt: number;
-  status: 'waiting' | 'approved' | 'declined' | 'lapsed' | 'done' | 'failed';
+  /** 'unknown': approved, but a restart cut its run off, so it may or may not have happened and is never run again by itself. */
+  status: 'waiting' | 'approved' | 'declined' | 'lapsed' | 'done' | 'failed' | 'unknown';
+  /** The chat channel the request came from, if any: a lapse is told back there in one line. */
+  replyTo?: ReplyTo;
 }
 
 export interface AuditRow {
   at: number;
+  /** Written before the action runs; a later row for the same action closes it. Left open, the action may have run (see audit.ts). */
+  pending?: true;
   tool: string;
   kind: ActionKind;
   target?: string;

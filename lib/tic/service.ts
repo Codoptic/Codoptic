@@ -17,7 +17,7 @@ import { handoffTools, MAX_HANDS } from './tools/handoff';
 import { imageTools } from './tools/image';
 import { designTools } from './tools/design';
 import { cloudSession, inBackground, localSession, NoLocalModel, ticModel } from './model';
-import { answerApproval, lapseApprovals, runTic, type TicDeps } from './loop';
+import { answerApproval, lapseAndTell, lapseApprovals, markInterruptedApprovals, runTic, type TicDeps } from './loop';
 import { agentTools } from './tools/agents';
 import { allAgentCards, type AgentCard } from './agents/agentView';
 import { pauseAgentForFailures } from './agents/failurePause';
@@ -166,7 +166,11 @@ async function deps(ticId: string): Promise<TicDeps> {
     // The same model for Tic's own questions: nothing of them is shown, and loading is shown only for the turn.
     quietModel: modelFor(settings),
     handoff: handoffFor(ticId, [ticId]),
-    onWaiting: (id, approval) => void notify(id, 'Waiting for your yes', approval.preview, 'approval'),
+    onWaiting: (id, approval) => {
+      void notify(id, 'Waiting for your yes', approval.preview, 'approval');
+      scheduleLapse(id, approval.expiresAt);
+    },
+    onLapsed: pushLapsed,
   };
 }
 
@@ -378,6 +382,12 @@ export async function dropHandsTo(receiverId: string): Promise<void> {
 export async function recoverHands(): Promise<void> {
   const tics = await listTics();
   for (const tic of tics) {
+    // An approved action a restart cut off is marked unknown, and its chat says so: nothing runs again by itself. An action that is
+    // running right now (a second start in this process) is never marked, so it is left as it is.
+    if (!busy(tic.id)) await markInterruptedApprovals(tic.id).catch(() => undefined);
+    // A request that went unanswered while Codoptic was off lapses now; the rest keep their timers.
+    await lapseAndTell(tic.id, Date.now(), { onLapsed: pushLapsed }).catch(() => undefined);
+    for (const item of (await readState(tic.id)).approvals.filter((approval) => approval.status === 'waiting')) scheduleLapse(tic.id, item.expiresAt);
     for (const hand of (await readState(tic.id)).handsOut ?? []) {
       const receiver = await readState(hand.toId);
       if ((receiver.queue ?? []).some((item) => item.handed?.id === hand.id) || busy(hand.toId)) continue;
@@ -390,6 +400,29 @@ export async function recoverHands(): Promise<void> {
   for (const tic of tics) {
     if ((await readState(tic.id)).queue?.length) afterTurn(tic.id);
   }
+}
+
+/** The last push about lapsed requests per Tic: a burst of lapses is told once, not once each. */
+const lapsePushed = shared('service.lapsePushed', () => new Map<string, number>());
+const LAPSE_PUSH_GAP_MS = 60_000;
+
+/**
+ * The person is pushed once for a batch of lapses, at most once a minute per Tic. The chat shows each note, and a request made
+ * from a channel gets one line back there (lapseAndTell in loop.ts).
+ */
+function pushLapsed(ticId: string): void {
+  const now = Date.now();
+  if ((lapsePushed.get(ticId) ?? 0) + LAPSE_PUSH_GAP_MS > now) return;
+  lapsePushed.set(ticId, now);
+  void notify(ticId, 'No yes came in time', 'Nothing was done for a request. Open Tic to ask again if you still want it.', 'approval');
+}
+
+/** Lapses a request when its time is up, without anyone opening the page. */
+function scheduleLapse(ticId: string, at: number): void {
+  const timer = setTimeout(() => {
+    void lapseAndTell(ticId, Date.now(), { onLapsed: pushLapsed }).catch(() => undefined);
+  }, Math.max(0, at - Date.now()) + 1_000);
+  timer.unref?.();
 }
 
 /** Runs the messages that waited while Tic was busy, in order. Stops at pause, and keeps the rest for later. */
@@ -409,7 +442,7 @@ async function drain(ticId: string): Promise<void> {
     const prepared = await deps(ticId);
     // A queued message with files keeps their flags: it was written with them, and the queue does not hold them.
     const report: { outcome?: RunOutcome } = {};
-    const reply = await turn(ticId, next.via, (signal) => runTic(ticId, { text: next.text, via: next.via, ...attachedFacts(next.text), ...(next.skill ? { skill: next.skill } : {}), ...(next.interrupted ? { interrupted: next.interrupted } : {}), ...(next.clientId ? { clientId: next.clientId } : {}) }, prepared, signal), report);
+    const reply = await turn(ticId, next.via, (signal) => runTic(ticId, { text: next.text, via: next.via, ...attachedFacts(next.text), ...(next.skill ? { skill: next.skill } : {}), ...(next.interrupted ? { interrupted: next.interrupted } : {}), ...(next.clientId ? { clientId: next.clientId } : {}) }, { ...prepared, ...(next.replyTo ? { replyTo: next.replyTo } : {}) }, signal), report);
     // A chat channel waiting for this message gets its reply; a stop gives nothing, and a failure gives the usual line.
     const entry = reply ?? (report.outcome === 'failed' ? { id: newId('e'), at: Date.now(), role: 'tic' as const, text: COULD_NOT_ANSWER, failed: true } : null);
     const waiting = next.waitId ? settleReply(next.waitId, entry) : false;
@@ -496,12 +529,12 @@ export async function unqueue(ticId: string, id: string): Promise<void> {
 }
 
 /** A message answered before this returns: what channels send back. */
-export async function ask(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { preferences?: string[]; sayFailure?: boolean; report?: { outcome?: RunOutcome }; signal?: AbortSignal } = {}): Promise<Entry | null> {
+export async function ask(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { preferences?: string[]; sayFailure?: boolean; report?: { outcome?: RunOutcome }; signal?: AbortSignal; replyTo?: ReplyTo } = {}): Promise<Entry | null> {
   if ((await readSettings(ticId)).paused) return pausedReply(ticId);
   standAsideFor(ticId, via);
   return inSlot(ticId, async () => {
     const report = options.report ?? {};
-    const reply = await turn(ticId, via, async (signal) => runTic(ticId, { text: message.slice(0, 20_000), via, ...facts }, { ...(await deps(ticId)), ...(options.preferences?.length ? { briefPreferences: options.preferences } : {}) }, signal), report, options.signal);
+    const reply = await turn(ticId, via, async (signal) => runTic(ticId, { text: message.slice(0, 20_000), via, ...facts }, { ...(await deps(ticId)), ...(options.preferences?.length ? { briefPreferences: options.preferences } : {}), ...(options.replyTo ? { replyTo: options.replyTo } : {}) }, signal), report, options.signal);
     afterTurn(ticId);
     await learnLater(ticId).catch(() => undefined);
     // Telegram and mail have no buttons, so the options are written out there.
@@ -764,7 +797,7 @@ export async function ticView(wanted?: string): Promise<TicView> {
   const first = await firstTic();
   const tics = await listTics();
   const tic = tics.find((item) => item.id === wanted) ?? first;
-  await lapseApprovals(tic.id);
+  await lapseAndTell(tic.id, Date.now(), { onLapsed: pushLapsed });
   const [thread, state, routines, history, settings, watches, preferences, skills] = await Promise.all([readThread(tic.id), readState(tic.id), listRoutines(tic.id), readRoutineHistory(tic.id, 30), readSettings(tic.id), listWatches(tic.id), briefPreferences(tic.id), listSkills(tic.id)]);
   const groups = conversationGroups(thread);
   const current = groups.at(-1) ?? [];
