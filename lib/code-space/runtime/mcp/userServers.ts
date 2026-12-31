@@ -1,6 +1,8 @@
+import { randomBytes } from 'node:crypto';
 import { constants, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { withFileLock } from '../fileLock';
 import { McpError } from './errors';
 import { DuplicateKeyError, parseJsonStrict } from './jsonStrict';
 import { MAX_CONFIG_BYTES, parseMcpConfig } from './configFile';
@@ -52,9 +54,15 @@ async function writeRaw(file: string, raw: Raw): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const stat = await fs.lstat(file).catch(() => null);
   if (stat?.isSymbolicLink()) throw new McpError('mcp_config_unreadable', 'the server list is a symlink, which is refused');
-  const temp = `${file}.${process.pid}.tmp`;
+  const temp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   await fs.writeFile(temp, text, { mode: 0o600 });
   await fs.rename(temp, file);
+}
+
+/** One change at a time: read, change and write under a lock, so two apps connected together are both kept. */
+async function changing<T>(file: string, change: (raw: Raw) => Promise<T> | T): Promise<T> {
+  await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  return withFileLock(file, async () => change(await readRaw(file)));
 }
 
 export interface NewServer {
@@ -70,17 +78,18 @@ export interface NewServer {
 
 /** Adds a server to the person's list. The name must be new; the entry is checked by the same rules as a run's. */
 export async function addUserServer(file: string, server: NewServer, secrets?: TokenStore): Promise<void> {
-  const raw = await readRaw(file);
-  if (raw.mcpServers[server.name] !== undefined) throw new McpError('mcp_server_exists', `a server called ${server.name} is already in the list`);
-  if (server.token !== undefined && (server.url === undefined || !secrets)) throw new McpError('mcp_token_refused', 'a token can be kept only for a remote server');
-  const entry: Record<string, unknown> = server.url !== undefined ? { url: server.url } : { command: server.command, ...(server.args?.length ? { args: server.args } : {}) };
-  if (server.token !== undefined && secrets) {
-    // The secret is stored and read back before the list refers to it.
-    await setSecret(secrets, server.name, server.token);
-    entry.headers = { Authorization: bearerReference(server.name) };
-  }
-  raw.mcpServers[server.name] = entry;
-  await writeRaw(file, raw);
+  return changing(file, async (raw) => {
+    if (raw.mcpServers[server.name] !== undefined) throw new McpError('mcp_server_exists', `a server called ${server.name} is already in the list`);
+    if (server.token !== undefined && (server.url === undefined || !secrets)) throw new McpError('mcp_token_refused', 'a token can be kept only for a remote server');
+    const entry: Record<string, unknown> = server.url !== undefined ? { url: server.url } : { command: server.command, ...(server.args?.length ? { args: server.args } : {}) };
+    if (server.token !== undefined && secrets) {
+      // The secret is stored and read back before the list refers to it.
+      await setSecret(secrets, server.name, server.token);
+      entry.headers = { Authorization: bearerReference(server.name) };
+    }
+    raw.mcpServers[server.name] = entry;
+    await writeRaw(file, raw);
+  });
 }
 
 /** A header whose value is a credential: Authorization, or a name that says key, token or secret. */
@@ -91,43 +100,56 @@ const CREDENTIAL_HEADER = /^(authorization|.*(key|token|secret).*)$/i;
  * back before the list is rewritten, so a failed store leaves the list as it was. Returns the number of headers moved.
  */
 export async function moveLiteralHeaders(file: string, secrets: TokenStore): Promise<number> {
-  const raw = await readRaw(file);
-  let moved = 0;
-  for (const [serverName, entry] of Object.entries(raw.mcpServers)) {
-    const headers = entry.headers;
-    if (!headers || typeof headers !== 'object' || Array.isArray(headers)) continue;
-    const next: Record<string, string> = {};
-    for (const [header, value] of Object.entries(headers as Record<string, unknown>)) {
-      if (typeof value !== 'string' || value.includes('{secret:') || value.includes('${') || !CREDENTIAL_HEADER.test(header)) {
-        next[header] = value as string;
-        continue;
+  return changing(file, async (raw) => {
+    let moved = 0;
+    for (const [serverName, entry] of Object.entries(raw.mcpServers)) {
+      const headers = entry.headers;
+      if (!headers || typeof headers !== 'object' || Array.isArray(headers)) continue;
+      const next: Record<string, string> = {};
+      for (const [header, value] of Object.entries(headers as Record<string, unknown>)) {
+        if (typeof value !== 'string' || value.includes('{secret:') || value.includes('${') || !CREDENTIAL_HEADER.test(header)) {
+          next[header] = value as string;
+          continue;
+        }
+        const bearer = /^Bearer\s+/i.exec(value);
+        const secretValue = bearer ? value.slice(bearer[0].length) : value;
+        const secretName = `${serverName}-${header}`.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').slice(0, 32).replace(/-$/, '');
+        await setSecret(secrets, secretName, secretValue);
+        next[header] = bearer ? `Bearer {secret:${secretName}}` : `{secret:${secretName}}`;
+        moved += 1;
       }
-      const bearer = /^Bearer\s+/i.exec(value);
-      const secretValue = bearer ? value.slice(bearer[0].length) : value;
-      const secretName = `${serverName}-${header}`.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').slice(0, 32).replace(/-$/, '');
-      await setSecret(secrets, secretName, secretValue);
-      next[header] = bearer ? `Bearer {secret:${secretName}}` : `{secret:${secretName}}`;
-      moved += 1;
+      if (moved > 0 && Object.keys(next).length > 0) entry.headers = next;
     }
-    if (moved > 0 && Object.keys(next).length > 0) entry.headers = next;
-  }
-  if (moved > 0) await writeRaw(file, raw);
-  return moved;
+    if (moved > 0) await writeRaw(file, raw);
+    return moved;
+  });
 }
 
 /** Turns a server off (listed, never started) or back on. The approval does not change, so a turned-on server runs as before. */
 export async function setUserServerDisabled(file: string, name: string, disabled: boolean): Promise<void> {
-  const raw = await readRaw(file);
-  const entry = raw.mcpServers[name];
-  if (!entry) throw new McpError('mcp_server_missing', `no server called ${name} is in the list`);
-  if (disabled) entry.disabled = true;
-  else delete entry.disabled;
-  await writeRaw(file, raw);
+  return changing(file, async (raw) => {
+    const entry = raw.mcpServers[name];
+    if (!entry) throw new McpError('mcp_server_missing', `no server called ${name} is in the list`);
+    if (disabled) entry.disabled = true;
+    else delete entry.disabled;
+    await writeRaw(file, raw);
+  });
+}
+
+/** Sets the client id an app gives its apps (oauth.clientId), for an app whose own page gives the person one. */
+export async function setUserServerClientId(file: string, name: string, clientId: string): Promise<void> {
+  return changing(file, async (raw) => {
+    const entry = raw.mcpServers[name];
+    if (!entry) throw new McpError('mcp_server_missing', `no server called ${name} is in the list`);
+    entry.oauth = { ...(entry.oauth && typeof entry.oauth === 'object' ? (entry.oauth as Record<string, unknown>) : {}), clientId };
+    await writeRaw(file, raw);
+  });
 }
 
 export async function removeUserServer(file: string, name: string): Promise<void> {
-  const raw = await readRaw(file);
-  if (raw.mcpServers[name] === undefined) throw new McpError('mcp_server_missing', `no server called ${name} is in the list`);
-  delete raw.mcpServers[name];
-  await writeRaw(file, raw);
+  return changing(file, async (raw) => {
+    if (raw.mcpServers[name] === undefined) throw new McpError('mcp_server_missing', `no server called ${name} is in the list`);
+    delete raw.mcpServers[name];
+    await writeRaw(file, raw);
+  });
 }

@@ -50,6 +50,11 @@ export function onlyGivenPeople(content: Record<string, unknown>, given: string)
   return { ...content, people };
 }
 
+/** True when these words would put a person the brief does not name into a team slide's name slot. */
+export function isMadeUpPerson(slot: string | undefined, words: string, given: string): boolean {
+  return /^person_\d+_name$/.test(slot ?? '') && !/^name$/i.test(words.trim()) && !norm(given).includes(norm(words));
+}
+
 /** How many different figures the person gave. */
 export function figuresGiven(given: string): number {
   return new Set(factsIn(given, { plain: true }).filter((fact) => fact.kind === 'figure').map((fact) => fact.key)).size;
@@ -94,4 +99,29 @@ export function factsNotGiven(content: Record<string, unknown>, given: string): 
 /** What the writer is told, once. */
 export function sayItInWords(facts: string[]): string {
   return `Not drawn yet. The brief does not give: ${facts.slice(0, 12).join('; ')}. A reader would take each as true. Call fill_board again with each point said in words, without it, and leave out an optional slot that has nothing else to say. Keep every fact the brief does give. Only where a required slot cannot be filled without one, keep it and name the slot in samples.`;
+}
+
+/** How many of a chart's values the brief gives. A value counts when the brief has it as a figure, or as a percentage. */
+export function givenValuesIn(values: unknown[], given: string): number {
+  const set = givenSet(given);
+  return values.filter((v) => {
+    const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+    if (!Number.isFinite(n)) return false;
+    const key = `${Math.round(n * 1e6) / 1e6}`;
+    return set.keys.has(key) || set.keys.has(`${key}%`);
+  }).length;
+}
+
+/**
+ * A line or bar without the three values the person gave is never drawn: its chart is taken out of the words, and the board is
+ * drawn without it. A rising line with no data behind it looks like a growth chart (31 Dec 2026). Pure.
+ */
+export function dropUngivenCharts(content: Record<string, unknown>, given: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(content)) {
+    const chart = value && typeof value === 'object' && !Array.isArray(value) ? (value as { values?: unknown }) : undefined;
+    if (chart && Array.isArray(chart.values) && givenValuesIn(chart.values, given) < CHART_POINTS) continue;
+    out[name] = value;
+  }
+  return out;
 }

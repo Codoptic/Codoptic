@@ -153,7 +153,7 @@ export async function flushDraftSave(): Promise<void> {
   }
 }
 
-export type Mode = 'editor' | 'code-space' | 'agent' | 'multi-layer' | 'custom-prompt' | 'runs' | 'tic' | 'design' | 'costudio' | 'analytics' | 'settings';
+export type Mode = 'editor' | 'code-space' | 'agent' | 'multi-layer' | 'custom-prompt' | 'runs' | 'tic' | 'design' | 'costudio' | 'analytics' | 'settings' | 'plugins';
 export type ThemeMode = 'dark' | 'light';
 
 export type SelectionKind = 'node' | 'group' | 'edge' | null;

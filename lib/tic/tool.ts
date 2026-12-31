@@ -1,7 +1,8 @@
 /** What a tool of Tic's is: what it does (so the rules can judge it) and how to run it. */
 import type { ToolSpec } from '@/lib/agent/providers/types';
 import type { ActionKind } from './policy';
-import type { Choices, TicFile, Via } from './types';
+import type { AskedFor } from './asked';
+import type { Choices, TicCard, TicFile, Via } from './types';
 
 export type { TicFile };
 
@@ -13,12 +14,20 @@ export interface ToolAction {
   sends?: 'search' | 'link' | 'words';
   /** A yes here never becomes a standing one. */
   once?: boolean;
+  /** The person set this app tool to allow: a clean conversation may change without asking (policy.ts). */
+  standing?: 'allow';
   /** What will happen, shown when the person is asked. */
   preview?: string;
   /** Said as the reason when asking, where the kind's own sentence would mislead. */
   why?: string;
   /** A mark of the thing judged, such as a button's fingerprint, handed back to run. */
   seen?: string;
+  /** For a delete or move: what it acts on, so the person's own words can allow it without a second question (asked.ts). */
+  asked?: AskedFor;
+  /** A delete of a file Tic made in this same goal, unchanged since: it runs without asking (see file_delete). */
+  madeHere?: boolean;
+  /** An install (add_package, install_software): it may run free only when the person named it (asked.ts). */
+  installs?: boolean;
 }
 
 export interface ToolOutcome {
@@ -31,8 +40,12 @@ export interface ToolOutcome {
   addresses?: string[];
   /** Files to show and send with this result: pictures, documents. Only files in Tic's folder are sent. */
   files?: TicFile[];
+  /** The files may still be redrawn in this turn, so they are sent once, when the turn is over. */
+  sendWhenDone?: boolean;
   /** Options to show under the reply this step belongs to. */
   choices?: Choices;
+  /** Cards to show under the reply: see TicCard. */
+  cards?: TicCard[];
 }
 
 /** A task this Tic may hand on to another of the person's Tics. The flags come from the conversation, never from the model. */
@@ -52,18 +65,24 @@ export interface ToolContext {
   private?: boolean;
   /** The conversation holds words someone else wrote: what is noted from them stays marked as theirs. */
   untrusted?: boolean;
+  /** The address this step opens was one a search or a page listed, as written (see publicRead.ts). */
+  listed?: boolean;
   /** A private chat: nothing is remembered or learned from it, so memory tools refuse to write. */
   incognito?: boolean;
+  /** The goal this turn belongs to, when it is one: a file made in it may be deleted later in the same goal (see file_delete). */
+  goal?: string;
   /** Handing a task to another Tic. `chain` is the Tics that already hold this task, ending with this one. */
   handoff?: { chain: string[]; hand: (request: HandRequest) => Promise<ToolOutcome> };
 }
 
 export interface TicTool {
   spec: ToolSpec;
+  /** An app's tool that is offered only after find_app_tools has loaded it for this conversation. */
+  deferred?: boolean;
   describe(input: Record<string, unknown>): ToolAction;
   /** Used instead of describe when the tool has to look first, as a click does: what it would do depends on the page. */
   /** `facts.private` says whether the conversation holds private data. Left out, a tool must take the careful reading. */
-  assess?(input: Record<string, unknown>, facts?: { private?: boolean }): Promise<ToolAction>;
+  assess?(input: Record<string, unknown>, facts?: { private?: boolean }, scope?: { ticId?: string; goal?: string }): Promise<ToolAction>;
   /** A fuller preview for the person when the tool has to ask, such as the title behind an id. */
   detail?(input: Record<string, unknown>): Promise<string | undefined>;
   run(input: Record<string, unknown>, context: ToolContext): Promise<ToolOutcome>;

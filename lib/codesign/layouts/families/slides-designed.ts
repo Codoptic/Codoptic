@@ -435,7 +435,7 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
     slots: [
       { kind: 'text', name: 'kicker', required: false, hint: 'A label above the title, up to 32 characters.', max: 32 },
       { kind: 'text', name: 'title', required: true, hint: 'What the facts add up to, up to 60 characters.', max: 60 },
-      { kind: 'figure', name: 'facts', required: true, hint: 'Four to six facts: value up to 8 characters, label up to 40.', max: 8, labelMax: 40, items: [4, 6] },
+      { kind: 'figure', name: 'facts', numeric: true, required: true, hint: 'Four to six facts: value is a figure such as 14 or $2.4m (up to 8 characters), label up to 40. Words are not a figure: use another layout.', max: 8, labelMax: 40, items: [4, 6] },
     ],
     build(c) {
       // Four facts take the heading role. Five or six share the same height in two rows, so each value takes the lead role and

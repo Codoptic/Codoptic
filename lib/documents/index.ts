@@ -161,8 +161,8 @@ async function withContentsNumbers(doc: DocumentModel, pictures: Map<string, Pic
   return bytes;
 }
 
-/** Validate, check, write. A failed check still writes nothing: the agent gets the findings and fixes the model. */
-export async function createDocument(input: unknown, folder: string, name: string, deckDrawer?: DeckDrawer): Promise<CreateResult> {
+/** `over` is a draft this same run made: the new file takes its place when it is the same kind of file. Validate, check, write. A failed check still writes nothing: the agent gets the findings and fixes the model. */
+export async function createDocument(input: unknown, folder: string, name: string, deckDrawer?: DeckDrawer, over?: string): Promise<CreateResult> {
   const valid = validateDocument(input);
   if (!valid.ok) return { ok: false, errors: valid.errors };
   const doc = valid.document;
@@ -185,9 +185,10 @@ export async function createDocument(input: unknown, folder: string, name: strin
   // A report's contents list depends on how many pages it draws, so it is decided from the render.
   const bytes = kind === 'docx' && wantsContents(doc) ? await withContentsNumbers(doc, pictures, first) : first;
   await mkdir(folder, { recursive: true });
-  const file = await freshPath(folder, safeName(name), kind);
-  await writeFile(file, bytes, { flag: 'wx' });
-  await writeFile(sidecarPath(file, 'model'), JSON.stringify(doc, null, 2), { flag: 'wx' });
+  const replaces = over !== undefined && path.extname(over) === `.${kind}`;
+  const file = replaces ? over : await freshPath(folder, safeName(name), kind);
+  await writeFile(file, bytes, { flag: replaces ? 'w' : 'wx' });
+  await writeFile(sidecarPath(file, 'model'), JSON.stringify(doc, null, 2), { flag: replaces ? 'w' : 'wx' });
   return { ok: true, path: file, kind, report, pictureErrors: [], notes };
 }
 

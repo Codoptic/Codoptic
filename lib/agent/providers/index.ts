@@ -261,7 +261,7 @@ export async function chatTurnWithTools(
   if (!provider.chatWithTools) {
     throw new Error(`Provider ${session.id} does not support tool-calling.`);
   }
-  const names = prepareToolNames(tools, messages);
+  const names = prepareToolNames(tools, messages, opts.toolChoice !== 'none');
   const started = Date.now();
   const turn = await withRetry(
     () =>
@@ -366,7 +366,7 @@ async function* liveChatTurnWithToolsStream(
     contextWindow: session.contextWindow,
     thinking: session.thinking,
   });
-  const names = prepareToolNames(tools, messages);
+  const names = prepareToolNames(tools, messages, opts.toolChoice !== 'none');
   const params = {
     model: session.model,
     messages: names.messages,

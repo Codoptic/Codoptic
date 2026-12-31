@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { mkdtemp, readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { runMakeDocument, type PageLook } from '../tool';
+import { runMakeDocument, type PageLook, type Drafts } from '../tool';
 import { PNG } from 'pngjs';
-import { writeFile } from 'node:fs/promises';
 
 const MIME_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
@@ -127,7 +126,31 @@ describe('make_document', () => {
     };
     const out = await runMakeDocument({ action: 'create', name: 'Four', document: report }, folder, oneDrawn);
     expect(out.text).toMatch(/draws as 1 page, not 4/);
-    expect(out.text).toMatch(/newPage/);
+    expect(out.text).toMatch(/exactPages true/);
+  });
+
+  it('takes a document sent again in the same run as the same file, and never touches one changed since', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
+    const drafts: Drafts = new Map();
+    const make = (name: string) => runMakeDocument({ action: 'create', name, document: plan }, folder, nothingDrawn, drafts);
+    await make('garden_report');
+    const again = await make('Garden report');
+    expect(again.files?.[0]?.name).toBe('garden_report.docx');
+    expect(again.text).toContain('in place of the draft');
+    expect((await readdir(folder)).filter((f) => f.endsWith('.docx'))).toEqual(['garden_report.docx']);
+    await writeFile(path.join(folder, 'garden_report.docx'), 'the person saved their own words');
+    const after = await make('garden_report');
+    expect(after.files?.[0]?.name).toBe('garden_report (2).docx');
+    // Another run knows nothing of these drafts, so it never replaces them.
+    const other = await runMakeDocument({ action: 'create', name: 'garden_report', document: plan }, folder, nothingDrawn, new Map());
+    expect(other.files?.[0]?.name).toBe('garden_report (3).docx');
+  });
+
+  it('does not ask for more words on a short one-page report', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
+    const short = { kind: 'report', title: 'Short', theme: 'plain', pages: [{ title: 'Now', blocks: [{ type: 'text', text: 'Invented words.' }] }] };
+    const out = await runMakeDocument({ action: 'create', name: 'Short', document: short }, folder, await fixedLook(folder, [0.08, 0.1, 0.8, 0.2]));
+    expect(out.text).not.toMatch(/is empty/);
   });
 
   it('names a last report page that has only a few lines, so the model can move a block back', async () => {

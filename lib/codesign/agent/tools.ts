@@ -9,7 +9,7 @@ import { checkDesign } from '../checks';
 import { markerIn } from '../checks/content';
 import { directTextOf, walkVisible } from '../checks/context';
 import { findLayout } from '../layouts';
-import { CLAIM_FAMILIES, factsNotGiven } from './figures';
+import { CLAIM_FAMILIES, factsNotGiven, isMadeUpPerson } from './figures';
 import { fixPictures } from './pictures-fix';
 import { applyDefaults } from './defaults';
 import { tidyStyles } from './style-names';
@@ -209,6 +209,12 @@ function changeElements(input: Record<string, unknown>, port: ToolPort): ToolOut
     const found = findElement(board.root, id);
     if (!found) {
       problems.push(`No element ${id || '(no id)'} is on ${board.id}. Read the board again and use an id from it.`);
+      continue;
+    }
+    // A team slide is drawn with "Name" where the person named nobody. A later edit must not fill in made-up people either.
+    const person = text(raw.text ?? raw.words);
+    if (person && port.given && isMadeUpPerson(found.el.name, person, port.given())) {
+      problems.push(`The person did not give the name "${person}". Leave ${id} as "Name", for them to fill in.`);
       continue;
     }
     const made = opsFor(board.id, id, found, raw, d, port);

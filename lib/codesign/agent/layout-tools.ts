@@ -3,6 +3,7 @@
  * drawn from the library's named slots, so a small model writes words and numbers and never HTML. Errors name the field to
  * change, and only that board is sent again.
  */
+import { CLAIM_FAMILIES, onlyGivenPeople } from './figures';
 import { fromJsonText } from '../layouts/forgive';
 import { choose, findLayout, layoutIds, sizeFromWords, toolLines } from '../layouts';
 import { layoutWithoutPicture, pictureAvailable, standInNote } from '../layouts/pictureless';
@@ -146,7 +147,8 @@ export async function fillBoardTool(sent: Record<string, unknown>, port: ToolPor
   // A slot name the layout does not have is mapped to its one free slot, or left out with a note. Never refused for its name.
   const names = mapSlotNames(layout, input.content as Record<string, unknown>);
   const picked = withoutMissingPictures(d, names.content);
-  let content = picked.content;
+  // One more board asked for by itself gets the same care as a planned one: people the person did not name are left to fill in.
+  let content = port.given && CLAIM_FAMILIES.has(layout.family) ? onlyGivenPeople(picked.content, port.given()) : picked.content;
   // A picture could be made, but none was: the board is drawn as its stand-in, never as an empty field where the picture goes.
   const bare = layoutWithoutPicture(layout.id, layout.slots.some((slot) => slot.kind === 'picture' && content[slot.name] !== undefined));
   const plain = bare.from ? findLayout(bare.id) : undefined;

@@ -19,6 +19,9 @@ import { stagePack } from '../handoff/stage';
 import { checkAttachments, referencePictures, referenceText, refusals, type Attachment, type Checked } from './attachments';
 import { buildPlan, plannedPositions } from './build';
 import { inventedFacts, samplesLine, type Sample } from './invented';
+import { factsOwed, notHeldLine, unsupportedClaims } from './brief-facts';
+import { checkClaims, linesToCheck } from './claim-check';
+import { repairLines } from './line-repair';
 import { turnChanges, turnReply } from './reply';
 import type { DesignPlan } from './plan';
 import { measureBoardBoxes, measureFilled } from './measure-filled';
@@ -59,6 +62,8 @@ export interface TurnOutcome {
   message?: string;
   /** Boards of the plan that could not be drawn. */
   missing?: string[];
+  /** Words the claim check found that the person did not give. */
+  claims?: string[];
 }
 
 /** A provider's refusal of picture input, by its message. */
@@ -100,11 +105,11 @@ function findElement(el: DesignElement, id: string): DesignElement | undefined {
  * One turn. A turn that saved a change ends with a reply: the model's words, or one written from what changed, with the sample
  * words listed. A stopped turn keeps what it said.
  */
-export async function runAgentTurn(designId: string, input: TurnInput, emit: (e: AgentEvent) => void, signal?: AbortSignal, stream?: TurnStream, pictures?: PictureMaker): Promise<TurnOutcome> {
+export async function runAgentTurn(designId: string, input: TurnInput, emit: (e: AgentEvent) => void, signal?: AbortSignal, stream?: TurnStream, pictures?: PictureMaker, claimStream?: TurnStream): Promise<TurnOutcome> {
   const before = await readDesign(designId);
   // One key for the whole turn, so the sample marks join the turn's own History step.
   const historyKey = input.historyKey ?? `turn-${designId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const out = await runTurn(designId, { ...input, historyKey }, emit, signal, stream, pictures);
+  const out = await runTurn(designId, { ...input, historyKey }, emit, signal, stream, pictures, claimStream);
   // What the reply may say is what the store holds: a stopped turn keeps the boards it saved, and a turn that saved nothing says so.
   if (!before) return out;
   const after = await readDesign(designId);
@@ -113,10 +118,11 @@ export async function runAgentTurn(designId: string, input: TurnInput, emit: (e:
   // Only the boards this turn made or changed: a sample left on an older board is not this turn's to mark.
   const was = new Map(before.boards.map((b) => [b.id, JSON.stringify(b)]));
   const mine = after.boards.filter((b) => was.get(b.id) !== JSON.stringify(b));
-  const samples = inventedFacts({ ...after, boards: mine }, givenWords(input));
+  const samples = inventedFacts({ ...after, boards: mine }, givenWords(input), out.claims);
   await markSamples(designId, after, samples, historyKey, (input.historyLabel ?? input.message).replace(/\s+/g, ' ').trim().slice(0, 60) || 'Changed the design');
   const changes = turnChanges(before, after);
-  const invented = samplesLine(samples);
+  // Brief facts that no board holds after the repair pass are named, so the person can place them.
+  const invented = [samplesLine(samples), notHeldLine(factsOwed(before, after, givenWords(input), input.message))].filter(Boolean).join(' ');
   const picturesNotRead = out.refusals?.some((r) => r.startsWith('The model could not see the attached picture')) ?? false;
   const pictureNote = picturesNotRead ? 'The attached picture was not read, so no colours were taken from it.' : undefined;
   const broken = out.reason === 'stopped' || out.reason === 'error';
@@ -140,7 +146,7 @@ async function markSamples(designId: string, design: Design, samples: Sample[], 
   await applyChange(designId, { base: design.revision, by: 'agent', ops: out.applied, label, merge: historyKey, requestId: `agent-${designId}-samples-${Date.now()}-${Math.random().toString(36).slice(2, 6)}` });
 }
 
-async function runTurn(designId: string, input: TurnInput, emit: (e: AgentEvent) => void, signal?: AbortSignal, stream?: TurnStream, pictures?: PictureMaker): Promise<TurnOutcome> {
+async function runTurn(designId: string, input: TurnInput, emit: (e: AgentEvent) => void, signal?: AbortSignal, stream?: TurnStream, pictures?: PictureMaker, claimStream?: TurnStream): Promise<TurnOutcome> {
   let original = await readDesign(designId);
   if (!original) return { reason: 'missing', text: '', message: 'There is no such design.' };
 
@@ -196,17 +202,52 @@ async function runTurn(designId: string, input: TurnInput, emit: (e: AgentEvent)
       return { reason: 'answered', text: run.text, refusals: notes, message: 'The model did not design anything, so nothing was changed. Try again, or choose another model.' };
     }
   }
+  // Boards of the plan that could not be drawn are asked for once more, by name.
+  if (run.missing.length > 0 && saves.length > 0 && (run.reason === 'answered' || run.reason === 'steps') && !signal?.aborted) {
+    const first = run;
+    const latest = (await readDesign(designId)) ?? original;
+    run = await attempt(latest, `${input.message}\n\nThe design is drawn except for ${first.missing.join(', ')}. Draw ${first.missing.length === 1 ? 'that board' : 'each of those boards'} with fill_board. Change nothing else.`, [], []);
+    const drawn = await readDesign(designId);
+    const missing = first.missing.filter((name) => !drawn?.boards.some((b) => b.name === name));
+    // Words written before a board was drawn ("could not be drawn") are left out, and the reply is written from the design.
+    run = { ...run, reason: run.reason === 'stopped' ? 'stopped' : first.reason, message: first.message, text: missing.length < first.missing.length ? '' : first.text, missing };
+  }
+  let claims: string[] = [];
+  // The words are put right once: a fact of the brief that no board holds, or a line that claims what the brief does not back.
+  // A turn that ran out of steps needs it most: the deck that lost its $2.4m ended that way (31 Dec 2026).
+  if ((run.reason === 'answered' || run.reason === 'steps') && saves.length > 0 && !signal?.aborted) {
+    const latest = (await readDesign(designId)) ?? original;
+    const given = givenWords(input);
+    const was = new Map(original.boards.map((b) => [b.id, JSON.stringify(b)]));
+    const changed = new Set(latest.boards.filter((b) => was.get(b.id) !== JSON.stringify(b)).map((b) => b.id));
+    const missing = factsOwed(original, latest, given, input.message);
+    // A scripted turn (tests) has no second model to ask, unless it brings one.
+    const judge = claimStream ?? (stream ? undefined : modelStream);
+    claims = judge ? await checkClaims(linesToCheck(latest, given, changed), given, judge, signal) : [];
+    const unsupported = [...new Set([...claims, ...unsupportedClaims(latest, given, changed)])];
+    if (missing.length || unsupported.length) {
+      const ops = await repairLines(latest, { missing, claims: unsupported, given, ...(changed.size ? { boards: changed } : {}) }, modelStream, signal);
+      const saved = ops.length ? await applyChange(designId, { base: latest.revision, by: 'agent', ops, label, merge: historyKey, requestId: `agent-${designId}-${historyKey}-words` }) : undefined;
+      if (saved?.ok) {
+        saves.push(saved);
+        lastSaved = saved;
+        // A reworded sentence can still make the claim, so the boards are read once more and what is left is named in the reply.
+        const redone = await readDesign(designId);
+        if (redone && claims.length && judge) claims = await checkClaims(linesToCheck(redone, given, changed), given, judge, signal);
+      }
+    }
+  }
   const kept = saves.length > 0;
   const keptLine = kept ? `Kept the ${saves.length === 1 ? 'change' : 'changes'} already made.` : '';
 
-  if (run.reason === 'stopped') return { reason: 'stopped', text: run.text, refusals: notes, saved: lastSaved, message: kept ? `Stopped. ${keptLine}` : 'Stopped. Nothing was changed.' };
-  if (run.reason === 'error') return { reason: 'error', text: run.text, refusals: notes, saved: lastSaved, message: `${run.message ?? 'The model failed.'}${kept ? ` ${keptLine}` : ' Nothing was changed.'}` };
+  if (run.reason === 'stopped') return { reason: 'stopped', text: run.text, refusals: notes, saved: lastSaved, claims, message: kept ? `Stopped. ${keptLine}` : 'Stopped. Nothing was changed.' };
+  if (run.reason === 'error') return { reason: 'error', text: run.text, refusals: notes, saved: lastSaved, claims, message: `${run.message ?? 'The model failed.'}${kept ? ` ${keptLine}` : ' Nothing was changed.'}` };
   // With boards saved, the reply says what is there and what is not; how the model ran out of steps is of no use to the person.
-  if (run.reason === 'steps' && kept) return { reason: 'answered', text: run.text, refusals: notes, saved: lastSaved, missing: run.missing };
-  if (run.reason === 'steps' && run.message) return { reason: 'steps', text: run.text, refusals: notes, saved: lastSaved, message: run.message };
+  if (run.reason === 'steps' && kept) return { reason: 'answered', text: run.text, refusals: notes, saved: lastSaved, claims, missing: run.missing };
+  if (run.reason === 'steps' && run.message) return { reason: 'steps', text: run.text, refusals: notes, saved: lastSaved, claims, message: run.message };
   const picturesSkipped = pictureNote ? ['The model could not see the attached picture, so it was used without it.'] : [];
   if (!kept) return { reason: run.reason, text: run.text, refusals: [...notes, ...picturesSkipped] };
-  return { reason: run.reason, text: run.text, saved: lastSaved, refusals: [...notes, ...picturesSkipped], missing: run.missing };
+  return { reason: run.reason, text: run.text, saved: lastSaved, claims, refusals: [...notes, ...picturesSkipped], missing: run.missing };
 }
 
 /** The short prompt a new design gets when the model answered without a tool call. The person's words, cut, and one instruction. */

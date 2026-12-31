@@ -14,6 +14,8 @@ export interface AgentStatusEvent {
   phase?: string;
   status?: 'running' | 'success' | 'error' | 'warning' | 'pending';
   createdAt: number;
+  /** One button for the person, such as Sign in again. The href is an app page of this app, never a link from a tool result. */
+  action?: { label: string; href: string };
 }
 
 /** Why a run was not started although nothing is wrong with it: the caller can wait and send it again. */

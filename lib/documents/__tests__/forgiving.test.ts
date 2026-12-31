@@ -1,3 +1,4 @@
+import { checkDocument } from '../check';
 import { describe, expect, it } from 'vitest';
 import { mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
@@ -101,5 +102,80 @@ describe('make_document takes what a small model sends, read as the names it mea
     const out = forgiveDocument(doc) as { sheets: { columns: { header: string; format?: string }[] }[] };
     const formats = Object.fromEntries(out.sheets[0]!.columns.map((c) => [c.header, c.format]));
     expect(formats).toEqual({ Item: undefined, 'Unit cost': 'currency', Share: 'percent', Quantity: 'number' });
+  });
+});
+
+describe('sheets written the way small models write them', () => {
+  const rows = [['Raised beds', 12, '$600', '$7,200'], ['Water tank', 1, '$2,400', '$2,400'], ['Seed', 1, '$1,500', '$1,500']];
+  const sheetOf = (total: unknown, columns: unknown[] = ['Item', 'Quantity', 'Unit cost', 'Cost']) => forgiveDocument({ kind: 'sheet', title: 'Garden budget', sheets: [{ name: 'Budget', columns, rows: [...rows, ['Total', '', '', total]] }] }) as { sheets: { columns: { header: string; format?: string }[]; rows: unknown[][] }[] };
+
+  it('makes amounts numbers and a written formula a formula, with or without its equals sign', () => {
+    for (const total of ['=SUM(D2:D4)', 'SUM(D2:D4)', { formula: '=SUM(D2:D4)' }]) {
+      const [sheet] = sheetOf(total).sheets;
+      expect(sheet!.rows[0]).toEqual(['Raised beds', 12, 600, 7200]);
+      expect(sheet!.rows[3]![3]).toEqual({ formula: 'SUM(D2:D4)' });
+      expect(sheet!.columns.map((c) => c.format)).toEqual([undefined, 'number', 'currency', 'currency']);
+    }
+  });
+
+  it('keeps phone numbers, postcodes and codes as they were written, and never shows pounds as dollars', () => {
+    const out = forgiveDocument({ kind: 'sheet', title: 'People', sheets: [{ name: 'P', columns: ['Name', 'Phone', 'Postcode', 'Order', 'Fee', 'Share'], rows: [['Ana', '0400123456', '2000', '0012', '£1,250.50', '6%'], ['Ben 2', '400123456', '3000', '0013', '(£20)', '12.5%']] }] }) as { sheets: { columns: { header: string; format?: string }[]; rows: unknown[][] }[] };
+    expect(out.sheets[0]!.rows).toEqual([['Ana', '0400123456', '2000', '0012', 1250.5, 0.06], ['Ben 2', '400123456', '3000', '0013', -20, 0.125]]);
+    expect(out.sheets[0]!.columns[4]).toEqual({ header: 'Fee (£)', format: 'number' });
+    expect(out.sheets[0]!.columns[5]!.format).toBe('percent');
+  });
+
+  it('refuses a total over cells that hold words', () => {
+    const report = checkDocument({ kind: 'sheet', title: 'B', theme: 'plain', sheets: [{ name: 'B', columns: [{ header: 'A' }, { header: 'Cost' }], rows: [['x', 'about 600'], ['y', 20], ['Total', { formula: 'SUM(B2:B3)' }]] }] });
+    expect(report.ok).toBe(false);
+    expect(report.findings[0]!.detail).toContain('hold words ("about 600")');
+  });
+
+  it('reads a recipe sent as its fields', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'forgive-'));
+    const out = await runMakeDocument({ action: 'create', name: 'Garden budget', document: { kind: 'sheet', title: 'Garden budget', recipe: { title: 'Garden budget', columns: [{ header: 'Item', type: 'text' }, { header: 'Cost', type: 'money', total: true }], rows: [['Raised beds', '$7,200'], ['Seed', '$1,500']] } } }, folder, nothingDrawn);
+    expect(out.failed, out.text).toBeFalsy();
+  });
+});
+
+describe('pages the person counted', () => {
+  const four = (more: object) => (forgiveDocument({ kind: 'report', title: 'Garden', subtitle: 'Garden', theme: 'plain', pages: ['A', 'B', 'C', 'D'].map((title) => ({ title, newPage: true, blocks: [{ type: 'text', text: 'Few words.' }] })), ...more }) as { subtitle?: string; exactPages?: boolean; pages: { newPage?: boolean }[] });
+
+  it('gives each its own page when the person asked for that many', () => {
+    // Without the count, short sections share a page (the first page's own mark has no effect).
+    expect(four({}).pages.slice(1).filter((p) => p.newPage)).toHaveLength(0);
+    const exact = four({ exactPages: true });
+    expect(exact.pages.map((p) => p.newPage)).toEqual([true, true, true, true]);
+    expect(exact.exactPages).toBeUndefined();
+    expect(exact.subtitle).toBeUndefined();
+  });
+
+  it('leaves out a heading with nothing under it, and keeps one that holds a smaller heading', () => {
+    const out = forgiveDocument({ kind: 'report', title: 'T', pages: [{ blocks: [{ type: 'heading', text: 'Current status' }, { type: 'heading', text: 'Infrastructure' }, { type: 'text', text: 'x' }, { type: 'heading', text: 'Costs', level: 2 }, { type: 'heading', text: 'Beds', level: 3 }, { type: 'text', text: 'y' }] }] }) as { pages: { blocks: { text: string }[] }[] };
+    expect(out.pages[0]!.blocks.map((b) => b.text)).toEqual(['Infrastructure', 'x', 'Costs', 'Beds', 'y']);
+  });
+});
+
+describe('a flyer written in the shapes a small model sends', () => {
+  it('reads string blocks, blocks with no type, rows as strings, and takes the title from the page', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'forgive-'));
+    const document = { kind: 'poster', theme: 'field', pages: [{ title: 'Garden Open Day', blocks: [1, 'Come and see the plots.', { text: 'Sign up for a bed' }, { header: ['When', 'Detail'], type: 'table', rows: ['Date,Saturday 14 February 2027', 'Cost,$1,200', ['Time'], { When: 'Place', Detail: 'Ellery Street' }, 'Bring | gloves, a hat'] }, { type: 'bullets', text: '- Tea\n- Cake' }] }] };
+    const read = forgiveDocument(document) as { title: string; pages: { blocks: { type: string; rows?: string[][]; items?: string[] }[] }[] };
+    expect(read.title).toBe('Garden Open Day');
+    expect(read.pages[0]!.blocks.map((b) => b.type)).toEqual(['text', 'text', 'table', 'bullets']);
+    expect(read.pages[0]!.blocks[2]!.rows).toEqual([['Date', 'Saturday 14 February 2027'], ['Cost', '$1,200'], ['Time', ''], ['Place', 'Ellery Street'], ['Bring', 'gloves, a hat']]);
+    expect(read.pages[0]!.blocks[3]!.items).toEqual(['Tea', 'Cake']);
+    const out = await runMakeDocument({ action: 'create', document }, folder, nothingDrawn);
+    expect(out.failed, out.text).toBeFalsy();
+  });
+});
+
+describe('a slide whose table has one row', () => {
+  const blockOf = (kind: string, rows: unknown[][]) => (forgiveDocument({ kind, title: 'Garden', pages: [{ title: 'Waiting', blocks: [{ type: 'table', header: ['Metric', 'Count'], rows }] }] }) as { pages: { blocks: unknown[] }[] }).pages[0]!.blocks[0];
+  it('shows a label and its figure as one number, and leaves every other table as it is', () => {
+    expect(blockOf('deck', [['Families on waiting list', '40']])).toEqual({ type: 'stat', value: '40', label: 'Families on waiting list' });
+    expect(blockOf('deck', [['Beds', '12'], ['Tanks', '1']])).toMatchObject({ type: 'table' });
+    expect(blockOf('deck', [['Rain tank', 'Funded']])).toMatchObject({ type: 'table' });
+    expect(blockOf('report', [['Families on waiting list', '40']])).toMatchObject({ type: 'table' });
   });
 });

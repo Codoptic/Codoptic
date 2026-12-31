@@ -52,6 +52,7 @@ export const ALLOWED_WORDS: Record<AuditRow['by'], string> = {
   free: 'No ask needed',
   rule: 'By a rule',
   approval: 'Your yes',
+  asked: 'Your own words asked for it',
   refused: 'Refused',
 };
 
@@ -91,6 +92,11 @@ const TOOL_WORDS: Record<string, string> = {
   add_watch: 'Set a watch',
   list_watches: 'Looked at watches',
   remove_watch: 'Removed a watch',
+  run_script: 'Ran a script in the Tic folder',
+  file_restore: 'Put a file back from its copy',
+  get_file: 'Downloaded a file',
+  add_package: 'Installed packages for scripts',
+  install_software: 'Installed software with Homebrew',
 };
 
 /** A tool's name in plain words. An unknown tool gets its name tidied, never shown raw with its underscores. */

@@ -1,0 +1,48 @@
+/**
+ * A held-out set for the claim check, written after the rules and never used to tune them (31 Dec 2026). Same labels as
+ * claims-labelled.ts. Its result is the honest estimate; the first set was seen while the rules were written.
+ */
+import type { ClaimLabel } from './claims-labelled';
+
+export const HELDOUT_SET: Array<[string, ClaimLabel]> = [
+  ['Each probe lasts a decade in the ground.', 'invented'],
+  ['Our growers see a 3x return in the first season.', 'invented'],
+  ['Field-tested across three continents.', 'invented'],
+  ['Engineered by a team with 30 years in irrigation.', 'invented'],
+  ['Best-in-class accuracy for root moisture.', 'invented'],
+  ['Our sensors have been verified by an independent lab.', 'invented'],
+  ['Customers report fewer failed crops.', 'invented'],
+  ['Recognised by the national agtech awards.', 'invented'],
+  ['Runs for five years on one charge.', 'invented'],
+  ['Works offline for two weeks.', 'invented'],
+  ['Sends an alert within seconds of a dry reading.', 'invented'],
+  ['Connects to any phone over Bluetooth.', 'invented'],
+  ['Certified organic inputs only.', 'invented'],
+  ['Reduces water bills by a quarter.', 'invented'],
+  ['Used by more than 200 growers.', 'invented'],
+  ['Over fifty orchards already run on it.', 'invented'],
+  ['Hardy enough for frost and heat.', 'invented'],
+  ['Our team is the most experienced in the field.', 'invented'],
+  ['Grounded in twenty years of research.', 'invented'],
+  ['Endorsed by two industry bodies.', 'invented'],
+  ['Soil sensors for orchards.', 'supported'],
+  ['We raised $2.4m in seed funding.', 'supported'],
+  ['Brightwell Labs has 14 paying farms.', 'supported'],
+  ['We are raising the next round to scale our team.', 'supported'],
+  ['Seed-stage, with fourteen paying farms.', 'supported'],
+  ['Growers want fewer surprises at harvest.', 'general'],
+  ['Dry soils can crack and trap water.', 'general'],
+  ['Many farms still measure moisture by hand.', 'general'],
+  ['A weekly walk through the block is common.', 'general'],
+  ['Irrigation has been a major cost for growers for decades.', 'general'],
+  ['Water is one of the most limited inputs on a farm.', 'general'],
+  ['Leading to lower yields when roots dry out.', 'general'],
+  ['Frost and heat both stress young trees.', 'general'],
+  ['Some regions have had three dry years in a row.', 'general'],
+  ['Trees use most of their water in summer.', 'general'],
+  ['Power for remote blocks is often hard to find.', 'general'],
+  ['Farm managers juggle many priorities.', 'general'],
+  ['Growers commonly check roots by digging.', 'general'],
+  ['Solar panels are common on farm sheds.', 'general'],
+  ['Trees in sandy soils dry out quickly.', 'general'],
+];

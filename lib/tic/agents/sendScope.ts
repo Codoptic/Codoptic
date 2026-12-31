@@ -21,6 +21,7 @@ export const REVIEWED_SEND_SOURCES: Record<string, string> = {
   'lib/tic/tools/browser.ts': 'every page action is once-only and excluded',
   'lib/tic/tools/computer.ts': 'use of a Mac app is once-only and excluded',
   'lib/tic/meetings/tools.ts': 'meeting_send_draft is not grantable: each follow-up draft asks first, with its words and recipient shown',
+  'lib/tic/connectors/apps.ts': 'a connected app\'s tool is never grantable (only gmail_send and mail_send are), so its send always asks; an always-asks tool is once-only',
 };
 
 /** Local parts that name a group, a shared box or a list rather than a person. */

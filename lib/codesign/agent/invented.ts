@@ -6,8 +6,9 @@
  */
 import type { Design, DesignElement } from '../types';
 import { directTextOf, walkVisible } from '../checks/context';
+import { CLAIM_RULES } from './claims';
 
-export type FactKind = 'figure' | 'date' | 'time' | 'email' | 'web' | 'address' | 'quote' | 'name' | 'source';
+export type FactKind = 'figure' | 'date' | 'time' | 'email' | 'web' | 'address' | 'quote' | 'name' | 'source' | 'claim';
 
 export interface Fact {
   kind: FactKind;
@@ -145,6 +146,7 @@ export function factsIn(text: string, opts: FactOpts = {}): Fact[] {
     if (NAME_CUE.test(opts.name ?? '')) take(NAME, (m) => ({ kind: 'name', shown: m[1]!, key: '', norm: norm(m[1]!) }));
     if (SOURCE.test(rest) && text.trim().length <= 160) out.push({ kind: 'source', shown: 'the source line', key: '', norm: norm(text) });
   }
+  if (!opts.plain) for (const re of CLAIM_RULES) take(re, (m) => ({ kind: 'claim', shown: m[0].trim(), key: '', norm: norm(m[0]) }));
   if (EXEMPT_ELEMENT.test(opts.name ?? '')) return out;
   take(FIGURE, (m) => figure(m, rest, text));
   return out;
@@ -208,12 +210,15 @@ export function chartDigitIn(el: DesignElement, ancestors: readonly DesignElemen
 }
 
 export function isGiven(fact: Fact, given: { keys: Set<string>; text: string }): boolean {
-  if (fact.kind === 'quote' || fact.kind === 'name' || fact.kind === 'source') return given.text.includes(fact.norm);
+  if (fact.kind === 'quote' || fact.kind === 'name' || fact.kind === 'source' || fact.kind === 'claim') return given.text.includes(fact.norm);
   return given.keys.has(fact.key);
 }
 
-/** Every sample on the design: facts that the given words do not hold, per element, in board order. */
-export function inventedFacts(design: Design, given: string): Sample[] {
+/**
+ * Every sample on the design: facts that the given words do not hold, per element, in board order. `claims` are the words the
+ * claim check found (claim-check.ts); each is a sample on the element that still says it.
+ */
+export function inventedFacts(design: Design, given: string, claims: readonly string[] = []): Sample[] {
   const set = givenSet(given);
   const out: Sample[] = [];
   for (const board of design.boards) {
@@ -237,6 +242,8 @@ export function inventedFacts(design: Design, given: string): Sample[] {
         ...roleSampleIn(text, visit.el.name, set),
         ...(lone && !isGiven(lone, set) ? [lone] : []),
       ];
+      const own = norm(text);
+      for (const claim of claims) if (own.includes(norm(claim)) && !facts.some((f) => norm(claim).includes(f.norm) || f.norm.includes(norm(claim)))) facts.push({ kind: 'claim', shown: claim, key: '', norm: norm(claim) });
       if (facts.length === 0) continue;
       out.push({ boardId: board.id, boardName: board.name, elementId: visit.el.id, marked: visit.el.attrs?.['data-sample'] !== undefined, facts });
     }
@@ -265,12 +272,21 @@ function groupOf(items: string[]): string {
 /** The reply line that names the samples by board, in plain words. Empty when there are none. */
 export function samplesLine(samples: Sample[]): string {
   const boards = new Map<string, string[]>();
+  const checks: string[] = [];
   for (const s of samples) {
     const list = boards.get(s.boardName) ?? [];
-    for (const f of s.facts) if (!list.includes(f.shown)) list.push(f.shown);
-    boards.set(s.boardName, list);
+    for (const f of s.facts) {
+      // A claim is for the person to check, not a figure to replace: it is named in plain words.
+      if (f.kind === 'claim') { if (!checks.includes(f.shown)) checks.push(f.shown); continue; }
+      if (!list.includes(f.shown)) list.push(f.shown);
+    }
+    if (list.length) boards.set(s.boardName, list);
   }
-  if (boards.size === 0) return '';
-  const named = [...boards].map(([name, items]) => `${name}: ${items.length >= GROUP_AT ? groupOf(items) : plainList(items)}.`);
-  return `Samples to replace: ${named.join(' ')}`;
+  const parts: string[] = [];
+  if (boards.size > 0) {
+    const named = [...boards].map(([name, items]) => `${name}: ${items.length >= GROUP_AT ? groupOf(items) : plainList(items)}.`);
+    parts.push(`Samples to replace: ${named.join(' ')}`);
+  }
+  if (checks.length > 0) parts.push(`Check: ${plainList(checks)}.`);
+  return parts.join(' ');
 }

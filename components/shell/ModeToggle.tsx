@@ -3,7 +3,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Activity, Bot, ChartNoAxesColumn, Clapperboard, Code2, Ellipsis, Moon, PenTool, Search, Settings2, Sun, Workflow } from 'lucide-react';
+import { Activity, Bot, ChartNoAxesColumn, Clapperboard, Code2, Ellipsis, Moon, PenTool, Puzzle, Search, Settings2, Sun, Workflow } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import logo from '@/public/logo.png';
@@ -24,6 +24,7 @@ export const MODES: Array<{ id: Mode; label: string; hint: string }> = [
   { id: 'design', label: 'Codesign', hint: 'Boards, slides and documents, designed by hand or in chat' },
   { id: 'costudio', label: 'Costudio', hint: 'Films from one sentence: a storyboard, a draft to play, and export' },
   { id: 'analytics', label: 'Analytics', hint: 'Tokens by day, model and kind, in pictures and a table' },
+  { id: 'plugins', label: 'Plugins', hint: 'Find, connect and manage outside apps for Code and Tic' },
   { id: 'settings', label: 'Settings', hint: 'Models and keys, alerts and health' },
 ];
 
@@ -39,9 +40,10 @@ export const MODE_ROUTES: Record<Mode, string> = {
   design: '/codesign',
   costudio: '/costudio',
   settings: '/settings',
+  plugins: '/plugins',
 };
 
-/** The five places. The three ways to make a diagram belong to Diagrams, so it stays lit on their pages. */
+/** The places. The three ways to make a diagram belong to Diagrams, so it stays lit on their pages. */
 const PLACES: Array<{ id: Mode; label: string; hint: string; icon: LucideIcon; covers: Mode[] }> = [
   { id: 'code-space', label: 'Code', hint: 'Give the agent a task and review its work', icon: Code2, covers: ['code-space'] },
   { id: 'editor', label: 'Diagrams', hint: 'Draw, generate and edit diagrams', icon: Workflow, covers: ['editor', 'agent', 'multi-layer', 'custom-prompt'] },
@@ -50,11 +52,12 @@ const PLACES: Array<{ id: Mode; label: string; hint: string; icon: LucideIcon; c
   { id: 'design', label: 'Codesign', hint: 'Boards, slides and documents, designed by hand or in chat', icon: PenTool, covers: ['design'] },
   { id: 'costudio', label: 'Costudio', hint: 'Films from one sentence: a storyboard, a draft to play, and export', icon: Clapperboard, covers: ['costudio'] },
   { id: 'analytics', label: 'Analytics', hint: 'Tokens by day, model and kind, in pictures and a table', icon: ChartNoAxesColumn, covers: ['analytics'] },
+  { id: 'plugins', label: 'Plugins', hint: 'Find, connect and manage outside apps for Code and Tic', icon: Puzzle, covers: ['plugins'] },
   { id: 'settings', label: 'Settings', hint: 'Models and keys, alerts and health', icon: Settings2, covers: ['settings'] },
 ];
 
 /** On a phone these two are under More, so the other places keep room for a finger. */
-const UNDER_MORE: Mode[] = ['design', 'costudio', 'analytics', 'settings'];
+const UNDER_MORE: Mode[] = ['design', 'costudio', 'analytics', 'plugins', 'settings'];
 
 const ITEM = 'flex min-w-0 shrink-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-lg px-0.5 text-xs leading-[18px] transition-colors duration-150 md:text-[13px]';
 
