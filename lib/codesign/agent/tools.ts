@@ -13,7 +13,7 @@ import { CLAIM_FAMILIES, factsNotGiven, isMadeUpPerson } from './figures';
 import { fixPictures } from './pictures-fix';
 import { applyDefaults } from './defaults';
 import { tidyStyles } from './style-names';
-import { LAYOUT_TOOL_SPECS, fillBoardTool, planDesignTool, switchLayoutTool } from './layout-tools';
+import { LAYOUT_TOOL_SPECS, blankBoardFor, fillBoardTool, planDesignTool, switchLayoutTool } from './layout-tools';
 import type { DesignPlan } from './plan';
 import type { Overflow } from '../layouts/fill';
 import type { FillOk } from '../layouts/types';
@@ -180,8 +180,11 @@ async function writeBoard(input: Record<string, unknown>, port: ToolPort): Promi
   if (!parsed.ok) return { text: `The HTML could not be read: ${parsed.error}. Write the board again as plain HTML with elements, and no scripts.`, isError: true };
   const pictureNotes = [...fixPictures(parsed.root, d.assets), ...applyDefaults(parsed.root, d.tokens)];
   const x = d.boards.reduce((right, b) => Math.max(right, b.x + b.w), 0) + (d.boards.length ? 80 : 0);
-  const board: Board = { id: port.newId(), name, page: d.pages[0]?.id ?? 'p1', kind, x, y: 0, w, h, root: parsed.root };
-  const res = port.apply(request(d, [{ op: 'board.add', board }], `Added ${name}`, port));
+  // The blank board a new design opens with is filled, not left empty beside the new one.
+  const blank = blankBoardFor(d, name);
+  const board: Board = { id: blank?.id ?? port.newId(), name, page: blank?.page ?? d.pages[0]?.id ?? 'p1', kind, x: blank?.x ?? x, y: blank?.y ?? 0, w, h, root: parsed.root };
+  const put: DesignOp[] = blank ? [{ op: 'board.remove', board: blank.id }, { op: 'board.add', board, index: d.boards.indexOf(blank) }] : [{ op: 'board.add', board }];
+  const res = port.apply(request(d, put, `Added ${name}`, port));
   if (!res.ok) return refused(res, board.id, 'The board was not added');
   const notes = [...resolved.notes.slice(0, 3), ...pictureNotes].map((n) => ` ${n}`).join('');
   return { text: `Added ${board.id} "${name}" as ${kind} ${w}×${h}.${leftOut(parsed.dropped)}${notes} Check it with check_board before you finish.` };

@@ -34,6 +34,13 @@ export interface TurnResult {
   message?: string;
 }
 
+/** Why a change was refused, for the person: the reasons alone, without the steps meant for the model. */
+function forPerson(text: string): string {
+  const lines = text.split('\n').map((l) => l.replace(/^- /, '').trim()).filter((l) => l && !/:$/.test(l));
+  const plain = lines.join(' ').split(/(?<=[.!?])\s+/).filter((x) => !/\b[a-z]+_[a-z]+\b|send it again/.test(x)).join(' ');
+  return plain || 'The change could not be made. Try saying it another way.';
+}
+
 export async function runFilmTurn(args: TurnArgs): Promise<TurnResult> {
   const emit = args.emit ?? (() => undefined);
   const maxSteps = args.maxSteps ?? MAX_FILM_STEPS;
@@ -44,6 +51,10 @@ export async function runFilmTurn(args: TurnArgs): Promise<TurnResult> {
     return { text, reason, added, ...(message ? { message } : {}) };
   };
   let said = '';
+  // Whether anything the person asked for was saved, and why the last refused change was refused.
+  let saved = false;
+  let refused = '';
+  let reminded = false;
 
   for (let step = 0; step < maxSteps; step++) {
     if (args.signal?.aborted) return finish('stopped', said);
@@ -65,11 +76,27 @@ export async function runFilmTurn(args: TurnArgs): Promise<TurnResult> {
     const assistant: ChatMessage = { role: 'assistant', content: turn.text, ...(turn.toolCalls.length ? { toolCalls: turn.toolCalls } : {}) };
     messages.push(assistant);
     added.push(assistant);
-    if (turn.toolCalls.length === 0) return finish('answered', turn.text.trim() || said);
+    if (turn.toolCalls.length === 0) {
+      // Every change was refused, and the model still answers. It said "Done" over five refused changes (31 Dec 2026), so it is
+      // told once, and after that the answer is what really happened.
+      if (refused && !saved) {
+        if (reminded) return finish('error', '', `Nothing was changed. ${forPerson(refused)}`);
+        reminded = true;
+        const note: ChatMessage = { role: 'user', content: `Nothing was saved: every change was refused. The last reason: ${refused} Send the change again in a form that works.` };
+        messages.push(note);
+        added.push(note);
+        continue;
+      }
+      return finish('answered', turn.text.trim() || said);
+    }
 
     const results = [];
     for (const call of turn.toolCalls) {
       const out = await runFilmTool(call.name, call.input ?? {}, args.port, args.ctx);
+      if (call.name !== 'read_film') {
+        if (out.isError) refused = out.text;
+        else saved = true;
+      }
       emit({ type: 'tool', name: call.name, ok: !out.isError, summary: out.text.split('\n')[0]?.slice(0, 160) ?? '' });
       results.push({ toolCallId: call.id, content: out.text, isError: out.isError === true });
     }
@@ -77,5 +104,6 @@ export async function runFilmTurn(args: TurnArgs): Promise<TurnResult> {
     messages.push(toolMessage);
     added.push(toolMessage);
   }
+  if (refused && !saved) return finish('steps', '', `Nothing was changed. ${forPerson(refused)}`);
   return finish('steps', said, `The agent used all ${maxSteps} steps. Ask again to carry on from here.`);
 }

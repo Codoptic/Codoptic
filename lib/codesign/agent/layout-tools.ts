@@ -129,8 +129,26 @@ function withoutMissingPictures(d: Design, content: Record<string, unknown>): { 
   return { content: out, left };
 }
 
-/** `place` fixes where the board goes on the canvas; a builder uses it to keep the planned order when boards finish out of order. */
-export async function fillBoardTool(sent: Record<string, unknown>, port: ToolPort, d: Design = port.read(), place?: { x: number }): Promise<ToolOutput> {
+/** A board with nothing on it yet, as a new design opens with. */
+export function isBlankBoard(b: Board): boolean {
+  return b.root.children.length === 0;
+}
+
+/**
+ * The blank board a new board goes on: the one it is named after, or the only board of the design. A new design opens with a
+ * blank "Poster 1"; a plan that used the same name was refused, and any other name left the blank one beside it (31 Dec 2026).
+ */
+export function blankBoardFor(d: Design, name: string): Board | undefined {
+  const same = d.boards.find((b) => b.name.trim().toLowerCase() === name.trim().toLowerCase());
+  if (same) return isBlankBoard(same) ? same : undefined;
+  return d.boards.length === 1 && isBlankBoard(d.boards[0]!) ? d.boards[0] : undefined;
+}
+
+/**
+ * `place` fixes where the board goes on the canvas; a builder uses it to keep the planned order when boards finish out of order.
+ * `place.onto` is the blank board it fills. A builder chooses it for one board, so two writers never fill the same one.
+ */
+export async function fillBoardTool(sent: Record<string, unknown>, port: ToolPort, d: Design = port.read(), place?: { x: number; onto?: string }): Promise<ToolOutput> {
   const input: Record<string, unknown> = { ...sent, content: fromJsonText(sent.content) };
   // A picture layout with no picture in the design and none that can be made is drawn as its stand-in.
   let stood = layoutWithoutPicture(text(input.layout), pictureAvailable(d.assets, !!port.makePicture));
@@ -140,7 +158,8 @@ export async function fillBoardTool(sent: Record<string, unknown>, port: ToolPor
   // A board the design already has is changed with change_elements or switch_layout, never added again.
   const wanted = text(input.name) || layout.id;
   const twin = d.boards.find((b) => b.name.trim().toLowerCase() === wanted.trim().toLowerCase());
-  if (twin) return err(`The design already has a board named "${twin.name}" (${twin.id}). Change that board with change_elements or switch_layout, or give the new board a different name.`);
+  const onto = place ? d.boards.find((b) => b.id === place.onto && isBlankBoard(b)) : blankBoardFor(d, wanted);
+  if (twin && twin !== onto) return err(`The design already has a board named "${twin.name}" (${twin.id}). Change that board with change_elements or switch_layout, or give the new board a different name.`);
   if (!input.content || typeof input.content !== 'object' || Array.isArray(input.content)) {
     return err(`content must be an object that maps slot names to words, numbers or pictures. The slots of ${layout.id} are in its description. Send the board again.`);
   }
@@ -167,13 +186,15 @@ export async function fillBoardTool(sent: Record<string, unknown>, port: ToolPor
   const filled = await fillBoardContent({ layout: layout.id, theme, size, content }, port.measureFilled ? (f) => port.measureFilled!(f) : undefined);
   if (!filled.ok) return err(`${filled.errors.join('\n')}\nSend this board again with only those slots changed.`);
   // A design with no boards has only its starting tokens, so its first board sets the look. After that a clash is refused.
-  const tokens = tokenOps(d, filled.tokens, d.boards.length === 0);
+  // So does the one that fills the only, blank board: a blank page has no look to keep.
+  const tokens = tokenOps(d, filled.tokens, d.boards.every(isBlankBoard));
   if (tokens.clash) return err(`This design already has another look (token ${tokens.clash} differs). Use the theme ${d.boards.find((b) => b.fill)?.fill?.theme ?? 'the design uses'}, or change the look of every board with switch_layout and a theme.`);
   const name = text(input.name) || layout.id;
-  const id = port.newId();
+  const id = onto?.id ?? port.newId();
   const samples = Array.isArray(input.samples) ? input.samples.filter((s): s is string => typeof s === 'string' && s in content) : undefined;
-  const board = boardFromFill(filled, { id, name, page: d.pages[0]?.id ?? 'p1', x: place?.x ?? nextX(d), y: 0, record: { layout: filled.layout, theme: filled.theme, size: filled.size, content, ...(samples?.length ? { samples } : {}) } });
-  const res = port.apply(request(d, [...tokens.ops, { op: 'board.add', board }], `Added ${name}`, port));
+  const board = boardFromFill(filled, { id, name, page: onto?.page ?? d.pages[0]?.id ?? 'p1', x: place?.x ?? onto?.x ?? nextX(d), y: onto?.y ?? 0, record: { layout: filled.layout, theme: filled.theme, size: filled.size, content, ...(samples?.length ? { samples } : {}) } });
+  const put: DesignOp[] = onto ? [{ op: 'board.remove', board: onto.id }, { op: 'board.add', board, index: d.boards.indexOf(onto) }] : [{ op: 'board.add', board }];
+  const res = port.apply(request(d, [...tokens.ops, ...put], `Added ${name}`, port));
   if (!res.ok) return err(`The board was not added: ${res.why === 'stale' ? 'the design changed while it was drawn' : res.detail ?? res.why}. Send it again.`);
   await port.publish?.();
   const left = filled.omitted.length ? ` Left out: ${filled.omitted.join(', ')}.` : '';
@@ -216,7 +237,8 @@ export async function planDesignTool(input: Record<string, unknown>, port: ToolP
   if (!checked.ok) return err(`${checked.errors.join('\n')}\nSend the whole plan again with those fields changed.`);
   if (!port.buildPlan) return err('Building a plan is not available right now. Say so in your reply.');
   const summary = await port.buildPlan(checked.plan);
-  return { text: [summary, ...checked.notes].join('\n') };
+  // A plan none of whose boards was drawn did not work, so it is not shown as done.
+  return { text: [summary, ...checked.notes].join('\n'), ...(/^Built 0 of /.test(summary) ? { isError: true } : {}) };
 }
 
 function request(d: Design, ops: DesignOp[], label: string, port: ToolPort): ChangeRequest {

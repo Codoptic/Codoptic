@@ -7,13 +7,14 @@
 import { fromJsonText } from '../layouts/forgive';
 import { fillLayout } from '../layouts/fill';
 import type { Content } from '../layouts/types';
+import type { Design } from '../types';
 import type { AssistantTurn, ChatMessage, ToolCall } from '@/lib/agent/providers/types';
 import { findLayout, layoutsOf, SIZES } from '../layouts';
 import type { Layout, SizeKey } from '../layouts';
 import { describeLayout, remapContent } from './fill';
 import { applySharedWords, sharedWordsFrom } from './campaign';
 import { dropUngivenCharts, factsNotGiven, makesClaims, onlyGivenPeople, sayItInWords } from './figures';
-import { fillBoardTool } from './layout-tools';
+import { blankBoardFor, fillBoardTool, isBlankBoard } from './layout-tools';
 import { mapSlotNames } from './slot-names';
 import type { DesignPlan, PlanBoard, SharedWords } from './plan';
 import { providerTools, type TurnStream } from './loop';
@@ -33,7 +34,7 @@ export interface BuildDeps {
   brief: string;
   signal?: AbortSignal;
   /** Where the plan's boards go, by name, when an earlier try of the same plan already chose. */
-  places?: ReadonlyMap<string, number>;
+  spots?: ReadonlyMap<string, Spot>;
   /** One line of progress when a board is on the canvas. */
   report?: (line: string) => void;
 }
@@ -45,8 +46,7 @@ type Outcome =
 /** Fills every planned board and returns the summary the main model reads. Never throws: a board that fails is named in the summary. */
 export async function buildPlan(plan: DesignPlan, deps: BuildDeps): Promise<string> {
   const d = deps.port.read();
-  const free = plannedPositions(plan.boards, d.boards.reduce((right, b) => Math.max(right, b.x + b.w), 0), d.boards.length > 0);
-  const positions = plan.boards.map((b, i) => deps.places?.get(b.name) ?? free[i]!);
+  const spots = deps.spots ?? planSpots(plan.boards, d);
   const results: Outcome[] = new Array(plan.boards.length);
   // Without shared words in the plan, the first board of each campaign is written first; its words then go to the rest of it.
   const openers = new Map<string, number>();
@@ -57,7 +57,7 @@ export async function buildPlan(plan: DesignPlan, deps: BuildDeps): Promise<stri
     const lane = async () => {
       while (next < indexes.length && !deps.signal?.aborted) {
         const i = indexes[next++]!;
-        results[i] = await buildBoard(planFor(i), plan.boards[i]!, positions[i]!, deps);
+        results[i] = await buildBoard(planFor(i), plan.boards[i]!, spots.get(plan.boards[i]!.name) ?? { x: 0 }, deps);
       }
     };
     await Promise.all(Array.from({ length: Math.min(BUILD_CONCURRENCY, indexes.length) }, lane));
@@ -79,6 +79,23 @@ export async function buildPlan(plan: DesignPlan, deps: BuildDeps): Promise<stri
 }
 
 /** Where each planned board goes: side by side, in the order of the plan, after what the design already holds. */
+/** Where a planned board goes: its place in the row, and the blank board it fills, when there is one. */
+export interface Spot { x: number; onto?: string }
+
+/**
+ * A place for each planned board. One of them fills the design's blank board: the one with its name, else the first, when the
+ * blank is all there is. A design that is only a blank board has its row start there, so nothing is left empty beside the work.
+ */
+export function planSpots(boards: PlanBoard[], d: Design): Map<string, Spot> {
+  const bare = d.boards.length === 1 && isBlankBoard(d.boards[0]!);
+  const right = d.boards.reduce((most, b) => Math.max(most, b.x + b.w), 0);
+  const xs = bare ? plannedPositions(boards, 0, false).map((x) => x + d.boards[0]!.x) : plannedPositions(boards, right, d.boards.length > 0);
+  const named = boards.findIndex((b) => d.boards.some((x) => x.name.trim().toLowerCase() === b.name.trim().toLowerCase()));
+  const starter = Math.max(0, named);
+  const blank = boards[starter] && blankBoardFor(d, boards[starter]!.name);
+  return new Map(boards.map((b, i) => [b.name, i === starter && blank ? { x: bare ? xs[i]! : blank.x, onto: blank.id } : { x: xs[i]! }]));
+}
+
 export function plannedPositions(boards: PlanBoard[], start: number, hasBoards: boolean): number[] {
   const out: number[] = [];
   let x = hasBoards ? start + GAP : 0;
@@ -89,7 +106,7 @@ export function plannedPositions(boards: PlanBoard[], start: number, hasBoards: 
   return out;
 }
 
-async function buildBoard(plan: DesignPlan, board: PlanBoard, x: number, deps: BuildDeps): Promise<Outcome> {
+async function buildBoard(plan: DesignPlan, board: PlanBoard, place: Spot, deps: BuildDeps): Promise<Outcome> {
   const messages: ChatMessage[] = [
     { role: 'system', content: workerSystem(plan, board) },
     { role: 'user', content: deps.brief },
@@ -136,7 +153,7 @@ async function buildBoard(plan: DesignPlan, board: PlanBoard, x: number, deps: B
     }
     // The plan decides the board; its writer gives only the words. Writers used to name and lay out the board themselves, and
     // three of five each made the cover of the deck they had read about (31 Dec 2026).
-    const out = await fillBoardTool({ content, samples: input.samples, name: board.name, layout: board.layout, size: board.size, theme: plan.theme }, deps.port, undefined, { x });
+    const out = await fillBoardTool({ content, samples: input.samples, name: board.name, layout: board.layout, size: board.size, theme: plan.theme }, deps.port, undefined, place);
     messages.push({ role: 'tool', content: '', toolResults: [{ toolCallId: call.id, content: out.text, isError: out.isError === true }] });
     if (!out.isError) {
       deps.report?.(`Board ${board.name} is on the canvas.`);
@@ -152,12 +169,12 @@ async function buildBoard(plan: DesignPlan, board: PlanBoard, x: number, deps: B
 
   // The planned layout kept failing: try the nearest layouts of its family that the same words fit.
   if (lastFailure && !deps.signal?.aborted) {
-    const nearby = await drawNearby(plan, board, x, lastFailure, deps);
+    const nearby = await drawNearby(plan, board, place, lastFailure, deps);
     if (nearby) return nearby;
     // Last resort: the refused chart values become sample numbers, so the board is still drawn, and the chart is named as samples.
     const fixed = sampleChartValues(lastFailure.content);
     if (fixed.names.length) {
-      const out = await fillBoardTool({ name: board.name, layout: lastFailure.layout, theme: plan.theme, content: fixed.content, samples: fixed.names }, deps.port, undefined, { x });
+      const out = await fillBoardTool({ name: board.name, layout: lastFailure.layout, theme: plan.theme, content: fixed.content, samples: fixed.names }, deps.port, undefined, place);
       if (!out.isError) return { ok: true, name: board.name, layout: lastFailure.layout, planned: board.layout, samples: fixed.names };
     }
   }
@@ -179,7 +196,7 @@ export function sampleChartValues(content: Record<string, unknown>): { content: 
   return { content: out, names };
 }
 
-async function drawNearby(plan: DesignPlan, board: PlanBoard, x: number, failed: { layout: string; content: Record<string, unknown> }, deps: BuildDeps): Promise<Outcome | undefined> {
+async function drawNearby(plan: DesignPlan, board: PlanBoard, place: Spot, failed: { layout: string; content: Record<string, unknown> }, deps: BuildDeps): Promise<Outcome | undefined> {
   const from: Layout | undefined = findLayout(failed.layout) ?? findLayout(board.layout);
   if (!from) return undefined;
   const family = findLayout(board.layout)?.family ?? from.family;
@@ -194,7 +211,7 @@ async function drawNearby(plan: DesignPlan, board: PlanBoard, x: number, failed:
     .slice(0, MAX_NEARBY);
   for (const { l, moved } of candidates) {
     const size = l.sizes.includes(board.size) ? board.size : undefined;
-    const out = await fillBoardTool({ name: board.name, layout: l.id, theme: plan.theme, size: size as SizeKey | undefined, content: moved.content }, deps.port, undefined, { x });
+    const out = await fillBoardTool({ name: board.name, layout: l.id, theme: plan.theme, size: size as SizeKey | undefined, content: moved.content }, deps.port, undefined, place);
     if (!out.isError) return { ok: true, name: board.name, layout: l.id, planned: board.layout, samples: [] };
   }
   return undefined;

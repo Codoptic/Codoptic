@@ -127,7 +127,8 @@ export async function runTurnWithRepair(designId: string, input: TurnInput, emit
   // then: with the sample facts to check and the boards not drawn. Before 31 Dec 2026 that reply never left the server.
   const turn = await runAgentTurn(designId, requestInput, (e) => { if (e.type !== 'done') emit(e); }, signal, stream, pictures);
   const close = (text: string): TurnOutcome => {
-    if (text.trim()) emit({ type: 'reply', text });
+    // With no model set up nothing was tried, so there is nothing to say about the boards: the message alone says what to do.
+    if (text.trim() && turn.code !== 'no_model') emit({ type: 'reply', text });
     emit({ type: 'done', reason: turn.reason === 'stale' || turn.reason === 'missing' ? 'error' : turn.reason, text, ...(turn.message ? { message: turn.message } : {}), ...(turn.code ? { code: turn.code } : {}) });
     return { ...turn, text };
   };

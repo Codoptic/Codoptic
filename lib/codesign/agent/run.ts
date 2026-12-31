@@ -17,7 +17,8 @@ import { runDesignTurn, type AgentEvent, type TurnResult, type TurnStream } from
 import type { PictureMaker } from './pictures';
 import { stagePack } from '../handoff/stage';
 import { checkAttachments, referencePictures, referenceText, refusals, type Attachment, type Checked } from './attachments';
-import { buildPlan, plannedPositions } from './build';
+import { buildPlan, planSpots, type Spot } from './build';
+import { isBlankBoard } from './layout-tools';
 import { inventedFacts, samplesLine, type Sample } from './invented';
 import { factsOwed, notHeldLine, unsupportedClaims } from './brief-facts';
 import { checkClaims, linesToCheck } from './claim-check';
@@ -312,11 +313,11 @@ async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResul
   let pending: DesignOp[] = [];
   let planned: DesignPlan | undefined;
   /** Where each planned board goes, so one drawn on a second try still sits in its place in the row. */
-  let places: Map<string, number> | undefined;
+  let spots: Map<string, Spot> | undefined;
   const before = args.base.boards.length;
   /** Boards of the plan that are not on the canvas. A board the model added under another name counts as one of them. */
   const missing = (): string[] => {
-    const names = (planned?.boards ?? []).map((b) => String(b?.name ?? '')).filter((name) => !working.boards.some((b) => b.name === name));
+    const names = (planned?.boards ?? []).map((b) => String(b?.name ?? '')).filter((name) => !working.boards.some((b) => b.name === name && !isBlankBoard(b)));
     return names.slice(0, Math.max(0, (planned?.boards.length ?? 0) - (working.boards.length - before)));
   };
   let problem: string | undefined;
@@ -394,7 +395,7 @@ async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResul
     stream: args.stream,
     brief: args.user,
     signal: args.signal,
-    places,
+    spots,
     report: (line) => args.emit({ type: 'tool', name: 'fill_board', ok: true, summary: line }),
   });
   const port: ToolPort = {
@@ -406,8 +407,7 @@ async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResul
     },
     buildPlan: (plan) => {
       planned = Array.isArray(plan?.boards) ? plan : undefined;
-      const right = working.boards.reduce((most, b) => Math.max(most, b.x + b.w), 0);
-      places = planned && new Map(plannedPositions(planned.boards, right, working.boards.length > 0).map((x, i) => [planned!.boards[i]!.name, x]));
+      spots = planned && planSpots(planned.boards, working);
       return build(plan);
     },
   };

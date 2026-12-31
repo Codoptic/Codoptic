@@ -110,3 +110,42 @@ describe('runFilmTurn', () => {
     expect(out.message).toMatch(/used all 3 steps/);
   });
 });
+
+describe('a change that was refused', () => {
+  const line = (input: Record<string, unknown>): Script => () => ({ text: '', calls: [{ id: 'c', name: 'change_film', input }] });
+  const says = (text: string): Script => () => ({ text, calls: [] });
+  const withFilm = () => {
+    const port = memoryPort();
+    port.film = project();
+    return port;
+  };
+  const run = async (port: ReturnType<typeof memoryPort>, turns: Script[]) => {
+    const { stream, seen } = scripted(turns);
+    return { out: await runFilmTurn({ system: 's', user: 'Change shot 1', port, ctx: { shape: null, rate: 170 }, stream }), seen };
+  };
+
+  it('is read when its fields are written flat, as models often do', async () => {
+    const port = withFilm();
+    const id = port.film!.shots[0]!.id;
+    const { out } = await run(port, [line({ ops: [{ op: 'set_shot', id, line: 'She waits.' }] }), says('Done.')]);
+    expect(port.film!.shots[0]!.line).toBe('She waits.');
+    expect(out).toMatchObject({ reason: 'answered', text: 'Done.' });
+  });
+
+  it('is never answered with "Done": the model is told once, then the person is told the truth', async () => {
+    const port = withFilm();
+    const before = JSON.stringify(port.film);
+    const { out, seen } = await run(port, [line({ ops: [{ op: 'set_shot', id: 'nope', line: 'She waits.' }] }), says('Done. The line is changed.')]);
+    expect(JSON.stringify(port.film)).toBe(before);
+    expect(seen.at(-1)!.at(-1)!.content).toMatch(/Nothing was saved/);
+    expect(out.message).toMatch(/^Nothing was changed\. /);
+    expect(`${out.text} ${out.message}`).not.toMatch(/Done|change_film|undefined/);
+  });
+
+  it('can be put right after the reminder, and then the answer stands', async () => {
+    const port = withFilm();
+    const id = port.film!.shots[0]!.id;
+    const { out } = await run(port, [line({ ops: [{ op: 'set_shot', id: 'nope', line: 'x' }] }), says('Done.'), line({ ops: [{ op: 'set_shot', id, line: 'She waits.' }] }), says('The line of shot 1 is changed.')]);
+    expect(out).toMatchObject({ reason: 'answered', text: 'The line of shot 1 is changed.' });
+  });
+});

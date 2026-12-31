@@ -3,7 +3,7 @@
  * and every check (checks.ts); the model writes the words. A refusal says what to fix, in plain words, and saves nothing.
  */
 import type { ToolSpec } from '@/lib/agent/providers/types';
-import { apply } from '../ops';
+import { apply, parseOps } from '../ops';
 import type { ChangeOutcome } from '../store';
 import { LIMITS, MUSIC_MOODS, type Format, type MusicMood, type Op, type Project } from '../types';
 import { completeCast, type CastKind, type CastRef } from './cast';
@@ -249,7 +249,10 @@ async function changeFilm(input: Record<string, unknown>, port: FilmPort, ctx: F
   const changed: string[] = [];
   if (ops.length > 0) {
     // A line too long for its shot is cut to whole sentences first, so the change is not refused for its length (fit.ts).
-    const fitted = fitOps(ops as Op[], current, ctx.rate);
+    // The model may write a change flat ({op, id, line}) or with "fields", so it is read into one form before that.
+    const read = parseOps(ops);
+    if (!read.ok) return bad(read.error);
+    const fitted = fitOps(read.ops, current, ctx.rate);
     const dry = apply(current, fitted);
     if (!dry.ok) return bad(dry.error);
     const kind = ctx.shape?.kind ?? 'explainer';
@@ -317,6 +320,8 @@ export async function runFilmTool(name: string, input: Record<string, unknown>, 
         return bad(`There is no tool called ${name}. Use read_film, plan_film, change_film, make_stills or make_clips.`);
     }
   } catch (err) {
+    // A fault in this code is not for the person or the model to read ("Cannot read properties of undefined").
+    if (err instanceof TypeError || err instanceof ReferenceError || err instanceof RangeError) return bad('That did not work. Check the ids and fields, then send it again.');
     return bad(err instanceof Error ? err.message : 'That did not work. Try again.');
   }
 }

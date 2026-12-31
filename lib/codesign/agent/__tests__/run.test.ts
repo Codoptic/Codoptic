@@ -222,3 +222,13 @@ describe('what the person is told at the end of a turn', () => {
     expect(outcome.text).toContain('The accent is warmer now.');
   });
 });
+
+describe('with no model set up', () => {
+  it('says only that a model is needed, and nothing about the boards', async () => {
+    const made = await createDesign({ title: 'Open day' });
+    const events: AgentEvent[] = [];
+    await runTurnWithRepair(made.id, { message: 'A poster for Miller Street Bakery on 7 March at 8 am.', providerId: 'openai' } as Parameters<typeof runTurnWithRepair>[1], (e) => events.push(e));
+    expect(events.filter((e) => e.type === 'reply')).toEqual([]);
+    expect(events.at(-1)).toMatchObject({ type: 'done', code: 'no_model' });
+  });
+});

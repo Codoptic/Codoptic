@@ -14,4 +14,9 @@ describe('toolWords', () => {
   it('says a change that failed in words', () => {
     expect(toolWords('', false)).toBe('That change did not work');
   });
+
+  it('says in words that a step was refused or a board was read, never the words written for the agent', () => {
+    expect(toolWords('The design already has a board named "Poster 1" (board-1). Change that board with change_elements or switch_layout.', false)).toBe('One step did not work, so the agent tried another way');
+    expect(toolWords('<div data-cid="root" style="width:1080px">', true)).toBe('Read the board');
+  });
 });
