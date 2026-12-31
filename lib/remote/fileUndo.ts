@@ -51,6 +51,9 @@ export async function moveItem(from: string, to: string): Promise<void> {
   }
 }
 
+/** The time of the last change recorded here. Two changes in one millisecond keep their order, so the newest is always the one kept. */
+let lastAt = 0;
+
 /**
  * Records a change. The record is written before `place` moves or copies anything in, so a failure never leaves a copy that has
  * no record, and a failed copy is removed while the original is still in place.
@@ -58,8 +61,9 @@ export async function moveItem(from: string, to: string): Promise<void> {
 export async function recordUndo(project: string, step: UndoStep, place?: (dir: string) => Promise<void>): Promise<string> {
   const id = randomUUID();
   const dir = undoDir(id);
+  const at = (lastAt = Math.max(Date.now(), lastAt + 1));
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-  const write = (bytes: number) => fs.writeFile(path.join(dir, 'meta.json'), JSON.stringify({ id, root: project, at: Date.now(), bytes, step } satisfies UndoRecord), { mode: 0o600 });
+  const write = (bytes: number) => fs.writeFile(path.join(dir, 'meta.json'), JSON.stringify({ id, root: project, at, bytes, step } satisfies UndoRecord), { mode: 0o600 });
   try {
     await write(0);
     await place?.(dir);
@@ -102,8 +106,10 @@ export async function pruneUndo(): Promise<void> {
   }
   entries.sort((a, b) => b.at - a.at);
   let total = 0;
-  entries.forEach((entry, index) => {
+  const dropped = entries.filter((entry, index) => {
     total += entry.bytes;
-    if (index > 0 && (index >= UNDO_MAX_CHANGES || total > UNDO_MAX_BYTES)) void fs.rm(entry.dir, { recursive: true, force: true }).catch(() => undefined);
+    return index > 0 && (index >= UNDO_MAX_CHANGES || total > UNDO_MAX_BYTES);
   });
+  // Waited for: a caller that returns while copies are still being removed reads a change that is about to go.
+  await Promise.all(dropped.map((entry) => fs.rm(entry.dir, { recursive: true, force: true }).catch(() => undefined)));
 }
