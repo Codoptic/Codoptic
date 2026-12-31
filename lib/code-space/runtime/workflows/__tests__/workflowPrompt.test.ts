@@ -26,8 +26,8 @@ describe('reading a small model reply', () => {
   });
 });
 
-describe('the verdict of a review: only a clear PASS passes', () => {
-  // Honest passes, in the wordings small models really give. Each is read as a pass.
+describe('the verdict of a review: decided by the verdict line', () => {
+  // Honest passes. A reason after the verdict may mention failing or not passing; that does not change the verdict.
   it.each([
     'PASS',
     'PASS\nIt holds.',
@@ -41,21 +41,35 @@ describe('the verdict of a review: only a clear PASS passes', () => {
     '**Verdict: PASS**\nAll findings name a line.',
     'Before the fix it failed, now it passes.\nPASS',
     'PASS. Nothing failed.',
+    'PASS\nThe old code did not pass the empty list; the new one does.',
+    'PASS: all 14 tests pass, none fail.',
+    'PASS\nIt cannot fail on an empty name any more.',
+    '**PASS**\nI could not find any case that does not pass.',
+    'PASS, nothing failed in the run.',
+    'PASS - the check does not fail on empty input.',
+    'PASS\nNo case fails.',
+    'PASS: no test fails after the change.',
+    'PASS\nThe review found nothing that would not pass CI.',
+    'Verdict: PASS\nFAILED runs were from before the fix.',
+    'PASS\nBefore the fix the test failed; now it does not fail.',
+    'PASS; the earlier FAIL is fixed.',
+    'PASS\nNot one finding is missing a line.',
+    'It does not pass.\nPASS',
   ])('reads %j as a pass', (reply) => {
     expect(classifyVerdict(reply).verdict).toBe('pass');
     expect(verdictOf(reply).pass).toBe(true);
   });
 
-  // A FAIL on its own line, or a pass that is negated, is a failure whatever else the reply says.
+  // A FAIL verdict line, a FAIL line anywhere, or a pass denied before any verdict line: a failure.
   it.each([
     'FAIL\nNo line numbers are given.',
     'Verdict: FAIL\nNo line given.',
     'PASS\nFAIL on the second file',
     'Reviewer note: it would pass CI\nFAIL',
+    'FAIL: the export is missing\nPASS',
     'The change does not pass review.',
     'This should not pass.',
     'Not a PASS: the export is missing.',
-    'It does not pass.\nPASS',
     'I could not pass this.',
     'It fails to pass the check.',
   ])('reads %j as a failure', (reply) => {
@@ -63,8 +77,8 @@ describe('the verdict of a review: only a clear PASS passes', () => {
     expect(verdictOf(reply).pass).toBe(false);
   });
 
-  // No clear word, or both words: the reviewer is asked once more for one word. Read alone, these do not pass.
-  it.each(['I think it is fine.', 'Looks good to me', 'PASS but FAIL on the second file', ''])('reads %j as unclear, which does not pass', (reply) => {
+  // No verdict line and nothing denied: asked once more. These never pass on their own.
+  it.each(['I think it is fine.', 'Looks good to me', 'PASS but FAIL on the second file', 'PASS is not possible here, the file is missing.', ''])('reads %j as unclear, which does not pass', (reply) => {
     expect(classifyVerdict(reply).verdict).toBe('unclear');
     expect(verdictOf(reply).pass).toBe(false);
   });

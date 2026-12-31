@@ -88,21 +88,24 @@ const bare = (line: string): string => line.replace(/[*_`#>]/g, '').replace(/^\s
 /** A pass that is denied: "not pass", "does not pass", "not a PASS", "could not pass", "fails to pass". */
 const DENIED_PASS = /\b(?:not|no|never|isn'?t|doesn'?t|don'?t|does not|did not|do not|could not|cannot|can'?t|fails? to|failed to)\s+(?:a\s+|be\s+|really\s+|yet\s+)?(?:\w+\s+){0,2}?pass(?:es|ed|ing)?\b/i;
 
+/** The verdict line: PASS or FAIL alone, or followed by punctuation and a reason ("PASS: ...", "PASS, ...", "PASS. ..."). */
+const VERDICT_LINE = /^(PASS|FAIL)\b(?:\s*[:.,;!\-–]\s*.*|\s*)$/i;
+
 /**
- * Reads a review reply. PASS passes only when it is the verdict: a line that starts with PASS, no FAIL word anywhere, and no
- * pass that is denied. A line that starts with FAIL fails the review. Anything else is unclear, and the caller asks once more.
+ * Reads a review reply from its verdict line: the first line that is PASS or FAIL on its own, or with punctuation and a reason. A
+ * denial ("not pass") counts only inside that line, or in the whole reply when there is no such line, so a reason may mention
+ * failing. A later line that is itself a FAIL verdict still fails the review. Anything else is unclear, and the caller asks once more.
  */
 export function classifyVerdict(reply: string): { verdict: Verdict; reason: string } {
   const raw = reply.trim().split('\n').filter((line) => line.trim());
   const lines = raw.map(bare);
-  const verdictIndex = lines.findIndex((line) => /^(PASS|FAIL)\b/i.test(line));
-  const verdictLine = verdictIndex >= 0 ? raw[verdictIndex]!.trim() : (raw[0] ?? '').trim();
-  const reason = (raw.filter((_line, index) => index !== verdictIndex).join(' ').trim() || verdictLine || 'no reason given').slice(0, 400);
-  if (DENIED_PASS.test(reply)) return { verdict: 'fail', reason };
+  const verdictIndex = lines.findIndex((line) => VERDICT_LINE.test(line));
+  const verdictLine = verdictIndex >= 0 ? lines[verdictIndex]! : '';
+  const reason = (raw.filter((_line, index) => index !== verdictIndex).join(' ').trim() || raw[verdictIndex]?.trim() || 'no reason given').slice(0, 400);
   if (lines.some((line) => /^FAIL\b/i.test(line))) return { verdict: 'fail', reason };
-  if (verdictIndex < 0) return { verdict: 'unclear', reason };
-  if (/\bFAIL\b/i.test(reply)) return { verdict: 'unclear', reason };
-  return { verdict: /^PASS\b/i.test(lines[verdictIndex]!) ? 'pass' : 'unclear', reason };
+  if (verdictIndex < 0) return { verdict: DENIED_PASS.test(reply) ? 'fail' : 'unclear', reason };
+  if (DENIED_PASS.test(verdictLine)) return { verdict: 'fail', reason };
+  return { verdict: /^PASS\b/i.test(verdictLine) ? 'pass' : 'unclear', reason };
 }
 
 export function verdictOf(reply: string): { pass: boolean; reason: string } {
