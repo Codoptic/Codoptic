@@ -45,7 +45,8 @@ export function namesOf(ref: Reference): string[] {
   // A multi-word id ("the-keeper-s-cat") names nothing by itself: only a one-word id is a name.
   const idWords = ref.id.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1 && !SMALL_WORDS.has(w) && !/^\d+$/.test(w));
   const idName = idWords.length === 1 ? idWords : [];
-  return [...new Set([head, alias?.toLowerCase(), ...idName].filter((w): w is string => Boolean(w) && !SMALL_WORDS.has(w)))];
+  const all: Array<string | undefined> = [head, alias?.toLowerCase(), ...idName];
+  return [...new Set(all.filter((w): w is string => Boolean(w) && !SMALL_WORDS.has(w as string)))];
 }
 
 /** True when the shot's words name the reference by one of its names. */
