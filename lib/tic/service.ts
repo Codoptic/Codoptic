@@ -6,6 +6,8 @@ import { attachedFacts, TIC_MESSAGE_CHARS } from './attachments';
 import { appleTools } from './connectors/apple';
 import { googleTools } from './connectors/google';
 import { mcpTools } from './connectors/mcp';
+import { ticAppsPort } from './connectors/appsPort';
+import { pluginsVersion } from '@/lib/plugins/changes';
 import type { HandRequest, TicTool, ToolOutcome } from './tool';
 import { readAudit } from './audit';
 import { factsOf, segment } from './context';
@@ -79,11 +81,15 @@ async function ensureRunning(endpoint = '', onStart?: () => void): Promise<void>
   if (endpoint.includes(`:${LOCAL_PORT}`)) await ensureLocalModel(undefined, onStart);
 }
 
-/** Listing a tool server starts its program, so the list is kept for a few minutes. Each call still checks the tool again. */
-let servers: { at: number; tools: Promise<TicTool[]> } | null = null;
+/**
+ * Listing a tool server or an app starts its program or asks the app, so the list is kept for a few minutes, and dropped at once when
+ * the Plugins page changes something. Each call still checks the tool again.
+ */
+let servers: { at: number; version: number; tools: Promise<TicTool[]> } | null = null;
 function serverTools(): Promise<TicTool[]> {
-  if (!servers || Date.now() - servers.at > 5 * 60_000) servers = { at: Date.now(), tools: mcpTools().catch(() => []) };
-  return servers.tools;
+  const stale = !servers || Date.now() - servers.at > 5 * 60_000 || servers.version !== pluginsVersion();
+  if (stale) servers = { at: Date.now(), version: pluginsVersion(), tools: mcpTools({ apps: { port: ticAppsPort() } }).catch(() => []) };
+  return servers!.tools;
 }
 
 /** Every tool name a person may write a rule for. Built the same way as the tools Tic is given, without the tool servers. */
