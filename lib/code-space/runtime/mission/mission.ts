@@ -4,8 +4,7 @@ import path from 'node:path';
 import type { ProviderSession } from '@/lib/agent/providers';
 import { writeFileAtomic } from '../atomicWrite';
 import { testsAllSkipped, testsFailedInOutput, ranNoTests } from '../checkCommands';
-import { asksForPassingTests } from '../goalFinish';
-import { goalChecklist } from '../goalJudge';
+import { askedForPassingTests, goalChecklist } from '../goalJudge';
 import { loadGoal, updateGoal, type GoalRecord } from '../goalStore';
 import { loadMission } from '../missionStore';
 import { listRepositoryFiles } from '../repoMap';
@@ -30,8 +29,9 @@ export interface CheckOutcome {
   shows: string[];
   /** Checks that failed before this goal's run too. Excused, and listed, unless the person's words ask for them to pass. */
   excused: string[];
-  /** Whether the person's words ask for the tests to pass. */
+  /** Whether the person's words ask for the tests to pass, and the words that say so. Asked only when a check needed it. */
   askedForTests: boolean;
+  askedQuote: string | null;
 }
 
 type Goal = Pick<GoalRecord, 'sessionId' | 'runId'>;
@@ -84,9 +84,12 @@ async function scriptBehind(root: string, command: string): Promise<string | und
 export class Mission {
   private roundBegan = Date.now();
   private checkedAt = '';
-  private outcome: CheckOutcome = { problem: '', failed: [], shows: [], excused: [], askedForTests: false };
-  /** Whether the person's words ask for the project's tests to pass: only then does a failure from before the goal count. */
-  askedForTests = false;
+  private outcome: CheckOutcome = { problem: '', failed: [], shows: [], excused: [], askedForTests: false, askedQuote: null };
+  /** The answer on whether the person asks for passing tests, once it is known (kept on the mission record too). */
+  private passing: { asks: boolean; quote: string | null } | null = null;
+  private session?: ProviderSession;
+  /** The person's words for this goal: the condition and the request. */
+  private words = '';
   /** What the person changed in the document, until the agent has been told. */
   private news = '';
   private readonly baselines = new Map<string, ValidationRunResult>();
@@ -99,7 +102,8 @@ export class Mission {
    */
   static async open(ctx: CodeAgentContext, goal: GoalRecord, input: { session: ProviderSession; prompt: string; signal?: AbortSignal; doneWhen?: string[]; runner?: Runner }): Promise<Mission> {
     const mission = new Mission(ctx, goal, input.runner ?? new ValidationRunner());
-    mission.askedForTests = asksForPassingTests(`${goal.condition}\n${input.prompt}`);
+    mission.session = input.session;
+    mission.words = `${goal.condition}\n${input.prompt}`;
     if (goal.mission) {
       await mission.readEdits();
       await mission.freezeChecks();
@@ -340,7 +344,7 @@ export class Mission {
       if (result.preExisting && ranNoTests(result.output)) {
         shows.push(check.command);
         results.set(check.command, { at: Date.now(), result: 'not run' });
-      } else if (result.preExisting && !this.askedForTests) {
+      } else if (result.preExisting && !(await this.passingTests(signal)).asks) {
         // Failing before this goal began, and the person did not ask for passing tests: excused, and listed in the final message.
         excused.push(check.command);
         results.set(check.command, { at: Date.now(), result: 'failed before too' });
@@ -362,9 +366,27 @@ export class Mission {
         if (scripts.has(check.command)) check.script = scripts.get(check.command)!;
       }
     });
+    // The answer is asked for only when a check showed nothing, or failed before the goal (above); otherwise it is not needed.
+    const asked = shows.length && !signal?.aborted ? await this.passingTests(signal) : this.passing;
     this.checkedAt = mark;
-    this.outcome = { problem: problems.join('\n\n'), failed, shows, excused, askedForTests: this.askedForTests };
+    this.outcome = { problem: problems.join('\n\n'), failed, shows, excused, askedForTests: asked?.asks ?? false, askedQuote: asked?.quote ?? null };
     return this.outcome;
+  }
+
+  /**
+   * Whether the person asks for the project's tests to pass. Asked once per goal and kept on the mission record. No answer is no, and
+   * an answer that could not be asked is not kept, so a later check asks again.
+   */
+  private async passingTests(signal?: AbortSignal): Promise<{ asks: boolean; quote: string | null }> {
+    if (this.passing) return this.passing;
+    const stored = (await this.own())?.own.askedTests;
+    if (stored) return (this.passing = stored);
+    if (!this.session) return { asks: false, quote: null };
+    const answer = await askedForPassingTests(this.session, { request: this.words }, signal);
+    if (!answer.answered) return { asks: false, quote: null };
+    this.passing = { asks: answer.asks, quote: answer.quote };
+    await this.change((_record, own) => void (own.askedTests = this.passing!));
+    return this.passing;
   }
 
   /** Writes down how a round ended. */

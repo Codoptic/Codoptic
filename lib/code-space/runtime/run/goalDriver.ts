@@ -1,7 +1,7 @@
 import type { ProviderSession } from '@/lib/agent/providers';
 import { abortableSleep, shortFailure, type CodeAgentLoop, type CodeAgentLoopOptions, type CodeAgentLoopResult } from '../codeAgentLoop';
 import type { AgentEventType } from '../events';
-import { askedPoints, goalChecklist, isOutage, isPermanentQuota, judgeGoal, type GoalVerdict } from '../goalJudge';
+import { askedPoints, goalChecklist, isOutage, isPermanentQuota, judgeGoal, reasonSaysStillFails, type GoalVerdict } from '../goalJudge';
 import { providerFailureKind } from '@/lib/agent/providers/retry';
 import { listRepositoryFiles } from '../repoMap';
 import { closeRunTime, goalView, loadGoal, updateGoal, updateRun, type GoalRecord, type GoalStatus } from '../goalStore';
@@ -465,7 +465,9 @@ export async function driveToGoal(input: {
       sendBack = open;
     }
     // A finish the evidence does not back is sent back once, with what it says. If it is still doubtful, the goal waits for a look.
-    const doubt = checked.met && !open ? doubtfulFinish({ reason: checked.reason, shows: checks?.shows ?? [], failed: checks?.failed ?? [], askedForTests: checks?.askedForTests ?? false, askedText }) : null;
+    const doubt = checked.met && !open
+      ? await doubtfulFinish({ reason: checked.reason, shows: checks?.shows ?? [], failed: checks?.failed ?? [], askedForTests: checks?.askedForTests ?? false, quote: checks?.askedQuote ?? null, askFails: (sentence) => reasonSaysStillFails(input.session, { sentence, request: askedText }, signal) })
+      : null;
     if (doubt) {
       checked = { ...checked, met: false, unmet: [], reason: doubt.reason };
       if (doubts < 1) {

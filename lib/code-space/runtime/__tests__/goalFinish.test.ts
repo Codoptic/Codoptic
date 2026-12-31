@@ -1,8 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { chatTurnWithTools, type AssistantTurn } from '@/lib/agent/providers';
 import { testsAllSkipped } from '../checkCommands';
-import { asksForPassingTests, doubtfulFinish, failureSignature, keepDemands, reportsFailure } from '../goalFinish';
+import { addMissingDemands, countsFailure, demandSentences, doubtfulFinish, failSentences, failureSignature, quoteIsInRequest } from '../goalFinish';
+import { askedForPassingTests, reasonSaysStillFails } from '../goalJudge';
+import { NOT_DEMANDS, ORDINARY_REQUESTS, PASSING_ASKS, REASONS_WITHOUT_A_COUNT, REASONS_WITH_A_COUNT, REQUESTS_WITH_EXTRA_SENTENCES } from './goalFinishCases';
 
-// Q3 when a goal is done: the rules that decide whether a finish is doubtful. Each table has ordinary cases that must pass untouched.
+vi.mock('@/lib/agent/providers', () => ({ chatTurnWithTools: vi.fn(), chatTurnWithToolsStream: vi.fn() }));
+const mocked = vi.mocked(chatTurnWithTools);
+const answer = (name: string, input: Record<string, unknown>) => mocked.mockResolvedValue({ text: '', stopReason: 'tool_use', toolCalls: [{ id: 't', name, input }] } as AssistantTurn);
+const session = { id: 'openai', model: 'test', apiKey: '' } as never;
 
 describe('a test run that showed no test passing', () => {
   it.each([
@@ -27,63 +33,126 @@ describe('a test run that showed no test passing', () => {
   });
 });
 
-describe('a goal that asks for passing tests', () => {
-  it.each(['Make the tests pass.', 'make all the tests pass', 'The test suite must pass before you finish.', 'Fix the failing tests so they pass.', 'All unit tests should be green.', 'npm test has to pass'])('is asked: %s', (text) => {
-    expect(asksForPassingTests(text)).toBe(true);
+describe('asking whether the person wants passing tests', () => {
+  it('reads the quote only when it is in the request word for word', () => {
+    expect(quoteIsInRequest('Make the tests pass', 'Please make the tests pass before you finish.')).toBe(true);
+    expect(quoteIsInRequest('MAKE THE TESTS PASS', 'Please make the tests pass.')).toBe(true);
+    expect(quoteIsInRequest('make the suite pass', 'Please make the tests pass.')).toBe(false);
+    expect(quoteIsInRequest('', 'Please make the tests pass.')).toBe(false);
   });
 
-  it.each(['Add a test for the parser.', 'Write tests that check doubling works.', 'Remove the flaky test that fails sometimes.', 'Refactor the pass-through filter.', 'Make the build pass.', 'Fix the bug in parser.ts.'])('is not asked: %s', (text) => {
-    expect(asksForPassingTests(text)).toBe(false);
-  });
-});
-
-describe('a finish reason that reports a failure', () => {
-  it.each([
-    '3 tests failed, so it is not finished.',
-    'npm test still fails on the parser case.',
-    'The test run is failing.',
-    'The check fails with 2 failing tests.',
-    'Tests: 1 failed.',
-    'The output shows 2 failures.',
-    'Not all tests pass: 2 failed.',
-    'The parser test fails on empty input.',
-  ])('is doubtful: %s', (reason) => {
-    expect(reportsFailure(reason)).toBe(true);
+  it('is yes when the model quotes its words from the request', async () => {
+    answer('passing_tests_asked', { asks: true, quote: 'Get the test suite green.' });
+    expect(await askedForPassingTests(session, { request: 'Get the test suite green.' })).toEqual({ asks: true, quote: 'Get the test suite green.', answered: true });
   });
 
-  // Honest reasons: these must pass untouched.
-  it.each([
-    'All 12 tests pass. No tests failed.',
-    'npm test passes with 0 failing.',
-    'The test that failed before this goal now passes.',
-    'It failed before the goal started, and it passes now.',
-    'npm run test: 14 passed, 0 failed.',
-    'No failures in the lint output.',
-    'Nothing failed: the build and the tests both pass.',
-    'The check did not fail; it passed with 3 tests.',
-    'The type check has no errors and the tests pass.',
-    'The fallback for invalid input fails safely.',
-    'All shown. The judge said met and the checks pass.',
-    '',
-  ])('is not doubtful: %s', (reason) => {
-    expect(reportsFailure(reason)).toBe(false);
+  it('is no when the quote is not in the request, however sure the model is', async () => {
+    answer('passing_tests_asked', { asks: true, quote: 'make the suite pass' });
+    expect(await askedForPassingTests(session, { request: 'Get the test suite green.' })).toEqual({ asks: false, quote: null, answered: true });
+  });
+
+  it('is no, and not kept, when no model answers', async () => {
+    mocked.mockResolvedValue({ text: 'no idea', stopReason: 'end_turn', toolCalls: [] } as AssistantTurn);
+    expect(await askedForPassingTests(session, { request: 'Get the test suite green.' })).toEqual({ asks: false, quote: null, answered: false });
+  });
+
+  it.each(PASSING_ASKS)('the words of the request are quoted for: $request', ({ request, quote }) => {
+    if (quote) expect(quoteIsInRequest(quote, request)).toBe(true);
+    else expect(quoteIsInRequest(request, request)).toBe(true); // nothing to quote, so no quote is needed
   });
 });
 
-describe('the checklist keeps every demand in the request', () => {
-  it('adds a demand the checklist leaves out, in the person\'s own words', () => {
-    const items = ['The parser is added'];
-    expect(keepDemands(items, 'Add a parser, document it, and make the tests pass.')).toEqual(['The parser is added', 'document it', 'make the tests pass']);
+describe('a finish reason that says a failure', () => {
+  it.each(REASONS_WITH_A_COUNT)('is settled by the count in code: %s', (reason) => {
+    expect(countsFailure(reason)).toBe(true);
   });
 
-  it.each([
-    ['a faithful list', 'Add a dark mode toggle to the settings page and make sure it persists.', ['A dark mode toggle is on the settings page', 'The choice persists after reload']],
-    ['a paraphrased list', 'Fix the parser so that doubling works and the tests pass.', ['Doubling works in the parser', 'The test suite passes']],
-    ['a one-line request', 'Rename the variable count to total in utils.ts.', ['The variable is renamed to total in utils.ts']],
-    ['a process clause, which no check can show', 'Keep improving a.txt until it is good, for hours.', ['a.txt says good']],
-    ['a file name with a full stop', 'Make a.txt say good now.', ['a.txt says good']],
-  ])('adds nothing for %s', (_name, request, items) => {
-    expect(keepDemands(items, request)).toEqual(items);
+  it.each(REASONS_WITHOUT_A_COUNT)('is not settled by a count, so no count sends it back: %s', (reason) => {
+    expect(countsFailure(reason)).toBe(false);
+  });
+
+  it('asks the model about each sentence with a fail word, and sends back only on a yes', async () => {
+    const asked: string[] = [];
+    const sent = await doubtfulFinish({ reason: 'The fallback for invalid input fails safely. The login test still fails.', shows: [], failed: [], askedForTests: false, quote: null, askFails: async (sentence) => (asked.push(sentence), sentence.includes('login')) });
+    expect(asked).toEqual(['The fallback for invalid input fails safely.', 'The login test still fails.']);
+    expect(sent?.sendBack).toContain('"The login test still fails."');
+  });
+
+  it.each(REASONS_WITHOUT_A_COUNT)('sends back nothing when the model says no: %s', async (reason) => {
+    const sent = await doubtfulFinish({ reason, shows: [], failed: [], askedForTests: false, quote: null, askFails: async () => false });
+    expect(sent).toBeNull();
+  });
+
+  it('sends back a certain count without asking the model', async () => {
+    const askFails = vi.fn(async () => false);
+    const sent = await doubtfulFinish({ reason: '0 passed, 3 failed.', shows: [], failed: ['npm run test'], askedForTests: false, quote: null, askFails });
+    expect(askFails).not.toHaveBeenCalled();
+    expect(sent?.sendBack).toContain('"0 passed, 3 failed."');
+    expect(sent?.sendBack).toContain('`npm run test`');
+  });
+
+  it('finds the fail sentences that a model would be asked about', () => {
+    expect(failSentences('Done. The login test fails. Lint is clean.')).toEqual(['The login test fails.']);
+  });
+
+  it('quotes the person and names the check when their tests showed nothing, and sends back once', async () => {
+    const sent = await doubtfulFinish({ reason: 'All done.', shows: ['npm run test'], failed: [], askedForTests: true, quote: 'Make the tests pass.', askFails: async () => false });
+    expect(sent?.sendBack).toContain('You asked: "Make the tests pass."');
+    expect(sent?.sendBack).toContain('`npm run test`');
+  });
+
+  it('is not raised for a project whose tests show nothing when the person did not ask for them', async () => {
+    expect(await doubtfulFinish({ reason: 'All done.', shows: ['npm run test'], failed: [], askedForTests: false, quote: null, askFails: async () => false })).toBeNull();
+  });
+
+  it('asks the model about one reason sentence and reads only a yes', async () => {
+    answer('still_fails', { yes: true });
+    expect(await reasonSaysStillFails(session, { sentence: 'The login test still fails.', request: 'Fix login.' })).toBe(true);
+    answer('still_fails', { yes: false });
+    expect(await reasonSaysStillFails(session, { sentence: 'The test for failed logins passes.', request: 'Fix login.' })).toBe(false);
+  });
+});
+
+describe('demands the checklist leaves out', () => {
+  it('asks nothing for a request of one sentence', () => {
+    expect(demandSentences('Rename the variable count to total in utils.ts.')).toEqual([]);
+  });
+
+  it('skips questions, greetings and code in code, and keeps the rest to ask', () => {
+    expect(demandSentences(NOT_DEMANDS.join(' '))).toEqual([]);
+    const kept = demandSentences('Add a dark mode toggle to the settings page. Is it fast enough? I am on Node 24.');
+    expect(kept).toEqual(['Add a dark mode toggle to the settings page.', 'I am on Node 24.']);
+  });
+
+  it('adds a demand only on two clear yeses, in the person\'s own words', async () => {
+    const request = 'Add a parser. Document it. Surprise me with the colours.';
+    const added = await addMissingDemands(['The parser is added'], request, async (sentence) => (sentence === 'Document it.' ? { mustHold: true, missing: true } : { mustHold: true, missing: false }));
+    expect(added).toEqual(['The parser is added', 'Document it.']);
+  });
+
+  it('adds nothing on a doubt or with no answer', async () => {
+    const request = 'Add a parser. Document it. Keep the exports the same.';
+    expect(await addMissingDemands(['The parser is added'], request, async () => ({ mustHold: true, missing: false }))).toEqual(['The parser is added']);
+    expect(await addMissingDemands(['The parser is added'], request, async () => { throw new Error('no answer'); })).toEqual(['The parser is added']);
+  });
+
+  it('asks each sentence once, together, and adds no more than the cap', async () => {
+    const sentences = Array.from({ length: 10 }, (_, index) => `Make thing number ${index} work properly.`);
+    const ask = vi.fn(async () => ({ mustHold: true, missing: true }));
+    const added = await addMissingDemands([], sentences.join(' '), ask);
+    expect(ask).toHaveBeenCalledTimes(10);
+    expect(added).toHaveLength(6);
+  });
+
+  it.each(ORDINARY_REQUESTS)('asks one question per sentence of an ordinary request: %s', async (request) => {
+    const ask = vi.fn(async () => ({ mustHold: false, missing: false }));
+    await addMissingDemands(['A list'], request, ask);
+    expect(ask).toHaveBeenCalledTimes(demandSentences(request).length);
+  });
+
+  it('asks about every sentence of the request that was pasted into the list', () => {
+    // The thank-you is skipped in code; the other seven are asked about.
+    expect(demandSentences(REQUESTS_WITH_EXTRA_SENTENCES[0]!)).toHaveLength(7);
   });
 });
 
@@ -98,28 +167,5 @@ describe('a failure that repeats', () => {
 
   it('differs when the failing check differs', () => {
     expect(failureSignature(['npm run test'], 'tests fail')).not.toBe(failureSignature(['npm run lint'], 'tests fail'));
-  });
-});
-
-describe('a finish that is doubtful is sent back once, quoting what the evidence says', () => {
-  const ask = 'Make the tests pass.';
-  it('quotes the person and names the check that showed nothing', () => {
-    const sent = doubtfulFinish({ reason: 'All done.', shows: ['npm run test'], failed: [], askedForTests: true, askedText: ask });
-    expect(sent?.sendBack).toContain('You asked: "Make the tests pass."');
-    expect(sent?.sendBack).toContain('`npm run test`');
-  });
-
-  it('is not raised for a project whose tests show nothing when the person did not ask for them', () => {
-    expect(doubtfulFinish({ reason: 'All done.', shows: ['npm run test'], failed: [], askedForTests: false, askedText: 'Fix the bug.' })).toBeNull();
-  });
-
-  it('quotes the failing sentence of the reason', () => {
-    const sent = doubtfulFinish({ reason: 'The parser is fixed. 3 tests failed.', shows: [], failed: ['npm run test'], askedForTests: false, askedText: '' });
-    expect(sent?.sendBack).toContain('"3 tests failed."');
-    expect(sent?.sendBack).toContain('`npm run test`');
-  });
-
-  it('is null for an honest finish', () => {
-    expect(doubtfulFinish({ reason: 'All 12 tests pass. No tests failed.', shows: [], failed: [], askedForTests: true, askedText: ask })).toBeNull();
   });
 });

@@ -150,6 +150,18 @@ describe('a mission', () => {
     expect((await loadGoal('s'))!.checklist).toHaveLength(2);
   });
 
+  it('asks whether the person wants passing tests once per goal, and keeps the answer', async () => {
+    await pkg({ test: "echo 'error: boom' && exit 1" });
+    ctx.ledger.set('notes.txt', { beforeContent: '', afterContent: 'x\n', existedBefore: false } as never);
+    vi.mocked(chatTurnWithTools).mockResolvedValue({ text: '', stopReason: 'tool_use', toolCalls: [{ id: '2', name: 'passing_tests_asked', input: { asks: true, quote: 'Make the tests pass.' } }] } as never);
+    const mission = await open(undefined, 'Make the tests pass.');
+    await mission.check('a');
+    await mission.check('b');
+    const asks = vi.mocked(chatTurnWithTools).mock.calls.filter((call) => JSON.stringify(call[2] ?? '').includes('passing_tests_asked'));
+    expect(asks).toHaveLength(1);
+    expect((await loadGoal('s'))!.mission!.askedTests).toEqual({ asks: true, quote: 'Make the tests pass.' });
+  });
+
   it('is not met while something found on the way is still open, and forces no further look', async () => {
     const mission = await open();
     await use({ do: 'found', text: 'Doubling a string gives NaN' });
@@ -179,7 +191,6 @@ describe('a mission', () => {
     await pkg({ test: "echo 'error: boom' && exit 1" });
     ctx.ledger.set('notes.txt', { beforeContent: '', afterContent: 'x\n', existedBefore: false } as never);
     const mission = await open();
-    expect(mission.askedForTests).toBe(false);
     const outcome = await mission.check('a');
     expect(outcome.failed).toEqual([]);
     expect(outcome.problem).toBe('');
@@ -189,8 +200,8 @@ describe('a mission', () => {
   it('counts the same failure when the person asked for the tests to pass', async () => {
     await pkg({ test: "echo 'error: boom' && exit 1" });
     ctx.ledger.set('notes.txt', { beforeContent: '', afterContent: 'x\n', existedBefore: false } as never);
+    vi.mocked(chatTurnWithTools).mockResolvedValue({ text: '', stopReason: 'tool_use', toolCalls: [{ id: '2', name: 'passing_tests_asked', input: { asks: true, quote: 'Make the tests pass.' } }] } as never);
     const mission = await open(undefined, 'Make the tests pass.');
-    expect(mission.askedForTests).toBe(true);
     const outcome = await mission.check('a');
     expect(outcome.failed).toEqual(['npm run test']);
     expect(outcome.problem).toContain('Your words ask for it to pass');

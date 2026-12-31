@@ -774,7 +774,7 @@ describe('goal requests and evidence', () => {
   });
 });
 
-describe('when a goal is done (Q3)', () => {
+describe('when a goal is done', () => {
   const ok = { completed: true, success: true, summary: 'Done.', stopReason: 'completed' as const };
   /** A loop whose every continuation is the same finished answer; `progress` says whether each round changed what the run did. */
   const drive = async (input: { judge: (round: number) => { met: boolean; reason: string }; mission?: Record<string, unknown>; prompt?: string; changes?: boolean; condition?: string; stopAfter?: number }) => {
@@ -809,7 +809,7 @@ describe('when a goal is done (Q3)', () => {
   });
 
   it('quotes the person and names the check when their tests showed nothing, and sends back once', async () => {
-    const mission = { check: async () => ({ problem: '', failed: [], shows: ['npm run test'], excused: [], askedForTests: true }), takeNews: () => '', before: async () => null, round: async () => undefined };
+    const mission = { check: async () => ({ problem: '', failed: [], shows: ['npm run test'], excused: [], askedForTests: true, askedQuote: 'Make the tests pass.' }), takeNews: () => '', before: async () => null, round: async () => undefined };
     const run = await drive({ judge: () => ({ met: true, reason: 'The parser is fixed.' }), mission, prompt: 'Make the tests pass.', condition: 'Make the tests pass.' });
     expect(run.continueWith.mock.calls[0]![0]).toContain('You asked: "Make the tests pass."');
     expect(run.continueWith.mock.calls[0]![0]).toContain('`npm run test`');
@@ -835,5 +835,28 @@ describe('when a goal is done (Q3)', () => {
     const run = await drive({ judge: () => ({ met: false, reason: `R1 not shown: the parser still rejects ${(round += 1)} inputs.` }), stopAfter: 4 });
     expect(run.goal!.stall).toMatchObject({ rests: 0 });
     expect(run.goal!.note).toBeUndefined();
+  });
+
+  it('after a restart, a second doubtful finish waits for a look and is not sent back again', async () => {
+    const { driveToGoal } = await import('../run/goalDriver');
+    const ok = { completed: true, success: true, summary: 'Done.', stopReason: 'completed' as const };
+    const judge = async () => ({ met: true, reason: '3 tests failed in the parser.' });
+    const goal = await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+    const ctx = () => ({ runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) });
+    // The first run stops right after its one send-back, as a closed app or a restart would.
+    const before = new AbortController();
+    const firstSend = vi.fn(async () => {
+      before.abort();
+      return ok;
+    });
+    await driveToGoal({ goal, loop: { run: async () => ok, continueWith: firstSend, startAfresh: () => undefined, failingTests: () => '', exportThread: () => [] } as never, ctx: ctx() as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: judge as never, independent: (async () => null) as never, waitUnitMs: 1, signal: before.signal });
+    expect(firstSend).toHaveBeenCalledTimes(1);
+    expect(await loadGoal('s-goal')).toMatchObject({ doubts: 1 });
+    // After the restart the goal is read back from the store, and its finish is doubtful again.
+    const restarted = (await loadGoal('s-goal'))!;
+    const secondSend = vi.fn(async () => ok);
+    await driveToGoal({ goal: restarted, loop: { run: async () => ok, continueWith: secondSend, startAfresh: () => undefined, failingTests: () => '', exportThread: () => [] } as never, ctx: ctx() as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: judge as never, independent: (async () => null) as never, waitUnitMs: 1 });
+    expect(secondSend).not.toHaveBeenCalled();
+    expect(await loadGoal('s-goal')).toMatchObject({ status: 'waiting', doubts: 1, note: expect.stringMatching(/^Needs a look: .*3 tests failed/) });
   });
 });

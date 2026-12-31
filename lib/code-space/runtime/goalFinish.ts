@@ -1,113 +1,111 @@
 /**
- * Rules for when a goal's finish is doubtful (Q3). They read what the checks returned and the words the person wrote, never a bare
- * word such as "failed": "no tests failed" and "it failed before and passes now" are honest and must pass.
+ * The rules for when a goal's finish is doubtful. Code decides only what is certain: a count of failures in a sentence, a word of the
+ * person's quoted back, a question or a greeting. Anything else is a model's yes or no, one sentence at a time, because the free models
+ * judge a single line reliably and a list poorly.
  */
 
-const STOP = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'these', 'those', 'its', 'their', 'from', 'into', 'then', 'when', 'all', 'each', 'every', 'any', 'can', 'will', 'should', 'must', 'make', 'sure', 'ensure', 'also', 'please', 'need', 'want', 'have', 'has', 'does', 'not', 'there', 'here', 'would', 'could', 'may', 'you', 'your', 'them', 'they', 'are', 'was', 'were', 'been', 'being', 'out', 'use', 'using', 'such', 'than', 'what', 'which', 'who', 'how', 'why', 'about', 'over', 'only', 'just', 'some', 'more', 'most', 'other', 'like', 'very']);
+/** The words of a text as written, lower-cased and with single spaces, so a quote can be found in it word for word. */
+const plain = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim();
 
-/** A word reduced to a rough stem, so "renamed", "rename" and "passes" meet "pass" and "rename". */
-function stem(word: string): string {
-  const bare = word.toLowerCase().replace(/[^a-z0-9]/g, '');
-  for (const suffix of ['ing', 'ed', 'es', 's', 'e']) if (bare.length - suffix.length >= 3 && bare.endsWith(suffix)) return bare.slice(0, -suffix.length);
-  return bare;
+/** Whether the quote the model gave is really in the person's words. An answer whose quote is not found is no answer. */
+export function quoteIsInRequest(quote: string, request: string): boolean {
+  const wanted = plain(quote);
+  return wanted.length >= 3 && plain(request).includes(wanted);
 }
 
-const stems = (text: string): string[] => (text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((word) => !STOP.has(word) && word.length >= 2).map(stem).filter((word) => word.length >= 3);
-
-const TEST_WORD = /\b(tests?|specs?|test suite|suite)\b/i;
-const PASS_WORD = /\b(pass(?:es|ing)?|green|succeed|succeeds)\b(?!-)/i;
-
-/** Whether the person's words ask for the project's tests to pass. Only then does a test failing before the goal count against it. */
-export function asksForPassingTests(text: string): boolean {
-  return text.split(/[.!?\n]+/).some((sentence) => TEST_WORD.test(sentence) && PASS_WORD.test(sentence));
+/** The sentences of a text, split only where a full stop, question mark or new line is followed by a space or the end. */
+export function sentencesOf(text: string): string[] {
+  return text.split(/(?<=[.!?])\s+|\n+/).map((part) => part.trim()).filter(Boolean);
 }
 
-/** Phrases that say a failure did not happen, or happened before and is gone now. They are cut out before the word "fail" is looked for. */
-const HONEST: RegExp[] = [
-  /\b(?:no|zero|0|none|nothing)\b[^.]{0,30}\bfail\w*/gi, // "No tests failed", "0 failing", "Nothing failed", "no failures"
-  /\b(?:did not|does not|do not|didn't|doesn't|not)\s+fail\w*/gi, // "did not fail"
-  /\bfail\w*\b[^.]*\b(?:before|earlier)\b[^.]*\b(?:now|passes|passing|green)\b/gi, // "failed before this goal and passes now"
-  /\b(?:now|passes|passing|green)\b[^.]*\bfail\w*\b[^.]*\b(?:before|earlier)\b/gi, // "passes now; it failed before"
-];
+/** Failure counts that are certain by themselves: "3 failed", "0 passed, 3 failed", "one test fails", "2 failing tests". */
+const NUMBER_WORDS = 'one|two|three|four|five|six|seven|eight|nine|ten';
+const FAILURE_COUNT = new RegExp(`\\b(?:[1-9]\\d*|${NUMBER_WORDS})\\s+(?:\\w+\\s+)?(?:failed|failing|failures?|fails?)\\b`, 'i');
 
-/** A sentence that is about a check: a count of failures, or a word for a test, run or its output. "The fallback fails safely" is not. */
-const ABOUT_CHECKS = /\b[1-9]\d*\s+(?:\w+\s+)?(?:fail\w*|failures?)\b|\b(?:tests?|checks?|specs?|suites?|runs?|builds?|lint|typecheck|type check|commands?|output|assertions?|mission)\b/i;
-
-/** Whether a finish reason says a check still fails. Reads the sentences, with honest phrases removed first. */
-export function reportsFailure(reason: string): boolean {
-  return reason.split(/(?<=[.!?])\s+|\n+/).some((sentence) => {
-    let rest = sentence;
-    for (const phrase of HONEST) rest = rest.replace(phrase, ' ');
-    return /\bfail(?:s|ed|ing|ure|ures)?\b/i.test(rest) && ABOUT_CHECKS.test(rest);
-  });
+/** Whether a finish reason states a failure in a number, which is certain without asking a model. "No failures" is not one. */
+export function countsFailure(reason: string): boolean {
+  return sentencesOf(reason).some((sentence) => FAILURE_COUNT.test(sentence));
 }
 
-/** The person's demands: sentences and comma or "and" clauses, each long enough to be a demand. Code and lists are not demands. */
-function demandsIn(request: string): string[] {
-  const clauses = request
-    .split(/[.!?;]+(?=\s|$)|\n+/)
-    .flatMap((sentence) => sentence.split(/,\s*(?:and\s+|or\s+)?|\s+and\s+/))
-    .map((clause) => clause.trim().replace(/^(?:and|or)\s+/i, '').trim());
-  // How long to go on, or to keep going, is not a thing a check can show: it is left to the goal's own record and the time limit.
-  return clauses.filter((clause) => clause.length >= 8 && !/[{}<>\[\]|`]|=>/.test(clause) && !PROCESS.test(clause) && stems(clause).length >= 1);
+/** The sentences of a reason with a fail word in them, which a model is asked about one at a time. */
+export function failSentences(reason: string): string[] {
+  return sentencesOf(reason).filter((sentence) => /\bfail/i.test(sentence));
 }
 
-const MAX_ADDED = 6;
-const PROCESS = /\b(?:for|over|within|during)\s+(?:\d+|an?|a few|several|some)\s+(?:minutes?|mins?|hours?|hrs?|days?)\b|\bkeep (?:going|improving|working|at it|trying)\b|\bfor hours\b/i;
+/** A question, a greeting or a thank-you is not a demand: it is skipped in code, the one case where code is certain. */
+const NOT_A_DEMAND = /^(?:hi|hello|hey|thanks|thank you|cheers|good (?:morning|afternoon|evening))\b/i;
 
 /**
- * The checklist as made, with any demand of the request it leaves out added in the person's own words. A demand is covered when at least
- * half of its words appear in the checklist. Nothing is taken away, and nothing is added for a demand the list already covers.
+ * The sentences of the person's words that might be demands, in order. A request of one sentence has nothing to split, so it has none to
+ * ask about. Code, shown by braces, arrows or semicolons, is not a demand either.
  */
-export function keepDemands(items: string[], request: string): string[] {
-  const covered = new Set(stems(items.join(' ')));
+export function demandSentences(request: string): string[] {
+  const sentences = sentencesOf(request);
+  if (sentences.length <= 1) return [];
+  return sentences.filter((sentence) => sentence.length >= 8 && !sentence.endsWith('?') && !NOT_A_DEMAND.test(sentence) && !/[{}<>\[\]|`;]|=>/.test(sentence));
+}
+
+/** Most demands a list can take from a request that the model did not make. */
+export const MAX_ADDED_DEMANDS = 6;
+
+/**
+ * Adds each demand of the person's words that the checklist leaves out. The model is asked about every candidate sentence together, with
+ * the whole request and the list in view, and a sentence is added only on two clear yeses. No answer, or a doubt, adds nothing.
+ */
+export async function addMissingDemands(
+  items: string[],
+  request: string,
+  ask: (sentence: string) => Promise<{ mustHold: boolean; missing: boolean }>,
+): Promise<string[]> {
+  const candidates = demandSentences(request).slice(0, MAX_ADDED_DEMANDS * 2);
+  if (!candidates.length) return items;
+  const answers = await Promise.all(candidates.map((sentence) => ask(sentence).catch(() => ({ mustHold: false, missing: false }))));
   const added: string[] = [];
-  for (const clause of demandsIn(request)) {
-    if (added.length >= MAX_ADDED) break;
-    const words = [...new Set(stems(clause))];
-    if (!words.length) continue;
-    const found = words.filter((word) => covered.has(word)).length;
-    if (found / words.length >= 0.5) continue;
-    if (added.includes(clause) || items.includes(clause)) continue;
-    added.push(clause);
-    for (const word of words) covered.add(word);
-  }
+  candidates.forEach((sentence, index) => {
+    const answer = answers[index]!;
+    if (answer.mustHold && answer.missing && added.length < MAX_ADDED_DEMANDS && !items.includes(sentence)) added.push(sentence);
+  });
   return added.length ? [...items, ...added] : items;
 }
 
-/** The sentence of the person's words that asks for passing tests, quoted as they wrote it. Null when none does. */
-export function passingAsk(text: string): string | null {
-  return text.split(/(?<=[.!?])\s+|\n+/).find((sentence) => TEST_WORD.test(sentence) && PASS_WORD.test(sentence))?.trim() ?? null;
-}
-
-/**
- * The same failure again: the checks that failed and the reason, read exactly. Only an identical reason counts, so "2 tests fail" then
- * "1 test fails" is progress and not a repeat.
- */
+/** The same failure again: the checks that failed and the reason, read exactly. Only an identical reason counts. */
 export function failureSignature(failed: string[], reason: string): string {
   return `${[...failed].sort().join('|')}::${reason.toLowerCase().replace(/\s+/g, ' ').trim()}`;
 }
 
 /**
- * A met finish the evidence does not back, or null. Shows the person's own words (quoted) when the tests that ask to pass showed nothing,
- * or the failing sentence of the reason otherwise. The message names the checks that failed or showed nothing.
+ * A met finish the evidence does not back, or null. When the tests that the person asked to pass showed nothing, that is sent back with
+ * the person's quoted words. A reason that states a failure in a certain count is sent back. Any other sentence with a fail word is
+ * asked about, and sent back only on a yes.
  */
-export function doubtfulFinish(input: { reason: string; shows: string[]; failed: string[]; askedForTests: boolean; askedText: string }): { sendBack: string; reason: string } | null {
-  if (input.shows.length && input.askedForTests) {
-    const quote = passingAsk(input.askedText) ?? 'the tests pass';
+export async function doubtfulFinish(input: {
+  reason: string;
+  shows: string[];
+  failed: string[];
+  askedForTests: boolean;
+  /** The person's words that ask for passing tests, quoted exactly; null when none. */
+  quote: string | null;
+  askFails: (sentence: string) => Promise<boolean>;
+}): Promise<{ sendBack: string; reason: string } | null> {
+  if (input.shows.length && input.askedForTests && input.quote) {
     const named = input.shows.map((command) => `\`${command}\``).join(', ');
     return {
-      sendBack: `The goal is not met yet. You asked: "${quote}". ${named} ran no tests, or only skipped ones, so it does not show that they pass. Run tests that do, or say what stops them, then call attempt_completion again.`,
+      sendBack: `The goal is not met yet. You asked: "${input.quote}". ${named} ran no tests, or only skipped ones, so it does not show that they pass. Run tests that do, or say what stops them, then call attempt_completion again.`,
       reason: `${named} ran no tests, or only skipped ones, so it does not show that the tests pass.`,
     };
   }
-  if (reportsFailure(input.reason)) {
-    const sentence = input.reason.split(/(?<=[.!?])\s+|\n+/).find((part) => reportsFailure(part))?.trim() ?? input.reason.trim();
-    const named = input.failed.length ? ` The check that fails: ${input.failed.map((command) => `\`${command}\``).join(', ')}.` : '';
-    return {
-      sendBack: `The goal is not met yet. The last check said: "${sentence}".${named} Fix what fails, run it again, then call attempt_completion again.`,
-      reason: sentence,
-    };
-  }
+  const named = input.failed.length ? ` The check that fails: ${input.failed.map((command) => `\`${command}\``).join(', ')}.` : '';
+  const certain = sentencesOf(input.reason).find((sentence) => countsFailure(sentence));
+  const sentence = certain ?? (await firstYes(failSentences(input.reason), input.askFails));
+  if (!sentence) return null;
+  return {
+    sendBack: `The goal is not met yet. The last check said: "${sentence}".${named} Fix what fails, run it again, then call attempt_completion again.`,
+    reason: sentence,
+  };
+}
+
+/** The first sentence the model says still fails, asked one at a time; at most three are asked. */
+async function firstYes(sentences: string[], ask: (sentence: string) => Promise<boolean>): Promise<string | null> {
+  for (const sentence of sentences.slice(0, 3)) if (await ask(sentence).catch(() => false)) return sentence;
   return null;
 }

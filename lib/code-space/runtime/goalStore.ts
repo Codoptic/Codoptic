@@ -111,7 +111,7 @@ const RecordSchema = z.object({
   doubts: z.number().optional(),
   unsettled: z.object({ points: z.array(z.string()), after: z.number(), asked: z.number() }).optional(),
   mission: z.object({
-    file: z.string().optional(), written: z.string().optional(), unmet: z.array(z.number()).optional(), looked: z.boolean().optional(), roundCount: z.number(), outOfScope: z.array(z.string()),
+    file: z.string().optional(), written: z.string().optional(), askedTests: z.object({ asks: z.boolean(), quote: z.string().nullable() }).optional(), unmet: z.array(z.number()).optional(), looked: z.boolean().optional(), roundCount: z.number(), outOfScope: z.array(z.string()),
     checks: z.array(z.object({ command: z.string(), by: z.enum(['project', 'agent', 'person']), script: z.string().optional(), last: z.object({ at: z.number(), result: z.enum(['passed', 'failed', 'failed before too', 'not run']) }).optional() })),
     items: z.array(z.object({ text: z.string(), state: z.enum(['open', 'done', 'dropped']), why: z.string().optional() })),
     rounds: z.array(z.object({ n: z.number(), at: z.number(), ms: z.number(), shown: z.number(), of: z.number(), failed: z.array(z.string()), files: z.number(), note: z.string() })),
