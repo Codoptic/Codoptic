@@ -118,7 +118,7 @@ const KIND_WORDS: Array<[Kind, RegExp]> = [
   ['social', /\b(social|tiktok|reel|instagram|short video|post)\b/i],
   ['advert', /\b(advert|ads?|commercial|promo|promote|promotion|promotional|sell|offer)\b/i],
   ['product', /\b(product|app|gadget|device|feature)s?\b/i],
-  ['story', /\b(story|stories|tale|journey|memoir|once upon)\b/i],
+  ['story', /\b(story|stories|storyteller|storytellers|storytelling|tales?|fables?|bedtime|once upon|journey|memoir|narrat(?:or|ed|ion)|told by)\b|\babout an? [\w'’ -]{2,60}?\s+who\b/i],
 ];
 
 export function detectKind(request: string): Kind {
