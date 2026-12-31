@@ -88,6 +88,7 @@ export function ShotDetails(props: ShotDetailsProps) {
           </button>
           <input ref={picker} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) props.onUpload(f); e.target.value = ''; }} />
         </div>
+        <CommitText multiline label="What moves" value={shot.action} onCommit={(action) => onSet({ action })} placeholder="The cat turns its head" />
         {props.clip ? <ClipMaker shot={shot} number={number} jobs={jobs} clip={props.clip} onStopJob={props.onStopJob ?? (() => undefined)} /> : null}
       </section>
 
