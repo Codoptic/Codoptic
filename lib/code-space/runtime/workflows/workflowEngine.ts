@@ -236,6 +236,8 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
   const nodes = new Map<string, Node>();
   /** The commit and model this run works on: saved with each finished step, and checked on resume. */
   const env: RunEnvironment = { commit: options.projectRoot ? (options.commitOf ?? projectCommitOf)(options.projectRoot) : '', model: options.model ?? '' };
+  /** Merge commits this run made into the project, saved on its steps: the project moving to one of them is not a change. */
+  const ownCommits = new Set([...prior.values()].flatMap((record) => (record.mergeCommit ? [record.mergeCommit] : [])));
   for (const step of workflow.steps) {
     nodes.set(step.id, { name: step.id, step, children: [], expanded: false, state: 'waiting' });
   }
@@ -601,7 +603,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
         node.resumeFiles = saved.changedFiles;
       }
       // A finished step saved on another commit or model runs again, and says why. One whose work is already in the project is kept.
-      const why = saved && saved.state === 'done' && saved.key === node.key ? envChangeReason(saved, env) : null;
+      const why = saved && saved.state === 'done' && saved.key === node.key ? envChangeReason(saved, env, ownCommits) : null;
       if (saved && saved.state === 'done' && saved.key === node.key && (!why || saved.mergeCommit)) {
         node.state = 'done';
         node.result = saved.result;

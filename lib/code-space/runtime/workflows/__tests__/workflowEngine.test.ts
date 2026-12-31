@@ -713,3 +713,46 @@ Step b.
     expect(events.find((event) => event.node === 'a' && event.state === 'reused')!.detail).toMatch(/already in the project/);
   });
 });
+
+describe('resume after this run\'s own merge', () => {
+  // Merges happen only when a run ends done or failed, so a pause after a merge is simulated by saving the merge commit on the record.
+  const chain = workflowOf(`${HEAD}
+## a
+Step a.
+
+## b
+- needs: a
+Step b, a read.
+
+## c
+- needs: b
+Step c.
+`);
+  const failedAfterMerge = async (runId: string) => {
+    const first = fakeRunner((step) => (step === 'c' ? { success: false, summary: 'Failed: the tool timed out badly' } : { summary: `${step} result` }));
+    await runWorkflow({ workflow: chain, inputs: { target: 'x' }, runner: first.runner, runsDir, runId, projectRoot: runsDir, commitOf: () => 'commit-before' });
+    const stored = loadRun(runsDir, runId)!.nodes.get('a')!;
+    saveNode(runsDir, runId, { ...stored, mergeCommit: 'merge-of-a' });
+  };
+  const resumeAt = async (runId: string, commit: string) => {
+    const events: WorkflowEvent[] = [];
+    const again = fakeRunner();
+    const outcome = await runWorkflow({ workflow: chain, inputs: { target: 'x' }, runner: again.runner, runsDir, resume: runId, projectRoot: runsDir, commitOf: () => commit, onEvent: (event) => events.push(event) });
+    return { outcome, again, events };
+  };
+
+  it('with the project still at this run\'s own merge commit, the finished steps do not run again', async () => {
+    await failedAfterMerge('wf-own-merge-only');
+    const { outcome, again } = await resumeAt('wf-own-merge-only', 'merge-of-a');
+    expect(again.steps()).toEqual(['c']);
+    expect(outcome.reused).toBe(2);
+  });
+
+  it('after a commit of the person\'s on top, the read-only step runs again and says why; the merged step is kept', async () => {
+    await failedAfterMerge('wf-own-merge-person');
+    const { again, events } = await resumeAt('wf-own-merge-person', 'person-commit');
+    expect(again.steps()).toEqual(['b', 'c']);
+    expect(events.find((event) => event.node === 'b' && event.state === 'running')!.detail).toMatch(/project changed/);
+    expect(events.find((event) => event.node === 'a' && event.state === 'reused')!.detail).toMatch(/already in the project/);
+  });
+});

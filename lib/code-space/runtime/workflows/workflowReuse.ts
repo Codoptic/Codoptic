@@ -17,9 +17,12 @@ export interface RunEnvironment {
   model: string;
 }
 
-/** Why a saved step runs again, from the commit or model it was saved with. Null when they match, or when the record predates them. */
-export function envChangeReason(saved: { commit?: string; model?: string }, now: RunEnvironment): string | null {
-  if (saved.commit !== undefined && saved.commit !== now.commit) return 'the project changed since it last ran';
+/**
+ * Why a saved step runs again, from the commit or model it was saved with. Null when they match, or when the record predates them.
+ * A project commit that is one of this run's own merge commits does not count as a change: the run made it, not the person.
+ */
+export function envChangeReason(saved: { commit?: string; model?: string }, now: RunEnvironment, ownCommits: ReadonlySet<string> = new Set()): string | null {
+  if (saved.commit !== undefined && saved.commit !== now.commit && !ownCommits.has(now.commit)) return 'the project changed since it last ran';
   if (saved.model !== undefined && saved.model !== now.model) return 'the model changed since it last ran';
   return null;
 }
