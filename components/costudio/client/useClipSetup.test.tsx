@@ -6,9 +6,9 @@ import { useClipSetup, type ClipControl } from './useClipSetup';
 
 const api = vi.hoisted(() => ({
   clipSetup: vi.fn(),
-  startClipSetup: vi.fn(async () => ({ ok: true })),
+  startClipSetup: vi.fn(async () => ({ ok: true }) as { ok: boolean; detail?: string }),
   stopClipSetup: vi.fn(async () => ({ ok: true })),
-  makeClip: vi.fn(async () => ({ ok: true })),
+  makeClip: vi.fn(async () => ({ ok: true }) as { ok: boolean; detail?: string }),
 }));
 vi.mock('../api', () => api);
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
