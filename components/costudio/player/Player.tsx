@@ -10,7 +10,8 @@ import type { Plan } from '@/lib/costudio/timeline';
 import { formatLabel } from '../model/format';
 import { motionNote } from '../model/motion';
 import { shortcutFor } from '../model/shortcuts';
-import { cameraTransform } from './cameraTransform';
+import { cameraStyleFor } from './cameraTransform';
+import { focusOf } from '@/lib/costudio/camera';
 import { filmSeconds, frameAt } from './playback';
 import { placeTitle } from './titleBox';
 import { cueAt } from '@/lib/costudio/overlayRules';
@@ -137,6 +138,8 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
       const url = shot.still ? shot.takes.find((k) => k.id === shot.still)?.asset : undefined;
       if (incoming) {
         incoming.style.backgroundImage = url ? `url("${assetUrl(p0.id, url)}")` : 'none';
+        const focus = focusOf(p0, shot);
+        incoming.style.backgroundPosition = `${focus.x * 100}% ${focus.y * 100}%`;
         incoming.style.opacity = p.overlap > 0 ? '0' : '1';
         incoming.style.zIndex = '2';
       }
@@ -152,7 +155,9 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
     }
     const top = layers.current[front.current];
     if (top) {
-      top.style.transform = cameraTransform(shot.move, shot.seconds > 0 ? local / Math.max(p.seconds, 0.01) : 0, reduced);
+      const camera = cameraStyleFor(shot.move, shot.seconds > 0 ? local / Math.max(p.seconds, 0.01) : 0, reduced);
+      top.style.transform = camera.transform;
+      top.style.transformOrigin = camera.origin === 'top left' ? '0 0' : '50% 50%';
       top.style.opacity = '1';
       if (p.overlap > 0 && local < p.overlap) {
         const below = layers.current[1 - front.current];
@@ -253,7 +258,10 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
   const titleText = ov?.title ?? null;
   const cue = ov && shown.cue >= 0 ? ov.cues[shown.cue] ?? null : null;
   const note = shot ? motionNote(reduced, shot.move) : null;
-  const stageHeight = phone ? 'min(34vh, 300px)' : 'min(30vh, 260px)';
+  // On a short window the player gives room to the storyboard: at least one whole row of cards stays in view at 1024 x 768.
+  const stageMax = phone ? 'min(34vh, 300px)' : 'clamp(150px, calc(100vh - 560px), 260px)';
+  // The frame keeps the shape's proportions: its width follows from the height it may take, so a phone never stretches a picture.
+  const stageWidth = `min(100%, calc(${stageMax} * ${size.width} / ${size.height}))`;
   const plate = plateCss(project.brand);
   const tb = titleBox();
   const cb = captionBox(format, project.captions.style);
@@ -270,7 +278,7 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
           role="img"
           aria-label={shot ? `Shot ${shown.index + 1}: ${shot.name}` : 'The film is empty'}
           className="relative overflow-hidden rounded-lg bg-black shadow-lg"
-          style={{ height: stageHeight, aspectRatio: `${size.width} / ${size.height}`, maxWidth: '100%', containerType: 'size' }}
+          style={{ width: stageWidth, aspectRatio: `${size.width} / ${size.height}`, maxWidth: '100%', containerType: 'size' }}
         >
           {[0, 1].map((k) => (
             <div key={k} ref={(el) => { layers.current[k] = el; }} className="absolute inset-0 bg-ink-900 bg-cover bg-center" style={{ opacity: k === 0 ? 1 : 0, zIndex: k === 0 ? 2 : 1, willChange: 'transform, opacity' }} />
