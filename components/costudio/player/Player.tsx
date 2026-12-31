@@ -221,6 +221,7 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
     playingRef.current = playing;
     if (!playing) {
       sound.stop();
+      for (const v of videos.current) v?.pause?.();
       if ('speechSynthesis' in window) window.speechSynthesis.cancel();
       return;
     }

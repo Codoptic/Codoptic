@@ -168,6 +168,18 @@ describe('a shot with a clip in the film', () => {
     expect(layer.style.transform).not.toMatch(/scale|translate/);
   });
 
+  it('stops the clip when the film is paused', async () => {
+    const clipTake = { id: 'c1', kind: 'clip' as const, asset: 'c'.repeat(64), mime: 'video/mp4', width: 832, height: 480, seconds: 5, by: 'local:x', prompt: 'p\n', costCents: 0, at: 9 };
+    await mount(film({ shots: [fixtureShot('s1', { line: '', seconds: 4, takes: [clipTake], clip: 'c1' })] }));
+    const pause = vi.fn();
+    for (const v of box.querySelectorAll('video')) v.pause = pause;
+    const press = (name: string) => act(async () => [...box.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === name)!.click());
+    await press('Play');
+    pause.mockClear();
+    await press('Pause');
+    expect(pause).toHaveBeenCalled();
+  });
+
   it('stays on the last frame when the shot is longer than its clip, without asking for a later time again and again', () => {
     const asked: number[] = [];
     let at = 0;
