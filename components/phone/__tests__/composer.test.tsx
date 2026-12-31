@@ -115,4 +115,9 @@ describe('the phone’s message box', () => {
     vi.unstubAllGlobals();
     localStorage.clear();
   });
+
+  it('stops the message box at 8,000 characters, the most the server takes', () => {
+    show(false);
+    expect(host.querySelector('textarea')!.maxLength).toBe(8_000);
+  });
 });
