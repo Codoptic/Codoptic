@@ -1,7 +1,7 @@
 import { catalogueApp, CATALOGUE } from './catalogue';
 import { notePluginsChanged } from './changes';
 import { type PluginContext, clockOf, defaultContext, storeOf } from './context';
-import { listApp, type ListResult } from './probe';
+import { listApp, reasonOf, type ListResult } from './probe';
 import { beginSignIn, cancelSignIn, hasPendingSignIn, type SignInOutcome } from './signIn';
 import { catalogueOf, listedApp, listedApps, type ListedApp } from './listing';
 import { agentsOf, DEFAULT_AGENTS, defaultsOf, kindOf, readPermissions, resolvePermission, updatePermissions, type PermissionsFile } from './permissions';
@@ -106,11 +106,13 @@ async function recordListing(ctx: PluginContext, spec: McpServerSpec, result: Li
   const id = spec.name;
   const fingerprint = mcpServerFingerprint(spec);
   if (result.ok) {
-    const catalogued = catalogueOf(spec) !== null;
+    const app = catalogueOf(spec);
+    const catalogued = app !== null;
+    const noAccount = app?.signIn === 'none' && app.url !== undefined;
     const kept = result.tools.slice(0, MAX_CACHED_TOOLS).map((tool) => ({
       name: tool.name,
       description: String(tool.description ?? '').slice(0, 400),
-      kind: kindOf(tool, catalogued),
+      kind: kindOf(tool, catalogued, noAccount),
       pin: pinOf(tool),
       legacyPin: legacyPinOf(tool),
     }));
@@ -437,7 +439,11 @@ const queues = new Map<string, Promise<unknown>>();
 export async function actWith(ctx: PluginContext, action: PluginAction): Promise<PluginAnswer> {
   const id = action.do === 'add' ? slugOf(action.name) : action.id;
   const prior = queues.get(id) ?? Promise.resolve();
-  const next = prior.catch(() => undefined).then(() => run(ctx, action).catch((): PluginAnswer => fail(FAILED)));
+  const next = prior.catch(() => undefined).then(() => run(ctx, action).catch((error: unknown): PluginAnswer => {
+    // The person gets one plain line; why it happened goes to the server's log, without any key.
+    console.warn(`[plugins] ${action.do} ${id} failed: ${reasonOf(error)}`);
+    return fail(FAILED);
+  }));
   queues.set(id, next);
   try {
     return await next;
