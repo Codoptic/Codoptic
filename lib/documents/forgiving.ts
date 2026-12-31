@@ -178,14 +178,81 @@ function inferFormat(header: string, values: unknown[]): string | undefined {
   return 'number';
 }
 
-function forgiveSheet(sheet: unknown, index = 0): unknown {
+/** Cell arithmetic sent without its equals sign, such as B2*C2 or (A2+A3)/2. Only a cell reference and an operator count. */
+export const BARE_FORMULA = /^\(?\$?[A-Z]{1,2}\$?\d+\)?(?:\s*[-+*/]\s*\(?\$?[A-Z]{1,2}\$?\d+\)?|\s*[-+*/]\s*\d+(?:\.\d+)?)*$/;
+/** Words that make a column an amount. The word "number" alone does not: a unit number or phone number is not arithmetic. */
+const AMOUNT_WORDS = /money|currency|total|amount|cost|budget|spend|fee|revenue|\$|£|€/i;
+/** Columns whose figures are rates or counts, never summed into a total. */
+const UNIT_WORDS = /unit|each|per|price|rate|%|percent|qty|quantity|hours|number/i;
+const NUMERIC_TYPES = /^(money|currency|number|percent)$/i;
+
+/** A column letter from its index: 0 is A, 25 is Z, 26 is AA. */
+export const columnLetter = (index: number): string => {
+  let n = index + 1;
+  let out = '';
+  while (n > 0) {
+    const r = (n - 1) % 26;
+    out = String.fromCharCode(65 + r) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+};
+
+/** A column number from its letters: A is 0, Z is 25, AA is 26. */
+const columnIndex = (letters: string): number => [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+
+/**
+ * Cell arithmetic written without its equals sign becomes a formula when the column is typed as an amount or number, when its
+ * header names an amount, or when every cell it refers to in the row holds a number. A text column is never changed.
+ */
+function bareFormula(cell: unknown, header: string, typed: string, row: unknown[]): unknown {
+  if (typeof cell !== 'string' || CODE_COLUMN.test(header)) return undefined;
+  const text = cell.trim().toUpperCase();
+  if (!BARE_FORMULA.test(text) || !/[-+*/]/.test(text)) return undefined;
+  const refs = [...text.matchAll(/([A-Z]{1,2})\$?\d+/g)].map((m) => columnIndex(m[1]!));
+  if (refs.length === 0) return undefined;
+  const numeric = refs.every((i) => typeof row[i] === 'number' || (isObject(row[i]) && typeof (row[i] as Loose).formula === 'string'));
+  const amount = NUMERIC_TYPES.test(typed.trim()) || AMOUNT_WORDS.test(header);
+  return amount || numeric ? { formula: text.replace(/\$/g, '') } : undefined;
+}
+
+/** Whether a sheet's totals are asked for: a column named total (or marked so), or the title says total. */
+function wantsTotal(columns: Loose[], title: string): boolean {
+  return columns.some((c) => c.total === true || /total/i.test(String(c.header ?? ''))) || /total/i.test(title);
+}
+
+const SUM_TEXT = /SUM\(/i;
+const TOTAL_LABEL = /^(grand\s+total|total|sum|subtotal|overall)\b/i;
+
+/**
+ * A sheet that asks for a total but has no row that sums it gets a Total row, with =SUM over the data rows of each amount column.
+ * Unit prices, rates, counts and percentages are never summed. A sheet that already has a total row, or any SUM formula, is left alone.
+ */
+function addTotalRow(columns: Loose[], rows: unknown[][], title: string): unknown[][] {
+  if (rows.length < 2 || !wantsTotal(columns, title)) return rows;
+  const hasTotal = rows.some((r) => typeof r[0] === 'string' && TOTAL_LABEL.test(r[0].trim()));
+  const hasSum = rows.some((r) => r.some((c) => (typeof c === 'string' && SUM_TEXT.test(c)) || (isObject(c) && typeof c.formula === 'string' && SUM_TEXT.test(c.formula))));
+  if (hasTotal || hasSum) return rows;
+  const counted = (i: number) => rows.filter((r) => typeof r[i] === 'number' || isObject(r[i])).length;
+  const isAmount = (c: Loose) => !UNIT_WORDS.test(String(c.header ?? '')) && (c.format === 'currency' || AMOUNT_WORDS.test(String(c.header ?? '')) || AMOUNT_WORDS.test(String(c.type ?? '')));
+  const named = columns.map((_, i) => i).filter((i) => /total/i.test(String(columns[i]?.header ?? '')) && !UNIT_WORDS.test(String(columns[i]?.header ?? '')) && counted(i) >= 2);
+  const money = columns.map((_, i) => i).filter((i) => i > 0 && isAmount(columns[i]!) && counted(i) >= 2);
+  const targets = named.length ? named : money;
+  if (targets.length === 0) return rows;
+  const total: unknown[] = columns.map((_, i) => (i === 0 ? 'Total' : targets.includes(i) ? { formula: `SUM(${columnLetter(i)}2:${columnLetter(i)}${rows.length + 1})` } : ''));
+  return [...rows, total];
+}
+
+function forgiveSheet(sheet: unknown, index = 0, title = ''): unknown {
   if (!isObject(sheet)) return sheet;
   const out: Loose = { ...sheet };
   if (typeof sheet.name !== 'string' || !sheet.name.trim()) out.name = `Sheet${index + 1}`;
   if (Array.isArray(sheet.columns)) {
     const sent = Array.isArray(sheet.rows) ? (sheet.rows as unknown[]) : [];
     const headers = sheet.columns.map((c) => (typeof c === 'string' ? c : String((isObject(c) && c.header) || '')));
-    const rows = sent.map((row) => (Array.isArray(row) ? row.map((cell, i) => forgiveCell(cell, headers[i])) : row));
+    // A column's kind is its header with its type and format, so a money column is known by either.
+    const typed = sheet.columns.map((c) => (isObject(c) ? `${String(c.type ?? '')}${String(c.format ?? '')}` : ''));
+    const rows = sent.map((row) => (Array.isArray(row) ? row.map((cell, i) => bareFormula(cell, headers[i] ?? '', typed[i] ?? '', row) ?? forgiveCell(cell, headers[i])) : row));
     out.rows = rows;
     out.columns = sheet.columns.map((c, i) => {
       const col: Loose = typeof c === 'string' ? { header: c } : { ...(c as Loose) };
@@ -200,6 +267,7 @@ function forgiveSheet(sheet: unknown, index = 0): unknown {
       if (!col.format) col.format = inferFormat(String(col.header ?? ''), rows.map((r) => (Array.isArray(r) ? r[i] : undefined)));
       return col;
     });
+    out.rows = addTotalRow(out.columns as Loose[], rows as unknown[][], title);
   }
   else if (Array.isArray(sheet.rows)) out.rows = sheet.rows.map((row) => (Array.isArray(row) ? row.map((cell) => forgiveCell(cell)) : row));
   return out;
@@ -240,6 +308,9 @@ function settlePageBreaks(pages: unknown[], exact: boolean): unknown[] {
     return rest;
   });
 }
+
+/** A first slide titled with one of these words says nothing about the document, so the document's title is shown instead. */
+const GENERIC_COVER = /^(overview|introduction|title|cover|welcome|agenda)$/i;
 
 /** The first page's leading headings that only repeat the document title (or start with it) are dropped: the title is drawn once. */
 function dropTitleEcho(page: unknown, title: unknown): unknown {
@@ -289,7 +360,15 @@ export function forgiveDocument(input: unknown, name?: string): unknown {
       const out = forgivePage(page);
       return doc.kind === 'deck' && isObject(out) && Array.isArray(out.blocks) ? { ...out, blocks: out.blocks.map(oneFigure) } : out;
     };
-    const pages = doc.pages.map((page, i) => (i === 0 ? dropTitleEcho(read(page), doc.title) : read(page)));
+    const pages = doc.pages.map((page, i) => {
+      const out = read(page);
+      if (i === 0) return dropTitleEcho(out, doc.title);
+      return out;
+    });
+    // A poster's first page is titled too, and a heading that only repeats that title is dropped.
+    if (doc.kind === 'poster' && isObject(pages[0]) && typeof pages[0].title === 'string') pages[0] = dropTitleEcho(pages[0], pages[0].title);
+    // A deck's first slide with a generic title (Overview, Cover...) shows the document's title instead.
+    if (doc.kind === 'deck' && isObject(pages[0]) && typeof doc.title === 'string' && doc.title.trim() && GENERIC_COVER.test(String(pages[0].title ?? '').trim())) pages[0] = { ...pages[0], title: doc.title };
     // A report draws its own title above page 1, so a first page titled with the same words would say it twice.
     const firstPage = pages[0];
     if (doc.kind === 'report' && isObject(firstPage) && echoes(firstPage.title, doc.title)) pages[0] = { ...firstPage, title: undefined };
@@ -297,12 +376,12 @@ export function forgiveDocument(input: unknown, name?: string): unknown {
   }
   delete out.exactPages;
   if (echoes(out.subtitle, out.title)) delete out.subtitle;
-  if (Array.isArray(doc.sheets)) out.sheets = doc.sheets.map((sheet, i) => forgiveSheet(sheet, i));
+  if (Array.isArray(doc.sheets)) out.sheets = doc.sheets.map((sheet, i) => forgiveSheet(sheet, i, typeof doc.title === 'string' ? doc.title : ''));
   // A sheet document sent with its columns and rows at the top level: they become its one sheet.
   else if (doc.kind === 'sheet' && (Array.isArray(doc.columns) || Array.isArray(doc.rows))) {
     const { columns, rows } = doc;
     const title = typeof doc.title === 'string' && doc.title.trim() ? doc.title.trim().slice(0, 31) : 'Sheet1';
-    out.sheets = [forgiveSheet({ name: title, columns, rows }) as Loose];
+    out.sheets = [forgiveSheet({ name: title, columns, rows }, 0, title) as Loose];
     delete out.columns;
     delete out.rows;
   }

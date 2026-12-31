@@ -4,7 +4,8 @@
  */
 import PptxGenJS from 'pptxgenjs';
 import type { DocumentModel, Block, Page, SlideLayout } from './model';
-import { pageBoxes, posterBoxes, posterSize, SLIDE_H, SLIDE_W, type Box } from './layout';
+import { pageBoxes, posterSize, SLIDE_H, SLIDE_W, type Box } from './layout';
+import { fitPoster } from './posterFit';
 import { isFigure } from './docx';
 import { themeFor, type Theme } from './themes';
 import { loadPicture, fitInside } from './image';
@@ -155,7 +156,7 @@ export async function writeDeck(doc: DocumentModel, pictures: Map<string, { data
     const slide = pptx.addSlide();
     slide.background = { color: hex(theme.colors.page) };
     let boxes: Box[];
-    if (doc.poster) boxes = posterBoxes(page, theme, doc.poster).boxes;
+    if (doc.poster) boxes = fitPoster(page, theme, doc.poster).boxes;
     else {
       const laid = pageBoxes(page, i, theme, SLIDE_W, SLIDE_H, used);
       boxes = laid.boxes;

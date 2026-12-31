@@ -372,9 +372,19 @@ export function posterSize(format: PosterFormat): { w: number; h: number; scale:
   return { w, h, scale: Math.min(w, h) / 8.27 };
 }
 
+/** How a poster's space is spent: the gap scale, the body text scale, and one or two columns for the blocks under the title. */
+export interface PosterOptions {
+  gap?: number;
+  text?: number;
+  columns?: 1 | 2;
+}
+
 /** Boxes for a poster: a title that fills about a third of the height, one picture slot, the text, and a date and place band. */
-export function posterBoxes(page: Page, theme: Theme, format: PosterFormat): { w: number; h: number; boxes: Box[] } {
+export function posterBoxes(page: Page, theme: Theme, format: PosterFormat, opts: PosterOptions = {}): { w: number; h: number; boxes: Box[] } {
   const { w, h, scale } = posterSize(format);
+  const gap = opts.gap ?? 1;
+  const textK = opts.text ?? 1;
+  const columns = opts.columns ?? 1;
   const m = 0.8;
   const W = w - 2 * m;
   const bandH = format.date || format.place ? 1.5 : 0;
@@ -391,21 +401,45 @@ export function posterBoxes(page: Page, theme: Theme, format: PosterFormat): { w
   }
   const titleH = Math.max(1.5, textHeight(titleText, W, titleSize) + 0.2);
   boxes.push({ role: 'title', x: m, y: m, w: W, h: titleH, size: titleSize, text: titleText, tone: 'ink', bold: true });
-  let y = m + titleH + 0.3;
+  let y = m + titleH + 0.3 * gap;
   const all: [Block, number][] = page.blocks.map((b, i) => [b, i]);
   const pictures = all.filter(([b]) => b.type === 'image');
   if (pictures.length) {
     const slotH = Math.max(2, (bandY - y - 2.2) * 0.6);
     pictures.slice(0, 1).forEach(([block, index]) => boxes.push({ role: 'image', block: index, x: m, y, w: W, h: slotH, size: 0, text: block.type === 'image' ? block.alt : '' }));
-    y += slotH + 0.3;
+    y += slotH + 0.3 * gap;
   }
   const body = all.filter(([b]) => b.type !== 'image');
-  for (const [block, index] of body) {
-    const size = Math.round((block.type === 'bullets' ? theme.scale.body + 6 : theme.scale.body + 2) * scale);
+  const colW = columns === 2 ? (W - 0.4) / 2 : W;
+  const sized = body.map(([block, index]) => {
+    const size = Math.round((block.type === 'bullets' ? theme.scale.body + 6 : theme.scale.body + 2) * scale * textK);
     const text = block.type === 'bullets' ? block.items.join('\n') : block.type === 'text' || block.type === 'quote' ? block.text : block.type === 'heading' ? block.text : blockText(block);
-    const bh = textHeight(text, W, size) + 0.2;
-    boxes.push({ role: block.type === 'heading' ? 'title' : block.type === 'bullets' ? 'bullets' : 'text', block: index, x: m, y, w: W, h: bh, size, text, tone: 'ink' });
-    y += bh + 0.2;
+    const bh = textHeight(text, colW, size) + 0.2;
+    return { block, index, size, text, bh };
+  });
+  const place = (items: typeof sized, x: number, top: number) => {
+    let cur = top;
+    for (const { block, index, size, text, bh } of items) {
+      boxes.push({ role: block.type === 'heading' ? 'title' : block.type === 'bullets' ? 'bullets' : 'text', block: index, x, y: cur, w: colW, h: bh, size, text, tone: 'ink' });
+      cur += bh + 0.2 * gap;
+    }
+    return cur;
+  };
+  if (columns === 1) place(sized, m, y);
+  else {
+    // Two columns: the blocks fill the left column to about half the height, then the right column takes the rest.
+    const total = sized.reduce((n, b) => n + b.bh + 0.2 * gap, 0);
+    let run = 0;
+    let split = sized.length;
+    for (let i = 0; i < sized.length; i++) {
+      run += sized[i]!.bh + 0.2 * gap;
+      if (run >= total / 2) {
+        split = i + 1;
+        break;
+      }
+    }
+    place(sized.slice(0, split), m, y);
+    place(sized.slice(split), m + colW + 0.4, y);
   }
   if (bandH) {
     boxes.push({ role: 'panel', x: 0, y: bandY, w, h: bandH, size: 0, text: '', tone: 'accent' });
