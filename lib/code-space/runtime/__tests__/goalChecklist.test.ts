@@ -98,9 +98,9 @@ describe('which unsettled points the request asks for', () => {
     expect(mocked).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps every point when no model gives an answer', async () => {
+  it('drops every point when no model gives an answer, since none can be shown to be asked for', async () => {
     mocked.mockReset();
     mocked.mockResolvedValue({ text: 'no idea', stopReason: 'end_turn', toolCalls: [] });
-    expect(await askedPoints(session, input)).toEqual(input.points);
+    expect(await askedPoints(session, input)).toEqual([]);
   });
 });

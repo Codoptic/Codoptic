@@ -186,12 +186,13 @@ describe('a run with a goal', () => {
     expect(JSON.stringify(seen.agent)).toMatch(/The goal is not met yet[\s\S]*b\.txt was never written/);
     expect(JSON.stringify(seen.agent)).toMatch(/still open: record Investigate next/);
     const goal = (await loadGoal('s-goal'))!;
-    expect(goalEvents(events).map((item) => item.status)).toEqual(['active', 'active', 'active', 'met', 'met']);
+    expect(goalEvents(events).map((item) => item.status)).toEqual(['active', 'active', 'met', 'met']);
     // Every point was shown: one last look before the end, and nothing changed in it, so the judge was not asked again.
-    expect(JSON.stringify(seen.agent.at(-1))).toContain('take one look at the whole result');
+    // No further look is forced once every point is shown (Q3.6): the judge's met verdict ends the goal.
+    expect(JSON.stringify(seen.agent.at(-1))).not.toContain('take one look at the whole result');
     expect(await readFile(path.join(root, goal.mission!.file!), 'utf8')).toContain('Status: met');
     expect(typesOf(events).lastIndexOf('goal.updated')).toBeLessThan(typesOf(events).indexOf('run.completed'));
-    expect(goal).toMatchObject({ status: 'met', checkCount: 3, condition: 'a.txt and b.txt both exist' });
+    expect(goal).toMatchObject({ status: 'met', checkCount: 2, condition: 'a.txt and b.txt both exist' });
     expect(goal.runStartedAt).toBeUndefined();
   }, 40_000);
 
@@ -362,7 +363,7 @@ describe('a goal whose server stopped', () => {
     const first = JSON.stringify(seen.agent[0]);
     expect(first).toContain('a.txt and b.txt both exist');
     expect(first).toContain('The server stopped part-way through');
-    expect(await loadGoal('s-goal')).toMatchObject({ checkCount: 2 });
+    expect(await loadGoal('s-goal')).toMatchObject({ checkCount: 1 });
     expect((await loadGoal('s-goal'))!.runId).not.toBe(before!.runId);
     // The page never saw the restart's message: its second message is still a continuation, not a rewind.
     await vi.waitFor(async () => expect((await loadSessionThread('s-goal', root, 2))?.turns).toBe(2), { timeout: 5000 });
@@ -510,6 +511,8 @@ describe('waiting out a provider outage', () => {
 
   it('is not met while a point the independent check could not settle has not been shown to the judge', async () => {
     const { driveToGoal } = await import('../run/goalDriver');
+    // The points are the person's, so the model says each was asked for; a point no model answers about is dropped instead (Q3.6).
+    mocked.mockResolvedValue(call('point_asked', { user_asked_for_it: true }));
     const ok = { completed: true, success: true, summary: 'Done.', stopReason: 'completed' as const };
     const points = ['One sharp.', 'Two sharps.', 'A tab clef.'].map((requirement, index) => ({ id: `P${index + 1}`, requirement, example: 'e', expected: 'x' }));
     const goal = await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
@@ -581,6 +584,7 @@ describe('waiting out a provider outage', () => {
     ['nothing is ever run', 99, 'waiting'],
   ])('shows a point the independent check left open only by something run: %s', async (_name, runsFrom, status) => {
     const { driveToGoal } = await import('../run/goalDriver');
+    mocked.mockResolvedValue(call('point_asked', { user_asked_for_it: true }));
     const { GoalEvidence } = await import('../goalEvidence');
     const ok = { completed: true, success: true, summary: 'Done.', stopReason: 'completed' as const };
     const points = ['One sharp.', 'A tab clef.'].map((requirement, index) => ({ id: `P${index + 1}`, requirement, example: 'e', expected: 'x' }));
@@ -655,7 +659,7 @@ describe('waiting out a provider outage', () => {
       continueWith: async (text: string) => (said.push(text), said.length < 3 ? gaveUp : { ...gaveUp, success: true, summary: 'Fixed.' }),
       exportThread: () => [{ role: 'assistant', content: '', toolCalls: Array.from({ length: (turn += 1) }, () => ({ id: 'a', name: 'read_file', input: {} })) }],
     };
-    await driveToGoal({ goal, loop: loop as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async (_session, input) => ({ met: input.summary === 'Fixed.', reason: 'P15 fails', checklist: ['P15'] }), independent: (async () => null) as never, waitUnitMs: 1 });
+    await driveToGoal({ goal, loop: loop as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async (_session, input) => ({ met: input.summary === 'Fixed.', reason: input.summary === 'Fixed.' ? 'P15 holds: the round trip passes.' : 'P15 fails', checklist: ['P15'] }), independent: (async () => null) as never, waitUnitMs: 1 });
     expect(said).toHaveLength(3);
     expect(said[1]).toContain('P15 round trip');
     expect(said[1]).not.toContain('Task could not be completed');
@@ -767,5 +771,69 @@ describe('goal requests and evidence', () => {
     for (let i = 0; i < 4; i += 1) refuse('run_command', '2 tests failed');
     expect(evidence.toolTrouble()).toBeNull();
     await evidence.saved();
+  });
+});
+
+describe('when a goal is done (Q3)', () => {
+  const ok = { completed: true, success: true, summary: 'Done.', stopReason: 'completed' as const };
+  /** A loop whose every continuation is the same finished answer; `progress` says whether each round changed what the run did. */
+  const drive = async (input: { judge: (round: number) => { met: boolean; reason: string }; mission?: Record<string, unknown>; prompt?: string; changes?: boolean; condition?: string; stopAfter?: number }) => {
+    const { driveToGoal } = await import('../run/goalDriver');
+    const goal = await openedGoal({ condition: input.condition ?? 'x', maxMs: 60_000, root, request: request('x') });
+    let rounds = 0;
+    let thread = 0;
+    // A run that keeps going is stopped after `stopAfter` continuations, so a test never waits for ever.
+    const stop = new AbortController();
+    const continueWith = vi.fn(async (_message: string) => {
+      if (continueWith.mock.calls.length >= (input.stopAfter ?? 1_000)) stop.abort();
+      return ok;
+    });
+    const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined), mission: input.mission };
+    const loop = { run: async () => ok, continueWith, startAfresh: () => undefined, failingTests: () => '', exportThread: () => (input.changes === false ? [] : Array.from({ length: (thread += 1) }, () => ({ role: 'assistant', content: '', toolCalls: [{ id: 'a', name: 'read_file', input: {} }] }))) };
+    await driveToGoal({ goal, loop: loop as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: input.prompt ?? 'x', newBudget: () => ({}) as never, judge: (async () => input.judge((rounds += 1))) as never, independent: (async () => null) as never, waitUnitMs: 1, signal: stop.signal });
+    return { continueWith, rounds: () => rounds, goal: await loadGoal('s-goal') };
+  };
+
+  it('does not send back a finish whose checks say it is honestly done', async () => {
+    const run = await drive({ judge: () => ({ met: true, reason: 'All 12 tests pass. No tests failed.' }) });
+    expect(run.continueWith).not.toHaveBeenCalled();
+    expect(run.goal).toMatchObject({ status: 'met' });
+  });
+
+  it('sends back a finish that says a check still fails, once, and then asks for a look', async () => {
+    const run = await drive({ judge: () => ({ met: true, reason: '3 tests failed in the parser.' }) });
+    expect(run.continueWith).toHaveBeenCalledTimes(1);
+    expect(run.continueWith.mock.calls[0]![0]).toContain('The last check said: "3 tests failed in the parser."');
+    expect(run.rounds()).toBe(2);
+    expect(run.goal).toMatchObject({ status: 'waiting', doubts: 1, note: expect.stringMatching(/^Needs a look: .*3 tests failed/) });
+  });
+
+  it('quotes the person and names the check when their tests showed nothing, and sends back once', async () => {
+    const mission = { check: async () => ({ problem: '', failed: [], shows: ['npm run test'], excused: [], askedForTests: true }), takeNews: () => '', before: async () => null, round: async () => undefined };
+    const run = await drive({ judge: () => ({ met: true, reason: 'The parser is fixed.' }), mission, prompt: 'Make the tests pass.', condition: 'Make the tests pass.' });
+    expect(run.continueWith.mock.calls[0]![0]).toContain('You asked: "Make the tests pass."');
+    expect(run.continueWith.mock.calls[0]![0]).toContain('`npm run test`');
+    expect(run.goal).toMatchObject({ status: 'waiting', note: expect.stringMatching(/^Needs a look/) });
+  });
+
+  it('ends met, and names what failed before the goal and was not counted', async () => {
+    const mission = { check: async () => ({ problem: '', failed: [], shows: [], excused: ['npm run test'], askedForTests: false }), takeNews: () => '', before: async () => null, round: async () => undefined };
+    const run = await drive({ judge: () => ({ met: true, reason: 'The parser is fixed.' }), mission });
+    expect(run.continueWith).not.toHaveBeenCalled();
+    expect(run.goal).toMatchObject({ status: 'met', note: expect.stringContaining('`npm run test`') });
+  });
+
+  it('counts the same failing reason as no progress even when the files change, and rests', async () => {
+    const run = await drive({ judge: () => ({ met: false, reason: 'R1 not shown: the parser still rejects 1h.' }), stopAfter: 4 });
+    // Three rounds with the same reason: the third is no progress, so the goal rests once.
+    expect(run.goal!.stall).toMatchObject({ rests: 1, sig: expect.stringContaining('r1 not shown') });
+    expect(run.continueWith).toHaveBeenCalledTimes(4);
+  });
+
+  it('does not count a failing reason that changes each time as no progress', async () => {
+    let round = 0;
+    const run = await drive({ judge: () => ({ met: false, reason: `R1 not shown: the parser still rejects ${(round += 1)} inputs.` }), stopAfter: 4 });
+    expect(run.goal!.stall).toMatchObject({ rests: 0 });
+    expect(run.goal!.note).toBeUndefined();
   });
 });

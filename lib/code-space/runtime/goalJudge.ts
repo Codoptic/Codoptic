@@ -1,6 +1,7 @@
 import { chatTurnWithTools, type ChatMessage, type ProviderSession, type ToolSpec } from '@/lib/agent/providers';
 import { getProviderFastModel } from '@/lib/agent/utils/provider-models';
 import { clip } from './goalEvidence';
+import { keepDemands } from './goalFinish';
 
 /**
  * Decides whether a goal's condition holds. It is a separate call with its own instructions, and it sees what the run's
@@ -200,8 +201,10 @@ export async function goalChecklist(session: ProviderSession, input: { condition
   return (await deriveList(session, input, signal)).value;
 }
 
-function deriveList(session: ProviderSession, input: { condition: string; request: string; projectFiles?: string[] }, signal?: AbortSignal): Promise<Asked<string[]>> {
-  return askModels(session, signal, CHECKLIST_INSTRUCTIONS, [`Condition:\n${input.condition}`, requestBlock(input, 'The request it refers to:'), filesBlock(input.projectFiles)].filter(Boolean).join('\n\n'), CHECKLIST_TOOL, readItems);
+/** A demand of the person's words that the list leaves out is added in their own words, so the judge cannot pass over it (Q3.3). */
+async function deriveList(session: ProviderSession, input: { condition: string; request: string; projectFiles?: string[] }, signal?: AbortSignal): Promise<Asked<string[]>> {
+  const asked = await askModels(session, signal, CHECKLIST_INSTRUCTIONS, [`Condition:\n${input.condition}`, requestBlock(input, 'The request it refers to:'), filesBlock(input.projectFiles)].filter(Boolean).join('\n\n'), CHECKLIST_TOOL, readItems);
+  return asked.value ? { ...asked, value: keepDemands(asked.value, `${input.condition}\n${clip(input.request, REQUEST_CHARS)}`) } : asked;
 }
 
 const POINT_ASKED_TOOL: ToolSpec = {
@@ -215,13 +218,14 @@ const POINT_ASKED_INSTRUCTIONS = `A user asked for a change. Somebody else now w
  * The unsettled points the request asks for, each asked about on its own. An invented demand sent back to the agent broke working
  * code: asked to make one input parse, it was told that bare digits are minutes, and dropped seconds to make that true (30 Dec
  * 2026). The free model, given all nine points at once, kept them all, or a different lot each time; asked one by one it dropped the
- * invented ones every time. A point is kept when no model answers, so an outage drops nothing.
+ * invented ones every time. A point no model could be asked about is dropped too, and the caller says so in the goal's record: a
+ * point that is not known to be asked for is never sent back (Q3.6, A11 G8).
  */
 export async function askedPoints(session: ProviderSession, input: { condition: string; request: string; points: string[] }, signal?: AbortSignal): Promise<string[]> {
   const request = [`The user's request, all of it:\n${clip(input.condition, REQUEST_CHARS)}`, requestBlock(input, 'What the user wrote:')].filter(Boolean).join('\n\n');
   const kept = await Promise.all(input.points.map(async (point) => {
     const { value } = await askModels(session, signal, POINT_ASKED_INSTRUCTIONS, `${request}\n\nThe thing wanted:\n${point}`, POINT_ASKED_TOOL, (row) => (typeof row?.user_asked_for_it === 'boolean' ? { asked: row.user_asked_for_it } : null));
-    return value?.asked ?? true;
+    return value?.asked ?? false;
   }));
   return input.points.filter((_point, index) => kept[index]);
 }

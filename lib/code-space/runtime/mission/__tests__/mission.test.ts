@@ -34,11 +34,11 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 });
 
-async function open(doneWhen?: string[]) {
-  const request = { sessionId: 's', projectRoot: root, projectName: 'p', messages: [{ role: 'user', content: 'Make doubling work' }], mode: 'code', model: 'm', providerId: 'openai', openTabs: [], toolBudget: 10, autonomy: 'full_access_local', attachments: [] } as never;
+async function open(doneWhen?: string[], prompt = 'Make doubling work') {
+  const request = { sessionId: 's', projectRoot: root, projectName: 'p', messages: [{ role: 'user', content: prompt }], mode: 'code', model: 'm', providerId: 'openai', openTabs: [], toolBudget: 10, autonomy: 'full_access_local', attachments: [] } as never;
   if (!(await loadGoal('s'))) await createGoal({ condition: 'Make doubling work\nand document it.', maxMs: 1e9, root, request });
   const goal = (await updateGoal('s', (record) => void (record.runId = 'r')))!;
-  return (ctx.mission = await Mission.open(ctx, goal, { session: { id: 'openai', model: 'm' } as never, prompt: 'Make doubling work', doneWhen }));
+  return (ctx.mission = await Mission.open(ctx, goal, { session: { id: 'openai', model: 'm' } as never, prompt, doneWhen }));
 }
 const use = (input: Record<string, unknown>) => missionTool({ id: '1', name: 'mission', input }, ctx);
 
@@ -102,7 +102,7 @@ describe('a mission', () => {
     expect(JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).scripts.test).toBe('exit 1');
     ctx.ledger.clear();
     await pkg({ test: 'exit 0' });
-    expect(await mission.check('b')).toEqual({ problem: '', failed: [] });
+    expect(await mission.check('b')).toMatchObject({ problem: '', failed: [] });
   });
 
   it('freezes a file a check reads, refuses a change, and puts it back after a command', async () => {
@@ -150,21 +150,50 @@ describe('a mission', () => {
     expect((await loadGoal('s'))!.checklist).toHaveLength(2);
   });
 
-  it('ends only when what was found is dealt with and a last look finds nothing', async () => {
+  it('is not met while something found on the way is still open, and forces no further look', async () => {
     const mission = await open();
     await use({ do: 'found', text: 'Doubling a string gives NaN' });
-    expect(await mission.before('All shown.')).toContain('- Doubling a string gives NaN');
+    expect(await mission.before()).toContain('- Doubling a string gives NaN');
     expect((await use({ do: 'drop', text: 'string gives NaN' })).isError).toBe(true);
     await use({ do: 'done', text: 'string gives NaN' });
-    expect(await mission.before('All shown.')).toContain('take one look at the whole result');
-    // The look found something: it is done, and there is another look.
-    await use({ do: 'found', text: 'The title is wrong' });
-    await use({ do: 'drop', text: 'The title is wrong', why: 'It is what they asked for.' });
-    expect(await mission.before('All shown.')).toContain('take one look');
-    expect(await mission.before('All shown.')).toBeNull();
-    expect(await mission.settled()).toBe('All shown.');
-    ctx.ledger.set('a.js', { beforeContent: '', afterContent: 'x', existedBefore: true } as never);
-    expect(await mission.settled()).toBeNull();
-    expect(await page()).toContain('(dropped: It is what they asked for.)');
+    expect(await mission.before()).toBeNull();
+  });
+
+  it('does not count a test run that skipped every test as passed, and says so', async () => {
+    await pkg({ test: "printf 'Tests  3 skipped (3)\\n'" });
+    const mission = await open();
+    const outcome = await mission.check('a');
+    expect(outcome.failed).toEqual([]);
+    expect(outcome.problem).toBe('');
+    expect(outcome.shows).toEqual(['npm run test']);
+    expect(await page()).toMatch(/`npm run test` \(not run/);
+  });
+
+  it('still counts a run where some tests passed and one was skipped', async () => {
+    await pkg({ test: "printf 'Tests  2 passed | 1 skipped (3)\\n'" });
+    const mission = await open();
+    expect(await mission.check('a')).toMatchObject({ failed: [], shows: [] });
+  });
+
+  it('excuses a failure that was there before the goal, and lists it, when the person did not ask for passing tests', async () => {
+    await pkg({ test: "echo 'error: boom' && exit 1" });
+    ctx.ledger.set('notes.txt', { beforeContent: '', afterContent: 'x\n', existedBefore: false } as never);
+    const mission = await open();
+    expect(mission.askedForTests).toBe(false);
+    const outcome = await mission.check('a');
+    expect(outcome.failed).toEqual([]);
+    expect(outcome.problem).toBe('');
+    expect(outcome.excused).toEqual(['npm run test']);
+  });
+
+  it('counts the same failure when the person asked for the tests to pass', async () => {
+    await pkg({ test: "echo 'error: boom' && exit 1" });
+    ctx.ledger.set('notes.txt', { beforeContent: '', afterContent: 'x\n', existedBefore: false } as never);
+    const mission = await open(undefined, 'Make the tests pass.');
+    expect(mission.askedForTests).toBe(true);
+    const outcome = await mission.check('a');
+    expect(outcome.failed).toEqual(['npm run test']);
+    expect(outcome.problem).toContain('Your words ask for it to pass');
+    expect(outcome.excused).toEqual([]);
   });
 });

@@ -6,6 +6,7 @@ import { providerFailureKind } from '@/lib/agent/providers/retry';
 import { listRepositoryFiles } from '../repoMap';
 import { closeRunTime, goalView, loadGoal, updateGoal, updateRun, type GoalRecord, type GoalStatus } from '../goalStore';
 import { checkVerdict, faultsForAgent, GOAL_ROUNDS, independentRound, independentSummary } from '../independentTests/round';
+import { doubtfulFinish, failureSignature } from '../goalFinish';
 import { takeFinishRequest } from '../finishRequest';
 import { waitWhilePaused } from '../pauseSwitch';
 import type { CodeAgentContext } from '../toolExecutor';
@@ -275,6 +276,12 @@ export async function driveToGoal(input: {
   let result = input.first ?? (await work(() => loop.run(ctx, options)));
   // Carried over from the run before: a goal that slept and woke, or was restarted, is as stuck as it was.
   let { idle, rests, mark, giveUps } = goal.stall ?? { idle: 0, rests: 0, mark: '', giveUps: 0 };
+  // The failing reason of the last check, kept so that the same one again counts as no progress (Q3.7).
+  let lastSig = goal.stall?.sig ?? '';
+  // Doubtful finishes sent back so far: one return, then the goal waits for a look (Q3.5).
+  let doubts = goal.doubts ?? 0;
+  // What the person asked for, for quoting when a finish is doubtful.
+  const askedText = `${goal.condition}\n${input.prompt}`;
   // Kept from the first check: the judge derives the checklist once per goal and reuses it (goalJudge.ts).
   let checklist = goal.checklist;
   let unsettledNow = goal.unsettled;
@@ -303,7 +310,6 @@ export async function driveToGoal(input: {
     if ((await waitForRunningWork(ctx, { signal, unitMs: input.waitUnitMs ?? 60_000, work: input.runningWork })) === 'aborted') return { ...result, stopReason: 'aborted' };
     await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:goal`, title: 'Checking the goal', phase: 'goal_check', status: 'running', createdAt: Date.now() } });
     let verdict: GoalVerdict | null;
-    let settled: string | null = null;
     // The mission's own checks come first: while one fails nothing is met, and the judge would only say so again.
     const checks = await ctx.mission?.check(progressMark(ctx, loop), signal);
     if (signal?.aborted) return { ...result, stopReason: 'aborted' };
@@ -317,10 +323,7 @@ export async function driveToGoal(input: {
       const check = () => judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread(), projectFiles, checklist, evidence: ctx.goalEvidence?.text(), unsettled, printed: ctx.goalEvidence && ((line: string) => ctx.goalEvidence!.printed(line)) }, signal);
       // An agent that says itself it has not finished needs no judge: it goes on with what it named. The first check still runs, since
       // it takes the condition apart into the checklist.
-      settled = result.success && !checks?.problem ? ((await ctx.mission?.settled()) ?? null) : null;
-      verdict = settled !== null
-        ? { met: true, reason: settled, unmet: [] }
-        : checks?.problem
+      verdict = checks?.problem
         ? { met: false, reason: `Codoptic ran the mission's checks, and not all of them pass.\n${checks.problem}` }
         : result.stopReason === 'completed' && !result.success && result.summary.trim() && checklist
         ? { met: false, reason: unfinished(loop, result.summary) }
@@ -344,7 +347,7 @@ export async function driveToGoal(input: {
     let checked = verdict;
     // Judged as one piece, because no model took the condition apart: that is weaker, so it is taken apart now and judged by its
     // parts before "met" counts. When no model can, the goal says so instead of passing as one that was checked part by part.
-    if (settled === null && checked.met && !checklist && !checked.checklist && !input.judge) {
+    if (checked.met && !checklist && !checked.checklist && !input.judge) {
       const parts = await goalChecklist(input.session, { condition: goal.condition, request: input.prompt }, signal).catch(() => null);
       if (signal?.aborted) return { ...result, stopReason: 'aborted' };
       if (parts && parts.length > 1) {
@@ -359,7 +362,7 @@ export async function driveToGoal(input: {
     // An agent that says it is done is told both at once: what the judge misses, and what is wrong when its code is called. Kept for
     // after "met", the second came 75 minutes into a run that had gone wrong in its first ten.
     let needsLook: string | undefined;
-    if (settled === null && (checked.met || (result.success && !checks?.problem && ctx.agreedPoints?.length))) {
+    if (checked.met || (result.success && !checks?.problem && ctx.agreedPoints?.length)) {
       const runCheck = (fresh: boolean) => (input.independent ?? independentRound)(ctx, { session: input.session, prompt: input.prompt, condition: goal.condition, answer: result.summary, signal, fresh });
       const agreed = ctx.agreedPoints?.length ?? 0;
       let second = await runCheck(false);
@@ -455,13 +458,32 @@ export async function driveToGoal(input: {
       }
     }
     if (checked.checklist && !checklist) checklist = checked.checklist;
-    const last = checked.met ? await ctx.mission?.before(checked.reason) : null;
-    if (last) {
-      checked = { ...checked, met: false, unmet: [], reason: 'Every agreed point is shown. One last look before it ends.' };
-      sendBack = last;
+    // Things the agent itself found and left open still stand between a met goal and its end. No further look is forced (Q3.6).
+    const open = checked.met ? await ctx.mission?.before() : null;
+    if (open) {
+      checked = { ...checked, met: false, unmet: [], reason: 'Every agreed point is shown, but things found on the way are still open.' };
+      sendBack = open;
     }
+    // A finish the evidence does not back is sent back once, with what it says. If it is still doubtful, the goal waits for a look.
+    const doubt = checked.met && !open ? doubtfulFinish({ reason: checked.reason, shows: checks?.shows ?? [], failed: checks?.failed ?? [], askedForTests: checks?.askedForTests ?? false, askedText }) : null;
+    if (doubt) {
+      checked = { ...checked, met: false, unmet: [], reason: doubt.reason };
+      if (doubts < 1) {
+        doubts += 1;
+        sendBack = doubt.sendBack;
+      } else {
+        needsLook = doubt.reason;
+      }
+    }
+    // Failures from before this goal are excused, and named to the person, when the person did not ask for them to pass.
+    const excused = checks?.excused.length ? `Not counted, because it failed before this goal began: ${checks.excused.map((command) => `\`${command}\``).join(', ')}.` : undefined;
+    if (checked.met && excused) checked = { ...checked, reason: `${checked.reason}\n${excused}` };
     const now = progressMark(ctx, loop);
-    idle = now === mark ? idle + 1 : 0;
+    // The same failing reason with the same checks failing, again and again, is no progress, even when files changed (Q3.7).
+    const sig = checked.met ? '' : failureSignature(checks?.failed ?? [], checked.reason);
+    const repeated = sig !== '' && sig === lastSig;
+    lastSig = sig;
+    idle = now === mark || repeated ? idle + 1 : 0;
     if (!idle && !gaveUp) rests = 0;
     mark = now;
     const stuck = !checked.met && (gaveUp || idle >= MAX_IDLE_CHECKS - 1);
@@ -475,8 +497,9 @@ export async function driveToGoal(input: {
       if (checklist) current.checklist = checklist;
       if (unsettledNow) current.unsettled = unsettledNow;
       if (checked.met) current.status = 'met';
-      current.stall = stuck ? { mark, idle: 0, rests: rests + 1, giveUps } : { mark, idle, rests, giveUps };
-      current.note = stuck ? `It is not getting further, so it rests ${restMin} minutes and then tries another way.` : undefined;
+      current.stall = stuck ? { mark, idle: 0, rests: rests + 1, giveUps, sig } : { mark, idle, rests, giveUps, sig };
+      current.doubts = doubts || undefined;
+      current.note = stuck ? `It is not getting further, so it rests ${restMin} minutes and then tries another way.` : checked.met && excused ? excused : undefined;
       current.wait = stuck ? { from: Date.now(), until: Date.now() + restMin * (input.waitUnitMs ?? 60_000) } : undefined;
     });
     await ctx.mission?.round({ met: checked.met, unmet: checked.unmet, reason: checked.reason });

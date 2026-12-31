@@ -3,7 +3,8 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { ProviderSession } from '@/lib/agent/providers';
 import { writeFileAtomic } from '../atomicWrite';
-import { testsFailedInOutput, ranNoTests } from '../checkCommands';
+import { testsAllSkipped, testsFailedInOutput, ranNoTests } from '../checkCommands';
+import { asksForPassingTests } from '../goalFinish';
 import { goalChecklist } from '../goalJudge';
 import { loadGoal, updateGoal, type GoalRecord } from '../goalStore';
 import { loadMission } from '../missionStore';
@@ -25,6 +26,12 @@ export interface CheckOutcome {
   /** What to send back to the agent; empty when nothing of its own fails. */
   problem: string;
   failed: string[];
+  /** Checks that ran no test, or only skipped ones: they show nothing, so they are not a pass. */
+  shows: string[];
+  /** Checks that failed before this goal's run too. Excused, and listed, unless the person's words ask for them to pass. */
+  excused: string[];
+  /** Whether the person's words ask for the tests to pass. */
+  askedForTests: boolean;
 }
 
 type Goal = Pick<GoalRecord, 'sessionId' | 'runId'>;
@@ -77,9 +84,9 @@ async function scriptBehind(root: string, command: string): Promise<string | und
 export class Mission {
   private roundBegan = Date.now();
   private checkedAt = '';
-  private outcome: CheckOutcome = { problem: '', failed: [] };
-  /** What was judged as met when the last look began, and the files as they were then. */
-  private judged: { files: string; reason: string } | null = null;
+  private outcome: CheckOutcome = { problem: '', failed: [], shows: [], excused: [], askedForTests: false };
+  /** Whether the person's words ask for the project's tests to pass: only then does a failure from before the goal count. */
+  askedForTests = false;
   /** What the person changed in the document, until the agent has been told. */
   private news = '';
   private readonly baselines = new Map<string, ValidationRunResult>();
@@ -92,6 +99,7 @@ export class Mission {
    */
   static async open(ctx: CodeAgentContext, goal: GoalRecord, input: { session: ProviderSession; prompt: string; signal?: AbortSignal; doneWhen?: string[]; runner?: Runner }): Promise<Mission> {
     const mission = new Mission(ctx, goal, input.runner ?? new ValidationRunner());
+    mission.askedForTests = asksForPassingTests(`${goal.condition}\n${input.prompt}`);
     if (goal.mission) {
       await mission.readEdits();
       await mission.freezeChecks();
@@ -187,7 +195,6 @@ export class Mission {
       }
       own.checks = edited.checks.slice(0, MAX_CHECKS).map((command) => own.checks.find((check) => check.command === command) ?? { command, by: 'person' as const, ...(scripts.get(command) ? { script: scripts.get(command)! } : {}) });
       own.outOfScope = edited.outOfScope;
-      own.looked = false;
     });
     this.checkedAt = '';
     await this.freezeChecks();
@@ -286,6 +293,8 @@ export class Mission {
     if (!now || (mark && mark === this.checkedAt)) return this.outcome;
     const problems: string[] = held ? [held] : [];
     const failed: string[] = [];
+    const shows: string[] = [];
+    const excused: string[] = [];
     const results = new Map<string, MissionCheck['last']>();
     const scripts = new Map<string, string>();
     for (const check of now.own.checks) {
@@ -316,15 +325,32 @@ export class Mission {
       }
       // `npm test | tail` ends well whatever the tests did.
       if (result.status === 'passed' && (testsFailedInOutput(result.output) || ranNoTests(result.output))) result = { ...result, status: 'failed' };
+      // Every test skipped, or none run: the command exits 0 and proves nothing, so it is not a pass (a skipped test beside passing ones is fine).
+      if (result.status === 'passed' && testsAllSkipped(result.output)) {
+        this.ctx.goalEvidence?.note({ name: 'run_command', input: { command: check.command, by: 'Codoptic, a check of the mission' } }, { content: result.output.slice(-OUTPUT_CHARS), isError: false }, this.ctx.ledger);
+        shows.push(check.command);
+        results.set(check.command, { at: Date.now(), result: 'not run' });
+        continue;
+      }
       if (result.status === 'failed') {
         result = (await markPreExistingFailures({ root: this.ctx.root, results: [result], commands: [command], ledger: this.ctx.ledger, runCommand: run, cache: this.baselines, signal }))[0]!;
       }
       const output = result.output.length > OUTPUT_CHARS ? `…${result.output.slice(-OUTPUT_CHARS)}` : result.output;
       this.ctx.goalEvidence?.note({ name: 'run_command', input: { command: check.command, by: 'Codoptic, a check of the mission' } }, { content: output, isError: result.status === 'failed' }, this.ctx.ledger);
-      results.set(check.command, { at: Date.now(), result: result.preExisting ? (ranNoTests(result.output) ? 'not run' : 'failed before too') : result.status === 'passed' ? 'passed' : result.status === 'failed' ? 'failed' : 'not run' });
-      if (result.status === 'failed') {
+      if (result.preExisting && ranNoTests(result.output)) {
+        shows.push(check.command);
+        results.set(check.command, { at: Date.now(), result: 'not run' });
+      } else if (result.preExisting && !this.askedForTests) {
+        // Failing before this goal began, and the person did not ask for passing tests: excused, and listed in the final message.
+        excused.push(check.command);
+        results.set(check.command, { at: Date.now(), result: 'failed before too' });
+      } else if (result.preExisting || result.status === 'failed') {
+        // The person asked for passing tests, so a failure that was there before counts too.
         failed.push(check.command);
-        problems.push(`\`${check.command}\` fails:\n${output}`);
+        results.set(check.command, { at: Date.now(), result: 'failed' });
+        problems.push(`\`${check.command}\` fails${result.preExisting ? ', and it failed before this goal began too. Your words ask for it to pass' : ''}:\n${output}`);
+      } else {
+        results.set(check.command, { at: Date.now(), result: result.status === 'passed' ? 'passed' : 'not run' });
       }
     }
     // A baseline puts the run's files back, including a check file this work loosened. Freeze holds again after that.
@@ -337,7 +363,7 @@ export class Mission {
       }
     });
     this.checkedAt = mark;
-    this.outcome = { problem: problems.join('\n\n'), failed };
+    this.outcome = { problem: problems.join('\n\n'), failed, shows, excused, askedForTests: this.askedForTests };
     return this.outcome;
   }
 
@@ -355,34 +381,15 @@ export class Mission {
   }
 
   /**
-   * What still stands between a goal whose every point is shown and its end: things found on the way that nobody dealt with, and one last
-   * look at the result as a whole. A look that adds something is followed by another, so the work ends when looking finds nothing.
+   * Things the agent found on the way and has not dealt with: a met goal does not end while one is open. No further look is forced:
+   * the person's words are checked by the judge and the independent check, once each (Q3).
    */
-  async before(reason: string): Promise<string | null> {
+  async before(): Promise<string | null> {
     const now = await this.own();
     if (!now) return null;
     const open = now.own.items.filter((item) => item.state === 'open');
     if (open.length) return `Every agreed point is shown, but these things you found are still open:\n${open.map((item) => `- ${item.text}`).join('\n')}\n\nDo each one and call mission with "done", or "drop" it with the reason it is not needed. Then call attempt_completion again.`;
-    if (now.own.looked) return null;
-    this.judged = { files: this.files(), reason };
-    await this.change((_record, own) => void (own.looked = true));
-    return `Every agreed point is shown and the checks pass. Before this ends, take one look at the whole result as the person who asked for it.
-- Use it the way they would: run it, open it, or call it, with ordinary and with awkward input.
-- Read your whole change once, from the diff.
-- Read their words again, one sentence at a time, and hold the result against each.
-For anything their words ask for that falls short, call mission with "found", quoting those words, and fix it. Do not add what they did not ask for. When you find nothing, call attempt_completion again and say what you looked at.`;
-  }
-
-  private files(): string {
-    return digest(JSON.stringify([...this.ctx.ledger].map(([file, entry]) => [file, entry.deleted ? null : entry.afterContent]).sort()));
-  }
-
-  /** The verdict from before the last look, when the look changed nothing: the same result is not judged twice. */
-  async settled(): Promise<string | null> {
-    const kept = this.judged;
-    if (!kept || kept.files !== this.files()) return null;
-    const own = (await this.own())?.own;
-    return own?.looked && own.items.every((item) => item.state !== 'open') ? kept.reason : null;
+    return null;
   }
 
   async update(input: { do: 'done_when' | 'check' | 'out_of_scope' | 'found' | 'done' | 'drop'; text: string; why?: string }): Promise<{ ok: boolean; text: string }> {
@@ -398,7 +405,6 @@ For anything their words ask for that falls short, call mission with "found", qu
         await this.change((goal, mission) => {
           goal.checklist = [...(goal.checklist ?? []), text];
           if (mission.unmet) mission.unmet = [...mission.unmet, goal.checklist.length];
-          mission.looked = false;
         });
         return { ok: true, text: `Added as R${(record.checklist?.length ?? 0) + 1}. The goal is met only when it is shown.` };
       case 'check': {
@@ -418,7 +424,6 @@ For anything their words ask for that falls short, call mission with "found", qu
         if (own.items.some((item) => item.state === 'open' && same(item.text, text))) return { ok: true, text: 'It is already on the list.' };
         await this.change((_goal, mission) => {
           mission.items.push({ text, state: 'open' });
-          mission.looked = false;
         });
         return { ok: true, text: 'Added. The goal is not met until it is done, or dropped with a reason.' };
       default: {
