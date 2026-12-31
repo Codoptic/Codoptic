@@ -9,7 +9,7 @@ const shotOf = (extra: Partial<Shot> = {}): Shot => ({
 });
 
 describe('pictureRequest', () => {
-  it('puts the look first, then the references in the project order, then the shot, then framing and the no-words rule', () => {
+  it('puts the shot picture first, then the references its words name, then the look, the framing and the no-words rule', () => {
     const p: Project = project({
       look: 'warm film grain',
       references: [
@@ -17,10 +17,11 @@ describe('pictureRequest', () => {
         { id: 'oven', name: 'The oven', kind: 'product', look: 'copper oven', asset: null },
       ],
     });
-    const text = pictureRequest(p, shotOf({ references: ['oven', 'owner'] }), '16:9').prompt;
-    expect(text.indexOf('warm film grain')).toBeLessThan(text.indexOf('woman, 50s, apron'));
-    expect(text.indexOf('woman, 50s, apron')).toBeLessThan(text.indexOf('copper oven'));
-    expect(text.indexOf('copper oven')).toBeLessThan(text.indexOf('the bakery door at dawn'));
+    const text = pictureRequest(p, shotOf({ picture: 'the owner lifts a tray from the copper oven', references: ['oven', 'owner'] }), '16:9').prompt;
+    expect(text.startsWith('the owner lifts a tray from the copper oven')).toBe(true);
+    expect(text.indexOf('The owner is woman, 50s, apron')).toBeGreaterThan(text.indexOf('lifts a tray'));
+    expect(text.indexOf('The oven is copper oven')).toBeGreaterThan(text.indexOf('The owner is'));
+    expect(text.indexOf('warm film grain')).toBeGreaterThan(text.indexOf('The oven is'));
     expect(text).toContain(framingFor('16:9'));
     expect(text.endsWith('No words, letters or logos in the picture.')).toBe(true);
   });
