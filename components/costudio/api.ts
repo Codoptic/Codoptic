@@ -3,7 +3,8 @@
  * result rather than a throw; a refusal comes back with the reason the server gave. The names and result shapes are the ones the
  * screens use.
  */
-import type { Format, Job, Op, Project } from '@/lib/costudio/types';
+import type { Format, Job, MusicMood, Op, Project } from '@/lib/costudio/types';
+import { markServerWork } from './client/ownRequests';
 
 export interface FilmSummary { id: string; title: string; idea: string; rev: number; updatedAt: number; seconds: number; shots: number; poster: string | null; formats: Format[] }
 export interface VersionInfo { id: string; name: string; at: number }
@@ -138,6 +139,14 @@ export async function uploadAsset(id: string, file: File): Promise<{ asset: stri
   const body = (await res.json().catch(() => ({}))) as { asset?: { hash: string }; error?: string };
   if (!res.ok || !body.asset) throw new Error(body.error ?? 'The file could not be kept.');
   return { asset: body.asset.hash };
+}
+
+/** Composes the film's music bed in a mood, or another version (no mood), or turns the music off. The echo is server work, so the screen reloads quietly. */
+export async function setMusic(id: string, body: { mood?: MusicMood; seed?: number; off?: true }): Promise<{ ok: true } | { ok: false; detail: string }> {
+  const requestId = `music-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  markServerWork(requestId);
+  const { status, body: out } = await send<{ error?: string }>(`/${id}/music`, { method: 'POST', body: JSON.stringify({ ...body, requestId }) });
+  return status === 200 ? { ok: true } : { ok: false, detail: out.error ?? 'The music could not be made. Try again.' };
 }
 
 /** Exports the chosen shapes, as a draft (half size) or the full film. One job per shape. */

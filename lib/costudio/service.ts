@@ -10,6 +10,7 @@ import { chooseRoute } from '@/lib/media/catalog';
 import { picturesDeps } from '@/lib/media/deps';
 import { sessionFromBody, type SessionInput } from '@/lib/research/session';
 import { checkAsset } from './assets';
+import { addDefaultBed, setBed } from './bed';
 import { JobQueue, type JobEnv } from './jobs';
 import { makeFilm } from './filmJob';
 import { makeStill } from './still';
@@ -66,12 +67,18 @@ export function filmPort(opts: { projectId?: string; words: string; onCreate?: (
     async create(input) {
       const p = await createProject({ idea: input.idea, title: input.title, purpose: input.purpose, audience: input.audience, formats: input.formats });
       current = p.id;
+      // A new film gets a composed bed, unless the words say no music.
+      await addDefaultBed(p.id, `${input.idea} ${input.purpose}`).catch(() => null);
       opts.onCreate?.(p.id);
-      return p;
+      return (await readProject(p.id)) ?? p;
     },
     async remove(id) {
       await trashProject(id).catch(() => undefined);
       current = undefined;
+    },
+    async setMusic(choice): Promise<ChangeOutcome> {
+      if (!current) return { ok: false, why: 'gone', error: 'There is no film yet. Plan it with plan_film.' };
+      return setBed(current, choice.off ? { off: true } : { mood: choice.mood });
     },
     async change(ops): Promise<ChangeOutcome> {
       if (!current) return { ok: false, why: 'gone', error: 'There is no film yet. Plan it with plan_film.' };

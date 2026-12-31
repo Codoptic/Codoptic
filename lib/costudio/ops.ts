@@ -3,7 +3,7 @@
  * that says what is wrong and how to put it right. Every successful list also returns an inverse list, so undo is a plain
  * change too. A model writes these changes, so the input is read forgivingly (parseOps) before any check.
  */
-import { CUTS, FORMATS, LIMITS, MOVES, TITLE_PLACES, type Cut, type Format, type Move, type Op, type Project, type Reference, type Shot, type ShotFields, type Take } from './types';
+import { CUTS, FORMATS, LIMITS, MOVES, MUSIC_MOODS, TITLE_PLACES, type Cut, type Format, type Move, type Op, type Project, type Reference, type Shot, type ShotFields, type Take } from './types';
 
 export interface ApplyOptions {
   /** Makes the id of a new shot, take or reference when none is given. Tests pass a counter. */
@@ -146,6 +146,12 @@ function projectFields(input: Record<string, unknown>): Partial<Project> {
   if ('music' in input) {
     const m = { ...(input.music as Record<string, unknown>) };
     if ('level' in m && (Number(m.level) < 0 || Number(m.level) > 1)) refuse('The music level is 0 to 1.');
+    if ('made' in m && m.made !== null) {
+      const made = m.made as Record<string, unknown>;
+      if (!(MUSIC_MOODS as readonly string[]).includes(String(made.mood))) refuse('The music mood is warm, bright, calm, driving or tender.');
+      if (!Number.isInteger(made.seed)) refuse('The music seed is a whole number.');
+      if (!(Number(made.seconds) > 0) || Number(made.seconds) > 600) refuse('The music length is 0 to 600 seconds.');
+    }
     out.music = m;
   }
   if ('captions' in input) out.captions = input.captions;

@@ -2,8 +2,8 @@
 
 import { Play, Trash2, Plus, Upload } from 'lucide-react';
 import { useId, useState } from 'react';
-import type { Op, Project, Reference } from '@/lib/costudio/types';
-import { assetUrl, listenVoice } from '../api';
+import type { MusicMood, Op, Project, Reference } from '@/lib/costudio/types';
+import { assetUrl, listenVoice, setMusic } from '../api';
 import { CommitText } from './Commit';
 
 export interface FilmSettingsProps {
@@ -19,6 +19,14 @@ const KINDS: Reference['kind'][] = ['person', 'product', 'place', 'style'];
 const SECTION = 'grid gap-2 border-t border-ink-800 pt-4';
 const LABEL = 'text-xs font-medium uppercase tracking-wide text-ink-400';
 const CHECK = 'inline-flex min-h-11 items-center gap-2 text-sm text-ink-100 md:min-h-8';
+const BUTTON = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border-ink-600 px-3 text-sm text-ink-200 disabled:opacity-40 md:min-h-8';
+const MOODS: Array<{ id: MusicMood; label: string }> = [
+  { id: 'warm', label: 'Warm' },
+  { id: 'bright', label: 'Bright' },
+  { id: 'calm', label: 'Calm' },
+  { id: 'driving', label: 'Driving' },
+  { id: 'tender', label: 'Tender' },
+];
 const FIELD = 'h-11 w-full min-w-0 rounded-lg border border-ink-700 bg-ink-950 px-3 text-sm text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:h-9';
 
 /** The film's settings: the look, the people and products, the voice, the music, the captions, and the colours and font. */
@@ -28,7 +36,18 @@ export function FilmSettings({ filmId, project, onAct, onUpload }: FilmSettingsP
   const [look, setLook] = useState('');
   const [refAsset, setRefAsset] = useState<string | null>(null);
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
+  const [moodsOpen, setMoodsOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [musicNote, setMusicNote] = useState<string | null>(null);
   const uid = useId();
+  /** Composes the bed in a mood, makes another version, or turns the music off. The film reloads when the server saves it. */
+  const composeMusic = async (body: { mood?: MusicMood; off?: true }) => {
+    setBusy(true);
+    setMusicNote(body.off ? null : 'Making the music.');
+    const made = await setMusic(filmId, body);
+    setBusy(false);
+    setMusicNote(made.ok ? null : made.detail);
+  };
   /** Says a line in the chosen voice: the film's own voice file, played here, so a phone hears it too. */
   const listen = async () => {
     const said = await listenVoice(filmId, 'This is how your film will sound.');
@@ -101,10 +120,24 @@ export function FilmSettings({ filmId, project, onAct, onUpload }: FilmSettingsP
       <section aria-label="Music" className={SECTION}>
         <p className={LABEL}>Music</p>
         <p className="text-sm text-ink-300">{project.music.asset ? project.music.title || 'Music added' : 'No music'}</p>
-        <label className="inline-flex min-h-11 w-fit cursor-pointer items-center gap-2 rounded-lg border border-ink-600 px-3 text-sm text-ink-200 md:min-h-8">
-          <Upload size={14} strokeWidth={1.8} aria-hidden />Add a sound file
-          <input type="file" accept="audio/*" className="sr-only" onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; const asset = await onUpload(f); onAct([{ op: 'set', fields: { music: { asset, title: f.name, level: project.music.level } } }], 'Music'); }} />
-        </label>
+        {project.music.asset ? <audio controls preload="none" src={assetUrl(filmId, project.music.asset)} aria-label="Hear the music" className="w-full" /> : null}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" aria-expanded={moodsOpen} onClick={() => setMoodsOpen((open) => !open)} disabled={busy} className={BUTTON}>Change</button>
+          <button type="button" onClick={() => void composeMusic({})} disabled={busy} className={BUTTON}>Another version</button>
+          {project.music.asset ? <button type="button" onClick={() => void composeMusic({ off: true })} disabled={busy} className={BUTTON}>No music</button> : null}
+          <label className={`${BUTTON} cursor-pointer`}>
+            <Upload size={14} strokeWidth={1.8} aria-hidden />Add a sound file
+            <input type="file" accept="audio/*" className="sr-only" onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; const asset = await onUpload(f); onAct([{ op: 'set', fields: { music: { asset, title: f.name, level: project.music.level, made: null } } }], 'Music'); }} />
+          </label>
+        </div>
+        {moodsOpen ? (
+          <div role="group" aria-label="Mood" className="flex flex-wrap gap-2">
+            {MOODS.map((m) => (
+              <button key={m.id} type="button" aria-pressed={project.music.made?.mood === m.id} disabled={busy} onClick={() => { setMoodsOpen(false); void composeMusic({ mood: m.id }); }} className={BUTTON}>{m.label}</button>
+            ))}
+          </div>
+        ) : null}
+        {musicNote ? <p role="status" className="text-xs text-ink-400">{musicNote}</p> : null}
         <label className="grid gap-1 text-xs text-ink-300"><span>Music level under the voice: {Math.round(project.music.level * 100)}%</span>
           <input type="range" min={0} max={100} value={Math.round(project.music.level * 100)} onChange={(e) => onAct([{ op: 'set', fields: { music: { ...project.music, level: Number(e.target.value) / 100 } } }], 'Music level')} className="h-11 accent-accent md:h-6" />
         </label>
