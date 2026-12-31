@@ -29,8 +29,10 @@ export async function runReadDocument(call: ToolCall, ctx: CodeAgentContext): Pr
 
 export async function runMakeDocumentCode(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
   if (call.input.action === 'read') return { content: 'Use read_document to read a file.', isError: true, recoverable: true };
-  const out = call.input.action === 'edit' ? await editAction(call.input, ctx.root) : await runMakeDocument(call.input, ctx.root, drawAllPages, draftsOf(ctx));
+  const made = call.input.action === 'edit' ? undefined : await runMakeDocument(call.input, ctx.root, drawAllPages, draftsOf(ctx), ctx.given ? { given: ctx.given } : {});
+  const out = made ?? (await editAction(call.input, ctx.root));
   if (out.failed) return { content: out.text, isError: true, recoverable: true };
+  if (made?.unsourced?.length) ctx.unsourced = [...(ctx.unsourced ?? []), ...made.unsourced];
   for (const file of out.files ?? []) {
     if (!WRITTEN.has(path.extname(file.path).toLowerCase())) continue;
     const rel = path.relative(ctx.root, file.path).split(path.sep).join('/');
