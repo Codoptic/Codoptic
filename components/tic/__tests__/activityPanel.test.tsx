@@ -75,3 +75,39 @@ describe('the activity panel', () => {
     host.remove();
   });
 });
+
+describe('a helper in the activity panel', () => {
+  const render = (rows: unknown[]) => {
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => root.render(
+      <ActivityPanel rows={rows as never} now={now} live={null} queued={[]} approvals={[]} recent={[]} />,
+    ));
+    return { host, root };
+  };
+
+  it('says a helper that never reported back has started, with no recorded end, and does not call it a failure', () => {
+    const { host, root } = render([{ at: now - 60_000, tool: 'helper_run', by: 'free', digest: 'd1', ok: false, pending: true }]);
+    expect(host.textContent).toContain('Helper run');
+    expect(host.textContent).toContain('Started. No end was recorded.');
+    expect(host.textContent).not.toContain('Failed');
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  it('does not say a finished helper has no recorded end', () => {
+    const { host, root } = render([{ at: now - 60_000, tool: 'helper_run', by: 'free', digest: 'd1', ok: true }]);
+    expect(host.textContent).toContain('Helper run');
+    expect(host.textContent).not.toContain('No end was recorded');
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  it('shows a helper that failed as Failed, not as having no end', () => {
+    const { host, root } = render([{ at: now - 60_000, tool: 'helper_run', by: 'free', digest: 'd1', ok: false }]);
+    expect(host.textContent).toContain('Failed');
+    expect(host.textContent).not.toContain('No end was recorded');
+    act(() => root.unmount());
+    host.remove();
+  });
+});
