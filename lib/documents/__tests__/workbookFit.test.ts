@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -7,6 +8,9 @@ import ExcelJS from 'exceljs';
 import { recipeToDocument } from '../recipes';
 import { createDocument } from '../index';
 import { workOutFormulas } from '../recalculate';
+import { SOFFICE_CANDIDATES } from '../render';
+
+const HAS_SOFFICE = SOFFICE_CANDIDATES.some((p) => existsSync(p));  // LibreOffice is missing on Linux: these run on the Mac only.
 import type { DocumentModel } from '../model';
 
 async function xmlParts(file: string) {
@@ -104,7 +108,7 @@ describe('budget remaining', () => {
     expect(rows[2]).toEqual(['Total', { formula: 'SUM(B2:B3)' }, { formula: 'SUM(C2:C3)' }, { formula: 'SUM(D2:D3)' }]);
   });
 
-  it('after LibreOffice recalculates, the three totals agree: Budget less Spent is Remaining', async () => {
+  it.skipIf(!HAS_SOFFICE)('after LibreOffice recalculates, the three totals agree: Budget less Spent is Remaining', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'budget-agree-'));
     const r = recipeToDocument(spendBudget);
     if (!r.ok) throw new Error(r.errors.join('; '));
