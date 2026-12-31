@@ -63,7 +63,31 @@ export function printedText(value: unknown, format: string | undefined): string 
   return String(value ?? '');
 }
 
-function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme, offsets: Map<string, number>): void {
+/**
+ * The sheet with a format for each column of formulas that names none: money when a formula reads a money column of this sheet
+ * (quantity times unit cost), else a plain number. Totals under a money column would otherwise print as bare figures.
+ */
+export function withFormulaFormats(sheet: Sheet): Sheet {
+  const isMoney = (i: number) => sheet.columns[i]?.format === 'currency';
+  const columns = sheet.columns.map((column, i) => {
+    if (column.format) return column;
+    const cells = sheet.rows.map((r) => r[i]).filter((c) => c !== undefined && c !== '');
+    const formulas = cells.flatMap((c) => (typeof c === 'object' && c !== null ? [c.formula] : []));
+    // A column that also holds words is left alone.
+    if (formulas.length === 0 || cells.some((c) => typeof c === 'string')) return column;
+    const readsMoney = formulas.some((f) => [...f.replace(/'[^']*'![^,)]*|\b\w+![^,)]*/g, '').matchAll(/\$?([A-Z]{1,2})\$?\d+/g)].some((m) => isMoney(columnNumber(m[1]!) - 1)));
+    const divides = formulas.some((f) => f.includes('/'));
+    return { ...column, format: readsMoney && !divides ? ('currency' as const) : ('number' as const) };
+  });
+  return { ...sheet, columns };
+}
+
+function columnNumber(letters: string): number {
+  return [...letters].reduce((n, c) => n * 26 + (c.charCodeAt(0) - 64), 0);
+}
+
+function writeSheet(wb: ExcelJS.Workbook, given: Sheet, theme: Theme, offsets: Map<string, number>): void {
+  const sheet = withFormulaFormats(given);
   const ws = wb.addWorksheet(sheet.name);
   const cols = sheet.columns.length;
   ws.columns = sheet.columns.map((c, i) => {

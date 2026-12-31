@@ -384,10 +384,34 @@ export interface PosterOptions {
 
 /** Height in inches of a table at its wrapped rows: each row is as tall as its tallest cell in that cell's column, plus the cell margin. */
 export function tableHeight(block: Extract<Block, { type: 'table' }>, widthIn: number, sizePt: number): number {
-  const margin = 0.2;
-  const colW = widthIn / Math.max(1, block.header.length) - margin;
+  const { widths } = tableColumns(block, widthIn, sizePt);
   const rows = [block.header, ...block.rows.map((r) => r.map(String))];
-  return rows.reduce((n, row) => n + Math.max(0, ...row.map((cell) => textHeight(cell, colW, sizePt))) + margin, 0);
+  return rows.reduce((n, row) => n + Math.max(0, ...row.map((cell, i) => textHeight(cell, (widths[i] ?? widthIn) - TABLE_CELL_MARGIN, sizePt))) + TABLE_CELL_MARGIN, 0);
+}
+
+/** The space beside the words of a table cell, both sides together, in inches. */
+const TABLE_CELL_MARGIN = 0.2;
+
+/**
+ * The width of each column of a table, in inches. A column is never narrower than its longest word, so no word breaks in the
+ * middle; the space left goes to the columns with the most to say. `fits` is false when the longest words alone need more width.
+ */
+export function tableColumns(block: Extract<Block, { type: 'table' }>, widthIn: number, sizePt: number): { widths: number[]; fits: boolean } {
+  const count = Math.max(1, block.header.length);
+  const rows = [block.header, ...block.rows.map((r) => r.map(String))];
+  // Bold capitals are wider than the average letter, so a word is given a little more than the average.
+  const wide = (chars: number) => (chars * sizePt * 0.62) / 72 + TABLE_CELL_MARGIN;
+  const cells = Array.from({ length: count }, (_, i) => rows.map((r) => r[i] ?? ''));
+  const least = cells.map((c) => wide(Math.max(1, ...c.flatMap((t) => t.split(/\s+/)).map((word) => word.length))));
+  const wanted = cells.map((c, i) => Math.max(least[i]!, wide(Math.max(1, ...c.map((t) => t.length)))));
+  const needed = least.reduce((n, v) => n + v, 0);
+  if (needed > widthIn + 0.01) return { widths: least.map((v) => (v / needed) * widthIn), fits: false };
+  const spare = widthIn - needed;
+  const more = wanted.map((v, i) => v - least[i]!);
+  const total = more.reduce((n, v) => n + v, 0);
+  // With room for every line whole, the rest is shared equally.
+  if (total <= spare) return { widths: wanted.map((v) => v + (spare - total) / count), fits: true };
+  return { widths: least.map((v, i) => v + (more[i]! / total) * spare), fits: true };
 }
 
 /** Boxes for a poster: a title that fills about a third of the height, one picture slot, the text, and a date and place band. */
@@ -443,10 +467,10 @@ export function posterBoxes(page: Page, theme: Theme, format: PosterFormat, opts
     const bh = block.type === 'table' ? tableHeight(block, colW, size) + 0.3 : textHeight(text, colW, size) + 0.2;
     return { block, index, size, text, bh };
   });
-  const place = (items: typeof sized, x: number, top: number) => {
+  const place = (items: typeof sized, x: number, top: number, width = colW) => {
     let cur = top;
     for (const { block, index, size, text, bh } of items) {
-      boxes.push({ role: block.type === 'heading' ? 'title' : block.type === 'bullets' ? 'bullets' : 'text', block: index, x, y: cur, w: colW, h: bh, size, text, tone: 'ink' });
+      boxes.push({ role: block.type === 'heading' ? 'title' : block.type === 'bullets' ? 'bullets' : 'text', block: index, x, y: cur, w: width, h: bh, size, text, tone: 'ink' });
       cur += bh + 0.2 * gap;
     }
     return cur;
@@ -454,22 +478,29 @@ export function posterBoxes(page: Page, theme: Theme, format: PosterFormat, opts
   if (columns === 1) place(sized, m, y);
   else {
     // Two columns: the split leaves the taller column as short as it can. A heading never ends the left column: it moves across with the block it names.
-    const heights = sized.map((b) => b.bh + 0.2 * gap);
+    // A table whose words would break in half the width goes under both columns at the full width, with the heading that names it.
+    const isWide = (b: (typeof sized)[number] | undefined) => b?.block.type === 'table' && !tableColumns(b.block, colW, b.size).fits;
+    const wide = sized
+      .filter((b, i) => isWide(b) || (b.block.type === 'heading' && isWide(sized[i + 1])))
+      .map((b) => ({ ...b, bh: b.block.type === 'table' ? tableHeight(b.block, W, b.size) + 0.3 : textHeight(b.text, W, b.size) + 0.2 }));
+    const wideAt = new Set(wide.map((b) => b.index));
+    const inColumns = sized.filter((b) => !wideAt.has(b.index));
+    const heights = inColumns.map((b) => b.bh + 0.2 * gap);
     const total = heights.reduce((n, v) => n + v, 0);
-    let split = sized.length;
+    let split = inColumns.length;
     let best = Infinity;
     let left = 0;
-    for (let k = 1; k < sized.length; k++) {
+    for (let k = 1; k < inColumns.length; k++) {
       left += heights[k - 1]!;
-      if (sized[k - 1]!.block.type === 'heading') continue;
+      if (inColumns[k - 1]!.block.type === 'heading') continue;
       const taller = Math.max(left, total - left);
       if (taller < best) {
         best = taller;
         split = k;
       }
     }
-    place(sized.slice(0, split), m, y);
-    place(sized.slice(split), m + colW + 0.4, y);
+    const below = Math.max(place(inColumns.slice(0, split), m, y), place(inColumns.slice(split), m + colW + 0.4, y));
+    place(wide, m, below, W);
   }
   if (bandH) {
     boxes.push({ role: 'panel', x: 0, y: bandY, w, h: bandH, size: 0, text: '', tone: 'accent' });

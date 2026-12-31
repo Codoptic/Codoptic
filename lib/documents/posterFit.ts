@@ -5,7 +5,7 @@
  */
 import type { Page } from './model';
 import type { PosterFormat } from './model';
-import { posterBoxes, posterSize, boxProblems, type Box, type PosterOptions } from './layout';
+import { posterBoxes, posterSize, boxProblems, tableColumns, type Box, type PosterOptions } from './layout';
 import type { Theme } from './themes';
 
 export const POSTER_FLOOR_PT = 14;
@@ -49,14 +49,23 @@ function variants(theme: Theme, scale: number): { name: string; opts: PosterOpti
 export function fitPoster(page: Page, theme: Theme, format: PosterFormat): PosterFit {
   const { scale } = posterSize(format);
   let last: PosterFit | undefined;
+  /** The first variant that fits but breaks a word in a table: used when no variant keeps every word whole. */
+  let broken: PosterFit | undefined;
   for (const v of variants(theme, scale)) {
     const { w, h, boxes } = posterBoxes(page, theme, format, v.opts);
     const limit = limitFor(format, h);
     const problems = boxProblems(boxes, w, h);
+    // A table whose longest words do not fit its columns would break them in the middle, so the next variant is tried.
+    const wordsBreak = boxes.some((b) => {
+      const block = b.block === undefined ? undefined : page.blocks[b.block];
+      return block?.type === 'table' && !tableColumns(block, b.w, b.size).fits;
+    });
     const fits = problems.length === 0 && bottomOf(boxes) <= limit;
     last = { boxes, fits, variant: v.name };
-    if (fits) return last;
+    if (fits && !wordsBreak) return last;
+    if (fits) broken ??= last;
   }
+  if (broken) return broken;
   // Nothing fits: name the body block that runs furthest past the limit, with about how many words to cut.
   const { h, boxes } = posterBoxes(page, theme, format, { gap: 0.6, text: POSTER_FLOOR_PT * scale / ((theme.scale.body + 2) * scale), columns: 2 });
   const limit = limitFor(format, h);

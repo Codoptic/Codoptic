@@ -4,7 +4,7 @@
  */
 import PptxGenJS from 'pptxgenjs';
 import type { DocumentModel, Block, Page, SlideLayout } from './model';
-import { pageBoxes, posterSize, SLIDE_H, SLIDE_W, type Box } from './layout';
+import { pageBoxes, posterSize, SLIDE_H, SLIDE_W, tableColumns, type Box } from './layout';
 import { fitPoster, FLYER_PAPER } from './posterFit';
 import { isFigure } from './docx';
 import { themeFor, type Theme } from './themes';
@@ -34,6 +34,7 @@ function writeTable(slide: PptxGenJS.Slide, block: Extract<Block, { type: 'table
     x: box.x,
     y: box.y,
     w: box.w,
+    colW: tableColumns(block, box.w, box.size).widths,
     rowH: box.h / rows,
     fontFace: theme.fonts.body,
     fontSize: box.size,
