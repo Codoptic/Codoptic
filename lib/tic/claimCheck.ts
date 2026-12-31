@@ -29,7 +29,7 @@ const FIRST_PERSON_NAMED = /\bI(?:['’]ve|\s+have|\s+just|\s+had)?(?:\s+(?:now|
 /** A report about someone else's message or a thing's origin ("Sam's message", "from Sam", "by Ann") is not an action taken here. */
 const ATTRIBUTED = /\b(from|by)\b|['’]s\b/i;
 /** "The reminder is set for 5 pm." */
-const THING_SET = /\b(reminder|alarm|timer)\b[^.!?]{0,30}?\b(?:is|are)\s+set\b/i;
+const THING_SET = /\b(reminder|alarm|timer)\b(?:[^.!?]{0,30}?\b(?:is|are))?\s+set\b/i;
 /** "Email sent to Sam." */
 const MAIL_SENT = /\b(e-?mail|message)\s+(?:sent|deleted)\b/i;
 /** A sentence that opens with the verb alone: "Sent.", "Deleted!", "Sent to Sam.". */
@@ -87,6 +87,14 @@ export function claimsDone(sentence: string, context: ClaimContext = NO_CONTEXT)
 /** Whether a reply says, in the first person or as a plain report, that something was done. */
 export function claimsAction(text: string, context: ClaimContext = NO_CONTEXT): boolean {
   return sentences(text).some((sentence) => claimsDone(sentence, context));
+}
+
+/** A question about what was already done: "did you send it?", "have you added it?", "what did you do?". */
+const ASKS_ABOUT_DONE = /^\s*(?:(?:so|and|ok|okay|hey|hi|tic)[\s,]+)*(?:did|have|has|had|was|were|is|are|what|when|who|which|where)\b/i;
+
+/** Whether the person's last message asks for something to be done now, rather than about what was done. */
+export function asksForAction(asked: string): boolean {
+  return !ASKS_ABOUT_DONE.test(asked) && Object.values(ASKED_FOR).some((words) => words.test(asked));
 }
 
 /** The words a reply gets when it claimed an action that did not run. True in every case it is used, and short. */

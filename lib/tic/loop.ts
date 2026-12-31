@@ -24,8 +24,8 @@ import { deliverFiles } from './deliverFiles';
 import { givenOfEntries } from '@/lib/documents/givenWords';
 import { noteOpenFigures, unsourcedLine } from '@/lib/documents/figureGate';
 import type { Approval, AuditRow, Entry, ReplyTo, TicState, ToolCall, Via, Choices, TicFile } from './types';
-import { writeAudit } from './audit';
-import { claimsAction, correctionWords } from './claimCheck';
+import { readAudit, writeAudit } from './audit';
+import { asksForAction, claimsAction, correctionWords } from './claimCheck';
 import { sendToChannel } from './channelReplies';
 import { readChanges } from './undo/changes';
 import { readSettings } from './settings';
@@ -295,7 +295,9 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     // The person's last words say what they asked for, so a bare "Sent." is checked against them (claimCheck.ts).
     const asked = (await readThread(ticId)).findLast((item) => item.role === 'you')?.text ?? '';
     const claimed = claimsAction(ledger.texts.join('\n'), { readOnly: ledger.readOnly, asked, attempted: ledger.attempted });
-    const correction = entry && claimed && !ledger.done && !signal?.aborted ? correctionWords({ waiting: ledger.waiting, failed: ledger.failed }) : undefined;
+    // A true report of an earlier turn's action ("Yes, I sent it") is left alone, unless this turn was asked to act or tried to.
+    const reportsEarlier = claimed && !ledger.attempted && !ledger.failed && (via === 'goal' || !asksForAction(asked)) && ((await readThread(ticId)).some((item) => item.acted) || (await readAudit(ticId)).some((row) => row.ok));
+    const correction = entry && claimed && !reportsEarlier && !ledger.done && !signal?.aborted ? correctionWords({ waiting: ledger.waiting, failed: ledger.failed }) : undefined;
     // Figures in a made document that the person never gave: one plain line ends the answer.
     const line = unsourcedLine(openFigures, entry?.text);
     const added = [correction, line].filter((item): item is string => Boolean(item));
@@ -472,6 +474,7 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
         const what = action.preview ?? 'an action';
         const failedShown = ran.failed && action.kind !== 'read' ? { shown: ran.notSent ? didNotRun(what) : notConfirmed(what) } : {};
         const saved = await reply({ ...(hint ? { ...outcome, text: `${outcome.text}\n${hint}` } : outcome), ...failedShown });
+        if (!ran.failed && action.kind !== 'read') await patchEntry(ticId, saved.id, (entry) => { entry.acted = true; });
         if (ran.failed && action.kind !== 'read') ledger.failedIds.set(call.name, [...(ledger.failedIds.get(call.name) ?? []), saved.id]);
         // The same action succeeding this turn takes back the failure line, so the person is not left with only that.
         if (!ran.failed && action.kind !== 'read') {

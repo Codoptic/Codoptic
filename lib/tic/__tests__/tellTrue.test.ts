@@ -62,6 +62,31 @@ describe('a reply that claims an action no action of its turn backs', () => {
     expect(next?.text).not.toContain('waiting for your yes below');
   });
 
+  it('is not corrected when it truthfully reports an action of an earlier turn', async () => {
+    const tic = await firstTic();
+    const runs: Run[] = [];
+    const t = clock();
+    const tools = [makeTool('add_reminder', 'note', runs)];
+    await runTic(tic.id, { text: 'remind me about the plan', via: 'mac' }, deps(tools, scripted([turn('', [call('a1', 'add_reminder', { title: 'Plan' })]), turn('I have added the reminder.')]).model, t.now));
+    for (const asked of ['did you add it?', 'Have you set that reminder?', 'what did you do today?', 'thanks']) {
+      const later = await runTic(tic.id, { text: asked, via: 'mac' }, deps(tools, scripted([turn('Yes, I have added the reminder.')]).model, t.now));
+      expect(later?.text, asked).toBe('Yes, I have added the reminder.');
+    }
+    // Asked for a new one, and nothing ran: the earlier one does not excuse the claim.
+    const again = await runTic(tic.id, { text: 'add a reminder for the dentist too', via: 'mac' }, deps(tools, scripted([turn('I have added the reminder.')]).model, t.now));
+    expect(again?.text).toContain('Correction: that did not happen');
+  });
+
+  it('is not corrected in a goal step that reports what an earlier step did', async () => {
+    const tic = await firstTic();
+    const runs: Run[] = [];
+    const t = clock();
+    const tools = [makeTool('add_reminder', 'note', runs)];
+    await runTic(tic.id, { text: 'Goal: add a reminder and tell me', via: 'goal' }, deps(tools, scripted([turn('', [call('a1', 'add_reminder', { title: 'Plan' })]), turn('Step one is done.')]).model, t.now));
+    const next = await runTic(tic.id, { text: 'Go on with the goal: add a reminder and tell me', via: 'goal' }, deps(tools, scripted([turn('I have added the reminder.')]).model, t.now));
+    expect(next?.text).toBe('I have added the reminder.');
+  });
+
   it('is corrected for the plain report of a thing that never happened', async () => {
     const tic = await firstTic();
     const runs: Run[] = [];

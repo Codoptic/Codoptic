@@ -63,6 +63,8 @@ export interface Entry {
   toolName?: string;
   /** A tool result that failed or was refused. */
   failed?: boolean;
+  /** A tool result of an action that was done, not a look: a later reply may truthfully say so (see claimCheck.ts). */
+  acted?: true;
   /** Files the tool result carries, shown in the app and sent to the channel the request came from. */
   files?: TicFile[];
   /** Holds the person's mail, messages, calendar, contacts or files. */
