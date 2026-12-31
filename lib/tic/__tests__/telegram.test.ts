@@ -752,6 +752,8 @@ describe('stop and change of direction on Telegram', () => {
     try {
       stops.push(startTelegram(TIC, d));
       await until(() => telegram.of('sendMessage').some((call) => /^Stopped\./.test(String(call.body.text))));
+      // The reply to the first message comes from its own handler, so it can be sent after "Stopped." (Linux, 31 Dec 2026).
+      await until(() => telegram.of('sendMessage').some((call) => call.body.text === 'Noted. I will take it in with what I am doing.'));
       expect(telegram.of('sendMessage').some((call) => call.body.text === 'Noted. I will take it in with what I am doing.')).toBe(true);
       expect(d.asks).toHaveLength(0);
     } finally {

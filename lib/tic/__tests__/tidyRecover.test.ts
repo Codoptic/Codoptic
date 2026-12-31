@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -49,7 +50,8 @@ async function planIt(extra: Record<string, unknown> = {}) {
   return plan;
 }
 
-describe('a file that macOS will not let go of', () => {
+// The locks are set with macOS's chflags, so these run only where that program is (the Mac). Linux has no such flag: skipped there.
+describe.skipIf(!existsSync('/usr/bin/chflags'))('a file that macOS will not let go of', () => {
   it.each([true, false])('skips the locked file with its reason, leaves no second copy, and finishes the rest (copyOnly=%s)', async (copyOnly) => {
     const locked1 = await file('invoice-a-locked.pdf', 'invoice A');
     await file('invoice-b.pdf', 'invoice B');

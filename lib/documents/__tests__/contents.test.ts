@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { headingPages } from '../contents';
 import { mkdtemp, readFile } from 'node:fs/promises';
@@ -5,6 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import unzipper from 'unzipper';
 import { createDocument } from '../index';
+import { SOFFICE_CANDIDATES } from '../render';
+
+const HAS_SOFFICE = SOFFICE_CANDIDATES.some((p) => existsSync(p));  // LibreOffice is missing on Linux: these run on the Mac only.
 
 describe('contents: page numbers from the pages themselves', () => {
   it('finds the page of each heading by its exact line, and ignores the contents list that names it', () => {
@@ -26,7 +30,8 @@ describe('contents: page numbers from the pages themselves', () => {
     expect(headingPages(['Nothing here'], ['Missing'])).toEqual([undefined]);
   });
 
-  it('writes a right-aligned page number after each contents entry, with a dotted leader', async () => {
+  // The contents list is added only from a LibreOffice render of the pages, so this runs only where LibreOffice is installed.
+  it.skipIf(!HAS_SOFFICE)('writes a right-aligned page number after each contents entry, with a dotted leader', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'toc-'));
     const doc = { kind: 'report' as const, title: 'Plan', theme: 'plain' as const, pages: [
       { title: 'Summary', blocks: [{ type: 'text' as const, text: 'a' }] },

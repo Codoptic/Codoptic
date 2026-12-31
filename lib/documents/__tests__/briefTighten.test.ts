@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -6,6 +7,9 @@ import { createDocument } from '../index';
 import { writeBrief } from '../brief';
 import { countPagesOfBytes } from '../pages';
 import type { DocumentModel } from '../model';
+import { SOFFICE_CANDIDATES } from '../render';
+
+const HAS_SOFFICE = SOFFICE_CANDIDATES.some((p) => existsSync(p));  // LibreOffice is missing on Linux: these run on the Mac only.
 
 /** An invented brief with a contact box in its notes; the notes grow one sentence at a time in the test below. */
 const briefWithNotes = (notes: string): DocumentModel => ({
@@ -27,7 +31,8 @@ const briefWithNotes = (notes: string): DocumentModel => ({
 });
 
 describe('one-page brief that runs over', () => {
-  it('draws a brief that runs a little over one page on one page, by tightening it', async () => {
+  // Page counts come from LibreOffice's PDF, so this runs only where LibreOffice is installed (the Mac).
+  it.skipIf(!HAS_SOFFICE)('draws a brief that runs a little over one page on one page, by tightening it', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'brief-tight-'));
     // Find the fewest notes sentences whose first draw runs onto a second page: a brief that runs over by the least.
     // The count doubles until it overflows, then halves in on the first overflowing count.

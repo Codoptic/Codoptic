@@ -30,12 +30,18 @@ export interface DrawResult {
   missingPictures: string[];
 }
 
+/**
+ * Text is measured with fractional glyph advances, as on the Mac. Linux Chromium otherwise rounds each advance to a whole pixel
+ * (9.6 px became 10 px at 16 px), so the same words wrapped differently there (Linux, 31 Dec 2026).
+ */
+const LAUNCH = { headless: true, args: ['--font-render-hinting=none'] };
+
 /** Headless Chromium. Playwright's own build first; the installed Chrome when that is missing. */
 export async function openBrowser(): Promise<Browser> {
   try {
-    return await chromium.launch({ headless: true });
+    return await chromium.launch(LAUNCH);
   } catch {
-    return chromium.launch({ headless: true, channel: 'chrome' });
+    return chromium.launch({ ...LAUNCH, channel: 'chrome' });
   }
 }
 

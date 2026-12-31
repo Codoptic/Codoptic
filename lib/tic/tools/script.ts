@@ -23,6 +23,8 @@ export interface ScriptDeps {
   available?: boolean;
   /** The runner, passed in so tests can fake it. */
   run?: (input: RunInput) => Promise<RunResult>;
+  /** The interpreter for a language, passed in so tests can fake it. Left out, the one installed on this computer is used. */
+  interpreter?: (language: 'python' | 'javascript') => Interpreter | undefined;
 }
 
 const CODE_MAX_CHARS = 200_000;
@@ -94,6 +96,7 @@ export function scriptTools(deps: ScriptDeps = {}): TicTool[] {
   const folder = ticFilesFolder(deps.folder);
   const packages = deps.packages ?? packagesFolder();
   const run = deps.run ?? runSandboxed;
+  const findInterpreter = deps.interpreter ?? ((language: 'python' | 'javascript') => interpreterFor(language, existsSync));
   const spec: ToolSpec = {
     name: 'run_script',
     description: `Run a short Python or JavaScript script you write, inside Tic's folder. No internet and no other apps; it can read and write only Tic's folder. Stops after ${DEFAULT_SECONDS} seconds unless you ask for up to ${MAX_SECONDS}. Its files stay in Tic's folder.`,
@@ -115,7 +118,7 @@ export function scriptTools(deps: ScriptDeps = {}): TicTool[] {
       if (code.length > CODE_MAX_CHARS) return failed(`The script is longer than ${CODE_MAX_CHARS} characters. Split it into smaller scripts.`);
       const requested = Number(input.seconds);
       const seconds = Number.isFinite(requested) && requested > 0 ? Math.min(MAX_SECONDS, Math.max(1, Math.round(requested))) : DEFAULT_SECONDS;
-      const interpreter = withPackages(packages, language, interpreterFor(language, existsSync));
+      const interpreter = withPackages(packages, language, findInterpreter(language));
       if (!interpreter) return failed(language === 'python' ? 'This Mac has no Python 3 for scripts.' : 'Tic has no JavaScript runner here.');
       try {
         const folderMarks = await folderFlags(context.ticId, folder);
