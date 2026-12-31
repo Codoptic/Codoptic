@@ -18,8 +18,8 @@ export const LIMITS = {
   elements: 20000,
   /** Nesting depth of elements. */
   depth: 40,
-  /** Operations in one change. */
-  opsPerChange: 500,
+  /** Operations in one change. Selecting every element of a 2,000-element board and nudging it sends one operation for each. */
+  opsPerChange: 2000,
   /** Characters of text in one element. */
   textChars: 20000,
 } as const;
@@ -662,6 +662,8 @@ class Draft {
     const id = taken.has(incoming.id) ? uniqueId(incoming.id, taken) : incoming.id;
     const fresh = freshen(root, this.ids);
     const board: Board = { ...incoming, id, root: fresh };
+    // The board is new, so it starts from no elements. Left to bump, its elements were counted twice.
+    this.counts.set(id, 0);
     this.bump(id, fresh, countElements(fresh));
     const boards = this.own('boards');
     const pos = indexOf(op.index, boards.length, 'The position') ?? boards.length;
