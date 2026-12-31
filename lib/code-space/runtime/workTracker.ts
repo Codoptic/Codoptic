@@ -94,6 +94,8 @@ export type MarkInput = {
   reason?: unknown;
   evidence?: unknown;
   files?: unknown;
+  /** Set by the tool, never by the model: the person asked for nothing to be run, so no check can be asked for. */
+  nothingRuns?: boolean;
   /** Set by the tool, never by the model: this run only proposes, so no check can run on its edits. */
   proposing?: boolean;
 };
@@ -137,6 +139,8 @@ function freshState(contract: ImplementationContract): LedgerState {
 export const workFile = (root: string, sessionId: string): string => projectStatePath(root, 'work', `${sessionId.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 80) || 'session'}.json`);
 
 /** Why a requirement is not checked in a run that only proposes. */
+/** Why a requirement stays unchecked when the person asked for nothing to be run. */
+export const NOTHING_RUN = 'nothing was run, as you asked';
 export const CHECKED_AFTER_KEEP = 'the project\u2019s checks run after you keep the change';
 
 export class WorkTracker {
@@ -267,7 +271,9 @@ export class WorkTracker {
   /** mark_requirement for one id or several ("R1, R3") with the same evidence. Each is judged on its own. */
   mark(input: MarkInput): { ok: true; message: string } | { ok: false; error: string } {
     const ids = [input.id, input.ids].flatMap((value) => (Array.isArray(value) ? value : [value])).filter((id): id is string => typeof id === 'string').flatMap((id) => id.split(/[\s,]+/)).filter(Boolean);
-    if (ids.length < 2) return this.markOne(ids[0] ?? '', input);
+    // With one requirement there is nothing to tell apart, so a mark that names none means that one.
+    const only = this.state.contract.requirements.length === 1 ? this.state.contract.requirements[0]!.id : '';
+    if (ids.length < 2) return this.markOne(ids[0] ?? only, input);
     const results = ids.map((id) => this.markOne(id, input));
     const said = results.map((result) => (result.ok ? result.message : result.error)).join('\n');
     return results.every((result) => result.ok) ? { ok: true, message: said } : { ok: false, error: said };
@@ -296,6 +302,7 @@ export class WorkTracker {
     const cited = Array.isArray(input.evidence) ? input.evidence : input.evidence && typeof input.evidence === 'object' ? [input.evidence] : [];
     // Files named beside a claim with no other evidence are the evidence it means.
     const citations = cited.length ? cited : files.map((file) => ({ file }));
+    if (!citations.length && input.nothingRuns && this.state.lastEditSeq > 0) return this.markOne(id, { ...input, status: 'unchecked', reason: NOTHING_RUN });
     if (!citations.length) return { ok: false, error: `${id} needs evidence to be marked met: cite a command that exited 0 after your last edit, a file you changed, or a browser check you ran.${this.citable()}` };
 
     const proven: RequirementEvidence[] = [];
@@ -305,6 +312,7 @@ export class WorkTracker {
       if ('evidence' in result) proven.push(result.evidence);
       else refused.push(result.refused);
     }
+    if (refused.length && input.nothingRuns && s.lastEditSeq > 0 && this.citedButNotRun(input).length) return this.markOne(id, { ...input, status: 'unchecked', reason: NOTHING_RUN });
     if (refused.length) return { ok: false, error: `${id} is not marked met. ${[...new Set(refused)].join(' ')}` };
     // A changed file proves a requirement only when it is not source code, or the project has no check to run: source needs a check that passed after the edit.
     const onlyFiles = proven.every((item) => item.kind === 'file' || item.kind === 'tool');
@@ -315,6 +323,7 @@ export class WorkTracker {
       const passed = this.checkPassedSince(Math.max(cutoff, source.seq));
       if (passed) (proven as RequirementEvidence[]).push(passed);
       else if (input.proposing) return this.markOne(id, { ...input, status: 'unchecked', reason: CHECKED_AFTER_KEEP });
+      else if (input.nothingRuns) return this.markOne(id, { ...input, status: 'unchecked', reason: NOTHING_RUN });
       else return { ok: false, error: `${id} is not marked met. ${source.path} is source code, and this project has a check that can run (for example \`npm test\`). Run it after your last edit to ${source.path} and cite it as evidence, or mark ${id} unchecked with the reason.` };
     }
     // Files listed beside the evidence are part of the claim: "npm test passed", with README.md listed and no README.md on disk,
@@ -453,7 +462,7 @@ export class WorkTracker {
    * The gate on a successful completion: open requirements and an unpassed reproduction hold it, twice at most. Returns the
    * message to send back, or null to let the completion through (the blockers then go to the supervisor).
    */
-  completionHold(success: boolean, proposing = false, summary = ''): string | null {
+  completionHold(success: boolean, proposing = false, summary = '', nothingRuns = false): string | null {
     if (!success) return null;
     const s = this.state;
     if (!this.declared() && !s.declarationAsked && Object.keys(s.editSeq).some((file) => !isNonCode(file))) {
@@ -468,7 +477,12 @@ export class WorkTracker {
       for (const item of s.contract.requirements) if (item.status === 'open') Object.assign(item, { status: 'unchecked', reason: CHECKED_AFTER_KEEP, evidence: [] });
       this.touch();
     }
-    const problems = [...this.problems(proposing), ...(proposing ? [] : this.claimedButAbsent(summary))];
+    // Asked to run nothing, no check can show it either: the same holds, and the person is told why.
+    if (nothingRuns && !proposing && s.lastEditSeq > 0) {
+      for (const item of s.contract.requirements) if (item.status === 'open') Object.assign(item, { status: 'unchecked', reason: NOTHING_RUN, evidence: [] });
+      this.touch();
+    }
+    const problems = [...this.problems(proposing, nothingRuns), ...(proposing ? [] : this.claimedButAbsent(summary))];
     if (!problems.length || this.state.completionHolds >= MAX_COMPLETION_HOLDS) return null;
     this.state.completionHolds += 1;
     this.save();
@@ -517,11 +531,11 @@ export class WorkTracker {
     return this.absentOf(claimed).filter((file) => file.includes('/') || /\.(?:md|txt|json|ya?ml|toml|html|css|csv|sh|py)$/iu.test(file)).map((file) => `Your summary says ${file} was written, and there is no such file. Write it, or correct the summary.`);
   }
 
-  private problems(proposing = false): string[] {
+  private problems(proposing = false, nothingRuns = false): string[] {
     const s = this.state;
     const out = s.contract.requirements.filter((item) => item.status === 'open').map((item) => `${item.id}: ${item.text}`);
     if (!proposing) for (const item of s.contract.requirements) if (item.status === 'met') out.push(...this.namedButAbsent(item.text).map((file) => `${item.id}: it names ${file}, and there is no such file.`));
-    const gap = proposing ? null : this.reproductionGap();
+    const gap = proposing || nothingRuns ? null : this.reproductionGap();
     if (gap) out.push(gap);
     return out;
   }

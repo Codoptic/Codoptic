@@ -354,6 +354,8 @@ export async function runValidationPhase(
   if (
     ctx.ledger.size &&
     !documentationOnly &&
+    // Asked to run nothing, the person is told the change is not checked; the agent is not sent to check it.
+    !noRun &&
     !signal?.aborted &&
     !validationRuns.some((run) => run.status === 'failed') &&
     !hasPassingCheck(validationRuns, ctx.passedChecks)

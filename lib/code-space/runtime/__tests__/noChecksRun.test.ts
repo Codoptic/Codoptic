@@ -92,6 +92,27 @@ describe('a run where the person asked for no checks', () => {
     expect(result.verdict).toBe('needs_review');
   });
 
+  // A real run of 1 January 2027: the checks were skipped as asked, and then the agent was sent to run one, so it ran npm test and edited the tests.
+  it('never tells the agent to run one either', async () => {
+    const root = await project();
+    await writeFile(path.join(root, 'price.js'), 'export const format = (cents) => `$${cents / 100}`;\n');
+    queue = [
+      turn({ toolCalls: [{ id: 'read', name: 'read_file', input: { path: 'price.js' } }] }),
+      turn({ toolCalls: [{ id: 'declare', name: 'declare_work', input: { kind: 'feature', requirements: ['format shows two decimals'] } }] }),
+      turn({ toolCalls: [{ id: 'edit', name: 'edit_file', input: { edits: [{ path: 'price.js', search: 'cents / 100', replace: '(cents / 100).toFixed(2)', reason: 'two decimals' }] } }] }),
+      turn({ toolCalls: [{ id: 'done', name: 'attempt_completion', input: { summary: 'format shows two decimals.', success: true, completedOriginalRequest: true } }] }),
+    ];
+    const result = await run(root, ["In price.js, make format show two decimals. Don't run anything, just make the edit."]);
+    expect(result.events.some((event) => event.type === 'review.started' && event.payload?.nudge === 'no-check')).toBe(false);
+    expect(result.events.filter((event) => event.type === 'completion.sent_back').map((event) => event.payload?.reason)).toEqual([]);
+    // The four scripted turns and no more: nothing sent the agent back.
+    const own = mockedTurn.mock.calls.filter((args) => (args[3] as { usage?: { kind?: string } } | undefined)?.usage?.kind !== 'check');
+    expect(JSON.stringify(own.at(-1)?.[1])).not.toMatch(/Run one targeted check now|run the check that proves it/);
+    expect(queue).toHaveLength(0);
+    expect(result.summary).toContain('Nothing was run, because you asked for no checks.');
+    expect(result.verdict).toBe('needs_review');
+  });
+
   it('says Codoptic ran no checks when the agent ran a command itself', async () => {
     const root = await project();
     queue = [create('a.js', lines(2)), turn({ toolCalls: [{ id: 'cmd', name: 'run_command', input: { command: 'echo hi', description: 'Say hi' } }] }), completion('Added a.js.')];

@@ -2137,7 +2137,7 @@ export class CodeAgentLoop {
           const rerun = success && !ctx.isSubagent && ctx.autonomy !== 'suggest_only' && !noChecksAsked(ctx.personSaid) && ctx.work
             ? await rerunDeclaredReproduction(ctx.work, call.id, (inner) => this.executor.execute(inner, Object.create(ctx, { nothingAsked: { value: true } }) as CodeAgentContext))
             : '';
-          const completionWorkHold = ctx.isSubagent ? null : (ctx.work?.completionHold(success, ctx.autonomy === 'suggest_only', typeof call.input.summary === 'string' ? call.input.summary : '') ?? null);
+          const completionWorkHold = ctx.isSubagent ? null : (ctx.work?.completionHold(success, ctx.autonomy === 'suggest_only', typeof call.input.summary === 'string' ? call.input.summary : '', noChecksAsked(ctx.personSaid)) ?? null);
           if (completionWorkHold) {
             // The check sends the work back, so it says what the request was, as well as what is open.
             const asked = opts.task?.trim() ? `The request: "${opts.task.trim().slice(0, 300)}"\n` : '';
