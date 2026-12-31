@@ -41,7 +41,7 @@ interface KindPlan {
 
 const PLAN: Record<Kind, KindPlan> = {
   advert: { full: ['hook', 'problem', 'product', 'proof', 'call'], grow: 'detail', growBefore: 'call', drop: ['detail', 'proof', 'problem', 'product'] },
-  explainer: { full: ['hook', 'step', 'call'], grow: 'step', growBefore: 'call', drop: ['step'] },
+  explainer: { full: ['hook', 'step', 'ending'], grow: 'step', growBefore: 'ending', drop: ['step'] },
   story: { full: ['opening', 'want', 'trouble', 'try', 'turn', 'ending'], grow: 'try', growBefore: 'turn', drop: ['want', 'trouble', 'try', 'turn'] },
   event: { full: ['hook', 'detail', 'product', 'call'], grow: 'detail', growBefore: 'product', drop: ['detail', 'product'] },
   product: { full: ['hook', 'product', 'detail', 'proof', 'call'], grow: 'detail', growBefore: 'proof', drop: ['detail', 'proof', 'product'] },
@@ -113,8 +113,8 @@ const TITLE_ROLES: ReadonlySet<Role> = new Set<Role>(['hook', 'call', 'opening',
 const KIND_WORDS: Array<[Kind, RegExp]> = [
   ['explainer', /\b(explain\w*|explainer|tutorial|how-?to|walk-?through|guide|steps?|how\b[^.]*?\bworks?)\b/i],
   ['trailer', /\b(trailer|teaser|coming soon)\b/i],
-  ['tribute', /\b(tribute|memorial|memor(y|ies)|remember\w*|farewell|in review|in memory of|celebrat\w* (the )?(life|years?)|life of)\b/i],
-  ['event', /\b(event|festival|open day|workshop|concert|meetup|opening)\b/i],
+  ['tribute', /\b(tribute|memorial|memor(y|ies)|remember\w*|farewell|in review|in memory of|celebrat\w* (the )?(life|years?)|life of|birthday(?! part)|anniversary|retire(s|ment|d)?|wedding(?! invit)|(for|about) (my|our) (dad|mum|mom|father|mother|parents?|wife|husband|partner|nan|nanna|pop|grand(ma|pa|mother|father|parents?)|brother|sister|friend|teacher|boss|colleague))\b/i],
+  ['event', /\b(event|festival|open day|open house|workshop|concert|meetup|opening|party|f[eê]te|fair|market day|invit\w*)\b/i],
   ['social', /\b(social|tiktok|reel|instagram|short video|post)\b/i],
   ['advert', /\b(advert|ads?|commercial|promo|promote|promotion|promotional|sell|offer)\b/i],
   ['product', /\b(product|app|gadget|device|feature)s?\b/i],

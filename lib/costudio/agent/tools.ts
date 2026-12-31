@@ -9,6 +9,7 @@ import { LIMITS, type Format, type Op, type Project } from '../types';
 import { completeCast, type CastKind, type CastRef } from './cast';
 import { pictureWords } from './pictures';
 import { planReply } from './reply';
+import { addTitleCards } from './titles';
 import { localiseSpelling, plainName, spellingFor, type Spelling } from './wording';
 
 /** How many times each repeated slot was asked again, per port (one turn). A repeat is dropped after the second ask. */
@@ -125,6 +126,7 @@ async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: Fil
     return bad(`Write ${slots.length} shots, one per slot, not ${shots.length}. The slots are:\n${lines}`);
   }
   const draft = draftFrom(input, ctx.shape, shots, spellingFor(port.given()));
+  addTitleCards(draft, port.given());
   const slotInfo: SlotInfo[] = ctx.shape.shots.map((s) => ({ index: s.index, role: s.role, seconds: s.seconds, titleAllowed: s.titleAllowed, help: s.help }));
   const given = port.given();
   const checked = checkFilm(draft, { given, rate: ctx.rate, slots: slotInfo });

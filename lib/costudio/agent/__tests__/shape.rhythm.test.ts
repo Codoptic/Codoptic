@@ -10,10 +10,10 @@ describe('the shapes of each kind', () => {
     expect(long.at(-1)).toBe('ending');
   });
 
-  it('gives an explainer its steps in order, between a hook and a call', () => {
+  it('gives an explainer its steps in order, between a hook and a resting end', () => {
     const roles = planShape({ request: 'explain how the scheduler works', kind: 'explainer' }).shots.map((s) => s.role);
     expect(roles[0]).toBe('hook');
-    expect(roles.at(-1)).toBe('call');
+    expect(roles.at(-1)).toBe('ending');
     expect(roles.slice(1, -1).every((r) => r === 'step')).toBe(true);
   });
 

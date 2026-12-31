@@ -30,8 +30,9 @@ export interface PictureWords {
 export function pictureWords(picture: string): PictureWords {
   let text = picture.trim();
   // Quoted words go with the words that introduce them: says "...", reads "...", reading '...'.
-  text = text.replace(/\b(?:that|which)?\s*(?:says|reads|reading|saying|saying:|written|labelled|labeled)\s*["“'‘][^"”'’]*["”'’]/gi, '');
-  text = text.replace(/["“][^"”]*["”]|['‘][^'’]*['’]/g, '');
+  text = text.replace(/\b(?:that|which)?\s*(?:says|reads|reading|saying|saying:|written|labelled|labeled)\s*(?:["“][^"”]*["”]|['‘](?:[^'’]|['’](?=\p{L}))*['’])/giu, '');
+  // A single quote opens only where no letter stands before it, and one inside a word is an apostrophe: "the driver's cap" is not a quote.
+  text = text.replace(/["“][^"”]*["”]|(?<![\p{L}\p{N}])['‘](?:[^'’]|['’](?=\p{L}))*['’](?!\p{L})/gu, '');
   text = text.replace(SIGN_WORDS, '');
   text = text.replace(/\s{2,}/g, ' ').replace(/\s+([,.])/g, '$1').replace(/\b(with|above|below|on|that|which)\s*(a|an|the)?\s*(?=[.,]|$)/gi, '').replace(/\s+/g, ' ').trim();
   text = text.replace(/\b(a|an|the)\s+(?=[.,]|$)/gi, '').trim();
