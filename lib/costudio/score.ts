@@ -51,6 +51,9 @@ const SPECS: Record<MusicMood, MoodSpec> = {
   tender: { tonic: 3, tempo: 70, chords: [maj(3), min(0), maj(8), maj(10), maj(3), min(5), maj(10), maj(3)], pattern: [0, 1, 2, 1], steps: 4, bass: 1, shaker: false, piano: 0.4, pad: 0.17 },
 };
 
+/** Left and right channels, each of the same length. */
+export type StereoBed = [Float32Array, Float32Array];
+
 export interface ScoreOptions {
   mood: MusicMood;
   seconds: number;
@@ -286,8 +289,8 @@ function renderRange(plan: Plan, L: Float32Array, R: Float32Array, from: number,
         const tone = Math.sin(phase) + 0.2 * shimmer * Math.sin(2 * phase) + 0.07 * shimmer * Math.sin(3 * phase);
         const detuned = 0.5 * (Math.sin(phase * (1 + e.detune)) + Math.sin(phase * (1 - e.detune)));
         const v = e.amp * env * (0.6 * tone + 0.4 * detuned);
-        L[n] += v * 0.92;
-        R[n] += v * 1.08 * 0.95;
+        L[n]! += v * 0.92;
+        R[n]! += v * 1.08 * 0.95;
       }
     } else if (e.kind === 'pluck') {
       const wave = pluckWave(e.f, cache);
@@ -295,8 +298,8 @@ function renderRange(plan: Plan, L: Float32Array, R: Float32Array, from: number,
         const k = n - e.n0;
         const gate = gates(plan, n / SAMPLE_RATE).piano;
         const v = wave[k]! * e.amp * gate;
-        L[n] += v * 0.95;
-        R[n] += v * 1.05;
+        L[n]! += v * 0.95;
+        R[n]! += v * 1.05;
       }
     } else if (e.kind === 'bass') {
       const w = 2 * Math.PI * e.f / SAMPLE_RATE;
@@ -305,16 +308,16 @@ function renderRange(plan: Plan, L: Float32Array, R: Float32Array, from: number,
         const env = Math.min(1, t / 0.02) * Math.exp(-0.9 * t) * smooth((e.n1 - n) / (0.25 * SAMPLE_RATE));
         const phase = w * (n - e.n0);
         const v = e.amp * env * gates(plan, n / SAMPLE_RATE).bass * (Math.sin(phase) + 0.25 * Math.sin(2 * phase) + 0.08 * Math.sin(3 * phase));
-        L[n] += v;
-        R[n] += v;
+        L[n]! += v;
+        R[n]! += v;
       }
     } else {
       for (let n = a; n < b; n++) {
         const t = (n - e.n0) / SAMPLE_RATE;
         const env = Math.exp(-t * 110);
         const v = e.amp * env * gates(plan, n / SAMPLE_RATE).hit * (noiseAt(n, e.salt) - noiseAt(n - 1, e.salt));
-        L[n] += v * 0.9;
-        R[n] += v * 1.1;
+        L[n]! += v * 0.9;
+        R[n]! += v * 1.1;
       }
     }
   }
@@ -360,7 +363,7 @@ class Reverb {
 }
 
 /** Runs the composition in blocks, yielding after each: the caller decides whether to wait. Returns the stereo samples. */
-export function* composeSteps(opts: ScoreOptions): Generator<number, Float32Array[], void> {
+export function* composeSteps(opts: ScoreOptions): Generator<number, StereoBed, void> {
   if (!MUSIC_MOODS.includes(opts.mood)) throw new Error(`Unknown mood: ${String(opts.mood)}`);
   if (!(opts.seconds > 0) || opts.seconds > MAX_SECONDS) throw new Error(`A bed is 0 to ${MAX_SECONDS} seconds.`);
   const plan = planScore(opts);
@@ -420,7 +423,7 @@ export function* composeSteps(opts: ScoreOptions): Generator<number, Float32Arra
 }
 
 /** The whole bed at once, for tests and scripts. A server uses composeScoreAsync, which yields between blocks. */
-export function composeScore(opts: ScoreOptions): Float32Array[] {
+export function composeScore(opts: ScoreOptions): StereoBed {
   const steps = composeSteps(opts);
   for (;;) {
     const next = steps.next();
@@ -429,7 +432,7 @@ export function composeScore(opts: ScoreOptions): Float32Array[] {
 }
 
 /** The whole bed, yielding to the event loop between blocks so no other request waits for long. */
-export async function composeScoreAsync(opts: ScoreOptions): Promise<Float32Array[]> {
+export async function composeScoreAsync(opts: ScoreOptions): Promise<StereoBed> {
   const steps = composeSteps(opts);
   for (;;) {
     const next = steps.next();
@@ -439,8 +442,7 @@ export async function composeScoreAsync(opts: ScoreOptions): Promise<Float32Arra
 }
 
 /** A 16-bit stereo WAV at 48 kHz. Samples are clamped to the range, never wrapped. */
-export function wavBytes(channels: Float32Array[], sampleRate = SAMPLE_RATE): Uint8Array {
-  const [L, R] = channels as [Float32Array, Float32Array];
+export function wavBytes([L, R]: StereoBed, sampleRate = SAMPLE_RATE): Uint8Array {
   const frames = L.length;
   const dataBytes = frames * 4;
   const out = new Uint8Array(44 + dataBytes);

@@ -158,7 +158,7 @@ describe('the music itself', () => {
 describe('wavBytes', () => {
   it('writes a 16-bit stereo 48 kHz WAV of the right size', () => {
     const [L, R] = composeScore({ mood: 'calm', seconds: 2, seed: 1 });
-    const bytes = wavBytes([L!, R!]);
+    const bytes = wavBytes([L, R]);
     const v = new DataView(bytes.buffer);
     const text = (at: number, n: number) => Buffer.from(bytes.subarray(at, at + n)).toString('latin1');
     expect(text(0, 4)).toBe('RIFF');
