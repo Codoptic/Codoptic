@@ -214,8 +214,11 @@ export function isGiven(fact: Fact, given: { keys: Set<string>; text: string }):
   return given.keys.has(fact.key);
 }
 
-/** Every sample on the design: facts that the given words do not hold, per element, in board order. */
-export function inventedFacts(design: Design, given: string): Sample[] {
+/**
+ * Every sample on the design: facts that the given words do not hold, per element, in board order. `claims` are the words the
+ * claim check found (claim-check.ts); each is a sample on the element that still says it.
+ */
+export function inventedFacts(design: Design, given: string, claims: readonly string[] = []): Sample[] {
   const set = givenSet(given);
   const out: Sample[] = [];
   for (const board of design.boards) {
@@ -239,6 +242,8 @@ export function inventedFacts(design: Design, given: string): Sample[] {
         ...roleSampleIn(text, visit.el.name, set),
         ...(lone && !isGiven(lone, set) ? [lone] : []),
       ];
+      const own = norm(text);
+      for (const claim of claims) if (own.includes(norm(claim)) && !facts.some((f) => norm(claim).includes(f.norm) || f.norm.includes(norm(claim)))) facts.push({ kind: 'claim', shown: claim, key: '', norm: norm(claim) });
       if (facts.length === 0) continue;
       out.push({ boardId: board.id, boardName: board.name, elementId: visit.el.id, marked: visit.el.attrs?.['data-sample'] !== undefined, facts });
     }

@@ -10,6 +10,13 @@ import { factsIn, givenSet, inventedFacts, norm, plainList, type Fact } from './
 
 /** A count of what is drawn, which the person gives to say how many: "5-slide", "3 pages", "4 boards". */
 const DRAWN_COUNT = /(?<!\w)\d+\s?-?\s?(?:slides?|pages?|boards?|screens?|sections?|posts?|tiles?|panels?|cards?)(?!\w)/gi;
+/** The size and format of the drawing: "1080x1080", "1080 by 1350", "A4", "16:9". */
+const DRAWN_SIZE = /(?<!\w)\d{2,5}\s?(?:x|×|by)\s?\d{2,5}(?:\s?px)?(?!\w)|(?<!\w)A[0-6](?!\w)|(?<!\w)\d{1,2}:\d{1,2}(?=\s*(?:ratio|format|landscape|portrait|video))/gi;
+/** A sentence that says what to leave out or replace holds nothing that must be drawn. */
+const NOT_WANTED = /\b(?:do not|don['’]?t|not|never|no longer|without|leave out|remove|delete|drop|skip|avoid|instead of|rather than|replace|change)\b/i;
+/** One capitalised word is a name only after a word that places or names it. Else it opens a sentence, or is a format or a comparison. */
+const PLACES_A_NAME = /\b(?:in|at|for|by|with|from|near|called|named|is|are|meet)\s+$/i;
+const DAY_OR_MONTH = /^(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|january|february|march|april|may|june|july|august|september|october|november|december)$/i;
 /** A run of capitalised words: a name, a place or a company, as the person wrote it. */
 const CAPS_RUN = /(?<![\w'’])[A-Z][\w'’&-]*(?:\s+(?:of|and|&)?\s*[A-Z][\w'’&-]*)*/g;
 /** Words that start a sentence or a request, not a name. */
@@ -26,14 +33,16 @@ function namesIn(text: string): string[] {
   for (const m of text.matchAll(CAPS_RUN)) {
     const words = m[0].split(/\s+/);
     while (words.length && STARTERS.has(words[0]!.toLowerCase())) words.shift();
-    if (words.length) out.push(words.join(' '));
+    while (words.length && DAY_OR_MONTH.test(words[0]!)) words.shift();
+    while (words.length && DAY_OR_MONTH.test(words.at(-1)!)) words.pop();
+    if (words.length > 1 || (words.length === 1 && PLACES_A_NAME.test(text.slice(0, m.index)))) out.push(words.join(' '));
   }
   return out;
 }
 
 /** Every figure, date, time, contact detail and name the brief gives, each once. A drawn count is left out. */
 export function briefFacts(given: string): BriefFact[] {
-  const clean = given.replace(DRAWN_COUNT, ' ');
+  const clean = given.split(/(?<=[.!?])\s+|\n+/).filter((sentence) => !NOT_WANTED.test(sentence)).join('\n').replace(DRAWN_SIZE, ' ').replace(DRAWN_COUNT, ' ');
   const out: BriefFact[] = [];
   const seen = new Set<string>();
   for (const fact of factsIn(clean, { plain: true })) {
@@ -58,6 +67,16 @@ export function missingBriefFacts(design: Design, given: string): string[] {
   const boardText = design.boards.flatMap((board) => [...walkVisible(board.root)].map((visit) => directTextOf(visit.el))).filter(Boolean).join('\n');
   const held = givenSet(boardText);
   return facts.filter((fact) => (fact.key ? !held.keys.has(fact.key) : !held.text.includes(fact.norm))).map((fact) => fact.shown);
+}
+
+/**
+ * The facts of this turn that no board holds. In a new design that is every fact the person gave. In a later turn it is only what
+ * the newest message gives, less what stood on a board before: "change $5 to $6" must not bring the $5 back.
+ */
+export function factsOwed(before: Design, after: Design, given: string, latest: string): string[] {
+  if (before.boards.length === 0) return missingBriefFacts(after, given);
+  const notHeldBefore = new Set(missingBriefFacts(before, latest));
+  return missingBriefFacts(after, latest).filter((fact) => notHeldBefore.has(fact));
 }
 
 /** The claims on the boards that the brief does not hold: the sentences that make them, shown as the claim words. */
