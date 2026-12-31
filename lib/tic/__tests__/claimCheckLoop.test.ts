@@ -24,13 +24,13 @@ async function replyWithoutTools(text: string, ask = 'please update me') {
 
 describe('a claim with no matching action in its turn is corrected (real turn, scripted model)', () => {
   it.each([
-    'The meeting is booked for Friday at 10.',
-    'The invitation has gone out to Dana.',
-    'I have installed ffmpeg.',
-    'I replied to Sam and told them yes.',
-    'Deleted the file.',
-  ])('corrects: %s', async (text) => {
-    expect(await replyWithoutTools(text)).toContain(CORRECTION);
+    ['Book the meeting for Friday at 10.', 'The meeting is booked for Friday at 10.'],
+    ['Invite Dana.', 'The invitation has gone out to Dana.'],
+    ['Install ffmpeg.', 'I have installed ffmpeg.'],
+    ['Reply to Sam with a yes.', 'I replied to Sam and told them yes.'],
+    ['Delete the file.', 'Deleted the file.'],
+  ])('asked "%s", corrects: %s', async (ask, text) => {
+    expect(await replyWithoutTools(text, ask)).toContain(CORRECTION);
   });
 });
 

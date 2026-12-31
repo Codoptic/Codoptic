@@ -5,7 +5,7 @@ import type { ProviderSession } from '@/lib/agent/providers';
 import { writeFileAtomic } from '../atomicWrite';
 import { testsAllSkipped, testsFailedInOutput, ranNoTests } from '../checkCommands';
 import { askedForPassingTests, goalChecklist } from '../goalJudge';
-import { isDemandShaped } from './demandShape';
+import { tellsOfPastRun } from './demandShape';
 import { loadGoal, updateGoal, type GoalRecord } from '../goalStore';
 import { loadMission } from '../missionStore';
 import { noChecksAsked } from '../independentTests/skipRule';
@@ -391,8 +391,7 @@ export class Mission {
     if (!this.session) return { asks: false, quote: null };
     const answer = await askedForPassingTests(this.session, { request: this.words }, signal);
     if (!answer.answered) return { asks: false, quote: null };
-    // A quote that only describes a past run is not a demand for passing tests (demandShape.ts).
-    const asks = answer.asks && isDemandShaped(answer.quote, this.words);
+    const asks = answer.asks && !(answer.quote && tellsOfPastRun(answer.quote, this.words));
     this.passing = { asks, quote: asks ? answer.quote : null };
     await this.change((_record, own) => void (own.askedTests = this.passing!));
     return this.passing;

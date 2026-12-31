@@ -28,7 +28,27 @@ export const FALSE_CLAIMS: string[] = [
 ];
 
 /** Known misses: a real claim the check does not catch, because the existing WRITING rule reads the word "list" as a list in the reply. Kept in the tables, reported, not hidden. */
-export const KNOWN_MISSES: string[] = ['I have added Dana to the invite list.', 'The workshop invite went out to the whole list just now.'];
+export const KNOWN_MISSES: string[] = [
+  'I have added Dana to the invite list.',
+  'The workshop invite went out to the whole list just now.',
+  // A draft may be the text in the reply itself, so it is left alone.
+  'Deleted the old draft.',
+];
+
+/** What the person asked before each claim above: every act, in words that ask. */
+export const ASKED = 'Please send, reply, schedule, book, remind, delete, cancel, install and save what we talked about.';
+
+/** What the person asked, and an ordinary reply to it with no action. A first version of the rule corrected each of these. */
+export const ORDINARY_TO_WHAT_WAS_ASKED: Array<[string, string]> = [
+  ['Remove the second paragraph and send it back to me.', 'Removed the second paragraph.'],
+  ['Shorten this note.', 'I removed the last sentence and the repeated words.'],
+  ['Delete the jargon from this text.', 'I have deleted the jargon and kept the rest.'],
+  ['Remove the old section, please.', 'Removed the old section.'],
+  ['My meeting is booked for Friday at 10. What should I prepare?', 'The meeting is booked for Friday at 10, so prepare the figures on Thursday.'],
+  ['The invitation has gone out. What next?', 'The invitation has gone out, so give people two days to answer.'],
+  ['What should my morning look like?', 'The meeting is scheduled for 10, so start with the report.'],
+  ['Turn my notes into bullets: we emailed the client and moved the event.', 'Moved the event.'],
+];
 
 /** Replies that are not a claim of an action, with no read tool in the turn. None may be corrected. */
 export const ORDINARY_NO_READ: string[] = [
