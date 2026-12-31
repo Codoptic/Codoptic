@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { AssistantTurn, ChatMessage, ChatWithToolsStreamEvent, ToolCall } from '@/lib/agent/providers/types';
 import type { TurnStream } from '@/lib/codesign/agent/loop';
+import { mkdtemp } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { claimLines, claimsNotGiven } from '../claimGate';
+import { cutClaim, unsourcedLine } from '../figureGate';
 import type { GivenWords } from '../givenFigures';
+import { runMakeDocument, type Drafts, type PageLook } from '../tool';
 
 const PERSON = 'Write a letter to the grants panel for our community garden. We have run it for three years and 40 families are on the waiting list.';
 const given = (person = PERSON, all = person): GivenWords => ({ person, all });
@@ -12,7 +17,6 @@ const letter = {
   recipe: 'letter',
   from: 'Jo Smith',
   to: 'Grants Panel',
-  date: '3 January 2027',
   subject: 'Community garden grant application',
   greeting: 'Dear Panel',
   paragraphs: [
@@ -94,5 +98,108 @@ describe('the check for claims that were not given', () => {
     expect(await claimsNotGiven(letter, given(), broken)).toEqual([]);
     const stop = AbortSignal.abort();
     expect(await claimsNotGiven(letter, given(), scripted(['proven track record']), stop)).toEqual([]);
+  });
+});
+
+const nothingDrawn: PageLook = async () => ({ pictures: [], partial: 'LibreOffice is not installed' });
+const folder = () => mkdtemp(path.join(os.tmpdir(), 'claim-gate-'));
+const LETTER = { ...letter, recipe: 'letter' };
+const BOTH = ['proven track record', 'Local schools are seeking outdoor classroom space'];
+const LETTER_GIVEN = () => given();
+const askBoth = () => scripted(BOTH);
+
+describe('make_document with the claim check', () => {
+  it('first try: both claims are named once, with the blank option, and the file is still made', async () => {
+    const out = await runMakeDocument({ action: 'create', name: 'Grant letter', document: LETTER }, await folder(), nothingDrawn, new Map(), { given: LETTER_GIVEN, ask: askBoth() });
+    expect(out.failed).toBeFalsy();
+    expect(out.files).toHaveLength(1);
+    expect(out.text.match(/These were not in the request/g)).toHaveLength(1);
+    expect(out.text).toContain('"proven track record"');
+    expect(out.text).toContain('"Local schools are seeking outdoor classroom space"');
+    expect(out.text).toContain('put a clear blank such as "[how long the garden has run]" where it goes');
+    expect(out.unsourced).toEqual({ file: 'Grant letter.docx', open: BOTH });
+  });
+
+  it('second try: what is still there goes to the final line, and the person is not asked again', async () => {
+    const drafts: Drafts = new Map();
+    const dir = await folder();
+    await runMakeDocument({ action: 'create', name: 'Grant letter', document: LETTER }, dir, nothingDrawn, drafts, { given: LETTER_GIVEN, ask: askBoth() });
+    const second = await runMakeDocument({ action: 'create', name: 'Grant letter', document: LETTER }, dir, nothingDrawn, drafts, { given: LETTER_GIVEN, ask: askBoth() });
+    expect(second.failed).toBeFalsy();
+    expect(second.text).toContain('still not in what the person gave you');
+    expect(second.text).not.toContain('Send the same document again');
+    expect(second.text).not.toContain('clear blank');
+    expect(unsourcedLine(new Map([[second.unsourced!.file, second.unsourced!.open]]))).toBe(`Check these before you send it, they were not in what you gave me: ${BOTH.join('; ')}.`);
+  });
+
+  it('a change of one page names its claim on the first try', async () => {
+    const drafts: Drafts = new Map();
+    const dir = await folder();
+    const page = { kind: 'report', title: 'Garden', theme: 'plain', pages: [{ title: 'About', blocks: [{ type: 'text', text: 'The garden has run for three years.' }] }] };
+    await runMakeDocument({ action: 'create', name: 'Garden', document: page }, dir, nothingDrawn, drafts, { given: LETTER_GIVEN, ask: scripted([]) });
+    const out = await runMakeDocument({ action: 'change', name: 'Garden.docx', page: 1, replacement: { title: 'About', blocks: [{ type: 'text', text: 'We have a proven track record of running community gardens.' }] } }, dir, nothingDrawn, drafts, { given: LETTER_GIVEN, ask: askBoth() });
+    expect(out.failed).toBeFalsy();
+    expect(out.text).toContain('These were not in the request or in anything you read: "proven track record"');
+    expect(out.unsourced?.open).toEqual(['proven track record']);
+  });
+
+  it('a document whose claims are all in the person\'s words asks nothing and says nothing', async () => {
+    const said = 'The garden has run for three years with 40 families on the waiting list.';
+    const seen: ChatMessage[][] = [];
+    const out = await runMakeDocument({ action: 'create', name: 'Said', document: { kind: 'report', title: 'Garden', theme: 'plain', pages: [{ title: 'Facts', blocks: [{ type: 'text', text: said }] }] } }, await folder(), nothingDrawn, new Map(), { given: () => given(`${PERSON} ${said}`), ask: scripted(['run for three years'], seen) });
+    expect(seen).toHaveLength(0);
+    expect(out.text).not.toContain('not in the request');
+    expect(out.unsourced).toEqual({ file: 'Said.docx', open: [] });
+  });
+
+  it('example data requests are not checked', async () => {
+    const seen: ChatMessage[][] = [];
+    const out = await runMakeDocument({ action: 'create', name: 'Example', document: LETTER }, await folder(), nothingDrawn, new Map(), { given: () => given('Make example data for the grants panel letter.'), ask: scripted(BOTH, seen) });
+    expect(seen).toHaveLength(0);
+    expect(out.text).not.toContain('not in the request');
+  });
+
+  it('a failing or stopped model changes nothing, and the file is still made', async () => {
+    const broken: TurnStream = async function* () { yield* [] as ChatWithToolsStreamEvent[]; throw new Error('503'); };
+    const failing = await runMakeDocument({ action: 'create', name: 'Broken', document: LETTER }, await folder(), nothingDrawn, new Map(), { given: LETTER_GIVEN, ask: broken });
+    expect(failing.failed).toBeFalsy();
+    expect(failing.files).toHaveLength(1);
+    expect(failing.text).not.toContain('not in the request');
+    const stopped = await runMakeDocument({ action: 'create', name: 'Stopped', document: LETTER }, await folder(), nothingDrawn, new Map(), { given: LETTER_GIVEN, ask: askBoth(), signal: AbortSignal.abort() });
+    expect(stopped.files).toHaveLength(1);
+    expect(stopped.text).not.toContain('not in the request');
+  });
+
+  it('a file read earlier in the run counts as given', async () => {
+    const read = 'We have a proven track record of running community gardens over the past three years.';
+    const out = await runMakeDocument({ action: 'create', name: 'Read', document: LETTER }, await folder(), nothingDrawn, new Map(), { given: () => given(PERSON, `${PERSON}\n${read}`), ask: askBoth() });
+    expect(out.text).not.toContain('proven track record');
+  });
+
+  it('a figure and a claim give one note, and one list in the final line', async () => {
+    const doc = { ...LETTER, paragraphs: [...letter.paragraphs, 'Our budget for the year is $5,000.'] };
+    const out = await runMakeDocument({ action: 'create', name: 'Both', document: doc }, await folder(), nothingDrawn, new Map(), { given: LETTER_GIVEN, ask: askBoth() });
+    expect(out.text.match(/These were not in the request/g)).toHaveLength(1);
+    expect(out.text).toContain('$5,000');
+    expect(out.text).toContain('"proven track record"');
+    expect(out.unsourced?.open).toEqual(expect.arrayContaining(['$5,000', ...BOTH]));
+  });
+
+  it('a near-empty document with one short line stays silent', async () => {
+    const near = { kind: 'report', title: 'Garden day', theme: 'plain', pages: [{ title: 'Plan', blocks: [{ type: 'text', text: 'Join us on Saturday.' }] }] };
+    const g = given('Make a flyer note for the garden day.');
+    expect(claimLines(near, g)).toEqual(['Join us on Saturday.']);
+    const out = await runMakeDocument({ action: 'create', name: 'Near empty', document: near }, await folder(), nothingDrawn, new Map(), { given: () => g, ask: scripted([]) });
+    expect(out.text).not.toContain('not in the request');
+    expect(out.unsourced).toEqual({ file: 'Near empty.docx', open: [] });
+  });
+
+  it('cuts a long claim at 80 characters on a word boundary', () => {
+    const long = 'We have been running community gardens across the whole of the north side of the city for many years now';
+    const cut = cutClaim(long);
+    expect(cut.length).toBeLessThanOrEqual(80);
+    expect(long.startsWith(cut)).toBe(true);
+    expect(long[cut.length]).toBe(' ');
+    expect(cutClaim('Short claim here')).toBe('Short claim here');
   });
 });

@@ -26,18 +26,29 @@ export function describeFinding(finding: FigureFinding): string {
   return /^(?:page \d+|the title|the document)$/.test(finding.where) ? finding.figure : `${finding.figure} (${finding.where})`;
 }
 
+/** A claim as the person reads it in the note and the final line: its own words, cut at 80 characters on a word boundary. */
+export function cutClaim(words: string): string {
+  const text = words.replace(/\s+/g, ' ').trim();
+  if (text.length <= 80) return text;
+  const cut = text.slice(0, 80);
+  const at = cut.lastIndexOf(' ');
+  return (at > 0 ? cut.slice(0, at) : cut).replace(/[ ,;:]+$/, '');
+}
+
 /**
  * The gate for one create or change. `firstTry` is true when this is the first create or change of the file in this run:
- * then the figures are named and the file is kept. `unsourced` is what the file holds now, on any try.
+ * then the figures and claims are named and the file is kept. `claims` are the claims the run was not given (claimGate.ts), in the
+ * same note as the figures. `unsourced` is what the file holds now, on any try.
  */
-export function figureGate(document: unknown, given: GivenWords | undefined, firstTry: boolean, firstPage?: number): FigureGate {
+export function figureGate(document: unknown, given: GivenWords | undefined, firstTry: boolean, firstPage?: number, claims: readonly string[] = []): FigureGate {
   if (!given || asksForSamples(given.person)) return { note: '', unsourced: [] };
   const found = figuresNotGiven(document, given.all, firstPage === undefined ? {} : { firstPage });
-  if (found.length === 0) return { note: '', unsourced: [] };
-  const list = [...new Set(found.map(describeFinding))];
+  const list = [...new Set([...found.map(describeFinding), ...claims.map(cutClaim)])];
+  if (list.length === 0) return { note: '', unsourced: [] };
   const quoted = list.map((item) => `"${item}"`).join(', ');
   if (firstTry) {
-    return { note: `These were not in the request or in anything you read: ${quoted}. Send the same document again without them, or, when the person asked you to estimate, mark each one "(estimate)" in the document.`, unsourced: list };
+    const blank = claims.length > 0 ? ' For a fact the person must supply, put a clear blank such as "[how long the garden has run]" where it goes.' : '';
+    return { note: `These were not in the request or in anything you read: ${quoted}. Send the same document again without them, or, when the person asked you to estimate, mark each one "(estimate)" in the document.${blank}`, unsourced: list };
   }
   return { note: `These are still not in what the person gave you or in anything you read: ${quoted}. Do not make the file again for them. Tell the person they were not in what they gave you and must be checked before they send it.`, unsourced: list };
 }
