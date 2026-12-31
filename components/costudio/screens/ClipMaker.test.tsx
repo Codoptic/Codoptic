@@ -17,7 +17,7 @@ const setup = (state: ClipSetupView['state'], extra: Partial<ClipSetupView> = {}
   state, why: null, downloadBytes: 24e9, freeBytes: 80e9, memoryNeededGb: 32, step: null, stepNumber: 0, steps: 4, says: null, licences: ['Apache-2.0', 'MIT'], ...extra,
 });
 const control = (view: ClipSetupView | null, extra: Partial<ClipControl> = {}): ClipControl => ({
-  view, panelOpen: false, pendingShot: null, note: null, openPanel: vi.fn(), closePanel: vi.fn(), request: vi.fn(async () => undefined), yes: vi.fn(async () => undefined), stop: vi.fn(async () => undefined), ...extra,
+  view, panelOpen: false, pendingShot: null, note: null, openPanel: vi.fn(), closePanel: vi.fn(), request: vi.fn(async () => undefined), yes: vi.fn(async () => undefined), stop: vi.fn(async () => undefined), cancelWaiting: vi.fn(), ...extra,
 });
 const job = (extra: Partial<Job> = {}): Job => ({ id: 'j1', project: 'f1', kind: 'clip', shot: 's1', state: 'running', progress: 0.4, says: 'Making the clip, 40%', at: 1, ...extra });
 
@@ -107,6 +107,15 @@ it('says the clip starts when the set-up is done, while the clip waits for it', 
   const clip = control(setup('settingUp', { step: 'Installing', stepNumber: 1 }), { panelOpen: true, pendingShot: 's1' });
   const root = await render({ clip });
   expect(box.textContent).toContain('The clip for this shot starts when set-up is done.');
+  root.unmount();
+});
+
+it('lets the person cancel the clip that waits for the set-up', async () => {
+  const clip = control(setup('notSetUp'), { pendingShot: 's1' });
+  const root = await render({ clip });
+  expect(box.textContent).toContain('The clip for this shot starts when set-up is done.');
+  await act(async () => button('Cancel the waiting clip')!.click());
+  expect(clip.cancelWaiting).toHaveBeenCalledTimes(1);
   root.unmount();
 });
 

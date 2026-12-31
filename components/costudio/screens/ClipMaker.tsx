@@ -51,6 +51,12 @@ export function ClipMaker({ shot, number, jobs, clip, onStopJob }: ClipMakerProp
       </div>
       {status.kind === 'cannot' ? <p role="status" className="text-xs text-ink-400">{status.says}</p> : null}
       {status.kind === 'noStill' ? <p className="text-xs text-ink-400">Make a picture first.</p> : null}
+      {clip.pendingShot === shot.id && !clip.panelOpen ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-ink-400">
+          <p>The clip for this shot starts when set-up is done.</p>
+          <button type="button" onClick={clip.cancelWaiting} className="underline underline-offset-2 hover:text-ink-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">Cancel the waiting clip</button>
+        </div>
+      ) : null}
       {failed && status.kind !== 'making' ? <p className="text-xs text-red-300">Clip failed: {failed.says}</p> : null}
       {clip.note ? <p role="status" className="text-xs text-ink-300">{clip.note}</p> : null}
       {panel}

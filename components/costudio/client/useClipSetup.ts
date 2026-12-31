@@ -11,6 +11,25 @@ import type { ClipSetupView } from '@/lib/costudio/clips/view';
 
 export const SETUP_POLL_MS = 4000;
 const STOPPED = 'Stopped. Finished steps are kept. Press Yes to carry on.';
+/** The shot whose clip waits is kept in this browser, so a reload does not lose it. */
+const waitingKey = (filmId: string) => `costudio.waitingClip.${filmId}`;
+
+function readWaiting(filmId: string): string | null {
+  try {
+    return window.localStorage.getItem(waitingKey(filmId));
+  } catch {
+    return null;
+  }
+}
+
+function writeWaiting(filmId: string, shot: string | null): void {
+  try {
+    if (shot) window.localStorage.setItem(waitingKey(filmId), shot);
+    else window.localStorage.removeItem(waitingKey(filmId));
+  } catch {
+    // No storage (private mode): the clip still waits until the page is shut.
+  }
+}
 
 export interface ClipControl {
   view: ClipSetupView | null;
@@ -23,6 +42,8 @@ export interface ClipControl {
   closePanel: () => void;
   /** Asks for a clip of one shot: queued now when ready, otherwise kept until the set-up ends and the panel opens. */
   request: (shot: string) => Promise<void>;
+  /** Drops the clip that waits for the set-up, so it is never made by itself. */
+  cancelWaiting: () => void;
   yes: () => Promise<void>;
   stop: () => Promise<void>;
 }
@@ -30,9 +51,14 @@ export interface ClipControl {
 export function useClipSetup(filmId: string): ClipControl {
   const [view, setView] = useState<ClipSetupView | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
-  const [pendingShot, setPendingShot] = useState<string | null>(null);
+  const [pendingShot, setPendingShotState] = useState<string | null>(() => readWaiting(filmId));
   const [note, setNote] = useState<string | null>(null);
-  const pending = useRef<string | null>(null);
+  const pending = useRef<string | null>(pendingShot);
+  const setPendingShot = useCallback((shot: string | null) => {
+    pending.current = shot;
+    setPendingShotState(shot);
+    writeWaiting(filmId, shot);
+  }, [filmId]);
   const alive = useRef(true);
 
   const read = useCallback(async (): Promise<ClipSetupView | null> => {
@@ -70,11 +96,10 @@ export function useClipSetup(filmId: string): ClipControl {
   useEffect(() => {
     if (view?.state !== 'ready' || !pending.current) return;
     const shot = pending.current;
-    pending.current = null;
     setPendingShot(null);
     setPanelOpen(false);
     void queue(shot);
-  }, [view, queue]);
+  }, [view, queue, setPendingShot]);
 
   const request = useCallback(async (shot: string) => {
     setNote(null);
@@ -88,10 +113,14 @@ export function useClipSetup(filmId: string): ClipControl {
     }
     if (current.state === 'ready') return queue(shot);
     if (current.state === 'cannot') return setNote(current.why ?? 'This Mac cannot make clips.');
-    pending.current = shot;
     setPendingShot(shot);
     setPanelOpen(true);
-  }, [view, read, queue]);
+  }, [view, read, queue, setPendingShot]);
+
+  const cancelWaiting = useCallback(() => {
+    setPendingShot(null);
+    setNote(null);
+  }, [setPendingShot]);
 
   const yes = useCallback(async () => {
     setNote(null);
@@ -116,6 +145,7 @@ export function useClipSetup(filmId: string): ClipControl {
     openPanel: () => setPanelOpen(true),
     closePanel: () => setPanelOpen(false),
     request,
+    cancelWaiting,
     yes,
     stop,
   };

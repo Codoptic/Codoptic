@@ -57,7 +57,7 @@ it('makes a new picture with its own button, and offers the camera moves and cut
 });
 
 it('puts the clip button beside the picture buttons when the screen gives it the clip maker', async () => {
-  const clip = { view: { state: 'ready' as const, why: null, downloadBytes: null, freeBytes: null, memoryNeededGb: 32, step: null, stepNumber: 0, steps: 4, says: null, licences: [] }, panelOpen: false, pendingShot: null, note: null, openPanel: vi.fn(), closePanel: vi.fn(), request: vi.fn(async () => undefined), yes: vi.fn(async () => undefined), stop: vi.fn(async () => undefined) };
+  const clip = { view: { state: 'ready' as const, why: null, downloadBytes: null, freeBytes: null, memoryNeededGb: 32, step: null, stepNumber: 0, steps: 4, says: null, licences: [] }, panelOpen: false, pendingShot: null, note: null, openPanel: vi.fn(), closePanel: vi.fn(), request: vi.fn(async () => undefined), yes: vi.fn(async () => undefined), stop: vi.fn(async () => undefined), cancelWaiting: vi.fn() };
   const p = { ...props(shot()), clip, onStopJob: vi.fn() };
   const root = createRoot(box);
   await act(async () => root.render(<ShotDetails {...p} />));
@@ -127,7 +127,7 @@ it('does not start a clip preview by itself when the person asks for less motion
 });
 
 it('keeps the clip controls in keyboard order: the make button, then the set-up panel, then the take', async () => {
-  const clip = { view: { state: 'notSetUp' as const, why: null, downloadBytes: 1e9, freeBytes: 2e9, memoryNeededGb: 32, step: null, stepNumber: 0, steps: 4, says: null, licences: ['MIT'] }, panelOpen: true, pendingShot: null, note: null, openPanel: vi.fn(), closePanel: vi.fn(), request: vi.fn(async () => undefined), yes: vi.fn(async () => undefined), stop: vi.fn(async () => undefined) };
+  const clip = { view: { state: 'notSetUp' as const, why: null, downloadBytes: 1e9, freeBytes: 2e9, memoryNeededGb: 32, step: null, stepNumber: 0, steps: 4, says: null, licences: ['MIT'] }, panelOpen: true, pendingShot: null, note: null, openPanel: vi.fn(), closePanel: vi.fn(), request: vi.fn(async () => undefined), yes: vi.fn(async () => undefined), stop: vi.fn(async () => undefined), cancelWaiting: vi.fn() };
   const p = { ...props(shot({ takes: [take('t1'), clipTake('c1')], still: 't1', clip: null })), clip, onStopJob: vi.fn(), onUseStill: vi.fn() };
   const root = createRoot(box);
   await act(async () => root.render(<ShotDetails {...p} />));
@@ -165,7 +165,7 @@ it('shows the first frame of a clip take as its thumbnail, loaded from its metad
 });
 
 it('has an optional "What moves" box above the clip button, saved to the shot\'s action when the person leaves it', async () => {
-  const p = { ...props(shot({ action: '' })), clip: { view: { state: 'ready' as const, why: null, downloadBytes: null, freeBytes: null, memoryNeededGb: 32, step: null, stepNumber: 0, steps: 4, says: null, licences: [] }, panelOpen: false, pendingShot: null, note: null, openPanel: vi.fn(), closePanel: vi.fn(), request: vi.fn(async () => undefined), yes: vi.fn(async () => undefined), stop: vi.fn(async () => undefined) } };
+  const p = { ...props(shot({ action: '' })), clip: { view: { state: 'ready' as const, why: null, downloadBytes: null, freeBytes: null, memoryNeededGb: 32, step: null, stepNumber: 0, steps: 4, says: null, licences: [] }, panelOpen: false, pendingShot: null, note: null, openPanel: vi.fn(), closePanel: vi.fn(), request: vi.fn(async () => undefined), yes: vi.fn(async () => undefined), stop: vi.fn(async () => undefined), cancelWaiting: vi.fn() } };
   const root = createRoot(box);
   await act(async () => root.render(<ShotDetails {...p} />));
   const field = box.querySelector<HTMLTextAreaElement>('textarea[aria-label="What moves"]')!;

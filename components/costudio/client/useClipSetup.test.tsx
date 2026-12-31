@@ -37,6 +37,7 @@ const ticks = (ms: number) => act(async () => {
 });
 
 beforeEach(() => {
+  window.localStorage.clear();
   vi.useFakeTimers();
   box = document.body.appendChild(document.createElement('div'));
   control = { current: null };
@@ -127,4 +128,41 @@ it('shows the sentence a refused queue gives, and keeps the clip waiting for the
   await act(async () => { await control.current!.request('s1'); });
   expect(control.current!.note).toBe('This Mac is making a picture now. Wait for it to finish.');
   root.unmount();
+});
+
+it('keeps the clip that waits for the set-up after a reload, and queues it once the set-up is done', async () => {
+  api.clipSetup.mockResolvedValue(view('notSetUp'));
+  const first = await mount();
+  await act(async () => { await control.current!.request('s1'); });
+  expect(control.current!.pendingShot).toBe('s1');
+  first.unmount();
+
+  api.clipSetup.mockResolvedValue(view('settingUp', { step: 'Downloading', stepNumber: 2 }));
+  const reloaded = await mount();
+  expect(control.current!.pendingShot).toBe('s1');
+  await ticks(4000);
+  expect(api.makeClip).not.toHaveBeenCalled();
+
+  api.clipSetup.mockResolvedValue(view('ready'));
+  await ticks(4000);
+  expect(api.makeClip).toHaveBeenCalledTimes(1);
+  expect(api.makeClip).toHaveBeenCalledWith('f1', 's1');
+  expect(control.current!.pendingShot).toBeNull();
+  reloaded.unmount();
+});
+
+it('lets the person cancel a waiting clip, so it is not made when the set-up ends, even after a reload', async () => {
+  api.clipSetup.mockResolvedValue(view('notSetUp'));
+  const first = await mount();
+  await act(async () => { await control.current!.request('s1'); });
+  act(() => control.current!.cancelWaiting());
+  expect(control.current!.pendingShot).toBeNull();
+  first.unmount();
+
+  api.clipSetup.mockResolvedValue(view('ready'));
+  const reloaded = await mount();
+  await ticks(8000);
+  expect(control.current!.pendingShot).toBeNull();
+  expect(api.makeClip).not.toHaveBeenCalled();
+  reloaded.unmount();
 });
