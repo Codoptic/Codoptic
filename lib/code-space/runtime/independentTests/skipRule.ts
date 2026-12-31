@@ -31,6 +31,10 @@ const WITHOUT_RUNNING_ANYTHING = /^without\s+running\s+anything\b/i;
 const SKIP_ALL = /^(?:skip|stop\s+running)\s+(?:(?:all|any|the)\s+)*(?:checks?|tests?|testing|validation)$/i;
 const EDIT_ASKED = /\b(?:edit|change|fix|update|rename|modify|rewrite)\b/i;
 const LIMITED = /\b(?:this\s+time|for\s+now|yet)\b/i;
+// "Just make the edit" is about the edit asked for in that message, so what was said with it ends with it.
+const THIS_EDIT_ONLY = /\b(?:just|only|simply)\s+(?:(?:make|do|apply)\s+(?:the|this|that|these|those)\s+(?:\w+\s+)?(?:edits?|changes?|fix(?:es)?|updates?|renames?)|(?:edit|change|fix|update|rename)\s+(?:it|the|this|that))\b/i;
+// A later request for tests, or for passing ones, wants them run. In the message that says not to run anything, that word still wins.
+const WANTS_TESTS = /\b(?:(?:with|add|write|include|update|extend)\s+(?:(?!no\b|any\b)\w+\s+){0,2}tests\b|(?:add|write|include)\s+a\s+(?:\w+\s+)?test\s+(?:for|that|to)\b|tests?\s+(?:must|should|have\s+to|has\s+to|need\s+to|needs\s+to)\s+pass\b|(?:sure|until)\s+(?:\w+\s+){0,3}tests?\s+(?:still\s+)?pass)/i;
 // Where the run is meant: production or a server is not the person's own checks here.
 const SCOPED_ELSEWHERE = /\b(?:in|on|against|to)\s+(?:the\s+)?(?:production|prod|live|staging|server|remote|customers?)\b/i;
 
@@ -47,19 +51,21 @@ function negatedRunOf(body: string): boolean {
   return /^test/i.test(match[1] ?? '') ? /^\s*(?:it|them)\b/i.test(rest) : /^\s*them\b/i.test(rest);
 }
 
-/** "stop" or "run" when a message decides it, null when it says nothing either way. Lifted by a request to run; "this time", "for now" and "yet" limit a stop to that message. */
+/** "stop" or "run" when a message decides it, null when it says nothing either way. Lifted by a request to run, or for tests; "this time", "for now", "yet" and "just make the edit" limit a stop to that message. */
 function verdictOf(message: string): { verdict: 'stop' | 'run' | null; limited: boolean } {
   const plain = message.replace(QUOTED, ' ');
   const editAsked = EDIT_ASKED.test(plain);
   let stop = false;
+  let wantsTests = false;
   for (const clause of clauses(plain)) {
     const body = clause.replace(FILLERS, '');
     if (ASKS_TO_RUN.test(body) && !RUN_NOTHING.test(body)) return { verdict: 'run', limited: false };
     if (SCOPED_ELSEWHERE.test(clause)) continue;
     const stops = negatedRunOf(body) || RUN_NOTHING.test(body) || SKIP_ALL.test(body) || (editAsked && (NO_TESTS_PLEASE.test(body) || WITHOUT_RUNNING_ANYTHING.test(body)));
     if (stops) stop = true;
+    else if (WANTS_TESTS.test(body) && !new RegExp(`^${DONT}\\b`, 'i').test(body)) wantsTests = true;
   }
-  return { verdict: stop ? 'stop' : null, limited: LIMITED.test(plain) };
+  return { verdict: stop ? 'stop' : wantsTests ? 'run' : null, limited: LIMITED.test(plain) || THIS_EDIT_ONLY.test(plain) };
 }
 
 /** True when the person's latest word on running says not to run anything (or the checks). Read from the person's own messages only, latest first. */
@@ -68,7 +74,7 @@ export function noChecksAsked(messages: readonly string[] = []): boolean {
     const { verdict, limited } = verdictOf(messages[index] ?? '');
     if (verdict === 'run') return false;
     if (verdict === 'stop') {
-      // "this time", "for now" and "yet" hold for that message only: a later message starts fresh.
+      // "this time", "for now", "yet" and "just make the edit" hold for that message only: a later message starts fresh.
       if (limited && index !== messages.length - 1) continue;
       return true;
     }

@@ -111,6 +111,22 @@ describe('the person said not to run anything', () => {
     expect(noChecksAsked(["Don't run anything.", 'Thanks, looks good.'])).toBe(true);
   });
 
+  // A real conversation of 1 January 2027: the second request asked for tests, and Codoptic skipped its checks because of the first.
+  it('ends with the one edit it was said about, and with a later request for tests', () => {
+    const edit = "In price.js, make discount round to whole cents. Don't run anything, just make the edit.";
+    expect(noChecksAsked([edit])).toBe(true);
+    expect(noChecksAsked([edit, 'Rename total to sum.'])).toBe(false);
+    expect(noChecksAsked(["Don't run anything, just fix the typo."])).toBe(true);
+    for (const later of ['Add total(prices), with tests.', 'Write a test for the empty list.', 'Add unit tests for total.', 'Fix it and make sure the tests still pass.', 'The tests must pass.'])
+      expect(noChecksAsked(["Don't run the tests.", later]), later).toBe(false);
+  });
+
+  it('stays in force when a message asks for tests and says not to run them, or only mentions tests', () => {
+    expect(noChecksAsked(["Add total with tests. Don't run anything."])).toBe(true);
+    for (const later of ['Rename the tests folder.', "Don't add any tests.", 'Add it with no tests.', 'Change the colour of the header.'])
+      expect(noChecksAsked(["Don't run the tests.", later]), later).toBe(true);
+  });
+
   it('holds for "this time", "for now" or "yet" only for that message', () => {
     expect(noChecksAsked(["Don't run the tests this time."])).toBe(true);
     expect(noChecksAsked(["Don't run the tests this time.", 'Fix the typo.'])).toBe(false);
