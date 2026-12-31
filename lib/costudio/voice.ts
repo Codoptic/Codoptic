@@ -95,6 +95,14 @@ export function voiceCacheKey(input: { text: string; voice: string; rate: number
   return createHash('sha256').update(JSON.stringify(['v1', input.text, input.voice, input.rate])).digest('hex').slice(0, 24);
 }
 
+/** The voice a film uses when the person has not chosen one. Every route and the film job read the same name, so a cached line is found again. */
+export const DEFAULT_VOICE = 'Samantha';
+
+/** The voice to speak with: the person's choice, or the default. */
+export function voiceFor(chosen: string): string {
+  return chosen.trim() || DEFAULT_VOICE;
+}
+
 /** The voices this Mac has in English, from say. */
 export async function listEnglishVoices(): Promise<VoiceInfo[]> {
   const r = await run(SAY, ['-v', '?'], { nice: false });

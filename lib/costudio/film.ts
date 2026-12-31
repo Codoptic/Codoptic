@@ -14,7 +14,7 @@ import { ffmpegPath, run } from './exec';
 import { place, type Plan, type Spoken } from './timeline';
 import { FORMAT_SIZE, FPS, type Format, type Move, type Project, type Shot } from './types';
 import { captionCues, drawOverlays, titleLines, type OverlayJob } from './words';
-import { speakLine, type SpokenFile } from './voice';
+import { speakLine, voiceFor, type SpokenFile } from './voice';
 
 export interface PieceOverlay {
   key: string;
@@ -333,7 +333,7 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
       const line = shot.line.trim();
       if (!line) continue;
       opts.onStep?.(`Speaking shot "${shot.name}"`, null);
-      const made = await speakLine(line, { voice: project.voice.name, rate: project.voice.rate, cacheDir: workDir, signal: opts.signal });
+      const made = await speakLine(line, { voice: voiceFor(project.voice.name), rate: project.voice.rate, cacheDir: workDir, signal: opts.signal });
       voiceFiles[shot.id] = made;
       spoken[shot.id] = { seconds: made.seconds, words: made.words };
     }

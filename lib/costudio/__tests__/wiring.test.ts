@@ -106,7 +106,7 @@ describe('the spoken timing of a film', () => {
       ],
       voice: { name: voice, rate: 170 },
     } as unknown as Parameters<typeof cachedSpoken>[0];
-    const spoken = await cachedSpoken(project, { cacheDir: dir, voice });
+    const spoken = await cachedSpoken(project, { cacheDir: dir });
     expect(Object.keys(spoken)).toEqual(['s1']);
     expect(spoken.s1?.seconds).toBe(2.5);
   });
