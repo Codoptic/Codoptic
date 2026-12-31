@@ -17,10 +17,16 @@ export interface ChangeRequest { rev: number; requestId: string; ops: Op[]; labe
 
 export type FilmEvent =
   | { type: 'change'; rev: number; requestId: string }
-  | { type: 'job'; job: Job };
+  | { type: 'job'; job: Job }
+  | { type: 'chat' };
+
+/** One line of a film's saved chat. `end` is set on the agent's answers: how the turn ended. */
+export interface ChatLine { id: string; who: 'person' | 'agent'; text: string; at: number; tools?: Array<{ name: string; ok: boolean; summary: string }>; end?: 'done' | 'stopped' | 'error' }
+export interface ChatState { lines: ChatLine[]; running: boolean; latest: string | null }
 
 export type AgentEvent =
   | { type: 'film'; id: string }
+  | { type: 'saved' }
   | { type: 'text'; delta: string }
   | { type: 'tool'; summary: string; ok: boolean }
   | { type: 'done'; reason: 'done' | 'stopped' }
@@ -184,6 +190,7 @@ export async function agent(input: AgentInput, onEvent: (e: AgentEvent) => void,
     if (!line.trim()) return;
     const raw = JSON.parse(line) as { type: string; [k: string]: unknown };
     if (raw.type === 'film') return onEvent({ type: 'film', id: String(raw.id) });
+    if (raw.type === 'saved') return onEvent({ type: 'saved' });
     if (raw.type === 'text') return onEvent({ type: 'text', delta: String(raw.delta ?? '') });
     if (raw.type === 'tool') return onEvent({ type: 'tool', summary: String(raw.summary ?? ''), ok: raw.ok !== false });
     if (raw.type === 'error') {
@@ -212,6 +219,18 @@ export async function agent(input: AgentInput, onEvent: (e: AgentEvent) => void,
   if (!finished) onEvent({ type: 'done', reason: signal?.aborted ? 'stopped' : 'done' });
 }
 
+/** The film's saved chat, and whether a turn runs on it now and its latest tool line. */
+export async function chatOf(id: string): Promise<ChatState> {
+  const { status, body } = await send<ChatState>(`/${id}/chat`);
+  if (status !== 200) throw new Error('The chat could not be read.');
+  return body;
+}
+
+/** Stops the agent turn running on this film, from any window. */
+export async function stopFilmTurn(id: string): Promise<{ stopped: boolean }> {
+  return (await send<{ stopped: boolean }>(`/${id}/chat/stop`, { method: 'POST' })).body;
+}
+
 /** Says one line in the film's voice, kept as a file of the film. The page plays it from the asset address. */
 export async function listenVoice(id: string, text: string): Promise<{ ok: boolean; asset?: string; detail?: string }> {
   const { status, body } = await send<{ asset?: string; error?: string }>(`/${id}/listen`, { method: 'POST', body: JSON.stringify({ text }) });
@@ -229,6 +248,7 @@ export function subscribe(id: string, onEvent: (e: FilmEvent) => void): () => vo
   source.addEventListener('job', (ev) => {
     onEvent({ type: 'job', job: JSON.parse((ev as MessageEvent).data) as Job });
   });
+  source.addEventListener('chat', () => onEvent({ type: 'chat' }));
   return () => source.close();
 }
 

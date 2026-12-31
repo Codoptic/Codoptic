@@ -15,6 +15,8 @@ const api = vi.hoisted(() => ({
   listenVoice: vi.fn(async () => ({ ok: true })),
   uploadAsset: vi.fn(async () => ({ asset: 'data:x' })),
   agent: vi.fn(async () => {}),
+  chatOf: vi.fn(async () => ({ lines: [], running: false, latest: null })),
+  stopFilmTurn: vi.fn(async () => ({ stopped: false })),
   assetUrl: (_id: string, a: string) => a,
   timings: vi.fn(async () => ({ spoken: {} })),
 }));
