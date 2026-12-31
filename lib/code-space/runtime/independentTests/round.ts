@@ -28,7 +28,7 @@ export interface IndependentState {
 
 type Ctx = Pick<CodeAgentContext, 'root' | 'ledger' | 'emit' | 'emitRuntime' | 'runId' | 'autonomy' | 'personSaid' | 'independent' | 'agreedPoints' | 'checkAhead'>;
 
-const markOf = (ctx: Ctx) => Array.from(ctx.ledger, ([file, entry]) => `${file}:${entry.deleted ? 'gone' : entry.afterContent}`).sort().join('\0');
+export const markOf = (ctx: Ctx) => Array.from(ctx.ledger, ([file, entry]) => `${file}:${entry.deleted ? 'gone' : entry.afterContent}`).sort().join('\0');
 
 /** The source files a check could call. None for prose, tests, styles, or a change of comments alone. */
 export function checkableFiles(ledger: CodeAgentContext['ledger']): string[] {

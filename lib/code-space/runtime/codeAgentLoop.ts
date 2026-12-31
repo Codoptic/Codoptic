@@ -24,6 +24,7 @@ import { LONG_WORK_TURNS, ToolBudget, isCommandTool, isMutatingTool } from './to
 import { coerceToolInput, foreignWriteRefusal, mapForeignToolCall, rebaseToolPaths } from './inputCoercion';
 import { salvageCutOffWrite, salvageNote } from './cutOffWrite';
 import { CompletionEvidence, isTestPath, isValidationCommand, namedFilesOf, unnamedNewFiles } from './completionEvidence';
+import { noChecksAsked, noteCommandRun } from './independentTests/skipRule';
 import { failedNamesLine, failedTestList, isRecognisedCheckCommand, ranNoTests, testsFailedInOutput } from './checkCommands';
 import { modelCopy } from './rtk';
 import { REPEAT_HARD_THRESHOLD, RepeatGuard, nearRepeatWarning, repeatBlockedMessage, repeatWarning } from './repeatGuard';
@@ -2088,7 +2089,7 @@ export class CodeAgentLoop {
           // Open requirements and an unpassed bug-fix reproduction hold a successful completion, twice at most (workTracker.ts).
           // The declared reproduction is run here, after the last edit, so the agent need not ask for it in another reply. Nothing is
           // asked of the person: the run is made with nothing asked, and a run that would need approval is not counted.
-          const rerun = success && !ctx.isSubagent && ctx.autonomy !== 'suggest_only' && ctx.work
+          const rerun = success && !ctx.isSubagent && ctx.autonomy !== 'suggest_only' && !noChecksAsked(ctx.personSaid) && ctx.work
             ? await rerunDeclaredReproduction(ctx.work, call.id, (inner) => this.executor.execute(inner, Object.create(ctx, { nothingAsked: { value: true } }) as CodeAgentContext))
             : '';
           const completionWorkHold = ctx.isSubagent ? null : (ctx.work?.completionHold(success, ctx.autonomy === 'suggest_only', typeof call.input.summary === 'string' ? call.input.summary : '') ?? null);
@@ -2117,7 +2118,7 @@ export class CodeAgentLoop {
             continue;
           }
           if (success && canMutateSource && opts.evidenceGate !== false) {
-            const unverified = await this.evidence.check(ctx.root, ctx.autonomy !== 'suggest_only');
+            const unverified = await this.evidence.check(ctx.root, ctx.autonomy !== 'suggest_only' && !noChecksAsked(ctx.personSaid));
             if (unverified) {
               toolResults.push({ toolCallId: call.id, isError: true, content: unverified });
               continue;
@@ -2457,6 +2458,7 @@ export class CodeAgentLoop {
     } else {
       // A prefetched read is used only for the same name and input (audit M3); a shared id runs nothing (audit M4).
       result = await (prefetched.get(callIdentity(call)) ?? this.executor.execute(call, ctx));
+      if (call.name === 'run_command') noteCommandRun(ctx);
       // A failed attempt that ran still counts: otherwise a model could retry a failing edit without limit
       // (audit TL-7). Calls blocked by a hook, the repeat guard or the budget never reach this point.
       if (mutating) {
