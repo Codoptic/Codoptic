@@ -87,4 +87,23 @@ describe('the repair pass and the reply', () => {
     const repair = String((seen.at(-1) ?? []).findLast((m) => m.role === 'user')?.content);
     expect(repair).toContain('"We raised $2.4m from two funds."');
   });
+
+  it('repairs a turn that ran out of steps, and does not lose it when the repair fails', async () => {
+    const design = await savedDesign();
+    let calls = 0;
+    const seen: string[] = [];
+    const stream: TurnStream = async function* (messages) {
+      const asked = String(messages.findLast((m) => m.role === 'user')?.content ?? '');
+      seen.push(asked);
+      if (asked.includes('no board holds them yet')) throw new Error('503');
+      calls += 1;
+      const turn: AssistantTurn = { text: '', toolCalls: [call(`c${calls}`, 'set_tokens', { tokens: { 'colour-accent': `#aa33${(calls % 90) + 10}` } })], stopReason: 'tool_use' };
+      yield { type: 'final', turn } as ChatWithToolsStreamEvent;
+    };
+    const outcome = await runAgentTurn(design.id, { message: 'Make the accent warmer. We raised $2.4m.' }, () => {}, undefined, stream);
+    expect(seen.some((asked) => asked.includes('"We raised $2.4m."'))).toBe(true);
+    expect(outcome.reason).toBe('answered');
+    expect(outcome.saved?.ok).toBe(true);
+    expect(outcome.text).toContain('Not on a board yet: $2.4m');
+  });
 });

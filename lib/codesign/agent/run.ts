@@ -203,7 +203,8 @@ async function runTurn(designId: string, input: TurnInput, emit: (e: AgentEvent)
   }
   let claims: string[] = [];
   // One repair pass when the brief gives facts that no board holds, or a changed board makes a claim it does not back.
-  if (run.reason === 'answered' && saves.length > 0 && !signal?.aborted) {
+  // A turn that ran out of steps needs it most: the deck that lost its $2.4m ended that way (31 Dec 2026).
+  if ((run.reason === 'answered' || run.reason === 'steps') && saves.length > 0 && !signal?.aborted) {
     const latest = (await readDesign(designId)) ?? original;
     const given = givenWords(input);
     const was = new Map(original.boards.map((b) => [b.id, JSON.stringify(b)]));
@@ -214,10 +215,12 @@ async function runTurn(designId: string, input: TurnInput, emit: (e: AgentEvent)
     claims = judge ? await checkClaims(linesToCheck(latest, given, changed), given, judge, signal) : [];
     const unsupported = [...new Set([...claims, ...unsupportedClaims(latest, given, changed)])];
     if (held.length || unsupported.length) {
-      const said = run.text;
+      const first = run;
       run = await attempt(latest, factRepairPrompt(held, unsupported, given), [], []);
       // The reply is about the design the person asked for. What the repair says of itself ("removed all claims") is not always so.
-      if (run.reason === 'answered' && said) run = { ...run, text: said };
+      if (run.reason === 'answered' && first.text) run = { ...run, text: first.text };
+      // Boards the first pass could not draw are still missing, and a repair that failed does not undo a turn that worked.
+      run = { ...run, ...(run.reason === 'error' ? { reason: first.reason, text: first.text, message: first.message } : {}), missing: first.missing };
       // A reworded sentence can still make the claim, so the boards are read once more and what is left is named in the reply.
       const redone = claims.length && judge ? await readDesign(designId) : null;
       if (redone && judge) claims = await checkClaims(linesToCheck(redone, given, changed), given, judge, signal);
