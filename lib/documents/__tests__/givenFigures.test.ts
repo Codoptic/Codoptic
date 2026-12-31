@@ -1,0 +1,169 @@
+import { describe, expect, it } from 'vitest';
+import { figuresNotGiven } from '../givenFigures';
+
+/** A one-page report with the given blocks. */
+const page = (...blocks: unknown[]) => ({ kind: 'report', title: 'Ellery Street garden', theme: 'plain', pages: [{ title: 'Garden', blocks }] });
+const text = (value: string) => ({ type: 'text', text: value });
+const figures = (document: unknown, given: string) => figuresNotGiven(document, given).map((f) => f.figure);
+
+/** The brief from the case that started this: 40 families, the tank, the grant date and two costs. */
+const BRIEF = 'A six-slide deck for the council on the Ellery Street garden: 40 families are on the waiting list. The rain tank is funded. The grant closes 12 March. The costs: raised beds $7,200, irrigation $3,400.';
+
+describe('figures the run was never given: caught', () => {
+  it('catches a year the brief does not give, beside a date it does', () => {
+    expect(figures(page(text('The grant closes 12 March 2025.')), BRIEF)).toEqual(['2025']);
+  });
+
+  it('catches an invented count of units', () => {
+    expect(figures(page(text('Raised garden beds (20 units).')), BRIEF)).toEqual(['20']);
+  });
+
+  it('catches an invented money line in a table, and names the row', () => {
+    const result = figuresNotGiven(page({ type: 'table', header: ['Item', 'Cost'], rows: [['Soil and compost', '$2,100'], ['Raised beds', '$7,200']] }), BRIEF);
+    expect(result).toEqual([expect.objectContaining({ figure: '$2,100', where: 'Soil and compost' })]);
+  });
+
+  it('catches a second invented row, a tools and shed cost', () => {
+    expect(figures(page({ type: 'table', header: ['Item', 'Cost'], rows: [['Tools and storage shed', '$1,800']] }), BRIEF)).toEqual(['$1,800']);
+  });
+
+  it('catches a total that is not the sum of anything given', () => {
+    expect(figures(page({ type: 'table', header: ['Item', 'Cost'], rows: [['Raised beds', '$7,200'], ['Total', '$14,500']] }), BRIEF)).toEqual(['$14,500']);
+  });
+
+  it('catches a clock time the brief never gives (12 March is a date, not 12 o’clock)', () => {
+    expect(figures(page(text('Ends at 12:00 pm.')), BRIEF)).toEqual(['12:00 pm']);
+  });
+
+  it('catches an invented count of people', () => {
+    expect(figures(page(text('47 registered volunteers joined.')), BRIEF)).toEqual(['47']);
+  });
+
+  it('catches an invented count of organisations', () => {
+    expect(figures(page(text('3 schools have signed up.')), BRIEF)).toEqual(['3']);
+  });
+
+  it('catches a number that is the given one with a digit added', () => {
+    expect(figures(page(text('400 families are on the waiting list.')), BRIEF)).toEqual(['400']);
+  });
+
+  it('catches a percentage that was never given', () => {
+    expect(figures(page(text('Rates rose by 15% last year.')), BRIEF)).toEqual(['15%']);
+  });
+
+  it('catches a date that is not the given one', () => {
+    expect(figures(page(text('The meeting is on 20 March.')), BRIEF)).toEqual(['20 March']);
+  });
+
+  it('catches a whole year in a chart value the brief did not give', () => {
+    const chart = { type: 'chart', kind: 'bar', categories: ['North', 'South', 'West'], series: [{ name: 'Sales', values: [120, 340, 500] }] };
+    expect(figures(page(chart), 'Sales were 120 in the north and 340 in the south.')).toEqual(['500']);
+  });
+
+  it('catches a rate in words that the brief does not hold', () => {
+    expect(figures(page(text('Ten thousand litres a year.')), 'Water use is 2,000 litres a year.')).toEqual(['Ten thousand']);
+  });
+
+  it('catches a stat block with an invented value', () => {
+    expect(figures(page({ type: 'stat', value: '$2,100', label: 'Soil' }), BRIEF)).toEqual(['$2,100']);
+  });
+});
+
+describe('figures the run was given, or that follow from them: not flagged', () => {
+  it('accepts the same money in any writing', () => {
+    expect(figures(page(text('Raised beds cost $7,200 and irrigation $3,400.')), BRIEF)).toEqual([]);
+    expect(figures(page(text('Raised beds cost 7200 dollars.')), BRIEF)).toEqual([]);
+    expect(figures(page(text('Irrigation costs seven thousand two hundred dollars.')), 'The costs: 7200 and 3400.')).toEqual([]);
+  });
+
+  it('accepts a number written in words the brief gives as a number', () => {
+    expect(figures(page(text('Ten thousand litres a year.')), 'Water use is $10,000 a year.')).toEqual([]);
+  });
+
+  it('accepts a shortened money figure for the given one', () => {
+    expect(figures(page(text('A $10k grant.')), 'The grant is $10,000.')).toEqual([]);
+  });
+
+  it('accepts an invoice with the GST worked out from the given items', () => {
+    const invoice = page({
+      type: 'table',
+      header: ['Item', 'Qty', 'Price', 'Amount'],
+      rows: [['Web design', '10', '$120', '$1,200'], ['Subtotal', '', '', '$1,200'], ['GST', '', '', '$120'], ['Total', '', '', '$1,320']],
+    });
+    expect(figures(invoice, 'Web design: 10 hours at $120 an hour, plus GST.')).toEqual([]);
+  });
+
+  it('accepts a budget total that adds up the given cells', () => {
+    const budget = page({ type: 'table', header: ['Item', 'Cost'], rows: [['Venue', '$800'], ['Catering', '$1,200'], ['Printing', '$150'], ['Total', '$2,150']] });
+    expect(figures(budget, 'Venue $800, catering $1,200, printing $150.')).toEqual([]);
+  });
+
+  it('accepts a difference of two given figures', () => {
+    expect(figures(page(text('Left over: $180.')), 'Budget $500 and spent $320.')).toEqual([]);
+  });
+
+  it('accepts a simple percentage of a given figure', () => {
+    expect(figures(page(text('GST of $120 on $1,200.'), text('A 10% share.')), 'The sale was $1,200, GST at 10%.')).toEqual([]);
+  });
+
+  it('accepts an agenda whose times the person gave as "from 9 to 12"', () => {
+    expect(figures(page(text('9:00 am to 12:00 pm: workshop.')), 'Workshop from 9 to 12.')).toEqual([]);
+  });
+
+  it('does not check phone numbers or postcodes', () => {
+    expect(figures(page(text('Call 0412 345 678 or +61 412 345 678.'), text('Ellery Street, NSW 2000.')), 'Call 0412 345 678. Ellery Street, NSW 2000.')).toEqual([]);
+  });
+
+  it('does not check a page number, or the page count in "Page 2 of 5"', () => {
+    expect(figures(page(text('Page 2 of 5')), BRIEF)).toEqual([]);
+  });
+
+  it('does not check a count that heads a list of the same length', () => {
+    expect(figures(page(text('3 next steps'), { type: 'bullets', items: ['Sign the lease', 'Order beds', 'Plant'] }), BRIEF)).toEqual([]);
+  });
+
+  it('does not check this year or an ordinal', () => {
+    expect(figures(page(text('Updated 2026. The 2nd round opens.')), BRIEF)).toEqual([]);
+  });
+
+  it('accepts a date the brief gives without a year', () => {
+    expect(figures(page(text('The grant closes 12 March.')), BRIEF)).toEqual([]);
+  });
+
+  it('accepts a date and year read from a CSV in ISO form', () => {
+    expect(figures(page(text('Closes 12 March 2027.')), 'region,closes\nNorth,2027-03-12')).toEqual([]);
+  });
+
+  it('accepts a sales share and change worked out from the given rows', () => {
+    expect(figures(page(text('North holds 26% of sales.')), 'North,120\nSouth,340')).toEqual([]);
+  });
+
+  it('accepts a total of a report built from a CSV the run read', () => {
+    const report = page({ type: 'table', header: ['Region', 'Sales'], rows: [['North', '120'], ['South', '340'], ['West', '500'], ['Total', '960']] });
+    expect(figures(report, 'region,sales\nNorth,120\nSouth,340\nWest,500')).toEqual([]);
+  });
+
+  it('accepts a figure marked as an estimate beside it', () => {
+    expect(figures(page({ type: 'table', header: ['Item', 'Cost'], rows: [['Soil and compost', '$2,100 (estimate)']] }), BRIEF)).toEqual([]);
+  });
+
+  it('accepts a figure marked as a sample', () => {
+    expect(figures(page(text('Sample: 47 volunteers (sample).')), BRIEF)).toEqual([]);
+  });
+
+  it('does not check a formula', () => {
+    expect(figures({ kind: 'sheet', title: 'Costs', theme: 'plain', sheets: [{ name: 'Costs', columns: ['A', 'B'], rows: [['Beds', '=B2*1.1'], ['Total', 'SUM(B2:B4)']] }] }, BRIEF)).toEqual([]);
+  });
+
+  it('does not check numbers in words without a scale word, or weekdays', () => {
+    expect(figures(page(text('Two families and one school will come on Friday.')), BRIEF)).toEqual([]);
+  });
+
+  it('accepts a percentage the brief gives in words', () => {
+    expect(figures(page(text('A 6% rise.')), 'Costs rose 6 per cent.')).toEqual([]);
+  });
+
+  it('accepts a million figure the brief gives as £2.4m', () => {
+    expect(figures(page(text('Raised 2400000 dollars.')), 'We raised £2.4m.')).toEqual([]);
+  });
+});
