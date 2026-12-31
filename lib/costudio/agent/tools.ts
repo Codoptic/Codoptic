@@ -14,8 +14,10 @@ import { localiseSpelling, plainName, spellingFor, type Spelling } from './wordi
 
 /** How many times each repeated slot was asked again, per port (one turn). A repeat is dropped after the second ask. */
 const repeatAsks = new WeakMap<object, Map<string, number>>();
-const REPEAT = /^Shot (\d+) (says what|shows what) shot \d+ already/;
+const REPEAT = /^Shot (\d+) (says what|shows what) shot (\d+) already/;
 import { checkFilm, type Draft, type DraftShot, type SlotInfo } from './checks';
+import { isNarrated, silentRunAfter } from './narration';
+import { nearlySameLine } from './repeats';
 import type { Shape } from './shape';
 
 /** What the tools need from the store. The route wires the real one; tests pass a memory one. */
@@ -134,7 +136,8 @@ async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: Fil
   addTitleCards(draft, port.given());
   const slotInfo: SlotInfo[] = ctx.shape.shots.map((s) => ({ index: s.index, role: s.role, seconds: s.seconds, titleAllowed: s.titleAllowed, help: s.help }));
   const given = port.given();
-  const checked = checkFilm(draft, { given, rate: ctx.rate, slots: slotInfo });
+  const narrated = isNarrated(given, ctx.shape.kind);
+  const checked = checkFilm(draft, { given, rate: ctx.rate, slots: slotInfo, narrated });
   let problems = checked.problems;
   const dropped: number[] = [];
   const counts = repeatAsks.get(port) ?? new Map<string, number>();
@@ -148,10 +151,16 @@ async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: Fil
       counts.set(key, count + 1);
       continue;
     }
-    // Asked twice already: a repeated line is dropped (a silent shot), a repeated picture is let through.
+    // Asked twice already: a repeated line is dropped (a silent shot), a repeated picture is let through. In a told film a repeated
+    // line is kept, unless it says the same thing as the earlier one and no two shots in a row would then be silent.
     if (key.startsWith('line')) {
-      draft.shots[Number(m[1]) - 1]!.line = '';
-      dropped.push(Number(m[1]));
+      const i = Number(m[1]) - 1;
+      const lines = draft.shots.map((x) => x.line);
+      const dropIt = !narrated || (nearlySameLine(draft.shots[Number(m[3]) - 1]!.line, lines[i]!) && !silentRunAfter(lines, i));
+      if (dropIt) {
+        draft.shots[i]!.line = '';
+        dropped.push(Number(m[1]));
+      }
     }
     problems = problems.filter((x) => x !== p);
   }

@@ -9,10 +9,13 @@ import type { Move, ShotTitle } from '../types';
 import { pictureWords } from './pictures';
 import { claimGiven, claimsIn } from './claims';
 import { repeatsIn } from './repeats';
+import { isFiction, isNarrated } from './narration';
 import { localiseSpelling, spellingFor, wrongSpellings } from './wording';
 
 /** The kinds of film that make claims about a real business. A story may invent what it likes. */
 const CLAIM_KINDS: ReadonlyArray<Kind> = ['advert', 'event', 'product'];
+/** The facts a story may invent: its people's figures, its dates and times, and what its characters say. Real names, contacts, claims and sources are still checked. */
+const INVENTED_IN_STORY: ReadonlySet<string> = new Set(['figure', 'date', 'time', 'quote']);
 
 export interface DraftShot {
   name: string;
@@ -42,6 +45,13 @@ export interface CheckResult {
   /** Things the person must say before the film can be complete. Asked once, in the reply. */
   gaps: string[];
 }
+export interface CheckOpts {
+  given: string;
+  rate: number;
+  slots: SlotInfo[];
+  /** The film is told by a voice: a repeated line says what to write instead, and no two shots in a row are silent. */
+  narrated?: boolean;
+}
 
 const DATE = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b|\b\d{1,2}(st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b|\b\d{1,2}[/.]\d{1,2}([/.]\d{2,4})?\b|\b(mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)[a-z]*\b|\btoday\b|\btomorrow\b|\bsaturday\b|\bsunday\b/i;
 const TIME = /\b\d{1,2}(:\d{2})?\s?(am|pm)\b|\b\d{1,2}:\d{2}\b|\b(noon|midnight|morning|evening)\b/i;
@@ -52,11 +62,13 @@ export function wordsFits(line: string, seconds: number, rate: number): { words:
   return { words, most: Math.floor((seconds * rate) / 60), seconds: Math.round((words / rate) * 600) / 10 };
 }
 
-export function checkFilm(draft: Draft, opts: { given: string; rate: number; slots: SlotInfo[] }): CheckResult {
+export function checkFilm(draft: Draft, opts: CheckOpts): CheckResult {
   const problems: string[] = [];
   const gaps: string[] = [];
   const given = givenSet(opts.given);
   const shotNo = (i: number) => i + 1;
+  const narrated = opts.narrated ?? isNarrated(opts.given, draft.kind);
+  const fiction = isFiction(draft.kind);
 
   draft.shots.forEach((shot, i) => {
     const n = shotNo(i);
@@ -72,6 +84,7 @@ export function checkFilm(draft: Draft, opts: { given: string; rate: number; slo
     ];
     for (const { text, name } of texts) {
       for (const fact of factsIn(text)) {
+        if (fiction && INVENTED_IN_STORY.has(fact.kind)) continue;
         if (!isGiven(fact, given)) problems.push(`Shot ${n}: "${fact.shown}" in ${name} is not in the person's words. Take it out, or ask for it.`);
       }
     }
@@ -105,7 +118,19 @@ export function checkFilm(draft: Draft, opts: { given: string; rate: number; slo
   });
   // A line or a picture that says what an earlier shot already said is refused, whatever its exact words (repeats.ts).
   for (const { shot, of } of repeatsIn(draft.shots.map((s) => ({ text: s.line, kind: 'line' as const })))) {
-    problems.push(`Shot ${shot} says what shot ${of} already says: "${draft.shots[of - 1]!.line}". Write shot ${shot} again with something new, or leave its line empty.`);
+    if (!narrated) {
+      problems.push(`Shot ${shot} says what shot ${of} already says: "${draft.shots[of - 1]!.line}". Write shot ${shot} again with something new, or leave its line empty.`);
+      continue;
+    }
+    const help = opts.slots[shot - 1]?.help;
+    const aim = help ? ` Shot ${shot} is for this: ${help}` : '';
+    problems.push(`Shot ${shot} says what shot ${of} already says. Shot ${of} says: "${draft.shots[of - 1]!.line}". Shot ${shot} says: "${draft.shots[shot - 1]!.line}".${aim} Write shot ${shot} a new line in its own words that moves the story on.`);
+  }
+  if (narrated) {
+    // A told film may go silent for one shot at a time, never for two in a row (narration.ts).
+    draft.shots.forEach((shot, i) => {
+      if (i > 0 && !shot.line.trim() && !draft.shots[i - 1]!.line.trim()) problems.push(`Shots ${shotNo(i - 1)} and ${shotNo(i)} have no line. This film is told by a storyteller: give one of them a line, so no two shots in a row are silent.`);
+    });
   }
   for (const { shot, of } of repeatsIn(draft.shots.map((s) => ({ text: s.picture, kind: 'picture' as const })))) {
     if (words(draft.shots[shot - 1]!.picture) !== words(draft.shots[of - 1]!.picture)) problems.push(`Shot ${shot} shows what shot ${of} already shows: "${draft.shots[of - 1]!.picture}". Give shot ${shot} a different picture.`);
