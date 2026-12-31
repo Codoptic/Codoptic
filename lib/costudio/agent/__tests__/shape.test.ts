@@ -32,11 +32,11 @@ describe('planShape', () => {
     expect(s.shots.reduce((sum, x) => sum + x.seconds, 0)).toBeCloseTo(30, 0);
   });
 
-  it('never repeats a camera move straight after itself, and gives only the hook and the call a title', () => {
+  it('never repeats a camera move straight after itself, and gives a title only to the first and the last shot', () => {
     const s = planShape({ request: 'a 60 second story about the bakery' });
     for (let i = 1; i < s.shots.length; i++) expect(s.shots[i]!.move).not.toBe(s.shots[i - 1]!.move);
     const titled = s.shots.filter((x) => x.titleAllowed).map((x) => x.role);
-    expect(titled).toEqual(['hook', 'call']);
+    expect(titled).toEqual(['opening', 'ending']);
   });
 
   it('gives each shot words for what it is for, so the model knows its job', () => {
