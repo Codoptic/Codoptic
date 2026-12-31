@@ -1,6 +1,6 @@
 'use client';
 
-import { GripVertical, MoreHorizontal, RefreshCw, Copy, Trash2, Camera, Clock } from 'lucide-react';
+import { Film, GripVertical, MoreHorizontal, RefreshCw, Copy, Trash2, Camera, Clock } from 'lucide-react';
 import { useState, type DragEvent, type KeyboardEvent } from 'react';
 import type { Job, Shot } from '@/lib/costudio/types';
 import { firstWords, pictureState } from '../model/shotState';
@@ -101,7 +101,10 @@ export function ShotCard(props: ShotCardProps) {
         />
       </div>
 
-      <p className={`text-xs ${picture.state === 'failed' ? 'text-red-300' : picture.state === 'older' ? 'text-accent-warm' : 'text-ink-500'}`}>{picture.says}</p>
+      <p className={`flex items-center gap-1 text-xs ${picture.state === 'failed' ? 'text-red-300' : picture.state === 'older' ? 'text-accent-warm' : 'text-ink-500'}`}>
+        {shot.clip && picture.says === 'Clip in film' ? <Film size={12} strokeWidth={1.8} aria-hidden data-clip-mark /> : null}
+        {picture.says}
+      </p>
       {clipJob ? (
         <div className="grid gap-1">
           <p role="status" className="text-xs text-ink-300">{clipJob.says}</p>

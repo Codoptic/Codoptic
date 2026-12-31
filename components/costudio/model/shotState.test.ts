@@ -53,3 +53,11 @@ describe('a clip job is not a picture job', () => {
     expect(pictureState(shot, [clipJob('failed')])).toEqual({ state: 'empty', says: 'No picture yet' });
   });
 });
+
+describe('a clip in the film is what the picture says', () => {
+  it('says the clip is in the film, not that the still is ready', () => {
+    const clip = { id: 'c1', kind: 'clip', asset: 'v', mime: 'video/mp4', width: 1, height: 1, by: 'local:x', prompt: 'rain', costCents: 0, at: 2 } as Take;
+    const s = { id: 's1', picture: 'rain', takes: [take('t1', 'rain'), clip], still: 't1', clip: 'c1' } as unknown as Shot;
+    expect(pictureState(s, [])).toEqual({ state: 'ready', says: 'Clip in film' });
+  });
+});

@@ -55,3 +55,12 @@ it('says the clip failed, with its reason, when the last clip of the shot failed
   expect(box.querySelector('[aria-label="Clip progress for shot 1"]')).toBeNull();
   root.unmount();
 });
+
+it('says the clip is in the film, with the film mark, when a clip is in use', async () => {
+  const clipTake = { id: 'c1', kind: 'clip' as const, asset: 'v', mime: 'video/mp4', width: 1, height: 1, by: 'local:x', prompt: 'rain', costCents: 0, at: 2 };
+  const { root } = await card([], vi.fn(), shot({ takes: [take('t1'), clipTake], clip: 'c1' }));
+  expect(box.textContent).toContain('Clip in film');
+  expect(box.textContent).not.toContain('Picture ready');
+  expect(box.querySelector('[data-clip-mark]')).not.toBeNull();
+  root.unmount();
+});

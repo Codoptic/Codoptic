@@ -16,6 +16,8 @@ export function pictureState(shot: Shot, jobs: Job[]): { state: PictureState; sa
   const job = jobs.find((j) => j.kind !== 'clip' && j.shot === shot.id && (j.state === 'running' || j.state === 'waiting' || j.state === 'failed'));
   if (job && (job.state === 'running' || job.state === 'waiting')) return { state: 'making', says: job.says };
   if (job && job.state === 'failed') return { state: 'failed', says: job.says };
+  // A clip in the film is the picture the person sees, so the still's words do not matter for the card.
+  if (shot.clip && shot.takes.some((t) => t.id === shot.clip && t.kind === 'clip')) return { state: 'ready', says: 'Clip in film' };
   const still = chosenStill(shot);
   if (!still) return { state: 'empty', says: 'No picture yet' };
   if (still.prompt !== shot.picture) return { state: 'older', says: 'Words changed since this picture was made' };
