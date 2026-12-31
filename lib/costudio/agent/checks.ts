@@ -6,6 +6,13 @@
 import { factsIn, givenSet, isGiven } from '@/lib/codesign/agent/invented';
 import type { Kind } from './shape';
 import type { Move, ShotTitle } from '../types';
+import { pictureWords } from './pictures';
+import { claimGiven, claimsIn } from './claims';
+import { repeatsIn } from './repeats';
+import { localiseSpelling, spellingFor, wrongSpellings } from './wording';
+
+/** The kinds of film that make claims about a real business. A story may invent what it likes. */
+const CLAIM_KINDS: ReadonlyArray<Kind> = ['advert', 'event', 'product'];
 
 export interface DraftShot {
   name: string;
@@ -68,6 +75,16 @@ export function checkFilm(draft: Draft, opts: { given: string; rate: number; slo
         if (!isGiven(fact, given)) problems.push(`Shot ${n}: "${fact.shown}" in ${name} is not in the person's words. Take it out, or ask for it.`);
       }
     }
+    const variant = spellingFor(opts.given);
+    for (const { text, name } of [...texts, { text: shot.picture, name: 'the picture' }]) {
+      for (const word of wrongSpellings(text, variant)) problems.push(`Shot ${n}: "${word}" in ${name} does not match the person's spelling. Use "${localiseSpelling(word, variant)}".`);
+      if (CLAIM_KINDS.includes(draft.kind)) {
+        for (const label of claimsIn(text)) if (!claimGiven(label, opts.given)) problems.push(`Shot ${n}: "${label}" in ${name} is a claim the person did not give. Take it out, or ask for it.`);
+      }
+    }
+    const pw = pictureWords(shot.picture);
+    if (pw.refused) problems.push(`Shot ${n}: the picture asks for ${pw.refused}, which the picture maker cannot draw. Describe what is seen, with no words, numbers or screens.`);
+    else if (pw.changed) problems.push(`Shot ${n}: the picture asks for writing or a sign. Take the words out: "${pw.text}".`);
     const slot = opts.slots[i];
     if (shot.title && slot && !slot.titleAllowed) problems.push(`Shot ${n} has a title. Titles go only on the first and the last shot.`);
   });
@@ -86,6 +103,13 @@ export function checkFilm(draft: Draft, opts: { given: string; rate: number; slo
     if (first !== undefined) problems.push(`Shots ${shotNo(first)} and ${shotNo(i)} have the same picture words. Give each shot its own picture.`);
     else seenPictures.set(key, i);
   });
+  // A line or a picture that says what an earlier shot already said is refused, whatever its exact words (repeats.ts).
+  for (const { shot, of } of repeatsIn(draft.shots.map((s) => ({ text: s.line, kind: 'line' as const })))) {
+    problems.push(`Shot ${shot} says what shot ${of} already says: "${draft.shots[of - 1]!.line}". Write shot ${shot} again with something new, or leave its line empty.`);
+  }
+  for (const { shot, of } of repeatsIn(draft.shots.map((s) => ({ text: s.picture, kind: 'picture' as const })))) {
+    if (words(draft.shots[shot - 1]!.picture) !== words(draft.shots[of - 1]!.picture)) problems.push(`Shot ${shot} shows what shot ${of} already shows: "${draft.shots[of - 1]!.picture}". Give shot ${shot} a different picture.`);
+  }
   const moves = new Set(draft.shots.map((s) => s.move));
   if (draft.shots.length >= 4 && moves.size < 3) problems.push('Use at least three different camera moves across the film.');
 

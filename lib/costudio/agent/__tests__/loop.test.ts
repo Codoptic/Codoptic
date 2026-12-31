@@ -56,7 +56,7 @@ function memoryPort(): FilmPort & { film: Project | null } {
 
 const REQUEST = 'A 30 second advert for Crumb. We open at dawn.';
 const goodShots = () =>
-  planShape({ request: REQUEST }).shots.map((s) => ({ name: `Shot ${s.index}`, picture: `the bakery, part ${s.index}, ${s.role}`, line: s.role === 'hook' ? 'We open at dawn.' : '' }));
+  planShape({ request: REQUEST }).shots.map((s) => ({ name: `Shot ${s.index}`, picture: `${['the bakery at dawn', 'a tray of rolls cooling', 'a baker at the oven', 'the shop door at dusk', 'flour on a bench', 'a window of pies'][s.index - 1] ?? 'the street'}`, line: s.role === 'hook' ? 'We open at dawn.' : '' }));
 
 describe('runFilmTurn', () => {
   it('plans the film on the first message: one plan call, then the reply', async () => {

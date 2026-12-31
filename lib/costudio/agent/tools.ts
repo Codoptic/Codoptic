@@ -5,7 +5,16 @@
 import type { ToolSpec } from '@/lib/agent/providers/types';
 import { apply } from '../ops';
 import type { ChangeOutcome } from '../store';
-import { LIMITS, type Format, type Op, type Project, type Reference } from '../types';
+import { LIMITS, type Format, type Op, type Project } from '../types';
+import { completeCast, type CastKind, type CastRef } from './cast';
+import { pictureWords } from './pictures';
+import { planReply } from './reply';
+import { addTitleCards } from './titles';
+import { localiseSpelling, plainName, spellingFor, type Spelling } from './wording';
+
+/** How many times each repeated slot was asked again, per port (one turn). A repeat is dropped after the second ask. */
+const repeatAsks = new WeakMap<object, Map<string, number>>();
+const REPEAT = /^Shot (\d+) (says what|shows what) shot \d+ already/;
 import { checkFilm, type Draft, type DraftShot, type SlotInfo } from './checks';
 import type { Shape } from './shape';
 
@@ -18,6 +27,8 @@ export interface FilmPort {
   makeStills(shots: string[] | undefined): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }>;
   /** The person's own words so far: the request and anything they said after it. */
   given(): string;
+  /** Whether a picture maker is set up. Optional: a route that does not say leaves the reply silent about pictures. */
+  pictureMaker?(): boolean;
 }
 
 export interface FilmContext {
@@ -86,19 +97,23 @@ async function readFilm(port: FilmPort): Promise<ToolOut> {
   return p ? { text: summary(p) } : bad('There is no film yet. Plan it with plan_film.');
 }
 
-function draftFrom(input: Record<string, unknown>, shape: Shape, shots: Array<Record<string, unknown>>): Draft {
+/** The film's words as the checks read them: pictures without words, names a person can read, and the person's spelling. */
+function draftFrom(input: Record<string, unknown>, shape: Shape, shots: Array<Record<string, unknown>>, variant: Spelling): Draft {
+  const spell = (text: string) => localiseSpelling(text, variant);
   const draftShots: DraftShot[] = shots.map((raw, i) => {
     const slot = shape.shots[i]!;
+    const picture = spell(pictureWords(str(raw.picture)).text);
+    const title = slot.titleAllowed && str(raw.title, LIMITS.words.title) ? spell(str(raw.title, LIMITS.words.title)) : '';
     return {
-      name: str(raw.name, LIMITS.words.name),
-      picture: str(raw.picture),
-      line: str(raw.line, LIMITS.words.line),
-      title: slot.titleAllowed && str(raw.title, LIMITS.words.title) ? { text: str(raw.title, LIMITS.words.title), place: 'centre' as const } : null,
+      name: plainName(spell(str(raw.name, LIMITS.words.name)), picture, slot.index),
+      picture,
+      line: spell(str(raw.line, LIMITS.words.line)),
+      title: title ? { text: title, place: 'centre' as const } : null,
       seconds: slot.seconds,
       move: slot.move,
     };
   });
-  return { kind: shape.kind, purpose: str(input.purpose), audience: str(input.audience), title: str(input.title, LIMITS.words.name), shots: draftShots };
+  return { kind: shape.kind, purpose: spell(str(input.purpose)), audience: spell(str(input.audience)), title: spell(str(input.title, LIMITS.words.name)), shots: draftShots };
 }
 
 async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: FilmContext): Promise<ToolOut> {
@@ -110,26 +125,54 @@ async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: Fil
     const lines = slots.map((s) => `${s.index} (${s.role}): ${s.help}`).join('\n');
     return bad(`Write ${slots.length} shots, one per slot, not ${shots.length}. The slots are:\n${lines}`);
   }
-  const draft = draftFrom(input, ctx.shape, shots);
+  const draft = draftFrom(input, ctx.shape, shots, spellingFor(port.given()));
+  addTitleCards(draft, port.given());
   const slotInfo: SlotInfo[] = ctx.shape.shots.map((s) => ({ index: s.index, role: s.role, seconds: s.seconds, titleAllowed: s.titleAllowed, help: s.help }));
   const given = port.given();
   const checked = checkFilm(draft, { given, rate: ctx.rate, slots: slotInfo });
-  if (!checked.ok) return bad(`Fix these, then send plan_film again:\n- ${checked.problems.join('\n- ')}`);
+  let problems = checked.problems;
+  const dropped: number[] = [];
+  const counts = repeatAsks.get(port) ?? new Map<string, number>();
+  repeatAsks.set(port, counts);
+  for (const p of checked.problems) {
+    const m = REPEAT.exec(p);
+    if (!m) continue;
+    const key = `${p.includes('says what') ? 'line' : 'picture'}:${m[1]}`;
+    const count = counts.get(key) ?? 0;
+    if (count < 2) {
+      counts.set(key, count + 1);
+      continue;
+    }
+    // Asked twice already: a repeated line is dropped (a silent shot), a repeated picture is let through.
+    if (key.startsWith('line')) {
+      draft.shots[Number(m[1]) - 1]!.line = '';
+      dropped.push(Number(m[1]));
+    }
+    problems = problems.filter((x) => x !== p);
+  }
+  if (problems.length) return bad(`Fix these, then send plan_film again:\n- ${problems.join('\n- ')}`);
 
   const refs = (Array.isArray(input.references) ? input.references : []) as Array<Record<string, unknown>>;
+  const modelRefs: CastRef[] = refs
+    .map((r) => {
+      const name = str(r.name, LIMITS.words.name);
+      return { id: str(r.id, 40) || name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name, kind: kindOf(str(r.kind, 20)), look: str(r.look) };
+    })
+    .filter((r) => r.name);
+  // Code fills in the cast the model left out, and names the shots that show each one.
+  const cast = completeCast(
+    shots.map((raw, i) => ({ picture: draft.shots[i]!.picture, line: draft.shots[i]!.line, references: Array.isArray(raw.references) ? raw.references.map((x) => String(x)) : [] })),
+    modelRefs,
+  );
   const project = await port.create({ idea: ctx.request ?? given, title: draft.title || 'Untitled film', purpose: draft.purpose, audience: draft.audience, formats: ['16:9'] });
   const ops: Op[] = [{ op: 'set', fields: { title: draft.title || project.title, purpose: draft.purpose, audience: draft.audience, look: str(input.look) } }];
-  for (const r of refs) {
-    const kind = str(r.kind, 20).toLowerCase();
-    ops.push({ op: 'set_reference', reference: { id: str(r.id, 40), name: str(r.name, LIMITS.words.name), kind: (['person', 'product', 'place', 'style'].includes(kind) ? kind : 'person') as Reference['kind'], look: str(r.look), asset: null } });
-  }
+  for (const r of cast.references) ops.push({ op: 'set_reference', reference: { id: r.id, name: r.name, kind: r.kind, look: r.look, asset: null } });
   shots.forEach((raw, i) => {
     const slot = slots[i]!;
-    const shotRefs = Array.isArray(raw.references) ? (raw.references as unknown[]).map((x) => String(x)) : [];
     const d = draft.shots[i]!;
     ops.push({
       op: 'add_shot',
-      shot: { name: d.name || `Shot ${slot.index}`, picture: d.picture, line: d.line, title: d.title, seconds: slot.seconds, move: ctx.shape!.shots[i]!.move, cut: ctx.shape!.shots[i]!.cut, references: shotRefs, scene: 'main' },
+      shot: { name: d.name || `Shot ${slot.index}`, picture: d.picture, line: d.line, title: d.title, seconds: slot.seconds, move: ctx.shape!.shots[i]!.move, cut: ctx.shape!.shots[i]!.cut, references: cast.shotRefs[i] ?? [], scene: 'main' },
     });
   });
   const made = await port.change(ops);
@@ -138,8 +181,13 @@ async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: Fil
     return bad(made.error);
   }
   const total = draft.shots.reduce((sum, s) => sum + s.seconds, 0);
-  const asks = checked.gaps.length ? ` Ask the person, once: ${checked.gaps.join(' ')}` : '';
-  return { text: `Made "${draft.title || project.title}": ${draft.shots.length} shots, about ${total} seconds.${asks}` };
+  const asks = [...checked.gaps, ...cast.asks];
+  return { text: planReply({ title: draft.title || project.title, kind: draft.kind, shots: draft.shots.length, seconds: total, dropped, asks, pictureMaker: port.pictureMaker?.() }) };
+}
+
+function kindOf(k: string): CastKind {
+  const kind = k.toLowerCase();
+  return (['person', 'product', 'place', 'style'].includes(kind) ? kind : 'person') as CastKind;
 }
 
 /** The film as the checks read it: its words, lengths and moves, with a title allowed on the first and last shot only. */
