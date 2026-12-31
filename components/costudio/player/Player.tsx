@@ -166,7 +166,7 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
       videos.current[front.current]?.pause?.();
       if (incoming) {
         incoming.style.backgroundImage = !clipTake && url ? `url("${assetUrl(p0.id, url)}")` : 'none';
-        showClip(videos.current[next], clipTake ? assetUrl(p0.id, clipTake.asset) : null);
+        showClip(videos.current[next] ?? null, clipTake ? assetUrl(p0.id, clipTake.asset) : null);
         const focus = focusOf(p0, shot);
         incoming.style.backgroundPosition = `${focus.x * 100}% ${focus.y * 100}%`;
         incoming.style.opacity = p.overlap > 0 ? '0' : '1';
