@@ -5,6 +5,7 @@ import { redactSecretText } from '@/lib/security/secrets';
 import { normalizeContextPath, safeReadTextFile } from './repoMap';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 import { approvedLessonLines, readMemoryUse, recordMemoryUse } from './learning/learningStore';
+import { memoryNotes } from './memoryNotes';
 
 export const PROJECT_MEMORY_DIR = 'memories';
 /** The most text all project memories may hold together. Shown to the run and to the person; over it, memories are merged or trimmed by hand. */
@@ -34,6 +35,8 @@ export interface MemoryEntry {
   modifiedAt?: number;
   /** Set by collectRelevant and inventory: not used for STALE_AFTER_MS. */
   stale?: boolean;
+  /** Short notes about what this memory says, when code can tell (memoryNotes.ts). The text itself is never changed. */
+  notes?: string[];
 }
 
 export interface MemoryInventoryItem {
@@ -58,8 +61,10 @@ export interface MemoryContext {
   recommendedFiles: string[];
   /** Lessons a person approved after earlier runs of this project (learning/learningStore.ts), bounded. Notes, not instructions. */
   lessons?: string[];
-  /** Size of all project memories against the budget, so the run and the person can see how full it is. */
+  /** Size of the memories sent to the run against the budget, so the run and the person can see how full it is. */
   budget: { usedChars: number; budgetChars: number };
+  /** Memories that matched but were not sent because of the limit, by path, so the run knows they exist. */
+  omitted?: string[];
 }
 
 export class ProjectFileMemoryBackend implements MemoryBackend {
@@ -123,25 +128,29 @@ export class MemoryManager {
     const usage = await readMemoryUse(root);
     const now = this.clock();
     const entries: MemoryEntry[] = [];
-    let usedChars = 0;
     for (const file of files) {
       const entry = await this.backend.read(root, file);
       if (!entry) continue;
-      usedChars += entry.chars;
       const scored = withAge(scoreMemory(entry, terms), usage, now);
       if (scored.score > 0 || isRecommendedMemory(file)) entries.push(scored);
     }
     // Ranked by relevance to the request. Fusing this with an alphabetical list (the old "route", chosen by matching
     // words such as "always" or "decision" in the request) gave file names the same weight as relevance.
-    const picked = entries.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path)).slice(0, Math.max(0, limit));
+    const ranked = entries.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
+    const picked = ranked.slice(0, Math.max(0, limit));
+    const notes = await memoryNotes(root, picked.map((entry) => ({ path: entry.path, content: entry.content, modifiedAt: entry.modifiedAt })));
+    const sent = picked.map((entry) => ({ ...entry, ...(notes.has(entry.path) ? { notes: notes.get(entry.path) } : {}) }));
     // A memory given to a run counts as used, so the 30 days run from the last time it was of use.
     if (picked.length) await recordMemoryUse(root, picked.map((entry) => entry.path), now);
+    const omitted = ranked.slice(picked.length).map((entry) => entry.path);
     return {
-      entries: picked,
+      entries: sent,
       recommendedFiles: RECOMMENDED_MEMORY_FILES.map((file) => `${PROJECT_MEMORY_DIR}/${file}`),
       // Lessons are always offered: they are few, bounded and approved. Those that share a word with the request come first.
       lessons: await approvedLessonLines(root, prompt),
-      budget: { usedChars, budgetChars: MEMORY_BUDGET_CHARS },
+      // Only what is sent counts: the budget line says how full the run's memory is, not how many files exist.
+      budget: { usedChars: sent.reduce((sum, entry) => sum + entry.content.length, 0), budgetChars: MEMORY_BUDGET_CHARS },
+      ...(omitted.length ? { omitted } : {}),
     };
   }
 
@@ -224,6 +233,7 @@ export function normalizeMemoryPath(memoryPath: string): string {
 export function formatMemoryContext(context: MemoryContext): string {
   const lessons = formatLessons(context.lessons ?? []);
   const budget = formatBudget(context.budget);
+  const left = context.omitted?.length ? [`Left out of this run to keep within the limit (not shown): ${context.omitted.join(', ')}. Ask for one by name if it matters.`] : [];
   if (!context.entries.length) {
     return [
       'Project memories: none found.',
@@ -238,11 +248,13 @@ export function formatMemoryContext(context: MemoryContext): string {
       `--- MEMORY ${entry.path} (${entry.title})${entry.stale ? ` ${OLD_MARK}` : ''} ---`,
       entry.content,
       entry.truncated ? '[TRUNCATED]' : '',
+      ...(entry.notes ?? []).map((note) => `Note: ${note}`),
     ].filter(Boolean).join('\n'),
   );
   return [
     'Relevant project memories loaded from /memories (durable user/project knowledge, not cache):',
     budget,
+    ...left,
     ...rendered,
     '',
     'Use memory as preference/context evidence. If this run discovers durable knowledge worth saving, call propose_memory_update rather than writing memory files directly.',
