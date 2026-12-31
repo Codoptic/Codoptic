@@ -29,7 +29,7 @@ describe('a public page', () => {
   it('sees typed fields in what the page holds, and an account or sign-in control', () => {
     expect(hasTypedFields([{ type: 'text' }], [])).toBe(true);
     expect(hasTypedFields([{ type: 'checkbox' }, { type: 'submit' }], [])).toBe(false);
-    expect(hasTypedFields([], [{ role: 'searchbox', name: 'Search' }])).toBe(true);
+    expect(hasTypedFields([], [{ role: 'searchbox' }])).toBe(true);
     expect(hasAccountControl([{ name: 'Sign in' }])).toBe(true);
     expect(hasAccountControl([{ name: 'Log out' }])).toBe(true);
     expect(hasAccountControl([{ name: 'Open', href: 'https://shop.example/account/orders' }])).toBe(true);

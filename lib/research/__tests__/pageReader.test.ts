@@ -87,7 +87,7 @@ describe('plain page reader', () => {
 
 describe('PDF, Word and text files', () => {
   const PDF_URL = 'https://a.test/report.pdf';
-  const reply = (body: Buffer | string, type: string) => () => new Response(body, { headers: { 'content-type': type } });
+  const reply = (body: Buffer | string, type: string) => () => new Response(typeof body === 'string' ? body : new Uint8Array(body), { headers: { 'content-type': type } });
 
   it('reads a PDF page by page, with page marks and the title from the document', async () => {
     const { read } = site({ ...NO_ROBOTS, [PDF_URL]: reply(makePdf(['Latency fell 40 percent in March.', 'Second page words here.'], { title: 'Quarterly report' }), 'application/pdf') });
