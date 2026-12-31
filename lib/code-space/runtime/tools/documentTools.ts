@@ -8,7 +8,8 @@ import { noteOpenFigures } from '@/lib/documents/figureGate';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { ToolCall } from '@/lib/agent/providers';
+import { chatTurnWithToolsStream, type ProviderSession, type ToolCall } from '@/lib/agent/providers';
+import type { TurnStream } from '@/lib/codesign/agent/loop';
 import { readAction, editAction } from '@/lib/documents/fileActions';
 import { drawAllPages, runMakeDocument, type Drafts } from '@/lib/documents/tool';
 import type { CodeAgentContext, ToolExecutionResult } from './context';
@@ -28,9 +29,16 @@ export async function runReadDocument(call: ToolCall, ctx: CodeAgentContext): Pr
   return { content: out.text, isError: out.failed === true, recoverable: true };
 }
 
-export async function runMakeDocumentCode(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+/** The run's own model for the claim check: the session the run talks with, on the run's stop signal. None when the run has no session. */
+export function runsOwnModel(session: ProviderSession | undefined): TurnStream | undefined {
+  if (!session) return undefined;
+  return (messages, tools, signal) => chatTurnWithToolsStream(session, messages, tools, { signal, usage: { kind: 'check', agent: 'codoptic' } });
+}
+
+export async function runMakeDocumentCode(call: ToolCall, ctx: CodeAgentContext, ask: TurnStream | undefined = runsOwnModel(ctx.modelSession)): Promise<ToolExecutionResult> {
   if (call.input.action === 'read') return { content: 'Use read_document to read a file.', isError: true, recoverable: true };
-  const made = call.input.action === 'edit' ? undefined : await runMakeDocument(call.input, ctx.root, drawAllPages, draftsOf(ctx), ctx.given ? { given: ctx.given } : {});
+  const options = { ...(ctx.given ? { given: ctx.given } : {}), ...(ask ? { ask } : {}), signal: ctx.signal };
+  const made = call.input.action === 'edit' ? undefined : await runMakeDocument(call.input, ctx.root, drawAllPages, draftsOf(ctx), options);
   const out = made ?? (await editAction(call.input, ctx.root));
   if (out.failed) return { content: out.text, isError: true, recoverable: true };
   if (made?.unsourced) noteOpenFigures((ctx.unsourced ??= new Map()), made.unsourced);
