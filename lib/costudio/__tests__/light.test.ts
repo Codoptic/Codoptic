@@ -30,7 +30,7 @@ describe('filmTimeFrom and lightLine', () => {
     const film = filmTimeFrom("Make a 30 second film about a keeper's cat who waits each night for the supply boat.");
     expect(film.time).toBe('night');
     expect(lightLine('the cat on the windowsill, tail flicking', film)).toMatch(/^It is night, the sky dark/);
-    expect(lightLine('the cat asleep on the warm stone floor of the lantern room', film)).toMatch(/^It is night, and the room is lit by warm lamplight/);
+    expect(lightLine('the cat asleep on the warm stone floor of the lantern room', film)).toMatch(/^It is night outside, dark in the room, the only light warm lamplight/);
   });
 
   it("lets a shot's own time win over the film's", () => {

@@ -30,7 +30,7 @@ const SEASONS: Array<[Season, RegExp]> = [
 const INDOORS = /\b(room|kitchen|inside|indoors?|stove|hearth|fireplace|cabin|hall|parlou?r|bedroom|counter|lamp|lamplight)\b/i;
 
 const SENTENCE: Record<TimeOfDay, { outdoors: string; indoors: string }> = {
-  night: { outdoors: 'It is night, the sky dark and the scene lit only by the moon and a few lamps', indoors: 'It is night, and the room is lit by warm lamplight' },
+  night: { outdoors: 'It is night, the sky dark and the scene lit only by the moon and a few lamps', indoors: 'It is night outside, dark in the room, the only light warm lamplight and the glow of the stove' },
   dawn: { outdoors: 'It is dawn, the light pale and low', indoors: 'It is dawn, the room filling with pale grey light' },
   dusk: { outdoors: 'It is dusk, the light low and warm', indoors: 'It is dusk, the room lit by a warm glow' },
   morning: { outdoors: 'It is morning, the light soft and clear', indoors: 'It is morning, the room lit by soft daylight from a window' },

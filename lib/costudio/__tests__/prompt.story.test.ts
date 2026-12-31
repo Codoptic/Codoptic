@@ -59,7 +59,7 @@ describe('pictureRequest on the real film (shots as the planner wrote them)', ()
   });
 
   it('gives the lamplight of a room to the shots indoors and the night sky to the window', () => {
-    expect(promptOf(1)).toContain('the room is lit by warm lamplight');
+    expect(promptOf(1)).toContain('dark in the room, the only light warm lamplight');
     expect(promptOf(3)).toContain('the sky dark');
   });
 
