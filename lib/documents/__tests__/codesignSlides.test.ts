@@ -1,4 +1,4 @@
-import { avoidRepeat, keepFontsDrawable } from '../codesignSlides';
+import { avoidRepeat, keepFontsDrawable, slidePlans } from '../codesignSlides';
 import { describe, expect, it } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import unzipper from 'unzipper';
@@ -189,6 +189,17 @@ describe('neighbouring slides differ', () => {
     const plans = [{ layout: 'slide-section', content: {} }, { layout: 'slide-colour-edge', content: {} }];
     expect(avoidRepeat(plans, 'slide-section').map((p) => p.layout)).toEqual(['slide-colour-edge', 'slide-section']);
     expect(avoidRepeat(plans, undefined).map((p) => p.layout)).toEqual(['slide-section', 'slide-colour-edge']);
+  });
+
+  it('keeps a table on its slide when the words beside it are long, also right after another table', () => {
+    // A real deck lost its cost table to the paragraph beside it (31 Dec 2026).
+    const page = { title: 'Costs', blocks: [
+      { type: 'table' as const, header: ['Item', 'Cost'], rows: [['Raised beds', '$7,200'], ['Irrigation', '$3,400']] },
+      { type: 'text' as const, text: 'Total estimated cost: $10,600. Raised beds include materials, soil and construction, and irrigation covers the drip system, the timer and the tank.' },
+    ] };
+    const plans = slidePlans(page, 2, 'Garden');
+    expect(plans[0]).toMatchObject({ layout: 'slide-table', content: { source: 'Total estimated cost: $10,600.' } });
+    expect(avoidRepeat(plans, 'slide-table')[0]!.layout).toBe('slide-table');
   });
 });
 

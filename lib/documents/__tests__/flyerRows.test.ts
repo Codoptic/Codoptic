@@ -30,6 +30,15 @@ describe('a flyer table of date, time and place rows', () => {
     expect(texts).toEqual(expect.arrayContaining(['Saturday 14 February 2027', '9:00 AM', 'Ellery Street Community Garden']));
   });
 
+  it('sets figures labelled Date, Time and Location as lines too, and leaves any other figure', () => {
+    const stat = (label: string, value: string): Block => ({ type: 'stat', label, value });
+    const blocks = blocksOf(flyer([stat('Date', 'Saturday 14 February 2027'), stat('Starts', '9:00 AM'), stat('Ends', '12 noon'), stat('Location', 'Ellery Street Community Garden'), stat('Plots free', '12')]));
+    expect(blocks).toEqual([
+      ...['Saturday 14 February 2027', '9:00 AM to 12 noon', 'Ellery Street Community Garden'].map((text) => ({ type: 'text', text })),
+      stat('Plots free', '12'),
+    ]);
+  });
+
   it('keeps the table with its other rows when one row is something else', () => {
     const blocks = blocksOf(flyer([{ type: 'table', header: ['Detail', 'Info'], rows: [['Date', 'Saturday 14 February 2027'], ['Parking', 'Behind the shed']] }]));
     const table = blocks.find((b): b is Extract<Block, { type: 'table' }> => b.type === 'table');

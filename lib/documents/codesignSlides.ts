@@ -176,6 +176,19 @@ export function chartSentence(chart: Extract<Block, { type: 'chart' }>, unit?: s
 }
 
 /** Candidate layouts for one slide, most wanted first. The first one that fills with the page's words is used. */
+/** Most characters the line under a table takes. */
+const UNDER_TABLE_MAX = 60;
+/**
+ * The line under a table: the page's last words, or, when they are too long for it, the first sentence that fits. The rest goes to
+ * the speaker notes and is named in the reply. Words too long for the line must never cost the slide its table: a cost table was
+ * dropped for the paragraph beside it (31 Dec 2026).
+ */
+function underTable(words: string[]): string {
+  const last = words.at(-1) ?? '';
+  if (last.length <= UNDER_TABLE_MAX) return last;
+  return words.flatMap((w) => w.split(/(?<=[.!?])\s+|\n+/)).map((s) => s.trim()).find((s) => s && s.length <= UNDER_TABLE_MAX) ?? '';
+}
+
 export function slidePlans(page: Page, index: number, deckTitle: string, picture?: string, currency?: string): Plan[] {
   const blocks = page.blocks;
   const fullTitle = page.title || deckTitle;
@@ -206,7 +219,7 @@ export function slidePlans(page: Page, index: number, deckTitle: string, picture
   const quoted = quote?.by ? { text: quote.text, by: quote.by } : textQuote ? { text: textQuote.quote, by: textQuote.by } : undefined;
   const plans: Plan[] = [];
   if (index === 0) plans.push({ layout: 'slide-cover-centre', content: { title: page.title || deckTitle, subtitle: words[0] ?? '', meta: words[1] ?? '' } });
-  if (table) plans.push({ layout: 'slide-table', content: { title, table: { columns: table.header, rows: table.rows.map((r) => r.map(String)) }, source: words.at(-1) ?? '' } });
+  if (table) plans.push({ layout: 'slide-table', content: { title, table: { columns: table.header, rows: table.rows.map((r) => r.map(String)) }, source: underTable(words) } });
   if (chart && chart.series[0] && chart.categories.length >= 3) plans.push({ layout: 'slide-chart-hero', content: { title, chart: { kind: chart.kind === 'line' ? 'line' : chart.kind === 'pie' ? 'donut' : 'bars', labels: chart.categories, values: chart.series[0].values, unit }, takeaway: words[0] ?? chartSentence(chart, unit), source: '' } });
   const figures = blocks.flatMap((b) => (b.type === 'stat' ? [{ value: b.value, label: b.label }] : []));
   // Words beside a list, with the figure large over the words: one full slide, where two would each be half empty.
@@ -462,8 +475,8 @@ export function foldNotePages(pages: Page[]): Page[] {
 
 /** The candidates with any layout the slide before already uses moved to the back, so neighbouring slides differ when another layout fits. */
 export function avoidRepeat<T extends { layout: string }>(plans: T[], previous: string | undefined): T[] {
-  // These two are chosen by what the page holds. The next best would run the list or the figures into the words.
-  if (!previous || previous === 'slide-words-list' || previous === 'slide-figures') return plans;
+  // These are chosen by what the page holds. The next best would run the list or the figures into the words, or drop the table.
+  if (!previous || previous === 'slide-words-list' || previous === 'slide-figures' || previous === 'slide-table') return plans;
   return [...plans.filter((p) => p.layout !== previous), ...plans.filter((p) => p.layout === previous)];
 }
 

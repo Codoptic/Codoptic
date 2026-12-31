@@ -38,7 +38,18 @@ const namesColumns = (header: Cells) => header.every((c) => COLUMN_NAMES.test(St
 
 export function flyerRowsAsLines(blocks: Block[]): Block[] {
   const out: Block[] = [];
+  // Figures labelled Date, Time or Location are the same facts in another form: a small box is no place for a flyer's date.
+  let facts: Cells[] = [];
+  const setFacts = () => {
+    out.push(...linesFor(facts));
+    facts = [];
+  };
   for (const block of blocks) {
+    if (block.type === 'stat' && rowKind(block.label, block.value)) {
+      facts.push([block.label, block.value]);
+      continue;
+    }
+    setFacts();
     if (block.type !== 'table' || block.header.length !== 2) {
       out.push(block);
       continue;
@@ -74,5 +85,6 @@ export function flyerRowsAsLines(blocks: Block[]): Block[] {
     }
     out.push({ ...block, header, rows: body } as Table);
   }
+  setFacts();
   return out;
 }
