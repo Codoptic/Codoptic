@@ -26,9 +26,9 @@ describe('unattended runs', () => {
     expect(unattendedWaitCeilingMs({ goal: goalWithTime(3 * HOUR, HOUR, now), unattended: true }, now)).toBe(2 * HOUR);
   });
 
-  it('turn-level retries keep the full stated wait when a ceiling is given, and the two-minute cap otherwise', () => {
+  it('turn-level retries keep the full stated wait when a ceiling is given, and the five-minute key cap otherwise', () => {
     const limited = Object.assign(new Error('429'), { status: 429, retryAfterMs: 300_000 });
-    expect(transientTurnWait(limited, 0)).toBe(120_000);
+    expect(transientTurnWait(limited, 0)).toBe(300_000);
     expect(transientTurnWait(limited, 0, 2 * HOUR)).toBe(300_000);
   });
 });

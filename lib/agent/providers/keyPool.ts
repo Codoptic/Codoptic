@@ -29,6 +29,7 @@ import path from 'node:path';
 import { parseEnvFile } from './envFile';
 import { savedProviderEntries } from './savedKeyStore';
 import type { RetryError } from './retry';
+import { isBudgetSpent } from './requestBudget';
 
 export const POOL_PREFIXES = {
   freerouter: ['FREE_ROUTER_API_KEY', 'FREEROUTER_API_KEY'],
@@ -268,6 +269,14 @@ export class KeyPool {
    * waits as long as some key is only busy with other calls, so a large swarm queues for the keys instead of failing;
    * it gives up after two minutes only while every key is rate limited.
    */
+  /** Milliseconds until a key that is not invalid is ready again for this model: 0 when one is ready now. */
+  soonestReadyMs(model?: string): number {
+    const now = Date.now();
+    const live = this.slots.filter((s) => s.invalidUntil <= now);
+    if (!live.length) return 0;
+    return Math.min(...live.map((s) => Math.max(0, restsUntil(s, model?.trim() || undefined) - now)));
+  }
+
   async acquire(opts: { signal?: AbortSignal; maxWaitMs?: number; exclude?: Set<number>; model?: string } = {}): Promise<KeyLease> {
     if (!this.slots.length) throw new KeyPoolExhaustedError(`No API keys configured for ${this.id}.`, 401);
     const deadline = Date.now() + (opts.maxWaitMs ?? 120_000);
@@ -595,7 +604,7 @@ function forgetKeyHealth(key: string): void {
  * model APIs entitle models per account, so the next key may be able to call a model this one cannot.
  */
 export function isRotatableFailure(err: unknown, opts: { model?: string } = {}): boolean {
-  if (isAbort(err)) return false;
+  if (isAbort(err) || isBudgetSpent(err)) return false;
   if ((err as { code?: string } | undefined)?.code === 'model_not_entitled') return false;
   const status = statusOf(err);
   if (status === undefined) return true; // network / timeout
@@ -611,11 +620,12 @@ export function isRotatableFailure(err: unknown, opts: { model?: string } = {}):
 export async function withKeyRotation<T>(
   pool: KeyPool,
   fn: (key: string, slot: number) => Promise<T>,
-  opts: { signal?: AbortSignal; maxWaitMs?: number; model?: string; onRotate?: (info: { slot: number; error: unknown }) => void } = {},
+  opts: { signal?: AbortSignal; maxWaitMs?: number; model?: string; maxKeys?: number; onRotate?: (info: { slot: number; error: unknown }) => void } = {},
 ): Promise<T> {
   const tried = new Set<number>();
   let lastError: unknown;
-  while (tried.size < pool.size) {
+  let keysLeft = opts.maxKeys ?? pool.size;
+  while (tried.size < pool.size && keysLeft > 0) {
     let lease: KeyLease;
     try {
       lease = await pool.acquire({ signal: opts.signal, maxWaitMs: opts.maxWaitMs, exclude: tried, model: opts.model });
@@ -623,12 +633,14 @@ export async function withKeyRotation<T>(
       throw lastError && err instanceof KeyPoolExhaustedError && err.status !== 429 ? lastError : err;
     }
     tried.add(lease.slot);
+    keysLeft -= 1;
     try {
       const result = await fn(lease.key, lease.slot);
       lease.release();
       return result;
     } catch (err) {
-      lease.release({ error: err });
+      // Running out of the call's requests says nothing about this key, so it is not benched for it.
+      lease.release(isBudgetSpent(err) ? undefined : { error: err });
       lastError = err;
       if (!isRotatableFailure(err, { model: opts.model })) throw err;
       opts.onRotate?.({ slot: lease.slot, error: err });

@@ -21,8 +21,20 @@ import {
   hasBrokenToolArguments, jsonProblem,
 } from './openaiCompat';
 import { makeRetryError } from './retry';
+import { failureNeedsAnotherKey, type RetryBudget } from './requestBudget';
 import { getKeyPool, isRotatableFailure, KeyPool, retryAfterOf, withKeyRotation, type KeyLease, type PoolId } from './keyPool';
 import { readSseData } from './sse';
+
+/** Base addresses that sent a clean close with no end mark on two tries in a row, or on any try after that: they send no end mark. */
+const unmarkedEndBases = new Set<string>();
+/** Base addresses whose last reply closed cleanly with no end mark: the next try decides. */
+const bareCloseBases = new Set<string>();
+
+/** Test code only: forget which servers were seen to send no end mark. */
+export function resetUnmarkedEndMemory(): void {
+  unmarkedEndBases.clear();
+  bareCloseBases.clear();
+}
 
 function normalizeUrl(value?: string): string {
   const trimmed = value?.trim();
@@ -134,6 +146,8 @@ const TRICKLE = { flowingMs: 60_000, charsPerSecond: 25, gapMs: 10_000 };
  */
 export abstract class OpenAICompatibleProvider implements Provider {
   abstract id: ProviderId;
+  /** Every request this provider sends is charged to the model call's budget (see requestBudget.ts). */
+  readonly countsRequests = true;
   protected readonly baseUrl: string;
   protected readonly pool: KeyPool;
   protected readonly options: CompatProviderOptions;
@@ -277,7 +291,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
   async chatWithTools(params: ChatWithToolsParams): Promise<AssistantTurn> {
     return this.onLadder(params.model, async (model, last) => {
       const send = async () =>
-        parseOpenAIToolResponse((await this.postJson(this.toolBody({ ...params, model }, false), params.signal, last)) as Parameters<typeof parseOpenAIToolResponse>[0]);
+        parseOpenAIToolResponse((await this.postJson(this.toolBody({ ...params, model }, false), params.signal, last, params.budget)) as Parameters<typeof parseOpenAIToolResponse>[0]);
       try {
         return await send();
       } catch (err) {
@@ -294,21 +308,25 @@ export abstract class OpenAICompatibleProvider implements Provider {
       // A rung already refused on every key is passed over without a call or a status line: it was reported once, when
       // it failed (re-bench sys7: one 'cannot serve' line per turn for the whole run).
       if (i < models.length - 1 && this.knownUnservable(model)) continue;
+      // The rungs after this one keep their requests: a refused rung must not use up the count the next one needs.
+      // Only the later rungs that will be tried: the last one always is, the others unless already refused on every key.
+      const laterRungs = models.slice(i + 1).filter((later, j, rest) => j === rest.length - 1 || !this.knownUnservable(later)).length;
+      const rungBudget = params.budget?.keepingBack(laterRungs) ?? params.budget;
       try {
         try {
-          yield* this.streamOnce({ ...params, model }, i === models.length - 1);
+          yield* this.streamOnce({ ...params, model, budget: rungBudget }, i === models.length - 1);
         } catch (err) {
           if ((err as { silentThinking?: boolean }).silentThinking) {
             yield { type: 'status', message: `${model} sent nothing for ${Math.round((params.silentThinkingMs ?? this.options.silentThinkingMs!) / 1000)} s; asking it again without hidden thinking.` };
             params = { ...params, thinking: 'off' };
-            yield* this.streamOnce({ ...params, model }, i === models.length - 1);
+            yield* this.streamOnce({ ...params, model, budget: rungBudget }, i === models.length - 1);
             return;
           }
           // A model, or a gateway in front of it, that refuses the thinking switch is asked again without it, and not
           // sent the switch again in this process.
           if (!this.thinkingOffFields(params, model) || (err as { emitted?: boolean }).emitted || !isThinkingSwitchRefusal(err)) throw err;
           this.pool.noteThinkingSwitchRefused(model);
-          yield* this.streamOnce({ ...params, model, thinking: undefined }, i === models.length - 1);
+          yield* this.streamOnce({ ...params, model, thinking: undefined, budget: rungBudget }, i === models.length - 1);
         }
         return;
       } catch (err) {
@@ -326,7 +344,9 @@ export abstract class OpenAICompatibleProvider implements Provider {
     // Upstream models stall at random (live probes: the same request stalled, then answered in 2s),
     // so a stream that timed out before sending anything gets one more try even with a single key.
     let stallRetries = this.options.hasBackupRoute ? 0 : 1;
-    while (tried.size < Math.max(1, this.pool.size)) {
+    // Keys this attempt may try (see RetryBudget.keysForAttempt): all of them on the first attempt, one on a retry.
+    let keysLeft = params.budget ? params.budget.keysForAttempt(this.pool.size) : Math.max(1, this.pool.size);
+    while (tried.size < Math.max(1, this.pool.size) && keysLeft > 0) {
       let lease: KeyLease;
       try {
         lease = await this.acquire(params.signal, tried, model);
@@ -334,7 +354,13 @@ export abstract class OpenAICompatibleProvider implements Provider {
         // Every remaining key was refused for this model: report the upstream answer, not the pool's.
         throw lastError && (err as { status?: number }).status === 404 ? lastError : err;
       }
+      // One request per key tried. Spent before the fetch, so an empty count sends nothing and benches nothing.
+      if (params.budget && !params.budget.take()) {
+        lease.release();
+        throw params.budget.spent();
+      }
       tried.add(lease.slot);
+      keysLeft -= 1;
       let emitted = false;
       const startedAt = Date.now();
       // re-bench after-a: four requests in a row ran to the gateway's 278 s limit with nothing sent, 20 of the run's 30 minutes.
@@ -356,6 +382,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
         lease.release();
         return;
       } catch (rawErr) {
+        params.budget?.noteFailure(rawErr);
         silence.heard();
         const silent = silence.fired() && !params.signal?.aborted;
         const err = silent
@@ -377,6 +404,14 @@ export abstract class OpenAICompatibleProvider implements Provider {
           throw err;
         }
         if (!isRotatableFailure(err, { model })) throw err;
+        // A loop-owned step sends one request per key only for a failure another key can help with. For a server fault the
+        // round ends here; the loop waits at least until the soonest key is ready, and its next try takes that key.
+        if (params.budget?.isLoopOwned() && !failureNeedsAnotherKey(err)) {
+          const rest = this.pool.soonestReadyMs(model);
+          const stated = (err as { retryAfterMs?: number }).retryAfterMs ?? 0;
+          if (rest > stated) (err as { retryAfterMs?: number }).retryAfterMs = rest;
+          throw err;
+        }
         // A gateway whose keys reach the same models answers the next key as slowly: let the caller fall back.
         if (this.options.rungFailover && Date.now() - startedAt > SLOW_FAILURE_MS) throw err;
         if ((err as { timedOut?: boolean }).timedOut) {
@@ -385,6 +420,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
           // there is one, then let the caller fall back.
           if (stallRetries <= 0) throw err;
           stallRetries -= 1;
+          keysLeft = Math.max(keysLeft, 1);
           if (tried.size >= this.pool.size) tried.delete(lease.slot);
           yield { type: 'status', message: `${this.id} stalled (${shortError(err)}); retrying once.` };
           continue;
@@ -410,6 +446,26 @@ export abstract class OpenAICompatibleProvider implements Provider {
   }
 
   /* ------------------------------------------------------------ internals */
+
+  /**
+   * A server that never sends a finish_reason or [DONE] closes every reply cleanly. A reply that holds text or complete tool
+   * calls is taken as finished when the same happens on the next try from this base address, and the base is remembered as
+   * one that sends no end mark. A cut-off tool call is never taken.
+   */
+  private acceptsUnmarkedEnd(text: string, calls: Array<{ name: string; argumentsText: string }>): boolean {
+    if (hasBrokenToolArguments(calls)) return false;
+    const hasContent = text.length > 0 || calls.length > 0;
+    if (!hasContent) return false;
+    const base = this.baseUrl;
+    if (unmarkedEndBases.has(base)) return true;
+    if (bareCloseBases.has(base)) {
+      bareCloseBases.delete(base);
+      unmarkedEndBases.add(base);
+      return true;
+    }
+    bareCloseBases.add(base);
+    return false;
+  }
 
   /**
    * The request fields that turn thinking off for `model`, or undefined when there is no known switch (the default) or
@@ -482,7 +538,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
     return this.pool.acquire({ signal, exclude, model, ...(this.options.hasBackupRoute ? { maxWaitMs: BACKED_UP_KEY_WAIT_MS } : {}) });
   }
 
-  protected async postJson(body: Record<string, unknown>, signal?: AbortSignal, lastRung = true): Promise<unknown> {
+  protected async postJson(body: Record<string, unknown>, signal?: AbortSignal, lastRung = true, budget?: RetryBudget): Promise<unknown> {
     if (!this.pool.size) {
       const err = new Error(`No API key configured for ${this.id}.`) as Error & { status: number };
       err.status = 401;
@@ -491,14 +547,21 @@ export abstract class OpenAICompatibleProvider implements Provider {
     return withKeyRotation(
       this.pool,
       async (key) => {
+        if (budget && !budget.take()) throw budget.spent();
         try {
           const res = await this.fetchWithKey(key, body, signal, false);
           return await res.json();
         } catch (err) {
+          budget?.noteFailure(err);
           throw typeof body.model === 'string' ? this.asRungFailure(err, body.model, lastRung) : err;
         }
       },
-      { signal, model: typeof body.model === 'string' ? this.modelForPool(body.model) : undefined, ...(this.options.hasBackupRoute ? { maxWaitMs: BACKED_UP_KEY_WAIT_MS } : {}) },
+      {
+        signal,
+        model: typeof body.model === 'string' ? this.modelForPool(body.model) : undefined,
+        ...(this.options.hasBackupRoute ? { maxWaitMs: BACKED_UP_KEY_WAIT_MS } : {}),
+        ...(budget ? { maxKeys: budget.keysForAttempt(this.pool.size) } : {}),
+      },
     );
   }
 
@@ -651,6 +714,15 @@ export abstract class OpenAICompatibleProvider implements Provider {
       }
     }
 
+    // A connection that closed before a finish_reason or [DONE] was dropped, not an output limit. Its words may be a
+    // fragment, so it is raised as a dropped connection and retried like a reset. A provider that sends [DONE] without a
+    // finish_reason is not affected.
+    if (!sawFinish && !sawDone && !this.acceptsUnmarkedEnd(text, Array.from(toolParts.values()))) {
+      throw Object.assign(new Error('The connection closed before the reply finished.'), { code: 'UND_ERR_SOCKET', dropped: true });
+    }
+    // A reply with its end mark breaks any run of unmarked closes from this base: a server that drops now and then is not one that sends none.
+    if (sawFinish || sawDone) bareCloseBases.delete(this.baseUrl);
+
     // Arguments that do not parse are either cut off or badly written. A reply the provider finished, whose arguments end
     // with their closing brace, was written that way (an unescaped quote, say): calling it cut off told the model to make
     // smaller calls, and it sent the same broken quote again.
@@ -671,9 +743,6 @@ export abstract class OpenAICompatibleProvider implements Provider {
     // loop never executes half-written arguments.
     // A dropped connection leaves half-written JSON arguments: treat the turn as truncated too.
     if (hasBrokenToolArguments(Array.from(toolParts.values()).filter((call) => !written(call)))) stopReason = 'max_tokens';
-    // A connection that closed before a finish_reason or [DONE] cut the reply off: its words may be a fragment, so it is
-    // reported as truncated, not as a finished turn. Providers that send finish_reason without [DONE] are unaffected.
-    if (!sawFinish && !sawDone) stopReason = 'max_tokens';
     if (toolCalls.length && stopReason !== 'max_tokens') stopReason = 'tool_use';
     if (!text && !toolCalls.length && stopReason === 'max_tokens' && reasoningChars > 0) {
       yield { type: 'status', message: 'The model used its whole output budget on reasoning; raise max tokens.' };

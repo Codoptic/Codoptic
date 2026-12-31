@@ -31,7 +31,8 @@ import type {
   ToolStopReason,
   ChatWithToolsStreamEvent,
 } from './types';
-import { defaultIsRetryable, MODEL_CALL_ATTEMPTS, RetryBudget, withRetry, type RetryError } from './retry';
+import { defaultIsRetryable, withRetry, type RetryError } from './retry';
+import { MODEL_CALL_REQUESTS, RetryBudget, unwrapBudget } from './requestBudget';
 import { describeTurn, recordTurn, replayTurn, turnTransport } from './cassette';
 import { recordModelReply, tokensFromChars, type UsageContext } from '@/lib/analytics/record';
 
@@ -273,11 +274,21 @@ export async function chatTurnWithTools(
           toolChoice: opts.toolChoice,
           maxTokens: opts.maxTokens ?? session.maxTokens,
           signal: opts.signal,
+          budget: opts.retryBudget,
           ...(effort ? { effort } : {}),
         }),
       ),
-    { signal: opts.signal, onRetry: opts.onRetry, cooldownKey: cooldownKey(session), retryBudget: opts.retryBudget, maxStatedWaitMs: opts.maxStatedWaitMs },
-  );
+    {
+      signal: opts.signal,
+      onRetry: opts.onRetry,
+      cooldownKey: cooldownKey(session),
+      retryBudget: opts.retryBudget,
+      budgetCountsRequests: provider.countsRequests === true,
+      maxStatedWaitMs: opts.maxStatedWaitMs,
+    },
+  ).catch((err: unknown) => {
+    throw unwrapBudget(err);
+  });
   const decoded = names.decodeTurn(turn);
   noteReply(session, messages, decoded, opts.usage, Date.now() - started);
   return decoded;
@@ -290,6 +301,8 @@ type StreamTurnOptions = {
   maxTokens?: number;
   /** See RetryOptions.maxStatedWaitMs. Set by an unattended run. */
   maxStatedWaitMs?: number;
+  /** The requests this model step may send, when the agent loop owns the step (see requestBudget.ts). */
+  budget?: RetryBudget;
   /** See ChatWithToolsParams.thinking. */
   thinking?: 'off' | 'on';
   /** See ChatWithToolsParams.silentThinkingMs. */
@@ -326,9 +339,14 @@ export async function* chatTurnWithToolsStream(
   opts: StreamTurnOptions = {},
 ): AsyncGenerator<ChatWithToolsStreamEvent> {
   const started = Date.now();
-  for await (const event of streamTurns(session, messages, tools, opts)) {
-    if (event.type === 'final') noteReply(session, messages, event.turn, opts.usage, Date.now() - started);
-    yield event;
+  try {
+    for await (const event of streamTurns(session, messages, tools, opts)) {
+      if (event.type === 'final') noteReply(session, messages, event.turn, opts.usage, Date.now() - started);
+      yield event;
+    }
+  } catch (err) {
+    // A call that ran out of requests reports the failure that used them, so the caller retries the outage it was.
+    throw unwrapBudget(err);
   }
 }
 
@@ -367,6 +385,8 @@ async function* liveChatTurnWithToolsStream(
     thinking: session.thinking,
   });
   const names = prepareToolNames(tools, messages, opts.toolChoice !== 'none');
+  // One count of requests for this model call: the stream and any non-stream retry spend from it (see requestBudget.ts).
+  const retryBudget = opts.budget ?? new RetryBudget(MODEL_CALL_REQUESTS);
   const params = {
     model: session.model,
     messages: names.messages,
@@ -374,6 +394,7 @@ async function* liveChatTurnWithToolsStream(
     toolChoice: opts.toolChoice,
     maxTokens: opts.maxTokens ?? session.maxTokens,
     signal: opts.signal,
+    budget: retryBudget,
     ...(opts.thinking ? { thinking: opts.thinking } : {}),
     ...(opts.silentThinkingMs ? { silentThinkingMs: opts.silentThinkingMs } : {}),
     ...(opts.asksAgain ? { asksAgain: true } : {}),
@@ -382,11 +403,10 @@ async function* liveChatTurnWithToolsStream(
     // A model that refused this form of the setting (a level, or Off) once is not sent it again (see withEffortFallback).
     ...(opts.effort && !effortRefusedBy(session.id, session.model, effortRefusalKind(opts.effort)) ? { effort: opts.effort } : {}),
   };
-  // One budget for this model call: the stream attempt spends one, and the non-stream retries spend the rest (audit F7).
-  const retryBudget = new RetryBudget(MODEL_CALL_ATTEMPTS);
-
   if (provider.chatWithToolsStream) {
-    retryBudget.take();
+    // A provider that counts its own requests spends them as it sends them; any other gets one for the stream attempt.
+    if (!provider.countsRequests) retryBudget.take();
+    retryBudget.beginAttempt();
     let emitted = false;
     try {
       for await (const event of withEffortFallback(session, params, (p) => provider.chatWithToolsStream!(p))) {
@@ -402,6 +422,12 @@ async function* liveChatTurnWithToolsStream(
       // A stall (no data before the timeout) already had its retries and provider fallback; a
       // non-streamed retry of the same stalled model added up to ~10 more minutes before failing.
       if ((err as { timedOut?: boolean })?.timedOut) throw err;
+      // A refusal (a 4xx that another try will not change) is the same on the non-streamed call: sending it again only
+      // doubles the requests. Only a fault that may pass (408, 409, 425, 429 or a 5xx) gets the non-streamed try.
+      if (isRefusal(err)) throw err;
+      // A loop-owned step's retry is the loop's next try, which waits first. A non-streamed try here would spend one of the
+      // step's requests straight away, so the waits would be shorter than the step's schedule.
+      if (retryBudget.isLoopOwned()) throw err;
       yield { type: 'status', message: 'Streaming unavailable; falling back to a stable model turn.' };
     }
   }
@@ -482,3 +508,9 @@ export type {
   ToolStopReason,
   ChatWithToolsStreamEvent,
 };
+
+/** A 4xx other than the ones that can pass by themselves (timeout, conflict, too early, rate limit). */
+function isRefusal(err: unknown): boolean {
+  const status = (err as { status?: number } | undefined)?.status;
+  return typeof status === 'number' && status >= 400 && status < 500 && ![408, 409, 425, 429].includes(status);
+}

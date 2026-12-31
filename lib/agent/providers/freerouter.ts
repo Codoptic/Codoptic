@@ -3,6 +3,7 @@ import type { AssistantTurn, ChatWithToolsParams, ChatWithToolsStreamEvent, Prov
 import { OpenAICompatibleProvider } from './openaiCompatibleProvider';
 import { NvidiaProvider } from './nvidia';
 import { foldOldMessages } from './foldOldMessages';
+import { isBudgetSpent, type RetryBudget } from './requestBudget';
 import { codopticEnv, collectPoolKeys, POOL_PREFIXES } from './keyPool';
 import { processShared } from '@/lib/processShared';
 import { hasPictures, picturesAsText } from './picturesAsText';
@@ -199,13 +200,13 @@ export class FreeRouterProvider extends OpenAICompatibleProvider {
     }
   }
 
-  protected override async postJson(body: Record<string, unknown>, signal?: AbortSignal, lastRung = true): Promise<unknown> {
+  protected override async postJson(body: Record<string, unknown>, signal?: AbortSignal, lastRung = true, budget?: RetryBudget): Promise<unknown> {
     const id = this.directIdOf(body.model);
     for (let left = id ? this.directRounds(String(body.model)) : 0; id && left > 0; left -= 1) {
       try {
-        return await this.nvidia!.completeJson({ ...body, model: id }, signal);
+        return await this.nvidia!.completeJson({ ...body, model: id }, signal, budget);
       } catch (err) {
-        if (signal?.aborted) throw err;
+        if (signal?.aborted || isBudgetSpent(err)) throw err;
         if (left > 1 && (err as { status?: number }).status === 429) {
           await delay(FULL_WAIT_MS, undefined, { signal });
           continue;
@@ -214,7 +215,7 @@ export class FreeRouterProvider extends OpenAICompatibleProvider {
         this.restDirect(id, err);
       }
     }
-    return super.postJson(body, signal, lastRung);
+    return super.postJson(body, signal, lastRung, budget);
   }
 
   /**

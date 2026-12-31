@@ -45,6 +45,7 @@ import {
 import { formatAutonomyToolGuidance } from './autonomyPolicy';
 import { TOOL_LOOP_OUTPUT_CEILING, TOOL_LOOP_OUTPUT_DEFAULT } from '@/lib/agent/providers/maxTokens';
 import { defaultIsRetryable, providerFailureKind } from '@/lib/agent/providers/retry';
+import { MODEL_CALL_REQUESTS, RetryBudget } from '@/lib/agent/providers/requestBudget';
 import { contextWindowForModel } from './contextWindowManager';
 import { readOutputCap, rankedRepositoryMap } from './tools/readTools';
 import { allocateContextBudget, ContextOverflowError, isContextLimitError, learnContextWindow, formatEvidenceBody, hasLearnedContextWindow, isReduciblePromptError, noteContextFit, skeletonizeFileContent, estimateTokens } from './contextWindowManager';
@@ -309,6 +310,8 @@ export class CodeAgentLoop {
   private overBudgetTurns = 0;
   /** Model turns retried in a row after a transient failure (rate limit, upstream error, stall); reset by a good turn. */
   private transientTurnRetries = 0;
+  /** When the model last answered a turn. A run that only waited has none since it began, however long it took. */
+  lastReplyAt = 0;
   /** A completion with no file changes is questioned once, then accepted (it may be an answer). */
   private noEditCompletionQuestioned = false;
   private doneQuestioned = false;
@@ -1162,12 +1165,15 @@ export class CodeAgentLoop {
       if (!ctx.background && hasPendingSteer(ctx.runId)) preempt.abort();
       const turnSignal = opts.signal ? AbortSignal.any([opts.signal, preempt.signal]) : preempt.signal;
       let preempted = false;
+      // One count of requests for this model step, across its tries (see requestBudget.ts). The loop waits between tries.
+      let stepBudget = RetryBudget.forStep();
       while (turn === undefined) {
         // Pause all holds a new model turn here; a stop still ends it, through turnSignal, once the wait is over.
         await waitWhilePaused(turnSignal).catch(() => undefined);
         const attemptStartedAt = Date.now();
+        stepBudget.beginTry();
         try {
-          turn = await untilAborted(this.streamTurn(ctx, opts, attemptTools, turnSignal), turnSignal);
+          turn = await untilAborted(this.streamTurn(ctx, opts, attemptTools, turnSignal, stepBudget), turnSignal);
           this.skipThinking = false;
           // A reply that went through proves the model takes this much, so a window learned from an older error is raised.
           if (hasLearnedContextWindow(opts.session.model)) noteContextFit(opts.session.model, estimateTokens(JSON.stringify([this.messages, attemptTools])));
@@ -1188,8 +1194,13 @@ export class CodeAgentLoop {
             else if (ctx.thinking !== 'off') await this.stopThinking(ctx);
           }
           if (!isReduciblePromptError(err)) {
-            const waitMs = transientTurnWait(err, this.transientTurnRetries, opts.unattendedWaitMs);
-            if (waitMs === undefined || turnSignal.aborted) throw err;
+            const statedWaitMs = transientTurnWait(err, this.transientTurnRetries, opts.unattendedWaitMs);
+            if (statedWaitMs === undefined || turnSignal.aborted) throw err;
+            // The step's count is spent: the outage goes to the level above, which waits on, tells the person when it is long, and keeps
+            // the wait for a restart (throughOutages). Every try costs at least one request, so the try count is a backstop when a
+            // provider does not count its requests.
+            if (stepBudget.remaining() <= 0 || stepBudget.tryCount() >= MODEL_CALL_REQUESTS) throw err;
+            const waitMs = spreadWait(statedWaitMs, (err as { retryAfterMs?: number }).retryAfterMs);
             this.transientTurnRetries += 1;
             const reason = shortFailure(err);
             // An unattended run says so when it keeps the full wait the provider asked for, so the person knows why it is quiet.
@@ -1198,7 +1209,7 @@ export class CodeAgentLoop {
               type: 'agent_status',
               status: {
                 id: `status:${ctx.runId}:turn-retry:${Date.now()}`,
-                title: `The model's reply failed (${reason}); asking again in ${Math.round(waitMs / 1000)} s (${this.transientTurnRetries}/${MAX_TRANSIENT_TURN_RETRIES}).${kept}`,
+                title: `The model's reply failed (${reason}); asking again in ${Math.round(waitMs / 1000)} s (retry ${this.transientTurnRetries}).${kept}`,
                 phase: 'model_turn',
                 status: 'warning',
                 createdAt: Date.now(),
@@ -1207,8 +1218,7 @@ export class CodeAgentLoop {
             // kind names the outage from the error's fields, so the bench never reads it from the prose reason.
             await ctx.emitRuntime('turn.retried', { attempt: this.transientTurnRetries, waitMs, reason, kind: providerFailureKind(err) });
             try {
-              // Up to a fifth longer, at random: writers refused together would otherwise all ask again together.
-              await abortableSleep(waitMs * (1 + Math.random() / 5), turnSignal);
+              await abortableSleep(waitMs, turnSignal);
             } catch {
               if (preempt.signal.aborted && !opts.signal?.aborted) {
                 preempted = true;
@@ -1233,6 +1243,8 @@ export class CodeAgentLoop {
             this.skeletonizeSeedEvidence();
           }
           if (this.contextPruneCount >= 3) this.stripSeedEvidence();
+          // A shrunk prompt is a new request, not an outage retry, so the step gets a fresh count.
+          stepBudget = RetryBudget.forStep();
           // The provider said the request was too long, so the current turn's own results must shrink too.
           fitThreadToBudget(this.messages, Math.floor(hardContextLimitTokens(opts.session.model) * step), true, Array.from(ctx.ledger.keys()));
           opts.budget.recordTurn();
@@ -1248,6 +1260,7 @@ export class CodeAgentLoop {
       }
 
       this.transientTurnRetries = 0;
+      this.lastReplyAt = Date.now();
       // A turn is a reply that arrived. A provider failure that is asked again is not work, so it does not push a short run into a mission.
       opts.budget.recordTurn();
       await this.openHelperJournal(ctx, opts.budget.turnsUsed);
@@ -1764,7 +1777,7 @@ export class CodeAgentLoop {
     });
   }
 
-  private async streamTurn(ctx: CodeAgentContext, opts: CodeAgentLoopOptions, tools: ToolSpec[], signal: AbortSignal | undefined = opts.signal): Promise<AssistantTurn> {
+  private async streamTurn(ctx: CodeAgentContext, opts: CodeAgentLoopOptions, tools: ToolSpec[], signal: AbortSignal | undefined = opts.signal, budget?: RetryBudget): Promise<AssistantTurn> {
     let finalTurn: AssistantTurn | null = null;
     let streamedText = '';
     const startedAt = Date.now();
@@ -1797,6 +1810,7 @@ export class CodeAgentLoop {
             promptCacheKey: ctx.sessionId,
             maxTokens: this.outputBudget(opts, ctx.thinking === 'off' && !this.stoppedThinking && !ctx.longWrite),
             maxStatedWaitMs: opts.unattendedWaitMs,
+            budget,
             asksAgain: true,
             // A reply that continues a file carries content already decided. Nemotron Super VL thought, unstreamed, for 72% of
             // such a reply's tokens; in sys18 one reply of 4,456 tokens wrote 114 characters.
@@ -3155,8 +3169,16 @@ function messageChars(message: ChatMessage): number {
   return total;
 }
 
-/** Model turns retried in a row after a transient failure before the run gives up. */
-export const MAX_TRANSIENT_TURN_RETRIES = 5;
+/**
+ * Tries of one model step the loop may make with a single key: the step's count of requests, one per try. With more keys
+ * a round of tries takes several requests, so fewer tries fit the count. Not a limit on its own; see transientTurnWait.
+ */
+export const MAX_TRANSIENT_TURN_RETRIES = MODEL_CALL_REQUESTS - 1;
+
+/** Waits before each retry of a step, in order: 5, 10, 20, 40, 60, 120 and 240 s, then TRANSIENT_WAIT_CAP_MS each until the count is spent. */
+export const TRANSIENT_RETRY_WAITS_MS = [5_000, 10_000, 20_000, 40_000, 60_000, 120_000, 240_000] as const;
+/** The longest a stated wait is honoured: the pool's own cap on a resting key (keyPool RATE_LIMIT_CAP_MS). */
+export const TRANSIENT_WAIT_CAP_MS = 300_000;
 
 /**
  * How long to wait before asking the model again after a failed turn, or undefined when the failure is not transient
@@ -3166,13 +3188,24 @@ export const MAX_TRANSIENT_TURN_RETRIES = 5;
  * exhausted" ended a ten-minute run (re-bench round 5, writer-guard phase A). Waits double from 5 s to 60 s, or
  * follow the server's Retry-After.
  */
-export function transientTurnWait(err: unknown, retriesSoFar: number, maxStatedWaitMs = 120_000): number | undefined {
-  if (retriesSoFar >= MAX_TRANSIENT_TURN_RETRIES) return undefined;
+export function transientTurnWait(err: unknown, retriesSoFar: number, maxStatedWaitMs = TRANSIENT_WAIT_CAP_MS): number | undefined {
   const e = err as { timedOut?: boolean; retryAfterMs?: number; code?: string } | undefined;
   if (e?.code === 'model_not_entitled') return undefined;
   if (!e?.timedOut && !defaultIsRetryable(err)) return undefined;
-  const backoff = Math.min(60_000, 5_000 * 2 ** retriesSoFar);
-  return typeof e?.retryAfterMs === 'number' && e.retryAfterMs > 0 ? Math.min(maxStatedWaitMs, Math.max(e.retryAfterMs, 1_000)) : backoff;
+  const backoff = TRANSIENT_RETRY_WAITS_MS[retriesSoFar] ?? TRANSIENT_WAIT_CAP_MS;
+  // A stated wait is a minimum: the step's schedule still applies, so repeated "retry after 5 s" spaces out like the rest.
+  const stated = typeof e?.retryAfterMs === 'number' && e.retryAfterMs > 0 ? Math.min(maxStatedWaitMs, Math.max(e.retryAfterMs, 1_000)) : 0;
+  return Math.max(backoff, stated);
+}
+
+/**
+ * The wait with a random part, drawn once so that the wait shown is the wait slept: helpers refused together would otherwise all ask again
+ * at the same moment. Up to a fifth longer, but the longest wait is spread downwards, so the work goes on within five minutes of an
+ * outage's end. Never shorter than what the provider stated.
+ */
+export function spreadWait(waitMs: number, statedMs = 0): number {
+  const part = Math.random() / 5;
+  return Math.round(waitMs < TRANSIENT_WAIT_CAP_MS || statedMs >= waitMs ? waitMs * (1 + part) : Math.max(statedMs, waitMs * (1 - part)));
 }
 
 export function shortFailure(err: unknown): string {
