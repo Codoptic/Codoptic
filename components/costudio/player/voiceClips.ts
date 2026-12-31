@@ -106,13 +106,13 @@ export class VoiceClips {
       const shot = this.queue.shift()!;
       const e = this.entries.get(shot);
       if (!e || e.status !== 'waiting') continue;
-      const text = e.text;
+      const { text, key } = e;
       this.busy += 1;
       this.setStatus(shot, e, 'loading');
       Promise.resolve()
         .then(() => this.opts.listen(text))
         .catch(() => null)
-        .then((result) => this.finish(shot, text, result))
+        .then((result) => this.finish(shot, key, result))
         .finally(() => {
           this.busy -= 1;
           this.pump();
@@ -120,10 +120,10 @@ export class VoiceClips {
     }
   }
 
-  private finish(shot: string, text: string, result: ClipResult | null): void {
+  private finish(shot: string, key: string, result: ClipResult | null): void {
     const e = this.entries.get(shot);
-    // The text changed while the sound was being made: that result is for words no longer on the screen.
-    if (!e || e.text !== text || e.status !== 'loading') return;
+    // The words or the voice changed while the sound was being made: that result is no longer the film's.
+    if (!e || e.key !== key || e.status !== 'loading') return;
     e.result = result;
     this.setStatus(shot, e, result ? 'ready' : 'failed');
   }

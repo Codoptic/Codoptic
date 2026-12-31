@@ -107,4 +107,19 @@ describe('voice clips', () => {
     await vi.advanceTimersByTimeAsync(100);
     expect(listen).not.toHaveBeenCalled();
   });
+
+  it('does not keep the old voice when the voice changes while its sound is being made', async () => {
+    const done: Array<(r: ClipResult) => void> = [];
+    const clips = new VoiceClips({ listen: () => new Promise<ClipResult>((resolve) => done.push(resolve)), quietMs: 100 });
+    clips.request('s1', 'Hello.', 'Samantha|170');
+    await vi.advanceTimersByTimeAsync(150);
+    clips.request('s1', 'Hello.', 'Daniel|170');
+    await vi.advanceTimersByTimeAsync(150);
+    done[0]!({ asset: 'samantha', seconds: 1 });
+    await flush();
+    expect(clips.result('s1')).toBeNull();
+    done[1]!({ asset: 'daniel', seconds: 1 });
+    await flush();
+    expect(clips.result('s1')?.asset).toBe('daniel');
+  });
 });
