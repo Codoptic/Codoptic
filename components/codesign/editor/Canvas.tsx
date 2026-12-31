@@ -70,7 +70,7 @@ interface Props {
   onEditing: (edit: { board: string; id: string; caret?: number } | null) => void;
   /** Told when a drag starts and ends, so other people's changes wait for it. */
   onBusy: (busy: boolean) => void;
-  /** A text box open for its first words, if any. `onPendingText` gets the words, or null when the box is left empty or Escape is pressed. */
+  /** A text box open for its first words, if any. `onPendingText` gets the words, or null when the box is closed with nothing to keep. */
   pendingText?: PendingText | null;
   onPendingText?: (text: string | null) => void;
   /** A double-click on an empty place of a board: starts a text box there, at the point. */

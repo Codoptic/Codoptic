@@ -19,8 +19,7 @@ interface Props {
 }
 
 /**
- * Edits an element's words in place. Enter saves, Shift+Enter starts a new line, Escape leaves the words as they were,
- * and leaving the field saves. The field is a plain text area, so it works with the keyboard and with screen readers.
+ * Edits an element's words in place. Enter, Escape and leaving the field save; Shift+Enter starts a new line. The field is a plain text area, so it works with the keyboard and with screen readers.
  */
 export function TextEditor({ text, at, size, onCommit, onCancel, caret, look, selectAll }: Props) {
   const [value, setValue] = useState(text);

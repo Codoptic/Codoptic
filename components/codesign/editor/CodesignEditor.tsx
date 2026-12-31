@@ -30,7 +30,7 @@ import { findElement, moveStyle, parentOf } from './elements';
 import { levelUp } from '../canvas/selection';
 import { actionFor, boardJumpFor, editActionFor, helpFor, insertFor, insertMenuFor, nudgeFor, selectAllFor, type InsertKind } from './shortcuts';
 import { InsertMenu } from '../insert/InsertMenu';
-import { useInserts } from '../insert/useInserts';
+import { takenBoxes, useInserts } from '../insert/useInserts';
 import { IconPicker } from '../insert/IconPicker';
 import { InsertEditor } from '../insert/InsertEditor';
 import { chartSpecOf } from '../insert/chart';
@@ -43,7 +43,7 @@ import { boardView, LABEL_ROOM, openingView, sheetView } from '../canvas/opening
 import { boardNameRect } from './boardNames';
 import { loadView, saveView } from './savedView';
 import { INSERT_LABEL, newElement } from './insertElement';
-import { boardInView, insertSizeFor, placeAt, visibleSpot } from './insertScale';
+import { boardInView, clearSpot, insertSizeFor, placeAt, visibleSpot } from './insertScale';
 import { wordsToKeep, type PendingText } from './pendingText';
 import { alignOps, distributeOps, duplicateBoard, nudgeOps, type AlignMode } from '../canvas/arrange';
 import { alignElementOps, distributeElementOps, duplicateElementOps, groupOps, lockOps, orderOps, ungroupOps, type ArrangeItem } from '../canvas/elementArrange';
@@ -364,7 +364,7 @@ export function CodesignEditor({ id }: { id: string }) {
     const board = design.boards.find((b) => b.id === boardId);
     if (!board) return;
     const box = insertSizeFor('text', board);
-    const spot = at ? placeAt(board, at, box) : visibleSpot(board, viewRect(), box);
+    const spot = at ? placeAt(board, at, box) : clearSpot(visibleSpot(board, viewRect(), box), takenBoxes(board, boxes[board.id]), box, board);
     const id = newRequestId().slice(0, 12);
     setPendingText({ board: board.id, id, at: spot, size: box, el: newElement('text', id, spot, board) });
     setSelected([]);
@@ -395,7 +395,7 @@ export function CodesignEditor({ id }: { id: string }) {
       return;
     }
     const box = insertSizeFor(kind, board);
-    const at = visibleSpot(board, rect, box);
+    const at = clearSpot(visibleSpot(board, rect, box), takenBoxes(board, boxes[board.id]), box, board);
     const id = newRequestId().slice(0, 12);
     act([{ op: 'insert', board: board.id, at: { parent: board.root.id, index: board.root.children.length }, element: newElement(kind, id, at, board) }], `Added ${INSERT_LABEL[kind].toLowerCase()}`);
     setSelected([]);
@@ -403,7 +403,7 @@ export function CodesignEditor({ id }: { id: string }) {
   };
 
   // Pictures from a file, the clipboard or a drop; the hook places them and says what it did.
-  const inserts = useInserts({ design: design ?? null, page, view, size, announce: setSaid, select: (board, id) => { setSelected([]); setElSel({ board, ids: [id] }); }, act: (ops, label) => act(ops, label) });
+  const inserts = useInserts({ design: design ?? null, page, view, size, boxes, announce: setSaid, select: (board, id) => { setSelected([]); setElSel({ board, ids: [id] }); }, act: (ops, label) => act(ops, label) });
 
   const addNote = () => {
     if (!design || !page) return;

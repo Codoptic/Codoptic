@@ -1,6 +1,6 @@
 /**
  * A text box that is open for its first words. It is shown at once, and it becomes an element (one change) only when the person
- * has written words in it; a box left with its stand-in word, or Escape, goes away without touching the design.
+ * has written words in it; a box left with its stand-in word goes away without touching the design. Escape keeps the words, as it does elsewhere.
  */
 import type { DesignElement } from '@/lib/codesign/types';
 import { TEXT_STANDIN } from './insertElement';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boardInView, iconSizeFor, insertSizeFor, placeAt, textSizeFor, visibleSpot } from './insertScale';
+import { clearSpot, boardInView, iconSizeFor, insertSizeFor, placeAt, textSizeFor, visibleSpot } from './insertScale';
 
 const slide = { kind: 'slide', w: 1920, h: 1080 };
 const poster = { kind: 'poster', w: 1000, h: 1000 };
@@ -96,5 +96,41 @@ describe('a point a person clicks on a board', () => {
     expect(placeAt(board, { x: 2, y: 3 }, { w: 300, h: 60 })).toEqual({ x: 96, y: 54 });
     expect(placeAt(board, { x: 1900, y: 1070 }, { w: 300, h: 60 })).toEqual({ x: 1920 - 96 - 300, y: 1080 - 54 - 60 });
     expect(placeAt(board, { x: 400, y: 300 }, { w: 300, h: 60 })).toEqual({ x: 400, y: 300 });
+  });
+});
+
+describe('clearSpot', () => {
+  const board = { w: 1920, h: 1080 };
+  const size = { w: 768, h: 422 };
+  const table = { x: 528, y: 410, w: 1034, h: 372 };
+  const overlap = (p: { x: number; y: number }, t: { x: number; y: number; w: number; h: number }, s = size) => p.x < t.x + t.w && t.x < p.x + s.w && p.y < t.y + t.h && t.y < p.y + s.h;
+
+  it('stays put when it covers nothing', () => {
+    expect(clearSpot({ x: 100, y: 100 }, [{ x: 1000, y: 700, w: 50, h: 50 }], size, board)).toEqual({ x: 100, y: 100 });
+  });
+
+  it('goes to the nearest clear place on the board, off what is there', () => {
+    const small = { w: 300, h: 160 };
+    const spot = clearSpot({ x: 810, y: 460 }, [table], small, board);
+    expect(overlap(spot, table, small)).toBe(false);
+    expect(spot.x).toBeGreaterThanOrEqual(96);
+    expect(spot.y + small.h).toBeLessThanOrEqual(1080 - 54);
+  });
+
+  it('does not land exactly on another when there is no clear place', () => {
+    const at = { x: 576, y: 329 };
+    const first = { ...at, ...size };
+    const spot = clearSpot(at, [table, first], size, board);
+    expect(spot).not.toEqual(at);
+    expect(spot.x + size.w).toBeLessThanOrEqual(1920);
+  });
+
+  it('covers as little as it can when there is no clear place', () => {
+    const spot = clearSpot({ x: 576, y: 329 }, [table], size, board);
+    expect(spot).toEqual({ x: 576, y: 54 });
+  });
+
+  it('puts an element on a background, not beside it', () => {
+    expect(clearSpot({ x: 576, y: 329 }, [{ x: 0, y: 0, w: 1920, h: 1080 }], size, board)).toEqual({ x: 576, y: 329 });
   });
 });

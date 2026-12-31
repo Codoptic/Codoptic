@@ -3,17 +3,13 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import type { Board, Design, DesignElement, DesignOp } from '@/lib/codesign/types';
 import { newRequestId } from '../client/planChange';
-import { freeSpot } from '../editor/insertElement';
-import { boardInView, chartSizeFor, iconSizeFor, placeAt, tableSizeFor, textSizeFor, visibleSpot } from '../editor/insertScale';
+import { boardInView, chartSizeFor, clearSpot, iconSizeFor, placeAt, tableSizeFor, textSizeFor, visibleSpot, type Box } from '../editor/insertScale';
 import { iconElement } from './icons';
-import { chartElement, sampleChart, type ChartKind } from './chart';
+import { CHART_DRAWN_WIDTH, chartElement, sampleChart, type ChartKind } from './chart';
 import { tableElement } from './table';
 import { altFromName, checkPictureFile, pictureElement, pictureSize, targetBoard } from './picture';
 import { naturalSize, newAssetId, sendPicture } from './pictureUpload';
 import { screenToWorld, type View } from '../canvas/viewport';
-
-/** The width a chart is drawn at, before it is scaled to its board. */
-const CHART_DRAWN_W = 360;
 
 /** The part of the view, in board coordinates, and its centre. */
 function viewRectOf(c: { view: View; size: { w: number; h: number } }) {
@@ -28,6 +24,8 @@ export interface InsertContext {
   page: string | null;
   view: View;
   size: { w: number; h: number };
+  /** The measured boxes of the elements, by board, in board pixels. */
+  boxes: Record<string, Record<string, Box>>;
   /** Says a thing in the live line for a screen reader. */
   announce: (text: string) => void;
   /** Selects the element just placed, on its board. */
@@ -36,9 +34,15 @@ export interface InsertContext {
   act: (ops: DesignOp[], label: string) => void;
 }
 
-/** The boxes of the elements on a board, from their left and top and the size they were given. */
-function takenBoxes(board: Board): Array<{ x: number; y: number; w: number; h: number }> {
-  return board.root.children.flatMap((ch) => ('tag' in ch ? [{ x: parseFloat(ch.style.left ?? '') || 0, y: parseFloat(ch.style.top ?? '') || 0, w: parseFloat(ch.style.width ?? '') || 0, h: parseFloat(ch.style.height ?? '') || 0 }] : []));
+/** The boxes of the elements straight on a board, as measured on screen; from their own style until they have been measured. */
+export function takenBoxes(board: Board, measured: Record<string, Box> = {}): Box[] {
+  return board.root.children.flatMap((ch) => {
+    if (!('tag' in ch)) return [];
+    const box = measured[ch.id];
+    if (box) return [{ x: box.x, y: box.y, w: box.w, h: box.h }];
+    const size = (name: string) => parseFloat(ch.style[name] ?? '') || 0;
+    return [{ x: size('left'), y: size('top'), w: size('width'), h: size('height') }];
+  });
 }
 
 /**
@@ -75,8 +79,7 @@ export function useInserts(ctx: InsertContext) {
     const size = pictureSize(await naturalSize(file), board.w);
     // Dropped on a board: where it lands. Otherwise the part of the board in view. Never over the last thing added.
     const first = pointer ? placeAt(board, { x: pointer.x - board.x, y: pointer.y - board.y }, size) : visibleSpot(board, rect, size);
-    const spot = freeSpot(first, takenBoxes(board), size);
-    const at = { x: Math.min(spot.x, Math.max(0, board.w - size.w)), y: Math.min(spot.y, Math.max(0, board.h - size.h)) };
+    const at = clearSpot(first, takenBoxes(board, c.boxes[board.id]), size, board);
     const assetId = newAssetId();
     const id = newRequestId().slice(0, 12);
     const element: DesignElement = pictureElement(id, assetId, altFromName(file.name), size, at);
@@ -107,7 +110,8 @@ export function useInserts(ctx: InsertContext) {
       c.announce(words);
       return;
     }
-    const at = visibleSpot(board, rect, sizeFor(board));
+    const size = sizeFor(board);
+    const at = clearSpot(visibleSpot(board, rect, size), takenBoxes(board, c.boxes[board.id]), size, board);
     const id = newRequestId().slice(0, 12);
     c.act([{ op: 'insert', board: board.id, at: { parent: board.root.id, index: board.root.children.length }, element: build(id, at, board) }], `Added ${label}`);
     c.select(board.id, id);
@@ -128,7 +132,7 @@ export function useInserts(ctx: InsertContext) {
 
   /** Puts a chart of a kind, with sample numbers to type over, in the part of the board in view, sized to the board. */
   const placeChart = useCallback((kind: ChartKind) => {
-    placeAtView(kind === 'donut' ? 'a donut chart' : kind === 'line' ? 'a line chart' : 'a bar chart', chartSizeFor, (id, at, b) => chartElement(id, sampleChart(kind), at, chartSizeFor(b).w / CHART_DRAWN_W));
+    placeAtView(kind === 'donut' ? 'a donut chart' : kind === 'line' ? 'a line chart' : 'a bar chart', chartSizeFor, (id, at, b) => chartElement(id, sampleChart(kind), at, chartSizeFor(b).w / CHART_DRAWN_WIDTH));
   }, [placeAtView]);
 
   /** The Picture item: opens the file chooser for one picture. */

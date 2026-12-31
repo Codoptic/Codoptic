@@ -107,15 +107,28 @@ function fallbacks(el: DesignElement): DesignElement {
   return { ...el, style, children: el.children.map((c) => ('tag' in c ? fallbacks(c) : c)) };
 }
 
-/** A chart element at `at`: its drawing, with its numbers kept on it. */
+/** The width a chart is drawn at before it is scaled to its board. */
+export const CHART_DRAWN_WIDTH = 432;
+
+/** How much bigger than its drawn size a chart on a board is: its own width says so, and a chart with none is at its drawn size. */
+export function chartScaleOf(element: Pick<DesignElement, 'style'>): number {
+  const width = parseFloat(element.style.width ?? '');
+  return Number.isFinite(width) && width > 0 ? width / CHART_DRAWN_WIDTH : 1;
+}
+
+/** Every length in pixels made `k` times as big. Inside an svg the view box does it, so only the svg's own box is changed. */
+function scaled(node: DesignElement, k: number): DesignElement {
+  const style = Object.fromEntries(Object.entries(node.style).map(([name, value]) => [name, value.replace(/(-?\d+(?:\.\d+)?)px/g, (_m, n: string) => px(Math.round(Number(n) * k * 100) / 100))]));
+  return { ...node, style, children: node.tag === 'svg' ? node.children : node.children.map((c) => ('tag' in c ? scaled(c, k) : c)) };
+}
+
+/** A chart element at `at`: its drawing, `scale` times its drawn size, with its numbers kept on it. */
 export function chartElement(id: string, spec: ChartSpec, at: { x: number; y: number }, scale = 1): DesignElement {
-  // A chart is drawn at one size; `scale` (zoom) takes it to the size of its board, without changing its numbers.
-  const zoom: Record<string, string> = Math.abs(scale - 1) > 0.001 ? { zoom: String(Math.round(scale * 1000) / 1000) } : {};
   return {
     id,
     tag: 'div',
-    style: { position: 'absolute', left: `${Math.round(at.x)}px`, top: `${Math.round(at.y)}px`, 'max-width': '100%', ...zoom },
+    style: { position: 'absolute', left: `${Math.round(at.x)}px`, top: `${Math.round(at.y)}px`, width: `${Math.round(CHART_DRAWN_WIDTH * scale)}px`, 'max-width': '100%' },
     attrs: { [ATTR]: JSON.stringify(spec) },
-    children: [fallbacks(drawn(`${id}-c`, spec))],
+    children: [scaled(fallbacks(drawn(`${id}-c`, spec)), scale)],
   };
 }

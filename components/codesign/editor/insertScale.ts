@@ -60,7 +60,8 @@ export function tableSizeFor(board: BoardLike): { w: number; h: number } {
 
 /** A new chart: a share of the board's width, never narrower than 240, and a little taller than wide for its width. */
 export function chartSizeFor(board: BoardLike): { w: number; h: number } {
-  const w = clamp(Math.round(board.w * 0.4), Math.min(240, board.w), board.w);
+  // A narrow phone board gives a chart nearly all its width, or its labels could not be read.
+  const w = clamp(Math.round(board.w * (board.w < 600 ? 0.85 : 0.4)), Math.min(240, board.w), board.w);
   return { w, h: Math.round(w * 0.55) };
 }
 
@@ -85,6 +86,49 @@ function keepIn(start: number, length: number, size: number): number {
   const hi = length - EDGE_SHARE * length - size;
   if (hi < lo) return Math.round(clamp(start, 0, Math.max(0, length - size)));
   return Math.round(clamp(start, lo, hi));
+}
+
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** An element over this share of its board is a background: new elements go on it, not beside it. */
+const BACKGROUND_SHARE = 0.8;
+
+/**
+ * Where a new element goes when elements are there already: `at` when it covers none of them, else the nearest place beside,
+ * under or over one of them that is clear and on the board. With no clear place it takes the one that covers least, and
+ * never lands exactly on another (a chart covered a table whole, 31 Dec 2026).
+ */
+export function clearSpot(at: { x: number; y: number }, taken: Box[], size: { w: number; h: number }, board: { w: number; h: number }): { x: number; y: number } {
+  const others = taken.filter((t) => t.w > 0 && t.h > 0 && t.w * t.h < BACKGROUND_SHARE * board.w * board.h);
+  const covers = (p: { x: number; y: number }) => others.some((t) => p.x < t.x + t.w && t.x < p.x + size.w && p.y < t.y + t.h && t.y < p.y + size.h);
+  if (!covers(at)) return at;
+  const gap = Math.round(shorter(board) / 45);
+  const fits = (p: { x: number; y: number }) => p.x === keepIn(p.x, board.w, size.w) && p.y === keepIn(p.y, board.h, size.h);
+  const beside = others.flatMap((t) => {
+    const under = Math.round(t.y + t.h + gap);
+    const over = Math.round(t.y - gap - size.h);
+    const right = Math.round(t.x + t.w + gap);
+    const left = Math.round(t.x - gap - size.w);
+    const [tx, ty] = [Math.round(t.x), Math.round(t.y)];
+    return [{ x: at.x, y: under }, { x: tx, y: under }, { x: right, y: at.y }, { x: right, y: ty }, { x: at.x, y: over }, { x: tx, y: over }, { x: left, y: at.y }, { x: left, y: ty }];
+  });
+  const far = (p: { x: number; y: number }) => Math.hypot(p.x - at.x, p.y - at.y);
+  const clear = beside.filter((p) => fits(p) && !covers(p)).sort((a, b) => far(a) - far(b))[0];
+  if (clear) return clear;
+  // No clear place: the one on the board that covers least of what is there.
+  const hidden = (p: { x: number; y: number }) => others.reduce((sum, t) => sum + Math.max(0, Math.min(p.x + size.w, t.x + t.w) - Math.max(p.x, t.x)) * Math.max(0, Math.min(p.y + size.h, t.y + t.h) - Math.max(p.y, t.y)), 0);
+  const onBoard = beside.map((q) => ({ x: keepIn(q.x, board.w, size.w), y: keepIn(q.y, board.h, size.h) }));
+  let p = [at, ...onBoard].sort((q, r) => hidden(q) - hidden(r) || far(q) - far(r))[0]!;
+  // Never exactly on another one, which would hide it.
+  for (let i = 0; i < 20 && others.some((t) => Math.abs(t.x - p.x) < gap && Math.abs(t.y - p.y) < gap); i += 1) {
+    p = { x: keepIn(p.x + gap, board.w, size.w), y: keepIn(p.y + gap, board.h, size.h) };
+  }
+  return p;
 }
 
 /** The board with the most of its area in view, or none when no board is in view. Ties keep the earlier board. */
