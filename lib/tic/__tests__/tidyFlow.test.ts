@@ -64,17 +64,19 @@ describe('the whole tidy flow, with made-up files', () => {
 
 describe('a keep-tidy rule tidies a new file, then stops', () => {
   it('tidies a new invoice on its run, and does nothing after Stop', async () => {
-    const rule = await createKeepTidy(downloads, [], home, Date.parse('2026-12-31T09:00:00Z'));
+    // The files are written now, and one changed in the last minute is left alone, so the clock starts from now.
+    const start = Date.now();
+    const rule = await createKeepTidy(downloads, [], home, start);
     expect((await readRules()).some((item) => item.id === rule.id)).toBe(true);
     await writeFile(path.join(downloads, 'Invoice 9999.pdf'), 'new invoice');
-    const first = await runKeepTidy(rule, home, Date.parse('2026-12-31T09:15:00Z'));
+    const first = await runKeepTidy(rule, home, start + 15 * 60_000);
     expect(first.text).toBeTruthy();
     expect(await names(downloads)).not.toContain('Invoice 9999.pdf');
     expect(await stopKeepTidy(rule.id)).toBe(true);
     // Stopped rules stay listed, marked as stopped, so the owner can see what was turned off.
     expect((await readRules()).find((item) => item.id === rule.id)?.stopped).toBe(true);
     await writeFile(path.join(downloads, 'Invoice 9998.pdf'), 'later invoice');
-    await runKeepTidyDue(home, Date.parse('2026-12-31T11:00:00Z'));
+    await runKeepTidyDue(home, start + 2 * 60 * 60_000);
     expect(await names(downloads)).toContain('Invoice 9998.pdf');
   });
 });
