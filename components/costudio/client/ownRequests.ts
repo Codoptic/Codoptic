@@ -21,3 +21,8 @@ export function isOwnRequest(requestId: string): boolean {
 export function isServerWork(requestId: string): boolean {
   return serverWork.has(requestId);
 }
+
+/** A change made by a clip or picture job on the server: its request id is the job's, prefixed by its kind. The page shows that job, so its echo is quiet. */
+export function isJobWork(requestId: string): boolean {
+  return /^(clip|still)-/.test(requestId);
+}
