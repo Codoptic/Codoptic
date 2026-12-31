@@ -58,4 +58,21 @@ describe('the heavy lock', () => {
     await expect(withHeavyLock(async () => { throw new Error('boom'); })).rejects.toThrow('boom');
     expect(await withHeavyLock(async () => 'next')).toBe('next');
   });
+
+  it('a job already inside the lock takes it again, such as a picture made for a still, without waiting for itself', async () => {
+    const result = await withHeavyLock(async () => withHeavyLock(async () => 'inner'));
+    expect(result).toBe('inner');
+  });
+
+  it('says once that it is waiting, when another heavy job holds the lock', async () => {
+    const first = gate();
+    const says: string[] = [];
+    const a = withHeavyLock(() => first.promise);
+    const b = withHeavyLock(async () => 'b', undefined, () => says.push('waiting'));
+    expect(says).toEqual(['waiting']);
+    first.open();
+    await a;
+    expect(await b).toBe('b');
+    expect(says).toEqual(['waiting']);
+  });
 });

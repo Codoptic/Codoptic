@@ -8,6 +8,7 @@ import { JobStore, type JobRecord, type JobOwner } from './store';
 import type { Estimate, ImageRequest, MediaProvider, ProviderAdapter, ProviderCall, Tier } from './types';
 import { BadProviderReply, ProviderRefusal } from './types';
 import { MANAGED_LOCAL } from './localSetup';
+import { withHeavyLock } from '@/lib/costudio/clips/heavy';
 import type { Lease } from './localRunner';
 
 /** Two picture jobs at once. A third waits for a slot. */
@@ -26,6 +27,7 @@ export interface RunnerDeps {
 }
 
 const controllers = new Map<string, AbortController>();
+const WAITING_FOR_HEAVY = 'Waiting for a clip or picture on this Mac to finish. It starts by itself.';
 const slots = new Slots(MAX_CONCURRENT_JOBS);
 const now = (): string => new Date().toISOString();
 
@@ -154,7 +156,14 @@ export async function runJob(deps: RunnerDeps, id: string): Promise<JobRecord> {
       return asking;
     }
     const req = await loadRequest(deps.store, current);
-    return await execute(deps, current, req, controller.signal);
+    if (deps.baseUrlOf(current.provider) !== MANAGED_LOCAL) return await execute(deps, current, req, controller.signal);
+    // A picture on this Mac needs most of the memory, so it shares the heavy lock with clips: it waits, and says so.
+    const made = await withHeavyLock(
+      () => execute(deps, current, req, controller.signal),
+      controller.signal,
+      () => void deps.store.save({ ...current, progress: WAITING_FOR_HEAVY, updatedAt: now() }).catch(() => undefined),
+    );
+    return made ?? cancelledRecord(deps, current);
   } finally {
     slots.give();
     controllers.delete(id);
