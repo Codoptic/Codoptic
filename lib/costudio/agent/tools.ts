@@ -102,7 +102,10 @@ function draftFrom(input: Record<string, unknown>, shape: Shape, shots: Array<Re
 }
 
 async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: FilmContext): Promise<ToolOut> {
-  if (await port.read()) return bad('This film already exists. Use change_film to change it.');
+  // The start page makes the film first, with the length and shapes the person chose, and the agent plans into it. A film with
+  // shots is changed with change_film, never planned again.
+  const existing = await port.read();
+  if (existing && existing.shots.length > 0) return bad('This film already has shots. Use change_film to change it.');
   if (!ctx.shape) return bad('The film has no plan yet. Ask the person what they want first.');
   const slots = ctx.shape.slots;
   const shots = Array.isArray(input.shots) ? (input.shots as Array<Record<string, unknown>>) : [];
@@ -117,7 +120,7 @@ async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: Fil
   if (!checked.ok) return bad(`Fix these, then send plan_film again:\n- ${checked.problems.join('\n- ')}`);
 
   const refs = (Array.isArray(input.references) ? input.references : []) as Array<Record<string, unknown>>;
-  const project = await port.create({ idea: ctx.request ?? given, title: draft.title || 'Untitled film', purpose: draft.purpose, audience: draft.audience, formats: ['16:9'] });
+  const project = existing ?? (await port.create({ idea: ctx.request ?? given, title: draft.title || 'Untitled film', purpose: draft.purpose, audience: draft.audience, formats: ['16:9'] }));
   const ops: Op[] = [{ op: 'set', fields: { title: draft.title || project.title, purpose: draft.purpose, audience: draft.audience, look: str(input.look) } }];
   for (const r of refs) {
     const kind = str(r.kind, 20).toLowerCase();

@@ -65,6 +65,26 @@ describe('plan_film', () => {
     expect(out.text).toMatch(/^Made "Crumb": 6 shots/);
   });
 
+  it('plans into the empty film the start page made, and keeps the shape the person chose', async () => {
+    const empty = project({ id: 'p7', title: 'Untitled film', idea: SAID, shots: [], references: [], formats: ['9:16'] });
+    const port = memoryPort(empty, SAID);
+    const shape = planShape({ request: SAID, seconds: 30 });
+    const shots = shape.shots.map((s) => ({ name: `Shot ${s.index}`, picture: `picture ${s.index} of the bakery, ${s.role}`, line: '' }));
+    const out = await runFilmTool('plan_film', { title: 'Crumb', shots }, port, { shape, rate: 170 });
+    expect(out.isError).toBeFalsy();
+    expect(port.film!.id).toBe('p7');
+    expect(port.film!.formats).toEqual(['9:16']);
+    expect(port.film!.shots).toHaveLength(shape.shots.length);
+  });
+
+  it('refuses to plan over a film that already has shots', async () => {
+    const port = memoryPort(project({ id: 'p8', shots: [{ id: 'a', name: 'A', scene: '', picture: 'x', action: '', references: [], line: '', title: null, seconds: 4, move: 'hold', cut: 'cut', takes: [], still: null, clip: null }], references: [] }), SAID);
+    const shape = planShape({ request: SAID });
+    const out = await runFilmTool('plan_film', { title: 'Crumb', shots: [] }, port, { shape, rate: 170 });
+    expect(out.isError).toBe(true);
+    expect(out.text).toMatch(/already has shots/);
+  });
+
   it('refuses a line with a fact the person did not give, and saves nothing', async () => {
     const port = memoryPort(null, SAID);
     const shape = planShape({ request: SAID });
@@ -79,7 +99,7 @@ describe('plan_film', () => {
   it('refuses a second plan once the film exists', async () => {
     const port = memoryPort(project(), SAID);
     const out = await runFilmTool('plan_film', { title: 'x', shots: [] }, port, { shape: planShape({ request: SAID }), rate: 170 });
-    expect(out).toEqual({ text: 'This film already exists. Use change_film to change it.', isError: true });
+    expect(out).toEqual({ text: 'This film already has shots. Use change_film to change it.', isError: true });
   });
 });
 
