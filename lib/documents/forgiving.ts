@@ -3,6 +3,9 @@
  * is only renamed or unwrapped. Anything else is left for the validator, which says what is missing.
  */
 
+import type { Block } from './model';
+import { flyerRowsAsLines } from './flyerRows';
+
 type Loose = Record<string, unknown>;
 const isObject = (v: unknown): v is Loose => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -358,7 +361,10 @@ export function forgiveDocument(input: unknown, name?: string): unknown {
   if (Array.isArray(doc.pages)) {
     const read = (page: unknown) => {
       const out = forgivePage(page);
-      return doc.kind === 'deck' && isObject(out) && Array.isArray(out.blocks) ? { ...out, blocks: out.blocks.map(oneFigure) } : out;
+      if (!isObject(out) || !Array.isArray(out.blocks)) return out;
+      // A flyer's date, time and place rows are set as lines under the title, the way a short date line is.
+      if (doc.kind === 'poster') return { ...out, blocks: flyerRowsAsLines(out.blocks as Block[]) };
+      return doc.kind === 'deck' ? { ...out, blocks: out.blocks.map(oneFigure) } : out;
     };
     const pages = doc.pages.map((page, i) => {
       const out = read(page);

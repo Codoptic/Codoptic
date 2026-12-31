@@ -166,11 +166,13 @@ describe('a flyer written in the shapes a small model sends', () => {
   it('reads string blocks, blocks with no type, rows as strings, and takes the title from the page', async () => {
     const folder = await mkdtemp(path.join(os.tmpdir(), 'forgive-'));
     const document = { kind: 'poster', theme: 'field', pages: [{ title: 'Garden Open Day', blocks: [1, 'Come and see the plots.', { text: 'Sign up for a bed' }, { header: ['When', 'Detail'], type: 'table', rows: ['Date,Saturday 14 February 2027', 'Cost,$1,200', ['Time'], { When: 'Place', Detail: 'Ellery Street' }, 'Bring | gloves, a hat'] }, { type: 'bullets', text: '- Tea\n- Cake' }] }] };
-    const read = forgiveDocument(document) as { title: string; pages: { blocks: { type: string; rows?: string[][]; items?: string[] }[] }[] };
+    const read = forgiveDocument(document) as { title: string; pages: { blocks: { type: string; text?: string; rows?: string[][]; items?: string[] }[] }[] };
     expect(read.title).toBe('Garden Open Day');
-    expect(read.pages[0]!.blocks.map((b) => b.type)).toEqual(['text', 'text', 'table', 'bullets']);
-    expect(read.pages[0]!.blocks[2]!.rows).toEqual([['Date', 'Saturday 14 February 2027'], ['Cost', '$1,200'], ['Time', ''], ['Place', 'Ellery Street'], ['Bring', 'gloves, a hat']]);
-    expect(read.pages[0]!.blocks[3]!.items).toEqual(['Tea', 'Cake']);
+    // The flyer's Date and Place rows are set as lines (a flyer's when and where); the other rows stay in the table.
+    expect(read.pages[0]!.blocks.map((b) => b.type)).toEqual(['text', 'text', 'text', 'text', 'table', 'bullets']);
+    expect(read.pages[0]!.blocks.slice(2, 4).map((b) => b.text)).toEqual(['Saturday 14 February 2027', 'Ellery Street']);
+    expect(read.pages[0]!.blocks[4]!.rows).toEqual([['Cost', '$1,200'], ['Time', ''], ['Bring', 'gloves, a hat']]);
+    expect(read.pages[0]!.blocks[5]!.items).toEqual(['Tea', 'Cake']);
     const out = await runMakeDocument({ action: 'create', document }, folder, nothingDrawn);
     expect(out.failed, out.text).toBeFalsy();
   });
