@@ -4,6 +4,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import PptxGenJS from 'pptxgenjs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { checkDrawnFile } from '../drawnCheck';
 
 async function deckWithTable(opts: { y: number; colW: number[]; rows: number; rowH?: number }): Promise<Uint8Array> {
@@ -43,4 +46,17 @@ describe('the deck check and a table on its slide', () => {
     const issues = await checkDrawnFile(await deckWithTable({ y: 1.5, colW: [6, 4], rows: 4 }), 'fits.pptx');
     expect(issues).toEqual([]);
   }, 120_000);
+
+  it('says plainly that LibreOffice is not installed when it cannot be run', async () => {
+    // An empty PATH: no soffice can be started, here or on the Mac, so the message is checked everywhere.
+    const empty = await mkdtemp(path.join(os.tmpdir(), 'no-soffice-'));
+    const before = process.env.PATH;
+    process.env.PATH = empty;
+    try {
+      await expect(checkDrawnFile(await deckWithTable({ y: 1.5, colW: [6, 4], rows: 2 }), 'missing.pptx')).rejects.toThrow('LibreOffice is not installed, so the look of the file could not be checked');
+    } finally {
+      process.env.PATH = before;
+      await rm(empty, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
