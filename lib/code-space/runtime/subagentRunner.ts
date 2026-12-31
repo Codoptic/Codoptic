@@ -392,7 +392,7 @@ interface RetainedHelper {
   isolation?: HelperFolder;
   /** What its next attempt is told first, when it was adopted from a restart. */
   carryNote?: string;
-  /** Files changed by the attempts before this one, so the footer and a saved copystill name them. */
+  /** Files changed by the attempts before this one, so the footer and a saved copy still name them. */
   changedBefore?: string[];
   /** This attempt's changed-file ledger and checks, read by the saved copy and the footer while it runs. */
   ledgerNow?: Map<string, LedgerEntry>;

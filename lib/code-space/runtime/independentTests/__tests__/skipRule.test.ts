@@ -30,6 +30,10 @@ describe('the person said not to run anything', () => {
     'Never run any code here.',
     "You don't need to run the tests.",
     'no tests please, just the edit',
+    'pls dont run anything',
+    'Skip all checks.',
+    'Fix the typo, skip the tests.',
+    'Stop running tests.',
     "Don't test it.",
     "Leave the tests, don't run them.",
     "Don't run the tests for now.",
@@ -90,6 +94,8 @@ describe('the person said not to run anything', () => {
     'Without running anything, we would miss the bug.',
     'no tests, just the edit',
     '',
+    'Skip the tests in CI for docs-only changes.',
+    'Stop running tests twice in the pre-commit hook.',
   ])('does not count "%s"', (text) => {
     expect(noChecksAsked([text])).toBe(false);
   });

@@ -18,7 +18,7 @@ type LedgerLike = ReadonlyMap<string, { beforeContent?: string; afterContent: st
 // Only an instruction spoken to the agent counts: the clause itself starts with the negation, after a few words such as "please" or "you".
 // Quoted text, code and pasted blocks are removed first, and "when in doubt" means no: an unwanted check is a small harm, a missing one is a big harm.
 const QUOTED = /```[\s\S]*?```|<pasted_content[\s\S]*?<\/pasted_content>|"[^"\n]*"|\u201c[^\u201d\n]*\u201d|`[^`\n]*`/g;
-const FILLERS = /^(?:(?:please|just|and|but|you|also|now|so|ok|okay|yes|then|simply|can\s+you|could\s+you)\s+)*/i;
+const FILLERS = /^(?:(?:please|pls|just|and|but|you|also|now|so|ok|okay|yes|then|simply|can\s+you|could\s+you)\s+)*/i;
 const DONT = "(?:don['\u2019]?t|do\\s+not|never|please\\s+don['\u2019]?t|please\\s+do\\s+not|needn['\u2019]?t|no\\s+need\\s+to|(?:don['\u2019]?t|do\\s+not)\\s+(?:need|have|want)(?:\\s+you)?\\s+to)";
 const NEGATED_RUN = new RegExp(`^${DONT}\\s+(?:(?:this\\s+time|for\\s+now|yet|now|at\\s+all|ever|be)\\s+)*(run|running|runs|execute|executing|launch|launching|test|testing)\\b(.*)$`, 'i');
 // What is not run must be all of it, or the checks themselves. "The build" is not in the list, so "don't run the build" leaves the tests on.
@@ -27,6 +27,8 @@ const RUN_NOTHING = /^(?:run|execute|launch)\s+(?:nothing|anything)(?:\s+(?:at\s
 const ASKS_TO_RUN = /^(?:run|execute|launch|re-?run)\b/i;
 const NO_TESTS_PLEASE = /^no\s+(?:tests?|checks?|testing|validation)\s+please\b/i;
 const WITHOUT_RUNNING_ANYTHING = /^without\s+running\s+anything\b/i;
+// The whole clause and nothing more: "skip tests in CI" is a feature, not an instruction to the agent.
+const SKIP_ALL = /^(?:skip|stop\s+running)\s+(?:(?:all|any|the)\s+)*(?:checks?|tests?|testing|validation)$/i;
 const EDIT_ASKED = /\b(?:edit|change|fix|update|rename|modify|rewrite)\b/i;
 const LIMITED = /\b(?:this\s+time|for\s+now|yet)\b/i;
 // Where the run is meant: production or a server is not the person's own checks here.
@@ -54,7 +56,7 @@ function verdictOf(message: string): { verdict: 'stop' | 'run' | null; limited: 
     const body = clause.replace(FILLERS, '');
     if (ASKS_TO_RUN.test(body) && !RUN_NOTHING.test(body)) return { verdict: 'run', limited: false };
     if (SCOPED_ELSEWHERE.test(clause)) continue;
-    const stops = negatedRunOf(body) || RUN_NOTHING.test(body) || (editAsked && (NO_TESTS_PLEASE.test(body) || WITHOUT_RUNNING_ANYTHING.test(body)));
+    const stops = negatedRunOf(body) || RUN_NOTHING.test(body) || SKIP_ALL.test(body) || (editAsked && (NO_TESTS_PLEASE.test(body) || WITHOUT_RUNNING_ANYTHING.test(body)));
     if (stops) stop = true;
   }
   return { verdict: stop ? 'stop' : null, limited: LIMITED.test(plain) };
