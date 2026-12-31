@@ -11,6 +11,7 @@ import { chatTurnWithToolsStream, resolveProviderApiKey, type ProviderSession } 
 import { FREE_ROUTER_DEFAULT_BASE_URL } from '@/lib/agent/providers/freerouter';
 import { NVIDIA_NIM_DEFAULT_BASE_URL } from '@/lib/agent/providers/nvidia';
 import type { AssistantTurn, ChatMessage, ToolSpec } from '@/lib/agent/providers/types';
+import type { TurnStream } from '@/lib/codesign/agent/loop';
 import { runDocumentRequest, type DocTurn } from '../agentLoop';
 import { drawPages } from '../pagePictures';
 
@@ -44,6 +45,9 @@ function freeRouterTurn(session: ProviderSession, log: unknown[]): DocTurn {
   };
 }
 
+/** The same session as a stream, for the claim check of each file: the run's own model, as in the agent. */
+const streamOn = (session: ProviderSession): TurnStream => (messages, tools, signal) => chatTurnWithToolsStream(session, messages, tools, { signal });
+
 describe.skipIf(!LIVE)('documents with a real free model', () => {
   it('makes six ordinary documents, and records time, calls and every page', async () => {
     const session: ProviderSession = {
@@ -58,7 +62,7 @@ describe.skipIf(!LIVE)('documents with a real free model', () => {
       await mkdir(folder, { recursive: true });
       const started = Date.now();
       const log: unknown[] = [];
-      const run = await runDocumentRequest(request, freeRouterTurn(session, log), folder, undefined, 10);
+      const run = await runDocumentRequest(request, freeRouterTurn(session, log), folder, undefined, 10, streamOn(session));
       await writeFile(path.join(folder, 'transcript.json'), JSON.stringify(log, null, 2));
       const seconds = Math.round((Date.now() - started) / 1000);
       const pages: string[] = [];

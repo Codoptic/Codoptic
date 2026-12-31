@@ -5,6 +5,7 @@ import type { AskedFor } from './asked';
 import type { Choices, TicCard, TicFile, Via } from './types';
 import type { OpenFigures } from '@/lib/documents/figureGate';
 import type { GivenWords } from '@/lib/documents/givenFigures';
+import type { TurnStream } from '@/lib/codesign/agent/loop';
 
 export type { TicFile };
 
@@ -79,6 +80,8 @@ export interface ToolContext {
   handoff?: { chain: string[]; hand: (request: HandRequest) => Promise<ToolOutcome> };
   /** What the run was given (the person's words, and what the run read), for the figure check of a made document. */
   given?: () => GivenWords;
+  /** The turn's own model as a stream, for a tool's claim check on what it makes (documents/claimGate.ts). Private when the chat is. */
+  ask?: TurnStream;
 }
 
 export interface TicTool {

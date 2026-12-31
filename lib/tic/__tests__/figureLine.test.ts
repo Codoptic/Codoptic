@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { tempDir } from '@/lib/documents/__tests__/fixtures';
 import { makeDocumentTicTool } from '@/lib/documents/ticTool';
-import { runTic } from '../loop';
+import { runTic, type TicDeps } from '../loop';
 import { firstTic, readThread } from '../store';
 import { call, clock, scripted, turn, useStateDir } from './adversary-harness';
 import type { ToolContext } from '../tool';
 
 useStateDir();
+
+/** The claim check (documents/claimGate.ts) asks this same model with report_claims: it names nothing, and does not use up a scripted turn. */
+const noClaims = (model: TicDeps['model']): TicDeps['model'] => (messages, specs, facts, signal) => (specs.some((spec) => spec.name === 'report_claims') ? Promise.resolve(turn('')) : model(messages, specs, facts, signal));
 
 const BRIEF = 'A six-slide deck for the council on the Ellery Street garden: 40 families are on the waiting list. The rain tank is funded. The grant closes 12 March. The costs: raised beds $7,200, irrigation $3,400.';
 const invented = { kind: 'report', title: 'Ellery Street garden', theme: 'plain', pages: [{ title: 'Dates', blocks: [{ type: 'text', text: 'The grant closes 12 March 2025.' }] }] };
@@ -18,7 +21,7 @@ describe('Tic: figures the person never gave', () => {
     const tic = await firstTic();
     const t = clock();
     const model = scripted([turn('', [call('a', 'make_document', input)]), turn('', [call('b', 'make_document', input)]), turn('The garden deck is ready.')]);
-    const entry = await runTic(tic.id, { text: BRIEF, via: 'phone' }, { tools: [makeDocumentTicTool(folder)], model: model.model, now: t.now }, new AbortController().signal);
+    const entry = await runTic(tic.id, { text: BRIEF, via: 'phone' }, { tools: [makeDocumentTicTool(folder)], model: noClaims(model.model), now: t.now }, new AbortController().signal);
     expect(entry?.text).toBe('The garden deck is ready.\n\nCheck these before you send it, they were not in what you gave me: 2025.');
     const thread = await readThread(tic.id);
     expect(thread.some((e) => e.text.includes('Check these before you send it'))).toBe(true);
@@ -33,7 +36,7 @@ describe('Tic: figures the person never gave', () => {
     const t = clock();
     const clean = { kind: 'report', title: 'Garden', theme: 'plain', pages: [{ title: 'Costs', blocks: [{ type: 'text', text: 'Raised beds cost $7,200 and irrigation $3,400.' }] }] };
     const model = scripted([turn('', [call('a', 'make_document', { action: 'create', name: 'Costs', document: clean })]), turn('The costs file is ready.')]);
-    const entry = await runTic(tic.id, { text: BRIEF, via: 'phone' }, { tools: [makeDocumentTicTool(folder)], model: model.model, now: t.now }, new AbortController().signal);
+    const entry = await runTic(tic.id, { text: BRIEF, via: 'phone' }, { tools: [makeDocumentTicTool(folder)], model: noClaims(model.model), now: t.now }, new AbortController().signal);
     expect(entry?.text).toBe('The costs file is ready.');
   });
 
@@ -42,7 +45,7 @@ describe('Tic: figures the person never gave', () => {
     const tic = await firstTic();
     const t = clock();
     const model = scripted([turn('', [call('a', 'make_document', input)]), turn('The garden deck is ready.')]);
-    const entry = await runTic(tic.id, { text: BRIEF, via: 'phone' }, { tools: [makeDocumentTicTool(folder)], model: model.model, now: t.now }, new AbortController().signal);
+    const entry = await runTic(tic.id, { text: BRIEF, via: 'phone' }, { tools: [makeDocumentTicTool(folder)], model: noClaims(model.model), now: t.now }, new AbortController().signal);
     expect(entry?.text).toContain('they were not in what you gave me: 2025.');
   });
 

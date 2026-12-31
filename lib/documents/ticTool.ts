@@ -17,7 +17,7 @@ export function makeDocumentTicTool(folder: string): TicTool {
     spec: MAKE_DOCUMENT_SPEC,
     describe: (input) => ({ kind: input.action === 'read' ? 'read' : 'change', target: typeof input.name === 'string' ? input.name : typeof input.path === 'string' ? input.path : undefined, preview: describeAction(input) }),
     async run(input, context): Promise<ToolOutcome> {
-      const out = await runMakeDocument(input, folder, drawAllPages, draftsOf(context.signal), context.given ? { given: context.given } : {});
+      const out = await runMakeDocument(input, folder, drawAllPages, draftsOf(context.signal), { ...(context.given ? { given: context.given } : {}), ...(context.ask ? { ask: context.ask } : {}), signal: context.signal });
       const made = out.files ?? [];
       // A file Tic made, or edited, keeps the mark of the conversation it was made in (store.ts: markMadeFile).
       if (made.length && out.failed !== true && input.action !== 'read') {

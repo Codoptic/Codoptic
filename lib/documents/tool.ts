@@ -21,6 +21,8 @@ import { formulaSentence, workOutFormulas } from './recalculate';
 import { convertAction, editAction, readAction } from './fileActions';
 import { figureGate, type OpenFigures } from './figureGate';
 import type { GivenWords } from './givenFigures';
+import { claimsNotGiven } from './claimGate';
+import type { TurnStream } from '@/lib/codesign/agent/loop';
 
 export interface MakeDocumentOutcome {
   text: string;
@@ -38,9 +40,20 @@ export interface MakeDocumentOutcome {
   unsourced?: OpenFigures;
 }
 
-/** What the caller can add: what the run was given, for the figure check. Left out, nothing is checked. */
+/**
+ * What the caller can add. `given` is what the run was given, for the figure check: left out, nothing is checked. `ask` is the run's
+ * own model, for the claim check (claimGate.ts): left out, no claim is checked. `signal` is the run's stop signal.
+ */
 export interface MakeDocumentOptions {
   given?: () => GivenWords;
+  ask?: TurnStream;
+  signal?: AbortSignal;
+}
+
+/** The claims the run was not given, checked in the background so the file and its pictures do not wait for it. Nothing without a model. */
+function claimsInBackground(value: unknown, given: GivenWords | undefined, options: MakeDocumentOptions): Promise<string[]> {
+  if (!given || !options.ask) return Promise.resolve([]);
+  return claimsNotGiven(value, given, options.ask, options.signal).catch((): string[] => []);
 }
 
 export const MAKE_DOCUMENT_DESCRIPTION =
@@ -255,17 +268,21 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     if (!model.ok) return fail(`The document needs fixing: ${model.errors.join('; ')}`);
     const earlier = await draftOf(drafts, name);
     const looked = earlier ? await looksSoFar(earlier) : 0;
-    const figures = figureGate(model.value, options.given?.(), drafts?.get(draftKey(name))?.checked !== true);
+    const given = options.given?.();
+    const firstTry = drafts?.get(draftKey(name))?.checked !== true;
     const result = await createDocument(forgiveDocument(model.value, name), folder, name, undefined, earlier);
     if (!result.ok || !result.path || !result.kind) {
       const extra = result.report ? ` Fix these and try again: ${result.report.findings.map((f) => `${f.where}: ${f.detail}`).join('; ')}` : '';
       return fail(`The file was not made. ${(result.errors ?? []).join('; ')}${extra}`);
     }
-    if (drafts) drafts.set(draftKey(name), { path: result.path, changed: (await stat(result.path)).mtimeMs, checked: drafts.get(draftKey(name))?.checked === true || figures.note !== '' });
+    const changed = (await stat(result.path)).mtimeMs;
+    const claiming = claimsInBackground(model.value, given, options);
     // A recipe's sections flow on shared pages as the engine decides, so the model's section count is not a page count.
     const isRecipe = typeof model.value === 'object' && model.value !== null && 'recipe' in model.value;
     const expected = isRecipe ? 0 : result.report?.numbers.pages ?? 1;
     const seen = await lookAt(result.path, String((model.value as { kind?: unknown }).kind), expected, folder, look, result.path, looked);
+    const figures = figureGate(model.value, given, firstTry, undefined, await claiming);
+    if (drafts) drafts.set(draftKey(name), { path: result.path, changed, checked: drafts.get(draftKey(name))?.checked === true || figures.note !== '' });
     const warn = result.report?.findings.filter((f) => f.check === 'title-claim' || f.check === 'repeated-title' || f.check === 'figures-in-text') ?? [];
     const advice = warn.length ? ` Also check: ${warn.map((f) => `${f.where}: ${f.detail}`).join('; ')}.` : '';
     const formulas = result.kind === 'xlsx' ? formulaSentence(await workOutFormulas(result.path)) : '';
@@ -291,16 +308,21 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     // A file made in this run is read whole, so what an earlier try left on another page is still known. In an older file only the
     // new page is this run's doing.
     const madeNow = draft && draft.path === file ? await readFile(sidecarPath(result.path, 'model'), 'utf8').then((t) => JSON.parse(t) as unknown, () => undefined) : undefined;
-    const figures = madeNow
-      ? figureGate(madeNow, options.given?.(), draft?.checked !== true)
-      : figureGate({ pages: [forgiveReplacement(input.replacement)] }, options.given?.(), draft?.checked !== true, pageNumber);
-    if (draft && draft.path === file) {
-      draft.changed = (await stat(file)).mtimeMs;
-      draft.checked = draft.checked === true || figures.note !== '';
-    }
+    const given = options.given?.();
+    const firstTry = draft?.checked !== true;
+    const claiming = claimsInBackground(madeNow ?? { pages: [forgiveReplacement(input.replacement)] }, given, options);
+    const changed = (await stat(file)).mtimeMs;
     const looks = await looksSoFar(file);
     const pages = (await readFile(sidecarPath(result.path!, 'model'), 'utf8').then((t) => (JSON.parse(t) as { pages?: unknown[] }).pages?.length ?? 1, () => 1));
     const seen = await lookAt(result.path, await docKindOf(file), pages, folder, look, file, looks);
+    const claims = await claiming;
+    const figures = madeNow
+      ? figureGate(madeNow, given, firstTry, undefined, claims)
+      : figureGate({ pages: [forgiveReplacement(input.replacement)] }, given, firstTry, pageNumber, claims);
+    if (draft && draft.path === file) {
+      draft.changed = changed;
+      draft.checked = draft.checked === true || figures.note !== '';
+    }
     return { text: `Changed page ${pageNumber} of ${path.basename(result.path)}. ${seen.text}${figures.note ? ` ${figures.note}` : ''}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files, ...(options.given ? { unsourced: { file: path.basename(result.path), open: figures.unsourced } } : {}) };
   }
 

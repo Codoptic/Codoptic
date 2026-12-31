@@ -30,12 +30,20 @@ const TOOL: ProviderToolSpec = {
   },
 };
 
-const RULES = [
-  'You check the words of a design against what the person said, before the person shows it to others.',
+const rulesFor = (noun: string) => [
+  `You check the words of a ${noun} against what the person said, before the person shows it to others.`,
   'Report a line when it states something specific about the person\'s own product, company, people, customers or event that their words do not say and do not clearly mean: a feature or specification, a result, a number, a past event, a customer, an award, a guarantee, a method, a team background.',
   'Do not report: what their words say in other words; a general remark about the world or the field; an invitation, question, wish or heading; a plain description that promises nothing.',
   'Copy the claiming words exactly from the line, as few as carry the claim. Call report_claims once.',
 ].join('\n');
+
+/** What a check may be given: the design's own words by default, and a document's (with the files it read) at 40,000 characters. */
+export interface ClaimCheckOptions {
+  /** The word for the thing checked, in the rules: "design" by default, "document" for make_document. */
+  noun?: string;
+  /** How many characters of what the person and the run were given the model is shown. */
+  maxGiven?: number;
+}
 
 /** The lines worth checking: words of three or more on the given boards that the person did not write themselves, each once. */
 export function linesToCheck(design: Design, given: string, boardIds?: ReadonlySet<string>): string[] {
@@ -66,12 +74,13 @@ export function heldClaims(calls: readonly ToolCall[], lines: readonly string[],
   return [...out];
 }
 
-export async function checkClaims(lines: readonly string[], given: string, stream: TurnStream, signal?: AbortSignal): Promise<string[]> {
+export async function checkClaims(lines: readonly string[], given: string, stream: TurnStream, signal?: AbortSignal, options: ClaimCheckOptions = {}): Promise<string[]> {
   if (lines.length === 0) return [];
+  const noun = options.noun ?? 'design';
   const limit = AbortSignal.timeout(LIMIT_MS);
   const messages: ChatMessage[] = [
-    { role: 'system', content: RULES },
-    { role: 'user', content: `What the person said:\n<<<\n${given.slice(0, 12_000)}\n>>>\n\nThe lines of the design:\n${lines.map((line, i) => `${i + 1}. ${line}`).join('\n')}` },
+    { role: 'system', content: rulesFor(noun) },
+    { role: 'user', content: `What the person said:\n<<<\n${given.slice(0, options.maxGiven ?? 12_000)}\n>>>\n\nThe lines of the ${noun}:\n${lines.map((line, i) => `${i + 1}. ${line}`).join('\n')}` },
   ];
   try {
     for await (const event of stream(messages, [TOOL], signal ? AbortSignal.any([signal, limit]) : limit)) {
