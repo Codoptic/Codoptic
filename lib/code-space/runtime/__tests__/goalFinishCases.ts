@@ -34,10 +34,20 @@ export const PASSING_ASKS: Array<{ request: string; asks: boolean; quote?: strin
 ];
 
 /** Reasons a judge gave for a finish. `count` is a failure a code count can settle; `fails` is a fail word that only a model can settle. */
-export const REASONS_WITH_A_COUNT = ['0 passed, 3 failed.', 'No lint errors, but one test fails.', 'Two tests fail on empty input.', '3 tests failed, so it is not finished.', 'Tests: 1 failed.', 'The output shows 2 failures.', 'The check fails with 2 failing tests.'];
+export const REASONS_WITH_A_COUNT = ['0 passed, 3 failed.', 'No lint errors, but one test fails.', 'Two tests fail on empty input.', '3 tests failed, so it is not finished.', 'Tests: 1 failed.', '2 tests still fail.', 'npm test: 2 failed.'];
 
-/** Reasons with no failure count. None may be sent back by code. Those with a fail word go to the model. */
+/** Reasons where a count, if there is one, is not certain. None may be sent back by code. Those with a fail word go to the model. */
 export const REASONS_WITHOUT_A_COUNT = [
+  'The output shows 2 failures.',
+  'The check fails with 2 failing tests.',
+  'The 2 failing tests now pass.',
+  'I fixed 3 failing tests and the suite is green.',
+  'All 14 pass; the 2 failed before the change.',
+  'The page lists one failed login, as asked.',
+  'It retries after 3 failed attempts, as the output shows.',
+  'Two failures from the first run are resolved.',
+  'The run shows 3 failed rows in red, as requested.',
+  '2 tests failed at first and pass now.',
   'The test for failed logins passes.',
   'All 12 tests pass, including the ones for failed uploads.',
   'The run shows the retry after a failed request works, as the output proves.',
