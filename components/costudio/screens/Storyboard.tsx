@@ -46,7 +46,7 @@ export function Storyboard(props: StoryboardProps) {
   }
 
   return (
-    <ol ref={list} aria-label="Shots in order" className={phone ? 'flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2 [scrollbar-width:none]' : 'grid grid-cols-2 gap-3 xl:grid-cols-3'}>
+    <ol ref={list} aria-label="Shots in order" className={phone ? 'flex shrink-0 snap-x snap-mandatory gap-3 overflow-x-auto pb-2 [scrollbar-width:none]' : 'grid grid-cols-2 gap-3 xl:grid-cols-3'}>
       {shots.map((shot, i) => (
         <li key={shot.id} className={phone ? 'w-[78%] shrink-0 snap-center' : ''}>
           <ShotCard
