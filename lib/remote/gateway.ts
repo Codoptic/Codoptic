@@ -87,6 +87,8 @@ const APP_POST = [/^\/api\/phone\/pictures\/jobs\/[A-Za-z0-9_-]{6,80}\/(stop|aga
   /^\/api\/phone\/helpers$/,
   // Waves away one finished item of Needs you. Nothing is answered or sent.
   /^\/api\/phone\/needs\/dismiss$/,
+  // Answers one waiting request in place: an approval once or a decline, a question's pick or typed answer, or a delivery's yes or fix. Each is checked on the Mac.
+  /^\/api\/phone\/needs\/(answer|delivery)$/,
 ];
 /** The phone app is one page, which reads what to show from the query. */
 const PAGE = '/phone';
@@ -115,6 +117,11 @@ const csp = (scripts: string) =>
 /** Whether a GET path is one the phone may reach through the gateway (paired sessions only; the gateway checks that first). */
 export function phoneGetAllowed(pathname: string): boolean {
   return APP_GET.some((rule) => rule.test(pathname));
+}
+
+/** Whether a POST path is one the phone may reach through the gateway (paired sessions only). */
+export function phonePostAllowed(pathname: string): boolean {
+  return APP_POST.some((rule) => rule.test(pathname));
 }
 
 export function createGateway(options: GatewayOptions): http.Server {

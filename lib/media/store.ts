@@ -29,6 +29,8 @@ export interface JobRecord {
   count: number;
   prompt: string;
   size?: string;
+  aspect?: string;
+  seed?: number;
   format: OutputFormat;
   estimate: Estimate;
   /** What the person approved: a cap in USD, or null for an approved job whose price is unknown. Absent until approved. */
