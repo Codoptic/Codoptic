@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { processShared } from '@/lib/processShared';
 import { freeBytesAt, GB, runStep, type PythonInfo, type Runner } from '@/lib/media/localSetup';
 import { mediaRoot } from '@/lib/media/store';
-import { CLIP_MEMORY_GB, type ClipSetupView } from './view';
+import { CLIP_MEMORY_GB, CLIP_NOT_SET_UP, type ClipSetupView } from './view';
 import { buildClipPlan, CLIP_MODEL, CLIP_PROGRAM, CLIP_TOKENIZER, CLIP_TOKENIZER_PATTERNS, clipPythonPath, clipRoot, type ClipStepId } from './plan';
 
 /** Room kept free beyond the download itself, for the caches and the clips. */
@@ -194,6 +194,14 @@ function planWhy(input: { python: PythonInfo | null; downloadBytes: number | nul
     return `Set up needs about ${Math.ceil((input.downloadBytes + SPARE_BYTES) / GB)} GB free on this Mac; there is ${Math.floor(input.freeBytes / GB)} GB. Free some space first.`;
   }
   return null;
+}
+
+/** The one plain line that says why a clip cannot be asked for right now, or null when one can. Reads no network. */
+export function clipNotReadyReason(input: { platform?: NodeJS.Platform; arch?: string; totalMemoryBytes?: number }): string | null {
+  const cannot = clipCannotReason(input);
+  if (cannot) return cannot;
+  if (state.status === 'running') return 'Set up is still running. Wait for it to finish, then ask again.';
+  return isClipReady() ? null : CLIP_NOT_SET_UP;
 }
 
 /** Starts the steps, only after a yes to the plan as it is now. Finished steps are kept when a run is stopped. */

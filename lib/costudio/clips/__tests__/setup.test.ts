@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildClipPlan, CLIP_MODEL, CLIP_PIP_PINS, CLIP_PROGRAM_ZIP, CLIP_TOKENIZER, clipPythonPath } from '../plan';
 import {
-  clipReadyFile, clipSetupGet, clipSetupStart, clipSetupStop, clipSetupView, isClipReady, resetClipSetupForTests, startClipSetup, stopClipSetup, clipModelPath, clipTokenizerPath,
+  clipNotReadyReason, clipReadyFile, clipSetupGet, clipSetupStart, clipSetupStop, clipSetupView, isClipReady, resetClipSetupForTests, startClipSetup, stopClipSetup, clipModelPath, clipTokenizerPath,
 } from '../setup';
 import type { Runner } from '@/lib/media/localSetup';
 
@@ -207,5 +207,12 @@ describe('the three routes', () => {
 
   it('stop answers 200 whether or not a set-up runs', async () => {
     expect(await clipSetupStop()).toEqual({ status: 200, body: { stopped: false } });
+  });
+});
+
+describe('the gate for asking for a clip', () => {
+  it('says why a clip cannot be asked for now, and reads no network', () => {
+    expect(clipNotReadyReason({ platform: 'linux', arch: 'x64', totalMemoryBytes: 48 * GB })).toContain('Apple silicon');
+    expect(clipNotReadyReason({ ...MAC })).toContain('not set up on this Mac yet');
   });
 });

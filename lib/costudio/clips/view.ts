@@ -29,3 +29,6 @@ export interface ClipSetupView {
 
 /** The least memory a Mac needs to make a clip: the run peaks near 26 GB, so 32 GB is the floor. */
 export const CLIP_MEMORY_GB = 32;
+
+/** The one plain line a clip gets when this Mac is not set up for it yet. */
+export const CLIP_NOT_SET_UP = 'Make a real clip is not set up on this Mac yet. Set it up first, then ask again.';

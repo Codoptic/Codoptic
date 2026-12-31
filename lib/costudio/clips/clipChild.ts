@@ -104,7 +104,8 @@ export async function runClipChild(run: ClipRun, deps: ClipChildDeps, ctx: ClipR
   ctx.signal.removeEventListener('abort', onAbort);
   if (forced) clearTimeout(forced);
   const finished = done as { file: string; framesKept: number } | null;
-  if (finished) return { ok: true, out: finished.file, framesKept: finished.framesKept };
+  // The file is the one this run asked for, never a path the program printed.
+  if (finished) return { ok: true, out: run.out, framesKept: finished.framesKept };
   if (ctx.signal.aborted) return { ok: false, says: 'Stopped.', stopped: true };
   if (end.couldNotStart) return { ok: false, says: MISSING };
   return { ok: false, says: (failed as string | null) ?? GENERIC };

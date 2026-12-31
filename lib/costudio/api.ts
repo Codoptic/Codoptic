@@ -24,6 +24,7 @@ export const ChangeBody = z
 
 export const JobBody = z.union([
   z.object({ kind: z.literal('still'), shot: z.string().min(1).max(40), format: z.enum(FORMATS).optional() }).strict(),
+  z.object({ kind: z.literal('clip'), shot: z.string().min(1).max(40), format: z.enum(FORMATS).optional() }).strict(),
   z.object({ kind: z.literal('film'), format: z.enum(FORMATS).optional(), draft: z.boolean().optional() }).strict(),
   z.object({ stop: z.string().regex(/^[a-f0-9]{16}$/) }).strict(),
 ]);

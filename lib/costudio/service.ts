@@ -14,6 +14,12 @@ import { addDefaultBed, setBed } from './bed';
 import { JobQueue, type JobEnv } from './jobs';
 import { makeFilm } from './filmJob';
 import { makeStill } from './still';
+import { makeClip } from './clips/job';
+import { materialiseClipRunner, spawnClipChild } from './clips/clipChild';
+import { clipPythonPath, clipRoot } from './clips/plan';
+import { clipModelPath, clipNotReadyReason, isClipReady } from './clips/setup';
+import { withHeavyLock } from './clips/heavy';
+import { localRunner } from '@/lib/media/localSetup';
 import { environmentReport, type EnvironmentReport } from './environment';
 import { processShared } from '@/lib/processShared';
 import { findFfmpeg } from '@/lib/speech/paths';
@@ -42,11 +48,26 @@ export function jobQueue(): Promise<JobQueue> {
         changeProject: (id, req) => changeProject(id, req),
         storeAsset: (id, kind, bytes) => storeAsset(id, kind, bytes),
         // The same settings, keys and on-this-Mac picture program as Tic and Code use, read again for each picture.
-        still: async (signal, ctx) => makeStill(await picturesDeps())(signal, ctx),
+        // A local picture waits for a clip (heavy.ts): the two never use the memory at once.
+        still: async (signal, ctx) => (await withHeavyLock(async () => makeStill(await picturesDeps())(signal, ctx), signal)) ?? { ok: false, says: 'Stopped.' },
         pictureSlots,
+        clipGate: async () => clipNotReadyReason({}),
       };
       const q = new JobQueue(env);
       q.registerRunner('film', makeFilm({ readProject, readAsset, storeAsset, workDirOf: (id) => path.join(costudioRoot(), 'work', id) }));
+      q.registerRunner('clip', makeClip({
+        readProject,
+        readAsset,
+        changeProject: (id, req) => changeProject(id, req),
+        storeAsset: (id, kind, bytes) => storeAsset(id, kind, bytes),
+        workDirOf: (id) => path.join(costudioRoot(), 'work', id),
+        stopPictures: () => localRunner().stop(),
+        program: async () => {
+          const modelDir = clipModelPath();
+          if (!isClipReady() || !modelDir) return null;
+          return { modelDir, python: clipPythonPath(), script: materialiseClipRunner(clipRoot()), spawn: spawnClipChild };
+        },
+      }));
       await q.start();
       return q;
     })();
