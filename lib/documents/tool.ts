@@ -15,6 +15,7 @@ import { lookAtPicture, lookFindings, type LookFinding } from './look';
 import { THEME_NAMES, themeFor } from './themes';
 import { renderedFontFindings } from './renderedFonts';
 import { candidateNames, documentFromCall, forgiveDocument, forgiveReplacement, textFault } from './forgiving';
+import { letterRedirect } from './letterRedirect';
 import { RECIPES, recipeToDocument } from './recipes';
 import { formulaSentence, workOutFormulas } from './recalculate';
 import { convertAction, editAction, readAction } from './fileActions';
@@ -238,6 +239,8 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const titled = forgiveDocument(documentFromCall(input)) as { title?: unknown } | undefined;
     const name = [input.name, titled?.title].find((v): v is string => typeof v === 'string' && v.trim() !== '')?.trim() ?? '';
     if (!name) return fail('Give the file a name.');
+    const redirect = letterRedirect(input, name);
+    if (redirect) return fail(redirect);
     if (!input.document && !input.recipe) return fail('Send the whole document in `document`: an object with kind, title, theme and pages (or sheets), or a recipe such as letter with its fields.');
     const model = modelFromCall(input);
     if (!model.ok) return fail(`The document needs fixing: ${model.errors.join('; ')}`);
