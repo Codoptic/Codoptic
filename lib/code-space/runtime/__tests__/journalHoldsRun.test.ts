@@ -83,6 +83,9 @@ describe('a run with an open journal round', () => {
     expect(calls).toBeGreaterThanOrEqual(3);
     expect(JSON.stringify(seen[1])).toContain('not passing yet');
     expect(JSON.stringify(seen[2])).toContain('Cannot complete yet');
+    const sentBack = events.flatMap((event) => (event.type === 'structured_event' && event.event.type === 'completion.sent_back' ? [event.event.payload as { reason: string; noToolCall?: boolean }] : []));
+    expect(sentBack[0]).toMatchObject({ noToolCall: true, reason: expect.stringContaining('not passing yet') });
+    expect(sentBack[1]!.reason).toContain('Cannot complete yet');
     expect(ended).toMatchObject([{ status: 'verified' }]);
     expect((await loadJournal(SESSION)).rounds.at(-1)!.decision).toBe('complete');
   }, 30_000);

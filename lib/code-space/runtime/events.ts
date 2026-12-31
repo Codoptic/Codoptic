@@ -102,6 +102,8 @@ export type AgentEventType =
   | 'hooks.not_run'
   | 'hook.feedback'
   | 'mcp.call.progress'
+  /** A finish the loop did not accept, with the reason the model was given. */
+  | 'completion.sent_back'
   | 'hook.stop_blocked'
   | 'hook.stop_limit'
   | 'hook.notice'

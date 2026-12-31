@@ -1435,6 +1435,7 @@ export class CodeAgentLoop {
           : null;
         if (held) {
           this.mustAct = true;
+          await ctx.emitRuntime('completion.sent_back', { reason: held.slice(0, 400), noToolCall: true });
           this.messages.push({ role: 'user', harness: 'note', content: `Your reply called no tool, and the run has not finished. ${held} Your next reply must be a tool call.` });
           continue;
         }
@@ -2299,6 +2300,11 @@ export class CodeAgentLoop {
     }
 
     if (!completion && !paused) completion = this.refusedAgain(turn.toolCalls, toolResults, truncated);
+    // A finish that was sent back started no tool, so without this the record shows a gap where the run was turned round.
+    for (const call of turn.toolCalls) {
+      const back = call.name === 'attempt_completion' ? toolResults.find((item) => item.toolCallId === call.id && item.isError) : undefined;
+      if (back) await ctx.emitRuntime('completion.sent_back', { reason: back.content.slice(0, 400) });
+    }
     this.messages.push({ role: 'tool', content: '', toolResults });
     // A helper whose files and reads have not changed for many turns is going round in place: told once to finish, then ended with the reason.
     if (!completion && !paused && ctx.isSubagent) {
