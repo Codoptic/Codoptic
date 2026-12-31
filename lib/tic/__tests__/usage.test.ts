@@ -133,6 +133,19 @@ describe('ticExport', () => {
     expect(markdown).toContain('[REDACTED]');
   });
 
+  it('exports only the facts that hold now, not one a newer fact replaced', async () => {
+    const tic = await firstTic();
+    await updateState(tic.id, (state) => {
+      state.memory.push(
+        { id: 'old1', text: 'I drink coffee in the mornings', at: Date.parse('2026-11-01T10:00:00Z'), origin: 'you', replacedBy: 'new1' },
+        { id: 'new1', text: 'I drink tea in the mornings now', at: Date.parse('2026-12-05T10:00:00Z'), origin: 'you' },
+      );
+    });
+    const { markdown } = await ticExport(tic.id);
+    expect(markdown).toContain('I drink tea in the mornings now');
+    expect(markdown).not.toContain('I drink coffee');
+  });
+
   it('leaves out a private chat and does not read the settings', async () => {
     const tic = await firstTic();
     await appendEntry(tic.id, { role: 'you', text: 'Hello from a private chat', incognito: true, fresh: true });
