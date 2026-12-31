@@ -3,6 +3,7 @@ import type { ToolSpec } from '@/lib/agent/providers/types';
 import type { ActionKind } from './policy';
 import type { AskedFor } from './asked';
 import type { Choices, TicCard, TicFile, Via } from './types';
+import type { GivenWords } from '@/lib/documents/givenFigures';
 
 export type { TicFile };
 
@@ -46,6 +47,8 @@ export interface ToolOutcome {
   choices?: Choices;
   /** Cards to show under the reply: see TicCard. */
   cards?: TicCard[];
+  /** Figures a made document holds that the person never gave, still open on a second try: the final answer says so once. */
+  unsourced?: string[];
 }
 
 /** A task this Tic may hand on to another of the person's Tics. The flags come from the conversation, never from the model. */
@@ -73,6 +76,8 @@ export interface ToolContext {
   goal?: string;
   /** Handing a task to another Tic. `chain` is the Tics that already hold this task, ending with this one. */
   handoff?: { chain: string[]; hand: (request: HandRequest) => Promise<ToolOutcome> };
+  /** What the run was given (the person's words, and what the run read), for the figure check of a made document. */
+  given?: () => GivenWords;
 }
 
 export interface TicTool {
