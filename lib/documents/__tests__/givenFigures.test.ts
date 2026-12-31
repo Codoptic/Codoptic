@@ -123,7 +123,7 @@ describe('figures the run was given, or that follow from them: not flagged', () 
   });
 
   it('does not check this year or an ordinal', () => {
-    expect(figures(page(text('Updated 2026. The 2nd round opens.')), BRIEF)).toEqual([]);
+    expect(figures(page(text(`Updated ${new Date().getFullYear()}. The 2nd round opens.`)), BRIEF)).toEqual([]);
   });
 
   it('accepts a date the brief gives without a year', () => {
