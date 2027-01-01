@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { Button, ErrorLine, IconButton, Switch } from '@/components/ui';
 import { Field, field } from '@/components/ui/Field';
 import { APPS, GOOGLE_APPS, type AppId } from '@/lib/google/scopes';
-import { cardLine, cardState } from '@/lib/google/cardState';
+import { appHint, cardLine, cardState } from '@/lib/google/cardState';
 import { call, GOOGLE_ROUTE, useGoogleStatus } from './googleClient';
 
 const CONSOLE = 'https://console.cloud.google.com/';
@@ -95,8 +95,13 @@ function SetUpSteps() {
  * The whole Google set-up for this Mac: the state, the switches for Tic and Code, one switch for each app, the steps, the client, and
  * Connect, Check, and Disconnect. Used by the Google card's sheet on the Plugins page and by Tic's Connections.
  */
-export function GoogleSetUp({ live = true, onState }: { live?: boolean; onState?: (patch: { waiting?: boolean; unreachable?: boolean }) => void }) {
+export function GoogleSetUp({ live = true, onState, onStatus }: { live?: boolean; onState?: (patch: { waiting?: boolean; unreachable?: boolean }) => void; onStatus?: () => void }) {
   const { status, problem, setProblem, load } = useGoogleStatus();
+  // Every status the sheet reads is told to its card, so both show the same sign-in (V5_E point 4).
+  useEffect(() => {
+    if (status) onStatus?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new status is reported
+  }, [status]);
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
   const [busy, setBusy] = useState(false);
@@ -211,7 +216,7 @@ export function GoogleSetUp({ live = true, onState }: { live?: boolean; onState?
         <ErrorLine message={problem} />
       </section>
 
-      {status && (
+      {connected && (
         <fieldset className="space-y-2" disabled={disabled}>
           <legend className="text-[15px] font-semibold text-ink-100">Used by</legend>
           <Switch label="Use in Tic" hint="Tic reads Google with its own model, on this Mac." checked={status.use?.tic === true} onChange={(on) => void setUse('tic', on)} />
@@ -224,12 +229,11 @@ export function GoogleSetUp({ live = true, onState }: { live?: boolean; onState?
           <legend className="text-[15px] font-semibold text-ink-100">Apps</legend>
           <p className="text-[13px] leading-5 text-ink-400">Each switch is separate. Turning one on asks Google only for that app.</p>
           {APPS.map((app) => {
-            const needs = status.needsSignIn?.includes(app) === true;
             return (
               <Switch
                 key={app}
                 label={GOOGLE_APPS[app].label}
-                hint={needs ? 'Needs a new sign-in: sign in again to allow it.' : APP_HINTS[app]}
+                hint={appHint({ connected, needsSignIn: status.needsSignIn }, app, APP_HINTS[app])}
                 checked={status.apps?.[app] === true}
                 onChange={(on) => void setApp(app, on)}
               />

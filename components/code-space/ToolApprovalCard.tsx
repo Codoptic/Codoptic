@@ -5,7 +5,7 @@ import { Check, CheckCheck, ChevronDown, Hand, MonitorPlay, Settings2, ShieldAle
 import { Button, IconButton, Menu } from '@/components/ui';
 import { ServerQuestionForm } from './ServerQuestionForm';
 import { MacSetupDialog } from '@/components/settings/MacSetupDialog';
-import { folderQuestion } from '@/lib/code-space/approvalKinds';
+import { folderQuestion, plainQuestionFor } from '@/lib/code-space/approvalKinds';
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import { fetchWithTimeout, isAbortError } from '@/lib/code-space/client/fetchWithTimeout';
 
@@ -159,8 +159,8 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
               <p className="flex items-start gap-2">
                 {item.yours ? <Hand size={16} aria-hidden className="mt-0.5 shrink-0 text-accent-warm" /> : <ShieldAlert size={16} aria-hidden className="mt-0.5 shrink-0 text-warn" />}
                 <span className="min-w-0">
-                  <span id={titleId} className="block font-semibold text-ink-100">{item.question ? `“${item.question.server}” asks you something` : item.yours ? 'Your turn on the live screen' : item.setup ? (item.setup === 'screen' ? 'Let the agent see app windows?' : 'Let the agent use apps on this Mac?') : folderQuestion(item.tool)?.title ?? QUESTION[item.tool] ?? `Let the agent use ${item.tool.replace(/_/g, ' ')}?`}</span>
-                  <span className="block text-ink-400">{item.reason}</span>
+                  <span id={titleId} className="block font-semibold text-ink-100">{item.question ? `“${item.question.server}” asks you something` : item.yours ? 'Your turn on the live screen' : item.setup ? (item.setup === 'screen' ? 'Let the agent see app windows?' : 'Let the agent use apps on this Mac?') : folderQuestion(item.tool)?.title ?? plainQuestionFor(item.tool) ?? QUESTION[item.tool] ?? `Let the agent use ${item.tool.replace(/_/g, ' ')}?`}</span>
+                  <span className="block whitespace-pre-line break-words text-ink-400">{item.reason}</span>
                 </span>
               </p>
               {item.question ? (

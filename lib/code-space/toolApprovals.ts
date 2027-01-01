@@ -129,6 +129,11 @@ export function describeTarget(tool: string, input: Record<string, unknown> | un
     const details = files.map((file) => ({ label: stringField(file.path) || 'file', text: stringField(file.content) }));
     return { target: files.map((file) => stringField(file.path)).filter(Boolean).join(', ') || tool, details };
   }
+  // Codoptic's Gmail send (V5_E point 3): who it goes to, the subject and the whole message, each on its own line, never as one JSON block.
+  if (tool === 'mcp__codoptic-google__gmail_send') {
+    const to = Array.isArray(input.to) ? input.to.map((address) => stringField(address)).filter(Boolean).join(', ') : '';
+    return { target: `To ${to || '(nobody named)'}`, details: [{ label: 'Subject', text: stringField(input.subject) || '(no subject)' }, { label: 'Whole message', text: stringField(input.body) || '(empty)' }] };
+  }
   if (typeof input.url === 'string') return { target: input.url, details: [] };
   if (typeof input.prompt === 'string') return { target: input.prompt, details: [] };
   // Anything else: show the whole input, so no argument can sit out of sight.

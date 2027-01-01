@@ -19,13 +19,13 @@ export interface ClaimContext {
 const NO_CONTEXT: ClaimContext = { readOnly: false, asked: '', attempted: false };
 /** "An email was sent to all staff": a report of a thing that happened, not one the person's own. Not a claim. */
 const INDEFINITE_BEFORE = '(?<!\\b(?:an?|another)\\s+)';
-const ACT = 'sent|emailed|messaged|texted|replied|forwarded|invited|added|booked|scheduled|moved|set|created|deleted|removed|cancelled|installed|saved';
+const ACT = 'sent|emailed|messaged|texted|replied|forwarded|invited|added|booked|scheduled|moved|set|created|made|deleted|removed|cancelled|installed|saved';
 /** "I've sent the email", "I just added the reminder", "I booked a table for two". The thing acted on must be named. */
-const FIRST_PERSON_ACT = new RegExp(`\\bI(?:['’]ve|\\s+have|\\s+just|\\s+had)?(?:\\s+(?:now|also|both|just))*\\s+(?:${ACT})\\b(?!\\s+up\\b)[^.!?]{0,60}?\\b(e-?mail|mail|message|text|reply|invite|invitation|sms|reminder|event|meeting|appointment|calendar|booking|reservation|table|flight|ticket|file|folder|program|app|software|package|contact|backup|photo)s?\\b`, 'i');
+const FIRST_PERSON_ACT = new RegExp(`\\bI(?:['’]ve|\\s+have|\\s+just|\\s+had)?(?:\\s+(?:now|also|both|just))*\\s+(?:${ACT})\\b(?!\\s+up\\b)[^.!?]{0,60}?\\b(e-?mail|mail|message|text|reply|invite|invitation|sms|reminder|event|meeting|appointment|calendar|booking|reservation|table|flight|ticket|file|folder|program|app|software|package|contact|backup|photo|deck|slides?|presentation|spreadsheet|sheet|doc|document|rows?|cells?)s?\\b`, 'i');
 /** "I've sent the plan to Sam": the verb reaches a named person (a capital letter is checked in code). */
 const FIRST_PERSON_TO = /\bI(?:['’]ve|\s+have|\s+just|\s+had)?(?:\s+(?:now|also|just))*\s+(sent|emailed|forwarded|texted|messaged|invited|replied)\b[^.!?]{0,60}?\bto\s+([A-Za-z][A-Za-z'’-]*)/;
 /** "Your email has been sent.", "The event was added to your calendar." */
-const THING_DONE = new RegExp(`${INDEFINITE_BEFORE}\\b(e-?mail|message|reminder|event|meeting|appointment|invite|invitation|booking|reservation|file|flight|program|app|software)\\b[^.!?]{0,30}?\\b(?:has been|have been|was|were|got|been)\\s+(?:sent|added|set|booked|scheduled|moved|deleted|removed|cancelled|installed|created|saved)\\b`, 'i');
+const THING_DONE = new RegExp(`${INDEFINITE_BEFORE}\\b(e-?mail|message|reminder|event|meeting|appointment|invite|invitation|booking|reservation|file|flight|program|app|software|deck|slides?|presentation|spreadsheet|sheet|doc|document|rows?|cells?)\\b[^.!?]{0,30}?\\b(?:has been|have been|was|were|got|been)\\s+(?:sent|added|set|booked|scheduled|moved|deleted|removed|cancelled|installed|created|made|saved)\\b`, 'i');
 /** "I've emailed Sam the figures": the verb takes a named person straight after it (a capital letter is checked in code). */
 const FIRST_PERSON_NAMED = /\bI(?:['’]ve|\s+have|\s+just|\s+had)?(?:\s+(?:now|also|just))*\s+(sent|emailed|forwarded|texted|messaged|invited)\s+([A-Za-z][A-Za-z'’-]*)/;
 /** "I replied to Sam", "I've sent the update to the whole team": the reply or send reaches a person or a group. */
@@ -33,7 +33,7 @@ const FIRST_PERSON_TO_GROUP = /\bI(?:['’]ve|\s+have|\s+just|\s+had)?(?:\s+(?:n
 /** "I have installed ffmpeg.": a program goes by its own name, so what was installed is not looked up in the list of things. */
 const FIRST_PERSON_INSTALL = /\bI(?:['’]ve|\s+have|\s+just|\s+had)?(?:\s+(?:now|also|both|just))*\s+(?:un)?installed\s+(?!(?:you|me|us|them|it|this|that|one|nothing|anything|everything|something|none|all|both)\b)[a-z]/i;
 /** "Deleted the file.", "Booked a table for two.": no subject. Only things outside the reply: "Removed the second paragraph." is about its text. */
-const BARE_OBJECT = new RegExp(`^\\s*(?:(booked|reserved)\\s+(?:the|your|a|an)\\s+[a-z]|(${ACT}|uninstalled)\\s+(?:the|your|that|this|a|an)\\s+(?:[\\w-]+\\s+){0,2}(?:e-?mail|invite|invitation|reminder|event|meeting|appointment|booking|reservation|flight|ticket|file|folder|program|app|software|package|contact|backup|photo)s?\\b)`, 'i');
+const BARE_OBJECT = new RegExp(`^\\s*(?:(booked|reserved)\\s+(?:the|your|a|an)\\s+[a-z]|(${ACT}|uninstalled)\\s+(?:the|your|that|this|a|an)\\s+(?:[\\w-]+\\s+){0,2}(?:e-?mail|invite|invitation|reminder|event|meeting|appointment|booking|reservation|flight|ticket|file|folder|program|app|software|package|contact|backup|photo|deck|slides?|presentation|spreadsheet|sheet|doc|document|rows?|cells?)s?\\b)`, 'i');
 /** "The meeting is booked for Friday at 10.", "The invitation has gone out to Dana.": a definite thing whose state is an action done. */
 const THING_STATE = new RegExp(`\\b(?:the|your|that|this|my)\\s+(?:\\w+\\s+){0,2}(?:e-?mail|message|reminder|event|meeting|appointment|invite|invitation|booking|reservation|file|flight|program|app|software)\\s+(?:(?:is|was|has been|have been)\\s+(?:now\\s+)?(sent|added|set|booked|scheduled|moved|deleted|removed|cancelled|installed|uninstalled|created|saved|made)|(?:has|have)\\s+gone\\s+out|went\\s+out)\\b`, 'i');
 
@@ -117,13 +117,17 @@ export function claimsAction(text: string, context: ClaimContext = NO_CONTEXT): 
 /** A question about what was already done: "did you send it?", "have you added it?", "what did you do?". */
 const ASKS_ABOUT_DONE = /^\s*(?:(?:so|and|ok|okay|hey|hi|tic)[\s,]+)*(?:did|have|has|had|was|were|is|are|what|when|who|which|where)\b/i;
 
+/** A reply that speaks of a file made: a deck, a sheet or a document (the Files switch decides whether one can be made). */
+export const makesAFile = (text: string): boolean => /\b(deck|slides?|presentation|spreadsheet|sheet|docs?|document)\b/i.test(text);
+
 /** Whether the person's last message asks for something to be done now, rather than about what was done. */
 export function asksForAction(asked: string): boolean {
   return !ASKS_ABOUT_DONE.test(asked) && Object.values(ASKED_FOR).some((words) => words.test(asked));
 }
 
 /** The words a reply gets when it claimed an action that did not run. True in every case it is used, and short. */
-export function correctionWords(state: { waiting: boolean; failed: boolean }): string {
+export function correctionWords(state: { waiting: boolean; failed: boolean; filesOff?: boolean }): string {
+  if (state.filesOff) return 'Correction: that did not happen. Codoptic cannot make or change Google files while "Make and edit files" is off. To turn it on, open the Plugins page, the Google card, Apps, and switch it on.';
   if (state.waiting) return 'Correction: that is not done yet. It is waiting for your yes below.';
   if (state.failed) return 'Correction: that is not confirmed. The action failed, so check before counting on it.';
   return 'Correction: that did not happen. No action was taken in this reply.';

@@ -79,13 +79,40 @@ export async function searchMail(r: Resolved, s: Session, query: string, max: nu
   return out;
 }
 
-export interface MailMessage { from: string; to: string; date: string; subject: string; body: string }
+/** Where a message's words came from: its plain text, its snippet (Gmail's short preview), or nothing. */
+export type BodySource = 'text' | 'snippet' | 'none';
+
+export interface MailMessage { from: string; to: string; date: string; subject: string; body: string; source: BodySource }
+
+/** Said in the answer when only the headers and a snippet were read, so a summary does not speak of a body it never read (V5_E point 5). */
+export const SNIPPET_NOTE = 'Only the headers and a short snippet were read. This message has no plain text here, so the rest of it was not read.';
+/** Said in a mail search's answer: the bodies were not opened. */
+export const HEADERS_NOTE = 'Only the sender, subject and date of each message were read, not their text.';
+
+/** The body a message gives, and where it came from. The snippet is used only when there is no plain text, and that is said. */
+export function bodyOf(payload: GmailPart | undefined, snippet: unknown): { body: string; source: BodySource } {
+  const text = plainText(payload);
+  if (text) return { body: text, source: 'text' };
+  const short = typeof snippet === 'string' ? snippet : '';
+  return short ? { body: short, source: 'snippet' } : { body: '', source: 'none' };
+}
+
+/** The words a read answers with: the headers, the body, and a note when the body is not the whole message. */
+export function readWords(m: MailMessage): string {
+  const note = m.source === 'snippet' ? `\n\n${SNIPPET_NOTE}` : m.source === 'none' ? '\n\nThis message has no text that could be read.' : '';
+  return `From: ${m.from}\nTo: ${m.to}\nDate: ${m.date}\nSubject: ${m.subject}\n\n${m.body}${note}`;
+}
+
+/** The words a search answers with: one line a message, then the note that the bodies were not read. */
+export function searchWords(found: MailSummary[]): string {
+  return [...found.map((m) => `- ${m.date} · ${m.from} · ${m.subject} (id ${m.id})`), HEADERS_NOTE].join('\n');
+}
 
 export async function readMail(r: Resolved, s: Session, id: string): Promise<MailMessage> {
   const message = await apiJson(r, s, 'GET', `${GMAIL}/messages/${encodeURIComponent(id)}?format=full`);
   const payload = message.payload as (GmailPart & { headers?: Array<{ name?: string; value?: string }> }) | undefined;
-  const body = plainText(payload) || (typeof message.snippet === 'string' ? message.snippet : '');
-  return { from: header(payload, 'From'), to: header(payload, 'To'), date: header(payload, 'Date'), subject: header(payload, 'Subject'), body };
+  const { body, source } = bodyOf(payload, message.snippet);
+  return { from: header(payload, 'From'), to: header(payload, 'To'), date: header(payload, 'Date'), subject: header(payload, 'Subject'), body, source };
 }
 
 export async function draftMail(r: Resolved, s: Session, to: string[], subject: string, body: string): Promise<string> {

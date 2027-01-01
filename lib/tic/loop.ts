@@ -25,7 +25,8 @@ import { givenOfEntries } from '@/lib/documents/givenWords';
 import { noteOpenFigures, unsourcedLine } from '@/lib/documents/figureGate';
 import type { Approval, AuditRow, Entry, ReplyTo, TicState, ToolCall, Via, Choices, TicFile } from './types';
 import { readAudit, writeAudit } from './audit';
-import { asksForAction, claimsAction, correctionWords } from './claimCheck';
+import { asksForAction, claimsAction, correctionWords, makesAFile } from './claimCheck';
+import { appsOn } from '@/lib/google/scopes';
 import { sendToChannel } from './channelReplies';
 import { readChanges } from './undo/changes';
 import { readSettings } from './settings';
@@ -306,6 +307,12 @@ export function leavesOutAgents(via: Via, asked: string | undefined): boolean {
   return via === 'goal' && !STANDING_WORK.test(asked ?? '');
 }
 
+/** Google is on for Tic, and its Make and edit files switch is off: files cannot be made or changed. */
+async function makingFilesOff(ticId: string): Promise<boolean> {
+  const google = (await readSettings(ticId)).google;
+  return google?.on === true && !appsOn(google.apps).includes('files');
+}
+
 /** Works through the turn, then sends each file that could still be redrawn while it ran, once and as it ended up. */
 async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal, ledger: TurnLedger = newLedger()): Promise<Entry | null> {
   const finished = new Map<string, TicFile>();
@@ -318,7 +325,10 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     const claimed = claimsAction(ledger.texts.join('\n'), { readOnly: ledger.readOnly, asked, attempted: ledger.attempted });
     // A true report of an earlier turn's action ("Yes, I sent it") is left alone, unless this turn was asked to act or tried to.
     const reportsEarlier = claimed && !ledger.attempted && !ledger.failed && (via === 'goal' || !asksForAction(asked)) && ((await readThread(ticId)).some((item) => item.acted) || (await readAudit(ticId)).some((row) => row.ok));
-    const correction = entry && claimed && !reportsEarlier && !ledger.done && !signal?.aborted ? correctionWords({ waiting: ledger.waiting, failed: ledger.failed }) : undefined;
+    // A claimed file while Google's Make and edit files switch is off: the correction names the switch and where it is (V5_E point 2).
+    const correction = entry && claimed && !reportsEarlier && !ledger.done && !signal?.aborted
+      ? correctionWords({ waiting: ledger.waiting, failed: ledger.failed, filesOff: makesAFile(ledger.texts.join('\n')) && (await makingFilesOff(ticId)) })
+      : undefined;
     // Figures in a made document that the person never gave: one plain line ends the answer.
     const line = unsourcedLine(openFigures, entry?.text);
     const added = [correction, line].filter((item): item is string => Boolean(item));

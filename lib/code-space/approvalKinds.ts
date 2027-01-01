@@ -23,6 +23,15 @@ export const MCP_APPROVAL_TOOL = 'approve_mcp_server';
  */
 export const DECLINED_REASON = 'This is a headless run (codoptic exec), and nobody is here to approve it. Do not retry this step. Find another way to do the job, or say in your final reply what was not done.';
 
+/** The card's question for Codoptic's own Google tools that send or delete something, in plain words (V5_E point 3). */
+export function plainQuestionFor(name: string): string | undefined {
+  const plain: Record<string, string> = {
+    'mcp__codoptic-google__gmail_send': 'Send this email from Gmail?',
+    'mcp__codoptic-google__gcal_delete': 'Delete this calendar event?',
+  };
+  return plain[name];
+}
+
 /** The questions about a folder, in words: what the card asks, and what its button says. Null for a step of a run. */
 export function folderQuestion(name: string): { title: string; go: string } | null {
   if (name === TRUST_TOOL) return { title: 'Trust these instruction files?', go: 'Trust' };

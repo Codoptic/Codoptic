@@ -1,7 +1,7 @@
 'use client';
 
 import { Dialog } from '@/components/ui';
-import { appLabels, CARD_WORDS, cardLine, cardState } from '@/lib/google/cardState';
+import { appLabels, CARD_WORDS, cardLine, cardState, usedByWords } from '@/lib/google/cardState';
 import { APPS } from '@/lib/google/scopes';
 import { MonogramTile } from './PluginCard';
 import { GoogleSetUp } from './GoogleSetUp';
@@ -33,7 +33,7 @@ export function GoogleCard({ open, onOpen, onClose }: { open: boolean; onOpen: (
   const tic = status?.use?.tic === true;
   const code = status?.use?.code === true;
   const on = APPS.filter((app) => status?.apps?.[app] === true);
-  const usedBy = [tic && 'Tic', code && 'Code'].filter(Boolean).join(' / ');
+  const usedBy = usedByWords({ connected: status?.connected === true, tic, code });
   // A sign-in that failed is said on the card until the next try or a success; it is never left as "Not connected" in silence.
   const failed = status && !status.connected && status.lastFailure ? status.lastFailure : undefined;
   const purpose = problem ?? (failed ? `The last sign-in did not work. ${failed}` : status ? `${on.length ? appLabels(on) : 'No apps on'} · ${usedBy ? `Used by: ${usedBy}` : 'Not used yet'}` : 'Checking Google…');
@@ -62,7 +62,8 @@ export function GoogleCard({ open, onOpen, onClose }: { open: boolean; onOpen: (
       </button>
       {open && (
         <Dialog title="Google" description="Gmail, Calendar, Drive, Docs, Sheets and Slides. One sign-in for all of them." onClose={() => { void load(); onClose(); }} width={640}>
-          <GoogleSetUp onState={(patch) => setExtra((previous) => ({ ...previous, ...patch }))} />
+          {/* The card behind the sheet reads the status the sheet reads, so a change (Google ending the sign-in) shows without closing it (V5_E point 4). */}
+          <GoogleSetUp onState={(patch) => setExtra((previous) => ({ ...previous, ...patch }))} onStatus={() => void load()} />
         </Dialog>
       )}
     </>

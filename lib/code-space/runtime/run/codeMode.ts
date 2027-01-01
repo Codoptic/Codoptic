@@ -21,7 +21,10 @@ import { parseMcpToolName } from '../mcpRuntime';
 import { requestMcpToolChangeApproval } from '../mcp/approvalPrompt';
 import { fileSpec } from '../mcp/configFile';
 import { isFullAccess } from '../fullAccess';
-import { preloadedMcpNames } from '../mcp/loadout';
+import { preloadedMcpNames, requestedMcpNames, withToolSearch } from '../mcp/loadout';
+import { CATALOGUE } from '@/lib/plugins/catalogue';
+import { catalogueWords } from '../mcp/toolRank';
+import { connectedAppsLine, filesNote } from '../mcp/connectedLine';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { usageScope } from '@/lib/analytics/scope';
@@ -674,10 +677,15 @@ async function runCode(
   };
   const mcpNames = runMcp.manager.toolSpecs().map((spec) => spec.name).filter((name) => appRun.visible(name));
   const preloaded = preloadedMcpNames(mcpNames);
+  // The tools the person's request names are offered from the start (V5_E point 1): "add these rows to my Google Sheet" gets the Sheets tools.
+  const latestRequest = String([...request.messages].reverse().find((message) => message.role === 'user')?.content ?? '');
+  const named = requestedMcpNames(runMcp.manager.toolSpecs().filter((spec) => appRun.visible(spec.name)), latestRequest, catalogueWords(CATALOGUE));
+  const loadedNow = [...preloaded, ...named];
+  const deferredNow = mcpNames.filter((name) => !loadedNow.includes(name));
   // A browser or Mac apps the person set up are offered from the start: a model that has to guess such a tool guesses its inputs too.
   const browsers = readBrowserSettings();
   const own = [...(browsers.connected.length || browsers.safari ? ['user_browser'] : []), ...(isMacControlOn() ? ['computer'] : [])];
-  ctx.loadedTools = new Set([...(ctx.loadedTools ?? []), ...own, ...preloaded]);
+  ctx.loadedTools = withToolSearch(new Set([...(ctx.loadedTools ?? []), ...own, ...loadedNow]), deferredNow);
   const systemPrompt = buildCodeSystemPrompt(
     request.projectName,
     instructionPaths(loadedInstructions),
@@ -685,7 +693,7 @@ async function runCode(
     'code',
     loadedInstructions.some((item) => item.trusted === true),
     diskSkills,
-    mcpNames.filter((name) => !preloaded.includes(name)),
+    deferredNow,
     agentIndexLines(customAgents),
   );
   // A server that needs sign-in is named to the model, so it does not take the server for an empty one. The app writes these lines;
@@ -695,7 +703,16 @@ async function runCode(
   const offlineNotes = [...runMcp.manager.signInNotices(), ...runMcp.findings.map((finding) => `Configuration not used: ${finding.replace(/\s+/g, ' ').slice(0, 200)}`)];
   const extraNote = extraDirNote(ctx.extraDirs ?? []);
   const schemaNote = request.jsonSchema ? jsonSchemaNote(request.jsonSchema) : '';
-  const systemPromptWithMcp = [systemPrompt, extraNote, schemaNote, appRun.promptLine(), offlineNotes.length ? `MCP servers that offer no tools in this run, or need attention before the next run (a sign-in that is about to end), and why:\n${offlineNotes.map((line) => `- ${line}`).join('\n')}` : ''].filter(Boolean).join('\n\n');
+  // Google and Microsoft 365 are named with their apps, as the Plugins-page apps are (V5_E point 1).
+  const builtinSpecs = runMcp.servers.filter((server): server is Extract<typeof server, { transport: 'builtin' }> => server.transport === 'builtin');
+  // A built-in server whose making-files switch is off says so where the agent looks for its tools (tool_search), not only in the instructions.
+  for (const spec of builtinSpecs) {
+    const note = filesNote(spec);
+    if (note) runMcp.manager.noteApp(note);
+  }
+  // The tools this request names are loaded already: say so, so the model uses them before it searches the files (V5_E point 1).
+  const namedLine = named.length ? `Loaded for this request: ${named.map((name) => name.replace(/^mcp__[^_]+__/, '')).join(', ')}. Use them for what the request asks, and search the files only for what they cannot answer.` : '';
+  const systemPromptWithMcp = [systemPrompt, extraNote, schemaNote, connectedAppsLine(appRun.connected(), builtinSpecs), namedLine, offlineNotes.length ? `MCP servers that offer no tools in this run, or need attention before the next run (a sign-in that is about to end), and why:\n${offlineNotes.map((line) => `- ${line}`).join('\n')}` : ''].filter(Boolean).join('\n\n');
   // A terminal or editor client sends one message per request and says it continues the session: it is no rewind, so no count
   // is checked, and the saved count goes up by one (holder.savedCount, which the save at the end of the run uses).
   const continues = request.continuesSession === true && !options.resumed && !request.wakes;

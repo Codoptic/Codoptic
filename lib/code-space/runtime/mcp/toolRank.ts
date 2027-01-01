@@ -110,3 +110,22 @@ export function rankMcpTools<T extends RankableTool>(tools: readonly T[], query:
     .sort((a, b) => b.score - a.score || a.index - b.index)
     .map((item) => item.tool);
 }
+
+/**
+ * The tools a request names outright: a word of the request is in the tool's own name or in its app's name or purpose (not only in its
+ * description), so "add these rows to my Google Sheet" names the Sheets tools and "fix the login page" names none. Action words alone do
+ * not count. Best first, as rankMcpTools orders them.
+ */
+export function namedByRequest<T extends RankableTool>(tools: readonly T[], query: string, apps: ReadonlyMap<string, AppWords>): T[] {
+  const { primary } = needWords(query);
+  if (!primary.length) return [];
+  return rankMcpTools(tools, query, apps).filter((tool) => {
+    const server = serverOfTool(tool.name);
+    const app = apps.get(server);
+    const named = new Set([
+      ...requestWords(tool.name.replace(/^mcp__[^_]+__/, '').replace(/_/g, ' ')),
+      ...requestWords(`${server} ${app?.name ?? ''} ${app?.purpose ?? ''}`),
+    ]);
+    return primary.some((word) => named.has(word) && !GENERIC_ACTIONS.has(word));
+  });
+}
