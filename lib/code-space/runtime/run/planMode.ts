@@ -1,4 +1,5 @@
 import { skillHint } from '../skills';
+import { loadSessionConversation, saveSessionConversation } from './sessionConversation';
 import { runEffortFor } from '../runEffort';
 import { type ContextGraphResult } from '../contextGraphEngine';
 import { instructionPaths } from '../instructionLoader';
@@ -201,6 +202,7 @@ export async function finishPlan(
         stepTitle: revision.stepTitle,
       })
     : null;
+  const conversation = await loadSessionConversation(request, root);
   // Resume the thread that asked the questions when the user is answering them (H10).
   const paused = clarificationAnswers
     ? await readPausedPlanThread(request.sessionId, prompt, root)
@@ -242,29 +244,38 @@ export async function finishPlan(
         note: 'The research behind this plan version is no longer saved, so the revision re-reads the evidence.',
       });
     }
-    loop.seed(
-      buildPlanSystemPrompt(
-        request.projectName,
-        instructionPaths(loadedInstructions),
-        diskSkills,
-      ),
-      await buildPlanSeedMessage(
-        root,
-        prompt,
-        context,
-        validationCommands.map((command) => ({
-          command: command.command,
-          args: command.args,
-          reason: command.reason,
-        })),
-        sufficiency,
-        revisionDirective ?? clarificationAnswers,
-        request.model,
-        memoryContext,
-      ) + skillHint(prompt, diskSkills),
-    );
-    loop.attachUserImages(request.images ?? []);
-    await loop.run(ctx, loopOptions);
+    if (conversation.prior && !clarificationAnswers && !revisionDirective) {
+      // The session's earlier conversation comes first, as in code mode: a follow-up sees what was asked and answered before it.
+      loop.importThread(conversation.prior.messages);
+      loop.replaceSystemPrompt(buildPlanSystemPrompt(request.projectName, instructionPaths(loadedInstructions), diskSkills));
+      loop.appendUserMessage(prompt + skillHint(prompt, diskSkills));
+      loop.attachUserImages(request.images ?? []);
+      await loop.run(ctx, loopOptions);
+    } else {
+      loop.seed(
+        buildPlanSystemPrompt(
+          request.projectName,
+          instructionPaths(loadedInstructions),
+          diskSkills,
+        ),
+        await buildPlanSeedMessage(
+          root,
+          prompt,
+          context,
+          validationCommands.map((command) => ({
+            command: command.command,
+            args: command.args,
+            reason: command.reason,
+          })),
+          sufficiency,
+          revisionDirective ?? clarificationAnswers,
+          request.model,
+          memoryContext,
+        ) + skillHint(prompt, diskSkills),
+      );
+      loop.attachUserImages(request.images ?? []);
+      await loop.run(ctx, loopOptions);
+    }
   }
 
   // Keep the agent working until it asks clarifying questions or authors the plan. We never let
@@ -282,6 +293,12 @@ export async function finishPlan(
     return;
   }
 
+  // A revision is a different thread (the one that wrote that version), so it does not replace the session's conversation.
+  if (!revision) {
+    await saveSessionConversation(request, root, conversation, loop.exportThread()).catch((error: unknown) =>
+      emitRuntime('run.persistence.failed', { what: 'session thread', reason: error instanceof Error ? error.message : String(error) }).catch(() => undefined),
+    );
+  }
   // The resumed plan has its artifact, so its paused thread is no longer needed (audit AU-6).
   if (paused && ctx.planArtifactRequest) await discardPausedPlanThread(request.sessionId, root).catch(() => undefined);
 
