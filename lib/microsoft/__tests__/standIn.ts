@@ -89,7 +89,8 @@ export function microsoftStandIn(start = 1_800_000_000_000): MicrosoftStandIn {
     const host = new URL(url).hostname;
     if (!host.endsWith('microsoftonline.com') && host !== 'graph.microsoft.com') throw new Error(`The stand-in has no route for ${host}`);
     const raw = typeof init.body === 'string' ? init.body : init.body instanceof Uint8Array ? Buffer.from(init.body).toString('utf8') : '';
-    const headers = Object.fromEntries(new Headers(init.headers ?? {}).entries());
+    // Header names are kept in lower case, as HTTP compares them.
+    const headers = Object.fromEntries(Object.entries(init.headers ?? {}).map(([k, v]) => [k.toLowerCase(), String(v)]));
     const json = raw.startsWith('{') ? (JSON.parse(raw) as Record<string, unknown>) : Object.fromEntries(new URLSearchParams(raw).entries());
     state.seen.push({ url, method, headers, body: raw, at: state.now });
     const fault = state.faults.find((f) => f.match(url, method) && (f.times === undefined || f.times > 0));
