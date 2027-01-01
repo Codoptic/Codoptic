@@ -127,7 +127,8 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
   useEffect(() => {
     let live = true;
     void duckCurve(project.id).then((curve) => {
-      if (live) sound.setDuckCurve(curve);
+      // A curve that could not be read is not "no voice": the player then keeps the last curve, or its own fixed duck.
+      if (live && curve) sound.setDuckCurve(curve);
     }).catch(() => undefined);
     return () => {
       live = false;

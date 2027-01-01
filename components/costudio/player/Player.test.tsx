@@ -142,6 +142,15 @@ describe('the player plays the film as it is exported', () => {
     expect(Math.abs(music.currentTime - 7)).toBeLessThanOrEqual(0.3);
   });
 
+  it('still lowers the music under a line when the export\u2019s duck curve cannot be read', async () => {
+    await mount(film({ music: { asset: 'm'.repeat(64), title: 'Bed', level: 1 } }));
+    await wait(900);
+    await act(async () => button('Play').click());
+    await wait(300);
+    const music = FakeAudio.made.find((a) => a.src.endsWith('m'.repeat(64)))!;
+    expect(music.volume).toBeCloseTo(0.6 * 0.35, 3);
+  });
+
   it('says a line with the browser voice only when its sound cannot be made, and says so quietly', async () => {
     api.listenLine.mockResolvedValueOnce(null);
     await mount();

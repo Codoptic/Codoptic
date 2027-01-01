@@ -80,8 +80,8 @@ export class FilmSound {
     this.applyVolume(this.clock, this.ducked);
   }
 
-  /** The music's duck curve (duck.ts), or null for a film with no voice. The music is ducked by the same gains as the export. */
-  setDuckCurve(curve: Float32Array | null): void {
+  /** The music's duck curve (duck.ts), empty for a film with no voice. The music is ducked by the same gains as the export. */
+  setDuckCurve(curve: Float32Array): void {
     this.duck = curve;
     this.duckKnown = true;
     this.applyVolume(this.clock, this.ducked);

@@ -7,8 +7,10 @@ import type { AudioFactory, AudioLike } from './sound';
 
 type Ctor = typeof AudioContext;
 
+/** One audio graph for the page, made at the first play and kept: a browser allows only a few, and a film may be opened many times. */
+let context: AudioContext | null = null;
+
 export function gainAudioFactory(): AudioFactory {
-  let context: AudioContext | null = null;
   const contextOf = (): AudioContext | null => {
     if (context) return context;
     const C: Ctor | undefined = typeof window === 'undefined' ? undefined : (window.AudioContext ?? (window as unknown as { webkitAudioContext?: Ctor }).webkitAudioContext);
@@ -43,7 +45,7 @@ class GainAudio implements AudioLike {
   set volume(value: number) {
     this.gain = value;
     if (this.node) this.node.gain.value = value;
-    else if (!this.routed) this.el.volume = Math.min(1, Math.max(0, value));
+    else this.el.volume = Math.min(1, Math.max(0, value));
   }
 
   play(): Promise<void> | void {
