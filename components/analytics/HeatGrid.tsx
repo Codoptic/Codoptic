@@ -248,8 +248,8 @@ export function HeatGrid({ days, selected, onSelect }: { days: UsageDay[]; selec
                     }}
                     style={{ gridColumn: cell.col + 2, gridRow: cell.row + 2 }}
                     // min-h-0 and min-w-0 undo the 24px floor every button has: at that size the squares overlap. The pointer target
-                    // (before:) is 24px across for a 15px square: 4.5px past each edge. Neighbours overlap only in those margins.
-                    className={`relative aspect-square min-h-0 w-full min-w-0 rounded-[2px] outline-none before:absolute before:-inset-[4.5px] before:content-[''] hover:ring-1 hover:ring-ink-200 focus-visible:ring-2 focus-visible:ring-ink-100 ${EDGE} ${LEVEL_CLASS[heatLevel(d.tokens, cuts)]} ${on ? 'ring-2 ring-ink-100' : ''}`}
+                    // (before:) is 24px across for a 15px square: 4.5px past each edge. On a touch screen the 21px square gets 11.5px past each edge: 44px.
+                    className={`relative aspect-square min-h-0 w-full min-w-0 rounded-[2px] outline-none before:absolute before:-inset-[4.5px] [@media(pointer:coarse)]:before:-inset-[11.5px] before:content-[''] hover:ring-1 hover:ring-ink-200 focus-visible:ring-2 focus-visible:ring-ink-100 ${EDGE} ${LEVEL_CLASS[heatLevel(d.tokens, cuts)]} ${on ? 'ring-2 ring-ink-100' : ''}`}
                   />
                 );
               })}

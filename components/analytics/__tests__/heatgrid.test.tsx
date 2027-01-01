@@ -75,6 +75,14 @@ describe('HeatGrid', () => {
     expect(cell.className).toContain('before:-inset-[4.5px]');
   });
 
+  it('gives a finger a 44px target on a touch screen, where each square is 21px', () => {
+    const report = buildSampleReport({ days: 30 });
+    const el = mount(<HeatGrid days={report.days} selected={null} onSelect={() => {}} />);
+    const cell = cellsOf(el)[0]!;
+    // 21px square + 2 × 11.5px = 44px, only on a coarse pointer, so a mouse keeps the 24px target.
+    expect(cell.className).toContain('[@media(pointer:coarse)]:before:-inset-[11.5px]');
+  });
+
   it('labels an empty day as no use, and keeps it focusable', () => {
     const report = buildSampleReport({ days: 30 });
     const idle = report.days.findIndex((d) => d.tokens === 0);
