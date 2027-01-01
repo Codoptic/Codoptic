@@ -1,20 +1,22 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowLeft, ChevronDown, Download, Info, Redo2, Undo2 } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Download, ImagePlus, Info, Redo2, Scissors, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Format, Job, Op, Shot, Take } from '@/lib/costudio/types';
 import { IconButton } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui';
 import { assetUrl, environment, exportFilm, makePicture, revealFile, stopJob, uploadAsset } from '../api';
 import { exportFileName } from '../model/fileName';
-import { useSpokenPlan } from '../client/plan';
+import { estimateSpokenFor, useSpokenPlan } from '../client/plan';
+import { BREATH_SECONDS } from '@/lib/costudio/timeline';
 import { useFilm, type Sync } from '../client/useFilm';
 import { useClipSetup } from '../client/useClipSetup';
 import { useFocusReturn } from '../client/focusReturn';
 import { markServerWork } from '../client/ownRequests';
 import { Player } from '../player/Player';
 import { shortcutFor } from '../model/shortcuts';
+import { momentAtPlayhead, splitAtPlayhead } from '../model/split';
 import { CommitText } from './Commit';
 import { Chat } from './Chat';
 import { Export } from './Export';
@@ -85,21 +87,32 @@ export function Editor({ id }: { id: string }) {
     if (shot) setSelectedId(shot.id);
   }, [shots]);
 
-  // Take back and put back are the same keys everywhere on the screen, even while a box has the focus.
+  // The split at the playhead: the button and S. When it cannot split, it says why, and does nothing.
+  const split = splitAtPlayhead(shots, plan, playhead);
+  const moment = momentAtPlayhead(shots, plan, playhead);
+  const splitHere = useCallback(() => {
+    if (!split.ok) return setNote(split.reason);
+    film.act([{ op: 'split_shot', id: split.shotId, at: split.at }], 'Split a shot');
+  }, [split, film]);
+
+  // Take back, put back and split are the same keys everywhere on the screen, even while a box has the focus.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const action = shortcutFor({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, targetTag: (e.target as HTMLElement | null)?.tagName ?? '' });
+      const action = shortcutFor({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, targetTag: (e.target as HTMLElement | null)?.tagName ?? '', editable: (e.target as HTMLElement | null)?.isContentEditable });
       if (action === 'undo') {
         e.preventDefault();
         film.undo();
       } else if (action === 'redo') {
         e.preventDefault();
         film.redo();
+      } else if (action === 'split') {
+        e.preventDefault();
+        splitHere();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [film]);
+  }, [film, splitHere]);
 
   const setShot = (fields: Partial<Shot>, label = 'Change shot') => {
     if (!selected) return;
@@ -192,6 +205,8 @@ export function Editor({ id }: { id: string }) {
       <span role="status" aria-live="polite" className={`hidden shrink-0 text-xs sm:inline ${film.sync === 'offline' ? 'text-accent-warm' : 'text-ink-400'}`}>
         {SYNC_LINE[film.sync]}
       </span>
+      <IconButton icon={ImagePlus} label="Use this moment as the start picture" tip={moment.ok ? 'Use this moment as the start picture' : moment.reason} size="sm" disabled={!moment.ok} onClick={() => moment.ok && film.act([{ op: 'set_poster', shot: moment.shotId, at: moment.at }], 'Start picture')} />
+      <IconButton icon={Scissors} label="Split at playhead" tip={split.ok ? 'Split at playhead' : split.reason} shortcut="S" size="sm" disabled={!split.ok} onClick={splitHere} />
       <IconButton icon={Undo2} label="Take back" tip="Take back (⌘Z)" size="sm" disabled={!film.canUndo} onClick={film.undo} />
       <IconButton icon={Redo2} label="Put back" tip="Put back (⇧⌘Z)" size="sm" disabled={!film.canRedo} onClick={film.redo} />
       {runningExports > 0 ? <span role="status" className="text-xs text-ink-300">Exporting {runningExports === 1 ? 'a film' : `${runningExports} films`}…</span> : null}
@@ -256,8 +271,10 @@ export function Editor({ id }: { id: string }) {
     <Player project={project} plan={plan} format={currentFormat} onFormat={setFormat} selectedIndex={selectedIndex} onSelectIndex={onSelectIndex} onTime={setPlayhead} onVoiceReady={() => setSpokenRev((n) => n + 1)} phone={phone} />
   );
 
+  // The length each line needs, from its estimate until the real voice has made it: the end of a shot stops there.
+  const spokenEstimate = estimateSpokenFor(project);
   const timeline = (
-    <Timeline shots={shots} selectedId={selectedId} music={project.music.asset ? project.music.title || 'Music' : null} voiceOn={project.voice.on} playhead={playhead} onSelect={setSelectedId} onSeconds={(shotId, seconds) => film.act([{ op: 'set_shot', id: shotId, fields: { seconds } }], 'Change a length')} />
+    <Timeline shots={shots} selectedId={selectedId} music={project.music.asset ? project.music.title || 'Music' : null} voiceOn={project.voice.on} playhead={playhead} onSelect={setSelectedId} onSeconds={(shotId, seconds) => film.act([{ op: 'set_shot', id: shotId, fields: { seconds } }], 'Change a length')} needFor={(shot) => (shot.line.trim() && spokenEstimate[shot.id] ? spokenEstimate[shot.id]!.seconds + BREATH_SECONDS : null)} />
   );
 
   const settings = <FilmSettings filmId={id} project={project} onAct={(ops, label) => film.act(ops, label)} onUpload={async (f) => (await uploadAsset(id, f)).asset} />;

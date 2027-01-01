@@ -5,6 +5,7 @@ import { Film, ImagePlus, RefreshCw } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 import { CUTS, MOVES, TITLE_PLACES, type Cut, type Job, type Move, type Shot, type ShotFields, type Take } from '@/lib/costudio/types';
 import { assetUrl } from '../api';
+import { VOICES } from '../model/voices';
 import type { Plan } from '@/lib/costudio/timeline';
 import { chosenStill, pictureState } from '../model/shotState';
 import { clipIsOlder } from '../model/clipState';
@@ -168,6 +169,12 @@ export function ShotDetails(props: ShotDetailsProps) {
       <section className={SECTION} aria-label="Spoken line">
         <p className={LABEL}>Spoken line</p>
         <CommitText multiline label="What is said over this shot" value={shot.line} onCommit={(line) => onSet({ line })} placeholder="The narrator's words, or leave empty." />
+        <label className="grid gap-1 text-xs text-ink-300"><span>Voice for this shot</span>
+          <select aria-label="Voice for this shot" value={shot.voice ?? ''} onChange={(e) => onSet({ voice: e.target.value || null })} className="h-11 w-full min-w-0 rounded-lg border border-ink-700 bg-ink-950 px-3 text-sm text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:h-9">
+            <option value="">The film&rsquo;s voice</option>
+            {VOICES.map((v) => <option key={v} value={v}>{v}</option>)}
+          </select>
+        </label>
         <p className={`text-xs ${note ? 'text-accent-warm' : 'text-ink-400'}`} role="status">{note ?? `Fits in ${shot.seconds} s`}</p>
       </section>
 

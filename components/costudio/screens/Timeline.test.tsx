@@ -34,3 +34,19 @@ it('draws shots, a voice row and a music row, and changes a length from its edge
   expect(blocks[1]!.style.flexGrow).toBe('10');
   root.unmount();
 });
+
+it('moves an end by a tenth of a second with the arrow keys, and stops where the voice needs the time', async () => {
+  const onSeconds = vi.fn();
+  const root = createRoot(box);
+  const needFor = () => 3.2;
+  await act(async () => root.render(<Timeline shots={[shot('a', 3.3)]} selectedId="a" music={null} onSelect={vi.fn()} onSeconds={onSeconds} playhead={0} voiceOn needFor={needFor} />));
+  await act(async () => box.querySelector<HTMLElement>('[role="slider"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
+  expect(onSeconds).toHaveBeenLastCalledWith('a', 3.2);
+  expect(box.querySelector('[role="status"]')).toBeNull();
+  // At the line's length the end stops there, and says why.
+  await act(async () => root.render(<Timeline shots={[shot('a', 3.2)]} selectedId="a" music={null} onSelect={vi.fn()} onSeconds={onSeconds} playhead={0} voiceOn needFor={needFor} />));
+  await act(async () => box.querySelector<HTMLElement>('[role="slider"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
+  expect(onSeconds).toHaveBeenLastCalledWith('a', 3.2);
+  expect(box.querySelector('[role="status"]')?.textContent).toContain('The voice needs 3.2 s');
+  root.unmount();
+});

@@ -5,6 +5,7 @@ import { Play, Trash2, Plus, Upload } from 'lucide-react';
 import { useId, useState } from 'react';
 import type { MusicMood, Op, Project, Reference } from '@/lib/costudio/types';
 import { assetUrl, listenVoice, setMusic } from '../api';
+import { VOICES } from '../model/voices';
 import { CommitText } from './Commit';
 
 export interface FilmSettingsProps {
@@ -15,7 +16,6 @@ export interface FilmSettingsProps {
 }
 
 const FONTS = ['Inter', 'Source Serif 4', 'JetBrains Mono'] as const;
-const VOICES = ['Samantha', 'Alex', 'Daniel'];
 const KINDS: Reference['kind'][] = ['person', 'product', 'place', 'style'];
 const SECTION = 'grid gap-2 border-t border-ink-800 pt-4';
 const LABEL = 'text-xs font-medium uppercase tracking-wide text-ink-400';
@@ -142,6 +142,20 @@ export function FilmSettings({ filmId, project, onAct, onUpload }: FilmSettingsP
         <label className="grid gap-1 text-xs text-ink-300"><span>Music level under the voice: {Math.round(project.music.level * 100)}%</span>
           <input type="range" min={0} max={100} value={Math.round(project.music.level * 100)} onChange={(e) => onAct([{ op: 'set', fields: { music: { ...project.music, level: Number(e.target.value) / 100 } } }], 'Music level')} className="h-11 accent-accent md:h-6" />
         </label>
+      </section>
+
+      <section aria-label="Levels" className={SECTION}>
+        <p className={LABEL}>Levels</p>
+        <p className="text-xs text-ink-400">The middle is the sound the film has always had. Double click a slider to set it back.</p>
+        {([
+          { key: 'voice', label: 'Voice', value: project.voice.level ?? 1, set: (level: number) => ({ voice: { ...project.voice, level } }) },
+          { key: 'under', label: 'Music under voice', value: project.music.under ?? 1, set: (under: number) => ({ music: { ...project.music, under } }) },
+        ] as const).map((l) => (
+          <label key={l.key} className="grid gap-1 text-xs text-ink-300" onDoubleClick={() => onAct([{ op: 'set', fields: l.set(1) }], 'Levels')}>
+            <span>{l.label}: {Math.round(l.value * 100)}%</span>
+            <input type="range" min={0} max={200} step={5} aria-label={`${l.label} level`} value={Math.round(l.value * 100)} onChange={(e) => onAct([{ op: 'set', fields: l.set(Number(e.target.value) / 100) }], 'Levels')} className="h-11 accent-accent md:h-6" />
+          </label>
+        ))}
       </section>
 
       <section aria-label="Captions" className={SECTION}>

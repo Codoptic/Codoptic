@@ -76,7 +76,7 @@ function startFilm(): Project {
   return project({
     shots: [
       shot('s1', { seconds: 8, line: LINES[0] }),
-      shot('s2', { seconds: 9, line: LINES[1], clip: 'k1', takes: [CLIP], move: 'in' }),
+      shot('s2', { seconds: 9, line: LINES[1], clip: 'k1', takes: [CLIP], move: 'push_in' }),
       shot('s3', { seconds: 6, line: '' }),
     ],
   });

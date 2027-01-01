@@ -25,6 +25,14 @@ describe('shortcutFor', () => {
     expect(shortcutFor(key('y', { ctrlKey: true }))).toBe('redo');
   });
 
+  it('splits the shot at the playhead with S, and not while typing', () => {
+    expect(shortcutFor(key('s'))).toBe('split');
+    expect(shortcutFor(key('S', { shiftKey: true }))).toBe('split');
+    expect(shortcutFor(key('s', {}, 'INPUT'))).toBeNull();
+    expect(shortcutFor({ ...key('s'), editable: true })).toBeNull();
+    expect(shortcutFor(key('s', { metaKey: true }))).toBeNull();
+  });
+
   it('gives nothing for a plain letter', () => {
     expect(shortcutFor(key('a'))).toBeNull();
   });

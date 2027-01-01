@@ -4,6 +4,7 @@ import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import type { Shot } from '@/lib/costudio/types';
 import { blockShares } from '../model/timelineShares';
 import { firstWords } from '../model/shotState';
+import { TRIM_STEP, stepTrim, trimFloor } from '../model/trim';
 
 export interface TimelineProps {
   shots: Shot[];
@@ -13,6 +14,8 @@ export interface TimelineProps {
   playhead: number;
   onSelect: (id: string) => void;
   onSeconds: (id: string, seconds: number) => void;
+  /** The length a shot's line needs (its spoken length and a breath), or null when it has none. The end stops there. */
+  needFor?: (shot: Shot) => number | null;
 }
 
 const MIN = 1;
@@ -21,7 +24,9 @@ const MAX = 20;
 const STEP = 0.5;
 
 /** The film in a slim bar: a block per shot in proportion to its length, a voice row and a music row. An edge changes the length. */
-export function Timeline({ shots, selectedId, music, voiceOn, playhead, onSelect, onSeconds }: TimelineProps) {
+export function Timeline({ shots, selectedId, music, voiceOn, playhead, onSelect, onSeconds, needFor }: TimelineProps) {
+  const [edgeNote, setEdgeNote] = useState<{ id: string; text: string } | null>(null);
+  const floorOf = (shot: Shot) => trimFloor(shot, needFor?.(shot) ?? null);
   const bar = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<{ id: string; seconds: number; startX: number; startSeconds: number; pxPerSecond: number } | null>(null);
   const total = shots.reduce((a, s) => a + s.seconds, 0);
@@ -40,14 +45,22 @@ export function Timeline({ shots, selectedId, music, voiceOn, playhead, onSelect
     setDrag({ ...drag, seconds: next });
   };
   const onUp = () => {
-    if (drag) onSeconds(drag.id, Math.round(drag.seconds / STEP) * STEP);
+    if (drag) {
+      const target = drag.seconds;
+      const shot = shots.find((x) => x.id === drag.id);
+      const floor = shot ? floorOf(shot) : MIN;
+      onSeconds(drag.id, Math.max(floor, Math.round(target / STEP) * STEP));
+    }
     setDrag(null);
   };
   const onEdgeKey = (e: KeyboardEvent<HTMLSpanElement>, shot: Shot) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
     e.stopPropagation();
-    onSeconds(shot.id, clamp(shot.seconds + (e.key === 'ArrowRight' ? STEP : -STEP)));
+    // Each arrow moves the end by a tenth of a second, and stops where the shot's line needs the time.
+    const step = stepTrim(shot.seconds, e.key === 'ArrowRight' ? TRIM_STEP : -TRIM_STEP, floorOf(shot));
+    setEdgeNote(step.note ? { id: shot.id, text: step.note } : null);
+    onSeconds(shot.id, step.seconds);
   };
 
   const pct = total > 0 ? Math.min(100, (playhead / total) * 100) : 0;
@@ -58,6 +71,7 @@ export function Timeline({ shots, selectedId, music, voiceOn, playhead, onSelect
         <span>Timeline</span>
         <span className="tabular-nums">{total.toFixed(total % 1 ? 1 : 0)} s</span>
       </div>
+      {edgeNote ? <p role="status" className="text-[11px] text-accent-warm">{shots.find((x) => x.id === edgeNote.id)?.name ?? 'Shot'}: {edgeNote.text}</p> : null}
       <div ref={bar} className="relative flex h-9 gap-px overflow-hidden rounded-md bg-ink-900" role="list" aria-label="Shots on the timeline">
         {shots.map((shot, i) => {
           const seconds = drag?.id === shot.id ? drag.seconds : shot.seconds;
