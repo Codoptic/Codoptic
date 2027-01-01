@@ -11,8 +11,9 @@ import type { LedgerEntry } from './tools/context';
 /**
  * passed, failed and ran no tests are results of a run. not_run: the command never started (refused, or skipped by policy).
  * unfinished: it is still running in the background, or was cut off by its time limit, so it neither passed nor failed here.
+ * other_helper: it failed only in files another live helper is writing in this folder, so it is not this helper's failure.
  */
-export type HelperCheckStatus = 'passed' | 'failed' | 'no_tests' | 'unfinished' | 'not_run';
+export type HelperCheckStatus = 'passed' | 'failed' | 'no_tests' | 'unfinished' | 'not_run' | 'other_helper';
 
 export interface HelperCheckLine {
   command: string;
@@ -87,7 +88,8 @@ export class HelperChecks {
   /** Each file's content when the last check ran. */
   private snapshot: Map<string, string> | undefined;
 
-  constructor(private readonly ledger: Map<string, LedgerEntry> = new Map()) {}
+  /** `elsewhere` says a failing result is only in files another live helper holds, so it is not this helper's failure. */
+  constructor(private readonly ledger: Map<string, LedgerEntry> = new Map(), private readonly elsewhere: (output: string) => boolean = () => false) {}
 
   /** The result the loop emits for a tool call, with its id. Matched to its command event by that id, not by order. */
   noteResult(output: string | undefined, errored: boolean, toolCallId?: string): void {
@@ -105,8 +107,9 @@ export class HelperChecks {
     const command = data.command.trim();
     // Not `recoverable`: a command's result carries it whether it passed or not. The result's own error flag says which.
     const errored = pending.errored || type === 'tool.failed';
-    const status = checkStatusOf(command, pending.output, errored);
-    if (!status) return;
+    const found = checkStatusOf(command, pending.output, errored);
+    if (!found) return;
+    const status: HelperCheckStatus = found === 'failed' && this.elsewhere(pending.output) ? 'other_helper' : found;
     // A command that never started does not replace a result already recorded for it.
     if (status === 'not_run') {
       if (!this.last.has(command)) this.last.set(command, status);

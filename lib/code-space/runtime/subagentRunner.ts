@@ -71,7 +71,8 @@ import { runPromptHooks, runTeammateIdleHooks } from './userHooks';
 import { registerTodoBoard, unregisterTodoBoard } from './todoBoard';
 import { TEAM_MAIL_MAX_CHARS, TEAM_MAIL_PING_PONG_LIMIT, TEAM_MAIL_REPEAT_LIMIT, TeamMailbox, highestHelperNumber, sendMail, takeMail, timesSent, undeliverMail } from './team/teamMail';
 import { recordTeamItem, recordTeamMember } from './team/teamStore';
-import { claimFiles, claimedElsewhere, releaseFiles, waitingFor } from './fileClaims';
+import { claimFiles, claimedElsewhere, claimsIn, releaseFiles, waitingFor } from './fileClaims';
+import { failuresOwnedElsewhere } from './sharedFolderFailures';
 
 /** The provider's fast model, or undefined when it has none (so the main model is kept). */
 function fastModelFor(session: ProviderSession): string | undefined {
@@ -344,7 +345,9 @@ function buildSubagentSeedMessage(task: string, reference?: string, ownedFiles?:
     '- Goal: the subtask above.',
     `- In scope: what the subtask names${ownedFiles?.length ? ', within the files you own' : ''}.`,
     '- Out of scope: anything the subtask does not name, and any file you do not own.',
-    "- How it is checked: run the project's checks that cover what you changed, and report each result. If there are none, say so.",
+    ownedFiles?.length
+      ? "- How it is checked: run the checks that cover your own files (their test files), not the whole suite: the main agent runs the whole suite once all helpers are in. Report each result. If there are none, say so."
+      : "- How it is checked: run the project's checks that cover what you changed, and report each result. If there are none, say so.",
     '- Report: the files you changed, the checks you ran with their results, and what is not done.',
     '',
     'Use your tools to complete this subtask, then call attempt_completion.',
@@ -1447,9 +1450,16 @@ export class SubagentRunner implements HelperControls {
     return this.helpers.has(helper.id);
   }
 
+  /** The files other live helpers hold in this folder, with who holds each one. */
+  private otherClaims(helper: RetainedHelper): Array<{ file: string; label: string }> {
+    const holder = `${this.parentCtx.runId}/${helper.id}`;
+    return claimsIn(this.parentCtx.root).filter((claim) => claim.holder !== holder).map(({ file, label }) => ({ file, label }));
+  }
+
   private helperContext(helper: RetainedHelper, signal: AbortSignal | undefined): CodeAgentContext {
     const ledger = new Map<string, LedgerEntry>();
-    const checks = new HelperChecks(ledger);
+    // A failing test in a file another live helper holds is that helper's, not this one's (sharedFolderFailures.ts).
+    const checks = new HelperChecks(ledger, (output) => failuresOwnedElsewhere(output, this.otherClaims(helper)) !== undefined);
     // Same-file edits with no check (audit F2): the main agent is told once, and the helper is never ended for it.
     const sameFile = new SameFileWatch();
     const commands = new Map<string, string>();
@@ -1526,6 +1536,8 @@ export class SubagentRunner implements HelperControls {
       takeHelperNotes: () => this.takeInbox(helper.id),
       // Another run's or helper's file is refused here too, so a writer never writes over a file another one holds (audit F2).
       heldByHelper: (file) => this.heldBy(file, `${this.parentCtx.runId}/${helper.id}`),
+      // The files other live helpers hold in this folder: a failing test in them is named as theirs, not this helper's (see checks below).
+      otherHelperFiles: () => this.otherClaims(helper),
       // The helper's own id (its owner on the shared task list), what it tells the main agent, and the run's task list.
       helperId: helper.id,
       tellMain: (input) => this.tellMain(helper.id, input),

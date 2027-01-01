@@ -27,6 +27,7 @@ import { CompletionEvidence, isTestPath, isValidationCommand, namedFilesOf, unna
 import { noChecksAsked, noteCommandRun } from './independentTests/skipRule';
 import { failedNamesLine, failedTestList, isRecognisedCheckCommand, ranNoTests, testsFailedInOutput } from './checkCommands';
 import { checksIn } from './commandProof';
+import { failuresOwnedElsewhere } from './sharedFolderFailures';
 import { modelCopy } from './rtk';
 import { REPEAT_HARD_THRESHOLD, RepeatGuard, hungBlockedMessage, hungRepeatWarning, nearRepeatWarning, repeatBlockedMessage, repeatWarning } from './repeatGuard';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
@@ -2601,11 +2602,16 @@ export class CodeAgentLoop {
     // recognised check reports failing tests, say so in the result and do not count the run as a check that passed (live probe P40).
     const checks = !repeatBlocked && call.name !== 'run_validation_matrix' && result.command ? checksIn({ line: result.command, exitCode: result.exitCode ?? (result.isError ? 1 : 0), output: result.content, stages: result.stages, pipes: result.pipes }, ctx.root) : [];
     const maskedFailure = !result.isError && checks.some((check) => check.exitCode);
-    if (checks.length) {
+    // A helper's failing test that is only in files another live helper holds in this folder is named as that helper's, not counted
+    // against this one (sharedFolderFailures.ts). Nothing is excused once that helper has ended: its claims are gone by then.
+    const elsewhere = ctx.isSubagent && checks.length && (maskedFailure || testsFailedInOutput(result.content)) ? failuresOwnedElsewhere(result.content, ctx.otherHelperFiles?.() ?? []) : undefined;
+    // An excused failure leaves the last failed check as it was.
+    if (checks.length && !elsewhere) {
       if (maskedFailure || testsFailedInOutput(result.content)) this.lastFailedCheck = { command: (checks.find((check) => check.exitCode) ?? checks.at(-1)!).command, ...failedTestList(result.content), artifactId: result.artifactId };
       else if (!result.isError) this.lastFailedCheck = null;
     }
     if (maskedFailure) result = { ...result, content: `${result.content}\n\n[Note: this command exited 0, but its output reports failing tests. A pipe such as "| tail", or a command after it, hides the exit code of the command before it. The tests did not pass; do not report them as passing.]` };
+    if (elsewhere) result = { ...result, content: `${result.content}\n\n[Note: The failing test is in a file another helper is still writing in this folder: ${elsewhere.map((owner) => `${owner.file} (${owner.label})`).join(', ')}. It is not a failure of your files, so it does not count against your work. Check your own files with their own test files, name the failing test in your summary, and leave that file to its helper.]` };
     // An existing test changed (live probe P40: the agent changed an expectation so the suite passed). The reminder comes once per
     // test file, at the moment it happens; whether the person asked for the change is the model's to read from the request.
     // A new test file (empty search) is not a change to an existing one.
@@ -2644,7 +2650,7 @@ export class CodeAgentLoop {
         }
       }
     }
-    if (result.isError || maskedFailure) for (const check of checks) if (check.exitCode !== 0) (ctx.failedChecks ??= new Map()).set(check.command, result.content.slice(-2_000));
+    if ((result.isError || maskedFailure) && !elsewhere) for (const check of checks) if (check.exitCode !== 0) (ctx.failedChecks ??= new Map()).set(check.command, result.content.slice(-2_000));
     // A blocked call did not run: recording its message would reset the streak it is blocking.
     // What the run's requirement ledger records from this call: edits, commands and browser checks, as they happened.
     if (!repeatBlocked && !hookDecision.block && !workHold && ctx.work?.observe(call.name, call.input, result, mutating ? pathsOfCall(call.name, call.input) : [])) {
@@ -2658,7 +2664,8 @@ export class CodeAgentLoop {
 
     if (salvage) result = { ...result, content: `${result.content}${salvageNote(salvage, !result.isError)}` };
     if (!repeatBlocked) this.refused.note(call, result);
-    const heldFailure = updateRecoverableToolFailures(ctx, call.name, result);
+    // A failure excused as another helper's is not a failure this run must clear before it completes.
+    const heldFailure = elsewhere ? false : updateRecoverableToolFailures(ctx, call.name, result);
     if (result.isError && result.recoverable && (heldFailure || !(result.command || call.name === 'run_validation_matrix'))) {
       // Only a check is a validation: a failed `ls` or `git` command was announced as "Validation failed".
       const validationLike = call.name === 'run_validation_matrix' || Boolean(result.command && isRecognisedCheckCommand(result.command));
