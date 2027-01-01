@@ -41,7 +41,7 @@ export type SheetCell = string | number | { formula: string };
 
 /** The engine's theme for a file: the one asked for, or the first theme. */
 function themeOf(extra: EngineExtra): string {
-  return extra.theme ?? THEME_NAMES[0];
+  return extra.theme ?? THEME_NAMES[0] ?? 'plain';
 }
 
 /** The engine's model for a report (Word): the simple paragraphs (first), then any pages the call adds. */

@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { bodyText } from '../office';
 
-const line = (elements: unknown[]) => [{ paragraph: { elements } }];
+const line = (elements: unknown[]) => [{ paragraph: { elements } }] as never;
 
 describe('words inside a Doc line are not run together', () => {
   it('a person, a link to a file and a picture with no spaces of their own are set apart', () => {

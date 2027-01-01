@@ -61,8 +61,8 @@ const sheetCellZ = z.union([z.string().max(500), z.number().finite(), z.object({
 /** What a make call may add, in the document engine's own shape (the make_document tool's): a theme, pages, several sheets. The engine checks the rest. */
 const makeExtra = {
   theme: z.enum(THEME_NAMES as [string, ...string[]]).optional(),
-  pages: z.array(z.record(z.unknown())).max(60).optional(),
-  sheets: z.array(z.record(z.unknown())).max(20).optional(),
+  pages: z.array(z.record(z.string(), z.unknown())).max(60).optional(),
+  sheets: z.array(z.record(z.string(), z.unknown())).max(20).optional(),
 };
 
 const schemas = {
