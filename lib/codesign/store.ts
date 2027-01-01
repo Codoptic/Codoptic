@@ -546,16 +546,34 @@ export async function readAsset(id: string, assetId: string): Promise<{ bytes: B
 export interface StoredChat {
   lines: unknown[];
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
+  /** Goes up by one on every saved change. A chat saved before revisions existed counts as 0. */
+  revision?: number;
 }
 
 export async function readChat(id: string): Promise<StoredChat | null> {
   if (!(await readDesign(id))) return null;
-  return readJson<StoredChat>(fileOf(id, 'chat.json'));
+  const chat = await readJson<StoredChat>(fileOf(id, 'chat.json'));
+  return chat ? { ...chat, revision: chat.revision ?? 0 } : null;
 }
 
-/** Saves the conversation. Returns false when the design does not exist. */
-export async function writeChat(id: string, chat: StoredChat): Promise<boolean> {
-  if (!(await readDesign(id))) return false;
-  await writeFileAtomic(fileOf(id, 'chat.json'), JSON.stringify(chat));
-  return true;
+export type ChatWrite =
+  | { ok: true; revision: number }
+  /** The chat saved is newer than the one the write was based on: nothing was written, and the newer chat is returned. */
+  | { ok: false; current: StoredChat }
+  | null;
+
+/** Saves the conversation. A write based on an older revision is refused with the newer chat, so a second browser cannot replace it. Null when the design does not exist. */
+export async function writeChat(id: string, chat: Omit<StoredChat, 'revision'>, basedOn: number): Promise<ChatWrite> {
+  return withDesignLock<ChatWrite>(id, async (): Promise<ChatWrite> => {
+    if (!(await loadDesign(id))) return null;
+    const current = (await readJson<StoredChat>(fileOf(id, 'chat.json'))) ?? { lines: [], history: [] };
+    const saved = current.revision ?? 0;
+    if (saved > basedOn) return { ok: false, current: { ...current, revision: saved } };
+    const revision = Math.max(saved, basedOn) + 1;
+    await writeFileAtomic(fileOf(id, 'chat.json'), JSON.stringify({ ...chat, revision }));
+    return { ok: true, revision };
+  }).catch((error: unknown) => {
+    if (error instanceof DesignNotFound) return null;
+    throw error;
+  });
 }

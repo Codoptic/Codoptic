@@ -66,6 +66,15 @@ function leave(input: HTMLElement) {
 }
 
 describe('PropertiesPanel', () => {
+  it('lays out X, Y, Width and Height in a two-column grid, so Reset does not run into the next label at the normal panel width', () => {
+    const { design, board, children } = landing();
+    renderPanel(design, { board, ids: [children[0]!.id] });
+    const width = host.querySelector('#prop-w')!;
+    const grid = width.closest('.grid')!;
+    expect(grid.className).toContain('grid-cols-2');
+    expect(grid.querySelectorAll('input, [id^="prop-"]').length).toBeGreaterThanOrEqual(4);
+  });
+
   it('says what to do when nothing is selected', () => {
     const { design } = landing();
     renderPanel(design, null);

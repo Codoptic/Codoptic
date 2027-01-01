@@ -60,4 +60,42 @@ describe('chat kept with a design', () => {
     expect(writes()).toBe(3);
     spy.mockRestore();
   });
+
+  it('shows the server copy when it is newer than this browser\'s, and keeps what was typed before the answer came', async () => {
+    const server = Array.from({ length: 20 }, (_, i) => ({ kind: 'user', text: `line ${i}` }));
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') return Response.json({ ok: true, revision: 6 });
+      return Response.json({ chat: { lines: server, history: [], revision: 5 } });
+    }));
+    const key = 'codesign.chat.design-newer';
+    localStorage.setItem(key, JSON.stringify({ lines: server.slice(0, 2), history: [], revision: 1 }));
+    const store = await import('./chatStore');
+    store.changeChat('design-newer', (now) => ({ lines: [...now.lines, { kind: 'user', text: 'typed early' }] }));
+    await new Promise((r) => setTimeout(r, 20));
+    const lines = store.readChat('design-newer').lines;
+    expect(lines.slice(0, 20)).toEqual(server);
+    expect(lines.at(-1)).toEqual({ kind: 'user', text: 'typed early' });
+    expect(lines).toHaveLength(21);
+    // The send of the early message was saved on top of revision 5, so the page now knows 6.
+    expect(store.readChat('design-newer').revision).toBe(6);
+  });
+
+  it('never replaces a newer chat on the server: a refused write is merged with it and sent again', async () => {
+    const bodies: Array<{ chat: { lines: unknown[] }; basedOn: number }> = [];
+    const newer = [{ kind: 'user', text: 'from the other browser' }];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== 'PUT') return Response.json({ chat: { lines: [], history: [] } });
+      const sent = JSON.parse(String(init.body));
+      bodies.push(sent);
+      if (bodies.length === 1) return Response.json({ error: 'A newer conversation is saved.', chat: { lines: newer, history: [], revision: 3 } }, { status: 409 });
+      return Response.json({ ok: true, revision: 4 });
+    }));
+    const store = await import('./chatStore');
+    store.changeChat('design-conflict', () => ({ lines: [{ kind: 'user', text: 'from this browser' }] }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]!.basedOn).toBe(3);
+    expect(bodies[1]!.chat.lines).toEqual([...newer, { kind: 'user', text: 'from this browser' }]);
+    expect(store.readChat('design-conflict').revision).toBe(4);
+  });
 });

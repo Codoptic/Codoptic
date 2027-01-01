@@ -16,6 +16,8 @@ export interface ChatState {
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
   /** The last offer of words taken from the editor, so an offer lands once however often the panel opens. */
   taken: number | null;
+  /** The last saved revision this page knows of (the server's count). A chat saved without one counts as 0. */
+  revision: number;
 }
 
 /** The least time between two writes while a reply streams. */
@@ -24,7 +26,7 @@ export const SAVE_GAP_MS = 2000;
 const KEPT_LINES = 80;
 /** The most messages of the model's history kept over a reload. */
 const HISTORY_KEPT = 40;
-const EMPTY: ChatState = { lines: [], draft: '', files: [], since: null, history: [], taken: null };
+const EMPTY: ChatState = { lines: [], draft: '', files: [], since: null, history: [], taken: null, revision: 0 };
 const KEY = (id: string) => `codesign.chat.${id}`;
 
 const chats = new Map<string, ChatState>();
@@ -35,7 +37,7 @@ function saved(id: string): ChatState {
   try {
     // A chat saved by an earlier build of this tab is read once, then moved to local storage on the next write.
     const raw = JSON.parse(localStorage.getItem(KEY(id)) ?? sessionStorage.getItem(KEY(id)) ?? 'null') as Partial<ChatState> | null;
-    if (raw && Array.isArray(raw.lines) && Array.isArray(raw.history)) return { ...EMPTY, lines: raw.lines, history: raw.history };
+    if (raw && Array.isArray(raw.lines) && Array.isArray(raw.history)) return { ...EMPTY, lines: raw.lines, history: raw.history, revision: typeof raw.revision === 'number' ? raw.revision : 0 };
   } catch {
     // Storage blocked or unreadable: the conversation starts empty.
   }
@@ -52,7 +54,23 @@ export function readChat(id: string): ChatState {
   return state;
 }
 
-/** The server's copy is read once per design: it is the one kept with the design, and it fills in when this browser has none. */
+/** Lines from both copies, each kept once per time it appears (so a message sent twice is kept twice). The server's come first. */
+export function mergeLines<T>(server: T[], mine: T[]): T[] {
+  const left = new Map<string, number>();
+  for (const x of server) left.set(JSON.stringify(x), (left.get(JSON.stringify(x)) ?? 0) + 1);
+  const extra = mine.filter((x) => {
+    const key = JSON.stringify(x);
+    const n = left.get(key) ?? 0;
+    if (n > 0) {
+      left.set(key, n - 1);
+      return false;
+    }
+    return true;
+  });
+  return [...server, ...extra];
+}
+
+/** The server's copy is read once per design. The newer revision wins; whatever was typed here before the answer arrived is kept after it. */
 const fetched = new Set<string>();
 async function loadFromServer(id: string): Promise<void> {
   if (fetched.has(id) || typeof fetch === 'undefined') return;
@@ -60,12 +78,11 @@ async function loadFromServer(id: string): Promise<void> {
   try {
     const res = await fetch(`/api/codesign/${encodeURIComponent(id)}/chat`);
     if (!res.ok) return;
-    const body = (await res.json()) as { chat?: { lines?: unknown; history?: unknown } };
-    const now = chats.get(id) ?? EMPTY;
+    const body = (await res.json()) as { chat?: { lines?: unknown; history?: unknown; revision?: unknown } };
     if (!Array.isArray(body.chat?.lines) || !Array.isArray(body.chat?.history)) return;
-    // A conversation that already has lines here is newer than what the server holds, so it is kept.
-    if (now.lines.length || now.since !== null) return;
-    chats.set(id, { ...now, lines: body.chat.lines as Line[], history: body.chat.history as ChatState['history'] });
+    const server = { lines: body.chat.lines as Line[], history: body.chat.history as ChatState['history'], revision: typeof body.chat.revision === 'number' ? body.chat.revision : 0 };
+    const now = chats.get(id) ?? EMPTY;
+    chats.set(id, { ...now, lines: mergeLines(server.lines, now.lines), history: mergeLines(server.history, now.history), revision: Math.max(server.revision, now.revision) });
     for (const tell of listeners.get(id) ?? []) tell();
   } catch {
     // No server answer: this browser's copy is the one shown.
@@ -75,19 +92,39 @@ async function loadFromServer(id: string): Promise<void> {
 const lastWrite = new Map<string, number>();
 const pendingWrite = new Map<string, ReturnType<typeof setTimeout>>();
 
-/** Writes the conversation to this browser and to the design on the server. Errors are left: the next write tries again. */
-function write(id: string): void {
+/** Writes the conversation to this browser and to the design on the server. A refused write (409, a newer chat is saved) merges the
+ * two and sends again, at most twice. Other errors are left: the next write tries again. */
+function write(id: string, attempt = 0): void {
   const state = chats.get(id) ?? EMPTY;
   lastWrite.set(id, Date.now());
   const chat = { lines: state.lines.slice(-KEPT_LINES), history: state.history };
   try {
-    localStorage.setItem(KEY(id), JSON.stringify(chat));
+    localStorage.setItem(KEY(id), JSON.stringify({ ...chat, revision: state.revision }));
   } catch {
     // Storage blocked or full: the server copy is still written.
   }
-  if (typeof fetch !== 'undefined') {
-    void fetch(`/api/codesign/${encodeURIComponent(id)}/chat`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat }) }).catch(() => undefined);
-  }
+  if (typeof fetch === 'undefined') return;
+  void fetch(`/api/codesign/${encodeURIComponent(id)}/chat`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat, basedOn: state.revision }) })
+    .then(async (res) => {
+      const body = (await res.json().catch(() => ({}))) as { revision?: unknown; chat?: { lines?: unknown; history?: unknown; revision?: unknown } };
+      if (res.ok) {
+        const revision = typeof body.revision === 'number' ? body.revision : state.revision;
+        chats.set(id, { ...(chats.get(id) ?? EMPTY), revision });
+        return;
+      }
+      if (res.status !== 409 || attempt >= 2 || !Array.isArray(body.chat?.lines) || !Array.isArray(body.chat?.history)) return;
+      const newer = body.chat;
+      const now = chats.get(id) ?? EMPTY;
+      chats.set(id, {
+        ...now,
+        lines: mergeLines(newer.lines as Line[], now.lines),
+        history: mergeLines(newer.history as ChatState['history'], now.history),
+        revision: typeof newer.revision === 'number' ? newer.revision : now.revision,
+      });
+      for (const tell of listeners.get(id) ?? []) tell();
+      write(id, attempt + 1);
+    })
+    .catch(() => undefined);
 }
 
 /** Sends the words now when a message is sent or a turn ends; while a reply streams, at most every SAVE_GAP_MS. */

@@ -41,12 +41,17 @@ export async function GET(_req: Request, { params }: Params) {
   return Response.json({ chat: chat ?? { lines: [], history: [] } });
 }
 
-/** Saves the conversation of one design, replacing the last saved one. */
+/** Saves the conversation of one design. `basedOn` is the revision the page last had: an older one is refused with the newer chat (409). */
 export async function PUT(req: Request, { params }: Params) {
   const { id } = await params;
   const read = await readJsonBody(req, BODY_LIMITS.content);
   if (!read.ok) return read.response;
-  const chat = validChat(isObj(read.value) ? read.value.chat : undefined);
+  const body = isObj(read.value) ? read.value : {};
+  const chat = validChat(body.chat);
   if (!chat) return Response.json({ error: 'The conversation is not in a form this design can keep.' }, { status: 400 });
-  return (await writeChat(id, chat)) ? Response.json({ ok: true }) : notFound();
+  const basedOn = typeof body.basedOn === 'number' && Number.isInteger(body.basedOn) && body.basedOn >= 0 ? body.basedOn : 0;
+  const result = await writeChat(id, chat, basedOn);
+  if (!result) return notFound();
+  if (!result.ok) return Response.json({ error: 'A newer conversation is saved.', chat: result.current }, { status: 409 });
+  return Response.json({ ok: true, revision: result.revision });
 }

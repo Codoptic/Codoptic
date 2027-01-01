@@ -350,12 +350,23 @@ describe('the conversation kept with a design', () => {
   it('is saved in the design, is not copied by Duplicate, and goes to the trash with the design', async () => {
     const made = await createDesign({ title: 'Chat check' });
     expect(await readChat(made.id)).toBeNull();
-    expect(await writeChat(made.id, { lines: [{ kind: 'user', text: 'Make it blue' }], history: [{ role: 'user', content: 'Make it blue' }] })).toBe(true);
+    expect(await writeChat(made.id, { lines: [{ kind: 'user', text: 'Make it blue' }], history: [{ role: 'user', content: 'Make it blue' }] }, 0)).toEqual({ ok: true, revision: 1 });
     expect((await readChat(made.id))?.lines).toEqual([{ kind: 'user', text: 'Make it blue' }]);
     const copy = await duplicateDesign(made.id);
     expect(await readChat(copy.id)).toBeNull();
     expect(await trashDesign(made.id)).toBe(true);
     expect(await readChat(made.id)).toBeNull();
-    expect(await writeChat(made.id, { lines: [], history: [] })).toBe(false);
+    expect(await writeChat(made.id, { lines: [], history: [] }, 0)).toBeNull();
+  });
+
+  it('refuses a write based on an older revision, with the newer chat, so a second browser cannot replace it', async () => {
+    const made = await createDesign({ title: 'Chat revisions' });
+    expect(await writeChat(made.id, { lines: [{ kind: 'user', text: 'one' }], history: [] }, 0)).toEqual({ ok: true, revision: 1 });
+    // A second browser that never saw revision 1 writes from revision 0: refused, and the saved lines are returned.
+    const stale = await writeChat(made.id, { lines: [{ kind: 'user', text: 'old two' }], history: [] }, 0);
+    expect(stale).toEqual({ ok: false, current: { lines: [{ kind: 'user', text: 'one' }], history: [], revision: 1 } });
+    expect((await readChat(made.id))?.lines).toEqual([{ kind: 'user', text: 'one' }]);
+    // Based on the revision it saw, the write goes through.
+    expect(await writeChat(made.id, { lines: [{ kind: 'user', text: 'one' }, { kind: 'user', text: 'two' }], history: [] }, 1)).toEqual({ ok: true, revision: 2 });
   });
 });
