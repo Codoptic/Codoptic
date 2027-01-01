@@ -92,7 +92,8 @@ Options:
   --on-approval <fail|wait>  fail (default) declines each approval at once and exits 3 if any was declined;
                            wait leaves it parked for you to answer in the browser
   --model <id>             Model id (default: from the environment)
-  --provider <id>          freerouter, nvidia, foundry or local (default: freerouter)
+  --provider <id>          freerouter, nvidia, foundry or local (default: the running server's default provider,
+                           or freerouter when the server does not say; CODOPTIC_PROVIDER in this shell overrides that)
                            local takes the server from LOCAL_LLM_BASE_URL (default: Ollama) and needs --model
   --session <id>           Continue a conversation by reusing its session id (--resume <id> is the same)
   --continue, -c           Continue this folder's most recent conversation

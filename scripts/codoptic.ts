@@ -14,6 +14,8 @@ import { fileURLToPath } from 'node:url';
 import { EXIT, USAGE, parseExecArgs, parseSessionsArgs, runExec, type ExecOptions } from '../lib/code-space/cli/exec';
 import { createInProcessFetch } from '../lib/code-space/cli/inProcessFetch';
 import { formatSessions, lastRunFor, lastSessionFor, listSessions, rememberSession, sessionsFilePath } from '../lib/code-space/cli/lastSession';
+import { askServerDefaultProvider, chooseProvider } from '../lib/code-space/cli/serverProvider';
+import { getDefaultProvider } from '../lib/agent/providers';
 import { parseRewindArgs, runRewind } from '../lib/code-space/cli/rewind';
 import { TERMINAL_COMMANDS, runTerminalCommand } from '../lib/code-space/cli/runTerminal';
 import { grantWorkspaceTrust } from '../lib/code-space/runtime/workspaceTrust';
@@ -216,7 +218,9 @@ async function main(argv: string[]): Promise<number> {
   }
   let creds;
   try {
-    const provider = options.provider ?? process.env.CODOPTIC_PROVIDER ?? 'freerouter';
+    // No --provider and none set in this shell: the running server's own default (freerouter when it does not say).
+    const serverDefault = options.noServer ? getDefaultProvider() : await askServerDefaultProvider(options.baseUrl, authHeaders(), fetch);
+    const provider = chooseProvider(options.provider, process.env.CODOPTIC_PROVIDER, serverDefault);
     creds = resolveEvalCreds(REPO_ROOT, provider);
   } catch (error) {
     console.error(`codoptic: ${error instanceof Error ? error.message : String(error)}`);
