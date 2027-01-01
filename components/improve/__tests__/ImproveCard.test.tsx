@@ -100,7 +100,7 @@ describe('ImproveCard while the model is asked', () => {
     await flush();
     act(() => button('12.5').click());
     expect(field('Pattern around the number').value).toBe('time: ([0-9.]+) s');
-    expect(container?.textContent).toContain('It reads 12.5');
+    expect(container?.textContent).toContain('One run reads 12.5');
   });
 
   it('shows the reason in its own words, without "No number was found"', async () => {

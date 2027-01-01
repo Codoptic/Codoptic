@@ -244,7 +244,7 @@ export function ImproveCard({
         </div>
         {tried?.ok ? (
           <div className="mt-2 space-y-1.5">
-            <p className="text-ink-100">It reads <span className="font-semibold tabular-nums">{tried.value}</span> from this output:</p>
+            <p className="text-ink-100">One run reads <span className="font-semibold tabular-nums">{tried.value}</span> from this output.</p>
             {tried.sample ? <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-ink-900 p-2 font-mono text-[12px] text-ink-300">{tried.sample}</pre> : null}
           </div>
         ) : null}

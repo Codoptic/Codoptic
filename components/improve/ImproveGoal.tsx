@@ -120,8 +120,8 @@ export function ImproveGoal({ sessionId }: { sessionId: string }) {
       {view.asking ? <div className="mt-3"><ToolApprovalCard approvals={[view.asking]} onResolved={() => void refresh()} /></div> : null}
 
       <dl className="mt-3 grid grid-cols-3 gap-2 text-center">
-        <div className="rounded-md bg-ink-950 p-2"><dt className="text-ink-300">At the start</dt><dd className="text-base font-semibold tabular-nums">{numberText(view.startNumber)}</dd></div>
-        <div className="rounded-md bg-ink-950 p-2"><dt className="text-ink-300">Now</dt><dd className="text-base font-semibold tabular-nums">{numberText(view.nowNumber)}</dd></div>
+        <div className="rounded-md bg-ink-950 p-2"><dt className="text-ink-300">At the start</dt><dd className="text-base font-semibold tabular-nums">{numberText(view.startNumber)}</dd>{view.startRuns ? <dd className="text-[12px] text-ink-300">median of {view.startRuns} {view.startRuns === 1 ? 'run' : 'runs'}</dd> : null}</div>
+        <div className="rounded-md bg-ink-950 p-2"><dt className="text-ink-300">Now</dt><dd className="text-base font-semibold tabular-nums">{numberText(view.nowNumber)}</dd>{view.nowRuns ? <dd className="text-[12px] text-ink-300">median of {view.nowRuns} {view.nowRuns === 1 ? 'run' : 'runs'}</dd> : null}</div>
         <div className="rounded-md bg-ink-950 p-2"><dt className="text-ink-300">Gain</dt><dd className="font-semibold">{gainText(view.gainPct)}</dd></div>
       </dl>
       {view.target !== undefined ? <p className="mt-1 text-ink-300">Target {numberText(view.target)} {view.direction === 'lower' ? '(lower is better)' : '(higher is better)'}</p> : null}
@@ -192,7 +192,7 @@ function RoundTable({ rounds }: { rounds: ImproveRoundView[] }) {
             <tr key={round.n} className="border-t border-ink-700 align-top">
               <td className="py-1 pr-2 tabular-nums">{round.n}</td>
               <td className="py-1 pr-2 break-words">{round.idea || 'an idea'}</td>
-              <td className="py-1 pr-2 text-right tabular-nums">{numberText(round.number)}</td>
+              <td className="py-1 pr-2 text-right tabular-nums">{numberText(round.number)}{round.runs ? <span className="block text-[12px] text-ink-300">median of {round.runs}</span> : null}</td>
               <td className="whitespace-nowrap py-1 pr-2 text-right tabular-nums">{round.gainPct === undefined ? '–' : `${round.gainPct} %`}</td>
               <td className={`py-1 ${round.kept ? 'text-accent-cool' : 'text-ink-300'}`}>{round.outcome}{round.reason && !round.kept ? <span className="block text-ink-400" title={round.figures}>{round.reason}</span> : null}</td>
             </tr>

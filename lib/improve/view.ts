@@ -23,8 +23,10 @@ export type ImproveViewState =
 export interface ImproveRoundView {
   n: number;
   idea: string;
-  /** The number read on this round's change, when it was measured. */
+  /** The number read on this round's change, when it was measured: the median of the runs below. */
   number?: number;
+  /** How many runs the round's number is the median of (V2 point 3). */
+  runs?: number;
   /** Gain on this round compared with the best before it, in per cent (positive is better). */
   gainPct?: number;
   kept: boolean;
@@ -47,6 +49,10 @@ export interface ImproveView {
   target?: number;
   startNumber?: number;
   nowNumber?: number;
+  /** How many runs the start number is the median of. */
+  startRuns?: number;
+  /** How many runs the now number is the median of. */
+  nowRuns?: number;
   /** Gain from the start to now, in per cent (positive is better). */
   gainPct?: number;
   roundCount: number;
@@ -187,6 +193,9 @@ export function improveViewOf(state: LoopState | null, goal: { status: string; m
     ...(state?.settings.target !== undefined ? { target: state.settings.target } : {}),
     ...(startNumber !== undefined ? { startNumber } : {}),
     ...(nowNumber !== undefined ? { nowNumber } : {}),
+    // Each number says how many runs it is the median of, so the start, now and a round are not compared as if they were alike (V2 point 3).
+    ...(state?.start?.runs.length ? { startRuns: state.start.runs.length } : {}),
+    ...(state?.best?.runs.length ? { nowRuns: state.best.runs.length } : {}),
     ...(startNumber !== undefined && nowNumber !== undefined && pct(startNumber, nowNumber, direction) !== undefined ? { gainPct: pct(startNumber, nowNumber, direction) } : {}),
     roundCount: rounds.length,
     keptCount: keptRounds.length,
@@ -195,6 +204,7 @@ export function improveViewOf(state: LoopState | null, goal: { status: string; m
       // The Idea column is what was tried. A failure's words go under Result instead.
       idea: ERROR_WORDS.test(round.idea) ? 'No idea named' : round.idea,
       ...(round.trialMedian !== undefined ? { number: round.trialMedian } : {}),
+      ...(round.trialRuns?.length ? { runs: round.trialRuns.length } : {}),
       ...(round.bestMedian !== undefined && round.trialMedian !== undefined && pct(round.bestMedian, round.trialMedian, direction) !== undefined ? { gainPct: pct(round.bestMedian, round.trialMedian, direction) } : {}),
       kept: round.status === 'kept',
       outcome: outcomeOf(round),

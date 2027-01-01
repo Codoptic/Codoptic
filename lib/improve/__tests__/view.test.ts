@@ -30,6 +30,14 @@ describe('improve view', () => {
     expect(view.bestBranch).toBe('improve/round-2');
   });
 
+  it('says how many runs each number is the median of (V2 point 3)', () => {
+    const measured: RoundRecord = { ...kept, trialRuns: [96, 97, 95, 96, 98, 99], trialMedian: 96.5 };
+    const view = improveViewOf(base({ rounds: [measured] }), goal);
+    expect(view.startRuns).toBe(3);
+    expect(view.nowRuns).toBe(3);
+    expect(view.rounds[0]?.runs).toBe(6);
+  });
+
   it('gives a gain in the right direction for higher-is-better', () => {
     const state = base({ settings: { ...settings, direction: 'higher' }, start: { commit: 'a', runs: [100], median: 100 }, best: { commit: 'b', branch: 'x', runs: [110], median: 110 } });
     expect(improveViewOf(state, goal).gainPct).toBe(10);
