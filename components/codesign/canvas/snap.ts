@@ -116,7 +116,7 @@ export function snapSpacing(moving: Rect, others: Rect[], threshold: number): { 
 }
 
 /** Edge, centre and equal-spacing snapping together, for one moving box. Spacing only fills an axis that did not snap. */
-export function snapAll(moving: Rect, others: Rect[], threshold: number): Snapped {
+export function snapAll(moving: Rect, others: Rect[], threshold: number): Snapped & { gaps: Gap[] } {
   const edges = snapMove(moving, others, threshold);
   const spacing = snapSpacing({ ...moving, x: moving.x + edges.dx, y: moving.y + edges.dy }, others, threshold);
   const dx = edges.dx !== 0 ? edges.dx : spacing.dx;
