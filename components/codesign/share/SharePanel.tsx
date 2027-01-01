@@ -17,9 +17,18 @@ interface LinkRow {
   lastViewAt: number | null;
   views: number;
 }
+interface ShareComment {
+  id: string;
+  board?: string;
+  text: string;
+  name: string;
+  at: number;
+}
 interface ShareState {
   design: { id: string; title: string; revision: number; boards: Array<{ id: string; name: string; kind: string }> };
   links: LinkRow[];
+  /** Visitors' comments by link id, newest last. Shown as words from outside the app. */
+  comments: Record<string, ShareComment[]>;
   remote: { on: boolean; address: string | null };
 }
 
@@ -94,6 +103,15 @@ export function SharePanel({ designId, boardId, onClose }: { designId: string; b
     setBusy(true);
     setError('');
     const result = await call(designId, { action: 'update', linkId });
+    setBusy(false);
+    if (!result.ok) return setError(result.error);
+    void load();
+  }
+
+  async function removeComment(linkId: string, commentId: string) {
+    setBusy(true);
+    setError('');
+    const result = await call(designId, { action: 'deleteComment', linkId, commentId });
     setBusy(false);
     if (!result.ok) return setError(result.error);
     void load();
@@ -207,6 +225,23 @@ export function SharePanel({ designId, boardId, onClose }: { designId: string; b
                       ) : (
                         <button type="button" onClick={() => setStopping(link.id)} className="min-h-11 rounded-lg px-3 text-ink-200 hover:bg-ink-800" title="The link stops working at once">Stop sharing</button>
                       )}
+                    </div>
+                  )}
+                  {(state.comments?.[link.id] ?? []).length > 0 && (
+                    <div className="grid gap-2 pt-2">
+                      <p className="text-ink-300">Comments from the link ({state.comments[link.id]!.length})</p>
+                      <ul className="grid gap-2">
+                        {state.comments[link.id]!.map((comment) => {
+                          const where = comment.board ? state.design.boards.find((b) => b.id === comment.board)?.name ?? 'a board' : 'the design';
+                          return (
+                            <li key={comment.id} className="grid gap-1 rounded-lg bg-ink-800/40 p-2">
+                              <p className="text-xs text-ink-400">From the link · {comment.name || 'Someone'} · on {where} · {date(comment.at)}</p>
+                              <p className="whitespace-pre-wrap break-words">{comment.text}</p>
+                              <button type="button" onClick={() => void removeComment(link.id, comment.id)} disabled={busy} className="min-h-11 justify-self-start rounded-lg px-3 text-ink-200 hover:bg-ink-800">Delete comment</button>
+                            </li>
+                          );
+                        })}
+                      </ul>
                     </div>
                   )}
                 </li>

@@ -293,7 +293,7 @@ function collectStates(el: DesignElement, design: Design, ctx: Context): void {
  * Builds the shared copy of the chosen boards, in the order chosen. Ids the design does not hold are ignored. Throws
  * ShareTooLarge past 100 MB. The caller reads pictures and fonts; this function decides which ones may travel.
  */
-export function buildSnapshot(design: Design, chosen: string[], readAsset: AssetReader, now = Date.now()): ShareSnapshot {
+export function buildSnapshot(design: Design, chosen: string[], readAsset: AssetReader, now = Date.now(), bundledCss = ''): ShareSnapshot {
   const boards: Board[] = [];
   for (const id of chosen) {
     const board = design.boards.find((candidate) => candidate.id === id);
@@ -347,7 +347,7 @@ export function buildSnapshot(design: Design, chosen: string[], readAsset: Asset
     title: design.title.slice(0, 200),
     revision: design.revision,
     createdAt: now,
-    css: `${tokenCss(design, ctx)}${fontCss(ctx)}`,
+    css: `${tokenCss(design, ctx)}${fontCss(ctx)}${bundledCss}`,
     boards: shared,
     states: [...ctx.states].slice(0, 200).map(([original, id]) => ({ id, start: String(design.states[original] ?? '').slice(0, 200) })),
   };

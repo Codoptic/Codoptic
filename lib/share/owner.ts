@@ -8,6 +8,8 @@ import { readDesign, designsRoot } from '@/lib/codesign/store';
 import type { Design } from '@/lib/codesign/types';
 import { buildSnapshot, SNAPSHOT_MAX_BYTES, type AssetBytes, type ShareSnapshot } from './snapshot';
 import { cleanPicture, toAssetBytes } from './clean';
+import { bundledFacesFor, faceCss } from '@/lib/codesign/fonts';
+import { readBundledFace } from '@/lib/codesign/fonts-read';
 import { createLink, endLink, listLinks, updateLink, type ExpiryChoice, type LinkView } from './store';
 
 const SAFE_FILE = /^[A-Za-z0-9._-]{1,200}$/;
@@ -53,7 +55,13 @@ export async function snapshotOf(designId: string, chosen: string[]): Promise<Sh
   if (known.length === 0) return { ok: false, status: 400, message: 'Choose at least one board to share.' };
   const assets = await cleanedAssets(designId, design, design.boards.filter((board) => known.includes(board.id)));
   try {
-    return { ok: true, snapshot: buildSnapshot(design, known, (id) => assets.get(id) ?? null), chosen: known };
+    // The bundled faces the chosen boards use (not the whole design's), as data addresses, so Play and the copy look the same.
+    const chosenBoards = design.boards.filter((board) => known.includes(board.id));
+    const faces = await Promise.all(bundledFacesFor({ ...design, boards: chosenBoards }).map(async (face) => {
+      const bytes = await readBundledFace(face);
+      return bytes ? faceCss(face, `data:font/woff2;base64,${bytes.toString('base64')}`) : '';
+    }));
+    return { ok: true, snapshot: buildSnapshot(design, known, (id) => assets.get(id) ?? null, Date.now(), faces.join(' ')), chosen: known };
   } catch (error) {
     if (error instanceof Error && error.name === 'ShareTooLarge') return { ok: false, status: 413, message: error.message };
     throw error;

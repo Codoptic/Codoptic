@@ -270,6 +270,25 @@ export function hasCommentRef(id: string, ref: string): boolean {
   return cacheOf(id).refs.has(ref);
 }
 
+/** Deletes one visitor's comment, by the owner. Returns false when there is no such comment on this link. */
+export function deleteComment(id: string, commentId: string): boolean {
+  if (!LINK_ID.test(id) || !/^[0-9a-f]{16}$/.test(commentId)) return false;
+  const all = readComments(id);
+  const kept = all.filter((c) => c.id !== commentId);
+  if (kept.length === all.length) return false;
+  writePrivate(commentsFile(id), kept.map((c) => JSON.stringify(c)).join('\n') + (kept.length ? '\n' : ''));
+  commentCache.delete(id);
+  return true;
+}
+
+/** The comments of a link for the owner: no reference (the dedupe key is the visitor page's business). */
+export function ownerComments(id: string): Array<Omit<Comment, 'ref'>> {
+  return readComments(id).map(({ ref: _ref, ...rest }) => {
+    void _ref;
+    return rest;
+  });
+}
+
 /** Adds one comment. At the cap, the oldest goes (the file is rewritten only then). */
 export function appendComment(id: string, comment: Comment): void {
   if (!LINK_ID.test(id)) throw new Error('That link id is not valid.');

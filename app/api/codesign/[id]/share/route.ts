@@ -4,7 +4,7 @@ import { readDesign } from '@/lib/codesign/store';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { remoteStatus } from '@/lib/remote/service';
 import { refreshLink, shareDesign, stopLink } from '@/lib/share/owner';
-import { listLinks, revealKey } from '@/lib/share/store';
+import { deleteComment, listLinks, ownerComments, revealKey } from '@/lib/share/store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -17,6 +17,7 @@ const ShareBody = z.discriminatedUnion('action', [
   z.object({ action: z.literal('update'), linkId: z.string().min(1).max(64) }).strict(),
   z.object({ action: z.literal('stop'), linkId: z.string().min(1).max(64) }).strict(),
   z.object({ action: z.literal('reveal'), linkId: z.string().min(1).max(64) }).strict(),
+  z.object({ action: z.literal('deleteComment'), linkId: z.string().min(1).max(64), commentId: z.string().min(1).max(64) }).strict(),
 ]);
 
 /** What the panel needs: the links of this design, its boards and revision, and whether remote access is on. */
@@ -28,6 +29,7 @@ export async function GET(_req: Request, { params }: Params) {
   return Response.json({
     design: { id, title: design.title, revision: design.revision, boards: design.boards.map((board) => ({ id: board.id, name: board.name, kind: board.kind })) },
     links: listLinks(id),
+    comments: Object.fromEntries(listLinks(id).map((link) => [link.id, ownerComments(link.id)])),
     remote: { on: remote.enabled && remote.running, address: remote.address },
   });
 }
@@ -49,6 +51,10 @@ export async function POST(req: Request, { params }: Params) {
   if (body.action === 'update') {
     const done = await refreshLink(id, body.linkId);
     return done.ok ? Response.json({ link: done.link }) : Response.json({ error: done.message }, { status: done.status });
+  }
+  if (body.action === 'deleteComment') {
+    const gone = listLinks(id).some((link) => link.id === body.linkId) && deleteComment(body.linkId, body.commentId);
+    return gone ? Response.json({ ok: true }) : Response.json({ error: 'That comment is not here.' }, { status: 404 });
   }
   if (body.action === 'reveal') {
     // Under the approval cookie (POST). The key is not in a list answer or a log; this is the only place it leaves the store.
