@@ -1,4 +1,4 @@
-import { OUTAGE_WAITS_MIN } from '../outageWaits';
+import { LONG_OUTAGE_MIN, LONG_OUTAGE_WAIT_MIN, OUTAGE_WAITS_MIN } from '../outageWaits';
 import type { ProviderSession } from '@/lib/agent/providers';
 import { abortableSleep, shortFailure, type CodeAgentLoop, type CodeAgentLoopOptions, type CodeAgentLoopResult } from '../codeAgentLoop';
 import type { AgentEventType } from '../events';
@@ -50,8 +50,6 @@ async function clearWait(sessionId: string, runId: string): Promise<void> {
 }
 
 /** Minutes of one outage after which the person is told once. The run never gives up on its own: it then tries once an hour. */
-const LONG_OUTAGE_MIN = 360;
-const LONG_OUTAGE_WAIT_MIN = 60;
 /**
  * The longest of those waits when no key has the model just now (a 404). Being refused costs nothing and such a model comes and goes
  * within minutes, so half an hour between tries loses work: one run lost 93 of its 105 minutes that way (31 Dec 2026). It is as long

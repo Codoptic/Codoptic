@@ -15,6 +15,17 @@ import { sleptBetween } from '../code-space/runtime/macSleep';
 /** A measure that the Mac slept through is thrown away and measured again, up to this many tries. Not counted against the change. */
 const SLEEP_ATTEMPTS = 3;
 
+/**
+ * The agent could not start for a reason only the person can fix (no key, model not found, no credit). The loop stops at once as
+ * "needs you"; it is not an outage, so nothing waits. Starting again goes on from the same place.
+ */
+export class PersonNeeded extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PersonNeeded';
+  }
+}
+
 export interface AgentContext {
   round: number;
   /** Ideas already tried and why they failed. The agent must not try them again. */
@@ -198,9 +209,13 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
     } catch (error) {
       await ports.removeFolder(name);
       await save({ running: null, usedMs: state.usedMs + workedMs() });
+      const message = (error as Error).message ?? '';
+      const clipped = message.replace(/\s+/g, ' ').trim().slice(0, 160);
+      if (error instanceof PersonNeeded && !signal.aborted) return finish('needs_you', `${error.message} Nothing was kept. Start the goal again to go on.`);
       // A run the person stopped may report an error as it ends: that is a stop, not an outage, so it does not start again.
       if (signal.aborted) return finish('stopped', `Stopped during round ${round}. Nothing was kept.`);
-      return finish('paused', `The agent stopped before round ${round} was measured: ${(error as Error).message}. Nothing was kept.`);
+      // Said the way a goal says an outage (the same words), so the wait reads the same on both pages.
+      return finish('paused', `The model provider cannot answer (${clipped}). Nothing was kept.`);
     }
     await save({ running: { round, dir: name, idea, startedAt: roundStart } });
     if (signal.aborted) return finish('stopped', `Stopped during round ${round}. Its unfinished change is not kept.`);
@@ -212,6 +227,19 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
       const files = violations.map((v) => v.rel);
       await ports.removeFolder(name);
       await endRound('refused', `The change edited the measure (${files.join(', ')}). It was not measured.`, idea, { files });
+      continue;
+    }
+    // A run that changed no file: nothing was measured, since the number cannot have moved. The stop rule still applies to it.
+    if (changed.length === 0) {
+      // The frozen copies are still checked: a run that wrote into them is a tampering, whatever it changed in the try.
+      const tampered = await guard(folder);
+      if (tampered.length) {
+        await ports.removeFolder(name);
+        const detail = tampered.map((t) => `${t.rel} (${t.reason})`).join('; ');
+        return finish('tampered', `A measure file changed during round ${round}: ${detail}. The loop stopped. Nothing after the last good check is kept.`);
+      }
+      await ports.removeFolder(name);
+      await endRound('no_change', 'No change was made. Not measured: the number cannot have moved.', idea);
       continue;
     }
     // The frozen measure files are written into the try, so the measure runs on the frozen bytes only.

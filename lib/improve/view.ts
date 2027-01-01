@@ -10,6 +10,7 @@ export type ImproveViewState =
   | 'first_measure'
   | 'running'
   | 'waiting'
+  | 'needs_you'
   | 'stopped'
   | 'met'
   | 'no_gain'
@@ -62,6 +63,7 @@ const LABELS: Record<ImproveViewState, string> = {
   first_measure: 'Measuring the number at the start',
   running: 'Working on a change',
   waiting: 'Waiting for the model',
+  needs_you: 'Needs you',
   stopped: 'Stopped',
   met: 'Target met',
   no_gain: 'No more gains',
@@ -88,6 +90,8 @@ function outcomeOf(round: RoundRecord): string {
       return 'Not kept: the checks failed';
     case 'measure_failed':
       return 'Not kept: the measure failed';
+    case 'no_change':
+      return 'No change was made';
     case 'lost':
       return 'Lost when the server stopped';
   }
@@ -103,6 +107,8 @@ export function viewStateOf(state: LoopState | null, goalStatus: string): Improv
       return state.start ? 'running' : 'first_measure';
     case 'paused':
       return 'waiting';
+    case 'needs_you':
+      return 'needs_you';
     case 'stopped':
       return 'stopped';
     case 'met':

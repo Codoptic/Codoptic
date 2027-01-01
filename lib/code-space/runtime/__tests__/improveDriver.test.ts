@@ -175,7 +175,7 @@ describe('Stop, a note, an outage and restarts through the driver (V2 piece 1, p
   }, 120_000);
 
   it('the start route takes the measure in its body, starts the loop, and refuses a bad body', async () => {
-    // No model: the agent stops at once, so the loop pauses on the outage and nothing leaves this machine.
+    // No model and no key: the run cannot start, and nothing leaves this machine.
     setLiveTurnForTests(async function* () {
       throw new Error('no model in this test');
     });
@@ -187,8 +187,9 @@ describe('Stop, a note, an outage and restarts through the driver (V2 piece 1, p
     expect(started.status).toBe(202);
     const json = (await started.json()) as { goal: { condition: string } };
     expect(json.goal.condition).toContain('node scripts/bench.mjs');
-    // No model answers, so no round can change the program: the loop ends on its own limit, and the goal says so.
-    await waitFor(async () => (await loadGoal('route-ok'))?.status === 'stalled', 'the route goal to end', async () => ({ goal: (await loadGoal('route-ok'))?.status, loop: (await loadState(improveId((await loadGoal('route-ok'))!)))?.status }));
+    // No key is set, so the run cannot start for a reason only the person can fix: the loop stops at once as needs you (V2_H point A).
+    await waitFor(async () => (await loadGoal('route-ok'))?.status === 'waiting', 'the route goal to need you', async () => ({ goal: (await loadGoal('route-ok'))?.status, loop: (await loadState(improveId((await loadGoal('route-ok'))!)))?.status }));
+    expect((await loadState(improveId((await loadGoal('route-ok'))!)))?.status).toBe('needs_you');
   }, 120_000);
 });
 

@@ -18,6 +18,8 @@ export type LoopStatus =
   | 'ready'
   | 'running'
   | 'paused'
+  /** The run could not start for a reason only the person can fix (no key, model not found, no credit). Starting again goes on. */
+  | 'needs_you'
   | 'stopped'
   | 'met'
   | 'stuck'
@@ -28,7 +30,8 @@ export type LoopStatus =
 
 export const TERMINAL: LoopStatus[] = ['stopped', 'met', 'stuck', 'out_of_rounds', 'out_of_time', 'tampered', 'failed'];
 
-export type RoundStatus = 'kept' | 'discarded' | 'refused' | 'checks_failed' | 'measure_failed' | 'lost';
+/** `no_change`: the run ended and changed no file, so nothing was measured (the number cannot have moved). */
+export type RoundStatus = 'kept' | 'discarded' | 'refused' | 'checks_failed' | 'measure_failed' | 'no_change' | 'lost';
 
 export interface RoundRecord {
   n: number;

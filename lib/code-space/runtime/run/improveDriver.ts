@@ -15,13 +15,14 @@ import type { ProviderSession } from '@/lib/agent/providers';
 import { sessionChecker } from '@/lib/improve/checker';
 import { freezeMeasure, proposeMeasureSpecs, type FrozenManifest } from '@/lib/improve/frozen';
 import { gitFolderPorts, startPoint } from '@/lib/improve/gitPorts';
-import { runImprove, type AgentContext, type LoopPorts } from '@/lib/improve/loop';
+import { PersonNeeded, runImprove, type AgentContext, type LoopPorts } from '@/lib/improve/loop';
 import { runMeasure, stopGroup, type MeasureRun } from '@/lib/improve/measure';
 import { ownedElsewhere, loadState, recoverAfterRestart, saveState, stateRoot, TERMINAL, type LoopSettings, type LoopState, type LoopStatus, type RoundRecord } from '@/lib/improve/state';
 import { wrapSandboxedCommand } from '../sandboxRuntime';
 import { processAlive } from '../fileLock';
 import { loadGoal, updateGoal, type GoalRecord, type GoalStatus } from '../goalStore';
-import { OUTAGE_WAITS_MIN } from '../outageWaits';
+import { isPermanentQuota } from '../goalJudge';
+import { LONG_OUTAGE_MIN, LONG_OUTAGE_WAIT_MIN, OUTAGE_WAITS_MIN } from '../outageWaits';
 import { commandBaseEnv } from '../terminalRunner';
 import { abortableSleep } from '../codeAgentLoop';
 
@@ -113,6 +114,7 @@ export function goalStatusFor(status: LoopStatus): GoalStatus {
     case 'running':
       return 'active';
     case 'paused':
+    case 'needs_you':
       return 'waiting';
     case 'stopped':
       return 'stopped';
@@ -126,6 +128,17 @@ export function goalStatusFor(status: LoopStatus): GoalStatus {
     default:
       return 'failed';
   }
+}
+
+/**
+ * A run failure that only the person can fix, in words for them: no key, a model the provider does not have, or no credit. Null for
+ * anything else, which is an outage that waiting can clear (or a fault the loop reports as it is).
+ */
+export function personNeededReason(message: string): string | null {
+  if (/\(no API key found\)|no api key|api key (is )?(missing|not set)/i.test(message)) return 'There is no API key for the model, so the agent cannot run. Add a key in Settings.';
+  if (/model[^.]*(not found|not entitled|does not exist)|model_not_entitled/i.test(message)) return 'The model was not found at its provider. Choose another model in the goal.';
+  if (isPermanentQuota({ message })) return 'The provider account has no credit left or is over its limit. Add credit or raise the limit.';
+  return null;
 }
 
 /** The loop's settings from the goal's measure. Unset values take the defaults the loop is tested with. */
@@ -264,17 +277,31 @@ export async function superviseImprove(input: ImproveDriveInput): Promise<LoopSt
   const unit = input.waitUnitMs ?? 60_000;
   try {
     let rounds = (await loadState(id).catch(() => null))?.rounds.length ?? 0;
+    // Minutes of waiting in this outage. A round finished since then starts a new outage, with short waits again.
+    let waited = 0;
     for (let failures = 0; ; failures += 1) {
       const state = await runLoopOnce(input, id, controller);
       if (state.status !== 'paused' || controller.signal.aborted) return state;
       // A round was finished since the last outage: this is a new outage, so the waits start short again.
-      if (state.rounds.length > rounds) failures = 0;
+      if (state.rounds.length > rounds) {
+        failures = 0;
+        waited = 0;
+      }
       rounds = state.rounds.length;
-      const minutes = OUTAGE_WAITS_MIN[Math.min(failures, OUTAGE_WAITS_MIN.length - 1)]!;
+      // The same waits and words as a goal after an outage (goalDriver): short waits, then one long wait per hour after six hours.
+      const longWait = waited >= LONG_OUTAGE_MIN;
+      const minutes = longWait ? LONG_OUTAGE_WAIT_MIN : OUTAGE_WAITS_MIN[Math.min(failures, OUTAGE_WAITS_MIN.length - 1)]!;
+      const cause = /^The model provider cannot answer \((.*)\)\. Nothing was kept\.$/.exec(state.note)?.[1];
+      waited += minutes;
+      const note = !cause
+        ? `${state.note} Trying again in ${minutes} min.`
+        : longWait
+          ? `The model provider has not answered for ${Math.round((waited - minutes) / 60)} hours (${cause}). The work goes on by itself when it can. Nothing was kept.`
+          : `The model provider cannot answer (${cause}). Trying again in ${minutes} min.`;
       const retryAt = Date.now() + minutes * unit;
       await updateGoal(goal.sessionId, (record) => {
         record.status = 'waiting';
-        record.note = `${state.note} Trying again in ${minutes} min.`;
+        record.note = note;
         record.improveRetryAt = retryAt;
       }).catch(() => undefined);
       input.onWait?.(minutes);
@@ -318,6 +345,24 @@ async function runLoopOnce(input: ImproveDriveInput, id: string, controller: Abo
   };
 
   try {
+    // The project folder is gone: only the person can put it back, so the goal stops as "needs you" rather than fail.
+    if (!(await fs.stat(settings.projectRoot).then(() => true, () => false))) {
+      const note = 'The project folder is not there any more, so nothing can run. Put the folder back, then start the goal again.';
+      const existing = await loadState(id).catch(() => null);
+      if (existing && !TERMINAL.includes(existing.status)) {
+        await saveState({ ...existing, status: 'needs_you', note, owner: null, updatedAt: now() }, now());
+        await updateGoal(goal.sessionId, (record) => {
+          record.status = 'waiting';
+          record.note = note;
+        }).catch(() => undefined);
+        return { ...existing, status: 'needs_you', note, owner: null };
+      }
+      await updateGoal(goal.sessionId, (record) => {
+        record.status = 'waiting';
+        record.note = note;
+      }).catch(() => undefined);
+      return { version: 1, settings, status: 'needs_you', note, start: null, best: null, frozen: null, rounds: [], ruledOut: [], running: null, usedMs: 0, owner: null, createdAt: now(), updatedAt: now() };
+    }
     // The run starts from the last commit. Unsaved changes are not in it, and the goal says how many files they are.
     const start = startPoint(settings.projectRoot);
     if (start.uncommitted > 0) {
@@ -376,7 +421,10 @@ async function runLoopOnce(input: ImproveDriveInput, id: string, controller: Abo
             messages[messages.length - 1] += delta;
           },
         });
-        if (failure) throw new Error(failure);
+        if (failure) {
+          const reason = personNeededReason(failure);
+          throw reason ? new PersonNeeded(reason) : new Error(failure);
+        }
         // The turn ended without an outage: the notes it was given are delivered. A note written meanwhile stays.
         if (notes.length) {
           await updateGoal(goal.sessionId, (record) => {
