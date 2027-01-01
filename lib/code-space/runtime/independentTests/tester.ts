@@ -222,7 +222,7 @@ async function unsureOf(input: Ask, about: { request: string; interfaces: string
   return answers.find((answer) => answer && !answer.known && answer.written && squeeze(about.probe).includes(squeeze(answer.written)))?.written ?? null;
 }
 
-/** Whether a rewritten probe passed on a real id. `made.id`, where the field is called something else, is undefined, and a model wrote that 7 times in 10. */
+/** Whether a rewritten probe passed on a real id. `made.id`, where the field is called something else, is undefined, and a model wrote that 6 times in 10. */
 export function passedAnId(shown: string): boolean {
   try {
     const passed = (JSON.parse(shown) as { passed?: unknown } | null)?.passed;
@@ -585,7 +585,7 @@ async function readResult(asked: Ask, input: Shown): Promise<Reading | null> {
     const why = text(row.why);
     if (verdict !== 'wrong') return { verdict, evidence: '', why };
     // Live: "wrong", and then "the output shows 0, which is correct. Wait, let me re-read".
-    // Asked whether it "stands", a model said no of the output, not of its complaint: 17 of 27 true ones were dropped (2 January 2027).
+    // Asked whether it "stands", a model said no of the output, not of its complaint: 17 of 25 complaints about broken code were dropped (2 January 2027).
     if (row.taken_back === true) return { verdict: 'cannot_tell', evidence: '', why };
     const evidence = proven(input.shown, text(row.wrong_part, 400), text(row.missing_part, 400));
     // Live: "wrong: 3.5; it should be 3.5". What it calls wrong is what it worked out as correct.
