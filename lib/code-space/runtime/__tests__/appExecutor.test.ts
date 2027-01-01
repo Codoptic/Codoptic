@@ -141,7 +141,8 @@ describe('a server that is not on the Plugins page, in a run that reviews each c
     const base = ctxWith({ autonomy: 'suggest_only', mcp });
     expect((await new ToolExecutor().execute(call('mcp__docs__search'), base)).content).toBe('waiting for you');
     for (const other of [{ permissionMode: 'plan' as const }, { permissionMode: 'ask' as const }, { isSubagent: true }]) {
-      expect((await new ToolExecutor().execute(call('mcp__docs__search'), { ...base, ...other })).refused).toBe('mode');
+      const refused = await new ToolExecutor().execute(call('mcp__docs__search'), { ...base, ...other });
+      expect(refused, JSON.stringify(other)).toMatchObject({ isError: true, content: expect.stringMatching(/blocked|read-only|not available|only read/i) });
     }
     expect(park).toHaveBeenCalledTimes(1);
     expect(invoke).not.toHaveBeenCalled();
