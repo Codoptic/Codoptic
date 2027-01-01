@@ -108,7 +108,7 @@ export function LibraryPicker({ library, disabled, onPick }: { library: LibraryV
     <ul ref={listRef} aria-label="Library entries" className="grid max-h-72 min-w-0 grid-cols-[minmax(0,1fr)] gap-1 overflow-y-auto">
       {search.shown.map((item) => (
         <li key={item.id} className="min-w-0">
-          <button type="button" disabled={disabled} onClick={() => onPick(item)} className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-lg border border-ink-700 p-1.5 text-left text-sm text-ink-100 hover:border-ink-500 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+          <button type="button" aria-disabled={disabled || undefined} onClick={() => { if (!disabled) onPick(item); }} className={`flex min-h-11 w-full min-w-0 items-center gap-2 rounded-lg border border-ink-700 p-1.5 text-left text-sm text-ink-100 hover:border-ink-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent${disabled ? ' opacity-40' : ''}`}>
             <Thumb item={item} />
             <span className="min-w-0 flex-1 truncate">{item.name}</span>
             <span className="shrink-0 text-xs text-ink-400">{KIND_NAMES[item.kind]}</span>

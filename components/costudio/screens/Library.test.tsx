@@ -90,3 +90,18 @@ it('moves focus from the search box into the list with the down arrow', async ()
   expect(document.activeElement?.closest('[aria-label="Library entries"]')).not.toBeNull();
   root.unmount();
 });
+
+/** While a pick is being saved the row stays focusable: a disabled button drops keyboard focus to the top of the page. */
+it('keeps the row focusable while a pick is saving, and ignores a second pick', async () => {
+  const onPick = vi.fn();
+  const root = createRoot(box);
+  await act(async () => root.render(<LibraryPicker library={view([item(1, 'Harbour 001')])} disabled={false} onPick={onPick} />));
+  const row = box.querySelector('[aria-label="Library entries"] button') as HTMLButtonElement;
+  row.focus();
+  await act(async () => root.render(<LibraryPicker library={view([item(1, 'Harbour 001')])} disabled={true} onPick={onPick} />));
+  expect(row.hasAttribute('disabled')).toBe(false);
+  expect(row.getAttribute('aria-disabled')).toBe('true');
+  await act(async () => row.click());
+  expect(onPick).not.toHaveBeenCalled();
+  root.unmount();
+});
