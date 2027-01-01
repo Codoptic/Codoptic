@@ -115,6 +115,15 @@ describe('versions older than 30 days', () => {
     expect(await exists(path.join(root, 'designs', newId!))).toBe(true);
   });
 
+  it('stay when their age cannot be read: a marker half written, empty, or without a date', async () => {
+    const { job } = await finishedJob('Unknown age');
+    const copies = job.versions.map((v) => v.copyId!);
+    await writeFile(path.join(root, 'designs', copies[0]!, VERSION_MARKER), '{"of":"');
+    await writeFile(path.join(root, 'designs', copies[1]!, VERSION_MARKER), JSON.stringify({ of: job.designId }));
+    await sweepOldVersions();
+    for (const copy of copies) expect(await exists(path.join(root, 'designs', copy))).toBe(true);
+  });
+
   it('are not removed while a job runs', async () => {
     const { job } = await finishedJob('Running check');
     const copy = job.versions[0]!.copyId!;

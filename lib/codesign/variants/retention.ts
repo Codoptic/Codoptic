@@ -38,15 +38,17 @@ export async function sweepOldVersions(now = Date.now()): Promise<number> {
     const raw = await fs.readFile(path.join(dir, VERSION_MARKER), 'utf8').catch(() => null);
     if (raw !== null) {
       // A version copy: its own age decides, and its original's job must not be running.
-      let at = 0;
+      let at = Number.NaN;
       let of = '';
       try {
         const parsed = JSON.parse(raw) as { of?: unknown; at?: unknown };
-        at = typeof parsed.at === 'number' ? parsed.at : 0;
+        if (typeof parsed.at === 'number') at = parsed.at;
         of = typeof parsed.of === 'string' ? parsed.of : '';
       } catch {
-        at = 0;
+        // Unreadable, or being written right now.
       }
+      // An age that is not known is not "old": the copy stays.
+      if (!Number.isFinite(at)) continue;
       if (at > cutoff || isRunning(of)) continue;
       if (await jobRunning(of)) continue;
       if (await deleteVersionCopy(name)) removed += 1;
