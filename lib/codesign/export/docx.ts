@@ -113,6 +113,8 @@ const PICTURE_PX_PER_INCH = 96;
 export interface WordNotes {
   charts: number;
   drawings: number;
+  /** Shapes with a background and no words (a colour block, a dot): Word keeps words and pictures only. */
+  shapes: number;
   missingPictures: number;
   unsupportedPictures: number;
 }
@@ -159,7 +161,7 @@ function styleSizes(pages: Page[]): DocumentModel['headingSizes'] | undefined {
 /** The design's words and pictures as a report, one page per board. Pure: nothing is written here. */
 export function wordPlan(design: Design, boardIds: string[], assets: Record<string, string>): WordPlan {
   const pictures = new Map<string, PictureInfo>();
-  const left: WordNotes = { charts: 0, drawings: 0, missingPictures: 0, unsupportedPictures: 0 };
+  const left: WordNotes = { charts: 0, drawings: 0, shapes: 0, missingPictures: 0, unsupportedPictures: 0 };
   const pages: Page[] = [];
   const boards = boardIds.map((id) => design.boards.find((b) => b.id === id)).filter((b): b is Board => b !== undefined);
   const ctx: WalkContext = { lists: 0, boardWidth: 0, tokens: design.tokens, inherited: {} };
@@ -277,6 +279,15 @@ function collect(el: DesignElement, out: Block[], left: WordNotes, assets: Recor
   const saved = ctx.inherited;
   ctx.inherited = inheritedLook(saved, el, ctx.tokens, ctx.boardWidth);
   try {
+    const fill = bandFill(el, ctx);
+    if (fill) {
+      // The band's words are written inside it, so they do not shade themselves.
+      const sub: Block[] = [];
+      ctx.inherited = { ...ctx.inherited, fill: undefined, button: undefined };
+      visit(el, sub, left, assets, pictures, used, ctx);
+      if (sub.length) out.push({ type: 'columns', cells: [sub], fill });
+      return;
+    }
     visit(el, out, left, assets, pictures, used, ctx);
   } finally {
     ctx.inherited = saved;
@@ -309,6 +320,25 @@ function isButtonLike(el: DesignElement, boardWidth: number, tokens: Design['tok
   if (el.tag === 'button' || (el.tag === 'a' && el.attrs?.href) || /inline/.test(el.style.display ?? '')) return true;
   const px = /^(\d+(?:\.\d+)?)px$/.exec(el.style.width ?? '');
   return px !== null && boardWidth > 0 && Number(px[1]) < boardWidth / 2;
+}
+
+/** Whether a box draws a border (a line, a field, a box): a border with a width and a style, not a rounded corner. */
+function hasRule(el: DesignElement): boolean {
+  return Object.keys(el.style).some((k) => /^border/.test(k) && !/radius/.test(k) && /\b(solid|dashed|dotted|double)\b/.test(el.style[k] ?? ''));
+}
+
+/**
+ * A band: a block with its own background and more than a line of words inside it (a footer bar, a coloured panel). Word shades
+ * the whole block across the text width, with its words' own colours, as the drawn band is (V10 point 4). A button, a short block
+ * and a block of words alone keep the shading they had.
+ */
+function bandFill(el: DesignElement, ctx: WalkContext): string | undefined {
+  if (el.hidden || ctx.skip?.has(el) || HEADING_LEVEL[el.tag] || INLINE.has(el.tag)) return undefined;
+  if (['table', 'ul', 'ol', 'img', 'svg', 'button', 'a', 'li', 'tr', 'td', 'th', 'label', 'blockquote', 'pre', 'code'].includes(el.tag)) return undefined;
+  if (!el.children.some((c) => isElement(c) && !c.hidden && !INLINE.has(c.tag))) return undefined;
+  const fill = resolveColour(el.style['background-color'] ?? el.style.background, ctx.tokens);
+  if (!fill || fill === ctx.rootFill || isButtonLike(el, ctx.boardWidth, ctx.tokens)) return undefined;
+  return fill;
 }
 
 /** The colour, alignment and weight a text block carries, left out where the design sets none. */
@@ -441,17 +471,22 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
     if (text) out.push({ type: 'text', text, ...(runs ? { runs } : {}), ...look, ...textSizeOf(el, ctx) });
     return;
   }
-  // An empty box with a height is a space to write in (a form's field, a notes box): Word keeps that room as blank lines.
-  const height = /^(\d+(?:\.\d+)?)px$/.exec(el.style.height ?? '');
-  if (!el.children.length && height && Number(height[1]) >= 20) {
-    const lines = Math.min(20, Math.max(1, Math.round(Number(height[1]) / 24)));
-    for (let i = 0; i < lines; i++) out.push({ type: 'text', text: '\u00a0' });
+  // An empty box is a shape or room, not text. A box with a border and a height is a space to write in (a form's field, a notes
+  // box): Word keeps that room as blank lines. A box with a colour and no words is a shape, which Word does not draw: it is left out
+  // (and counted in the notes). Any other empty box is room on the drawn page, which Word does not need.
+  if (!el.children.length) {
+    const height = /^(\d+(?:\.\d+)?)px$/.exec(el.style.height ?? '');
+    if (hasRule(el) && height && Number(height[1]) >= 20) {
+      const lines = Math.min(20, Math.max(1, Math.round(Number(height[1]) / 24)));
+      for (let i = 0; i < lines; i++) out.push({ type: 'text', text: '\u00a0' });
+    } else if (resolveColour(el.style['background-color'] ?? el.style.background, ctx.tokens)) left.shapes += 1;
     return;
   }
   // A container: its own words first, then its children in order. A container with boxes placed by hand reads them by place.
   const own = directTextOf(el);
   if (own) out.push({ type: 'text', text: own, ...lookOf(ctx), ...textSizeOf(el, ctx) });
   const kids = inPlaceOrder(drawnChildren(el));
+  const placed = allPlaced(el);
   for (let i = 0; i < kids.length; i++) {
     const child = kids[i]!;
     if (!isElement(child)) continue;
@@ -461,6 +496,16 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
       out.push(rowTable(rows, { left, assets, pictures, used, ctx }));
       i += rows.length - 1;
       continue;
+    }
+    // Boxes placed by hand side by side on one line (a number and its words) are one row, as the drawn page shows them.
+    if (placed) {
+      const row = placedRowAt(kids, i, el, ctx);
+      if (row) {
+        const cells = walkRowCells(el, row.parts, { left, assets, pictures, used, ctx });
+        out.push({ type: 'columns', cells, shares: row.shares });
+        i += row.parts.length - 1;
+        continue;
+      }
     }
     // Side-by-side rows that follow each other are one grid, with one set of column widths.
     const grid = sideRowsAt(kids, i, ctx);
@@ -482,6 +527,58 @@ function drawnChildren(el: DesignElement): DesignNode[] {
   if (!/(?:^|\s)(?:inline-)?flex$/.test(el.style.display ?? '')) return el.children as DesignNode[];
   const ordered = els.map((c, i) => ({ c, i, o: Number(c.style.order ?? 0) || 0 })).sort((a, b) => a.o - b.o || a.i - b.i).map((x) => x.c);
   return /reverse/.test(el.style['flex-direction'] ?? '') ? ordered.reverse() : ordered;
+}
+
+/** Whether every child of a container is placed by hand (a position from its left and top). */
+function allPlaced(el: DesignElement): boolean {
+  const els = el.children.filter(isElement);
+  return els.length >= 2 && els.every((e) => placedAt(e) !== undefined);
+}
+
+/** A box placed by hand: its left, top and height in CSS pixels (a height of 24 when it sets none). */
+function placedAt(e: DesignElement): { l: number; t: number; h: number } | undefined {
+  const px = (key: 'left' | 'top' | 'height') => {
+    const m = /^(-?\d+(?:\.\d+)?)px$/.exec(e.style[key] ?? '');
+    return m ? Number(m[1]) : undefined;
+  };
+  const l = px('left');
+  const t = px('top');
+  return l !== undefined && t !== undefined ? { l, t, h: px('height') ?? 24 } : undefined;
+}
+
+/**
+ * Two or three placed boxes that overlap one line, and each hold words or a picture, are one row: the column of each runs from its
+ * left edge to the next box's. The first box starts the row; the rest are the boxes that overlap it, from left to right.
+ */
+function placedRowAt(kids: DesignNode[], at: number, container: DesignElement, ctx: WalkContext): { parts: DesignElement[]; shares: number[] } | undefined {
+  const first = kids[at];
+  if (!first || !isElement(first) || first.hidden || !holdsWords(first)) return undefined;
+  const a = placedAt(first);
+  if (!a) return undefined;
+  const group: { el: DesignElement; p: { l: number; t: number; h: number } }[] = [{ el: first, p: a }];
+  for (let j = at + 1; j < kids.length && group.length < 3; j++) {
+    const next = kids[j]!;
+    if (!isElement(next)) continue;
+    const b = placedAt(next);
+    if (!b || next.hidden || !holdsWords(next) || b.t >= a.t + a.h || a.t >= b.t + b.h) break;
+    group.push({ el: next, p: b });
+  }
+  if (group.length < 2 || !group.every((g) => isBlockPart(g.el, 0))) return undefined;
+  const row = [...group].sort((x, y) => x.p.l - y.p.l);
+  const width = /^(\d+(?:\.\d+)?)px$/.exec(container.style.width ?? '');
+  const right = width ? Number(width[1]) : ctx.boardWidth;
+  const shares = row.map((g, k) => {
+    if (k < row.length - 1) return row[k + 1]!.p.l - g.p.l;
+    const own = /^(\d+(?:\.\d+)?)px$/.exec(g.el.style.width ?? '');
+    return own ? Number(own[1]) : right - g.p.l;
+  });
+  if (shares.some((v) => !(v > 0))) return undefined;
+  return { parts: row.map((g) => g.el), shares };
+}
+
+/** A box that holds words or a picture (a shape with no words holds neither). */
+function holdsWords(e: DesignElement): boolean {
+  return e.tag === 'img' || textOf(e).trim() !== '';
 }
 
 /** The visible parts of a row (or of a container), in the order they are drawn. */
@@ -888,6 +985,7 @@ export function wordNotes(left: WordNotes, look?: { applied: boolean; substitute
   if (left.charts) parts.push(`${left.charts} ${left.charts === 1 ? 'chart' : 'charts'}`);
   if (left.drawings) parts.push(`${left.drawings} ${left.drawings === 1 ? 'drawing' : 'drawings'}`);
   if (parts.length) notes.push(`${parts.join(' and ')} ${left.charts + left.drawings === 1 ? 'was' : 'were'} left out, because Word keeps the words and pictures only.`);
+  if (left.shapes) notes.push(`${left.shapes} ${left.shapes === 1 ? 'shape' : 'shapes'} with no words ${left.shapes === 1 ? 'was' : 'were'} left out, because Word draws words and pictures only.`);
   if (left.missingPictures) notes.push(`${left.missingPictures} ${left.missingPictures === 1 ? 'picture is' : 'pictures are'} not in the design, so ${left.missingPictures === 1 ? 'it was' : 'they were'} left out.`);
   if (left.unsupportedPictures) notes.push(`${left.unsupportedPictures} ${left.unsupportedPictures === 1 ? 'picture is' : 'pictures are'} not a PNG or JPEG, so ${left.unsupportedPictures === 1 ? 'it was' : 'they were'} left out.`);
   return notes;

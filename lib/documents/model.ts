@@ -19,9 +19,9 @@ export type Block =
   /**
    * Parts side by side with no lines. `rows`, when given, is the whole grid (each row's cells) and `cells` is its first row: rows
    * that follow each other share one set of column widths. `rule` draws a line under each row; `rowPad` is the space above and
-   * below each row, in CSS pixels; `gap` is the space after each part, in CSS pixels (the design's own gap).
+   * below each row, in CSS pixels; `gap` is the space after each part, in CSS pixels (the design's own gap). `fill` shades the row.
    */
-  | { type: 'columns'; cells: Block[][]; shares?: number[]; rows?: Block[][][]; rule?: string; rowPad?: number; gap?: number }
+  | { type: 'columns'; cells: Block[][]; shares?: number[]; rows?: Block[][][]; rule?: string; rowPad?: number; gap?: number; /** A band: the row's shading across the width, #RRGGBB. */ fill?: string }
   | { type: 'stat'; value: string; label: string };
 
 /** How a line is set across the page. Only set by a writer that has it (a design); the rest are set by the theme. */

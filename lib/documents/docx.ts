@@ -76,7 +76,9 @@ function columnsTable(block: Extract<Block, { type: 'columns' }>, theme: Theme, 
         const paragraphs = cell.flatMap((b, k) => blockParagraphs(b, theme, pictures, cell[k + 1], widths[i]! - gap));
         // A table cell ends in a paragraph, so an empty part still has one.
         const content = paragraphs.length && paragraphs[paragraphs.length - 1] instanceof Paragraph ? paragraphs : [...paragraphs, new Paragraph({ children: [] })];
-        return new TableCell({ width: { size: widths[i]!, type: WidthType.DXA }, margins: { left: 0, right: gap, top: pad, bottom: pad }, ...(block.rule ? { borders: { top: none, bottom: rule, left: none, right: none } } : {}), children: content });
+        // A band's words keep a little room inside its shading.
+        const margins = block.fill ? { left: 200, right: 200, top: 120, bottom: 120 } : { left: 0, right: gap, top: pad, bottom: pad };
+        return new TableCell({ width: { size: widths[i]!, type: WidthType.DXA }, margins, ...(block.fill ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill: block.fill.replace('#', '') } } : {}), ...(block.rule ? { borders: { top: none, bottom: rule, left: none, right: none } } : {}), children: content });
       }),
     })),
   });
