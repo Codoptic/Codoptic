@@ -17,7 +17,8 @@ import { POOL_PREFIXES } from '@/lib/agent/providers/keyPool';
 
 export const MAX_CONFIG_BYTES = 64 * 1024;
 export const DEFAULT_TIMEOUT_MS = 30_000;
-const MAX_TIMEOUT_MS = 120_000;
+/** The longest timeout the file may set: a tool call may run this long (same as MAX_CALL_MS in session.ts). Starting and listing still stop after 120 s. */
+const MAX_TIMEOUT_MS = 10 * 60_000;
 const MIN_TIMEOUT_MS = 100;
 
 /** A plugin's servers come from its own folder, which only an approval of that folder's exact files lets in (plugins.ts). */

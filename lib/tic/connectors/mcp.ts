@@ -27,6 +27,8 @@ import { markMadeFile } from '../store';
 import type { TicFile } from '../types';
 import type { TicTool, ToolAction, ToolContext, ToolOutcome } from '../tool';
 import { findServerToolsTool } from './serverFind';
+import { stepNote } from '../live';
+import { WAIT_NOTE_MS, waitingWords } from '@/lib/code-space/runtime/mcp/waiting';
 
 /** Tools Tic holds from the person's servers in all (Code Space keeps 200 per server; Tic keeps this many in all, and says so). */
 export const MCP_TOOL_LIMIT = 400;
@@ -120,11 +122,11 @@ function leaseSession(spec: McpServerSpec, deps: McpDeps): Held {
 }
 
 /** Closes a session nobody is using any more, and takes it out of the pool if it is still there. */
-function closeHeld(held: Held): void {
+function closeHeld(held: Held): Promise<void> {
   if (held.pool.get(held.key) === held) held.pool.delete(held.key);
   if (held.idle) clearTimeout(held.idle);
   held.idle = undefined;
-  void held.session.close().catch(() => undefined);
+  return held.session.close().catch(() => undefined);
 }
 
 /** A call on a session has ended. Failed sessions close after the last call; a healthy one is kept, idle for POOL_IDLE_MS from now. */
@@ -133,20 +135,29 @@ function finishCall(held: Held, failed: boolean): void {
   if (failed) held.dead = true;
   if (held.dead) {
     if (held.pool.get(held.key) === held) held.pool.delete(held.key);
-    if (held.active === 0) closeHeld(held);
+    if (held.active === 0) void closeHeld(held);
     return;
   }
   if (held.active > 0) return;
   if (held.idle) clearTimeout(held.idle);
   held.idle = setTimeout(() => {
-    if (held.active === 0) closeHeld(held);
+    if (held.active === 0) void closeHeld(held);
   }, POOL_IDLE_MS);
   held.idle.unref?.();
 }
 
-/** Closes every session kept for the shared pool. For shutdown and for tests. */
+/** How long shutdown waits for the servers to stop. Past this, the app goes on; each close keeps trying in the background. */
+const CLOSE_WAIT_MS = 3_000;
+
+/** Closes every session kept for the shared pool, all at once, and waits up to CLOSE_WAIT_MS for them to stop. For shutdown and for tests. */
 export async function closeMcpSessions(): Promise<void> {
-  for (const held of [...sharedPool.values()]) closeHeld(held);
+  const closes = [...sharedPool.values()].map((held) => closeHeld(held));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, CLOSE_WAIT_MS);
+    timer.unref?.();
+  });
+  await Promise.race([Promise.all(closes), limit]).finally(() => clearTimeout(timer));
 }
 
 /** Rejects a step that runs past its limit, and does not wait for it to finish. */
@@ -260,20 +271,32 @@ function failed(why: string): ToolOutcome {
  * Runs one tool. The server is listed again first and the tool must still carry the pin the person accepted, so a server that
  * changed the tool since then is refused rather than called.
  */
-async function runServerTool(spec: McpServerSpec, toolName: string, root: string, input: Record<string, unknown>, context: ToolContext, deps: McpDeps): Promise<ToolOutcome> {
+/** While a call runs past WAIT_NOTE_MS, its running step says which server it waits for and for how long. The name is the config's. */
+async function withWaitNote<T>(ticId: string, step: string, server: string, work: () => Promise<T>): Promise<T> {
+  const started = Date.now();
+  const timer = setInterval(() => stepNote(ticId, step, waitingWords(server, Date.now() - started)), WAIT_NOTE_MS);
+  try {
+    return await work();
+  } finally {
+    clearInterval(timer);
+    stepNote(ticId, step, undefined);
+  }
+}
+
+async function runServerTool(spec: McpServerSpec, toolName: string, root: string, input: Record<string, unknown>, context: ToolContext, deps: McpDeps, stepName: string): Promise<ToolOutcome> {
   const label = `${toolName} on the "${spec.name}" server`;
   try {
     if (!(await approvingRoot(spec, [root], deps))) return failed(`The "${spec.name}" server is no longer approved in Codoptic, so ${label} did not run.`);
     const listMs = deps.listTimeoutMs ?? LIST_TIMEOUT_MS;
     const callMs = deps.callTimeoutMs ?? CALL_TIMEOUT_MS;
-    const outcome = await withSession(spec, deps, async (session): Promise<CallOutcome | null> => {
+    const outcome = await withWaitNote(context.ticId, stepName, spec.name, () => withSession(spec, deps, async (session): Promise<CallOutcome | null> => {
       await within(session.start(), listMs);
       const { tools } = await within(session.listTools(), listMs);
       const pins = (await (deps.pinsOf ?? getMcpToolPins)(root, spec.name, spec.scope, mcpServerFingerprint(spec))) ?? {};
       const current = tools.find((tool) => tool.name === toolName);
       if (!current || !acceptedBy(current, pins)) return null;
       return within(session.callTool(toolName, input, { signal: context.signal }), callMs);
-    });
+    }));
     if (!outcome) return failed(`${label} has changed since you approved it, so it did not run. Approve the change in Codoptic first.`);
     const files = await keepPictures(outcome.images ?? [], context.ticId, deps.folder).catch(() => []);
     return {
@@ -301,7 +324,7 @@ function toTicTool(spec: McpServerSpec, root: string, tool: DiscoveredTool, deps
   return {
     spec: toolSpec,
     describe: (): ToolAction => ({ kind, once: true, target, preview: `Ask the "${spec.name}" server to run ${tool.name}.` }),
-    run: (input, context) => runServerTool(spec, tool.name, root, input, context, deps),
+    run: (input, context) => runServerTool(spec, tool.name, root, input, context, deps, toolName),
   };
 }
 
@@ -360,7 +383,7 @@ async function localTools(deps: McpDeps): Promise<LocalTools> {
         continue;
       }
       waiting += listing.waiting;
-      if (listing.waiting > 0) details.push(`${listing.waiting} tool${plural(listing.waiting, '', 's')} of "${spec.name}" wait for your approval in Codoptic.`);
+      if (listing.waiting > 0) details.push(`${listing.waiting} tool${plural(listing.waiting, '', 's')} of "${spec.name}" ${listing.waiting === 1 ? 'waits' : 'wait'} for your approval in Codoptic.`);
       for (const note of listing.notes) details.push(`"${spec.name}": ${note}`);
       for (const tool of listing.tools) {
         const item = toTicTool(spec, root, tool, deps);

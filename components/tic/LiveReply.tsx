@@ -35,7 +35,10 @@ export function StepList({ steps, label }: { steps: StepView[]; label: string })
           {group.count === 1 ? (
             <div className="flex items-center gap-2">
               <StepIcon status={group.status} />
-              <span className="min-w-0 flex-1 break-words">{groupLabel(group)}</span>
+              <span className="min-w-0 flex-1 break-words">
+                {groupLabel(group)}
+                {group.steps[0]?.note && <span className="block text-[13px] leading-5 text-ink-400">{group.steps[0].note}</span>}
+              </span>
             </div>
           ) : (
             <details>

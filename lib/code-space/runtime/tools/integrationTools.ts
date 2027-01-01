@@ -12,6 +12,7 @@ import { appendJobOutput, completeJob, jobControllers, startBackgroundJob } from
 import { askServerQuestion, takeRecordedAnswer, type QuestionDeps } from '../mcp/serverQuestion';
 import { loadUserHooks, runElicitationHooks, runElicitationResultHooks } from '../userHooks';
 import { approvalTimeoutMs, parkToolCall, waitForApproval } from '../pendingToolApproval';
+import { WAIT_NOTE_MS, waitingWords } from '../mcp/waiting';
 
 /** A tool call still running after this long carries on as a background job on the job board. */
 export const MCP_BACKGROUND_AFTER_MS = 120_000;
@@ -136,9 +137,14 @@ export async function invokeMcp(
   const stopWithRun = () => controller.abort();
   if (ctx.signal?.aborted) controller.abort();
   ctx.signal?.addEventListener('abort', stopWithRun, { once: true });
+  const started = Date.now();
+  let lastReport = started;
   const pending = ctx.mcp.invoke(call.name, call.input, {
     signal: controller.signal,
-    onProgress: (report) => void ctx.emitRuntime('mcp.call.progress', { toolCallId: call.id, tool: call.name, ...report }),
+    onProgress: (report) => {
+      lastReport = Date.now();
+      void ctx.emitRuntime('mcp.call.progress', { toolCallId: call.id, tool: call.name, ...report });
+    },
     // A form question the server asks during this call is put to the person as a waiting question from the server.
     onQuestion: async (request) => {
       const hooks = await loadUserHooks(ctx.root).catch(() => undefined);
@@ -152,7 +158,12 @@ export async function invokeMcp(
       return outcome;
     },
   });
-  const timed = await raceWithin(pending, backgroundAfterMs);
+  // While the server sends no progress, the call's line says which server it waits for and for how long. The name is the config's.
+  const waiting = setInterval(() => {
+    if (Date.now() - lastReport < WAIT_NOTE_MS) return;
+    void ctx.emitRuntime('mcp.call.progress', { toolCallId: call.id, tool: call.name, message: waitingWords(parsed.server, Date.now() - started) });
+  }, WAIT_NOTE_MS);
+  const timed = await raceWithin(pending, backgroundAfterMs).finally(() => clearInterval(waiting));
   if (timed === TIMED_OUT) {
     // Still running: it carries on on the job board, and only a stop of its run cancels it now. The run no longer holds it.
     ctx.signal?.removeEventListener('abort', stopWithRun);
@@ -168,6 +179,11 @@ export async function invokeMcp(
       const pictures = late.images?.length ? `\n[${late.images.length} picture${late.images.length === 1 ? '' : 's'} returned by the tool; they are not kept on the job board]` : '';
       appendJobOutput(job.jobId, framed + pictures);
       completeJob(job.jobId, { exitCode: late.isError ? 1 : 0, stopped: late.code === 'mcp_call_cancelled' });
+      jobControllers.delete(job.jobId);
+    }, () => {
+      // The call failed without an answer: the job must still end, or it would stay running on the board for ever.
+      appendJobOutput(job.jobId, `The MCP tool ${call.name} failed before it answered.`);
+      completeJob(job.jobId, { exitCode: 1 });
       jobControllers.delete(job.jobId);
     });
     return {

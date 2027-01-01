@@ -36,7 +36,7 @@ export function ActivityPanel({ rows, now, live, queued = [], approvals = [], re
     return <EmptyNote>Nothing yet. Tic lists here what it is doing, what it has done for you, and how you allowed it.</EmptyNote>;
   }
   const liveSteps: StepView[] = (live?.steps ?? []).map((step) => ({
-    id: step.id, tool: step.tool, status: !step.done ? 'running' : step.failed ? 'failed' : 'done',
+    id: step.id, tool: step.tool, status: !step.done ? 'running' : step.failed ? 'failed' : 'done', note: step.note,
   }));
   return (
     <div className="space-y-6">

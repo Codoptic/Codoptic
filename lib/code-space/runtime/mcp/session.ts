@@ -63,6 +63,12 @@ export const MAX_CALL_MS = 10 * 60_000;
  */
 export const CALL_WITHOUT_PROGRESS_MS = 5 * 60_000;
 
+/** Starting, listing and reading are quick steps: whatever the file says, they stop after 120 s (audit round six). */
+export const QUICK_STEP_MAX_MS = 120_000;
+export function quickLimitMs(timeoutMs: number): number {
+  return Math.min(timeoutMs, QUICK_STEP_MAX_MS);
+}
+
 /** The window one tool call gets between progress reports (or from its start, without any). */
 export function callWindowOf(spec: { timeoutMs: number; timeoutDefaulted?: boolean }, silentMs: number = CALL_WITHOUT_PROGRESS_MS): number {
   return spec.timeoutDefaulted ? silentMs : spec.timeoutMs;
@@ -144,7 +150,7 @@ export class McpSession {
     // The server says its tool list changed: the manager re-lists it. The notice carries no data, so nothing from it is trusted.
     client.setNotificationHandler('notifications/tools/list_changed', () => this.options.onToolsChanged?.());
     try {
-      await this.guard(client.connect(transport), this.spec.timeoutMs, 'mcp_init_timeout');
+      await this.guard(client.connect(transport), quickLimitMs(this.spec.timeoutMs), 'mcp_init_timeout');
       this.state = 'ready';
     } catch (error) {
       await this.kill();
@@ -159,7 +165,7 @@ export class McpSession {
 
   async listTools(): Promise<{ tools: DiscoveredTool[]; rejected: RejectedTool[] }> {
     const client = this.requireReady();
-    const result = await this.guard(client.listTools(), this.spec.timeoutMs, 'mcp_list_timeout').catch((error) => {
+    const result = await this.guard(client.listTools(), quickLimitMs(this.spec.timeoutMs), 'mcp_list_timeout').catch((error) => {
       throw this.asCallError(error);
     });
     const tools: DiscoveredTool[] = [];
@@ -276,7 +282,7 @@ export class McpSession {
   /** The resources a server offers, capped. Their text is a server's words: callers frame it as data. */
   async listResources(): Promise<Array<{ uri: string; name: string; description: string; mimeType: string }>> {
     const client = this.requireReady();
-    const result = await this.guard(client.listResources(), this.spec.timeoutMs, 'mcp_list_timeout').catch((error) => {
+    const result = await this.guard(client.listResources(), quickLimitMs(this.spec.timeoutMs), 'mcp_list_timeout').catch((error) => {
       throw this.asCallError(error);
     });
     return result.resources.slice(0, MAX_LISTED).map((item) => ({
@@ -290,7 +296,7 @@ export class McpSession {
   /** The text of one resource, capped; binary parts are named, not returned. */
   async readResource(uri: string): Promise<CallOutcome> {
     const client = this.requireReady();
-    const response = await this.guard(client.readResource({ uri }), this.spec.timeoutMs, 'mcp_call_timeout').catch((error) => {
+    const response = await this.guard(client.readResource({ uri }), quickLimitMs(this.spec.timeoutMs), 'mcp_call_timeout').catch((error) => {
       throw this.asCallError(error);
     });
     const text = response.contents
@@ -302,7 +308,7 @@ export class McpSession {
 
   async listPrompts(): Promise<Array<{ name: string; description: string; arguments: string[] }>> {
     const client = this.requireReady();
-    const result = await this.guard(client.listPrompts(), this.spec.timeoutMs, 'mcp_list_timeout').catch((error) => {
+    const result = await this.guard(client.listPrompts(), quickLimitMs(this.spec.timeoutMs), 'mcp_list_timeout').catch((error) => {
       throw this.asCallError(error);
     });
     return result.prompts.slice(0, MAX_LISTED).map((item) => ({
@@ -315,7 +321,7 @@ export class McpSession {
   /** The messages a prompt expands to, as text, capped. The result is a server's words: callers frame it as data. */
   async getPrompt(name: string, args: Record<string, string>): Promise<CallOutcome> {
     const client = this.requireReady();
-    const response = await this.guard(client.getPrompt({ name, arguments: args }), this.spec.timeoutMs, 'mcp_call_timeout').catch((error) => {
+    const response = await this.guard(client.getPrompt({ name, arguments: args }), quickLimitMs(this.spec.timeoutMs), 'mcp_call_timeout').catch((error) => {
       throw this.asCallError(error);
     });
     const text = response.messages

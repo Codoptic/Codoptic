@@ -15,6 +15,8 @@ export interface StepView {
   id?: string;
   tool: string;
   status: StepStatus;
+  /** Words under a running step, such as what a server call waits for. */
+  note?: string;
 }
 
 export interface StepGroup {
