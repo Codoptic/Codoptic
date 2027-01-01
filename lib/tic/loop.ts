@@ -81,6 +81,15 @@ export interface TicDeps {
   briefPreferences?: string[];
   /** Handing a task to another Tic: the chain this run belongs to, and the function that hands on. */
   handoff?: NonNullable<ToolContext['handoff']>;
+  /** A handed-over task or a saved how-to's run: its tool results show their text only, never an app view (textOnlyOutcome). */
+  textOnlyCards?: boolean;
+}
+
+/** The outcome as the chat shows it: an app view is dropped when the run is text only. Pure. */
+export function textOnlyOutcome(outcome: ToolOutcome, textOnly: boolean): ToolOutcome {
+  if (!textOnly || !outcome.appView) return outcome;
+  const { appView: _view, ...rest } = outcome;
+  return rest;
 }
 
 export interface Incoming {
@@ -489,7 +498,7 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
         // "Did not run" only when nothing was sent; a failure after the send may still have happened, and is said so.
         const what = action.preview ?? 'an action';
         const failedShown = ran.failed && action.kind !== 'read' ? { shown: ran.notSent ? didNotRun(what) : notConfirmed(what) } : {};
-        const saved = await reply({ ...(hint ? { ...outcome, text: `${outcome.text}\n${hint}` } : outcome), ...failedShown });
+        const saved = await reply({ ...textOnlyOutcome(hint ? { ...outcome, text: `${outcome.text}\n${hint}` } : outcome, deps.textOnlyCards === true), ...failedShown });
         if (!ran.failed && action.kind !== 'read') await patchEntry(ticId, saved.id, (entry) => { entry.acted = true; });
         if (ran.failed && action.kind !== 'read') ledger.failedIds.set(call.name, [...(ledger.failedIds.get(call.name) ?? []), saved.id]);
         // The same action succeeding this turn takes back the failure line, so the person is not left with only that.
@@ -550,7 +559,8 @@ export function runTic(ticId: string, incoming: Incoming, deps: TicDeps, signal?
     }
     // The reply is about to read the thread: a private chat that has now ended is removed first.
     await purgeEndedPrivate(ticId);
-    return work(ticId, incoming.via, deps, signal);
+    // A saved how-to's run shows its tool results as text only: the how-to was saved before any app view was there.
+    return work(ticId, incoming.via, incoming.skill ? { ...deps, textOnlyCards: true } : deps, signal);
   });
 }
 
