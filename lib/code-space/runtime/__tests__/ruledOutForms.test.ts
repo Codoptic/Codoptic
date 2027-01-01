@@ -31,4 +31,14 @@ describe('ruled-out lines in the forms models write', () => {
   it('gives nothing for a line that is not a ruled-out line', () => {
     expect(one('I have ruled out a network problem, so the cause is in the parser.')).toEqual([]);
   });
+
+  it('accepts a one-word approach on a line the agent wrote as Ruled out', () => {
+    expect(one('Ruled out: caching because it hid the bug')).toEqual(['caching | it hid the bug']);
+    expect(one('- Ruled out: Redis since it drops writes')).toEqual(['Redis | it drops writes']);
+  });
+
+  it('reads the italic and bold marks around the words only', () => {
+    expect(one('_Ruled out_: a lock because it deadlocks')).toEqual(['a lock | it deadlocks']);
+    expect(one('__Ruled out__: caching because it hid the bug')).toEqual(['caching | it hid the bug']);
+  });
 });

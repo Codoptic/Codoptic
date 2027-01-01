@@ -27,12 +27,12 @@ export function keyOf(text: string): string {
 const clean = (text: string): string => text.replace(/^[\s:,;—–-]+|[\s:,;—–-]+$/g, '').replace(/\.$/, '').trim();
 
 /** Splits "X because Y", "X since Y" or "X - Y" into the approach and the reason. Null when either part is missing or too short to mean anything. */
-function splitApproach(text: string): RuledOutApproach | null {
+function splitApproach(text: string, minWords = 2): RuledOutApproach | null {
   const parts = clean(text).split(/\s+(?:because|since)\s+|\s+[—–-]\s+/i);
   if (parts.length < 2) return null;
   const approach = clean(parts[0]!);
   const reason = clean(parts.slice(1).join(' ; '));
-  if (approach.split(/\s+/).length < 2 || reason.split(/\s+/).length < 2) return null;
+  if (approach.split(/\s+/).length < minWords || reason.split(/\s+/).length < minWords) return null;
   return { approach: approach.slice(0, 160), reason: reason.slice(0, 200) };
 }
 
@@ -47,6 +47,8 @@ export function ruledOutFromLines(text: string): RuledOutApproach[] {
       .trim()
       .replace(/^(?:\s|[-*+•>]|\d+[.)]|["“'_*])+/, '')
       .replace(/\*+/g, '')
+      .replace(/(^|\s)_{1,2}(?=ruled out)/gi, '$1')
+      .replace(/_{1,2}(?=\s*:)/g, '')
       .replace(/^_+|_+$/g, '')
       .replace(/["“”']+$/, '')
       .trim();
@@ -54,7 +56,8 @@ export function ruledOutFromLines(text: string): RuledOutApproach[] {
     if (!match) continue;
     const head = match[1]!.split(/\s+(?:because|since)\s+|\s+[—–-]\s+/i)[0]!.trim();
     if (/^(nothing|none|no|not yet)(\s+yet)?[.!]?$/i.test(head)) continue;
-    const parsed = splitApproach(match[1]!);
+    // A line the agent wrote as "Ruled out:" on purpose may name the approach in one word (caching, Redis).
+    const parsed = splitApproach(match[1]!, 1);
     if (parsed) found.push(parsed);
   }
   return found;
