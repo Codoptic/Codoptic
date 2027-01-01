@@ -11,6 +11,7 @@ import { registerChannelSender } from '../channelReplies';
 import { factsOf } from '../context';
 import { readThread, listTics, saveTic } from '../store';
 import { listJobs, stopJob, waitForJobEnd, type Job } from '../jobs';
+import { answerJobWords, jobWords } from '../jobWords';
 import type { TicTool, ToolContext } from '../tool';
 import type { ReplyTo } from '../types';
 
@@ -132,4 +133,26 @@ describe('a Compare result reaches the chat and its channel', () => {
     expect(runsPrivate.every(Boolean)).toBe(true);
     expect(askPrivate.every(Boolean)).toBe(true);
   });
+  it('"stop the compare job" in the chat stops it while it runs, and the chat gets what finished', async () => {
+    const tic = await twoVersions('Words');
+    let calls = 0;
+    const tools = agentTools({
+      ask: async () => '{"passed": true}',
+      connected: () => [],
+      runExample: async (instruction) => {
+        calls += 1;
+        if (calls > 2) await new Promise((resolve) => setTimeout(resolve, 300));
+        return instruction.includes('NEW') ? 'Numbers' : 'nothing';
+      },
+    });
+    await named(tools, 'compare_agent').run({ runs: 5 }, ctx(tic.id));
+    const job = (await listJobs(tic.id)).filter((item) => item.name.startsWith('Compare ')).at(-1)!;
+    await vi.waitFor(async () => expect((await listJobs(tic.id)).find((item) => item.id === job.id)?.progress).toMatch(/runs done/), { timeout: 10_000 });
+    const answer = await answerJobWords(tic.id, jobWords('stop the compare words job')!);
+    expect(answer).toMatch(/^Stopped /);
+    await waitForJobEnd(job.id);
+    const ended = (await listJobs(tic.id)).find((item) => item.id === job.id)!;
+    expect(ended.state).toBe('stopped');
+    expect((await readThread(tic.id)).some((entry) => entry.role === 'tic' && /Stopped: \d+ of \d+ runs finished/.test(entry.text))).toBe(true);
+  }, 30_000);
 });
