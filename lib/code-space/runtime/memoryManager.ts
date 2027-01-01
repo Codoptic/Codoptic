@@ -1,4 +1,4 @@
-import { promises as fs } from 'node:fs';
+import { promises as fs, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { isRealPathInside } from './filePaths';
 import { redactSecretText } from '@/lib/security/secrets';
@@ -159,7 +159,8 @@ export class MemoryManager {
    * The first prompt is not the only key: this is called again when the work moves on. Empty when nothing new matches.
    */
   async recallNew(root: string, text: string, alreadyInThread: ReadonlySet<string>, limit = 2): Promise<MemoryEntry[]> {
-    if (!recallWords(text).size) return [];
+    const own = projectOwnText(text, root);
+    if (!recallWords(own).size) return [];
     const usage = await readMemoryUse(root);
     const now = this.clock();
     const entries: MemoryEntry[] = [];
@@ -167,7 +168,7 @@ export class MemoryManager {
       if (alreadyInThread.has(file)) continue;
       const entry = await this.backend.read(root, file);
       if (!entry) continue;
-      const evidence = recallEvidence(entry, text);
+      const evidence = recallEvidence(entry, own);
       if (evidence === null) continue;
       const scored = withAge({ ...entry, score: evidence, reasons: [`evidence:${evidence}`] }, usage, now);
       entries.push(scored);
@@ -368,6 +369,37 @@ function scoreMemory(entry: MemoryEntry, terms: string[]): MemoryEntry {
     reasons.add(`matches:${term}`);
   }
   return { ...entry, score, reasons: Array.from(reasons) };
+}
+
+/** Folders a run's paths pass through that are other people's code, or build output: never evidence of what the project is about. */
+const OUTSIDE_SEGMENTS = new Set(['node_modules', 'dist', 'build', '.next', '.venv', 'venv', 'site-packages']);
+
+/**
+ * The text as evidence for a lookup: the project's own paths made relative, the project's folder name removed, and every path
+ * outside the project (an absolute path, node:, node_modules, build output) dropped. Stack lines keep only the project's own files.
+ */
+export function projectOwnText(text: string, root: string): string {
+  let out = text.replace(/file:\/\//g, ' ');
+  const roots = new Set([root, path.resolve(root)]);
+  try { roots.add(realpathSync(root)); } catch { /* the root may not exist yet */ }
+  for (const variant of roots) {
+    const base = variant.replace(/\/+$/, '');
+    out = out.split(`${base}/`).join('').split(base).join(' ');
+  }
+  // Line and column numbers behind a file name: "lib/cart/total.ts:14:9".
+  out = out.replace(/:\d+(?::\d+)?/g, ' ');
+  out = out
+    .split(/\s+/)
+    .filter((token) => {
+      const bare = token.replace(/^[("'`[]+|[)"'`\],;]+$/g, '');
+      if (!bare) return false;
+      if (bare.startsWith('/') || bare.startsWith('node:') || bare.startsWith('~')) return false;
+      return !bare.split('/').some((segment) => OUTSIDE_SEGMENTS.has(segment));
+    })
+    .join(' ');
+  const name = path.basename(root.replace(/\/+$/, ''));
+  if (name) out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'giu'), ' ');
+  return out;
 }
 
 /** Words too common in a project, or in an error, to say what a run is about. Never evidence on their own. */
