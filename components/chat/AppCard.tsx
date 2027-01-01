@@ -5,6 +5,7 @@ import { CARD_MAX_HEIGHT_PX, CARD_MIN_HEIGHT_PX, CARD_SIZE_REPORTS_PER_SECOND, C
 import { cardDocument } from '@/lib/mcpApps/document';
 import { createRateLimiter, errorAnswer, initializeResult, okAnswer, readFrameMessage, settleHeight, themeOfDocument, type FrameRequest } from '@/lib/mcpApps/messages';
 import { claimLive, releaseLive, subscribeLive } from '@/lib/mcpApps/liveCards';
+import { readableResult, unframedResult } from '@/lib/mcpApps/cardWords';
 import { dropCardLine, setCardLine, subscribeCardTaken } from '@/lib/mcpApps/cardContext';
 
 /**
@@ -219,7 +220,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
       // The specification's order: the arguments first, then the whole result.
       send({ method: 'ui/notifications/tool-input', params: { arguments: currentArgs ?? {} } });
       // The whole answer when the run kept it (content, structuredContent, _meta, isError); else its text.
-      send({ method: 'ui/notifications/tool-result', params: kept.current ?? { content: [{ type: 'text', text: currentText ?? '' }], isError: false } });
+      send({ method: 'ui/notifications/tool-result', params: kept.current ?? { content: [{ type: 'text', text: unframedResult(currentText ?? '') }], isError: false } });
       return;
     }
     if (request.kind === 'response') {
@@ -338,6 +339,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
 
   const showFrame = (status === 'live' || status === 'loading') && srcDoc !== null;
   const showText = status !== 'live' && status !== 'loading';
+  const words = showText && text ? readableResult(text) : '';
   const argsText = ask?.kind === 'call' ? readableArgs(ask.args) : '';
   return (
     <section ref={root} onMouseEnter={() => { pointerOver.current = true; }} onMouseLeave={() => { pointerOver.current = false; if (heldHeight.current !== null) { applyHeight(heldHeight.current); heldHeight.current = null; } }} aria-label={`App view from ${server}`} aria-busy={status === 'loading'} className="my-2 max-w-full rounded border border-ink-700 bg-ink-900 font-sans text-[13px] text-ink-200">
@@ -415,8 +417,8 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
       ) : null}
       {showText ? (
         <div className="px-2 py-1 text-ink-400">
-          {status === 'parked' ? 'Closed to make room for newer app views. ' : status === 'stopped' ? 'Stopped. ' : status === 'gone' ? 'The view moved to another address and was closed. ' : ''}
-          {text ? <span className="whitespace-pre-wrap break-words">{text.slice(0, 600)}</span> : null}
+          {status === 'parked' ? 'Closed to make room for newer app views. ' : status === 'stopped' ? 'Stopped. ' : status === 'closed' ? 'Closed. ' : status === 'gone' ? 'The view moved to another address and was closed. ' : ''}
+          {words ? <span className="whitespace-pre-wrap break-words">{words.slice(0, 600)}</span> : null}
           {status === 'parked' || status === 'closed' || status === 'error' || status === 'gone' ? (
             <button type="button" onClick={openAgain} className="ui-target ml-2 rounded px-2 text-accent hover:underline">
               Open again
