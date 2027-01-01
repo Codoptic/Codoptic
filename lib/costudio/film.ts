@@ -47,9 +47,15 @@ export interface PieceSpec {
 }
 
 export interface JoinPiece { file: string; seconds: number; start: number; overlap: number; transition?: 'fade' | 'fadeblack' }
+/** One shot's spoken line, placed on the film's clock. The voices are mixed in the join, so a line can run on past its shot. */
+export interface JoinVoice { file: string; start: number }
 export interface JoinInput {
   pieces: JoinPiece[];
-  music: { file: string; level: number } | null;
+  /** The spoken lines, each at its start on the film's clock. */
+  voices?: JoinVoice[];
+  /** The voice's level: 1 is the level the voice was made at. Absent: 1. */
+  voiceLevel?: number;
+  music: { file: string; level: number; under?: number } | null;
   total: number;
   out: string;
   width: number;
@@ -78,7 +84,7 @@ function ease(n: number): string {
  * The renderer's version. It is part of every piece's key, so a change to how a move or a caption is drawn makes new pieces rather
  * than reusing old ones.
  */
-export const PIECE_VERSION = 4;
+export const PIECE_VERSION = 5;
 const ZOOM_TOP = 1 + ZOOM_RANGE;
 
 /** The zoom and pan expressions for one move. None uses a comma, which ffmpeg's filter syntax would read as a new option. */
@@ -221,6 +227,7 @@ export function duckingFilter(): string {
 /** The ffmpeg arguments that join the pieces with their cuts and crossfades, and mix the music under the voice. */
 export function joinArgs(input: JoinInput): string[] {
   const { pieces, music, total } = input;
+  const voices = input.voices ?? [];
   const inputs: string[] = pieces.flatMap((p) => ['-i', p.file]);
   const parts: string[] = [];
   let acc = '0:v';
@@ -244,17 +251,37 @@ export function joinArgs(input: JoinInput): string[] {
   parts.push(`[${acc}]format=yuv420p,fps=${FPS}[vout]`);
   parts.push(`[${accA}]aformat=sample_fmts=fltp:channel_layouts=stereo[va]`);
   const lengthSec = fmt(total);
+  // The spoken lines: each is delayed to its start and mixed over the silent picture track. A line may run past its shot.
+  let speech = 'va';
+  if (voices.length > 0) {
+    const level = input.voiceLevel ?? 1;
+    const names: string[] = [];
+    voices.forEach((v, k) => {
+      const index = pieces.length + k;
+      inputs.push('-i', v.file);
+      const ms = Math.max(0, Math.round(v.start * 1000));
+      parts.push(`[${index}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${fmt(level)},adelay=${ms}:all=1[vv${k}]`);
+      names.push(`[vv${k}]`);
+    });
+    parts.push(`[va]${names.join('')}amix=inputs=${voices.length + 1}:duration=first:dropout_transition=0:normalize=0[vmix]`);
+    speech = 'vmix';
+  }
   if (music) {
-    // The music loops and is cut to the film, so its input follows the pieces and has the next index.
+    // The music loops and is cut to the film, so its input follows the voices and has the next index.
     inputs.push('-stream_loop', '-1', '-i', music.file);
-    const mi = pieces.length;
+    const mi = pieces.length + voices.length;
     parts.push(`[${mi}:a]atrim=0:${lengthSec},asetpts=N/SR/TB,afade=t=in:st=0:d=1,afade=t=out:st=${fmt(Math.max(0, total - 2))}:d=2,volume=${fmt(music.level * 0.6)}[mu]`);
-    parts.push('[va]asplit=2[va1][va2]');
+    parts.push(`[${speech}]asplit=2[va1][va2]`);
     parts.push(`[mu][va1]${duckingFilter()}[duck]`);
-    parts.push('[va2][duck]amix=inputs=2:duration=first:normalize=0[mix]');
+    let under = 'duck';
+    if (music.under !== undefined && music.under !== 1) {
+      parts.push(`[duck]volume=${fmt(music.under)}[duckU]`);
+      under = 'duckU';
+    }
+    parts.push(`[va2][${under}]amix=inputs=2:duration=first:normalize=0[mix]`);
     parts.push('[mix]loudnorm=I=-14:TP=-1.5:LRA=11[aout]');
   } else {
-    parts.push('[va]loudnorm=I=-14:TP=-1.5:LRA=11[aout]');
+    parts.push(`[${speech}]loudnorm=I=-14:TP=-1.5:LRA=11[aout]`);
   }
   const enc = input.draft ? ENCODE_DRAFT : ENCODE_FINAL;
   return [
@@ -372,7 +399,7 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
       const line = shot.line.trim();
       if (!line) continue;
       opts.onStep?.(`Speaking shot "${shot.name}"`, null);
-      const made = await speakLine(line, { voice: voiceFor(project.voice.name), rate: project.voice.rate, cacheDir: workDir, signal: opts.signal });
+      const made = await speakLine(line, { voice: voiceFor(shot.voice ?? project.voice.name), rate: project.voice.rate, cacheDir: workDir, signal: opts.signal });
       voiceFiles[shot.id] = made;
       spoken[shot.id] = { seconds: made.seconds, words: made.words };
     }
@@ -383,6 +410,7 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
   // 2. Titles and captions, drawn once for the whole film.
   const tOverlays = Date.now();
   const overlays = new Map<string, { file: string; start: number; end: number; key: string; fadeIn?: boolean; fadeOut?: boolean }[]>();
+  const allWords = plan.placed.flatMap((p) => p.words);
   const jobs: OverlayJob[] = [];
   const titleOverlaySize = { format, width: W, height: H, brand: project.brand };
   for (const p of plan.placed) {
@@ -398,8 +426,10 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
       list.push({ file: job.file, start, end: Math.max(start + 0.5, p.seconds - 0.4), key });
       jobs.push(job);
     }
-    if (project.captions.on && p.words.length > 0) {
-      const rel = p.words.map((w) => ({ text: w.text, start: w.start - p.start, end: w.end - p.start }));
+    if (project.captions.on && allWords.length > 0) {
+      // The words that fall in this shot, whichever shot their line began in: a line that runs on is captioned where it is heard.
+      const heard = allWords.filter((w) => w.start >= p.start - 1e-6 && w.start < p.start + p.seconds - 1e-6);
+      const rel = heard.map((w) => ({ text: w.text, start: w.start - p.start, end: w.end - p.start }));
       const cues = captionCues(rel, captionOptions(format, project.captions.style));
       cues.forEach((cue, i) => {
         const job: OverlayJob = { file: '', kind: 'caption', caption: { cue, style: project.captions.style } };
@@ -442,7 +472,8 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
       height: H,
       focus,
       overlays: (overlays.get(p.shot) ?? []).map((o) => ({ key: o.key, file: o.file, start: o.start, end: o.end, fadeIn: o.fadeIn, fadeOut: o.fadeOut })),
-      voice: voiceFiles[shot.id]?.file ?? null,
+      // The voice is mixed in the join (see joinArgs), so a line can run on past its shot.
+      voice: null,
       draft,
     };
     spec.key = pieceKey(spec);
@@ -465,7 +496,9 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
   await runFfmpegJob(
     joinArgs({
       pieces: joinPieces,
-      music: musicFile ? { file: musicFile, level: project.music.level } : null,
+      voices: plan.placed.flatMap((p) => (p.speech !== undefined && voiceFiles[p.shot] ? [{ file: voiceFiles[p.shot]!.file, start: p.speech }] : [])),
+      voiceLevel: project.voice.level ?? 1,
+      music: musicFile ? { file: musicFile, level: project.music.level, under: project.music.under ?? 1 } : null,
       total: plan.total,
       out: film,
       width: W,

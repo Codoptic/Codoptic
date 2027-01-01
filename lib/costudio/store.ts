@@ -259,7 +259,8 @@ export async function changeProject(id: string, req: { rev: number; requestId: s
     await appendHistory(id, { at: Date.now(), by: req.by, rev: result.project.rev, ops: list, changed: result.changed, requestId: req.requestId });
     const stacks = await readStacks(id);
     const side = stacks[req.by];
-    side.undo = [...side.undo, { forward: list, inverse: result.inverse, rev: result.project.rev }].slice(-KEEP_STACK);
+    // Redo replays the change with its new ids written in (resolved), so later changes that name those ids still fit.
+    side.undo = [...side.undo, { forward: result.resolved, inverse: result.inverse, rev: result.project.rev }].slice(-KEEP_STACK);
     side.redo = [];
     await writeJson(fileOf(id, 'stacks.json'), stacks);
     const kept = Object.entries({ ...requests, [req.requestId]: result.project.rev }).slice(-KEEP_REQUESTS);

@@ -72,6 +72,12 @@ export interface Shot {
   /** The take the film uses. A clip wins over a still. */
   still: string | null;
   clip: string | null;
+  /** The voice that speaks this shot's line, from the system list. Absent or null: the film's voice. */
+  voice?: string | null;
+  /** Where this shot's clip starts, in seconds inside the clip. A split second half and a trimmed start both use it. Absent: 0. */
+  trimFrom?: number;
+  /** True on the first half of a split shot: its line may run on past the shot's end, into the next shots, until it ends. */
+  carry?: boolean;
 }
 
 /** Someone or something that must look the same in every shot. */
@@ -92,6 +98,8 @@ export interface Voice {
   name: string;
   /** Words a minute, 120 to 220. */
   rate: number;
+  /** The voice's level: 1 is the level the voice was made at. 0 to 2. Absent: 1. */
+  level?: number;
 }
 /** The soft beds the code can compose (score.ts). */
 export const MUSIC_MOODS = ['warm', 'bright', 'calm', 'driving', 'tender'] as const;
@@ -105,12 +113,16 @@ export interface Music {
   level: number;
   /** Set when the bed was composed by code: it is made again at the film's length when the film changes length. Null or absent for an uploaded file. */
   made?: { mood: MusicMood; seed: number; seconds: number } | null;
+  /** How far the music goes down under the voice: 1 is the level the film has always used. 0 to 2. Absent: 1. */
+  under?: number;
 }
 export interface Captions { on: boolean; style: 'plain' | 'bold' | 'karaoke' }
 
 export interface Project {
   id: string;
   title: string;
+  /** The start picture: a shot's picture or a frame of its clip at `at` seconds. Null or absent: the first shot with a picture. */
+  poster?: { shot: string; at: number } | null;
   /** The person's own words. Facts in the film come only from here and from what they add later. */
   idea: string;
   /** What the film is for and who watches, in one line each. */
@@ -136,23 +148,39 @@ export interface Project {
   updatedAt: number;
 }
 
-export type ShotFields = Partial<Pick<Shot, 'name' | 'scene' | 'picture' | 'action' | 'references' | 'line' | 'title' | 'seconds' | 'move' | 'cut'>>;
-export type ProjectFields = Partial<Pick<Project, 'title' | 'purpose' | 'audience' | 'formats' | 'look' | 'brand' | 'voice' | 'music' | 'captions'>>;
+export type ShotFields = Partial<Pick<Shot, 'name' | 'scene' | 'picture' | 'action' | 'references' | 'line' | 'title' | 'seconds' | 'move' | 'cut' | 'voice'>>;
+/** A change to the film's settings. Voice, music and brand merge: a field that is not given keeps its value. */
+export type ProjectFields = Partial<Omit<Pick<Project, 'title' | 'purpose' | 'audience' | 'formats' | 'look' | 'brand' | 'voice' | 'music' | 'captions'>, 'brand' | 'voice' | 'music'>> & {
+  brand?: Partial<Project['brand']>;
+  voice?: Partial<Voice>;
+  music?: Partial<Music>;
+};
 
 /** Every change, by the person or an agent, is a list of these. Each list is one undo step (store.ts keeps the history). */
 export type Op =
-  | { op: 'set'; fields: ProjectFields }
+  /** `exact` is set only by undo: it puts the fields back as they were, without merging objects. */
+  | { op: 'set'; fields: ProjectFields; exact?: boolean }
   | { op: 'add_shot'; shot: ShotFields & { id?: string }; at?: number }
   | { op: 'set_shot'; id: string; fields: ShotFields }
   | { op: 'move_shot'; id: string; to: number }
   | { op: 'remove_shot'; id: string }
-  | { op: 'duplicate_shot'; id: string }
+  | { op: 'duplicate_shot'; id: string; into?: string }
   | { op: 'add_take'; shot: string; take: Take; use?: boolean }
   | { op: 'use_take'; shot: string; take: string | null; kind: 'still' | 'clip' }
   /** Undo of add_take only. Not a name the model can send: parseOps accepts it when the store asks for an internal parse. */
   | { op: 'remove_take'; shot: string; take: string }
   | { op: 'set_reference'; reference: Reference }
-  | { op: 'remove_reference'; id: string };
+  | { op: 'remove_reference'; id: string }
+  /** Cuts a shot in two at `at` seconds into it. The first half keeps the id, its line and its title; the second half is new and silent. */
+  | { op: 'split_shot'; id: string; at: number; into?: string }
+  /** Sets the shot's length: `from` to `to` seconds inside its clip (for a still, `from` is 0 and `to` is its time on screen). */
+  | { op: 'trim_shot'; id: string; from: number; to: number }
+  /** Sets the start picture. A null shot clears it. `at` is seconds into that shot. */
+  | { op: 'set_poster'; shot: string | null; at: number }
+  /** Undo of split_shot and trim_shot only: puts a shot back exactly as it was. Accepted only when the store asks for an internal parse. */
+  | { op: 'put_shot'; shot: Shot; at?: number }
+  /** Undo of set_poster only: puts the start picture back, or removes it when it was absent. */
+  | { op: 'put_poster'; poster?: { shot: string; at: number } | null };
 
 /** Money spent or allowed. Lines are only ever added (ledger.ts). */
 export type LedgerLine =
@@ -193,6 +221,8 @@ export interface Placed {
   /** The overlap with the shot before, for a crossfade. */
   overlap: number;
   words: { text: string; start: number; end: number }[];
+  /** When this shot's spoken line starts on the film's clock. Absent when the shot has no line. Usually the shot's start; later when the line before it runs on. */
+  speech?: number;
 }
 
-export const LIMITS = { shots: 60, shotSeconds: { min: 1, max: 20 }, filmSeconds: 600, words: { picture: 1200, line: 600, title: 90, name: 60 }, takes: 30, references: 12 } as const;
+export const LIMITS = { shots: 60, shotSeconds: { min: 1, max: 20 }, level: { min: 0, max: 2 }, filmSeconds: 600, words: { picture: 1200, line: 600, title: 90, name: 60 }, takes: 30, references: 12 } as const;
