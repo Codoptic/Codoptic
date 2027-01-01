@@ -762,7 +762,7 @@ export class SubagentRunner implements HelperControls {
     const id = `h${this.helperSeq}`;
     const record = this.track(id, { role: request.role, task: request.task, files: owned?.length ? owned : undefined, callId: request.callId, timeoutMs });
     // When the lead decided on a team, the helper is a member of it: the team record is kept on disk with the conversation.
-    recordTeamMember(this.parentCtx.root, helperHome(this.parentCtx.runId, this.parentCtx.sessionId), { helperId: id, role: request.role, items: [], files: owned ?? [] }, this.parentCtx.runId);
+    recordTeamMember(this.parentCtx.root, helperHome(this.parentCtx.runId, this.parentCtx.sessionId), { helperId: id, role: request.role, items: [], files: owned ?? [], ...(request.callerId ? { startedBy: request.callerId } : {}) }, this.parentCtx.runId);
     if (request.callId) this.byCall.set(request.callId, id);
     // Announced before any wait for its files, so a restart knows the id is taken (a queued helper was invisible until it started).
     void this.parentCtx.emitRuntime('subagent.queued', { helperId: id, role: request.role, task: request.task.slice(0, 300), ...(owned?.length ? { files: owned } : {}), ...(request.callId ? { callId: request.callId } : {}) }).catch(() => undefined);
@@ -1639,7 +1639,7 @@ export class SubagentRunner implements HelperControls {
     if (presetId === undefined) this.helperSeq += 1;
     const helperId = presetId ?? `h${this.helperSeq}`;
     // A helper started in the foreground joins the team as a background one does (its start records the member too).
-    if (presetId === undefined) recordTeamMember(this.parentCtx.root, helperHome(this.parentCtx.runId, this.parentCtx.sessionId), { helperId, role, items: [], files: ownedFiles ?? [] }, this.parentCtx.runId);
+    if (presetId === undefined) recordTeamMember(this.parentCtx.root, helperHome(this.parentCtx.runId, this.parentCtx.sessionId), { helperId, role, items: [], files: ownedFiles ?? [], ...(request.callerId ? { startedBy: request.callerId } : {}) }, this.parentCtx.runId);
     const helper: RetainedHelper = {
       id: helperId,
       role,

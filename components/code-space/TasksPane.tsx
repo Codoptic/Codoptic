@@ -8,7 +8,7 @@ import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import type { TaskDetail, TaskRow, TaskState } from '@/lib/code-space/runtime/taskBoard';
 import type { TeamCard, TeamCardMember } from '@/lib/code-space/runtime/team/teamCard';
 import { SLOW_REPLY_MS } from './workspace/runStatus';
-import { MEMBER_STATE, memberLine, memberName, teamSummary, unreadWord } from './teamCardLines';
+import { MEMBER_STATE, memberLine, memberName, startedByWord, teamSummary, unreadWord } from './teamCardLines';
 import type { Tasks } from './useTasks';
 
 const KIND: Record<TaskRow['kind'], { icon: LucideIcon; word: string }> = {
@@ -136,14 +136,14 @@ function Detail({ task, tasks, onOpenConversation, items, names }: { task: TaskR
   );
 }
 
-function Row({ task, tasks, now, open, onToggle, onOpenConversation, items, names }: { task: TaskRow; tasks: Tasks; now: number; open: boolean; onToggle: () => void; onOpenConversation?: (sessionId: string) => void; items?: string[]; names?: Record<string, string> }) {
+function Row({ task, tasks, now, open, onToggle, onOpenConversation, items, names, nested }: { task: TaskRow; tasks: Tasks; now: number; open: boolean; onToggle: () => void; onOpenConversation?: (sessionId: string) => void; items?: string[]; names?: Record<string, string>; nested?: boolean }) {
   const [stopping, setStopping] = useState(false);
   const kind = KIND[task.kind];
   const state = STATE[task.state];
   const took = clock((task.endedAt ?? now) - task.startedAt);
   return (
     <li className="border-b border-ink-700 last:border-b-0">
-      <div className="flex items-center gap-1 pr-1.5 hover:bg-ink-850">
+      <div className={`flex items-center gap-1 pr-1.5 hover:bg-ink-850 ${nested ? 'pl-4' : ''}`}>
         <button type="button" aria-expanded={open} onClick={onToggle} className="ui-row flex min-h-11 min-w-0 flex-1 items-center gap-2 py-1.5 pl-3 text-left">
           <span className="relative shrink-0" title={kind.word}>
             <kind.icon size={18} strokeWidth={1.9} aria-label={kind.word} className="text-ink-400" />
@@ -166,8 +166,8 @@ function Row({ task, tasks, now, open, onToggle, onOpenConversation, items, name
 }
 
 /** A team member as a row: the pane's own row, with the card's line for what it does, waits for, or how it ended. */
-function memberRow(member: TeamCardMember, row: TaskRow | undefined, startedAt: number): TaskRow {
-  const line = [memberLine(member), member.unread ? unreadWord(member.unread) : ''].filter(Boolean).join(' · ');
+function memberRow(member: TeamCardMember, row: TaskRow | undefined, startedAt: number, from?: string): TaskRow {
+  const line = [from, memberLine(member), member.unread ? unreadWord(member.unread) : ''].filter(Boolean).join(' · ');
   return {
     ...(row ?? { id: member.id, kind: 'helper' as const, title: member.role, state: MEMBER_STATE[member.state], startedAt, canStop: false }),
     // One item says what it does in fewer words than the whole instruction, which is in the opened row.
@@ -196,8 +196,8 @@ function TeamSection({ team, rows, tasks, now, open, onToggle, onOpenConversatio
       </div>
       <ul>
         {team.members.map((member) => {
-          const row = memberRow(member, byId.get(member.id), team.startedAt);
-          return <Row key={member.id} task={row} tasks={tasks} now={now} open={open === member.id} onToggle={() => onToggle(member.id)} onOpenConversation={onOpenConversation} items={member.items} names={names} />;
+          const row = memberRow(member, byId.get(member.id), team.startedAt, startedByWord(member, team.members));
+          return <Row key={member.id} task={row} tasks={tasks} now={now} open={open === member.id} onToggle={() => onToggle(member.id)} onOpenConversation={onOpenConversation} items={member.items} names={names} nested={Boolean(member.startedBy)} />;
         })}
       </ul>
       <ConfirmDialog open={asked} title={`Stop ${team.stoppable} ${team.stoppable === 1 ? 'helper' : 'helpers'} in this team?`} message="Their changes so far stay, and each keeps what it said. The other helpers, the run and other conversations go on." confirmLabel="Stop the team" onCancel={() => setAsked(false)} onConfirm={stopAll} />

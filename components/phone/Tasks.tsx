@@ -8,7 +8,7 @@ import { followTaskDetail } from '@/lib/code-space/client/followTaskDetail';
 import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import type { TeamCard, TeamCardMember } from '@/lib/code-space/runtime/team/teamCard';
-import { MEMBER_STATE, MEMBER_WORD, memberLine, memberName, teamSummary, unreadWord } from '@/components/code-space/teamCardLines';
+import { MEMBER_STATE, MEMBER_WORD, memberLine, memberName, startedByWord, teamSummary, unreadWord } from '@/components/code-space/teamCardLines';
 import { send } from './connection';
 import { ago, useNow, Words } from './parts';
 
@@ -200,11 +200,12 @@ export function TasksSheet({ runId, tasks, finished = [], live, team, onClose, o
               const item = memberItem(member, title);
               const word = MEMBER_WORD[member.state];
               return (
-                <li key={member.id} className="py-3"><div className="flex items-start gap-2">
+                <li key={member.id} className={`py-3 ${member.startedBy ? 'pl-6' : ''}`}><div className="flex items-start gap-2">
                   <button type="button" onClick={() => setOpen(item)} className="flex min-h-11 min-w-0 flex-1 items-start gap-2 text-left">
                     <span className="min-w-0 flex-1">
                       <span className="block break-words text-base leading-6 text-ink-100">{title}</span>
                       <span className="block break-words text-[13px] leading-5 text-ink-400">{word}, {member.role}.{member.unread ? ` ${unreadWord(member.unread)}.` : ''}</span>
+                      {startedByWord(member, team.members) && <span className="block break-words text-[13px] leading-5 text-ink-400">{startedByWord(member, team.members)}.</span>}
                       {memberLine(member) && <span className="block break-words text-[13px] leading-5 text-ink-300">{memberLine(member)}</span>}
                     </span>
                     <ChevronRight size={16} aria-hidden className="mt-1.5 shrink-0 text-ink-500" />

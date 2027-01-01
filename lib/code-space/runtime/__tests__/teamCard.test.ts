@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { endedOutcome, teamCardOf } from '../team/teamCard';
 import type { TeamRecord, TeamMail } from '../team/teamStore';
 import type { HelperView } from '../helperBoard';
+import { startedByWord } from '@/components/code-space/teamCardLines';
 
 // The team card's rows: a team of two or more, a member's items from the task list while it runs and from the record once it
 // has ended, how it ended from its footer, unread messages, and who can be messaged or stopped.
@@ -76,5 +77,36 @@ describe('team card rows', () => {
     expect(card!.members[0]!.waitingFor).toEqual({ file: 'src/a.ts', holder: 'role h2', since: 5 });
     expect(card!.working).toBe(2);
     expect(card!.stoppable).toBe(2);
+  });
+});
+
+describe('a writer started by a helper', () => {
+  it('sits under the helper that started it, and says which helper that was', () => {
+    const card = teamCardOf({
+      runId: 'run:1:a', team: team([member('h1'), { ...member('h2'), startedBy: 'h1' }, member('h3')]), mail: [],
+      helpers: [view('h1'), view('h2'), view('h3')], boardItems: [], live: true,
+    });
+    expect(card!.members.map((entry) => entry.helperId)).toEqual(['h1', 'h2', 'h3']);
+    expect(card!.members[1]!.startedBy).toBe('h1');
+    expect(card!.members[0]!.startedBy).toBeUndefined();
+  });
+
+  it('is listed after its starter even when the record lists it first, and a starter that is not on the team is not shown as one', () => {
+    const card = teamCardOf({
+      runId: 'run:1:a', team: team([{ ...member('h2'), startedBy: 'h1' }, member('h1'), { ...member('h3'), startedBy: 'h9' }]), mail: [],
+      helpers: [view('h1'), view('h2'), view('h3')], boardItems: [], live: true,
+    });
+    expect(card!.members.map((entry) => entry.helperId)).toEqual(['h1', 'h2', 'h3']);
+    expect(card!.members[1]!.startedBy).toBe('h1');
+    expect(card!.members[2]!.startedBy).toBeUndefined();
+  });
+  it('says which helper started it, in the card\'s words, and says nothing for a helper the lead started', () => {
+    const card = teamCardOf({
+      runId: 'run:1:a', team: team([member('h1'), { ...member('h2'), startedBy: 'h1' }]), mail: [],
+      helpers: [view('h1'), view('h2')], boardItems: [], live: true,
+    });
+    const [lead, writer] = card!.members;
+    expect(startedByWord(writer!, card!.members)).toBe('Started by role h1');
+    expect(startedByWord(lead!, card!.members)).toBeUndefined();
   });
 });

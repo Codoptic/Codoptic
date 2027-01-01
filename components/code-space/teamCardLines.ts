@@ -24,6 +24,12 @@ export function memberName(member: TeamCardMember, taskTitle?: string): string {
   return member.items.length === 1 ? member.items[0]! : taskTitle ?? member.role;
 }
 
+/** A writer's line: the helper that started it, by its role, when that helper is on this team. The Mac and the phone both use it. */
+export function startedByWord(member: TeamCardMember, members: TeamCardMember[]): string | undefined {
+  const starter = member.startedBy ? members.find((entry) => entry.helperId === member.startedBy) : undefined;
+  return starter ? `Started by ${starter.role}` : undefined;
+}
+
 export const unreadWord = (count: number): string => (count === 1 ? '1 unread message' : `${count} unread messages`);
 
 /** `3 helpers, 2 working`. */
