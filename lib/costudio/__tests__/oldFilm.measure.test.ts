@@ -74,7 +74,7 @@ describe.skipIf(!ENABLED || !OLD_DIR)('a film from the live version, with this v
     const oldFile = path.join(OLD_DIR, 'old-film.mp4');
     const oldLength = await lengthOf(oldFile);
     // Sound: the loudness of the same windows in both films (the export's own normalisation is the same in both).
-    const windows: [number, number][] = [[0.3, 2.5], [4.0, 6.0], [9.0, 11.0], [14.0, 16.0]].filter(([, b]) => b < oldLength) as [number, number][];
+    const windows: [number, number][] = ([[0.3, 2.5], [4.0, 6.0], [9.0, 11.0], [14.0, 16.0]] as [number, number][]).filter(([, b]) => b < oldLength);
     const sound = [];
     for (const [a, b] of windows) sound.push({ from: a, oldLufs: round(await loudness(oldFile, a, b)), newLufs: round(await loudness(result.file, a, b)) });
     const moments = Array.from({ length: 10 }, (_, k) => round(((k + 0.5) / 10) * oldLength));
