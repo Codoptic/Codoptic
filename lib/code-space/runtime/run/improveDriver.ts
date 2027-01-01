@@ -328,8 +328,8 @@ async function runLoopOnce(input: ImproveDriveInput, id: string, controller: Abo
       agent: async (folder: string, context: AgentContext) => {
         // A Stop that arrived before this round's turn: nothing is started; the loop sees the stop after the agent.
         if (signal.aborted) return { idea: '' };
+        // The notes are kept on the goal until a turn has worked: an outage loses none of them.
         const notes = (await loadGoal(goal.sessionId).catch(() => null))?.improveNotes ?? [];
-        if (notes.length) await updateGoal(goal.sessionId, (record) => { record.improveNotes = []; }).catch(() => undefined);
         const prompt = improvePrompt({
           round: context.round,
           settings,
@@ -349,6 +349,17 @@ async function runLoopOnce(input: ImproveDriveInput, id: string, controller: Abo
           },
         });
         if (failure) throw new Error(failure);
+        // The turn ended without an outage: the notes it was given are delivered. A note written meanwhile stays.
+        if (notes.length) {
+          await updateGoal(goal.sessionId, (record) => {
+            const left = [...(record.improveNotes ?? [])];
+            for (const delivered of notes) {
+              const at = left.indexOf(delivered);
+              if (at >= 0) left.splice(at, 1);
+            }
+            record.improveNotes = left;
+          }).catch(() => undefined);
+        }
         const idea = (messages.find((message) => message.trim()) ?? '').trim().split('\n')[0] ?? '';
         return { idea: idea.slice(0, 160) || `round ${context.round}` };
       },

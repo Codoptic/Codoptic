@@ -283,3 +283,63 @@ describe('point 5: Stop during the agent\'s turn, and Stop after a restart', () 
     expect((await loadState(improveId(goal)))?.status).toBe('stopped');
   });
 });
+
+describe('point 6: notes to the agent', () => {
+  const note = (sessionId: string, text: string) => POST(new Request('http://x', { method: 'POST', body: JSON.stringify({ note: text }) }), { params: Promise.resolve({ sessionId }) });
+
+  it('a note survives an outage and reaches the first turn that works, then is removed', async () => {
+    const { driveImprove } = await import('../run/improveDriver');
+    const goal = await improveGoal('p6-outage');
+    expect((await note('p6-outage', 'Try the cache first.')).status).toBe(200);
+    const down = await driveImprove({ goal: (await loadGoal('p6-outage'))!, runTry: async () => 'The model could not be reached.', session: null, folderBase: path.join(base, 'folders') });
+    expect(down.status).toBe('paused');
+    expect((await loadGoal('p6-outage'))?.improveNotes).toEqual(['Try the cache first.']);
+
+    const prompts: string[] = [];
+    await driveImprove({
+      goal: (await loadGoal('p6-outage'))!,
+      runTry: async ({ folder, prompt, sessionId }) => {
+        prompts.push(prompt);
+        const round = Number(/-try-(\d+)$/.exec(sessionId)?.[1]);
+        await fs.writeFile(path.join(folder, 'src', 'speed.ts'), `export const DELAY = ${round === 1 ? 100 : 200};\n`);
+        return null;
+      },
+      session: null,
+      folderBase: path.join(base, 'folders'),
+    });
+    expect(prompts[0]).toContain('Try the cache first.');
+    expect((await loadGoal('p6-outage'))?.improveNotes).toEqual([]);
+  }, 120_000);
+
+  it('a note written while a turn runs stays for the next turn', async () => {
+    const { driveImprove } = await import('../run/improveDriver');
+    const goal = await improveGoal('p6-meanwhile');
+    await note('p6-meanwhile', 'First note.');
+    await driveImprove({
+      goal: (await loadGoal('p6-meanwhile'))!,
+      runTry: async ({ folder, sessionId }) => {
+        await note('p6-meanwhile', 'Written during the turn.');
+        const round = Number(/-try-(\d+)$/.exec(sessionId)?.[1]);
+        await fs.writeFile(path.join(folder, 'src', 'speed.ts'), `export const DELAY = ${round === 1 ? 100 : 200};\n`);
+        return null;
+      },
+      session: null,
+      folderBase: path.join(base, 'folders'),
+      waitUnitMs: 5,
+    });
+    expect((await loadGoal('p6-meanwhile'))?.improveNotes).toEqual(['Written during the turn.']);
+    expect(goal.sessionId).toBe('p6-meanwhile');
+  }, 120_000);
+
+  it('a note to a chat with no improve goal, or with one that has ended, is refused with 404 and words', async () => {
+    await createGoal({ condition: 'the tests pass', maxMs: 3_600_000, root: project, request: { sessionId: 'p6-plain', projectRoot: project, projectName: 'demo', messages: [{ role: 'user', content: 'the tests pass' }], mode: 'code', providerId: 'local', model: 'm' } as never });
+    const plain = await note('p6-plain', 'A note.');
+    expect(plain.status).toBe(404);
+    expect(((await plain.json()) as { error: string }).error).toMatch(/improve-by-number/);
+    expect((await loadGoal('p6-plain'))?.improveNotes).toBeUndefined();
+
+    await improveGoal('p6-ended');
+    await updateGoal('p6-ended', (record) => { record.status = 'met'; });
+    expect((await note('p6-ended', 'Too late.')).status).toBe(404);
+  });
+});

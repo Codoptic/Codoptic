@@ -32,10 +32,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ session
   const raw: unknown = await req.json().catch(() => null);
   const note = NoteBody.safeParse(raw);
   if (note.success) {
+    // Only a live improve goal takes a note: a note to another goal, or to one that has ended, would never be read.
+    const current = await loadGoal(sessionId);
+    if (!current || current.goalKind !== 'improve' || !['active', 'waiting', 'asleep'].includes(current.status)) {
+      return Response.json({ error: 'There is no improve-by-number goal running in this chat to take a note.' }, { status: 404 });
+    }
     const saved = await updateGoal(sessionId, (goal) => {
       goal.improveNotes = [...(goal.improveNotes ?? []), note.data.note].slice(-50);
     });
-    return saved ? Response.json({ goal: goalView(saved) }) : Response.json({ error: 'No improve goal for this session.' }, { status: 404 });
+    return saved ? Response.json({ goal: goalView(saved) }) : Response.json({ error: 'There is no improve-by-number goal running in this chat to take a note.' }, { status: 404 });
   }
   const parsed = StartBody.safeParse(raw);
   if (!parsed.success) return Response.json({ error: 'The measure is not complete: check the command, the number rule and the direction.' }, { status: 400 });
