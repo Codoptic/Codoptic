@@ -1,16 +1,20 @@
+/** Closer to the end than this counts as being there. */
+export const NEAR_PX = 80;
+/** Less than this is rounding or a resting finger. */
+const READER_PX = 3;
+
 /** What the chat last saw: how far it was scrolled, its full height and its visible height. */
 export type ChatLook = { top: number; height: number; view: number };
 
 /**
- * Whether the chat keeps following its end after a scroll or a size change. Near the end it always follows. Away from the end, a
- * scroll up leaves the end when the reader caused it (a wheel, a touch or a press on the chat), or when the sizes did not change
- * (so the page did not move under them). A scroll up that comes with a size change and no reader action is the page moving, and
- * the end is kept.
+ * Whether the chat keeps following its end after a scroll or a size change. It stops when the reader scrolls up, and the sizes tell whose
+ * move it was: the page itself moves up only as far as the content got shorter or the box taller. No wheel or key is asked for, because
+ * one over an app card never reaches the chat. A few pixels are enough: a smooth scroll begins with them, and while the content grows the
+ * chat would be back at its end before the next ones. Near the end, any other move follows again.
  */
-export function followsEnd(prev: { atEnd: boolean; look: ChatLook }, now: ChatLook & { distanceFromEnd: number }, readerScrolling: boolean): boolean {
-  if (now.distanceFromEnd < 80) return true;
-  const sizeChanged = prev.look.height !== now.height || prev.look.view !== now.view;
-  const scrolledUp = now.top < prev.look.top;
-  if (scrolledUp && (readerScrolling || !sizeChanged)) return false;
-  return prev.atEnd;
+export function followsEnd(prev: { atEnd: boolean; look: ChatLook }, now: ChatLook & { distanceFromEnd: number }): boolean {
+  const up = prev.look.top - now.top;
+  const byPage = Math.max(0, prev.look.height - now.height) + Math.max(0, now.view - prev.look.view);
+  if (up > byPage + READER_PX) return false;
+  return now.distanceFromEnd < NEAR_PX || prev.atEnd;
 }

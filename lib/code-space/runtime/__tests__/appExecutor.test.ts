@@ -134,6 +134,21 @@ describe('a tool that changes an app, when the run does not change things by its
   });
 });
 
+describe('a server that is not on the Plugins page, in a run that reviews each change', () => {
+  it('asks first in a Code run, and stays refused in Plan, in Ask and for a helper', async () => {
+    const park = vi.spyOn(ToolExecutor.prototype, 'parkApproval').mockResolvedValue({ content: 'waiting for you', isError: true });
+    const { invoke, mcp } = fakeMcp();
+    const base = ctxWith({ autonomy: 'suggest_only', mcp });
+    expect((await new ToolExecutor().execute(call('mcp__docs__search'), base)).content).toBe('waiting for you');
+    for (const other of [{ permissionMode: 'plan' as const }, { permissionMode: 'ask' as const }, { isSubagent: true }]) {
+      expect((await new ToolExecutor().execute(call('mcp__docs__search'), { ...base, ...other })).refused).toBe('mode');
+    }
+    expect(park).toHaveBeenCalledTimes(1);
+    expect(invoke).not.toHaveBeenCalled();
+    park.mockRestore();
+  });
+});
+
 describe('an expired sign-in', () => {
   it('gives one line, one Sign in again button, and no retry', async () => {
     const events: AgentSSEEvent[] = [];

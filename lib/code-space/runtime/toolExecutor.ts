@@ -739,7 +739,10 @@ export class ToolExecutor implements ToolHost {
               }
               return signInAfterCall(ctx, call.name, await invokeMcp(this, call, ctx));
             }
-            const decision = this.decide(call.name, ctx.autonomy);
+            // Review each change puts it to the person, as it does for an app on the Plugins page. It refused every tool of any other
+            // server, also one that only reads, so a server connected by hand was of no use in that mode.
+            const reviews = ctx.autonomy === 'suggest_only' && ctx.permissionMode !== 'plan' && ctx.permissionMode !== 'ask' && ctx.isSubagent !== true;
+            const decision = reviews ? { permission: 'approval_required' as const, reason: 'You review each change, so this asks first.' } : this.decide(call.name, ctx.autonomy);
             if (decision.permission === 'blocked')
               return {
                 refused: ctx.autonomy === 'suggest_only' ? 'mode' : 'needs_approval',

@@ -71,6 +71,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
   // The whole answer of the run, as the server kept it. The view gets it on start; without it, the text result stands.
   const kept = useRef<Record<string, unknown> | null>(null);
   const loads = useRef(0);
+  const seenWindow = useRef<Window | null>(null);
   const pending = useRef(new Map<string, AbortController>());
   const limiter = useRef(createRateLimiter(MAX_MESSAGES_PER_SECOND));
   const root = useRef<HTMLElement>(null);
@@ -86,6 +87,21 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
   }
   function reply(answer: Record<string, unknown>) {
     send(answer);
+  }
+
+  /**
+   * The browser loads a frame again in a new window when the chat moves it, as when its messages are grouped anew. That is the same card
+   * starting over, not one that went to another address: a frame that navigates keeps its window.
+   */
+  function noteWindow() {
+    const now = frame.current?.contentWindow ?? null;
+    if (now === seenWindow.current) return;
+    const moved = seenWindow.current !== null;
+    seenWindow.current = now;
+    loads.current = 0;
+    if (!moved) return;
+    ready.current = false;
+    stopPending();
   }
 
   async function buildView() {
@@ -158,6 +174,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
   useEffect(() => {
     function onMessage(event: MessageEvent) {
       if (!frame.current || event.source !== frame.current.contentWindow) return;
+      noteWindow();
       const parsed = readFrameMessage(event.data);
       if (!parsed.ok) return;
       if (!limiter.current.take(Date.now())) return;
@@ -365,6 +382,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
           srcDoc={srcDoc}
           onLoad={() => {
             // A frame that loads again has navigated away. Its window is the same, so the host treats the view as gone.
+            noteWindow();
             loads.current += 1;
             if (loads.current > 1) void teardown('gone', false);
           }}
