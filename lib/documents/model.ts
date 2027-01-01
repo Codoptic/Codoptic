@@ -2,20 +2,30 @@
  * The content model for every document. A document is described once, here, and each format is written from it:
  * slides, Word pages, spreadsheets and posters. Nothing in this file knows about Tic, Code Space or Codesign.
  */
-import { THEME_NAMES, type ThemeName } from './themes';
+import { THEME_NAMES, type Theme, type ThemeName } from './themes';
 
 export type DocumentKind = 'deck' | 'report' | 'sheet' | 'poster';
 export const DOCUMENT_KINDS: DocumentKind[] = ['deck', 'report', 'sheet', 'poster'];
 
 export type Block =
   | { type: 'heading'; text: string; level?: 1 | 2 | 3 }
-  | { type: 'text'; text: string }
-  | { type: 'bullets'; items: string[] }
+  | { type: 'text'; text: string; runs?: Run[] }
+  | { type: 'bullets'; items: string[]; ordered?: boolean; levels?: number[] }
   | { type: 'table'; header: string[]; rows: (string | number)[][]; caption?: string; plain?: boolean; summaryRows?: number }
   | { type: 'chart'; kind: 'bar' | 'line' | 'pie'; title?: string; categories: string[]; series: { name: string; values: number[] }[] }
   | { type: 'image'; path: string; alt: string; width?: number }
   | { type: 'quote'; text: string; by?: string }
   | { type: 'stat'; value: string; label: string };
+
+/** A piece of a paragraph with its own look: bold, slant, code, or a link. Plain text is a run with no look at all. */
+export interface Run {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  code?: boolean;
+  /** A web, mail or phone address. Anything else is written as plain text. */
+  href?: string;
+}
 
 export type SlideLayout =
   | 'title' | 'section' | 'statement' | 'content' | 'two-column' | 'picture-text' | 'stat' | 'three-figures'
@@ -115,6 +125,8 @@ export interface DocumentModel {
   minutes?: MinutesDetails;
   pages?: Page[];
   sheets?: Sheet[];
+  /** A theme made from a design (fonts and colours). Used in place of `theme` where a writer takes one. */
+  customTheme?: Theme;
 }
 
 export type ValidResult = { ok: true; document: DocumentModel } | { ok: false; errors: string[] };

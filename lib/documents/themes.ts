@@ -11,7 +11,8 @@ export interface Theme {
   name: ThemeName;
   label: string;
   fonts: { heading: string; body: string; mono: string };
-  colors: { page: string; ink: string; muted: string; accent: string; surface: string; onAccent: string; rule: string };
+  /** `heading` is optional: a design may set its headings in their own colour. Without it, headings use the ink. */
+  colors: { page: string; ink: string; muted: string; accent: string; surface: string; onAccent: string; rule: string; heading?: string };
   /** Point sizes. `min` is the smallest text any format may use. */
   scale: { display: number; title: number; heading: number; body: number; caption: number; min: number; sub?: number };
   /** Inches. */
@@ -106,6 +107,16 @@ export const THEMES: Record<ThemeName, Theme> = {
     numbers: 'display',
   },
 };
+
+/**
+ * A theme made from a design: the built-in theme `base` with its fonts and colours replaced where the design gives them.
+ * It is not registered in THEMES, so the built-in themes stay as they are.
+ */
+export function designTheme(base: ThemeName, look: { fonts?: Partial<Theme['fonts']>; colors?: Partial<Theme['colors']> }): Theme {
+  const b = THEMES[base];
+  const colors = Object.fromEntries(Object.entries(look.colors ?? {}).filter(([, v]) => v !== undefined)) as Partial<Theme['colors']>;
+  return { ...b, label: 'Design', fonts: { ...b.fonts, ...look.fonts }, colors: { ...b.colors, ...colors } };
+}
 
 export function themeFor(name: ThemeName | undefined): Theme {
   return THEMES[name ?? 'plain'];

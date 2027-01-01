@@ -4,11 +4,16 @@
  * Word's built-in themes, not the design's own fonts and colours: PDF is the exact look.
  */
 import { encode } from '@/lib/documents';
-import type { Block, DocumentModel, Page } from '@/lib/documents/model';
+import type { Block, DocumentModel, Page, Run } from '@/lib/documents/model';
 import type { ThemeName } from '@/lib/documents/themes';
 import { pictureSize, type PictureInfo } from '@/lib/documents/image';
 import { TEXT_TAGS, isElement, textOf, directTextOf } from '@/lib/codesign/checks/context';
+import { readingOrder } from '@/lib/codesign/order';
 import type { Board, Design, DesignElement, DesignNode } from '@/lib/codesign/types';
+import { designWordLook } from './docxLook';
+
+/** Elements that sit inside a line of text: a container with only these is text, and its size can make it a heading. */
+const INLINE = new Set(['a', 'strong', 'em', 'u', 's', 'small', 'sup', 'sub', 'span', 'code', 'mark', 'br']);
 
 const HEADING_LEVEL: Record<string, 1 | 2 | 3> = { h1: 1, h2: 2, h3: 3, h4: 3, h5: 3, h6: 3 };
 const ASSET_SRC = /^asset:([A-Za-z0-9_-]{1,64})$/;
@@ -25,6 +30,8 @@ export interface WordPlan {
   doc: DocumentModel;
   pictures: Map<string, PictureInfo>;
   left: WordNotes;
+  /** Whether the design's own fonts and colours are used, and the fonts Word does not have. */
+  look: { applied: boolean; substituted: string[] };
 }
 
 /** The nearest built-in Word theme: a dark board reads as `night`, anything else as `plain`. */
@@ -49,8 +56,9 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
     pages.push({ title: board.name || `Board ${index + 1}`, blocks, newPage: index > 0 });
   });
   const theme = nearestTheme(boards[0]);
-  const doc: DocumentModel = { kind: 'report', title: design.title || 'Codesign', theme, pages };
-  return { doc, pictures, left };
+  const look = designWordLook(design, boards, theme);
+  const doc: DocumentModel = { kind: 'report', title: design.title || 'Codesign', theme, pages, ...(look ? { customTheme: look.theme } : {}) };
+  return { doc, pictures, left, look: { applied: look !== null, substituted: look?.substituted ?? [] } };
 }
 
 function isText(el: DesignElement): boolean {
@@ -66,17 +74,38 @@ function collect(el: DesignElement, out: Block[], left: WordNotes, assets: Recor
   }
   const heading = HEADING_LEVEL[el.tag];
   if (heading) {
-    const text = textOf(el);
+    const text = inlineText(el).text;
     if (text) out.push({ type: 'heading', text, level: heading });
     return;
   }
   if (el.tag === 'ul' || el.tag === 'ol') {
-    const items = el.children.filter(isElement).filter((c) => c.tag === 'li').map((c) => textOf(c)).filter(Boolean);
-    if (items.length) out.push({ type: 'bullets', items });
+    // A nested list is written one level further in, with its own numbers or bullets. An item's own words come before its list.
+    const items: string[] = [];
+    const levels: number[] = [];
+    const walkList = (list: DesignElement, level: number) => {
+      for (const li of list.children.filter(isElement).filter((c) => c.tag === 'li' && !c.hidden)) {
+        const own = textOf({ ...li, children: li.children.filter((c) => !isElement(c) || (c.tag !== 'ul' && c.tag !== 'ol')) });
+        if (own) {
+          items.push(own);
+          levels.push(level);
+        }
+        for (const nested of li.children.filter(isElement).filter((c) => (c.tag === 'ul' || c.tag === 'ol') && !c.hidden)) walkList(nested, level + 1);
+      }
+    };
+    // Words written straight inside a list, outside any item, are kept as a paragraph before the list.
+    const loose = directTextOf(el);
+    if (loose) out.push({ type: 'text', text: loose });
+    walkList(el, 0);
+    if (items.length) out.push({ type: 'bullets', items, ...(el.tag === 'ol' ? { ordered: true } : {}), ...(levels.some((l) => l > 0) ? { levels } : {}) });
     return;
   }
   if (el.tag === 'table') {
-    const rows = el.children.filter(isElement).filter((c) => c.tag === 'tr').map((tr) => tr.children.filter(isElement).map((cell) => textOf(cell)));
+    // A table keeps its rows whether they are written directly or inside a head, body or foot section.
+    const sections = el.children.filter(isElement).filter((c) => !c.hidden).flatMap((c) => (c.tag === 'thead' || c.tag === 'tbody' ? c.children.filter(isElement) : [c]));
+    const rows = sections.filter((c) => c.tag === 'tr' && !c.hidden).map((tr) => tr.children.filter(isElement).filter((cell) => !cell.hidden).map((cell) => textOf(cell)));
+    // Words written straight inside a table, outside its rows, are kept as a paragraph before the table.
+    const loose = directTextOf(el);
+    if (loose) out.push({ type: 'text', text: loose });
     const [header = [], ...body] = rows;
     if (header.length) out.push({ type: 'table', header, rows: body });
     return;
@@ -112,20 +141,84 @@ function collect(el: DesignElement, out: Block[], left: WordNotes, assets: Recor
     left.drawings += 1;
     return;
   }
-  if (isText(el)) {
-    const text = textOf(el);
-    if (text) out.push({ type: 'text', text });
+  // Text that is set large and has nothing but words inside it is a heading, as a heading tag would be.
+  const level = headingBySize(el);
+  if (level && inlineText(el).text) {
+    out.push({ type: 'heading', text: inlineText(el).text, level });
     return;
   }
-  // A container: its own words first, then its children in order.
+  if (isText(el)) {
+    const { text, runs } = inlineText(el);
+    if (text) out.push(runs ? { type: 'text', text, runs } : { type: 'text', text });
+    return;
+  }
+  // A container: its own words first, then its children in order. A container with boxes placed by hand reads them by place.
   const own = directTextOf(el);
   if (own) out.push({ type: 'text', text: own });
-  for (const child of el.children as DesignNode[]) if (isElement(child)) collect(child, out, left, assets, pictures, used);
+  for (const child of inPlaceOrder(el.children as DesignNode[])) if (isElement(child)) collect(child, out, left, assets, pictures, used);
+}
+
+/** The heading level a large line of text stands for, or undefined. Only a container with inline words only is judged. */
+function headingBySize(el: DesignElement): 1 | 2 | 3 | undefined {
+  if (el.children.some((c) => isElement(c) && !INLINE.has(c.tag))) return undefined;
+  const size = /^(\d+(?:\.\d+)?)px$/.exec(el.style['font-size'] ?? '');
+  if (!size) return undefined;
+  const px = Number(size[1]);
+  if (px >= 36) return 1;
+  if (px >= 26) return 2;
+  if (px >= 20) return 3;
+  return undefined;
+}
+
+/**
+ * The words of a paragraph, joined as they are written (no space is added where a bold or linked word sits in the middle of one),
+ * with their looks (bold, slant, code, link). `runs` is undefined when the paragraph has no look at all.
+ */
+export function inlineText(el: DesignElement): { text: string; runs?: Run[] } {
+  const runs: Run[] = [];
+  const walk = (node: DesignNode, look: Omit<Run, 'text'>) => {
+    if (!isElement(node)) {
+      runs.push({ text: node.text, ...look });
+      return;
+    }
+    if (node.hidden) return;
+    const next: Omit<Run, 'text'> = { ...look };
+    if (node.tag === 'strong') next.bold = true;
+    if (node.tag === 'em') next.italic = true;
+    if (node.tag === 'code') next.code = true;
+    if (node.tag === 'a' && node.attrs?.href) next.href = node.attrs.href;
+    for (const child of node.children as DesignNode[]) walk(child, next);
+  };
+  for (const child of el.children as DesignNode[]) walk(child, {});
+  // Spaces are collapsed as the drawn page collapses them; empty pieces go; the words join up with the looks kept.
+  const cleaned = runs.map((r) => ({ ...r, text: r.text.replace(/\s+/g, ' ') })).filter((r) => r.text !== '');
+  if (cleaned.length) {
+    cleaned[0]!.text = cleaned[0]!.text.replace(/^ /, '');
+    cleaned[cleaned.length - 1]!.text = cleaned[cleaned.length - 1]!.text.replace(/ $/, '');
+  }
+  const kept = cleaned.filter((r) => r.text !== '');
+  const text = kept.map((r) => r.text).join('');
+  const looked = kept.some((r) => r.bold || r.italic || r.code || r.href);
+  return looked ? { text, runs: kept } : { text };
+}
+
+/** Children in reading order by place, when every child is placed by hand. Otherwise the order they were written in. */
+function inPlaceOrder(children: DesignNode[]): DesignNode[] {
+  const els = children.filter(isElement);
+  const px = (e: DesignElement, key: 'left' | 'top' | 'height') => {
+    const m = /^(-?\d+(?:\.\d+)?)px$/.exec(e.style[key] ?? '');
+    return m ? Number(m[1]) : undefined;
+  };
+  const placed = els.filter((e) => px(e, 'left') !== undefined && px(e, 'top') !== undefined);
+  if (els.length < 2 || placed.length !== els.length) return children;
+  const boxes = placed.map((e) => ({ id: e.id, x: px(e, 'left')!, y: px(e, 'top')!, h: px(e, 'height') ?? 24, el: e }));
+  return readingOrder(boxes).map((b) => b.el);
 }
 
 /** Plain sentences for what Word could not keep. Empty when all was kept. */
-export function wordNotes(left: WordNotes): string[] {
-  const notes = ['Word keeps the words and the pictures, in reading order. Fonts and colours are Word\u2019s nearest look; PDF keeps the exact look.'];
+export function wordNotes(left: WordNotes, look?: { applied: boolean; substituted: string[] }): string[] {
+  const notes = ['Word keeps the words and the pictures, in reading order. Fonts and colours are the design\u2019s where Word has them, otherwise Word\u2019s nearest look; PDF keeps the exact look.'];
+  for (const sub of look?.substituted ?? []) notes.push(`${sub.charAt(0).toUpperCase()}${sub.slice(1)}.`);
   const parts: string[] = [];
   if (left.charts) parts.push(`${left.charts} ${left.charts === 1 ? 'chart' : 'charts'}`);
   if (left.drawings) parts.push(`${left.drawings} ${left.drawings === 1 ? 'drawing' : 'drawings'}`);
@@ -140,5 +233,5 @@ export async function exportWord(design: Design, boardIds: string[], assets: Rec
   const plan = wordPlan(design, boardIds, assets);
   const result = await encode(plan.doc, plan.pictures);
   if (result.kind !== 'docx') throw new Error('Word could not be written for this design.');
-  return { bytes: result.bytes, notes: wordNotes(plan.left) };
+  return { bytes: result.bytes, notes: wordNotes(plan.left, plan.look) };
 }
