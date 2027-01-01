@@ -22,12 +22,14 @@ export interface AppCardProps {
   args?: Record<string, unknown>;
   /** Adds text to the message box on a new line. Never sends it. */
   onDraft?: (text: string) => void;
+  /** What the run kept for this card (lib/mcpApps/store.ts): the server's key, the page's hash and the whole answer's id. */
+  keep?: { key?: string; htmlHash?: string; resultId?: string };
 }
 
 type Status = 'loading' | 'live' | 'parked' | 'stopped' | 'gone' | 'closed' | 'error';
-type Ask = { kind: 'call'; name: string; args: Record<string, unknown>; request: number | string } | { kind: 'link'; url: string; request: number | string };
+type Ask = { kind: 'call'; name: string; args: Record<string, unknown>; request: number | string; askId?: string } | { kind: 'link'; url: string; request: number | string };
 
-export function AppCard({ server, tool, uri, text, args, onDraft }: AppCardProps) {
+export function AppCard({ server, tool, uri, text, args, onDraft, keep }: AppCardProps) {
   const [id] = useState(() => `${server}|${uri}|${randomHex()}`);
   const [status, setStatus] = useState<Status>('loading');
   const [srcDoc, setSrcDoc] = useState<string | null>(null);
@@ -40,6 +42,8 @@ export function AppCard({ server, tool, uri, text, args, onDraft }: AppCardProps
   const [modelLine, setModelLine] = useState<string | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const ready = useRef(false);
+  // The whole answer of the run, as the server kept it. The view gets it on start; without it, the text result stands.
+  const kept = useRef<Record<string, unknown> | null>(null);
   const loads = useRef(0);
   const pending = useRef(new Map<string, AbortController>());
   const limiter = useRef(createRateLimiter(MAX_MESSAGES_PER_SECOND));
@@ -60,8 +64,9 @@ export function AppCard({ server, tool, uri, text, args, onDraft }: AppCardProps
   async function buildView() {
     loads.current = 0;
     ready.current = false;
-    const res = await fetch('/api/mcp-apps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'view', server, uri }) }).catch(() => null);
-    const body = (await res?.json().catch(() => null)) as { ok?: boolean; html?: string; reason?: string } | null;
+    const res = await fetch('/api/mcp-apps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'view', uri, key: keep?.key, htmlHash: keep?.htmlHash, resultId: keep?.resultId }) }).catch(() => null);
+    const body = (await res?.json().catch(() => null)) as { ok?: boolean; html?: string; reason?: string; result?: Record<string, unknown> } | null;
+    kept.current = body?.result ?? null;
     if (!body?.ok || typeof body.html !== 'string') {
       // A view that cannot open gives its live place back at once; opening it again takes a place again.
       releaseLive(id);
@@ -144,7 +149,8 @@ export function AppCard({ server, tool, uri, text, args, onDraft }: AppCardProps
       ready.current = true;
       // The specification's order: the arguments first, then the whole result.
       send({ method: 'ui/notifications/tool-input', params: { arguments: currentArgs ?? {} } });
-      send({ method: 'ui/notifications/tool-result', params: { content: [{ type: 'text', text: currentText ?? '' }], isError: false } });
+      // The whole answer when the run kept it (content, structuredContent, _meta, isError); else its text.
+      send({ method: 'ui/notifications/tool-result', params: kept.current ?? { content: [{ type: 'text', text: currentText ?? '' }], isError: false } });
       return;
     }
     if (request.kind === 'size') return; // The height is fixed; a size report changes nothing.
@@ -158,7 +164,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft }: AppCardProps
       if (request.id !== undefined) reply(errorAnswer(request.id, 'The view has not initialized yet.'));
       return;
     }
-    if (request.kind === 'call') return void runCall(request.id, request.name, request.args, false);
+    if (request.kind === 'call') return void runCall(request.id, request.name, request.args);
     if (request.kind === 'message') {
       put(request.text.slice(0, MAX_DRAFT_CHARS));
       setNote('Added to the message box on a new line. Not sent.');
@@ -180,15 +186,15 @@ export function AppCard({ server, tool, uri, text, args, onDraft }: AppCardProps
     }
   }
 
-  async function runCall(request: number | string, name: string, callArgs: Record<string, unknown>, confirmed: boolean) {
+  async function runCall(request: number | string, name: string, callArgs: Record<string, unknown>, askId?: string) {
     const controller = new AbortController();
     const key = String(request);
     pending.current.set(key, controller);
     try {
-      const res = await fetch('/api/mcp-apps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'call', server, tool: name, args: callArgs, confirmed }), signal: controller.signal });
-      const body = (await res.json().catch(() => null)) as { ok?: boolean; code?: string; reason?: string; text?: string; isError?: boolean } | null;
-      if (body?.ok) reply(okAnswer(request, { content: [{ type: 'text', text: body.text ?? '' }], isError: body.isError === true }));
-      else if (body?.code === 'needs_confirmation') queueAsk({ kind: 'call', name, args: callArgs, request });
+      const res = await fetch('/api/mcp-apps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'call', key: keep?.key, tool: name, args: callArgs, askId }), signal: controller.signal });
+      const body = (await res.json().catch(() => null)) as { ok?: boolean; code?: string; reason?: string; text?: string; isError?: boolean; askId?: string; result?: Record<string, unknown> } | null;
+      if (body?.ok) reply(okAnswer(request, body.result ?? { content: [{ type: 'text', text: body.text ?? '' }], isError: body.isError === true }));
+      else if (body?.code === 'needs_confirmation' && body.askId) queueAsk({ kind: 'call', name, args: callArgs, request, askId: body.askId });
       else reply(errorAnswer(request, body?.reason ?? 'The call was refused.'));
     } catch {
       if (!controller.signal.aborted) reply(errorAnswer(request, 'The call failed.'));
@@ -204,7 +210,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft }: AppCardProps
     if (current.kind === 'call') {
       if (!allow) return reply(errorAnswer(current.request, 'The person did not allow this call.'));
       // The call that runs is the exact one shown in the ask: the same name and the same arguments.
-      void runCall(current.request, current.name, current.args, true);
+      void runCall(current.request, current.name, current.args, current.askId);
       return;
     }
     if (!allow) return reply(errorAnswer(current.request, 'The person did not open that link.'));

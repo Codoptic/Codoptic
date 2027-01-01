@@ -91,6 +91,16 @@ export interface CallOutcome {
   originalBytes: number;
   /** The app view this call's tool declares, as a pointer for the chat; the view itself is read separately. */
   card?: string;
+  /** The whole answer as the server wrote it, for the app view only: content, structured content, _meta and the error flag. */
+  result?: CardToolResult;
+}
+
+/** The whole answer of a tool call, as the server wrote it. Its parts are the server's words: data, never instructions. */
+export interface CardToolResult {
+  content: unknown[];
+  structuredContent?: unknown;
+  _meta?: unknown;
+  isError: boolean;
 }
 
 const TOOL_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -316,7 +326,9 @@ export class McpSession {
     const parts = Array.isArray(response.content) ? response.content : [];
     const card = this.toolMeta.get(name)?.cardUri;
     const rendered = renderCallContent(parts, response.structuredContent, card);
-    return { text: rendered.text, images: rendered.images, links: rendered.links, isError: response.isError === true, truncated: rendered.truncated, originalBytes: rendered.originalBytes, ...(rendered.card ? { card: rendered.card.uri } : {}) };
+    const whole = response as { structuredContent?: unknown; _meta?: unknown };
+    const result: CardToolResult = { content: parts, isError: response.isError === true, ...(whole.structuredContent !== undefined ? { structuredContent: whole.structuredContent } : {}), ...(whole._meta !== undefined ? { _meta: whole._meta } : {}) };
+    return { text: rendered.text, images: rendered.images, links: rendered.links, isError: response.isError === true, truncated: rendered.truncated, originalBytes: rendered.originalBytes, ...(rendered.card ? { card: rendered.card.uri, result } : {}) };
   }
 
   /** The resources a server offers, capped. Their text is a server's words: callers frame it as data. */

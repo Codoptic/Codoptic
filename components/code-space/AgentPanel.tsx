@@ -482,7 +482,7 @@ export function ToolGroup({
           </div>
         ) : null,
       )}
-      {item.calls.map((call) => (call.card ? <AppCard key={`card:${call.id}`} server={call.card.server} tool={call.card.tool} uri={call.card.uri} text={call.detail} /> : null))}
+      {item.calls.map((call) => (call.card ? <AppCard key={`card:${call.id}`} server={call.card.server} tool={call.card.tool} uri={call.card.uri} text={call.detail} keep={{ key: call.card.key, htmlHash: call.card.htmlHash, resultId: call.card.resultId }} /> : null))}
       {/* On the collapsed line too: a memory just saved must be undoable without opening the group. */}
       {onUndo ? item.calls.map((call) => (call.undo ? <UndoLine key={`undo:${call.undo.token}`} undo={call.undo} onUndo={onUndo} /> : null)) : null}
       {open ? (

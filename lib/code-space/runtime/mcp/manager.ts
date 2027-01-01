@@ -11,7 +11,7 @@ import type { TokenStore } from './oauth';
 import { McpSession, type CallOptions, type DiscoveredTool } from './session';
 import { annotationPhrases, mcpToolReadsOnly, type McpToolAnnotations } from './annotations';
 import { rememberOffers } from './serverOffers';
-import { registerCardServer, unregisterCardServer } from '@/lib/mcpApps/server';
+import { cardServerKey, keepCardRun, registerCardServer, unregisterCardServer, type CardRef } from '@/lib/mcpApps/server';
 import type { FetchLike } from '@modelcontextprotocol/client';
 import type { OAuthClientProvider } from '@modelcontextprotocol/client';
 
@@ -61,8 +61,8 @@ export interface McpCallResult {
   isError: boolean;
   truncated?: boolean;
   code?: string;
-  /** The app view this call's tool declares: a pointer for the chat, never the view's own text. */
-  card?: string;
+  /** The app view this call's tool declares: a pointer for the chat, and what was kept for it, never the view's own text. */
+  card?: CardRef;
 }
 
 interface CatalogueEntry {
@@ -170,6 +170,8 @@ function signInNotice(server: string): string {
 
 export class McpManager {
   private readonly sessions = new Map<string, McpSession>();
+  /** Each running server's key for app views: its project, scope, name and configuration (lib/mcpApps/server.ts). */
+  private readonly cardKeys = new Map<string, string>();
   private readonly catalogue = new Map<string, CatalogueEntry>();
   private readonly serverNotes = new Map<string, string[]>();
   private readonly startFailureReasons = new Map<string, { code: string; reason: string }>();
@@ -474,7 +476,9 @@ export class McpManager {
     }
     try {
       const result = await session.callTool(entry.tool, args, options);
-      return { text: result.text, images: result.images, links: result.links, isError: result.isError, truncated: result.truncated, ...(result.card ? { card: result.card } : {}) };
+      const cardKey = this.cardKeys.get(entry.server);
+      const card = result.card && cardKey ? await keepCardRun(session, cardKey, result.card, result.result) : undefined;
+      return { text: result.text, images: result.images, links: result.links, isError: result.isError, truncated: result.truncated, ...(card ? { card } : {}) };
     } catch (error) {
       const code = error instanceof McpError ? error.code : 'mcp_call_failed';
       if (code === 'mcp_sign_in_required') return this.signInAnswer(entry.server);
@@ -582,7 +586,9 @@ export class McpManager {
       onToolsChanged: () => this.relist(spec.name),
     });
     this.sessions.set(spec.name, session);
-    registerCardServer(spec.name, session);
+    const cardKey = cardServerKey({ root: this.options.root, scope: spec.scope, name: spec.name, fingerprint: mcpServerFingerprint(spec) });
+    this.cardKeys.set(spec.name, cardKey);
+    registerCardServer(cardKey, spec.name, session);
     try {
       await session.start();
       const { tools, rejected } = await session.listTools();
@@ -670,7 +676,9 @@ export class McpManager {
   private async stop(server: string): Promise<void> {
     const session = this.sessions.get(server);
     this.sessions.delete(server);
-    if (session) unregisterCardServer(server, session);
+    const cardKey = this.cardKeys.get(server);
+    this.cardKeys.delete(server);
+    if (session && cardKey) unregisterCardServer(cardKey, session);
     this.dropCatalogue(server);
     // A session that already failed on its own, seen only now: the crash counts toward the cap, once.
     if (session?.state === 'error' && !this.signInPending.has(server) && !session.killedByTimeout) this.noteCrash(server);

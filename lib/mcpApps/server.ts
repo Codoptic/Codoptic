@@ -1,30 +1,83 @@
-import type { McpSession } from '@/lib/code-space/runtime/mcp/session';
+import { randomBytes } from 'node:crypto';
+import type { CardToolResult, McpSession } from '@/lib/code-space/runtime/mcp/session';
+import { processShared } from '@/lib/processShared';
 import { planCardCall, type Permission } from './policy';
-import { MAX_CARD_HTML_BYTES } from './constants';
+import { CARD_MIME, MAX_CARD_HTML_BYTES } from './constants';
+import { loadCardHtml, loadCardResult, sha256, storeCardHtml, storeCardResult } from './store';
 
 /**
- * Server side of the app views: reads a card's view and runs a card's tool call, with the one decision in policy.ts.
- * Sessions come from registerCardServer, which the run's MCP manager calls when a server starts. A card never names a
- * session itself: it names a server, and only a registered one is used.
+ * Server side of the app views: reads a card's view, runs a card's tool call, and keeps what a card needs once its tool has run.
+ * The decision for each call is in policy.ts. A card never names a session: it names a key, made from the project folder, the
+ * scope, the server's name and its configuration, so two projects with a server named "db" never share one.
+ * The registry lives once per process (processShared), because Next can load this module twice.
  */
-const sessions = new Map<string, McpSession>();
+const ASK_TTL_MS = 5 * 60 * 1000;
+const MAX_PENDING_ASKS = 200;
 
-export function registerCardServer(name: string, session: McpSession): void {
-  sessions.set(name, session);
+type Registered = { session: McpSession; name: string };
+type AskEntry = { key: string; tool: string; digest: string };
+type PendingAsk = AskEntry & { expires: number };
+type Registry = { servers: Map<string, Registered>; asks: Map<string, PendingAsk> };
+
+const registry = (): Registry => processShared<Registry>('mcpApps.registry', () => ({ servers: new Map(), asks: new Map() }));
+
+/** The key of one server of one project: folder, scope, name and configuration. */
+export function cardServerKey(input: { root: string; scope: string; name: string; fingerprint: string }): string {
+  return sha256(JSON.stringify([input.root, input.scope, input.name, input.fingerprint])).slice(0, 32);
 }
 
-export function unregisterCardServer(name: string, session?: McpSession): void {
-  if (!session || sessions.get(name) === session) sessions.delete(name);
+export function registerCardServer(key: string, name: string, session: McpSession): void {
+  registry().servers.set(key, { session, name });
 }
 
-export type ViewAnswer = { ok: true; html: string; mimeType: string } | { ok: false; code: string; reason: string };
+export function unregisterCardServer(key: string, session?: McpSession): void {
+  const servers = registry().servers;
+  if (!session || servers.get(key)?.session === session) servers.delete(key);
+}
 
-export async function readView(server: string, uri: string): Promise<ViewAnswer> {
-  const session = sessions.get(server);
-  if (!session || session.state !== 'ready') return { ok: false, code: 'server_not_running', reason: 'The app is not running, so its view cannot open.' };
+/** A card's pointer, as a tool result gives it: the view's address, the server's key, and what was kept for this run. */
+export interface CardRef {
+  uri: string;
+  key: string;
+  htmlHash?: string;
+  resultId?: string;
+}
+
+/** Keeps what a card needs when its tool has run: its page (once for each content hash) and the whole answer. Never throws. */
+export async function keepCardRun(session: McpSession, key: string, uri: string, result: CardToolResult | undefined): Promise<CardRef> {
+  let htmlHash: string | undefined;
   try {
     const view = await session.readCardResource(uri);
-    return { ok: true, html: view.html.slice(0, MAX_CARD_HTML_BYTES), mimeType: view.mimeType };
+    htmlHash = (await storeCardHtml(view.html)) ?? undefined;
+  } catch {
+    htmlHash = undefined;
+  }
+  const resultId = result ? ((await storeCardResult(result).catch(() => null)) ?? undefined) : undefined;
+  return { uri, key, ...(htmlHash ? { htmlHash } : {}), ...(resultId ? { resultId } : {}) };
+}
+
+export interface ViewRef {
+  key?: string;
+  uri: string;
+  htmlHash?: string;
+  resultId?: string;
+}
+
+export type ViewAnswer = { ok: true; html: string; mimeType: string; result?: CardToolResult } | { ok: false; code: string; reason: string };
+
+/** The card's view: the kept page when there is one, else the live server's. The kept answer of the run comes with it when it exists. */
+export async function readView(ref: ViewRef): Promise<ViewAnswer> {
+  const kept = ref.resultId ? ((await loadCardResult(ref.resultId)) as CardToolResult | null) : null;
+  if (ref.htmlHash) {
+    const html = await loadCardHtml(ref.htmlHash);
+    if (html !== null) return { ok: true, html, mimeType: CARD_MIME, ...(kept ? { result: kept } : {}) };
+  }
+  const entry = ref.key ? registry().servers.get(ref.key) : undefined;
+  if (!entry || entry.session.state !== 'ready') return { ok: false, code: 'server_not_running', reason: 'The app is not running, so its view cannot open.' };
+  try {
+    const view = await entry.session.readCardResource(ref.uri);
+    if (view.html.length > MAX_CARD_HTML_BYTES) return { ok: false, code: 'mcp_card_too_large', reason: 'The app view is too large, so it is not shown.' };
+    return { ok: true, html: view.html, mimeType: view.mimeType, ...(kept ? { result: kept } : {}) };
   } catch (error) {
     const code = typeof (error as { code?: unknown }).code === 'string' ? String((error as { code: string }).code) : 'view_failed';
     return { ok: false, code, reason: code === 'mcp_card_too_large' ? 'The app view is too large, so it is not shown.' : 'The app view could not be read.' };
@@ -32,25 +85,86 @@ export async function readView(server: string, uri: string): Promise<ViewAnswer>
 }
 
 export type CallAnswer =
-  | { ok: true; text: string; isError: boolean; card?: string }
-  | { ok: false; code: 'needs_confirmation' | 'refused' | 'server_not_running' | 'call_failed'; reason: string };
+  | { ok: true; text: string; isError: boolean; card?: string; result?: CardToolResult }
+  | { ok: false; code: 'needs_confirmation' | 'refused' | 'server_not_running' | 'call_failed'; reason: string; askId?: string };
 
-/** The person's choice for a tool. Until a stored choice is wired in, every card call asks (fails closed). */
-export function permissionFor(_server: string, _tool: string): Permission {
-  return 'ask';
+/** For tests: replaces the person's choice for a tool. Null goes back to the Plugins page's choice. */
+let choiceOverride: ((name: string, tool: string) => Promise<Permission>) | null = null;
+export function setCardChoiceForTests(override: ((name: string, tool: string) => Promise<Permission>) | null): void {
+  choiceOverride = override;
 }
 
-export async function runCardCall(input: { server: string; tool: string; args: Record<string, unknown>; confirmed: boolean; signal?: AbortSignal }): Promise<CallAnswer> {
-  const session = sessions.get(input.server);
-  if (!session || session.state !== 'ready') return { ok: false, code: 'server_not_running', reason: 'The app is not running.' };
+/** The person's choice for a tool of an app. A tool with no known choice asks (fails closed). */
+async function choiceFor(name: string, tool: string): Promise<Permission> {
+  if (choiceOverride) return choiceOverride(name, tool);
+  try {
+    const answer = await (await import('@/lib/plugins/permissions')).permissionFor(name, tool);
+    return answer.known ? answer.permission : 'ask';
+  } catch {
+    return 'ask';
+  }
+}
+
+/** The arguments in one stable text, so the same call has the same digest whatever the order of its keys. */
+function stable(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const object = value as Record<string, unknown>;
+    return `{${Object.keys(object).sort().map((name) => `${JSON.stringify(name)}:${stable(object[name])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+function digestOf(args: Record<string, unknown>): string {
+  return sha256(stable(args));
+}
+
+/** The server gives out an ask for one call: it names the key, the tool and the arguments, lasts a few minutes, and is used once. */
+function issueAsk(entry: AskEntry): string {
+  const asks = registry().asks;
+  const now = Date.now();
+  for (const [id, ask] of asks) if (ask.expires <= now) asks.delete(id);
+  while (asks.size >= MAX_PENDING_ASKS) asks.delete(asks.keys().next().value as string);
+  const id = randomBytes(16).toString('hex');
+  asks.set(id, { ...entry, expires: now + ASK_TTL_MS });
+  return id;
+}
+
+/** Uses an ask. It is removed whatever the answer, so an ask is never used twice. True only when it was given out for this very call. */
+function spendAsk(id: string | undefined, entry: AskEntry): boolean {
+  if (!id) return false;
+  const asks = registry().asks;
+  const ask = asks.get(id);
+  asks.delete(id);
+  return Boolean(ask && ask.key === entry.key && ask.tool === entry.tool && ask.digest === entry.digest && ask.expires > Date.now());
+}
+
+/**
+ * Runs one card call. A call that needs asking runs only with an ask the server gave out for this same call. A flag from the
+ * card alone is not an approval: it gets a new ask back instead, and nothing runs.
+ */
+export async function runCardCall(input: { key: string; tool: string; args: Record<string, unknown>; askId?: string; signal?: AbortSignal }): Promise<CallAnswer> {
+  const entry = registry().servers.get(input.key);
+  if (!entry || entry.session.state !== 'ready') return { ok: false, code: 'server_not_running', reason: 'The app is not running.' };
+  const session = entry.session;
   const info = session.toolInfo(input.tool);
-  const decision = planCardCall({ sameServer: true, appVisible: info?.appVisible === true, permission: permissionFor(input.server, input.tool), readOnly: info?.readOnly === true });
+  const permission = await choiceFor(entry.name, input.tool);
+  const decision = planCardCall({ sameServer: true, appVisible: info?.appVisible === true, permission, readOnly: info?.readOnly === true });
   if (decision.plan === 'refuse') return { ok: false, code: 'refused', reason: decision.why };
-  if (decision.plan === 'ask' && !input.confirmed) return { ok: false, code: 'needs_confirmation', reason: decision.why };
+  if (decision.plan === 'ask') {
+    const call: AskEntry = { key: input.key, tool: input.tool, digest: digestOf(input.args) };
+    if (!spendAsk(input.askId, call)) return { ok: false, code: 'needs_confirmation', reason: decision.why, askId: issueAsk(call) };
+  }
   try {
     const outcome = await session.callTool(input.tool, input.args, { signal: input.signal });
-    return { ok: true, text: outcome.text, isError: outcome.isError, ...(outcome.card ? { card: outcome.card } : {}) };
+    return { ok: true, text: outcome.text, isError: outcome.isError, ...(outcome.card ? { card: outcome.card } : {}), ...(outcome.result ? { result: outcome.result } : {}) };
   } catch (error) {
     return { ok: false, code: 'call_failed', reason: error instanceof Error ? error.message.slice(0, 300) : 'The call failed.' };
   }
+}
+
+/** For tests: forget every server and every ask. */
+export function resetCardRegistryForTests(): void {
+  registry().servers.clear();
+  registry().asks.clear();
 }

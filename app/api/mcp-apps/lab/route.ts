@@ -4,7 +4,7 @@ import path from 'node:path';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { McpSession } from '@/lib/code-space/runtime/mcp/session';
-import { registerCardServer } from '@/lib/mcpApps/server';
+import { cardServerKey, keepCardRun, registerCardServer } from '@/lib/mcpApps/server';
 import { checkLocalRequest } from '@/lib/security/requestGuard';
 import { readJsonBody } from '@/lib/security/bodyLimit';
 
@@ -16,6 +16,7 @@ export const runtime = 'nodejs';
  */
 const LAB_SERVERS: Record<string, string> = { 'lab-chart': 'chartServer.mjs', 'lab-hostile': 'hostileServer.mjs' };
 const started = new Map<string, McpSession>();
+const keys = new Map<string, string>();
 
 const Body = z.discriminatedUnion('op', [
   z.object({ op: z.literal('start') }),
@@ -41,12 +42,16 @@ export async function POST(req: Request): Promise<Response> {
       started.set(name, session);
       // The child's pid is written to the state folder, so the person or a test can stop exactly these programs.
       if (session.pid !== undefined) appendFileSync(path.join(stateDir, 'mcp-apps-lab.pids'), `${session.pid}\n`);
-      registerCardServer(name, session);
+      const key = cardServerKey({ root: process.cwd(), scope: 'user', name, fingerprint: script });
+      keys.set(name, key);
+      registerCardServer(key, name, session);
     }
     return NextResponse.json({ ok: true, servers: [...started.keys()] });
   }
   const session = started.get(body.data.server);
   if (!session) return NextResponse.json({ error: 'The lab is not started.' }, { status: 409 });
   const outcome = await session.callTool(body.data.tool, body.data.args);
-  return NextResponse.json({ text: outcome.text, isError: outcome.isError, card: outcome.card });
+  const key = keys.get(body.data.server) ?? '';
+  const kept = outcome.card ? await keepCardRun(session, key, outcome.card, outcome.result) : undefined;
+  return NextResponse.json({ text: outcome.text, isError: outcome.isError, card: kept?.uri, keep: kept ? { key, htmlHash: kept.htmlHash, resultId: kept.resultId } : undefined });
 }

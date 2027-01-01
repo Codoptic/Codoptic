@@ -71,7 +71,7 @@ export interface AgentToolLine {
   /** Links a tool server returned that the person may open: http and https only. */
   links?: Array<{ uri: string; name: string }>;
   /** The app view this call's tool declares: shown as a card in the chat (components/chat/AppCard.tsx). */
-  card?: { uri: string; server: string; tool: string };
+  card?: { uri: string; server: string; tool: string; key?: string; htmlHash?: string; resultId?: string };
   /** An Undo for this call's change (a memory saved), shown on the line until it lapses. */
   undo?: CodeSpaceUndo;
 }

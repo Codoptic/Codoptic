@@ -8,7 +8,7 @@ import { stopAllLive } from '@/lib/mcpApps/liveCards';
  * Dev lab for app cards. Shows the card path with the lab servers: each button runs a lab tool, and a card is shown for the
  * view it declares. Needs CODOPTIC_MCP_APPS_LAB=1 on the dev server; otherwise the page says the lab is off.
  */
-type Shown = { key: number; server: string; tool: string; uri: string; text: string };
+type Shown = { key: number; server: string; tool: string; uri: string; text: string; keep?: { key?: string; htmlHash?: string; resultId?: string } };
 
 const RUNS: Array<{ label: string; server: string; tool: string }> = [
   { label: 'Chart card', server: 'lab-chart', tool: 'show_chart' },
@@ -42,7 +42,7 @@ export default function McpAppsLabPage() {
       setStatus(`${label}: no view (${String(json?.text ?? json?.error ?? 'nothing returned').slice(0, 120)})`);
       return;
     }
-    setCards((items) => [...items, { key: items.length + 1 + Date.now(), server, tool, uri: json.card as string, text: String(json.text ?? '') }]);
+    setCards((items) => [...items, { key: items.length + 1 + Date.now(), server, tool, uri: json.card as string, text: String(json.text ?? ''), keep: json.keep as Shown['keep'] }]);
   }
 
   return (
@@ -64,7 +64,7 @@ export default function McpAppsLabPage() {
       </label>
       <div className="mt-3 space-y-3">
         {cards.map((c) => (
-          <AppCard key={c.key} server={c.server} tool={c.tool} uri={c.uri} text={c.text} onDraft={setDraft} />
+          <AppCard key={c.key} server={c.server} tool={c.tool} uri={c.uri} text={c.text} keep={c.keep} onDraft={setDraft} />
         ))}
       </div>
     </main>
