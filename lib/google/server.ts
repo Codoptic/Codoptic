@@ -43,3 +43,18 @@ export function createGoogleServer(deps: GoogleDeps = {}, apps?: readonly AppId[
   });
   return server;
 }
+
+/**
+ * What a call of Codoptic's Google server does, read from its input the same way as the card (describe(input)). A name of another
+ * server gives nothing. A tool this server does not have gives 'undefined', so the gate asks.
+ */
+export function describeGoogleCall(toolName: string, input: unknown): { kind: 'read' | 'change' | 'send' | 'delete' | 'buy'; preview?: string } | undefined {
+  const prefix = `mcp__${GOOGLE_SERVER_NAME}__`;
+  if (!toolName.startsWith(prefix)) return undefined;
+  const short = toolName.slice(prefix.length);
+  const all = Object.fromEntries(APPS.map((app) => [app, true])) as Partial<Record<AppId, boolean>>;
+  const tool = googleTools(true, {}, all).find((item) => item.spec.name === short);
+  if (!tool) return undefined;
+  const { kind, preview } = tool.describe(input as Record<string, unknown> | undefined);
+  return { kind: kind as 'read' | 'change' | 'send' | 'delete' | 'buy', preview };
+}

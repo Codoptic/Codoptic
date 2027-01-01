@@ -6,7 +6,7 @@
 import { appsOn } from './scopes';
 import type { BuiltinServerSpec } from '../code-space/runtime/mcp/configFile';
 
-export const GOOGLE_BUILTIN_NAME = 'google';
+export const GOOGLE_BUILTIN_NAME = 'codoptic-google';
 const TIMEOUT_MS = 60_000;
 
 export interface GoogleSwitches {

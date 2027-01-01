@@ -34,12 +34,26 @@ describe('only Codoptic adds Google to the coding agent', () => {
     expect(named.ok).toBe(false);
   });
 
-  it('a file server named google is not used, and Codoptic’s own entry is the one that runs', async () => {
+  it('a person’s own server named google is kept, with Code’s Google on or off (A10); only codoptic-google is reserved', async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'google-code-'));
     writeFileSync(path.join(root, 'mcp.json'), JSON.stringify({ mcpServers: { google: { command: 'definitely-not-run', args: [] } } }));
+    const withCode = await startRunMcp(root, false, path.join(root, 'none.json'), { builtins: [codeSpec({ gmail: true })] });
+    expect(withCode.findings.some((f) => f.includes('belongs to Codoptic'))).toBe(false);
+    expect(withCode.servers.map((s) => s.name)).toContain('google');
+    expect(withCode.servers.map((s) => s.name)).toContain(GOOGLE_BUILTIN_NAME);
+    await withCode.manager.close();
+    const codeOff = await startRunMcp(root, false, path.join(root, 'none.json'), { builtins: [] });
+    expect(codeOff.findings.some((f) => f.includes('belongs to Codoptic'))).toBe(false);
+    expect(codeOff.servers.map((s) => s.name)).toContain('google');
+    await codeOff.manager.close();
+  });
+
+  it('a file server that names itself as a built-in is still not used (the rule for files is unchanged)', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'google-code-'));
+    writeFileSync(path.join(root, 'mcp.json'), JSON.stringify({ mcpServers: { [GOOGLE_BUILTIN_NAME]: { command: 'definitely-not-run', args: [] } } }));
     const run = await startRunMcp(root, false, path.join(root, 'none.json'), { builtins: [codeSpec({ gmail: true })] });
-    expect(run.servers.map((s) => s.transport)).toEqual(['builtin']);
     expect(run.findings.some((f) => f.includes('belongs to Codoptic'))).toBe(true);
+    expect(run.servers.filter((s) => s.name === GOOGLE_BUILTIN_NAME).map((s) => s.transport)).toEqual(['builtin']);
     await run.manager.close();
   });
 
@@ -54,7 +68,7 @@ describe('only Codoptic adds Google to the coding agent', () => {
   it('the built-in server starts with no process and no token in its spec', () => {
     const spec = codeSpec({ gmail: true });
     expect(JSON.stringify(spec)).not.toMatch(/secret|refresh|token|command|args|env/i);
-    expect(GOOGLE_BUILTIN_NAME).toBe('google');
+    expect(GOOGLE_BUILTIN_NAME).toBe('codoptic-google');
   });
 });
 
@@ -100,10 +114,11 @@ describe('the built-in server is joined in memory and lists only the switched-on
 });
 
 describe('Tic never gets Google twice', () => {
-  it('an app named google is not offered to Tic, so Gmail is never offered twice', async () => {
+  it('Codoptic’s own built-in Google is not offered to Tic, so Gmail is never offered twice; a person’s own “google” is (A10)', async () => {
     const { usableByTic } = await import('../../tic/connectors/apps');
-    const app = { id: 'google', agents: { tic: true, code: true }, state: 'on' } as never;
+    const app = { id: GOOGLE_BUILTIN_NAME, agents: { tic: true, code: true }, state: 'on' } as never;
     expect(usableByTic(app)).toBe(false);
+    expect(usableByTic({ id: 'google', agents: { tic: true, code: true }, state: 'on' } as never)).toBe(true);
     expect(usableByTic({ id: 'linear', agents: { tic: true, code: true }, state: 'on' } as never)).toBe(true);
   });
 });
