@@ -1,8 +1,9 @@
+import { ownCopyOf } from './stateFolders';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { TOOL_BIN_DENY, spellings, writableFolders } from './sandboxPaths';
+import { TOOL_BIN_DENY, linkedGit, spellings, writableFolders } from './sandboxPaths';
 import { terminalApprovalFile } from '../../security/terminalApproval';
 
 /**
@@ -86,7 +87,9 @@ export function linuxPolicyPaths(input: LinuxPolicyInput): { writable: string[];
       hold(path.join(rootSpelling, '.git', 'config'));
     }
     if (input.protectProject) for (const file of steeringPaths(input.root)) hold(file);
-    if (input.readOnlyProject) hold(input.root);
+    const linked = linkedGit(input.root);
+    for (const file of linked?.closed ?? []) hold(file);
+    if (input.readOnlyProject) for (const dir of [input.root, ...(linked?.writable ?? [])]) hold(dir);
   }
   return { writable, readOnly: [...readOnly] };
 }
@@ -98,7 +101,12 @@ export function buildBwrapArgs(input: LinuxPolicyInput, command: string, args: s
   out.push('--dev-bind', '/dev', '/dev');
   for (const dir of writable) if (dir !== '/dev') out.push('--bind', dir, dir);
   // Read-only mounts come after the writable ones, so a protected file inside the project stays protected.
-  for (const file of readOnly) out.push('--ro-bind', file, file);
+  // A run with its own copy works inside the closed state folder: the copy is mounted for writing again, before what stays closed in it.
+  const copy = ownCopyOf(input.root);
+  const around = copy ? readOnly.filter((file) => spellings(copy).some((own) => own === file || own.startsWith(`${file}${path.sep}`))) : [];
+  for (const file of around) out.push('--ro-bind', file, file);
+  if (copy) for (const own of spellings(input.root)) if (existsSync(own)) out.push('--bind', own, own);
+  for (const file of readOnly) if (!around.includes(file)) out.push('--ro-bind', file, file);
   // The terminal approval secret (V4 point 1) is masked with an empty file: the shell reads nothing there. Landlock cannot mask a read.
   for (const item of spellings(terminalApprovalFile())) if (existsSync(item)) out.push('--ro-bind', '/dev/null', item);
   if (!input.network) out.push('--unshare-net');
