@@ -16,7 +16,7 @@ import { currentUndo, offerReplaced, offerUndo } from './memoryUndo';
 import { handoffTools, MAX_HANDS } from './tools/handoff';
 import { imageTools } from './tools/image';
 import { designTools } from './tools/design';
-import { cloudSession, inBackground, localSession, NoLocalModel, ticModel } from './model';
+import { cloudSession, inBackground, localSession, NoLocalModel, SLOW_NOTE_MS, SLOW_WORDS, ticModel } from './model';
 import { answerApproval, lapseAndTell, lapseApprovals, markInterruptedApprovals, runTic, type TicDeps } from './loop';
 import { agentTools } from './tools/agents';
 import { allAgentCards, type AgentCard } from './agents/agentView';
@@ -110,7 +110,7 @@ export function ticTokensToday(): number {
 }
 
 /** The model a Tic speaks with. Words are shown live only for a reply being written, never for background reading. */
-function modelFor(settings: TicSettings, live?: { onDelta: (delta: string) => void; onRetry: () => void; onLoading: (loading: boolean) => void }) {
+function modelFor(settings: TicSettings, live?: { onDelta: (delta: string) => void; onRetry: () => void; onLoading: (loading: boolean) => void; onSlow?: (slow: boolean) => void }) {
   return ticModel({
     local: async () => {
       const choice = { endpoint: settings.localEndpoint, model: settings.localModel };
@@ -125,7 +125,7 @@ function modelFor(settings: TicSettings, live?: { onDelta: (delta: string) => vo
       }
     },
     cloud: cloudSession,
-    ...(live ? { onDelta: live.onDelta, onRetry: live.onRetry } : {}),
+    ...(live ? { onDelta: live.onDelta, onRetry: live.onRetry, onSlow: live.onSlow } : {}),
   });
 }
 
@@ -165,6 +165,7 @@ async function deps(ticId: string): Promise<TicDeps> {
       onDelta: (delta) => liveDelta(ticId, delta),
       onRetry: () => settleText(ticId),
       onLoading: (loading) => setWaiting(ticId, loading ? 'Loading the model on this Mac. This first reply takes a minute or two.' : undefined),
+      onSlow: (slow) => setWaiting(ticId, slow ? SLOW_WORDS : undefined),
     }),
     // The same model for Tic's own questions: nothing of them is shown, and loading is shown only for the turn.
     quietModel: modelFor(settings),
@@ -484,6 +485,20 @@ function afterTurn(ticId: string): void {
 }
 
 /** Takes a message. Sent while Tic is busy, it waits in the queue and runs when the turn ends. */
+/** Said in the chat when a message has waited this long behind a reply that is still running (a slow model on this Mac). */
+export const QUEUED_SLOW = 'Still waiting for the earlier message to finish. Tic is slow on this Mac, so this can take a few minutes.';
+
+/** After SLOW_NOTE_MS, a message still in the queue gets one plain note, so the wait is not silent. */
+export function scheduleSlowQueueNote(ticId: string, queueId: string): void {
+  const timer = setTimeout(() => {
+    void (async () => {
+      const waiting = (await readState(ticId)).queue?.some((item) => item.id === queueId);
+      if (waiting) await appendEntry(ticId, { role: 'note', text: QUEUED_SLOW });
+    })().catch(() => undefined);
+  }, SLOW_NOTE_MS);
+  timer.unref?.();
+}
+
 export async function say(ticId: string, message: string, via: Via, skillId?: string, interrupted?: string, clientId?: string): Promise<{ queued: boolean }> {
   // A chosen how-to is read now, so a message waiting in the queue carries the steps it was sent with.
   const chosen = skillId ? await skillRef(ticId, skillId) : undefined;
@@ -504,11 +519,15 @@ export async function say(ticId: string, message: string, via: Via, skillId?: st
   if (!words) throw new Error('Say something first.');
   if ((await readSettings(ticId)).paused) throw new Error(PAUSED_ANSWER);
   if (busy(ticId)) {
+    let queuedId = '';
     await updateState(ticId, (state) => {
       const queue = state.queue ?? [];
       if (queue.length >= QUEUE_MAX) throw new Error(`Tic already has ${QUEUE_MAX} messages waiting. Let them run first.`);
-      state.queue = [...queue, { id: newId('q'), text: words, at: Date.now(), via, ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}), ...(clientId ? { clientId } : {}) }];
+      const item = { id: newId('q'), text: words, at: Date.now(), via, ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}), ...(clientId ? { clientId } : {}) };
+      queuedId = item.id;
+      state.queue = [...queue, item];
     });
+    scheduleSlowQueueNote(ticId, queuedId);
     standAsideFor(ticId, via);
     // The turn may have ended while this was being saved, with nothing left to run it.
     if (!busy(ticId)) afterTurn(ticId);

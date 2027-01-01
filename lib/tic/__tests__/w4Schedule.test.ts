@@ -1,8 +1,8 @@
 /** Routines that missed their time or were stopped by the token limit are said once; a late reminder says when it was due. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveSettings } from '../settings';
-import { runRoutine } from '../service';
-import { firstTic, readThread } from '../store';
+import { QUEUED_SLOW, runRoutine, scheduleSlowQueueNote } from '../service';
+import { firstTic, readThread, updateState } from '../store';
 import { readRoutineHistory, setRoutineHooks, settleRoutineRuns, startTicScheduler, syncBuiltInRoutines, type RunRoutine } from '../routines';
 import type { Routine } from '../types';
 import { useStateDir } from './adversary-harness';
@@ -114,5 +114,22 @@ describe('the limit reached part way through a turn', () => {
     const reply = await runTic(ticId, { text: 'brief me', via: 'routine' }, { tools: [], model: model.model, now: t.now, tokensToday: () => 5000, onTokenLimit: limited });
     expect(limited).toHaveBeenCalledWith(ticId);
     expect(reply?.text).toContain('midnight');
+  });
+});
+
+describe('a message that waits behind a slow reply', () => {
+  it('gets one plain note after a minute while it is still queued, and none once it has run', async () => {
+    await updateState(ticId, (state) => {
+      state.queue = [{ id: 'q_wait', text: 'Also check my mail', at: Date.now(), via: 'phone' }];
+    });
+    scheduleSlowQueueNote(ticId, 'q_wait');
+    await vi.advanceTimersByTimeAsync(MINUTE - 1);
+    expect((await readThread(ticId)).some((entry) => entry.text === QUEUED_SLOW)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.waitFor(async () => expect((await readThread(ticId)).filter((entry) => entry.text === QUEUED_SLOW)).toHaveLength(1));
+
+    scheduleSlowQueueNote(ticId, 'q_ran');
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    expect((await readThread(ticId)).filter((entry) => entry.text === QUEUED_SLOW)).toHaveLength(1);
   });
 });
