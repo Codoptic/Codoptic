@@ -569,6 +569,20 @@ describe('a finish call that leaves success out', () => {
     expect({ success, calls }).toEqual({ success: false, calls: 3 });
   });
 
+  // 2 Jan 2027, live helper (v3f run 5 and the h1 record): the helper had made its change and its check had passed, then it sent
+  // {"success":false} with no summary. The run ended as "Task could not be completed." with no reason, and the lead had to continue it.
+  it('is sent back once for the blocker when it says success false and gives no summary', async () => {
+    const { success, results, calls } = await run([create, finish('d1', { success: false }), finish('d2', { success: true, completedOriginalRequest: true, summary: 'Wrote SPEC.md.' })]);
+    expect(results.filter((text) => /gives no summary/.test(text))).toHaveLength(1);
+    expect({ success, calls }).toEqual({ success: true, calls: 3 });
+  });
+
+  it('is a failure when it still gives no summary after being sent back once', async () => {
+    const { success, results, calls } = await run([create, finish('d1', { success: false }), finish('d2', { success: false })]);
+    expect(results.filter((text) => /gives no summary/.test(text))).toHaveLength(1);
+    expect({ success, calls }).toEqual({ success: false, calls: 3 });
+  });
+
   it('stays a failure when it says so, whatever the other field says', async () => {
     const { success, calls } = await run([create, finish('d1', { success: false, completedOriginalRequest: true, summary: 'The build is still broken.' })]);
     expect({ success, calls }).toEqual({ success: false, calls: 2 });
