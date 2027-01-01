@@ -634,6 +634,8 @@ export function answerApproval(ticId: string, approvalId: string, yes: boolean, 
       shown: `${outcome.failed ? 'Approved, but it failed' : 'Approved and done'}: ${inShort(approval.preview)}`,
       ...('private' in outcome && outcome.private ? { private: true } : {}), ...('untrusted' in outcome && outcome.untrusted ? { untrusted: true } : {}),
       ...(outcome.files?.length ? { files: outcome.files } : {}),
+      // The card the call declared goes with its result, as it does for a call that needed no yes (the chat shows it under this note).
+      ...(outcome.appView ? { appView: outcome.appView } : {}),
     });
     // Files from an approved result go to the channel too, as files from a tool that needed no yes do.
     if (!outcome.failed && outcome.files?.length) await deliverFiles(ticId, opts.via, outcome.files).catch(() => undefined);

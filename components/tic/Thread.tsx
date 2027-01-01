@@ -76,7 +76,7 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
               saveable={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.canSave === true}
               choices={choices}
               between={entry.via === 'goal' && entries.slice(at + 1).find((later) => later.role === 'you' || (later.role === 'tic' && later.text))?.role === 'tic'}
-            />{entry.files?.length ? <FileCards files={entry.files} onUse={actions.onUseFile} onPictureChange={actions.onPictureChange} onPictureUse={actions.onPictureUse} /> : null}</>}
+            />{entry.files?.length ? <FileCards files={entry.files} onUse={actions.onUseFile} onPictureChange={actions.onPictureChange} onPictureUse={actions.onPictureUse} /> : null}{entry.appView ? <AppCard server={entry.appView.server} tool={entry.appView.tool} uri={entry.appView.uri} text={entry.appView.text} keep={entry.appView.keep} conversation={actions.conversation} onDraft={actions.onCardText} /> : null}</>}
           </li>
         );
       })}
