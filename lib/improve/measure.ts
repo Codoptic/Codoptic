@@ -58,6 +58,8 @@ export interface MeasureRun {
   sandboxed?: boolean;
   exitCode?: number | null;
   durationMs: number;
+  /** The end of the command's output, as the person can read it beside the number (at most 600 characters). */
+  sample?: string;
 }
 
 export interface MeasureOptions {
@@ -123,7 +125,7 @@ export function runMeasure(options: MeasureOptions): Promise<MeasureRun> {
       settled = true;
       clearTimeout(timer);
       options.signal?.removeEventListener('abort', onAbort);
-      resolve({ ...run, durationMs: Date.now() - started });
+      resolve({ ...run, durationMs: Date.now() - started, sample: output.slice(-600) });
     };
     const kill = () => {
       if (pid !== undefined) stopGroup(pid);
