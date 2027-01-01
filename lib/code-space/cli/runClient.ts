@@ -80,8 +80,10 @@ export class RunClient {
     return (await response.json()) as T;
   }
 
-  async board(): Promise<BoardRun[]> {
-    const body = await this.json<{ runs?: BoardRun[] }>('/api/code-space/board');
+  /** The board's runs. With a session id, every run of that conversation (not only the newest ones). */
+  async board(sessionId?: string): Promise<BoardRun[]> {
+    const query = sessionId ? `?session=${encodeURIComponent(sessionId)}` : '';
+    const body = await this.json<{ runs?: BoardRun[] }>(`/api/code-space/board${query}`);
     return body.runs ?? [];
   }
 

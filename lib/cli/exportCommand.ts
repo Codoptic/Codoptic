@@ -94,7 +94,7 @@ interface RunRecord {
 
 /** The session's runs, oldest first, read from the server's board. */
 async function runsOfSession(client: RunClient, sessionId: string): Promise<RunRecord[]> {
-  const board = await client.board();
+  const board = await client.board(sessionId);
   return board.filter((run) => run.sessionId === sessionId).map((run) => ({ runId: run.runId, sessionId: run.sessionId, mode: run.mode, state: run.state, startedAt: run.startedAt, projectName: run.projectName })).sort((a, b) => a.startedAt - b.startedAt || a.runId.localeCompare(b.runId));
 }
 
