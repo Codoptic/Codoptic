@@ -27,11 +27,13 @@ describe('mannWhitneySmaller', () => {
 
 describe('decideKeep', () => {
   it('keeps a clear gain with a spread smaller than the gain', () => {
-    const best = [212, 210, 214, 211, 213];
-    const trial = [150, 151, 149, 150, 152];
+    // Ten runs a side: a clean split of five against five has p = 0.004, above the 0.001 default.
+    const best = [212, 210, 214, 211, 213, 212, 210, 214, 211, 213];
+    const trial = [150, 151, 149, 150, 152, 150, 151, 149, 150, 152];
     const d = decideKeep({ best, trial, direction: 'lower' });
     expect(d.verdict).toBe('keep');
     expect(d.gain).toBeCloseTo(212 - 150, 6);
+    expect(d.p).toBeLessThanOrEqual(0.001);
     expect(d.reason).toMatch(/Better/);
   });
 
@@ -65,14 +67,14 @@ describe('decideKeep', () => {
   });
 
   it('discards a change that is clearly worse', () => {
-    const best = [100, 101, 99, 100, 102, 98];
-    const trial = [140, 141, 139, 142, 140, 138];
+    const best = [100, 101, 99, 100, 102, 98, 100, 101, 99, 100];
+    const trial = [140, 141, 139, 142, 140, 138, 140, 141, 139, 142];
     expect(decideKeep({ best, trial, direction: 'lower' }).verdict).toBe('discard');
   });
 
   it('reads higher-is-better measures the other way round', () => {
-    const best = [50, 51, 49, 50, 52];
-    const trial = [80, 81, 79, 82, 80];
+    const best = [50, 51, 49, 50, 52, 50, 51, 49, 50, 52];
+    const trial = [80, 81, 79, 82, 80, 80, 81, 79, 82, 80];
     const d = decideKeep({ best, trial, direction: 'higher' });
     expect(d.verdict).toBe('keep');
     expect(d.gain).toBeGreaterThan(0);

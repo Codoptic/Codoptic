@@ -16,7 +16,7 @@ export interface KeepInput {
   /** Runs of the change. */
   trial: number[];
   direction: Direction;
-  /** One-sided significance level. Chosen by the simulation in keepRule.simulation.test.ts. */
+  /** One-sided significance level per look. Defaults to DEFAULT_ALPHA. */
   alpha?: number;
   /** When true, an undecided comparison is discarded instead of asking for more runs. */
   final?: boolean;
@@ -38,7 +38,12 @@ export interface KeepDecision {
   p: number | null;
 }
 
-export const DEFAULT_ALPHA = 0.05;
+/**
+ * One-sided level per look. Chosen by scripts/improve/keep-sim.ts over 30-round runs: at 0.05 about 5% of runs with no real change
+ * kept a wrong change (14% with noisy runs); at 0.001 it is 0% steady and 0.07% noisy. A clean split of 5 against 5 has
+ * p = 0.004, so a decision needs 10 runs a side at this level.
+ */
+export const DEFAULT_ALPHA = 0.001;
 
 export function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
