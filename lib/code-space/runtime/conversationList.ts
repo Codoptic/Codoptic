@@ -18,6 +18,8 @@ const Changes = z.object({
   version: z.literal(1),
   removed: z.record(z.string(), z.number()),
   titles: z.record(z.string(), z.string()),
+  /** Short names Codoptic made from what was first asked. A name the person gave comes before it. */
+  named: z.record(z.string(), z.string()).default({}),
   moved: z.record(z.string(), z.string()),
   /** Conversations put under another project, by id. */
   placed: z.record(z.string(), z.string()).default({}),
@@ -36,7 +38,7 @@ const bare = (root: string) => root.replace(/\/+$/, '');
 const file = () => path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic', 'projects'), '_conversations', 'list.json');
 
 async function read(): Promise<Changes> {
-  const none: Changes = { version: 1, removed: {}, titles: {}, moved: {}, placed: {}, archived: {}, pinned: {}, takenBack: {} };
+  const none: Changes = { version: 1, removed: {}, titles: {}, named: {}, moved: {}, placed: {}, archived: {}, pinned: {}, takenBack: {} };
   try {
     const parsed = Changes.safeParse(JSON.parse(await fs.readFile(file(), 'utf8')));
     return parsed.success ? parsed.data : none;
@@ -52,7 +54,7 @@ function change(edit: (changes: Changes) => void): Promise<void> {
   const mine = line.last.then(async () => {
     const changes = await read();
     edit(changes);
-    for (const key of ['removed', 'titles', 'moved', 'placed', 'archived', 'pinned', 'takenBack'] as const) changes[key] = Object.fromEntries(Object.entries(changes[key]).slice(-KEPT)) as never;
+    for (const key of ['removed', 'titles', 'named', 'moved', 'placed', 'archived', 'pinned', 'takenBack'] as const) changes[key] = Object.fromEntries(Object.entries(changes[key]).slice(-KEPT)) as never;
     await writeFileAtomic(file(), JSON.stringify(changes), 0o600);
   });
   line.last = mine.catch(() => undefined);
@@ -66,14 +68,17 @@ export function onConversationListChange(tell: () => void): () => void {
   return () => void listeners.delete(tell);
 }
 
-/** The name the person gave a conversation, if they gave one. */
-export const givenName = async (sessionId: string): Promise<string | undefined> => (await read()).titles[sessionId];
+/** A conversation's name: the one the person gave it, else the short one made for it. None when it has neither. */
+export const givenName = async (sessionId: string): Promise<string | undefined> => (await givenNames())[sessionId];
 
-/** Every name the person gave a conversation, by its id. */
-export const givenNames = async (): Promise<Record<string, string>> => (await read()).titles;
+/** Every conversation's name, by its id. */
+export const givenNames = async (): Promise<Record<string, string>> => {
+  const { named, titles } = await read();
+  return { ...named, ...titles };
+};
 
 /**
- * What each conversation among these runs is called: the name the person gave it, else what it was first asked (the first run's title).
+ * What each conversation among these runs is called: its name (given by the person, or made for it), else what it was first asked (the first run's title).
  * A run's own title is what it was asked; this is the name its conversation carries on every page.
  */
 export function conversationNames(runs: ReadonlyArray<Pick<RunIndexRecord, 'sessionId' | 'startedAt' | 'title'>>, titles: Readonly<Record<string, string>>): Map<string, string> {
@@ -91,6 +96,7 @@ export const removeConversations = async (sessionIds: readonly string[], now = D
       delete changes.removed[id];
       changes.removed[id] = now;
       delete changes.titles[id];
+      delete changes.named[id];
     }
   });
   // Nothing may wake a removed conversation: its wait, its watches and their commands end with it.
@@ -142,6 +148,9 @@ export const takenBackRuns = async (): Promise<Set<string>> => new Set(Object.ke
 
 export const renameConversation = (sessionId: string, title: string): Promise<void> => change((changes) => void (changes.titles[sessionId] = title));
 
+/** The short name made for a conversation from its first message. Kept here, so every page and device shows the same one. */
+export const nameConversation = (sessionId: string, title: string): Promise<void> => change((changes) => void (changes.named[sessionId] = title));
+
 /** A project's folder has a new path: conversations that ran under the old one belong to the new one. */
 export const moveConversations = (from: string, to: string): Promise<void> =>
   change((changes) => {
@@ -160,7 +169,7 @@ const AT_WORK: ReadonlySet<RunIndexRecord['state']> = new Set(['working', 'queue
 
 /** The runs as the list shows them: each under its conversation's name, which is the one the person gave it or else what it was first asked. A removed conversation is back once it works again: nothing runs on this Mac out of sight. */
 export async function asListed(runs: readonly RunIndexRecord[]): Promise<RunIndexRecord[]> {
-  const { removed, titles, moved, placed, takenBack } = await read();
+  const { removed, titles, named, moved, placed, takenBack } = await read();
   const first = new Map<string, RunIndexRecord>();
   // A conversation that went back to its very start still has its place in the list.
   const stays = new Set(runs.filter((run) => !takenBack[run.runId]).map((run) => run.sessionId));
@@ -171,7 +180,7 @@ export async function asListed(runs: readonly RunIndexRecord[]): Promise<RunInde
     .map((run) => {
       const root = placed[run.sessionId] ?? moved[bare(run.projectRoot)];
       const opened = first.get(run.sessionId)!;
-      const title = titles[run.sessionId] ?? titleOf(opened.request ?? opened.title);
+      const title = titles[run.sessionId] ?? named[run.sessionId] ?? titleOf(opened.request ?? opened.title);
       return { ...run, title, ...(root ? { projectRoot: root, projectName: path.basename(root) } : {}) };
     });
 }

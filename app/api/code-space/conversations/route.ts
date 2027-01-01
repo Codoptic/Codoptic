@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { stat } from 'node:fs/promises';
-import { archiveConversations, moveConversations, pinConversation, placeConversation, removeConversations, renameConversation, unarchiveConversations } from '@/lib/code-space/runtime/conversationList';
+import { archiveConversations, moveConversations, nameConversation, pinConversation, placeConversation, removeConversations, renameConversation, unarchiveConversations } from '@/lib/code-space/runtime/conversationList';
 import { publicErrorResponse } from '@/lib/code-space/runtime/publicErrors';
 import { listActiveRuns } from '@/lib/code-space/runtime/runClients';
 import { listRunRecords } from '@/lib/code-space/runtime/runIndex';
@@ -15,6 +15,8 @@ const Body = z.discriminatedUnion('action', [
   z.object({ action: z.literal('remove'), sessionIds: z.array(Id).max(1_000) }),
   z.object({ action: z.literal('mark'), sessionId: Id, pinned: z.boolean().optional(), archived: z.boolean().optional() }),
   z.object({ action: z.literal('rename'), sessionId: Id, title: z.string().trim().min(1).max(200) }),
+  // The short name made from the first message; a name the person gave comes before it.
+  z.object({ action: z.literal('name'), sessionId: Id, title: z.string().trim().min(1).max(200) }),
   z.object({ action: z.literal('place'), sessionId: Id, root: z.string().startsWith('/').max(4_096) }),
   z.object({ action: z.literal('move'), from: z.string().startsWith('/').max(4_096), to: z.string().startsWith('/').max(4_096) }),
 ]);
@@ -34,6 +36,7 @@ export async function POST(req: Request) {
       if (input.pinned !== undefined) await pinConversation(input.sessionId, input.pinned);
       if (input.archived !== undefined) await (input.archived ? archiveConversations : unarchiveConversations)([input.sessionId]);
     } else if (input.action === 'rename') await renameConversation(input.sessionId, input.title);
+    else if (input.action === 'name') await nameConversation(input.sessionId, input.title);
     else if (input.action === 'place') {
       const guarded = guardPath(input.root);
       if (!guarded.ok) return Response.json({ error: guarded.reason }, { status: 400 });

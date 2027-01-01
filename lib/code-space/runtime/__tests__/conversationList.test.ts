@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { asListed, moveConversations, onConversationListChange, removeConversations, renameConversation } from '../conversationList';
+import { asListed, givenName, moveConversations, nameConversation, onConversationListChange, removeConversations, renameConversation } from '../conversationList';
 import type { RunIndexRecord } from '../runIndex';
 
 let dir: string;
@@ -41,6 +41,16 @@ it('gives every run of a conversation one name: the given one, or else what it w
   expect((await asListed(runs)).map((item) => item.title)).toEqual(['GAPS: Find what is missing', 'GAPS: Find what is missing', 'Add a theme switch']);
   await renameConversation('one', 'fb-gaps');
   expect((await asListed(runs)).map((item) => item.title)).toEqual(['fb-gaps', 'fb-gaps', 'Add a theme switch']);
+});
+
+it('uses the short name made for a conversation, but never over one the person gave', async () => {
+  await nameConversation('one', 'Three Step List');
+  expect((await asListed([run('one', { request: 'Build a small to-do list in three steps' })]))[0]!.title).toBe('Three Step List');
+  expect(await givenName('one')).toBe('Three Step List');
+  await renameConversation('one', 'My list');
+  await nameConversation('one', 'Another Short Name');
+  expect((await asListed([run('one')]))[0]!.title).toBe('My list');
+  expect(await givenName('one')).toBe('My list');
 });
 
 it('tells who listens when the list changes', async () => {

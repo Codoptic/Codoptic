@@ -6,6 +6,7 @@ import { resolveApiKey, resolveModel, type ProviderSettings } from './runProvide
 import type { CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import type { CodeSpaceAgentSession, CodeSpaceEditorTab, CodeSpaceMessage, CodeSpaceProject } from '@/lib/code-space/core';
 import { isFullAccessOn } from '@/lib/code-space/client/access';
+import { changeConversationList } from '@/lib/code-space/client/conversationStates';
 import { shouldAutoApplyCodeSpaceDiffs, type CodeSpaceExecutionPolicy } from '@/lib/code-space/executionPolicy';
 import type { SelectedMention } from '@/lib/code-space/mentions/types';
 import { runtimeAttachmentFor } from '@/lib/code-space/mentions/diagramMentions';
@@ -375,6 +376,8 @@ export function useAgentRun(params: UseAgentRunParams) {
             sessionStore.patchSession(id, (s) =>
               s.title === 'New coding session' || s.title === userPrompt.slice(0, 56) ? { ...s, title, updatedAt: Date.now() } : s,
             );
+            // Kept on the server too, or another browser and the phone show the whole first message instead.
+            void changeConversationList({ action: 'name', sessionId: id, title }).catch(() => undefined);
           },
           'code-space',
         );
