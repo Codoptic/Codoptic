@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { fieldsOf, type QuestionField } from '@/lib/code-space/runtime/mcp/serverQuestion';
-import { askInChat, chatCanAnswer, endQuestions, openQuestions, promptFor, replyInChat, type QuestionOutcome } from '../serverQuestions';
+import { askInChat, chatCanAnswer, endQuestions, openQuestions, promptFor, replyInChat, screenQuestions, type QuestionOutcome } from '../serverQuestions';
 
 const fieldsFor = (schema: unknown): QuestionField[] => {
   const result = fieldsOf(schema);
@@ -62,7 +62,7 @@ describe('the reply rules, one question in a chat', () => {
 
   it('for a free text field the next message is the answer', async () => {
     const one = ask('t5', 'telegram', text);
-    expect(replyInChat('t5', 'telegram', 'Sydney, near the harbour')).toMatchObject({ kind: 'answered' });
+    expect(replyInChat('t5', 'telegram', 'answer: Sydney, near the harbour')).toMatchObject({ kind: 'answered' });
     expect(await one.outcome).toEqual({ action: 'accept', content: { city: 'Sydney, near the harbour' } });
   });
 
@@ -75,13 +75,14 @@ describe('the reply rules, one question in a chat', () => {
     expect(await two2.outcome).toEqual({ action: 'decline' });
   });
 
-  it('a form with more than one field is answered in Tic, and the chat says so', async () => {
+  it('a form with more than one field waits on the Tic screen, so it does not hold up the chat, and the chat says where it is', async () => {
     const one = ask('t7', 'telegram', two);
-    expect(one.sent[0]).toContain('Open Tic to answer it.');
-    expect(replyInChat('t7', 'telegram', 'anything')).toEqual({ kind: 'answered', reply: 'Open Tic to answer maps: its question has more than one field.' });
-    expect(openQuestions('t7', 'telegram')).toBe(1);
+    expect(one.sent[0]).toContain('It waits in Tic on this Mac.');
+    expect(replyInChat('t7', 'telegram', 'anything')).toEqual({ kind: 'none' });
+    expect(screenQuestions('t7')).toHaveLength(1);
     endQuestions('t7', 'the call ended');
     expect(await one.outcome).toEqual({ action: 'cancel' });
+    expect(screenQuestions('t7')).toHaveLength(0);
   });
 
   it('a password, token or key is never asked in a chat', () => {
@@ -91,7 +92,7 @@ describe('the reply rules, one question in a chat', () => {
   });
 
   it('the prompt keeps the server’s words as plain text, with what to reply', () => {
-    expect(promptFor('maps', 'Which city? *now*', fieldsFor(text))).toBe('maps asks: Which city? *now*\nReply with your answer, or skip.');
+    expect(promptFor('maps', 'Which city? *now*', fieldsFor(text))).toBe('The app maps asks (this goes to maps): Which city? *now*\nTo answer in words, reply to this message or start with "answer:". Or skip.');
   });
 });
 
@@ -102,20 +103,20 @@ describe('two questions at once', () => {
     const first = ask('t8', 'telegram', text, 'maps', 'Where?');
     const second = ask('t8', 'telegram', text, 'shop', 'Which shop?');
     expect(second.sent).toEqual([]);
-    expect(replyInChat('t8', 'telegram', 'Sydney')).toMatchObject({ kind: 'answered' });
+    expect(replyInChat('t8', 'telegram', 'answer: Sydney')).toMatchObject({ kind: 'answered' });
     expect(await first.outcome).toEqual({ action: 'accept', content: { city: 'Sydney' } });
-    expect(second.sent).toEqual(['shop asks: Which shop?\nReply with your answer, or skip.']);
-    expect(replyInChat('t8', 'telegram', 'Main Street')).toMatchObject({ kind: 'answered' });
+    expect(second.sent).toEqual(['The app shop asks (this goes to shop): Which shop?\nTo answer in words, reply to this message or start with "answer:". Or skip.']);
+    expect(replyInChat('t8', 'telegram', 'answer: Main Street')).toMatchObject({ kind: 'answered' });
     expect(await second.outcome).toEqual({ action: 'accept', content: { city: 'Main Street' } });
   });
 
   it('in two chats, each question gets the reply of its own chat', async () => {
     const tg = ask('t9', 'telegram', text, 'maps');
     const wa = ask('t9', 'whatsapp', text, 'shop');
-    expect(replyInChat('t9', 'whatsapp', 'Bondi')).toMatchObject({ kind: 'answered' });
+    expect(replyInChat('t9', 'whatsapp', 'answer: Bondi')).toMatchObject({ kind: 'answered' });
     expect(await wa.outcome).toEqual({ action: 'accept', content: { city: 'Bondi' } });
     expect(openQuestions('t9', 'telegram')).toBe(1);
-    expect(replyInChat('t9', 'telegram', 'Manly')).toMatchObject({ kind: 'answered' });
+    expect(replyInChat('t9', 'telegram', 'answer: Manly')).toMatchObject({ kind: 'answered' });
     expect(await tg.outcome).toEqual({ action: 'accept', content: { city: 'Manly' } });
   });
 
@@ -127,7 +128,7 @@ describe('two questions at once', () => {
     controller.abort();
     expect(await first).toEqual({ action: 'cancel' });
     expect(second.sent).toHaveLength(1);
-    expect(replyInChat('t10', 'telegram', 'Bondi')).toMatchObject({ kind: 'answered' });
+    expect(replyInChat('t10', 'telegram', 'answer: Bondi')).toMatchObject({ kind: 'answered' });
     expect(await second.outcome).toEqual({ action: 'accept', content: { city: 'Bondi' } });
   });
 

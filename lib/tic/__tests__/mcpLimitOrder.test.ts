@@ -1,3 +1,4 @@
+import { screenQuestions } from '../serverQuestions';
 import { describe, expect, it } from 'vitest';
 import type { McpServerSpec } from '@/lib/code-space/runtime/mcp/configFile';
 import type { CallOutcome, DiscoveredTool } from '@/lib/code-space/runtime/mcp/session';
@@ -107,10 +108,14 @@ describe('a server question during a call', () => {
     expect(result.text).toContain('server got decline');
     expect(result.text).toContain('asked for a password, token or key in a form. That is refused');
   });
-  it('declines a plain question, and says that no chat is open to ask it in, when none can take it', async () => {
+  it('a plain question from a run with no chat waits on the Tic screen, and ends with the call', async () => {
     const list = await mcpTools(depsFor({ maps: [tool('route')] }, {}, askingSession({})));
-    const result = await list.find((item) => item.spec.name === 'mcp__maps__route')!.run({}, ctx);
-    expect(result.text).toContain('server got decline');
-    expect(result.text).toContain('asked a question, but no chat is open to ask it in, so it was declined.');
+    const controller = new AbortController();
+    const running = list.find((item) => item.spec.name === 'mcp__maps__route')!.run({}, { ...ctx, signal: controller.signal });
+    for (let i = 0; i < 200 && screenQuestions(ctx.ticId).length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 1));
+    expect(screenQuestions(ctx.ticId).map((item) => item.server)).toEqual(['maps']);
+    controller.abort();
+    const result = await running;
+    expect(result.text).toContain('ended before it was answered');
   });
 });

@@ -5,7 +5,7 @@ import type { McpServerSpec } from '@/lib/code-space/runtime/mcp/configFile';
 import type { CallOutcome, DiscoveredTool } from '@/lib/code-space/runtime/mcp/session';
 import { pinOf } from '@/lib/code-space/runtime/mcp/manager';
 import { offerFrom, serverCatalogue, type McpDeps, type McpLike } from '../connectors/mcp';
-import { endQuestions, openQuestions, replyInChat, type Channel } from '../serverQuestions';
+import { answerOnScreen, endQuestions, openQuestions, replyInChat, screenQuestions, type Channel } from '../serverQuestions';
 import type { TicTool, ToolContext } from '../tool';
 
 /** A stand-in server whose one tool asks a question, then reports what came back. `ask` gives the form it asks for. */
@@ -74,10 +74,17 @@ describe('a server question through a stand-in server and stand-in channels', ()
     expect(sentTo('flow-b')).toEqual([]);
   });
 
-  it('with no chat open, the question is declined and the result says so', async () => {
+  it('with no chat for the run, the question waits on the Tic screen and is answered there', async () => {
     const schema = { type: 'object', properties: { city: { type: 'string' } } };
-    const text = await runPick(standIn(schema), 'mac-c');
-    expect(text).toContain('no chat is open to ask it in, so it was declined');
+    const catalogue = await serverCatalogue(standIn(schema));
+    const tool = offerFrom(catalogue).tools.find((item: TicTool) => item.spec.name === 'mcp__maps__pick')!;
+    const running = tool.run({}, { ticId: 'mac-c', via: 'routine', signal: new AbortController().signal });
+    for (let i = 0; i < 200 && screenQuestions('mac-c').length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 1));
+    const [question] = screenQuestions('mac-c');
+    expect(question?.server).toBe('maps');
+    expect(sentTo('mac-c')).toEqual([]);
+    expect(answerOnScreen('mac-c', question!.id, { action: 'accept', values: { city: 'Perth' } })).toEqual({ ok: true });
+    expect((await running).text).toContain('Perth');
   });
 
   it('a call that ends before the person answers ends the question in the chat, in plain words', async () => {

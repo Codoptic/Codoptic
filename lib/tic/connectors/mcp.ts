@@ -25,7 +25,7 @@ import { appToolsFor, type AppsDeps } from './apps';
 import { suggestAppTools } from '../tools/suggestApp';
 import { ticFilesFolder } from '../tools/work';
 import { markMadeFile } from '../store';
-import type { TicFile } from '../types';
+import type { TicFile, Via } from '../types';
 import type { TicTool, ToolAction, ToolContext, ToolOutcome } from '../tool';
 import { findServerToolsTool } from './serverFind';
 import { stepNote } from '../live';
@@ -73,7 +73,7 @@ export interface McpDeps {
    * and the tool's result says so; a password, token or key question is always refused and named.
    */
   /** Where a server's question is asked for this Tic, resolved at each call (a cached list is shared by every Tic). Without it, a question is declined. */
-  questionFor?: (ticId: string) => { channel: () => Channel | null; send: (channel: Channel, text: string) => Promise<boolean> } | undefined;
+  questionFor?: (ticId: string) => { channel: (via: Via) => Channel | null; send: (channel: Channel, text: string) => Promise<boolean> } | undefined;
   /** Workspace folders whose approvals count. Without it, every workspace in the trust store is used. */
   approvedRoots?: () => Promise<string[]>;
   isApproved?: (root: string, name: string, fingerprint: string, scope?: 'project' | 'user' | 'plugin') => Promise<boolean>;
@@ -330,23 +330,21 @@ async function withWaitNote<T>(ticId: string, step: string, server: string, work
 }
 
 /**
- * A server's question during a call. With no way to park it, it is declined; a password, token or key is refused. Either way the
- * note goes into the tool's result, so the person sees it in Tic.
+ * A server's question during a call: asked in the chat of the run, or on the Tic screen, and it waits for the person there. A
+ * password, token or key is refused. Any outcome other than an answer goes into the tool's result, so the person sees it in Tic.
  */
-function questionHandler(spec: McpServerSpec, deps: McpDeps, ticId: string, notes: string[], ended: AbortSignal): (request: { message: string; requestedSchema: unknown }) => Promise<QuestionOutcome> {
+function questionHandler(spec: McpServerSpec, deps: McpDeps, ticId: string, via: Via, notes: string[], ended: AbortSignal): (request: { message: string; requestedSchema: unknown }) => Promise<QuestionOutcome> {
   return async (request) => {
     const fields = fieldsOf(request.requestedSchema);
     if ('refused' in fields) {
       notes.push(`The "${spec.name}" server asked for a password, token or key in a form. That is refused: enter it in the tool server settings instead.`);
       return { action: 'decline' };
     }
+    // The chat of the run making the call takes a single-field question; otherwise the Tic screen holds it until the person answers.
     const where = deps.questionFor?.(ticId);
-    const channel = where?.channel() ?? null;
-    if (!where || !channel) {
-      notes.push(`The "${spec.name}" server asked a question, but no chat is open to ask it in, so it was declined.`);
-      return { action: 'decline' };
-    }
-    const outcome = await askInChat({ ticId, channel, server: spec.name, message: request.message, fields: fields.fields, signal: ended }, (text) => where.send(channel, text));
+    const channel = where?.channel(via) ?? null;
+    const send = where ? (text: string) => where.send(channel as Channel, text) : async () => false;
+    const outcome = await askInChat({ ticId, channel, server: spec.name, message: request.message, fields: fields.fields, signal: ended }, send);
     if (outcome.action === 'decline') notes.push(`The person skipped the question from "${spec.name}".`);
     if (outcome.action === 'cancel') notes.push(`The question from "${spec.name}" ended before it was answered.`);
     return outcome;
@@ -373,7 +371,7 @@ async function runServerTool(spec: McpServerSpec, toolName: string, root: string
       const pins = (await (deps.pinsOf ?? getMcpToolPins)(root, spec.name, spec.scope, mcpServerFingerprint(spec))) ?? {};
       const current = tools.find((tool) => tool.name === toolName);
       if (!current || !acceptedBy(current, pins)) return null;
-      return within(session.callTool(toolName, input, { signal: context.signal, onQuestion: questionHandler(spec, deps, context.ticId, notes, ended.signal) }), callMs);
+      return within(session.callTool(toolName, input, { signal: context.signal, onQuestion: questionHandler(spec, deps, context.ticId, context.via, notes, ended.signal) }), callMs);
     }));
     if (!outcome) return failed(`${label} has changed since you approved it, so it did not run. Approve the change in Codoptic first.`);
     const files = await keepPictures(outcome.images ?? [], context.ticId, deps.folder).catch(() => []);
