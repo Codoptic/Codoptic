@@ -95,7 +95,7 @@ afterEach(async () => {
 describe('Connections on the Mac', () => {
   it('shows Apple apps, Telegram, email, Google and the model', async () => {
     await render();
-    expect(headings()).toEqual(['Apple apps', 'Telegram', 'Slack', 'WhatsApp', 'Email', 'Google', 'The model on this Mac']);
+    expect(headings()).toEqual(['Apple apps', 'Telegram', 'Slack', 'WhatsApp', 'Email', 'Google', 'Sign-in', 'Register a Google app, once', 'The model on this Mac']);
     expect(textOf()).toContain('macOS asks your permission for each app');
     expect(textOf()).toContain('System Settings, Privacy & Security, then Automation');
   });
@@ -141,16 +141,19 @@ describe('Connections on the Mac', () => {
     };
     const opened = vi.spyOn(window, 'open').mockReturnValue(null);
     await render();
-    await act(async () => { buttonNamed('Connect Google').click(); });
+    await act(async () => { buttonNamed('Sign in to Google').click(); });
     await flush();
     expect(opened).toHaveBeenCalledWith('https://accounts.google.com/o/oauth2/v2/auth?state=abc', '_blank', 'noopener');
   });
 
   it('lists the Google steps, including the six APIs and the 7-day sign-out', async () => {
     await render();
-    expect(textOf()).toContain('console.cloud.google.com');
-    expect(textOf()).toContain('Gmail, Google Calendar, Google Drive, Google Docs, Google Sheets and Google Slides APIs');
-    expect(textOf()).toContain('add your own address as a test user');
+    expect(container.querySelector('a[href="https://console.cloud.google.com/apis/library"]')).not.toBeNull();
+    for (const api of ['Gmail API', 'Google Calendar API', 'Google Drive API', 'Google Docs API', 'Google Sheets API', 'Google Slides API']) {
+      expect(textOf()).toContain(api);
+      expect(container.querySelector(`button[aria-label="Copy ${api}"]`)).not.toBeNull();
+    }
+    expect(textOf()).toContain('add your own address under test users');
     expect(textOf()).toContain('Google ends the sign-in every 7 days');
   });
 

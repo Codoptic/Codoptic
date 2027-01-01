@@ -1,6 +1,6 @@
 'use client';
 
-import { ExternalLink, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button, ErrorLine, IconButton, Switch } from '@/components/ui';
 import { Field, field } from '@/components/ui/Field';
@@ -9,6 +9,7 @@ import type { TelegramStatus } from '@/lib/tic/channels/telegram';
 import type { SlackStatus } from '@/lib/tic/channels/slack';
 import type { WhatsAppStatus } from '@/lib/tic/channels/whatsapp';
 import { SLACK_MANIFEST } from '@/lib/tic/channels/slackManifest';
+import { GoogleSetUp } from '@/components/plugins/GoogleSetUp';
 import type { TicProfile, TicSettings } from '@/lib/tic/types';
 import { Heading, type Act } from './shared';
 
@@ -16,7 +17,6 @@ const TELEGRAM = '/api/tic/telegram';
 const SLACK = '/api/tic/slack';
 const WHATSAPP = '/api/tic/whatsapp';
 const EMAIL = '/api/tic/email';
-const GOOGLE = '/api/tic/google';
 
 export interface ConnectionsPanelProps {
   tic: TicProfile;
@@ -79,27 +79,6 @@ const COUNT_LABELS: Array<[keyof EmailCounts, string]> = [
   ['unverified', 'Not confirmed as yours'],
   ['automatic', 'Automatic mail'],
   ['own', "Tic's own mail"],
-];
-
-/** The Google status the Mac route answers: the sign-in, and which apps Tic may use. */
-interface GoogleStatus {
-  configured: boolean;
-  connected: boolean;
-  email?: string;
-  mayEnd?: boolean;
-  apps?: Record<GoogleAppKey, boolean>;
-}
-
-type GoogleAppKey = 'gmail' | 'calendar' | 'drive' | 'docs' | 'sheets' | 'slides' | 'files';
-/** Short labels for the switches. Gmail, Calendar and Drive start on; the others are off until switched on. */
-const GOOGLE_APP_LABELS: Array<[GoogleAppKey, string]> = [
-  ['gmail', 'Gmail'],
-  ['calendar', 'Calendar'],
-  ['drive', 'Drive'],
-  ['docs', 'Docs'],
-  ['sheets', 'Sheets'],
-  ['slides', 'Slides'],
-  ['files', 'Make and edit files'],
 ];
 
 const clock = (at: number) => new Date(at).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' });
@@ -619,141 +598,10 @@ function OwnerAddresses({ list, onChange, disabled }: { list: string[]; onChange
 }
 
 function GoogleSection({ live }: { live: boolean }) {
-  const route = useRoute<GoogleStatus>(GOOGLE, true);
-  const [clientId, setClientId] = useState('');
-  const [clientSecret, setClientSecret] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
-  const status = route.state;
-
-  const saveClient = async (event: FormEvent) => {
-    event.preventDefault();
-    const secret = clientSecret;
-    setClientSecret('');
-    setBusy(true);
-    route.setProblem(null);
-    setNote(null);
-    const reply = await call(GOOGLE, { do: 'client', clientId: clientId.trim(), clientSecret: secret.trim() });
-    setBusy(false);
-    if (!reply.ok) return route.setProblem(reply.error);
-    setNote('Saved. Now connect.');
-    await route.load();
-  };
-
-  // Set while a sign-in is waiting: the link is there if the tab was blocked, and coming back to this window reads the result.
-  const [signIn, setSignIn] = useState<string | null>(null);
-  const reload = route.load;
-  useEffect(() => {
-    if (!signIn) return;
-    const look = () => void reload();
-    window.addEventListener('focus', look);
-    document.addEventListener('visibilitychange', look);
-    return () => {
-      window.removeEventListener('focus', look);
-      document.removeEventListener('visibilitychange', look);
-    };
-  }, [signIn, reload]);
-
-  const connect = async () => {
-    setBusy(true);
-    route.setProblem(null);
-    setNote(null);
-    const reply = await call<{ url: string }>(GOOGLE, { do: 'connect' });
-    setBusy(false);
-    if (!reply.ok) return route.setProblem(reply.error);
-    // The address holds no secret: it is Google's sign-in page.
-    window.open(reply.data.url, '_blank', 'noopener');
-    setSignIn(reply.data.url);
-    setNote('Finish signing in on the Google tab. This updates when you come back.');
-  };
-
-  const disconnect = async () => {
-    setBusy(true);
-    route.setProblem(null);
-    const reply = await call<{ revoked: boolean }>(GOOGLE, { do: 'disconnect' });
-    setBusy(false);
-    if (!reply.ok) return route.setProblem(reply.error);
-    setNote(reply.data.revoked ? 'Disconnected.' : 'Disconnected here. Google did not confirm. Remove Codoptic from your Google account permissions too.');
-    await route.load();
-  };
-
-  // One switch per app. Each change is saved on the Mac; the next connect asks Google only for the apps that are new.
-  const setApp = async (app: GoogleAppKey, on: boolean) => {
-    const next = { ...(status?.apps ?? {}), [app]: on } as Record<GoogleAppKey, boolean>;
-    setBusy(true);
-    route.setProblem(null);
-    const reply = await call(GOOGLE, { do: 'apps', apps: next });
-    setBusy(false);
-    if (!reply.ok) return route.setProblem(reply.error);
-    await route.load();
-  };
-
-  const disabled = !live || busy;
   return (
     <section className="space-y-3" aria-labelledby="google-heading">
       <Heading id="google-heading">Google</Heading>
-      <ol className="list-decimal space-y-1 pl-5 text-[15px] leading-6 text-ink-200 marker:text-ink-400">
-        <li>Open console.cloud.google.com and choose or create a project.</li>
-        <li>Turn on the Gmail, Google Calendar, Google Drive, Google Docs, Google Sheets and Google Slides APIs (APIs &amp; Services, then Library). Turn on only the apps you switch on below.</li>
-        <li>Set up the OAuth consent screen. Internal is for a Google Workspace account: no weekly sign-in. Testing is for a personal account: add your own address as a test user, and Google ends the sign-in every 7 days.</li>
-        <li>Create credentials, OAuth client ID, type Desktop app. Copy the client ID and client secret below.</li>
-      </ol>
-      <form onSubmit={(event) => void saveClient(event)} className="space-y-3">
-        <Field label="Client ID">
-          <input autoComplete="off" spellCheck={false} value={clientId} onChange={(event) => setClientId(event.target.value)} className={`${field} min-h-11`} />
-        </Field>
-        <Field label="Client secret">
-          <input type="password" autoComplete="off" spellCheck={false} value={clientSecret} onChange={(event) => setClientSecret(event.target.value)} className={`${field} min-h-11`} />
-        </Field>
-        <Button type="submit" tone="go" filled className="min-h-11" busy={busy} disabled={disabled || !clientId.trim() || !clientSecret.trim()}>Save client</Button>
-      </form>
-      {status?.connected && status.mayEnd && <p role="status" className="text-[13px] leading-5 text-ink-300">This sign-in is seven days old. On a Testing app, Google may end it: connect again if Tic says it cannot reach Google.</p>}
-      {status?.connected && status.apps && (
-        <fieldset className="space-y-1" disabled={disabled}>
-          <legend className="text-[15px] font-semibold text-ink-100">Apps Tic may use</legend>
-          <p className="text-[13px] leading-5 text-ink-400">Tic keeps what it reads on this Mac’s model.</p>
-          <div className="flex flex-wrap gap-x-4 gap-y-1">
-            {GOOGLE_APP_LABELS.map(([app, label]) => (
-              <label key={app} className="inline-flex min-h-11 items-center gap-2 text-[15px] text-ink-200">
-                <input type="checkbox" className="h-5 w-5" checked={status.apps?.[app] === true} onChange={(event) => void setApp(app, event.target.checked)} />
-                {label}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-      )}
-      <form onSubmit={(event) => void saveClient(event)} className="space-y-3">
-        <Field label="Client ID">
-          <input autoComplete="off" spellCheck={false} value={clientId} onChange={(event) => setClientId(event.target.value)} className={`${field} min-h-11`} />
-        </Field>
-        <Field label="Client secret">
-          <input type="password" autoComplete="off" spellCheck={false} value={clientSecret} onChange={(event) => setClientSecret(event.target.value)} className={`${field} min-h-11`} />
-        </Field>
-        <Button type="submit" tone="go" filled className="min-h-11" busy={busy} disabled={disabled || !clientId.trim() || !clientSecret.trim()}>Save client</Button>
-      </form>
-      {status && (
-        <div className="space-y-2">
-          <p role="status" className="text-[15px] leading-6 text-ink-200">
-            {status.connected
-              ? `Connected${status.email ? ` as ${status.email}` : ''}.`
-              : status.configured ? 'Not connected yet.' : 'Not set up yet.'}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button icon={ExternalLink} tone="go" className="min-h-11" disabled={disabled || !status.configured} onClick={() => void connect()}>
-              {status.connected ? 'Connect again' : 'Connect Google'}
-            </Button>
-            <IconButton icon={RefreshCw} className="!h-11 !w-11" disabled={disabled} label="Check again" tip="Ask Google again" onClick={() => void route.load()} />
-            {status.connected && <Button tone="stop" icon={Trash2} className="min-h-11" disabled={disabled} onClick={() => void disconnect()}>Disconnect Google</Button>}
-          </div>
-        </div>
-      )}
-      {signIn && route.state?.connected ? null : note && <p role="status" className="text-[13px] leading-5 text-ink-300">{note}</p>}
-      {signIn && !route.state?.connected && (
-        <a href={signIn} target="_blank" rel="noopener noreferrer" className="ui-target inline-flex min-h-11 items-center text-[15px] font-semibold text-accent underline underline-offset-2">
-          Open the Google sign-in page
-        </a>
-      )}
-      <ErrorLine message={route.problem} />
+      <GoogleSetUp live={live} />
     </section>
   );
 }
