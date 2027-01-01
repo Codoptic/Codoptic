@@ -18,6 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { encodeMessage, type FramedItem } from '../framing';
 import { ExecState, readSse, type Approval, type RawEvent } from '../../code-space/cli/exec';
+import { TurnTextJoiner } from './messageJoin';
 import { BackendError, type CodopticBackend, type Decision } from './backend';
 import { approvalView, toolCallTitle, toolDiffs, toolLocations } from './display';
 import { StreamRedactor } from './streamRedact';
@@ -277,6 +278,8 @@ export class AcpServer {
       };
       const stream = await this.options.backend.startTurn(body, turn.controller.signal);
       const state = new ExecState();
+      // Messages of this turn are joined as the terminal prints them: a repeated final answer is not shown twice (messageJoin.ts).
+      const joiner = new TurnTextJoiner();
       this.streams.set(session.id, new StreamRedactor(this.options.redact));
       try {
       for await (const raw of readSse(stream)) {
@@ -287,11 +290,14 @@ export class AcpServer {
           // A stop that came before the run's id was known is sent now that it is.
           if (turn.cancelled) void this.stopRun(turn);
         }
-        if (line) this.show(session.id, line);
+        if (raw.type === 'text_delta') {
+          for (const piece of joiner.push((raw as { newMessage?: unknown }).newMessage === true, text(raw.delta))) this.show(session.id, { type: 'text', delta: piece });
+        } else if (line) this.show(session.id, line);
         for (const approval of state.approvals) this.askAboutApproval(turn, approval);
         if (turn.cancelled) break;
       }
       } finally {
+        for (const piece of joiner.end()) this.show(session.id, { type: 'text', delta: piece });
         // The held-back end of the answer goes out now, scrubbed, whatever ended the turn.
         const rest = this.streams.get(session.id)?.flush() ?? '';
         this.streams.delete(session.id);
