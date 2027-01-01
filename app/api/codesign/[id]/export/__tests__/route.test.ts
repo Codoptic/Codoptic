@@ -51,7 +51,7 @@ describe('the export route: refusals in plain words', () => {
 
   it('refuses a format it does not make, and names the ones it does', async () => {
     const made = await sampleDesign('Refused format');
-    const res = await post(made.id, { format: 'docx' });
+    const res = await post(made.id, { format: 'gif' });
     expect(res.status).toBe(400);
     expect((await res.json()).error).toMatch(/Choose one of these formats: PDF/);
   });
@@ -143,5 +143,36 @@ describe('the export route: files', () => {
     expect(html).toContain("connect-src 'none'");
     expect(html).not.toMatch(/<script/i);
     expect(html).toContain('Hello design');
+  });
+});
+
+describe('the export route: Word and SVG', () => {
+  it('sends a Word file that holds the words, and names the look', async () => {
+    const made = await sampleDesign('Word route');
+    const res = await post(made.id, { format: 'docx' });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('wordprocessingml');
+    expect(res.headers.get('content-disposition')).toContain('Word route.docx');
+    const xml = readZip(Buffer.from(await res.arrayBuffer())).find((f) => f.name === 'word/document.xml')?.bytes.toString('utf8') ?? '';
+    expect(xml).toContain('Hello design');
+    expect(xml).toContain('Some body words');
+    expect(notesOf(res).join(' ')).toContain('nearest look');
+  }, 60_000);
+
+  it('sends one SVG for one board, with its words as text', async () => {
+    const made = await sampleDesign('SVG route');
+    const res = await post(made.id, { format: 'svg', boards: [made.board] });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('image/svg+xml');
+    const svg = await res.text();
+    expect(svg).toContain('>Hello design</text>');
+    expect(svg).not.toContain('foreignObject');
+  }, 60_000);
+
+  it('says the presses do not play first, for the web page', async () => {
+    const made = await sampleDesign('HTML note');
+    const res = await post(made.id, { format: 'html' });
+    expect(res.status).toBe(200);
+    expect(notesOf(res)[0]).toMatch(/^Presses do not play in the HTML file/);
   });
 });

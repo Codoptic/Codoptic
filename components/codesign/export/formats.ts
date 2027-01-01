@@ -1,11 +1,16 @@
 /** Export formats, file names and the plain-words notes about what could not be kept. Shared by the menu and the route. */
 
+/** Said first in the export menu and kept in the web page's note: presses do not play in the HTML file until the player (V11) is in. */
+export const HTML_PRESS_NOTE = 'Presses do not play in the HTML file. Its pictures and words are exact, but buttons only show.';
+
 export const EXPORT_FORMATS = [
-  { id: 'pdf', label: 'PDF, for printing or sharing', extension: 'pdf', mime: 'application/pdf', scope: 'file' },
-  { id: 'png', label: 'PNG picture, 1x', extension: 'png', mime: 'image/png', scope: 'picture' },
-  { id: 'png2x', label: 'PNG picture, 2x, sharper', extension: 'png', mime: 'image/png', scope: 'picture' },
-  { id: 'pptx', label: 'PowerPoint, one slide per board', extension: 'pptx', mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', scope: 'file' },
-  { id: 'html', label: 'Web page, one file that works offline', extension: 'html', mime: 'text/html; charset=utf-8', scope: 'file' },
+  { id: 'pdf', label: 'PDF: exact look', making: 'PDF', extension: 'pdf', mime: 'application/pdf', scope: 'file' },
+  { id: 'png', label: 'PNG picture, 1x', making: 'picture', extension: 'png', mime: 'image/png', scope: 'picture' },
+  { id: 'png2x', label: 'PNG picture, 2x, sharper', making: 'picture', extension: 'png', mime: 'image/png', scope: 'picture' },
+  { id: 'pptx', label: 'PowerPoint, one slide per board', making: 'PowerPoint', extension: 'pptx', mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', scope: 'file' },
+  { id: 'docx', label: 'Word: edit the text', making: 'Word file', extension: 'docx', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', scope: 'file' },
+  { id: 'svg', label: 'SVG: text stays text', making: 'SVG', extension: 'svg', mime: 'image/svg+xml', scope: 'picture' },
+  { id: 'html', label: 'Web page, one file that works offline', making: 'web page', extension: 'html', mime: 'text/html; charset=utf-8', scope: 'file' },
 ] as const;
 
 export type ExportFormatId = (typeof EXPORT_FORMATS)[number]['id'];

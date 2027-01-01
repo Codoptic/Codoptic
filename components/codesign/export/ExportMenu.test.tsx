@@ -28,7 +28,7 @@ it('opens with the formats in plain words and every board chosen', async () => {
   await act(async () => button('Export').click());
   expect(dialog()).not.toBeNull();
   const labels = [...document.querySelectorAll('input[type="radio"]')].map((i) => i.closest('label')?.textContent);
-  expect(labels).toContain('PDF, for printing or sharing');
+  expect(labels).toContain('PDF: exact look');
   expect(labels).toContain('Web page, one file that works offline');
   expect(button('Export Two boards')).toBeDefined();
   await act(async () => root.unmount());

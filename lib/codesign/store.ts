@@ -215,6 +215,8 @@ export async function listDesigns(): Promise<DesignSummary[]> {
   const out: DesignSummary[] = [];
   for (const name of names) {
     if (!DESIGN_ID.test(name)) continue;
+    // A version copy made by Versions has a marker file and is kept off the start page.
+    if (await fs.stat(path.join(designsRoot(), name, 'variant-of.json')).then(() => true, () => false)) continue;
     const design = await readJson<Design>(path.join(designsRoot(), name, 'design.json'));
     if (design) out.push({ id: design.id, title: design.title, revision: design.revision, boards: design.boards.length, updatedAt: design.updatedAt });
   }
@@ -358,6 +360,8 @@ export async function applyChange(id: string, req: ChangeRequest): Promise<Chang
     if (req.by === 'agent' && outcome.applied.length >= LARGE_AGENT_CHANGE) {
       await snapshotLocked(id, design, `Before the agent’s change: ${req.label ?? describeOps(outcome.applied)}`, 'agent');
     }
+    // Named before the change, and only once it is allowed: a refused change leaves no version behind.
+    if (req.versionBefore) await snapshotLocked(id, design, req.versionBefore, req.by);
     return commit(id, design, outcome.design, outcome.applied, outcome.undo, outcome.touched, {
       by: req.by,
       label: req.label ?? describeOps(outcome.applied),
