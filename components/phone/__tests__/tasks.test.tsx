@@ -96,4 +96,24 @@ describe('helpers and commands at work', () => {
       vi.useRealTimers();
     }
   });
+
+  it('shows a team as its card on the phone: members once, their lines, and Stop team for this team only', async () => {
+    const team = {
+      title: 'Fix the parser', reason: '', startedAt: Date.now() - 60_000, working: 1, unread: 2, stoppable: 1,
+      members: [
+        { id: 'helper:r/h1', helperId: 'h1', role: 'Tokenizer', state: 'running' as const, doing: 'Edited tokenizer.ts', items: [], unread: 2, canMessage: true, canStop: true },
+        { id: 'helper:r/h2', helperId: 'h2', role: 'Docs', state: 'cut_off' as const, outcome: 'Stopped by a restart', items: [], unread: 0, canMessage: false, canStop: false },
+      ],
+    };
+    act(() => root.render(<TasksSheet runId="r" tasks={[task({ id: 'helper:r/h1', kind: 'helper', title: 'Write the tokenizer' }), task()]} team={team} live onClose={() => {}} onSaid={() => {}} reload={() => {}} />));
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('2 helpers, 1 working · 2 unread messages');
+    expect(text).toContain('Edited tokenizer.ts');
+    expect(text.split('Write the tokenizer').length - 1).toBe(1);
+    expect(named('Stop team')).not.toBeNull();
+    await act(async () => named('Stop team')!.click());
+    await act(async () => { [...document.querySelectorAll('button')].find((node) => node.textContent?.includes('Stop the team'))!.click(); });
+    await act(async () => undefined);
+    expect(bodies).toEqual([expect.objectContaining({ do: 'task_stop', runId: 'r', task: 'helper:r/h1' })]);
+  });
 });

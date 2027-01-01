@@ -28,9 +28,11 @@ export const MAX_GIVE_UPS = 2;
 
 /**
  * How long a goal that is not getting further rests before it tries another way, in minutes; the last one repeats. It is never given
- * up: the person decided a goal ends when it is met (26 Dec 2026). The rests keep a goal that cannot be met from burning quota.
+ * up: the person decided a goal ends when it is met (26 Dec 2026). The rests keep a goal that cannot be met from burning quota. The
+ * first time it tries the other way at once: nothing outside changes while it rests, and a small task sat still for five of its
+ * fourteen minutes (2 January 2027).
  */
-const STALL_RESTS_MIN = [5, 15, 30, 60, 180, 360];
+const STALL_RESTS_MIN = [0, 5, 15, 30, 60, 180, 360];
 
 type EmitRuntime = (type: AgentEventType, payload: unknown) => Promise<void>;
 
@@ -479,7 +481,7 @@ export async function driveToGoal(input: {
       // Read afresh each time: the judge takes "every module" apart into the files that are there now.
       const projectFiles = await listRepositoryFiles(ctx.root).catch(() => []);
       const unsettled = unsettledNow?.points;
-      const check = () => judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread(), projectFiles, checklist, evidence: ctx.goalEvidence?.text(), unsettled, printed: ctx.goalEvidence && ((line: string) => ctx.goalEvidence!.printed(line)) }, signal);
+      const check = () => judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread(), projectFiles, checklist, evidence: ctx.goalEvidence?.text(), unsettled, printed: ctx.goalEvidence && ((line: string) => ctx.goalEvidence!.printed(line)), proves: ctx.goalEvidence && ((line: string) => ctx.goalEvidence!.proves(line)) }, signal);
       // An agent that says itself it has not finished needs no judge: it goes on with what it named. The first check still runs, since
       // it takes the condition apart into the checklist.
       verdict = checks?.problem
@@ -663,8 +665,8 @@ export async function driveToGoal(input: {
       if (checked.met) current.status = 'met';
       current.stall = stuck ? { mark, idle: 0, rests: rests + 1, giveUps, sig } : { mark, idle, rests, giveUps, sig };
       current.doubts = doubts || undefined;
-      current.note = stuck ? `It is not getting further, so it rests ${restMin} minutes and then tries another way.` : checked.met && excused ? excused : undefined;
-      current.wait = stuck ? { from: Date.now(), until: Date.now() + restMin * (input.waitUnitMs ?? 60_000) } : undefined;
+      current.note = stuck ? (restMin ? `It is not getting further, so it rests ${restMin} minutes and then tries another way.` : 'It is not getting further, so it tries another way.') : checked.met && excused ? excused : undefined;
+      current.wait = stuck && restMin ? { from: Date.now(), until: Date.now() + restMin * (input.waitUnitMs ?? 60_000) } : undefined;
     });
     await ctx.mission?.round({ met: checked.met, unmet: checked.unmet, reason: checked.reason });
     const shown = ctx.mission ? await loadGoal(goal.sessionId) : record;
@@ -675,10 +677,11 @@ export async function driveToGoal(input: {
       return result;
     }
     if (stuck) {
-      if (!rests) await input.tellStuck?.(ctx.runId, `The goal is not met, and the agent is not getting further. It goes on trying. Still missing: ${checked.reason}`.slice(0, 1_000)).catch(() => undefined);
+      // The person is told once, when another way did not help either.
+      if (rests === 1) await input.tellStuck?.(ctx.runId, `The goal is not met, and the agent is not getting further. It goes on trying. Still missing: ${checked.reason}`.slice(0, 1_000)).catch(() => undefined);
       rests += 1;
       idle = 0;
-      await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:goal`, title: `Not getting further. Trying another way in ${restMin} min.`, phase: 'goal_check', status: 'warning', createdAt: Date.now() } });
+      await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:goal`, title: restMin ? `Not getting further. Trying another way in ${restMin} min.` : 'Not getting further. Trying another way.', phase: 'goal_check', status: 'warning', createdAt: Date.now() } });
       await abortableSleep(restMin * (input.waitUnitMs ?? 60_000), signal ?? new AbortController().signal).catch(() => undefined);
       await clearWait(goal.sessionId, ctx.runId);
       if (signal?.aborted) return { ...result, stopReason: 'aborted' };

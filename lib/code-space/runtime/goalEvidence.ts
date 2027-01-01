@@ -55,6 +55,9 @@ function fileOf(goal: { sessionId: string; createdAt: number }): string {
   return path.join(goalDir(), 'evidence', `${digest(`${goal.sessionId}:${goal.createdAt}`)}.jsonl`);
 }
 
+/** A run, as the command sent and what it printed. */
+export interface RunOutput { command: string; output: string }
+
 export class GoalEvidence {
   private records: EvidenceRecord[] = [];
   private seen = new Map<string, string>();
@@ -184,10 +187,34 @@ export class GoalEvidence {
     return `${outcomes.size}:${digest([...this.seen].sort().map((entry) => entry.join(' ')).join('\n'))}`;
   }
 
-  /** Whether some run printed this line. Looked up in what runs returned, never in what was sent to them. */
+  /**
+   * Whether some run printed this line. Looked up in what runs returned, never in what was sent to them. Several lines count when one
+   * run printed each of them, so a test summary can be quoted without the lines between.
+   */
   printed(line: string): boolean {
+    return this.printers(line).length > 0;
+  }
+
+  /** The newest run that printed this line; null when none did, or a file changed since and the line may no longer be true. */
+  proves(line: string): RunOutput | null {
+    const newest = this.printers(line).at(-1);
+    return newest && !this.records.some((record) => record.n > newest.n && record.changed.length) ? { command: newest.input, output: outputOf(newest.result) } : null;
+  }
+
+  private printers(line: string): EvidenceRecord[] {
     const wanted = squeeze(line);
-    return wanted.length >= 4 && this.records.some((record) => RUNS.has(record.tool) && !REPORTS.has(record.tool) && squeeze(outputOf(record.result)).includes(wanted));
+    if (wanted.length < 4) return [];
+    const parts = line.split('\n').map(squeeze).filter(Boolean);
+    return this.records.filter((record) => {
+      if (!RUNS.has(record.tool) || REPORTS.has(record.tool)) return false;
+      const output = outputOf(record.result);
+      const flat = squeeze(output);
+      if (flat.includes(wanted)) return true;
+      if (parts.length < 2) return false;
+      // A short part is in nearly every output, so it has to be a whole line there.
+      const lines = new Set(output.split('\n').map(squeeze));
+      return parts.every((part) => (part.length >= 4 ? flat.includes(part) : lines.has(part)));
+    });
   }
 
   /** The newest calls in full, then what earlier commands printed, oldest first. Each says which files changed after it. */

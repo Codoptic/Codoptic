@@ -2,12 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TaskDetail, TaskRow } from '@/lib/code-space/runtime/taskBoard';
+import type { TeamCard } from '@/lib/code-space/runtime/team/teamCard';
 import { describeNetworkError } from '@/lib/code-space/client/networkError';
 import { followTaskDetail } from '@/lib/code-space/client/followTaskDetail';
 
 export interface Tasks {
   running: TaskRow[];
   finished: TaskRow[];
+  /** The team's card, for a plan that is a team of two or more helpers. */
+  team?: TeamCard;
   error: string | null;
   refresh: () => Promise<void>;
   read: (id: string) => Promise<TaskDetail>;
@@ -19,7 +22,7 @@ export interface Tasks {
 }
 
 const LOOK_AGAIN_MS = 3_000;
-type Rows = { running: TaskRow[]; finished: TaskRow[] };
+type Rows = { running: TaskRow[]; finished: TaskRow[]; team?: TeamCard };
 const NONE: Rows = { running: [], finished: [] };
 
 /** What the open conversation has going in the background. It looks again while the agent or a task works, and once more after. */
@@ -51,7 +54,7 @@ export function useTasks(sessionId: string | undefined, runId: string | undefine
       const next = await get<Rows>(whose);
       // The answer for a conversation that is no longer open is dropped.
       if (current.current !== whose) return;
-      setRows({ running: next.running ?? [], finished: next.finished ?? [] });
+      setRows({ running: next.running ?? [], finished: next.finished ?? [], ...(next.team ? { team: next.team } : {}) });
       setError(null);
     } catch (caught) {
       if (current.current === whose) setError(describeNetworkError(caught));
