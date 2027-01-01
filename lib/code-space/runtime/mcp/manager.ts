@@ -177,7 +177,7 @@ export class McpManager {
       const session = this.sessions.get(spec.name);
       if (session?.state === 'ready') continue;
       // A crash while nothing was asked of it is counted before the decision, as in a call; counted after it, one restart too many went through.
-      if (session?.state === 'error' && !this.signInPending.has(spec.name)) this.noteCrash(spec.name);
+      if (session?.state === 'error' && !this.signInPending.has(spec.name) && !session.killedByTimeout) this.noteCrash(spec.name);
       if (!this.mayRestart(spec.name)) {
         this.recordPause(spec.name);
         continue;
@@ -410,7 +410,7 @@ export class McpManager {
     if (!session || session.state !== 'ready') {
       // A crash earlier in the run: restart the server for this call, inside the same cap as any start. The call that crashed it is not run again.
       const spec = this.specs.get(entry.server);
-      if (session) this.noteCrash(entry.server);
+      if (session && !session.killedByTimeout) this.noteCrash(entry.server);
       if (spec && (await this.isApproved(spec))) {
         if (this.mayRestart(entry.server)) {
           await this.start(spec);
@@ -626,7 +626,7 @@ export class McpManager {
     this.sessions.delete(server);
     this.dropCatalogue(server);
     // A session that already failed on its own, seen only now: the crash counts toward the cap, once.
-    if (session?.state === 'error' && !this.signInPending.has(server)) this.noteCrash(server);
+    if (session?.state === 'error' && !this.signInPending.has(server) && !session.killedByTimeout) this.noteCrash(server);
     if (session) await session.close();
   }
 }
