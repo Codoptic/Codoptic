@@ -218,67 +218,18 @@ export interface WorkState {
   requirements: Array<{ id: string; text: string; state: 'open' | 'met' | 'unchecked' | 'not_applicable' }>;
 }
 
-/** An approach the run tried and dropped, and why. Read by the mission record too (see latestRuledOut). */
-export interface RuledOutApproach {
-  approach: string;
-  reason: string;
+export type { RuledOutApproach, RuledOutEntry } from './ruledOut';
+export { RULED_OUT_KEPT, ruledOutFromDecision, ruledOutFromLines, revertedApproach, keyOf } from './ruledOut';
+import { RULED_OUT_KEPT, keyOf, ruledOutFromDecision, ruledOutFromLines, revertedApproach, type RuledOutApproach, type RuledOutEntry } from './ruledOut';
+
+/** The reasons the edits in a write call give, one per edit. */
+function editReasons(input: Record<string, unknown>): string[] {
+  return asArray(input.edits)
+    .map((edit) => (edit && typeof edit === 'object' ? (edit as { reason?: unknown }).reason : undefined))
+    .filter((reason): reason is string => typeof reason === 'string' && reason.trim().length > 0);
 }
 
-/** Ruled-out approaches kept: the latest, one line each. */
-export const RULED_OUT_KEPT = 12;
 const PLAN_KEPT = 20;
-
-interface RuledOutEntry extends RuledOutApproach {
-  /** Files the approach concerns. A later edit to one of them that passes the check means the approach was done after all. */
-  paths: string[];
-  /** An edit to one of the paths has come since, and no passing check has yet. */
-  editedAfter: boolean;
-}
-
-/** A sentence that says an approach was dropped: "ruled out", "won't work", "dead end" and their kin. */
-const RULED_OUT_PHRASE = /\b(ruled out|rule out|won't work|will not work|cannot work|can't work|dead end)\b/i;
-const NEGATED = /\b(not|nothing|never|no)\b/i;
-
-/** File names a sentence names, for the approach's paths. */
-function pathsIn(text: string): string[] {
-  return [...text.matchAll(/[\w.-]+(?:\/[\w.-]+)*\.[a-z]{1,6}\b/gi)].map((match) => match[0]);
-}
-
-function tidy(text: string): string {
-  return text
-    .replace(/^[\s:,;—–-]+|[\s:,;—–-]+$/g, '')
-    .replace(/^(because|since)\s+/i, '')
-    .replace(/\.$/, '')
-    .trim();
-}
-
-/**
- * The approaches a run's own words rule out: "Ruled out: X because Y", or "X won't work because Y". A sentence is taken only when it
- * names both the approach and a reason, and is not a negation ("nothing ruled out yet"). Not a model call: the wording is the run's.
- */
-export function ruledOutFromText(text: string): RuledOutApproach[] {
-  const found: RuledOutApproach[] = [];
-  for (const sentence of text.split(/(?<=[.!?])\s+|\n+/)) {
-    const hit = RULED_OUT_PHRASE.exec(sentence);
-    if (!hit) continue;
-    const before = sentence.slice(0, hit.index);
-    if (NEGATED.test(before)) continue;
-    const after = sentence.slice(hit.index + hit[0].length);
-    let approach: string;
-    let reason: string;
-    if (tidy(before).length >= 3) {
-      approach = tidy(before);
-      reason = tidy(after);
-    } else {
-      const parts = tidy(after).split(/\s+(?:because|since)\s+|\s+[—–]\s+|\s+-\s+/i);
-      approach = tidy(parts[0] ?? '');
-      reason = tidy(parts.slice(1).join(' '));
-    }
-    if (approach.length < 3 || reason.split(/\s+/).length < 2) continue;
-    found.push({ approach: clip(approach, 160), reason: clip(reason, 200) });
-  }
-  return found;
-}
 
 /** The latest ruled-out approaches of a thread, each with its reason, for the mission record and the summary. */
 export function latestRuledOut(messages: ChatMessage[]): RuledOutApproach[] {
@@ -312,11 +263,22 @@ function collectWork(messages: ChatMessage[], pinnedChars = PINNED_CHARS_BUDGET)
   const state: WorkState = { userMessages: [], editedFiles: [], createdFiles: [], readFiles: [], commands: [], editsSinceValidation: 0, validationPassed: false, openErrors: [], rejections: [], lastNote: '', pinned: [], ruledOut: [], plan: [], requirements: [] };
   const pins = new Map<string, string>();
   let ruled: RuledOutEntry[] = [];
-  /** Files edited since the last checkpoint was restored: what a restore drops. */
-  let sinceRestore: string[] = [];
-  const addRuled = (item: RuledOutEntry) => {
-    ruled = ruled.filter((entry) => entry.approach !== item.approach);
-    ruled.push(item);
+  /** The edits made since the last revert, with the files and reasons each gave. A git revert names the ones it undid by file. */
+  let editLog: Array<{ files: string[]; reasons: string[] }> = [];
+  const addRuled = (item: RuledOutApproach, extra: Partial<RuledOutEntry> = {}) => {
+    const key = keyOf(item.approach);
+    ruled = ruled.filter((entry) => entry.key !== key);
+    ruled.push({ approach: item.approach, reason: item.reason, key, reapplied: false, ...extra });
+  };
+  /**
+   * A git revert of named files: only the edits to those files are undone, so only their reasons are named. A restore_checkpoint is not
+   * named at all: the thread does not say which edit made its checkpoint, so nothing can be told for certain.
+   */
+  const gitRevert = (files: string[], why: string) => {
+    const undone = editLog.filter((edit) => edit.files.some((file) => files.includes(file)));
+    const approach = revertedApproach(undone.flatMap((edit) => edit.reasons));
+    if (approach && why) addRuled({ approach: approach.approach, reason: clip(why, 200) });
+    editLog = editLog.filter((edit) => !undone.includes(edit));
   };
   let plan: Array<{ id: string; text: string; done: boolean }> = [];
   let requirements: Array<{ id: string; text: string; state: 'open' | 'met' | 'unchecked' | 'not_applicable' }> = [];
@@ -345,7 +307,7 @@ function collectWork(messages: ChatMessage[], pinnedChars = PINNED_CHARS_BUDGET)
         pins.delete(doc.path);
         pins.set(doc.path, doc.content);
       }
-      for (const item of from.ruledOut ?? []) addRuled({ ...item });
+      for (const item of from.ruledOut ?? []) ruled = [...ruled.filter((entry) => entry.key !== item.key), { ...item }];
       if (from.plan?.length) plan = from.plan.map((item) => ({ ...item }));
       if (from.requirements?.length) requirements = from.requirements.map((item) => ({ ...item }));
       continue;
@@ -363,7 +325,11 @@ function collectWork(messages: ChatMessage[], pinnedChars = PINNED_CHARS_BUDGET)
       for (const call of message.toolCalls ?? []) calls.set(call.id, { name: call.name, input: call.input ?? {} });
       if (message.content.trim()) state.lastNote = clip(message.content, 600);
       // Its files are the ones it names, else the ones edited since the last revert: the files the approach most recently touched.
-      for (const item of ruledOutFromText(message.content)) addRuled({ ...item, paths: pathsIn(item.approach).length ? pathsIn(item.approach) : [...sinceRestore], editedAfter: false });
+      for (const item of ruledOutFromLines(message.content)) addRuled(item);
+      for (const call of message.toolCalls ?? []) {
+        const decided = call.name === 'record_decision' ? ruledOutFromDecision((call.input ?? {}) as Record<string, unknown>) : null;
+        if (decided) addRuled(decided);
+      }
     } else if (message.role === 'tool') {
       for (const result of message.toolResults ?? []) {
         const call = calls.get(result.toolCallId);
@@ -390,20 +356,16 @@ function collectWork(messages: ChatMessage[], pinnedChars = PINNED_CHARS_BUDGET)
               unresolved.delete(target);
               if (!state.editedFiles.includes(target)) state.editedFiles.push(target);
               if (call.name === 'create_files' && !state.createdFiles.includes(target)) state.createdFiles.push(target);
-              if (!sinceRestore.includes(target)) sinceRestore.push(target);
             }
-            for (const entry of ruled) if (entry.paths.some((path) => targets.includes(path))) entry.editedAfter = true;
+            // An edit carrying a dropped approach's reason is that approach coming back: it stays out only if the check then fails.
+            for (const reason of editReasons(call.input)) for (const entry of ruled) if (entry.key === keyOf(reason)) entry.reapplied = true;
+            editLog.push({ files: targets, reasons: editReasons(call.input) });
             state.editsSinceValidation += 1;
             state.validationPassed = false;
           }
         } else if (call.name === 'restore_checkpoint') {
-          // A revert drops the approach that was being tried. Its reason is the person's or the run's own words when given, else the failure it was for.
-          if (!result.isError && sinceRestore.length) {
-            const given = typeof call.input.reason === 'string' ? call.input.reason.trim() : '';
-            const why = given || [...unresolved.values()].at(-1) || state.lastNote;
-            if (why) addRuled({ approach: clip(`the edit to ${sinceRestore.join(', ')}`, 160), reason: clip(why, 200), paths: [...sinceRestore], editedAfter: false });
-          }
-          if (!result.isError) sinceRestore = [];
+          // Nothing is named: the checkpoint's edit is not identifiable from the thread. The edits are no longer open to a later git revert.
+          if (!result.isError) editLog = [];
         } else if (call.name === 'declare_work' && !result.isError) {
           requirements = asArray(call.input.requirements)
             .filter((text): text is string => typeof text === 'string' && text.trim().length > 0)
@@ -436,12 +398,17 @@ function collectWork(messages: ChatMessage[], pinnedChars = PINNED_CHARS_BUDGET)
           // Only a check's own output counts: a command that prints an old log is not a failing run.
           const testsFailed = (call.name === 'run_validation_matrix' || isRecognisedCheckCommand(command)) && testsFailedInOutput(result.content);
           const ok = !result.isError && !testsFailed;
+          // git checkout or git restore of files edited since the last revert is a revert too, named the same way.
+          if (ok && /^\s*git\s+(checkout|restore)\b/.test(command)) {
+            const named = editLog.flatMap((edit) => edit.files).filter((file) => command.includes(file));
+            if (named.length) gitRevert([...new Set(named)], unresolved.size ? [...unresolved.values()].at(-1)! : '');
+          }
           state.commands.push({ command: clip(command, 140), ok, note: clip(lastLine(result.content), 140) });
           if (ok && (call.name === 'run_validation_matrix' || isValidationCommand(command))) {
             state.validationPassed = true;
             state.editsSinceValidation = 0;
-            // An approach dropped earlier whose files were edited again and now pass the check was done after all: it is no longer ruled out.
-            ruled = ruled.filter((entry) => !entry.editedAfter);
+            // A dropped approach that came back, and now passes the check, was done after all: it is no longer ruled out.
+            ruled = ruled.filter((entry) => !entry.reapplied);
           }
           if (!ok) {
             // The failing names and the artifact of the full output stay open, so a compacted thread still knows what fails.
