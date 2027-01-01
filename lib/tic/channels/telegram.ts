@@ -26,6 +26,7 @@ import { closeOpen, openMessage, queuedOpenKey, takeCutOff, trackReply } from '.
 import { registerProgressPort } from '../jobProgress';
 import { stopJob, takeJobNotices } from '../jobs';
 import { continueById } from '../jobWords';
+import { noteChannelState } from './outage';
 
 const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
 
@@ -672,7 +673,10 @@ export function startTelegram(ticId: string, options: Partial<TelegramDeps> = {}
 
 async function pollLoop(ticId: string, deps: TelegramDeps, signal: AbortSignal): Promise<void> {
   let backoff = BACKOFF_START_MS;
-  const fail = (state: TelegramState, lastError: string) => statusByTic.set(ticId, { ...statusByTic.get(ticId), state, lastError });
+  const fail = (state: TelegramState, lastError: string) => {
+    statusByTic.set(ticId, { ...statusByTic.get(ticId), state, lastError });
+    void noteChannelState(ticId, 'telegram', state, lastError);
+  };
   const wait = async (ms: number) => { await deps.sleep(ms, signal); };
 
   const token = await readToken(deps).catch(() => null);
@@ -706,7 +710,7 @@ async function pollLoop(ticId: string, deps: TelegramDeps, signal: AbortSignal):
   }
   const me = await callApi<TelegramUser>(deps, token, 'getMe', {}, signal).catch(() => null);
   if (signal.aborted) return;
-  if (me?.ok) statusByTic.set(ticId, { state: 'running', username: me.result.username });
+  if (me?.ok) { statusByTic.set(ticId, { state: 'running', username: me.result.username }); void noteChannelState(ticId, 'telegram', 'running'); }
   else if (me && !me.ok && me.code === 401) { fail('bad_token', 'Telegram did not accept the stored token.'); pollers.delete(ticId); return; }
 
   while (!signal.aborted) {
@@ -723,6 +727,7 @@ async function pollLoop(ticId: string, deps: TelegramDeps, signal: AbortSignal):
       }
       backoff = BACKOFF_START_MS;
       statusByTic.set(ticId, { ...statusByTic.get(ticId), state: 'running', lastError: undefined });
+      void noteChannelState(ticId, 'telegram', 'running');
       for (const update of res.result) {
         if (signal.aborted) return;
         // Claimed before it is handled: a restart in the middle of a turn then skips it, rather than answering it twice.

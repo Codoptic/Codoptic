@@ -30,7 +30,11 @@ import { sendToChannel } from './channelReplies';
 import { readChanges } from './undo/changes';
 import { readSettings } from './settings';
 import { refreshEarlier } from './checkpoint';
+import { REPEAT_STOPPED, RepeatCalls, unknownToolText } from './repeatCalls';
 import type { SkillRef } from './skillFacts';
+
+/** The repeat record of each Tic's current turn, so a call approved later (outside the turn's loop) is counted too. */
+const turnRepeats = new Map<string, RepeatCalls>();
 
 /** Offered after a declined public search: the same research run privately, on this Mac, with the folders the person names. */
 const PRIVATE_RUN_OFFER = 'I did not search the web. I can still research it on this Mac: the local model reads only the folders or files you name, with no web search, and nothing leaves this Mac. Say “keep it private” and name them, or ask me again for the public search.';
@@ -64,13 +68,15 @@ export interface TicDeps {
   quietModel?: TicModel;
   now?: () => number;
   /** Told when something is waiting for the person, so it can reach their phone. */
-  onWaiting?: (ticId: string, approval: Approval) => void;
+  onWaiting?: (ticId: string, approval: Approval, via: Via) => void;
   /** The chat channel this turn's message came from, if any: a request made here lapses with a line sent back to it. */
   replyTo?: ReplyTo;
   /** Told once when requests lapse, so the person can be pushed once for a batch. */
   onLapsed?: (ticId: string, lapsed: Approval[]) => void;
   /** Tokens Tic has used today. Checked against the person's daily limit before each model call. */
   tokensToday?: () => number;
+  /** Told when the daily limit stops a turn, so a routine that was running is not counted as done. */
+  onTokenLimit?: (ticId: string) => void;
   /** Preferences for this run only (a morning brief's). Put in the prompt, never saved in the thread. */
   briefPreferences?: string[];
   /** Handing a task to another Tic: the chain this run belongs to, and the function that hands on. */
@@ -138,6 +144,9 @@ export async function lapseApprovals(ticId: string, now = Date.now()): Promise<A
 }
 
 /** Lapses requests whose time is up, tells the chat channel each one came from (one line each), and tells the caller once. */
+/** Turns that nobody in a chat is watching: a routine, a goal, a check-in, or a handed-over task. */
+export const BACKGROUND_VIAS = new Set<Via>(['routine', 'goal', 'checkin', 'tic']);
+
 export async function lapseAndTell(ticId: string, now: number, deps: Pick<TicDeps, 'onLapsed'> = {}): Promise<Approval[]> {
   const lapsed = await lapseApprovals(ticId, now);
   if (!lapsed.length) return lapsed;
@@ -214,6 +223,7 @@ async function request(ticId: string, tool: TicTool, call: ToolCall, action: Too
     ...(recipients ? { picks: recipients } : {}),
     ...(deps.handoff ? { chain: deps.handoff.chain } : {}),
     ...(deps.replyTo ? { replyTo: deps.replyTo } : {}),
+    ...(BACKGROUND_VIAS.has(via) ? { background: true } : {}),
     preview: unshown.length ? `${shown}\nThe request also names: ${unshown.join(', ')}` : shown,
     createdAt: now, expiresAt: now + (away ? ROUTINE_APPROVAL_LASTS_MS : APPROVAL_LASTS_MS), status: 'waiting',
   };
@@ -225,7 +235,7 @@ async function request(ticId: string, tool: TicTool, call: ToolCall, action: Too
   if (!added) return;
   // The model is told not to repeat the request; the person sees only the plain sentence, beside the card.
   await appendEntry(ticId, { role: 'note', text: `Waiting for the person’s yes: ${approval.preview}\nThe card shows it. Do not call the tool again for it.`, shown: WAITING, approvalId: approval.id });
-  deps.onWaiting?.(ticId, approval);
+  deps.onWaiting?.(ticId, approval, via);
 }
 
 async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal, approvalId?: string, handoff?: TicDeps['handoff'], lifted = false, words?: string[], model?: TicModel): Promise<ToolOutcome> {
@@ -332,6 +342,9 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
   let held: Choices | undefined;
   /** The same tool failure in a row, counted over this turn. */
   const failures = new FailureStreak();
+  /** The same call again and again in a row, over this turn (repeatCalls.ts). */
+  const repeats = new RepeatCalls();
+  turnRepeats.set(ticId, repeats);
   // The one question asked.ts may put to a model: the same model as Tic's, private when the conversation is.
   const askJudge: AskJudge = (question, facts) => (deps.quietModel ?? deps.model)([{ role: 'user', content: question }], [], facts).then((reply) => reply.text);
   const most = via === 'goal' ? GOAL_STEPS : MAX_STEPS;
@@ -361,6 +374,7 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
     if (paused) return last;
     if (dailyTokens !== undefined && deps.tokensToday && deps.tokensToday() >= dailyTokens) {
       const resets = new Date(nextMidnight(new Date(deps.now?.() ?? Date.now()))).toLocaleString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+      deps.onTokenLimit?.(ticId);
       return appendEntry(ticId, { role: 'tic', text: `Tic has used today’s token limit of ${dailyTokens.toLocaleString('en-AU')}. Counts start again at midnight (${resets}).` });
     }
     // A stop that came while the reads above were running is honoured before the model is called.
@@ -408,9 +422,10 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
       if (call.partialArguments !== undefined) { ledger.failed = true; await reply({ text: 'Not run: the request was cut off before it was complete. Ask again in shorter parts.', failed: true, shown: didNotRun('a request the reply cut off') }); continue; }
       const atOnce = call.name === 'file_read' ? READS_PER_STEP : CALLS_PER_STEP;
       if (index >= atOnce) { await reply({ text: `Not run: only ${atOnce} steps at a time. Ask for the rest next.`, failed: true }); continue; }
+      if (repeats.blocked(call.name, call.input)) { await reply({ text: REPEAT_STOPPED, failed: true }); continue; }
       // An app tool that is not loaded yet is loaded now; the model calls it again on its next step.
       if (!tool && deps.tools.some((item) => item.deferred && item.spec.name === call.name)) { await reply(loadedOnCall(call.name)); continue; }
-      if (!tool) { await reply({ text: twice.has(call.name) ? `Two tools are called ${call.name}, so neither is used.` : `There is no tool called ${call.name}.`, failed: true }); continue; }
+      if (!tool) { await reply({ text: twice.has(call.name) ? `Two tools are called ${call.name}, so neither is used.` : unknownToolText(call.name, offered.map((item) => item.spec.name)), failed: true }); continue; }
       // A tool that cannot say what it would do is treated as the most careful kind.
       const nowFacts = factsOf(segment(await readThread(ticId)));
       const goal = via === 'goal' ? goalOf(segment(await readThread(ticId))) : undefined;
@@ -444,6 +459,7 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
         const askedBy = verdict.by === 'asked';
         const changesBefore = askedBy ? new Set((await readChanges(ticId)).map((change) => change.id)) : undefined;
         const ran = await perform(ticId, tool, call.input, action, askedBy ? 'asked' : byRule || action.kind === 'share' ? 'rule' : 'free', via, signal, undefined, deps.handoff, verdict.by === 'grant', asked?.ok ? asked.words : undefined, deps.quietModel ?? deps.model);
+        repeats.note(call.name, call.input, ran.text);
         // A yes the person never gave is said plainly, with the way back: Tic names what it did and offers Undo.
         // "Say Undo" is said only when the change was written to the undo record (undo/changes.ts), so it is never a false promise.
         const undoable = changesBefore ? (await readChanges(ticId)).some((change) => change.state === 'open' && !changesBefore.has(change.id)) : false;
@@ -592,6 +608,8 @@ export function answerApproval(ticId: string, approvalId: string, yes: boolean, 
     // Written first: if Codoptic stops half way, the next turn knows the result is not known.
     if (matches) await appendEntry(ticId, { role: 'note', approvalId, shown: '', text: `The person approved: ${approval.preview}\nDoing it now. If no result follows, Codoptic stopped before it finished, so check before doing it again.` });
     const outcome = matches ? await perform(ticId, tool, approval.input, { kind: approval.kind, target: approval.target, seen: approval.seen }, 'approval', opts.via, signal, approval.id, deps.handoff, false, undefined, deps.quietModel ?? deps.model) : { text: 'It could not run: the request no longer matches what was shown.', failed: true };
+    // A call approved later is a run too: it breaks a row of repeats in this turn's record.
+    if (matches) turnRepeats.get(ticId)?.note(approval.tool, approval.input, outcome.text);
     await updateState(ticId, (state) => {
       const found = state.approvals.find((item) => item.id === approvalId);
       if (found) found.status = outcome.failed ? 'failed' : 'done';

@@ -12,6 +12,7 @@ vi.mock('nodemailer', () => ({
   }),
 }));
 
+import { outageOpen, setOutageAlert } from '../channels/outage';
 import { sendEmail } from '@/lib/alerts/channels';
 import { AlertSettingsSchema } from '@/lib/alerts/settings';
 import { checkEmailNow, settleEmailReplies, emailStatus, EMAIL_ACCOUNT, provenByProvider, removeEmail, saveEmail, sendEmailToOwner, sendFileToOwnerEmail, startEmail, stopEmail, type EmailDeps, type MailClient, type MailMessage, type MailTransport, adoptEnvEmail, saveOwners } from '../channels/email';
@@ -833,5 +834,36 @@ describe('pictures by email', () => {
     box.messages.push(raw(3, {}, 'again, but brighter'));
     await checkAgain(box);
     expect(box.asked[0]!.text).not.toContain('images/fox.png');
+  });
+});
+
+describe('Tic mailbox: the outage record', () => {
+  it('a refused sign-in is told once, a dropped connection is not, and a good read closes it', async () => {
+    const alerts: string[] = [];
+    setOutageAlert(async (alert) => void alerts.push(alert.channel));
+    const box = fakeBox();
+    await setUp(box);
+    const goodPassword = (await box.deps.keychain.get(EMAIL_ACCOUNT)) ?? '';
+
+    // The password the mailbox no longer accepts: a refused sign-in is a break the person must fix, so it is told.
+    await box.deps.keychain.set(EMAIL_ACCOUNT, 'not-the-password');
+    await checkEmailNow(ticId, box.deps);
+    await vi.waitFor(async () => expect(await outageOpen(ticId, 'email')).toBe(true));
+    expect(alerts).toEqual(['email']);
+    await checkEmailNow(ticId, box.deps);
+    expect(alerts).toEqual(['email']);
+
+    // A dropped connection is retried, not told, and does not close the break either.
+    await box.deps.keychain.set(EMAIL_ACCOUNT, goodPassword);
+    const dropped = { ...box.deps, connect: async () => { throw new Error('socket closed'); } };
+    await checkEmailNow(ticId, dropped);
+    expect(alerts).toEqual(['email']);
+    expect(await outageOpen(ticId, 'email')).toBe(true);
+
+    // A good read closes the break, and nothing is told for it.
+    await checkEmailNow(ticId, box.deps);
+    await vi.waitFor(async () => expect(await outageOpen(ticId, 'email')).toBe(false));
+    expect(alerts).toEqual(['email']);
+    setOutageAlert(null);
   });
 });

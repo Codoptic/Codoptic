@@ -33,6 +33,20 @@ export function setStreakAlert(alert: StreakAlert | null): void {
   streak.alert = alert;
 }
 
+/**
+ * What the scheduler asks the Tic service each pass: a tick for what waits for the morning, a note for a slot that was missed,
+ * and whether today's token limit is reached (a routine then waits for the count to reset, as it does for quiet hours).
+ */
+export interface RoutineHooks {
+  tick: (ticId: string, now: number) => Promise<void>;
+  missed: (ticId: string, items: Array<{ title: string; due: number; channel?: RoutineChannel; note: string }>) => Promise<void>;
+  limited: (ticId: string) => Promise<boolean>;
+}
+const hooks = shared('routines.hooks', () => ({ current: null as Partial<RoutineHooks> | null }));
+export function setRoutineHooks(next: Partial<RoutineHooks> | null): void {
+  hooks.current = next;
+}
+
 const MINUTE = 60_000;
 /** The longest sleep: a clock change or a Mac that slept is noticed within this. */
 const MAX_SLEEP_MS = MINUTE;
@@ -40,7 +54,7 @@ const MIN_SLEEP_MS = 1_000;
 /** A slot this late or later is recorded as missed, not run. Routines and reminders wait up to a day. */
 const LATE_LIMIT_MS = { routine: 24 * 60 * MINUTE, reminder: 24 * 60 * MINUTE };
 /** A slot this close to its time counts as on time, whatever the hour. */
-const ON_TIME_MS = 10 * MINUTE;
+export const ON_TIME_MS = 10 * MINUTE;
 /** Before this hour a brief missed while the Mac slept still runs once on waking. */
 const BRIEF_CATCH_UP_BEFORE = 12;
 /** Wait before the one retry of a background turn that failed in the model. Tests set it to 0. */
@@ -59,7 +73,7 @@ const BUILT_IN = new Set<Routine['kind']>(['brief', 'checkin', 'research']);
  * A routine as stored: the public fields, the slot it is holding for quiet hours, and whether the current failing streak
  * has already been alerted, so a switched-off routine that fails again does not alert again.
  */
-interface Stored extends Routine { heldFor?: number | null; alerted?: boolean }
+interface Stored extends Routine { heldFor?: number | null; alerted?: boolean; /** The held slot waits for the token count, not for quiet hours. */ heldLimit?: boolean }
 
 const routinesFile = (ticId: string) => path.join(ticFolder(ticId), 'routines.json');
 const historyFile = (ticId: string) => path.join(ticFolder(ticId), 'routine-history.jsonl');
@@ -195,6 +209,17 @@ function checkinInstruction(watches: string[]): string {
 }
 
 /** Whether a day's calendar date is the same as another's, on this Mac. */
+/** What a routine that did not run because the Mac was asleep or off says, and what a skipped one says about its next run. */
+const ASLEEP_NOTE = 'The Mac was asleep or off. Run it now from Routines.';
+/** A routine whose next slot comes within this long of the missed one has had its day; a longer rhythm (weekly, Friday to Monday) has not. */
+const RHYTHM_SHORT_MS = 36 * 60 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
+/** A run time as the person reads it, for example "Mon 4 Jan, 09:00", or "no later run". */
+function whenText(at: number | null): string {
+  if (at === null) return 'no later run';
+  return new Intl.DateTimeFormat('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(at));
+}
+
 function sameDay(a: number, b: number): boolean {
   const x = new Date(a);
   const y = new Date(b);
@@ -300,6 +325,7 @@ function countFailure(ticId: string, id: string, row: RoutineRun): Promise<{ row
         record.enabled = false;
         record.nextAt = null;
         record.heldFor = null;
+        record.heldLimit = false;
         row = { ...row, note: `Turned off after ${FAILURE_LIMIT} failures in a row. ${row.note ?? ''}`.trim() };
         if (!record.alerted) {
           record.alerted = true;
@@ -508,11 +534,12 @@ export function clearBriefPreferences(ticId: string, id?: string): Promise<void>
  * Finds the slots that are due, applies the rules that stop a run (paused, late, outside check-in hours, quiet hours),
  * and claims the ones that will run by saving their next time first. Returns those routines and the next wake time.
  */
-async function claimDue(ticId: string, now: number, paused: boolean, settings: TicSettings): Promise<{ launch: Routine[]; wake: number | null }> {
+async function claimDue(ticId: string, now: number, paused: boolean, settings: TicSettings, limited = false): Promise<{ launch: Routine[]; wake: number | null; missed: Array<{ title: string; due: number; channel?: RoutineChannel; note: string }> }> {
   return inTurn(routinesFile(ticId), async () => {
     const records = await readRecords(ticId);
     const launch: Routine[] = [];
     const rows: RoutineRun[] = [];
+    const missed: Array<{ title: string; due: number; channel?: RoutineChannel; note: string }> = [];
     let changed = false;
     for (const record of records) {
       if (!record.enabled || record.nextAt === null || record.nextAt > now) continue;
@@ -522,23 +549,53 @@ async function claimDue(ticId: string, now: number, paused: boolean, settings: T
         record.nextAt = nextOccurrence(record.timing, now, record.createdAt);
         if (record.nextAt === null) record.enabled = false;
         record.heldFor = null;
+        record.heldLimit = false;
         changed = true;
       };
       // Something asked for once is not thrown away by a pause: it waits for the pause to end.
       if (paused && record.timing.kind === 'once') continue;
       if (paused) { log('skipped', 'Paused by you.'); advance(); continue; }
-      if (!catchUpAllowed(record.kind, due, now)) { log('missed', 'The Mac was off or asleep at the time.'); advance(); continue; }
+      const quiet = settings.quiet !== null && inSpan(minuteOf(now), settings.quiet.from, settings.quiet.to);
+      // A slot held for the token limit runs once by itself when the count has reset and quiet hours are over, if it is still
+      // the same day's slot or a one-time task. A newer slot of the same routine that is due now replaces it.
+      const resumed = record.heldFor === due && record.heldLimit === true && !quiet && !limited;
+      if (resumed) {
+        const newer = nextOccurrence(record.timing, due, record.createdAt);
+        if (newer !== null && newer <= now) {
+          record.nextAt = newer;
+          record.heldFor = null;
+          record.heldLimit = false;
+          changed = true;
+          log('missed', 'Replaced by a newer run of this routine.');
+          continue;
+        }
+        // A slot whose routine comes round again within a day or so is skipped, with its next run named. A longer rhythm runs after the reset.
+        if (record.timing.kind !== 'once' && !sameDay(due, now)) {
+          // Judged by the routine's own rhythm: the gap from the missed slot to the one after it, not by the clock.
+          const following = nextOccurrence(record.timing, due, record.createdAt);
+          const next = nextOccurrence(record.timing, now, record.createdAt);
+          if (following === null || following - due <= RHYTHM_SHORT_MS) {
+            const when = sameDay(due, now - DAY_MS) ? "yesterday's" : "an earlier day's";
+            const note = `Skipped: ${when} token limit was reached. Next run: ${whenText(next)}.`;
+            log('skipped', note);
+            missed.push({ title: record.title, due, note, ...(record.channel ? { channel: record.channel } : {}) });
+            advance();
+            continue;
+          }
+        }
+      }
+      if (!resumed && !catchUpAllowed(record.kind, due, now)) { log('missed', 'The Mac was off or asleep at the time.'); missed.push({ title: record.title, due, note: ASLEEP_NOTE, ...(record.channel ? { channel: record.channel } : {}) }); advance(); continue; }
       // Check-ins only look inside their hours; outside them the slot passes without a row.
       const inHours = record.kind !== 'checkin' || (settings.checkin !== null && inSpan(minuteOf(now), settings.checkin.from, settings.checkin.to));
       if (!inHours) { advance(); continue; }
-      const quiet = settings.quiet !== null && inSpan(minuteOf(now), settings.quiet.from, settings.quiet.to);
       if (quiet && record.kind === 'checkin') { log('skipped', 'Quiet hours.'); advance(); continue; }
-      if (quiet && record.kind !== 'reminder') {
-        // Held once for this slot; it runs when quiet hours end.
+      if ((quiet || limited) && record.kind !== 'reminder') {
+        // Held once for this slot; it runs when quiet hours end, or when today's token count resets.
         if (record.heldFor !== due) {
           record.heldFor = due;
+          record.heldLimit = !quiet && limited;
           changed = true;
-          log('held', `Held until ${settings.quiet?.to ?? ''}.`);
+          log('held', quiet ? `Held until ${settings.quiet?.to ?? ''}.` : 'Held: today’s token limit is reached. It runs once the count resets.');
         }
         continue;
       }
@@ -554,7 +611,7 @@ async function claimDue(ticId: string, now: number, paused: boolean, settings: T
       const candidate = record.heldFor === record.nextAt || record.nextAt <= now ? now + MAX_SLEEP_MS : record.nextAt;
       wake = wake === null ? candidate : Math.min(wake, candidate);
     }
-    return { launch, wake };
+    return { launch, wake, missed };
   });
 }
 
@@ -584,7 +641,11 @@ async function pass(state: SchedulerState): Promise<number | null> {
   for (const tic of await listTics()) {
     try {
       const settings = await readSettings(tic.id);
-      const claimed = await claimDue(tic.id, now, paused || Boolean(settings.paused), settings);
+      // What waits for the morning goes first; a missed slot is said once, and the limit is read before any slot is claimed.
+      await hooks.current?.tick?.(tic.id, now)?.catch(() => undefined);
+      const limited = (await hooks.current?.limited?.(tic.id).catch(() => false)) ?? false;
+      const claimed = await claimDue(tic.id, now, paused || Boolean(settings.paused), settings, limited);
+      if (claimed.missed.length) await hooks.current?.missed?.(tic.id, claimed.missed)?.catch(() => undefined);
       for (const routine of claimed.launch) track(state, executeRun(tic.id, routine, state.run, true).then(() => undefined));
       if (claimed.wake !== null) wake = wake === null ? claimed.wake : Math.min(wake, claimed.wake);
     } catch (error) {

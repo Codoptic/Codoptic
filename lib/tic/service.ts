@@ -16,8 +16,8 @@ import { currentUndo, offerReplaced, offerUndo } from './memoryUndo';
 import { handoffTools, MAX_HANDS } from './tools/handoff';
 import { imageTools } from './tools/image';
 import { designTools } from './tools/design';
-import { cloudSession, inBackground, localSession, NoLocalModel, ticModel } from './model';
-import { answerApproval, lapseAndTell, lapseApprovals, markInterruptedApprovals, runTic, type TicDeps } from './loop';
+import { cloudSession, inBackground, localSession, NoLocalModel, SLOW_NOTE_MS, SLOW_WORDS, ticModel } from './model';
+import { answerApproval, BACKGROUND_VIAS, lapseAndTell, lapseApprovals, markInterruptedApprovals, runTic, type TicDeps } from './loop';
 import { agentTools } from './tools/agents';
 import { allAgentCards, type AgentCard } from './agents/agentView';
 import { pauseAgentForFailures } from './agents/failurePause';
@@ -29,7 +29,7 @@ import { isAgentRun } from './agents/scope';
 import { connectServerTools } from './tools/connectServer';
 import { findServerTools } from './tools/findServer';
 import { listConnections, type ConnectionView } from './connectors/connections';
-import { briefFacts, type BriefFacts, briefPreferences, listRoutines, readRoutineHistory, RETRY_WAIT, routineTools, setBriefPreference, setStreakAlert, startTicScheduler, syncBuiltInRoutines, FAILURE_LIMIT, type RunRoutine } from './routines';
+import { briefFacts, type BriefFacts, briefPreferences, listRoutines, ON_TIME_MS, readRoutineHistory, RETRY_WAIT, routineTools, setBriefPreference, setRoutineHooks, setStreakAlert, startTicScheduler, syncBuiltInRoutines, FAILURE_LIMIT, type RunRoutine } from './routines';
 import { runResearch } from './research';
 import { createResearchKit } from './tools/research';
 import { rateReply, type RateResult } from './feedback';
@@ -65,7 +65,9 @@ import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './w
 import { watchingView, type WatchingView } from './watching';
 import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandOut, type ReplyTo, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
 import type { WatchNotice } from './watches';
-import { pushToPhones } from '@/lib/remote/push';
+import { phoneState, pushToPhones, type AlertKind } from '@/lib/remote/push';
+import { GENERIC_APPROVAL, GENERIC_LAPSED, holdForMorning, sendMorning, type MorningDelivery } from './morning';
+import { outageOpen, setOutageAlert, type OutageChannel } from './channels/outage';
 import { readRemote } from '@/lib/remote/store';
 import { localDay, usageReport, usageTokensByTag } from '@/lib/analytics/ledger';
 import { exportFileName, exportMarkdown } from './exportMarkdown';
@@ -108,7 +110,7 @@ export function ticTokensToday(): number {
 }
 
 /** The model a Tic speaks with. Words are shown live only for a reply being written, never for background reading. */
-function modelFor(settings: TicSettings, live?: { onDelta: (delta: string) => void; onRetry: () => void; onLoading: (loading: boolean) => void }) {
+function modelFor(settings: TicSettings, live?: { onDelta: (delta: string) => void; onRetry: () => void; onLoading: (loading: boolean) => void; onSlow?: (slow: boolean) => void }) {
   return ticModel({
     local: async () => {
       const choice = { endpoint: settings.localEndpoint, model: settings.localModel };
@@ -123,7 +125,7 @@ function modelFor(settings: TicSettings, live?: { onDelta: (delta: string) => vo
       }
     },
     cloud: cloudSession,
-    ...(live ? { onDelta: live.onDelta, onRetry: live.onRetry } : {}),
+    ...(live ? { onDelta: live.onDelta, onRetry: live.onRetry, onSlow: live.onSlow } : {}),
   });
 }
 
@@ -157,21 +159,28 @@ async function deps(ticId: string): Promise<TicDeps> {
       ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...designTools(), ...handoffTools(), ...tidyTools(), ...scriptTools(), ...downloadTools(), ...installTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames, allTools: () => tools, runExample: (instruction, exampleTools, isPrivate) => runExampleThroughLoop({ instruction, tools: exampleTools, model: modelFor(settings), private: isPrivate }) }), ...connectServerTools(), ...(await serverTools())];
   return {
     tokensToday: ticTokensToday,
+    onTokenLimit: (id) => { limitHit.add(id); },
     tools,
     model: modelFor(settings, {
       onDelta: (delta) => liveDelta(ticId, delta),
       onRetry: () => settleText(ticId),
       onLoading: (loading) => setWaiting(ticId, loading ? 'Loading the model on this Mac. This first reply takes a minute or two.' : undefined),
+      onSlow: (slow) => setWaiting(ticId, slow ? SLOW_WORDS : undefined),
     }),
     // The same model for Tic's own questions: nothing of them is shown, and loading is shown only for the turn.
     quietModel: modelFor(settings),
     handoff: handoffFor(ticId, [ticId]),
-    onWaiting: (id, approval) => {
-      void notify(id, 'Waiting for your yes', approval.preview, 'approval');
-      scheduleLapse(id, approval.expiresAt);
+    onWaiting: (id, approval, via) => {
+      void approvalWaiting(id, approval, via);
     },
     onLapsed: pushLapsed,
   };
+}
+
+/** A request that waits for a yes: the phone hears of it as before, and a chat channel only when the request came from a background turn. */
+export async function approvalWaiting(ticId: string, approval: Approval, via: Via): Promise<void> {
+  await notify(ticId, 'Waiting for your yes', approval.preview, 'approval', { approvalId: approval.id, background: BACKGROUND_VIAS.has(via) }).catch(() => undefined);
+  scheduleLapse(ticId, approval.expiresAt);
 }
 
 /** What Tic says unprompted, for the person's switches in notify. A routine that is none of these is always sent. */
@@ -196,12 +205,73 @@ export function inQuietHours(span: TicSettings['quiet'], now = new Date()): bool
   return from <= to ? minute >= from && minute < to : minute >= from || minute < to;
 }
 
-/** A line to the person's paired phones. The words stay short: the detail is read in the app. Quiet hours hold all but reminders. */
-export async function notify(ticId: string, title: string, body: string, notice: Notice = 'routine'): Promise<void> {
+/** Extra facts about one line: its approval (its own tag, and checked again in the morning), or a channel that stopped. */
+export interface NotifyExtra { approvalId?: string; /** The approval was asked for by a background turn (routine, goal, check-in), so no one was in the chat to see its card. */ background?: boolean; channel?: OutageChannel; alertKind?: AlertKind; /** Kept for the morning in quiet hours (a missed slot). */ hold?: boolean; /** The routine's own channel, used first in the morning. */ routineChannel?: RoutineChannel }
+
+/** The phone switch a line answers to. A reminder is one the person asked for, so it ignores every switch. */
+export function phoneKind(notice: Notice, alert?: AlertKind): AlertKind | undefined {
+  if (notice === 'reminder') return undefined;
+  return alert ?? (notice === 'approval' ? 'needs' : 'done');
+}
+
+/**
+ * A line to the person's paired phones. The words stay short: the detail is read in the app. Quiet hours hold all but reminders.
+ * What is held for approvals and broken channels waits for the morning (morning.ts), as one message. Other lines are dropped in quiet hours, as before.
+ */
+export async function notify(ticId: string, title: string, body: string, notice: Notice = 'routine', extra: NotifyExtra = {}): Promise<void> {
   const settings = await readSettings(ticId).catch(() => null);
   if (!settings || !allowedBy(settings, notice)) return;
-  if (notice !== 'reminder' && inQuietHours(settings.quiet)) return;
-  await pushToPhones({ title, body: body.slice(0, 160), path: '/phone?tab=tic', tag: `tic-${ticId}` }).catch(() => 0);
+  const important = notice === 'approval' || Boolean(extra.channel || extra.hold || extra.approvalId);
+  if (notice !== 'reminder' && inQuietHours(settings.quiet)) {
+    if (important) await holdForMorning(ticId, { title, body: body.slice(0, 160), ...(extra.approvalId ? { approvalId: extra.approvalId } : {}), ...(extra.background ? { background: true } : {}), ...(extra.channel ? { channel: extra.channel } : {}), ...(extra.alertKind ? { alertKind: extra.alertKind } : {}), ...(extra.routineChannel ? { routineChannel: extra.routineChannel } : {}) }).catch(() => undefined);
+    return;
+  }
+  if (extra.approvalId) {
+    // The card and its one note are already in the chat where the request was made, so nothing is written here. The phone hears as before;
+    // a chat channel hears only when nobody was there to see the card.
+    await pushToPhones({ title, body: body.slice(0, 160), path: '/phone?tab=tic', tag: `tic-approval-${extra.approvalId}` }, phoneKind(notice, extra.alertKind)).catch(() => 0);
+    if (extra.background) await sendToChatChannels(ticId, GENERIC_APPROVAL, []);
+    return;
+  }
+  // The phone's own switches: an approval is a "needs" push, and anything else Tic says unprompted is a "done" push.
+  const kind = phoneKind(notice, extra.alertKind);
+  const tag = extra.approvalId ? `tic-approval-${extra.approvalId}` : extra.channel ? `tic-${ticId}-channel-${extra.channel}` : `tic-${ticId}-${notice}`;
+  if (important) {
+    await reachNow(ticId, { title, body: body.slice(0, 160), kind, tag, ...(extra.approvalId ? { approvalId: extra.approvalId } : {}), ...(extra.channel ? { channel: extra.channel } : {}), ...(extra.routineChannel ? { routineChannel: extra.routineChannel } : {}) }, notice);
+    return;
+  }
+  await pushToPhones({ title, body: body.slice(0, 160), path: '/phone?tab=tic', tag }, kind).catch(() => 0);
+}
+
+/**
+ * The same route at any hour for what must not be missed (an approval, a missed routine, a broken channel): the note in the Tic chat
+ * is written first, then the routine's own channel if it has one, else the paired phones, else a chat channel that is not broken.
+ * With phones paired but this kind switched off, the chat note is all it gets. An approval's words never go to a chat channel.
+ */
+async function reachNow(ticId: string, line: { title: string; body: string; kind?: AlertKind; tag: string; path?: string; approvalId?: string; channel?: OutageChannel; routineChannel?: RoutineChannel }, notice: Notice): Promise<void> {
+  try {
+    await appendEntry(ticId, { role: 'note', text: `${line.title}: ${line.body}` });
+  } catch {
+    // The note did not land: the item is kept for the next pass, which writes it before any push.
+    await holdForMorning(ticId, { title: line.title, body: line.body, ...(line.approvalId ? { approvalId: line.approvalId } : {}), ...(line.channel ? { channel: line.channel } : {}), ...(line.kind ? { alertKind: line.kind } : {}), ...(line.routineChannel ? { routineChannel: line.routineChannel } : {}) }).catch(() => undefined);
+    return;
+  }
+  if (line.routineChannel && line.routineChannel !== 'all' && (await deliver(ticId, line.title, line.body, notice, line.routineChannel)) === undefined) return;
+  const state = await phoneState(line.kind);
+  if (state === 'off') return;
+  if (state === 'on' && (await pushToPhones({ title: line.title, body: line.body, path: '/phone?tab=tic', tag: line.tag }, line.kind).catch(() => 0)) > 0) return;
+  const approval = Boolean(line.approvalId);
+  const words = approval ? (line.title.startsWith('No yes') ? GENERIC_LAPSED : GENERIC_APPROVAL) : `${line.title}: ${line.body}`;
+  await sendToChatChannels(ticId, words, line.channel ? [line.channel] : []);
+}
+
+/** Sends to the first chat channel that is set up and not broken, skipping `exclude`. Returns true when one took it. */
+async function sendToChatChannels(ticId: string, text: string, exclude: OutageChannel[]): Promise<boolean> {
+  for (const channel of ['telegram', 'slack', 'whatsapp', 'email'] as const) {
+    if (exclude.includes(channel) || (await outageOpen(ticId, channel))) continue;
+    if (await sendOwnerOf(ticId, channel, text).catch(() => false)) return true;
+  }
+  return false;
 }
 
 const COULD_NOT_ANSWER = 'Tic could not answer just now. Try again in a moment.';
@@ -210,6 +280,8 @@ const PAUSED_REPLY = 'Tic is paused, so it is not answering. Unpause it on the M
 const HOUR_MS = 60 * 60_000;
 /** When a channel was last told Tic is paused: once an hour is enough. */
 const pausedTold = shared('service.pausedTold', () => new Map<string, number>());
+/** Tics whose daily token limit stopped a turn since a routine last looked: that routine is held, not done. */
+const limitHit = shared('service.limitHit', () => new Set<string>());
 
 /** The one short reply a channel gets while paused, or nothing for the rest of the hour. */
 function pausedReply(ticId: string): Entry | null {
@@ -410,11 +482,39 @@ const LAPSE_PUSH_GAP_MS = 60_000;
  * The person is pushed once for a batch of lapses, at most once a minute per Tic. The chat shows each note, and a request made
  * from a channel gets one line back there (lapseAndTell in loop.ts).
  */
-function pushLapsed(ticId: string): void {
-  const now = Date.now();
-  if ((lapsePushed.get(ticId) ?? 0) + LAPSE_PUSH_GAP_MS > now) return;
-  lapsePushed.set(ticId, now);
-  void notify(ticId, 'No yes came in time', 'Nothing was done for a request. Open Tic to ask again if you still want it.', 'approval');
+function pushLapsed(ticId: string, lapsed: Approval[] = []): void {
+  void pushLapsedNow(ticId, lapsed);
+}
+
+/** The phone and chat lines for one batch of lapses. Resolves when they are sent (or held). */
+function pushLapsedNow(ticId: string, lapsed: Approval[]): Promise<void> {
+  return (async () => {
+    // In quiet hours the lapses wait for the morning, where each is said as lapsed (morning.ts).
+    const settings = await readSettings(ticId).catch(() => null);
+    if (settings && inQuietHours(settings.quiet)) {
+      for (const item of lapsed) await holdForMorning(ticId, { title: 'No yes came in time', body: `Nothing was done for: ${item.preview}`, approvalId: item.id, ...(item.background ? { background: true } : {}) }).catch(() => undefined);
+      return;
+    }
+    // The chat note is the one lapseApprovals already wrote, so nothing is added to the chat here. The phone hears once per batch.
+    const now = Date.now();
+    if (settings && allowedBy(settings, 'approval') && (lapsePushed.get(ticId) ?? 0) + LAPSE_PUSH_GAP_MS <= now) {
+      lapsePushed.set(ticId, now);
+      await pushToPhones({ title: 'No yes came in time', body: 'Nothing was done for a request. Open Tic to ask again if you still want it.', path: '/phone?tab=tic', tag: `tic-${ticId}-lapsed` }, 'needs').catch(() => 0);
+    }
+    // A chat channel hears of a lapse only for a background request, once, and never on a channel lapseAndTell already told.
+    if (lapsed.some((item) => item.background)) {
+      const told = lapsed.flatMap((item) => (item.replyTo ? [item.replyTo.channel] : []));
+      await sendToChatChannels(ticId, GENERIC_LAPSED, told);
+    }
+  })().catch(() => undefined);
+}
+
+/** Lapses the requests whose time is up and tells them as the person is told by the app and the phone (for the timers and the start-up check). */
+export async function lapseRequests(ticId: string, now = Date.now()): Promise<Approval[]> {
+  let sent: Promise<void> = Promise.resolve();
+  const lapsed = await lapseAndTell(ticId, now, { onLapsed: (id, items) => void (sent = pushLapsedNow(id, items ?? [])) });
+  await sent;
+  return lapsed;
 }
 
 /** Lapses a request when its time is up, without anyone opening the page. */
@@ -458,6 +558,37 @@ function afterTurn(ticId: string): void {
   void inSlot(ticId, () => drain(ticId)).catch(() => undefined);
 }
 
+/** The chat channels that have an owner: the person's own chat with Tic there. */
+export type OwnerChannel = 'telegram' | 'slack' | 'whatsapp' | 'email';
+const CHANNEL_VIA = new Set<string>(['telegram', 'slack', 'whatsapp', 'email']);
+
+/** Sends one line to a channel's owner. False when the channel is not on, or did not take it. */
+export async function sendOwnerOf(ticId: string, channel: OwnerChannel, text: string): Promise<boolean> {
+  const settings = await readSettings(ticId);
+  if (channel === 'telegram') return settings.telegram?.on ? (await import('./channels/telegram')).sendToOwner(ticId, text).catch(() => false) : false;
+  if (channel === 'slack') return settings.slack?.on ? (await import('./channels/slack')).sendSlackToOwner(ticId, text).catch(() => false) : false;
+  if (channel === 'whatsapp') return settings.whatsapp?.on ? (await import('./channels/whatsapp')).sendWhatsAppToOwner(ticId, text).catch(() => false) : false;
+  return settings.email?.on ? (await import('./channels/email')).sendEmailToOwner(ticId, 'Tic', text).catch(() => false) : false;
+}
+
+/** The note for a message that has waited behind a reply. The local words are added only when a model on this Mac is answering. */
+export const queuedSlowNote = (onThisMac: boolean): string => (onThisMac ? 'Tic is still working on your earlier message. It is answering on this Mac, which can be slow.' : 'Tic is still working on your earlier message.');
+
+/** After SLOW_NOTE_MS, a message still in the queue gets one note in the chat. If it came from a chat channel, the note goes back there too, once. */
+export function scheduleSlowQueueNote(ticId: string, queueId: string): void {
+  const timer = setTimeout(() => {
+    void (async () => {
+      const item = (await readState(ticId)).queue?.find((entry) => entry.id === queueId);
+      if (!item) return;
+      const onThisMac = factsOf(segment(await readThread(ticId))).private === true;
+      const text = queuedSlowNote(onThisMac);
+      await appendEntry(ticId, { role: 'note', text });
+      if (CHANNEL_VIA.has(item.via)) await sendOwnerOf(ticId, item.via as OwnerChannel, text).catch(() => false);
+    })().catch(() => undefined);
+  }, SLOW_NOTE_MS);
+  timer.unref?.();
+}
+
 /** Takes a message. Sent while Tic is busy, it waits in the queue and runs when the turn ends. */
 export async function say(ticId: string, message: string, via: Via, skillId?: string, interrupted?: string, clientId?: string): Promise<{ queued: boolean }> {
   // A chosen how-to is read now, so a message waiting in the queue carries the steps it was sent with.
@@ -479,11 +610,15 @@ export async function say(ticId: string, message: string, via: Via, skillId?: st
   if (!words) throw new Error('Say something first.');
   if ((await readSettings(ticId)).paused) throw new Error(PAUSED_ANSWER);
   if (busy(ticId)) {
+    let queuedId = '';
     await updateState(ticId, (state) => {
       const queue = state.queue ?? [];
       if (queue.length >= QUEUE_MAX) throw new Error(`Tic already has ${QUEUE_MAX} messages waiting. Let them run first.`);
-      state.queue = [...queue, { id: newId('q'), text: words, at: Date.now(), via, ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}), ...(clientId ? { clientId } : {}) }];
+      const item = { id: newId('q'), text: words, at: Date.now(), via, ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}), ...(clientId ? { clientId } : {}) };
+      queuedId = item.id;
+      state.queue = [...queue, item];
     });
+    scheduleSlowQueueNote(ticId, queuedId);
     standAsideFor(ticId, via);
     // The turn may have ended while this was being saved, with nothing left to run it.
     if (!busy(ticId)) afterTurn(ticId);
@@ -1093,8 +1228,10 @@ async function runRoutineBody(ticId: string, routine: Routine): Promise<{ outcom
   if ((await readSettings(ticId)).paused) return { outcome: 'skipped', note: 'Paused by you.' };
   if (routine.kind === 'research') return runResearchDigest(ticId, routine);
   if (routine.kind === 'reminder') {
-    await appendEntry(ticId, { role: 'tic', text: `Reminder: ${routine.instruction}`, via: 'routine', ...(routine.private ? { private: true } : {}) });
-    const note = await deliver(ticId, 'Reminder', routine.instruction, 'reminder', routine.channel);
+    // A reminder that runs well after its time says so, so it is not taken as on time.
+    const late = routine.occurrence !== undefined && Date.now() - routine.occurrence > ON_TIME_MS ? ` (was due ${clockOf(routine.occurrence)})` : '';
+    await appendEntry(ticId, { role: 'tic', text: `Reminder: ${routine.instruction}${late}`, via: 'routine', ...(routine.private ? { private: true } : {}) });
+    const note = await deliver(ticId, 'Reminder', `${routine.instruction}${late}`, 'reminder', routine.channel);
     return { outcome: 'ran', ...(note ? { note } : {}) };
   }
   const notice: Notice = routine.kind === 'brief' ? 'brief' : routine.kind === 'checkin' ? 'checkin' : 'routine';
@@ -1102,7 +1239,13 @@ async function runRoutineBody(ticId: string, routine: Routine): Promise<{ outcom
   const facts = routine.kind === 'brief' ? await gatherBrief(ticId, routine) : null;
   stoodAside.delete(ticId);
   const report: { outcome?: RunOutcome } = {};
+  limitHit.delete(ticId);
   const reply = await backgroundTurn(ticId, routine, facts, report);
+  // The limit stopped this run part way: it did not finish, so it is held and the person is told, not sent as the brief.
+  if (limitHit.delete(ticId)) {
+    await notify(ticId, `${routine.title} is held`, 'Today’s token limit was reached before it finished. Run it again from Routines after midnight.', 'routine');
+    return { outcome: 'held', note: 'Today’s token limit was reached before it finished.' };
+  }
   if (!reply && routine.kind === 'checkin' && stoodAside.delete(ticId)) return { outcome: 'skipped', note: 'You wrote to Tic, so this check-in stood aside.' };
   // Stopping, changing direction or pausing is the person's choice, not a failure: it is skipped and leaves the streak alone.
   if (!reply && report.outcome === 'stopped') return { outcome: 'skipped', note: 'Stopped by you.' };
@@ -1134,7 +1277,7 @@ async function deliver(ticId: string, title: string, message: string, notice: No
   if (!allowedBy(settings, notice)) return undefined;
   if (notice !== 'reminder' && inQuietHours(settings.quiet)) return 'Quiet hours, so it waited in the app.';
   if (channel === 'phone') {
-    const sent = await pushToPhones({ title, body: message.slice(0, 160), path: '/phone?tab=tic', tag: `tic-${ticId}` }).catch(() => 0);
+    const sent = await pushToPhones({ title, body: message.slice(0, 160), path: '/phone?tab=tic', tag: `tic-${ticId}-${notice}` }, phoneKind(notice)).catch(() => 0);
     return sent ? undefined : 'No phone is paired, so it stayed in the app.';
   }
   if (channel === 'telegram') {
@@ -1167,6 +1310,61 @@ async function alertStreak(ticId: string, routine: Routine, reason: string): Pro
   await pauseAgentForFailures(ticId, routine.id, reason).catch(() => undefined);
 }
 setStreakAlert(alertStreak);
+
+/** The clock time of a due slot, as the person reads it. */
+const clockOf = (at: number): string => {
+  const when = new Date(at);
+  return `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`;
+};
+
+/** Each scheduler pass: what was held for the morning goes out once quiet hours end. */
+export async function morningTick(ticId: string, now: number): Promise<void> {
+  const settings = await readSettings(ticId).catch(() => null);
+  if (!settings) return;
+  await sendMorning(ticId, now, inQuietHours(settings.quiet, new Date(now)), morningDelivery(ticId));
+}
+
+/** How the morning reaches the person: the routine's channel, else the phones, else a chat channel that is set up, and always the chat note. */
+function morningDelivery(ticId: string): MorningDelivery {
+  return {
+    routine: (line) => deliver(ticId, line.title, line.body, 'routine', line.routineChannel).then((note) => note === undefined, () => false),
+    phoneState: (line) => phoneState(line.kind),
+    phone: (line, text) => pushToPhones({ title: line.title, body: text.slice(0, 600), path: '/phone?tab=tic', tag: line.tag }, line.kind).then((sent) => sent > 0, () => false),
+    channels: async (_line, text, exclude) => {
+      for (const channel of ['telegram', 'slack', 'whatsapp', 'email'] as const) {
+        if (exclude.includes(channel)) continue;
+        if (await sendOwnerOf(ticId, channel, text).catch(() => false)) return true;
+      }
+      return false;
+    },
+    inApp: (_lines, text) => appendEntry(ticId, { role: 'note', text }).then(() => undefined),
+  };
+}
+
+setRoutineHooks({
+  tick: morningTick,
+  // A slot the Mac slept through is said once, with its due time and how to run it now.
+  // Several slots missed in one pass are one push, so the person is not woken once per routine.
+  missed: (ticId, items) => {
+    const [first] = items;
+    if (!first) return Promise.resolve();
+    const routineChannel = items.length === 1 ? first.channel : undefined;
+    const title = items.length === 1 ? `${first.title} did not run` : `${items.length} routines did not run`;
+    // Each item carries its own real reason (asleep, or skipped for the token limit), so the words are never the wrong ones.
+    const body = items.length === 1
+      ? `It was due ${clockOf(first.due)}. ${first.note}`
+      : items.map((item) => `${item.title} (due ${clockOf(item.due)}): ${item.note}`).join(' ');
+    return notify(ticId, title, body, 'routine', { hold: true, alertKind: 'done', ...(routineChannel ? { routineChannel } : {}) });
+  },
+  // Today's token limit is reached, so a routine waits for the count to reset, as it does for quiet hours.
+  limited: async (ticId) => {
+    const { dailyTokens } = await readSettings(ticId);
+    return dailyTokens !== undefined && ticTokensToday() >= dailyTokens;
+  },
+});
+
+// A chat channel that stops for good is told through the phone, once (channels/outage.ts).
+setOutageAlert(({ ticId, channel, title, body }) => notify(ticId, title, body, 'routine', { channel, alertKind: 'stuck' }));
 
 /**
  * A watch matched: Tic is woken once with the matched words marked as other people's (and private for mail). If no model
