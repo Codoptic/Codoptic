@@ -2,6 +2,7 @@ import { createReadStream, promises as fs, realpathSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import path from 'node:path';
 import fg from 'fast-glob';
+import { stateFolderRoots } from './stateFolders';
 
 export const CODE_SPACE_CONTEXT_GLOBS = [
   '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,json,jsonc,md,mdx,rst,adoc,txt,css,scss,sass,less,html,htm,vue,svelte,astro,py,pyi,go,rs,java,kt,kts,scala,swift,c,h,cc,cpp,hpp,cs,php,rb,sh,bash,zsh,sql,graphql,gql,proto,prisma,yml,yaml,toml,ini,cfg,xml,gradle,tf,dockerfile,dart,lua,ex,exs,erl,hrl,hs,lhs,ml,mli,clj,cljs,cljc,edn,r,R,jl,zig,nim,v,sv,groovy,pl,pm,ps1,psm1,bat,cmd,cu,cuh,cxx,hxx,hh,m,mm,fs,fsx,fsi,vb,sol}',
@@ -50,6 +51,7 @@ export function locateToolFile(root: string, extraDirs: readonly string[] | unde
   if (!trimmed) return null;
   if (path.isAbsolute(trimmed)) {
     const resolved = realOf(trimmed);
+    if (inStateFolder(resolved)) return null;
     const project = realOf(root);
     if (resolved === project || resolved.startsWith(`${project}${path.sep}`)) {
       const relative = path.relative(project, resolved).split(path.sep).join('/');
@@ -66,7 +68,17 @@ export function locateToolFile(root: string, extraDirs: readonly string[] | unde
   }
   const relative = normalizeContextPath(trimmed);
   if (!relative || !isPathInside(root, relative)) return null;
+  // A state folder inside the project is still Codoptic's own: a relative path into it is refused too.
+  if (inStateFolder(realOf(path.resolve(root, relative)))) return null;
   return { root: path.resolve(root), relative, key: relative };
+}
+
+/** True when a resolved path is inside Codoptic's state folder (the default or CODOPTIC_STATE_DIR). */
+function inStateFolder(resolved: string): boolean {
+  return stateFolderRoots().some((dir) => {
+    const base = realOf(dir);
+    return resolved === base || resolved.startsWith(`${base}${path.sep}`);
+  });
 }
 
 function realOf(target: string): string {

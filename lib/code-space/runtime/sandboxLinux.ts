@@ -26,6 +26,8 @@ export interface LinuxPolicyInput {
   /** An escalated command: nothing confined except Codoptic's own state. */
   minimal?: boolean;
   stateFiles?: string[];
+  /** The state folder when CODOPTIC_STATE_DIR moves it: read-only for every command. */
+  stateDirs?: string[];
   /** The whole project is mounted read-only (bubblewrap only; see readOnlyShellAvailable). */
   readOnlyProject?: boolean;
 }
@@ -75,6 +77,7 @@ export function linuxPolicyPaths(input: LinuxPolicyInput): { writable: string[];
   };
   hold(path.join(home, '.codoptic'));
   for (const file of input.stateFiles ?? []) hold(file);
+  for (const dir of input.stateDirs ?? []) hold(dir);
   if (!input.minimal) {
     for (const bin of TOOL_BIN_DENY) hold(path.join(home, bin));
     // The git hooks and the root config are read-only at every level, as on macOS.

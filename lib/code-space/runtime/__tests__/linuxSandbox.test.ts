@@ -51,6 +51,19 @@ describe('the folders a Linux command may write', () => {
     }
   });
 
+  it('holds a state folder set by CODOPTIC_STATE_DIR read-only too, whatever the command level', async () => {
+    const state = path.join(root, '..', `.tmp-state-${Math.random().toString(36).slice(2, 8)}`);
+    await mkdir(state, { recursive: true });
+    try {
+      for (const minimal of [false, true]) {
+        const { readOnly } = linuxPolicyPaths({ ...base(), minimal, stateDirs: [state] });
+        expect(readOnly, `minimal=${minimal}`).toContain(state);
+      }
+    } finally {
+      await rm(state, { recursive: true, force: true });
+    }
+  });
+
   it('below full access also holds the instruction files, MCP config and git hooks that exist, at any depth, but not under node_modules', async () => {
     await mkdir(path.join(root, '.git', 'hooks'), { recursive: true });
     await writeFile(path.join(root, '.git', 'config'), '');

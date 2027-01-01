@@ -6,6 +6,7 @@ import { buildBwrapArgs, buildLandlockInvocation, linuxSandboxKind, resetLinuxSa
 import { ownPorts } from '@/lib/security/ownServer';
 import { terminalApprovalFile } from '@/lib/security/terminalApproval';
 import { quoted, spellings, TOOL_BIN_DENY, writableFolders } from './sandboxPaths';
+import { configuredStateDirs } from './stateFolders';
 
 /**
  * The shell sandbox (parity audit, Codex and Claude Code; decided with the user).
@@ -139,6 +140,8 @@ export interface ProfileInput {
   minimal?: boolean;
   /** Trust, token and similar files when the environment moves them outside ~/.codoptic. */
   stateFiles?: string[];
+  /** The state folder when CODOPTIC_STATE_DIR moves it. Denied for writes by every command, as ~/.codoptic is. */
+  stateDirs?: string[];
   /**
    * Nothing in the project can be written, whatever the command does: for a reviewer that runs tests and checks without
    * changing the work it reviews. Temporary folders and tool caches stay writable.
@@ -173,11 +176,11 @@ function anyCase(word: string): string {
 }
 
 /** The files and folders that hold Codoptic's own trust, rules, approvals and token, and its own port. No command may change or reach them. */
-function stateDenials(home: string, stateFiles: string[]): string[] {
+function stateDenials(home: string, stateFiles: string[], stateDirs: string[] = configuredStateDirs()): string[] {
   const rules: string[] = [];
   for (const item of spellings(path.join(home, '.codoptic'))) rules.push(`(deny file-write* (subpath "${quoted(item)}"))`);
-  // The state folder a run was given by CODOPTIC_STATE_DIR (a test, or a moved install) is closed the same way.
-  if (process.env.CODOPTIC_STATE_DIR) for (const item of spellings(process.env.CODOPTIC_STATE_DIR)) rules.push(`(deny file-write* (subpath "${quoted(item)}"))`);
+  // A state folder set elsewhere (CODOPTIC_STATE_DIR) holds the same trust, approvals and improve-loop measures, so it is denied too.
+  for (const dir of stateDirs) for (const item of spellings(dir)) rules.push(`(deny file-write* (subpath "${quoted(item)}"))`);
   for (const file of stateFiles) for (const item of spellings(file)) rules.push(`(deny file-write* (literal "${quoted(item)}"))`);
   // The secret that lets a terminal or editor approve (V4 point 1): the shell may not read it, and it must not reach the port either.
   // It may not write it either (a command that plants its own secret would turn the switch on), nor move the file or any folder
@@ -199,11 +202,13 @@ function configuredStateFiles(): string[] {
   return [process.env.CODOPTIC_TRUST_FILE, process.env.CODOPTIC_API_TOKEN_FILE, process.env.CODOPTIC_RULES_FILE].filter((value): value is string => Boolean(value));
 }
 
+
 /** Last matching rule wins in a Seatbelt profile, so the denials of protected paths come after the allowances. */
 export function buildSeatbeltProfile(input: ProfileInput): string {
   const home = input.home ?? os.homedir();
   const stateFiles = input.stateFiles ?? configuredStateFiles();
-  if (input.minimal) return ['(version 1)', '(allow default)', ...(input.network ? [] : ['(deny network*)']), ...stateDenials(home, stateFiles)].join('');
+  const stateDirs = input.stateDirs ?? configuredStateDirs();
+  if (input.minimal) return ['(version 1)', '(allow default)', ...(input.network ? [] : ['(deny network*)']), ...stateDenials(home, stateFiles, stateDirs)].join('');
   const writable = writableFolders(input.root, home, input.tmp ?? [os.tmpdir(), '/tmp', '/private/tmp', '/var/folders', '/private/var/folders'], existsSync);
   const rules = ['(version 1)', '(allow default)', ...(input.network ? [] : ['(deny network*)']), '(deny file-write*)'];
   for (const dir of writable) rules.push(`(allow file-write* (subpath "${quoted(dir)}"))`);
@@ -245,7 +250,7 @@ export function buildSeatbeltProfile(input: ProfileInput): string {
     // A check has to be able to run: without these, vitest and tsc die before the first test (see SCRATCH_WRITES).
     for (const tail of SCRATCH_WRITES) rules.push(`(allow file-write* (regex #"${projectRegex(roots, tail)}"))`);
   }
-  rules.push(...stateDenials(home, stateFiles));
+  rules.push(...stateDenials(home, stateFiles, stateDirs));
   return rules.join('');
 }
 
@@ -298,7 +303,7 @@ export function linuxInvocation(
   if (!kind) return { command, args };
   const noRepository = !existsSync(path.join(root, '.git')) || extra.protectProject === true;
   const inner = noRepository && !extra.minimal ? { command: 'env', args: [`GIT_TEMPLATE_DIR=${emptyGitTemplate()}`, command, ...args] } : { command, args };
-  const input = { root, network, ...extra, stateFiles: configuredStateFiles() };
+  const input = { root, network, ...extra, stateFiles: configuredStateFiles(), stateDirs: configuredStateDirs() };
   // Landlock cannot hold a single file read-only, so an escalated command (which must keep the state files read-only) uses bubblewrap
   // or, where there is none, runs unconfined with the approval rules as its only guard.
   if (kind === 'landlock') {
