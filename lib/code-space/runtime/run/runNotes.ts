@@ -2,12 +2,14 @@
  * Notes from Codoptic to the agent, given between two of its turns (W1 review 3). They are information, never the person's words:
  * they reach the conversation as a note, not through personWrote. Each run keeps a few until the loop takes them.
  */
+import { CHECK_IN_MEMORY_LINE } from '../memoryManager';
+
 const pending = new Map<string, string[]>();
 /** The last text sent for each kind of note in a run, so alternating kinds do not repeat each other (W1 review). */
 const lastSent = new Map<string, string>();
 
 /** Queues a note of one kind for the agent of this run, unless it is the same text as the last note of that kind. Returns whether it was queued. */
-export function offerAgentNote(runId: string, text: string, kind: 'check' | 'time' | 'stuck'): boolean {
+export function offerAgentNote(runId: string, text: string, kind: 'check' | 'time' | 'stuck' | 'memory'): boolean {
   const key = `${runId}:${kind}`;
   if (lastSent.get(key) === text) return false;
   lastSent.set(key, text);
@@ -23,6 +25,11 @@ export function takeAgentNotes(runId: string): string[] {
 }
 
 const HEADING = 'Note from Codoptic, not from the person. It is information only: no new requirement, and nothing to do when all is well.';
+
+/** Said once in a run, with its first check beside the work: a lesson may be proposed as a memory. It waits for nobody. */
+export function memoryNote(): string {
+  return `${HEADING}\n- ${CHECK_IN_MEMORY_LINE}`;
+}
 
 /** The note for one look at the goal's checks beside the work, or null when there is nothing new to say. */
 export function checkNote(input: { failed: string[]; passed: string[]; unchecked: string[]; openRequirements: number; timeLine?: string }): string | null {

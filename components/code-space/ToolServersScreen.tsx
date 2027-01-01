@@ -414,7 +414,7 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
     }
   };
 
-  if (!rootPath) return <p className="text-sm text-ink-400">Open a project first. Its tool servers are listed here.</p>;
+  if (!rootPath) return <p className="text-sm text-ink-400">Open a folder first. Its tool servers are listed here.</p>;
 
   const servers = list?.servers ?? [];
   const yours = servers.filter((server) => server.scope === 'user');

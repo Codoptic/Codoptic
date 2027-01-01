@@ -218,7 +218,7 @@ export async function saveCustomAgent(options: {
   const dir = options.origin === 'project'
     ? options.projectRoot ? path.join(options.projectRoot, PROJECT_AGENT_DIR) : ''
     : options.userRoot ?? userAgentsRoot();
-  if (!dir) return { ok: false, reason: 'Open a project first.' };
+  if (!dir) return { ok: false, reason: 'Open a folder first.' };
   await fs.mkdir(dir, { recursive: true });
   const file = path.join(dir, `${name}.md`);
   await fs.writeFile(file, text, 'utf8');

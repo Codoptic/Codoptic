@@ -267,10 +267,6 @@ function failed(why: string): ToolOutcome {
   return { text: why, failed: true, private: true, untrusted: true };
 }
 
-/**
- * Runs one tool. The server is listed again first and the tool must still carry the pin the person accepted, so a server that
- * changed the tool since then is refused rather than called.
- */
 /** While a call runs past WAIT_NOTE_MS, its running step says which server it waits for and for how long. The name is the config's. */
 async function withWaitNote<T>(ticId: string, step: string, server: string, work: () => Promise<T>): Promise<T> {
   const started = Date.now();
@@ -283,6 +279,10 @@ async function withWaitNote<T>(ticId: string, step: string, server: string, work
   }
 }
 
+/**
+ * Runs one tool. The server is listed again first and the tool must still carry the pin the person accepted, so a server that
+ * changed the tool since then is refused rather than called.
+ */
 async function runServerTool(spec: McpServerSpec, toolName: string, root: string, input: Record<string, unknown>, context: ToolContext, deps: McpDeps, stepName: string): Promise<ToolOutcome> {
   const label = `${toolName} on the "${spec.name}" server`;
   try {

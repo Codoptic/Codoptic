@@ -27,7 +27,7 @@ async function projectRootOf(root: string, projectId: string): Promise<{ root: s
   }
   if (!projectId) return { root: '' };
   const found = (await new ProjectManager().getProject(projectId))?.rootPath;
-  if (!found) return { error: NextResponse.json({ error: 'Open a project first.' }, { status: 400 }) };
+  if (!found) return { error: NextResponse.json({ error: 'Open a folder first.' }, { status: 400 }) };
   return { root: found };
 }
 
@@ -60,7 +60,7 @@ export async function POST(req: Request) {
   if (parsed.data.origin === 'project') {
     const located = await projectRootOf(parsed.data.root ?? '', parsed.data.projectId ?? '');
     if ('error' in located) return located.error;
-    if (!located.root) return NextResponse.json({ error: 'Open a project first.' }, { status: 400 });
+    if (!located.root) return NextResponse.json({ error: 'Open a folder first.' }, { status: 400 });
     if (!(await currentWorkspaceTrust(located.root))) return NextResponse.json({ error: 'Trust this folder before saving a helper in the project.' }, { status: 400 });
     projectRoot = located.root;
   }

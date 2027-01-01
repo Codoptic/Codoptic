@@ -1063,7 +1063,7 @@ export function AgentPanel({
       case 'agents':
         return setCommandDialog('agents');
       case 'hooks':
-        return projectRootPath ? setCommandDialog('hooks') : say('Open a project first.');
+        return projectRootPath ? setCommandDialog('hooks') : say('Open a folder first.');
       case 'status':
         return setCommandDialog('status');
       case 'sandbox':
@@ -1073,7 +1073,7 @@ export function AgentPanel({
       case 'debug':
         return setCommandDialog('debug');
       case 'eval-review':
-        return projectRootPath ? setCommandDialog('eval-review') : say('Open a project first.');
+        return projectRootPath ? setCommandDialog('eval-review') : say('Open a folder first.');
       case 'doctor':
         return setCommandDialog('doctor');
       case 'subtask':
@@ -1133,16 +1133,16 @@ export function AgentPanel({
         onAgentModeChange('plan');
         return rest ? onSubmitPrompt(rest, [], { modeOverride: 'plan' }) : say('Plan mode is on. Say what to plan.');
       case 'init':
-        return projectRootPath ? request(INIT_REQUEST) : say('Open a project first.');
+        return projectRootPath ? request(INIT_REQUEST) : say('Open a folder first.');
       case 'memory':
         return onShowDetails?.();
       case 'cd': {
-        if (!projectRootPath) return say('Open a project first.');
+        if (!projectRootPath) return say('Open a folder first.');
         if (!rest) return say('Name the worktree or the folder this run left: /cd <id or folder>');
         return request(cdRequest(rest));
       }
       case 'add-dir': {
-        if (!session?.id || !projectRootPath) return say('Open a project first.');
+        if (!session?.id || !projectRootPath) return say('Open a folder first.');
         if (!rest) return say('Name the folder: /add-dir <path>');
         say('Adding the folder…');
         void fetch(`/api/code-space/sessions/${encodeURIComponent(session.id)}/dirs`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ root: projectRootPath, path: rest }) })
@@ -1175,9 +1175,9 @@ export function AgentPanel({
         return say(fit === level ? `Effort is ${EFFORT_LABELS[fit]}.` : `This model has no ${EFFORT_LABELS[level]} setting, so it runs at ${EFFORT_LABELS[fit]}.`);
       }
       case 'permissions':
-        return projectRootPath ? setRulesOpen(true) : say('Open a project first.');
+        return projectRootPath ? setRulesOpen(true) : say('Open a folder first.');
       case 'mcp':
-        return projectRootPath ? setToolServersOpen(true) : say('Open a project first.');
+        return projectRootPath ? setToolServersOpen(true) : say('Open a folder first.');
       case 'schedule':
         return onNavigate?.('/runs');
       case 'config':
@@ -1187,7 +1187,7 @@ export function AgentPanel({
         return looped ? request(looped) : say('Say what to repeat: /loop 5m check whether the deploy is live');
       }
       case 'simplify':
-        return projectRootPath ? request(simplifyRequest(rest)) : say('Open a project first.');
+        return projectRootPath ? request(simplifyRequest(rest)) : say('Open a folder first.');
       case 'stop':
         return isRunning ? askStop() : say('The agent is not working.');
     }

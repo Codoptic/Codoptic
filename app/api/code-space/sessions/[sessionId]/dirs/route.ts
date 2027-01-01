@@ -23,7 +23,7 @@ export async function POST(req: Request, { params: paramsPromise }: { params: Pr
   if (!parsed.success) return NextResponse.json({ error: 'Name the folder to add.' }, { status: 400 });
   const root = parsed.data.root
     || (parsed.data.projectId ? (await new ProjectManager().getProject(parsed.data.projectId))?.rootPath : undefined);
-  if (!root) return NextResponse.json({ error: 'Open a project first.' }, { status: 400 });
+  if (!root) return NextResponse.json({ error: 'Open a folder first.' }, { status: 400 });
   const accepted = await acceptExtraDir(root, parsed.data.path);
   if (!accepted.ok) return NextResponse.json({ error: accepted.reason }, { status: 400 });
   const current = await loadExtraDirs(sessionId, root);

@@ -210,6 +210,16 @@ export async function loadMission(projectRoot: string, missionId: string): Promi
 
 const queues = processShared('missionStore.queues', () => new Map<string, Promise<unknown>>());
 
+/**
+ * Takes what a compaction read from the thread into the record. The thread's list of ruled-out approaches replaces the record's: it
+ * holds the same decisions, carries them through every compaction, and leaves out one that was tried again and then passed a check.
+ */
+export function takeWork(mission: MissionRecord, work: { openErrors: string[]; rejections: string[]; ruledOut: ReadonlyArray<RuledOut> }): void {
+  mission.blockers = work.openErrors.slice(0, 20);
+  for (const rejection of work.rejections) if (!mission.rejections.includes(rejection)) mission.rejections.push(rejection);
+  mission.ruledOut = work.ruledOut.map(({ approach, reason }) => ({ approach, reason }));
+}
+
 /** Applies one mutator to the mission and writes it atomically. Updates for one mission run one at a time. */
 export async function updateMission(
   projectRoot: string,
@@ -226,7 +236,6 @@ export async function updateMission(
     mission.decisions = mission.decisions.slice(-LIST_CAP);
     mission.directions = mission.directions.slice(-LIST_CAP);
     mission.rejections = mission.rejections.slice(-LIST_CAP);
-    // W2 hook: the approaches the agent's own words and refused edits ruled out (latestRuledOut) are merged into mission.ruledOut here.
     mission.ruledOut = (mission.ruledOut ?? []).slice(-LIST_CAP);
     mission.blockers = mission.blockers.slice(-LIST_CAP);
     mission.openQuestions = mission.openQuestions.slice(-LIST_CAP);

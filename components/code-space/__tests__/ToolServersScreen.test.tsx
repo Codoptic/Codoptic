@@ -118,7 +118,7 @@ describe('ToolServersScreen', () => {
 
   it('asks for a project first, and makes no request without one', async () => {
     const screen = await render(null);
-    expect(screen.textContent).toContain('Open a project first');
+    expect(screen.textContent).toContain('Open a folder first');
     expect(calls).toHaveLength(0);
   });
 

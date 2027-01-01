@@ -8,7 +8,7 @@ import { closeRunTime, goalTimeLeft, goalView, loadGoal, neverChecked, startRunC
 import type { GoalBlockFacts } from '../missionStore';
 import { MID_CHECK_EVERY_MIN, startMidRunWatch, type LookAtRun, type MidRunWatch } from './midRunWatch';
 import { commandRunning } from './commandBusy';
-import { checkNote, nextStuck, offerAgentNote, stuckNote, type StuckState } from './runNotes';
+import { checkNote, memoryNote, nextStuck, offerAgentNote, stuckNote, type StuckState } from './runNotes';
 import { removeStaleCopies } from '../mission/checkCopy';
 import { checkVerdict, faultsForAgent, GOAL_ROUNDS, independentRound, independentSummary } from '../independentTests/round';
 import { doubtfulFinish, failureSignature } from '../goalFinish';
@@ -408,13 +408,14 @@ export async function driveToGoal(input: {
           ? `At ${minutesNow} min, in a copy while the agent works, ${found.passed.join(', ')} ${found.passed.length === 1 ? 'passes' : 'pass'} so far. The agent keeps working.`
           : `At ${minutesNow} min, nothing could be run yet to check the goal. The agent keeps working.`;
       const unchecked = found.unchecked.length ? ` Could not be checked beside the work: ${found.unchecked.join(', ')}.` : '';
-      // W2 hook: the check-in note carries CHECK_IN_MEMORY_LINE from memoryManager here, as a proposal, once per check-in.
       await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:watch`, title: `${title}${unchecked}`, phase: 'goal_check', status: found.failed.length ? 'warning' : 'running', createdAt: Date.now() } });
       // The agent hears what the check found, but only when it differs from the last note (information, not a demand).
       const look = await lookAtRun();
       const open = openRequirementCount(await loadGoal(goal.sessionId).catch(() => null));
       const note = checkNote({ failed: found.failed, passed: found.passed, unchecked: found.unchecked, openRequirements: open });
       if (note) offerAgentNote(ctx.runId, note, 'check');
+      // The same words every time, so the run hears them once (offerAgentNote leaves out a repeat).
+      if (note) offerAgentNote(ctx.runId, memoryNote(), 'memory');
       // Stuck: the same checks fail at two looks in a row, and nothing new was shown in between (the agent did work, or the checks would not run).
       const stuck = nextStuck(stuckState, found.failed, look.shape);
       stuckState = stuck.state;

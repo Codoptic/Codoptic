@@ -62,7 +62,7 @@ import { isMarkdownPath, outlineNote, repeatedHeadingsNote } from './markdownOut
 import { takeCompactRequest } from './contextControl';
 import { rerunDeclaredReproduction } from './reproductionRerun';
 import { COMPACT_NOTICE, wipeReport, applyLayeredCompact, PINNED_CHARS_BUDGET, compactThresholdTokens, toolOutputTrimThresholdTokens, CONSTITUTION_HEADER, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, carryWork, pathsOfCall, summaryTaskLine } from './compactionEngine';
-import { formatMissionBlock, loadMission, MISSION_BLOCK_START, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
+import { formatMissionBlock, loadMission, MISSION_BLOCK_START, takeWork, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
 import { runScript } from './scriptSandbox';
 import { findOpenProof, proofRequest, reasonsGiven, type ProofItem } from './proofChecks';
 import { clip } from './tools/shared';
@@ -573,10 +573,7 @@ export class CodeAgentLoop {
       mission.budget.spendUsd += spendDelta;
       mission.budget.tokensUsed = (mission.budget.tokensUsed ?? 0) + tokensDelta;
       mission.budget.wallMsUsed += wallDelta;
-      if (work) {
-        mission.blockers = work.openErrors.slice(0, 20);
-        for (const rejection of work.rejections) if (!mission.rejections.includes(rejection)) mission.rejections.push(rejection);
-      }
+      if (work) takeWork(mission, work);
     });
   }
 
@@ -1121,7 +1118,8 @@ export class CodeAgentLoop {
           if (opts.constitution) this.messages.push({ role: 'user', harness: 'reload', content: `Constitution (verbatim reload after compact):\n${opts.constitution}` });
           const nestedRules = reloadNestedRules(ctx.nestedRuleTexts ?? new Map());
           if (nestedRules) this.messages.push({ role: 'user', harness: 'reload', content: nestedRules });
-          if (mission) this.messages.push({ role: 'user', harness: 'reload', content: formatMissionBlock(mission, opts.mission?.limits) });
+          // The summary above already lists what was ruled out, so the block beside it does not say it twice.
+          if (mission) this.messages.push({ role: 'user', harness: 'reload', content: formatMissionBlock({ ...mission, ruledOut: [] }, opts.mission?.limits) });
           this.messages.push(...tail);
           this.placeMemoryBlock();
           // Memory is looked up again here: what the run is on now (its open errors and the files it read) may match a memory the first prompt did not.

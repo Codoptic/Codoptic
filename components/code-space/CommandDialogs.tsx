@@ -611,7 +611,7 @@ export function EvalReviewDialog({ projectRoot, projectId, onClose }: { projectR
   const query = projectRoot ? `root=${encodeURIComponent(projectRoot)}` : projectId ? `projectId=${encodeURIComponent(projectId)}` : '';
   useEffect(() => {
     if (!query) {
-      setProblem('Open a project first.');
+      setProblem('Open a folder first.');
       return;
     }
     void (async () => {

@@ -143,10 +143,10 @@ export async function lapseApprovals(ticId: string, now = Date.now()): Promise<A
   return lapsed;
 }
 
-/** Lapses requests whose time is up, tells the chat channel each one came from (one line each), and tells the caller once. */
 /** Turns that nobody in a chat is watching: a routine, a goal, a check-in, or a handed-over task. */
 export const BACKGROUND_VIAS = new Set<Via>(['routine', 'goal', 'checkin', 'tic']);
 
+/** Lapses requests whose time is up, tells the chat channel each one came from (one line each), and tells the caller once. */
 export async function lapseAndTell(ticId: string, now: number, deps: Pick<TicDeps, 'onLapsed'> = {}): Promise<Approval[]> {
   const lapsed = await lapseApprovals(ticId, now);
   if (!lapsed.length) return lapsed;

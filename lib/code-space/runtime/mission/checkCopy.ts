@@ -81,7 +81,7 @@ export async function removeStaleCopies(root: string, now = Date.now()): Promise
   return removed;
 }
 
-const MISSING_FILE = /ENOENT|No such file or directory|Cannot find (?:module|package)|FileNotFoundError/;
+const MISSING_FILE = /ENOENT|No such file or directory|Cannot find (?:module|package)|FileNotFoundError|not a git repository/;
 const LEFT_OUT_PATH = /(?:^|[\s'"`(=/\\])(\.env(?:\.[\w.-]+)?|\.git|dist|build|\.next|coverage|target|\.venv|__pycache__)(?=[\s'"`):,/\\]|$)/;
 /** A line of the test tool's own stack, or of a dependency, is never a sign of what the copy left out. */
 const STACK_OR_TOOL = /node_modules|\bat\s+\S+\s+\(|\.(?:js|ts|mjs|cjs|py):\d+/;

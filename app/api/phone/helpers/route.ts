@@ -47,7 +47,7 @@ export async function POST(req: Request) {
   let projectRoot: string | undefined;
   if (parsed.data.origin === 'project') {
     const project = parsed.data.projectId ? await projectOf(parsed.data.projectId) : null;
-    if (!project) return Response.json({ error: 'Open a project first.' }, { status: 400 });
+    if (!project) return Response.json({ error: 'Open a folder first.' }, { status: 400 });
     if (!(await currentWorkspaceTrust(project.root))) return Response.json({ error: 'Trust this folder before saving a helper in the project.' }, { status: 400 });
     projectRoot = project.root;
   }

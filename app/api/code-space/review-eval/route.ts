@@ -13,9 +13,9 @@ async function projectRootOf(root: string, projectId: string): Promise<{ root: s
     if (!guarded.ok) return { error: NextResponse.json({ error: guarded.reason ?? 'Invalid repository path' }, { status: 400 }) };
     return { root: guarded.resolved };
   }
-  if (!projectId) return { error: NextResponse.json({ error: 'Open a project first.' }, { status: 400 }) };
+  if (!projectId) return { error: NextResponse.json({ error: 'Open a folder first.' }, { status: 400 }) };
   const found = (await new ProjectManager().getProject(projectId))?.rootPath;
-  if (!found) return { error: NextResponse.json({ error: 'Open a project first.' }, { status: 400 }) };
+  if (!found) return { error: NextResponse.json({ error: 'Open a folder first.' }, { status: 400 }) };
   return { root: found };
 }
 
