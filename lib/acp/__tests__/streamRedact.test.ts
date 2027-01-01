@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { redactSecretText } from '@/lib/security/secrets';
 import { StreamRedactor } from '../server/streamRedact';
 
-const redact = (value: string) => redactSecretText(value, {});
+const redact = (value: string) => redactSecretText(value, {} as NodeJS.ProcessEnv);
 
 /** A key that the redaction finds, with a letter run so that no cut is at a natural boundary. */
 const KEY = `sk-fr-${'Ab3xQ9zL'.repeat(4)}`;

@@ -17,7 +17,8 @@ export class StreamRedactor {
     this.pending += chunk;
     const starts: number[] = [];
     for (const match of this.pending.matchAll(/\S+/g)) starts.push(match.index ?? 0);
-    let cut = starts.length > HOLD_WORDS ? starts[starts.length - HOLD_WORDS] : 0;
+    const firstHeld = starts.length > HOLD_WORDS ? starts[starts.length - HOLD_WORDS] : undefined;
+    let cut: number = firstHeld ?? 0;
     if (this.pending.length - cut > HOLD_CHARS) {
       // Too much held without a space: cut at the last space before the cap, or at the cap itself.
       const space = this.pending.lastIndexOf(' ', this.pending.length - HOLD_CHARS);

@@ -11,9 +11,9 @@ import { requestText } from '@/lib/code-space/requestText';
 export const runtime = 'nodejs';
 
 /** Everything the run board shows: runs with what each waits for, comparisons and code reviews, newest first. */
-export async function GET(req: Request) {
+export async function GET(req?: Request) {
   // `?session=<id>` lists every run of that conversation, not only the newest runs (for `codoptic export`).
-  const session = new URL(req.url).searchParams.get('session')?.trim() || null;
+  const session = req ? new URL(req.url).searchParams.get('session')?.trim() || null : null;
   const live = new Set(listActiveRuns().map((run) => run.runId));
   // A choice a restart interrupted starts again from the saved results; it does not hold up the board.
   void resumeComparisons().catch(() => undefined);
