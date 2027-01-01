@@ -73,4 +73,7 @@ export async function register(): Promise<void> {
   // The ask box's helper connects here: listen now, and start the helper if it is not running. Does nothing when the box is off.
   const { resumeAskKeyAtBoot } = await import('@/lib/ask-key/runtime');
   resumeAskKeyAtBoot();
+  // Tic always on: the login start is refreshed with this node and folder, and the wake hold resumes when it is on.
+  const { resumeAlwaysOnAtBoot } = await import('@/lib/power/alwaysOn');
+  resumeAlwaysOnAtBoot();
 }

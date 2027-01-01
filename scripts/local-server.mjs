@@ -4,6 +4,7 @@
 // address would expose that to other machines, so a non-loopback host is refused unless the
 // operator sets CODOPTIC_ALLOW_NON_LOOPBACK=1 on purpose.
 import { spawn } from 'node:child_process';
+import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { copyMonaco } from './copy-monaco.mjs';
 
@@ -27,6 +28,12 @@ export function bindRefusal(args, env = process.env) {
   return `Refusing to bind Codoptic to "${host}". It serves a command runner and file writes for this machine only. Use 127.0.0.1, or set CODOPTIC_ALLOW_NON_LOOPBACK=1 to override on purpose.`;
 }
 
+/** The exit code for a child that ended. A child ended by a signal reports 128 plus the signal's number, as a shell does, so a stop is not read as a crash. */
+export function exitCodeOf(code, signal) {
+  if (code !== null && code !== undefined) return code;
+  return signal ? 128 + (os.constants.signals[signal] ?? 0) : 0;
+}
+
 function main() {
   const [mode, ...rest] = process.argv.slice(2);
   if (mode !== 'dev' && mode !== 'start') {
@@ -44,7 +51,7 @@ function main() {
   copyMonaco();
   const command = process.platform === 'win32' ? 'npx.cmd' : 'npx';
   const child = spawn(command, ['next', ...args], { stdio: 'inherit' });
-  child.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
+  child.on('exit', (code, signal) => process.exit(exitCodeOf(code, signal)));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
