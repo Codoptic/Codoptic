@@ -378,3 +378,28 @@ export function expandServerSpec(spec: McpServerSpec, env: Record<string, string
   }
   return { ok: true, spec: { ...spec, url: resolved.toString(), headers } };
 }
+
+/** What the "Add by address or command" box means by its text: an address, a command, or a mistake to fix first. */
+export type WhereAsked = { kind: 'address'; url: string } | { kind: 'command'; command: string } | { kind: 'problem'; says: string };
+
+/** A file name with one of these endings is a program, not a host (`server.js`, `tool.py`), even though it has a dot. */
+const FILE_ENDINGS = new Set(['js', 'mjs', 'cjs', 'ts', 'py', 'sh', 'exe', 'bin', 'json', 'rb', 'go', 'rs', 'jar', 'pl', 'php', 'md', 'txt']);
+const HOST = /^(?:localhost|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+([a-z]{2,63}))(:\d{1,5})?(\/\S*)?$/i;
+
+/**
+ * Reads the box by its text (audit A3 F2). A full address is taken as it is. A host with no scheme (`mcp.notion.com/mcp`) is an
+ * address with https:// put in front (http:// for localhost). A mistyped scheme (`htps://`) is a problem to fix, named in words.
+ * Anything else is a command, checked as one by commandProblem.
+ */
+export function readWhere(input: string): WhereAsked {
+  const text = input.trim();
+  if (/^https?:\/\//i.test(text)) return { kind: 'address', url: text };
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(text);
+  if (scheme) return { kind: 'problem', says: `Start it with https:// (it starts with ${scheme[1]}://).` };
+  const host = HOST.exec(text);
+  if (host && !(host[1] !== undefined && FILE_ENDINGS.has(host[1].toLowerCase()) && !host[2] && !host[3])) {
+    const local = /^localhost(?::|\/|$)/i.test(text);
+    return { kind: 'address', url: `${local ? 'http' : 'https'}://${text}` };
+  }
+  return { kind: 'command', command: text };
+}
