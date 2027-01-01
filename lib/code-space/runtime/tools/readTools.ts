@@ -694,7 +694,7 @@ export async function searchText(
   const typeNote = fileType
     ? `\n[fileType "${fileType}" is ignored by the in-process fallback, which searches every file type]`
     : '';
-  const files = await listRepositoryFiles(ctx.root);
+  const files = await listAllProjectFiles(ctx.root);
   // The same order as `rg --sort path` (folder by folder), so a page taken from one path and the next from the other neither overlap nor skip (QA pass 1 L5).
   const candidates = (glob ? files.filter((file) => matchesGlob(file, glob)) : files)
     .filter((file) => !isSecretFilePath(file) && (!searchPath || file === searchPath || file.startsWith(`${searchPath}/`)))
