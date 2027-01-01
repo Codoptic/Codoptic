@@ -30,6 +30,8 @@ export interface GoogleStatus {
   ended?: boolean;
   email?: string;
   mayEnd?: boolean;
+  /** The words of the last sign-in that failed, until the next start or a success. */
+  lastFailure?: string;
   grantedScopes?: string[];
   apps?: Record<AppId, boolean>;
   needsSignIn?: AppId[];

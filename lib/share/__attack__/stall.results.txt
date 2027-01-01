@@ -1,0 +1,2 @@
+single stall 35 s: bytes before resume 0; total after resume 817046 of about 20971520; closed true
+60 stalled (60 addresses): fresh reader at 1.5 s -> HTTP/1.1 200 OK; at 40 s -> HTTP/1.1 200 OK

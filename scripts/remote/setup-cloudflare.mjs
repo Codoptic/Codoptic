@@ -19,6 +19,10 @@ const port = Number(process.env.CODOPTIC_REMOTE_PORT ?? 3290);
 let saved = {};
 try { saved = JSON.parse(readFileSync(file, 'utf8')); } catch { /* first run */ }
 const save = () => { mkdirSync(dir, { recursive: true, mode: 0o700 }); writeFileSync(file, JSON.stringify(saved, null, 1), { mode: 0o600 }); };
+// The proof that the Worker's visitor address is genuine. Made once, kept only in this record (0600) and given to the Worker as a
+// secret binding. The owner never types it, and no environment variable holds it.
+if (!saved.visitorProof) saved.visitorProof = randomBytes(32).toString('base64url');
+save();
 
 async function api(method, where, body, form) {
   const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}${where}`, {
@@ -54,7 +58,11 @@ const form = new FormData();
 form.set('metadata', new Blob([JSON.stringify({
   main_module: 'worker.js',
   compatibility_date: '2026-12-01',
-  bindings: [{ type: 'vpc_service', name: 'MAC', service_id: saved.serviceId }, { type: 'plain_text', name: 'PORT', text: String(port) }],
+  bindings: [
+    { type: 'vpc_service', name: 'MAC', service_id: saved.serviceId },
+    { type: 'plain_text', name: 'PORT', text: String(port) },
+    { type: 'secret_text', name: 'VISITOR_PROOF', text: saved.visitorProof },
+  ],
   observability: { enabled: false },
 })], { type: 'application/json' }));
 const source = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'worker.js'), 'utf8');

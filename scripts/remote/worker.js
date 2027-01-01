@@ -6,6 +6,12 @@ export default {
     const headers = new Headers(request.headers);
     headers.set('x-forwarded-host', url.host);
     headers.set('x-forwarded-proto', 'https');
+    // The visitor's address as the edge gave it, passed on with the secret proof only this Worker can make. Whatever a client
+    // sent under these names is replaced or removed here. Without a secret set on the Worker, the gateway ignores the header.
+    headers.delete('x-codoptic-visitor');
+    headers.delete('x-codoptic-visitor-proof');
+    headers.set('x-codoptic-visitor', request.headers.get('cf-connecting-ip') || 'unknown');
+    if (env.VISITOR_PROOF) headers.set('x-codoptic-visitor-proof', env.VISITOR_PROOF);
     try {
       return await env.MAC.fetch(`http://127.0.0.1:${env.PORT}${url.pathname}${url.search}`, {
         method: request.method,
