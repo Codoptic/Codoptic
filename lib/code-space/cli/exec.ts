@@ -74,6 +74,10 @@ export const USAGE = `Usage: codoptic exec [options] "<prompt>"
        codoptic approve <run> [<approval-id>] [--yes] [--for-run]   Approve what a run waits for (asks y/N first)
        codoptic decline <run> [<approval-id>] [--reason "<words>"]  Decline what a run waits for
        codoptic completion <zsh|bash|fish>                Print a shell completion script
+       codoptic doctor [--no-models] [--json]             Check this setup: Node, the token, the server, the models
+       codoptic usage [--days N] [--json]                 Tokens and cost by day and model, from the server's ledger
+       codoptic export <session> [file] [--json]          Write one conversation, with its runs and answers, to a file
+       codoptic acp                                       Serve Codoptic to an editor over the Agent Client Protocol (stdio)
 
 Runs one prompt against a running Codoptic server and prints the result.
 
