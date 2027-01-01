@@ -100,11 +100,15 @@ const pct = (from: number, to: number, direction: Direction): number | undefined
  * figures) stays on the round for a tooltip. Null for any other reason, which is shown as it is.
  */
 export function plainReason(reason: string): string | null {
-  const match = /^Not proven better: median ([\d.]+) against ([\d.]+), .*spread ([\d.]+)/.exec(reason);
+  const match = /^Not proven better: median ([\d.]+) against ([\d.]+), (\d+) and (\d+) runs, spread ([\d.]+)/.exec(reason);
   if (!match) return null;
-  const [, now, before, spread] = match;
+  const [, now, before, trialRuns, bestRuns, spread] = match;
   const gap = Math.abs(Number(now) - Number(before));
-  const why = gap <= Number(spread) ? 'and the runs vary by more than that.' : 'and there were too few runs to be sure.';
+  // Ten runs a side is the usual decision size: with that many, too few runs is not the reason.
+  const enough = Number(trialRuns) >= 10 && Number(bestRuns) >= 10;
+  const why = gap <= Number(spread)
+    ? 'and the runs vary by more than that.'
+    : enough ? 'and the gain did not hold up across the runs.' : 'and there were too few runs to be sure.';
   return `Too close to tell: ${now} against ${before}, ${why}`;
 }
 

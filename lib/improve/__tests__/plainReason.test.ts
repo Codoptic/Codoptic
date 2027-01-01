@@ -13,6 +13,10 @@ describe('the reason for a change that was not kept, in plain words', () => {
     expect(plainReason('Not proven better: median 4.00 against 5.45, 3 and 3 runs, spread 0.400, p 0.200.')).toBe('Too close to tell: 4.00 against 5.45, and there were too few runs to be sure.');
   });
 
+  it('does not blame the number of runs when both sides had ten (the usual decision size)', () => {
+    expect(plainReason('Not proven better: median 2.500 against 3.000, 10 and 10 runs, spread 0.300, p 0.001.')).toBe('Too close to tell: 2.500 against 3.000, and the gain did not hold up across the runs.');
+  });
+
   it('leaves other reasons as they are', () => {
     expect(plainReason('Worse: median 6.00 against 5.00, 10 and 10 runs, spread 0.300, p 0.001.')).toBeNull();
   });
