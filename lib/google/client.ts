@@ -29,6 +29,8 @@ export const ACCOUNT = {
   granted: 'tic-google:granted-scopes',
   /** Set when Google ended or revoked the sign-in, until the person connects again or disconnects. */
   ended: 'tic-google:ended-by-google',
+  /** The words of the last sign-in that failed, until the next start or a success. Codoptic's own sentence, never Google's text. */
+  failure: 'tic-google:last-failure',
 } as const;
 
 export class GoogleError extends Error {

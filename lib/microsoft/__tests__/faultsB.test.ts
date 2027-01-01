@@ -190,3 +190,44 @@ describe('an approval names the chat or file, from what was listed or read', () 
     expect(net.seen.filter((s) => s.method === 'PUT').length).toBe(0);
   });
 });
+
+describe('a failed sign-in is kept and shown, and the browser is not told it worked', () => {
+  const http = require('node:http') as typeof import('node:http');
+  /** Plays the browser: sends the reply to the loopback listener, and returns its status and words. */
+  function browserReply(url: string): Promise<{ status: number; body: string }> {
+    const authorize = new URL(url);
+    const redirect = new URL(authorize.searchParams.get('redirect_uri') ?? '');
+    const query = new URLSearchParams({ code: 'good-code', state: authorize.searchParams.get('state') ?? '' });
+    return new Promise((resolve, reject) => {
+      const req = http.get({ host: '127.0.0.1', port: Number(redirect.port), path: `/?${query}` }, (res) => {
+        let body = '';
+        res.on('data', (chunk: Buffer) => (body += chunk.toString()));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+      });
+      req.on('error', reject);
+    });
+  }
+  async function waitForStatus(read: () => Promise<{ lastFailure?: string }>): Promise<string | undefined> {
+    for (let i = 0; i < 200; i++) {
+      const found = (await read()).lastFailure;
+      if (found) return found;
+      await new Promise((done) => setTimeout(done, 10));
+    }
+    return undefined;
+  }
+
+  it('an administrator’s refusal at the exchange is kept for the card, and the tab says so', async () => {
+    const { startMicrosoftConnect, microsoftStatus } = await import('../signIn');
+    const net = microsoftStandIn(Date.parse('2027-01-01T00:00:00Z'));
+    net.tokenRefusal = { status: 400, error: 'invalid_grant', description: 'AADSTS65004: User declined to consent to access the app.' };
+    const secrets = fakeSecrets({ [ACCOUNT.clientId]: STAND_IN_CLIENT_ID });
+    const deps: MicrosoftDeps = { fetch: net.fetch, secrets, wait: async () => undefined, timeoutMs: 2_000 };
+    const { url } = await startMicrosoftConnect(deps, ['mail']);
+    const reply = await browserReply(url);
+    expect(reply.body).not.toMatch(/Connected/);
+    expect(reply.body).toMatch(/could not finish the sign-in/);
+    const failure = await waitForStatus(() => microsoftStatus({ secrets }));
+    expect(failure).toMatch(/administrator/);
+    expect(failure).not.toContain('AADSTS');
+  });
+});

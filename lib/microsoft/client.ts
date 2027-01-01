@@ -23,6 +23,8 @@ export const ACCOUNT = {
   granted: 'ms-365:granted-scopes',
   signedIn: 'ms-365:signed-in-at',
   ended: 'ms-365:ended-by-microsoft',
+  /** The words of the last sign-in that failed, until the next start or a success. Codoptic's own sentence, never Microsoft's text. */
+  failure: 'ms-365:last-failure',
 } as const;
 
 export class MicrosoftError extends Error {

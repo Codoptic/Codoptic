@@ -7,7 +7,7 @@
  * Not verified: whether Google returns a new refresh token for added scopes without the full prompt. When it does not, the
  * existing refresh token is kept and a later call that Google refuses tells the person to sign in again.
  */
-import { listenForCallback as sharedListen, newPkce } from '../oauth/loopback';
+import { failureWords, listenForCallback as sharedListen, newPkce } from '../oauth/loopback';
 import { ACCOUNT, GoogleError, accessToken, apiJson, clientPair, form, resolve, send, tokenRequest, REVOKE_URL, type GoogleDeps, type Session } from './client';
 import { appsOn, ORIGINAL_SCOPES, scopesFor, type AppId } from './scopes';
 
@@ -26,6 +26,8 @@ export async function startGoogleConnect(deps: GoogleDeps = {}, apps: readonly A
   const client = await clientPair(r);
   const hadSignIn = Boolean(await r.secrets.get(ACCOUNT.refresh));
   const { verifier, challenge, state } = newPkce();
+  // A new attempt clears the last failure: it is shown until the next start or a success.
+  await r.secrets.remove(ACCOUNT.failure);
   const listener = await listenForCallback(state, r.ttlMs);
   pendingSignIn?.cancel();
   pendingSignIn = { cancel: listener.cancel };
@@ -67,8 +69,14 @@ export async function startGoogleConnect(deps: GoogleDeps = {}, apps: readonly A
       const session: Session = { token: { value: exchanged.body.access_token, expiresAt: r.now() + 60_000 } };
       const profile = await apiJson(r, session, 'GET', GMAIL_PROFILE);
       if (typeof profile.emailAddress === 'string') await r.secrets.set(ACCOUNT.email, profile.emailAddress);
+      await r.secrets.remove(ACCOUNT.failure);
+      listener.answer(true, 'Connected. You can close this tab and return to Codoptic.');
     })
-    .catch(() => undefined)
+    .catch(async (error: unknown) => {
+      // Kept only while this attempt is still the current one: a cancelled attempt does not overwrite a newer one.
+      if (pendingSignIn?.cancel === listener.cancel) await r.secrets.set(ACCOUNT.failure, failureWords(error, 'Google did not finish the sign-in. Start Connect again.'));
+      listener.answer(false, 'Codoptic could not finish the sign-in. Go back to Codoptic to see why. Nothing was connected.');
+    })
     .finally(() => {
       if (pendingSignIn?.cancel === listener.cancel) pendingSignIn = undefined;
     });
@@ -111,20 +119,23 @@ export interface GoogleStatus {
   signedInAt?: number;
   /** True when the sign-in is seven days old or more: Google ends a sign-in in Testing status after seven days. */
   mayEnd?: boolean;
+  /** The words of the last sign-in that failed, if none has succeeded or started since. */
+  lastFailure?: string;
 }
 
 export async function googleStatus(deps: GoogleDeps = {}): Promise<GoogleStatus> {
   const r = resolve(deps);
   const configured = Boolean((await r.secrets.get(ACCOUNT.clientId)) && (await r.secrets.get(ACCOUNT.clientSecret)));
   const connected = Boolean(await r.secrets.get(ACCOUNT.refresh));
-  if (!connected) return { configured, connected, ended: (await r.secrets.get(ACCOUNT.ended)) !== null };
+  const lastFailure = (await r.secrets.get(ACCOUNT.failure)) ?? undefined;
+  if (!connected) return { configured, connected, ended: (await r.secrets.get(ACCOUNT.ended)) !== null, ...(lastFailure ? { lastFailure } : {}) };
   const recorded = await r.secrets.get(ACCOUNT.granted);
   const grantedScopes = recorded ? recorded.split(' ').filter(Boolean) : [...ORIGINAL_SCOPES];
   const email = (await r.secrets.get(ACCOUNT.email)) ?? undefined;
   const at = Number(await r.secrets.get(ACCOUNT.signedIn));
   const signedInAt = Number.isFinite(at) && at > 0 ? at : undefined;
   const mayEnd = signedInAt !== undefined ? r.now() - signedInAt >= 7 * 86_400_000 : undefined;
-  return { configured, connected, grantedScopes, ...(email ? { email } : {}), ...(signedInAt !== undefined ? { signedInAt, mayEnd } : {}) };
+  return { configured, connected, grantedScopes, ...(email ? { email } : {}), ...(signedInAt !== undefined ? { signedInAt, mayEnd } : {}), ...(lastFailure ? { lastFailure } : {}) };
 }
 
 /** Revokes the sign-in at Google, then deletes it here either way. `revoked` is false when Google did not confirm. */
@@ -147,6 +158,7 @@ export async function disconnectGoogle(deps: GoogleDeps = {}): Promise<{ revoked
   await r.secrets.remove(ACCOUNT.signedIn);
   await r.secrets.remove(ACCOUNT.granted);
   await r.secrets.remove(ACCOUNT.ended);
+  await r.secrets.remove(ACCOUNT.failure);
   return { revoked };
 }
 

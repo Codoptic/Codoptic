@@ -8,6 +8,14 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 export type CallbackFailureCode = 'state' | 'denied' | 'timeout';
 export type FailureMaker = (code: CallbackFailureCode, message: string) => Error;
 
+/**
+ * The words kept for a failed sign-in: the error's own sentence when it is one of Codoptic's (it carries a code), otherwise the
+ * fallback. Microsoft's or Google's own text never reaches the card this way.
+ */
+export function failureWords(error: unknown, fallback: string): string {
+  return error instanceof Error && typeof (error as { code?: unknown }).code === 'string' && error.message ? error.message : fallback;
+}
+
 /** A PKCE pair and a state value, as an S256 public-client sign-in needs them. */
 export function newPkce(): { verifier: string; challenge: string; state: string } {
   const verifier = randomBytes(32).toString('base64url');
@@ -25,8 +33,10 @@ export function listenForCallback(
   ttlMs: number,
   fail: FailureMaker,
   redirectFor: (port: number) => string = (port) => `http://127.0.0.1:${port}/`,
-): Promise<{ redirect: string; code: Promise<string>; cancel: () => void }> {
+): Promise<{ redirect: string; code: Promise<string>; cancel: () => void; answer: (ok: boolean, words: string) => void }> {
   return new Promise((resolveListen, rejectListen) => {
+    // The reply to the browser for a received code waits for the caller: the tab says "connected" only once the exchange worked.
+    let waiting: http.ServerResponse | undefined;
     let resolveCode!: (code: string) => void;
     let rejectCode!: (error: Error) => void;
     const code = new Promise<string>((resolve, reject) => {
@@ -61,7 +71,7 @@ export function listenForCallback(
         rejectCode(fail('state', 'The sign-in response was incomplete. Start Connect again.'));
         return;
       }
-      response.writeHead(200, { 'content-type': 'text/plain' }).end('Connected. You can close this tab and return to Codoptic.');
+      waiting = response;
       resolveCode(received);
     });
     const timer = setTimeout(() => {
@@ -80,7 +90,12 @@ export function listenForCallback(
     server.once('error', rejectListen);
     server.listen(0, '127.0.0.1', () => {
       const port = (server.address() as { port: number }).port;
-      resolveListen({ redirect: redirectFor(port), code, cancel: () => { rejectCode(fail('timeout', 'Sign-in was cancelled.')); close(); } });
+      const answer = (ok: boolean, words: string) => {
+        const pending = waiting;
+        waiting = undefined;
+        if (pending && !pending.writableEnded) pending.writeHead(ok ? 200 : 400, { 'content-type': 'text/plain; charset=utf-8' }).end(words);
+      };
+      resolveListen({ redirect: redirectFor(port), code, cancel: () => { rejectCode(fail('timeout', 'Sign-in was cancelled.')); close(); }, answer });
     });
   });
 }

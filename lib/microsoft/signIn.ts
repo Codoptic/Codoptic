@@ -7,7 +7,7 @@
  * Asking for more: a switched-on app asks for its permissions; Microsoft shows a consent page only for what is new (Microsoft's consent
  * behaviour for already-granted scopes: not verified on a real account). The tokens live only in the Keychain.
  */
-import { listenForCallback, newPkce } from '../oauth/loopback';
+import { failureWords, listenForCallback, newPkce } from '../oauth/loopback';
 import { MicrosoftError, ACCOUNT, GRAPH, authorityOf, checkTenant, clientId, form, parse, resolve, send, tokenError, call, type MicrosoftDeps, type Session } from './client';
 import { appsOn, scopesFor, type MicrosoftAppId } from './scopes';
 
@@ -24,6 +24,8 @@ export async function startMicrosoftConnect(deps: MicrosoftDeps = {}, apps: read
   const id = await clientId(r);
   const tenant = await r.secrets.get(ACCOUNT.tenant);
   const { verifier, challenge, state } = newPkce();
+  // A new attempt clears the last failure: it is shown until the next start or a success.
+  await r.secrets.remove(ACCOUNT.failure);
   const listener = await listen(state, r.ttlMs);
   pendingSignIn?.cancel();
   pendingSignIn = { cancel: listener.cancel };
@@ -61,8 +63,14 @@ export async function startMicrosoftConnect(deps: MicrosoftDeps = {}, apps: read
       const me = parse((await call(r, session, `${GRAPH}/me?$select=mail,userPrincipalName`)).text);
       const address = typeof me.mail === 'string' && me.mail ? me.mail : me.userPrincipalName;
       if (typeof address === 'string') await r.secrets.set(ACCOUNT.account, address);
+      await r.secrets.remove(ACCOUNT.failure);
+      listener.answer(true, 'Connected. You can close this tab and return to Codoptic.');
     })
-    .catch(() => undefined)
+    .catch(async (error: unknown) => {
+      // Kept only while this attempt is still the current one: a cancelled attempt does not overwrite a newer one.
+      if (pendingSignIn?.cancel === listener.cancel) await r.secrets.set(ACCOUNT.failure, failureWords(error, 'Microsoft 365 did not finish the sign-in. Start Connect again.'));
+      listener.answer(false, 'Codoptic could not finish the sign-in. Go back to Codoptic to see why. Nothing was connected.');
+    })
     .finally(() => {
       if (pendingSignIn?.cancel === listener.cancel) pendingSignIn = undefined;
     });
@@ -92,6 +100,8 @@ export interface MicrosoftStatus {
   ended?: boolean;
   signedInAt?: number;
   tenant?: string;
+  /** The words of the last sign-in that failed, if none has succeeded or started since. */
+  lastFailure?: string;
 }
 
 export async function microsoftStatus(deps: MicrosoftDeps = {}): Promise<MicrosoftStatus> {
@@ -99,7 +109,8 @@ export async function microsoftStatus(deps: MicrosoftDeps = {}): Promise<Microso
   const configured = Boolean(await r.secrets.get(ACCOUNT.clientId));
   const connected = Boolean(await r.secrets.get(ACCOUNT.refresh));
   const tenant = (await r.secrets.get(ACCOUNT.tenant)) ?? undefined;
-  if (!connected) return { configured, connected, ended: (await r.secrets.get(ACCOUNT.ended)) !== null, ...(tenant ? { tenant } : {}) };
+  const lastFailure = (await r.secrets.get(ACCOUNT.failure)) ?? undefined;
+  if (!connected) return { configured, connected, ended: (await r.secrets.get(ACCOUNT.ended)) !== null, ...(tenant ? { tenant } : {}), ...(lastFailure ? { lastFailure } : {}) };
   const recorded = await r.secrets.get(ACCOUNT.granted);
   const account = (await r.secrets.get(ACCOUNT.account)) ?? undefined;
   const at = Number(await r.secrets.get(ACCOUNT.signedIn));
@@ -110,6 +121,7 @@ export async function microsoftStatus(deps: MicrosoftDeps = {}): Promise<Microso
     ...(account ? { account } : {}),
     ...(Number.isFinite(at) && at > 0 ? { signedInAt: at } : {}),
     ...(tenant ? { tenant } : {}),
+    ...(lastFailure ? { lastFailure } : {}),
   };
 }
 
@@ -118,6 +130,6 @@ export async function disconnectMicrosoft(deps: MicrosoftDeps = {}): Promise<voi
   const r = resolve(deps);
   pendingSignIn?.cancel();
   pendingSignIn = undefined;
-  for (const account of [ACCOUNT.refresh, ACCOUNT.account, ACCOUNT.signedIn, ACCOUNT.granted, ACCOUNT.ended]) await r.secrets.remove(account);
+  for (const account of [ACCOUNT.refresh, ACCOUNT.account, ACCOUNT.signedIn, ACCOUNT.granted, ACCOUNT.ended, ACCOUNT.failure]) await r.secrets.remove(account);
 }
 
