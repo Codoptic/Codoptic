@@ -184,14 +184,13 @@ const RESTS_SYSTEM = `A person asked for software. It was built, and a reviewer 
 
 /**
  * Whether a complaint is about a detail the person left open. A finished to-do list was sent back twice because its ids were text and
- * because it printed a line on success, neither of which the request mentions (2 January 2027). Three answers have to agree, and the
- * point then stays open rather than being dropped. On 24 examples, twelve of them never used while this was written, it let go of 8 of 12 invented
- * complaints and none of 12 true ones.
+ * because it printed a line on success, neither of which the request mentions (2 January 2027). Two of three answers
+ * are enough, and the point then stays open rather than being dropped.
  */
 async function leftOpen(input: Ask, about: { request: string; point: Point; probe: string; shown: string; why: string }): Promise<boolean> {
   const content = `The request:\n${about.request}\n\nThe words of the request the reviewer goes by:\n${about.point.asked}\n\nWhat was called:\n${about.probe}\n\nWhat it gives:\n${about.shown.slice(0, 4_000)}\n\nWhat the reviewer says is wrong:\n${about.why}`;
   const answers = await Promise.all([0, 1, 2].map(() => ask(input, RESTS_SYSTEM, content, RESTS_TOOL, (row) => (typeof row.left_open === 'boolean' ? { open: row.left_open } : null))));
-  return answers.every((answer) => answer?.open === true);
+  return answers.filter((answer) => answer?.open === true).length >= 2;
 }
 
 const POINTS_AT_TOOL: ToolSpec = {
@@ -220,6 +219,32 @@ async function unsureOf(input: Ask, about: { request: string; interfaces: string
   // Any doubt is enough: looking once more costs a few seconds, and a wrong complaint has good code changed.
   const answers = await Promise.all([0, 1, 2].map(() => ask(input, POINTS_AT_SYSTEM, content, POINTS_AT_TOOL, (row) => (typeof row.form_known === 'boolean' ? { known: row.form_known, written: text(row.written).trim() } : null))));
   return answers.find((answer) => answer && !answer.known && answer.written && squeeze(about.probe).includes(squeeze(answer.written)))?.written ?? null;
+}
+
+const KEPT_TOOL: ToolSpec = {
+  name: 'kept_between_runs',
+  description: 'Whether what one run of the program makes has to be there for the next run.',
+  inputSchema: { type: 'object', properties: { words: { type: 'string', description: 'The words of the request that decide it, copied. Empty when none do.' }, kept: { type: 'boolean' } }, required: ['words', 'kept'] },
+};
+const KEPT_SYSTEM = `Someone asked for software with a program that is run from the command line. Each run starts afresh. Say whether what one run makes has to be there for the next run, such as an item added in one run and listed in another. It has to when the request says that things are saved, stored in a file or remembered, or when the program is of no use without it and the request says nothing against it. It does not when the request says that things are held in memory, or when each run only works on what it is given. Call kept_between_runs once.`;
+
+/** Whether the request wants things kept from one run of a program to the next. Unknown counts as yes: then a complaint about it is weighed as any other. */
+async function keptBetweenRuns(input: Ask, request: string): Promise<boolean> {
+  const answers = await Promise.all([0, 1, 2].map(() => ask(input, KEPT_SYSTEM, `The request:\n${request}`, KEPT_TOOL, (row) => (typeof row.kept === 'boolean' ? { kept: row.kept } : null))));
+  return answers.filter((answer) => answer?.kept === false).length < 2;
+}
+
+const RUNS_A_PROGRAM = /\b(?:runProgram|run_program)\(/g;
+/** Whether a probe looks in one run of a program for what it did elsewhere: in another run, or by calling functions. */
+export function acrossRuns(code: string): boolean {
+  const runs = code.match(RUNS_A_PROGRAM)?.length ?? 0;
+  return runs > 1 || (runs === 1 && /^\s*(?:import|from)\b.*\.\.?\/(?!codoptic-show)|(?:import|require)\(\s*['"]\.\.?\/(?!codoptic-show)/m.test(code));
+}
+
+/** What is wrong with a probe that runs a command of the system as if it were a file of the project: `npm` was looked for as a module, and right work was called faulty for it. */
+export function bareProgram(code: string): string | null {
+  const name = /\brun_?[pP]rogram\(\s*(['"`])([\w-]+)\1/.exec(code)?.[2];
+  return name ? `${name} is no file of this project. The helper runs only a program of the project, by its path, such as bin/tool.js. It cannot run npm, node or a shell.` : null;
 }
 
 /** Whether a rewritten probe passed on a real id. `made.id`, where the field is called something else, is undefined, and a model wrote that 6 times in 10. */
@@ -287,12 +312,15 @@ From the request, list every separate thing that must be true of the result and 
 - One point for each demand, with the words that ask for it. Where the request lists cases (sizes, kinds, inputs), give each case that could go wrong its own point.
 - When the request names a file format, protocol or standard, add points for what makes output valid in it: required parts, their order, their allowed values. Copy the form of anything expected from the reference when one is given.
 - Choose examples where a careless version goes wrong: two things at once, a boundary, an uneven length, the less common case, something beside the main case that must not be lost. Keep each example small enough to read.
-- Leave out what only a person or a browser can see, what documents say, and how the code is written or tested.
+- Where the request states a limit (above zero, at most ten, two decimals), one point sits exactly on it: the value at the limit itself, or one whose last digit is a zero. Where something is picked out of several, such as by an id, the example has two and picks the first.
+- Expect only what was asked. A detail the request leaves open is the author's choice: what a field is called, the words of a message, whether a call returns text or an object, where ids start, what is printed besides. Write what is expected so that every fair choice passes: "the first item is marked as done, whatever that field is called", not "done is true".
+- What one run of a program leaves for the next is a demand only when the request says that things are saved. "Held in memory" says that they are not.
+- Leave out what only a person or a browser can see, what documents say, and how the code is written or tested: no point about test files, or about the tests passing.
 - Return an empty list when the request changes nothing that can be seen this way.
 Call points_to_check once, most important first, at most ${MAX_POINTS}.`;
 
 const LEFT_OUT_SYSTEM = `Someone listed what a request demands. Read the request one sentence at a time, its introduction too, and find each demand the list leaves out or states only in part.
-Return only those, each with one worked example, the way points_to_check asks. Return an empty list when nothing is left out. Do not repeat or reword what is there, and add nothing the request does not ask for.`;
+Return only those, each with one worked example, the way points_to_check asks. Return an empty list when nothing is left out. Do not repeat or reword what is there, and add nothing the request does not ask for: no detail it leaves open, no test files, and nothing saved between runs unless it says so.`;
 
 const PROBE_SYSTEM = `You write a short probe for software you have not seen: one test file that builds one input, calls the code and shows the result. Reply with the file and nothing else: no explanation, no code fence.
 - Give the call to show as a function: show(() => theCall(input)). In Go the helper is codopticShow(func() any { return theCall(input) }). In JavaScript and TypeScript, await it. Show the code's whole return value, or the few values the point is about. Several calls can be shown as one object.
@@ -575,7 +603,7 @@ const OWN_PROCESS = '\n\nA fact about this probe: each run of a program starts a
 
 function whatHappened({ request, interfaces, point, probe, shown }: Shown): string {
   const seen = shown.length <= READ_CHARS ? shown : `${shown.slice(0, READ_CHARS)}\n[${shown.length - READ_CHARS} more characters are not shown]`;
-  return `The request:\n${request}\n\nThe public interface:\n${interfaces}\n\nThe point:\n${forReader(point)}\n\nThe probe:\n${probe}\n\nWhat the code gave back:\n${seen}${/\b(runProgram|run_program)\(/.test(probe) ? OWN_PROCESS : ''}`;
+  return `The request:\n${request}\n\nThe public interface:\n${interfaces}\n\nThe point:\n${forReader(point)}\n\nThe probe:\n${probe}\n\nWhat the code gave back:\n${seen}${probe.match(RUNS_A_PROGRAM) ? OWN_PROCESS : ''}`;
 }
 
 async function readResult(asked: Ask, input: Shown): Promise<Reading | null> {
@@ -939,12 +967,13 @@ export async function testIndependently(input: TesterInput): Promise<Independent
     const asked = { request, interfaces, bench, point, ...more };
     // A first probe comes from the reply that wrote its neighbours' too.
     const probe = (Object.keys(more).length && !('broken' in more && !more.broken) ? undefined : await drafted(point)) ?? await writeProbe(who, asked);
-    const misused = async (code: string) => (usesProject(code) ? misuseIn(root, bench, point.id, code, who.signal, input.terminal) : 'It calls nothing of the project: what it shows is its own input.');
+    const misused = async (code: string) => bareProgram(code) ?? (usesProject(code) ? misuseIn(root, bench, point.id, code, who.signal, input.terminal) : 'It calls nothing of the project: what it shows is its own input.');
     const misuse = await misused(probe);
     if (!misuse) return { probe, sound: true };
     const again = await writeProbe(who, { ...asked, broken: { code: probe, output: misuse, misuse: true } });
     return { probe: again, sound: !(await misused(again)) };
   };
+  let kept: Promise<boolean> | undefined;
   const settle = async (point: Point) => {
     let sound = true;
     let probe = previous?.probes[point.id] ?? '';
@@ -1021,6 +1050,8 @@ export async function testIndependently(input: TesterInput): Promise<Independent
     // A probe that does not show its point is written anew next time.
     if (reading?.verdict === 'cannot_tell') delete probes[point.id];
     if (reading?.verdict !== 'wrong') return;
+    // Right work was sent back for not remembering between two runs what it was asked to hold in memory (5 of 6 false complaints, 2 January 2027).
+    if (acrossRuns(probe) && !(await (kept ??= keptBetweenRuns(within, request)))) return void delete probes[point.id];
     if (!sound) return void delete probes[point.id];
     if (reading.kind && reading.kind !== 'other') kinds.set(point.id, reading.kind);
     // Read again by someone who does not know the first reading, and a third time when the two differ. Asked instead to refute the
