@@ -169,6 +169,7 @@ export function CodeSpaceCompare({
 
   // C16: a paid model waits for a yes; a free or local model starts at one press.
   const compare = () => {
+    if (busy) return;
     if (free) void start();
     else setConfirming(true);
   };
@@ -223,7 +224,8 @@ export function CodeSpaceCompare({
         </div>
       ) : (
         <div className="flex gap-2">
-          <Button filled className="min-h-11" disabled={busy} title="Runs each example on both versions in throwaway copies." onClick={compare}>Compare</Button>
+          {/* Not `disabled` while a run goes: a disabled button drops keyboard focus to the page. Pressing it again does nothing. */}
+          <Button filled className="min-h-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50" aria-disabled={busy || undefined} title="Runs each example on both versions in throwaway copies." onClick={compare}>Compare</Button>
           {busy && <Button className="min-h-11" title="Keeps the runs that have finished and stops the rest." onClick={stop}>Stop</Button>}
         </div>
       )}
