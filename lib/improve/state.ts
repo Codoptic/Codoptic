@@ -67,8 +67,6 @@ export interface BestVersion {
   branch: string;
   runs: number[];
   median: number;
-  /** Folder that holds the best version, used to measure it each round in the same window as the try. */
-  dir: string;
 }
 
 export interface LoopSettings {
