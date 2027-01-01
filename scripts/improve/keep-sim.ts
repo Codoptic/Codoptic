@@ -8,10 +8,10 @@
  *
  * Run: npx tsx scripts/improve/keep-sim.ts [trials] [alpha]
  */
-import { decideKeep } from '../../lib/improve/keepRule';
+import { DEFAULT_ALPHA, decideKeep } from '../../lib/improve/keepRule';
 
 const TRIALS = Number(process.argv[2] ?? 3000);
-const ALPHA = Number(process.argv[3] ?? 0.05);
+const ALPHA = Number(process.argv[3] ?? DEFAULT_ALPHA);
 const ROUNDS = 30;
 const START_PAIRS = 5;
 const MAX_PAIRS = 10;

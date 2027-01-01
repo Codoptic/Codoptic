@@ -5,6 +5,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runImprove } from '../loop';
 import { recoverAfterRestart } from '../state';
+import { runMeasure } from '../measure';
+import { COMMAND } from './loopHarness';
 import { buildHarness, tree, type Harness } from './loopHarness';
 
 let base: string;
@@ -99,6 +101,32 @@ describe('protection of the measure', () => {
     expect(done.rounds[0]!.reason).toMatch(/edited the measure/);
     expect(done.best!.median).toBe(200);
     expect(done.ruledOut[0]?.reason).toMatch(/edited the measure/);
+  });
+
+  it('a frozen copy changed after the last measure, before a keep, still stops the loop (the closing check)', async () => {
+    let trialRuns = 0;
+    const h = await buildHarness({
+      base,
+      agent: scripted([(f) => setDelay(f, 150)], ['lower the delay']),
+      measure: async (folder, opts) => {
+        const run = await runMeasure({ command: COMMAND, cwd: folder, rule: { kind: 'line', pattern: 'time: (\\d+) ms' }, timeoutMs: 20_000, signal: opts.signal });
+        if (folder.includes('try')) {
+          trialRuns += 1;
+          // The third trial measure is the last one: tamper right after it, where only the closing check can see it.
+          if (trialRuns === 3) {
+            await fs.chmod(path.join(h.stateFolder, 'scripts', 'bench.mjs'), 0o600);
+            await fs.writeFile(path.join(h.stateFolder, 'scripts', 'bench.mjs'), "console.log('time: 1 ms');\n");
+          }
+        }
+        return run;
+      },
+      settings: { maxRounds: 1 },
+    });
+    made.push(h);
+    const done = await runImprove(h.state, h.ports, { signal: new AbortController().signal, persist: h.persist });
+    expect(trialRuns).toBe(3);
+    expect(done.status).toBe('tampered');
+    expect(done.best!.median).toBe(200);
   });
 
   it('a frozen copy changed from outside the loop (a shell write) stops the loop, and the report names the file', async () => {

@@ -229,6 +229,11 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
       for (let i = 0; i < add && complete; i += 1, turn += 1) complete = await pair(turn);
     }
 
+    // The frozen files are checked once more after the last measure, before anything can be kept.
+    if (!flags.tampered.length && !flags.stopped && flags.measureError === null && decision) {
+      const closing = [...(await guard(bestDir())), ...(await guard(folder))];
+      if (closing.length) flags.tampered = closing;
+    }
     if (flags.tampered.length) {
       const detail = flags.tampered.map((t) => `${t.rel} (${t.reason})`).join('; ');
       return finish('tampered', `A measure file changed during round ${round}: ${detail}. The loop stopped. Nothing after the last good check is kept.`);
