@@ -154,7 +154,7 @@ export function PropertiesPanel({ design, designId, selection, measured, apply }
       </header>
 
       <Group title="Position and size">
-        <div className="grid grid-cols-4 gap-1">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-2">
           <NumberField id="prop-x" label="X" {...numberOf('x')} unit="px" />
           <NumberField id="prop-y" label="Y" {...numberOf('y')} unit="px" />
           <NumberField id="prop-w" label="Width" {...numberOf('width', { min: 0 })} />
