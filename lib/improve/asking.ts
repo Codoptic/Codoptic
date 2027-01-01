@@ -1,5 +1,5 @@
 /**
- * A round of an improve goal that waits for the person (V2_J point 0). Nobody answers a round's run, so its question is shown on the
+ * A round of an improve goal that waits for the person. Nobody answers a round's run, so its question is shown on the
  * goal: the card says "Waiting for you" with the same Approve and Decline the chat uses, and Needs you lists the goal once.
  * Pure: the route and Needs you read the run records and the parked calls, and pass them in.
  */

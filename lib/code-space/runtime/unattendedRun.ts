@@ -19,7 +19,7 @@ export function unattendedWaitCeilingMs(input: { goal: GoalRecord | undefined; u
 
 /**
  * A question nobody answers is declined after the goal limit (pendingToolApproval.ts) when the run is unattended, or when it is one
- * round of an improve goal: a round has no goal record of its own, but nobody answers it either (V2_J point 0a).
+ * round of an improve goal: a round has no goal record of its own, but nobody answers it either.
  */
 export function approvalIsLimited(input: { goal: boolean; unattended?: boolean; improveRound?: boolean }): boolean {
   return runIsUnattended(input) || input.improveRound === true;

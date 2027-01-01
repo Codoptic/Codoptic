@@ -41,7 +41,7 @@ export interface BoardRun {
   live: boolean;
   /** Its conversation carried on in a later run. */
   wentOn?: boolean;
-  /** An improve round's run: the goal it belongs to, and its round number (V2 point 5). */
+  /** An improve round's run: the goal it belongs to, and its round number. */
   improveGoal?: string;
   round?: number;
   /** It sleeps, and this is what wakes it. */

@@ -42,7 +42,7 @@ function mount(options: { startConversation?: () => string | undefined; dropConv
   return { result, notices };
 }
 
-describe('/improve in a new chat (V2_J point 2)', () => {
+describe('/improve in a new chat', () => {
   it('makes the conversation and opens the card on it, with no "send one message first"', () => {
     const started = vi.fn(() => 'chat-new');
     const { result, notices } = mount({ startConversation: started });

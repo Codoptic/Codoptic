@@ -44,7 +44,7 @@ export function RunBoard() {
     return () => window.removeEventListener('hashchange', open);
   }, []);
   const [board, setBoard] = useState<Board | null>(null);
-  // A round's row opens here by its run id (#run-<id>): the row is brought into view once, when the board first has it (V2 point 5).
+  // A round's row opens here by its run id (#run-<id>): the row is brought into view once, when the board first has it.
   const brought = useRef('');
   useEffect(() => {
     const hash = typeof window === 'undefined' ? '' : decodeURIComponent(window.location.hash.slice(1));

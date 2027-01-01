@@ -74,7 +74,7 @@ const SETTINGS: ImproveSettings = {
   maxHours: 1,
 };
 
-describe('an improve goal run whole, through the real driver (V2 piece 1, point 5)', () => {
+describe('an improve goal run whole, through the real driver', () => {
   it('keeps one real gain in one branch and refuses the trap, the broken change and the no-op, each with its reason', async () => {
     const project = await makeImproveProject(base);
     const headBefore = git(project, ['rev-parse', 'HEAD']);

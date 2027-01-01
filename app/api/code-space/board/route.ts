@@ -25,7 +25,7 @@ export async function GET(req?: Request) {
   void resumeComparisons().catch(() => undefined);
   const [conversationRuns, rounds, comparisons, reviews, wakes, titles] = await Promise.all([
     session ? listSessionRunRecords(session, (id) => live.has(id)) : listRunRecords((id) => live.has(id)),
-    // An improve round's run is listed under its goal, with no list of its own (V2 point 5). A conversation's own list leaves them out.
+    // An improve round's run is listed under its goal, with no list of its own. A conversation's own list leaves them out.
     session ? [] : listImproveRoundRecords((id) => live.has(id)),
     listComparisons(), listReviewViews(), listWakes(), givenNames(),
   ]);

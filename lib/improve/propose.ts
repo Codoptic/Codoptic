@@ -1,5 +1,5 @@
 /**
- * Piece 1 of V2: a sentence becomes one measure card. The model decides whether the sentence asks to improve a number a command
+ * A sentence becomes one measure card. The model decides whether the sentence asks to improve a number a command
  * prints; it answers through one tool (propose_number_goal) and says nothing when the sentence is an ordinary request. No word in
  * the sentence is read by code: the tool's input is checked against the same schema the goal is stored with, and anything that does
  * not fit is no card at all.
@@ -7,6 +7,7 @@
 import { chatTurnWithTools, type ProviderSession, type ToolSpec } from '@/lib/agent/providers';
 import { ImproveSettingsSchema, type ImproveSettings } from '@/lib/code-space/runtime/goalStore';
 import { PROPOSE_NUMBER_GOAL_SPEC } from '@/lib/code-space/runtime/tools/specs';
+import { projectChecks } from './projectFacts';
 
 /** The same tool the coding agent calls (specs.ts), so the card's schema has one source. */
 export const PROPOSE_TOOL: ToolSpec = PROPOSE_NUMBER_GOAL_SPEC;
@@ -21,6 +22,13 @@ export const PROPOSE_INSTRUCTIONS = [
 export interface Proposal {
   settings: ImproveSettings;
   reason: string;
+}
+
+/** The card with the project's own tests, when it names no check: a model left them out of most cards, and then nothing ran to show that the results were still right. */
+export function withProjectChecks(proposal: Proposal, root: string): Proposal {
+  const checks = proposal.settings.checksCommand ? undefined : projectChecks(root);
+  // A measure that is itself the test command already fails with the tests.
+  return checks && checks !== proposal.settings.command ? { ...proposal, settings: { ...proposal.settings, checksCommand: checks } } : proposal;
 }
 
 /** One question to one model. Returns the tool's input, or null when the model called no tool. */
@@ -49,12 +57,12 @@ export function proposalFromInput(input: Record<string, unknown> | null): Propos
   return { settings: parsed.data, reason: input.reason.trim().slice(0, 300) };
 }
 
-/** The most output lines the model is shown when it is asked again (V2 point 2). */
+/** The most output lines the model is shown when it is asked again. */
 const MAX_OUTPUT = 4_000;
 
 /**
  * The card for one sentence, or null when the model did not propose a measure for it. With `output` (the lines the try run printed,
- * when no rule read a number from them) the model is asked once more and sees those lines as data (V2 point 2).
+ * when no rule read a number from them) the model is asked once more and sees those lines as data.
  */
 export async function proposeNumberGoal(sentence: string, ask: AskProposal, facts = '', output = ''): Promise<Proposal | null> {
   const text = sentence.trim();

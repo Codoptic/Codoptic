@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
-import { proposeNumberGoal, sessionProposer } from '@/lib/improve/propose';
+import { proposeNumberGoal, withProjectChecks, sessionProposer } from '@/lib/improve/propose';
 import { projectFacts } from '@/lib/improve/projectFacts';
 import { startPoint } from '@/lib/improve/gitPorts';
 import { ProviderIdSchema } from '@/lib/agent/providers/schema';
@@ -13,9 +13,9 @@ const Body = z.object({
   providerId: ProviderIdSchema.default('freerouter'),
   model: z.string().max(200).default(''),
   apiKey: z.string().max(500).default(''),
-  /** The project the card is for: its own commands and file names are given to the model (V2_J point 1a). */
+  /** The project the card is for: its own commands and file names are given to the model. */
   projectRoot: z.string().min(1).max(1_000).optional(),
-  /** Asked again after a try that read no number: the lines the command printed, and the command (V2 point 2). */
+  /** Asked again after a try that read no number: the lines the command printed, and the command. */
   output: z.string().max(4_000).optional(),
   command: z.string().max(500).optional(),
 });
@@ -51,5 +51,5 @@ export async function POST(req: Request) {
       throw error;
     }
   }, projectRoot ? projectFacts(projectRoot) : '', printed);
-  return Response.json({ card, ...(unreachable ? { unreachable: true } : {}) });
+  return Response.json({ card: card && projectRoot ? withProjectChecks(card, projectRoot) : card, ...(unreachable ? { unreachable: true } : {}) });
 }

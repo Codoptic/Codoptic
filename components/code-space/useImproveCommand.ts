@@ -41,7 +41,7 @@ export function useImproveCommand({
   sessionId: string | undefined;
   setReviewNotice: (notice: { text: string } | null) => void;
   box: ImproveBox;
-  /** Makes a conversation the way the first message does, for /improve typed in a new chat (V2_J point 2). */
+  /** Makes a conversation the way the first message does, for /improve typed in a new chat. */
   startConversation?: () => string | undefined;
   /** Removes a conversation that was made for a card and never started. */
   dropConversation?: (sessionId: string) => void;

@@ -77,7 +77,7 @@ describe('the run board routes', () => {
     expect((await actOnComparison(post({ action: 'discard' }), params('../../etc'))).status).toBe(404);
     expect((await stopReview(new Request('http://127.0.0.1/api', { method: 'DELETE' }), params('nope'))).status).toBe(404);
   });
-  it('lists an improve round under its goal, with its round number and a run id the Runs page opens (V2 point 5)', async () => {
+  it('lists an improve round under its goal, with its round number and a run id the Runs page opens', async () => {
     await new RunRecorder({ runId: 'run:round-two', sessionId: 'goal-one-try-2', projectRoot: root, projectName: 'p', mode: 'code', request: '[improve round 2]\nMake the count faster.', improveGoal: 'goal-one' }).close(true);
     const body = (await (await board()).json()) as { runs: Array<{ runId: string; name: string; round?: number; improveGoal?: string }> };
     const row = body.runs.find((run) => run.runId === 'run:round-two');

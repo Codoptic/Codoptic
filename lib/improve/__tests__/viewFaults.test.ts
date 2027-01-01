@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { improveViewOf } from '../view';
 import type { LoopState } from '../state';
 
-// V2_J point 0b: faults seen on the card in the coordinator's real run.
+// faults seen on the card in the coordinator's real run.
 
 const base = (over: Partial<LoopState>): LoopState => ({
   version: 1, settings: { direction: 'lower' }, status: 'running', start: { commit: 'c', runs: [5], median: 5 }, best: { commit: 'c', branch: '', runs: [5], median: 5 },
@@ -10,7 +10,7 @@ const base = (over: Partial<LoopState>): LoopState => ({
 } as unknown as LoopState);
 const goal = { status: 'active', maxMs: 0, usedMs: 60_000 };
 
-describe('the card reads what the loop is doing (V2_J point 0b)', () => {
+describe('the card reads what the loop is doing', () => {
   it('names no round as running once the goal was stopped', () => {
     const state = base({ status: 'stopped', running: { round: 6, dir: 'r6', idea: 'batch it', startedAt: 1 } as LoopState['running'] });
     expect(improveViewOf(state, { status: 'stopped', maxMs: 1, usedMs: 1 }, undefined, 2).running).toBeUndefined();

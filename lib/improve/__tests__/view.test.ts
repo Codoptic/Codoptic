@@ -30,7 +30,7 @@ describe('improve view', () => {
     expect(view.bestBranch).toBe('improve/round-2');
   });
 
-  it('says how many runs each number is the median of (V2 point 3)', () => {
+  it('says how many runs each number is the median of', () => {
     const measured: RoundRecord = { ...kept, trialRuns: [96, 97, 95, 96, 98, 99], trialMedian: 96.5 };
     const view = improveViewOf(base({ rounds: [measured] }), goal);
     expect(view.startRuns).toBe(3);
@@ -38,7 +38,7 @@ describe('improve view', () => {
     expect(view.rounds[0]?.runs).toBe(6);
   });
 
-  it('never shows the model\'s first sentence as the idea: the change is shown, or "No idea named" (V2 point 4)', () => {
+  it('never shows the model\'s first sentence as the idea: the change is shown, or "No idea named"', () => {
     const narrated: RoundRecord = { n: 4, idea: "I'll make the pair count use a Map instead of nested loops.", status: 'refused', reason: 'Not measured.', files: ['pairs.js'], at: 7 };
     const unnamed: RoundRecord = { n: 5, idea: 'Let me look at the project first.', status: 'refused', reason: 'Not measured.', files: [], at: 8 };
     const named: RoundRecord = { n: 6, idea: 'Use a Uint32Array for the counts.', status: 'refused', reason: 'Not measured.', files: ['pairs.js'], at: 9 };

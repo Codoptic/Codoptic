@@ -75,7 +75,7 @@ async function waitFor(check: () => Promise<boolean>, what: string, seen: () => 
 
 const stateOf = (goal: GoalRecord) => loadState(improveId(goal));
 
-describe('the improve goal record (V2 piece 1, point 1)', () => {
+describe('the improve goal record', () => {
   it('keeps the improve settings on the goal, and an older goal record loads with no kind', async () => {
     const goal = await newGoal();
     const loaded = await loadGoal(SESSION);
@@ -91,7 +91,7 @@ describe('the improve goal record (V2 piece 1, point 1)', () => {
   });
 });
 
-describe('Stop, a note, an outage and restarts through the driver (V2 piece 1, point 3)', () => {
+describe('Stop, a note, an outage and restarts through the driver', () => {
   it('Stop during a try stops the loop, keeps the best, and records the stop on the goal', async () => {
     const goal = await newGoal();
     const run = driveImprove({ goal, runTry: ({ signal }) => blockUntilStopped(signal), session: null, folderBase: folderBase() });
@@ -193,7 +193,7 @@ describe('Stop, a note, an outage and restarts through the driver (V2 piece 1, p
   }, 120_000);
 });
 
-describe('the round prompt (V2 piece 1, point 2)', () => {
+describe('the round prompt', () => {
   it('tells the agent the best number, the last rounds and what was ruled out', async () => {
     const goal = await newGoal();
     const prompts: string[] = [];

@@ -67,7 +67,7 @@ describe('sentence to measure card (scripted model)', () => {
   });
 });
 
-describe('ask again with the real output (V2 point 2)', () => {
+describe('ask again with the real output', () => {
   it('gives the model the output lines and the command as data, after the sentence', async () => {
     const seen: string[] = [];
     const ask: AskProposal = async (_system, content) => {

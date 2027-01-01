@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { improveViewOf, plainReason } from '../view';
 import type { LoopState } from '../state';
 
-// V2_J still to do: the reason under "Not kept" is for a statistician. Plain words on the card; the figures stay in a tooltip.
+// the reason under "Not kept" is for a statistician. Plain words on the card; the figures stay in a tooltip.
 
 describe('the reason for a change that was not kept, in plain words', () => {
   it('says the two numbers and that the runs vary more than the gain', () => {

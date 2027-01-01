@@ -187,7 +187,7 @@ interface AgentPanelProps {
   taskCount?: { running: number; all: number };
   changeCount?: number;
   onSubmitPrompt: (prompt: string, attachments?: SelectedMention[], options?: CodeSpacePromptOptions) => void;
-  /** Makes a conversation for /improve typed in a new chat, the way the first message makes it (V2_J point 2). */
+  /** Makes a conversation for /improve typed in a new chat, the way the first message makes it. */
   onStartConversation?: () => string | undefined;
   /** Removes a conversation an /improve card made and that never started. */
   onDropConversation?: (sessionId: string) => void;
@@ -1679,7 +1679,7 @@ export function AgentPanel({
             <p role="status" className="py-10 text-ink-400">Loading the conversation…</p>
           ) : agentTimeline.length === 0 ? (
             <div className="py-10">
-              {/* A goal started from a new conversation has no message yet: its card still shows here (V2 point 4). */}
+              {/* A goal started from a new conversation has no message yet: its card still shows here. */}
               {session?.id ? <ImproveGoal key={`${session.id}:${improveTick}`} sessionId={session.id} /> : null}
               <p className="text-xl font-semibold text-ink-100">{projectRootPath ? `What should change in ${activeProjectName ?? 'this project'}?` : 'Open a folder to start'}</p>
               <p className="mt-2 max-w-md leading-6 text-ink-400">{projectRootPath ? 'Describe the result you want. The agent reads the project, makes the change, checks it, and shows you every edit.' : 'The agent works inside one project folder at a time.'}</p>
@@ -1736,7 +1736,7 @@ export function AgentPanel({
                   {renderTimelineItem(item)}
                 </div>
               ))}
-              {/* The goal sits after the messages it came from, not above them (V2 point 4). */}
+              {/* The goal sits after the messages it came from, not above them. */}
               {session?.id ? <ImproveGoal key={`${session.id}:${improveTick}`} sessionId={session.id} /> : null}
               {projectRootPath && session?.runCursor && <SaveRunAsWorkflow projectRoot={projectRootPath} runId={session.runCursor.runId} feed={session.runFeed} busy={isRunning} />}
               {projectRootPath && <FolderMergeBanner projectRoot={projectRootPath} running={isRunning} onSettled={projectBar?.onBranchSwitched} />}

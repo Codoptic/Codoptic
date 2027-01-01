@@ -86,6 +86,13 @@ describe('ImproveCard while the model is asked', () => {
     expect(field('Pattern around the number').value).toBe('time: ([0-9.]+)');
   });
 
+  it('says when nothing will run to show that the results are still right', () => {
+    const view = render(<ImproveCard card={answered('npm run bench', 'time: ([0-9.]+)')} projectRoot="/p" projectName="p" sessionId="s" provider={provider} onStarted={vi.fn()} />);
+    expect(view.textContent).toContain('With no check');
+    type(field('Checks that must still pass'), 'npm test');
+    expect(view.textContent).not.toContain('With no check');
+  });
+
   it('closes through the Close button', () => {
     const onClose = vi.fn();
     render(<ImproveCard card={blank('Say which number to improve, or fill in the card.')} projectRoot="/p" projectName="p" sessionId="s" provider={provider} onStarted={vi.fn()} onClose={onClose} />);
@@ -167,7 +174,7 @@ describe('ImproveCard while the model is asked', () => {
   });
 });
 
-describe('ImproveCard asks again with the output when no rule reads a number (V2 point 2)', () => {
+describe('ImproveCard asks again with the output when no rule reads a number', () => {
   it('asks once, with the command and the printed lines, and the rule it gives fills in', async () => {
     tryMock.mockResolvedValue(result({ ok: false, error: 'No number matched the pattern.', sample: 'took 181.5 ms' }));
     proposeMock.mockResolvedValue({ card: { sentence: 'make the build faster', settings: { command: 'npm run bench', rule: { kind: 'line', pattern: 'took ([0-9.]+)' }, direction: 'lower' }, reason: 'Reads the took line.' }, unreachable: false });
@@ -193,7 +200,7 @@ describe('ImproveCard asks again with the output when no rule reads a number (V2
   });
 });
 
-describe('ImproveCard never shows a number from a measure that was changed (V2 point 4)', () => {
+describe('ImproveCard never shows a number from a measure that was changed', () => {
   it('drops a try that answers after the person changed the command', async () => {
     let answer: (value: TryResult) => void = () => undefined;
     tryMock.mockReturnValueOnce(new Promise<TryResult>((resolve) => { answer = resolve; }));

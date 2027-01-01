@@ -19,7 +19,7 @@ describe('unattended runs', () => {
     expect(runIsUnattended({ goal: true })).toBe(true);
   });
 
-  it('decline an unanswered question after the limit when they are a goal, a scheduled run or one round of an improve goal (V2_J point 0a)', () => {
+  it('decline an unanswered question after the limit when they are a goal, a scheduled run or one round of an improve goal', () => {
     expect(approvalIsLimited({ goal: false })).toBe(false);
     expect(approvalIsLimited({ goal: false, unattended: true })).toBe(true);
     expect(approvalIsLimited({ goal: true })).toBe(true);

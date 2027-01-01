@@ -284,7 +284,7 @@ export async function listRunRecords(isLive: (runId: string) => boolean, limit =
 
 /**
  * The runs of improve rounds, newest first. listRunRecords leaves them out (a round is not a conversation of its own), so the Runs
- * page lists them here, under their goal (V2 point 5).
+ * page lists them here, under their goal.
  */
 export async function listImproveRoundRecords(isLive: (runId: string) => boolean, limit = 200): Promise<RunIndexRecord[]> {
   return (await allRunRecords()).filter(isImproveRound).slice(0, limit).map((record) => settleRecord(record, isLive));

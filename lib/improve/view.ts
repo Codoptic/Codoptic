@@ -25,7 +25,7 @@ export interface ImproveRoundView {
   idea: string;
   /** The number read on this round's change, when it was measured: the median of the runs below. */
   number?: number;
-  /** How many runs the round's number is the median of (V2 point 3). */
+  /** How many runs the round's number is the median of. */
   runs?: number;
   /** Gain on this round compared with the best before it, in per cent (positive is better). */
   gainPct?: number;
@@ -64,7 +64,7 @@ export interface ImproveView {
   /** The branch of the best version, when one was kept. */
   bestBranch?: string;
   running?: { round: number; idea: string };
-  /** The approval a round is waiting on, shown with Approve and Decline on the card (V2_J point 0). */
+  /** The approval a round is waiting on, shown with Approve and Decline on the card. */
   asking?: PendingToolApproval;
   /** When the next try after an outage is, in ms since the epoch. */
   retryAt?: number;
@@ -84,7 +84,7 @@ const ERROR_WORDS = /\(no API key found\)/;
 /** The model's own opening sentence ("I'll make...", "Let me look..."): it says what it will do, not what it tried. */
 const NARRATION_WORDS = /^(I['’]ll|I will|I['’]m|I am|I['’]ve|I have|I need|I should|I['’]d|Let me|Let['’]s|Now I|First,? I|Okay|OK)\b/i;
 
-/** The idea a round shows: the model's idea, or the change when the idea is only the model's opening words (V2 point 4). */
+/** The idea a round shows: the model's idea, or the change when the idea is only the model's opening words. */
 function ideaWords(idea: string, files: string[]): string {
   if (ERROR_WORDS.test(idea)) return 'No idea named';
   if (!NARRATION_WORDS.test(idea.trim())) return idea;
@@ -203,9 +203,9 @@ export function improveViewOf(state: LoopState | null, goal: { status: string; m
     ...(state?.settings.target !== undefined ? { target: state.settings.target } : {}),
     ...(startNumber !== undefined ? { startNumber } : {}),
     ...(nowNumber !== undefined ? { nowNumber } : {}),
-    // Each number says how many runs it is the median of, so the start, now and a round are not compared as if they were alike (V2 point 3).
-    ...(state?.start?.runs.length ? { startRuns: state.start.runs.length } : {}),
-    ...(state?.best?.runs.length ? { nowRuns: state.best.runs.length } : {}),
+    // Each number says how many runs it is the median of, so the start, now and a round are not compared as if they were alike.
+    ...(state?.start?.runs?.length ? { startRuns: state.start.runs.length } : {}),
+    ...(state?.best?.runs?.length ? { nowRuns: state.best.runs.length } : {}),
     ...(startNumber !== undefined && nowNumber !== undefined && pct(startNumber, nowNumber, direction) !== undefined ? { gainPct: pct(startNumber, nowNumber, direction) } : {}),
     roundCount: rounds.length,
     keptCount: keptRounds.length,

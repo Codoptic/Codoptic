@@ -30,7 +30,7 @@ export async function POST(req: Request) {
   }
   const notices = uncommitted > 0 ? [`${uncommitted} ${uncommitted === 1 ? 'file' : 'files'} with unsaved changes ${uncommitted === 1 ? 'is' : 'are'} left out: a run starts from the last commit.`] : [];
   const run = await runMeasure({ command, cwd: projectRoot, rule, timeoutMs: TRY_TIMEOUT_MS, sandbox: { protectProject: true }, env: commandBaseEnv(), signal: req.signal });
-  // The numbers the output holds, so the person can press the one to measure even when the rule read none or another (V2 piece 3).
+  // The numbers the output holds, so the person can press the one to measure even when the rule read none or another.
   const choices = numberChoices(run.output ?? '');
   // The files the loop freezes for this command, so the card can say which ones may not change while it runs.
   const frozen = await proposeMeasureSpecs(command, projectRoot).then((specs) => specs.map((spec) => (spec.kind === 'file' ? spec.rel : `the "${spec.key}" script in package.json`)), () => []);

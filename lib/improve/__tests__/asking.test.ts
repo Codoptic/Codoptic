@@ -4,7 +4,7 @@ import { improveViewOf } from '../view';
 import type { ParkedToolCall } from '@/lib/code-space/runtime/pendingToolApproval';
 import type { LoopState } from '../state';
 
-// V2_J point 0 (b): while a round waits for an answer, the goal shows it, and Needs you lists the goal once.
+// while a round waits for an answer, the goal shows it, and Needs you lists the goal once.
 
 const call = (runId: string): ParkedToolCall => ({ toolCallId: `call:${runId}`, runId, name: 'shell', input: { command: 'cd /tmp/elsewhere' }, cwd: '/p', createdAt: 1 });
 const runs = [
@@ -13,7 +13,7 @@ const runs = [
   { runId: 'run:other-goal', improveGoal: 'goal-b' },
 ];
 
-describe('a round that waits for a person (V2_J point 0)', () => {
+describe('a round that waits for a person', () => {
   it('is found for its own goal only, and its approval is the one the card shows', () => {
     const asking = roundAskingFor('goal-a', runs, (runId) => (runId === 'run:round-3' ? [call(runId)] : []));
     expect(asking?.toolCallId).toBe('call:run:round-3');

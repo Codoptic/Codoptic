@@ -1,5 +1,5 @@
 /**
- * The numbers in a measure's output, each with the rule that reads it (V2 piece 3). A person picks a number on the card instead of
+ * The numbers in a measure's output, each with the rule that reads it. A person picks a number on the card instead of
  * writing a pattern: the pattern is built from the text around that number, with the other numbers on the lines left as wildcards,
  * so the same rule reads the same number from a second output with other values. Only a rule that reads exactly one number in the
  * output it came from is offered. Pure text: it is shared by the route and the card.

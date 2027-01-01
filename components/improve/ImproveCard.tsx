@@ -18,10 +18,10 @@ interface Draft {
   maxHours: string;
 }
 
-/** The try's words when the measure was changed while it ran (V2 point 4). */
+/** The try's words when the measure was changed while it ran. */
 const STALE_TRY = 'The measure was changed while it ran.';
 
-/** The try's words when no rule read a number from the output: the card then asks the model once more with that output (V2 point 2). */
+/** The try's words when no rule read a number from the output: the card then asks the model once more with that output. */
 const NO_NUMBER_READ = /no number|not json/i;
 
 /** Reads nothing: used only to run the command once before a rule is chosen. */
@@ -95,7 +95,7 @@ export function ImproveCard({
   /** Closes the card. The sentence it came from is the caller's to put back. */
   onClose?: () => void;
 }) {
-  // The answer to the card's second question, asked with the try's output. It replaces the card's proposal; typed fields stay (V2 point 2).
+  // The answer to the card's second question, asked with the try's output. It replaces the card's proposal; typed fields stay.
   const [again, setAgain] = useState<ImproveCardProposal | null>(null);
   const [asking, setAsking] = useState(false);
   const [askNote, setAskNote] = useState<string | null>(null);
@@ -109,7 +109,7 @@ export function ImproveCard({
   const [error, setError] = useState<string | null>(null);
   // A field the person has typed into is never overwritten by an answer that arrives later.
   const typed = useRef(new Set<keyof Draft>());
-  // Counts the edits: a try that answers after an edit is about the old measure, so its number is not shown (V2 point 4).
+  // Counts the edits: a try that answers after an edit is about the old measure, so its number is not shown.
   const edits = useRef(0);
   const update = <K extends keyof Draft>(key: K, value: Draft[K]) => {
     edits.current += 1;
@@ -239,6 +239,7 @@ export function ImproveCard({
         <Segmented label="Which way is better" value={draft.direction} options={DIRECTIONS} onChange={(value) => update('direction', value)} className="sm:col-span-2" />
         <Field label="Checks that must still pass (optional)">
           <input className={field} value={draft.checksCommand} onChange={(event) => update('checksCommand', event.target.value)} spellCheck={false} placeholder="npm test" />
+          {!pending && !draft.checksCommand.trim() ? <span className="mt-1 block text-ink-300">With no check, a second model reads each change, but nothing runs to show that the results are still right.</span> : null}
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Target (optional)">

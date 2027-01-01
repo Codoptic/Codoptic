@@ -16,7 +16,7 @@ const CASES: Array<{ name: string; first: string; second: string; pick: number; 
   { name: 'thousands marks', first: 'Requests: 1,234 ms\n', second: 'Requests: 987 ms\n', pick: 1234, expect: 987 },
 ];
 
-describe('number choices for the measure card (V2 piece 3)', () => {
+describe('number choices for the measure card', () => {
   for (const item of CASES) {
     it(`${item.name}: the pressed number's rule reads the same number from another output`, () => {
       const choice = numberChoices(item.first).find((candidate) => candidate.value === item.pick);

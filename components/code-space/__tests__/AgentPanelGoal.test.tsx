@@ -108,7 +108,7 @@ afterEach(() => {
   expect(document.body.childElementCount).toBe(0);
 });
 
-describe('AgentPanel: a goal started from a new conversation (V2 point 4)', () => {
+describe('AgentPanel: a goal started from a new conversation', () => {
   it('shows the goal card even before the conversation has a message', () => {
     const host = render(panelProps({ projectBar: { projects: [], activeProject: undefined, onSelectProject: vi.fn(), onOpenFolder: vi.fn(), onBranchSwitched: vi.fn() } as never }));
     expect(host.querySelector('[data-testid="goal-card"]')).not.toBeNull();

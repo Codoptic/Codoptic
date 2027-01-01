@@ -7,7 +7,7 @@ import type { CodeAgentContext } from '@/lib/code-space/runtime/tools/context';
 /** The card tool is checked with its own context and a recording emit: no model, no server. */
 function ctxWith(extra: Record<string, unknown> = {}) {
   const events: unknown[] = [];
-  const ctx = { runId: 'run-1', permissionMode: 'code', emit: (event: unknown) => { events.push(event); }, ...extra } as unknown as CodeAgentContext;
+  const ctx = { root: '/nowhere', runId: 'run-1', permissionMode: 'code', emit: (event: unknown) => { events.push(event); }, ...extra } as unknown as CodeAgentContext;
   return { ctx, events };
 }
 const GOOD_INPUT = { command: 'npm run bench', ruleKind: 'line', pattern: 'time: ([0-9.]+)', direction: 'lower', reason: 'Make the bench faster.' };

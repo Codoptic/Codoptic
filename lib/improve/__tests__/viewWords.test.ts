@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { improveViewOf } from '../view';
 import type { LoopState } from '../state';
 
-// V2_H points C and D: no limit is no limit; an error's text is never an idea.
+// no limit is no limit; an error's text is never an idea.
 
 const state = (rounds: Array<{ n: number; idea: string; status: 'discarded' | 'no_change'; reason: string }>): LoopState =>
   ({
@@ -15,7 +15,7 @@ const state = (rounds: Array<{ n: number; idea: string; status: 'discarded' | 'n
     running: null,
   }) as never;
 
-describe('the improve view words (V2_H points C and D)', () => {
+describe('the improve view words', () => {
   it('C: a goal with no time limit set says so, so the page shows no "of" figure', () => {
     const view = improveViewOf(state([]), { status: 'active', maxMs: 2160 * 3_600_000, usedMs: 60_000, limitSet: false });
     expect(view.limitSet).toBe(false);
