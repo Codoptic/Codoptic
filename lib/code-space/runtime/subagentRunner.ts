@@ -68,7 +68,7 @@ import { clip } from './tools/shared';
 import { runPromptHooks, runTeammateIdleHooks } from './userHooks';
 import { registerTodoBoard, unregisterTodoBoard } from './todoBoard';
 import { TEAM_MAIL_MAX_CHARS, TEAM_MAIL_PING_PONG_LIMIT, TEAM_MAIL_REPEAT_LIMIT, TeamMailbox, highestHelperNumber, sendMail, takeMail, timesSent, undeliverMail } from './team/teamMail';
-import { recordTeamMember } from './team/teamStore';
+import { recordTeamItem, recordTeamMember } from './team/teamStore';
 import { claimFiles, claimedElsewhere, releaseFiles, waitingFor } from './fileClaims';
 
 /** The provider's fast model, or undefined when it has none (so the main model is kept). */
@@ -1526,6 +1526,8 @@ export class SubagentRunner implements HelperControls {
       helperId: helper.id,
       tellMain: (input) => this.tellMain(helper.id, input),
       teamMessage: (input) => this.teamSend(helper.id, input),
+      // A claim puts the item on this helper's member of the team; a release takes it off (see release below).
+      teamItem: (itemId, taken) => recordTeamItem(this.parentCtx.root, helperHome(this.parentCtx.runId, this.parentCtx.sessionId), helper.id, itemId, taken, this.parentCtx.runId),
       todoBoard: this.parentCtx.todoBoard,
       emitRuntime: (type, payload) => {
         checks.noteCommand(type, payload);
@@ -1631,8 +1633,11 @@ export class SubagentRunner implements HelperControls {
     const model = request.model ?? this.modelFor(role);
     // A background helper's id was given when it started, before the wait for its files.
     if (presetId === undefined) this.helperSeq += 1;
+    const helperId = presetId ?? `h${this.helperSeq}`;
+    // A helper started in the foreground joins the team as a background one does (its start records the member too).
+    if (presetId === undefined) recordTeamMember(this.parentCtx.root, helperHome(this.parentCtx.runId, this.parentCtx.sessionId), { helperId, role, items: [], files: ownedFiles ?? [] }, this.parentCtx.runId);
     const helper: RetainedHelper = {
-      id: presetId ?? `h${this.helperSeq}`,
+      id: helperId,
       role,
       owner: request.callerId ?? MAIN_OWNER,
       readOnly,
@@ -1890,7 +1895,7 @@ export class SubagentRunner implements HelperControls {
         else persistRetainedHelper(home, this.savedForm(helper, helper.thread));
       }
       // A helper that ends, by finishing or by a stop, gives back the items it claimed, so another helper can take them.
-      this.parentCtx.todoBoard?.release(helper.id);
+      for (const itemId of this.parentCtx.todoBoard?.release(helper.id) ?? []) recordTeamItem(this.parentCtx.root, helperHome(this.parentCtx.runId, this.parentCtx.sessionId), helper.id, itemId, false, this.parentCtx.runId);
       // With the claims given back, the list may have nothing left that can start: the lead is told once, with the ids it lacks.
       const stalled = this.parentCtx.todoBoard?.stalledOnMissing();
       // The run's own note: it is not a helper's, and the helper that ended is no longer tracked, so it waits on the runner.

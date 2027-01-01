@@ -22,6 +22,7 @@ export function todoClaimTool(call: ToolCall, ctx: CodeAgentContext): ToolExecut
   if (!ctx.todoBoard || !ctx.helperId) return { content: 'The task list is not available to this agent.', isError: true, recoverable: true };
   const result = ctx.todoBoard.claim(str(call.input.id).trim(), ctx.helperId);
   if (!result.ok) return { content: result.reason, isError: true, recoverable: true };
+  ctx.teamItem?.(result.item.id, true);
   return { content: `Claimed ${result.item.id}: ${result.item.text}. Mark it done with todo_update when it is finished.\n${ctx.todoBoard.format()}` };
 }
 

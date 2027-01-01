@@ -277,6 +277,8 @@ export interface CodeAgentContext {
   tellMain?: (input: { kind: string; text: string; files?: string[] }) => { ok: boolean; text: string };
   /** A helper sends another helper of the same run a message (team_message). Absent for the main agent. */
   teamMessage?: (input: { to: string; text: string }) => { ok: boolean; text: string };
+  /** A claim (taken) or a release of a task-list item by this helper, so its team member lists it. */
+  teamItem?: (itemId: string, taken: boolean) => void;
   /** The run's requirement ledger and bug-fix gate (Code mode only; helpers and other modes have none). */
   work?: import('../workTracker').WorkTracker;
   readHashes?: Map<string, string>;

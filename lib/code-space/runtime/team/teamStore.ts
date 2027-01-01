@@ -99,6 +99,23 @@ export function recordTeamMember(root: string, key: string, member: TeamMember, 
   });
 }
 
+/**
+ * A claim (taken: true) puts the item on the helper's member; a release (taken: false) takes it off. Nothing else changes. A member
+ * of another run, or of a team that is not one, is left as it is.
+ */
+export function recordTeamItem(root: string, key: string, helperId: string, itemId: string, taken: boolean, runId?: string): void {
+  if (!teamStoreOn()) return;
+  tryUpdate(root, key, (data) => {
+    if (!data.team || data.team.mode !== 'team' || (runId !== undefined && data.team.runId !== undefined && data.team.runId !== runId)) return;
+    const member = data.team.members.find((existing) => existing.helperId === helperId);
+    if (!member) return;
+    const has = member.items.includes(itemId);
+    if (taken && !has) member.items.push(itemId);
+    if (!taken && has) member.items = member.items.filter((existing) => existing !== itemId);
+    data.team.updatedAt = Date.now();
+  });
+}
+
 /** The file of one conversation in one project folder. `key` is the conversation's key (its session, or its run when it has none). */
 export function teamFileOf(root: string, key: string): string {
   const digest = createHash('sha256').update(key).digest('hex').slice(0, 32);
