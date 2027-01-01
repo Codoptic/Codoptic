@@ -15,8 +15,8 @@
  *
  * Every document's words were written by others: untrusted. Text that is cut says so.
  */
-import { apiJson, type Resolved, type Session } from './client';
-import { deckModel, makeFromEngine, reportModel, sheetModel } from './engineFiles';
+import { apiJson, GoogleError, type Resolved, type Session } from './client';
+import { deckModel, makeFromEngine, reportModel, sheetModel, type EngineExtra, type SheetCell } from './engineFiles';
 
 export const DOCS = 'https://docs.googleapis.com/v1/documents';
 export const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets';
@@ -120,8 +120,8 @@ export async function readDoc(r: Resolved, s: Session, id: string): Promise<{ ti
 // ---------- Docs: writes ----------
 
 /** Makes a Word document from paragraphs, built by the document engine and converted by Drive (A4). */
-export async function makeDoc(r: Resolved, s: Session, title: string, paragraphs: string[]): Promise<{ id: string; link: string }> {
-  return makeFromEngine(r, s, title, reportModel(title, paragraphs));
+export async function makeDoc(r: Resolved, s: Session, title: string, paragraphs: string[], extra: EngineExtra = {}): Promise<{ id: string; link: string }> {
+  return makeFromEngine(r, s, title, reportModel(title, paragraphs, extra));
 }
 
 /** Adds text at the end of a document Codoptic made. The end is read first, so the text goes after what is there. */
@@ -168,13 +168,52 @@ export async function readSheet(r: Resolved, s: Session, id: string, sheetName?:
 }
 
 /** Makes a spreadsheet from rows (the first row is the header), built by the engine and converted by Drive. Numbers stay numbers (A4). */
-export async function makeSheet(r: Resolved, s: Session, title: string, rows: string[][]): Promise<{ id: string; link: string }> {
-  return makeFromEngine(r, s, title, sheetModel(title, rows));
+export async function makeSheet(r: Resolved, s: Session, title: string, rows: SheetCell[][] | undefined, extra: EngineExtra = {}): Promise<{ id: string; link: string }> {
+  return makeFromEngine(r, s, title, sheetModel(title, rows, extra));
 }
 
-/** Writes rows of values starting at a range. RAW, so a cell that starts with "=" is stored as text and never as a formula. */
-export async function writeCells(r: Resolved, s: Session, id: string, range: string, rows: string[][]): Promise<void> {
-  await apiJson(r, s, 'PUT', `${SHEETS}/${encodeURIComponent(id)}/values/${encodeURIComponent(range)}?valueInputOption=RAW`, { range, majorDimension: 'ROWS', values: rows });
+/** A1 column letters for a zero-based column: 0 is A, 26 is AA. */
+function columnLetters(index: number): string {
+  let n = index + 1;
+  let out = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
+
+/** The sheet part (with its "!") and the first cell of a range such as Sheet1!B2 or B2. Undefined when no cell is named. */
+function rangeStart(range: string): { sheet: string; column: number; row: number } | undefined {
+  const match = /^(.*!)?\$?([A-Za-z]{1,3})\$?(\d+)/.exec(range.trim());
+  if (!match) return undefined;
+  const letters = match[2]!.toUpperCase();
+  const column = [...letters].reduce((n, ch) => n * 26 + (ch.charCodeAt(0) - 64), 0) - 1;
+  return { sheet: match[1] ?? '', column, row: Number(match[3]) };
+}
+
+/**
+ * Writes rows of values starting at a range. Text and numbers go in RAW, so a cell that starts with "=" is stored as text and a
+ * phone number keeps its zeros. A formula the person asked for ({ formula }) is written in a second step with USER_ENTERED, one cell
+ * at a time, so only those cells are read as formulas (Piece 1, point 2).
+ */
+export async function writeCells(r: Resolved, s: Session, id: string, range: string, rows: SheetCell[][]): Promise<void> {
+  const start = rangeStart(range);
+  const plain = rows.map((row) => row.map((cell) => (typeof cell === 'object' ? '' : String(cell))));
+  await apiJson(r, s, 'PUT', `${SHEETS}/${encodeURIComponent(id)}/values/${encodeURIComponent(range)}?valueInputOption=RAW`, { range, majorDimension: 'ROWS', values: plain });
+  const formulas: Array<{ range: string; values: string[][] }> = [];
+  rows.forEach((row, i) =>
+    row.forEach((cell, j) => {
+      if (typeof cell !== 'object') return;
+      if (!start) throw new GoogleError('model', 'A formula needs a range that names a cell, such as Sheet1!A1.');
+      const at = `${start.sheet}${columnLetters(start.column + j)}${start.row + i}`;
+      formulas.push({ range: at, values: [[`=${cell.formula.replace(/^=/, '')}`]] });
+    }),
+  );
+  if (formulas.length) {
+    await apiJson(r, s, 'POST', `${SHEETS}/${encodeURIComponent(id)}/values:batchUpdate`, { valueInputOption: 'USER_ENTERED', data: formulas });
+  }
 }
 
 // ---------- Slides ----------
@@ -228,7 +267,7 @@ export async function readSlides(r: Resolved, s: Session, id: string): Promise<{
 }
 
 /** Makes a presentation with one slide per entry, built by the document engine and converted by Drive (A3, A4). */
-export async function makeSlides(r: Resolved, s: Session, title: string, slides: string[]): Promise<{ id: string; link: string }> {
-  return makeFromEngine(r, s, title, deckModel(title, slides));
+export async function makeSlides(r: Resolved, s: Session, title: string, slides: string[], extra: EngineExtra = {}): Promise<{ id: string; link: string }> {
+  return makeFromEngine(r, s, title, deckModel(title, slides, extra));
 }
 
