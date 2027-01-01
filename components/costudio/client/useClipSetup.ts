@@ -44,7 +44,7 @@ export interface ClipControl {
   openPanel: () => void;
   closePanel: () => void;
   /** Asks for a clip of one shot: queued now when ready, otherwise kept until the set-up ends and the panel opens. */
-  request: (shot: string) => Promise<void>;
+  request: (shot: string, parts?: number) => Promise<void>;
   /** Drops the clip that waits for the set-up, so it is never made by itself. */
   cancelWaiting: () => void;
   yes: () => Promise<void>;
@@ -57,6 +57,8 @@ export function useClipSetup(filmId: string): ClipControl {
   const [pendingShot, setPendingShotState] = useState<string | null>(() => readWaiting(filmId));
   const [note, setNote] = useState<string | null>(null);
   const pending = useRef<string | null>(pendingShot);
+  // How many clips the waiting shot is made in; kept while the set-up runs, and one clip when the page was reloaded.
+  const pendingParts = useRef(1);
   const kept = useRef(pendingShot !== null);
   const setPendingShot = useCallback((shot: string | null) => {
     pending.current = shot;
@@ -84,8 +86,8 @@ export function useClipSetup(filmId: string): ClipControl {
     };
   }, []);
 
-  const queue = useCallback(async (shot: string) => {
-    const r = await makeClip(filmId, shot);
+  const queue = useCallback(async (shot: string, parts = 1) => {
+    const r = parts > 1 ? await makeClip(filmId, shot, parts) : await makeClip(filmId, shot);
     if (alive.current) setNote(r.ok ? null : (r.detail ?? 'The clip could not be made.'));
   }, [filmId]);
 
@@ -108,10 +110,10 @@ export function useClipSetup(filmId: string): ClipControl {
       setPendingShotState(null);
     }
     setPanelOpen(false);
-    if (!taken) void queue(shot);
+    if (!taken) void queue(shot, pendingParts.current);
   }, [view, queue, setPendingShot, filmId]);
 
-  const request = useCallback(async (shot: string) => {
+  const request = useCallback(async (shot: string, parts = 1) => {
     setNote(null);
     let current = view;
     if (!current) {
@@ -121,8 +123,9 @@ export function useClipSetup(filmId: string): ClipControl {
         return;
       }
     }
-    if (current.state === 'ready') return queue(shot);
+    if (current.state === 'ready') return queue(shot, parts);
     if (current.state === 'cannot') return setNote(current.why ?? 'This Mac cannot make clips.');
+    pendingParts.current = parts;
     setPendingShot(shot);
     setPanelOpen(true);
   }, [view, read, queue, setPendingShot]);

@@ -9,9 +9,8 @@ import { namesOf, referencesFor } from '../prompt';
 import type { Format, Project, Reference, Shot } from '../types';
 
 /** The clip program's frame rate, and the frames it drops at the start because they are the still itself. */
-export const CLIP_FPS = 24;
-export const DROP_FRAMES = 4;
-export const MAX_FRAMES = 121;
+import { CLIP_FPS, DROP_FRAMES, framesFor } from './clipLimits';
+export { CLIP_FPS, DROP_FRAMES, MAX_FRAMES, framesFor } from './clipLimits';
 
 /** The camera words for the model. The film adds the chosen move itself (lib/costudio/film.ts), so the words never name one. */
 export const STEADY_CAMERA = 'The camera stays steady.';
@@ -28,12 +27,6 @@ export function sizeFor(format: Format): { width: number; height: number } {
   return SIZES[format];
 }
 
-/** The shot's length plus the dropped frames, as 4n+1 frames (the program's rule), at most 121. */
-export function framesFor(seconds: number): number {
-  const wanted = Math.round(seconds * CLIP_FPS) + DROP_FRAMES;
-  const n = Math.max(2, Math.ceil((wanted - 1) / 4));
-  return Math.min(MAX_FRAMES, 4 * n + 1);
-}
 
 const sentence = (text: string): string => `${text.replace(/[.\s]+$/, '')}.`;
 

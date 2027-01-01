@@ -3,7 +3,7 @@
  * moving for its whole length. Pure: no file, no model. The estimate uses the time a clip really took on this Mac when it is known,
  * and the plain range (5 to 10 minutes a clip) when it is not.
  */
-import { CLIP_FPS, DROP_FRAMES, MAX_FRAMES, framesFor } from './request';
+import { CLIP_FPS, DROP_FRAMES, MAX_FRAMES, framesFor } from './clipLimits';
 
 /** The longest clip the program makes: its frames less the dropped ones, at its frame rate. */
 export const MAX_PART_SECONDS = (MAX_FRAMES - DROP_FRAMES) / CLIP_FPS;
