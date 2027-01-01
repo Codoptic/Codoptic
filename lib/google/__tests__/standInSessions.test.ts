@@ -106,7 +106,7 @@ describe('ordinary sessions, run through the tools', () => {
 
   it('5. a delete shows the title and time before it runs, then deletes', async () => {
     const { tool, net } = setup();
-    const detail = await tool('gcal_delete').detail?.({ id: 'ev1' }, ctx);
+    const detail = await tool('gcal_delete').detail?.({ id: 'ev1' });
     expect(detail).toContain('Dentist');
     await tool('gcal_delete').run({ id: 'ev1' }, ctx);
     expect(net.seen.some((s) => s.method === 'DELETE' && s.url.includes('/events/ev1'))).toBe(true);
@@ -285,7 +285,6 @@ describe('seeded trials: every send once, no secret in any reply, no use after a
         const op = OPS[Math.floor(rand() * OPS.length)]!;
         const before = net.sends;
         const mark = net.seen.length;
-        let run: Promise<{ text: string; failed?: boolean }> | undefined;
         if (op === 'advance') { clock += Math.floor(rand() * 3 * SEVEN_DAYS_MS); net.setNow(clock); continue; }
         if (op === 'revoke') { net.revoked = true; continue; }
         if (op === 'fault403' || op === 'fault429') { net.faults.push({ match: (u) => u.includes('/messages'), kind: 'status', status: op === 'fault403' ? 403 : 429 }); continue; }
@@ -302,9 +301,8 @@ describe('seeded trials: every send once, no secret in any reply, no use after a
           sheets: ['sheets_read', { id: 's1' }],
           slides: ['slides_read', { id: 'p1' }],
         }[op] as never;
-        const [name, args] = input as [string, Record<string, unknown>];
-        run = by(name).run(args, ctx) as Promise<{ text: string; failed?: boolean }>;
-        const out = await run;
+        const [name, args] = input as unknown as [string, Record<string, unknown>];
+        const out = await (by(name).run(args, ctx) as Promise<{ text: string; failed?: boolean }>);
         calls += 1;
         const sent = net.sends - before;
         const postsToSend = net.seen.slice(mark).filter((s) => s.url.endsWith('/messages/send')).length;

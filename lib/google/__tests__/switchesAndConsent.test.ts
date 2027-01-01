@@ -6,8 +6,6 @@ import { googleTools } from '../../tic/connectors/google';
 import { ACCOUNT } from '../client';
 import { TODAYS_STORED_FORM, fakeSecrets, standIn, STAND_IN_REFRESH } from './standIn';
 
-const ctx = { ticId: 'test', via: 'mac' as const };
-
 /** Opens the consent address, then sends the callback the way Google would: the state is read from the address. */
 function answer(redirect: string, state: string, code: string): Promise<number> {
   return new Promise((resolve, reject) => {
