@@ -108,6 +108,7 @@ import { BranchBanner } from './BranchBanner';
 import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
 import { PictureProgress } from '@/components/media/PictureProgress';
 import type { JobView } from '@/lib/media/jobView';
+import { followsEnd } from './followEnd';
 
 /** Built in, so it is offered in every project. The server reads it from the message (goalStore.ts). */
 const GOAL_COMMAND: SlashCommand = { name: 'goal', description: 'Keep working until a separate check says this is true', argumentHint: '<finish condition>', origin: 'app' };
@@ -940,14 +941,21 @@ export function AgentPanel({
   const [atEnd, setAtEnd] = useState(true);
   const atEndRef = useRef(true);
   const lastLook = useRef({ top: 0, height: 0, view: 0 });
+  // The reader's own scrolling (a wheel, a touch or a press on the chat) is marked for a moment, so a scroll up that comes while the
+  // content grows (an app card) still counts as the reader's, and does not pull them back to the end.
+  const readerScrollingUntil = useRef(0);
+  const markReader = () => {
+    readerScrollingUntil.current = Date.now() + 700;
+  };
   const noteScroll = () => {
     const box = chatRef.current;
     if (!box) return;
-    const near = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-    // The reader leaves the end only by scrolling up. When the sizes changed since the last look, it was the page that moved.
     const last = lastLook.current;
-    const sizeChanged = last.height !== box.scrollHeight || last.view !== box.clientHeight;
-    if (near || (!sizeChanged && box.scrollTop < last.top)) atEndRef.current = near;
+    atEndRef.current = followsEnd(
+      { atEnd: atEndRef.current, look: last },
+      { top: box.scrollTop, height: box.scrollHeight, view: box.clientHeight, distanceFromEnd: box.scrollHeight - box.scrollTop - box.clientHeight },
+      Date.now() < readerScrollingUntil.current,
+    );
     lastLook.current = { top: box.scrollTop, height: box.scrollHeight, view: box.clientHeight };
     setAtEnd(atEndRef.current);
   };
@@ -1606,7 +1614,7 @@ export function AgentPanel({
       <RequirementChecklist contract={session?.coverageLedger} />
 
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <div ref={chatRef} onScroll={noteScroll} className="min-h-0 flex-1 overflow-y-auto">
+        <div ref={chatRef} onScroll={noteScroll} onWheel={markReader} onTouchMove={markReader} onPointerDown={markReader} className="min-h-0 flex-1 overflow-y-auto">
         <div ref={contentRef} className="mx-auto w-full max-w-[780px] px-3 py-5 sm:px-6">
           <MissionBoard runFeed={session?.runFeed} />
           {agentTimeline.length === 0 && loading ? (
