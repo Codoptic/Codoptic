@@ -587,7 +587,10 @@ export async function scanAgentSetup(options: ScanOptions): Promise<ScanResult> 
     await scanMcpFile(path.join(source.base, '.cursor', 'mcp.json'), `${p}.cursor/mcp.json`, source.scope, 'cursor', targets, findings, items);
     await scanSkillFolder(path.join(source.base, '.codex', 'skills'), `${p}.codex/skills`, source.scope, 'codex', targets, findings, items);
     if ((await entryKind(path.join(source.base, '.codex', 'config.toml'))) !== 'missing') {
-      findings.push(`${p}.codex/config.toml: Codoptic cannot read TOML yet, so the MCP servers in it are not listed`);
+      // The project's own Codex file is read when the project runs (loadMcpServers, under the same approval); only the user-level one is not.
+      findings.push(source.scope === 'project'
+        ? `${p}.codex/config.toml: its MCP servers are read when the project runs, under the same approval, so they are not listed here`
+        : `${p}.codex/config.toml: Codoptic does not read Codex's user-level config yet, so its MCP servers are not listed`);
     }
     if (source.scope === 'user' && (await entryKind(path.join(homeDir, '.claude.json'))) !== 'missing') {
       findings.push('~/.claude.json: Claude Code keeps its own MCP servers here, mixed with sign-in data, so it is not read');
