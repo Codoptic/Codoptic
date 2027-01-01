@@ -541,3 +541,21 @@ export async function readAsset(id: string, assetId: string): Promise<{ bytes: B
     return null;
   }
 }
+
+/** The conversation with the design's assistant, kept in the design's own folder. It is not part of the design: export, a shared link and Duplicate leave it out. */
+export interface StoredChat {
+  lines: unknown[];
+  history: Array<{ role: 'user' | 'assistant'; content: string }>;
+}
+
+export async function readChat(id: string): Promise<StoredChat | null> {
+  if (!(await readDesign(id))) return null;
+  return readJson<StoredChat>(fileOf(id, 'chat.json'));
+}
+
+/** Saves the conversation. Returns false when the design does not exist. */
+export async function writeChat(id: string, chat: StoredChat): Promise<boolean> {
+  if (!(await readDesign(id))) return false;
+  await writeFileAtomic(fileOf(id, 'chat.json'), JSON.stringify(chat));
+  return true;
+}

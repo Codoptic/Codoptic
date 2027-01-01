@@ -21,7 +21,9 @@ beforeEach(() => {
   id = String(++design).padStart(16, '0');
   sessionStorage.clear();
   asked.length = 0;
-  vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => {
+  vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit) => {
+    // The conversation's own saves and loads go to the chat route: they are not asks of the agent.
+    if (String(url).includes('/chat')) return Promise.resolve(Response.json({ ok: true, chat: { lines: [], history: [] } }));
     asked.push(JSON.parse(String(init.body)));
     return new Promise<Response>((ok) => {
       answer = (...events) => act(async () => {

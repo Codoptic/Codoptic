@@ -1,9 +1,15 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   vi.resetModules();
+  // The design's own copy on the server: answered, so the store never goes to the network in tests.
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, chat: { lines: [], history: [] } })));
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe('chat kept with a design', () => {
@@ -34,5 +40,24 @@ describe('chat kept with a design', () => {
     vi.resetModules();
     const second = await import('./chatStore');
     expect(second.readChat('design-c').lines[0]).toEqual({ kind: 'user', text: 'Still running' });
+  });
+
+  it('writes while a reply streams at most every two seconds, and at the start and end of a turn', async () => {
+    vi.useFakeTimers();
+    const store = await import('./chatStore');
+    const spy = vi.spyOn(localStorage, 'setItem');
+    const key = 'codesign.chat.design-streamed';
+    const writes = () => spy.mock.calls.filter((c) => c[0] === key).length;
+    store.changeChat('design-streamed', () => ({ since: Date.now(), lines: [{ kind: 'user', text: 'Go' }] }));
+    expect(writes()).toBe(1);
+    for (let i = 0; i < 50; i += 1) {
+      store.changeChat('design-streamed', (now) => ({ lines: [...now.lines, { kind: 'assistant', text: `word ${i}` }] }));
+    }
+    expect(writes()).toBe(1);
+    vi.advanceTimersByTime(2000);
+    expect(writes()).toBe(2);
+    store.changeChat('design-streamed', () => ({ since: null }));
+    expect(writes()).toBe(3);
+    spy.mockRestore();
   });
 });

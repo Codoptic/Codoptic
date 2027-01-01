@@ -20,6 +20,8 @@ import {
   readAsset,
   trashDesign,
   undoStep,
+  readChat,
+  writeChat,
 } from '../store';
 import type { ChangeRequest, Design, DesignOp } from '../types';
 
@@ -341,5 +343,19 @@ describe('a blank design starts with its board, and nothing to take back', () =>
     expect(made.boards).toHaveLength(1);
     expect(made.boards[0]).toMatchObject({ name: 'Phone 1', page: 'page-1', w: 390, h: 844 });
     expect(await readHistory(made.id)).toEqual([]);
+  });
+});
+
+describe('the conversation kept with a design', () => {
+  it('is saved in the design, is not copied by Duplicate, and goes to the trash with the design', async () => {
+    const made = await createDesign({ title: 'Chat check' });
+    expect(await readChat(made.id)).toBeNull();
+    expect(await writeChat(made.id, { lines: [{ kind: 'user', text: 'Make it blue' }], history: [{ role: 'user', content: 'Make it blue' }] })).toBe(true);
+    expect((await readChat(made.id))?.lines).toEqual([{ kind: 'user', text: 'Make it blue' }]);
+    const copy = await duplicateDesign(made.id);
+    expect(await readChat(copy.id)).toBeNull();
+    expect(await trashDesign(made.id)).toBe(true);
+    expect(await readChat(made.id)).toBeNull();
+    expect(await writeChat(made.id, { lines: [], history: [] })).toBe(false);
   });
 });
