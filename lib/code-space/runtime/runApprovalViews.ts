@@ -1,4 +1,5 @@
 import { requestText } from '../requestText';
+import { answeredInCodoptic } from '../approvalKinds';
 import { listParkedToolCalls } from './pendingToolApproval';
 
 /**
@@ -12,5 +13,7 @@ export function approvalViewsOf(runId: string) {
     input: requestText(call.input).slice(0, 4_000),
     forRun: call.grant ? ('site' as const) : call.everyTime ? ('no' as const) : ('action' as const),
     atMac: Boolean(call.setup),
+    /** Trust and MCP server questions: answered in Codoptic, so a terminal or editor can only decline them (V4 point 2). */
+    inCodoptic: answeredInCodoptic(call.name),
   }));
 }
