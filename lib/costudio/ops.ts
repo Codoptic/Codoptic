@@ -11,6 +11,8 @@ export interface ApplyOptions {
   newId?: () => string;
   /** Set by undo and redo, whose operations this module wrote: they may include remove_take, which the model cannot send. */
   internal?: boolean;
+  /** A person may add a shot that has only a name and fill it in afterwards. The agent must say what the shot shows or says. */
+  emptyShots?: boolean;
   /** The real spoken length of each shot's line, when the voice has made it. Without it, the estimate from the words is used. */
   spoken?: Spoken;
 }
@@ -308,7 +310,7 @@ export function apply(input: Project, rawOps: unknown, options: ApplyOptions = {
   const resolved: Op[] = [];
   try {
     for (const op of parsed.ops) {
-      const step = runOp(project, op, newId, options.spoken ?? {});
+      const step = runOp(project, op, newId, options.spoken ?? {}, options.emptyShots === true || options.internal === true);
       project = step.project;
       inverse.unshift(...step.inverse);
       resolved.push(step.resolved ?? op);
@@ -341,7 +343,7 @@ function withShots(project: Project, shots: Shot[]): Project {
   return { ...project, shots };
 }
 
-function runOp(project: Project, op: Op, newId: () => string, spoken: Spoken): Step {
+function runOp(project: Project, op: Op, newId: () => string, spoken: Spoken, emptyShots = false): Step {
   switch (op.op) {
     case 'set': {
       // Undo puts back what was there before, including a field that was absent (undefined drops out of the saved JSON).
@@ -495,7 +497,7 @@ function runOp(project: Project, op: Op, newId: () => string, spoken: Spoken): S
       const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : newId();
       if (project.shots.some((s) => s.id === id)) refuse(`A shot named "${id}" already exists. Give the new shot another id.`);
       const fields = shotFields(raw, project, id);
-      if (!fields.picture && !fields.line) refuse('Give the new shot a picture or a line to say.');
+      if (!fields.picture && !fields.line && !emptyShots) refuse('Give the new shot a picture or a line to say.');
       if (project.shots.length >= LIMITS.shots) refuse(`The film already has ${LIMITS.shots} shots, the most.`);
       const at = op.at === undefined ? project.shots.length : position(op.at, project.shots.length + 1);
       const shot: Shot = {

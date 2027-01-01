@@ -132,6 +132,12 @@ export function Editor({ id }: { id: string }) {
     if (selected) film.place(item.id, selected.id);
   };
 
+  /** A new shot has only a name. It is chosen at once, so its words can be written beside it. */
+  const addShot = () => {
+    const shotId = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    if (film.act([{ op: 'add_shot', shot: { id: shotId, name: 'New shot' } }], 'Add a shot')) setSelectedId(shotId);
+  };
+
   const setShot = (fields: Partial<Shot>, label = 'Change shot') => {
     if (!selected) return;
     film.act([{ op: 'set_shot', id: selected.id, fields }], label);
@@ -318,7 +324,7 @@ export function Editor({ id }: { id: string }) {
       onMakePicture={(shotId) => void pictureFor(shotId)}
       onRemove={(shotId) => film.act([{ op: 'remove_shot', id: shotId }], 'Remove a shot')}
       onDuplicate={(shotId) => film.act([{ op: 'duplicate_shot', id: shotId }], 'Duplicate a shot')}
-      onAdd={() => film.act([{ op: 'add_shot', shot: {} } as Op], 'Add a shot')}
+      onAdd={addShot}
       onStopJob={(jobId) => void stopJob(id, jobId)}
     />
   );

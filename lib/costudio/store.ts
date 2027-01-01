@@ -264,7 +264,7 @@ export async function changeProject(id: string, req: { rev: number; requestId: s
     for (const named of voicesNamedIn(list)) {
       if (!(await voiceOnThisMac(named))) return { ok: false, why: 'invalid', error: `The voice "${named}" is not on this Mac. Pick one from the voice list.` } as const;
     }
-    const result = apply(current, list, { spoken: await spokenOf(id, current) });
+    const result = apply(current, list, { spoken: await spokenOf(id, current), emptyShots: req.by === 'person' });
     if (!result.ok) return { ok: false, why: 'invalid', error: result.error } as const;
 
     await writeJson(fileOf(id, 'project.json'), result.project);
