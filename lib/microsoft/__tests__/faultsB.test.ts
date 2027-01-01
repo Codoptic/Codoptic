@@ -88,3 +88,35 @@ describe('a refresh asks for the scopes that were granted', () => {
     expect(scope.split(' ')).not.toContain('openid');
   });
 });
+
+describe('a refused refresh drops the sign-in only when the token has ended', () => {
+  const refusedRefresh = async (description: string, error = 'invalid_grant') => {
+    const net = microsoftStandIn(Date.parse('2027-01-01T00:00:00Z'));
+    net.tokenRefusal = { status: 400, error, description };
+    const secrets = fakeSecrets({ [ACCOUNT.clientId]: STAND_IN_CLIENT_ID, [ACCOUNT.refresh]: 'rt-0' });
+    const deps: MicrosoftDeps = { fetch: net.fetch, secrets, wait: async () => undefined, maxWaitMs: 10_000, timeoutMs: 2_000 };
+    const tool = microsoftTools(true, deps, { mail: true }).find((t) => t.spec.name === 'outlook_read')!;
+    const out = await tool.run({ id: 'm1' }, ctx);
+    return { out, kept: await secrets.get(ACCOUNT.refresh), ended: await secrets.get(ACCOUNT.ended) };
+  };
+
+  it('a consent refusal keeps the sign-in and says an administrator must allow it', async () => {
+    const { out, kept, ended } = await refusedRefresh('AADSTS65001: The user or administrator has not consented to use the application.');
+    expect(kept).toBe('rt-0');
+    expect(ended).toBeNull();
+    expect(out.text).toContain('administrator');
+  });
+
+  it('an invalid grant with no sign of expiry or revocation keeps the sign-in', async () => {
+    const { kept, ended } = await refusedRefresh('Something else went wrong.');
+    expect(kept).toBe('rt-0');
+    expect(ended).toBeNull();
+  });
+
+  it('an expired or revoked token drops the sign-in and says so', async () => {
+    const { out, kept, ended } = await refusedRefresh('AADSTS700082: The refresh token has expired due to inactivity.');
+    expect(kept).toBeNull();
+    expect(ended).not.toBeNull();
+    expect(out.text).toContain('no longer accepts');
+  });
+});

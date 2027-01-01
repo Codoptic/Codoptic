@@ -165,8 +165,8 @@ export async function accessToken(r: Resolved, session: Session, force = false):
     return body.access_token;
   }
   const detail = typeof body.error_description === 'string' ? body.error_description : '';
-  if (body.error === 'invalid_grant' || /AADSTS(700082|50173|70008)/.test(detail)) {
-    // The refresh token has expired or was revoked (Microsoft: typically valid for 90 days). Only then is the sign-in dropped.
+  // Only an expired or revoked refresh token ends the sign-in (Microsoft: typically valid for 90 days). Any other refusal keeps it.
+  if (/AADSTS(700082|50173|70008)/.test(detail) || (body.error === 'invalid_grant' && /expired|revoked/i.test(detail))) {
     session.token = undefined;
     await r.secrets.remove(ACCOUNT.refresh);
     await r.secrets.set(ACCOUNT.ended, String(r.now()));
@@ -178,7 +178,7 @@ export async function accessToken(r: Resolved, session: Session, force = false):
 /** Microsoft’s token errors in words. The codes are Microsoft's; the sentences are Codoptic's. Codes marked in signIn.ts are not verified. */
 export function tokenError(status: number, detail: string): MicrosoftError {
   if (/AADSTS50011/.test(detail)) return new MicrosoftError('redirect', 'Microsoft does not accept Codoptic’s sign-in address. In the Microsoft app, add http://localhost as a “Mobile and desktop applications” redirect address.');
-  if (/AADSTS65001|AADSTS65004|needs admin|admin consent/i.test(detail)) return new MicrosoftError('admin', 'Your work account needs an administrator to allow this. Ask your Microsoft 365 administrator, or turn the app off.');
+  if (/AADSTS65001|AADSTS65004|needs admin|admin consent|administrator|consent/i.test(detail)) return new MicrosoftError('admin', 'Your work account needs an administrator to allow this. Ask your Microsoft 365 administrator, or turn the app off.');
   if (/AADSTS50020|AADSTS50194|tenant/i.test(detail)) return new MicrosoftError('tenant', 'This account is not in the tenant you gave. Check the tenant id, or leave it empty for work and personal accounts.');
   if (/AADSTS50133|clock|lifetime/i.test(detail)) return new MicrosoftError('clock', 'This Mac’s clock is wrong. Set the date and time to automatic, then try again.');
   if (/AADSTS7000215|invalid_client/i.test(detail)) return new MicrosoftError('token', 'Microsoft did not accept the app (client) id. Check it in Codoptic’s settings.');
