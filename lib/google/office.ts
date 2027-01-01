@@ -23,6 +23,8 @@ export const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets';
 export const SLIDES = 'https://slides.googleapis.com/v1/presentations';
 /** Rows a sheet read returns at most. A longer sheet is cut and the answer says so. */
 export const SHEET_ROW_LIMIT = 1000;
+/** Columns a sheet read covers: A to ZZ (702 columns). A wider sheet is cut after ZZ and the answer says so. */
+export const SHEET_COLUMN_LIMIT = 702;
 
 // ---------- Docs: reading order ----------
 
@@ -141,7 +143,7 @@ export async function replaceDocText(r: Resolved, s: Session, id: string, find: 
 
 // ---------- Sheets ----------
 
-export interface SheetRead { title: string; tabs: string[]; sheet: string; rows: string[][]; rowCount: number; missing: boolean; fromRow: number }
+export interface SheetRead { title: string; tabs: string[]; sheet: string; rows: string[][]; rowCount: number; columnCount: number; missing: boolean; fromRow: number }
 
 /**
  * The first tab, or the one named. Reads SHEET_ROW_LIMIT rows from `fromRow` (1 by default) across the columns A to ZZ. `missing` is set
@@ -149,18 +151,20 @@ export interface SheetRead { title: string; tabs: string[]; sheet: string; rows:
  * back, which is the data, not the grid's empty rows.
  */
 export async function readSheet(r: Resolved, s: Session, id: string, sheetName?: string, fromRow = 1): Promise<SheetRead> {
-  const meta = await apiJson(r, s, 'GET', `${SHEETS}/${encodeURIComponent(id)}?fields=properties.title,sheets.properties(title,gridProperties(rowCount))`);
-  const sheets = Array.isArray(meta.sheets) ? (meta.sheets as Array<{ properties?: { title?: string; gridProperties?: { rowCount?: number } } }>).map((x) => x.properties ?? {}) : [];
+  const meta = await apiJson(r, s, 'GET', `${SHEETS}/${encodeURIComponent(id)}?fields=properties.title,sheets.properties(title,gridProperties(rowCount,columnCount))`);
+  const sheets = Array.isArray(meta.sheets) ? (meta.sheets as Array<{ properties?: { title?: string; gridProperties?: { rowCount?: number; columnCount?: number } } }>).map((x) => x.properties ?? {}) : [];
   const names = sheets.map((x) => x.title ?? '');
   const title = String((meta.properties as { title?: string } | undefined)?.title ?? '');
-  if (sheetName && !names.includes(sheetName)) return { title, tabs: names, sheet: sheetName, rows: [], rowCount: 0, missing: true, fromRow };
+  if (sheetName && !names.includes(sheetName)) return { title, tabs: names, sheet: sheetName, rows: [], rowCount: 0, columnCount: 0, missing: true, fromRow };
   const chosen = sheetName && names.includes(sheetName) ? sheetName : names[0] ?? '';
-  const rowCount = sheets.find((x) => x.title === chosen)?.gridProperties?.rowCount ?? 0;
+  const grid = sheets.find((x) => x.title === chosen)?.gridProperties;
+  const rowCount = grid?.rowCount ?? 0;
+  const columnCount = grid?.columnCount ?? 0;
   const start = Math.max(1, Math.floor(fromRow));
   const range = `'${chosen.replace(/'/g, "''")}'!A${start}:ZZ${start + SHEET_ROW_LIMIT - 1}`;
   const values = await apiJson(r, s, 'GET', `${SHEETS}/${encodeURIComponent(id)}/values/${encodeURIComponent(range)}`);
   const rows = Array.isArray(values.values) ? (values.values as unknown[][]).map((row) => row.map((cell) => String(cell ?? ''))) : [];
-  return { title, tabs: names, sheet: chosen, rows, rowCount, missing: false, fromRow: start };
+  return { title, tabs: names, sheet: chosen, rows, rowCount, columnCount, missing: false, fromRow: start };
 }
 
 /** Makes a spreadsheet from rows (the first row is the header), built by the engine and converted by Drive. Numbers stay numbers (A4). */
@@ -178,17 +182,23 @@ export async function writeCells(r: Resolved, s: Session, id: string, range: str
 interface Transform { translateX?: number; translateY?: number }
 interface PageElement {
   transform?: Transform;
-  shape?: { text?: { textElements?: Run[] } };
+  /** Google's own name and description for an element (a picture's alt text is the description). */
+  title?: string;
+  description?: string;
+  image?: unknown;
+  shape?: { text?: { textElements?: Run[] }; placeholder?: { type?: string } };
   table?: { tableRows?: Array<{ tableCells?: Array<{ text?: { textElements?: Run[] } }> }> };
   elementGroup?: { children?: PageElement[] };
 }
-interface Slide { pageElements?: PageElement[] }
+interface Slide { pageElements?: PageElement[]; slideProperties?: { notesPage?: { pageElements?: PageElement[] } } }
 
 function elementText(element: PageElement): string {
   if (element.elementGroup) return orderedElements(element.elementGroup.children ?? []).map(elementText).join('\n');
   if (element.table) {
     return (element.table.tableRows ?? []).map((row) => (row.tableCells ?? []).map((cell) => (cell.text?.textElements ?? []).map((t) => t.textRun?.content ?? '').join('').replace(/\s+/g, ' ').trim()).join(' | ')).join('\n');
   }
+  // A picture is named, with its description when Google has one, so a picture never reads as a gap (Slides reading).
+  if (element.image) return `[picture: ${(element.description || element.title || 'no description').trim()}]`;
   return (element.shape?.text?.textElements ?? []).map((t) => t.textRun?.content ?? '').join('').trim();
 }
 
@@ -200,12 +210,20 @@ export function orderedElements(elements: PageElement[]): PageElement[] {
     .map((x) => x.element);
 }
 
-export async function readSlides(r: Resolved, s: Session, id: string): Promise<{ title: string; slides: string[] }> {
+/** The speaker notes of a slide: the text of its notes page's body placeholder. */
+function notesText(slide: Slide): string {
+  const notes = slide.slideProperties?.notesPage?.pageElements ?? [];
+  return orderedElements(notes.filter((el) => el.shape?.placeholder?.type === 'BODY')).map(elementText).filter((t) => t !== '').join('\n');
+}
+
+/** Each slide's words in reading order, and its speaker notes (empty when there are none). */
+export async function readSlides(r: Resolved, s: Session, id: string): Promise<{ title: string; slides: string[]; notes: string[] }> {
   const deck = await apiJson(r, s, 'GET', `${SLIDES}/${encodeURIComponent(id)}`);
   const slides = Array.isArray(deck.slides) ? (deck.slides as Slide[]) : [];
   return {
     title: String(deck.title ?? ''),
     slides: slides.map((slide) => orderedElements(slide.pageElements ?? []).map(elementText).filter((t) => t !== '').join('\n')),
+    notes: slides.map(notesText),
   };
 }
 

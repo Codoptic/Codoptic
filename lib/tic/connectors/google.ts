@@ -319,7 +319,9 @@ export function googleTools(settingsOn: boolean, deps: GoogleDeps = {}, switches
         // The notice sits in the heading: a character cut at the end would otherwise remove it.
         const cut = sheet.rows.length >= office.SHEET_ROW_LIMIT ? ` · [Cut: showing rows ${sheet.fromRow} to ${last}. To read on, call this again with row ${last + 1}.]` : '';
         const tabs = sheet.tabs.length > 1 ? ` · tabs: ${sheet.tabs.join(', ')}` : '';
-        return { text: `${sheet.title} · ${sheet.sheet}${tabs}${cut}\n\n${table}`, private: true, untrusted: true };
+        // Columns past ZZ are not read; the notice says so in the heading, with the sheet's own column count.
+        const columns = sheet.columnCount > office.SHEET_COLUMN_LIMIT ? ` · [Cut: columns past ZZ are not read; the sheet has ${sheet.columnCount}.]` : '';
+        return { text: `${sheet.title} · ${sheet.sheet}${tabs}${cut}${columns}\n\n${table}`, private: true, untrusted: true };
       },
     }, env),
 
@@ -331,7 +333,8 @@ export function googleTools(settingsOn: boolean, deps: GoogleDeps = {}, switches
       describe: () => ({ kind: 'read' }),
       async run(data, { r, session }) {
         const deck = await office.readSlides(r, session, data.id);
-        const text = deck.slides.map((s, i) => `Slide ${i + 1}: ${s}`).join('\n');
+        // Speaker notes follow each slide's words, so they are read and not left out (Slides reading).
+        const text = deck.slides.map((s, i) => `Slide ${i + 1}: ${s}${deck.notes[i] ? `\nSpeaker notes: ${deck.notes[i]}` : ''}`).join('\n');
         return { text: `${deck.title}\n\n${text}`, private: true, untrusted: true };
       },
     }, env),
