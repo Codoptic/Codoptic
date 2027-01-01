@@ -6,6 +6,7 @@ import { draftFromRun } from '@/lib/code-space/eval/saveRun';
 import { runtimeAttempt } from '@/lib/code-space/eval/runAttempt';
 import { unsavedChanges } from '@/lib/code-space/eval/unsaved';
 import { sweepLeftCopiesOnce } from '@/lib/code-space/eval/copyLedger';
+import { modelJudge } from '@/lib/code-space/eval/judge';
 import { AgentRuntimeRequestSchema } from '@/lib/code-space/runtime/run/schemas';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { guardPath } from '@/lib/security/pathGuard';
@@ -82,9 +83,6 @@ export async function POST(req: Request) {
 
   const { cases } = await listCases(root, body.item);
   if (!cases.length) return Response.json({ error: 'Save at least one example first.' }, { status: 409 });
-  if (cases.some((item) => item.checks.length === 0)) {
-    return Response.json({ error: 'Examples without a code check need a judge model, which is not connected yet. Add a code check to each example.' }, { status: 409 });
-  }
   if (running.has(body.compareId)) return bad('That comparison is already running.', 409);
   const [kind, name] = body.item.split(':') as ['agent' | 'skill', string];
   if (kind === 'agent' && body.copy === 'empty') return bad('An agent runs in its project, so it cannot use an empty folder.');
@@ -103,7 +101,8 @@ export async function POST(req: Request) {
       withUnsaved: body.withUnsaved,
       signal: controller.signal,
       attempt: runtimeAttempt(body.model, { kind, name }),
-      judge: async () => null,
+      // C12: an example with no code check is judged by the session's own model, blind (see judge.ts).
+      judge: modelJudge(body.model),
     });
     return Response.json(outcome);
   } finally {

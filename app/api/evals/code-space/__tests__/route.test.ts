@@ -1,0 +1,37 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+// C12: a compare of examples without a code check is judged by the session's model, not refused with "not connected yet".
+const compare = vi.fn(async () => ({ verdict: { headline: 'ok', examples: [], notProven: '' }, runsFinished: 0, runsPlanned: 0, stopped: false, runs: 1 }));
+vi.mock('@/lib/code-space/eval/compareItem', () => ({ compareCodeSpaceItem: compare }));
+vi.mock('@/lib/code-space/eval/caseStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/code-space/eval/caseStore')>()),
+  listCases: vi.fn(async () => ({ cases: [{ id: 'c1', input: 'Say hi', expected: 'hi', checks: [] }] })),
+}));
+
+vi.mock('@/lib/security/pathGuard', () => ({ guardPath: (value: string) => ({ ok: true, resolved: value }) }));
+
+let root: string;
+beforeAll(() => {
+  root = mkdtempSync(path.join(os.tmpdir(), 'eval-route-'));
+  process.env.CODOPTIC_STATE_DIR = root;
+});
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+describe('C12: the compare route judges examples without a code check', () => {
+  it('starts the comparison with a model judge, not a refusal', async () => {
+    const { POST } = await import('../route');
+    const body = {
+      do: 'compare', compareId: 'abcd1234', projectRoot: root, item: 'skill:hello', copy: 'empty',
+      baseline: { label: 'Now', text: 'Say hi.' }, candidate: { label: 'Changed', text: 'Say hello.' }, runs: 1,
+      model: { providerId: 'freerouter', model: 'free-model' },
+    };
+    const response = await POST(new Request('http://127.0.0.1/api/evals/code-space', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }));
+    if (response.status !== 200) throw new Error(`status ${response.status}: ${await response.text()}`);
+    expect(compare).toHaveBeenCalledTimes(1);
+    const options = compare.mock.calls[0]![0] as { judge: unknown };
+    expect(typeof options.judge).toBe('function');
+  });
+});
