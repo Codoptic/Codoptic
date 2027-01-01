@@ -158,10 +158,10 @@ export async function serveShare(req: http.IncomingMessage, res: http.ServerResp
       idle = setTimeout(cut, IDLE_CUT_MS);
     };
     arm();
-    file.on('data', (chunk: Buffer) => {
+    file.on('data', (chunk: Buffer | string) => {
       arm();
       // The pipe reads from disk only as fast as the visitor takes the copy, so what is read is what was sent.
-      budget.charge(address, chunk.length);
+      budget.charge(address, typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.length);
       if (budget.left(address) <= 0) cut();
     });
     res.on('drain', arm);
