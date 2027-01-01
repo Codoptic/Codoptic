@@ -329,6 +329,8 @@ export interface RawEvent {
 
 export class ExecState {
   text = '';
+  /** The text of each message the agent wrote, in order: a new message starts at each text_delta marked newMessage. */
+  messages: string[] = [];
   runId = '';
   stop: '' | 'run.completed' | 'run.failed' | 'run.cancelled' = '';
   errorMessage = '';
@@ -355,6 +357,8 @@ export class ExecState {
       case 'text_delta': {
         const delta = typeof event.delta === 'string' ? event.delta : '';
         this.text += delta;
+        if (event.newMessage === true || this.messages.length === 0) this.messages.push(delta);
+        else this.messages[this.messages.length - 1] += delta;
         return delta ? { type: 'text', delta } : null;
       }
       case 'tool_start': {
@@ -488,6 +492,17 @@ export function normaliseQuestions(raw: unknown): AskedQuestion[] {
 }
 
 const PICK_AN_ANSWER = /Pick an answer below \(or type your own\) and I will carry on from here\.?/g;
+
+/**
+ * The text a person reads for a run that succeeded. The agent's final answer is often streamed again after the text it
+ * already wrote, so a message the same as the one before it is printed once, and messages that differ are separated
+ * by a blank line. JSON output keeps the joined text as it always was.
+ */
+export function textAnswer(messages: readonly string[], fallback: string): string {
+  const parts = messages.map((message) => message.replace(PICK_AN_ANSWER, '').trim()).filter(Boolean);
+  const kept = parts.filter((part, index) => index === 0 || part !== parts[index - 1]);
+  return kept.length ? kept.join('\n\n') : fallback;
+}
 
 function formatQuestions(questions: AskedQuestion[], sessionId: string): string {
   const body = questions
@@ -677,7 +692,7 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
     if (options.outputFormat === 'text') {
       // A question is the result, so it goes to standard output where a script reads it; the exit code says it is not done.
       if (summary.is_error && summary.subtype !== 'needs_answer') deps.stderr(`codoptic: ${summary.result}\n`);
-      else deps.stdout(`${summary.result}\n`);
+      else deps.stdout(`${summary.subtype === 'success' ? textAnswer(state.messages, summary.result) : summary.result}\n`);
     } else if (options.outputFormat === 'json') deps.stdout(`${JSON.stringify(summary)}\n`);
     else emitLine(summary);
     if (options.outputFormat !== 'text' && summary.is_error) deps.stderr(`codoptic: ${summary.result.split('\n')[0]}\n`);
