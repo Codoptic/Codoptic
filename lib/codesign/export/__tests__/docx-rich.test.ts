@@ -115,11 +115,13 @@ describe('the design sets the Word look where Word has the fonts and colours', (
     expect(notes[0]).toContain('nearest look');
   });
 
-  it('names a font Word does not have, and uses the theme face instead', () => {
+  // V10 point 5: the design's own font name is written, and the note says a reader without it sees a substitute.
+  it('names a font Word does not have, keeps its name, and notes the substitute', () => {
     const design = sample([el('t', 'p', [{ text: 'Words' }])], { 'font-family': 'Inter, sans-serif', color: '#111111' });
     const plan = wordPlan(design, [design.boards[0]!.id], {});
     expect(plan.look.substituted.join(' ')).toContain('Inter');
-    expect(plan.doc.customTheme?.fonts.body).not.toBe('Inter');
+    expect(plan.look.substituted.join(' ')).toContain('substitute');
+    expect(plan.doc.customTheme?.fonts.body).toBe('Inter');
   });
 
   it('follows a font token through the design to its face, and names nothing when the face is an Office font', () => {
