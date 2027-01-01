@@ -10,7 +10,7 @@ import { type TerminalCommand } from '../terminalPolicy';
 import { type AgentEventType } from '../events';
 import { type LoadedInstruction } from '../instructionLoader';
 import { type ContextSufficiencyReport } from '../workflowPolicy';
-import { type MemoryContext } from '../memoryManager';
+import { formatMemoryContext, type MemoryContext } from '../memoryManager';
 import { ToolExecutor, type CodeAgentContext, type LedgerEntry } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
@@ -248,6 +248,8 @@ export async function finishPlan(
       // The session's earlier conversation comes first, as in code mode: a follow-up sees what was asked and answered before it.
       loop.importThread(conversation.prior.messages);
       loop.replaceSystemPrompt(buildPlanSystemPrompt(request.projectName, instructionPaths(loadedInstructions), diskSkills));
+      // The current memory replaces the copy the conversation kept, as in code mode; the new message comes after it.
+      loop.setMemoryBlock(formatMemoryContext(memoryContext));
       loop.appendUserMessage(prompt + skillHint(prompt, diskSkills));
       loop.attachUserImages(request.images ?? []);
       await loop.run(ctx, loopOptions);

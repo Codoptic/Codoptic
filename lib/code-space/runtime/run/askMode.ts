@@ -9,7 +9,7 @@ import { type AgentEventType } from '../events';
 import { transitionRunState, type CodeSpaceRunState } from '../runState';
 import { type LoadedInstruction } from '../instructionLoader';
 import { type ContextSufficiencyReport } from '../workflowPolicy';
-import { type MemoryContext } from '../memoryManager';
+import { formatMemoryContext, type MemoryContext } from '../memoryManager';
 import {
   ToolExecutor,
   ASK_MODE_TOOL_SPECS,
@@ -117,6 +117,8 @@ export async function finishAsk(
   if (conversation.prior) {
     loop.importThread(conversation.prior.messages);
     loop.replaceSystemPrompt(systemPrompt);
+    // The current memory replaces the copy the conversation kept, as in code mode; the new message comes after it.
+    loop.setMemoryBlock(formatMemoryContext(memoryContext));
     loop.appendUserMessage(prompt + skillHint(prompt, diskSkills));
   } else {
     loop.seed(systemPrompt, await buildReadOnlySeedMessage(root, prompt, context, request.model, memoryContext) + skillHint(prompt, diskSkills));

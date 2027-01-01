@@ -92,7 +92,8 @@ Options:
   --on-approval <fail|wait>  fail (default) declines each approval at once and exits 3 if any was declined;
                            wait leaves it parked for you to answer in the browser
   --model <id>             Model id (default: from the environment)
-  --provider <id>          freerouter, nvidia, foundry or local (default: freerouter)
+  --provider <id>          freerouter, nvidia, foundry or local (default: the running server's default provider,
+                           or freerouter when the server does not say; CODOPTIC_PROVIDER in this shell overrides that)
                            local takes the server from LOCAL_LLM_BASE_URL (default: Ollama) and needs --model
   --session <id>           Continue a conversation by reusing its session id (--resume <id> is the same)
   --continue, -c           Continue this folder's most recent conversation
@@ -579,6 +580,15 @@ export interface ExecDeps {
   grantTrust?: (tool: string, input: Record<string, unknown>) => Promise<void>;
   /** Called once when the command finishes, with the run the server made, so the caller can remember it for `codoptic rewind`. */
   onRun?: (info: { runId: string; snapshotId: string }) => void;
+  /**
+   * Called once the server has accepted the run, with the session id. The caller remembers the session here, so a run whose
+   * connection broke after it started (the server holds the conversation) can still be continued with --continue.
+   */
+  onStart?: (info: { sessionId: string }) => Promise<void> | void;
+  /** After this much silence from the server, one line on standard error says the model is busy (it may be waiting out a rate limit). */
+  busyNoticeMs?: number;
+  /** The gap between later busy lines while the silence lasts, at least this long apart. */
+  busyRepeatMs?: number;
 }
 
 /** Reads server-sent events. Each event carries its stream id as `sseId`, so a dropped stream can be resumed from it. */
@@ -674,8 +684,24 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
       // Not knowing is not worse than before this line existed.
     }
   };
+  // Silence from the server is said, not left to look like a hang: a rate-limited model is retried by the server without
+  // sending anything. One line after a short wait, then at most one a minute. Standard error only, so --json stays clean.
+  const busyFirst = deps.busyNoticeMs ?? 10_000;
+  const busyRepeat = deps.busyRepeatMs ?? 60_000;
+  let busyTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastBusyNoticeAt = -Infinity;
+  const armBusyNotice = () => {
+    clearTimeout(busyTimer);
+    const wait = Math.max(busyFirst, lastBusyNoticeAt + busyRepeat - Date.now());
+    busyTimer = setTimeout(() => {
+      lastBusyNoticeAt = Date.now();
+      deps.stderr('codoptic: The model is busy; trying again…\n');
+      armBusyNotice();
+    }, wait);
+  };
   const finish = (outcome: 'done' | 'timeout' | 'connection', detail = ''): number => {
     clearTimeout(timer);
+    clearTimeout(busyTimer);
     const summary = summarise(state, options, outcome, startedAt, deps.now(), detail);
     if (state.runId) deps.onRun?.({ runId: state.runId, snapshotId: state.snapshotId });
     if (summary.skipped_untrusted.length && options.outputFormat === 'text') {
@@ -699,6 +725,14 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
     return summary.exit_code;
   };
 
+  // The session is noted once, when the server accepts the first run of it (a refused or unreachable server has no conversation).
+  let startNoted = false;
+  const noteStart = async () => {
+    if (startNoted || !deps.onStart) return;
+    startNoted = true;
+    await Promise.resolve(deps.onStart({ sessionId: options.sessionId })).catch(() => undefined);
+  };
+
   const stream = async (route: string, body: unknown): Promise<'done' | 'approval' | 'failed-request'> => {
     const response = await post(route, body);
     if (!response.ok || !response.body) {
@@ -706,7 +740,9 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
       state.errorMessage = response.status === 401 || response.status === 403 ? 'The server refused the request. Check CODOPTIC_API_TOKEN or the token file.' : `The server returned ${response.status}${detail ? `: ${detail.slice(0, 300)}` : ''}`;
       return 'failed-request';
     }
+    await noteStart();
     for await (const event of readSse(response.body)) {
+      armBusyNotice();
       const line = state.consume(event);
       if (line) {
         emitLine(line);
@@ -764,6 +800,7 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
   });
 
   try {
+    armBusyNotice();
     emitLine({ type: 'system', subtype: 'init', cwd: options.cwd, mode: options.mode, session_id: options.sessionId, model, autonomy: options.autonomy ?? 'default', server: options.noServer ? 'in-process' : options.baseUrl });
     const first = await stream('/api/code-space/agent', agentRequest(options.prompt));
     if (first === 'failed-request') return finish('connection');
