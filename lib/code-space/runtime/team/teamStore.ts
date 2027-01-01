@@ -21,6 +21,8 @@ export interface TeamMember {
 }
 
 export interface TeamRecord {
+  /** The run that made the team. A later run of the same conversation starts a new team. Absent on a record written before this. */
+  runId?: string;
   /** The plan's title; the card and the merge name the team by it. */
   title: string;
   mode: TeamMode;
@@ -57,16 +59,20 @@ export const teamStoreOn = (): boolean => !(process.env.VITEST && !process.env.C
  * The lead's decision on a plan: a team, or one agent, with its reason and the plan's title. The decision is the model's own
  * judgement, sent as fields; nothing in the person's words is read for it.
  */
-export function recordTeamDecision(root: string, key: string, decision: { team: boolean; reason: string; title: string }): void {
+export function recordTeamDecision(root: string, key: string, decision: { team: boolean; reason: string; title: string; runId?: string }): void {
   if (!teamStoreOn()) return;
   tryUpdate(root, key, (data) => {
     const now = Date.now();
+    // Another run of this conversation is another team: it starts with no members and its own start time. The same run keeps its
+    // members. A record without a run id (written before runs were named) is kept as it is.
+    const sameTeam = !data.team || data.team.runId === undefined || decision.runId === undefined || data.team.runId === decision.runId;
     data.team = {
+      ...(decision.runId !== undefined ? { runId: decision.runId } : {}),
       title: decision.title,
       mode: decision.team ? 'team' : 'one_agent',
       reason: decision.reason,
-      members: data.team?.members ?? [],
-      startedAt: data.team?.startedAt ?? now,
+      members: sameTeam ? data.team?.members ?? [] : [],
+      startedAt: sameTeam ? data.team?.startedAt ?? now : now,
       updatedAt: now,
     };
   });
@@ -82,10 +88,12 @@ function tryUpdate(root: string, key: string, change: (data: TeamFile) => void):
 }
 
 /** Adds a helper to the team of a conversation, when the lead decided on a team. Nothing is added to a plan that is one agent. */
-export function recordTeamMember(root: string, key: string, member: TeamMember): void {
+export function recordTeamMember(root: string, key: string, member: TeamMember, runId?: string): void {
   if (!teamStoreOn()) return;
   tryUpdate(root, key, (data) => {
-    if (!data.team || data.team.mode !== 'team' || data.team.members.some((existing) => existing.helperId === member.helperId)) return;
+    // A helper of an older run is not a member of the team a later run started.
+    if (!data.team || data.team.mode !== 'team' || (runId !== undefined && data.team.runId !== undefined && data.team.runId !== runId)) return;
+    if (data.team.members.some((existing) => existing.helperId === member.helperId)) return;
     data.team.members.push(member);
     data.team.updatedAt = Date.now();
   });

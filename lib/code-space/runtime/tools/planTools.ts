@@ -331,7 +331,7 @@ export async function todoWrite(
   const notes = result?.notes ?? [];
   // The lead's team decision on this plan, when it gave one (team: true or false, with a short reason).
   const decision = teamDecisionOf(call.input);
-  if (decision && ctx.root) recordTeamDecision(ctx.root, helperHome(ctx.runId, ctx.sessionId), decision);
+  if (decision && ctx.root) recordTeamDecision(ctx.root, helperHome(ctx.runId, ctx.sessionId), { ...decision, runId: ctx.runId });
   const teamLine = decision ? [`Team: ${decision.team ? 'yes' : 'no, one agent'}. ${decision.reason}`] : [];
   return { content: [ctx.todoBoard?.format() || 'todo_write requires a live todo board.', ...notes.map((note) => `Note: ${note}`), ...teamLine].join('\n') };
 }
