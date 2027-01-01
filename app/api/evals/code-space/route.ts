@@ -4,6 +4,8 @@ import { compareCodeSpaceItem } from '@/lib/code-space/eval/compareItem';
 import { caseDir, listCases, saveCase } from '@/lib/code-space/eval/caseStore';
 import { draftFromRun } from '@/lib/code-space/eval/saveRun';
 import { runtimeAttempt } from '@/lib/code-space/eval/runAttempt';
+import { unsavedChanges } from '@/lib/code-space/eval/unsaved';
+import { sweepLeftCopiesOnce } from '@/lib/code-space/eval/copyLedger';
 import { AgentRuntimeRequestSchema } from '@/lib/code-space/runtime/run/schemas';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { guardPath } from '@/lib/security/pathGuard';
@@ -35,8 +37,11 @@ const Body = z.discriminatedUnion('do', [
     baseline: Version,
     candidate: Version,
     runs: z.number().int().min(1).max(10).default(5),
+    /** B8: include the person's tracked unsaved changes in each copy. */
+    withUnsaved: z.boolean().default(false),
     model: Model,
   }).strict(),
+  z.object({ do: z.literal('unsaved'), projectRoot: Project }).strict(),
   z.object({ do: z.literal('stop'), compareId: Id }).strict(),
 ]);
 
@@ -63,6 +68,7 @@ export async function POST(req: Request) {
   const guarded = guardPath(body.projectRoot);
   if (!guarded.ok) return bad(guarded.reason ?? 'Invalid project path');
   const root = guarded.resolved;
+  if (body.do === 'unsaved') return Response.json(unsavedChanges(root));
   if (!caseDir(root, body.item)) return bad('That item has no valid name.');
 
   if (body.do === 'list') return Response.json(await listCases(root, body.item));
@@ -82,6 +88,8 @@ export async function POST(req: Request) {
   if (running.has(body.compareId)) return bad('That comparison is already running.', 409);
   const [kind, name] = body.item.split(':') as ['agent' | 'skill', string];
   if (kind === 'agent' && body.copy === 'empty') return bad('An agent runs in its project, so it cannot use an empty folder.');
+  // B11: copies a crashed earlier process left are removed once, before this process makes any.
+  await sweepLeftCopiesOnce();
   const controller = new AbortController();
   running.set(body.compareId, controller);
   try {
@@ -92,6 +100,7 @@ export async function POST(req: Request) {
       baseline: body.baseline,
       candidate: body.candidate,
       runs: body.runs,
+      withUnsaved: body.withUnsaved,
       signal: controller.signal,
       attempt: runtimeAttempt(body.model, { kind, name }),
       judge: async () => null,

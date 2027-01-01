@@ -38,6 +38,8 @@ export interface CodeSpaceCompareOptions {
   baseline: { label: string; text: string };
   candidate: { label: string; text: string };
   runs?: number;
+  /** B8: apply the person's tracked unsaved changes to each copy. Off by default: the copy is the last commit. */
+  withUnsaved?: boolean;
   attempt: Attempt;
   /** True when the answer meets the expected result, false when it does not, null when unclear. */
   judge: (expected: string, answer: string, signal: AbortSignal) => Promise<boolean | null>;
@@ -85,7 +87,7 @@ export async function compareCodeSpaceItem(options: CodeSpaceCompareOptions): Pr
           const answer = attempted.answer;
           const checks = item.checks.length ? runChecks(item.checks, { answer, toolsUsed: attempted.toolsUsed ?? [], dir }) : null;
           return { answer, checks };
-        });
+        }, { withUnsaved: options.withUnsaved });
       } catch (error) {
         if (isOutage(error)) return { outcome: 'outage', judged: false, note: 'The model did not answer.' };
         return { outcome: 'error', judged: false, note: error instanceof Error ? error.message.slice(0, 200) : 'The run failed.' };

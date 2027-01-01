@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui';
 import type { Verdict } from '@/lib/evals/verdict';
 
@@ -10,6 +10,11 @@ interface CompareResult {
   runsPlanned: number;
   stopped: boolean;
   stoppedEarly?: string;
+}
+
+interface Unsaved {
+  tracked: string[];
+  untracked: string[];
 }
 
 const STATUS: Record<string, string> = { better: 'Better', worse: 'Worse', same: 'Same', 'not enough runs': 'Not enough runs' };
@@ -37,6 +42,20 @@ export function CodeSpaceCompare({
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<CompareResult | null>(null);
   const [message, setMessage] = useState('');
+  // B8: the copies are the last commit. Unsaved work is named here, and the person may include its tracked part.
+  const [unsaved, setUnsaved] = useState<Unsaved | null>(null);
+  const [withUnsaved, setWithUnsaved] = useState(false);
+
+  useEffect(() => {
+    let current = true;
+    void fetch('/api/evals/code-space', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ do: 'unsaved', projectRoot }) })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body: Unsaved | null) => { if (current && body) setUnsaved(body); })
+      .catch(() => undefined);
+    return () => { current = false; };
+  }, [projectRoot]);
+
+  const unsavedCount = (unsaved?.tracked.length ?? 0) + (unsaved?.untracked.length ?? 0);
 
   const compare = async () => {
     const id = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
@@ -47,7 +66,7 @@ export function CodeSpaceCompare({
     const response = await fetch('/api/evals/code-space', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ do: 'compare', compareId: id, projectRoot, item, copy, baseline: { label: baseline.label, text: baseline.text }, candidate: { label: 'Changed', text: candidate }, runs, model }),
+      body: JSON.stringify({ do: 'compare', compareId: id, projectRoot, item, copy, baseline: { label: baseline.label, text: baseline.text }, candidate: { label: 'Changed', text: candidate }, runs, model, withUnsaved: withUnsaved && (unsaved?.tracked.length ?? 0) > 0 }),
     }).catch(() => null);
     const body = (await response?.json().catch(() => null)) as (CompareResult & { error?: string }) | null;
     if (response?.ok && body) setResult(body);
@@ -73,6 +92,18 @@ export function CodeSpaceCompare({
           {Array.from({ length: 10 }, (_, index) => index + 1).map((count) => <option key={count} value={count}>{count}</option>)}
         </select>
       </label>
+      {unsavedCount > 0 && (
+        <div className="space-y-1 rounded-xl border border-ink-600 p-2 text-[14px] text-ink-200">
+          <p>{unsavedCount === 1 ? '1 changed file' : `${unsavedCount} changed files`} not saved yet. The runs use the last saved commit, so they do not have {unsavedCount === 1 ? 'it' : 'them'}.</p>
+          {(unsaved?.tracked.length ?? 0) > 0 && (
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={withUnsaved} onChange={(event) => setWithUnsaved(event.target.checked)} />
+              Include the {unsaved?.tracked.length} changed {unsaved?.tracked.length === 1 ? 'file' : 'files'} I have not saved
+            </label>
+          )}
+          {(unsaved?.untracked.length ?? 0) > 0 && <p>New files not yet added to git are never included.</p>}
+        </div>
+      )}
       <div className="flex gap-2">
         <Button filled className="min-h-11" disabled={busy} title="Runs each example on both versions in throwaway copies." onClick={() => void compare()}>Compare</Button>
         {busy && <Button className="min-h-11" title="Keeps the runs that have finished and stops the rest." onClick={stop}>Stop</Button>}
