@@ -59,7 +59,8 @@ export interface AppViewRef {
   tool: string;
   uri: string;
   text?: string;
-  keep?: { key?: string; htmlHash?: string; resultId?: string };
+  /** The run that kept the page and answer (lib/mcpApps/owners.ts). They go when this chat's record goes. */
+  keep?: { key?: string; htmlHash?: string; resultId?: string; run?: string };
 }
 
 export interface Entry {
@@ -175,6 +176,8 @@ export interface Queued {
   skill?: SkillRef;
   /** What Tic had read aloud before the person spoke over it, copied when it was sent. */
   interrupted?: string;
+  /** The framed line an app card left for the model, copied when it was sent. Hidden from the chat. */
+  card?: string;
 }
 
 /** Most messages that may wait at once. */

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { cardLineOf, dropCardLine, resetCardLinesForTests, setCardLine, takeCardBlock } from '../cardContext';
+import { cardLineOf, dropCardLine, putBackCardLine, resetCardLinesForTests, setCardLine, subscribeCardTaken, takeCardBlock } from '../cardContext';
 
 describe('what an app view leaves for the model goes with the next message (cardContext.ts)', () => {
   beforeEach(() => resetCardLinesForTests());
@@ -48,5 +48,26 @@ describe('what an app view leaves for the model goes with the next message (card
     setCardLine('c2', 'a · x', 'for two');
     expect(takeCardBlock('c1')).toContain('for one');
     expect(takeCardBlock('c2')).toContain('for two');
+  });
+
+  it('puts a line back when its message did not go, and tells its card so the person can still leave it out', () => {
+    const seen: Array<string | undefined> = [];
+    const off = subscribeCardTaken((_conversation, _card, back) => seen.push(back));
+    setCardLine('c1', 'a · x', 'first line');
+    const line = cardLineOf('c1')!;
+    takeCardBlock('c1');
+    putBackCardLine('c1', line);
+    off();
+    expect(seen).toEqual([undefined, 'first line']);
+    expect(cardLineOf('c1')).toEqual({ card: 'a · x', text: 'first line' });
+  });
+
+  it('keeps a newer line that came while the message was going', () => {
+    setCardLine('c1', 'a · x', 'old');
+    const line = cardLineOf('c1')!;
+    takeCardBlock('c1');
+    setCardLine('c1', 'b · y', 'new');
+    putBackCardLine('c1', line);
+    expect(cardLineOf('c1')).toEqual({ card: 'b · y', text: 'new' });
   });
 });

@@ -29,15 +29,17 @@ import { plainWords } from './plainWords';
 import { pauseRule, pauseWatch, putBackTidyUp, resumeRule, resumeWatch, stopRule } from './watchingActions';
 
 const id = z.string().regex(/^[a-z0-9_-]{1,64}$/i);
+// What an app card left for the model (its framed text, made on the screen). It goes to the model as hidden text from outside, never as the person's words.
+const CardLineSchema = z.string().max(24_000);
 const colour = z.enum(['blue', 'violet', 'teal', 'amber', 'rose', 'green']);
 
 export const TicActionSchema = z.discriminatedUnion('do', [
   // Words may be empty when files come with them: the message is then only the files.
   // A saved how-to may be chosen for the message; with it, the words may be empty.
   // clientId: the screen's own id for the message, shown until the server's data holds it.
-  z.object({ do: z.literal('say'), tic: id, text: z.string().trim().max(20_000), attachments: z.array(AttachmentRefSchema).max(TIC_FILES_MAX).optional(), skill: id.optional(), heard: z.string().trim().max(20_000).optional(), clientId: id.optional() }).strict(),
+  z.object({ do: z.literal('say'), tic: id, text: z.string().trim().max(20_000), attachments: z.array(AttachmentRefSchema).max(TIC_FILES_MAX).optional(), skill: id.optional(), heard: z.string().trim().max(20_000).optional(), clientId: id.optional(), card: CardLineSchema.optional() }).strict(),
   // Change direction: stops the run and makes these words the next to run, ahead of anything queued.
-  z.object({ do: z.literal('redirect'), tic: id, text: z.string().trim().max(20_000), attachments: z.array(AttachmentRefSchema).max(TIC_FILES_MAX).optional(), skill: id.optional(), clientId: id.optional() }).strict(),
+  z.object({ do: z.literal('redirect'), tic: id, text: z.string().trim().max(20_000), attachments: z.array(AttachmentRefSchema).max(TIC_FILES_MAX).optional(), skill: id.optional(), clientId: id.optional(), card: CardLineSchema.optional() }).strict(),
   z.object({ do: z.literal('stop'), tic: id }).strict(),
   z.object({ do: z.literal('unqueue'), tic: id, id }).strict(),
   // A private chat: nothing learned or remembered from it, and it is left out of history and search.
@@ -131,7 +133,7 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
         // Asked by the person to be watched: Tic offers the Start card and starts nothing itself.
         if (action.do === 'say' && asksToWatch(action.text)) { await offerRecording(action.tic, action.text, via); return { ok: true, queued: false }; }
         const composed = await composeMessage(action.tic, action.text, action.attachments ?? [], { via });
-        const sent = action.do === 'redirect' ? await redirect(action.tic, composed.text, via, action.skill, action.clientId) : await say(action.tic, composed.text, via, action.skill, action.heard, action.clientId);
+        const sent = action.do === 'redirect' ? await redirect(action.tic, composed.text, via, action.skill, action.clientId, action.card) : await say(action.tic, composed.text, via, action.skill, action.heard, action.clientId, action.card);
         // The uploads are removed only once the message has gone in, so a refused send can be tried again.
         await discardStaged(action.tic, composed.used);
         return { ok: true, queued: sent.queued };

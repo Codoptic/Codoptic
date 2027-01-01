@@ -104,6 +104,8 @@ export interface Incoming {
   interrupted?: string;
   /** The screen's id for this message, kept on the saved message. */
   clientId?: string;
+  /** The framed line an app card left for the model. Hidden from the chat; it makes the turn untrusted, as outside text does. */
+  card?: string;
 }
 
 /** The note that says how much of Tic's last reply the person heard before they spoke over it. */
@@ -544,6 +546,8 @@ export function runTic(ticId: string, incoming: Incoming, deps: TicDeps, signal?
     if (incoming.interrupted) {
       await appendEntry(ticId, { role: 'note', text: interruptedNote(incoming.interrupted), shown: '' });
     }
+    // The card's line comes before the person's words, hidden from the chat, and marks the turn untrusted.
+    if (incoming.card) await appendEntry(ticId, { role: 'note', text: incoming.card, shown: '', untrusted: true });
     await appendEntry(ticId, {
       role: incoming.untrusted ? 'note' : 'you', text: incoming.text, via: incoming.via,
       ...(incoming.clientId ? { clientId: incoming.clientId } : {}),
