@@ -153,3 +153,57 @@ it('takes in the agent\u2019s change without calling it another window: its chat
   expect(seen.current!.notice).toBeNull();
   root.unmount();
 });
+
+/** A film server with a history, a delay, and its own undo stack: each undo takes back one change, in the order made. */
+function slowServer(delayMs: number) {
+  let current = project(1, 'Rain');
+  const past: Project[] = [];
+  const calls = { changes: 0, undos: 0 };
+  const wait = () => new Promise((r) => setTimeout(r, delayMs));
+  api.change.mockImplementation(async (_id: string, req: { rev: number; ops: Array<{ fields: { title: string } }> }) => {
+    await wait();
+    calls.changes += 1;
+    if (req.rev !== current.rev) return { ok: false, why: 'stale', detail: 'x', project: current };
+    past.push(current);
+    current = { ...current, title: req.ops[0]!.fields.title, rev: current.rev + 1 };
+    return { ok: true, rev: current.rev, project: current };
+  });
+  api.undo.mockImplementation(async () => {
+    await wait();
+    calls.undos += 1;
+    const before = past.pop();
+    if (!before) return { ok: false, detail: 'Nothing to take back.' };
+    current = { ...before, rev: current.rev + 1 };
+    return { ok: true, project: current };
+  });
+  api.history.mockImplementation(async () => ({ canUndo: past.length > 0, canRedo: false }));
+  return { calls, title: () => current.title, past: () => past.length };
+}
+
+it('Undo is on as soon as an edit is made, and each press takes back exactly one change, even while saving', async () => {
+  const server = slowServer(2);
+  api.readFilm.mockResolvedValue({ project: project(1, 'Rain'), jobs: [] });
+  const root = createRoot(box);
+  await act(async () => root.render(<Probe onView={capture} />));
+  await flush();
+  expect(seen.current!.canUndo).toBe(false);
+  await act(async () => seen.current!.act([{ op: 'set', fields: { title: 'T1' } }], 'Rename'));
+  // The first edit is still being saved: Undo must already be available, or the first press does nothing.
+  expect(seen.current!.canUndo).toBe(true);
+  await act(async () => seen.current!.undo());
+  for (let k = 2; k <= 50; k += 1) {
+    await act(async () => seen.current!.act([{ op: 'set', fields: { title: `T${k}` } }], 'Rename'));
+    await act(async () => seen.current!.undo());
+  }
+  // Waits, in real time, until the server has taken all 100 presses (each takes 2 ms), or gives up after 10 s.
+  for (let i = 0; i < 1000 && server.calls.changes + server.calls.undos < 100; i += 1) {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+  }
+  expect(server.calls).toEqual({ changes: 50, undos: 50 });
+  expect(server.past()).toBe(0);
+  expect(server.title()).toBe('Rain');
+  expect(seen.current!.project?.title).toBe('Rain');
+  root.unmount();
+});

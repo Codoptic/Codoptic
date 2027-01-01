@@ -61,6 +61,21 @@ export function useFilm(id: string): FilmView {
     show(next);
   }, [show]);
 
+  /**
+   * Takes in the server's film after an undo or redo, and shows the changes still waiting behind it (the front of the queue is the
+   * undo or redo itself). They are sent next, on the revision the server has now.
+   */
+  const adoptKeepingQueue = useCallback((next: Project) => {
+    serverRev.current = next.rev;
+    let shown = next;
+    for (const waiting of queue.current.slice(1)) {
+      if (waiting.kind !== 'change') continue;
+      const applied = applyOps(shown, waiting.ops, newId);
+      if (applied.ok) shown = applied.project;
+    }
+    show(shown);
+  }, [show]);
+
   const refreshHistory = useCallback(() => {
     void history(id).then((h) => {
       setCanUndo(h.canUndo);
@@ -89,7 +104,8 @@ export function useFilm(id: string): FilmView {
           if (latest.current) latest.current = { ...latest.current, rev: r.rev };
           return 'ok';
         }
-        queue.current = [];
+        // Cleared in place: the run that sends the queue holds this same list, and must see it empty.
+        queue.current.length = 0;
         if (r.project) adopt(r.project);
         if (r.why === 'missing') setSync('missing');
         setNotice(r.why === 'stale' ? STALE : r.detail);
@@ -101,14 +117,15 @@ export function useFilm(id: string): FilmView {
         setNotice(r.detail);
         return 'ok';
       }
-      queue.current = [];
-      adopt(r.project);
+      // The changes made after this undo or redo are still waiting in the queue: they are kept, and shown again on the
+      // film the server has now, so a press made while saving is never lost.
+      adoptKeepingQueue(r.project);
       refreshHistory();
       return 'ok';
     } catch {
       return 'offline';
     }
-  }, [id, adopt, refreshHistory]);
+  }, [id, adopt, adoptKeepingQueue, refreshHistory]);
 
   const drain = useCallback(async () => {
     if (draining.current) return;
@@ -176,6 +193,9 @@ export function useFilm(id: string): FilmView {
       return false;
     }
     show(applied.project);
+    // A new change can be taken back at once, while it is still being saved. A new change also clears what could be put back.
+    setCanUndo(true);
+    setCanRedo(false);
     const requestId = newId();
     markOwnRequest(requestId);
     queue.current.push({ kind: 'change', ops, requestId, label });
