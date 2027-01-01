@@ -33,7 +33,7 @@ export async function POST(req: Request) {
     try {
       startPoint(projectRoot);
     } catch (error) {
-      return Response.json({ card: null, error: (error as Error).message }, { status: 400 });
+      return Response.json({ card: null, error: (error as Error).message }, { status: 409 });
     }
   }
   const session = { id: providerId as ProviderId, model, apiKey };

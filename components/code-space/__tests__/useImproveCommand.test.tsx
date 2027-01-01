@@ -9,6 +9,7 @@ vi.mock('@/lib/code-space/client/improveRequests', () => ({
   proposeImproveCard: vi.fn(async () => ({ card: null, unreachable: false })),
 }));
 
+import { proposeImproveCard } from '@/lib/code-space/client/improveRequests';
 import { useImproveCommand, type OpenImproveCard } from '../useImproveCommand';
 
 // V2_J point 2: /improve in a new chat works: the conversation is made the way the first message makes it, then the card opens.
@@ -64,5 +65,12 @@ describe('/improve in a new chat (V2_J point 2)', () => {
     act(() => result.current!.runImproveCommand('make the bench faster'));
     expect(result.current!.improveCard).toBeNull();
     expect(notices.some((notice) => notice?.text.includes('Send one message first'))).toBe(true);
+  });
+
+  it('a folder that cannot start a run is told why, not that the sentence has no number', async () => {
+    vi.mocked(proposeImproveCard).mockResolvedValueOnce({ card: null, unreachable: false, refused: 'This folder is not a git project.' });
+    const { result } = mount({ startConversation: () => 'chat-new' });
+    await act(async () => result.current!.runImproveCommand('make the bench faster'));
+    expect(result.current!.improveCard?.card.reason).toBe('This folder is not a git project.');
   });
 });

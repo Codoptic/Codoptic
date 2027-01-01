@@ -75,11 +75,11 @@ export function useImproveCommand({
     box.empty();
     if (!sentence) return open(blank('', 'Say which number to improve, or fill in the card.'), false);
     open(blank(sentence, 'Working out the measure...'), true);
-    void proposeImproveCard(sentence, providerInfo, root).then(({ card, unreachable }) => {
+    void proposeImproveCard(sentence, providerInfo, root).then(({ card, unreachable, refused }) => {
       // A card closed, or replaced by a newer /improve, takes no answer.
       setImproveCard((current) => {
         if (!current || current.requestId !== requestId) return current;
-        const next = card ?? blank(sentence, unreachable ? 'The model cannot be reached, so no card was made. Fill in the card, or send the sentence as a message.' : 'No number to improve was found in that sentence. Fill in the card, or send the sentence as a message.');
+        const next = card ?? blank(sentence, refused ? refused : unreachable ? 'The model cannot be reached, so no card was made. Fill in the card, or send the sentence as a message.' : 'No number to improve was found in that sentence. Fill in the card, or send the sentence as a message.');
         return { ...current, card: next, pending: false };
       });
     });

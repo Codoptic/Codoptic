@@ -15,6 +15,7 @@ describe('the card reads what the loop is doing (V2_J point 0b)', () => {
     const state = base({ running: { round: 2, dir: 'r2', idea: '', startedAt: 1_000_000 } as LoopState['running'] });
     expect(improveViewOf(state, goal, null, 1_000_000 + 8 * 60_000).usedMs).toBe(60_000 + 8 * 60_000);
     expect(improveViewOf(base({}), goal, null, 1_000_000).usedMs).toBe(60_000);
+    for (const status of ['stopped', 'waiting', 'done']) expect(improveViewOf(state, { ...goal, status }, null, 1_000_000 + 8 * 60_000).usedMs, status).toBe(60_000);
   });
 
   it('does not say "round 2: round 2" when the idea is only the round number', () => {
