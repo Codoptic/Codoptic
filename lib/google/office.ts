@@ -98,19 +98,26 @@ export async function replaceDocText(r: Resolved, s: Session, id: string, find: 
 
 // ---------- Sheets ----------
 
-export interface SheetRead { title: string; tabs: string[]; sheet: string; rows: string[][]; rowCount: number }
+export interface SheetRead { title: string; tabs: string[]; sheet: string; rows: string[][]; rowCount: number; missing: boolean; fromRow: number }
 
-/** The first tab, or the one named. Reads at most SHEET_ROW_LIMIT rows; rowCount is the sheet's own count, so a longer sheet is seen to be cut. */
-export async function readSheet(r: Resolved, s: Session, id: string, sheetName?: string): Promise<SheetRead> {
+/**
+ * The first tab, or the one named. Reads SHEET_ROW_LIMIT rows from `fromRow` (1 by default) across the columns A to ZZ. `missing` is set
+ * when the tab named is not there: nothing is read then, and the answer lists the tabs (A7). A row cut is seen from the rows that came
+ * back, which is the data, not the grid's empty rows.
+ */
+export async function readSheet(r: Resolved, s: Session, id: string, sheetName?: string, fromRow = 1): Promise<SheetRead> {
   const meta = await apiJson(r, s, 'GET', `${SHEETS}/${encodeURIComponent(id)}?fields=properties.title,sheets.properties(title,gridProperties(rowCount))`);
   const sheets = Array.isArray(meta.sheets) ? (meta.sheets as Array<{ properties?: { title?: string; gridProperties?: { rowCount?: number } } }>).map((x) => x.properties ?? {}) : [];
   const names = sheets.map((x) => x.title ?? '');
+  const title = String((meta.properties as { title?: string } | undefined)?.title ?? '');
+  if (sheetName && !names.includes(sheetName)) return { title, tabs: names, sheet: sheetName, rows: [], rowCount: 0, missing: true, fromRow };
   const chosen = sheetName && names.includes(sheetName) ? sheetName : names[0] ?? '';
   const rowCount = sheets.find((x) => x.title === chosen)?.gridProperties?.rowCount ?? 0;
-  const range = `'${chosen.replace(/'/g, "''")}'!A1:Z${SHEET_ROW_LIMIT}`;
+  const start = Math.max(1, Math.floor(fromRow));
+  const range = `'${chosen.replace(/'/g, "''")}'!A${start}:ZZ${start + SHEET_ROW_LIMIT - 1}`;
   const values = await apiJson(r, s, 'GET', `${SHEETS}/${encodeURIComponent(id)}/values/${encodeURIComponent(range)}`);
   const rows = Array.isArray(values.values) ? (values.values as unknown[][]).map((row) => row.map((cell) => String(cell ?? ''))) : [];
-  return { title: String((meta.properties as { title?: string } | undefined)?.title ?? ''), tabs: names, sheet: chosen, rows, rowCount };
+  return { title, tabs: names, sheet: chosen, rows, rowCount, missing: false, fromRow: start };
 }
 
 /** Makes a spreadsheet with one tab of rows. Returns its id. */

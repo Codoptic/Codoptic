@@ -44,12 +44,12 @@ describe('reading order: Docs', () => {
 });
 
 describe('reading order: Sheets', () => {
-  it('a sheet with several tabs names them, keeps dates as typed, and says when 20,000 rows were cut to 1,000', async () => {
+  it('a sheet with several tabs names them, keeps dates as typed, and says when a full window of rows was cut, and the next row to read (A7)', async () => {
     const { tool } = setup();
     const out = (await tool('sheets_read').run({ id: 's2' }, ctx)).text;
     expect(out).toContain('tabs: Ledger, Dates');
     expect(out).toContain('row 1\t1\t03/01/2027');
-    expect(out).toContain('[Cut: showing 1000 of 20000 rows]');
+    expect(out).toContain('[Cut: showing rows 1 to 1000. To read on, call this again with row 1001.]');
   });
 
   it('a named tab is read instead of the first', async () => {

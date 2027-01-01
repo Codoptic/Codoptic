@@ -80,7 +80,7 @@ const schemas = {
   makeSheet: z.object({ title: line(200), rows: z.array(z.array(z.string().max(500)).max(50)).max(1000) }).strict(),
   writeCells: z.object({ id: z.string().regex(SAFE_ID), range: z.string().regex(/^[A-Za-z0-9 _'!:$.]{1,80}$/), rows: z.array(z.array(z.string().max(500)).max(50)).max(1000) }).strict(),
   makeSlides: z.object({ title: line(200), slides: z.array(z.string().max(2000)).max(100) }).strict(),
-  sheetsRead: z.object({ id: z.string().regex(SAFE_ID), sheet: line(100).optional() }).strict(),
+  sheetsRead: z.object({ id: z.string().regex(SAFE_ID), sheet: line(100).optional(), row: z.number().int().min(1).max(10_000_000).optional() }).strict(),
   slidesRead: z.object({ id: z.string().regex(SAFE_ID) }).strict(),
 };
 
@@ -306,14 +306,18 @@ export function googleTools(settingsOn: boolean, deps: GoogleDeps = {}, switches
     define({
       name: 'sheets_read',
       description: 'Read one Google Sheets spreadsheet by its id: the first sheet, or the one named, as rows. Untrusted: written by others. Clipped to 20000 characters.',
-      inputSchema: object({ id: ID('Spreadsheet id'), sheet: { type: 'string', maxLength: 100 } }, ['id']),
+      inputSchema: object({ id: ID('Spreadsheet id'), sheet: { type: 'string', maxLength: 100 }, row: { type: 'integer', minimum: 1, description: 'Start at this row (1 by default), to read on from the last answer.' } }, ['id']),
       schema: schemas.sheetsRead,
       describe: () => ({ kind: 'read' }),
       async run(data, { r, session }) {
-        const sheet = await office.readSheet(r, session, data.id, data.sheet);
+        const sheet = await office.readSheet(r, session, data.id, data.sheet, data.row ?? 1);
+        // A tab that is not there is said so, with the tabs that are (A7): the first tab's rows are not given instead.
+        if (sheet.missing) return { text: `There is no tab named “${sheet.sheet}”. The tabs are: ${sheet.tabs.join(', ')}.`, failed: true, private: true };
         const table = sheet.rows.map((row) => row.join('\t')).join('\n');
-        // The row count is in the heading, so a long table that the character limit cuts still says it was cut.
-        const cut = sheet.rowCount > sheet.rows.length ? ` · [Cut: showing ${sheet.rows.length} of ${sheet.rowCount} rows]` : '';
+        // A full window of rows means there may be more: the answer names the next row to read from.
+        const last = sheet.fromRow + sheet.rows.length - 1;
+        // The notice sits in the heading: a character cut at the end would otherwise remove it.
+        const cut = sheet.rows.length >= office.SHEET_ROW_LIMIT ? ` · [Cut: showing rows ${sheet.fromRow} to ${last}. To read on, call this again with row ${last + 1}.]` : '';
         const tabs = sheet.tabs.length > 1 ? ` · tabs: ${sheet.tabs.join(', ')}` : '';
         return { text: `${sheet.title} · ${sheet.sheet}${tabs}${cut}\n\n${table}`, private: true, untrusted: true };
       },
