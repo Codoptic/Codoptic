@@ -1,0 +1,228 @@
+/**
+ * Shared links for designs, kept in the Codoptic state folder: share/links.json (0600) holds one record per link with a hash of
+ * its key, never the key; share/<id>/snapshot.json (0600, in a 0700 folder) holds the finished copy the link shows; share/<id>/comments.json
+ * holds what visitors wrote. Nothing here is in the design, and no agent tool reads this folder.
+ *
+ * Every refusal of a link (wrong id, wrong key, ended, expired, design gone) is the same `null` from openLink, so a visitor
+ * learns nothing from which one it was.
+ */
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { designsRoot, DESIGN_ID } from '@/lib/codesign/store';
+import { stateDir } from '@/lib/speech/paths';
+import type { ShareSnapshot } from './snapshot';
+import { COMMENT_MAX_COMMENTS, type Comment } from './comments';
+
+export const LINK_ID = /^[A-Za-z0-9_-]{43}$/;
+const KEY = /^[A-Za-z0-9_-]{43}$/;
+const DAY = 24 * 60 * 60 * 1000;
+export const EXPIRY_DAYS: Record<ExpiryChoice, number | null> = { '7d': 7, '30d': 30, never: null };
+export type ExpiryChoice = '7d' | '30d' | 'never';
+
+export interface LinkRecord {
+  id: string;
+  designId: string;
+  title: string;
+  createdAt: number;
+  /** Null for a link that never ends. */
+  expiresAt: number | null;
+  /** The design revision the shared copy was made from. */
+  revision: number;
+  snapshotAt: number;
+  boards: number;
+  /** The design's board ids the link was made from, so an update rebuilds the same boards. Never sent to a visitor. */
+  chosen: string[];
+  keyHash: string;
+  endedAt: number | null;
+  lastViewAt: number | null;
+  views: number;
+}
+
+/** What the panel may show: the record without the key hash. */
+export type LinkView = Omit<LinkRecord, 'keyHash'>;
+
+const root = () => path.join(stateDir(), 'share');
+const folderOf = (id: string) => path.join(root(), id);
+const linksFile = () => path.join(root(), 'links.json');
+const sha = (text: string) => createHash('sha256').update(text).digest();
+
+/** Makes the share folder at 0700, also when it already exists with looser rights. */
+function ensureRoot(): void {
+  mkdirSync(root(), { recursive: true, mode: 0o700 });
+  chmodSync(root(), 0o700);
+}
+
+function writePrivate(file: string, text: string): void {
+  ensureRoot();
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, text, { mode: 0o600 });
+  chmodSync(temp, 0o600);
+  renameSync(temp, file);
+}
+
+function readRecords(): Record<string, LinkRecord> {
+  if (!existsSync(linksFile())) return {};
+  try {
+    const value: unknown = JSON.parse(readFileSync(linksFile(), 'utf8'));
+    return value && typeof value === 'object' ? (value as Record<string, LinkRecord>) : {};
+  } catch {
+    return {};
+  }
+}
+
+const writeRecords = (records: Record<string, LinkRecord>) => writePrivate(linksFile(), JSON.stringify(records));
+
+/** A design's own file is the proof it still exists. A design moved to the trash has none here, so its links stop. */
+export function designExists(designId: string): boolean {
+  return DESIGN_ID.test(designId) && existsSync(path.join(designsRoot(), designId, 'design.json'));
+}
+
+const expiryAt = (expiry: ExpiryChoice, now: number) => {
+  const days = EXPIRY_DAYS[expiry];
+  return days === null ? null : now + days * DAY;
+};
+
+/** Makes a link. The key is returned once, here; only its hash is kept. */
+export function createLink(input: { designId: string; snapshot: ShareSnapshot; expiry: ExpiryChoice; chosen?: string[]; now?: number }): { record: LinkRecord; key: string } {
+  const now = input.now ?? Date.now();
+  const id = randomBytes(32).toString('base64url');
+  const key = randomBytes(32).toString('base64url');
+  writeSnapshot(id, input.snapshot);
+  const record: LinkRecord = {
+    id,
+    designId: input.designId,
+    title: input.snapshot.title,
+    createdAt: now,
+    expiresAt: expiryAt(input.expiry, now),
+    revision: input.snapshot.revision,
+    snapshotAt: now,
+    boards: input.snapshot.boards.length,
+    chosen: [...(input.chosen ?? [])],
+    keyHash: sha(key).toString('hex'),
+    endedAt: null,
+    lastViewAt: null,
+    views: 0,
+  };
+  writeRecords({ ...readRecords(), [id]: record });
+  return { record, key };
+}
+
+function writeSnapshot(id: string, snapshot: ShareSnapshot): void {
+  if (!LINK_ID.test(id)) throw new Error('That link id is not valid.');
+  mkdirSync(folderOf(id), { recursive: true, mode: 0o700 });
+  chmodSync(folderOf(id), 0o700);
+  writePrivate(path.join(folderOf(id), 'snapshot.json'), JSON.stringify(snapshot));
+}
+
+/** Replaces the copy a link shows, with the same id and key, so the link the person sent still works. */
+export function updateLink(id: string, snapshot: ShareSnapshot, now = Date.now()): LinkView | null {
+  const records = readRecords();
+  const record = records[id];
+  if (!record || record.endedAt !== null || !LINK_ID.test(id)) return null;
+  writeSnapshot(id, snapshot);
+  records[id] = { ...record, revision: snapshot.revision, snapshotAt: now, title: snapshot.title, boards: snapshot.boards.length };
+  writeRecords(records);
+  return publicView(records[id]);
+}
+
+/** Ends a link at once: its copy and its comments are removed, and the record stays so the panel can say it ended. */
+export function endLink(id: string, now = Date.now()): boolean {
+  const records = readRecords();
+  const record = records[id];
+  if (!record || !LINK_ID.test(id)) return false;
+  rmSync(folderOf(id), { recursive: true, force: true });
+  records[id] = { ...record, endedAt: record.endedAt ?? now };
+  writeRecords(records);
+  return true;
+}
+
+/** Ends every open link of one design. Used when the design itself is deleted. */
+export function endLinksForDesign(designId: string, now = Date.now()): number {
+  return Object.values(readRecords())
+    .filter((record) => record.designId === designId && record.endedAt === null)
+    .map((record) => endLink(record.id, now))
+    .filter(Boolean).length;
+}
+
+/** Ends every open link. Used when remote access is turned off. */
+export function endAllLinks(now = Date.now()): number {
+  return Object.values(readRecords())
+    .filter((record) => record.endedAt === null)
+    .map((record) => endLink(record.id, now))
+    .filter(Boolean).length;
+}
+
+const isOpen = (record: LinkRecord, now: number) => record.endedAt === null && (record.expiresAt === null || now < record.expiresAt);
+
+function publicView(record: LinkRecord): LinkView {
+  const { keyHash: _hidden, ...rest } = record;
+  void _hidden;
+  return rest;
+}
+
+/** The links of one design, newest first, without their keys. */
+export function listLinks(designId: string): LinkView[] {
+  return Object.values(readRecords())
+    .filter((record) => record.designId === designId)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .map(publicView);
+}
+
+/**
+ * The link's shared copy, if the id and key are right and the link is open. Every other case returns null: a wrong id, a wrong
+ * key, an ended or expired link, or a design that is gone. The key is compared by hash, in constant time.
+ */
+export function openLink(id: string, key: string, now = Date.now()): { snapshotFile: string; record: LinkRecord } | null {
+  const known = LINK_ID.test(id) && KEY.test(key);
+  const records = readRecords();
+  const record = known ? records[id] : undefined;
+  // Compared even when there is no such link, so a missing id takes the same time as a wrong key.
+  const expected = record && /^[0-9a-f]{64}$/.test(record.keyHash) ? Buffer.from(record.keyHash, 'hex') : Buffer.alloc(32);
+  const given = sha(known ? key : '');
+  const keyOk = timingSafeEqual(given, expected) && Boolean(record);
+  if (!keyOk || !record || !isOpen(record, now) || !designExists(record.designId)) return null;
+  const snapshotFile = path.join(folderOf(id), 'snapshot.json');
+  return existsSync(snapshotFile) ? { snapshotFile, record } : null;
+}
+
+/** Counts one view, for the panel's "last view". */
+export function recordView(id: string, now = Date.now()): void {
+  const records = readRecords();
+  const record = records[id];
+  if (!record) return;
+  records[id] = { ...record, views: record.views + 1, lastViewAt: now };
+  writeRecords(records);
+}
+
+export function readSnapshotFile(file: string): string {
+  return readFileSync(file, 'utf8');
+}
+
+/** Visitors' comments for a link. Kept in the link's own folder, never in the design. */
+export function readComments(id: string): Comment[] {
+  if (!LINK_ID.test(id)) return [];
+  const file = path.join(folderOf(id), 'comments.json');
+  if (!existsSync(file)) return [];
+  try {
+    const value: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    return Array.isArray(value) ? (value as Comment[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Adds one comment, with the cap applied: the oldest comment goes when the cap is reached. */
+export function appendComment(id: string, comment: Comment): void {
+  if (!LINK_ID.test(id)) throw new Error('That link id is not valid.');
+  const all = [...readComments(id), comment].slice(-COMMENT_MAX_COMMENTS);
+  mkdirSync(folderOf(id), { recursive: true, mode: 0o700 });
+  writePrivate(path.join(folderOf(id), 'comments.json'), JSON.stringify(all));
+}
+
+/** Test helper and the gateway's guard: the folder a link's files live in. */
+export function linkFolder(id: string): string {
+  return folderOf(id);
+}
+
+export { root as shareRoot };

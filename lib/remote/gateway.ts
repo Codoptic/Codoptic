@@ -9,6 +9,7 @@ import { APPROVAL_COOKIE, getApprovalNonce } from '@/lib/security/approvalAuthor
 import { AccessError, endSession, finishPairing, finishSignIn, pairingOptions, readSession, signInOptions, SESSION_MAX_MS, takeAttempt, takeConfirmed, type Site } from './access';
 import { CONFIRMED_HEADER, GATE_HEADER, gateValue, PHONE_HEADER } from './gate';
 import { LOCK_CSS, LOCK_JS, lockPage, MANIFEST, SERVICE_WORKER } from './lockPage';
+import { serveShare } from '@/lib/share/serve';
 
 /**
  * The only thing the tunnel can reach. It listens on this Mac's loopback, lets in a paired phone with a live session, and
@@ -183,6 +184,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, optio
   const { pathname } = url;
   // An encoded slash, dot or backslash means one thing here and another to whoever decodes it next. No address of ours has one.
   if (/^[^?]*(%(2e|2f|5c|25|00)|\\|\/\/)/i.test(req.url ?? '')) return send(res, 404, { error: { code: 'not_here', message: 'That is not available on the phone.' } });
+  // Shared links are answered here, from their own folder, before any session or Codoptic code. They never reach the app.
+  if (pathname === '/d' || pathname.startsWith('/d/')) return serveShare(req, res, pathname, method);
 
   if (method === 'GET' || method === 'HEAD') {
     if (pathname === '/manifest.webmanifest') return asset(res, 'application/manifest+json', MANIFEST);

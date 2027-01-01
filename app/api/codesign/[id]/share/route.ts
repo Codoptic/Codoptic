@@ -1,0 +1,53 @@
+import { z } from 'zod';
+import { notFound } from '@/lib/codesign/api';
+import { readDesign } from '@/lib/codesign/store';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
+import { remoteStatus } from '@/lib/remote/service';
+import { refreshLink, shareDesign, stopLink } from '@/lib/share/owner';
+import { listLinks } from '@/lib/share/store';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+type Params = { params: Promise<{ id: string }> };
+
+/** Three things only: make a link, refresh its copy, or stop it. Every write here is under the approval check already. */
+const ShareBody = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('create'), boards: z.array(z.string().min(1).max(64)).min(1).max(50), expiry: z.enum(['7d', '30d', 'never']) }).strict(),
+  z.object({ action: z.literal('update'), linkId: z.string().min(1).max(64) }).strict(),
+  z.object({ action: z.literal('stop'), linkId: z.string().min(1).max(64) }).strict(),
+]);
+
+/** What the panel needs: the links of this design, its boards and revision, and whether remote access is on. */
+export async function GET(_req: Request, { params }: Params) {
+  const { id } = await params;
+  const design = await readDesign(id);
+  if (!design) return notFound();
+  const remote = await remoteStatus();
+  return Response.json({
+    design: { id, title: design.title, revision: design.revision, boards: design.boards.map((board) => ({ id: board.id, name: board.name, kind: board.kind })) },
+    links: listLinks(id),
+    remote: { on: remote.enabled && remote.running, address: remote.address },
+  });
+}
+
+export async function POST(req: Request, { params }: Params) {
+  const { id } = await params;
+  const read = await readJsonBody(req, BODY_LIMITS.small);
+  if (!read.ok) return read.response;
+  const parsed = ShareBody.safeParse(read.value);
+  if (!parsed.success) return Response.json({ error: 'That request could not be read.' }, { status: 400 });
+  const body = parsed.data;
+
+  if (body.action === 'create') {
+    const made = await shareDesign(id, body.boards, body.expiry);
+    if (!made.ok) return Response.json({ error: made.message }, { status: made.status });
+    const remote = await remoteStatus();
+    return Response.json({ link: made.link, key: made.key, path: `/d/${made.link.id}#${made.key}`, remote: { on: remote.enabled && remote.running, address: remote.address } });
+  }
+  if (body.action === 'update') {
+    const done = await refreshLink(id, body.linkId);
+    return done.ok ? Response.json({ link: done.link }) : Response.json({ error: done.message }, { status: done.status });
+  }
+  return stopLink(id, body.linkId) ? Response.json({ ok: true }) : Response.json({ error: 'That link is not open.' }, { status: 404 });
+}
