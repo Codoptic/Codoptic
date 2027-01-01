@@ -261,7 +261,7 @@ function newCode(): string {
 const setStatus = (ticId: string, change: Partial<{ state: SlackState; lastError?: string; botName?: string; workspace?: string }>) => {
   const prev = statusByTic.get(ticId) ?? { state: 'off' as SlackState, ignored: 0 };
   statusByTic.set(ticId, { ...prev, ...change });
-  noteChannelState(ticId, 'slack', change.state, change.lastError);
+  void noteChannelState(ticId, 'slack', change.state, change.lastError);
 };
 
 /** Makes a new pairing code for this Tic, valid for an hour. It replaces any earlier code. */

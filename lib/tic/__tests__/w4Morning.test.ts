@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { notify } from '../service';
 import { firstTic, updateState } from '../store';
 import { heldCount, holdForMorning, sendMorning } from '../morning';
-import { noteChannelState, outageOpen, resetOutages, setOutageAlert } from '../channels/outage';
+import { noteChannelState, outageOpen, setOutageAlert } from '../channels/outage';
 import { useStateDir } from './adversary-harness';
 
 const pushed = vi.hoisted(() => [] as Array<{ title: string; body: string; tag: string; kind?: string }>);
@@ -22,7 +22,6 @@ const SEVEN_TEN = new Date(2026, 11, 29, 7, 10);
 
 beforeEach(() => {
   pushed.length = 0;
-  resetOutages();
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(TEN_PM);
 });
@@ -102,28 +101,59 @@ describe('an approval held by quiet hours', () => {
 });
 
 describe('a channel that stops', () => {
-  it('is told once through the phone, and again only after it has worked in between', async () => {
+  const LATER = new Date(2026, 11, 29, 12, 0).getTime();
+
+  it('is told once through the phone, and not again while it stays broken', async () => {
     const { id } = await firstTic();
-    vi.setSystemTime(SEVEN_AM.getTime() + 12 * 60 * 60_000);
     const told: string[] = [];
     setOutageAlert(async (alert) => { told.push(`${alert.channel}: ${alert.title}`); });
-    noteChannelState(id, 'telegram', 'bad_token', 'Telegram rejected the token.');
-    noteChannelState(id, 'telegram', 'bad_token', 'Telegram rejected the token.');
-    noteChannelState(id, 'telegram', 'offline', 'Telegram could not be reached.');
+    await noteChannelState(id, 'telegram', 'bad_token', 'Telegram rejected the token.', LATER);
+    await noteChannelState(id, 'telegram', 'bad_token', 'Telegram rejected the token.', LATER + 1000);
+    await noteChannelState(id, 'telegram', 'offline', 'Telegram could not be reached.', LATER + 2000);
     expect(told).toEqual(['telegram: Telegram has stopped']);
-    expect(outageOpen(id, 'telegram')).toBe(true);
-    noteChannelState(id, 'telegram', 'running');
-    expect(outageOpen(id, 'telegram')).toBe(false);
-    noteChannelState(id, 'telegram', 'bad_token', 'Telegram rejected the token.');
-    expect(told).toHaveLength(2);
+    expect(await outageOpen(id, 'telegram')).toBe(true);
+  });
+
+  it('that goes up and down is not told again within ten minutes of coming back, for the same reason', async () => {
+    const { id } = await firstTic();
+    const told: string[] = [];
+    setOutageAlert(async (alert) => { told.push(alert.title); });
+    await noteChannelState(id, 'telegram', 'bad_token', 'Telegram rejected the token.', LATER);
+    await noteChannelState(id, 'telegram', 'running', undefined, LATER + 60_000);
+    await noteChannelState(id, 'telegram', 'bad_token', 'Telegram rejected the token.', LATER + 3 * 60_000);
+    expect(told).toHaveLength(1);
+    expect(await outageOpen(id, 'telegram')).toBe(true);
+  });
+
+  it('is told again after it had worked for ten minutes, or for a different reason', async () => {
+    const { id } = await firstTic();
+    const told: string[] = [];
+    setOutageAlert(async (alert) => { told.push(alert.body); });
+    await noteChannelState(id, 'telegram', 'bad_token', 'Telegram rejected the token.', LATER);
+    await noteChannelState(id, 'telegram', 'running', undefined, LATER + 60_000);
+    await noteChannelState(id, 'telegram', 'bad_token', 'Telegram rejected the token.', LATER + 20 * 60_000);
+    await noteChannelState(id, 'telegram', 'running', undefined, LATER + 21 * 60_000);
+    await noteChannelState(id, 'telegram', 'conflict', 'Telegram sees another copy of Tic.', LATER + 22 * 60_000);
+    expect(told).toHaveLength(3);
+    expect(told[2]).toContain('another copy of Tic');
+  });
+
+  it('keeps what was told in the Tic’s folder, so a restart does not tell it again', async () => {
+    const { id } = await firstTic();
+    const told: string[] = [];
+    setOutageAlert(async (alert) => { told.push(alert.title); });
+    await noteChannelState(id, 'slack', 'bad_token', 'Slack did not accept the token.', LATER);
+    // A new process reads the same file: the break is still open, so it is not told again.
+    await noteChannelState(id, 'slack', 'bad_token', 'Slack did not accept the token.', LATER + 1000);
+    expect(told).toEqual(['Slack has stopped']);
   });
 
   it('held overnight, is not sent in the morning once the channel has worked again', async () => {
     const { id } = await firstTic();
     setOutageAlert(async () => undefined);
-    noteChannelState(id, 'slack', 'bad_token', 'Slack did not accept the token.');
+    await noteChannelState(id, 'slack', 'bad_token', 'Slack did not accept the token.', LATER);
     await holdForMorning(id, { title: 'Slack has stopped', body: 'Slack did not accept the token.', channel: 'slack' });
-    noteChannelState(id, 'slack', 'running');
+    await noteChannelState(id, 'slack', 'running', undefined, LATER + 1000);
     vi.setSystemTime(SEVEN_AM);
     expect(await sendMorning(id, SEVEN_AM.getTime(), false)).toBe(0);
     expect(pushed).toEqual([]);

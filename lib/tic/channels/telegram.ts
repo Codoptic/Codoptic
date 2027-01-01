@@ -675,7 +675,7 @@ async function pollLoop(ticId: string, deps: TelegramDeps, signal: AbortSignal):
   let backoff = BACKOFF_START_MS;
   const fail = (state: TelegramState, lastError: string) => {
     statusByTic.set(ticId, { ...statusByTic.get(ticId), state, lastError });
-    noteChannelState(ticId, 'telegram', state, lastError);
+    void noteChannelState(ticId, 'telegram', state, lastError);
   };
   const wait = async (ms: number) => { await deps.sleep(ms, signal); };
 
@@ -710,7 +710,7 @@ async function pollLoop(ticId: string, deps: TelegramDeps, signal: AbortSignal):
   }
   const me = await callApi<TelegramUser>(deps, token, 'getMe', {}, signal).catch(() => null);
   if (signal.aborted) return;
-  if (me?.ok) { statusByTic.set(ticId, { state: 'running', username: me.result.username }); noteChannelState(ticId, 'telegram', 'running'); }
+  if (me?.ok) { statusByTic.set(ticId, { state: 'running', username: me.result.username }); void noteChannelState(ticId, 'telegram', 'running'); }
   else if (me && !me.ok && me.code === 401) { fail('bad_token', 'Telegram did not accept the stored token.'); pollers.delete(ticId); return; }
 
   while (!signal.aborted) {
@@ -727,7 +727,7 @@ async function pollLoop(ticId: string, deps: TelegramDeps, signal: AbortSignal):
       }
       backoff = BACKOFF_START_MS;
       statusByTic.set(ticId, { ...statusByTic.get(ticId), state: 'running', lastError: undefined });
-      noteChannelState(ticId, 'telegram', 'running');
+      void noteChannelState(ticId, 'telegram', 'running');
       for (const update of res.result) {
         if (signal.aborted) return;
         // Claimed before it is handled: a restart in the middle of a turn then skips it, rather than answering it twice.

@@ -60,7 +60,7 @@ async function lineFor(ticId: string, item: Held, now: number): Promise<{ title:
     // Answered since: the person already dealt with it.
     return null;
   }
-  if (item.channel && !outageOpen(ticId, item.channel)) return null;
+  if (item.channel && !(await outageOpen(ticId, item.channel))) return null;
   return { title: item.title, body: brief(item.body, 140), kind: item.alertKind ?? 'done', tag: `tic-${ticId}-${item.channel ?? 'held'}` };
 }
 

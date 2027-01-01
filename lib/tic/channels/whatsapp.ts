@@ -174,7 +174,7 @@ const withDeps = (overrides: Partial<WhatsAppDeps> = {}): WhatsAppDeps => ({ ...
 
 const setStatus = (ticId: string, change: Partial<{ state: WhatsAppState; qr?: string; lastError?: string }>) => {
   statusByTic.set(ticId, { state: 'off', ...statusByTic.get(ticId), ...change });
-  noteChannelState(ticId, 'whatsapp', change.state, change.lastError);
+  void noteChannelState(ticId, 'whatsapp', change.state, change.lastError);
 };
 
 /** The number part and the device part of an id, with the device removed: 123:4@s.whatsapp.net is 123@s.whatsapp.net. */
