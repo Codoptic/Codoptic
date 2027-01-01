@@ -5,6 +5,7 @@
  */
 import {
   AlignmentType,
+  BorderStyle,
   LeaderType,
   Tab,
   TabStopType,
@@ -19,12 +20,16 @@ import {
   Packer,
   Paragraph,
   Table,
+  TableCell,
+  TableLayoutType,
+  TableRow,
   TextRun,
+  WidthType,
 } from 'docx';
 import type { Align, Block, DocumentModel, Run } from './model';
 import { themeFor, type Theme } from './themes';
 import { fitInside, type PictureInfo } from './image';
-import { wordTable, isFigure } from './wordTable';
+import { wordTable, isFigure, shareTwips } from './wordTable';
 import { wordTheme } from './wordType';
 
 export { isFigure };
@@ -44,6 +49,31 @@ export function para(text: string, theme: Theme, opts: { size?: number; bold?: b
   });
 }
 
+
+/** Parts side by side: one row of a table with no lines, each part's own paragraphs in its cell. */
+function columnsTable(block: Extract<Block, { type: 'columns' }>, theme: Theme, pictures: Map<string, PictureInfo>): Table {
+  const total = Math.round(textWidthIn(theme) * TWIPS_PER_INCH);
+  const shares = block.shares?.length === block.cells.length && block.shares.every((s) => s > 0) ? block.shares : block.cells.map(() => 1);
+  const widths = shareTwips(shares, total);
+  const none = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
+  return new Table({
+    width: { size: total, type: WidthType.DXA },
+    layout: TableLayoutType.FIXED,
+    columnWidths: widths,
+    borders: { top: none, bottom: none, left: none, right: none, insideHorizontal: none, insideVertical: none },
+    rows: [
+      new TableRow({
+        cantSplit: true,
+        children: block.cells.map((cell, i) => {
+          const paragraphs = cell.flatMap((b, k) => blockParagraphs(b, theme, pictures, cell[k + 1]));
+          // A table cell ends in a paragraph, so an empty part still has one.
+          const content = paragraphs.length && paragraphs[paragraphs.length - 1] instanceof Paragraph ? paragraphs : [...paragraphs, new Paragraph({ children: [] })];
+          return new TableCell({ width: { size: widths[i]!, type: WidthType.DXA }, margins: { left: 0, right: 200, top: 0, bottom: 0 }, children: content });
+        }),
+      }),
+    ],
+  });
+}
 
 export function blockParagraphs(block: Block, theme: Theme, pictures: Map<string, PictureInfo>, next?: Block): (Paragraph | Table)[] {
   // A line that introduces a list, a table, a figure or a quote stays on the page with what follows it.
@@ -93,6 +123,8 @@ export function blockParagraphs(block: Block, theme: Theme, pictures: Map<string
         new Paragraph({ spacing: { after: 40 }, children: [new TextRun({ text: block.value, bold: true, font: theme.fonts.heading, size: theme.scale.heading * 2, color: hex(theme.colors.accent) })] }),
         para(block.label, theme, { color: theme.colors.muted }),
       ];
+    case 'columns':
+      return [columnsTable(block, theme, pictures), new Paragraph({ children: [], spacing: { after: 120 } })];
     case 'table':
       // Room above the table as well as below it: a small spacer, then the table, then the gap after.
       return [...(block.caption ? [para(block.caption, theme, { size: theme.scale.caption, italic: true, color: theme.colors.muted, keepNext: true, before: 160, after: 80 })] : [new Paragraph({ keepNext: true, spacing: { before: 0, after: 120 }, children: [new TextRun({ text: '', size: 8 })] })]), wordTable(block, theme, Math.round(textWidthIn(theme) * TWIPS_PER_INCH)), new Paragraph({ children: [], spacing: { after: 200 } })];

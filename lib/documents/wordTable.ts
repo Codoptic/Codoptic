@@ -78,7 +78,7 @@ function cellParagraphs(text: string, theme: Theme, opts: { bold: boolean; color
 const ALIGN: Record<Align, (typeof AlignmentType)[keyof typeof AlignmentType]> = { left: AlignmentType.LEFT, center: AlignmentType.CENTER, right: AlignmentType.RIGHT };
 
 /** Column widths from shares of the width, in twips, adding up to `total`. */
-function shareTwips(shares: number[], total: number): number[] {
+export function shareTwips(shares: number[], total: number): number[] {
   const sum = shares.reduce((a, b) => a + b, 0);
   const out = shares.map((s) => Math.floor((s / sum) * total));
   out[out.length - 1]! += total - out.reduce((a, b) => a + b, 0);

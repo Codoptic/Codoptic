@@ -309,6 +309,18 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
     left.drawings += 1;
     return;
   }
+  // Two or three parts side by side (a flex or grid row of words or pictures) are one row of a table with no lines. Anything more
+  // goes in reading order, as before. The check runs before any part is walked, so no note is counted twice.
+  const row = sideBySide(el);
+  if (row) {
+    const cells = row.parts.map((part) => {
+      const sub: Block[] = [];
+      collect(part, sub, left, assets, pictures, used, ctx);
+      return sub;
+    });
+    out.push({ type: 'columns', cells, ...(row.shares ? { shares: row.shares } : {}) });
+    return;
+  }
   // Text that is set large and has nothing but words inside it is a heading, as a heading tag would be.
   const level = headingBySize(el);
   // A long line set large is a lead paragraph, not a heading: only a short line (60 characters or fewer) of large words is taken as one.
@@ -361,6 +373,27 @@ function headingBySize(el: DesignElement): 1 | 2 | 3 | undefined {
   if (px >= 26) return 2;
   if (px >= 20) return 3;
   return undefined;
+}
+
+/**
+ * A row whose parts sit side by side: a flex row (not a column) or a grid with columns, of two or three visible parts that are each
+ * words or a picture. The parts' widths, where the design sets them, are the shares. Undefined for any other element.
+ */
+function sideBySide(el: DesignElement): { parts: DesignElement[]; shares?: number[] } | undefined {
+  const display = el.style.display ?? '';
+  const flex = /(?:^|\s)(?:inline-)?flex$/.test(display) && !/column/.test(el.style['flex-direction'] ?? '');
+  const grid = /(?:^|\s)(?:inline-)?grid$/.test(display) && /\s/.test((el.style['grid-template-columns'] ?? '').trim());
+  if (!flex && !grid) return undefined;
+  const parts = el.children.filter(isElement).filter((c) => !c.hidden);
+  if (parts.length < 2 || parts.length > 3) return undefined;
+  if (!parts.every((p) => isText(p) || (p.tag === 'img' && ASSET_SRC.test(p.attrs?.src ?? '')))) return undefined;
+  const px = parts.map((p) => /^(\d+(?:\.\d+)?)px$/.exec(p.style.width ?? ''));
+  const pct = parts.map((p) => /^(\d+(?:\.\d+)?)%$/.exec(p.style.width ?? ''));
+  if (px.every((m) => m)) return { parts, shares: px.map((m) => Number(m![1])) };
+  if (pct.every((m) => m)) return { parts, shares: pct.map((m) => Number(m![1])) };
+  const fr = (el.style['grid-template-columns'] ?? '').trim().split(/\s+/).map((t) => /^(\d+(?:\.\d+)?)fr$/.exec(t));
+  if (grid && fr.length === parts.length && fr.every((m) => m)) return { parts, shares: fr.map((m) => Number(m![1])) };
+  return { parts };
 }
 
 /**

@@ -145,6 +145,8 @@ function blockStrings(block: Block): string[] {
       return [block.value, block.label];
     case 'image':
       return [block.alt];
+    case 'columns':
+      return block.cells.flat().flatMap(blockStrings);
   }
 }
 
