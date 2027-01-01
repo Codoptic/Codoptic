@@ -96,6 +96,8 @@ export function gateAppTool(rule: AppToolRule | undefined, autonomy: AutonomyLev
 export interface BuiltinAction {
   kind: 'read' | 'change' | 'send' | 'delete' | 'buy';
   preview?: string;
+  /** The person can't be asked about this call yet: why, and what the agent does first. */
+  refuse?: string;
 }
 
 /**
@@ -116,6 +118,7 @@ export function gateBuiltinTool(name: string, action: BuiltinAction | undefined,
       recoverable: false,
     };
   }
+  if (action.refuse) return { action: 'refuse', reason: action.refuse, message: action.refuse, recoverable: true };
   if (action.kind === 'send' || action.kind === 'delete' || action.kind === 'buy') {
     const reason = action.preview ?? 'This sends, deletes or buys something, so it asks each time.';
     return { action: 'ask_every_time', always: true, reason };

@@ -6,6 +6,7 @@
  * Every call has a time limit. A call that fails after Google may have acted is never repeated, so a send is never sent twice.
  */
 import { SecretKeychain } from '../code-space/runtime/mcp/keychain';
+import type { SecretStore } from '../oauth/secrets';
 import { appForUrl, GOOGLE_APPS } from './scopes';
 
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -28,6 +29,8 @@ export const ACCOUNT = {
   granted: 'tic-google:granted-scopes',
   /** Set when Google ended or revoked the sign-in, until the person connects again or disconnects. */
   ended: 'tic-google:ended-by-google',
+  /** The words of the last sign-in that failed, until the next start or a success. Codoptic's own sentence, never Google's text. */
+  failure: 'tic-google:last-failure',
 } as const;
 
 export class GoogleError extends Error {
@@ -38,11 +41,7 @@ export class GoogleError extends Error {
 }
 
 /** The Keychain in production; a fake in tests. Same three calls as SecretKeychain. */
-export interface GoogleSecrets {
-  get(account: string): Promise<string | null>;
-  set(account: string, value: string): Promise<void>;
-  remove(account: string): Promise<void>;
-}
+export type GoogleSecrets = SecretStore;
 
 export interface GoogleDeps {
   fetch?: typeof fetch;
