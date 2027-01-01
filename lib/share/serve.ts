@@ -3,7 +3,8 @@
  * never passes a request on to Codoptic. It reads only the link's own folder: the file names come from the record, never from
  * the address. Every refusal is the same answer, so a guessed id, a wrong key, an ended or expired link look alike.
  *
- * Limits, so a visitor cannot stop the Mac: at most 30 open requests for one address (an office), 60 in all; the copy is streamed from disk
+ * Limits, so a visitor cannot stop the Mac: at most 60 open requests in all, with no cap per address (an office shares one); once 80% are
+ * taken, a newcomer cuts the reader that has taken least in the last 2 s, whatever its address; the copy is streamed from disk
  * with backpressure and a reader that takes nothing for 10 s is cut; a link may send 1 GB of copy a minute, and one address a quarter
  * of that, counted as the bytes are read for sending; a comment body has 10 s to arrive.
  */
@@ -11,13 +12,11 @@ import { randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import type http from 'node:http';
 import { pageCsp, pageHtml } from './page';
-import { visitorAddress } from './visitor';
+import { visitorAddress, visitorProofSecret } from './visitor';
 import { checkComment, COMMENTS_PER_MINUTE_ADDRESS, COMMENTS_PER_MINUTE_LINK, type Comment } from './comments';
 import { storeComment, hasCommentRef, LINK_ID, openLink, readComments, recordView, trackReader } from './store';
-import { ByteBudget, SHARE_CONNECTIONS_MAX, SHARE_REQUESTS_PER_MINUTE, Slots, Window } from './limits';
+import { ByteBudget, Readers, SHARE_CONNECTIONS_MAX, SHARE_CROWDED_AT, SHARE_REQUESTS_PER_MINUTE, Slots, Window } from './limits';
 
-/** An office's visitors share one address: 15 people, each with a copy and its comments in flight, must all get the copy. */
-export const OPEN_PER_ADDRESS = 30;
 /** A reader that takes nothing for this long is cut, so stalled readers cannot hold the link's slots for long. */
 export const IDLE_CUT_MS = 10_000;
 export const BODY_WITHIN_MS = 10_000;
@@ -29,7 +28,11 @@ export const BYTES_PER_MINUTE_ADDRESS = BYTES_PER_MINUTE / 4;
 const slots = new Slots(SHARE_CONNECTIONS_MAX);
 const perAddress = new Window();
 const perLink = new Window();
-const openByAddress = new Map<string, number>();
+/** The copies being read now, for the crowded rule: the one that has taken least in the last 2 s goes first, whatever its address. */
+interface ReaderHandle {
+  cut: () => void;
+}
+const readers = new Readers<ReaderHandle>();
 const budgetByLink = new Map<string, ByteBudget>();
 const COMMENT_BODY = 16 * 1024;
 const KEY_HEADER = 'x-share-key';
@@ -87,7 +90,7 @@ function keyOf(req: http.IncomingMessage): string {
 }
 
 function addressOf(req: http.IncomingMessage): string {
-  return visitorAddress(req);
+  return visitorAddress(req, visitorProofSecret());
 }
 
 /** The copy budget of one link: bytes actually sent in the last minute, over all its readers. */
@@ -101,17 +104,19 @@ function budgetOf(id: string): ByteBudget {
 
 /** Handles one request under /d/. Every path answers the response itself. */
 export async function serveShare(req: http.IncomingMessage, res: http.ServerResponse, pathname: string, method: string, now = Date.now()): Promise<void> {
+  // Once 80% of the places are taken, a newcomer makes room: the reader that has taken least in the last 2 s is cut, whatever
+  // its address. There is no fixed cap per address, so an office at one address is not refused.
+  if (slots.count >= SHARE_CROWDED_AT) readers.least(Date.now())?.cut();
   if (!slots.enter()) return json(res, 503, { error: { code: 'busy', message: 'Shared links are busy. Try again in a moment.' } }, { 'retry-after': '10', ...corsFor(req) });
-  res.once('close', () => slots.leave());
+  // A place is given back once, whether the request ends, or a reader is cut to make room for another.
+  let held = true;
+  const release = (): void => {
+    if (!held) return;
+    held = false;
+    slots.leave();
+  };
+  res.once('close', release);
   const address = addressOf(req);
-  const open = openByAddress.get(address) ?? 0;
-  if (open >= OPEN_PER_ADDRESS) return json(res, 429, { error: { code: 'slow_down', message: 'Too many requests at once. Wait a moment.' } }, { 'retry-after': '10', ...corsFor(req) });
-  openByAddress.set(address, open + 1);
-  res.once('close', () => {
-    const left = (openByAddress.get(address) ?? 1) - 1;
-    if (left > 0) openByAddress.set(address, left);
-    else openByAddress.delete(address);
-  });
   if (!perAddress.take(`share:${address}`, SHARE_REQUESTS_PER_MINUTE, now)) {
     return json(res, 429, { error: { code: 'slow_down', message: 'Too many requests. Wait a minute.' } }, { 'retry-after': '60', ...corsFor(req) });
   }
@@ -149,10 +154,17 @@ export async function serveShare(req: http.IncomingMessage, res: http.ServerResp
     // for 30 s is cut.
     const file = createReadStream(link.snapshotFile, { highWaterMark: 64 * 1024 });
     let idle: NodeJS.Timeout;
-    const cut = (): void => {
-      file.destroy();
-      res.destroy();
+    const reader: ReaderHandle = {
+      cut: () => {
+        // Gives the place back at once, so the newcomer that cut this reader gets it now.
+        release();
+        readers.remove(reader);
+        file.destroy();
+        res.destroy();
+      },
     };
+    const cut = reader.cut;
+    readers.add(reader);
     const arm = (): void => {
       clearTimeout(idle);
       idle = setTimeout(cut, IDLE_CUT_MS);
@@ -161,7 +173,9 @@ export async function serveShare(req: http.IncomingMessage, res: http.ServerResp
     file.on('data', (chunk: Buffer | string) => {
       arm();
       // The pipe reads from disk only as fast as the visitor takes the copy, so what is read is what was sent.
-      budget.charge(address, typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.length);
+      const sent = typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.length;
+      budget.charge(address, sent);
+      readers.sent(reader, sent);
       if (budget.left(address) <= 0) cut();
     });
     res.on('drain', arm);
@@ -170,6 +184,7 @@ export async function serveShare(req: http.IncomingMessage, res: http.ServerResp
     res.once('close', () => {
       clearTimeout(idle);
       file.destroy();
+      readers.remove(reader);
       untrack();
     });
     file.on('error', () => res.destroy());

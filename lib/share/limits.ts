@@ -53,6 +53,48 @@ export class Slots {
   }
 }
 
+/** The share places that count as crowded: from this many open, a newcomer makes room by cutting the least-taking reader. */
+export const SHARE_CROWDED_AT = Math.ceil(SHARE_CONNECTIONS_MAX * 0.8);
+/** The window in which a reader's bytes count when the least-taking reader is chosen. */
+export const TAKING_WINDOW_MS = 2_000;
+
+/**
+ * The copies being read now, with the bytes each sent in the last TAKING_WINDOW_MS. Whatever the address, the reader that has
+ * taken least goes first when the share places are crowded, so a stalled crowd cannot hold every place.
+ */
+export class Readers<T> {
+  private readonly rows = new Map<T, { sent: Array<{ at: number; bytes: number }>; order: number }>();
+  private seq = 0;
+
+  add(reader: T): void {
+    this.rows.set(reader, { sent: [], order: (this.seq += 1) });
+  }
+
+  remove(reader: T): void {
+    this.rows.delete(reader);
+  }
+
+  sent(reader: T, bytes: number, now = Date.now()): void {
+    const row = this.rows.get(reader);
+    if (row) row.sent.push({ at: now, bytes });
+  }
+
+  /** The reader that has taken least in the window; ties go to the one that started first. */
+  least(now = Date.now()): T | undefined {
+    let best: { reader: T; total: number; order: number } | undefined;
+    for (const [reader, row] of this.rows) {
+      row.sent = row.sent.filter((entry) => now - entry.at < TAKING_WINDOW_MS);
+      const total = row.sent.reduce((sum, entry) => sum + entry.bytes, 0);
+      if (!best || total < best.total || (total === best.total && row.order < best.order)) best = { reader, total, order: row.order };
+    }
+    return best?.reader;
+  }
+
+  get size(): number {
+    return this.rows.size;
+  }
+}
+
 /**
  * Bytes of copy a link has actually sent in the last minute, kept in one-second buckets. Charged as the copy is read from disk
  * (the pipe reads only as fast as the visitor takes it), so a request closed at once costs little. One address may use at most
