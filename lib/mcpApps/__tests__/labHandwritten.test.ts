@@ -81,3 +81,16 @@ describe('hand-written lab server (scripts/mcp-apps-lab/handwrittenServer.mjs)',
     expect(Date.now() - started).toBeGreaterThanOrEqual(900);
   });
 });
+
+describe('growing lab card', () => {
+  it('offers a card whose content grows and shrinks on its own, and reports each new height', async () => {
+    const listed = await ask('tools/list');
+    const tool = (listed.result.tools as Array<Record<string, any>>).find((t) => t.name === 'show_growing_card');
+    expect(tool?._meta?.ui?.resourceUri).toBe('ui://codoptic-lab/grow');
+    const reply = await ask('resources/read', { uri: 'ui://codoptic-lab/grow' });
+    const html: string = reply.result.contents[0].text;
+    expect(html).toContain('setInterval');
+    expect(html).toContain('ui/notifications/size-changed');
+    expect(html).toContain('reportSize()');
+  });
+});

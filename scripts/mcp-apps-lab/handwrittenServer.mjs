@@ -136,6 +136,24 @@ window.addEventListener("message", function (event) {
   }
 });`);
 
+// A card whose content grows and shrinks by itself: every 3 s it shows 2 lines, then 30, and reports each new height.
+const GROW = page('Growing card', `<h3 style="margin:0 0 6px">Growing card</h3>
+<div id="lines"></div>
+<p id="status" role="status">Showing 2 lines.</p>`, `var growing = false;
+setInterval(function () {
+  growing = !growing;
+  var count = growing ? 30 : 2;
+  var box = document.getElementById("lines");
+  box.innerHTML = "";
+  for (var i = 1; i <= count; i++) {
+    var line = document.createElement("div");
+    line.textContent = "Line " + i;
+    box.appendChild(line);
+  }
+  document.getElementById("status").textContent = "Showing " + count + " lines.";
+  reportSize();
+}, 3000);`);
+
 const ROWS = [
   { task: 'Draft the brief', done: true },
   { task: 'Review the draft', done: false },
@@ -163,6 +181,8 @@ startLabServer({
         await new Promise((resolve) => setTimeout(resolve, Math.max(0, seconds) * 1000));
         return { content: [{ type: 'text', text: `Data after ${seconds} s.` }], structuredContent: { seconds } };
       } },
+    { name: 'show_growing_card', description: 'Show a card whose content grows and shrinks by itself.', inputSchema: { type: 'object', properties: {} }, annotations: ro, _meta: { ui: { resourceUri: 'ui://codoptic-lab/grow', visibility: ['model', 'app'] } },
+      handler: () => ({ content: [{ type: 'text', text: 'Growing card shown. It changes height every 3 s.' }] }) },
     { name: 'record_answer', description: 'App only: record the name and note the person sent from the form.', inputSchema: { type: 'object', properties: { name: { type: 'string' }, note: { type: 'string' } }, required: ['name', 'note'] }, _meta: { ui: { visibility: ['app'] } },
       handler: (args) => ({ content: [{ type: 'text', text: `Recorded for ${String(args.name)}: ${String(args.note)}` }], structuredContent: { name: args.name, note: args.note } }) },
   ],
@@ -170,5 +190,6 @@ startLabServer({
     { uri: 'ui://codoptic-lab/plan', name: 'Plan card', mimeType: 'text/html;profile=mcp-app', body: PLAN },
     { uri: 'ui://codoptic-lab/form', name: 'Form card', mimeType: 'text/html;profile=mcp-app', body: FORM },
     { uri: 'ui://codoptic-lab/slow', name: 'Slow card', mimeType: 'text/html;profile=mcp-app', body: SLOW },
+    { uri: 'ui://codoptic-lab/grow', name: 'Growing card', mimeType: 'text/html;profile=mcp-app', body: GROW },
   ],
 });
