@@ -63,6 +63,11 @@ export interface RepeatOutcome {
 export const MAX_RUNS = 10;
 export const DEFAULT_RUNS = 5;
 
+/** A run that produced an answer to count: pass, fail, an error, or an unclear judge. An outage is not a run that finished. */
+export function answered(outcome: RunOutcome): boolean {
+  return outcome === 'pass' || outcome === 'fail' || outcome === 'error' || outcome === 'unjudged';
+}
+
 /** The planned order: for each case, run i on both versions, alternating which one goes first. */
 export function plan(caseIds: string[], versions: [string, string], runs: number, startRun = 0): Array<{ caseId: string; version: string; run: number }> {
   const order: Array<{ caseId: string; version: string; run: number }> = [];
@@ -126,7 +131,9 @@ export async function runRepeats(options: RepeatOptions): Promise<RepeatOutcome>
     else consecutiveOutages = 0;
     await keep(record);
     if (record.outcome !== 'stopped' && outageStop > 0 && consecutiveOutages >= outageStop) {
-      stoppedEarly = `the model did not answer in ${consecutiveOutages} runs in a row. Stopped early; the rest were not run.`;
+      // E1 point 3: the person is told how far the comparison got. An outage is never counted as a run that finished.
+      const finished = records.filter((done) => answered(done.outcome)).length;
+      stoppedEarly = `${finished} of ${queue.length} runs finished. The model did not answer in ${consecutiveOutages} runs in a row, so the rest were stopped.`;
     }
   }
   return { records, stopped: stopping(), ...(stoppedEarly ? { stoppedEarly } : {}) };

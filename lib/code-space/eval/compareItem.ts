@@ -1,5 +1,5 @@
 import { fingerprintOf } from '../../evals/fingerprint';
-import { DEFAULT_RUNS, MAX_RUNS, runRepeats, type RepeatRecord, type RunResult } from '../../evals/repeats';
+import { answered, DEFAULT_RUNS, MAX_RUNS, runRepeats, type RepeatRecord, type RunResult } from '../../evals/repeats';
 import { changeStore, keepVersion } from '../../evals/store';
 import { compareExamples, type ExampleRuns, type Verdict } from '../../evals/verdict';
 import { isOutage } from '../runtime/goalJudge';
@@ -110,7 +110,8 @@ export async function compareCodeSpaceItem(options: CodeSpaceCompareOptions): Pr
     },
     onRecord: async (record: RepeatRecord) => {
       await changeStore(options.itemId, (store) => { store.records.push(record); });
-      if (record.outcome !== 'stopped') options.onProgress?.(++finished, planned);
+      // An outage is not a run that finished: the progress and the "N of M runs finished" line do not count it.
+      if (answered(record.outcome)) options.onProgress?.(++finished, planned);
     },
   });
 
@@ -131,7 +132,7 @@ export async function compareCodeSpaceItem(options: CodeSpaceCompareOptions): Pr
   return {
     verdict,
     fingerprints,
-    runsFinished: outcome.records.filter((record) => record.outcome !== 'stopped').length,
+    runsFinished: outcome.records.filter((record) => answered(record.outcome)).length,
     runsPlanned: caseIds.length * 2 * runs,
     stopped: outcome.stopped,
     ...(outcome.stoppedEarly ? { stoppedEarly: outcome.stoppedEarly } : {}),
