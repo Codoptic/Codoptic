@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { rankMcpTools } from '../mcp/toolRank';
 import { matchUnconnectedApps } from '../mcp/suggestApp';
+import type { CatalogueApp } from '@/lib/plugins/types';
 
 // Round six W6.4 (audit A3 F5, disproof D3 F5). Finding by need was word matching only: "send an email" found Slack's search tool through
 // Slack's purpose word, "create a new issue" filled the page with create_* tools of unrelated apps, and "my calendar" found nothing.
@@ -44,13 +45,13 @@ describe('finding a tool by need', () => {
 });
 
 describe('suggesting an app by need', () => {
-  const catalogue = [
+  const catalogue = ([
     { id: 'resend', name: 'Resend', purpose: 'Send and manage email.', category: 'Code and delivery' },
     { id: 'granola', name: 'Granola', purpose: 'Read your meeting notes.', category: 'Productivity' },
     { id: 'calendly', name: 'Calendly', purpose: 'Look at and manage bookings.', category: 'Productivity' },
     { id: 'dropbox', name: 'Dropbox', purpose: 'Find and work with your files.', category: 'Storage' },
     { id: 'neon', name: 'Neon', purpose: 'Manage Postgres projects.', category: 'Data' },
-  ];
+  ] as unknown) as CatalogueApp[];
   it.each([
     ['send an email to Sam', 'resend'],
     ['what is on my calendar tomorrow', 'calendly'],
