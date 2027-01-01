@@ -17,7 +17,7 @@ import { handoffTools, MAX_HANDS } from './tools/handoff';
 import { imageTools } from './tools/image';
 import { designTools } from './tools/design';
 import { cloudSession, inBackground, localSession, NoLocalModel, SLOW_NOTE_MS, SLOW_WORDS, ticModel } from './model';
-import { answerApproval, lapseAndTell, lapseApprovals, markInterruptedApprovals, runTic, type TicDeps } from './loop';
+import { answerApproval, BACKGROUND_VIAS, lapseAndTell, lapseApprovals, markInterruptedApprovals, runTic, type TicDeps } from './loop';
 import { agentTools } from './tools/agents';
 import { allAgentCards, type AgentCard } from './agents/agentView';
 import { pauseAgentForFailures } from './agents/failurePause';
@@ -176,9 +176,6 @@ async function deps(ticId: string): Promise<TicDeps> {
     onLapsed: pushLapsed,
   };
 }
-
-/** Turns that nobody in a chat is watching: a routine, a goal, a check-in, or a handed-over task. */
-const BACKGROUND_VIAS = new Set<Via>(['routine', 'goal', 'checkin', 'tic']);
 
 /** A request that waits for a yes: the phone hears of it as before, and a chat channel only when the request came from a background turn. */
 export async function approvalWaiting(ticId: string, approval: Approval, via: Via): Promise<void> {
@@ -486,18 +483,38 @@ const LAPSE_PUSH_GAP_MS = 60_000;
  * from a channel gets one line back there (lapseAndTell in loop.ts).
  */
 function pushLapsed(ticId: string, lapsed: Approval[] = []): void {
-  void (async () => {
+  void pushLapsedNow(ticId, lapsed);
+}
+
+/** The phone and chat lines for one batch of lapses. Resolves when they are sent (or held). */
+function pushLapsedNow(ticId: string, lapsed: Approval[]): Promise<void> {
+  return (async () => {
     // In quiet hours the lapses wait for the morning, where each is said as lapsed (morning.ts).
     const settings = await readSettings(ticId).catch(() => null);
     if (settings && inQuietHours(settings.quiet)) {
-      for (const item of lapsed) await holdForMorning(ticId, { title: 'No yes came in time', body: `Nothing was done for: ${item.preview}`, approvalId: item.id }).catch(() => undefined);
+      for (const item of lapsed) await holdForMorning(ticId, { title: 'No yes came in time', body: `Nothing was done for: ${item.preview}`, approvalId: item.id, ...(item.background ? { background: true } : {}) }).catch(() => undefined);
       return;
     }
+    // The chat note is the one lapseApprovals already wrote, so nothing is added to the chat here. The phone hears once per batch.
     const now = Date.now();
-    if ((lapsePushed.get(ticId) ?? 0) + LAPSE_PUSH_GAP_MS > now) return;
-    lapsePushed.set(ticId, now);
-    await notify(ticId, 'No yes came in time', 'Nothing was done for a request. Open Tic to ask again if you still want it.', 'approval');
+    if (settings && allowedBy(settings, 'approval') && (lapsePushed.get(ticId) ?? 0) + LAPSE_PUSH_GAP_MS <= now) {
+      lapsePushed.set(ticId, now);
+      await pushToPhones({ title: 'No yes came in time', body: 'Nothing was done for a request. Open Tic to ask again if you still want it.', path: '/phone?tab=tic', tag: `tic-${ticId}-lapsed` }, 'needs').catch(() => 0);
+    }
+    // A chat channel hears of a lapse only for a background request, once, and never on a channel lapseAndTell already told.
+    if (lapsed.some((item) => item.background)) {
+      const told = lapsed.flatMap((item) => (item.replyTo ? [item.replyTo.channel] : []));
+      await sendToChatChannels(ticId, GENERIC_LAPSED, told);
+    }
   })().catch(() => undefined);
+}
+
+/** Lapses the requests whose time is up and tells them as the person is told by the app and the phone (for the timers and the start-up check). */
+export async function lapseRequests(ticId: string, now = Date.now()): Promise<Approval[]> {
+  let sent: Promise<void> = Promise.resolve();
+  const lapsed = await lapseAndTell(ticId, now, { onLapsed: (id, items) => void (sent = pushLapsedNow(id, items ?? [])) });
+  await sent;
+  return lapsed;
 }
 
 /** Lapses a request when its time is up, without anyone opening the page. */

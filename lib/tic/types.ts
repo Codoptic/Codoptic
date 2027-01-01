@@ -232,6 +232,8 @@ export interface Approval {
   status: 'waiting' | 'approved' | 'declined' | 'lapsed' | 'done' | 'failed' | 'unknown';
   /** The chat channel the request came from, if any: a lapse is told back there in one line. */
   replyTo?: ReplyTo;
+  /** Asked for by a background turn (routine, goal, check-in, tic): nobody was in the chat to see the card. Old records: not background. */
+  background?: boolean;
 }
 
 export interface AuditRow {

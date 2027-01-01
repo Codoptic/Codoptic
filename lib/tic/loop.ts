@@ -144,6 +144,9 @@ export async function lapseApprovals(ticId: string, now = Date.now()): Promise<A
 }
 
 /** Lapses requests whose time is up, tells the chat channel each one came from (one line each), and tells the caller once. */
+/** Turns that nobody in a chat is watching: a routine, a goal, a check-in, or a handed-over task. */
+export const BACKGROUND_VIAS = new Set<Via>(['routine', 'goal', 'checkin', 'tic']);
+
 export async function lapseAndTell(ticId: string, now: number, deps: Pick<TicDeps, 'onLapsed'> = {}): Promise<Approval[]> {
   const lapsed = await lapseApprovals(ticId, now);
   if (!lapsed.length) return lapsed;
@@ -220,6 +223,7 @@ async function request(ticId: string, tool: TicTool, call: ToolCall, action: Too
     ...(recipients ? { picks: recipients } : {}),
     ...(deps.handoff ? { chain: deps.handoff.chain } : {}),
     ...(deps.replyTo ? { replyTo: deps.replyTo } : {}),
+    ...(BACKGROUND_VIAS.has(via) ? { background: true } : {}),
     preview: unshown.length ? `${shown}\nThe request also names: ${unshown.join(', ')}` : shown,
     createdAt: now, expiresAt: now + (away ? ROUTINE_APPROVAL_LASTS_MS : APPROVAL_LASTS_MS), status: 'waiting',
   };
