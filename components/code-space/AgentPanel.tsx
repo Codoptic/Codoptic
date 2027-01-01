@@ -1679,6 +1679,8 @@ export function AgentPanel({
             <p role="status" className="py-10 text-ink-400">Loading the conversation…</p>
           ) : agentTimeline.length === 0 ? (
             <div className="py-10">
+              {/* A goal started from a new conversation has no message yet: its card still shows here (V2 point 4). */}
+              {session?.id ? <ImproveGoal key={`${session.id}:${improveTick}`} sessionId={session.id} /> : null}
               <p className="text-xl font-semibold text-ink-100">{projectRootPath ? `What should change in ${activeProjectName ?? 'this project'}?` : 'Open a folder to start'}</p>
               <p className="mt-2 max-w-md leading-6 text-ink-400">{projectRootPath ? 'Describe the result you want. The agent reads the project, makes the change, checks it, and shows you every edit.' : 'The agent works inside one project folder at a time.'}</p>
               {projectRootPath && (
