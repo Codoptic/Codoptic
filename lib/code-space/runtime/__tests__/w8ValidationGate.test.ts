@@ -1,3 +1,4 @@
+import { IntegrationVerifier } from '../integrationVerifier';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -184,6 +185,20 @@ describe('a change in another language is checked even when the project has a pa
       const commands = (await runner.detectValidationCommands(root, ['svc/main.go'])).filter((command) => command.kind === 'test' && command.command === 'node');
       const results = await runner.runValidationCommands(root, 'run-mixed', commands, undefined, {}, ['svc/main.go']);
       expect(results.map((result) => result.output).join('\n')).toContain('not checked: Go');
+    } finally {
+      process.env.PATH = saved;
+    }
+  });
+});
+
+describe('the progressive validation route names a language it did not check (point from review)', () => {
+  it('a Rust-only change in a nested crate names Rust on the progressive route', async () => {
+    const root = await project({ 'crate/Cargo.toml': '[package]\nname = "c"\nversion = "0.1.0"\n', 'crate/src/lib.rs': 'pub fn one() -> u8 { 1 }\n' });
+    const saved = process.env.PATH;
+    process.env.PATH = '/nonexistent-dir';
+    try {
+      const results = await new IntegrationVerifier().progressiveValidate(root, 'run-progressive', [], undefined, ['crate/src/lib.rs']);
+      expect(results.map((result) => result.output).join('\n')).toContain('not checked: Rust');
     } finally {
       process.env.PATH = saved;
     }

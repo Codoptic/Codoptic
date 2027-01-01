@@ -84,8 +84,8 @@ export class IntegrationVerifier {
   }
 
   /** Run validation commands in the progressive strategy order. */
-  async progressiveValidate(root: string, runId: string, commands: TerminalCommand[], signal?: AbortSignal): Promise<ValidationRunResult[]> {
-    return this.validation.runValidationCommands(root, runId, progressiveOrder(commands), signal);
+  async progressiveValidate(root: string, runId: string, commands: TerminalCommand[], signal?: AbortSignal, changedPaths: string[] = []): Promise<ValidationRunResult[]> {
+    return this.validation.runValidationCommands(root, runId, progressiveOrder(commands), signal, {}, changedPaths);
   }
 
   /** Spawn a test-writer subagent that writes focused scripts to .agent/tests/{runId}/ and runs them. */

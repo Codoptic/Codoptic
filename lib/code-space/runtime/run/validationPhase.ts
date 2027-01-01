@@ -251,7 +251,7 @@ export async function runValidationPhase(
       initialResults: validationRuns,
       runValidation: () =>
         verifier
-          .progressiveValidate(root, runId, validationCommands, signal)
+          .progressiveValidate(root, runId, validationCommands, signal, Array.from(ctx.ledger.keys()))
           .then((results) => withBaseline(host, root, runId, ctx, validationCommands, results, signal))
           .then(async (results) => [...results, ...(await runScreenChecks())]),
       emit,
