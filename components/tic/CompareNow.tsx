@@ -1,7 +1,7 @@
 'use client';
 
 import { Play, Scale, Square } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Button } from '@/components/ui';
 import type { AgentComparison } from '@/lib/tic/agents/agentView';
 import type { Act } from './shared';
@@ -37,10 +37,13 @@ export function CompareNow({ ticId, comparison, examples, hasEarlier, live, act 
   const running = comparison !== null && RUNNING.has(comparison.state);
   const missing = missingForCompare(examples, hasEarlier);
   // A line about a press goes once the job's state has changed: the progress line or the result takes its place.
-  useEffect(() => {
+  const stateKey = `${comparison?.id ?? ''}|${comparison?.state ?? ''}`;
+  const [seenKey, setSeenKey] = useState(stateKey);
+  if (seenKey !== stateKey) {
+    setSeenKey(stateKey);
     setMessage('');
     setStopping(false);
-  }, [comparison?.id, comparison?.state]);
+  }
   const start = async () => {
     setStarting(true);
     const reply = await act({ do: 'agent.compare', tic: ticId, runs: COMPARE_RUNS });
