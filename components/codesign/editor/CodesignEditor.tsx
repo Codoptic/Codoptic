@@ -48,7 +48,7 @@ import { INSERT_LABEL, newElement } from './insertElement';
 import { boardInView, clearSpot, insertSizeFor, placeAt, visibleSpot } from './insertScale';
 import { wordsToKeep, type PendingText } from './pendingText';
 import { alignOps, distributeOps, duplicateBoard, nudgeOps, type AlignMode } from '../canvas/arrange';
-import { alignElementOps, distributeElementOps, duplicateElementOps, groupOps, lockOps, orderOps, ungroupOps, type ArrangeItem } from '../canvas/elementArrange';
+import { offsetPasted, alignElementOps, distributeElementOps, duplicateElementOps, groupOps, lockOps, orderOps, ungroupOps, type ArrangeItem } from '../canvas/elementArrange';
 import type { Rect } from '../canvas/resize';
 import { barSlots, unionRect, type BarSlot, type BarState } from './barLayout';
 
@@ -332,7 +332,15 @@ export function CodesignEditor({ id }: { id: string }) {
     if (copied.elements.length && !into) return say('Choose a screen to paste the elements into.');
     const plan = planPaste({ target: design, clip: copied, nextId: () => newRequestId().slice(0, 12), offset: { dx: 40 * pasteCount.current, dy: 40 * pasteCount.current }, into, pictures });
     if (!plan.ops.length) return say(pasteReport(0, plan.removedLinks, missing) ?? 'Nothing could be pasted.');
-    act(plan.ops, 'Pasted');
+    // Pasted elements step away from the originals, each further paste one step more, and the pasted ones are selected so they can be dragged.
+    const pasteBoard = into ? design.boards.find((b) => b.id === into.board) : undefined;
+    const parent = pasteBoard && into ? findElement(pasteBoard.root, into.parent) : null;
+    const ops = plan.ops.map((op) => (op.op === 'insert' && into ? { ...op, element: offsetPasted([op.element], 16 * pasteCount.current, parent ?? null)[0]! } : op));
+    act(ops, 'Pasted');
+    if (into && plan.elementIds.length) {
+      setElSel({ board: into.board, ids: plan.elementIds });
+      setSelected([]);
+    }
     if (plan.boardIds.length) setSelected(plan.boardIds);
     const report = pasteReport(plan.boardIds.length + plan.elementIds.length, plan.removedLinks, missing);
     if (report) say(report);

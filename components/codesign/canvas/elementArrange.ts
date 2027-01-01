@@ -161,6 +161,13 @@ export function duplicateElementOps(board: Board, ids: string[], newId: () => st
   return ops;
 }
 
+/** Pasted elements step away from the ones they were copied from, as duplicates do: `step` times each paste. Elements in a flex or grid
+ * parent keep their place, as the flow places them. */
+export function offsetPasted(elements: DesignElement[], step: number, parent: DesignElement | null): DesignElement[] {
+  if (isFlex(parent)) return elements;
+  return elements.map((el) => ({ ...el, style: { ...el.style, ...moveStyle(el.style, step, step) } }));
+}
+
 /** Locks or unlocks each element. Elements already in that state get no change, so History stays clean. */
 export function lockOps(board: Board, ids: string[], locked: boolean): DesignOp[] {
   const ops: DesignOp[] = [];

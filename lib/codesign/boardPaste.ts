@@ -41,6 +41,11 @@ function assetIdsIn(el: DesignElement, out: Set<string>): void {
 }
 
 /** The picture ids a copy uses, so the paste can copy them first. */
+function collectIds(el: DesignElement, out: Set<string>): void {
+  out.add(el.id);
+  for (const child of el.children) if ('tag' in child) collectIds(child, out);
+}
+
 export function picturesUsedBy(clip: Clip): string[] {
   const out = new Set<string>();
   for (const b of clip.boards) assetIdsIn(b.root, out);
@@ -69,6 +74,9 @@ export function planPaste(opts: PasteOptions): PasteResult {
   for (const s of sources) if (s.board) boardMap.set(s.board.root.id, boardMap.get(s.board.id)!);
   const newBoardFor = (id: string) => boardMap.get(id);
   const targetHasBoard = (id: string) => sameDesign && target.boards.some((b) => b.id === id);
+  // Every element that is on a board of this design: an action or link to one of them is kept, as it is still there.
+  const elementsHere = new Set<string>();
+  if (sameDesign) for (const b of target.boards) collectIds(b.root, elementsHere);
   const targetHasRoot = (id: string) => sameDesign && target.boards.some((b) => b.root.id === id);
 
   let removedLinks = 0;
@@ -94,7 +102,7 @@ export function planPaste(opts: PasteOptions): PasteResult {
       return board ? { ...i, board } : null;
     }
     if (i.do === 'show' || i.do === 'hide' || i.do === 'toggle') {
-      const element = idMap.get(i.element);
+      const element = idMap.get(i.element) ?? (elementsHere.has(i.element) ? i.element : undefined);
       return element ? { ...i, element } : null;
     }
     return i;
@@ -133,6 +141,7 @@ export function planPaste(opts: PasteOptions): PasteResult {
       const element = idMap.get(name);
       if (root) attrs.href = `#${root}`;
       else if (element) attrs.href = `#${element}`;
+      else if (elementsHere.has(name)) attrs.href = `#${name}`;
       else {
         // The words stay; the link goes.
         removedLinks += 1;

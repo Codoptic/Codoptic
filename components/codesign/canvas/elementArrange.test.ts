@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyOps } from '@/lib/codesign/ops';
 import type { Board, Design, DesignElement, DesignNode, DesignOp } from '@/lib/codesign/types';
-import { alignElementOps, distributeElementOps, duplicateElementOps, groupOps, lockOps, orderOps, ungroupOps, type ArrangeItem } from './elementArrange';
+import { alignElementOps, distributeElementOps, duplicateElementOps, groupOps, offsetPasted, lockOps, orderOps, ungroupOps, type ArrangeItem } from './elementArrange';
 
 const el = (id: string, children: DesignNode[] = [], style: Record<string, string> = {}, extra: Partial<DesignElement> = {}): DesignElement => ({ id, tag: 'div', style, children, ...extra });
 
@@ -131,5 +131,22 @@ describe('lockOps and duplicateElementOps', () => {
     const after = apply(root, duplicateElementOps(board(root), ['a'], () => `new${++n}`));
     expect(shape(after)).toBe('root[a[a1],new1[new2],b]');
     expect((after.children[1] as DesignElement).style.transform).toBe('translate(16px, 16px)');
+  });
+});
+
+describe('offsetPasted', () => {
+  const el = (style: Record<string, string>): DesignElement => ({ id: 'box', tag: 'div', style, children: [] });
+
+  it('steps a pasted element away from the one it was copied from, each paste a further step', () => {
+    const [once] = offsetPasted([el({ width: '40px' })], 16, null);
+    expect(once!.style.transform).toBe('translate(16px, 16px)');
+    const [twice] = offsetPasted([once!], 16, null);
+    expect(twice!.style.transform).toBe('translate(32px, 32px)');
+  });
+
+  it('leaves an element in a flex or grid parent where the flow places it', () => {
+    const parent = { id: 'row', tag: 'div', style: { display: 'flex' }, children: [] } as DesignElement;
+    const [kept] = offsetPasted([el({ width: '40px' })], 16, parent);
+    expect(kept!.style.transform).toBeUndefined();
   });
 });

@@ -106,4 +106,20 @@ describe('planPaste for elements', () => {
     expect(out.ops).toEqual([{ op: 'insert', board: 'home', at: { parent: 'home-root' }, element: { ...menu, id: 'n1', style: {}, children: [] } }]);
     expect(out.elementIds).toEqual(['n1']);
   });
+
+  it('keeps an action and a link to an element that is still on the board it is pasted into (same design)', () => {
+    const board = blankBoard({ label: 'Phone', w: 390, h: 844 }, 'page-1');
+    board.id = 'home';
+    board.root = { ...board.root, id: 'home-root', children: [el('menu-box', 'div', { name: 'Menu box' })] };
+    const target = design('d-a', [{ id: 'home', root: 'home-root' }]);
+    target.boards = [board];
+    const copied = el('open', 'button', { interactions: [{ on: 'press', do: 'toggle', element: 'menu-box' }] }, [{ text: 'Menu' }]);
+    const link = el('to-menu', 'a', { attrs: { href: '#menu-box' } }, [{ text: 'Menu link' }]);
+    const clip: Clip = { fromDesign: 'd-a', fromBoard: 'home', boards: [], elements: [copied, link], assets: {} };
+    const out = planPaste({ target, clip, nextId: counter(), offset: { dx: 0, dy: 0 }, into: { board: 'home', parent: 'home-root' }, pictures: {} });
+    const [button, anchor] = out.ops.map((o) => (o as { element: DesignElement }).element);
+    expect(button!.interactions).toEqual([{ on: 'press', do: 'toggle', element: 'menu-box' }]);
+    expect(anchor!.attrs?.href).toBe('#menu-box');
+    expect(out.removedLinks).toBe(0);
+  });
 });
