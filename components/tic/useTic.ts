@@ -74,6 +74,11 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
         setError("This page opens from your phone's own link. On your Mac, open Codoptic, then Settings, then Phone, and scan the code.");
         return null;
       }
+      // The phone gateway refuses any browser that is not the paired phone (403 phone_only): say where Tic lives, not that it is silent.
+      if (response.status === 403 && (body as unknown as { error?: { code?: unknown } } | null)?.error?.code === 'phone_only') {
+        setError('Open this page on your paired phone.');
+        return null;
+      }
       if (!response.ok || !body || !body.tic) { setError('Tic did not answer. Trying again.'); return null; }
       // A newer read has started: this answer is out of date.
       if (mine !== seq.current) return null;
@@ -85,7 +90,8 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
       setMissing(null);
       return body;
     } catch {
-      setError("Can't reach Tic just now. Trying again.");
+      // The request never got an answer: the Mac's Codoptic is not running, or the phone cannot reach it. Say the step to take.
+      setError('Tic is not running on this Mac. Start Codoptic on the Mac, then try again.');
       return null;
     }
   }, [commit, urlFor]);
