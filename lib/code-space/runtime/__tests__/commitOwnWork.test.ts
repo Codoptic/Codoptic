@@ -283,7 +283,7 @@ describe('git_commit takes the conversation\'s own changes', () => {
     const result = await executor.execute(commit('after outside edit'), a);
     expect(result.isError).toBeFalsy();
     expect(result.content).toMatch(/kept\.js/);
-    expect(result.content).toMatch(/someone else changed it after this conversation last wrote it/);
+    expect(result.content).toMatch(/changed after this conversation last wrote it, by a background command or someone else/);
     expect(commitCount()).toBe(1);
   });
 
@@ -378,3 +378,114 @@ describe('git_commit takes the conversation\'s own changes', () => {
     expect(headFiles().filter((file) => file.startsWith('many/'))).toHaveLength(300);
   }, 60_000);
 });
+
+// Scenarios from review: ordinary work the conversation must commit. Each fails on the commit before the review fixes.
+describe('ordinary work of this conversation is committed', () => {
+  const mineOne = 'mine one\n';
+  const headText = (file: string) => git(root, 'show', `HEAD:${file}`);
+
+  it('A: two edits to one file, then one commit', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('mine.js', 'mine base', 'mine one'), a);
+    await executor.execute(edit('mine.js', 'mine one', 'mine two'), a);
+    const result = await executor.execute(commit('two edits'), a);
+    expect(result.content).not.toMatch(/someone else|had changed it before/);
+    expect(result.isError).toBeFalsy();
+    expect(headText('mine.js')).toBe('mine two\n');
+  });
+
+  it('B: the same two edits in two runs of one conversation', async () => {
+    const executor = new ToolExecutor();
+    await executor.execute(edit('mine.js', 'mine base', 'mine one'), contextFor(root, 'conv-a', 'run-1'));
+    const second = contextFor(root, 'conv-a', 'run-2');
+    await executor.execute(edit('mine.js', 'mine one', 'mine two'), second);
+    const result = await executor.execute(commit('two runs'), second);
+    expect(result.content).not.toMatch(/someone else|had changed it before/);
+    expect(result.isError).toBeFalsy();
+    expect(headText('mine.js')).toBe('mine two\n');
+  });
+
+  it('C: the main agent edits, a helper of the same conversation edits the same file, then the main agent commits', async () => {
+    const executor = new ToolExecutor();
+    const main = contextFor(root, 'conv-a', 'run-main');
+    await executor.execute(edit('mine.js', 'mine base', 'mine one'), main);
+    const helper = contextFor(root, 'conv-a', 'run-helper', { isSubagent: true } as Partial<CodeAgentContext>);
+    await executor.execute(edit('mine.js', 'mine one', 'mine two'), helper);
+    await executor.execute(run('echo hi'), main);
+    const result = await executor.execute(commit('main and helper'), main);
+    expect(result.content).not.toMatch(/someone else|had changed it before/);
+    expect(result.isError).toBeFalsy();
+    expect(headText('mine.js')).toBe('mine two\n');
+  });
+
+  it('D: an edit, a new branch made with git checkout, another edit, then commit', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('mine.js', 'mine base', 'mine one'), a);
+    await executor.execute(run('git checkout -q -b feature'), a);
+    await executor.execute(edit('mine.js', 'mine one', 'mine two'), a);
+    const result = await executor.execute(commit('on a branch'), a);
+    expect(result.content).not.toMatch(/someone else|had changed it before/);
+    expect(result.isError).toBeFalsy();
+    expect(headText('mine.js')).toBe('mine two\n');
+  });
+
+  it('E: a command that rewrites a recorded file runs while another command of the conversation starts', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('mine.js', 'mine base', 'mine one'), a);
+    const slow = executor.execute(run("printf 'mine two\\n' > mine.js; sleep 1"), a);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await executor.execute(run('echo hi'), a);
+    await slow;
+    const result = await executor.execute(commit('slow command'), a);
+    expect(result.content).not.toMatch(/someone else|had changed it before/);
+    expect(result.isError).toBeFalsy();
+    expect(headText('mine.js')).toBe('mine two\n');
+  });
+
+  it('F: a helper\'s slow command rewrites a recorded file while the main agent edits another file', async () => {
+    const executor = new ToolExecutor();
+    const main = contextFor(root, 'conv-a', 'run-main');
+    await executor.execute(edit('mine.js', 'mine base', 'mine one'), main);
+    const helper = contextFor(root, 'conv-a', 'run-helper', { isSubagent: true } as Partial<CodeAgentContext>);
+    const slow = executor.execute(run("printf 'mine two\\n' > mine.js; sleep 1"), helper);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), main);
+    await slow;
+    const result = await executor.execute(commit('helper and main'), main);
+    expect(result.content).not.toMatch(/someone else|had changed it before/);
+    expect(result.isError).toBeFalsy();
+    expect(headText('mine.js')).toBe('mine two\n');
+    expect(headText('kept.js')).toBe('module.exports = 2;\n');
+  });
+
+  it('G: an edit, git stash, git stash pop, then commit', async () => {
+    git(root, 'config', 'user.name', 't');
+    git(root, 'config', 'user.email', 't@example.com');
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
+    await executor.execute(run('git stash -q'), a);
+    await executor.execute(run('git stash pop -q'), a);
+    const result = await executor.execute(commit('after stash'), a);
+    expect(result.content).not.toMatch(/someone else|had changed it before/);
+    expect(result.isError).toBeFalsy();
+    expect(headText('kept.js')).toBe('module.exports = 2;\n');
+  });
+
+  it('a call that throws still ends its count, so the outside check works again for later calls', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
+    // A call whose tool cannot run: it ends with an error, and must not leave the conversation marked as busy.
+    await executor.execute(run('echo never'), { ...a, terminal: undefined } as unknown as CodeAgentContext).catch(() => undefined);
+    await writeFile(path.join(root, 'kept.js'), 'module.exports = 2;\nsomeone else\n', 'utf8');
+    await executor.execute(edit('mine.js', 'mine base', 'mine one'), contextFor(root, 'conv-a', 'run-b'));
+    const result = await executor.execute(commit('after a failed call'), a);
+    expect(result.content).toMatch(/kept\.js/);
+    expect(headText('kept.js')).toBe('module.exports = 1;\n');
+  });
+});
+

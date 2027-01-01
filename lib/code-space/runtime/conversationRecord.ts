@@ -9,32 +9,38 @@ import { planCommit, type ExcludedFile } from './commitSafety';
 
 /**
  * What this conversation has changed, kept on disk so it outlives one run, a restart and a second run in the same chat.
- * Each tool call copies what its ledgers hold here, and git_commit takes a file only when the record vouches for it.
+ * Every tool call (its helpers' too) copies what it changed here, and git_commit takes a file only when the record vouches for it.
  *
  * Files are compared by git's own blob ids (`git hash-object`, which applies the path's line-ending and LFS filters), so a
- * file with CRLF line endings under core.autocrlf is the same file git sees. "Clean before" is decided at each change: the
- * file matched HEAD just before that change, so a commit made by hand between two edits does not block the second.
+ * file with CRLF line endings under core.autocrlf is the same file git sees.
+ *
+ * "Clean" is a state that carries on: the conversation's work started from the text HEAD held (`baseBlob`), and stays clean
+ * while HEAD still holds that text or holds the text the conversation last left (a commit made by hand, or by the agent).
  */
 export interface RecordedChange {
-  /** The blob id of the file as the conversation last left it; null once deleted or when it cannot be read. */
+  /** The blob id of the file as the conversation last left it; null when it is gone. */
   afterBlob: string | null;
-  /** The blob id the file had before the conversation's latest change, so a commit made in between is recognised. */
-  priorBlob: string | null;
-  deleted: boolean;
   /** Whether the file existed before the conversation first changed it. */
   existedBefore: boolean;
-  /** Whether the file matched HEAD just before the conversation's latest change (a file that did not exist counts as clean). */
-  cleanBefore: boolean;
-  /** Set when someone else wrote the file after the conversation last left it. Cleared only by a commit of the file. */
+  /** Whether the work started from what HEAD held (a file that did not exist before counts as clean). */
+  clean: boolean;
+  /** The HEAD blob the work started from, while it is clean. */
+  baseBlob: string | null;
+  /** Set when the file changed while no call of this conversation was running and it no longer holds what was left. Cleared by a commit. */
   outside?: boolean;
 }
 
 type ChangeRecord = Map<string, RecordedChange>;
 
-/** Records held in memory, by their file. One copy per process, so a second copy of this module cannot overwrite a newer record. */
-const loaded = processShared('conversationRecord.loaded', () => new Map<string, ChangeRecord>());
-
 const RECORD_FOLDER = 'conversation-changes';
+/** Records held in memory, by file. One copy per process, so a second copy of this module cannot overwrite a newer record. */
+const loaded = processShared('conversationRecord.loaded', () => new Map<string, ChangeRecord>());
+/** Updates to one record run one after another, and each reads the record as it is then. Main agent and helpers share it. */
+const queues = processShared('conversationRecord.queues', () => new Map<string, Promise<unknown>>());
+/** Calls of each conversation running now. While one runs, files may be changing, so "changed by someone else" is not judged. */
+const inFlight = processShared('conversationRecord.inFlight', () => new Map<string, number>());
+
+const OUTSIDE_REASON = 'it changed after this conversation last wrote it, by a background command or someone else';
 
 function recordFile(root: string, sessionId: string): string {
   const safe = createHash('sha256').update(sessionId).digest('hex').slice(0, 24);
@@ -62,6 +68,31 @@ function save(root: string, sessionId: string, record: ChangeRecord): void {
   const temp = `${file}.${process.pid}.tmp`;
   writeFileSync(temp, JSON.stringify(Object.fromEntries(record), null, 2), 'utf8');
   renameSync(temp, file);
+}
+
+/** Runs one update of a conversation's record after the updates already asked for. The task reads the record when it runs. */
+function inOrder<T>(root: string, sessionId: string, task: () => Promise<T>): Promise<T> {
+  const key = recordFile(root, sessionId);
+  const previous = queues.get(key) ?? Promise.resolve();
+  const next = previous.catch(() => {}).then(task);
+  queues.set(key, next.catch(() => {}));
+  return next;
+}
+
+/** A call of this conversation starts. Returns true when no other call of it is running, so the outside check may judge the files. */
+export function beginCall(root: string, sessionId: string): boolean {
+  const key = recordFile(root, sessionId);
+  const running = inFlight.get(key) ?? 0;
+  inFlight.set(key, running + 1);
+  return running === 0;
+}
+
+/** A call of this conversation ends, however it ended. */
+export function endCall(root: string, sessionId: string): void {
+  const key = recordFile(root, sessionId);
+  const running = (inFlight.get(key) ?? 1) - 1;
+  if (running > 0) inFlight.set(key, running);
+  else inFlight.delete(key);
 }
 
 /** Forgets the copies held in memory, so the next read comes from disk. Used after a restart, and by tests. */
@@ -104,13 +135,10 @@ export async function repositoryOf(dir: string): Promise<string | null> {
 }
 
 /** The repository of a file's folder, asked once per folder within one call (a folder may become a repository later). */
-function repoOfFile(abs: string, cache: Map<string, string | null>): Promise<string | null> | string | null {
+async function repoOfFile(abs: string, cache: Map<string, string | null>): Promise<string | null> {
   const dir = path.dirname(abs);
-  if (cache.has(dir)) return cache.get(dir) ?? null;
-  return repositoryOf(dir).then((repo) => {
-    cache.set(dir, repo);
-    return repo;
-  });
+  if (!cache.has(dir)) cache.set(dir, await repositoryOf(dir));
+  return cache.get(dir) ?? null;
 }
 
 /** Git's blob ids for files in one repository, in one git process. A missing file, or one git cannot hash, is null. */
@@ -153,79 +181,93 @@ async function textBlob(repo: string, rel: string, text: string): Promise<string
   return hashed.status === 0 ? hashed.stdout.trim() || null : null;
 }
 
-/**
- * Copies what one ledger holds into the conversation's record. Called after every tool call, so the record is current when a
- * commit asks. A file's blob id is read from disk after the change, so what is recorded is what git would commit.
- */
-export async function noteConversationChanges(root: string, sessionId: string, ledger: ReadonlyMap<string, LedgerEntry>): Promise<void> {
-  if (!ledger.size) return;
-  const record = load(root, sessionId);
-  const byRepo = new Map<string, Array<{ abs: string; rel: string; entry: LedgerEntry }>>();
-  const repos = new Map<string, string | null>();
-  for (const [key, entry] of ledger) {
-    const abs = absoluteKey(root, key);
-    const repo = await repoOfFile(abs, repos);
-    if (!repo) continue;
-    byRepo.set(repo, [...(byRepo.get(repo) ?? []), { abs, rel: path.relative(repo, abs).split(path.sep).join('/'), entry }]);
-  }
-  let changed = false;
-  for (const [repo, items] of byRepo) {
-    const disk = await diskBlobs(repo, items.filter((item) => !item.entry.deleted).map((item) => item.rel));
-    // Most tool calls change nothing the record does not already hold, so HEAD is read only when something did change.
-    const moved = items.some(({ abs, entry }) => {
-      const prior = record.get(abs);
-      const afterBlob = entry.deleted ? null : (disk.get(path.relative(repo, abs).split(path.sep).join('/')) ?? null);
-      return !prior || prior.afterBlob !== afterBlob || prior.deleted !== entry.deleted;
-    });
-    if (!moved) continue;
-    const heads = await headBlobs(repo);
-    for (const { abs, rel, entry } of items) {
-      const afterBlob = entry.deleted ? null : (disk.get(rel) ?? null);
-      const prior = record.get(abs);
-      if (!prior) {
-        // A file that did not exist before this conversation is clean by definition; otherwise it must match HEAD as it was.
-        const cleanBefore = !entry.existedBefore || (await textBlob(repo, rel, entry.beforeContent)) === (heads.get(rel) ?? null);
-        record.set(abs, { afterBlob, priorBlob: null, deleted: entry.deleted, existedBefore: entry.existedBefore, cleanBefore });
-        changed = true;
-      } else if (prior.afterBlob !== afterBlob || prior.deleted !== entry.deleted) {
-        // Clean before this change means HEAD held what the conversation last left, so a commit made since then counts.
-        const cleanBefore = (heads.get(rel) ?? null) === prior.afterBlob;
-        record.set(abs, { ...prior, priorBlob: prior.afterBlob, afterBlob, deleted: entry.deleted, cleanBefore });
-        changed = true;
-      }
-    }
-  }
-  if (changed) save(root, sessionId, record);
+/** The record's state after the file now holds `now` and HEAD holds `head`. */
+function advance(prior: RecordedChange, now: string | null, head: string | null): RecordedChange {
+  const committed = head === prior.afterBlob;
+  const clean = committed || (prior.clean && head === prior.baseBlob);
+  return { ...prior, afterBlob: now, clean, baseBlob: clean ? head : prior.baseBlob };
 }
 
 /**
- * Before a tool that may write: a recorded file that no longer holds what the conversation left in it was written by someone
- * else (another chat, the person, a process). It is marked, and left out of the next commit until the file is committed.
+ * Copies this conversation's changes into its record. Called after every tool call (main agent and helpers alike): the ledger
+ * adds files the call wrote, and every file already recorded is brought to what is on disk now, so a file a command put back
+ * (or took away) is followed, not left as it was. Files marked outside stay marked until they are committed.
  */
-export async function noteOutsideChanges(root: string, sessionId: string): Promise<void> {
-  const record = load(root, sessionId);
-  if (!record.size) return;
-  const byRepo = new Map<string, Array<{ abs: string; rel: string; entry: RecordedChange }>>();
-  const repos = new Map<string, string | null>();
-  for (const [abs, entry] of record) {
-    const repo = await repoOfFile(abs, repos);
-    if (!repo) continue;
-    byRepo.set(repo, [...(byRepo.get(repo) ?? []), { abs, rel: path.relative(repo, abs).split(path.sep).join('/'), entry }]);
-  }
-  let changed = false;
-  for (const [repo, items] of byRepo) {
-    const disk = await diskBlobs(repo, items.filter((item) => !item.entry.deleted).map((item) => item.rel));
-    for (const { abs, rel, entry } of items) {
-      if (entry.outside) continue;
-      const now = entry.deleted ? (existsSync(path.join(repo, rel)) ? 'present' : null) : (disk.get(rel) ?? null);
-      const expected = entry.deleted ? null : entry.afterBlob;
-      if (now !== expected) {
-        record.set(abs, { ...entry, outside: true });
-        changed = true;
+export function noteConversationChanges(root: string, sessionId: string, ledger: ReadonlyMap<string, LedgerEntry>): Promise<void> {
+  return inOrder(root, sessionId, async () => {
+    const record = load(root, sessionId);
+    const written = new Map<string, LedgerEntry>();
+    for (const [key, entry] of ledger) written.set(absoluteKey(root, key), entry);
+    const repos = new Map<string, string | null>();
+    const byRepo = new Map<string, Array<{ abs: string; rel: string }>>();
+    const seen = new Set<string>();
+    for (const key of [...written.keys(), ...record.keys()]) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const repo = await repoOfFile(key, repos);
+      if (!repo) continue;
+      byRepo.set(repo, [...(byRepo.get(repo) ?? []), { abs: key, rel: path.relative(repo, key).split(path.sep).join('/') }]);
+    }
+    let changed = false;
+    for (const [repo, items] of byRepo) {
+      const disk = await diskBlobs(repo, items.map((item) => item.rel));
+      const moved = items.some(({ abs, rel }) => {
+        const prior = record.get(abs);
+        if (!prior) return written.has(abs);
+        return !prior.outside && prior.afterBlob !== (disk.get(rel) ?? null);
+      });
+      if (!moved) continue;
+      // Most calls change nothing the record does not already hold, so HEAD is read only when something did change.
+      const heads = await headBlobs(repo);
+      for (const { abs, rel } of items) {
+        const now = disk.get(rel) ?? null;
+        const head = heads.get(rel) ?? null;
+        const prior = record.get(abs);
+        if (!prior) {
+          const entry = written.get(abs);
+          if (!entry) continue;
+          // A file that did not exist before this conversation is clean by definition; otherwise it must match HEAD as it was.
+          const clean = !entry.existedBefore || (await textBlob(repo, rel, entry.beforeContent)) === head;
+          record.set(abs, { afterBlob: now, existedBefore: entry.existedBefore, clean, baseBlob: clean ? head : null });
+          changed = true;
+        } else if (!prior.outside && prior.afterBlob !== now) {
+          record.set(abs, advance(prior, now, head));
+          changed = true;
+        }
       }
     }
-  }
-  if (changed) save(root, sessionId, record);
+    if (changed) save(root, sessionId, record);
+  });
+}
+
+/**
+ * Before a call runs, when no other call of the conversation is running: a recorded file that no longer holds what the
+ * conversation left in it changed while nothing of the conversation was writing. It is marked, and left out until committed.
+ */
+export function noteOutsideChanges(root: string, sessionId: string): Promise<void> {
+  return inOrder(root, sessionId, async () => {
+    const record = load(root, sessionId);
+    if (!record.size) return;
+    const repos = new Map<string, string | null>();
+    const byRepo = new Map<string, Array<{ abs: string; rel: string; entry: RecordedChange }>>();
+    for (const [abs, entry] of record) {
+      if (entry.outside) continue;
+      const repo = await repoOfFile(abs, repos);
+      if (!repo) continue;
+      byRepo.set(repo, [...(byRepo.get(repo) ?? []), { abs, rel: path.relative(repo, abs).split(path.sep).join('/'), entry }]);
+    }
+    let changed = false;
+    for (const [repo, items] of byRepo) {
+      const disk = await diskBlobs(repo, items.map((item) => item.rel));
+      for (const { abs, rel, entry } of items) {
+        if ((disk.get(rel) ?? null) !== entry.afterBlob) {
+          record.set(abs, { ...entry, outside: true });
+          changed = true;
+        }
+      }
+    }
+    if (changed) save(root, sessionId, record);
+  });
 }
 
 /** Other conversations' records in this project: the files each holds, read now. */
@@ -253,19 +295,17 @@ function readOtherRecords(root: string, sessionId: string): Array<Map<string, Re
 
 /** Why a recorded file may not be committed, or null when it may. */
 function reasonToLeaveOut(entry: RecordedChange, blob: string | null, head: string | null, others: Array<Map<string, RecordedChange>>, abs: string): string | null {
-  if (entry.outside) return 'someone else changed it after this conversation last wrote it';
-  if (entry.deleted) {
+  if (entry.outside) return OUTSIDE_REASON;
+  if (entry.afterBlob === null) {
     if (blob !== null) return 'it came back after this conversation deleted it';
-  } else if (blob === null || blob !== entry.afterBlob) {
-    return 'it changed after this conversation wrote it';
+  } else if (blob !== entry.afterBlob) {
+    return OUTSIDE_REASON;
   }
-  if (entry.existedBefore && !entry.cleanBefore) {
-    return 'the person had changed it before this conversation edited it';
-  }
+  if (entry.existedBefore && !entry.clean) return 'the person had changed it before this conversation edited it';
   // Another conversation wrote this same text and has not committed it: unsure whose it is, so it is left out of both.
   if (blob !== null && head !== blob && others.some((record) => {
     const theirs = record.get(abs);
-    return theirs !== undefined && !theirs.deleted && theirs.afterBlob === blob;
+    return theirs !== undefined && theirs.afterBlob !== null && theirs.afterBlob === blob;
   })) {
     return 'another conversation changed it too';
   }
@@ -313,18 +353,20 @@ export async function planRecordedCommit(root: string, sessionId: string, folder
   return plan;
 }
 
-/** After a commit: the committed text is the file's starting point, so later work on it is the conversation's own. */
-export async function noteCommitted(root: string, sessionId: string, repo: string, files: readonly string[]): Promise<void> {
-  const record = load(root, sessionId);
-  const heads = await headBlobs(repo);
-  let changed = false;
-  for (const file of files) {
-    const abs = canonical(path.join(repo, file));
-    const entry = record.get(abs);
-    if (!entry) continue;
-    const head = heads.get(file) ?? null;
-    record.set(abs, { ...entry, existedBefore: head !== null, cleanBefore: head === null || head === entry.afterBlob, priorBlob: null, outside: false });
-    changed = true;
-  }
-  if (changed) save(root, sessionId, record);
+/** After a commit: the committed text is the file's new starting point, so later work on it is the conversation's own. */
+export function noteCommitted(root: string, sessionId: string, repo: string, files: readonly string[]): Promise<void> {
+  return inOrder(root, sessionId, async () => {
+    const record = load(root, sessionId);
+    const heads = await headBlobs(repo);
+    let changed = false;
+    for (const file of files) {
+      const abs = canonical(path.join(repo, file));
+      const entry = record.get(abs);
+      if (!entry) continue;
+      const head = heads.get(file) ?? null;
+      record.set(abs, { ...entry, existedBefore: head !== null, clean: head === entry.afterBlob, baseBlob: head, outside: false });
+      changed = true;
+    }
+    if (changed) save(root, sessionId, record);
+  });
 }

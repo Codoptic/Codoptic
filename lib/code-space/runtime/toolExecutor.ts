@@ -29,7 +29,7 @@ import {
 } from './autonomyPolicy';
 import { writeAgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { CodeAgentContext, ToolExecutionResult } from './tools/context';
-import { noteConversationChanges, noteOutsideChanges } from './conversationRecord';
+import { beginCall, endCall, noteConversationChanges, noteOutsideChanges } from './conversationRecord';
 import { mergeExtraDirs } from './extraDirs';
 import { loadExtraDirs } from './sessionExtraDirs';
 import { str } from './tools/shared';
@@ -300,13 +300,24 @@ export class ToolExecutor implements ToolHost {
 
   /** Execute one tool call against the workspace. Never throws for tool-level failures. */
   async execute(rawCall: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+    // A call that may write is counted while it runs (a helper's too). The outside check judges files only when it is the only one.
+    const counted = Boolean(ctx.sessionId) && !READ_ONLY_TOOLS.has(this.repairToolName(rawCall).name);
+    const alone = counted ? beginCall(ctx.root, ctx.sessionId) : false;
+    try {
+      return await this.runCall(rawCall, ctx, alone);
+    } finally {
+      if (counted) endCall(ctx.root, ctx.sessionId);
+    }
+  }
+
+  private async runCall(rawCall: ToolCall, ctx: CodeAgentContext, alone: boolean): Promise<ToolExecutionResult> {
     if (ctx.sessionId) {
       const saved = await loadExtraDirs(ctx.sessionId, ctx.mainRoot ?? ctx.root).catch(() => [] as string[]);
       if (saved.length) ctx.extraDirs = mergeExtraDirs(ctx.extraDirs, saved);
     }
     const call = this.repairToolName(rawCall);
-    // Before anything that may write: a recorded file that someone else has written since is marked, so a commit leaves it out.
-    if (!READ_ONLY_TOOLS.has(call.name) && ctx.sessionId) await noteOutsideChanges(ctx.root, ctx.sessionId).catch(() => {});
+    // Before a write, when no other call of the conversation runs: a recorded file changed since the conversation last left it is marked.
+    if (alone && !READ_ONLY_TOOLS.has(call.name) && ctx.sessionId) await noteOutsideChanges(ctx.root, ctx.sessionId).catch(() => {});
     const several = call.name === 'read_file' && Array.isArray(call.input?.paths) ? [...new Set(call.input.paths.filter((path): path is string => typeof path === 'string' && Boolean(path)))] : [];
     if (several.length) return this.readSeveral(call, several, ctx);
     try {
