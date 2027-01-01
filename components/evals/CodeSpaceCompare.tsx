@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui';
 import { changedFirst, type Verdict } from '@/lib/evals/verdict';
 import { rowWord } from '@/lib/evals/rowWords';
@@ -179,6 +179,13 @@ export function CodeSpaceCompare({
   };
 
   const busy = job?.state === 'running';
+  // When Stop (or the end of a run) removes the Stop button, keyboard focus would fall to the page. Put it back on Compare.
+  const compareRef = useRef<HTMLButtonElement>(null);
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    if (wasBusy.current && !busy && document.activeElement === document.body) compareRef.current?.focus();
+    wasBusy.current = busy;
+  }, [busy]);
   const unsavedCount = (unsaved?.tracked.length ?? 0) + (unsaved?.untracked.length ?? 0);
 
   return (
@@ -225,7 +232,7 @@ export function CodeSpaceCompare({
       ) : (
         <div className="flex gap-2">
           {/* Not `disabled` while a run goes: a disabled button drops keyboard focus to the page. Pressing it again does nothing. */}
-          <Button filled className="min-h-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50" aria-disabled={busy || undefined} title="Runs each example on both versions in throwaway copies." onClick={compare}>Compare</Button>
+          <Button ref={compareRef} filled className="min-h-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50" aria-disabled={busy || undefined} title="Runs each example on both versions in throwaway copies." onClick={compare}>Compare</Button>
           {busy && <Button className="min-h-11" title="Keeps the runs that have finished and stops the rest." onClick={stop}>Stop</Button>}
         </div>
       )}

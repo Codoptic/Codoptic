@@ -47,4 +47,32 @@ describe('V1-E6 point 3: keyboard focus is never lost to the page', () => {
     expect(compareButton().disabled).toBe(false);
     expect(document.activeElement).toBe(compareButton());
   });
+
+  it('pressing Stop, or a run ending, keeps keyboard focus on Compare, not the page', async () => {
+    let state: 'running' | 'stopped' = 'running';
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('compareId=')) {
+        return json({ compareId: 'run12345', item: 'skill:answer-fix', state, runsFinished: 2, runsPlanned: 12, startedAt: Date.now() - 1000, updatedAt: Date.now() });
+      }
+      const body = JSON.parse(String(init?.body ?? '{}')) as { do: string };
+      if (body.do === 'stop') { state = 'stopped'; return json({ ok: true }); }
+      if (body.do === 'list') return json({ cases: [{ id: 'c1', input: 'Set it', expected: 'Done', checks: [] }] });
+      if (body.do === 'estimate') return json({ free: true });
+      if (body.do === 'unsaved') return json({ tracked: [], untracked: [] });
+      return json({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    window.localStorage.setItem('codoptic.compare:/p:skill:answer-fix', 'run12345');
+    await act(async () => root!.render(<CodeSpaceCompare projectRoot="/p" item="skill:answer-fix" copy="project" baseline={{ label: 'Saved version', text: 'Saved' }} model={model} />));
+    await flush();
+    const stop = container!.querySelector('button[title^="Keeps the runs"]') as HTMLButtonElement;
+    expect(stop).not.toBeNull();
+    stop.focus();
+    await act(async () => stop.click());
+    // The server says stopped on the next read; the Stop button goes away then.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1700)); });
+    await flush();
+    expect(container!.querySelector('button[title^="Keeps the runs"]')).toBeNull();
+    expect(document.activeElement).toBe(compareButton());
+  });
 });
