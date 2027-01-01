@@ -188,7 +188,7 @@ export async function serveShare(req: http.IncomingMessage, res: http.ServerResp
     // A retry of the same comment (same reference) is answered as stored, and stored once.
     if (checked.ref && hasCommentRef(id, checked.ref)) return json(res, 200, { ok: true, duplicate: true }, cors);
     const comment: Comment = { id: randomBytes(8).toString('hex'), board: checked.board, text: checked.text, name: checked.name, at: now, ref: checked.ref };
-    appendComment(id, comment);
+    if (!appendComment(id, comment)) return json(res, 409, { error: { code: 'full', message: 'This link has as many comments as it can hold. Ask the person who shared it to make room.' } }, cors);
     return json(res, 200, { ok: true }, cors);
   }
 

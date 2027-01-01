@@ -89,6 +89,7 @@ const expiryAt = (expiry: ExpiryChoice, now: number) => {
 
 /** Makes a link. The key is returned once, here; only its hash is kept. */
 export function createLink(input: { designId: string; snapshot: ShareSnapshot; expiry: ExpiryChoice; chosen?: string[]; now?: number }): { record: LinkRecord; key: string } {
+  flushViews();
   const now = input.now ?? Date.now();
   const id = randomBytes(32).toString('base64url');
   const key = randomBytes(32).toString('base64url');
@@ -123,6 +124,7 @@ function writeSnapshot(id: string, snapshot: ShareSnapshot): void {
 
 /** Replaces the copy a link shows, with the same id and key, so the link the person sent still works. */
 export function updateLink(id: string, snapshot: ShareSnapshot, now = Date.now()): LinkView | null {
+  flushViews();
   const records = readRecords();
   const record = records[id];
   if (!record || record.endedAt !== null || !LINK_ID.test(id)) return null;
@@ -134,6 +136,7 @@ export function updateLink(id: string, snapshot: ShareSnapshot, now = Date.now()
 
 /** Ends a link at once: its copy and its comments are removed, and the record stays so the panel can say it ended. */
 export function endLink(id: string, now = Date.now()): boolean {
+  flushViews();
   const records = readRecords();
   const record = records[id];
   if (!record || !LINK_ID.test(id)) return false;
@@ -191,6 +194,7 @@ export function removeExpiredCopies(now = Date.now()): number {
 
 /** The links of one design, newest first, without their keys. */
 export function listLinks(designId: string): LinkView[] {
+  flushViews();
   removeExpiredCopies();
   return Object.values(readRecords())
     .filter((record) => record.designId === designId)
@@ -218,11 +222,35 @@ export function openLink(id: string, key: string, now = Date.now()): { snapshotF
 }
 
 /** Counts one view, for the panel's "last view". */
+/** Views are counted in memory and written with the next flush (at most every 5 s), so a request never rewrites links.json. */
+const pendingViews = new Map<string, { views: number; lastViewAt: number }>();
+let flushTimer: NodeJS.Timeout | null = null;
+
 export function recordView(id: string, now = Date.now()): void {
+  if (!LINK_ID.test(id)) return;
+  const pending = pendingViews.get(id) ?? { views: 0, lastViewAt: now };
+  pending.views += 1;
+  pending.lastViewAt = now;
+  pendingViews.set(id, pending);
+  if (!flushTimer) {
+    flushTimer = setTimeout(() => flushViews(), 5_000);
+    flushTimer.unref();
+  }
+}
+
+/** Writes the counted views into the records. Called by the timer and before any change to the records. */
+export function flushViews(): void {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  if (pendingViews.size === 0) return;
   const records = readRecords();
-  const record = records[id];
-  if (!record) return;
-  records[id] = { ...record, views: record.views + 1, lastViewAt: now };
+  for (const [id, pending] of pendingViews) {
+    const record = records[id];
+    if (record) records[id] = { ...record, views: record.views + pending.views, lastViewAt: pending.lastViewAt };
+  }
+  pendingViews.clear();
   writeRecords(records);
 }
 
@@ -234,35 +262,34 @@ export function readSnapshotFile(file: string): string {
  * Visitors' comments, one JSON line each in the link's own comments.jsonl (0600). A comment is appended, never rewritten; the
  * references already stored are kept in memory after the first read, so a request does not read the whole file again.
  */
-const commentCache = new Map<string, { refs: Set<string>; count: number }>();
+const commentCache = new Map<string, { refs: Set<string>; count: number; list: Comment[] }>();
 const commentsFile = (id: string) => path.join(folderOf(id), 'comments.jsonl');
 
-function cacheOf(id: string): { refs: Set<string>; count: number } {
+/** The link's comments, read from its file once and then kept in memory (appends and deletes keep them in step). */
+function cacheOf(id: string): { refs: Set<string>; count: number; list: Comment[] } {
   const known = commentCache.get(id);
   if (known) return known;
-  const fresh = { refs: new Set<string>(), count: 0 };
-  for (const comment of readComments(id)) {
-    fresh.count += 1;
-    if (comment.ref) fresh.refs.add(comment.ref);
+  const list: Comment[] = [];
+  const file = commentsFile(id);
+  if (LINK_ID.test(id) && existsSync(file)) {
+    for (const line of readFileSync(file, 'utf8').split('\n')) {
+      if (!line) continue;
+      try {
+        list.push(JSON.parse(line) as Comment);
+      } catch {
+        // A torn line is skipped, never shown.
+      }
+    }
   }
+  const fresh = { refs: new Set(list.map((c) => c.ref).filter((r): r is string => Boolean(r))), count: list.length, list };
   commentCache.set(id, fresh);
   return fresh;
 }
 
+/** A copy of the link's comments, oldest first. */
 export function readComments(id: string): Comment[] {
   if (!LINK_ID.test(id)) return [];
-  const file = commentsFile(id);
-  if (!existsSync(file)) return [];
-  const out: Comment[] = [];
-  for (const line of readFileSync(file, 'utf8').split('\n')) {
-    if (!line) continue;
-    try {
-      out.push(JSON.parse(line) as Comment);
-    } catch {
-      // A torn line is skipped, never shown.
-    }
-  }
-  return out;
+  return cacheOf(id).list.slice();
 }
 
 /** Whether a comment with this reference is already stored. */
@@ -273,9 +300,9 @@ export function hasCommentRef(id: string, ref: string): boolean {
 /** Deletes one visitor's comment, by the owner. Returns false when there is no such comment on this link. */
 export function deleteComment(id: string, commentId: string): boolean {
   if (!LINK_ID.test(id) || !/^[0-9a-f]{16}$/.test(commentId)) return false;
-  const all = readComments(id);
-  const kept = all.filter((c) => c.id !== commentId);
-  if (kept.length === all.length) return false;
+  const known = cacheOf(id);
+  const kept = known.list.filter((c) => c.id !== commentId);
+  if (kept.length === known.list.length) return false;
   writePrivate(commentsFile(id), kept.map((c) => JSON.stringify(c)).join('\n') + (kept.length ? '\n' : ''));
   commentCache.delete(id);
   return true;
@@ -289,22 +316,20 @@ export function ownerComments(id: string): Array<Omit<Comment, 'ref'>> {
   });
 }
 
-/** Adds one comment. At the cap, the oldest goes (the file is rewritten only then). */
-export function appendComment(id: string, comment: Comment): void {
+/**
+ * Adds one comment. At the cap (1,000 on a link) nothing is written and false is returned: the owner makes room by deleting.
+ * Refusing instead of trimming keeps every request free of a rewrite of the file.
+ */
+export function appendComment(id: string, comment: Comment): boolean {
   if (!LINK_ID.test(id)) throw new Error('That link id is not valid.');
   const known = cacheOf(id);
+  if (known.count >= COMMENT_MAX_COMMENTS) return false;
   mkdirSync(folderOf(id), { recursive: true, mode: 0o700 });
-  if (known.count >= COMMENT_MAX_COMMENTS) {
-    const kept = readComments(id).slice(-(COMMENT_MAX_COMMENTS - 1));
-    kept.push(comment);
-    writePrivate(commentsFile(id), kept.map((c) => JSON.stringify(c)).join('\n') + '\n');
-    known.count = kept.length;
-    known.refs = new Set(kept.map((c) => c.ref).filter((r): r is string => Boolean(r)));
-    return;
-  }
   appendFileSync(commentsFile(id), JSON.stringify(comment) + '\n', { mode: 0o600 });
   known.count += 1;
+  known.list.push(comment);
   if (comment.ref) known.refs.add(comment.ref);
+  return true;
 }
 
 /** Test helper and the gateway's guard: the folder a link's files live in. */

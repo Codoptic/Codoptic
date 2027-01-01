@@ -127,11 +127,11 @@ describe('share store', () => {
     expect(list[0]!.boards).toBe(1);
   });
 
-  it('keeps at most the newest comments per link', () => {
+  it('refuses comments past the cap and writes nothing more (the owner makes room)', () => {
     const { record } = createLink({ designId: DESIGN, snapshot: snap(), expiry: 'never', now: 0 });
-    for (let i = 0; i < COMMENT_MAX_COMMENTS + 5; i += 1) appendComment(record.id, { id: String(i), text: 't', name: 'V', at: i });
-    const kept = readComments(record.id);
-    expect(kept).toHaveLength(COMMENT_MAX_COMMENTS);
-    expect(kept[0]!.id).toBe('5');
+    let stored = 0;
+    for (let i = 0; i < COMMENT_MAX_COMMENTS + 5; i += 1) if (appendComment(record.id, { id: String(i).padStart(16, '0'), text: 't', name: 'V', at: i })) stored += 1;
+    expect(stored).toBe(COMMENT_MAX_COMMENTS);
+    expect(readComments(record.id)).toHaveLength(COMMENT_MAX_COMMENTS);
   });
 });
