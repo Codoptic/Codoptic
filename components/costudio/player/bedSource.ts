@@ -17,27 +17,47 @@ interface Ready { key: string; url: string }
 let worker: Worker | null = null;
 let nextId = 1;
 const waiting = new Map<number, { resolve: (bytes: Uint8Array) => void; reject: (error: Error) => void }>();
+/** Set when the worker file fails to load or fails while running: the page makes the bed itself from then on. */
+let workerDown = false;
+
+/** Rejected to everything waiting on the worker when it fails, so each one is made on the page instead. */
+export class WorkerDownError extends Error {}
 
 function pageWorker(): Worker | null {
-  if (worker || typeof Worker === 'undefined') return worker;
-  worker = new Worker(new URL('./bedWorker.worker.ts', import.meta.url), { type: 'module' });
-  worker.onmessage = (event: MessageEvent<{ id: number; bytes?: Uint8Array; error?: string }>) => {
+  if (worker || workerDown || typeof Worker === 'undefined') return worker;
+  const made = new Worker(new URL('./bedWorker.worker.ts', import.meta.url), { type: 'module' });
+  worker = made;
+  made.onmessage = (event: MessageEvent<{ id: number; bytes?: Uint8Array; error?: string }>) => {
     const job = waiting.get(event.data.id);
     if (!job) return;
     waiting.delete(event.data.id);
     if (event.data.bytes) job.resolve(event.data.bytes);
     else job.reject(new Error(event.data.error ?? 'The bed could not be made.'));
   };
-  return worker;
+  const down = () => {
+    workerDown = true;
+    worker = null;
+    made.terminate();
+    for (const [id, job] of waiting) {
+      waiting.delete(id);
+      job.reject(new WorkerDownError('The music worker could not run.'));
+    }
+  };
+  made.onerror = down;
+  made.onmessageerror = down;
+  return made;
 }
 
 export function composeOffPage(input: { mood: MusicMood; seed: number; seconds: number; cuts: number[] }): Promise<Uint8Array> {
   const w = pageWorker();
   if (!w) return composeBedBytes(input);
   const id = nextId++;
-  return new Promise((resolve, reject) => {
+  return new Promise<Uint8Array>((resolve, reject) => {
     waiting.set(id, { resolve, reject });
     w.postMessage({ id, ...input });
+  }).catch((error: unknown) => {
+    if (error instanceof WorkerDownError) return composeBedBytes(input);
+    throw error;
   });
 }
 

@@ -14,7 +14,7 @@ import { ffmpegPath, run } from './exec';
 import { place, type Plan, type Spoken } from './timeline';
 import { FPS, type Format, type Move, type Project, type Shot } from './types';
 import { PAN_ZOOM, ZOOM_RANGE, focusOf } from './camera';
-import { TAIL_MOVE, clipTailOf } from './clipCamera';
+import { TAIL_MOVE, clipTailOf, filmMoveFor } from './clipCamera';
 import { FILM_NEEDS_BYTES, freeBytesAt, lowSpaceWordsFor } from './freeSpace';
 import { captionCues, captionOptions, frameSize, titleLines, titleWrap } from './overlayRules';
 import { drawOverlays, type OverlayJob } from './words';
@@ -435,8 +435,8 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
     const spec: PieceSpec = {
       key: '',
       source,
-      // A clip made with a steady camera gets the chosen move here. An older clip already has its move in its words, so it gets none twice.
-      move: source.kind === 'clip' && !source.steady ? 'hold' : shot.move,
+      // A clip made with a steady camera gets the chosen move here; an older clip already has its move in its words (filmMoveFor).
+      move: filmMoveFor(shot.move, source.kind === 'clip' ? { steady: source.steady === true } : null),
       seconds: p.seconds,
       width: W,
       height: H,

@@ -5,7 +5,7 @@
  * one part at a time, so a waiting picture or clip of another film may go between two parts. If a later part fails, the finished
  * parts are kept and the rest of the shot is a slow move, and the person is told so.
  */
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { AssetKind } from '../assets';
@@ -56,12 +56,15 @@ export function takePrompt(shot: Shot): string {
 const newId = () => randomBytes(6).toString('hex');
 const MAX_SEED = 2 ** 31 - 16;
 
-/** What is kept for a shot's clip while it is made: the still it starts from, the parts finished, and the seed. */
+/** What is kept for a shot's clip while it is made: what every part is made from (its fingerprint), and the parts finished. */
 interface Manifest {
-  still: string;
-  count: number;
-  seed: number;
+  fingerprint: string;
   parts: { file: string; framesKept: number }[];
+}
+
+/** A fingerprint of everything a part is made from. A part made from other words, length, size, still or seed is never joined to these. */
+export function partsFingerprint(input: { words: string; format: string; width: number; height: number; seconds: number[]; frames: number[]; still: string; seed: number; count: number }): string {
+  return createHash('sha256').update(JSON.stringify(input)).digest('hex');
 }
 
 /** The folder of one shot's parts. It is kept by shot, not by job, so a new Make picks up a stopped one. */
@@ -103,16 +106,20 @@ export function makeClip(env: ClipEnv): Runner {
 
     // One clip, or the shot in equal parts (parts.ts). One clip keeps the request's own length.
     const count = Math.min(MAX_PARTS, Math.max(1, job.parts ?? 1));
-    const frames = count === 1 ? [request.frames] : Array.from({ length: count }, () => framesFor(shot.seconds / count));
+    const seconds = Array.from({ length: count }, () => shot.seconds / count);
+    const frames = count === 1 ? [request.frames] : seconds.map((sec) => framesFor(sec));
     // The same seed for the same shot, moved on by each take, as a still does.
     const seed = (seedFor(project.id, shot.id) + shot.takes.length) % MAX_SEED;
     const dir = partsDir(workDir, shot.id);
 
     // A manifest from an earlier run carries on only when it is for the same still, parts and seed.
-    let manifest = await readManifest(dir);
-    if (!manifest || manifest.still !== still.asset || manifest.count !== count || manifest.seed !== seed) {
+    // A manifest carries on only when every part is made from the same fingerprint and every part file is still there.
+    const fingerprint = partsFingerprint({ words: request.prompt, format: job.format ?? '16:9', width: request.width, height: request.height, seconds, frames, still: still.asset, seed, count });
+    const savedManifest = await readManifest(dir);
+    const intact = savedManifest !== null && savedManifest.fingerprint === fingerprint && savedManifest.parts.every((p) => existsSync(p.file));
+    const manifest: Manifest = savedManifest && intact ? savedManifest : { fingerprint, parts: [] };
+    if (!(savedManifest && intact)) {
       await fs.rm(dir, { recursive: true, force: true });
-      manifest = { still: still.asset, count, seed, parts: [] };
       await writeManifest(dir, manifest);
     }
 
@@ -120,11 +127,17 @@ export function makeClip(env: ClipEnv): Runner {
     for (let i = manifest.parts.length; i < count; i++) {
       if (ctx.signal.aborted) return { ok: false, says: 'Stopped. The finished parts are kept.' };
       const label = count > 1 ? `Clip ${i + 1} of ${count}. ` : '';
-      // Part 0 starts from the chosen still; each later part from the last good frame of the one before.
+      // Part 0 starts from the chosen still; each later part from the last good frame of the one before. A frame that cannot be
+      // read is a later part that failed: the finished parts are used, and the rest is a slow move.
       let pic = picture.path;
       if (i > 0) {
         pic = path.join(dir, `last-${i - 1}.png`);
-        if (!existsSync(pic)) await lastFrame(path.join(dir, path.basename(manifest.parts[i - 1]!.file)), pic);
+        try {
+          if (!existsSync(pic)) await lastFrame(manifest.parts[i - 1]!.file, pic);
+        } catch {
+          note = `Made ${i} of ${count} clips. The rest of the shot is a slow move.`;
+          break;
+        }
       }
       const out = path.join(dir, `part-${i}.mp4`);
       const outcome = await withHeavyLock(async () => {
@@ -136,7 +149,8 @@ export function makeClip(env: ClipEnv): Runner {
         return runClipChild(
           { modelDir: program.modelDir, tokenizerDir: program.tokenizerDir, picture: pic, prompt: request.prompt, out, width: request.width, height: request.height, frames: frames[i]!, seed },
           { python: program.python, script: program.script, spawn: program.spawn },
-          { signal: ctx.signal, says: (line, progress) => void ctx.says(`${label}${line}${slow}`, progress) },
+          // Each part reports 0 to 1; across the shot that is (part + progress) / parts, so the bar never goes back.
+          { signal: ctx.signal, says: (line, progress) => void ctx.says(`${label}${line}${slow}`, progress === null ? null : (i + progress) / count) },
         );
       }, ctx.signal);
       if (!outcome) return { ok: false, says: 'Stopped. The finished parts are kept.' };

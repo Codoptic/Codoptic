@@ -11,7 +11,7 @@ import { formatLabel } from '../model/format';
 import { motionNote } from '../model/motion';
 import { shortcutFor } from '../model/shortcuts';
 import { cameraStyleFor } from './cameraTransform';
-import { clipCameraOf } from '@/lib/costudio/clipCamera';
+import { clipCameraOf, filmMoveFor } from '@/lib/costudio/clipCamera';
 import { focusOf } from '@/lib/costudio/camera';
 import { filmSeconds, frameAt } from './playback';
 import { placeTitle } from './titleBox';
@@ -197,7 +197,7 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
       // A clip keeps its own motion and gets the same camera as the export (lib/costudio/clipCamera.ts): the chosen move over the shot,
       // or, for Fixed camera on a shorter clip, a slow push in over the rest.
       // An older clip has its move in its words, so the film gives it none: the preview does the same.
-      const clipMove = clipTake?.camera === 'steady' ? shot.move : 'hold';
+      const clipMove = clipTake ? filmMoveFor(shot.move, { steady: clipTake.camera === 'steady' }) : shot.move;
       const cam = clipTake
         ? clipCameraOf(clipMove, clipTake.seconds ?? p.seconds, p.seconds, local)
         : { move: shot.move, progress: shot.seconds > 0 ? local / Math.max(p.seconds, 0.01) : 0 };

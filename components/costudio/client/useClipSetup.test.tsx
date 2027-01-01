@@ -181,3 +181,21 @@ it('makes a waiting clip once when the film is open in two tabs', async () => {
   one.unmount();
   two.unmount();
 });
+
+// Fails on eaa408ff: the part count was kept only in memory, so a reload made one clip for a shot asked for in three parts.
+it('makes the waiting shot in the parts it was asked for, even after a reload', async () => {
+  api.clipSetup.mockResolvedValue(view('notSetUp'));
+  const first = await mount();
+  await act(async () => { await control.current!.request('s1', 3); });
+  expect(control.current!.pendingShot).toBe('s1');
+  first.unmount();
+
+  api.clipSetup.mockResolvedValue(view('settingUp', { step: 'Downloading', stepNumber: 2 }));
+  const reloaded = await mount();
+  await ticks(4000);
+  api.clipSetup.mockResolvedValue(view('ready'));
+  await ticks(4000);
+  expect(api.makeClip).toHaveBeenCalledTimes(1);
+  expect(api.makeClip).toHaveBeenCalledWith('f1', 's1', 3);
+  reloaded.unmount();
+});

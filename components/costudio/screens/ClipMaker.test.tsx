@@ -44,6 +44,15 @@ it('offers "Make a real clip" with its tooltip when the Mac is ready, and asks f
   root.unmount();
 });
 
+// Fails on eaa408ff: the estimate ignored a clip that had finished on this Mac, so it always showed the plain range.
+it('estimates the two ways from the time a clip took here, once one has finished', async () => {
+  const clip = control(setup('ready'));
+  const root = await render({ clip, shot: shot({ seconds: 8 }), jobs: [job({ state: 'done', progress: null, says: 'Done.', at: 0, endedAt: 360_000, parts: 2 })] });
+  const starts = (text: string) => [...box.querySelectorAll('button')].find((b) => b.textContent?.startsWith(text)) ?? null;
+  expect(starts('Fill the shot: 2 clips')!.textContent).toContain('about 5 to 7 min');
+  root.unmount();
+});
+
 it('offers two ways for a shot longer than one clip: one clip with a slow move, or the shot filled with every clip it needs', async () => {
   const clip = control(setup('ready'));
   const root = await render({ clip, shot: shot({ seconds: 8 }) });

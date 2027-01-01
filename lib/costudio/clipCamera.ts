@@ -28,6 +28,15 @@ export interface ClipCamera {
   progress: number;
 }
 
+/**
+ * The move the film really uses for a shot's picture. A clip made with a steady camera gets the shot's chosen move. An older clip
+ * already has its move in its words, so it holds (the film, the preview and the editor's words all call this one function).
+ * A still gets the shot's move. `clip` is null for a still.
+ */
+export function filmMoveFor(shotMove: Move, clip: { steady: boolean } | null): Move {
+  return clip && !clip.steady ? 'hold' : shotMove;
+}
+
 /** The camera of a clip at a point in its shot (local seconds from the shot's start). */
 export function clipCameraOf(move: Move, clipSeconds: number, shotSeconds: number, local: number): ClipCamera {
   const clamp = (v: number) => Math.min(1, Math.max(0, v));

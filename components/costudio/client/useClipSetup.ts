@@ -22,11 +22,28 @@ function readWaiting(filmId: string): string | null {
   }
 }
 
-/** Returns whether the browser kept it. */
-function writeWaiting(filmId: string, shot: string | null): boolean {
+/** How many parts the waiting shot is made in, kept with it so a reload still makes the whole shot. */
+const waitingPartsKey = (filmId: string) => `costudio.waitingClipParts.${filmId}`;
+
+function readWaitingParts(filmId: string): number {
   try {
-    if (shot) window.localStorage.setItem(waitingKey(filmId), shot);
-    else window.localStorage.removeItem(waitingKey(filmId));
+    const parts = Number(window.localStorage.getItem(waitingPartsKey(filmId)));
+    return Number.isInteger(parts) && parts >= 1 && parts <= 12 ? parts : 1;
+  } catch {
+    return 1;
+  }
+}
+
+/** Returns whether the browser kept it. */
+function writeWaiting(filmId: string, shot: string | null, parts: number): boolean {
+  try {
+    if (shot) {
+      window.localStorage.setItem(waitingKey(filmId), shot);
+      window.localStorage.setItem(waitingPartsKey(filmId), String(parts));
+    } else {
+      window.localStorage.removeItem(waitingKey(filmId));
+      window.localStorage.removeItem(waitingPartsKey(filmId));
+    }
     return Boolean(shot);
   } catch {
     // No storage (private mode): the clip still waits until the page is shut.
@@ -58,12 +75,13 @@ export function useClipSetup(filmId: string): ClipControl {
   const [note, setNote] = useState<string | null>(null);
   const pending = useRef<string | null>(pendingShot);
   // How many clips the waiting shot is made in; kept while the set-up runs, and one clip when the page was reloaded.
-  const pendingParts = useRef(1);
+  const pendingParts = useRef(pendingShot !== null ? readWaitingParts(filmId) : 1);
   const kept = useRef(pendingShot !== null);
-  const setPendingShot = useCallback((shot: string | null) => {
+  const setPendingShot = useCallback((shot: string | null, parts = 1) => {
     pending.current = shot;
+    pendingParts.current = parts;
     setPendingShotState(shot);
-    kept.current = writeWaiting(filmId, shot);
+    kept.current = writeWaiting(filmId, shot, parts);
   }, [filmId]);
   const alive = useRef(true);
 
@@ -102,6 +120,8 @@ export function useClipSetup(filmId: string): ClipControl {
   useEffect(() => {
     if (view?.state !== 'ready' || !pending.current) return;
     const shot = pending.current;
+    // Read before the waiting shot is cleared below, which resets the count.
+    const parts = pendingParts.current;
     // Another tab with this film may have started it, or it was cancelled there: what the browser keeps decides.
     const taken = kept.current && readWaiting(filmId) !== shot;
     if (!taken) setPendingShot(null);
@@ -110,7 +130,7 @@ export function useClipSetup(filmId: string): ClipControl {
       setPendingShotState(null);
     }
     setPanelOpen(false);
-    if (!taken) void queue(shot, pendingParts.current);
+    if (!taken) void queue(shot, parts);
   }, [view, queue, setPendingShot, filmId]);
 
   const request = useCallback(async (shot: string, parts = 1) => {
@@ -125,8 +145,7 @@ export function useClipSetup(filmId: string): ClipControl {
     }
     if (current.state === 'ready') return queue(shot, parts);
     if (current.state === 'cannot') return setNote(current.why ?? 'This Mac cannot make clips.');
-    pendingParts.current = parts;
-    setPendingShot(shot);
+    setPendingShot(shot, parts);
     setPanelOpen(true);
   }, [view, read, queue, setPendingShot]);
 

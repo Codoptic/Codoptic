@@ -9,7 +9,7 @@ import type { Plan } from '@/lib/costudio/timeline';
 import { chosenStill, pictureState } from '../model/shotState';
 import { clipIsOlder } from '../model/clipState';
 import { clipSeconds } from '../model/format';
-import { tailWordsOf } from '@/lib/costudio/clipCamera';
+import { filmMoveFor, tailWordsOf } from '@/lib/costudio/clipCamera';
 import { CommitText } from './Commit';
 import { ClipMaker } from './ClipMaker';
 import type { ClipControl } from '../client/useClipSetup';
@@ -150,7 +150,7 @@ export function ShotDetails(props: ShotDetailsProps) {
               className="aspect-video w-full rounded bg-ink-900 object-contain"
             />
             <p className="text-xs text-ink-400">{shot.clip === previewTake.id ? 'The film uses this clip. It has no sound.' : 'A clip with no sound. It is not in the film yet.'}</p>
-            {previewTake.seconds !== undefined && tailWordsOf(shot.move, previewTake.seconds, shot.seconds) ? <p className="text-xs text-ink-300">{tailWordsOf(shot.move, previewTake.seconds, shot.seconds)}</p> : null}
+            {previewTake.seconds !== undefined && tailWordsOf(filmMoveFor(shot.move, { steady: previewTake.camera === 'steady' }), previewTake.seconds, shot.seconds) ? <p className="text-xs text-ink-300">{tailWordsOf(filmMoveFor(shot.move, { steady: previewTake.camera === 'steady' }), previewTake.seconds, shot.seconds)}</p> : null}
             {clipIsOlder(previewTake, shot) ? <p role="status" className="text-xs text-accent-warm">Older than its picture</p> : null}
             <div className="flex flex-wrap gap-2">
               {shot.clip === previewTake.id ? (

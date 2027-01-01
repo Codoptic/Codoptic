@@ -5,7 +5,7 @@ import type { Job, Shot } from '@/lib/costudio/types';
 import type { ClipControl } from '../client/useClipSetup';
 import { clipStatus, failedClip } from '../model/clipState';
 import { ClipSetupPanel } from './ClipSetupPanel';
-import { makeChoicesFor, MAX_PART_SECONDS } from '@/lib/costudio/clips/parts';
+import { makeChoicesFor, MAX_PART_SECONDS, measuredSecondsPerClip } from '@/lib/costudio/clips/parts';
 
 export interface ClipMakerProps {
   shot: Shot;
@@ -23,7 +23,8 @@ export function ClipMaker({ shot, number, jobs, clip, onStopJob }: ClipMakerProp
   const failed = failedClip(shot, jobs);
   const tip = '5 to 10 minutes, free on this Mac';
   // A shot longer than one clip offers the two ways to make it: one clip with a slow move, or the shot filled with every clip it needs.
-  const choices = shot.seconds > MAX_PART_SECONDS ? makeChoicesFor(shot.seconds) : null;
+  // Once a clip has finished on this Mac its time is used for the estimate; until then the plain range.
+  const choices = shot.seconds > MAX_PART_SECONDS ? makeChoicesFor(shot.seconds, measuredSecondsPerClip(jobs)) : null;
   const panel = clip.panelOpen && clip.view ? (
     <ClipSetupPanel view={clip.view} waiting={clip.pendingShot === shot.id} onYes={() => void clip.yes()} onStop={() => void clip.stop()} onClose={clip.closePanel} />
   ) : null;
