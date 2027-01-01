@@ -9,6 +9,7 @@ import { agentDisplayDedupeKey, agentMessageText, sanitizeAgentDisplayText } fro
 import { isRunLimitMessage } from '@/lib/code-space/runLimitMessage';
 import type { RunEvidence } from '@/lib/code-space/agent/runEvidence';
 import { foldWorkflowRuns, type WorkflowRunView } from '@/lib/code-space/runtime/workflows/workflowView';
+import type { ImproveSettings } from '@/lib/code-space/runtime/goalStore';
 
 export type AgentTimelineItem =
   | { id: string; kind: 'user_prompt'; content: string; files?: AttachedFile[]; messageId: string; createdAt: number; /** The request never reached the agent: offer a Retry. */ notSent?: boolean; notSentReason?: 'offline' | 'unreachable' }
@@ -16,6 +17,8 @@ export type AgentTimelineItem =
   | { id: string; kind: 'status_summary'; text: string; status?: AgentRunFeedEntry['status']; createdAt: number }
   /** A progress line with one button to the Plugins page (Connect an app, or Sign in again). Shown as a card, not in run details. */
   | { id: string; kind: 'app_action'; title: string; detail?: string; action: { label: string; href: string }; status?: AgentRunFeedEntry['status']; createdAt: number }
+  /** A measure card the agent proposed (propose_number_goal): the person starts it or not. */
+  | { id: string; kind: 'improve_card'; settings: ImproveSettings; reason: string; createdAt: number }
   | {
       /** Consecutive tool calls between two messages, shown as one compact, expandable line. */
       id: string;
@@ -197,6 +200,10 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
     lastDetailAt = Math.max(lastDetailAt, call.createdAt);
   }
   for (const entry of session.runFeed ?? []) {
+    if (entry.improve) {
+      items.push({ id: `improve:${entry.id}`, kind: 'improve_card', settings: entry.improve.settings, reason: entry.improve.reason, createdAt: entry.createdAt });
+      continue;
+    }
     if (entry.kind === 'progress' && entry.action && entry.title) {
       items.push({ id: `app:${entry.id}`, kind: 'app_action', title: sanitizeAgentDisplayText(entry.title) || entry.title, detail: entry.detail, action: entry.action, status: entry.status, createdAt: entry.createdAt });
       continue;
@@ -568,6 +575,7 @@ function orderRank(kind: AgentTimelineItem['kind']): number {
       return 8;
     case 'workflow_run':
     case 'app_action':
+    case 'improve_card':
       return 2;
   }
 }

@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { addToQueue, approveCheck, changeHeld, mergeAnyway, queueProgress, readQueue, removeFromQueue, reorderQueue, runQueue, setQueuePaused, stopQueue } from '@/lib/code-space/runtime/mergeQueue';
+import { addToQueue, approveCheck, changeHeld, mergeAnyway, queueProgress, readQueue, settleQueue, removeFromQueue, reorderQueue, runQueue, setQueuePaused, stopQueue } from '@/lib/code-space/runtime/mergeQueue';
 import { askToFixCheck } from '@/lib/code-space/runtime/copyResolve';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { guardPath } from '@/lib/security/pathGuard';
@@ -33,6 +33,8 @@ export async function POST(req: Request) {
   if (!guarded.ok || !isFolder) return Response.json({ ok: false, reason: 'That project folder does not exist on this Mac.' }, { status: 400 });
   const root = guarded.resolved;
   const { action, sessionId, id, order, mode, command } = parsed.data;
+  // What was merged by hand or by an agent is no longer waiting. Looked at while nothing runs: a run does it itself.
+  if (action === 'list' && !queueProgress(root)) settleQueue(root);
   if (action === 'list') return Response.json({ ok: true, queue: readQueue(root), progress: queueProgress(root) });
   if (action === 'stop') {
     const stopped = stopQueue(root);

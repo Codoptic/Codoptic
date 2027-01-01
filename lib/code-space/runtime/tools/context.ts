@@ -275,6 +275,10 @@ export interface CodeAgentContext {
   /** A background helper: its id (its owner on the task list), and what it tells the main agent. Absent for the main agent. */
   helperId?: string;
   tellMain?: (input: { kind: string; text: string; files?: string[] }) => { ok: boolean; text: string };
+  /** A helper sends another helper of the same run a message (team_message). Absent for the main agent. */
+  teamMessage?: (input: { to: string; text: string }) => { ok: boolean; text: string };
+  /** A claim (taken) or a release of a task-list item by this helper, so its team member lists it. */
+  teamItem?: (itemId: string, taken: boolean) => void;
   /** The run's requirement ledger and bug-fix gate (Code mode only; helpers and other modes have none). */
   work?: import('../workTracker').WorkTracker;
   readHashes?: Map<string, string>;
@@ -303,6 +307,8 @@ export interface CodeAgentContext {
   checkAhead?: import('../independentTests/ahead').CheckAhead;
   /** A run the harness makes itself (a check after the last edit): nothing it would need approval for is asked; it is refused instead. */
   nothingAsked?: boolean;
+  /** A comparison run (the examples panel): nobody is there to answer, so nothing is parked for the person; what would need an answer is refused at once. */
+  nobodyAnswers?: boolean;
   /** What this run's result will be checked for, agreed before the work began (independentTests/brief.ts). */
   agreedPoints?: import('../independentTests/tester').Point[];
   /** A goal's own record of what its tools returned, which summing up the conversation does not touch. */

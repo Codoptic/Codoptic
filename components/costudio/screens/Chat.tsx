@@ -29,7 +29,7 @@ const retryButton = (onRetry: () => void, disabled: boolean) => (
 );
 
 /** Talks to the film's agent. The saved chat is shown on open and kept up to date; the words of a turn this window runs stream in. */
-export function Chat({ filmId, onTurnDone }: { filmId: string; onTurnDone?: () => void }) {
+export function Chat({ filmId, onTurnDone, onRunning }: { filmId: string; onTurnDone?: () => void; /** Told when a turn on this film starts or ends, in any window. */ onRunning?: (running: boolean) => void }) {
   const [saved, setSaved] = useState<ChatLine[]>([]);
   const [remote, setRemote] = useState<{ running: boolean; latest: string | null }>({ running: false, latest: null });
   const [live, setLive] = useState<Live[]>([]);
@@ -113,6 +113,7 @@ export function Chat({ filmId, onTurnDone }: { filmId: string; onTurnDone?: () =
   const stop = () => void stopTurn(filmId).then(() => refresh());
 
   const running = turn.running || remote.running;
+  useEffect(() => onRunning?.(running), [onRunning, running]);
   // A screen reader hears the start and the end of a turn, never each word as it streams.
   const [ran, setRan] = useState(false);
   if (running && !ran) setRan(true);

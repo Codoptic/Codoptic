@@ -19,6 +19,7 @@ import { runCwdChangedHooks, runWorktreeCreateHooks, runWorktreeRemoveHooks } fr
 import { renameConversation } from '../conversationList';
 import { str } from './shared';
 import type { ToolHost } from './host';
+import { settleQueue } from '../mergeQueue';
 
 /**
  * A commit or a push runs the project's own hooks (lint, types, tests), which take minutes in a real project. At 30 s git was stopped
@@ -386,6 +387,7 @@ export async function mergeStateTool(host: ToolHost, call: ToolCall, ctx: CodeAg
     const result = await runValidationMatrix(host, { ...call, input: { changedPaths: mergeTouchedPaths(ctx.root) } }, ctx);
     return { ok: !result.isError && !result.refused, output: result.content };
   }, [...ctx.ledger.keys()]);
+  if (outcome.ok) settleQueue(ctx.root);
   return outcome.ok ? { content: `Committed the merge as ${outcome.commit}. The checks pass.` } : { content: outcome.reason, isError: true, recoverable: true };
 }
 
@@ -397,6 +399,7 @@ export async function mergeBranchTool(host: ToolHost, call: ToolCall, ctx: CodeA
   if (parked) return parked;
   const inUse = await activeProjectRoots();
   const outcome = mergeBranch(ctx.root, branch, { resolve: call.input.resolve === true, inUse });
+  if (outcome.status === 'merged' || outcome.status === 'up_to_date') settleQueue(ctx.root);
   return formatMerge(outcome, branch);
 }
 

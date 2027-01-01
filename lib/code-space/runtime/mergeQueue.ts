@@ -138,7 +138,7 @@ function writeQueue(root: string, state: QueueState): void {
 }
 
 /** Adds a copy that has changes to merge. A copy already in the queue is left where it is. */
-export function addToQueue(root: string, sessionId: string): { ok: true } | { ok: false; reason: string } {
+export function addToQueue(root: string, sessionId: string, title?: string): { ok: true } | { ok: false; reason: string } {
   const record = copyRecordFor(root, sessionId);
   if (!record) return { ok: false, reason: 'This conversation has no copy of the project, so there is nothing to queue.' };
   const status = sessionCopyStatus(root, sessionId);
@@ -147,10 +147,28 @@ export function addToQueue(root: string, sessionId: string): { ok: true } | { ok
   const id = copyIdFor(sessionId);
   if (state.items.some((item) => item.id === id && item.status !== 'merged' && item.status !== 'skipped')) return { ok: true };
   const now = Date.now();
-  const title = record.branch.replace(/^codoptic\//, '').replace(/-[0-9a-f]{6}$/, '').replace(/-/g, ' ');
-  state.items = [...state.items.filter((item) => item.id !== id), { id, sessionId, branch: record.branch, title, status: 'waiting', addedAt: now, updatedAt: now }];
+  const shown = title?.trim() || record.branch.replace(/^codoptic\//, '').replace(/-[0-9a-f]{6}$/, '').replace(/-/g, ' ');
+  state.items = [...state.items.filter((item) => item.id !== id), { id, sessionId, branch: record.branch, title: shown, status: 'waiting', addedAt: now, updatedAt: now }];
   writeQueue(root, state);
   return { ok: true };
+}
+
+/**
+ * Marks the queued copies whose work is already in the branch they started from, however it got there: the agent merges a helper's
+ * branch itself when its task needs the work, and a person may do so in a terminal. Left as waiting, each would be checked and merged again.
+ */
+export function settleQueue(root: string): void {
+  const open = readQueue(root).items.filter((item) => item.status === 'waiting' || item.status === 'held');
+  const done = new Map(open.flatMap((item) => {
+    const from = copyRecordFor(root, item.sessionId)?.from;
+    return from && gitIn(root, ['merge-base', '--is-ancestor', item.branch, from]).status === 0 ? [[item.id, from] as const] : [];
+  }));
+  if (!done.size) return;
+  const state = readQueue(root);
+  state.items = state.items.map((item) => (done.has(item.id) && (item.status === 'waiting' || item.status === 'held')
+    ? { ...item, status: 'merged', hold: undefined, reason: `Already in ${done.get(item.id)}.`, failure: undefined, pending: undefined, skipChecks: undefined, updatedAt: Date.now() }
+    : item));
+  writeQueue(root, state);
 }
 
 /** Removes a copy from the queue. A copy being merged right now is not removed. */
@@ -328,6 +346,7 @@ async function mergeOne(root: string, item: QueueItem, state: QueueState, deps: 
 export async function runQueue(root: string, mode: 'next' | 'all', deps: QueueDeps = defaultQueueDeps): Promise<QueueRun> {
   if (running.has(root)) return { ok: false, reason: 'The queue is already running in this project. Wait for it to finish.' };
   if (operationIn(root)) return { ok: false, reason: 'A merge or rebase is unfinished in your project folder. Settle it first, then run the queue.' };
+  settleQueue(root);
   running.add(root);
   try {
     const merged: string[] = [];

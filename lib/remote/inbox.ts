@@ -51,7 +51,6 @@ async function approval(run: RunIndexRecord, call: ParkedToolCall): Promise<Need
 
 async function waitingIn(run: RunIndexRecord): Promise<NeedView[]> {
   const base = { runId: run.runId, sessionId: run.sessionId, project: run.projectName, task: run.title, since: run.updatedAt };
-  if (isLive(run.runId)) return Promise.all(listParkedToolCalls(run.runId).map((call) => approval(run, call)));
   if (run.state === 'interrupted') {
     if (Date.now() - run.updatedAt > INTERRUPTED_MS || !(await readContinuation(run.sessionId, run.runId))) return [];
     return [{ ...base, id: `interrupted:${run.runId}`, kind: 'interrupted', message: { headline: 'The run was cut off', project: run.projectName, task: run.title, body: run.note, choices: [{ label: 'Carry on', say: 'Carry on from where you stopped.', tone: 'go' }], urgent: false } }];
@@ -139,8 +138,11 @@ export async function home(): Promise<HomeView> {
   const recent = records.slice(0, RUNS_READ);
   const old = wentOn(recent);
   const now = Date.now();
+  // A live run's own approvals are read for every live run, not only the recent ones that are not 'gone on': a run that asked a
+  // question and was followed by a later run in its conversation can still be parked on an approval (and the terminal lists it).
   const needs = (await Promise.all([
-    ...recent.filter((run) => !old.has(run.runId) && !run.comparisonId).map(waitingIn),
+    ...recent.filter((run) => !old.has(run.runId) && !run.comparisonId && !isLive(run.runId)).map(waitingIn),
+    ...all.filter((run) => !run.comparisonId && isLive(run.runId)).map((run) => Promise.all(listParkedToolCalls(run.runId).map((call) => approval(run, call)))),
     Promise.all(listParkedToolCalls('').map((call) => approval(withoutRun(call), call))),
   ])).flat().sort((a, b) => urgency(a) - urgency(b) || a.since - b.since);
   const waits = new Map((await listWakes()).map((wake) => [wake.sessionId, wakeView(wake)]));

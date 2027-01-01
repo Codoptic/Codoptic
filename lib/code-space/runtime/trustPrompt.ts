@@ -27,10 +27,11 @@ export async function requestHookTrust(options: {
   const toolCallId = hookTrustPromptId(options.digest);
   if (getParkedToolCall(toolCallId)) return false;
   const input = { root: options.root, digest: options.digest, commands: options.commands };
-  parkToolCall({ toolCallId, runId: '', name: HOOK_TRUST_TOOL, input, cwd: options.root, createdAt: Date.now() } satisfies ParkedToolCall);
+  const reason = 'This folder defines command hooks in .agent/hooks.json. They run on tool calls only if you trust them; until then they do nothing. Trust covers hooks.json, the files each command names and the folder those files sit in (package.json for npm, pnpm, yarn, bun and npx; the Makefile for make). Code a script loads from anywhere else is not covered, and a change in what is covered asks again.';
+  parkToolCall({ toolCallId, runId: '', name: HOOK_TRUST_TOOL, input, cwd: options.root, createdAt: Date.now(), reason } satisfies ParkedToolCall);
   await options.emitRuntime('tool.approval.required', {
     tool: HOOK_TRUST_TOOL,
-    reason: 'This folder defines command hooks in .agent/hooks.json. They run on tool calls only if you trust them; until then they do nothing. Trust covers hooks.json, the files each command names and the folder those files sit in (package.json for npm, pnpm, yarn, bun and npx; the Makefile for make). Code a script loads from anywhere else is not covered, and a change in what is covered asks again.',
+    reason,
     toolCallId,
     input,
     cwd: options.root,
@@ -103,13 +104,14 @@ export async function requestWorkspaceTrust(options: {
     omitted,
     fileDigests: Object.fromEntries(options.files.map((file) => [file.path, fileDigest(file)])),
   };
-  parkToolCall({ toolCallId, runId: '', name: TRUST_TOOL, input, cwd: options.root, createdAt: Date.now() } satisfies ParkedToolCall);
   const changes = previews.length + omitted.length;
+  const reason =
+    'This folder has instruction files. Trust them to shape how the agent works here; until then they are shown as data only.' +
+    (changes > 0 ? ` ${changes} of ${options.files.length} are new or changed since you last trusted this folder and are shown below.` : '');
+  parkToolCall({ toolCallId, runId: '', name: TRUST_TOOL, input, cwd: options.root, createdAt: Date.now(), reason } satisfies ParkedToolCall);
   await options.emitRuntime('tool.approval.required', {
     tool: TRUST_TOOL,
-    reason:
-      'This folder has instruction files. Trust them to shape how the agent works here; until then they are shown as data only.' +
-      (changes > 0 ? ` ${changes} of ${options.files.length} are new or changed since you last trusted this folder and are shown below.` : ''),
+    reason,
     toolCallId,
     input,
     cwd: options.root,

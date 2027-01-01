@@ -51,7 +51,7 @@ export function ShotCard(props: ShotCardProps) {
     <div
       data-shot={shot.id}
       tabIndex={0}
-      aria-label={`Shot ${number}: ${shot.name}. ${shot.seconds} seconds. ${picture.says}. Alt and arrow keys move it.`}
+      aria-label={`Shot ${number}: ${shot.name}. ${shot.seconds} seconds. ${picture.says}. Alt with the left or right arrow key moves it.`}
       aria-current={selected ? 'true' : undefined}
       draggable
       onDragStart={props.onDragStart}
@@ -82,7 +82,7 @@ export function ShotCard(props: ShotCardProps) {
         <GripVertical size={14} strokeWidth={1.8} aria-hidden className="mt-0.5 shrink-0 text-ink-500" />
         <div className="grid min-w-0 flex-1 gap-0.5">
           <span className="truncate text-sm font-medium text-ink-100" title={shot.name}>{shot.name}</span>
-          <span className="flex items-center gap-1 text-xs text-ink-400"><Clock size={12} strokeWidth={1.8} aria-hidden />{shot.seconds} s</span>
+          <span className="flex items-center gap-1 whitespace-nowrap text-xs text-ink-400"><Clock size={12} strokeWidth={1.8} aria-hidden />{shot.seconds} s</span>
           {shot.line ? <span className="line-clamp-2 break-words text-xs text-ink-300">{firstWords(shot.line)}</span> : null}
         </div>
         <Menu

@@ -144,10 +144,20 @@ export function peekSteerQueue(runId: string): SteerMessage[] {
   return [...(queues.get(runId) ?? [])];
 }
 
+/** The first line of a message that reached the agent while it worked. */
+export const STEER_HEADER = 'User steering (keep going unless interrupt was requested; do not restart from scratch):';
+const NOTE_LINE = "  Note for you, not the person's words: ";
+
+/** The person's own words in such a message, or null when it is not one. */
+export function steerWords(content: string): string | null {
+  if (!content.startsWith(STEER_HEADER)) return null;
+  return content.slice(STEER_HEADER.length).trim().split('\n').filter((line) => !line.startsWith(NOTE_LINE)).map((line) => line.replace(/^- \[\w+\] /, '')).join('\n');
+}
+
 export function formatSteerInjection(messages: SteerMessage[]): string {
   if (!messages.length) return '';
   return [
-    'User steering (keep going unless interrupt was requested; do not restart from scratch):',
-    ...messages.map((item) => (item.note ? `- [${item.mode}] ${item.text}\n  Note for you, not the person's words: ${item.note}` : `- [${item.mode}] ${item.text}`)),
+    STEER_HEADER,
+    ...messages.map((item) => (item.note ? `- [${item.mode}] ${item.text}\n${NOTE_LINE}${item.note}` : `- [${item.mode}] ${item.text}`)),
   ].join('\n');
 }

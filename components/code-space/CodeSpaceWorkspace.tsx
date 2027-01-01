@@ -893,7 +893,12 @@ export function CodeSpaceWorkspace() {
       project = createCodeSpaceProject({ name: state.projectName, sourceType: 'local', rootPath: state.projectRoot, source: { sourceType: 'local', repoPath: state.projectRoot, authMode: 'none' } });
       await projectActions.addProject(project);
     }
-    updateSession(sessionFromElsewhere(state, project.id));
+    // The turns before the latest one are in the agent's saved thread, not in this page's run: they are added so the conversation is whole.
+    const earlier = await fetch(`/api/code-space/sessions/${encodeURIComponent(state.sessionId)}/earlier`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ root: state.projectRoot, latest: state.request }), signal: AbortSignal.timeout(5_000) })
+      .then((answer) => (answer.ok ? answer.json() as Promise<{ turns?: Array<{ role: 'user' | 'assistant'; content: string }> }> : null))
+      .then((body) => body?.turns ?? [], () => []);
+    const fromElsewhere = sessionFromElsewhere(state, project.id);
+    updateSession({ ...fromElsewhere, messages: [...earlier.map((turn, index) => ({ id: `earlier-${state.sessionId}-${index}`, role: turn.role, content: turn.content, createdAt: state.startedAt })), ...fromElsewhere.messages] });
     setActiveProjectId(project.id);
     setActiveSessionId(state.sessionId);
     setDrawerOpen(false);
@@ -1132,6 +1137,12 @@ export function CodeSpaceWorkspace() {
   return (
     <AgentPanel
           session={paneSession}
+          onStartConversation={() => ensureSession().id}
+          onDropConversation={(id) => {
+            // Only an empty conversation goes: one that has a message is a conversation the person kept.
+            const made = sessions.find((session) => session.id === id);
+            if (made && made.messages.length === 0) void sessionStore.removeSession(id);
+          }}
           paneActive={paneActive}
           onOpenBeside={narrow ? undefined : (sessionId) => (sessionId ? openBesideSession(sessionId) : newConversationBeside())}
           loading={!sessionsHydrated}

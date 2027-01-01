@@ -25,7 +25,8 @@ const CHECK_SCRIPTS = new Set(['test', 'lint', 'build', 'typecheck', 'check']);
  * This is stricter than isValidationCommand, which decides when to nudge about evidence, not what counts as passed.
  */
 export function isRecognisedCheckCommand(command: string): boolean {
-  const tokens = command.trim().split(/\s+/).filter(Boolean);
+  // The folder it runs in and the variables set for it do not change what it is: `cd app && CI=1 npm test`.
+  const tokens = command.trim().replace(/^cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*&&\s*/, '').replace(/^(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s;&|"']*)\s+)+/, '').split(/\s+/).filter(Boolean);
   const program = (tokens[0] ?? '').replace(/^.*\//, '');
   const args = tokens.slice(1).filter((token) => !token.startsWith('-'));
   if (!program) return false;

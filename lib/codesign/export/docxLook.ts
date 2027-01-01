@@ -120,7 +120,7 @@ function firstElement(nodes: DesignNode[], test: (el: DesignElement) => boolean)
 
 export interface DesignLook {
   theme: Theme;
-  /** Fonts the design names that Word does not have, so Word uses the theme's face instead. */
+  /** Fonts the design names that are not Office fonts: Word is given the design's name, and the note says a substitute may show. */
   substituted: string[];
 }
 
@@ -144,14 +144,15 @@ export function designWordLook(design: Design, boards: readonly Board[], base: T
   const body = fontOf(fontStack(root['font-family'], tokens));
   const heading = headingEl ? fontOf(fontStack(headingEl.style['font-family'], tokens)) : {};
   const named = [...new Set([body.named, heading.named].filter((n): n is string => n !== undefined))];
-  const substituted = named.map((n) => `${n} is not an Office font, so Word uses ${baseTheme.fonts.body} in its place`);
-  const set = page || ink0 || headingColour || accent || body.face || heading.face;
+  // The design's own font name is written, so Word uses it where it is installed. Where it is not, Word shows a substitute: the note says so.
+  const substituted = named.map((n) => `${n} is the design's font. Word shows it only where it is installed; elsewhere it shows a substitute. PDF keeps the exact look`);
+  const set = page || ink0 || headingColour || accent || body.face || heading.face || body.named || heading.named;
   if (!set) return null;
   const dark = page !== undefined && Number.parseInt(page.slice(1, 3), 16) * 0.299 + Number.parseInt(page.slice(3, 5), 16) * 0.587 + Number.parseInt(page.slice(5, 7), 16) * 0.114 < 110;
   // The design's ink is used when it reads on the page; otherwise the light or dark ink that does.
   const ink = ink0 && (!page || contrastOf(ink0, page) >= 4.5) ? ink0 : page ? (dark ? '#E6EDF3' : '#12141C') : ink0;
   const theme = designTheme(base, {
-    fonts: { body: body.face ?? baseTheme.fonts.body, heading: heading.face ?? body.face ?? baseTheme.fonts.heading },
+    fonts: { body: body.face ?? body.named ?? baseTheme.fonts.body, heading: heading.face ?? heading.named ?? body.face ?? body.named ?? baseTheme.fonts.heading },
     colors: {
       page: page ?? baseTheme.colors.page,
       ink: ink ?? (dark ? '#E6EDF3' : baseTheme.colors.ink),

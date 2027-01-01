@@ -55,7 +55,7 @@ import { CodeAgentContext, ToolExecutionResult } from './context';
 import { MAX_TOOL_OUTPUT, str } from './shared';
 import type { ToolHost } from './host';
 import { isInsideReal } from '../realPath';
-import { noteRunCommand } from '../loopJournal/evidence';
+import { noteRunLine } from '../loopJournal/evidence';
 import { foldTerminalInput, isShellProcess, typesCd, writesRelative } from '../terminalInput';
 import { followFolder, startFolder, type FolderState } from '../terminalFolder';
 
@@ -788,7 +788,7 @@ function finishJob(jobId: string, line: string, ctx: CodeAgentContext, result: T
   completeJob(jobId, { exitCode: result.exitCode ?? null, stopped: signal?.aborted ?? false });
   // A check that moved to the background counts for the loop journal when it ends, like one that ran in front.
   const journal = ctx.journalId ?? ctx.sessionId;
-  if (journal && !signal?.aborted) noteRunCommand(journal, line, result.timedOut ? null : (result.exitCode ?? null));
+  if (journal && !signal?.aborted) noteRunLine(journal, { line, exitCode: result.timedOut ? null : (result.exitCode ?? null), output: result.output }, ctx.root);
   // The model is told at its next turn, so it need not ask again and again whether the job is done.
   (ctx.finishedJobs ??= []).push({ jobId, command: line, exitCode: result.exitCode ?? null, ...(signal?.reason === STOPPED_BY_PERSON ? { byPerson: true } : {}) });
   jobControllers.delete(jobId);

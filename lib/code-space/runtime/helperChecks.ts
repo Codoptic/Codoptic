@@ -4,6 +4,7 @@
  * when its output reports a test result.
  */
 import { isRecognisedCheckCommand, ranNoTests, testsFailedInOutput } from './checkCommands';
+import { checksIn } from './commandProof';
 import { isNonCode } from './validationBaseline';
 import type { LedgerEntry } from './tools/context';
 
@@ -48,7 +49,7 @@ function isScriptRun(command: string): boolean {
 
 /** Output that reports a test result: a count of passed tests, a TAP pass count, or a line saying all passed. */
 function reportsPassing(output: string): boolean {
-  return /\b\d+\s+(?:tests?\s+)?(?:passed|passing)\b/i.test(output) || /^#\s*pass\s+\d+/im.test(output) || /\ball tests (?:passed|pass)\b/i.test(output);
+  return /\b\d+\s+(?:tests?\s+)?(?:passed|passing)\b/i.test(output) || /^(?:#|ℹ)\s*pass\s+[1-9]/im.test(output) || /\ball tests (?:passed|pass)\b/i.test(output);
 }
 
 /**
@@ -57,6 +58,13 @@ function reportsPassing(output: string): boolean {
  */
 export function checkStatusOf(command: string, output: string, errored: boolean): HelperCheckStatus | undefined {
   const recognised = isRecognisedCheckCommand(command);
+  // A check among other commands (`rm -f out.json && npm test; echo "EXIT: $?"`): its own exit code counts, not the line's.
+  const inside = recognised || NOT_RUN.test(output) || TIMED_OUT.test(output) || /moved to background job/.test(output) ? [] : checksIn({ line: command, exitCode: errored ? 1 : 0, output });
+  if (inside.length) {
+    if (inside.some((check) => check.exitCode)) return 'failed';
+    if (ranNoTests(output)) return 'no_tests';
+    return inside.every((check) => check.exitCode === 0) || reportsPassing(output) ? 'passed' : undefined;
+  }
   const scriptCheck = !recognised && isScriptRun(command) && (testsFailedInOutput(output) || reportsPassing(output));
   if (!recognised && !scriptCheck) return undefined;
   if (NOT_RUN.test(output)) return 'not_run';

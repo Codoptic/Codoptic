@@ -10,11 +10,19 @@ export function tellMainTool(call: ToolCall, ctx: CodeAgentContext): ToolExecuti
   return { content: result.text, isError: !result.ok, recoverable: !result.ok };
 }
 
+/** A helper sends another helper of its run a message. Stored in the team mailbox; read at the recipient's next step. */
+export function teamMessageTool(call: ToolCall, ctx: CodeAgentContext): ToolExecutionResult {
+  if (!ctx.teamMessage) return { content: 'Only a helper can message another helper.', isError: true, recoverable: true };
+  const result = ctx.teamMessage({ to: str(call.input.to).trim(), text: str(call.input.text) });
+  return { content: result.text, isError: !result.ok, recoverable: !result.ok };
+}
+
 /** A helper takes an open item from the run's task list. Atomic: a second claim of the same item is refused with who holds it. */
 export function todoClaimTool(call: ToolCall, ctx: CodeAgentContext): ToolExecutionResult {
   if (!ctx.todoBoard || !ctx.helperId) return { content: 'The task list is not available to this agent.', isError: true, recoverable: true };
   const result = ctx.todoBoard.claim(str(call.input.id).trim(), ctx.helperId);
   if (!result.ok) return { content: result.reason, isError: true, recoverable: true };
+  ctx.teamItem?.(result.item.id, true);
   return { content: `Claimed ${result.item.id}: ${result.item.text}. Mark it done with todo_update when it is finished.\n${ctx.todoBoard.format()}` };
 }
 

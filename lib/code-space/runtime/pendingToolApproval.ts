@@ -22,6 +22,9 @@ export interface ParkedToolCall {
   createdAt: number;
   /** When it is declined by itself, for a run with a limit. */
   expiresAt?: number;
+  /** For a question about a folder, which belongs to no run: why it is asked, and what a tool server would run. Needs you shows both. */
+  reason?: string;
+  card?: string;
   /** The permission rule "always allow" would save for this call. Set only when an allow rule would lift this approval. */
   suggestedRule?: string;
   /** "Allow for this run" covers this website, as one browser and address. Set only by the browser tool. */
@@ -178,6 +181,11 @@ export const listEveryParkedToolCall = (): ParkedToolCall[] => [...parked.values
 
 export function listParkedToolCalls(runId: string): ParkedToolCall[] {
   return [...parked.values()].filter((call) => call.runId === runId);
+}
+
+/** Every parked call: each run's, and the folder questions that belong to no run. */
+export function listAllParkedToolCalls(): ParkedToolCall[] {
+  return [...parked.values()];
 }
 
 /** JSON with object keys sorted at every level, so equal inputs always serialise to the same text. */

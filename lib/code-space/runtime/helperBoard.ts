@@ -29,6 +29,10 @@ export interface HelperView {
   quietMinutes?: number;
   /** The files it had changed when it last made a step, kept in the run's events: what a cut-off helper finished. */
   changedFiles?: string[];
+  /** How it ended beside its report: the checks it really ran and what is left (the footer). Set once it has ended. */
+  footer?: string;
+  /** Queued for a file another helper holds: which file, who holds it, and since when. Nothing is taken over by it. */
+  waitingFor?: { file: string; holder: string; heldBy: string; since: number };
 }
 
 /** What a helper tells the main agent while it works. A finding or blocker is for the next step; a question can wait for an answer. */
@@ -160,7 +164,7 @@ export function frameSubagentResult(result: SubagentResult): ToolExecutionResult
  */
 export function helperViewsFromEvents(events: ReadonlyArray<{ type: string; payload: unknown; createdAt?: number }>, all = false): Array<HelperView & { report?: string }> {
   const started = new Map<string, { role: string; task: string; files?: string[]; timeoutSeconds?: number; createdAt?: number }>();
-  const ended = new Map<string, { state: HelperState; summary: string; createdAt?: number }>();
+  const ended = new Map<string, { state: HelperState; summary: string; footer?: string; createdAt?: number }>();
   const progress = new Map<string, string[]>();
   const reported = new Set<string>();
   for (const event of events) {
@@ -188,6 +192,7 @@ export function helperViewsFromEvents(events: ReadonlyArray<{ type: string; payl
       ended.set(id, {
         state: (typeof payload.state === 'string' ? payload.state : 'done') as HelperState,
         summary: typeof payload.summary === 'string' ? payload.summary : '',
+        footer: typeof payload.footer === 'string' ? payload.footer : undefined,
         createdAt: event.createdAt,
       });
     }
@@ -205,6 +210,7 @@ export function helperViewsFromEvents(events: ReadonlyArray<{ type: string; payl
       timeoutSeconds: start.timeoutSeconds,
       reported: reported.has(id),
       report: end?.summary,
+      footer: end?.footer,
       changedFiles: progress.get(id),
     };
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { transientTurnWait } from '../codeAgentLoop';
-import { runIsUnattended, unattendedWaitCeilingMs } from '../unattendedRun';
+import { approvalIsLimited, runIsUnattended, unattendedWaitCeilingMs } from '../unattendedRun';
 import type { GoalRecord } from '../goalStore';
 
 const HOUR = 60 * 60_000;
@@ -17,6 +17,13 @@ describe('unattended runs', () => {
     expect(runIsUnattended({ goal: false })).toBe(false);
     expect(runIsUnattended({ goal: false, unattended: true })).toBe(true);
     expect(runIsUnattended({ goal: true })).toBe(true);
+  });
+
+  it('decline an unanswered question after the limit when they are a goal, a scheduled run or one round of an improve goal', () => {
+    expect(approvalIsLimited({ goal: false })).toBe(false);
+    expect(approvalIsLimited({ goal: false, unattended: true })).toBe(true);
+    expect(approvalIsLimited({ goal: true })).toBe(true);
+    expect(approvalIsLimited({ goal: false, improveRound: true })).toBe(true);
   });
 
   it('keep a stated provider wait up to the time the run has left', () => {

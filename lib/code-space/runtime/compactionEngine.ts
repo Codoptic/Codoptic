@@ -683,6 +683,16 @@ export function requestPartOf(seed: string): string {
   return at < 0 ? seed : seed.slice(0, at);
 }
 
+const NEWEST_START = "\n\n(This is the person's newest message, and it is the work to do now.";
+/** Put after a follow-up message while it is the newest. */
+export const NEWEST_NOTE = `${NEWEST_START} What came before is background: if this asks for something new, do that, however finished the earlier work is. Files may have changed since your last turn, by you or the user: re-read a file before editing it.)`;
+
+/** A message without that note: in a summary, seven earlier messages each said they were the newest and the work to do now. */
+export function withoutNewestNote(text: string): string {
+  const at = text.lastIndexOf(NEWEST_START);
+  return at < 0 ? text : text.slice(0, at);
+}
+
 /** Characters of the task the summary's Task line keeps when the whole request is in a file. */
 const SUMMARY_TASK_CHARS = 400;
 

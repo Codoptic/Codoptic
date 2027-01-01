@@ -96,3 +96,64 @@ it('says Offline when a change cannot be sent, and keeps it on the screen', asyn
   expect(title.value).toBe('Storm');
   root.unmount();
 });
+
+it('puts the chat in a tab in a narrow window, and keeps a message half written when the window changes', async () => {
+  const before = window.matchMedia;
+  let width = 800;
+  const watchers = new Set<() => void>();
+  window.matchMedia = ((query: string) => ({
+    get matches() { return width <= Number(/max-width: (\d+)px/.exec(query)?.[1] ?? 0); },
+    addEventListener: (_: string, f: () => void) => watchers.add(f),
+    removeEventListener: (_: string, f: () => void) => watchers.delete(f),
+  })) as unknown as typeof window.matchMedia;
+  const resize = (to: number) => act(async () => { width = to; watchers.forEach((f) => f()); });
+  api.readFilm.mockResolvedValue({ project: project([shot('a', 3)]), jobs: [] });
+  const root = createRoot(box);
+  try {
+    await act(async () => root.render(<Editor id="f1" />));
+    await flush();
+    const tab = (name: string) => [...box.querySelectorAll('[role="tab"]')].find((b) => b.textContent === name) as HTMLButtonElement | undefined;
+    const chat = () => box.querySelector('[aria-label="Chat"]') as HTMLElement;
+    expect(chat().className).toContain('hidden');
+    await act(async () => tab('Chat')!.click());
+    expect(chat().className.split(' ')).not.toContain('hidden');
+    const words = chat().querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(words, 'make the first shot calmer');
+      words.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => tab('Shot')!.click());
+    await resize(1440);
+    expect(tab('Chat')).toBeUndefined();
+    expect(tab('Shot')!.getAttribute('aria-selected')).toBe('true');
+    expect(chat().querySelector('textarea')!.value).toBe('make the first shot calmer');
+  } finally {
+    await act(async () => root.unmount());
+    window.matchMedia = before;
+  }
+});
+
+it('moves a shot with Alt and an arrow key to the position the film counts from one, not from zero', async () => {
+  api.readFilm.mockResolvedValue({ project: project([shot('a', 3), shot('b', 3), shot('c', 3)]), jobs: [] });
+  const root = createRoot(box);
+  await act(async () => root.render(<Editor id="f1" />));
+  await flush();
+  const second = box.querySelectorAll<HTMLElement>('li > [data-shot]')[1]!;
+  await act(async () => second.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true })));
+  await flush();
+  const moves = api.change.mock.calls.flatMap((c) => JSON.stringify(c)).join(' ');
+  expect(moves).toContain('"op":"move_shot","id":"b","to":1');
+  root.unmount();
+});
+
+it('says the shots are being planned only while the agent works on an empty film', async () => {
+  api.readFilm.mockResolvedValue({ project: project([]), jobs: [] });
+  for (const running of [true, false]) {
+    api.chatOf.mockResolvedValue({ lines: [], running, latest: null } as never);
+    const root = createRoot(box);
+    await act(async () => root.render(<Editor id="f1" />));
+    await flush();
+    expect(box.textContent!.includes('Planning the shots'), String(running)).toBe(running);
+    await act(async () => root.unmount());
+  }
+});

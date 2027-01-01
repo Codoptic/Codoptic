@@ -13,6 +13,7 @@ import { askServerQuestion, takeRecordedAnswer, type QuestionDeps } from '../mcp
 import { loadUserHooks, runElicitationHooks, runElicitationResultHooks } from '../userHooks';
 import { approvalTimeoutMs, parkToolCall, waitForApproval } from '../pendingToolApproval';
 import { WAIT_NOTE_MS, waitingWords } from '../mcp/waiting';
+import { numberGoalOffered } from '@/lib/improve/cardTool';
 
 /** A tool call still running after this long carries on as a background job on the job board. */
 export const MCP_BACKGROUND_AFTER_MS = 120_000;
@@ -27,8 +28,10 @@ function frameServerText(tag: string, attributes: string, notice: string, text: 
 
 export function toolSearch(host: ToolHost, call: ToolCall, ctx?: CodeAgentContext): ToolExecutionResult {
   const query = str(call.input.query).toLowerCase();
+  // A measure card is listed only where the run may offer one (numberGoalOffered): not in Ask or Plan, for a helper, or in a goal or unattended run.
+  const cardOffered = ctx ? numberGoalOffered(ctx) : false;
   const names = CODE_MODE_TOOL_SPECS.map((spec) => spec.name).filter(
-    (name) => !query || name.includes(query),
+    (name) => (name !== 'propose_number_goal' || cardOffered) && (!query || name.includes(query)),
   );
   // Deferred MCP tools are ranked by the words of the request: the tool's name, its app, the app's purpose and its description.
   // Their descriptions come back as tool output, never as instructions. A tool the Plugins page blocks is not listed (appRun.ts).
@@ -87,6 +90,8 @@ export async function announceBackgroundJob(ctx: CodeAgentContext, jobId: string
 function questionDeps(server: string, ctx: CodeAgentContext): QuestionDeps {
   return {
     park: (call) => {
+      // A comparison has nobody to answer: the question is declined at once, not parked for the person.
+      if (ctx.nobodyAnswers) return false;
       const parked = parkToolCall({ ...call, cwd: ctx.root });
       if (parked) {
         void ctx.emitRuntime('tool.approval.required', {

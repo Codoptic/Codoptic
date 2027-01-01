@@ -44,6 +44,17 @@ export function RunBoard() {
     return () => window.removeEventListener('hashchange', open);
   }, []);
   const [board, setBoard] = useState<Board | null>(null);
+  // A round's row opens here by its run id (#run-<id>): the row is brought into view once, when the board first has it.
+  const brought = useRef('');
+  useEffect(() => {
+    const hash = typeof window === 'undefined' ? '' : decodeURIComponent(window.location.hash.slice(1));
+    if (!board || !hash.startsWith('run-') || brought.current === hash) return;
+    const row = document.getElementById(hash);
+    if (!row) return;
+    brought.current = hash;
+    row.scrollIntoView({ block: 'center' });
+    row.classList.add('ring-1', 'ring-accent', 'rounded-md');
+  }, [board]);
   const [now, setNow] = useState(() => Date.now());
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -88,6 +99,7 @@ export function RunBoard() {
       timer = window.setTimeout(load, delay.current);
     };
     void load();
+
     document.addEventListener('visibilitychange', load);
     return () => {
       cancelled = true;

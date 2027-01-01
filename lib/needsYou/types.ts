@@ -1,5 +1,7 @@
 /** One thing waiting for the person, as "Needs you" lists it. Plain words: who asks, what, and where to go. */
 
+import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
+
 export type NeedGroup = 'waiting' | 'ready' | 'wrong';
 
 export type NeedKind =
@@ -38,6 +40,8 @@ export interface NeedItem {
   decide?: { toolCallId: string; fingerprint?: string };
   /** A risky approval: the phone offers Decline and See details, never a one-tap Approve. */
   risky?: boolean;
+  /** A question about a folder (trust, a tool server). It belongs to no conversation, so the whole card is shown and answered in the list. On the Mac only. */
+  card?: PendingToolApproval;
   /** One question with its options, answered in place by a pick or a typed answer. */
   ask?: { runId: string; questionId: string; question: string; several: boolean; options: string[] };
   /** Answers the person can give here, in place: a delivery yes or a fix. Each one is checked on the server. */

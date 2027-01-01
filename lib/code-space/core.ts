@@ -120,6 +120,8 @@ export interface AgentRunFeedEntry {
   status?: 'running' | 'success' | 'error' | 'warning' | 'pending';
   /** One button on a progress line, such as Sign in again or Connect Neon. */
   action?: { label: string; href: string };
+  /** A measure card for the person to start or leave (propose_number_goal). */
+  improve?: { settings: import('@/lib/code-space/runtime/goalStore').ImproveSettings; reason: string };
   filePath?: string;
   command?: string;
   added?: number;

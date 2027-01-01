@@ -61,6 +61,7 @@ export function runFeedEntryFromEvent(event: AgentSSEEvent, now = Date.now()): A
       status: event.status.status,
       createdAt: event.status.createdAt,
       ...(event.status.action ? { action: event.status.action } : {}),
+      ...(event.status.improve ? { improve: event.status.improve } : {}),
     };
   }
   if (event.type === 'run_feed_entry') return event.entry;

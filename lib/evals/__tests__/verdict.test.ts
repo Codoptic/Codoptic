@@ -101,3 +101,17 @@ describe('the headline names the runs the person can check', () => {
     expect(v.headline).not.toMatch(/examples improved/);
   });
 });
+
+describe('V1-E5 point 4: the "Not proven" line says the counts as they are', () => {
+  it('equal counts on both sides say "N runs each at most"', () => {
+    const v = compareExamples(one(runs(2, 4), runs(3, 4)));
+    expect(v.notProven).toBe('Not proven: 4 runs each at most. A gap this size can be chance.');
+  });
+
+  it('different counts on the two sides do not say "each": they give the count of each side', () => {
+    const v = compareExamples(one(runs(2, 4), runs(3, 2)));
+    expect(v.notProven).not.toMatch(/runs each/);
+    expect(v.notProven).toMatch(/^Not proven: 4 runs before and 2 runs after at most/);
+    expect(v.notProven).toMatch(/fewer than 4 runs on one side/);
+  });
+});

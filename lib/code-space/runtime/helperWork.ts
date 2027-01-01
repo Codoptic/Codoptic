@@ -84,7 +84,7 @@ const DID_WORDS: Record<string, string> = {
 };
 
 /** "Read README.md", not "read_file README.md": the same kind of line the main conversation shows. */
-function didText(name: string, input: Record<string, unknown> | undefined): string {
+export function didText(name: string, input: Record<string, unknown> | undefined): string {
   const about = subject(input);
   if (name === 'read_file') return `Read ${about || 'file'}`;
   if (name === 'search_text') return about ? `Search "${about}"` : 'Search';

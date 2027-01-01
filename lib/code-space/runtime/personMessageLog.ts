@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ChatMessage } from '@/lib/agent/providers';
-import { CONSTITUTION_HEADER, constitutionPrefix, REQUEST_CHARS, requestPartOf } from './compactionEngine';
+import { CONSTITUTION_HEADER, constitutionPrefix, REQUEST_CHARS, requestPartOf, withoutNewestNote } from './compactionEngine';
 
 /**
  * The person's own messages, kept in full with the app's own state, one JSON line each, oldest first. A compaction shortens
@@ -137,7 +137,7 @@ export async function carryPersonMessages(root: string, sessionId: string, messa
     else if (text.startsWith(CONSTITUTION_HEADER)) text = undefined;
     if (text !== undefined) {
       if (first) briefInSaid = true;
-      said.push(text);
+      said.push(withoutNewestNote(text));
     }
     first = false;
   }

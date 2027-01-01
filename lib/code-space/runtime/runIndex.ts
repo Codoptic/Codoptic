@@ -73,6 +73,8 @@ const RecordSchema = z.object({
   homeRoot: z.string().optional(),
   /** Set on a run that is one of several tries at the same task (compareRuns.ts). */
   comparisonId: z.string().optional(),
+  /** Set on a run that is one round of an improve-by-number goal: the goal's session. Such runs are not listed as conversations. */
+  improveGoal: z.string().optional(),
   /** The process that owns it: a record left "working" by a process that is gone was interrupted. */
   pid: z.number(),
 });
@@ -165,7 +167,7 @@ export class RunRecorder {
   private writing: Promise<void> = Promise.resolve();
   readonly record: RunIndexRecord;
 
-  constructor(start: Pick<RunIndexRecord, 'runId' | 'sessionId' | 'projectRoot' | 'projectName' | 'mode'> & { request: string; said?: string; comparisonId?: string; startedBy?: string; ownCopy?: boolean; homeRoot?: string; agent?: OutsideAgentId }) {
+  constructor(start: Pick<RunIndexRecord, 'runId' | 'sessionId' | 'projectRoot' | 'projectName' | 'mode'> & { request: string; said?: string; comparisonId?: string; improveGoal?: string; startedBy?: string; ownCopy?: boolean; homeRoot?: string; agent?: OutsideAgentId }) {
     const { request: asked, said, ownCopy, ...known } = start;
     const request = redactSecretText(asked);
     const { text: asText, lines } = splitAttached(request);
@@ -267,9 +269,31 @@ export async function allRunRecords(): Promise<RunIndexRecord[]> {
   return read.filter((record): record is RunIndexRecord => record !== null).sort((a, b) => b.startedAt - a.startedAt);
 }
 
-/** Runs, newest first. A run whose process is gone is shown as interrupted. `isLive` answers for this process's own runs. */
+/**
+ * One round of an improve-by-number goal. Its run belongs to the goal: it is not a conversation of its own. Records written before the
+ * goal was marked are recognised by their session name and their first line, so they are left out of the list too.
+ */
+export function isImproveRound(record: Pick<RunIndexRecord, 'sessionId' | 'title' | 'improveGoal'>): boolean {
+  return record.improveGoal !== undefined || (/-try-\d+$/.test(record.sessionId) && record.title.startsWith('[improve round'));
+}
+
+/** Runs, newest first. A run whose process is gone is shown as interrupted. `isLive` answers for this process's own runs. Improve rounds are not listed. */
 export async function listRunRecords(isLive: (runId: string) => boolean, limit = 100): Promise<RunIndexRecord[]> {
-  return (await allRunRecords()).slice(0, limit).map((record) => settleRecord(record, isLive));
+  return (await allRunRecords()).filter((record) => !isImproveRound(record)).slice(0, limit).map((record) => settleRecord(record, isLive));
+}
+
+/**
+ * The runs of improve rounds, newest first. listRunRecords leaves them out (a round is not a conversation of its own), so the Runs
+ * page lists them here, under their goal.
+ */
+export async function listImproveRoundRecords(isLive: (runId: string) => boolean, limit = 200): Promise<RunIndexRecord[]> {
+  return (await allRunRecords()).filter(isImproveRound).slice(0, limit).map((record) => settleRecord(record, isLive));
+}
+
+/** The round number a round run's first line names ("[improve round 3]"), or null. */
+export function roundNumberOf(title: string): number | null {
+  const match = /^\[improve round (\d+)\]/.exec(title);
+  return match ? Number(match[1]) : null;
 }
 
 /** Every run of one conversation, newest first, with no limit: the newest 100 of all runs can leave out an old conversation. */

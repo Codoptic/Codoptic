@@ -4,8 +4,11 @@ import { createHash } from 'node:crypto';
 import { toolWords } from '@/components/tic/labels';
 import { listReviews, type CodeReview } from '@/lib/code-space/runtime/codeReview';
 import { listGoals } from '@/lib/code-space/runtime/goalStore';
-import { getParkedToolCall, listParkedToolCalls } from '@/lib/code-space/runtime/pendingToolApproval';
+import { getParkedToolCall, listAllParkedToolCalls, listParkedToolCalls, type ParkedToolCall } from '@/lib/code-space/runtime/pendingToolApproval';
+import { folderQuestion } from '@/lib/code-space/approvalKinds';
+import { reduceToolApprovals } from '@/lib/code-space/toolApprovals';
 import { allRunRecords, hasEnded, listRunRecords } from '@/lib/code-space/runtime/runIndex';
+import { askingNeedItem, roundAskingFor } from '@/lib/improve/asking';
 import { home, isLive } from '@/lib/remote/inbox';
 import { listRecords } from '@/lib/research/store';
 import { redactSecretsDeep } from '@/lib/security/secrets';
@@ -92,6 +95,8 @@ export async function needsYou({ phone = false, now = Date.now() }: { phone?: bo
   ]);
   const dismissed = await dismissedMap();
   const view = groupNeeds(items, dismissed);
+  // The whole card is for the Mac's list. The phone opens a request in full by itself.
+  if (phone) for (const group of GROUPS) view.groups[group] = view.groups[group].map(({ card: _card, ...item }) => item);
   return redactSecretsDeep({ ...view, unreadable: unreadable.sort() }) as NeedsYouView;
 }
 
@@ -99,10 +104,11 @@ export async function needsYou({ phone = false, now = Date.now() }: { phone?: bo
  * What changed in the Code runs since the last look: each run's state and times, the approvals parked for an answer, and which
  * runs are live. Reading these is cheap; the home view that follows is not.
  */
-async function codeFingerprint(): Promise<string> {
+export async function codeFingerprint(): Promise<string> {
   const records = await allRunRecords();
   const runs = records.map((run) => `${run.runId}:${run.state}:${run.updatedAt}:${run.endedAt ?? ''}:${run.needsLook ? 1 : 0}:${isLive(run.runId) ? 1 : 0}`).join('|');
-  const parked = listParkedToolCalls('').map((call) => call.toolCallId).join(',');
+  // Every parked call, the runs' own as well as the folder questions: a run's record is written to disk only now and then.
+  const parked = listAllParkedToolCalls().map((call) => `${call.runId}/${call.toolCallId}`).sort().join(',');
   return createHash('sha1').update(`${runs}#${parked}`).digest('hex');
 }
 
@@ -115,17 +121,30 @@ async function codeRunsCached(now: number): Promise<NeedItem[]> {
   return items;
 }
 
+/**
+ * The full card of a question about a folder: trust in its files or hooks, or a tool server. It belongs to no conversation, so there
+ * is no other page to open for it: the list shows what would be allowed and takes the answer.
+ */
+export function folderCard(call: ParkedToolCall): Pick<NeedItem, 'card'> {
+  if (call.runId || !folderQuestion(call.name)) return {};
+  const [card] = reduceToolApprovals([], { type: 'tool.approval.required', payload: { toolCallId: call.toolCallId, tool: call.name, reason: call.reason, input: call.input, cwd: call.cwd, card: call.card } });
+  return card ? { card } : {};
+}
+
 /** Approvals and questions from the phone's home view, and runs that are ready to build, merge or read. */
 async function codeRuns(): Promise<NeedItem[]> {
   const out: NeedItem[] = [];
   const view = await home();
+  // A round of an improve goal is not a run of its own here: its goal shows what it waits for (goalItems), once.
+  const rounds = await roundRunIds();
   for (const need of view.needs) {
+    if (rounds.has(need.runId)) continue;
     const who = `Code agent in ${need.project}`;
     const href = codeHref(need.sessionId);
     if (need.kind === 'approval') {
       // Decline here always; Approve only for a plain request. A risky one opens in full first, and a Mac-only setup goes to the run.
       const call = need.toolCallId ? getParkedToolCall(need.toolCallId) ?? null : null;
-      out.push({ id: `approval:${need.toolCallId}`, group: 'waiting', kind: 'approval', who, what: need.message.headline, since: need.since, at: need.since, href, runId: need.runId, sessionId: need.sessionId, ...approvalFields(need, call), dismissable: false });
+      out.push({ id: `approval:${need.toolCallId}`, group: 'waiting', kind: 'approval', who, what: need.message.headline, since: need.since, at: need.since, href, runId: need.runId, sessionId: need.sessionId, ...approvalFields(need, call), ...(call ? folderCard(call) : {}), dismissable: false });
     } else if (need.kind === 'question') {
       out.push({ id: `question:${need.runId}`, group: 'waiting', kind: 'question', who, what: need.message.headline, since: need.since, at: need.since, href, runId: need.runId, sessionId: need.sessionId, ask: questionAsk(need), dismissable: false });
     } else if (need.kind === 'review') {
@@ -135,6 +154,7 @@ async function codeRuns(): Promise<NeedItem[]> {
     }
   }
   for (const run of view.runs) {
+    if (rounds.has(run.runId)) continue;
     const href = codeHref(run.sessionId);
     const who = `Code agent in ${run.project}`;
     if (run.planReady) out.push({ id: `plan:${run.runId}`, group: 'ready', kind: 'plan', who, what: `${run.title}: plan ready to read or build`, since: run.endedAt ?? run.updatedAt, at: run.updatedAt, href, runId: run.runId, sessionId: run.sessionId, dismissable: false });
@@ -143,10 +163,16 @@ async function codeRuns(): Promise<NeedItem[]> {
   return out;
 }
 
+/** The runs that are rounds of an improve goal, which Needs you leaves to their goal. */
+async function roundRunIds(): Promise<Set<string>> {
+  return new Set((await allRunRecords()).filter((run) => run.improveGoal !== undefined).map((run) => run.runId));
+}
+
 async function failedRuns(now: number): Promise<NeedItem[]> {
   const out: NeedItem[] = [];
+  const rounds = await roundRunIds();
   for (const run of await listRunRecords(isLive, Number.POSITIVE_INFINITY)) {
-    if (run.comparisonId || run.state !== 'failed' || !hasEnded(run.state) || now - run.updatedAt > FAILED_MS) continue;
+    if (rounds.has(run.runId) || run.comparisonId || run.state !== 'failed' || !hasEnded(run.state) || now - run.updatedAt > FAILED_MS) continue;
     out.push({ id: `failed:${run.runId}`, group: 'wrong', kind: 'failed', who: `Code agent in ${run.projectName}`, what: `${run.title}: stopped with an error${run.note ? `. ${run.note}` : ''}`, since: run.updatedAt, at: run.updatedAt, href: codeHref(run.sessionId), runId: run.runId, sessionId: run.sessionId, dismissable: true });
   }
   return out;
@@ -159,9 +185,18 @@ async function goalItems(): Promise<NeedItem[]> {
     const who = `Goal in ${folderName(goal.projectRoot)}`;
     const href = codeHref(goal.sessionId);
     if (goal.status === 'waiting') out.push({ id: `goal:${goal.sessionId}`, group: 'waiting', kind: 'goal_waiting', who, what: `${named(goal.condition)}${goal.note ? `: ${goal.note}` : ''}`, since: goal.updatedAt, at: goal.updatedAt, href, runId: goal.runId, sessionId: goal.sessionId, dismissable: false });
+    else if (goal.goalKind === 'improve') {
+      const item = askingNeedItem(goal, await improveAsking(goal.sessionId));
+      if (item) out.push({ ...item, who, href });
+    }
     else if (goal.status === 'failed' || goal.status === 'stalled' || goal.status === 'out_of_time') out.push({ id: `goal-stopped:${goal.sessionId}`, group: 'wrong', kind: 'goal_stopped', who, what: `${named(goal.condition)}: ${goal.note ?? 'stopped before it was met'}`, since: goal.updatedAt, at: goal.updatedAt, href, runId: goal.runId, sessionId: goal.sessionId, dismissable: true });
   }
   return out;
+}
+
+/** The approval a round of this improve goal waits on, if any. */
+async function improveAsking(sessionId: string) {
+  return roundAskingFor(sessionId, await allRunRecords(), (runId) => listParkedToolCalls(runId));
 }
 
 async function reportItems(): Promise<NeedItem[]> {

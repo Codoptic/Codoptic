@@ -1,7 +1,8 @@
+import { DECLINED_REASON } from '../approvalKinds';
 import { monitorTool, waitFor } from './tools/waitTool';
 import { loopJournalTool } from './loopJournal/tool';
 import { tellPersonTool } from './loopJournal/tellPerson';
-import { noteRunCommand } from './loopJournal/evidence';
+import { noteRunLine } from './loopJournal/evidence';
 import { sleepHint } from './loopJournal/sleepHint';
 import { listRunsTool, manageScheduleTool, messageRunTool, readRunTool, startRunTool } from './tools/runsTools';
 import { neverAsks } from './fullAccess';
@@ -99,7 +100,7 @@ import {
   waitSubagentsTool,
   writePlanArtifactTool,
 } from './tools/planTools';
-import { helperTodoUpdate, helperTodoWriteRefused, tellMainTool, todoClaimTool } from './tools/helperTools';
+import { helperTodoUpdate, helperTodoWriteRefused, teamMessageTool, tellMainTool, todoClaimTool } from './tools/helperTools';
 import { computer } from './tools/computerTool';
 import { simulatorScreenshot } from './tools/simulatorTool';
 import { userBrowser } from './tools/userBrowserTool';
@@ -112,6 +113,7 @@ import { suggestApp } from './mcp/suggestApp';
 import type { ToolHost } from './tools/host';
 import { invalidateRepositoryFileCache } from './repoMap';
 import { blockedByMode } from './tools/modePolicy';
+import { proposeNumberGoalTool } from '@/lib/improve/cardTool';
 
 export {
   type CheckpointSink,
@@ -361,7 +363,7 @@ export class ToolExecutor implements ToolHost {
       // Always a scope of its own: a call made inside another (a script's, a helper's) must not inherit the outer call's allowance.
       const result = await ruleScope.run({ allowed: Boolean(gate.allowed) }, run);
       // A foreground command's exit status is the evidence a loop journal record is checked against (loopJournal/evidence.ts).
-      if (call.name === 'run_command' && result.command && !call.input?.background && (ctx.journalId ?? ctx.sessionId)) noteRunCommand(ctx.journalId ?? ctx.sessionId, result.command, result.exitCode ?? null);
+      if (call.name === 'run_command' && result.command && !call.input?.background && (ctx.journalId ?? ctx.sessionId)) noteRunLine(ctx.journalId ?? ctx.sessionId, { line: result.command, exitCode: result.exitCode ?? null, output: result.content, stages: result.stages, pipes: result.pipes }, ctx.root);
       if (call.name === 'run_command' && !result.isError && !call.input?.background && !ctx.isSubagent) {
         const hint = sleepHint(ctx.sessionId, str(call.input?.command));
         if (hint) return { ...result, content: `${result.content}${hint}` };
@@ -660,6 +662,8 @@ export class ToolExecutor implements ToolHost {
           return todoClaimTool(call, ctx);
         case 'tell_main':
           return tellMainTool(call, ctx);
+        case 'team_message':
+          return teamMessageTool(call, ctx);
         case 'declare_work':
           return declareWork(this, call, ctx);
         case 'mark_requirement':
@@ -694,6 +698,8 @@ export class ToolExecutor implements ToolHost {
           };
         case 'tool_search':
           return toolSearch(this, call, ctx);
+        case 'propose_number_goal':
+          return await proposeNumberGoalTool(ctx, call);
         case 'suggest_app':
           return await suggestApp(ctx, typeof call.input.need === 'string' ? call.input.need : '');
         default:
@@ -799,6 +805,8 @@ export class ToolExecutor implements ToolHost {
     if (ctx.nothingAsked) return { content: `Not run: ${reason} needs the person's approval, and a check the harness runs by itself does not ask for it. Run it yourself if it is needed.`, isError: true, recoverable: true, refused: 'needs_approval' };
     // The one place every permission question passes. A rule the person wrote to be asked is theirs, and macOS's own switches are not ours to flip.
     if (!options.setup && !options.ownRule && !options.yours && !options.always && neverAsks(ctx)) return null;
+    // A comparison has nobody to answer: parking a question would show it under Needs you for the person, so it is refused here.
+    if (ctx.nobodyAnswers) return { content: `Not run: ${reason} needs the person's approval, and a comparison has nobody to give it. Go on without it.`, isError: true, recoverable: true, refused: 'needs_approval' };
     const { approvalTimeoutMs, isApprovedForSession, parkToolCall, sessionApprovalKey, takeParkedToolCall, takeRejectionReason, waitForApproval } =
       await import('./pendingToolApproval');
     const input = call.input as Record<string, unknown>;
@@ -884,7 +892,9 @@ export class ToolExecutor implements ToolHost {
       // The person's own words, verbatim, when they gave a reason; the model follows them and is not told it failed.
       const reason = takeRejectionReason(call.id);
       declinedActs.set(ctx, (declinedActs.get(ctx) ?? new Set()).add(asked));
-      const content = reason
+      const content = reason === DECLINED_REASON
+        ? `${name} did not run. ${reason}`
+        : reason
         ? `User rejected ${name}. They wrote:\n${reason}\nThis is their decision, not a tool failure: follow what they wrote, or change approach. The same call will not be put to them again unless they write to you.`
         : `User rejected ${name}. This is their decision, not a tool failure: change approach. The same call will not be put to them again unless they write to you.`;
       await runPermissionDeniedHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: name, reason: reason || 'declined' }).catch(() => undefined);

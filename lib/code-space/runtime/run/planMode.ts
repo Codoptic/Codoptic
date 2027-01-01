@@ -46,6 +46,7 @@ import { emitTool, finishCancelled, missionFor, resolveProviderCredentials, stre
 import type { RuntimeHost } from './host';
 import { createRunSpendMeter } from '../spendMeter';
 import { registerLiveRunThread } from '../liveRunThreads';
+import { providerNotSetUpAnswer } from '@/lib/health/providers';
 
 export async function finishPlan(
   host: RuntimeHost,
@@ -65,7 +66,7 @@ export async function finishPlan(
 ) {
   const credentials = await resolveProviderCredentials(root, request);
   if (!credentials.apiKey && request.providerId !== 'local') {
-    const answer = `The "${request.providerId}" provider is not configured (no API key found), so Plan mode cannot research the repository and author a grounded plan. Add a provider key and retry.`;
+    const answer = providerNotSetUpAnswer(request.providerId, 'Plan mode cannot research the repository and author a grounded plan');
     await streamAnswer(answer, emit, emitRuntime);
     await emitRuntime('run.completed', {
       status: 'needs_review',

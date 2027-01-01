@@ -1,4 +1,5 @@
-import { beginHelperWork, noteHelperDraft } from './helperWork';
+import { redactSecretText } from '@/lib/security/secrets';
+import { beginHelperWork, didText, noteHelperDraft } from './helperWork';
 import { helperEffort } from './runEffort';
 import { helperHome, loadRetainedHelpers, persistRetainedHelper, removeRetainedHelper, type SavedRetainedHelper } from './helperRetain';
 import { HelperChecks, checkStatusOf } from './helperChecks';
@@ -59,6 +60,7 @@ import { modelForRole } from './roleRouting';
 import { isolatedNoBranchNote } from './helperOutcome';
 import { isModelMissing, markModelMissing, noteMissingModelOnce } from '@/lib/agent/utils/modelMissing';
 import { addWorktree, handOffWorktree, worktreePath } from './worktreeManager';
+import { helperQueueKey, queueHelperBranch } from './helperQueue';
 import { getProviderFastModel } from '@/lib/agent/utils/provider-models';
 import { requirementsBrief } from './workTracker';
 import { REPORT_PREAMBLE, emitHelperSignal, frameHelperNote, frameHelperReport, helperViewsFromEvents, onHelperSignal, registerHelpers, unregisterHelpers, type HelperActionResult, type HelperControls, type HelperNote, type HelperNoteKind, type HelperState, type HelperView } from './helperBoard';
@@ -67,7 +69,9 @@ import { SameFileWatch, pathsWritten, sameFileNoteText } from './helperWatch';
 import { clip } from './tools/shared';
 import { runPromptHooks, runTeammateIdleHooks } from './userHooks';
 import { registerTodoBoard, unregisterTodoBoard } from './todoBoard';
-import { claimFiles, claimedElsewhere, releaseFiles } from './fileClaims';
+import { TEAM_MAIL_MAX_CHARS, TEAM_MAIL_PING_PONG_LIMIT, TEAM_MAIL_REPEAT_LIMIT, TeamMailbox, highestHelperNumber, sendMail, takeMail, timesSent, undeliverMail } from './team/teamMail';
+import { recordTeamItem, recordTeamMember } from './team/teamStore';
+import { claimFiles, claimedElsewhere, releaseFiles, waitingFor } from './fileClaims';
 
 /** The provider's fast model, or undefined when it has none (so the main model is kept). */
 function fastModelFor(session: ProviderSession): string | undefined {
@@ -207,7 +211,7 @@ function specByName(name: string): ToolSpec | undefined {
 const MAIN_ONLY_TOOLS = new Set(['spawn_subagent', 'wait_subagents', 'message_subagent', 'stop_subagent', 'worktree_create', 'worktree_remove', 'worktree_enter', 'worktree_leave', 'session_move', 'session_rename']);
 
 /** A helper's own tools that are not in the role's list: it can tell the main agent something, and claim a task from the shared list. */
-const HELPER_TOOLS = ['tell_main', 'todo_claim', 'todo_update', 'loop_journal', 'wait_for'] as const;
+const HELPER_TOOLS = ['tell_main', 'team_message', 'todo_claim', 'todo_update', 'loop_journal', 'wait_for'] as const;
 
 /** A helper with no step for this long is shown as quiet, and the main agent is told once. Nothing is stopped by it. */
 export const QUIET_AFTER_MS = 5 * 60_000;
@@ -515,6 +519,14 @@ export class SubagentRunner implements HelperControls {
    * The parent's context is this run's. The first runner built for a run takes its helper hooks; a validation runner built later
    * on the same context does not take them from the main agent's.
    */
+  /** The team mailbox of this run's conversation. Kept on disk unless the process is a test with no state folder. */
+  private readonly mailbox: TeamMailbox;
+  /** Messages between helpers since a file change or command last happened, and whether the lead has been told. */
+  private mailSinceProgress = 0;
+  private mailNoted = false;
+  /** Notes the run itself owes the lead (not a helper's), given at the lead's next step. */
+  private readonly runNotes: HelperNote[] = [];
+
   constructor(
     private readonly parentCtx: CodeAgentContext,
     private readonly session: ProviderSession,
@@ -522,6 +534,7 @@ export class SubagentRunner implements HelperControls {
     private readonly options: { loadEvents?: (runId: string) => Promise<Array<{ type: string; payload: unknown; createdAt?: number }>>; resuming?: boolean; stallAfterMs?: number; outageWaitUnitMs?: number } = {},
   ) {
     this.resuming = options.resuming === true;
+    this.mailbox = new TeamMailbox(parentCtx.root, helperHome(parentCtx.runId, parentCtx.sessionId));
     this.stallAfterMs = options.stallAfterMs ?? STALL_AFTER_MS;
     this.outageWaitUnitMs = options.outageWaitUnitMs;
     parentCtx.helpers ??= this;
@@ -531,6 +544,7 @@ export class SubagentRunner implements HelperControls {
     if (parentCtx.todoBoard) registerTodoBoard(parentCtx.runId, parentCtx.todoBoard);
     const prior = options.loadEvents ? this.syncPriorRuns() : Promise.resolve();
     this.restoreRetained();
+    this.helperSeq = Math.max(this.helperSeq, highestHelperNumber(this.mailbox.read()));
     // Helpers a restart or crash cut off are carried on from their last saved turn, once the earlier events are read.
     void prior.then(() => this.resumeInterrupted()).catch(() => undefined);
   }
@@ -747,6 +761,8 @@ export class SubagentRunner implements HelperControls {
     this.helperSeq += 1;
     const id = `h${this.helperSeq}`;
     const record = this.track(id, { role: request.role, task: request.task, files: owned?.length ? owned : undefined, callId: request.callId, timeoutMs });
+    // When the lead decided on a team, the helper is a member of it: the team record is kept on disk with the conversation.
+    recordTeamMember(this.parentCtx.root, helperHome(this.parentCtx.runId, this.parentCtx.sessionId), { helperId: id, role: request.role, items: [], files: owned ?? [], ...(request.callerId ? { startedBy: request.callerId } : {}) }, this.parentCtx.runId);
     if (request.callId) this.byCall.set(request.callId, id);
     // Announced before any wait for its files, so a restart knows the id is taken (a queued helper was invisible until it started).
     void this.parentCtx.emitRuntime('subagent.queued', { helperId: id, role: request.role, task: request.task.slice(0, 300), ...(owned?.length ? { files: owned } : {}), ...(request.callId ? { callId: request.callId } : {}) }).catch(() => undefined);
@@ -868,8 +884,15 @@ export class SubagentRunner implements HelperControls {
     record.failure = result.failure;
     if (record.inbox.length) {
       // It ended before it read these (audit 5): the lead is told, with a way to send them.
-      const text = record.inbox.splice(0).join(' / ').slice(0, 300);
+      const text = record.inbox.splice(0).join(' / ');
       const note: HelperNote = { kind: 'blocker', text: `A message to ${record.id} arrived after it had ended, so it was not read: "${text}". Continue it with spawn_subagent {continue: "${record.id}", task} to send it.`, at: Date.now() };
+      record.notes.push(note);
+      record.undelivered.push(note);
+    }
+    // Helper-to-helper mail it did not read: kept whole in the team mailbox, and the lead is told once in one line.
+    const lost = this.mailbox.change((data) => undeliverMail(data, record.id));
+    if (lost.length) {
+      const note: HelperNote = { kind: 'blocker', text: `${lost.length} message${lost.length === 1 ? '' : 's'} from other helpers to ${record.id} ${lost.length === 1 ? 'was' : 'were'} not read, because it had ended. ${lost.length === 1 ? 'It is' : 'They are'} kept in full and reach ${record.id} only if it is continued.`, at: Date.now() };
       record.notes.push(note);
       record.undelivered.push(note);
     }
@@ -895,9 +918,10 @@ export class SubagentRunner implements HelperControls {
   private noteStep(id: string, event: unknown): void {
     const record = this.live(id);
     if (!record) return;
-    const step = event as { type?: string; tool?: string };
+    const step = event as { type?: string; tool?: string; input?: Record<string, unknown> };
     if (step.type !== 'tool_start' || !step.tool) return;
-    record.lastStep = step.tool.slice(0, 120);
+    // In words, as the helper's own steps are shown: "Read package.json", not "read_file".
+    record.lastStep = redactSecretText(didText(step.tool, step.input)).slice(0, 120);
     record.lastStepAt = Date.now();
     record.quiet = false;
     this.armQuiet(record);
@@ -906,6 +930,7 @@ export class SubagentRunner implements HelperControls {
   /** The notes not yet given to the main agent, each once, in the order they were sent. */
   private takeUndelivered(): string {
     const lines: string[] = [];
+    for (const note of this.runNotes.splice(0)) lines.push(frameHelperNote({ id: 'run', role: 'team', kind: note.kind, text: note.text }));
     for (const helper of this.tracked.values()) {
       for (const note of helper.undelivered.splice(0)) lines.push(frameHelperNote({ id: helper.id, role: helper.role, kind: note.kind, text: note.text, files: note.files }));
     }
@@ -961,8 +986,59 @@ export class SubagentRunner implements HelperControls {
   /** A message the main agent sent this helper, read at its next turn. */
   private takeInbox(id: string): string {
     const record = this.tracked.get(id);
-    if (!record || record.inbox.length === 0) return '';
-    return `A message from the main agent, sent while you worked. Take it into account:\n${record.inbox.splice(0).join('\n\n')}`;
+    const fromLead = record?.inbox.length ? `A message from the main agent, sent while you worked. Take it into account:\n${record.inbox.splice(0).join('\n\n')}` : '';
+    // Mail from another helper is read once, at the helper's next step. This runs only inside the helper's own loop, so a helper
+    // that ended reads nothing until it is continued, and then reads what was held for it.
+    const fromHelpers = this.mailbox.change((data) => takeMail(data, id, Date.now(), (from) => this.tracked.get(from)?.role));
+    return [fromLead, fromHelpers].filter(Boolean).join('\n\n');
+  }
+
+  /**
+   * A helper sends another helper of this run a message. Kept in the team mailbox in full: read at the recipient's next step, or
+   * held as undelivered when the recipient has ended (the lead is told once). Nothing waits for an answer.
+   */
+  teamSend(from: string, input: { to: string; text: string }): HelperActionResult {
+    const to = input.to.trim();
+    const text = input.text.trim();
+    if (!text) return { ok: false, text: 'The message is empty, so nothing was sent.' };
+    if (text.length > TEAM_MAIL_MAX_CHARS) return { ok: false, text: `The message is ${text.length} characters; the limit is ${TEAM_MAIL_MAX_CHARS.toLocaleString('en-AU')}. Write the full text to a file in the project and send its path.` };
+    const target = this.tracked.get(to);
+    if (!target || to === from) {
+      const names = [...this.tracked.values()].filter((helper) => helper.id !== from).map((helper) => `${helper.id} (${helper.role})`);
+      return { ok: false, text: `No other helper named ${to || '(no name)'} in this run. The names are: ${names.length ? names.join(', ') : 'none yet'}.` };
+    }
+    const ended = target.state !== 'running';
+    const sent = this.mailbox.change((data) => {
+      if (timesSent(data, from, to, text) >= TEAM_MAIL_REPEAT_LIMIT) return 'repeat' as const;
+      sendMail(data, from, to, text, Date.now(), ended ? 'undelivered' : 'queued');
+      return 'sent' as const;
+    });
+    if (sent === 'repeat') return { ok: false, text: `You have already sent ${to} this same text twice, so it was not sent again. Check whether ${to} has read it, or send something new.` };
+    // Messages that only pass between helpers, with no file change or command in between: the lead is given one note.
+    this.mailSinceProgress += 1;
+    if (this.mailSinceProgress >= TEAM_MAIL_PING_PONG_LIMIT && !this.mailNoted) {
+      this.mailNoted = true;
+      const sender = this.tracked.get(from);
+      if (sender) {
+        const note: HelperNote = { kind: 'blocker', text: `Helpers have sent ${this.mailSinceProgress} messages between them with no file change or command in between. Check whether they are making progress.`, at: Date.now() };
+        sender.notes.push(note);
+        sender.undelivered.push(note);
+      }
+    }
+    if (ended) {
+      // The lead hears one line about it, at its next turn; the full text stays in the mailbox.
+      const note: HelperNote = { kind: 'blocker', text: `A message from ${from} to ${to} was not read, because ${to} had ended. It is kept in full and reaches ${to} only if it is continued.`, at: Date.now() };
+      target.notes.push(note);
+      target.undelivered.push(note);
+      return { ok: true, text: `${to} has ended, so the message is kept in full and is not read. It reaches ${to} only if ${to} is continued. The main agent is told once.` };
+    }
+    return { ok: true, text: `Sent to ${to}. It reads the message at its next step.` };
+  }
+
+  /** A helper's file change or command is progress: it resets the count of messages that only pass between helpers. */
+  private noteMailProgress(): void {
+    this.mailSinceProgress = 0;
+    this.mailNoted = false;
   }
 
   /** Background helpers that ended and whose report has not reached the main agent. */
@@ -1024,10 +1100,12 @@ export class SubagentRunner implements HelperControls {
       endedAt: helper.endedAt,
       lastStep: helper.lastStep,
       lastStepAt: helper.lastStepAt,
+      footer: helper.footer,
       files: helper.files,
       timeoutSeconds: helper.timeoutMs !== undefined ? Math.round(helper.timeoutMs / 1000) : undefined,
       reported: helper.reported,
       changedFiles: helper.changedFiles,
+      waitingFor: helper.state === 'running' ? waitingFor(this.parentCtx.root, `${this.parentCtx.runId}/${helper.id}`) : undefined,
       note: [...helper.notes].reverse().find((note) => note.kind !== 'quiet'),
       quietMinutes: helper.state === 'running' && helper.quiet ? Math.floor((Date.now() - (helper.lastStepAt ?? helper.startedAt)) / 60_000) : undefined,
     }));
@@ -1414,6 +1492,7 @@ export class SubagentRunner implements HelperControls {
           const input = (event as { input?: unknown }).input as { command?: unknown } | undefined;
           const callId = (event as { toolCallId?: string }).toolCallId ?? '';
           for (const file of pathsWritten(event.tool ?? '', (event as { input?: unknown }).input)) sameFile.noteEdit(file, Date.now());
+          if (event.tool === 'run_command' || pathsWritten(event.tool ?? '', (event as { input?: unknown }).input).length) this.noteMailProgress();
           if (event.tool === 'run_command' && typeof input?.command === 'string') commands.set(callId, input.command);
           noteSameFile();
         }
@@ -1450,6 +1529,9 @@ export class SubagentRunner implements HelperControls {
       // The helper's own id (its owner on the shared task list), what it tells the main agent, and the run's task list.
       helperId: helper.id,
       tellMain: (input) => this.tellMain(helper.id, input),
+      teamMessage: (input) => this.teamSend(helper.id, input),
+      // A claim puts the item on this helper's member of the team; a release takes it off (see release below).
+      teamItem: (itemId, taken) => recordTeamItem(this.parentCtx.root, helperHome(this.parentCtx.runId, this.parentCtx.sessionId), helper.id, itemId, taken, this.parentCtx.runId),
       todoBoard: this.parentCtx.todoBoard,
       emitRuntime: (type, payload) => {
         checks.noteCommand(type, payload);
@@ -1555,8 +1637,11 @@ export class SubagentRunner implements HelperControls {
     const model = request.model ?? this.modelFor(role);
     // A background helper's id was given when it started, before the wait for its files.
     if (presetId === undefined) this.helperSeq += 1;
+    const helperId = presetId ?? `h${this.helperSeq}`;
+    // A helper started in the foreground joins the team as a background one does (its start records the member too).
+    if (presetId === undefined) recordTeamMember(this.parentCtx.root, helperHome(this.parentCtx.runId, this.parentCtx.sessionId), { helperId, role, items: [], files: ownedFiles ?? [], ...(request.callerId ? { startedBy: request.callerId } : {}) }, this.parentCtx.runId);
     const helper: RetainedHelper = {
-      id: presetId ?? `h${this.helperSeq}`,
+      id: helperId,
       role,
       owner: request.callerId ?? MAIN_OWNER,
       readOnly,
@@ -1603,8 +1688,17 @@ export class SubagentRunner implements HelperControls {
     // for another's claim ends when it is released, or when the helper is stopped first.
     if (files.length) {
       const label = `helper ${helper.id} (${helper.role}) of run ${this.parentCtx.runId}`;
+      // A wait for another helper's file that lasts the stall limit gives the lead one note. Nothing is taken over.
+      const longWait = setTimeout(() => this.noteLongWait(helper.id, holder), this.stallAfterMs);
+      longWait.unref?.();
+      let claimed: boolean;
+      try {
+        claimed = await claimFiles(this.parentCtx.root, holder, label, files, opts.signal);
+      } finally {
+        clearTimeout(longWait);
+      }
       // Stopped while queued: nothing ran, so the helper is free again. Left busy, it could never be continued (refused as "still running").
-      if (!(await claimFiles(this.parentCtx.root, holder, label, files, opts.signal))) {
+      if (!claimed) {
         helper.busy = false;
         return this.notStarted(helper);
       }
@@ -1664,6 +1758,23 @@ export class SubagentRunner implements HelperControls {
       this.activity.delete(helper.id);
       if (files.length) releaseFiles(this.parentCtx.root, holder);
     }
+  }
+
+  /**
+   * A helper has waited for a file another helper holds for the whole stall limit: the lead is told once, with the holder and how long
+   * the holder has been silent. Nothing is taken over; the wait ends when the holder releases the file or is stopped.
+   */
+  private noteLongWait(id: string, holder: string): void {
+    const wait = waitingFor(this.parentCtx.root, holder);
+    const record = this.tracked.get(id);
+    if (!wait || !record) return;
+    const holderId = wait.holder.split('/').pop() ?? wait.holder;
+    const act = this.activity.get(holderId);
+    const seconds = Math.round((Date.now() - wait.since) / 1000);
+    const silence = !act ? `${holderId} is not running in this run` : act.running.size || act.waiting.size ? `${holderId} is still running a step` : `${holderId} has been silent for ${Math.max(0, Math.floor((Date.now() - act.lastAt) / 60_000))} minutes`;
+    const note: HelperNote = { kind: 'blocker', text: `${id} has waited ${seconds} seconds for ${wait.file}, which ${wait.heldBy} holds. ${silence}. Nothing has been taken over: stop ${holderId} to free the file, or wait.`, at: Date.now() };
+    record.notes.push(note);
+    record.undelivered.push(note);
   }
 
   /** The other way to run a helper's model when one has gone silent: the fast model if it had the main one, else the main one. */
@@ -1788,7 +1899,11 @@ export class SubagentRunner implements HelperControls {
         else persistRetainedHelper(home, this.savedForm(helper, helper.thread));
       }
       // A helper that ends, by finishing or by a stop, gives back the items it claimed, so another helper can take them.
-      this.parentCtx.todoBoard?.release(helper.id);
+      for (const itemId of this.parentCtx.todoBoard?.release(helper.id) ?? []) recordTeamItem(this.parentCtx.root, helperHome(this.parentCtx.runId, this.parentCtx.sessionId), helper.id, itemId, false, this.parentCtx.runId);
+      // With the claims given back, the list may have nothing left that can start: the lead is told once, with the ids it lacks.
+      const stalled = this.parentCtx.todoBoard?.stalledOnMissing();
+      // The run's own note: it is not a helper's, and the helper that ended is no longer tracked, so it waits on the runner.
+      if (stalled) this.runNotes.push({ kind: 'blocker', text: stalled, at: Date.now() });
       // An isolated helper's edits are in its own folder, not in the parent's tree, so they are not merged into the
       // parent's ledger. They are saved on a branch, and the folder removed (or kept, if that failed).
       if (retrying) {
@@ -1824,9 +1939,15 @@ export class SubagentRunner implements HelperControls {
       const changed = Array.from(childCtx.ledger.keys());
       summary = `It went silent twice (no model output and nothing running for ${secondsText(this.stallAfterMs)} each time), so it was stopped. Its last words: "${lastWords(loop.exportThread())}". ${changed.length ? `Files it changed: ${listNames(changed)}.` : 'It changed no files.'} What is left: the rest of its subtask, "${opts.task.split('\n')[0] ?? ''}".`;
     }
+    const state: HelperState = record?.stopReason ?? (silentNow ? 'stopped' : timedOut ? 'timed_out' : byPerson || this.parentCtx.signal?.aborted ? 'stopped' : success ? 'done' : 'failed');
     if (opts.isolation) {
       if (handoff?.branch) {
-        summary += `\n\nThis helper worked in its own copy of the last commit, without the uncommitted changes in your working tree. Its changes are on branch ${handoff.branch} (${handoff.files.length} file${handoff.files.length === 1 ? '' : 's'}: ${handoff.files.slice(0, 12).join(', ')}${handoff.files.length > 12 ? ', ...' : ''}). Nothing was changed in your working tree. To bring them in: git merge ${handoff.branch}`;
+        // Only a helper that finished is queued: a stopped or failed one leaves its branch for the lead to judge, as before.
+        const queued = state === 'done' ? queueHelperBranch(this.parentCtx.root, helperQueueKey(this.parentCtx.runId, helper.id), handoff.branch, `${role}: ${opts.task.split('\n')[0] ?? ''}`.slice(0, 100)) : undefined;
+        const where = queued?.ok
+          ? `It is not in your folder yet. When the task needs it, bring it in yourself before you go on or finish: merge_branch ${handoff.branch}, or git merge ${handoff.branch} in the shell. It is also in the merge queue, at place ${queued.position}: what you leave there is checked and merged in order when the person runs the queue.`
+          : `To bring them in: git merge ${handoff.branch}${queued && !queued.ok ? ` (it could not be put in the merge queue: ${queued.reason})` : ''}`;
+        summary += `\n\nThis helper worked in its own copy of the last commit, without the uncommitted changes in your working tree. Its changes are on branch ${handoff.branch} (${handoff.files.length} file${handoff.files.length === 1 ? '' : 's'}: ${handoff.files.slice(0, 12).join(', ')}${handoff.files.length > 12 ? ', ...' : ''}). Nothing was changed in your working tree. ${where}`;
         if (handoff.problem) summary += `\n\nNot all of its work is on that branch: ${handoff.problem}`;
       } else if (handoff?.problem) {
         summary += `\n\nThe helper's changes could not be saved on a branch: ${handoff.problem}`;
@@ -1834,7 +1955,6 @@ export class SubagentRunner implements HelperControls {
         summary += `\n\n${isolatedNoBranchNote(Array.from(childCtx.ledger.keys()))}`;
       }
     }
-    const state: HelperState = record?.stopReason ?? (silentNow ? 'stopped' : timedOut ? 'timed_out' : byPerson || this.parentCtx.signal?.aborted ? 'stopped' : success ? 'done' : 'failed');
     // Every result says what changed, what checks it reports, and what is left, whatever the helper wrote itself.
     // A continued helper still names the files its earlier attempts changed.
     const changedHere = opts.isolation ? handoff?.files ?? [] : [...new Set([...(helper.changedBefore ?? []), ...childCtx.ledger.keys()])];
@@ -1842,7 +1962,7 @@ export class SubagentRunner implements HelperControls {
     // Shown beside the report, not inside it, so the report text stays what the helper wrote.
     const footer = helperFooter({ changed: changedHere, ...(helper.checksNow?.report() ?? { checks: [] }), state, listed: listNames(changedHere) });
     seen.end(state, summary);
-    await this.parentCtx.emitRuntime('subagent.completed', { role, success, summary: sanitizeAgentDisplayText(summary) || summary, helperId: helper.id, state, ...(failure ? { failure } : {}) });
+    await this.parentCtx.emitRuntime('subagent.completed', { role, success, summary: sanitizeAgentDisplayText(summary) || summary, helperId: helper.id, state, footer: redactSecretText(footer), ...(failure ? { failure } : {}) });
 
     // An isolated helper's folder is gone once its work is on a branch, so only a helper in the run's own tree is kept.
     const continuable = !opts.isolation && this.retain(helper);

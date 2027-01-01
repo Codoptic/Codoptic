@@ -134,6 +134,8 @@ function blockText(block: Block): string {
       return block.title ?? '';
     case 'image':
       return block.alt;
+    case 'columns':
+      return block.cells.flat().map(blockText).join('\n');
   }
 }
 

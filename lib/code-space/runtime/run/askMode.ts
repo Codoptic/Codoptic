@@ -31,6 +31,7 @@ import { finishCancelled, missionFor, resolveProviderCredentials, streamAnswer }
 import type { RuntimeHost } from './host';
 import { createRunSpendMeter } from '../spendMeter';
 import { loadSessionConversation, saveSessionConversation } from './sessionConversation';
+import { providerNotSetUpAnswer } from '@/lib/health/providers';
 
 export async function finishAsk(
   host: RuntimeHost,
@@ -49,7 +50,7 @@ export async function finishAsk(
 ) {
   const credentials = await resolveProviderCredentials(root, request);
   if (!credentials.apiKey && request.providerId !== 'local') {
-    const answer = `The "${request.providerId}" provider is not configured (no API key found), so Ask mode cannot inspect the repository. Add a provider key and retry.`;
+    const answer = providerNotSetUpAnswer(request.providerId, 'Ask mode cannot inspect the repository');
     await streamAnswer(answer, emit, emitRuntime);
     await emitRuntime('run.completed', {
       status: 'needs_review',

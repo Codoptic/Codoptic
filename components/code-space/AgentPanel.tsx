@@ -102,6 +102,10 @@ import { startBestTries } from '@/components/runs/bestOfTries';
 import { parseAuditCommand } from '@/lib/code-space/client/auditCommand';
 import { startAudit, startReview } from '@/components/runs/runsApi';
 import { getApiKey } from './workspace/helpers';
+import { ImproveCard } from '@/components/improve/ImproveCard';
+import { ImproveGoal } from '@/components/improve/ImproveGoal';
+import { parseImproveCommand } from '@/lib/code-space/client/improveCommand';
+import { useImproveCommand } from './useImproveCommand';
 import { planBranch } from './workspace/branchConversation';
 import { useRegisterPaletteCommands } from '@/components/command-palette/CommandPaletteProvider';
 import { BranchBanner } from './BranchBanner';
@@ -115,7 +119,8 @@ const GOAL_COMMAND: SlashCommand = { name: 'goal', description: 'Keep working un
 
 const REVIEW_COMMAND: SlashCommand = { name: 'review', description: 'Reviewers check a change, then a checker rules on each finding', argumentHint: '[branch or #PR] [--base parent]', origin: 'app', aliases: ['code-review', 'security-review'] };
 const BEST_COMMAND: SlashCommand = { name: 'best', description: 'Several tries at the task; the evidence picks the best one', argumentHint: '[2-4] <task>', origin: 'app' };
-const BUILT_IN: SlashCommand[] = [GOAL_COMMAND, REVIEW_COMMAND, BEST_COMMAND, ...APP_COMMANDS];
+const IMPROVE_COMMAND: SlashCommand = { name: 'improve', description: 'Make a number a command prints better, measured on a copy', argumentHint: '<what to improve>', origin: 'app' };
+const BUILT_IN: SlashCommand[] = [GOAL_COMMAND, REVIEW_COMMAND, BEST_COMMAND, IMPROVE_COMMAND, ...APP_COMMANDS];
 
 
 interface AgentPanelProps {
@@ -184,6 +189,10 @@ interface AgentPanelProps {
   taskCount?: { running: number; all: number };
   changeCount?: number;
   onSubmitPrompt: (prompt: string, attachments?: SelectedMention[], options?: CodeSpacePromptOptions) => void;
+  /** Makes a conversation for /improve typed in a new chat, the way the first message makes it. */
+  onStartConversation?: () => string | undefined;
+  /** Removes a conversation an /improve card made and that never started. */
+  onDropConversation?: (sessionId: string) => void;
   /** Resolves with ok=false when the server rejected the message, so the draft can be restored. */
   onSteer?: (prompt: string, mode?: 'queue' | 'steer' | 'interrupt') => Promise<{ ok: boolean; error?: string; waitingForApproval?: boolean } | void> | void;
   /** Edit or remove a message that was queued during the run, before the agent reads it. */
@@ -588,6 +597,8 @@ const composerDrafts = new Map<string, { text: string; mentions: SelectedMention
 
 export function AgentPanel({
   session,
+  onStartConversation,
+  onDropConversation,
   loading = false,
   pendingApprovals = [],
   onApprovalResolved,
@@ -874,7 +885,7 @@ export function AgentPanel({
   const alone = !/\s/.test(prompt.trim());
   const goalTaken = /^\s*(?:\/\S+\s+)*\/goal\s/.test(prompt);
   const offeredCommands = useMemo(
-    () => slashCommands.filter((command) => (command === REVIEW_COMMAND || command === BEST_COMMAND ? slash?.leading && alone : command === GOAL_COMMAND ? slash?.leading && !goalTaken : command.origin === 'app' ? slash?.leading && alone : true)),
+    () => slashCommands.filter((command) => (command === REVIEW_COMMAND || command === BEST_COMMAND ? slash?.leading && alone : command === GOAL_COMMAND ? slash?.leading && !goalTaken : command === IMPROVE_COMMAND ? slash?.leading : command.origin === 'app' ? slash?.leading && alone : true)),
     [slash?.leading, alone, goalTaken, slashCommands],
   );
   const showSlashPicker = slash !== null && !slashDismissed && slashLoaded && (filterCommands(offeredCommands, slash.query, slash.leading).length > 0 || (slash.query === '' && slash.leading));
@@ -887,11 +898,11 @@ export function AgentPanel({
     slashRootRequested.current = projectRootPath;
     void fetchCommands(projectRootPath).then((outcome) => {
       // The app's own commands work also when the project's could not be read.
-      const theirs = outcome.ok ? outcome.commands.filter((command) => command.name !== GOAL_COMMAND.name && command.name !== REVIEW_COMMAND.name && command.name !== BEST_COMMAND.name) : [];
+      const theirs = outcome.ok ? outcome.commands.filter((command) => command.name !== GOAL_COMMAND.name && command.name !== REVIEW_COMMAND.name && command.name !== BEST_COMMAND.name && command.name !== IMPROVE_COMMAND.name) : [];
       const taken = new Set(theirs.filter((command) => command.origin !== 'skill').map((command) => command.name));
       const own = APP_COMMANDS.filter((command) => !taken.has(command.name));
       const names = new Set<string>(own.map((command) => command.name));
-      setSlashCatalog({ rootPath: projectRootPath, commands: [GOAL_COMMAND, REVIEW_COMMAND, BEST_COMMAND, ...own, ...theirs.filter((command) => !names.has(command.name))] });
+      setSlashCatalog({ rootPath: projectRootPath, commands: [GOAL_COMMAND, REVIEW_COMMAND, BEST_COMMAND, IMPROVE_COMMAND, ...own, ...theirs.filter((command) => !names.has(command.name))] });
     });
   }, [projectRootPath]);
   useEffect(() => {
@@ -1226,10 +1237,30 @@ export function AgentPanel({
   /** A name the project or the person gave a command of their own keeps its meaning. */
   const ownCommandNames = slashCommands.filter((command) => command.origin === 'project' || command.origin === 'user').map((command) => command.name);
 
+  // The /improve card and its goal view: the card's state, the model's settings and the improve command (useImproveCommand.ts).
+  const improve = useImproveCommand({
+    projectRootPath,
+    sessionId: session?.id,
+    startConversation: onStartConversation,
+    dropConversation: onDropConversation,
+    setReviewNotice,
+    box: {
+      empty: () => {
+        setPrompt('');
+        setPromptMentions([]);
+        setSlash(null);
+      },
+      restore: (sentence) => setPrompt((current) => (current.trim() ? current : sentence)),
+    },
+  });
+  const { improveCard, improveTick, improveProviderInfo, runImproveCommand, closeImproveCard, dropImproveCard, bumpImproveTick } = improve;
+
   /** The one way out of the message box, for Enter and for the button. */
   const send = (text: string, mentions: SelectedMention[], now = false) => {
     const value = text.trim();
     if (!value && !pointing.items.length) return;
+    const improveCommand = parseImproveCommand(value);
+    if (improveCommand) return runImproveCommand(improveCommand.sentence);
     const app = parseAppCommand(value, ownCommandNames);
     if (app) return runAppCommand(app.name, app.rest);
     const audit = parseAuditCommand(value);
@@ -1421,6 +1452,23 @@ export function AgentPanel({
       return <AppActionCard key={item.id} title={item.title} detail={item.detail} action={item.action} status={item.status} />;
     }
 
+    if (item.kind === 'improve_card') {
+      if (!projectRootPath || !session?.id) return null;
+      const root = projectRootPath;
+      return (
+        <div key={item.id} className="my-3">
+          <ImproveCard
+            card={{ sentence: '', settings: item.settings, reason: item.reason }}
+            projectRoot={root}
+            projectName={root.split('/').filter(Boolean).pop() ?? root}
+            sessionId={session.id}
+            provider={improveProviderInfo()}
+            onStarted={bumpImproveTick}
+          />
+        </div>
+      );
+    }
+
     if (item.kind === 'run_details') {
       return <RunDetails key={item.id} item={item} />;
     }
@@ -1462,7 +1510,7 @@ export function AgentPanel({
                   <IconButton icon={Check} label={`Keep the change to ${name}`} tip="Keep this change" tone="good" size="sm" onClick={() => onAcceptDiff(item.diffId)} />
                 </>
               ) : isPending && diffConfirmation ? null : (
-                <span className="px-1.5 text-ink-400">{PATCH_WORD[item.status] ?? item.status}</span>
+                <span className="px-1.5 text-ink-400">{item.status === 'applied' && !item.added && !item.removed ? 'No text yet' : PATCH_WORD[item.status] ?? item.status}</span>
               )}
             </span>
           </header>
@@ -1604,6 +1652,29 @@ export function AgentPanel({
       </header>
 
       {session?.runInfo ? <RunHeader info={session.runInfo} running={isRunning} onOpenFile={onOpenMissionFile} /> : null}
+      {improveCard ? (
+        <div className="mx-auto w-full max-w-[780px] px-3 pt-2 sm:px-6">
+          <ImproveCard
+            key={improveCard.requestId}
+            card={improveCard.card}
+            pending={improveCard.pending}
+            projectRoot={improveCard.root}
+            projectName={improveCard.name}
+            sessionId={improveCard.sessionId}
+            provider={improveCard.provider}
+            onClose={closeImproveCard}
+            onStarted={() => {
+              dropImproveCard();
+              bumpImproveTick();
+            }}
+            onSendNormal={() => {
+              const sentence = improveCard.card.sentence;
+              dropImproveCard();
+              send(sentence, []);
+            }}
+          />
+        </div>
+      ) : null}
       <RequirementChecklist contract={session?.coverageLedger} />
 
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -1614,6 +1685,8 @@ export function AgentPanel({
             <p role="status" className="py-10 text-ink-400">Loading the conversation…</p>
           ) : agentTimeline.length === 0 ? (
             <div className="py-10">
+              {/* A goal started from a new conversation has no message yet: its card still shows here. */}
+              {session?.id ? <div className="mb-6 empty:mb-0"><ImproveGoal key={`${session.id}:${improveTick}`} sessionId={session.id} /></div> : null}
               <p className="text-xl font-semibold text-ink-100">{projectRootPath ? `What should change in ${activeProjectName ?? 'this project'}?` : 'Open a folder to start'}</p>
               <p className="mt-2 max-w-md leading-6 text-ink-400">{projectRootPath ? 'Describe the result you want. The agent reads the project, makes the change, checks it, and shows you every edit.' : 'The agent works inside one project folder at a time.'}</p>
               {projectRootPath && (
@@ -1669,6 +1742,8 @@ export function AgentPanel({
                   {renderTimelineItem(item)}
                 </div>
               ))}
+              {/* The goal sits after the messages it came from, not above them. */}
+              {session?.id ? <ImproveGoal key={`${session.id}:${improveTick}`} sessionId={session.id} /> : null}
               {projectRootPath && session?.runCursor && <SaveRunAsWorkflow projectRoot={projectRootPath} runId={session.runCursor.runId} feed={session.runFeed} busy={isRunning} />}
               {projectRootPath && <FolderMergeBanner projectRoot={projectRootPath} running={isRunning} onSettled={projectBar?.onBranchSwitched} />}
               {projectRootPath && <MergeQueuePanel projectRoot={projectRootPath} />}

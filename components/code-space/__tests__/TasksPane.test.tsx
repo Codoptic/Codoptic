@@ -2,6 +2,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TaskRow } from '@/lib/code-space/runtime/taskBoard';
+import type { TeamCard } from '@/lib/code-space/runtime/team/teamCard';
 import { clock, TasksPane } from '../TasksPane';
 import type { Tasks } from '../useTasks';
 
@@ -135,5 +136,70 @@ describe('TasksPane', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('shows a team as one card: its members once, what each does or waits for, how it ended, and unread messages', async () => {
+    const team: TeamCard = {
+      title: 'Fix the parser', reason: 'Two modules', startedAt: Date.now() - 120_000, working: 2, unread: 1, stoppable: 2,
+      members: [
+        { id: 'helper:r/h1', helperId: 'h1', role: 'Tokenizer', state: 'running', doing: 'Edited tokenizer.ts', items: ['Write the tokenizer'], unread: 1, canMessage: true, canStop: true },
+        { id: 'helper:r/h2', helperId: 'h2', role: 'Reviewer', state: 'running', waitingFor: { file: 'src/parse.ts', holder: 'Tokenizer', since: Date.now() }, items: [], unread: 0, canMessage: true, canStop: true },
+        { id: 'helper:r/h3', helperId: 'h3', role: 'Docs', state: 'done', outcome: 'Check failed: npm test.', items: ['Update the readme'], unread: 0, canMessage: false, canStop: false },
+        { id: 'helper:r/h4', helperId: 'h4', role: 'Schema', state: 'cut_off', outcome: 'Stopped by a restart', items: [], unread: 0, canMessage: false, canStop: false },
+      ],
+    };
+    const tasks = board({
+      team,
+      running: [row({ id: 'helper:r/h1', kind: 'helper', title: 'Write the tokenizer', by: 'Tokenizer', state: 'running' }), row({ id: 'helper:r/h2', kind: 'helper', title: 'Review the parser', state: 'running' })],
+      finished: [row({ id: 'helper:r/h3', kind: 'helper', title: 'Update docs', state: 'done', endedAt: Date.now() }), row({ id: 'helper:r/h4', kind: 'helper', title: 'Pick the schema', state: 'lost', endedAt: Date.now() })],
+    });
+    await show(tasks);
+    const text = container.textContent ?? '';
+    expect(text).toContain('Fix the parser');
+    expect(text).toContain('4 helpers, 2 working · 1 unread message');
+    expect(text).toContain('Edited tokenizer.ts · 1 unread message');
+    expect(text).toContain('Waits for src/parse.ts, held by Tokenizer, since');
+    expect(text).toContain('Done · Docs · Check failed: npm test.');
+    expect(text).toContain('Stopped by a restart');
+    // Each member is listed once, in the card, and not again below it.
+    expect(text.split('Write the tokenizer').length - 1).toBe(1);
+    expect(container.querySelector('[aria-label="Finished tasks"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Running tasks"]')).toBeNull();
+  });
+
+  it('stops only the team\'s helpers that can be stopped, after a confirm', async () => {
+    const team: TeamCard = {
+      title: 'Fix the parser', reason: '', startedAt: Date.now(), working: 1, unread: 0, stoppable: 1,
+      members: [
+        { id: 'helper:r/h1', helperId: 'h1', role: 'Tokenizer', state: 'running', doing: 'Working', items: [], unread: 0, canMessage: true, canStop: true },
+        { id: 'helper:r/h2', helperId: 'h2', role: 'Docs', state: 'done', outcome: 'No checks ran', items: [], unread: 0, canMessage: false, canStop: false },
+      ],
+    };
+    const tasks = board({ team, running: [row({ id: 'helper:r/h1', kind: 'helper', title: 'Tokenizer job', state: 'running' }), row({ id: 'command:9', title: 'npm run dev' })] });
+    await show(tasks);
+    await press('Stop team');
+    expect(tasks.stop).not.toHaveBeenCalled();
+    await press('Stop the team');
+    expect(tasks.stop).toHaveBeenCalledTimes(1);
+    expect(tasks.stop).toHaveBeenCalledWith('helper:r/h1');
+  });
+
+  it('names a member by its one item, and has no second Stop all when nothing below the team can be stopped (seen in a real run)', async () => {
+    const team: TeamCard = {
+      title: 'Add three modules', reason: '', startedAt: Date.now(), working: 2, unread: 0, stoppable: 2,
+      members: ['h1', 'h2'].map((id) => ({ id: `helper:r/${id}`, helperId: id, role: 'implementer', state: 'running' as const, doing: 'Read package.json', items: [`Add module ${id}`], unread: 0, canMessage: true, canStop: true })),
+    };
+    const helper = (id: string) => row({ id: `helper:r/${id}`, kind: 'helper', title: `Create src/${id}.js exporting a long instruction`, state: 'running', canStop: true });
+    await show(board({ team, running: [helper('h1'), helper('h2'), row({ id: 'item:test', kind: 'item', title: 'Run npm test', canStop: false })] }));
+    expect(container.textContent).toContain('Add module h1');
+    expect(container.textContent).not.toContain('Create src/h1.js');
+    expect(container.querySelector('[aria-label="Stop all"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Stop team"]')).not.toBeNull();
+  });
+
+  it('has no team card for a plan that is one agent', async () => {
+    await show(board({ running: [row({ id: 'helper:1', kind: 'helper', title: 'Check links' })] }));
+    expect(container.querySelector('[aria-label="Team"]')).toBeNull();
+    expect(container.textContent).toContain('Check links');
   });
 });

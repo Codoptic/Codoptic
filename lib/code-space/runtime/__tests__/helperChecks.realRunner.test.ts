@@ -10,6 +10,7 @@ import { SubagentRunner } from '../subagentRunner';
 import { TerminalRunner } from '../terminalRunner';
 import type { CodeAgentContext, LedgerEntry } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
+import { endedOutcome } from '../team/teamCard';
 import { alreadyRead } from './alreadyRead';
 
 // What the main agent is told about a helper's checks, through the real runner and real commands. A helper that owns files, and a
@@ -65,12 +66,13 @@ function makeParent(): CodeAgentContext {
   };
 }
 
-const helperThatRuns = async (command: string, request: Partial<Parameters<SubagentRunner['spawn']>[0]>) => {
+const helperThatRuns = async (command: string, request: Partial<Parameters<SubagentRunner['spawn']>[0]>, onEvent: (type: string, payload: unknown) => void = () => undefined) => {
   mockedTurn
     .mockResolvedValueOnce(turn({ toolCalls: [{ id: 'run', name: 'run_command', input: { command, description: 'Run the check' } }] }))
     .mockResolvedValue(turn({ toolCalls: [{ id: 'done', name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary: 'Ran the check.' } }] }));
   const ctx = makeParent();
   ctx.userRequest = 'Check it.';
+  ctx.emitRuntime = (async (type: string, payload: unknown) => onEvent(type, payload)) as never;
   runner = new SubagentRunner(ctx, { id: 'openai', model: 'test', apiKey: '' }, 'demo', {});
   return runner.spawn({ role: 'implementer', task: 'Run the check and report.', ...request });
 };
@@ -96,5 +98,14 @@ describe('a helper\u2019s checks as the main agent reads them, through the real 
     const result = await helperThatRuns('node check.js', request);
     expect(result.footer).toContain('Check failed: node check.js.');
     expect(result.footer).toContain('Not verified: its last check failed.');
+  }, 30_000);
+
+  // The saved event is all the team card has after a restart. Its lines were joined into one, so a failed check read as "No checks ran".
+  it('keeps the footer\u2019s lines in the saved event, so the team card says how it ended after a restart too', async () => {
+    await writeFile(path.join(tmpDir, 'check.js'), "console.log('1 passed, 2 failed'); process.exit(1);\n");
+    const seen: Array<{ type: string; payload: unknown }> = [];
+    await helperThatRuns('node check.js', {}, (type, payload) => { seen.push({ type, payload }); });
+    const saved = seen.find((event) => event.type === 'subagent.completed')!.payload as { footer: string };
+    expect(endedOutcome(saved.footer)).toBe('Check failed: node check.js.');
   }, 30_000);
 });

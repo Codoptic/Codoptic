@@ -40,3 +40,68 @@ it('shows a word when an entry\'s picture file is missing', async () => {
   expect(box.textContent).toContain('No picture');
   root.unmount();
 });
+
+const many = (n: number) => Array.from({ length: n }, (_, i) => item(i + 1, `Harbour ${String(i + 1).padStart(3, '0')}`));
+const typeInto = async (input: HTMLInputElement, text: string) => {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+
+/** The search box appears from 12 entries on, not before. */
+it('shows the search box only from 12 entries', async () => {
+  const root = createRoot(box);
+  await act(async () => root.render(<LibraryPicker library={view(many(11))} disabled={false} onPick={vi.fn()} />));
+  expect(box.querySelector('input[type="search"]')).toBeNull();
+  await act(async () => root.render(<LibraryPicker library={view(many(12))} disabled={false} onPick={vi.fn()} />));
+  expect(box.querySelector('input[type="search"]')).not.toBeNull();
+  root.unmount();
+});
+
+/** Search matches by name and by kind, and says so when nothing matches, with a way to clear it. */
+it('filters by name and by kind, and offers a clear when nothing matches', async () => {
+  const entries = [...many(11), { ...item(99, 'Bakery counter', ), kind: 'place' } as unknown as LibraryItem];
+  const root = createRoot(box);
+  await act(async () => root.render(<LibraryPicker library={view(entries)} disabled={false} onPick={vi.fn()} />));
+  const input = box.querySelector('input[type="search"]') as HTMLInputElement;
+  await typeInto(input, 'bakery');
+  expect(box.querySelectorAll('[aria-label="Library entries"] li')).toHaveLength(1);
+  await typeInto(input, 'place');
+  expect(box.querySelectorAll('[aria-label="Library entries"] li')).toHaveLength(1);
+  await typeInto(input, 'zzz');
+  expect(box.querySelectorAll('[aria-label="Library entries"] li')).toHaveLength(0);
+  expect(box.textContent).toContain('Nothing matches');
+  const clear = [...box.querySelectorAll('button')].find((b) => b.textContent === 'Clear search') as HTMLButtonElement;
+  expect(clear).toBeTruthy();
+  await act(async () => clear.click());
+  expect(box.querySelectorAll('[aria-label="Library entries"] li')).toHaveLength(12);
+  expect(box.textContent).not.toContain('Nothing matches');
+  root.unmount();
+});
+
+/** The down arrow in the search box moves focus into the list. */
+it('moves focus from the search box into the list with the down arrow', async () => {
+  const root = createRoot(box);
+  await act(async () => root.render(<LibraryPicker library={view(many(12))} disabled={false} onPick={vi.fn()} />));
+  const input = box.querySelector('input[type="search"]') as HTMLInputElement;
+  input.focus();
+  await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); });
+  expect(document.activeElement?.closest('[aria-label="Library entries"]')).not.toBeNull();
+  root.unmount();
+});
+
+/** While a pick is being saved the row stays focusable: a disabled button drops keyboard focus to the top of the page. */
+it('keeps the row focusable while a pick is saving, and ignores a second pick', async () => {
+  const onPick = vi.fn();
+  const root = createRoot(box);
+  await act(async () => root.render(<LibraryPicker library={view([item(1, 'Harbour 001')])} disabled={false} onPick={onPick} />));
+  const row = box.querySelector('[aria-label="Library entries"] button') as HTMLButtonElement;
+  row.focus();
+  await act(async () => root.render(<LibraryPicker library={view([item(1, 'Harbour 001')])} disabled={true} onPick={onPick} />));
+  expect(row.hasAttribute('disabled')).toBe(false);
+  expect(row.getAttribute('aria-disabled')).toBe('true');
+  await act(async () => row.click());
+  expect(onPick).not.toHaveBeenCalled();
+  root.unmount();
+});
