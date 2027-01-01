@@ -51,7 +51,7 @@ export function blockParagraphs(block: Block, theme: Theme, pictures: Map<string
   switch (block.type) {
     case 'heading': {
       const level = block.level ?? 2;
-      return [new Paragraph({ heading: level === 1 ? HeadingLevel.HEADING_1 : level === 3 ? HeadingLevel.HEADING_3 : HeadingLevel.HEADING_2, ...(block.align ? { alignment: alignmentOf(block.align) } : {}), children: [new TextRun({ text: block.text, ...(block.color ? { color: hex(block.color) } : {}) })] })];
+      return [new Paragraph({ heading: level === 1 ? HeadingLevel.HEADING_1 : level === 3 ? HeadingLevel.HEADING_3 : HeadingLevel.HEADING_2, ...(block.align ? { alignment: alignmentOf(block.align) } : {}), children: [new TextRun({ text: block.text, ...(block.size ? { size: Math.round(block.size * 2) } : {}), ...(block.color ? { color: hex(block.color) } : {}) })] })];
     }
     case 'text':
       // Links, bold, slant and code stay as Word text, in the order they were written.
@@ -212,9 +212,9 @@ export async function writeReport(doc: DocumentModel, pictures: Map<string, Pict
     styles: {
       default: { document: { run: { font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) } } },
       paragraphStyles: [
-        { id: 'Heading1', name: 'Heading 1', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { font: theme.fonts.heading, size: theme.scale.heading * 2, bold: true, color: hex(theme.colors.heading ?? theme.colors.ink) }, paragraph: { spacing: { before: 360, after: 120 }, keepNext: true } },
-        { id: 'Heading2', name: 'Heading 2', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { font: theme.fonts.heading, size: (theme.scale.sub ?? theme.scale.heading) * 2, bold: true, color: hex(theme.colors.accent) }, paragraph: { spacing: { before: 260, after: 100 }, keepNext: true } },
-        { id: 'Heading3', name: 'Heading 3', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { font: theme.fonts.heading, size: theme.scale.body * 2, bold: true, color: hex(theme.colors.ink) }, paragraph: { spacing: { before: 160, after: 80 }, keepNext: true } },
+        { id: 'Heading1', name: 'Heading 1', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { font: theme.fonts.heading, size: (doc.headingSizes?.[1] ?? theme.scale.heading) * 2, bold: true, color: hex(theme.colors.heading ?? theme.colors.ink) }, paragraph: { spacing: { before: 360, after: 120 }, keepNext: true } },
+        { id: 'Heading2', name: 'Heading 2', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { font: theme.fonts.heading, size: (doc.headingSizes?.[2] ?? theme.scale.sub ?? theme.scale.heading) * 2, bold: true, color: hex(theme.colors.accent) }, paragraph: { spacing: { before: 260, after: 100 }, keepNext: true } },
+        { id: 'Heading3', name: 'Heading 3', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { font: theme.fonts.heading, size: (doc.headingSizes?.[3] ?? theme.scale.body) * 2, bold: true, color: hex(theme.colors.ink) }, paragraph: { spacing: { before: 160, after: 80 }, keepNext: true } },
         { id: 'Title', name: 'Title', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { font: theme.fonts.heading, size: theme.scale.display * 2, bold: true, color: hex(theme.colors.ink) }, paragraph: { spacing: { after: 240 } } },
       ],
     },

@@ -12,6 +12,7 @@ import { readingOrder } from '@/lib/codesign/order';
 import type { Board, Design, DesignElement, DesignNode } from '@/lib/codesign/types';
 import { contrastOf, designWordLook, resolveColour } from './docxLook';
 import { themeFor } from '@/lib/documents/themes';
+import { textWidthIn } from '@/lib/documents/docx';
 import type { Align } from '@/lib/documents/model';
 
 /** Elements that sit inside a line of text: a container with only these is text, and its size can make it a heading. */
@@ -25,6 +26,10 @@ const PICTURE_DATA = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/;
 interface WalkContext {
   lists: number;
   boardWidth: number;
+  /** Points on the page per design pixel of the board being walked (the text width over the board's width). */
+  ptPerPx?: number;
+  /** The body text size in points: a heading is never below it, nor above four times it. */
+  bodyPt?: number;
   tokens: Design['tokens'];
   /** The board's own text colour: a block in it takes the theme's ink, so only a colour that differs from it is written. */
   rootColor?: string;
@@ -66,6 +71,28 @@ export function nearestTheme(board: Board | undefined): ThemeName {
   return 0.299 * r + 0.587 * g + 0.114 * b < 110 ? 'night' : 'plain';
 }
 
+/**
+ * One size per heading level, for Word's own heading styles, where every heading of that level has the same size. A level whose
+ * headings differ keeps each size on its run instead (and the style's size then applies only to headings with none).
+ */
+function styleSizes(pages: Page[]): DocumentModel['headingSizes'] | undefined {
+  const byLevel = new Map<number, Set<number | undefined>>();
+  for (const page of pages) for (const b of page.blocks) if (b.type === 'heading') {
+    const level = b.level ?? 2;
+    byLevel.set(level, (byLevel.get(level) ?? new Set()).add(b.size));
+  }
+  const out: NonNullable<DocumentModel['headingSizes']> = {};
+  for (const [level, sizes] of byLevel) {
+    if (sizes.size !== 1 || sizes.has(undefined)) continue;
+    const size = [...sizes][0]!;
+    if (level === 1 || level === 2 || level === 3) out[level] = size;
+  }
+  for (const page of pages) for (const b of page.blocks) {
+    if (b.type === 'heading' && (b.level ?? 2) in out) delete b.size;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 /** The design's words and pictures as a report, one page per board. Pure: nothing is written here. */
 export function wordPlan(design: Design, boardIds: string[], assets: Record<string, string>): WordPlan {
   const pictures = new Map<string, PictureInfo>();
@@ -74,10 +101,14 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
   const boards = boardIds.map((id) => design.boards.find((b) => b.id === id)).filter((b): b is Board => b !== undefined);
   const ctx: WalkContext = { lists: 0, boardWidth: 0, tokens: design.tokens, inherited: {} };
   const ownHeading: boolean[] = [];
+  const baseTheme = nearestTheme(boards[0]);
+  const textPt = textWidthIn(themeFor(baseTheme)) * 72;
+  ctx.bodyPt = themeFor(baseTheme).scale.body;
   boards.forEach((board, index) => {
     const blocks: Block[] = [];
     const used = new Set<string>();
     ctx.boardWidth = board.w;
+    ctx.ptPerPx = board.w > 0 ? textPt / board.w : undefined;
     ctx.rootColor = resolveColour(board.root.style.color, design.tokens);
     collect(board.root, blocks, left, assets, pictures, used, ctx);
     // A board with a heading of its own is titled by that heading: the design's title and the board's name are left out.
@@ -86,10 +117,12 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
     ownHeading.push(own);
     pages.push({ ...(own ? {} : { title: board.name || `Board ${index + 1}` }), blocks, newPage: index > 0 });
   });
-  const theme = nearestTheme(boards[0]);
+  const theme = baseTheme;
   const look = designWordLook(design, boards, theme);
   const titleLine = ownHeading[0] !== true;
   const doc: DocumentModel = { kind: 'report', title: design.title || 'Codesign', theme, pages, titleLine, pageHeader: false, ...(look ? { customTheme: look.theme } : {}) };
+  const headingSizes = styleSizes(pages);
+  if (headingSizes) doc.headingSizes = headingSizes;
   readableOnPage(doc);
   return { doc, pictures, left, look: { applied: look !== null, substituted: look?.substituted ?? [] } };
 }
@@ -203,7 +236,7 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
     const text = inlineText(el).text;
     // A heading set at a size of its own takes the level that size stands for; otherwise its tag decides.
     const level = headingBySize(el) ?? heading;
-    if (text) out.push({ type: 'heading', text, level, ...headingLook(ctx) });
+    if (text) out.push({ type: 'heading', text, level, ...headingLook(ctx), ...headingSize(el, ctx) });
     return;
   }
   if (el.tag === 'ul' || el.tag === 'ol') {
@@ -279,7 +312,7 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
   const level = headingBySize(el);
   // A long line set large is a lead paragraph, not a heading: only a short line (60 characters or fewer) of large words is taken as one.
   if (level && inlineText(el).text && inlineText(el).text.length <= 60) {
-    out.push({ type: 'heading', text: inlineText(el).text, level, ...headingLook(ctx) });
+    out.push({ type: 'heading', text: inlineText(el).text, level, ...headingLook(ctx), ...headingSize(el, ctx) });
     return;
   }
   if (isText(el)) {
@@ -327,6 +360,18 @@ function headingBySize(el: DesignElement): 1 | 2 | 3 | undefined {
   if (px >= 26) return 2;
   if (px >= 20) return 3;
   return undefined;
+}
+
+/**
+ * A heading's size on the page: its size on the board, scaled from the board's width to the text width, and kept between the
+ * body size (1 times) and four times it. Nothing when the element sets no size of its own (the level's style then decides).
+ */
+function headingSize(el: DesignElement, ctx: WalkContext): { size?: number } {
+  const px = /^(\d+(?:\.\d+)?)px$/.exec(el.style['font-size'] ?? '');
+  if (!px || !ctx.ptPerPx || !ctx.bodyPt) return {};
+  const body = ctx.bodyPt;
+  const pt = Math.min(4 * body, Math.max(body, Number(px[1]) * ctx.ptPerPx));
+  return { size: Math.round(pt * 2) / 2 };
 }
 
 /**

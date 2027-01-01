@@ -8,7 +8,7 @@ export type DocumentKind = 'deck' | 'report' | 'sheet' | 'poster';
 export const DOCUMENT_KINDS: DocumentKind[] = ['deck', 'report', 'sheet', 'poster'];
 
 export type Block =
-  | { type: 'heading'; text: string; level?: 1 | 2 | 3; color?: string; align?: Align }
+  | { type: 'heading'; text: string; level?: 1 | 2 | 3; color?: string; align?: Align; /** Word: the run's size in points, when it differs from the level's style. */ size?: number }
   | { type: 'text'; text: string; runs?: Run[]; color?: string; align?: Align; bold?: boolean }
   | { type: 'bullets'; items: string[]; ordered?: boolean; levels?: number[]; native?: NativeList }
   | { type: 'table'; header: string[]; rows: (string | number)[][]; caption?: string; plain?: boolean; summaryRows?: number }
@@ -143,6 +143,8 @@ export interface DocumentModel {
   titleLine?: boolean;
   /** Word only: false leaves the page header empty. Default true, which repeats the title on each page after the first. */
   pageHeader?: boolean;
+  /** Word only: the size in points of each heading level's style, where a design sets one size for all headings of a level. */
+  headingSizes?: { 1?: number; 2?: number; 3?: number };
 }
 
 export type ValidResult = { ok: true; document: DocumentModel } | { ok: false; errors: string[] };
