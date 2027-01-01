@@ -6,6 +6,29 @@
  * 403 or 429 on a named route, answer slowly (it waits until the caller gives up), return a large file, and answer a first call with
  * 401 so the token is refreshed. Its replies follow the field names of Google's resource shapes; they are not Google's own output.
  */
+/** What Google's Slides batchUpdate refuses in the requests this app sends: a new object's id length, and text at an index past the end of a new box. */
+export function slidesRefusal(raw: string): string | undefined {
+  let requests: Array<Record<string, { objectId?: string; insertionIndex?: number }>> = [];
+  try {
+    requests = (JSON.parse(raw) as { requests?: typeof requests }).requests ?? [];
+  } catch {
+    return 'Invalid JSON payload received.';
+  }
+  const created = new Set<string>();
+  for (const [index, request] of requests.entries()) {
+    for (const kind of ['createSlide', 'createShape'] as const) {
+      const id = request[kind]?.objectId;
+      if (id === undefined) continue;
+      if (id.length < 5 || id.length > 50) return `Invalid requests[${index}].${kind}: The object ID must be between 5 and 50 characters long.`;
+      created.add(id);
+    }
+    const insert = request.insertText;
+    if (insert && insert.objectId && created.has(insert.objectId) && (insert.insertionIndex ?? 0) !== 0)
+      return `Invalid requests[${index}].insertText: The insertion index is past the end of the text of the shape.`;
+  }
+  return undefined;
+}
+
 export const STAND_IN_CLIENT_ID = 'standin-client-123456.apps.googleusercontent.com';
 export const STAND_IN_CLIENT_SECRET = 'GOCSPX-standin-secret-987654';
 export const STAND_IN_REFRESH = 'standin-refresh-token';
@@ -162,6 +185,9 @@ export function standIn(start = 1_800_000_000_000): StandIn {
     }
     if (u.host === 'slides.googleapis.com' && path === '/v1/presentations' && method === 'POST') return json(200, { presentationId: 'new-deck', title: 'Deck', slides: [{ objectId: 'default' }] });
     if (u.host === 'slides.googleapis.com' && path === '/v1/presentations/new-deck:batchUpdate') {
+      // Refuses what Google refuses (C1): a new object's id must be 5 to 50 characters, and text goes into a new box at index 0 only.
+      const refusal = slidesRefusal(body);
+      if (refusal) return json(400, { error: { code: 400, message: refusal, status: 'INVALID_ARGUMENT' } });
       state.writes.push({ kind: 'slides', body });
       return json(200, {});
     }

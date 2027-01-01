@@ -170,8 +170,9 @@ export async function makeSlides(r: Resolved, s: Session, title: string, slides:
   const defaultSlide = (created.slides as Array<{ objectId?: string }> | undefined)?.[0]?.objectId;
   const requests: Array<Record<string, unknown>> = [];
   slides.forEach((text, i) => {
-    const page = `page${i}`;
-    const box = `box${i}`;
+    // Ids are 5 to 50 characters (Google's rule): "box0" was four, and every slide was refused (A3).
+    const page = `codoptic-page-${i}`;
+    const box = `codoptic-box-${i}`;
     requests.push({ createSlide: { objectId: page, slideLayoutReference: { predefinedLayout: 'BLANK' } } });
     requests.push({ createShape: { objectId: box, shapeType: 'TEXT_BOX', elementProperties: { pageObjectId: page, size: { width: { magnitude: 600, unit: 'PT' }, height: { magnitude: 300, unit: 'PT' } }, transform: { scaleX: 1, scaleY: 1, translateX: 50, translateY: 50, unit: 'PT' } } } });
     requests.push({ insertText: { objectId: box, insertionIndex: 0, text } });
