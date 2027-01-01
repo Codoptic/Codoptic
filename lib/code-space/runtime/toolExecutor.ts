@@ -797,7 +797,7 @@ export class ToolExecutor implements ToolHost {
     ctx: CodeAgentContext,
     name: string,
     reason: string,
-    options: { everyTime?: boolean; site?: string; grant?: string; setup?: 'accessibility' | 'screen'; ownRule?: boolean; yours?: string } = {},
+    options: { everyTime?: boolean; always?: boolean; site?: string; grant?: string; setup?: 'accessibility' | 'screen'; ownRule?: boolean; yours?: string } = {},
   ): Promise<ToolExecutionResult | null> {
     // A check the harness runs by itself asks the person nothing: what would need approval is refused, and the agent may run it itself.
     if (ctx.nothingAsked) return { content: `Not run: ${reason} needs the person's approval, and a check the harness runs by itself does not ask for it. Run it yourself if it is needed.`, isError: true, recoverable: true, refused: 'needs_approval' };
