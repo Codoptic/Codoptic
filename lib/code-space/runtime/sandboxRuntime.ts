@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { buildBwrapArgs, buildLandlockInvocation, linuxSandboxKind, resetLinuxSandboxProbe, type LinuxSandboxKind } from './sandboxLinux';
 import { ownPorts } from '@/lib/security/ownServer';
+import { terminalApprovalFile } from '@/lib/security/terminalApproval';
 import { quoted, spellings, TOOL_BIN_DENY, writableFolders } from './sandboxPaths';
 
 /**
@@ -176,6 +177,8 @@ function stateDenials(home: string, stateFiles: string[]): string[] {
   const rules: string[] = [];
   for (const item of spellings(path.join(home, '.codoptic'))) rules.push(`(deny file-write* (subpath "${quoted(item)}"))`);
   for (const file of stateFiles) for (const item of spellings(file)) rules.push(`(deny file-write* (literal "${quoted(item)}"))`);
+  // The secret that lets a terminal or editor approve (V4 point 1): the shell may not read it, and it must not reach the port either.
+  for (const item of spellings(terminalApprovalFile())) rules.push(`(deny file-read* (literal "${quoted(item)}"))`);
   // The per-launch token and the approval cookies live in a .codoptic-cache folder wherever the server runs.
   rules.push('(deny file-write* (regex #"/\\.codoptic-cache(/|$)"))');
   // Codoptic itself: a page load there gives out the approval cookie (ownServer.ts). Other local ports stay open. The port is

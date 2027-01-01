@@ -39,7 +39,7 @@ export function getApprovalNonce(): string {
 // Its route is listed by name so the approval cookie covers each write.
 // Alert settings too: whoever sets the alert address can approve by email. Phone access for the same reason.
 // The phone's settings pages change the same things as the laptop's, so their writes need the same second secret.
-const APPROVAL_ROUTE = /^\/api\/(code-space\/(tool-calls\/[^/]+\/(approve|reject)|projects\/[^/]+\/permissions|permission-rules|access|skills\/pending\/decision|learning\/decision|memories(\/undo)?|schedules(\/[^/]+(\/run)?)?|mcp\/(connect|signout|servers|plugins))|alerts\/(settings|test)|analytics\/budgets|search\/(settings|keys)|browsers|plugins|mac-control|ask-key|remote|phone\/(act|start|push|research\/[^/]{1,200}\/(resume|followup)|settings\/(models|keys|alerts|schedules|tools)|analytics\/budgets))$/;
+const APPROVAL_ROUTE = /^\/api\/(code-space\/(tool-calls\/[^/]+\/approve|projects\/[^/]+\/permissions|permission-rules|access|skills\/pending\/decision|learning\/decision|memories(\/undo)?|schedules(\/[^/]+(\/run)?)?|mcp\/(connect|signout|servers|plugins))|alerts\/(settings|test)|analytics\/budgets|search\/(settings|keys)|browsers|plugins|mac-control|ask-key|remote|settings\/terminal-approval|phone\/(act|start|push|research\/[^/]{1,200}\/(resume|followup)|settings\/(models|keys|alerts|schedules|tools)|analytics\/budgets))$/;
 
 export function requiresApprovalAuthority(pathname: string): boolean {
   return APPROVAL_ROUTE.test(pathname);
@@ -49,7 +49,8 @@ export function requiresApprovalAuthority(pathname: string): boolean {
  * What the command line and other agents (lib/code-space/cli, lib/mcp-server) may do with the token alone: start a run, talk to it,
  * stop it, answer its check of changes and put back its files. None of these decides what a run is allowed to do.
  */
-const TOKEN_WRITE = /^\/api\/code-space\/(agent|runs\/(start|validate|[^/]+\/(cancel|steer))|checkpoints\/by-run\/[^/]+\/restore)$/;
+// Declining a parked call grants nothing, so the token alone may do it (V4 point 1). Approving needs the nonce or the terminal secret.
+const TOKEN_WRITE = /^\/api\/code-space\/(agent|runs\/(start|validate|[^/]+\/(cancel|steer))|checkpoints\/by-run\/[^/]+\/restore|tool-calls\/[^/]+\/reject)$/;
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
