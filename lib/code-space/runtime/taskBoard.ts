@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { redactSecretText } from '@/lib/security/secrets';
 import { backgroundJobsOfRun, getBackgroundJob, jobControllers, STOPPED_BY_PERSON } from './backgroundJobs';
 import { getEventStore } from './eventStore';
 import { helpersForRun, helperViewsFromEvents, type HelperNote, type HelperState } from './helperBoard';
-import { todoBoardOfRun } from './todoBoard';
+import { todoBoardOfRun, todoFile } from './todoBoard';
 import { helperWorkOf, readHelperWork, savedHelperWorkOf, stopHelperWork, type HelperStep } from './helperWork';
 import { abortRun, getRunAbortSignal } from './runAbortRegistry';
 import { folderOfRun, listRunRecords, readRunRecord, type RunIndexRecord } from './runIndex';
@@ -165,6 +166,16 @@ async function runsOf(sessionId: string, runId?: string) {
   return { own: [...new Set([...(runId && isLive(runId) && !records.some((run) => run.runId === runId && run.sessionId !== sessionId) ? [runId] : []), ...own])], started: records.filter((run) => run.startedBy === sessionId) };
 }
 
+/** The task list saved for the conversation, read for the words of its items. Unreadable or missing: none. */
+function savedItems(root: string, sessionId: string): Array<{ id: string; text: string }> {
+  try {
+    const parsed = JSON.parse(readFileSync(todoFile(root, sessionId), 'utf8')) as { items?: Array<{ id?: unknown; text?: unknown }> };
+    return (parsed.items ?? []).filter((item): item is { id: string; text: string } => typeof item.id === 'string' && typeof item.text === 'string');
+  } catch {
+    return [];
+  }
+}
+
 /** The team card of the run's team, when the run's plan is a team of two or more members. The team file is read from the run's folder. */
 async function teamCardFor(sessionId: string, runId: string): Promise<TeamCard | undefined> {
   const run = await readRunRecord(runId, isLive);
@@ -174,8 +185,11 @@ async function teamCardFor(sessionId: string, runId: string): Promise<TeamCard |
   const controls = helpersForRun(runId);
   await controls?.ready?.();
   const helpers = controls ? controls.views() : await pastHelpers(runId);
-  const board = todoBoardOfRun(runId);
-  return teamCardOf({ runId, team: file.team, mail: file.mail, helpers, boardItems: board?.list() ?? [], live: isLive(runId) });
+  // Owners come from the live board only. The saved list gives the words of an item a restart or an ended run still names.
+  const live = todoBoardOfRun(runId)?.list() ?? [];
+  const known = new Set(live.map((item) => item.id));
+  const saved = savedItems(folderOfRun(run), sessionId).filter((item) => !known.has(item.id)).map((item) => ({ id: item.id, text: item.text, owner: undefined }));
+  return teamCardOf({ runId, team: file.team, mail: file.mail, helpers, boardItems: [...live, ...saved], live: isLive(runId) });
 }
 
 export async function listTasks(sessionId: string, runId?: string): Promise<{ running: TaskRow[]; finished: TaskRow[]; team?: TeamCard }> {

@@ -6,20 +6,23 @@ import { Dialog, IconButton } from '@/components/ui';
 import type { ActResult } from '@/lib/remote/types';
 import { followTaskDetail } from '@/lib/code-space/client/followTaskDetail';
 import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
+import type { TeamCard, TeamCardMember } from '@/lib/code-space/runtime/team/teamCard';
+import { MEMBER_STATE, MEMBER_WORD, memberLine, teamSummary, unreadWord } from '@/components/code-space/teamCardLines';
 import { send } from './connection';
 import { ago, useNow, Words } from './parts';
 
 /** One helper or command that is at work, as the Mac's task board lists it. */
 export interface TaskItem { id: string; kind: 'helper' | 'command' | 'run'; title: string; by?: string; note?: string; startedAt: number; canStop: boolean }
-interface Board { running: TaskItem[]; finished?: TaskItem[] }
+interface Board { running: TaskItem[]; finished?: TaskItem[]; team?: TeamCard }
 interface TaskStep { kind: 'said' | 'did'; text: string; detail?: string; failed?: boolean }
 interface TaskDetail { text?: string; steps?: TaskStep[]; report?: string }
 
 /** What the conversation has at work, and what finished, read again now and then while the page is open and visible. */
-export function useTasks(runId: string, live: boolean): { running: TaskItem[]; finished: TaskItem[]; reload: () => void } {
+export function useTasks(runId: string, live: boolean): { running: TaskItem[]; finished: TaskItem[]; team?: TeamCard; reload: () => void } {
   const [board, setBoard] = useState<Board>({ running: [], finished: [] });
   const load = useCallback(() => {
-    fetch(`/api/phone/runs/${encodeURIComponent(runId)}/tasks`).then((answer) => (answer.ok ? answer.json() : null)).then((value: Board | null) => value && setBoard({ running: value.running, finished: value.finished ?? [] }), () => undefined);
+    fetch(`/api/phone/runs/${encodeURIComponent(runId)}/tasks`).then((answer) => (answer.ok ? answer.json() : null)).then((value: Board | null) => value && setBoard({ running: value.running, finished: value.finished ?? [], team: value.team }), () => undefined);
   }, [runId]);
   useEffect(() => {
     load();
@@ -27,7 +30,7 @@ export function useTasks(runId: string, live: boolean): { running: TaskItem[]; f
     const timer = setInterval(() => { if (!document.hidden) load(); }, 10_000);
     return () => clearInterval(timer);
   }, [live, load]);
-  return { running: board.running, finished: board.finished ?? [], reload: load };
+  return { running: board.running, finished: board.finished ?? [], team: board.team, reload: load };
 }
 
 const KIND = { helper: 'Helper', command: 'Command', run: 'Work' } as const;
@@ -122,12 +125,31 @@ function HelperTalk({ runId, task, live }: { runId: string; task: TaskItem; live
 }
 
 /** Each one at work or finished: its name, what it does, how long it has run, and Stop for that one. A helper opens as a conversation. */
-export function TasksSheet({ runId, tasks, finished = [], live, onClose, onSaid, reload }: { runId: string; tasks: TaskItem[]; finished?: TaskItem[]; live: boolean; onClose: () => void; onSaid: (result: ActResult) => void; reload: () => void }) {
+export function TasksSheet({ runId, tasks, finished = [], live, team, onClose, onSaid, reload }: { runId: string; tasks: TaskItem[]; finished?: TaskItem[]; live: boolean; team?: TeamCard; onClose: () => void; onSaid: (result: ActResult) => void; reload: () => void }) {
   const now = useNow(15_000);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<{ id: string; text: string } | null>(null);
   const [open, setOpen] = useState<TaskItem | null>(null);
+  const [askTeam, setAskTeam] = useState(false);
+  // A team's helpers are listed in its card, not a second time below it.
+  const inTeam = new Set(team?.members.map((member) => member.id));
+  const rest = tasks.filter((task) => !inTeam.has(task.id));
+  const restFinished = finished.filter((task) => !inTeam.has(task.id));
+  const names = Object.fromEntries((team?.members ?? []).map((member) => [member.helperId, member.role]));
+  const teamStop = async () => {
+    setAskTeam(false);
+    setBusy('team');
+    setError(null);
+    for (const member of team?.members ?? []) {
+      if (!member.canStop) continue;
+      const result = await send('act', { do: 'task_stop', runId, task: member.id });
+      if (result.ok) onSaid(result);
+      else setError(result.said);
+    }
+    setBusy(null);
+    reload();
+  };
   const tell = async () => {
     if (!note) return;
     setBusy(note.id);
@@ -159,11 +181,52 @@ export function TasksSheet({ runId, tasks, finished = [], live, onClose, onSaid,
       </Dialog>
     );
   }
+  const memberItem = (member: TeamCardMember, title: string): TaskItem => ({ id: member.id, kind: 'helper', title, by: member.role, note: memberLine(member), startedAt: team?.startedAt ?? 0, canStop: member.canStop });
   return (
     <Dialog title="At work" description="Helpers and commands this conversation started. Open a helper to read it as a conversation. Stop any one of them." onClose={onClose}>
-      {tasks.length === 0 && finished.length === 0 && <p className="text-base text-ink-300">Nothing is at work now.</p>}
+      {tasks.length === 0 && finished.length === 0 && !team && <p className="text-base text-ink-300">Nothing is at work now.</p>}
+      {team && (
+        <section aria-label="Team" className="mb-4">
+          <div className="flex min-h-11 items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <p className="break-words text-base font-medium leading-6 text-ink-100">{team.title}</p>
+              <p className="text-[13px] leading-5 text-ink-400">{teamSummary(team.members.length, team.working)}{team.unread ? ` · ${unreadWord(team.unread)}` : ''}</p>
+            </div>
+            {team.stoppable > 0 && <IconButton icon={Square} tone="stop" label="Stop team" tip="Stop this team's helpers. Their changes stay" className="!h-11 !w-11 shrink-0" busy={busy === 'team'} disabled={!live || busy !== null} onClick={() => setAskTeam(true)} />}
+          </div>
+          <ul className="divide-y divide-ink-700">
+            {team.members.map((member) => {
+              const title = [...tasks, ...finished].find((task) => task.id === member.id)?.title ?? member.role;
+              const item = memberItem(member, title);
+              const word = MEMBER_WORD[member.state];
+              return (
+                <li key={member.id} className="py-3"><div className="flex items-start gap-2">
+                  <button type="button" onClick={() => setOpen(item)} className="flex min-h-11 min-w-0 flex-1 items-start gap-2 text-left">
+                    <span className="min-w-0 flex-1">
+                      <span className="block break-words text-base leading-6 text-ink-100">{title}</span>
+                      <span className="block break-words text-[13px] leading-5 text-ink-400">{word}, {member.role}.{member.unread ? ` ${unreadWord(member.unread)}.` : ''}</span>
+                      {memberLine(member) && <span className="block break-words text-[13px] leading-5 text-ink-300">{memberLine(member)}</span>}
+                    </span>
+                    <ChevronRight size={16} aria-hidden className="mt-1.5 shrink-0 text-ink-500" />
+                  </button>
+                  {member.canMessage && <IconButton icon={MessageSquareText} label={`Tell ${member.role} something`} tip="Tell it something" pressed={note?.id === member.id} className="!h-11 !w-11 shrink-0" disabled={!live || busy !== null} onClick={() => setNote(note?.id === member.id ? null : { id: member.id, text: '' })} />}
+                  {member.canStop && <IconButton icon={Square} tone="stop" label={`Stop: ${member.role}`} tip="Stop it" className="!h-11 !w-11 shrink-0" busy={busy === member.id} disabled={!live || busy !== null} onClick={() => void stop(item)} />}
+                </div>
+                  {note?.id === member.id && (
+                    <form className="mt-2 flex items-center gap-2" onSubmit={(event) => { event.preventDefault(); if (note.text.trim()) void tell(); }}>
+                      <input autoFocus value={note.text} maxLength={4_000} aria-label="Your note" placeholder="It reads this at its next step" onChange={(event) => setNote({ id: member.id, text: event.target.value })} className="h-11 min-w-0 flex-1 rounded-xl border border-ink-600 bg-ink-950 px-3.5 text-base text-ink-100 placeholder:text-ink-400" />
+                      <IconButton icon={ArrowUp} type="submit" tone="go" filled label="Send the note" tip="Send the note" className="!h-11 !w-11" busy={busy === member.id} disabled={!note.text.trim()} />
+                    </form>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <ConfirmDialog open={askTeam} title={`Stop ${team.stoppable} ${team.stoppable === 1 ? 'helper' : 'helpers'} in this team?`} message="Their changes so far stay, and each keeps what it said. The other helpers, the run and other conversations go on." confirmLabel="Stop the team" onCancel={() => setAskTeam(false)} onConfirm={() => void teamStop()} />
+        </section>
+      )}
       <ul className="divide-y divide-ink-700">
-        {tasks.map((task) => (
+        {rest.map((task) => (
           <li key={task.id} className="py-3"><div className="flex items-start gap-2">
             <button type="button" onClick={() => setOpen(task)} className="flex min-h-11 min-w-0 flex-1 items-start gap-2 text-left">
               <span className="min-w-0 flex-1">
@@ -185,11 +248,11 @@ export function TasksSheet({ runId, tasks, finished = [], live, onClose, onSaid,
           </li>
         ))}
       </ul>
-      {finished.length > 0 && (
+      {restFinished.length > 0 && (
         <>
-          <p className="mt-3 text-[13px] leading-5 text-ink-400">Finished {finished.length}</p>
+          <p className="mt-3 text-[13px] leading-5 text-ink-400">Finished {restFinished.length}</p>
           <ul className="divide-y divide-ink-700">
-            {finished.map((task) => (
+            {restFinished.map((task) => (
               <li key={task.id} className="py-3">
                 <button type="button" onClick={() => setOpen(task)} className="flex min-h-11 w-full items-start gap-2 text-left">
                   <span className="min-w-0 flex-1">
