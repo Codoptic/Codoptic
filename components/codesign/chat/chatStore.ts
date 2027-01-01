@@ -174,16 +174,22 @@ async function loadFromServer(id: string): Promise<void> {
 function keepHere(id: string, state: ChatState, agreed: Agreed): void {
   const lineDrop = Math.max(0, state.lines.length - STORED_LINES);
   const historyDrop = Math.max(0, state.history.length - STORED_HISTORY);
-  try {
-    localStorage.setItem(KEY(id), JSON.stringify({
-      lines: state.lines.slice(lineDrop),
-      history: state.history.slice(historyDrop),
-      revision: state.revision,
-      agreed: { lines: agreed.lines.slice(lineDrop), history: agreed.history.slice(historyDrop) },
-      pending: syncOf(id).pending,
-    }));
-  } catch {
-    // Storage blocked or full: the server copy is still written.
+  const pending = syncOf(id).pending;
+  // Saves with lost answers are kept to tell this page's own words from another browser's. Without room for all, the last one is kept:
+  // the words themselves matter more.
+  for (const kept of pending.length > 1 ? [pending, pending.slice(-1)] : [pending]) {
+    try {
+      localStorage.setItem(KEY(id), JSON.stringify({
+        lines: state.lines.slice(lineDrop),
+        history: state.history.slice(historyDrop),
+        revision: state.revision,
+        agreed: { lines: agreed.lines.slice(lineDrop), history: agreed.history.slice(historyDrop) },
+        pending: kept,
+      }));
+      return;
+    } catch {
+      // Storage blocked or full: the server copy is still written.
+    }
   }
 }
 
@@ -198,6 +204,8 @@ function write(id: string): void {
   const s = syncOf(id);
   if (s.flight) {
     s.dirty = true;
+    // The words are kept in this browser now: a reload before the save on its way is answered must not lose them.
+    keepHere(id, chats.get(id) ?? EMPTY, s.agreed);
     return;
   }
   const state = chats.get(id) ?? EMPTY;

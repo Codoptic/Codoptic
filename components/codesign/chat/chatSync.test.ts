@@ -274,6 +274,22 @@ describe('the chat with the server', () => {
     expect(texts(s.server.lines)).toEqual(['make it blue']);
   });
 
+  it('an answer that ends while a save is on its way is there after a reload', async () => {
+    const s = standIn({}, 500, 10);
+    vi.stubGlobal('fetch', s.fetch);
+    let store = await import('./chatStore');
+    store.readChat(id);
+    await vi.advanceTimersByTimeAsync(50);
+    store.changeChat(id, () => ({ since: 1, lines: [{ kind: 'user', text: 'make it blue' }] }));
+    await vi.advanceTimersByTimeAsync(100);
+    store.changeChat(id, (now) => ({ since: null, lines: [...now.lines, { kind: 'assistant', text: 'It is blue now.' }] }));
+    vi.resetModules();
+    store = await import('./chatStore');
+    expect(texts(store.readChat(id).lines)).toEqual(['make it blue', 'It is blue now.']);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(texts(store.readChat(id).lines)).toEqual(['make it blue', 'It is blue now.']);
+  });
+
   it('the same message sent on purpose twice around a lost answer stays twice', async () => {
     const s = standIn({}, 10);
     vi.stubGlobal('fetch', s.fetch);
