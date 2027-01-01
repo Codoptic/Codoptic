@@ -210,16 +210,16 @@ describe('the independent check, with node:test', () => {
     expect(seen.filter((item) => item.tool === 'points_to_check')).toHaveLength(1);
   }, 30_000);
 
-  it('leaves a point open when all three answers say the person left the detail to the author, and keeps the fault otherwise', async () => {
+  it('leaves a point open when two of three answers say the person left the detail to the author, and keeps the fault otherwise', async () => {
     await project('x + 2');
     answer(true);
-    open = [true, true, true];
+    open = [true, false, true];
     const chosen = await testIndependently(input());
     expect(chosen.faults).toEqual([]);
     expect(chosen.held).toEqual([]);
     expect(chosen.open).toEqual(['P1']);
     answer(true);
-    open = [true, false, true];
+    open = [true, false, false];
     expect(await testIndependently(input())).toMatchObject({ status: 'failed', faults: [{ point: { id: 'P1' } }] });
   }, 30_000);
 
