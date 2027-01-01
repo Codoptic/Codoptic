@@ -173,7 +173,7 @@ export function googleTools(settingsOn: boolean, deps: GoogleDeps = {}, switches
       async run(data, { r, session }) {
         const found = await gmail.searchMail(r, session, data.query, data.max);
         return found.length
-          ? { text: found.map((m) => `- ${m.date} · ${m.from} · ${m.subject} (id ${m.id})`).join('\n'), private: true, untrusted: true }
+          ? { text: gmail.searchWords(found), private: true, untrusted: true }
           : { text: 'No Gmail matches that.', private: true };
       },
     }, env),
@@ -186,7 +186,7 @@ export function googleTools(settingsOn: boolean, deps: GoogleDeps = {}, switches
       describe: () => ({ kind: 'read' }),
       async run(data, { r, session }) {
         const m = await gmail.readMail(r, session, data.id);
-        return { text: `From: ${m.from}\nTo: ${m.to}\nDate: ${m.date}\nSubject: ${m.subject}\n\n${m.body}`, private: true, untrusted: true };
+        return { text: gmail.readWords(m), private: true, untrusted: true };
       },
     }, env),
 

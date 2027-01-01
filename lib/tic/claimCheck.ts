@@ -91,8 +91,30 @@ function wanted(act: string, { attempted, asked }: ClaimContext): boolean {
   return !new RegExp(`\\b${word}\\b`, 'i').test(asked) && (ASKED_FOR[word]?.test(asked) ?? false);
 }
 
+/**
+ * "I made a slide deck called Q1 Plan", "The rows have been added to your sheet": a file outside the chat. Rows, tables and slides are also
+ * what a reply itself is made of ("I made the table shorter", "I removed the second row"), so besides the file this needs a name for it or the place it is in.
+ */
+const FILE_MADE = /(?:\bI(?:['’]ve|\s+have|\s+just)?(?:\s+(?:now|also|just))*\s+|^\s*|\b(?:has|have)\s+been\s+|\b(?:was|were)\s+)(?:made|created|built|added|put|wrote|written|updated|filled)\b/i;
+const FILE_WORD = /\b(?:slide\s+deck|deck|slides?|presentation|spreadsheet|sheet|docs?|document|rows?|cells?|values)\b/i;
+const FILE_PLACE = /\b(?:called|named|titled)\s+\S|\b(?:in|into|to|on)\s+your\s+(?:google\b|drive\b|(?:\w+\s+)?(?:sheet|spreadsheet|deck|doc)\b)|\bgoogle\s+(?:sheets?|slides?|docs?|drive)\b/i;
+/** "I made the spreadsheet and added the rows.", "The presentation has been created.": enough on its own when that is what was asked for. Not "I made the presentation shorter". */
+const WHOLE_FILE = '(?:slide\\s+deck|deck|presentation|spreadsheet)';
+const MADE_WHOLE_FILE = new RegExp(`\\b(?:made|created|built)\\s+(?:the|a|your)\\s+(?:[\\w-]+\\s+){0,2}${WHOLE_FILE}\\s*(?:[.,!]|$|\\b(?:and|with|for|from)\\b)|\\b(?:the|your)\\s+(?:[\\w-]+\\s+){0,2}${WHOLE_FILE}\\s+(?:has\\s+been|was|is)\\s+(?:now\\s+)?(?:made|created|built)\\b`, 'i');
+const ASKS_FOR_WHOLE_FILE = new RegExp(`\\b(?:make|create|build|prepare|put together)\\b[^.?!]{0,40}\\b${WHOLE_FILE}\\b`, 'i');
+/** The name of a file in quotation marks is not someone else's words. */
+const withoutQuotedName = (sentence: string): string => sentence.replace(/\b(called|named|titled)\s+["“„][^"“”„]{1,120}["”“]/gi, '$1 it');
+
+function claimsFile(sentence: string, asked: string): boolean {
+  const plain = withoutQuotedName(sentence);
+  if (QUOTED.test(plain) || NOT_A_CLAIM.test(plain) || EARLIER.test(plain) || WRITING.test(plain) || plain.trimEnd().endsWith('?')) return false;
+  if (ATTRIBUTED.test(plain)) return false;
+  return (FILE_MADE.test(plain) && FILE_WORD.test(plain) && FILE_PLACE.test(plain)) || (ASKS_FOR_WHOLE_FILE.test(asked) && MADE_WHOLE_FILE.test(plain));
+}
+
 /** Whether one sentence, in the context of its turn, states an action that is done. */
 export function claimsDone(sentence: string, context: ClaimContext = NO_CONTEXT): boolean {
+  if (!context.readOnly && claimsFile(sentence, context.asked)) return true;
   if (QUOTED.test(sentence) || NOT_A_CLAIM.test(sentence) || EARLIER.test(sentence) || WRITING.test(sentence)) return false;
   if (sentence.trimEnd().endsWith('?')) return false;
   const to = FIRST_PERSON_TO.exec(sentence) ?? FIRST_PERSON_NAMED.exec(sentence);
@@ -117,14 +139,18 @@ export function claimsAction(text: string, context: ClaimContext = NO_CONTEXT): 
 /** A question about what was already done: "did you send it?", "have you added it?", "what did you do?". */
 const ASKS_ABOUT_DONE = /^\s*(?:(?:so|and|ok|okay|hey|hi|tic)[\s,]+)*(?:did|have|has|had|was|were|is|are|what|when|who|which|where)\b/i;
 
+/** Whether the turn is about a file in Google: only then does the switch for making Google files explain what did not happen. */
+export const aboutGoogleFile = (text: string, asked: string): boolean => FILE_WORD.test(text) && /\bgoogle\b|\bdrive\b/i.test(`${text}\n${asked}`);
+
 /** Whether the person's last message asks for something to be done now, rather than about what was done. */
 export function asksForAction(asked: string): boolean {
   return !ASKS_ABOUT_DONE.test(asked) && Object.values(ASKED_FOR).some((words) => words.test(asked));
 }
 
 /** The words a reply gets when it claimed an action that did not run. True in every case it is used, and short. */
-export function correctionWords(state: { waiting: boolean; failed: boolean }): string {
+export function correctionWords(state: { waiting: boolean; failed: boolean; filesOff?: boolean }): string {
   if (state.waiting) return 'Correction: that is not done yet. It is waiting for your yes below.';
   if (state.failed) return 'Correction: that is not confirmed. The action failed, so check before counting on it.';
+  if (state.filesOff) return 'Correction: that did not happen. Codoptic cannot make or change Google files while "Make and edit files" is off. To turn it on, open the Plugins page, the Google card, Apps, and switch it on.';
   return 'Correction: that did not happen. No action was taken in this reply.';
 }

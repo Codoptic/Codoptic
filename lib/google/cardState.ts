@@ -55,3 +55,18 @@ export function cardLine(input: GoogleCardInput): string {
 export function appLabels(apps: readonly AppId[]): string {
   return APPS.filter((app) => apps.includes(app)).map((app) => GOOGLE_APPS[app].label).join(', ');
 }
+
+/**
+ * The hint under one app's switch on the sheet. Before anyone has signed in nothing is "needing a new sign-in": that is said only once
+ * the person is signed in and Google has not yet allowed this app (V5_E point 4).
+ */
+export function appHint(input: { connected: boolean; needsSignIn?: readonly AppId[] }, app: AppId, plain: string | undefined): string | undefined {
+  return input.connected && input.needsSignIn?.includes(app) === true ? 'Needs a new sign-in: sign in again to allow it.' : plain;
+}
+
+/** Who uses Google, for the card's "Used by" line. Nothing is said before anyone has signed in (V5_E point 4). */
+export function usedByWords(input: { connected: boolean; tic: boolean; code: boolean }): string | undefined {
+  if (!input.connected) return undefined;
+  const who = [input.tic && 'Tic', input.code && 'Code'].filter(Boolean).join(' / ');
+  return who || undefined;
+}

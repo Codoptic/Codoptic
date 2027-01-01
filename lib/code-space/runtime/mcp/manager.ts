@@ -175,6 +175,8 @@ function signInNotice(server: string): string {
 
 export class McpManager {
   private readonly sessions = new Map<string, McpSession>();
+  /** Lines the app wrote for the agent about a server (see noteApp). */
+  private readonly appNotices: string[] = [];
   /** Each running server's key for app views: its project, scope, name and configuration (lib/mcpApps/server.ts). */
   private readonly cardKeys = new Map<string, string>();
   private readonly catalogue = new Map<string, CatalogueEntry>();
@@ -393,9 +395,17 @@ export class McpManager {
    * so the agent does not treat it as a server with no tools.
    */
   unavailableNotices(): string[] {
-    return this.startFailures().map((failure) =>
-      failure.code === 'mcp_sign_in_required' ? signInNotice(failure.server) : `MCP server "${failure.server}" did not start: ${failure.reason}`,
-    );
+    return [
+      ...this.startFailures().map((failure) =>
+        failure.code === 'mcp_sign_in_required' ? signInNotice(failure.server) : `MCP server "${failure.server}" did not start: ${failure.reason}`,
+      ),
+      ...this.appNotices,
+    ];
+  }
+
+  /** A line the app writes about a server that offers no tools for a reason the app knows, such as a switch that is off. Shown with the unavailable servers. */
+  noteApp(line: string): void {
+    this.appNotices.push(line);
   }
 
   /** Only the sign-in lines: they are written by the app, so they can go in the run's own instructions. A failure reason is a server's words, and stays in framed output. */

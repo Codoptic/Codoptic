@@ -110,3 +110,35 @@ export function rankMcpTools<T extends RankableTool>(tools: readonly T[], query:
     .sort((a, b) => b.score - a.score || a.index - b.index)
     .map((item) => item.tool);
 }
+
+/** The products behind Codoptic's own servers, as people write them. Only names that are not also ordinary words of code: "sheet", "docs" and "calendar" are. */
+const BUILT_IN_NAMES: Record<string, RegExp> = {
+  'codoptic-google': /\b(?:[Gg]oogle|GOOGLE|[Gg][Mm]ail)\b|(?<=\S\s+)\bDrive\b/,
+  'codoptic-microsoft': /\b(?:microsoft|outlook|onedrive|sharepoint)\b/i,
+};
+
+/** Whether the request names the app itself. A name is matched as it is written ("Stripe"), so "add a stripe to the rows" names nothing. */
+function namesApp(request: string, server: string, app: AppWords | undefined): boolean {
+  const builtIn = BUILT_IN_NAMES[server];
+  if (builtIn) return builtIn.test(request);
+  if (!app?.name) return false;
+  return new RegExp(`(?<![A-Za-z0-9])${app.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9])`).test(request);
+}
+
+/**
+ * The tools of an app the request names, best first. A word the tool and the request share is not enough: "write the docs for the API",
+ * "fix the sheet component" and "style sheets are not loaded" offered Google's tools, 10 of 15 ordinary coding requests (2 January 2027).
+ * What is not named is still found with tool_search.
+ */
+export function namedByRequest<T extends RankableTool>(tools: readonly T[], query: string, apps: ReadonlyMap<string, AppWords>): T[] {
+  const { primary } = needWords(query);
+  const ofNamedApps = tools.filter((tool) => namesApp(query, serverOfTool(tool.name), apps.get(serverOfTool(tool.name))));
+  if (!ofNamedApps.length) return [];
+  // An action word alone does not pick one of the app's tools: asked to delete a Drive file, the tool that deletes a calendar event is no help.
+  return rankMcpTools(ofNamedApps, query, apps).filter((tool) => {
+    const server = serverOfTool(tool.name);
+    const app = apps.get(server);
+    const words = new Set([...requestWords(tool.name.replace(/^mcp__[^_]+__/, '').replace(/_/g, ' ')), ...requestWords(`${server} ${app?.name ?? ''}`)]);
+    return primary.some((word) => words.has(word) && !GENERIC_ACTIONS.has(word));
+  });
+}
