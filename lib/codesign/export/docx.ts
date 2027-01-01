@@ -13,6 +13,7 @@ import type { Board, Design, DesignElement, DesignNode } from '@/lib/codesign/ty
 import { contrastOf, designWordLook, resolveColour } from './docxLook';
 import { themeFor } from '@/lib/documents/themes';
 import { landscapeOf, textWidthIn } from '@/lib/documents/docx';
+import { wordTheme } from '@/lib/documents/wordType';
 import type { Align } from '@/lib/documents/model';
 
 /** Elements that sit inside a line of text: a container with only these is text, and its size can make it a heading. */
@@ -43,8 +44,14 @@ interface WalkContext {
   rootEl?: DesignElement;
   /** The board's ordinary text size and how many lines sit at each size: a large line is judged against them (V10 point 1). */
   profile?: BoardProfile;
-  /** A board wider than high: every line of its text is scaled to the landscape page (V10 last, point 2). */
-  landscape?: boolean;
+  /**
+   * Every line of the board's text is scaled to the page (V10 last, point 2): on a board wider than high, and on a narrow or large-set one
+   * (a phone screen, a poster), whose ordinary text comes out larger than Word's body text. Otherwise only its headings and buttons were,
+   * and a button stood at twice the size of the text it matches in the design.
+   */
+  sizeEveryLine?: boolean;
+  /** A board no wider than it is high. */
+  portrait?: boolean;
 }
 
 /** The least size of text on a landscape page, in points (every Word theme's minimum). */
@@ -58,6 +65,10 @@ export interface BoardProfile {
 
 /** The size text takes when the design sets none: the browser's own default. */
 const BROWSER_BODY_PX = 16;
+/** A design's own physical size: 96 CSS pixels and 72 points to the inch. */
+const REAL_PT_PER_PX = 72 / 96;
+/** A board's ordinary text this many times Word's body text, or more, is sized line by line. */
+const LARGER_THAN_BODY = 1.1;
 /** A line this many times the ordinary size, or more, is a heading; a line no larger than this is text. */
 const HEADING_RATIO = 1.3;
 /** A line this many times the ordinary size, or more, is set large enough to keep its size in Word as text. */
@@ -186,6 +197,7 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
   // A board wider than high is a landscape page: its words are scaled to that page's text width.
   const textPtFor = (landscape: boolean) => textWidthIn(landscape ? landscapeOf(themeFor(baseTheme)) : themeFor(baseTheme)) * 72;
   ctx.bodyPt = themeFor(baseTheme).scale.body;
+  const wordBody = wordTheme(themeFor(baseTheme)).scale.body;
   boards.forEach((board, index) => {
     const blocks: Block[] = [];
     const used = new Set<string>();
@@ -194,8 +206,13 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
     ctx.profile = boardProfile(board);
     ctx.rootFill = boardFill(board, design.tokens);
     const landscape = board.w > board.h;
-    ctx.ptPerPx = board.w > 0 ? textPtFor(landscape) / board.w : undefined;
-    ctx.landscape = landscape;
+    // A narrow board (a phone screen) is never drawn larger than it is: 96 pixels are an inch. Filling the page's width made its heading and
+    // buttons twice the size of the text they stand beside.
+    const fitting = board.w > 0 ? textPtFor(landscape) / board.w : undefined;
+    const narrow = !landscape && (fitting ?? 0) >= REAL_PT_PER_PX;
+    ctx.ptPerPx = narrow ? REAL_PT_PER_PX : fitting;
+    ctx.portrait = !landscape;
+    ctx.sizeEveryLine = landscape || narrow || (ctx.ptPerPx ?? 0) * (ctx.profile?.body ?? BROWSER_BODY_PX) > wordBody * LARGER_THAN_BODY;
     ctx.rootColor = resolveColour(board.root.style.color, design.tokens);
     const foundFooter = footerOf(board.root, design.tokens);
     if (foundFooter && (footer === undefined || (footer.left === foundFooter.footer.left && footer.page === foundFooter.footer.page))) {
@@ -205,7 +222,7 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
       ctx.skip = undefined;
     }
     collect(board.root, blocks, left, assets, pictures, used, ctx);
-    if (landscape) fitToPage(blocks, landscapeOf(themeFor(baseTheme)), themeFor(baseTheme).scale.body);
+    if (ctx.sizeEveryLine) fitToPage(blocks, landscape ? landscapeOf(themeFor(baseTheme)) : themeFor(baseTheme), landscape ? themeFor(baseTheme).scale.body : wordBody, landscape);
     // A board's name is never printed (V10 last, point 4): the board's words are the page. The design's title is written once, above
     // the first board, only when that board has no heading of its own.
     ownHeading.push(hasHeading(blocks));
@@ -232,12 +249,12 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
 }
 
 /**
- * A landscape board stays on one page: when its words, at their sizes, are taller than the page's text height, every size is scaled
+ * A board whose every line is sized stays on one page: when its words, at their sizes, are taller than the page's text height, every size is scaled
  * down by the same share (never below the least size). The height is an estimate from the characters of each line.
  */
-function fitToPage(blocks: Block[], theme: Theme, bodyPt: number): void {
+function fitToPage(blocks: Block[], theme: Theme, bodyPt: number, landscape: boolean): void {
   const width = textWidthIn(theme) * 72;
-  const height = (PAGE_LANDSCAPE_HEIGHT_TWIPS / TWIPS_PER_INCH - 2 * theme.margin) * 72;
+  const height = ((landscape ? PAGE_LANDSCAPE_HEIGHT_TWIPS : PAGE_PORTRAIT_HEIGHT_TWIPS) / TWIPS_PER_INCH - 2 * theme.margin) * 72;
   const estimate = heightOf(blocks, width, bodyPt);
   if (estimate <= height) return;
   const share = height / estimate;
@@ -269,8 +286,9 @@ function heightOf(blocks: Block[], width: number, bodyPt: number): number {
   return total;
 }
 
-/** A design's pages are as tall as the landscape paper: A4 and Letter are the same to this estimate. */
+/** The paper's height either way up. Letter is the shorter of A4 and Letter upright, so the estimate holds for both. */
 const PAGE_LANDSCAPE_HEIGHT_TWIPS = 11906;
+const PAGE_PORTRAIT_HEIGHT_TWIPS = 15840;
 const TWIPS_PER_INCH = 1440;
 
 /** A heading's colour and alignment as the design sets them. */
@@ -917,7 +935,7 @@ function outlineOf(el: DesignElement, ctx: WalkContext): string | undefined {
 
 /** The size a text line keeps in Word when the design sets it clearly larger than the board's ordinary text (scaled as a heading is). */
 function textSizeOf(el: DesignElement, ctx: WalkContext): { size?: number } {
-  if (ctx.landscape && ctx.ptPerPx) return headingSize(el, ctx);
+  if (ctx.sizeEveryLine && ctx.ptPerPx) return headingSize(el, ctx);
   // A button or band with its own background or outline keeps the size its words have in the design, scaled as the board is and not
   // lifted to the body size, as every button on the board does (V10 last, point 5).
   if (ctx.ptPerPx && (resolveColour(el.style['background-color'] ?? el.style.background, ctx.tokens) || outlineOf(el, ctx))) return { size: scaledPt(ctx.inherited.px ?? BROWSER_BODY_PX, ctx) };
@@ -1097,8 +1115,11 @@ function scaledPt(px: number, ctx: WalkContext): number {
  * body size (1 times) and four times it. Nothing when the element sets no size of its own (the level's style then decides).
  */
 function headingSize(el: DesignElement, ctx: WalkContext): { size?: number } {
-  // On a landscape board every line is scaled from the size it draws at, with the least size of the page and no upper limit.
-  if (ctx.landscape && ctx.ptPerPx) return { size: scaledPt(ctx.inherited.px ?? BROWSER_BODY_PX, ctx) };
+  // Every line is scaled from the size it draws at, with the least size of the page; upright, no more than four times the body size.
+  if (ctx.sizeEveryLine && ctx.ptPerPx) {
+    const size = scaledPt(ctx.inherited.px ?? BROWSER_BODY_PX, ctx);
+    return { size: ctx.portrait && ctx.bodyPt ? Math.min(4 * ctx.bodyPt, size) : size };
+  }
   const px = /^(\d+(?:\.\d+)?)px$/.exec(el.style['font-size'] ?? '');
   if (!px || !ctx.ptPerPx || !ctx.bodyPt) return {};
   const body = ctx.bodyPt;

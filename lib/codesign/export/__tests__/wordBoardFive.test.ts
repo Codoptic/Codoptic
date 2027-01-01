@@ -109,3 +109,38 @@ describe('a button’s words keep their own size, and a price is not a heading (
     if (price?.type === 'heading') expect(price.bold).toBe(false);
   });
 });
+
+describe('a phone screen and a poster keep their proportions', () => {
+  const sizeOf = (blocks: ReturnType<typeof pageOf>['blocks'], text: string) => {
+    // The line of text, not a heading with the same words (its size is its level's style).
+    const b = blocks.find((item) => item.type === 'text' && item.text === text);
+    return b?.type === 'text' ? b.size : undefined;
+  };
+
+  it('a button is as large as the text it matches in the design, on every screen of the app', () => {
+    for (const [index, button, line] of [[0, 'Order something new', 'Sourdough, large'], [1, 'Add to order', 'Harbour Lane'], [2, 'Confirm pickup', 'Paid with']] as const) {
+      const blocks = flat(pageOf(sample('app'), index).blocks);
+      expect(sizeOf(blocks, button), button).toBeGreaterThan(0);
+      expect(sizeOf(blocks, button), button).toBe(sizeOf(blocks, line));
+    }
+  });
+
+  it('a screen is not drawn larger than it is: 16 pixels are 12 points', () => {
+    const d = design(390, 844, [el('h', 'h1', [{ text: 'Title' }], { 'font-size': '32px' }), el('b', 'p', [{ text: 'Ordinary words of the screen, most of its text.' }], { 'font-size': '16px' })]);
+    const { doc } = wordPlan(d, [d.boards[0]!.id], {});
+    const blocks = doc.pages![0]!.blocks;
+    // One heading of its level: its size is the level's style.
+    expect(Object.values(doc.headingSizes ?? {})).toEqual([24]);
+    expect(sizeOf(blocks, 'Ordinary words of the screen, most of its text.')).toBe(12);
+  });
+
+  it('the poster’s sentence is larger than its small labels', () => {
+    const blocks = flat(pageOf(sample('poster')).blocks);
+    expect(sizeOf(blocks, 'Warm loaves, hot coffee and the first bake of the day, in the tram shed.')!).toBeGreaterThan(sizeOf(blocks, 'Entry')!);
+  });
+
+  it('a page of ordinary text keeps Word’s own body text', () => {
+    const d = design(794, 1123, [el('h', 'h1', [{ text: 'Title' }], { 'font-size': '32px' }), body()]);
+    expect(pageOf(d).blocks.filter((b) => b.type === 'text').every((b) => b.type === 'text' && b.size === undefined)).toBe(true);
+  });
+});
