@@ -303,6 +303,8 @@ export interface CodeAgentContext {
   checkAhead?: import('../independentTests/ahead').CheckAhead;
   /** A run the harness makes itself (a check after the last edit): nothing it would need approval for is asked; it is refused instead. */
   nothingAsked?: boolean;
+  /** A comparison run (the examples panel): nobody is there to answer, so nothing is parked for the person; what would need an answer is refused at once. */
+  nobodyAnswers?: boolean;
   /** What this run's result will be checked for, agreed before the work began (independentTests/brief.ts). */
   agreedPoints?: import('../independentTests/tester').Point[];
   /** A goal's own record of what its tools returned, which summing up the conversation does not touch. */

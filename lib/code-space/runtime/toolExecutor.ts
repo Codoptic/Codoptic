@@ -796,6 +796,8 @@ export class ToolExecutor implements ToolHost {
     if (ctx.nothingAsked) return { content: `Not run: ${reason} needs the person's approval, and a check the harness runs by itself does not ask for it. Run it yourself if it is needed.`, isError: true, recoverable: true, refused: 'needs_approval' };
     // The one place every permission question passes. A rule the person wrote to be asked is theirs, and macOS's own switches are not ours to flip.
     if (!options.setup && !options.ownRule && !options.yours && !options.always && neverAsks(ctx)) return null;
+    // A comparison has nobody to answer: parking a question would show it under Needs you for the person, so it is refused here.
+    if (ctx.nobodyAnswers) return { content: `Not run: ${reason} needs the person's approval, and a comparison has nobody to give it. Go on without it.`, isError: true, recoverable: true, refused: 'needs_approval' };
     const { approvalTimeoutMs, isApprovedForSession, parkToolCall, sessionApprovalKey, takeParkedToolCall, takeRejectionReason, waitForApproval } =
       await import('./pendingToolApproval');
     const input = call.input as Record<string, unknown>;

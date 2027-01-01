@@ -87,6 +87,8 @@ export async function announceBackgroundJob(ctx: CodeAgentContext, jobId: string
 function questionDeps(server: string, ctx: CodeAgentContext): QuestionDeps {
   return {
     park: (call) => {
+      // A comparison has nobody to answer: the question is declined at once, not parked for the person.
+      if (ctx.nobodyAnswers) return false;
       const parked = parkToolCall({ ...call, cwd: ctx.root });
       if (parked) {
         void ctx.emitRuntime('tool.approval.required', {
