@@ -52,6 +52,8 @@ const GENERIC_ACTIONS = new Set(['create', 'get', 'list', 'search', 'send', 'upd
 /** Everyday words for a need, and the words a tool or an app for it would use. They count less than the person's own words. */
 const NEED_SYNONYMS: Record<string, string[]> = {
   calendar: ['event', 'schedule', 'meeting', 'calendly', 'booking'],
+  rain: ['weather', 'forecast'],
+  temperature: ['weather', 'forecast'],
   schedule: ['calendar', 'event', 'meeting'],
   meeting: ['calendar', 'event', 'schedule'],
   drive: ['file', 'document', 'storage'],

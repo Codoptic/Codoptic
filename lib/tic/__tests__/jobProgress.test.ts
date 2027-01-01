@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { registerProgressPort, type ProgressPort } from '../jobProgress';
 import { registerChannelSender } from '../channelReplies';
-import { startJob, waitForJobs } from '../jobs';
+import { listJobs, startJob, waitForJobs } from '../jobs';
 import { useStateDir } from './adversary-harness';
 
 const TIC = 'tic_progress';
@@ -82,5 +82,7 @@ describe('one progress message per job', () => {
     let ran = false;
     void startJob(TIC, { name: 'Stuck chat', kind: 'task', channel: { channel: 'telegram', target: '42' }, run: async () => { ran = true; return { state: 'done', summary: 'Stuck chat is ready.' }; } });
     await vi.waitFor(() => expect(ran).toBe(true), { timeout: 9_000, interval: 100 });
+    // The job's own record is written after it ran: the test ends with it, so nothing writes into a folder that is gone.
+    await vi.waitFor(async () => expect((await listJobs(TIC)).find((job) => job.name === 'Stuck chat')?.state).toBe('done'), { timeout: 9_000, interval: 50 });
   }, 12_000);
 });

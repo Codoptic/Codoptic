@@ -6,15 +6,20 @@ import { needWords, requestWords } from './toolRank';
 /** At most this many apps are offered for one need. */
 export const SUGGEST_LIMIT = 3;
 
+/** Words that say when or how, not what: "remind me tomorrow to call" is no reason to offer Tomorrow.io or a phone service. */
+const NOT_A_NEED = new Set(['today', 'tomorrow', 'yesterday', 'tonight', 'week', 'weekend', 'month', 'day', 'morning', 'evening', 'remind', 'call', 'rename', 'fix', 'add', 'make', 'help', 'please', 'page', 'row', 'rows', 'function']);
+
 /**
  * The catalogue apps that match a need and that the person has not connected. The words count in the app's name, its id, its
  * category and its purpose; a word the person used counts twice, and a word that means the same kind of thing (calendar, meeting)
  * counts once (round six W6.4, audit A3 F5). An app with no word in common is not offered.
  */
 export function matchUnconnectedApps(need: string, connectedIds: ReadonlySet<string>, catalogue: readonly CatalogueApp[] = CATALOGUE): CatalogueApp[] {
-  const { primary, related } = needWords(need);
+  const words = needWords(need);
+  const primary = words.primary.filter((word) => !NOT_A_NEED.has(word));
+  const related = words.related.filter((word) => !NOT_A_NEED.has(word));
   if (!primary.length) return [];
-  return catalogue
+  const scored = catalogue
     .filter((app) => !connectedIds.has(app.id))
     .map((app, index) => {
       const haystack = new Set(requestWords(`${app.id} ${app.name} ${app.category} ${app.purpose}`));
@@ -22,7 +27,11 @@ export function matchUnconnectedApps(need: string, connectedIds: ReadonlySet<str
       return { app, index, score };
     })
     .filter((item) => item.score > 0)
-    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .sort((a, b) => b.score - a.score || a.index - b.index);
+  // An app with half the best match, or less, shares a word by chance: it is not offered beside the one that fits.
+  const best = scored[0]?.score ?? 0;
+  return scored
+    .filter((item) => item.score * 2 > best)
     .slice(0, SUGGEST_LIMIT)
     .map((item) => item.app);
 }

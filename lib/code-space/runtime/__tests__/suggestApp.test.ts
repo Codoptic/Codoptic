@@ -13,7 +13,18 @@ describe('matchUnconnectedApps: up to three catalogue apps the person has not co
   });
 
   it('returns nothing for a request no app matches', () => {
-    expect(matchUnconnectedApps('weather in paris tomorrow zzz', new Set())).toEqual([]);
+    expect(matchUnconnectedApps('qwxz zzz', new Set())).toEqual([]);
+  });
+
+  it('a day or a filler word is not a need: "tomorrow" does not offer Tomorrow.io, and the weather does', () => {
+    expect(matchUnconnectedApps('remind me tomorrow to call the bank', new Set())).toEqual([]);
+    expect(matchUnconnectedApps('rename the function tomorrow in utils', new Set()).map((app) => app.id)).not.toContain('tomorrow-io');
+    expect(matchUnconnectedApps('will it rain tomorrow', new Set()).map((app) => app.id)).toContain('tomorrow-io');
+    expect(matchUnconnectedApps('weather in paris tomorrow', new Set()).map((app) => app.id)).toEqual(['tomorrow-io']);
+  });
+
+  it('a weak match is not offered beside one that fits', () => {
+    expect(matchUnconnectedApps('what is on my calendar tomorrow', new Set()).map((app) => app.id)).not.toContain('honeycomb');
   });
 
   it('only ever returns apps from the catalogue', () => {
