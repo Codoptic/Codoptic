@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ffmpegPath, run } from '../exec';
 import { pieceArgs, type PieceSpec } from '../film';
-import { clipCameraOf, clipTailOf } from '../clipCamera';
+import { clipCameraOf, clipTailOf, tailWordsOf } from '../clipCamera';
 
 const exec = promisify(execFile);
 const FPS = 24;
@@ -131,6 +131,12 @@ describe('which camera a clip shot is given', () => {
     expect(clipCameraOf('hold', 2, 4, 1)).toEqual({ move: 'push_in', progress: 0 });
     expect(clipCameraOf('hold', 2, 4, 3)).toEqual({ move: 'push_in', progress: 0.5 });
     expect(clipCameraOf('pan_left', 4, 4, 2)).toEqual({ move: 'pan_left', progress: 0.5 });
+  });
+
+  it('tells the person which way a shorter clip is filled', () => {
+    expect(tailWordsOf('hold', 4.9, 8)).toBe('The clip is 4.9 s. The last 3.1 s of this shot slowly push in on its last frame.');
+    expect(tailWordsOf('pan_left', 4.9, 8)).toBe('The clip is 4.9 s. Your camera move runs over the whole shot.');
+    expect(tailWordsOf('hold', 8, 8)).toBeNull();
   });
 
   it('a tail shorter than a twentieth of a second is no tail', () => {
