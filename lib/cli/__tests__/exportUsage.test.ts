@@ -20,9 +20,15 @@ const RUNS = [
   { runId: 'run:300:c', sessionId: 'other', mode: 'code', state: 'completed', startedAt: 3_000, projectName: 'demo' },
 ];
 
+/** The request each run holds in its record. run:100:a stores no user-message event, so its request is the only copy. */
+const REQUESTS: Record<string, string> = {
+  'run:100:a': `first ask, key ${PLANTED_KEY} and ${ENV_SECRET}`,
+  'run:200:b': 'add a note',
+  'run:300:c': 'not this session',
+};
+
 const EVENTS: Record<string, Event[]> = {
   'run:100:a': [
-    { sequence: 1, type: 'message.user.created', payload: { content: `first ask, key ${PLANTED_KEY} and ${ENV_SECRET}` } },
     { sequence: 2, type: 'tool.completed', payload: { tool: 'read_file', output: `contents with ${PLANTED_KEY}` } },
     { sequence: 3, type: 'message.assistant.completed', payload: { content: 'It reads the file.' } },
     { sequence: 4, type: 'run.completed', payload: { filesChanged: [] } },
@@ -40,6 +46,11 @@ function fakeClient(): RunClient {
   return {
     board: async () => RUNS,
     json: async (route: string) => {
+      const record = /\/runs\/([^/?]+)\?summary=0/.exec(route);
+      if (record) {
+        const runId = decodeURIComponent(record[1]!);
+        return { run: { runId, request: REQUESTS[runId] } };
+      }
       const match = /\/runs\/([^/]+)\/events\?after=(\d+)/.exec(route);
       if (!match) throw new Error(`unexpected route ${route}`);
       const after = Number(match[2]);
@@ -72,6 +83,9 @@ describe('codoptic export', () => {
     expect(data.runs.map((run) => run.runId)).toEqual(['run:100:a', 'run:200:b']);
     const text = renderMarkdown(data);
     expect(text).toContain('It reads the file.');
+    // The request of run:100:a is there once, though it has no message event.
+    expect(text.split('first ask').length - 1).toBe(1);
+    expect(text.split('add a note').length - 1).toBe(1);
     expect(text).toContain('Added the note.');
     expect(text).toContain('src/app.ts');
     expect(text).not.toContain('not this session');

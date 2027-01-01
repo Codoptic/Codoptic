@@ -77,6 +77,12 @@ export interface SessionExport {
   truncated: boolean;
 }
 
+/** The run's record: its request is what the person typed, which a run does not always store as an event. */
+async function requestOf(client: RunClient, runId: string): Promise<string | null> {
+  const body = await client.json<{ run?: { request?: unknown } }>(`/api/code-space/runs/${encodeURIComponent(runId)}?summary=0`).catch(() => null);
+  return typeof body?.run?.request === 'string' && body.run.request.trim() ? body.run.request : null;
+}
+
 interface RunRecord {
   runId: string;
   sessionId: string;
@@ -124,6 +130,10 @@ export async function collectSessionExport(client: RunClient, sessionId: string,
     projectName ||= run.projectName ?? '';
     const messages: ExportMessage[] = [];
     let filesChanged: string[] = [];
+    const request = await requestOf(client, run.runId);
+    // The request goes first. A run that stored its own user message as an event is not given the request a second time.
+    const stored = events.some((event) => event.type === 'message.user.created' && typeof event.payload?.content === 'string');
+    if (request && !stored) messages.push({ role: 'user', text: scrub(request) });
     for (const event of events) {
       const payload = event.payload ?? {};
       if (event.type === 'message.user.created' && typeof payload.content === 'string') messages.push({ role: 'user', text: scrub(payload.content) });

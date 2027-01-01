@@ -101,6 +101,8 @@ export async function checkServer(baseUrl: string, token: string, fetcher: typeo
     });
     await response.arrayBuffer().catch(() => undefined);
     if (response.status === 401 || response.status === 403) {
+      // With no token in hand the server is asked with none; it makes its token on first use, so open the app once first.
+      if (!token) return { ...base, status: 'failed', found: 'A Codoptic server answered, but no API token was sent because none was found.', fix: 'Open Codoptic in a browser once so it writes its token file, then run the check again.' };
       return { ...base, status: 'failed', found: 'A Codoptic server answered, but it refused the API token.', fix: 'Use the token of the running server: start Codoptic again so it writes a new token file, or correct CODOPTIC_API_TOKEN.' };
     }
     if (!response.ok) {

@@ -81,6 +81,12 @@ describe('server check', () => {
     expect((await checkServer('http://127.0.0.1:9', PLANTED_TOKEN, fetchAnswering(200))).status).toBe('ok');
   });
 
+  it('says no token was sent when none was found, rather than calling the server a refuser', async () => {
+    const result = await checkServer('http://127.0.0.1:9', '', fetchAnswering(401));
+    expect(result.status).toBe('failed');
+    expect(result.found).toContain('no API token was sent');
+  });
+
   it('fails when the token is refused', async () => {
     const result = await checkServer('http://127.0.0.1:9', PLANTED_TOKEN, fetchAnswering(401));
     expect(result.status).toBe('failed');

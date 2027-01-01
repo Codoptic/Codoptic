@@ -24,10 +24,10 @@ import { resolveEvalCreds } from './agent-eval/lib/env';
 import { authHeaders } from './agent-eval/lib/token';
 
 /** The commands this file adds to the list: printed after the exec usage, so `codoptic --help` names them. */
-const EXTRA_HELP = `       codoptic doctor [--json] [--no-models]   Check that Codoptic can run here (sends a request to each provider with a key unless --no-models)
-       codoptic usage [--days N] [--json]       Token use and cost, as the Analytics page shows them
-       codoptic export <session> [file] [--json] Write one session's conversation to a file (no secrets)
-       codoptic acp                             Run Codoptic as the agent inside an editor (Agent Client Protocol; the editor starts it)`;
+const EXTRA_HELP = `       codoptic doctor [--json] [--no-models]    Check that Codoptic can run here (sends one request to each provider with a key unless --no-models)
+       codoptic usage [--days N] [--json]        Token use and cost, as the Analytics page shows them
+       codoptic export <session> [file] [--json]  Write one session's conversation to a file (no secrets)
+       codoptic acp                              Run Codoptic as the agent inside an editor (Agent Client Protocol; the editor starts it)`;
 
 const REPO_ROOT = path.resolve(fileURLToPath(import.meta.url), '../..');
 
