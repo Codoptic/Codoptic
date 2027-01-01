@@ -112,6 +112,19 @@ describe('B9: a comparison run holds every write at the one gate', () => {
   });
 });
 
+describe('V1-E6 point 1: declare_work records the run\'s own state in its copy, so it is answered, not held', () => {
+  it('declare_work reaches its dispatch inside a comparison, and the model gets the real answer', async () => {
+    const executor = new ToolExecutor();
+    const spy = spyBuiltIns(executor);
+    const result = await withWritesHeld(() =>
+      executor.execute({ id: 'd1', name: 'declare_work', input: { kind: 'feature', requirements: ['R1: set the answer to 42'] } }, ctxWith(dir, stand([]))),
+    );
+    // Held, it answered "Test run: recorded that this would run declare_work" every time, and a model repeated the call 380 times.
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(result.content).toBe(REACHED);
+  });
+});
+
 describe('point 1d: helpers run under the same hold', () => {
   it('spawn_subagent is not refused at the gate, and a write its helper makes inside the run is still held', async () => {
     const executor = new ToolExecutor();

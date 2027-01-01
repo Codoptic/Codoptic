@@ -57,8 +57,11 @@ export const SANDBOXED_TOOLS: ReadonlySet<string> = new Set(['run_command', 'run
 /** Helpers run under the same hold: every call a helper makes is checked by this gate in its own turn (the scope follows it). */
 export const HELPER_TOOLS: ReadonlySet<string> = new Set(['spawn_subagent']);
 
-/** Writes to the run's own copy only. The copy is removed afterwards, so these cannot leave it. */
-export const HELD_COPY_WRITES: ReadonlySet<string> = new Set(['edit_file', 'create_files', 'create_directory', 'edit_notebook']);
+/**
+ * Writes to the run's own copy only. The copy is removed afterwards, so these cannot leave it. declare_work saves the run's
+ * requirements under the copy's state folder: held, it answered "would run" each time and the model called it 380 times (V1-E6).
+ */
+export const HELD_COPY_WRITES: ReadonlySet<string> = new Set(['edit_file', 'create_files', 'create_directory', 'edit_notebook', 'declare_work']);
 
 /** The sentence a held call gets back in place of its result. Nothing is changed or sent. */
 export function heldWriteMessage(name: string): string {
