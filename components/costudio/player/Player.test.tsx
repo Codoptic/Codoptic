@@ -11,6 +11,8 @@ const api = vi.hoisted(() => ({
 vi.mock('../api', () => ({
   assetUrl: (id: string, asset: string) => `/api/costudio/${id}/assets/${asset}`,
   listenLine: api.listenLine,
+  // No duck curve in these tests: the music is ducked by the fallback gain until one is read (duck.ts).
+  duckCurve: vi.fn(async (): Promise<Float32Array | null> => null),
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -71,7 +73,7 @@ function film(extra: Parameters<typeof fixtureProject>[0] = {}) {
 }
 const plan: Plan = {
   placed: [
-    { shot: 's1', start: 0, seconds: 4, overlap: 0, words: [{ text: 'Hello', start: 0.2, end: 0.9 }, { text: 'there.', start: 1, end: 1.8 }] },
+    { shot: 's1', start: 0, seconds: 4, overlap: 0, words: [{ text: 'Hello', start: 0.2, end: 0.9 }, { text: 'there.', start: 1, end: 1.8 }], speech: 0 },
     { shot: 's2', start: 4, seconds: 6, overlap: 0, words: [] },
     { shot: 's3', start: 10, seconds: 4, overlap: 0, words: [] },
   ],
@@ -92,7 +94,7 @@ describe('the player plays the film as it is exported', () => {
   it('asks the server for each line in the film voice once its text is still, and plays that sound at its shot', async () => {
     await mount();
     await wait(900);
-    expect(api.listenLine).toHaveBeenCalledWith('p1', LINE);
+    expect(api.listenLine).toHaveBeenCalledWith('p1', LINE, 'Samantha');
     await act(async () => button('Play').click());
     await wait(100);
     const voice = FakeAudio.made.find((a) => a.src.endsWith('a'.repeat(64)))!;

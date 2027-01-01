@@ -5,7 +5,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { costudioRoot, readProject, storeAsset } from './store';
-import { speakLine, voiceFor } from './voice';
+import { lineVoiceOf, speakLine, voiceToSpeak } from './voice';
 import { ToolMissingError } from './exec';
 
 export interface ListenDeps {
@@ -27,11 +27,13 @@ export type ListenResult =
   | { ok: false; why: 'gone' | 'failed'; error: string };
 
 /** Speaks one line and keeps it as a sound of the film. The same line in the same voice is made once. */
-export async function listenTo(id: string, text: string, deps: ListenDeps = realListenDeps): Promise<ListenResult> {
+export async function listenTo(id: string, text: string, deps: ListenDeps = realListenDeps, voice?: string): Promise<ListenResult> {
   const film = await deps.readProject(id);
   if (!film) return { ok: false, why: 'gone', error: 'There is no such film.' };
   try {
-    const made = await deps.speak(text.trim(), { voice: voiceFor(film.voice.name), rate: film.voice.rate, cacheDir: deps.workDir(id) });
+    // The shot's voice, as the export says it: the player hears the same sound the film will have.
+    const chosen = lineVoiceOf({ voice: voice ?? null }, film.voice.name);
+    const made = await deps.speak(text.trim(), { voice: await voiceToSpeak(chosen), rate: film.voice.rate, cacheDir: deps.workDir(id) });
     const bytes = new Uint8Array(await fs.readFile(made.file));
     const saved = await deps.storeAsset(id, 'sound', bytes);
     if (!saved.ok) return { ok: false, why: 'failed', error: saved.reason };

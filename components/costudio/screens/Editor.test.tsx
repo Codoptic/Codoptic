@@ -19,6 +19,7 @@ const api = vi.hoisted(() => ({
   stopFilmTurn: vi.fn(async () => ({ stopped: false })),
   assetUrl: (_id: string, a: string) => a,
   timings: vi.fn(async () => ({ spoken: {} })),
+  duckCurve: vi.fn(async () => null),
   clipSetup: vi.fn(async () => ({ state: 'notSetUp', why: null, downloadBytes: null, freeBytes: null, memoryNeededGb: 32, step: null, stepNumber: 0, steps: 4, says: null, licences: [] })),
   startClipSetup: vi.fn(async () => ({ ok: true })),
   stopClipSetup: vi.fn(async () => ({ ok: true })),

@@ -14,7 +14,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!read.ok) return read.response;
   const parsed = ListenBody.safeParse(read.value ?? {});
   if (!parsed.success) return badRequest(parsed.error);
-  const result = await listenTo(id, parsed.data.text);
+  const result = await listenTo(id, parsed.data.text, undefined, parsed.data.voice);
   if (!result.ok) return Response.json({ error: result.error }, { status: result.why === 'gone' ? 404 : 422 });
   return Response.json({ asset: result.asset, seconds: result.seconds }, { status: 201 });
 }

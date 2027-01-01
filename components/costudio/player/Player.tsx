@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { FORMAT_SIZE, type Format, type Project } from '@/lib/costudio/types';
 import { captionBox, captionHighlight, plateCss, safeArea, titleBox } from '@/lib/costudio/overlayRules';
 import { IconButton } from '@/components/ui/Button';
-import { assetUrl, listenLine } from '../api';
+import { assetUrl, duckCurve, listenLine } from '../api';
 import type { Plan } from '@/lib/costudio/timeline';
 import { formatLabel } from '../model/format';
 import { motionNote } from '../model/motion';
@@ -13,11 +13,13 @@ import { shortcutFor } from '../model/shortcuts';
 import { cameraStyleFor } from './cameraTransform';
 import { clipCameraOf, filmMoveFor } from '@/lib/costudio/clipCamera';
 import { focusOf } from '@/lib/costudio/camera';
-import { filmSeconds, frameAt } from './playback';
+import { filmSeconds, frameAt, lineAt, lineRequests } from './playback';
+import { voiceGainOf } from '@/lib/costudio/mix';
 import { placeTitle } from './titleBox';
 import { cueAt } from '@/lib/costudio/overlayRules';
 import { overlaysByShot, titleTypeCss, type ShotOverlays } from './overlays';
 import { FilmSound } from './sound';
+import { gainAudioFactory } from './gainAudio';
 import { useBedSource } from './bedSource';
 import { VoiceClips, type ClipResult } from './voiceClips';
 
@@ -86,7 +88,7 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
   const [showSafe, setShowSafe] = useState(false);
   // The shots whose line could not be made in the film's voice, so the player says so, quietly.
   const [failedShots, setFailedShots] = useState<string[]>([]);
-  const [sound] = useState(() => new FilmSound((src) => new Audio(src)));
+  const [sound] = useState(() => new FilmSound(gainAudioFactory()));
   const clock = useRef(0);
   const layers = useRef<[HTMLDivElement | null, HTMLDivElement | null]>([null, null]);
   const videos = useRef<[HTMLVideoElement | null, HTMLVideoElement | null]>([null, null]);
@@ -118,14 +120,31 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
   // The same bed the export mixes, at the film's length (bedSource.ts), so the music does not loop a shorter stored bed.
   const musicSrc = useBedSource(project, plan.total, project.music.asset ? assetUrl(project.id, project.music.asset) : null);
   useEffect(() => {
-    sound.setMusic(musicSrc, project.music.level);
-  }, [musicSrc, project.music.level, sound]);
+    sound.setMusic(musicSrc, project.music.level, project.music.under ?? 1);
+  }, [musicSrc, project.music.level, project.music.under, sound]);
+
+  // The music's duck under the voices: the export's own gains (duck.ts), read again when the plan changes (a line made or moved).
+  useEffect(() => {
+    let live = true;
+    void duckCurve(project.id).then((curve) => {
+      if (live) sound.setDuckCurve(curve);
+    }).catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [project.id, plan, sound]);
+
+  // The voice's level, as the export mixes it. It can be above 1 (see gainAudio.ts).
+  useEffect(() => {
+    sound.setVoiceLevel(voiceGainOf(project.voice.level));
+  }, [project.voice.level, sound]);
 
   // The spoken lines: each is made in the film's voice once its text has been still, and kept on the page for playback.
   useEffect(() => {
     const filmId = project.id;
     const c = new VoiceClips({
-      listen: (text: string): Promise<ClipResult | null> => listenLine(filmId, text),
+      // The tag is the line's voice and speed: the voice is the shot's own, or the film's (lineRequests).
+      listen: (text: string, tag?: string): Promise<ClipResult | null> => listenLine(filmId, text, tag ? tag.slice(0, tag.lastIndexOf('|')) : undefined),
       onChange: (shot, status, result) => {
         if (status === 'ready' && result) {
           sound.setLine(shot, assetUrl(filmId, result.asset), result.seconds);
@@ -150,10 +169,10 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
     const c = clips.current;
     if (!c) return;
     const ids = new Set(project.shots.map((s) => s.id));
-    for (const shot of project.shots) c.request(shot.id, project.voice.on ? shot.line : '', `${project.voice.name}|${project.voice.rate}`);
+    for (const r of lineRequests(project)) c.request(r.shot, r.text, r.tag);
     c.keep(ids);
     sound.keepLines(ids);
-  }, [project.shots, project.voice.on, project.voice.name, project.voice.rate, sound]);
+  }, [project, project.shots, project.voice.on, project.voice.name, project.voice.rate, sound]);
 
   /** Paints the frame at time t without a re-render, except when the shot or the caption changes. */
   const paint = (t: number, seek = false) => {
@@ -210,7 +229,8 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
         if (below) below.style.opacity = String(1 - local / p.overlap);
       }
     }
-    sound.sync({ t, playing: playingRef.current, shot: shot.id, local, seek });
+    // The line heard at this time is the export's line (its start on the film's clock), which may have begun in an earlier shot.
+    sound.sync({ t, playing: playingRef.current, line: lineAt(list, (id) => sound.secondsOf(id), t), seek });
     const ov = overlaysRef.current.get(shot.id);
     const cue = ov ? cueAt(ov.cues, local) : -1;
     setShown((s) => (s.index === index && s.cue === cue && Math.abs(s.t - t) < 0.25 ? s : { index, cue, t }));
