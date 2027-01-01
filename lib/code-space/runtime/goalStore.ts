@@ -59,6 +59,8 @@ export interface GoalRecord {
   outage?: { from: number };
   /** Outage waiting so far, kept out of the working time up to a cap (OUTAGE_NOT_COUNTED_MAX_MS in goalDriver.ts). */
   outageMs?: number;
+  /** Working time of the earlier allowances of this same goal, kept as history: a goal set again gets a new `maxMs` and starts `usedMs` at 0. */
+  historyMs?: number;
   runId?: string;
   checks: GoalCheck[];
   checkCount: number;
@@ -108,6 +110,7 @@ const RecordSchema = z.object({
   wait: z.object({ from: z.number(), until: z.number() }).optional(),
   outage: z.object({ from: z.number() }).optional(),
   outageMs: z.number().optional(),
+  historyMs: z.number().optional(),
   runId: z.string().optional(),
   checks: z.array(z.object({ at: z.number(), met: z.boolean(), reason: z.string() })),
   checkCount: z.number(),
@@ -118,7 +121,7 @@ const RecordSchema = z.object({
   unsettled: z.object({ points: z.array(z.string()), after: z.number(), asked: z.number() }).optional(),
   mission: z.object({
     file: z.string().optional(), written: z.string().optional(), askedTests: z.object({ asks: z.boolean(), quote: z.string().nullable() }).optional(), unmet: z.array(z.number()).optional(), looked: z.boolean().optional(), roundCount: z.number(), outOfScope: z.array(z.string()),
-    checks: z.array(z.object({ command: z.string(), by: z.enum(['project', 'agent', 'person']), script: z.string().optional(), last: z.object({ at: z.number(), result: z.enum(['passed', 'failed', 'failed before too', 'not run']) }).optional() })),
+    checks: z.array(z.object({ command: z.string(), by: z.enum(['project', 'agent', 'person']), script: z.string().optional(), last: z.object({ at: z.number(), result: z.enum(['passed', 'failed', 'failed before too', 'not run']) }).optional(), inCopy: z.object({ at: z.number(), result: z.enum(['passed', 'failed', 'not run']), unchecked: z.boolean().optional() }).optional() })),
     items: z.array(z.object({ text: z.string(), state: z.enum(['open', 'done', 'dropped']), why: z.string().optional() })),
     rounds: z.array(z.object({ n: z.number(), at: z.number(), ms: z.number(), shown: z.number(), of: z.number(), failed: z.array(z.string()), files: z.number(), note: z.string() })),
     frozen: z.record(z.string(), z.object({ hash: z.string(), body: z.string() })).optional(),
@@ -231,10 +234,13 @@ export async function createGoal(input: { condition: string; maxMs: number; root
   const now = Date.now();
   const before = await loadGoal(request.sessionId).catch(() => null);
   const kept = before && before.kind === 'goal' && before.condition === input.condition && before.projectRoot === input.root && before.status !== 'met' ? before : null;
+  // A goal set again gets the full new allowance. The time of the earlier allowances is kept as history, shown apart.
+  const history = kept ? (kept.historyMs ?? 0) + kept.usedMs : 0;
   return write({
     version: 1, kind: 'goal', sessionId: request.sessionId, projectRoot: input.root, condition: input.condition, status: 'active', createdAt: kept?.createdAt ?? now, updatedAt: now,
-    maxMs: input.maxMs, usedMs: kept?.usedMs ?? 0, checks: kept?.checks ?? [], checkCount: kept?.checkCount ?? 0,
+    maxMs: input.maxMs, usedMs: 0, checks: kept?.checks ?? [], checkCount: kept?.checkCount ?? 0,
     ...(kept ? { checklist: kept.checklist, points: kept.points, mission: kept.mission, outageMs: kept.outageMs } : {}),
+    ...(history ? { historyMs: history } : {}),
     restartsWithoutProgress: 0, request, keyTyped: Boolean(input.request.apiKey),
   });
 }
@@ -312,6 +318,8 @@ export function goalView(goal: GoalRecord) {
     condition: goal.condition, status: goal.status, note: goal.note, maxMs: goal.maxMs, usedMs: Math.min(goal.maxMs, goal.maxMs - goalTimeLeft(goal)),
     /** Outage waiting, shown apart from the working time (it is not counted in usedMs). */
     outageMs: goal.outageMs ?? 0,
+    /** Working time of the earlier allowances of this goal, shown apart ("4 h worked before"). */
+    workedBeforeMs: goal.historyMs ?? 0,
     checkCount: goal.checkCount, lastCheck: goal.checks.at(-1), neverChecked: neverChecked(goal), runId: goal.runId, updatedAt: goal.updatedAt,
     ...(goal.mission ? { mission: missionView(goal.checklist ?? [], goal.mission) } : {}),
   };

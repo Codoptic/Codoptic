@@ -87,8 +87,9 @@ describe('Mission.watchCheck', () => {
     expect(await readFile(path.join(root, 'package.json'), 'utf8')).toContain('"test":"true"');
     // The copy is removed when the check ends.
     await expect(lstat(seen[0]!.root)).rejects.toThrow();
-    // Its last result is kept on the goal, so a later page or the final message can show it.
+    // Its result is kept apart from the goal's own result: a copy never counts as the final check (W1 review 5).
     const after = (await loadGoal(sessionId))!;
-    expect(after.mission?.checks[0]?.last?.result).toBe('passed');
+    expect(after.mission?.checks[0]?.inCopy?.result).toBe('passed');
+    expect(after.mission?.checks[0]?.last).toBeUndefined();
   });
 });

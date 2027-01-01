@@ -1,4 +1,4 @@
-import { longTimeout } from './longTimer';
+import { goalTimeSignal } from './goalTimeLimit';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { askedFor, RESTART_HEADING } from '@/lib/code-space/clarificationAnswers';
 import { AgentRuntime } from './agentRuntime';
@@ -187,14 +187,17 @@ async function runGoalAgain(goal: GoalRecord, unanswered: ParkedToolCall[] = [])
       trackRun(runId, { projectName: goal.request.projectName, headless: false });
     } else if (!runId && event.type === 'agent_error') refused = event.message;
   };
+  // The limit follows the goal's record: an outage stops its clock, so the time it first set is not the end (W1 review 2).
+  const limit = goalTimeSignal(goal.sessionId, Math.max(1_000, goalTimeLeft(goal)));
   try {
     await new AgentRuntime().run(
       { ...goal.request, goal: undefined, apiKey: '', messages: [...goal.request.messages, { role: 'user', content: message }] },
       emit,
-      longTimeout(Math.max(1_000, goalTimeLeft(goal))),
+      limit.signal,
       { resumeGoal: true, resumedFrom: goal.runId },
     );
   } finally {
+    limit.cancel();
     if (runId) untrackRun(runId);
   }
   if (!runId) throw new Error(refused ?? 'the run did not start');

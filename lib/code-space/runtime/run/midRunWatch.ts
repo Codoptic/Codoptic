@@ -22,6 +22,8 @@ export interface MidRunWatchInput {
   /** Called every unit with the latest look, for quiet notes that do not need a check (time left, nothing moving). */
   tick?: (look: LookAtRun) => Promise<void>;
   check: (signal: AbortSignal) => Promise<void>;
+  /** True while the agent's own command is running: a check waits for it (W1 review 5). */
+  busy?: () => boolean;
   everyUnits?: number;
   soonUnits?: number;
 }
@@ -52,7 +54,7 @@ export function startMidRunWatch(input: MidRunWatchInput): MidRunWatch {
       const look = await input.look();
       if (stopped) return;
       await input.tick?.(look);
-      if (!inFlight && !stopped) {
+      if (!inFlight && !stopped && !input.busy?.()) {
         const elapsed = (Date.now() - checkedAt) / input.unit;
         const moved = Math.abs(look.shape - shapeAtCheck);
         const due = elapsed >= everyUnits || (moved >= 2 && elapsed >= soonUnits);

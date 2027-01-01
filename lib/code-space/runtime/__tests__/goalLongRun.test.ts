@@ -141,7 +141,9 @@ describe('setting the same goal again (point 4)', () => {
     await createGoal({ condition: 'the tests pass', maxMs: 4 * 3_600_000, root: stateDir, request });
     const again = (await loadGoal(sessionId))!;
     expect(again.status).toBe('active');
-    expect(again.usedMs).toBe(14_399_000);
+    // A goal set again gets the full allowance; the time worked before is kept as history (W1 review 1).
+    expect(again.usedMs).toBe(0);
+    expect(again.historyMs).toBe(14_399_000);
     expect(again.checkCount).toBe(1);
     expect(again.checks).toHaveLength(1);
 

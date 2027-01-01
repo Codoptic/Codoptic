@@ -7,6 +7,9 @@ import { listRepositoryFiles } from '../repoMap';
 import { closeRunTime, goalTimeLeft, goalView, loadGoal, neverChecked, startRunClock, updateGoal, updateRun, type GoalRecord, type GoalStatus } from '../goalStore';
 import type { GoalBlockFacts } from '../missionStore';
 import { MID_CHECK_EVERY_MIN, startMidRunWatch, type LookAtRun, type MidRunWatch } from './midRunWatch';
+import { commandRunning } from './commandBusy';
+import { checkNote, nextStuck, offerAgentNote, stuckNote, type StuckState } from './runNotes';
+import { removeStaleCopies } from '../mission/checkCopy';
 import { checkVerdict, faultsForAgent, GOAL_ROUNDS, independentRound, independentSummary } from '../independentTests/round';
 import { doubtfulFinish, failureSignature } from '../goalFinish';
 import { noChecksAsked } from '../independentTests/skipRule';
@@ -264,6 +267,11 @@ export function goalBlockFacts(record: GoalRecord, now = Date.now()): GoalBlockF
   };
 }
 
+/** Requirements not yet shown: the judge's open list, and the things found on the way that are still open. */
+export function openRequirementCount(record: GoalRecord | null): number {
+  return (record?.mission?.unmet ?? [1]).length + (record?.mission?.items.filter((item) => item.state === 'open').length ?? 0);
+}
+
 /** What an agent that stopped short is told: the tests that fail, when a run of them says so. Its own words back to it moved nothing (mission 5). */
 function unfinished(loop: CodeAgentLoop, summary: string): string {
   const failing = loop.failingTests();
@@ -319,6 +327,8 @@ export async function driveToGoal(input: {
   // An outage clock a run left open when it was cut off: its time is unknown, so it is not counted, and the run starts its clock afresh.
   await updateGoal(goal.sessionId, (record) => { if (record.runId === ctx.runId) record.outage = undefined; }).catch(() => undefined);
   await refreshLive();
+  // Copies a crashed run left behind are removed when this run starts (W1 review 6).
+  await removeStaleCopies(ctx.root).catch(() => 0);
   if (options.mission) options.mission = { ...options.mission, limits: { ...options.mission.limits, goal: () => goalBlockFacts(live) } };
   // Outage waiting stops the goal's clock, so the person's hours are spent on work (W1). Capped, so a provider that never answers ends the goal.
   const outageClock = {
@@ -347,7 +357,7 @@ export async function driveToGoal(input: {
   let movedAt = Date.now();
   let stuckNoted = false;
   let timeNoted = 0;
-  let timeNote: string | undefined;
+  let stuckState: StuckState | undefined;
   const lookAtRun = async (): Promise<LookAtRun> => {
     const record = await loadGoal(goal.sessionId).catch(() => null);
     const items = record?.mission?.items ?? [];
@@ -372,8 +382,10 @@ export async function driveToGoal(input: {
       if (level > timeNoted) {
         timeNoted = level;
         const title = `${level === 2 ? 'A tenth' : 'A quarter'} of the goal's time is left (${Math.round(facts.leftMs / unit)} min). No new long work is to be started.`;
-        timeNote = title;
         await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:time`, title, phase: 'goal_check', status: 'warning', createdAt: now } });
+        // The agent hears it too, between two turns, as a note from Codoptic (not the person's words).
+        const note = checkNote({ failed: [], passed: [], unchecked: [], openRequirements: 1, timeLine: title });
+        if (note) offerAgentNote(ctx.runId, note);
       }
     }
   };
@@ -382,17 +394,34 @@ export async function driveToGoal(input: {
     start: await lookAtRun(),
     look: lookAtRun,
     tick,
+    // A check beside the work waits while the agent's own command runs (W1 review 5).
+    busy: () => commandRunning(ctx.runId),
     check: async (checkSignal) => {
-      const found = await ctx.mission?.watchCheck(checkSignal);
-      if (!found?.ran) return;
+      const raw = await ctx.mission?.watchCheck(checkSignal);
+      if (!raw?.ran) return;
+      const found = { ...raw, unchecked: raw.unchecked ?? [] };
       const minutesNow = Math.round((Date.now() - watchedAt) / unit);
+      // Said in words that show it is a copy: a copy's result is not the goal's result (W1 review 5).
       const title = found.failed.length
-        ? `At ${minutesNow} min, ${found.failed.join(', ')} ${found.failed.length === 1 ? 'fails' : 'fail'}. The agent keeps working; the goal is judged when it stops.`
+        ? `At ${minutesNow} min, in a copy while the agent works, ${found.failed.join(', ')} ${found.failed.length === 1 ? 'fails' : 'fail'}. The agent keeps working; the goal is judged when it stops.`
         : found.passed.length
-          ? `At ${minutesNow} min, ${found.passed.join(', ')} ${found.passed.length === 1 ? 'passes' : 'pass'} so far. The agent keeps working.`
+          ? `At ${minutesNow} min, in a copy while the agent works, ${found.passed.join(', ')} ${found.passed.length === 1 ? 'passes' : 'pass'} so far. The agent keeps working.`
           : `At ${minutesNow} min, nothing could be run yet to check the goal. The agent keeps working.`;
+      const unchecked = found.unchecked.length ? ` Could not be checked beside the work: ${found.unchecked.join(', ')}.` : '';
       // W2 hook: the check-in note carries CHECK_IN_MEMORY_LINE from memoryManager here, as a proposal, once per check-in.
-      await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:watch`, title, phase: 'goal_check', status: found.failed.length ? 'warning' : 'running', createdAt: Date.now() } });
+      await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:watch`, title: `${title}${unchecked}`, phase: 'goal_check', status: found.failed.length ? 'warning' : 'running', createdAt: Date.now() } });
+      // The agent hears what the check found, but only when it differs from the last note (information, not a demand).
+      const look = await lookAtRun();
+      const open = openRequirementCount(await loadGoal(goal.sessionId).catch(() => null));
+      const note = checkNote({ failed: found.failed, passed: found.passed, unchecked: found.unchecked, openRequirements: open });
+      if (note) offerAgentNote(ctx.runId, note);
+      // Stuck: the same checks fail at two looks in a row, and nothing new was shown in between (the agent did work, or the checks would not run).
+      const stuck = nextStuck(stuckState, found.failed, look.shape);
+      stuckState = stuck.state;
+      if (stuck.stuck) {
+        await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:stuck`, title: `${found.failed.join(', ')} failed at the last two checks, and nothing new has been shown since. The agent is told, and goes on.`, phase: 'goal_check', status: 'warning', createdAt: Date.now() } });
+        offerAgentNote(ctx.runId, stuckNote(found.failed));
+      }
     },
   });
   const work = async (start: () => Promise<CodeAgentLoopResult>): Promise<CodeAgentLoopResult> => {
@@ -663,10 +692,8 @@ export async function driveToGoal(input: {
       loop.startAfresh();
       giveUps = 0;
     }
-    const timeLine = timeNote;
-    timeNote = undefined;
     result = await work(() => loop.continueWith(
-      `${afresh ? AFRESH : ''}${news ? `${news}\n\n` : ''}${timeLine ? `${timeLine}\n\n` : ''}${sendBack ?? `The goal is not met yet, so the run goes on. The condition: ${goal.condition}\n\nA separate check of what your tools returned found: ${checked.reason}\n\nDo what is missing, run what proves it, then call attempt_completion again. If something only the person can decide or provide is in the way, ask with ask_clarifying_questions.`}`,
+      `${afresh ? AFRESH : ''}${news ? `${news}\n\n` : ''}${sendBack ?? `The goal is not met yet, so the run goes on. The condition: ${goal.condition}\n\nA separate check of what your tools returned found: ${checked.reason}\n\nDo what is missing, run what proves it, then call attempt_completion again. If something only the person can decide or provide is in the way, ask with ask_clarifying_questions.`}`,
       ctx,
       options,
     ));

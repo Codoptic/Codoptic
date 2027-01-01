@@ -169,7 +169,7 @@ export function RunHeader({ info, running, onOpenFile }: { info: RunInfo; runnin
           <p className="line-clamp-2 font-semibold" title={info.goal.condition}>{info.goal.condition}</p>
           <p className="text-ink-400">
             {GOAL_STATUS_TEXT[info.goal.status]}
-            {info.goal.checkCount ? ` · checked ${info.goal.checkCount} time${info.goal.checkCount === 1 ? '' : 's'}` : ''}
+            {info.goal.checkCount ? ` · checked ${info.goal.checkCount} time${info.goal.checkCount === 1 ? '' : 's'}` : ' · never checked'}
             {info.goal.status === 'active' && isLimited(info.goal.maxMs) ? ` · up to ${formatDuration(info.goal.maxMs)}` : ''}
           </p>
           {/* The mission's own line says what it does now. */}

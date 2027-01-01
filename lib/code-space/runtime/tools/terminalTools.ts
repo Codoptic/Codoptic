@@ -1,4 +1,5 @@
 import { takenOutMessage } from '../othersWork';
+import { commandEnded, commandStarted } from '../run/commandBusy';
 import { ensureRunTempDir } from '../runTempDir';
 import { recordShellChanges, snapshotBeforeShell } from '../shellChanges';
 import { formatSandboxDenied, readOnlyShellAvailable, sandboxDeniedOutput, sandboxEnabled } from '../sandboxRuntime';
@@ -337,6 +338,22 @@ export async function endLeftBehind(pid: number | undefined): Promise<string[]> 
 }
 
 export async function runCommand(
+  host: ToolHost,
+  call: ToolCall,
+  ctx: CodeAgentContext,
+): Promise<ToolExecutionResult> {
+  const background = call.input.background === true || call.input.run_in_background === true;
+  // A foreground command marks its run busy while it runs, so a check beside the work waits for it (W1 review 5).
+  if (background) return runCommandNow(host, call, ctx);
+  commandStarted(ctx.runId);
+  try {
+    return await runCommandNow(host, call, ctx);
+  } finally {
+    commandEnded(ctx.runId);
+  }
+}
+
+async function runCommandNow(
   host: ToolHost,
   call: ToolCall,
   ctx: CodeAgentContext,

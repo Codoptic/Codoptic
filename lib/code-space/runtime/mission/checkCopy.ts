@@ -1,5 +1,6 @@
-import { promises as fs } from 'node:fs';
+import { promises as fs, constants as fsConstants } from 'node:fs';
 import path from 'node:path';
+import { projectStatePath } from '../../projectStateDir';
 
 /**
  * A copy of a project's sources, for a check that runs while the agent is still editing the project (W1). The copy is made
@@ -37,7 +38,8 @@ export async function copySourcesForCheck(root: string, dest: string, maxBytes =
       } else if (entry.isFile()) {
         total += (await fs.stat(source)).size;
         if (total > maxBytes) throw new TooLarge();
-        await fs.copyFile(source, target);
+        // A clone where the disk allows it (APFS): it takes no space until a file changes. Elsewhere it is an ordinary copy.
+        await fs.copyFile(source, target, fsConstants.COPYFILE_FICLONE);
       }
     }
   };
@@ -49,4 +51,32 @@ export async function copySourcesForCheck(root: string, dest: string, maxBytes =
     if (error instanceof TooLarge) return false;
     throw error;
   }
+}
+
+/** Where the copies of a project's checks are made. */
+export function copiesFolder(root: string): string {
+  return projectStatePath(root, 'checks');
+}
+
+/** Copies being used by a check that is running now, by folder. Never removed. */
+export const copiesInUse = new Set<string>();
+
+/** A copy is kept this long at most: a check ends well before, so an older one was left by a run that crashed. */
+const STALE_COPY_MS = 15 * 60_000;
+
+/**
+ * Removes the copies a run left behind when it crashed or the server stopped (W1 review 6). A copy in use, or one made less than
+ * fifteen minutes ago (another run of this project may be checking it), is kept. Names end in the time they were made.
+ */
+export async function removeStaleCopies(root: string, now = Date.now()): Promise<number> {
+  const folder = copiesFolder(root);
+  let removed = 0;
+  for (const name of await fs.readdir(folder).catch(() => [] as string[])) {
+    const full = path.join(folder, name);
+    const made = Number(/-(\d+)$/.exec(name)?.[1] ?? 0);
+    if (copiesInUse.has(full) || now - made < STALE_COPY_MS) continue;
+    await fs.rm(full, { recursive: true, force: true }).catch(() => undefined);
+    removed += 1;
+  }
+  return removed;
 }

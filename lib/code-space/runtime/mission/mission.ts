@@ -14,7 +14,7 @@ import type { TerminalCommand } from '../terminalPolicy';
 import type { CodeAgentContext } from '../tools/context';
 import { markPreExistingFailures } from '../validationBaseline';
 import { projectStatePath } from '../../projectStateDir';
-import { copySourcesForCheck } from './checkCopy';
+import { copiesInUse, copySourcesForCheck } from './checkCopy';
 import { ValidationRunner, type ValidationRunResult } from '../validationRunner';
 import { MISSION_DIR, missionFileName, readMission, renderMission, type GoalMission, type MissionCheck, type MissionItem } from './document';
 
@@ -40,6 +40,10 @@ export interface CheckOutcome {
 
 type Goal = Pick<GoalRecord, 'sessionId' | 'runId'>;
 type Runner = Pick<ValidationRunner, 'detectValidationCommands' | 'runValidationCommands'>;
+
+/** Paths the copy leaves out, and the words of a failure that says a file was not found (a check failing only because of the copy). */
+const LEFT_OUT = /(?:^|[\s'"(/])(\.env|\.git|dist|build|\.next|coverage|target|\.venv|__pycache__)(?=[\s'"):/]|$)/m;
+const MISSING = /ENOENT|Cannot find|not found|No such file|Module not found/i;
 
 const shell = (root: string, command: string): TerminalCommand => ({ kind: 'script', command: 'bash', args: ['-c', command], cwd: root, reason: 'A check of the mission.', timeoutMs: CHECK_LIMIT_MS, maxTimeoutMs: CHECK_LIMIT_MS });
 const digest = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -387,12 +391,13 @@ export class Mission {
    * project is written: no frozen file is put back and the agent is not stopped. Only the checks' last results are kept. `ran` is false
    * when nothing could be checked (no checks, the person asked for nothing to run, or the project is too large to copy).
    */
-  async watchCheck(signal?: AbortSignal): Promise<{ ran: boolean; failed: string[]; passed: string[]; notRun: string[] }> {
-    const none = { ran: false, failed: [], passed: [], notRun: [] };
+  async watchCheck(signal?: AbortSignal): Promise<{ ran: boolean; failed: string[]; passed: string[]; notRun: string[]; unchecked: string[] }> {
+    const none = { ran: false, failed: [], passed: [], notRun: [], unchecked: [] };
     const now = await this.own();
     if (!now || !now.own.checks.length || noChecksAsked(this.ctx.personSaid)) return none;
     const dest = projectStatePath(this.ctx.root, 'checks', `beside-${this.ctx.runId.replace(/[^A-Za-z0-9_-]/g, '_')}-${Date.now()}`);
     if (!(await copySourcesForCheck(this.ctx.root, dest))) return none;
+    copiesInUse.add(dest);
     try {
       // The frozen files are what the checks must read: the copy holds them as they were agreed, whatever the agent did to the project.
       for (const [file, snap] of Object.entries(now.own.frozen ?? {})) {
@@ -402,28 +407,38 @@ export class Mission {
       const failed: string[] = [];
       const passed: string[] = [];
       const notRun: string[] = [];
-      const results = new Map<string, MissionCheck['last']>();
+      const unchecked: string[] = [];
+      const results = new Map<string, NonNullable<MissionCheck['inCopy']>>();
       for (const check of now.own.checks) {
         if (signal?.aborted) return none;
         const [result] = await this.runner.runValidationCommands(dest, this.ctx.runId, [shell(dest, check.command)], signal);
         if (signal?.aborted) return none;
         const at = Date.now();
-        if (!result || result.status === 'skipped' || testsAllSkipped(result.output) || ranNoTests(result.output)) {
+        const output = result?.output ?? '';
+        if (!result || result.status === 'skipped' || testsAllSkipped(output) || ranNoTests(output)) {
           notRun.push(check.command);
           results.set(check.command, { at, result: 'not run' });
-        } else if (result.status === 'failed' || testsFailedInOutput(result.output)) {
-          failed.push(check.command);
-          results.set(check.command, { at, result: 'failed' });
+        } else if (result.status === 'failed' || testsFailedInOutput(output)) {
+          // The copy leaves out .env, .git and build folders. A failure that names one of them says nothing about the work.
+          if (LEFT_OUT.test(output) && MISSING.test(output)) {
+            unchecked.push(check.command);
+            results.set(check.command, { at, result: 'not run', unchecked: true });
+          } else {
+            failed.push(check.command);
+            results.set(check.command, { at, result: 'failed' });
+          }
         } else {
           passed.push(check.command);
           results.set(check.command, { at, result: 'passed' });
         }
       }
+      // Kept apart from `last`: the judge and the final check write that, and a copy's result never counts as the goal's result.
       await this.change((_record, own) => {
-        for (const check of own.checks) check.last = results.get(check.command) ?? check.last;
+        for (const check of own.checks) check.inCopy = results.get(check.command) ?? check.inCopy;
       });
-      return { ran: true, failed, passed, notRun };
+      return { ran: true, failed, passed, notRun, unchecked };
     } finally {
+      copiesInUse.delete(dest);
       await fs.rm(dest, { recursive: true, force: true }).catch(() => undefined);
     }
   }

@@ -66,6 +66,7 @@ import { findOpenProof, proofRequest, reasonsGiven, type ProofItem } from './pro
 import { clip } from './tools/shared';
 import { finishRequested } from './finishRequest';
 import { drainSteerQueue, formatSteerInjection, hasPendingSteer, onSteerArrival } from './steerQueue';
+import { takeAgentNotes } from './run/runNotes';
 import { noteShownText } from './streamedText';
 import { MAX_STOP_BLOCKS, matcherCovers, runConfigChangeHooks, runFileChangedHooks, runPostCompactHooks, runPostToolBatchHooks, runPostToolUseHooks, runPreToolUseHooks, runPromptHooks, runStopHooks, runTaskCompletedHooks } from './userHooks';
 import { journalDigest, loopHoldNote } from './loopJournal/journal';
@@ -1000,6 +1001,8 @@ export class CodeAgentLoop {
       // Helper reports (main agent) or messages from the main agent (a helper), each handed over once.
       const notes = ctx.takeHelperNotes?.();
       if (notes) this.messages.push({ role: 'user', harness: 'note', content: notes });
+      // Codoptic's notes on the goal (checks beside the work, the time left, stuck): information, never the person's words (W1 review 3).
+      if (!ctx.isSubagent) for (const note of takeAgentNotes(ctx.runId)) this.messages.push({ role: 'user', harness: 'note', content: note });
       const ended = (ctx.finishedJobs ?? []).splice(0);
       if (ended.length) {
         this.messages.push({

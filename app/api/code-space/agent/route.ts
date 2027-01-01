@@ -1,4 +1,3 @@
-import { longTimeout } from '@/lib/code-space/runtime/longTimer';
 import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
 import { clampAutonomy } from '@/lib/code-space/runtime/autonomyCeiling';
 import { NextRequest } from 'next/server';
@@ -6,6 +5,7 @@ import { z } from 'zod';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
 import { runTimeMs } from '@/lib/code-space/runtime/runTimeLimit';
+import { goalTimeSignal } from '@/lib/code-space/runtime/goalTimeLimit';
 import { AgentRuntime, AgentRuntimeRequestSchema } from '@/lib/code-space/runtime/agentRuntime';
 import { checkOutboundModelTarget } from '@/lib/security/outboundUrl';
 import { ContextGraphEngine, type ContextGraphResult } from '@/lib/code-space/runtime/contextGraphEngine';
@@ -155,7 +155,7 @@ export async function POST(req: NextRequest) {
           { ...runRequest, projectRoot: guarded.resolved },
           send,
           // A goal has its own time allowance, set by the person; the server's limit is for a run without one.
-          longTimeout(await runTimeMs(runRequest)),
+          goalTimeSignal(runRequest.sessionId, await runTimeMs(runRequest)).signal,
         );
       } catch (error) {
         const message = toPublicError(error, 'The agent request failed.').message;

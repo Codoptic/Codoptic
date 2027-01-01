@@ -585,7 +585,7 @@ function Goal({ goal, live }: { goal: GoalProgress; live: boolean }) {
   const tone = goal.status === 'met' ? 'text-accent-cool' : goal.status === 'active' ? 'text-accent' : 'text-warn';
   return (
     <section aria-label="Goal" className="space-y-1.5 border-b border-ink-700 py-2 text-sm leading-5">
-      <p className="flex items-start gap-2"><Target size={16} aria-hidden className={`mt-0.5 shrink-0 ${tone}`} /><span><span className={`font-medium ${tone}`}>{GOAL_WORDS[goal.status] ?? 'Goal'}. </span><span className="text-ink-400">{isLimited(goal.maxMs) ? `${lasted(used)} of ${lasted(goal.maxMs)} used` : `${lasted(used)} of work`}, {goal.checks === 0 ? 'not checked yet' : goal.checks === 1 ? 'checked once' : `checked ${goal.checks} times`}.</span></span></p>
+      <p className="flex items-start gap-2"><Target size={16} aria-hidden className={`mt-0.5 shrink-0 ${tone}`} /><span><span className={`font-medium ${tone}`}>{GOAL_WORDS[goal.status] ?? 'Goal'}. </span><span className="text-ink-400">{isLimited(goal.maxMs) ? `${lasted(used)} of ${lasted(goal.maxMs)} used` : `${lasted(used)} of work`}, {goal.checks === 0 ? 'never checked' : goal.checks === 1 ? 'checked once' : `checked ${goal.checks} times`}.</span></span></p>
       <p className="line-clamp-4 break-words pl-6 text-ink-200">{goal.condition}</p>
       {goal.status !== 'met' && (goal.note ?? goal.lastReason) && <p className="line-clamp-4 break-words pl-6 text-ink-400">{goal.note ?? `Last check: ${goal.lastReason}`}</p>}
       {goal.mission && <GoalMission mission={goal.mission} worked={lasted(used)} doing={goal.note ?? GOAL_WORDS[goal.status] ?? 'The goal'} />}

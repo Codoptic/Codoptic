@@ -1,4 +1,4 @@
-import { longTimeout } from './longTimer';
+import { goalTimeSignal } from './goalTimeLimit';
 import type { EffortLevel } from '@/lib/agent/providers/effort';
 import type { RunAgent } from './run/schemas';
 import { randomBytes } from 'node:crypto';
@@ -92,7 +92,7 @@ export function startDetachedRun(input: DetachedRunInput): Promise<DetachedStart
         }
       };
       try {
-        await new AgentRuntime().run(request, emit, longTimeout(await runTimeMs(request)));
+        await new AgentRuntime().run(request, emit, goalTimeSignal(request.sessionId, await runTimeMs(request)).signal);
       } catch (error) {
         settle({ ok: false, error: redactSecretText(error instanceof Error ? error.message : 'The run stopped with an error.').slice(0, MESSAGE_CHARS) });
       } finally {

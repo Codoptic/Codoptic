@@ -12,6 +12,8 @@ export interface MissionCheck {
   /** What the project's own script ran when the check was agreed: a check that quietly runs less is not the same check. */
   script?: string;
   last?: { at: number; result: 'passed' | 'failed' | 'failed before too' | 'not run' };
+  /** The result of a check made in a copy while the agent works. Not the goal's result: the judge and the final check write `last`. */
+  inCopy?: { at: number; result: 'passed' | 'failed' | 'not run'; unchecked?: boolean };
 }
 /** Something found on the way that has to be done, or dropped with a reason, before the goal can be met. */
 export interface MissionItem { text: string; state: 'open' | 'done' | 'dropped'; why?: string }
