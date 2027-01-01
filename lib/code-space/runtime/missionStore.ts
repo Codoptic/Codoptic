@@ -50,7 +50,7 @@ export interface MissionRecord {
   openQuestions: string[];
   budget: MissionBudget;
   /** Approaches turned down, each with the reason (W1; filled from "Rejected: X because Y" decisions, and W2's list). Oldest first. */
-  ruledOut?: RuledOut[];
+  ruledOut: RuledOut[];
   updatedAt: number;
   seq: number;
 }
@@ -152,6 +152,7 @@ function emptyMission(id: string): MissionRecord {
     blockers: [],
     openQuestions: [],
     budget: { turnsUsed: 0, spendUsd: 0, wallMsUsed: 0, tokensUsed: 0 },
+    ruledOut: [],
     updatedAt: 0,
     seq: 0,
   };
@@ -225,7 +226,8 @@ export async function updateMission(
     mission.decisions = mission.decisions.slice(-LIST_CAP);
     mission.directions = mission.directions.slice(-LIST_CAP);
     mission.rejections = mission.rejections.slice(-LIST_CAP);
-    if (mission.ruledOut) mission.ruledOut = mission.ruledOut.slice(-LIST_CAP);
+    // W2 hook: the approaches the agent's own words and refused edits ruled out (latestRuledOut) are merged into mission.ruledOut here.
+    mission.ruledOut = (mission.ruledOut ?? []).slice(-LIST_CAP);
     mission.blockers = mission.blockers.slice(-LIST_CAP);
     mission.openQuestions = mission.openQuestions.slice(-LIST_CAP);
     mission.seq += 1;
@@ -321,7 +323,7 @@ export function formatMissionBlock(mission: MissionRecord, limits: MissionLimits
     `Decisions and directions:\n${list([...mission.decisions, ...mission.directions])}`,
     // Left out when there is none: "Declined by the user: none" was read as "declined by the user", and a new request was refused for it.
     ...(mission.rejections.length ? [`Single tool calls the person said no to (only those calls, not the work they were for; anything they ask for later is a yes):\n${list(mission.rejections)}`] : []),
-    ...(mission.ruledOut?.length ? [`Ruled out (do not go back to these unless the facts change):\n${list(mission.ruledOut.map((item) => `${item.approach}: ${item.reason}`))}`] : []),
+    ...((mission.ruledOut ?? []).length ? [`Ruled out (tried and dropped, with why):\n${list((mission.ruledOut ?? []).map((item) => `${item.approach}: ${item.reason}`))}`] : []),
     `Open blockers:\n${list(mission.blockers)}`,
     `Open questions (ask the user or settle them; mark each resolved with record_decision once answered):\n${list(mission.openQuestions)}`,
     `Budget used so far (whole mission): turns ${budget.turnsUsed}${limits.spendMaxUsd ? `; spend $${budget.spendUsd.toFixed(2)} of $${limits.spendMaxUsd}` : ''}${limits.wallMsMax ? `; wall clock ${Math.round(budget.wallMsUsed / 1000)} s of ${Math.round(limits.wallMsMax / 1000)} s` : ''}.`,

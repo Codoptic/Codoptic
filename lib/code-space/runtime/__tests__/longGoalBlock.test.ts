@@ -10,7 +10,7 @@ const HOUR = 60 * MIN;
 function record(partial: Partial<MissionRecord> = {}): MissionRecord {
   return {
     version: 1, id: 'session-1', goal: 'Make the tests pass', acceptance: [], decisions: [], directions: [], rejections: [], blockers: [],
-    openQuestions: [], budget: { turnsUsed: 12, spendUsd: 0, wallMsUsed: 0, tokensUsed: 0 }, updatedAt: 0, seq: 1, ...partial,
+    openQuestions: [], budget: { turnsUsed: 12, spendUsd: 0, wallMsUsed: 0, tokensUsed: 0 }, ruledOut: [], updatedAt: 0, seq: 1, ...partial,
   };
 }
 

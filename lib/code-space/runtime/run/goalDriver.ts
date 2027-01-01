@@ -391,6 +391,7 @@ export async function driveToGoal(input: {
         : found.passed.length
           ? `At ${minutesNow} min, ${found.passed.join(', ')} ${found.passed.length === 1 ? 'passes' : 'pass'} so far. The agent keeps working.`
           : `At ${minutesNow} min, nothing could be run yet to check the goal. The agent keeps working.`;
+      // W2 hook: the check-in note carries CHECK_IN_MEMORY_LINE from memoryManager here, as a proposal, once per check-in.
       await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:watch`, title, phase: 'goal_check', status: found.failed.length ? 'warning' : 'running', createdAt: Date.now() } });
     },
   });
