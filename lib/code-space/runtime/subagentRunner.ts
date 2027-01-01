@@ -67,6 +67,7 @@ import { SameFileWatch, pathsWritten, sameFileNoteText } from './helperWatch';
 import { clip } from './tools/shared';
 import { runPromptHooks, runTeammateIdleHooks } from './userHooks';
 import { registerTodoBoard, unregisterTodoBoard } from './todoBoard';
+import { TEAM_MAIL_MAX_CHARS, TEAM_MAIL_PING_PONG_LIMIT, TEAM_MAIL_REPEAT_LIMIT, TeamMailbox, sendMail, takeMail, timesSent, undeliverMail } from './team/teamMail';
 import { claimFiles, claimedElsewhere, releaseFiles } from './fileClaims';
 
 /** The provider's fast model, or undefined when it has none (so the main model is kept). */
@@ -207,7 +208,7 @@ function specByName(name: string): ToolSpec | undefined {
 const MAIN_ONLY_TOOLS = new Set(['spawn_subagent', 'wait_subagents', 'message_subagent', 'stop_subagent', 'worktree_create', 'worktree_remove', 'worktree_enter', 'worktree_leave', 'session_move', 'session_rename']);
 
 /** A helper's own tools that are not in the role's list: it can tell the main agent something, and claim a task from the shared list. */
-const HELPER_TOOLS = ['tell_main', 'todo_claim', 'todo_update', 'loop_journal', 'wait_for'] as const;
+const HELPER_TOOLS = ['tell_main', 'team_message', 'todo_claim', 'todo_update', 'loop_journal', 'wait_for'] as const;
 
 /** A helper with no step for this long is shown as quiet, and the main agent is told once. Nothing is stopped by it. */
 export const QUIET_AFTER_MS = 5 * 60_000;
@@ -515,6 +516,12 @@ export class SubagentRunner implements HelperControls {
    * The parent's context is this run's. The first runner built for a run takes its helper hooks; a validation runner built later
    * on the same context does not take them from the main agent's.
    */
+  /** The team mailbox of this run's conversation. Kept on disk unless the process is a test with no state folder. */
+  private readonly mailbox: TeamMailbox;
+  /** Messages between helpers since a file change or command last happened, and whether the lead has been told. */
+  private mailSinceProgress = 0;
+  private mailNoted = false;
+
   constructor(
     private readonly parentCtx: CodeAgentContext,
     private readonly session: ProviderSession,
@@ -522,6 +529,7 @@ export class SubagentRunner implements HelperControls {
     private readonly options: { loadEvents?: (runId: string) => Promise<Array<{ type: string; payload: unknown; createdAt?: number }>>; resuming?: boolean; stallAfterMs?: number; outageWaitUnitMs?: number } = {},
   ) {
     this.resuming = options.resuming === true;
+    this.mailbox = new TeamMailbox(parentCtx.root, helperHome(parentCtx.runId, parentCtx.sessionId), !(process.env.VITEST && !process.env.CODOPTIC_STATE_DIR));
     this.stallAfterMs = options.stallAfterMs ?? STALL_AFTER_MS;
     this.outageWaitUnitMs = options.outageWaitUnitMs;
     parentCtx.helpers ??= this;
@@ -868,8 +876,15 @@ export class SubagentRunner implements HelperControls {
     record.failure = result.failure;
     if (record.inbox.length) {
       // It ended before it read these (audit 5): the lead is told, with a way to send them.
-      const text = record.inbox.splice(0).join(' / ').slice(0, 300);
+      const text = record.inbox.splice(0).join(' / ');
       const note: HelperNote = { kind: 'blocker', text: `A message to ${record.id} arrived after it had ended, so it was not read: "${text}". Continue it with spawn_subagent {continue: "${record.id}", task} to send it.`, at: Date.now() };
+      record.notes.push(note);
+      record.undelivered.push(note);
+    }
+    // Helper-to-helper mail it did not read: kept whole in the team mailbox, and the lead is told once in one line.
+    const lost = this.mailbox.change((data) => undeliverMail(data, record.id));
+    if (lost.length) {
+      const note: HelperNote = { kind: 'blocker', text: `${lost.length} message${lost.length === 1 ? '' : 's'} from other helpers to ${record.id} ${lost.length === 1 ? 'was' : 'were'} not read, because it had ended. ${lost.length === 1 ? 'It is' : 'They are'} kept in full and reach ${record.id} only if it is continued.`, at: Date.now() };
       record.notes.push(note);
       record.undelivered.push(note);
     }
@@ -961,8 +976,59 @@ export class SubagentRunner implements HelperControls {
   /** A message the main agent sent this helper, read at its next turn. */
   private takeInbox(id: string): string {
     const record = this.tracked.get(id);
-    if (!record || record.inbox.length === 0) return '';
-    return `A message from the main agent, sent while you worked. Take it into account:\n${record.inbox.splice(0).join('\n\n')}`;
+    if (!record) return '';
+    const fromLead = record.inbox.length ? `A message from the main agent, sent while you worked. Take it into account:\n${record.inbox.splice(0).join('\n\n')}` : '';
+    // Mail from another helper is read once, at the recipient's next step, and only while the recipient is running (a continued helper reads what it missed).
+    const fromHelpers = record.state === 'running' ? this.mailbox.change((data) => takeMail(data, id, Date.now(), (from) => this.tracked.get(from)?.role)) : '';
+    return [fromLead, fromHelpers].filter(Boolean).join('\n\n');
+  }
+
+  /**
+   * A helper sends another helper of this run a message. Kept in the team mailbox in full: read at the recipient's next step, or
+   * held as undelivered when the recipient has ended (the lead is told once). Nothing waits for an answer.
+   */
+  teamSend(from: string, input: { to: string; text: string }): HelperActionResult {
+    const to = input.to.trim();
+    const text = input.text.trim();
+    if (!text) return { ok: false, text: 'The message is empty, so nothing was sent.' };
+    if (text.length > TEAM_MAIL_MAX_CHARS) return { ok: false, text: `The message is ${text.length} characters; the limit is ${TEAM_MAIL_MAX_CHARS.toLocaleString('en-AU')}. Write the full text to a file in the project and send its path.` };
+    const target = this.tracked.get(to);
+    if (!target || to === from) {
+      const names = [...this.tracked.values()].filter((helper) => helper.id !== from).map((helper) => `${helper.id} (${helper.role})`);
+      return { ok: false, text: `No other helper named ${to || '(no name)'} in this run. The names are: ${names.length ? names.join(', ') : 'none yet'}.` };
+    }
+    const ended = target.state !== 'running';
+    const sent = this.mailbox.change((data) => {
+      if (timesSent(data, from, to, text) >= TEAM_MAIL_REPEAT_LIMIT) return 'repeat' as const;
+      sendMail(data, from, to, text, Date.now(), ended ? 'undelivered' : 'queued');
+      return 'sent' as const;
+    });
+    if (sent === 'repeat') return { ok: false, text: `You have already sent ${to} this same text twice, so it was not sent again. Check whether ${to} has read it, or send something new.` };
+    // Messages that only pass between helpers, with no file change or command in between: the lead is given one note.
+    this.mailSinceProgress += 1;
+    if (this.mailSinceProgress >= TEAM_MAIL_PING_PONG_LIMIT && !this.mailNoted) {
+      this.mailNoted = true;
+      const sender = this.tracked.get(from);
+      if (sender) {
+        const note: HelperNote = { kind: 'blocker', text: `Helpers have sent ${this.mailSinceProgress} messages between them with no file change or command in between. Check whether they are making progress.`, at: Date.now() };
+        sender.notes.push(note);
+        sender.undelivered.push(note);
+      }
+    }
+    if (ended) {
+      // The lead hears one line about it, at its next turn; the full text stays in the mailbox.
+      const note: HelperNote = { kind: 'blocker', text: `A message from ${from} to ${to} was not read, because ${to} had ended. It is kept in full and reaches ${to} only if it is continued.`, at: Date.now() };
+      target.notes.push(note);
+      target.undelivered.push(note);
+      return { ok: true, text: `${to} has ended, so the message is kept in full and is not read. It reaches ${to} only if ${to} is continued. The main agent is told once.` };
+    }
+    return { ok: true, text: `Sent to ${to}. It reads the message at its next step.` };
+  }
+
+  /** A helper's file change or command is progress: it resets the count of messages that only pass between helpers. */
+  private noteMailProgress(): void {
+    this.mailSinceProgress = 0;
+    this.mailNoted = false;
   }
 
   /** Background helpers that ended and whose report has not reached the main agent. */
@@ -1414,6 +1480,7 @@ export class SubagentRunner implements HelperControls {
           const input = (event as { input?: unknown }).input as { command?: unknown } | undefined;
           const callId = (event as { toolCallId?: string }).toolCallId ?? '';
           for (const file of pathsWritten(event.tool ?? '', (event as { input?: unknown }).input)) sameFile.noteEdit(file, Date.now());
+          if (event.tool === 'run_command' || pathsWritten(event.tool ?? '', (event as { input?: unknown }).input).length) this.noteMailProgress();
           if (event.tool === 'run_command' && typeof input?.command === 'string') commands.set(callId, input.command);
           noteSameFile();
         }
@@ -1450,6 +1517,7 @@ export class SubagentRunner implements HelperControls {
       // The helper's own id (its owner on the shared task list), what it tells the main agent, and the run's task list.
       helperId: helper.id,
       tellMain: (input) => this.tellMain(helper.id, input),
+      teamMessage: (input) => this.teamSend(helper.id, input),
       todoBoard: this.parentCtx.todoBoard,
       emitRuntime: (type, payload) => {
         checks.noteCommand(type, payload);

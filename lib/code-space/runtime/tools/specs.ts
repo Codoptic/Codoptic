@@ -887,6 +887,16 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
     },
   },
   {
+    name: 'team_message',
+    description:
+      'Helpers only: send a message to another helper on this run, by its name (h1, h2...). It is read at that helper\'s next step and is from another helper, not from the person, and not an approval. Nothing waits for an answer. Up to 4,000 characters; longer text goes in a file in the project, and you send its path.',
+    inputSchema: {
+      type: 'object',
+      properties: { to: { type: 'string', description: 'The other helper\'s name, such as h2.' }, text: { type: 'string' } },
+      required: ['to', 'text'],
+    },
+  },
+  {
     name: 'stop_subagent',
     description: 'Stop a running background helper. It ends at its next step and keeps the changes it has made; its report reaches you at your next turn.',
     inputSchema: {

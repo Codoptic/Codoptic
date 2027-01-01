@@ -99,7 +99,7 @@ import {
   waitSubagentsTool,
   writePlanArtifactTool,
 } from './tools/planTools';
-import { helperTodoUpdate, helperTodoWriteRefused, tellMainTool, todoClaimTool } from './tools/helperTools';
+import { helperTodoUpdate, helperTodoWriteRefused, teamMessageTool, tellMainTool, todoClaimTool } from './tools/helperTools';
 import { computer } from './tools/computerTool';
 import { simulatorScreenshot } from './tools/simulatorTool';
 import { userBrowser } from './tools/userBrowserTool';
@@ -660,6 +660,8 @@ export class ToolExecutor implements ToolHost {
           return todoClaimTool(call, ctx);
         case 'tell_main':
           return tellMainTool(call, ctx);
+        case 'team_message':
+          return teamMessageTool(call, ctx);
         case 'declare_work':
           return declareWork(this, call, ctx);
         case 'mark_requirement':

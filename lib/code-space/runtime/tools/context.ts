@@ -275,6 +275,8 @@ export interface CodeAgentContext {
   /** A background helper: its id (its owner on the task list), and what it tells the main agent. Absent for the main agent. */
   helperId?: string;
   tellMain?: (input: { kind: string; text: string; files?: string[] }) => { ok: boolean; text: string };
+  /** A helper sends another helper of the same run a message (team_message). Absent for the main agent. */
+  teamMessage?: (input: { to: string; text: string }) => { ok: boolean; text: string };
   /** The run's requirement ledger and bug-fix gate (Code mode only; helpers and other modes have none). */
   work?: import('../workTracker').WorkTracker;
   readHashes?: Map<string, string>;
