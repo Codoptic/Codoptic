@@ -18,6 +18,9 @@ interface Draft {
   maxHours: string;
 }
 
+/** The try's words when the measure was changed while it ran (V2 point 4). */
+const STALE_TRY = 'The measure was changed while it ran.';
+
 /** The try's words when no rule read a number from the output: the card then asks the model once more with that output (V2 point 2). */
 const NO_NUMBER_READ = /no number|not json/i;
 
@@ -106,7 +109,10 @@ export function ImproveCard({
   const [error, setError] = useState<string | null>(null);
   // A field the person has typed into is never overwritten by an answer that arrives later.
   const typed = useRef(new Set<keyof Draft>());
+  // Counts the edits: a try that answers after an edit is about the old measure, so its number is not shown (V2 point 4).
+  const edits = useRef(0);
   const update = <K extends keyof Draft>(key: K, value: Draft[K]) => {
+    edits.current += 1;
     typed.current.add(key);
     setDraft((current) => ({ ...current, [key]: value }));
     setTried(null);
@@ -155,7 +161,13 @@ export function ImproveCard({
     setChosen(null);
     const command = draft.command.trim();
     const rule = built.ok ? built.settings.rule : NO_RULE_YET;
+    const editsAtStart = edits.current;
     const ran = await tryImproveMeasure({ projectRoot, command, rule });
+    if (editsAtStart !== edits.current) {
+      // The measure was changed while it ran: this answer is for the old one, so it is not shown and does not start a goal.
+      setTrying(false);
+      return { ...ran, ok: false, value: undefined, error: STALE_TRY };
+    }
     // Numbers on offer: the rule reads none of them yet, which is not an error.
     const result: TryResult = noRuleYet ? { ...ran, ok: false, value: undefined, error: 'Press the number to measure below. It sets the rule.' }
       : !ran.ok && ran.choices.length > 0 ? { ...ran, error: 'The rule reads no number in this output yet.' } : ran;
@@ -189,6 +201,7 @@ export function ImproveCard({
     if (!tried?.ok) {
       const result = await tryMeasure();
       // Said beside Start: the measure's own words are further up, and a click that only measured looked like one that did nothing.
+      if (!result.ok && result.error === STALE_TRY) return setError('Not started: the measure was changed while it ran. Press Start again.');
       if (!result.ok) return setError(result.choices.length > 0 ? 'Not started: the rule read no number this time. Press the number above, then Start.' : 'Not started: the measure gave no number. The reason is above.');
     }
     setStarting(true);

@@ -38,6 +38,14 @@ describe('improve view', () => {
     expect(view.rounds[0]?.runs).toBe(6);
   });
 
+  it('never shows the model\'s first sentence as the idea: the change is shown, or "No idea named" (V2 point 4)', () => {
+    const narrated: RoundRecord = { n: 4, idea: "I'll make the pair count use a Map instead of nested loops.", status: 'refused', reason: 'Not measured.', files: ['pairs.js'], at: 7 };
+    const unnamed: RoundRecord = { n: 5, idea: 'Let me look at the project first.', status: 'refused', reason: 'Not measured.', files: [], at: 8 };
+    const named: RoundRecord = { n: 6, idea: 'Use a Uint32Array for the counts.', status: 'refused', reason: 'Not measured.', files: ['pairs.js'], at: 9 };
+    const view = improveViewOf(base({ rounds: [narrated, unnamed, named] }), goal);
+    expect(view.rounds.map((round) => round.idea)).toEqual(['Changed pairs.js', 'No idea named', 'Use a Uint32Array for the counts.']);
+  });
+
   it('gives a gain in the right direction for higher-is-better', () => {
     const state = base({ settings: { ...settings, direction: 'higher' }, start: { commit: 'a', runs: [100], median: 100 }, best: { commit: 'b', branch: 'x', runs: [110], median: 110 } });
     expect(improveViewOf(state, goal).gainPct).toBe(10);

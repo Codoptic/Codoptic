@@ -193,3 +193,18 @@ describe('ImproveCard asks again with the output when no rule reads a number (V2
   });
 });
 
+describe('ImproveCard never shows a number from a measure that was changed (V2 point 4)', () => {
+  it('drops a try that answers after the person changed the command', async () => {
+    let answer: (value: TryResult) => void = () => undefined;
+    tryMock.mockReturnValueOnce(new Promise<TryResult>((resolve) => { answer = resolve; }));
+    render(<ImproveCard card={answered('npm run bench', 'time: ([0-9.]+)')} projectRoot="/p" projectName="p" sessionId="s" provider={provider} onStarted={vi.fn()} />);
+    await act(async () => button('Try the measure').click());
+    type(field('Command that prints the number'), 'npm run bench:fast');
+    await act(async () => answer(result({ ok: true, value: 709, sample: 'time: 709 s' })));
+    await flush();
+    expect(container?.textContent).not.toContain('One run reads 709');
+    expect(container?.textContent).not.toContain('709');
+    expect(startMock).not.toHaveBeenCalled();
+  });
+});
+

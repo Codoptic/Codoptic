@@ -81,6 +81,16 @@ export interface ImproveView {
  */
 const ERROR_WORDS = /\(no API key found\)/;
 
+/** The model's own opening sentence ("I'll make...", "Let me look..."): it says what it will do, not what it tried. */
+const NARRATION_WORDS = /^(I['’]ll|I will|I['’]m|I am|I['’]ve|I have|I need|I should|I['’]d|Let me|Let['’]s|Now I|First,? I|Okay|OK)\b/i;
+
+/** The idea a round shows: the model's idea, or the change when the idea is only the model's opening words (V2 point 4). */
+function ideaWords(idea: string, files: string[]): string {
+  if (ERROR_WORDS.test(idea)) return 'No idea named';
+  if (!NARRATION_WORDS.test(idea.trim())) return idea;
+  return files.length > 0 ? `Changed ${files.slice(0, 3).join(', ')}${files.length > 3 ? ' and more' : ''}` : 'No idea named';
+}
+
 const LABELS: Record<ImproveViewState, string> = {
   first_measure: 'Measuring the number at the start',
   asking: 'Waiting for you',
@@ -202,7 +212,7 @@ export function improveViewOf(state: LoopState | null, goal: { status: string; m
     rounds: rounds.slice(-12).map((round) => ({
       n: round.n,
       // The Idea column is what was tried. A failure's words go under Result instead.
-      idea: ERROR_WORDS.test(round.idea) ? 'No idea named' : round.idea,
+      idea: ideaWords(round.idea, round.files ?? []),
       ...(round.trialMedian !== undefined ? { number: round.trialMedian } : {}),
       ...(round.trialRuns?.length ? { runs: round.trialRuns.length } : {}),
       ...(round.bestMedian !== undefined && round.trialMedian !== undefined && pct(round.bestMedian, round.trialMedian, direction) !== undefined ? { gainPct: pct(round.bestMedian, round.trialMedian, direction) } : {}),

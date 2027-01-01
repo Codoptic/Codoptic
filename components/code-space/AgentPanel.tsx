@@ -1669,11 +1669,6 @@ export function AgentPanel({
           />
         </div>
       ) : null}
-      {session?.id ? (
-        <div className="mx-auto w-full max-w-[780px] px-3 pt-2 sm:px-6">
-          <ImproveGoal key={`${session.id}:${improveTick}`} sessionId={session.id} />
-        </div>
-      ) : null}
       <RequirementChecklist contract={session?.coverageLedger} />
 
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -1739,6 +1734,8 @@ export function AgentPanel({
                   {renderTimelineItem(item)}
                 </div>
               ))}
+              {/* The goal sits after the messages it came from, not above them (V2 point 4). */}
+              {session?.id ? <ImproveGoal key={`${session.id}:${improveTick}`} sessionId={session.id} /> : null}
               {projectRootPath && session?.runCursor && <SaveRunAsWorkflow projectRoot={projectRootPath} runId={session.runCursor.runId} feed={session.runFeed} busy={isRunning} />}
               {projectRootPath && <FolderMergeBanner projectRoot={projectRootPath} running={isRunning} onSettled={projectBar?.onBranchSwitched} />}
               {projectRootPath && <MergeQueuePanel projectRoot={projectRootPath} />}
