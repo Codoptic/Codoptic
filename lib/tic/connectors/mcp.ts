@@ -384,7 +384,7 @@ async function runServerTool(spec: McpServerSpec, toolName: string, root: string
       if (!current || !acceptedBy(current, pins)) return null;
       const call = await within(session.callTool(toolName, input, { signal: context.signal, onQuestion: questionHandler(spec, deps, context.ticId, context.via, notes, ended.signal) }), callMs);
       // The view's page and the whole answer are kept with the run, so the card still opens after a reload (lib/mcpApps/server.ts).
-      const card = call.card && session.readCardResource ? await keepCardRun(session as Pick<McpSession, 'readCardResource'>, cardKeyOf(spec, root), call.card, call.result) : undefined;
+      const card = call.card && session.readCardResource ? await keepCardRun(session as McpSession, cardKeyOf(spec, root), call.card, call.result) : undefined;
       return { call, card };
     }));
     if (!answer) return failed(`${label} has changed since you approved it, so it did not run. Approve the change in Codoptic first.`);
