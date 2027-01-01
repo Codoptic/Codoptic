@@ -6,6 +6,8 @@ import { useCallback, useEffect, useId, useState } from 'react';
 interface LinkRow {
   id: string;
   title: string;
+  /** True when the key is kept here, so Copy link works. */
+  canCopy: boolean;
   createdAt: number;
   expiresAt: number | null;
   revision: number;
@@ -53,6 +55,15 @@ export function SharePanel({ designId, boardId, onClose }: { designId: string; b
   const [chosen, setChosen] = useState<string[]>([]);
   const [expiry, setExpiry] = useState<Expiry>('30d');
   const [made, setMade] = useState<{ url: string | null; title: string } | null>(null);
+  /** Copies an open link again: the key is asked for with the approval cookie, and only the owner's click gets it. */
+  const copyOpen = async (linkId: string) => {
+    const result = await call<{ path: string }>(designId, { action: 'reveal', linkId });
+    if (!result.ok) return setError(result.error);
+    const url = fullLink(state?.remote.address ?? null, result.data.path);
+    if (!url) return setError('Turn on remote access to copy this link.');
+    await navigator.clipboard?.writeText(url);
+    setError('');
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [stopping, setStopping] = useState<string | null>(null);
@@ -178,6 +189,11 @@ export function SharePanel({ designId, boardId, onClose }: { designId: string; b
                   <p className="text-ink-400">{link.views === 0 ? 'Not viewed yet' : `Viewed ${link.views} ${link.views === 1 ? 'time' : 'times'}, last ${date(link.lastViewAt ?? link.createdAt)}`}</p>
                   {link.endedAt === null && (
                     <div className="flex flex-wrap gap-2 pt-1">
+                      {link.canCopy && (
+                        <button type="button" onClick={() => void copyOpen(link.id)} disabled={busy} className="min-h-11 rounded-lg px-3 text-ink-100 hover:bg-ink-800" title="Copy this link again. The key is kept by Codoptic on this Mac.">
+                          Copy link
+                        </button>
+                      )}
                       {older && (
                         <button type="button" onClick={() => update(link.id)} disabled={busy} className="min-h-11 rounded-lg px-3 text-ink-100 hover:bg-ink-800" title="Copy the design as it is now. The link stays the same.">
                           Update link
