@@ -172,6 +172,22 @@ export function checksIn(run: { line: string; exitCode: number | null; output?: 
   return checks;
 }
 
+/** `npm test` and `npm run test` are one check. */
+const sameCheck = (command: string): string => command.replace(/\b(npm|pnpm|yarn) (?:run )?(?:test|t)(?= |$)/, '$1 test');
+
+/**
+ * Which lines that failed before are settled by the checks that passed now: those whose every check has passed. `rm -f out.json && npm run
+ * test` passed twice, and the work was still sent back for the `npm run test` that had failed before the fix (2 January 2027).
+ */
+export function clearedByPasses(failed: readonly string[], now: ReturnType<typeof checksIn>, root?: string | null): string[] {
+  const passed = new Set(now.filter((check) => check.exitCode === 0).map((check) => sameCheck(check.command)));
+  if (!passed.size) return [];
+  return failed.filter((line) => {
+    const held = checksIn({ line, exitCode: 1 }, root);
+    return held.length > 0 && held.every((check) => passed.has(sameCheck(check.command)));
+  });
+}
+
 /** The commands proven to have exited 0 after `cutoff`, newest first, for a refusal to name what could be cited instead. */
 export function provenCommands(ran: readonly RanLine[], cutoff: number, root?: string | null, max = 5): string[] {
   const labels = [...ran].reverse().filter((run) => run.seq > cutoff && !run.noTests).flatMap((run) => commandSteps(run.line, root, run.printed, run.stages, run.pipes).filter((step) => step.exit !== 'hidden' && (step.code ?? run.exitCode) === 0).map((step) => step.label));

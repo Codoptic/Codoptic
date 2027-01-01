@@ -9,7 +9,7 @@ import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 import { ToolExecutor, type CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
-import { missingFolder } from '../tools/terminalTools';
+import { absentDeletions, missingFolder } from '../tools/terminalTools';
 
 // Decided with the user, 26 December 2026: only a big deletion asks. A small one inside the project (smallDeletion.ts) goes ahead with a
 // copy kept, whoever made the files. One that is large, outside the project, or cannot be told beforehand still asks.
@@ -67,11 +67,23 @@ describe('deleting files', () => {
     expect(await exists('src/keep.mjs')).toBe(true);
   });
 
+  it('does not ask about a file that is not there, or that the line itself makes', async () => {
+    const ctx = context();
+    expect(await runs('rm -f out.json && echo made > out.json && rm -f out.json', ctx)).toBe(true);
+    expect(await exists('out.json')).toBe(false);
+    // Something the person had may be put there first, and then it would be lost.
+    expect(absentDeletions('git checkout other -- out.json; rm -f out.json', root, root).size).toBe(0);
+    expect(absentDeletions('mv src/keep.mjs out.json && rm -f out.json', root, root).size).toBe(0);
+    expect([...absentDeletions('rm -f out.json ../o.json out*.json dbg.mjs', root, root)]).toEqual(['out.json']);
+    expect(absentDeletions('rm -f .git/x', root, root).size).toBe(0);
+  });
+
   it('asks when the way there leaves the project through a link', async () => {
     const outside = await mkdtemp(path.join(process.cwd(), '.tmp-own-outside-'));
     await writeFile(path.join(outside, 'x.mjs'), 'x');
     await symlink(outside, path.join(root, 'link'));
     expect(await runs('rm -f link/x.mjs')).toBe(false);
+    expect(await runs('rm -f link/none.mjs')).toBe(false);
     await rm(outside, { recursive: true });
   });
 

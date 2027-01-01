@@ -26,7 +26,7 @@ import { salvageCutOffWrite, salvageNote } from './cutOffWrite';
 import { CompletionEvidence, isTestPath, isValidationCommand, namedFilesOf, unnamedNewFiles } from './completionEvidence';
 import { noChecksAsked, noteCommandRun } from './independentTests/skipRule';
 import { failedNamesLine, failedTestList, isRecognisedCheckCommand, ranNoTests, testsFailedInOutput } from './checkCommands';
-import { checksIn } from './commandProof';
+import { checksIn, clearedByPasses } from './commandProof';
 import { failuresOwnedElsewhere } from './sharedFolderFailures';
 import { modelCopy } from './rtk';
 import { REPEAT_HARD_THRESHOLD, RepeatGuard, hungBlockedMessage, hungRepeatWarning, nearRepeatWarning, repeatBlockedMessage, repeatWarning } from './repeatGuard';
@@ -2665,7 +2665,7 @@ export class CodeAgentLoop {
     if (salvage) result = { ...result, content: `${result.content}${salvageNote(salvage, !result.isError)}` };
     if (!repeatBlocked) this.refused.note(call, result);
     // A failure excused as another helper's is not a failure this run must clear before it completes.
-    const heldFailure = elsewhere ? false : updateRecoverableToolFailures(ctx, call.name, result);
+    const heldFailure = elsewhere ? false : updateRecoverableToolFailures(ctx, call.name, result, checks);
     if (result.isError && result.recoverable && (heldFailure || !(result.command || call.name === 'run_validation_matrix'))) {
       // Only a check is a validation: a failed `ls` or `git` command was announced as "Validation failed".
       const validationLike = call.name === 'run_validation_matrix' || Boolean(result.command && isRecognisedCheckCommand(result.command));
@@ -2943,7 +2943,7 @@ function runCouldBreakChecks(ctx: CodeAgentContext): boolean {
 }
 
 /** Records a failed check the run must clear; returns whether it was recorded. */
-function updateRecoverableToolFailures(ctx: CodeAgentContext, tool: string, result: ToolExecutionResult): boolean {
+function updateRecoverableToolFailures(ctx: CodeAgentContext, tool: string, result: ToolExecutionResult, checks: ReturnType<typeof checksIn> = []): boolean {
   if (tool === 'edit_file') return false;
   const failures = recoverableFailureMap(ctx);
   if (result.isError && result.recoverable) {
@@ -2966,6 +2966,7 @@ function updateRecoverableToolFailures(ctx: CodeAgentContext, tool: string, resu
 
   if (!result.isError && result.command) {
     failures.delete(result.command);
+    for (const command of clearedByPasses([...failures.keys()], checks, ctx.root)) failures.delete(command);
   }
   if (!result.isError && tool === 'edit_file') {
     failures.delete('edit_file');

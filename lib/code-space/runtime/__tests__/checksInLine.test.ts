@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { isRecognisedCheckCommand } from '../checkCommands';
-import { checksIn } from '../commandProof';
+import { checksIn, clearedByPasses } from '../commandProof';
 import { checkStatusOf } from '../helperChecks';
 import { commandsSince, forgetRunCommands, noteRunLine } from '../loopJournal/evidence';
 import { passVerdict } from '../loopJournal/journal';
@@ -53,5 +53,17 @@ describe('a check anywhere in a command line', () => {
     expect(checkStatusOf('npm test; echo "EXIT: $?"', `${FAIL}EXIT: 1\n`, false)).toBe('failed');
     // Nothing says how it ended, so it is no check at all rather than one that passed.
     expect(checkStatusOf('rm -f x; npm test || true', 'no summary', false)).toBeUndefined();
+  });
+
+  it('settles a line that failed before only when every check in it has passed since', () => {
+    const now = (line: string, output = PASS, exitCode = 0) => checksIn({ line, exitCode, output });
+    expect(clearedByPasses(['npm run test'], now('rm -f out.json && npm run test'))).toEqual(['npm run test']);
+    expect(clearedByPasses(['npm test', 'npm run lint && npm test', 'npm run build'], now('rm -f x && npm run test'))).toEqual(['npm test']);
+    expect(clearedByPasses(['npm run lint && npm test'], now('npm run lint && npm test && rm -f x'))).toEqual(['npm run lint && npm test']);
+    // Another folder, another test file, a run that failed, and one that hid how it ended settle nothing.
+    expect(clearedByPasses(['npm test'], now('cd app && npm test'))).toEqual([]);
+    expect(clearedByPasses(['npm test'], now('npm test -- a.test.js'))).toEqual([]);
+    expect(clearedByPasses(['npm test'], now('rm -f x && npm test', FAIL, 1))).toEqual([]);
+    expect(clearedByPasses(['npm test'], now('npm test || true', ''))).toEqual([]);
   });
 });

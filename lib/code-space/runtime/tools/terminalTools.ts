@@ -6,7 +6,7 @@ import { formatSandboxDenied, readOnlyShellAvailable, sandboxDeniedOutput, sandb
 import { holdingWrites } from '../evalHold';
 import { LiveOutput } from '../liveOutput';
 import { type ToolCall } from '@/lib/agent/providers';
-import { existsSync, promises as fs } from 'node:fs';
+import { existsSync, lstatSync, promises as fs, realpathSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { redactTerminalOutput, type TerminalCommand } from '../terminalPolicy';
 import { clampCommandTimeout, stripAnsi, type TerminalRunResult } from '../terminalRunner';
@@ -148,6 +148,42 @@ export async function runCreatedPaths(ctx: Pick<CodeAgentContext, 'root' | 'ledg
     if (entries?.length && entries.every((name) => result.has(`${dir}/${name}`))) result.add(dir);
   }
   return result;
+}
+
+/** Programs that can put a file the person already had at a path that was empty: deleting that path afterwards would lose it. */
+const MOVERS = /\b(?:mv|git|ln|rsync|rename|ditto|install|unlink|trash)\b/;
+
+/**
+ * The places an `rm` in this line names where nothing is now. Deleting nothing needs no one's approval, and whatever is there later in
+ * the line is what the line itself made: `rm -f out.json && npm test && rm -f out.json` asked the person about a file that was already
+ * gone, after two runs of the same line had gone through (a small to-do task, 2 January 2027).
+ */
+export function absentDeletions(line: string, root: string, cwd: string): Set<string> {
+  const absent = new Set<string>();
+  if (MOVERS.test(line)) return absent;
+  const real = (folder: string): string | null => {
+    for (let at = folder; ; at = path.dirname(at)) {
+      try {
+        return path.join(realpathSync(at), path.relative(at, folder));
+      } catch {
+        if (at === path.dirname(at)) return null;
+      }
+    }
+  };
+  const realRoot = real(root);
+  for (const { argv } of analyzeShellCommand(line).commands) {
+    if (path.basename(argv[0] ?? '') !== 'rm') continue;
+    for (const word of argv.slice(1)) {
+      if (word.startsWith('-') || /[$`~*?[\]{}!\\]/.test(word)) continue;
+      const place = path.resolve(cwd, word);
+      const inside = path.relative(root, place).split(path.sep).join('/');
+      if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) continue;
+      // A link on the way could lead out of the project.
+      if (real(path.dirname(place)) !== path.join(realRoot ?? root, path.dirname(inside))) continue;
+      if (lstatSync(place, { throwIfNoEntry: false }) === undefined) absent.add(inside);
+    }
+  }
+  return absent;
 }
 
 /** The files among these that git tracks. All of them when git cannot say, so nothing is taken for untracked by mistake. */
@@ -401,10 +437,12 @@ async function runCommandNow(
   // Only when it would ask, and only for the main agent: is everything it deletes its own? A line that also moves something could put
   // another file under one of its names first, so that one asks.
   if (shellDecision.verdict === 'ask' && !ctx.isSubagent && ctx.autonomy !== 'full_access_local' && /\brm\b/.test(line) && !/\b(?:mv|cp|ln)\b/.test(line)) {
-    const own = await runCreatedPaths(ctx);
+    const made = await runCreatedPaths(ctx);
+    const own = new Set([...made, ...absentDeletions(line, ctx.root, cwd)]);
     const again = own.size ? judge({ deletableUnder: ['.'], createdPaths: own }) : shellDecision;
     // Without a copy to go back to, the person is asked as before.
-    if (again.verdict !== 'ask' && (await keepCopies(ctx, Array.from(own).filter((file) => ctx.ledger.has(file))))) shellDecision = again;
+    const kept = Array.from(made).filter((file) => ctx.ledger.has(file));
+    if (again.verdict !== 'ask' && (!kept.length || (await keepCopies(ctx, kept)))) shellDecision = again;
     else {
       const small = await smallDeletion(line, ctx.root, cwd);
       const allowed = small && judge({ deletableUnder: ['.'], createdPaths: small.paths });
