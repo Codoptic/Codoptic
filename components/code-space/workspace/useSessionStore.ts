@@ -110,6 +110,11 @@ export function useSessionStore() {
           output: toolCall.output ?? existing?.output,
           error: toolCall.error ?? existing?.error,
           durationMs: toolCall.durationMs ?? existing?.durationMs,
+          // What a tool returned for the person to see or undo: kept across later updates, or the card never shows.
+          media: toolCall.media ?? existing?.media,
+          undo: toolCall.undo ?? existing?.undo,
+          saved: toolCall.saved ?? existing?.saved,
+          jobId: toolCall.jobId ?? existing?.jobId,
           createdAt: toolCall.createdAt ?? existing?.createdAt ?? Date.now(),
           updatedAt: toolCall.updatedAt ?? Date.now(),
         };
