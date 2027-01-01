@@ -101,22 +101,18 @@ export function useSessionStore() {
       patchSession(sessionId, (session) => {
         const existingIndex = session.toolCalls.findIndex((entry) => entry.id === toolCall.id);
         const existing = existingIndex >= 0 ? session.toolCalls[existingIndex] : null;
+        // An update names only what changed, so everything it does not name stays: the picture, card, undo and job a tool gave too.
+        // Listed one by one, a field added later was lost at the next update and its card never showed (1 Jan 2027).
+        const named = Object.fromEntries(Object.entries(toolCall).filter(([, value]) => value !== undefined && value !== null));
         const merged: ToolCall = {
+          status: 'running',
+          summary: '',
+          createdAt: Date.now(),
+          ...existing,
+          updatedAt: Date.now(),
+          ...named,
           id: toolCall.id,
           name: toolCall.name,
-          status: toolCall.status ?? existing?.status ?? 'running',
-          summary: toolCall.summary ?? existing?.summary ?? '',
-          input: toolCall.input ?? existing?.input,
-          output: toolCall.output ?? existing?.output,
-          error: toolCall.error ?? existing?.error,
-          durationMs: toolCall.durationMs ?? existing?.durationMs,
-          // What a tool returned for the person to see or undo: kept across later updates, or the card never shows.
-          media: toolCall.media ?? existing?.media,
-          undo: toolCall.undo ?? existing?.undo,
-          saved: toolCall.saved ?? existing?.saved,
-          jobId: toolCall.jobId ?? existing?.jobId,
-          createdAt: toolCall.createdAt ?? existing?.createdAt ?? Date.now(),
-          updatedAt: toolCall.updatedAt ?? Date.now(),
         };
         const nextToolCalls = [...session.toolCalls];
         if (existingIndex >= 0) nextToolCalls[existingIndex] = merged;
