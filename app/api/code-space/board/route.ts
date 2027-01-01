@@ -1,12 +1,11 @@
 import { listComparisons, resumeComparisons } from '@/lib/code-space/runtime/compareRuns';
 import { conversationNames, givenNames } from '@/lib/code-space/runtime/conversationList';
 import { listReviewViews } from '@/lib/code-space/runtime/reviewFix';
-import { listParkedToolCalls } from '@/lib/code-space/runtime/pendingToolApproval';
+import { approvalViewsOf } from '@/lib/code-space/runtime/runApprovalViews';
 import { activeRunCount, maxActiveRuns } from '@/lib/code-space/runtime/runCapacity';
 import { listActiveRuns } from '@/lib/code-space/runtime/runClients';
 import { listRunRecords, listSessionRunRecords, wentOn } from '@/lib/code-space/runtime/runIndex';
 import { listWakes, wakeView } from '@/lib/code-space/runtime/wakes/store';
-import { requestText } from '@/lib/code-space/requestText';
 
 export const runtime = 'nodejs';
 
@@ -29,9 +28,7 @@ export async function GET(req?: Request) {
       live: live.has(run.runId),
       wentOn: carriedOn.has(run.runId),
       wake: run.state === 'asleep' && !carriedOn.has(run.runId) ? waits.get(run.sessionId) : undefined,
-      approvals: live.has(run.runId)
-        ? listParkedToolCalls(run.runId).map((call) => ({ id: call.toolCallId, tool: call.name, input: requestText(call.input).slice(0, 4_000), forRun: call.grant ? 'site' : call.everyTime ? 'no' : 'action', atMac: Boolean(call.setup) }))
-        : [],
+      approvals: live.has(run.runId) ? approvalViewsOf(run.runId) : [],
     })),
     comparisons: comparisons.map(({ pid: _pid, ...item }) => item),
     reviews: reviews.map(({ pid: _pid, ...item }) => item),
