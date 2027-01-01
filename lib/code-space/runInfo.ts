@@ -45,6 +45,8 @@ export interface RunGoal {
   maxMs: number;
   usedMs: number;
   checkCount: number;
+  /** Time spent waiting on the model provider, not counted in usedMs. */
+  outageMs?: number;
   lastCheck?: { at: number; met: boolean; reason: string };
   runId?: string;
   /** The mission document's facts, when the goal has one (goalStore goalView). */

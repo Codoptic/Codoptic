@@ -66,6 +66,7 @@ import { findOpenProof, proofRequest, reasonsGiven, type ProofItem } from './pro
 import { clip } from './tools/shared';
 import { finishRequested } from './finishRequest';
 import { drainSteerQueue, formatSteerInjection, hasPendingSteer, onSteerArrival } from './steerQueue';
+import { takeAgentNotes } from './run/runNotes';
 import { noteShownText } from './streamedText';
 import { MAX_STOP_BLOCKS, matcherCovers, runConfigChangeHooks, runFileChangedHooks, runPostCompactHooks, runPostToolBatchHooks, runPostToolUseHooks, runPreToolUseHooks, runPromptHooks, runStopHooks, runTaskCompletedHooks } from './userHooks';
 import { journalDigest, loopHoldNote } from './loopJournal/journal';
@@ -292,6 +293,9 @@ function saysDone(input: Record<string, unknown> | undefined): boolean {
   return input?.success === true || (input?.success === undefined && input?.completedOriginalRequest === true);
 }
 
+/** How often a run's turns and time are written to its mission record while it works (W1). */
+const MISSION_SYNC_EVERY_MS = 30_000;
+
 export class CodeAgentLoop {
   readonly messages: ChatMessage[] = [];
   /** The project memory text this run works from; re-placed after every compaction. */
@@ -320,6 +324,8 @@ export class CodeAgentLoop {
   /** The project's AGENTS.md/CLAUDE.md text is put in the thread once; it used to appear only after the first compaction. */
   private constitutionSeeded = false;
   private turnsSynced = 0;
+  /** When the mission record last took this run's turns and time (W1: saved during the run, not only at its end). */
+  private lastMissionSyncAt = 0;
   /** Spend and wall clock already written to the mission record, and what the mission had used before this message. */
   private spendSynced = 0;
   private wallSyncedAt = Date.now();
@@ -995,6 +1001,8 @@ export class CodeAgentLoop {
       // Helper reports (main agent) or messages from the main agent (a helper), each handed over once.
       const notes = ctx.takeHelperNotes?.();
       if (notes) this.messages.push({ role: 'user', harness: 'note', content: notes });
+      // Codoptic's notes on the goal (checks beside the work, the time left, stuck): information, never the person's words (W1 review 3).
+      if (!ctx.isSubagent) for (const note of takeAgentNotes(ctx.runId)) this.messages.push({ role: 'user', harness: 'note', content: note });
       const ended = (ctx.finishedJobs ?? []).splice(0);
       if (ended.length) {
         this.messages.push({
@@ -1266,6 +1274,11 @@ export class CodeAgentLoop {
       this.lastReplyAt = Date.now();
       // A turn is a reply that arrived. A provider failure that is asked again is not work, so it does not push a short run into a mission.
       opts.budget.recordTurn();
+      // The mission record takes the turns as they happen, at most every 30 seconds: a server stopped mid-run must not read "turns 0" after a restart.
+      if (opts.mission && Date.now() - this.lastMissionSyncAt >= MISSION_SYNC_EVERY_MS) {
+        this.lastMissionSyncAt = Date.now();
+        await this.syncMission(opts, opts.mission).catch(() => undefined);
+      }
       await this.openHelperJournal(ctx, opts.budget.turnsUsed);
       // Overflows are counted within one request: a reply that got through means the thread fits again (audit H5).
       this.contextPruneCount = 0;

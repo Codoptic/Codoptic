@@ -9,6 +9,9 @@ import { agentMessageText } from '@/lib/code-space/agent/displaySanitizer';
 import { splitAttached } from './attachmentLimits';
 import type { FeedItem, FeedStep, GoalProgress, PlanStep } from './types';
 
+/** A goal as a phone shows it: its progress, and the time it waited on the model (not counted). */
+type GoalShown = GoalProgress & { outageMs?: number };
+
 /**
  * A run as a phone reads it. A run's stored events can be megabytes; a phone wants what was said, what was done and what
  * came of it. Each event changes at most a few items, and only those are sent, so a live run costs little data.
@@ -42,7 +45,7 @@ export class RunFeed {
   readonly plan: PlanStep[] = [];
   private changed = new Set<FeedItem>();
   private planChanged = false;
-  private goal: GoalProgress | undefined;
+  private goal: GoalShown | undefined;
   private goalChanged = false;
   private made = 0;
   /** The final answer, which arrives in pieces. */
@@ -92,7 +95,7 @@ export class RunFeed {
   }
 
   /** What has changed since this was last asked. */
-  take(): { items: FeedItem[]; plan?: PlanStep[]; goal?: GoalProgress } {
+  take(): { items: FeedItem[]; plan?: PlanStep[]; goal?: GoalShown } {
     const items = this.items.filter((item) => this.changed.has(item));
     const plan = this.planChanged ? [...this.plan] : undefined;
     this.changed = new Set();
@@ -149,7 +152,7 @@ export class RunFeed {
     const check = payload.lastCheck as { met?: boolean; reason?: string } | undefined;
     const checks = typeof payload.checkCount === 'number' ? payload.checkCount : 0;
     const looked = checks > (this.goal?.checks ?? 0);
-    this.goal = { condition: words(payload.condition), status: words(payload.status), note: words(payload.note) || undefined, maxMs: payload.maxMs, usedMs: typeof payload.usedMs === 'number' ? payload.usedMs : 0, checks, lastReason: words(check?.reason) || undefined, ...(payload.mission && typeof payload.mission === 'object' ? { mission: payload.mission as MissionView } : {}), at };
+    this.goal = { condition: words(payload.condition), status: words(payload.status), note: words(payload.note) || undefined, maxMs: payload.maxMs, usedMs: typeof payload.usedMs === 'number' ? payload.usedMs : 0, outageMs: typeof payload.outageMs === 'number' ? payload.outageMs : 0, checks, lastReason: words(check?.reason) || undefined, ...(payload.mission && typeof payload.mission === 'object' ? { mission: payload.mission as MissionView } : {}), at };
     this.goalChanged = true;
     if (payload.status === 'met') this.push({ kind: 'note', tone: 'good', text: 'The goal is met.', at });
     else if (looked && check?.reason) this.push({ kind: 'note', tone: 'wait', text: 'Checked: the goal is not met yet, so it goes on.', detail: clip(check.reason), at });

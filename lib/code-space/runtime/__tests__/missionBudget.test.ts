@@ -234,3 +234,37 @@ describe('the spend cap fails closed (QA H2)', () => {
     expect(mockedTurn).not.toHaveBeenCalled();
   });
 });
+
+describe('the mission record is written while the run works (W1 point 3)', () => {
+  it('takes the turns during the run, so a stop mid-run does not leave "turns 0" behind', async () => {
+    let calls = 0;
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    mockedTurn.mockImplementation(async () => {
+      calls += 1;
+      if (calls <= 8) return turn({ text: 'reading', toolCalls: [{ id: `t${calls}`, name: 'list_files', input: { path: '.' } }] });
+      // The run is still going here: the record is read before it ends.
+      await hold;
+      return DONE;
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('system', 'Task: build the thing');
+    const budget = new ToolBudget(40, 60);
+    const running = loop.run(makeContext('sess-live'), {
+      session: { id: 'openai', model: 'test', apiKey: '' },
+      budget,
+      task: 'build the thing',
+      spend: meter(),
+      mission: { projectRoot: tmpDir, missionId: 'sess-live', limits: {} },
+    });
+    await vi.waitFor(async () => {
+      const mid = await loadMission(tmpDir, 'sess-live');
+      expect(mid?.budget.turnsUsed ?? 0).toBeGreaterThan(0);
+    }, { timeout: 10_000 });
+    release();
+    const result = await running;
+    expect(result.completed).toBe(true);
+    // Every turn the run counted is in the record once it has ended.
+    expect((await loadMission(tmpDir, 'sess-live'))!.budget.turnsUsed).toBe(budget.turnsUsed);
+  });
+});

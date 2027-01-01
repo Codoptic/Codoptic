@@ -98,7 +98,7 @@ describe('the generated summary', () => {
   });
 
   it('renders the budget with limits when given', () => {
-    const text = renderMissionSummary({ version: 1, id: 'm', goal: 'g', acceptance: [], decisions: [], directions: [], rejections: [], blockers: [], openQuestions: [], budget: { turnsUsed: 3, spendUsd: 1.5, wallMsUsed: 120_000 }, updatedAt: 0, seq: 1 });
+    const text = renderMissionSummary({ version: 1, id: 'm', goal: 'g', acceptance: [], decisions: [], directions: [], rejections: [], blockers: [], openQuestions: [], budget: { turnsUsed: 3, spendUsd: 1.5, wallMsUsed: 120_000 }, ruledOut: [], updatedAt: 0, seq: 1 });
     expect(text).toMatch(/turns 3/);
     expect(text).toMatch(/\$1\.50/);
     expect(text).toMatch(/2 min/);
