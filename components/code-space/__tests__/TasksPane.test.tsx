@@ -184,6 +184,19 @@ describe('TasksPane', () => {
     expect(tasks.stop).toHaveBeenCalledWith('helper:r/h1');
   });
 
+  it('names a member by its one item, and has no second Stop all when nothing below the team can be stopped (seen in a real run)', async () => {
+    const team: TeamCard = {
+      title: 'Add three modules', reason: '', startedAt: Date.now(), working: 2, unread: 0, stoppable: 2,
+      members: ['h1', 'h2'].map((id) => ({ id: `helper:r/${id}`, helperId: id, role: 'implementer', state: 'running' as const, doing: 'Read package.json', items: [`Add module ${id}`], unread: 0, canMessage: true, canStop: true })),
+    };
+    const helper = (id: string) => row({ id: `helper:r/${id}`, kind: 'helper', title: `Create src/${id}.js exporting a long instruction`, state: 'running', canStop: true });
+    await show(board({ team, running: [helper('h1'), helper('h2'), row({ id: 'item:test', kind: 'item', title: 'Run npm test', canStop: false })] }));
+    expect(container.textContent).toContain('Add module h1');
+    expect(container.textContent).not.toContain('Create src/h1.js');
+    expect(container.querySelector('[aria-label="Stop all"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Stop team"]')).not.toBeNull();
+  });
+
   it('has no team card for a plan that is one agent', async () => {
     await show(board({ running: [row({ id: 'helper:1', kind: 'helper', title: 'Check links' })] }));
     expect(container.querySelector('[aria-label="Team"]')).toBeNull();

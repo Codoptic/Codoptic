@@ -1456,7 +1456,7 @@ export function AgentPanel({
                   <IconButton icon={Check} label={`Keep the change to ${name}`} tip="Keep this change" tone="good" size="sm" onClick={() => onAcceptDiff(item.diffId)} />
                 </>
               ) : isPending && diffConfirmation ? null : (
-                <span className="px-1.5 text-ink-400">{PATCH_WORD[item.status] ?? item.status}</span>
+                <span className="px-1.5 text-ink-400">{item.status === 'applied' && !item.added && !item.removed ? 'No text yet' : PATCH_WORD[item.status] ?? item.status}</span>
               )}
             </span>
           </header>

@@ -170,6 +170,8 @@ function memberRow(member: TeamCardMember, row: TaskRow | undefined, startedAt: 
   const line = [memberLine(member), member.unread ? unreadWord(member.unread) : ''].filter(Boolean).join(' · ');
   return {
     ...(row ?? { id: member.id, kind: 'helper' as const, title: member.role, state: MEMBER_STATE[member.state], startedAt, canStop: false }),
+    // One item says what it does in fewer words than the whole instruction, which is in the opened row.
+    ...(member.items.length === 1 ? { title: member.items[0]! } : {}),
     by: member.role,
     note: line || undefined,
     canStop: member.canStop,
@@ -221,7 +223,8 @@ export function TasksPane({ tasks, onOpenConversation }: { tasks: Tasks; onOpenC
   const inTeam = new Set(team?.members.map((member) => member.id));
   const runningRest = running.filter((task) => !inTeam.has(task.id));
   const finishedRest = finished.filter((task) => !inTeam.has(task.id));
-  const stoppable = running.filter((task) => task.canStop).length;
+  // The team has its own Stop, so this one counts and stops what is listed below it.
+  const stoppable = runningRest.filter((task) => task.canStop).length;
   const toggle = (id: string) => setOpen(open === id ? null : id);
   const list = (rows: TaskRow[]) => <ul>{rows.map((task) => <Row key={task.id} task={task} tasks={tasks} now={now} open={open === task.id} onToggle={() => toggle(task.id)} onOpenConversation={onOpenConversation} />)}</ul>;
 
@@ -255,7 +258,7 @@ export function TasksPane({ tasks, onOpenConversation }: { tasks: Tasks; onOpenC
           {showFinished && list(finishedRest)}
         </section>
       )}
-      <ConfirmDialog open={asked} title={`Stop ${stoppable} tasks?`} message={`${running.some((task) => task.kind === 'run') ? 'This includes runs it started in other conversations. ' : ''}Changes already made stay. The agent itself goes on.`} confirmLabel="Stop them" onCancel={() => setAsked(false)} onConfirm={() => { setAsked(false); void tasks.stop(); }} />
+      <ConfirmDialog open={asked} title={`Stop ${stoppable} tasks?`} message={`${runningRest.some((task) => task.kind === 'run') ? 'This includes runs it started in other conversations. ' : ''}Changes already made stay. The agent itself goes on.`} confirmLabel="Stop them" onCancel={() => setAsked(false)} onConfirm={() => { setAsked(false); if (!team) void tasks.stop(); else for (const task of runningRest) if (task.canStop) void tasks.stop(task.id); }} />
     </div>
   );
 }

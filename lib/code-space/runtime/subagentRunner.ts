@@ -1,4 +1,5 @@
-import { beginHelperWork, noteHelperDraft } from './helperWork';
+import { redactSecretText } from '@/lib/security/secrets';
+import { beginHelperWork, didText, noteHelperDraft } from './helperWork';
 import { helperEffort } from './runEffort';
 import { helperHome, loadRetainedHelpers, persistRetainedHelper, removeRetainedHelper, type SavedRetainedHelper } from './helperRetain';
 import { HelperChecks, checkStatusOf } from './helperChecks';
@@ -916,9 +917,10 @@ export class SubagentRunner implements HelperControls {
   private noteStep(id: string, event: unknown): void {
     const record = this.live(id);
     if (!record) return;
-    const step = event as { type?: string; tool?: string };
+    const step = event as { type?: string; tool?: string; input?: Record<string, unknown> };
     if (step.type !== 'tool_start' || !step.tool) return;
-    record.lastStep = step.tool.slice(0, 120);
+    // In words, as the helper's own steps are shown: "Read package.json", not "read_file".
+    record.lastStep = redactSecretText(didText(step.tool, step.input)).slice(0, 120);
     record.lastStepAt = Date.now();
     record.quiet = false;
     this.armQuiet(record);
