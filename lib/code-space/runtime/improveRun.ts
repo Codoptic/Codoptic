@@ -13,7 +13,7 @@ const NO_KEY_ANSWER = /\(no API key found\)/;
 export type TryBase = Pick<AgentRuntimeRequest, 'projectName' | 'model' | 'providerId' | 'apiKey'> & Partial<Pick<AgentRuntimeRequest, 'autonomy' | 'thinking' | 'effort'>>;
 
 export function runtimeTry(base: TryBase): RunTry {
-  return async ({ sessionId, folder, prompt, signal, onText }) => {
+  return async ({ sessionId, folder, prompt, signal, onText, improveGoal, onRunId }) => {
     let failure: string | null = null;
     await new AgentRuntime().run(
       {
@@ -33,6 +33,7 @@ export function runtimeTry(base: TryBase): RunTry {
         if (event.type === 'agent_done' && failure === null && NO_KEY_ANSWER.test(event.summary)) failure = event.summary;
       },
       signal,
+      { improveGoal, onRunId },
     );
     return failure;
   };

@@ -51,6 +51,8 @@ export interface RoundRecord {
   spread?: number;
   commit?: string;
   branch?: string;
+  /** The round's run (a run of its own, not a conversation in the list). */
+  runId?: string;
   at: number;
 }
 

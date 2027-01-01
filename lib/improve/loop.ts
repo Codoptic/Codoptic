@@ -56,7 +56,7 @@ export interface LoopPorts {
   /** The project's checks, run in a folder. `outage` means they could not run at all, which is not the same as failing. */
   runChecks(folder: string): Promise<{ ok: boolean; detail: string; outage?: boolean }>;
   /** The agent's change in a folder. Throwing means the agent stopped: an outage, not a result. */
-  agent(folder: string, context: AgentContext): Promise<{ idea: string }>;
+  agent(folder: string, context: AgentContext): Promise<{ idea: string; runId?: string }>;
   /** One measure run in a folder. */
   measure(folder: string, options: { signal: AbortSignal; sandbox: { protectProject: boolean } }): Promise<MeasureRun>;
   /**
@@ -196,15 +196,17 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
 
     // Ends the round with one record. Ideas that did not work are ruled out, so they are not tried again.
     const endRound = async (status: RoundStatus, reason: string, idea: string, extra: Partial<RoundRecord> = {}) => {
-      const record: RoundRecord = { n: round, idea, status, reason, files: [], at: ports.now(), ...extra };
+      // The round's run, when the agent ran: the goal's table opens it from here.
+      const record: RoundRecord = { n: round, idea, status, reason, files: [], at: ports.now(), ...(tryRunId ? { runId: tryRunId } : {}), ...extra };
       const ruledOut = status !== 'kept' && idea ? [...state.ruledOut, { idea, reason }] : state.ruledOut;
       await save({ rounds: [...state.rounds, record], ruledOut, running: null, usedMs: state.usedMs + Math.max(0, ports.now() - roundStart) });
     };
 
     // The agent's change. An agent that stops is an outage: the try is removed and the loop pauses. Nothing counts against the change.
     let idea: string;
+    let tryRunId: string | undefined;
     try {
-      ({ idea } = await ports.agent(folder, { round, ruledOut: state.ruledOut, bestMedian: best.median, direction: settings.direction }));
+      ({ idea, runId: tryRunId } = await ports.agent(folder, { round, ruledOut: state.ruledOut, bestMedian: best.median, direction: settings.direction }));
       workedAt = ports.now();
     } catch (error) {
       await ports.removeFolder(name);

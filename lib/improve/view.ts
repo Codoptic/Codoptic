@@ -29,6 +29,8 @@ export interface ImproveRoundView {
   /** Plain words: "Kept", "Not kept: ..." or "Lost when the server stopped". */
   outcome: string;
   reason: string;
+  /** The round's run, opened from the goal's table. */
+  runId?: string;
 }
 
 export interface ImproveView {
@@ -152,6 +154,7 @@ export function improveViewOf(state: LoopState | null, goal: { status: string; m
       kept: round.status === 'kept',
       outcome: outcomeOf(round),
       reason: round.reason,
+      ...(round.runId ? { runId: round.runId } : {}),
     })),
     kept: keptRounds.map((round) => ({
       n: round.n,

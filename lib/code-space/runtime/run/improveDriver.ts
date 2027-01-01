@@ -34,7 +34,17 @@ const CHECK_TIMEOUT_MS = 10 * 60_000;
 const CHECK_OUTPUT_CAP = 64 * 1024;
 
 /** One agent run in a try's folder. Resolves with the run's text, or with an error message when the run failed (an outage, not a result). */
-export type RunTry = (input: { sessionId: string; folder: string; prompt: string; signal: AbortSignal; onText: (delta: string, newMessage: boolean) => void }) => Promise<string | null>;
+export type RunTry = (input: {
+  sessionId: string;
+  folder: string;
+  prompt: string;
+  signal: AbortSignal;
+  onText: (delta: string, newMessage: boolean) => void;
+  /** The improve goal's session: the round's run is recorded as one of its rounds, not as a conversation. */
+  improveGoal?: string;
+  /** Told the round's run id as soon as it exists. */
+  onRunId?: (runId: string) => void;
+}) => Promise<string | null>;
 
 export interface ImproveDriveInput {
   goal: GoalRecord;
@@ -414,8 +424,13 @@ async function runLoopOnce(input: ImproveDriveInput, id: string, controller: Abo
         });
         // The idea is the run's first message: the agent's own words about what it is trying.
         const messages: string[] = [];
+        let runId: string | undefined;
         const failure = await input.runTry({
           sessionId: `${goal.sessionId}-try-${context.round}`, folder, prompt, signal,
+          improveGoal: goal.sessionId,
+          onRunId: (id) => {
+            runId = id;
+          },
           onText: (delta, newMessage) => {
             if (newMessage || messages.length === 0) messages.push('');
             messages[messages.length - 1] += delta;
@@ -439,7 +454,7 @@ async function runLoopOnce(input: ImproveDriveInput, id: string, controller: Abo
         // The agent's own line: the first line that is not the "Not verified" note a run's reply may end with.
         const lines = messages.flatMap((message) => message.split('\n').map((line) => line.trim())).filter(Boolean);
         const idea = lines.find((line) => !/^not verified\b/i.test(line)) ?? '';
-        return { idea: idea.slice(0, 160) || `round ${context.round}` };
+        return { idea: idea.slice(0, 160) || `round ${context.round}`, ...(runId ? { runId } : {}) };
       },
       measure: async (folder, options) => {
         const run: MeasureRun = await runMeasure({
