@@ -124,6 +124,8 @@ export function makeClip(env: ClipEnv): Runner {
     }
 
     let note: string | undefined;
+    // Only the making is timed: a clip that waits for another heavy job, or parts kept from an earlier run, must not change the estimate.
+    const made = { count: 0, ms: 0 };
     for (let i = manifest.parts.length; i < count; i++) {
       if (ctx.signal.aborted) return { ok: false, says: 'Stopped. The finished parts are kept.' };
       const label = count > 1 ? `Clip ${i + 1} of ${count}. ` : '';
@@ -146,12 +148,18 @@ export function makeClip(env: ClipEnv): Runner {
         const memory = await (env.memoryGb ?? availableMemoryGb)().catch(() => null);
         const slow = memory !== null && memory < CLIP_WANTS_GB ? ` ${MEMORY_LOW}` : '';
         await ctx.says(`${label}Making the clip.${slow}`, i / count);
-        return runClipChild(
+        const began = Date.now();
+        const ran = await runClipChild(
           { modelDir: program.modelDir, tokenizerDir: program.tokenizerDir, picture: pic, prompt: request.prompt, out, width: request.width, height: request.height, frames: frames[i]!, seed },
           { python: program.python, script: program.script, spawn: program.spawn },
           // Each part reports 0 to 1; across the shot that is (part + progress) / parts, so the bar never goes back.
           { signal: ctx.signal, says: (line, progress) => void ctx.says(`${label}${line}${slow}`, progress === null ? null : (i + progress) / count) },
         );
+        if (ran.ok) {
+          made.count += 1;
+          made.ms += Date.now() - began;
+        }
+        return ran;
       }, ctx.signal);
       if (!outcome) return { ok: false, says: 'Stopped. The finished parts are kept.' };
       if (!outcome.ok) {
@@ -210,7 +218,7 @@ export function makeClip(env: ClipEnv): Runner {
       });
       if (outcome.ok) {
         await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
-        return note ? { ok: true, note } : { ok: true };
+        return { ok: true, ...(note ? { note } : {}), ...(made.count ? { clipSeconds: made.ms / 1000 / made.count } : {}) };
       }
       if (outcome.why !== 'stale') return { ok: false, says: outcome.error };
     }

@@ -180,6 +180,8 @@ export interface Job {
   result?: { asset: string; seconds: number; bytes: number };
   at: number;
   endedAt?: number;
+  /** A finished clip job: the seconds one clip took to make, without the time it waited its turn. Absent when this run made none. */
+  clipSeconds?: number;
 }
 
 /** A shot's place in the finished film, worked out by timeline.ts and used by both the renderer and the screen. */

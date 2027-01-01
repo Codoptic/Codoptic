@@ -46,14 +46,14 @@ export function estimateMinutes(count: number, measuredSecondsPerClip?: number |
 }
 
 /**
- * The time one clip took on this Mac, from the last clip made here that finished: its run time divided by its parts. Null when no
- * clip has finished yet, so the plain range applies.
+ * The time one clip took on this Mac, from the last job that made one: its own measure when it has one. A job from before that was
+ * kept counts from when it was asked for, divided by its parts. Null when no clip has finished yet, so the plain range applies.
  */
-export function measuredSecondsPerClip(jobs: { kind: string; state: string; at: number; endedAt?: number; parts?: number }[]): number | null {
+export function measuredSecondsPerClip(jobs: { kind: string; state: string; at: number; endedAt?: number; parts?: number; clipSeconds?: number }[]): number | null {
   const done = jobs.filter((j) => j.kind === 'clip' && j.state === 'done' && j.endedAt !== undefined && j.endedAt > j.at);
   const last = done.sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0))[0];
   if (!last) return null;
-  return (last.endedAt! - last.at) / 1000 / Math.max(1, last.parts ?? 1);
+  return last.clipSeconds ?? (last.endedAt! - last.at) / 1000 / Math.max(1, last.parts ?? 1);
 }
 
 export interface MakeChoice {

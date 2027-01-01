@@ -141,7 +141,7 @@ describe('a shot made in parts', () => {
     const ctrl = new AbortController();
     const run = makeClip(envWith(stubProgram(calls)));
     const outcome = await run(jobFor(project, shotId, 2), { signal: ctrl.signal, says: async () => undefined });
-    expect(outcome).toEqual({ ok: true });
+    expect(outcome).toEqual({ ok: true, clipSeconds: expect.any(Number) });
     expect(calls).toHaveLength(2);
     expect(path.basename(calls[1]!.picture)).toBe('last-0.png');
     const after = (await readProject(project.id))!;
@@ -162,7 +162,7 @@ describe('a shot made in parts', () => {
 
     const second: Call[] = [];
     const again = await makeClip(envWith(stubProgram(second)))(jobFor(project, shotId, 2), { signal: new AbortController().signal, says: async () => undefined });
-    expect(again).toEqual({ ok: true });
+    expect(again).toEqual({ ok: true, clipSeconds: expect.any(Number) });
     // Only the part that was not finished is made again, from the last good frame.
     expect(second).toHaveLength(1);
     expect(path.basename(second[0]!.picture)).toBe('last-0.png');
@@ -172,7 +172,7 @@ describe('a shot made in parts', () => {
     const { project, shotId } = await filmWithShot();
     const calls: Call[] = [];
     const outcome = await makeClip(envWith(stubProgram(calls, { failAt: 1 })))(jobFor(project, shotId, 2), { signal: new AbortController().signal, says: async () => undefined });
-    expect(outcome).toEqual({ ok: true, note: 'Made 1 of 2 clips. The rest of the shot is a slow move.' });
+    expect(outcome).toEqual({ ok: true, note: 'Made 1 of 2 clips. The rest of the shot is a slow move.', clipSeconds: expect.any(Number) });
     const take = (await readProject(project.id))!.shots[0]!.takes.find((t) => t.kind === 'clip')!;
     expect(take.seconds!).toBeLessThan(8);
   }, 120_000);
@@ -180,7 +180,7 @@ describe('a shot made in parts', () => {
   it('joins the parts with no repeated frame at the seam: the step there is a normal step', async () => {
     const { project, shotId } = await filmWithShot();
     const outcome = await makeClip(envWith(stubProgram([])))(jobFor(project, shotId, 2), { signal: new AbortController().signal, says: async () => undefined });
-    expect(outcome).toEqual({ ok: true });
+    expect(outcome).toEqual({ ok: true, clipSeconds: expect.any(Number) });
     const take = (await readProject(project.id))!.shots[0]!.takes.find((t) => t.kind === 'clip')!;
     const file = (await readAsset(project.id, take.asset))!.path;
     const frames = await greyFrames(file);

@@ -23,8 +23,7 @@ export function designDetail(d: Pick<DesignCommandInput, 'boards' | 'updatedAt'>
 export function designCommands(designs: readonly DesignCommandInput[], open: (href: string) => void, now: number = Date.now()): PaletteCommand[] {
   return designs.slice(0, DESIGN_COMMAND_LIMIT).map((d) => {
     const title = d.title.trim() || 'Untitled design';
-    // The detail is typed here, not in the palette type, so this compiles before the palette adds the field.
-    const command: PaletteCommand & { detail: string } = {
+    return {
       id: `design:${d.id}`,
       title: `Open ${title}`,
       detail: designDetail(d, now),
@@ -32,6 +31,5 @@ export function designCommands(designs: readonly DesignCommandInput[], open: (hr
       keywords: [title, 'design', 'codesign', `${d.boards} boards`],
       run: () => open(`/codesign/${encodeURIComponent(d.id)}`),
     };
-    return command;
   });
 }

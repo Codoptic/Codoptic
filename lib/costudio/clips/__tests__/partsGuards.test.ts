@@ -134,7 +134,7 @@ describe('a stopped shot is joined again only when it is unchanged', () => {
     const { project, shotId } = await filmWithShot();
     await stopAfterFirstPart(project, shotId);
     const calls: Call[] = [];
-    expect(await makeClip(envWith(stubProgram(calls)))(jobFor(project, shotId, 2), quiet)).toEqual({ ok: true });
+    expect(await makeClip(envWith(stubProgram(calls)))(jobFor(project, shotId, 2), quiet)).toEqual({ ok: true, clipSeconds: expect.any(Number) });
     expect(calls).toHaveLength(1);
   }, 120_000);
 
@@ -145,7 +145,7 @@ describe('a stopped shot is joined again only when it is unchanged', () => {
     const changed = await changeProject(project.id, { rev: now.rev, requestId: `words-${++seq}`, by: 'person', ops: [{ op: 'set_shot', id: shotId, fields: { action: 'The baker drops a tray.' } }] });
     if (!changed.ok) throw new Error(changed.error);
     const calls: Call[] = [];
-    expect(await makeClip(envWith(stubProgram(calls)))(jobFor(changed.project, shotId, 2), quiet)).toEqual({ ok: true });
+    expect(await makeClip(envWith(stubProgram(calls)))(jobFor(changed.project, shotId, 2), quiet)).toEqual({ ok: true, clipSeconds: expect.any(Number) });
     expect(calls).toHaveLength(2);
   }, 120_000);
 
@@ -156,7 +156,7 @@ describe('a stopped shot is joined again only when it is unchanged', () => {
     const changed = await changeProject(project.id, { rev: now.rev, requestId: `secs-${++seq}`, by: 'person', ops: [{ op: 'set_shot', id: shotId, fields: { seconds: 6 } }] });
     if (!changed.ok) throw new Error(changed.error);
     const calls: Call[] = [];
-    expect(await makeClip(envWith(stubProgram(calls)))(jobFor(changed.project, shotId, 2), quiet)).toEqual({ ok: true });
+    expect(await makeClip(envWith(stubProgram(calls)))(jobFor(changed.project, shotId, 2), quiet)).toEqual({ ok: true, clipSeconds: expect.any(Number) });
     expect(calls).toHaveLength(2);
   }, 120_000);
 
@@ -164,7 +164,7 @@ describe('a stopped shot is joined again only when it is unchanged', () => {
     const { project, shotId } = await filmWithShot();
     await stopAfterFirstPart(project, shotId);
     const calls: Call[] = [];
-    expect(await makeClip(envWith(stubProgram(calls)))(jobFor(project, shotId, 2, '4:5'), quiet)).toEqual({ ok: true });
+    expect(await makeClip(envWith(stubProgram(calls)))(jobFor(project, shotId, 2, '4:5'), quiet)).toEqual({ ok: true, clipSeconds: expect.any(Number) });
     expect(calls).toHaveLength(2);
   }, 120_000);
 
@@ -173,7 +173,7 @@ describe('a stopped shot is joined again only when it is unchanged', () => {
     await stopAfterFirstPart(project, shotId);
     await fs.rm(path.join(await partsDir(project, shotId), 'part-0.mp4'));
     const calls: Call[] = [];
-    expect(await makeClip(envWith(stubProgram(calls)))(jobFor(project, shotId, 2), quiet)).toEqual({ ok: true });
+    expect(await makeClip(envWith(stubProgram(calls)))(jobFor(project, shotId, 2), quiet)).toEqual({ ok: true, clipSeconds: expect.any(Number) });
     expect(calls).toHaveLength(2);
   }, 120_000);
 });
@@ -194,7 +194,7 @@ describe('a frame that cannot be read', () => {
     const { project, shotId } = await filmWithShot();
     vi.mocked(lastFrame).mockRejectedValueOnce(new Error('The last frame could not be read.'));
     const outcome = await makeClip(envWith(stubProgram([])))(jobFor(project, shotId, 2), quiet);
-    expect(outcome).toEqual({ ok: true, note: 'Made 1 of 2 clips. The rest of the shot is a slow move.' });
+    expect(outcome).toEqual({ ok: true, note: 'Made 1 of 2 clips. The rest of the shot is a slow move.', clipSeconds: expect.any(Number) });
     const take = (await readProject(project.id))!.shots[0]!.takes.find((t) => t.kind === 'clip')!;
     expect(take.seconds!).toBeLessThan(8);
   }, 120_000);
@@ -212,7 +212,7 @@ describe('a picture or clip waiting for the heavy lock', () => {
         if (idx === 0) other = withHeavyLock(async () => void order.push('other job'));
       },
     });
-    expect(await makeClip(envWith(program))(jobFor(project, shotId, 2), quiet)).toEqual({ ok: true });
+    expect(await makeClip(envWith(program))(jobFor(project, shotId, 2), quiet)).toEqual({ ok: true, clipSeconds: expect.any(Number) });
     await other;
     expect(order).toEqual(['part 0', 'other job', 'part 1']);
   }, 120_000);

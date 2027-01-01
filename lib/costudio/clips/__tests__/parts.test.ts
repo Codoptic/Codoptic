@@ -49,6 +49,10 @@ describe('the time a clip took here', () => {
     expect(measuredSecondsPerClip([clip({ endedAt: 100_000, parts: 1 }), clip({ endedAt: 360_000, parts: 2 })])).toBe(180);
   });
 
+  it('uses the time the making took, not the time the job waited its turn', () => {
+    expect(measuredSecondsPerClip([{ ...clip({ endedAt: 3_600_000, parts: 2 }), clipSeconds: 170 }])).toBe(170);
+  });
+
   it('gives the estimate for the filled shot from the measured time', () => {
     const choices = makeChoicesFor(8, measuredSecondsPerClip([clip()]));
     expect(choices[1]!.minutes).toEqual({ low: 5, high: 7 });

@@ -28,8 +28,6 @@ const BEZEL = 24;
 const BUTTON = 'inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-3 text-sm text-[#eceef2] hover:bg-white/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7aa2ff] disabled:opacity-40';
 
 /** The presentation of a design: slides with keys and clicks, a prototype that follows its links, or a web page at three widths. Escape always leaves. */
-
-
 export function PresentStage({ design, mode, assets, onExit }: { design: Design; mode: PresentMode; assets: Record<string, string>; onExit: () => void }) {
   const boards = design.boards;
   const [index, setIndex] = useState(0);
