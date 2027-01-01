@@ -32,7 +32,8 @@ const MSG_ID = z.string().min(1).max(500).regex(/^[A-Za-z0-9_=+/\-.!%]+$/, 'That
 const GRAPH_ID = z.string().min(1).max(300).regex(/^[A-Za-z0-9:@._=+\-!,]+$/, 'That is not an id from Microsoft.');
 
 const schemas = {
-  search: z.object({ query: line(300), max: z.number().int().min(1).max(LIST_MAX).default(LIST_MAX) }).strict(),
+  // A larger number is cut to the list limit, not refused: the answer says what it gave.
+  search: z.object({ query: line(300), max: z.number().int().min(1).max(100).default(LIST_MAX).transform((v) => Math.min(v, LIST_MAX)) }).strict(),
   read: z.object({ id: MSG_ID }).strict(),
   draft: z.object({ to: addressList, subject: line(300), body: z.string().min(1).max(50_000) }).strict(),
   reply: z.object({ id: MSG_ID, body: z.string().min(1).max(50_000) }).strict(),
