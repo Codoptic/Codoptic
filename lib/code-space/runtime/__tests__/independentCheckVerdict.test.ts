@@ -64,13 +64,24 @@ describe('a run whose independent check did not settle', () => {
   });
 });
 
+describe('what the person reads when the check settled too little', () => {
+  const line = (independentUnsettled: string) => new Supervisor().reconcile({ ledgerSize: 1, coherence: [], unresolvedEditFailures: '', validationRuns: [{ command: 'npm test', kind: 'test', status: 'passed', output: '' } as never], independentUnsettled }).blockers.join(' ');
+
+  it('names two points and how many more, each whole or cut between words', () => {
+    expect(line('not settled: move leaves an item unchanged.; the total is printed')).toBe('The independent check could not settle this by calling the code: move leaves an item unchanged; the total is printed.');
+    const long = 'createItem must return an item exposing its name and quantity through functions that later modules call';
+    expect(line(`not settled: ${long}; b; c; d`)).toBe('The independent check could not settle this by calling the code: createItem must return an item exposing its name and quantity through functions that…; b; and 2 more.');
+    expect(line('the check could not run')).toBe('The independent check could not settle whether this does what you asked: the check could not run.');
+  });
+});
+
 describe('the first line of a closing message that is not verified', () => {
   it('names the failed check by command, before anything the agent wrote', () => {
     expect(verdictLead({ blockers: ['Validation failed: pnpm run build.'] }, [{ command: 'pnpm run build', status: 'failed', output: '' }])).toBe('Not verified: `pnpm run build` failed.');
   });
 
   it('otherwise names the first open gate', () => {
-    expect(verdictLead({ blockers: ['The independent check could not settle, so the request is not confirmed: not settled: P2.'] }, [])).toBe('Not verified: The independent check could not settle, so the request is not confirmed: not settled: P2.');
+    expect(verdictLead({ blockers: ['A gate is open.'] }, [])).toBe('Not verified: A gate is open.');
   });
 });
 

@@ -144,4 +144,17 @@ describe('a throwaway check under .agent/scratch', () => {
     expect(fixed.isError, fixed.content).toBeFalsy();
     expect(await readFile(path.join(tmpDir, '.agent/scratch/try.mjs'), 'utf8')).toBe("import '../../src/a.js';\n");
   });
+
+  it('is sent there when it was put straight into .agent, in every mode', async () => {
+    for (const autonomy of ['suggest_only', 'full_access_local'] as const) {
+      const ctx = { ...makeContext(), autonomy };
+      const refused = await new ToolExecutor().execute(create('.agent/verify.test.mjs', 'export {};\n'), ctx);
+      expect(refused.isError).toBe(true);
+      expect(refused.content).toContain('.agent/scratch/verify.test.mjs');
+      expect(ctx.proposedLedger.size + ctx.ledger.size).toBe(0);
+      expect(await exists('.agent')).toBe(false);
+      const notes = await new ToolExecutor().execute(create('.agent/plan-notes.md', '# Plan\n'), ctx);
+      expect(notes.isError, notes.content).toBeFalsy();
+    }
+  });
 });

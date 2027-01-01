@@ -6,7 +6,7 @@ import { unifiedDiff } from '@/lib/code-space/lineDiff';
 import { runInDependencyOrder } from '../writerSchedule';
 import { WRITER_WAIT_MS, waitForWriters } from '../writerWait';
 import { isDeniedWritePath, isProtectedWritePath, liveSkillWriteRefusal } from '../protectedPaths';
-import { isAgentScratchPath, looksLikeScratchFile, scratchFileMessage } from '../agentScratch';
+import { isAgentScratchPath, looksLikeScratchFile, misplacedScratch, scratchFileMessage } from '../agentScratch';
 import {
   applyGroupedEditBlocks,
   validateSyntaxLightweight,
@@ -415,6 +415,8 @@ export async function editFile(
       continue;
     }
     const disk = await readDisk(ctx, filePath);
+    const misplaced = disk == null ? misplacedScratch(filePath) : null;
+    if (misplaced) return { content: misplaced, isError: true, recoverable: true };
     if (disk == null) {
       // safeReadTextFile also returns null for binary and oversized files; saying "does not exist"
       // sent models into recreating a file that was there.

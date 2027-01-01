@@ -41,6 +41,16 @@ export function looksLikeScratchFile(filePath: string): boolean {
   return (atRoot ? ROOT_SCRATCH_STEM : SCRATCH_STEM).test(stem) || SCRATCH_SUFFIX.test(stem);
 }
 
+/**
+ * A script put straight into .agent/, which holds Codoptic's own files. It is a throwaway check in the wrong place: one was offered to the
+ * person as part of a to-do list and kept with it (2 January 2027).
+ */
+export function misplacedScratch(filePath: string): string | null {
+  const name = /^(?:\.\/)?\.agent\/([^/]+)$/.exec(filePath.replace(/\\/g, '/'))?.[1];
+  if (!name || !SCRIPT_EXTENSION.test(name)) return null;
+  return `Nothing was written. ${filePath} would stay in the person's project as part of the change. A throwaway check goes under ${AGENT_SCRATCH_DIR}/ (for example ${AGENT_SCRATCH_DIR}/${name}) and is deleted when the run ends; a check that should stay belongs in the project's test files.`;
+}
+
 /** The tool result for a refused scratch file: where to put it instead, and how to keep a check that should last. */
 export function scratchFileMessage(filePath: string): string {
   const base = path.posix.basename(filePath.replace(/\\/g, '/'));

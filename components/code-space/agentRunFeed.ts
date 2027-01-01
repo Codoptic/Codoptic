@@ -306,8 +306,9 @@ export function runFeedEntryFromEvent(event: AgentSSEEvent, now = Date.now()): A
     return {
       id: `feed:supervisor:${now}`,
       kind: 'review',
-      title: event.status === 'verified' ? 'Supervisor verified the run' : 'Supervisor needs review',
-      detail: sanitizeAgentDetailText(event.blockers.join(' ')),
+      title: event.status === 'verified' ? 'Checked and verified' : 'Needs your review',
+      // The closing message right below opens with the first reason, so only the others are told here.
+      detail: event.blockers.length > 1 ? sanitizeAgentDetailText(event.blockers.slice(1).join(' ')) : undefined,
       status: event.status === 'verified' ? 'success' : 'warning',
       createdAt: now,
     };

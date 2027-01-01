@@ -102,7 +102,7 @@ export class Supervisor {
       blockers.push(`An independent check found ${input.independentFaults.length} thing${input.independentFaults.length === 1 ? '' : 's'} that ${input.independentFaults.length === 1 ? 'does' : 'do'} not match your request.`);
     }
     if (input.independentUnsettled) {
-      blockers.push(`The independent check could not settle, so the request is not confirmed: ${input.independentUnsettled}.`);
+      blockers.push(unsettledLine(input.independentUnsettled));
     }
     if (input.reviewUnavailable) {
       blockers.push(`Independent review did not return a verdict (${input.reviewUnavailable}); review the change before relying on it.`);
@@ -157,4 +157,19 @@ export class Supervisor {
           : [...blockers, ...notes].join(' '),
     };
   }
+}
+
+const POINTS_NAMED = 2;
+const POINT_CHARS = 90;
+
+/** Two points in full and how many more: with all of them the person read one sentence of five demands, cut off in the middle of a word. */
+function unsettledLine(reason: string): string {
+  const points = reason.startsWith('not settled: ') ? reason.slice('not settled: '.length).split('; ') : [];
+  if (!points.length) return `The independent check could not settle whether this does what you asked: ${reason}.`;
+  const short = (point: string) => {
+    const text = point.replace(/[.\s]+$/, '');
+    return text.length > POINT_CHARS ? `${text.slice(0, POINT_CHARS).replace(/\s+\S*$/, '')}…` : text;
+  };
+  const more = points.length - POINTS_NAMED;
+  return `The independent check could not settle this by calling the code: ${points.slice(0, POINTS_NAMED).map(short).join('; ')}${more > 0 ? `; and ${more} more` : ''}.`;
 }
