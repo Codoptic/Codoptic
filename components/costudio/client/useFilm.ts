@@ -28,6 +28,8 @@ export interface FilmView {
   redo: () => void;
   clearNotice: () => void;
   reload: () => Promise<void>;
+  /** Takes in a film the server has just changed for this window (a library use): shown at once when nothing here waits. */
+  takeIn: (project: Project) => void;
   setJobs: (update: Job[] | ((prev: Job[]) => Job[])) => void;
 }
 
@@ -222,6 +224,11 @@ export function useFilm(id: string): FilmView {
     redo: () => step('redo'),
     clearNotice: () => setNotice(null),
     reload,
+    takeIn: (next: Project) => {
+      if (queue.current.length > 0) return void reload();
+      adopt(next);
+      refreshHistory();
+    },
     setJobs: setJobsState,
   };
 }

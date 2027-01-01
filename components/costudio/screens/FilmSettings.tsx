@@ -7,12 +7,16 @@ import type { MusicMood, Op, Project, Reference } from '@/lib/costudio/types';
 import { assetUrl, listenVoice, setMusic } from '../api';
 import { VOICES } from '../model/voices';
 import { CommitText } from './Commit';
+import { LibrarySection } from './Library';
+import type { LibraryView } from '../client/useLibrary';
 
 export interface FilmSettingsProps {
   filmId: string;
   project: Project;
   onAct: (ops: Op[], label?: string) => void;
   onUpload: (file: File) => Promise<string>;
+  /** The library, shown at the foot of the film's settings. */
+  library?: LibraryView;
 }
 
 const FONTS = ['Inter', 'Source Serif 4', 'JetBrains Mono'] as const;
@@ -31,7 +35,7 @@ const MOODS: Array<{ id: MusicMood; label: string }> = [
 const FIELD = 'h-11 w-full min-w-0 rounded-lg border border-ink-700 bg-ink-950 px-3 text-sm text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:h-9';
 
 /** The film's settings: the look, the people and products, the voice, the music, the captions, and the colours and font. */
-export function FilmSettings({ filmId, project, onAct, onUpload }: FilmSettingsProps) {
+export function FilmSettings({ filmId, project, onAct, onUpload, library }: FilmSettingsProps) {
   const [name, setName] = useState('');
   const [kind, setKind] = useState<Reference['kind']>('person');
   const [look, setLook] = useState('');
@@ -182,6 +186,7 @@ export function FilmSettings({ filmId, project, onAct, onUpload }: FilmSettingsP
           {FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
         </select>
       </section>
+      {library ? <LibrarySection library={library} /> : null}
     </div>
   );
 }

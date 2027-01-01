@@ -16,6 +16,9 @@ import { ClipMaker } from './ClipMaker';
 import type { ClipControl } from '../client/useClipSetup';
 import { TRIM_BUTTON_STEP, needWords, trimChange, type LineNeed } from '../model/trim';
 import { hearLine, stopHearing } from '../client/hear';
+import type { LibraryItem } from '../api';
+import type { LibraryView } from '../client/useLibrary';
+import { LibraryPicker, SaveToLibrary } from './Library';
 
 export interface ShotDetailsProps {
   filmId: string;
@@ -38,6 +41,12 @@ export interface ShotDetailsProps {
   onTrim?: (change: { from: number; seconds: number }) => void;
   /** The length this shot's line needs, and whether the voice made it. The trim buttons stop there. */
   trimNeed?: LineNeed | null;
+  /** The library: save this shot's person, place or look to it, or use an entry in this shot. Without it the shot shows neither. */
+  library?: LibraryView;
+  /** Uses a library entry in this shot: one change in the film. */
+  onUseLibrary?: (item: LibraryItem) => void;
+  /** True while the film is saving: a library entry waits until the film is saved. */
+  saving?: boolean;
 }
 
 const MOVE_NAMES: Record<Move, string> = { hold: 'Still', push_in: 'Move in', pull_out: 'Move out', pan_left: 'Pan left', pan_right: 'Pan right', tilt_up: 'Tilt up', tilt_down: 'Tilt down' };
@@ -75,6 +84,7 @@ export function ShotDetails(props: ShotDetailsProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const previewTake = shot.takes.find((t) => t.id === previewId && t.kind === 'clip') ?? null;
   const [trimNote, setTrimNote] = useState<string | null>(null);
+  const [libMode, setLibMode] = useState<'save' | 'use' | null>(null);
   const [hearing, setHearing] = useState(false);
   const [hearNote, setHearNote] = useState<string | null>(null);
   /** Says this shot's line in its own voice and plays it, at most ten seconds, one line at a time. */
@@ -117,6 +127,17 @@ export function ShotDetails(props: ShotDetailsProps) {
           </button>
           <input ref={picker} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) props.onUpload(f); e.target.value = ''; }} />
         </div>
+        {props.library ? (
+          <div className="grid gap-2" aria-label="Library for this shot">
+            <div className="flex flex-wrap gap-2">
+              <button type="button" aria-pressed={libMode === 'save'} onClick={() => setLibMode(libMode === 'save' ? null : 'save')} className={`inline-flex min-h-11 items-center rounded-lg border px-3 text-sm md:min-h-9 ${libMode === 'save' ? 'border-accent text-accent' : 'border-ink-600 text-ink-100 hover:border-ink-400'} focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent`}>Save to library</button>
+              <button type="button" aria-pressed={libMode === 'use'} onClick={() => setLibMode(libMode === 'use' ? null : 'use')} className={`inline-flex min-h-11 items-center rounded-lg border px-3 text-sm md:min-h-9 ${libMode === 'use' ? 'border-accent text-accent' : 'border-ink-600 text-ink-100 hover:border-ink-400'} focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent`}>From the library</button>
+            </div>
+            {libMode === 'save' ? <SaveToLibrary shotName={shot.name} disabled={!!props.saving} onSave={(kind, name) => props.library!.save(props.filmId, shot.id, kind, name)} /> : null}
+            {libMode === 'use' ? <LibraryPicker library={props.library} disabled={!!props.saving} onPick={(item) => props.onUseLibrary?.(item)} /> : null}
+            {props.library.notice && libMode ? <p role="status" className="text-xs text-accent-warm">{props.library.notice}</p> : null}
+          </div>
+        ) : null}
         <p className={`${LABEL} mt-2`}>What moves in a clip</p>
         <CommitText multiline label="What moves" value={shot.action} onCommit={(action) => onSet({ action })} placeholder="The cat turns its head" />
         {props.clip ? <ClipMaker shot={shot} number={number} jobs={jobs} clip={props.clip} onStopJob={props.onStopJob ?? (() => undefined)} /> : null}

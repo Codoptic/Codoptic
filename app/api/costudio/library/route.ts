@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { listLibrary, removeFromLibrary, saveToLibrary, MAX_LIBRARY_ENTRIES, MAX_LIBRARY_PICTURE } from '@/lib/costudio/library';
+import { listLibrary, removeFromLibrary, renameInLibrary, saveToLibrary, MAX_LIBRARY_ENTRIES, MAX_LIBRARY_PICTURE } from '@/lib/costudio/library';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
@@ -45,4 +45,15 @@ export async function DELETE(req: Request) {
   const result = await removeFromLibrary(id);
   // A refused id (not an entry's form) is not found; an id that is well formed but absent is removed: false, not an error.
   return Response.json(result, { status: result.ok ? 200 : 404 });
+}
+
+/** Renames one entry. A name the rule refuses (a real, named person in a realistic picture) is refused here too. */
+export async function PATCH(req: Request) {
+  const read = await readJsonBody(req, BODY_LIMITS.small);
+  if (!read.ok) return read.response;
+  const parsed = z.object({ id: z.string().min(1).max(64), name: z.string().min(1).max(60) }).strict().safeParse(read.value);
+  if (!parsed.success) return Response.json({ error: 'The request is not in the right form.' }, { status: 400 });
+  const result = await renameInLibrary(parsed.data.id, parsed.data.name);
+  if (result.ok) return Response.json(result);
+  return Response.json(result, { status: result.error.startsWith('There is no such') ? 404 : 422 });
 }

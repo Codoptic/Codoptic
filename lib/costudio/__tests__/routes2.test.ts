@@ -18,7 +18,7 @@ import * as timing from '@/app/api/costudio/[id]/timing/route';
 import * as agent from '@/app/api/costudio/agent/route';
 import { beginTurn } from '../service';
 import { changeProject, createProject, storeAsset } from '../store';
-import { listenTo } from '../listen';
+import { listenTo, type ListenDeps } from '../listen';
 import { revealFilm } from '../reveal';
 
 const SCRATCH = os.tmpdir();
@@ -162,7 +162,7 @@ describe('listening to a line, and showing a file', () => {
     const wav = path.join(dir, 'voice.wav');
     await fs.writeFile(wav, Buffer.alloc(44));
     const said: string[] = [];
-    const deps = {
+    const deps: ListenDeps = {
       readProject: async () => p,
       storeAsset,
       speak: async (_t: string, o: { voice: string }) => {

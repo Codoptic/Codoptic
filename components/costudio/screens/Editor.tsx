@@ -12,7 +12,9 @@ import { lineNeedFor, useSpokenState } from '../client/plan';
 import { useFilm, type Sync } from '../client/useFilm';
 import { useClipSetup } from '../client/useClipSetup';
 import { useFocusReturn } from '../client/focusReturn';
-import { markServerWork } from '../client/ownRequests';
+import { markOwnRequest, markServerWork } from '../client/ownRequests';
+import { useLibrary } from '../client/useLibrary';
+import { useLibraryEntry, type LibraryItem } from '../api';
 import { Player } from '../player/Player';
 import { shortcutFor } from '../model/shortcuts';
 import { momentAtPlayhead, splitAtPlayhead } from '../model/split';
@@ -70,6 +72,7 @@ export function Editor({ id }: { id: string }) {
   const [ffmpeg, setFfmpeg] = useState<{ ok: boolean; command: string; finder: boolean }>({ ok: true, command: 'brew install ffmpeg', finder: true });
   const [playhead, setPlayhead] = useState(0);
   const [note, setNote] = useState<string | null>(null);
+  const library = useLibrary();
 
   useEffect(() => {
     document.title = `${project?.title ?? 'Film'} · Costudio · Codoptic`;
@@ -119,6 +122,16 @@ export function Editor({ id }: { id: string }) {
   /** A trim of a shot's start or end: the engine checks the change, so a line is never cut and a clip never runs past its end. */
   const trimShot = (shotId: string, change: { from: number; seconds: number }) => {
     film.act([{ op: 'trim_shot', id: shotId, from: change.from, to: round1(change.from + change.seconds) }], 'Trim a shot');
+  };
+
+  /** Uses a library entry in the selected shot: the entry's picture is copied into the film, and the shot uses it, as one change. */
+  const useLibraryInShot = async (item: LibraryItem) => {
+    if (!selected || !project) return;
+    const requestId = `library-${Date.now().toString(36)}`;
+    markOwnRequest(requestId);
+    const r = await useLibraryEntry(id, { entry: item.id, shot: selected.id, rev: project.rev, requestId });
+    if (r.ok) film.takeIn(r.project);
+    else setNote(r.detail);
   };
 
   const setShot = (fields: Partial<Shot>, label = 'Change shot') => {
@@ -254,6 +267,9 @@ export function Editor({ id }: { id: string }) {
       onUpload={(file) => void uploadPicture(file)}
       clip={clip}
       onStopJob={(jobId) => void stopJob(id, jobId)}
+      library={library}
+      onUseLibrary={(item) => void useLibraryInShot(item)}
+      saving={film.sync === 'saving'}
     />
   ) : (
     <p className="text-sm text-ink-400">Choose a shot to see its words, picture and camera.</p>
@@ -285,7 +301,7 @@ export function Editor({ id }: { id: string }) {
     <Timeline shots={shots} selectedId={selectedId} music={project.music.asset ? project.music.title || 'Music' : null} voiceOn={project.voice.on} playhead={playhead} onSelect={setSelectedId} onTrim={trimShot} needFor={(shot) => lineNeedFor(project, spoken, shot)} />
   );
 
-  const settings = <FilmSettings filmId={id} project={project} onAct={(ops, label) => film.act(ops, label)} onUpload={async (f) => (await uploadAsset(id, f)).asset} />;
+  const settings = <FilmSettings filmId={id} project={project} onAct={(ops, label) => film.act(ops, label)} onUpload={async (f) => (await uploadAsset(id, f)).asset} library={library} />;
 
   const dialogs = (
     <>

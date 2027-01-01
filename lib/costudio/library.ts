@@ -15,8 +15,8 @@ import { freeBytesAt, lowSpaceWordsFor } from './freeSpace';
 
 /** Room kept free after a library picture is written: the index and a copy while it is made. */
 const LIBRARY_SPARE_BYTES = 1024 * 1024;
-import { changeProject, costudioRoot, readProject, storeAsset, type ChangeOutcome } from './store';
-import { LIMITS, type Reference } from './types';
+import { changeProject, costudioRoot, readAsset, readProject, storeAsset, type ChangeOutcome } from './store';
+import { LIMITS, type Op, type Reference } from './types';
 
 export const LIBRARY_KINDS = ['person', 'place', 'look'] as const;
 /** Most entries one library keeps. A save past it is refused, so the file and its lookups stay small. */
@@ -76,6 +76,19 @@ function changeIndex<T>(change: (entries: LibraryEntry[]) => Promise<{ entries: 
   });
 }
 
+/**
+ * The file of a library picture, found by its hash through the index: only a picture an entry holds is served. Null when no
+ * entry holds it.
+ */
+export async function libraryPictureFor(hash: string): Promise<{ path: string; mime: string } | null> {
+  if (!/^[a-f0-9]{64}$/.test(hash)) return null;
+  const entry = (await readIndex()).find((e) => e.asset?.hash === hash);
+  if (!entry?.asset) return null;
+  const file = assetFile(entry.asset.hash, entry.asset.ext);
+  const exists = await fs.stat(file).then(() => true, () => false);
+  return exists ? { path: file, mime: entry.asset.mime } : null;
+}
+
 export async function listLibrary(): Promise<LibraryEntry[]> {
   return readIndex();
 }
@@ -131,6 +144,43 @@ export async function saveToLibrary(input: {
 
 const defaultId = () => createHash('sha256').update(`${Date.now()}${Math.random()}`).digest('hex').slice(0, 12);
 
+/** Renames an entry. The name is checked by the same rule as a save: a realistic picture of a real, named person stays refused. */
+export async function renameInLibrary(id: string, name: unknown): Promise<LibraryResult<{ entry: LibraryEntry }>> {
+  if (!ID.test(id)) return { ok: false, error: 'There is no such library entry.' };
+  const clean = typeof name === 'string' ? name.trim() : '';
+  if (!clean) return { ok: false, error: 'Give the entry a name, such as "The baker".' };
+  if (clean.length > LIMITS.words.name) return { ok: false, error: `The name is ${clean.length} characters. The most is ${LIMITS.words.name}: shorten it.` };
+  type Renamed = { error: string } | { entry: LibraryEntry };
+  const result = await changeIndex<Renamed>(async (entries) => {
+    const entry = entries.find((e) => e.id === id);
+    if (!entry) return { entries, result: { error: 'There is no such library entry.' } };
+    const refused = refusalFor(clean, entry.look, entry.asset !== null);
+    if (refused) return { entries, result: { error: refused } };
+    const renamed: LibraryEntry = { ...entry, name: clean };
+    return { entries: entries.map((e) => (e.id === id ? renamed : e)), result: { entry: renamed } };
+  });
+  return 'error' in result ? { ok: false, error: result.error } : { ok: true, entry: result.entry };
+}
+
+/**
+ * Saves a shot's person, place or look to the library: its picture words, and its chosen still as the picture when it has one.
+ * The same refusal applies as for any save.
+ */
+export async function saveShotToLibrary(projectId: string, input: { shot: string; kind: unknown; name: unknown; newId?: () => string; freeBytes?: (dir: string) => Promise<number | null> }): Promise<LibraryResult<{ entry: LibraryEntry }>> {
+  const project = await readProject(projectId);
+  if (!project) return { ok: false, error: 'There is no such film.' };
+  const shot = project.shots.find((x) => x.id === input.shot);
+  if (!shot) return { ok: false, error: 'There is no such shot.' };
+  const take = shot.still ? shot.takes.find((t) => t.id === shot.still) : undefined;
+  let picture: Uint8Array | undefined;
+  if (take && take.kind === 'still') {
+    const file = await readAsset(projectId, take.asset);
+    if (!file) return { ok: false, error: 'The shot\'s picture is missing from the film. Make a new picture and try again.' };
+    picture = new Uint8Array(await fs.readFile(file.path));
+  }
+  return saveToLibrary({ kind: String(input.kind), name: input.name, look: shot.picture, picture, newId: input.newId, freeBytes: input.freeBytes });
+}
+
 /** Removes an entry. Its picture is removed only when no other entry holds the same picture; films have their own copies. */
 export async function removeFromLibrary(id: string): Promise<LibraryResult<{ removed: boolean }>> {
   if (!ID.test(id)) return { ok: false, error: 'There is no such library entry.' };
@@ -154,7 +204,7 @@ export async function removeFromLibrary(id: string): Promise<LibraryResult<{ rem
 export async function useFromLibrary(
   projectId: string,
   entryId: string,
-  req: { rev: number; requestId: string; by: 'person' | 'agent' },
+  req: { rev: number; requestId: string; by: 'person' | 'agent'; shot?: string },
 ): Promise<LibraryResult<{ outcome: ChangeOutcome; reference: Reference }>> {
   if (!ID.test(entryId)) return { ok: false, error: 'There is no such library entry.' };
   const entry = (await readIndex()).find((e) => e.id === entryId);
@@ -172,6 +222,11 @@ export async function useFromLibrary(
     asset = stored.hash;
   }
   const reference: Reference = { id: `lib-${entry.id}`, name: entry.name, kind: entry.kind === 'look' ? 'style' : entry.kind, look: entry.look, asset };
-  const outcome = await changeProject(projectId, { rev: req.rev, requestId: req.requestId, by: req.by, ops: [{ op: 'set_reference', reference }] });
+  // The reference and, when a shot was named, its place in that shot are one change: one Undo step.
+  const ops: Op[] = [{ op: 'set_reference', reference }];
+  const shot = req.shot ? project.shots.find((x) => x.id === req.shot) : undefined;
+  if (req.shot && !shot) return { ok: false, error: 'There is no such shot.' };
+  if (shot && !shot.references.includes(reference.id)) ops.push({ op: 'set_shot', id: shot.id, fields: { references: [...shot.references, reference.id] } });
+  const outcome = await changeProject(projectId, { rev: req.rev, requestId: req.requestId, by: req.by, ops });
   return { ok: true, outcome, reference };
 }
