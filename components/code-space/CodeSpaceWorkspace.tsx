@@ -893,7 +893,12 @@ export function CodeSpaceWorkspace() {
       project = createCodeSpaceProject({ name: state.projectName, sourceType: 'local', rootPath: state.projectRoot, source: { sourceType: 'local', repoPath: state.projectRoot, authMode: 'none' } });
       await projectActions.addProject(project);
     }
-    updateSession(sessionFromElsewhere(state, project.id));
+    // The turns before the latest one are in the agent's saved thread, not in this page's run: they are added so the conversation is whole.
+    const earlier = await fetch(`/api/code-space/sessions/${encodeURIComponent(state.sessionId)}/earlier`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ root: state.projectRoot }) })
+      .then((answer) => (answer.ok ? answer.json() as Promise<{ turns?: Array<{ role: 'user' | 'assistant'; content: string }> }> : null))
+      .then((body) => body?.turns ?? [], () => []);
+    const fromElsewhere = sessionFromElsewhere(state, project.id);
+    updateSession({ ...fromElsewhere, messages: [...earlier.map((turn, index) => ({ id: `earlier-${state.sessionId}-${index}`, role: turn.role, content: turn.content, createdAt: state.startedAt })), ...fromElsewhere.messages] });
     setActiveProjectId(project.id);
     setActiveSessionId(state.sessionId);
     setDrawerOpen(false);
