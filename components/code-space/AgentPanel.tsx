@@ -1784,6 +1784,7 @@ export function AgentPanel({
           <LineNotes />
           <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); if (nextValue.trim()) spendFollowUps(); }} onSubmit={(nextValue, nextMentions, options) => { spendFollowUps(); send(nextValue, nextMentions, options?.now); }} mentionIndex={effectiveIndex} serverResources={serverResources} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? (touchKeyboard() ? 'Message the agent. It reads this after its current step. Send now interrupts the step.' : 'Message the agent. It reads this after its current step. ⌘↵ sends it now.') : 'Describe the change. @ adds a file, / shows commands and skills'} onFiles={attach} />
           {voice.state === 'idle' && voice.problem && <p role="alert" className="px-1 pt-1 text-[13px] leading-[18px] text-danger">{voice.problem}</p>}
+          {!projectRootPath && <p className="px-1 pb-1 text-[13px] leading-5 text-ink-400">Open a folder first. Send opens the folder chooser and keeps your message.</p>}
           <div className="ui-fit -mx-1.5 mt-1 flex items-center">
             {voice.state !== 'idle' ? <VoiceBar voice={voice} /> : <>
             <PictureButton busy={pictures.busy} disabled={isRunning} count={pictures.items.length} onAdd={(files) => void pictures.add(files)} />
@@ -1808,7 +1809,6 @@ export function AgentPanel({
                 !projectRootPath ? (
                   // No folder: the button opens the folder chooser instead of sending. The text stays where it is.
                   <>
-                    <span className="mr-1 text-[13px] leading-5 text-ink-400">Open a folder first</span>
                     <IconButton icon={FolderInput} filled tone="go" className="rounded-xl" label="Open a folder" tip="Open a folder first. Your message is kept." disabled={!projectBar} onClick={() => projectBar?.onOpenFolder()} />
                   </>
                 ) : (
