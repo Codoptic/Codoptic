@@ -1,23 +1,24 @@
 import { CATALOGUE } from '@/lib/plugins/catalogue';
 import type { CatalogueApp } from '@/lib/plugins/types';
 import type { CodeAgentContext, ToolExecutionResult } from '../tools/context';
-import { requestWords } from './toolRank';
+import { needWords, requestWords } from './toolRank';
 
 /** At most this many apps are offered for one need. */
 export const SUGGEST_LIMIT = 3;
 
 /**
  * The catalogue apps that match a need and that the person has not connected. The words count in the app's name, its id, its
- * category and its purpose. An app with no word in common is not offered.
+ * category and its purpose; a word the person used counts twice, and a word that means the same kind of thing (calendar, meeting)
+ * counts once (round six W6.4, audit A3 F5). An app with no word in common is not offered.
  */
 export function matchUnconnectedApps(need: string, connectedIds: ReadonlySet<string>, catalogue: readonly CatalogueApp[] = CATALOGUE): CatalogueApp[] {
-  const words = requestWords(need);
-  if (!words.length) return [];
+  const { primary, related } = needWords(need);
+  if (!primary.length) return [];
   return catalogue
     .filter((app) => !connectedIds.has(app.id))
     .map((app, index) => {
       const haystack = new Set(requestWords(`${app.id} ${app.name} ${app.category} ${app.purpose}`));
-      const score = words.filter((word) => haystack.has(word)).length;
+      const score = 2 * primary.filter((word) => haystack.has(word)).length + related.filter((word) => haystack.has(word)).length;
       return { app, index, score };
     })
     .filter((item) => item.score > 0)

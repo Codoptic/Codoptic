@@ -1,6 +1,9 @@
 /**
  * Finds the MCP tools a plain request means. Each word of the request counts where it appears: in the tool's name, in the app's
  * name, in the app's purpose from the catalogue, or in the tool's description. Plurals match their singular ("queries" is "query").
+ * Round six W6.4 (audit A3 F5): a tool's own name counts most, an action word such as "create" counts little, and the app's name and
+ * purpose count once per word, so they do not pull in every tool of an app. Everyday words for a need (calendar, drive, email) also
+ * count, a little less, as the words an app or tool would use.
  */
 export interface RankableTool {
   name: string;
@@ -27,7 +30,7 @@ const STOP_WORDS = new Set([
   'please', 'show', 'the', 'this', 'to', 'what', 'which', 'with', 'i', 'are', 'that', 'find', 'get', 'give', 'list', 'tell',
 ]);
 
-function stem(word: string): string {
+export function stem(word: string): string {
   if (word.length > 4 && word.endsWith('ies')) return `${word.slice(0, -3)}y`;
   if (word.length > 3 && word.endsWith('s') && !word.endsWith('ss')) return word.slice(0, -1);
   return word;
@@ -43,12 +46,41 @@ export function requestWords(text: string): string[] {
   return [...new Set(words)];
 }
 
+/** Action words that many tools share ("create_issue", "create_event"): they count little, so they do not pick a tool by themselves. */
+const GENERIC_ACTIONS = new Set(['create', 'get', 'list', 'search', 'send', 'update', 'delete', 'read', 'find', 'make', 'add', 'run', 'set']);
+
+/** Everyday words for a need, and the words a tool or an app for it would use. They count less than the person's own words. */
+const NEED_SYNONYMS: Record<string, string[]> = {
+  calendar: ['event', 'schedule', 'meeting', 'calendly', 'booking'],
+  schedule: ['calendar', 'event', 'meeting'],
+  meeting: ['calendar', 'event', 'schedule'],
+  drive: ['file', 'document', 'storage'],
+  file: ['document', 'storage', 'drive'],
+  document: ['doc', 'file'],
+  doc: ['document', 'file'],
+  email: ['mail', 'message', 'inbox'],
+  mail: ['email', 'inbox'],
+  inbox: ['email', 'mail'],
+  spreadsheet: ['sheet', 'excel'],
+  excel: ['spreadsheet', 'sheet'],
+  sheet: ['spreadsheet', 'excel'],
+  teams: ['chat', 'message'],
+};
+
+/** The words a request needs, and the words that mean the same kind of thing (stemmed like the request's own). Primary words come first. */
+export function needWords(query: string): { primary: string[]; related: string[] } {
+  const primary = requestWords(query);
+  const primarySet = new Set(primary);
+  const related = [...new Set(primary.flatMap((word) => (NEED_SYNONYMS[word] ?? []).map(stem)))].filter((word) => !primarySet.has(word));
+  return { primary, related };
+}
+
 /**
  * The tools that match the request, best first. An empty request keeps every tool in its own order. A request with words that
- * match nothing returns no tool. A word that matches the tool's name counts most, then its app, its app's purpose, its description.
+ * match nothing returns no tool. A word in the tool's name counts most (an action word less), then its app, its app's purpose, its description.
  */
 export function rankMcpTools<T extends RankableTool>(tools: readonly T[], query: string, apps: ReadonlyMap<string, AppWords>): T[] {
-  const words = requestWords(query);
+  const { primary: words, related } = needWords(query);
   if (!words.length) return query.trim() ? [] : [...tools];
   const scored = tools.map((tool, index) => {
     const server = serverOfTool(tool.name);
@@ -59,9 +91,14 @@ export function rankMcpTools<T extends RankableTool>(tools: readonly T[], query:
     const descriptionWords = new Set(requestWords(tool.description));
     let score = 0;
     for (const word of words) {
-      if (nameWords.has(word)) score += 3;
-      if (appWords.has(word)) score += 3;
-      if (purposeWords.has(word)) score += 2;
+      if (nameWords.has(word)) score += GENERIC_ACTIONS.has(word) ? 1 : 3;
+      if (appWords.has(word)) score += 1;
+      if (purposeWords.has(word)) score += 1;
+      if (descriptionWords.has(word)) score += 1;
+    }
+    for (const word of related) {
+      if (nameWords.has(word)) score += 2;
+      if (appWords.has(word) || purposeWords.has(word)) score += 1;
       if (descriptionWords.has(word)) score += 1;
     }
     return { tool, index, score };
