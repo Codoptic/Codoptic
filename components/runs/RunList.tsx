@@ -69,7 +69,7 @@ function RunRow({ run, now, busy, act }: RowProps) {
             <summary className="ui-row inline-flex cursor-pointer items-center gap-1 rounded py-1 hover:text-ink-200">Details</summary>
             <p className="tabular-nums">{more.join(' · ')}</p>
           </details>
-          {(run.wentOn || (run.note && !run.approvals.length)) && <p className="mt-1 whitespace-pre-wrap text-[13px] text-ink-300">{run.wentOn ? 'The conversation carried on in a later run.' : run.wake ? `Wakes ${whenIt(run.wake)}: ${run.wake.reason}` : run.state === 'asleep' ? 'Its wait was called off.' : run.note}</p>}
+          {(run.wentOn || (run.note && !run.approvals.length)) && <p className="mt-1 whitespace-pre-wrap text-[13px] text-ink-300">{run.wentOn ? 'The conversation carried on in a later run.' : run.wake ? (run.wake.line ?? `Wakes ${whenIt(run.wake)}: ${run.wake.reason}`) : run.state === 'asleep' ? 'Its wait was called off.' : run.note}</p>}
           {run.wake && <LoopJournal sessionId={run.wake.sessionId} />}
         </div>
         {run.wake && (

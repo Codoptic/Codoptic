@@ -29,6 +29,27 @@ export function askedFor(messages: ReadonlyArray<{ role: string; content: string
   return note > 0 ? asked.slice(0, note) : asked;
 }
 
+/**
+ * The part of one message that is the person's own words, or undefined when none of it is: a wake, a note from another run, or a
+ * restart note on its own. A request with a restart note below it keeps only the request above the note. Answers to the agent's
+ * questions are the person's words and stay. Other people's comments and check names reach the runtime inside wake messages.
+ */
+export function personsPart(text: string): string | undefined {
+  if (text.startsWith(WAKE_HEADING) || text.startsWith(RUN_MESSAGE_HEADING) || text.startsWith(RESTART_HEADING)) return undefined;
+  const note = text.indexOf(`\n\n${RESTART_HEADING}`);
+  return note > 0 ? text.slice(0, note) : text;
+}
+
+/** The person's own words among these texts, in order (see personsPart). */
+export function personsWords(texts: readonly string[]): string[] {
+  return texts.map(personsPart).filter((text): text is string => text !== undefined);
+}
+
+/** The person's own words in a conversation's messages, in order: their messages without wake, run and restart messages. */
+export function saidByPerson(messages: ReadonlyArray<{ role: string; content: string }>): string[] {
+  return personsWords(messages.filter((message) => message.role === 'user').map((message) => message.content));
+}
+
 /** What the person said to start a run, when that was answers to the agent's questions and not a request. For lists that show plain text. */
 export function answersSaid(messages: ReadonlyArray<{ role: string; content: string }>): string | undefined {
   const last = messages.findLast((message) => message.role === 'user')?.content;

@@ -407,7 +407,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
         {run?.wake && (
           <div className="flex items-center gap-2 rounded-xl border border-ink-700 px-3 py-1.5">
             <Moon size={20} aria-hidden className="shrink-0 text-ink-400" />
-            <span className="min-w-0 flex-1 text-sm leading-5"><span className="block font-medium text-ink-100">Wakes {whenIt(run.wake)}</span><span className="line-clamp-2 text-ink-400">{run.wake.reason}</span></span>
+            <span className="min-w-0 flex-1 text-sm leading-5"><span className="block font-medium text-ink-100">{run.wake.line ?? `Wakes ${whenIt(run.wake)}`}</span><span className="line-clamp-2 text-ink-400">{run.wake.reason}</span></span>
             <IconButton icon={Sunrise} label="Wake now" tone="go" className="!h-11 !w-11" disabled={!live || busy} onClick={() => void act({ do: 'wake', runId: feed.runId, on: true })} />
             <IconButton icon={BellOff} label="Don’t wake it" tone="stop" className="!h-11 !w-11" disabled={!live || busy} onClick={() => void act({ do: 'wake', runId: feed.runId, on: false })} />
           </div>

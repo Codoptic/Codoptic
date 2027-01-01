@@ -9,8 +9,11 @@ import { getRunAbortSignal } from '../runAbortRegistry';
 import { onMessageArrival } from '../steerQueue';
 import { safeTest } from '../safeRegex';
 import { cancelWake, duration, wakeFromPullRequest } from '../wakes/dispatcher';
+import { isChecksRef, isNamedAddress, projectTexts, readChecks } from '../wakes/ciWatch';
+import { PermissionManager } from '../permissionManager';
+import type { RuntimeToolDefinition } from '../toolRegistry';
 import { monitorsOf, startMonitor, stopMonitor, tellPersonLost, type MonitorDeps } from '../wakes/monitors';
-import { saveWake, type Wake } from '../wakes/store';
+import { loadWake, saveWake, type Wake } from '../wakes/store';
 import type { CodeAgentContext, ToolExecutionResult } from './context';
 import { stampOf } from './fileStamp';
 import { str } from './shared';
@@ -32,15 +35,43 @@ export function takeAsleep(runId: string): Wake | undefined {
 
 const refuse = (content: string): ToolExecutionResult => ({ content, isError: true, recoverable: true });
 
+/** An https address, or a plain-http one on this Mac. Nothing else is read. */
+const isWebAddress = (value: string): boolean => /^https:\/\/[^\s/]+/i.test(value) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(value);
+
 export async function waitFor(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
   const { minutes, pattern } = call.input;
   const [reason, at, jobId, file, forRunId] = ['reason', 'at', 'jobId', 'path', 'runId'].map((name) => str(call.input[name]).trim()) as [string, string, string, string, string];
   if (ctx.isSubagent && call.input.cancel === true) return refuse('A helper cannot call off the conversation wait. Tell the agent that started you.');
+  const checksRef = str(call.input.checks).trim();
+  const address = str(call.input.address).trim();
+  const expectText = str(call.input.expect).trim();
+  const watching = Boolean(checksRef || address);
   if (call.input.cancel === true) {
     const wake = await cancelWake(ctx.sessionId, ctx.runId);
     return { content: wake ? `Called off. This conversation no longer wakes for: ${wake.reason}` : 'Nothing was going to wake this conversation.' };
   }
   if (!reason) return refuse('Say in reason what you are waiting for and what you will do then: you read it when you wake.');
+  if (watching && ctx.isSubagent) return refuse('A helper cannot wait on checks or an address. Tell the agent that started you.');
+  if (checksRef && !isChecksRef(checksRef)) return refuse(`"${checksRef}" is not a commit id, a pull request number or a pull request link.`);
+  if (address) {
+    if (!isWebAddress(address)) return refuse(`"${address}" is not an https address.`);
+    if (!expectText) return refuse('Say in expect what the page must show before it counts as done, for example the version number.');
+    // An address the person or the project named is read as it is. Any other is read only when a web page read would be allowed
+    // in this run, so it never needs more approval than a page read does.
+    // ctx.personSaid holds only the person's own messages (see toolExecutor personWrote); the project's own files are the other source.
+    const named = isNamedAddress(address, [...(ctx.personSaid ?? []), ...(await projectTexts(ctx.root))]);
+    if (!named && new PermissionManager().decide({ name: 'fetch_url', permission: 'auto', riskLevel: 'safe' } as RuntimeToolDefinition, ctx.autonomy).approvalRequired) {
+      return refuse(`${address} is named neither by the person nor by the project, and reading an address the run has not been given is a web read: it needs the person's approval here. Ask them, and set the wait once they agree.`);
+    }
+  }
+  // A wait that cannot be watched is refused now, and said plainly, rather than kept and left silent.
+  let look: Awaited<ReturnType<typeof readChecks>> | undefined;
+  if (checksRef) {
+    look = await readChecks(ctx.root, checksRef);
+    if (look.outcome === 'unavailable') return refuse(`${look.message ?? 'Codoptic cannot read the checks.'} Codoptic cannot watch the checks until it can, so the wait has not started.`);
+    // A first look that already failed is the answer: there is nothing to wait for.
+    if (look.outcome === 'failed') return { content: `The checks on ${checksRef} have failed, so no wait was set. Read what failed before you go on.\n${look.facts}` };
+  }
   const now = Date.now();
   let ms: number | undefined;
   if (typeof minutes === 'number' && Number.isFinite(minutes) && minutes > 0) ms = minutes * 60_000;
@@ -50,7 +81,7 @@ export async function waitFor(call: ToolCall, ctx: CodeAgentContext): Promise<To
     if (time <= now) return refuse(`${at} has passed. It is now ${localTime(now)}.`);
     ms = time - now;
   }
-  if (ms === undefined && !jobId && !file && !forRunId) return refuse('Say what to wait for: minutes, at, jobId, path or runId.');
+  if (ms === undefined && !jobId && !file && !forRunId && !watching) return refuse('Say what to wait for: minutes, at, jobId, path, runId, checks or address.');
   if (file && (path.isAbsolute(file) || !isInsideReal(ctx.root, path.join(ctx.root, file)))) return refuse('path has to be a file or folder in this project, from its root.');
   const job = jobId ? getBackgroundJob(jobId) : undefined;
   if (jobId && !job) return refuse(`No background job "${jobId}". job_list shows them.`);
@@ -70,7 +101,7 @@ export async function waitFor(call: ToolCall, ctx: CodeAgentContext): Promise<To
   const jobFrom = job ? (job.totalChars ?? job.output.length) : undefined;
   const stamp = file ? await stampOf(ctx.root, file) : undefined;
 
-  if (job || longest <= IN_PLACE_MS) {
+  if (job || (longest <= IN_PLACE_MS && !watching)) {
     const happened = await here({ ms: Math.min(longest, IN_PLACE_MS), jobId: job?.jobId, from: jobFrom, pattern: str(pattern), changed: file ? async () => (await stampOf(ctx.root, file)) !== stamp : undefined }, ctx);
     if (happened) return { content: happened === 'job' ? `Job ${jobId} ${job!.done ? 'has ended' : 'wrote what you wait for'}. Read it with job_output.` : happened === 'file' ? `${file} changed.` : 'A message from the person arrived. Read it before you go on.' };
     if (ctx.signal?.aborted) return refuse('Stopped.');
@@ -81,7 +112,10 @@ export async function waitFor(call: ToolCall, ctx: CodeAgentContext): Promise<To
     version: 1, sessionId: ctx.sessionId, runId: ctx.runId, projectRoot: ctx.root, projectName: ctx.projectId, reason: reason.slice(0, 600),
     armedAt: now, dueAt: until, count: 1, quiet: 0,
     ...(jobId ? { jobId, jobFrom, ...(str(pattern) ? { pattern: str(pattern) } : {}) } : {}), ...(file ? { path: file, stamp } : {}), ...(forRunId ? { forRunId } : {}),
+    ...(checksRef ? { ci: { ref: checksRef } } : {}), ...(address ? { address: { url: address, expect: expectText } } : {}),
   };
+  // The wait this one replaces, read before it is saved over.
+  const replaced = await loadWake(ctx.sessionId).catch(() => null);
   // Stored before the model is told it is asleep: a wait that cannot be kept is refused, so nothing is promised that nothing will keep.
   try {
     await saveWake(wake);
@@ -89,8 +123,11 @@ export async function waitFor(call: ToolCall, ctx: CodeAgentContext): Promise<To
     return refuse('The wait could not be saved, so nothing would wake this conversation, and you are still awake. Try the wait again. If it keeps failing, the disk may be full: say so to the person.');
   }
   asleep.set(ctx.runId, wake);
-  const events = [jobId && (pattern ? `job ${jobId} writes /${str(pattern)}/ or ends` : `job ${jobId} ends`), file && `${file} changes`, forRunId && `run ${forRunId} ends`].filter(Boolean).join(', or ');
-  return { content: `Asleep until ${localTime(until)}${events ? `, or until ${events}` : ''}. ${reason}` };
+  const events = [jobId && (pattern ? `job ${jobId} writes /${str(pattern)}/ or ends` : `job ${jobId} ends`), file && `${file} changes`, forRunId && `run ${forRunId} ends`, checksRef && `the checks on ${checksRef} finish`, address && `${address} shows "${expectText}"`].filter(Boolean).join(', or ');
+  const seen = !look ? '' : look.outcome === 'no_checks' ? ` No checks have started on ${checksRef} yet. Codoptic will say so if none start within 15 minutes.` : look.outcome === 'passed' ? ` The checks passed on this look. A second look 30 seconds later confirms it before this wakes you.` : ` ${(look.facts.split('\n')[0] ?? '').trim()}`;
+  const replaces = replaced ? `This replaces the wait for ${replaced.reason}. ` : '';
+  const since = watching ? ` Waiting since ${localTime(now)}.` : '';
+  return { content: `${replaces}Asleep until ${localTime(until)}${events ? `, or until ${events}` : ''}. ${reason}${since}${seen}` };
 }
 
 /** Waits here. Null when the time ran out. */

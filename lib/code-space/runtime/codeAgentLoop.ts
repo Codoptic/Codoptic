@@ -57,6 +57,7 @@ import { formatSkillCatalog, listSkillCatalog, type DiskSkill } from './skills';
 import { refreshRunSkills } from './skillLoader';
 import { InstructionLoader } from './instructionLoader';
 import { ASK_MODE_TOOL_SPECS, personWrote, resolveToolAlias } from './toolExecutor';
+import { personsWords } from '@/lib/code-space/clarificationAnswers';
 import { isMarkdownPath, outlineNote, repeatedHeadingsNote } from './markdownOutline';
 import { takeCompactRequest } from './contextControl';
 import { rerunDeclaredReproduction } from './reproductionRerun';
@@ -1014,7 +1015,7 @@ export class CodeAgentLoop {
       const steered = ctx.isSubagent ? [] : drainSteerQueue(ctx.runId);
       if (steered.length) {
         this.personSpokeAt = Date.now();
-        personWrote(ctx, steered.map((item) => item.text));
+        personWrote(ctx, personsWords(steered.map((item) => item.text)));
         await ctx.emitRuntime('user.steering', { messages: steered });
         this.messages.push({ role: 'user', content: formatSteerInjection(steered) });
       }

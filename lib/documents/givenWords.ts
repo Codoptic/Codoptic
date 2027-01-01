@@ -6,6 +6,7 @@
 import type { ChatMessage } from '@/lib/agent/providers/types';
 import type { Entry } from '@/lib/tic/types';
 import type { GivenWords } from './givenFigures';
+import { personsWords } from '@/lib/code-space/clarificationAnswers';
 
 const MAKE_DOCUMENT = 'make_document';
 
@@ -24,8 +25,10 @@ export function givenOfMessages(messages: readonly ChatMessage[], personSaid?: r
   const person: string[] = [];
   for (const message of messages) {
     if (message.role === 'user') {
-      all.push(message.content);
-      if (!message.harness) person.push(message.content);
+      // A wake, a run's note or a restart note is not the person's words, and a comment inside it is not a given fact.
+      const own = personsWords([message.content]);
+      all.push(...own);
+      if (!message.harness) person.push(...own);
     } else if (message.role === 'tool') {
       for (const result of message.toolResults ?? []) {
         const call = callOf.get(result.toolCallId);

@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { redactSecretText } from '@/lib/security/secrets';
 import { writeFileAtomic } from '../atomicWrite';
 import { withFileLock } from '../fileLock';
+import { waitLine } from './ciWatch';
 
 /**
  * A conversation that ended its turn to wait, and what wakes it. One per session: a new wait replaces the last. It is on disk,
@@ -32,6 +33,12 @@ const WakeSchema = z.object({
   stamp: z.string().optional(),
   /** Another run: wakes when it ends. */
   forRunId: z.string().optional(),
+  /** A commit's or a pull request's checks (a commit id, or a pull request number or link): wakes when they pass, fail, or none start. */
+  ci: z.object({ ref: z.string() }).optional(),
+  /** What the checks or the address were found to be when the wait woke. Kept on the wait until its wake has started. */
+  result: z.object({ outcome: z.enum(['passed', 'failed', 'no_checks']), facts: z.string() }).optional(),
+  /** A web address that must show `expect` (for example a version) before the wait ends. Only an address the project or the person named. */
+  address: z.object({ url: z.string(), expect: z.string() }).optional(),
   /** Waits in a row without a word from the person, and how many of those changed no file. */
   count: z.number(),
   quiet: z.number(),
@@ -39,9 +46,12 @@ const WakeSchema = z.object({
 export type Wake = z.infer<typeof WakeSchema>;
 
 /** What a page or a phone is told about a wait. */
-export type WakeView = Pick<Wake, 'sessionId' | 'runId' | 'projectName' | 'reason' | 'armedAt' | 'dueAt' | 'jobId' | 'path' | 'forRunId' | 'count' | 'quiet'>;
-export const wakeView = ({ sessionId, runId, projectName, reason, armedAt, dueAt, jobId, path: file, forRunId, count, quiet }: Wake): WakeView =>
-  ({ sessionId, runId, projectName, reason: redactSecretText(reason), armedAt, dueAt, jobId, path: file, forRunId, count, quiet });
+export type WakeView = Pick<Wake, 'sessionId' | 'runId' | 'projectName' | 'reason' | 'armedAt' | 'dueAt' | 'jobId' | 'path' | 'forRunId' | 'count' | 'quiet' | 'ci' | 'address'> & {
+  /** One line for a person: what a check or address wait is for, and since when. Absent for other waits. */
+  line?: string;
+};
+export const wakeView = ({ sessionId, runId, projectName, reason, armedAt, dueAt, jobId, path: file, forRunId, count, quiet, ci, address }: Wake): WakeView =>
+  ({ sessionId, runId, projectName, reason: redactSecretText(reason), armedAt, dueAt, jobId, path: file, forRunId, count, quiet, ci, address, line: waitLine({ ci, address, armedAt }) });
 
 const folder = () => path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic', 'projects'), '_wakes');
 const fileFor = (sessionId: string) => path.join(folder(), `${createHash('sha256').update(sessionId).digest('hex').slice(0, 32)}.json`);
