@@ -86,9 +86,10 @@ export function ModeToggle() {
   };
 
   // The address says where you are; the stored mode catches up a moment later.
-  // Needs you is a page under Runs, so its address lights Runs.
-  const here = pathname === '/needs-you' ? MODE_ROUTES.runs : Object.values(MODE_ROUTES).find((route) => pathname === route || pathname.startsWith(`${route}/`));
-  const isActive = (place: (typeof PLACES)[number]) => (here ? place.covers.some((id) => MODE_ROUTES[id] === here) : place.covers.includes(mode));
+  // Needs you has its own entry in this menu, so its page lights that entry and no place.
+  const onNeeds = pathname === '/needs-you';
+  const here = Object.values(MODE_ROUTES).find((route) => pathname === route || pathname.startsWith(`${route}/`));
+  const isActive = (place: (typeof PLACES)[number]) => !onNeeds && (here ? place.covers.some((id) => MODE_ROUTES[id] === here) : place.covers.includes(mode));
   const hidden = PLACES.filter((place) => UNDER_MORE.includes(place.id));
 
   return (
@@ -115,7 +116,7 @@ export function ModeToggle() {
           </Tooltip>
         );
       })}
-      <NeedsYouButton />
+      <NeedsYouButton active={onNeeds} />
       <div className="hidden flex-col gap-1 md:mt-auto md:flex">
         <Tooltip text="Search actions, files and conversations" shortcut={searchKey} side="right">
           <button type="button" onClick={() => openPalette?.()} disabled={!openPalette} aria-keyshortcuts="Control+K Meta+K" className={`${ITEM} h-[52px] w-full text-ink-400 hover:bg-ink-800 hover:text-ink-100 disabled:opacity-40`}>
