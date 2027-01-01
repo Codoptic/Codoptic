@@ -41,6 +41,8 @@ export interface LinkRecord {
   endedAt: number | null;
   lastViewAt: number | null;
   views: number;
+  /** The owner has closed comments on this link. Reading the copy still works. Unset on records made before this. */
+  commentsOff?: boolean;
 }
 
 /** What the panel may show: the record without the key hash. */
@@ -199,6 +201,17 @@ export function endLinksForDesign(designId: string, now = Date.now()): number {
     .filter(Boolean).length;
 }
 
+/** Opens or closes comments on a link. Closed comments are refused at once; the copy and the comments already there stay. */
+export function setCommentsOff(id: string, off: boolean): boolean {
+  if (!LINK_ID.test(id)) return false;
+  const records = readRecords();
+  const record = records[id];
+  if (!record || record.endedAt !== null) return false;
+  records[id] = { ...record, commentsOff: off };
+  writeRecords(records);
+  return true;
+}
+
 /** Ends every open link. Used when remote access is turned off. */
 export function endAllLinks(now = Date.now()): number {
   return Object.values(readRecords())
@@ -352,6 +365,21 @@ export function deleteComment(id: string, commentId: string): boolean {
   return true;
 }
 
+/** The comments waiting on open links, by design: how many, and the newest one's time. Read for Needs you. */
+export function commentsByDesign(now = Date.now()): Array<{ designId: string; title: string; count: number; at: number }> {
+  const byDesign = new Map<string, { designId: string; title: string; count: number; at: number }>();
+  for (const record of Object.values(readRecords())) {
+    if (!isOpen(record, now)) continue;
+    const list = readComments(record.id);
+    if (list.length === 0) continue;
+    const row = byDesign.get(record.designId) ?? { designId: record.designId, title: record.title, count: 0, at: 0 };
+    row.count += list.length;
+    row.at = Math.max(row.at, ...list.map((c) => c.at));
+    byDesign.set(record.designId, row);
+  }
+  return [...byDesign.values()];
+}
+
 /** The comments of a link for the owner: no reference (the dedupe key is the visitor page's business). */
 export function ownerComments(id: string): Array<Omit<Comment, 'ref'>> {
   return readComments(id).map(({ ref: _ref, ...rest }) => {
@@ -375,6 +403,8 @@ export function storeComment(id: string, comment: Comment): 'ok' | 'full' | 'end
   // not made again: a comment must never bring back a link's folder.
   const record = readRecords()[id];
   if (!record || !isOpen(record, Date.now()) || !designExists(record.designId) || !existsSync(folderOf(id))) return 'ended';
+  // Comments closed by the owner are refused the same way: nothing is written. (A distinct answer for the visitor is Piece A's serve.ts.)
+  if (record.commentsOff) return 'ended';
   const known = cacheOf(id);
   if (known.count >= COMMENT_MAX_COMMENTS) return 'full';
   appendFileSync(commentsFile(id), JSON.stringify(comment) + '\n', { mode: 0o600 });
