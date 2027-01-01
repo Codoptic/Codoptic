@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage } from '@/lib/agent/providers';
 import { WAKE_HEADING } from '@/lib/code-space/clarificationAnswers';
-import { saidOf } from '../changeAsked';
 import { buildWorkState } from '../compactionEngine';
 import { failureFromLeftOut } from '../mission/checkCopy';
 import { formatMissionBlock, takeWork, type MissionRecord } from '../missionStore';
 import { memoryNote, offerAgentNote, takeAgentNotes } from '../run/runNotes';
+import { saidOf } from '../saidSoFar';
 
 // Where parts that were built apart meet.
 
