@@ -81,11 +81,26 @@ const COUNT_LABELS: Array<[keyof EmailCounts, string]> = [
   ['own', "Tic's own mail"],
 ];
 
+/** The Google status the Mac route answers: the sign-in, and which apps Tic may use. */
 interface GoogleStatus {
   configured: boolean;
   connected: boolean;
   email?: string;
+  mayEnd?: boolean;
+  apps?: Record<GoogleAppKey, boolean>;
 }
+
+type GoogleAppKey = 'gmail' | 'calendar' | 'drive' | 'docs' | 'sheets' | 'slides' | 'files';
+/** Short labels for the switches. Gmail, Calendar and Drive start on; the others are off until switched on. */
+const GOOGLE_APP_LABELS: Array<[GoogleAppKey, string]> = [
+  ['gmail', 'Gmail'],
+  ['calendar', 'Calendar'],
+  ['drive', 'Drive'],
+  ['docs', 'Docs'],
+  ['sheets', 'Sheets'],
+  ['slides', 'Slides'],
+  ['files', 'Make and edit files'],
+];
 
 const clock = (at: number) => new Date(at).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' });
 
@@ -662,17 +677,51 @@ function GoogleSection({ live }: { live: boolean }) {
     await route.load();
   };
 
+  // One switch per app. Each change is saved on the Mac; the next connect asks Google only for the apps that are new.
+  const setApp = async (app: GoogleAppKey, on: boolean) => {
+    const next = { ...(status?.apps ?? {}), [app]: on } as Record<GoogleAppKey, boolean>;
+    setBusy(true);
+    route.setProblem(null);
+    const reply = await call(GOOGLE, { do: 'apps', apps: next });
+    setBusy(false);
+    if (!reply.ok) return route.setProblem(reply.error);
+    await route.load();
+  };
+
   const disabled = !live || busy;
   return (
     <section className="space-y-3" aria-labelledby="google-heading">
       <Heading id="google-heading">Google</Heading>
       <ol className="list-decimal space-y-1 pl-5 text-[15px] leading-6 text-ink-200 marker:text-ink-400">
         <li>Open console.cloud.google.com and choose or create a project.</li>
-        <li>Turn on the Gmail API, Google Calendar API and Google Drive API (APIs &amp; Services, then Library).</li>
-        <li>Set up the OAuth consent screen. Keep it on Testing, and add your own address as a test user.</li>
+        <li>Turn on the Gmail, Google Calendar, Google Drive, Google Docs, Google Sheets and Google Slides APIs (APIs &amp; Services, then Library). Turn on only the apps you switch on below.</li>
+        <li>Set up the OAuth consent screen. Internal is for a Google Workspace account: no weekly sign-in. Testing is for a personal account: add your own address as a test user, and Google ends the sign-in every 7 days.</li>
         <li>Create credentials, OAuth client ID, type Desktop app. Copy the client ID and client secret below.</li>
       </ol>
-      <p className="text-[13px] leading-5 text-ink-400">A Testing app signs out every 7 days. Connect again when that happens.</p>
+      <form onSubmit={(event) => void saveClient(event)} className="space-y-3">
+        <Field label="Client ID">
+          <input autoComplete="off" spellCheck={false} value={clientId} onChange={(event) => setClientId(event.target.value)} className={`${field} min-h-11`} />
+        </Field>
+        <Field label="Client secret">
+          <input type="password" autoComplete="off" spellCheck={false} value={clientSecret} onChange={(event) => setClientSecret(event.target.value)} className={`${field} min-h-11`} />
+        </Field>
+        <Button type="submit" tone="go" filled className="min-h-11" busy={busy} disabled={disabled || !clientId.trim() || !clientSecret.trim()}>Save client</Button>
+      </form>
+      {status?.connected && status.mayEnd && <p role="status" className="text-[13px] leading-5 text-ink-300">This sign-in is seven days old. On a Testing app, Google may end it: connect again if Tic says it cannot reach Google.</p>}
+      {status?.connected && status.apps && (
+        <fieldset className="space-y-1" disabled={disabled}>
+          <legend className="text-[15px] font-semibold text-ink-100">Apps Tic may use</legend>
+          <p className="text-[13px] leading-5 text-ink-400">Tic keeps what it reads on this Mac’s model.</p>
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            {GOOGLE_APP_LABELS.map(([app, label]) => (
+              <label key={app} className="inline-flex min-h-11 items-center gap-2 text-[15px] text-ink-200">
+                <input type="checkbox" className="h-5 w-5" checked={status.apps?.[app] === true} onChange={(event) => void setApp(app, event.target.checked)} />
+                {label}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
       <form onSubmit={(event) => void saveClient(event)} className="space-y-3">
         <Field label="Client ID">
           <input autoComplete="off" spellCheck={false} value={clientId} onChange={(event) => setClientId(event.target.value)} className={`${field} min-h-11`} />

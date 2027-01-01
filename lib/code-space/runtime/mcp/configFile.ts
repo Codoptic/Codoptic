@@ -61,7 +61,31 @@ export interface HttpServerSpec {
   oauth?: OAuthSettings;
 }
 
+/**
+ * A server Codoptic itself runs inside the process, joined by an in-memory transport. Nothing starts and no token is passed in a
+ * command or environment. Only Codoptic adds these (lib/google/codeSpec.ts); no project or person file can name one: parseMcpConfig
+ * refuses the transport, and configuredServers drops any server that takes a built-in name.
+ */
+export interface BuiltinServerSpec {
+  transport: 'builtin';
+  builtin: 'google';
+  /** The apps whose switch is on for Code. Only these tools are listed. */
+  apps: string[];
+  name: string;
+  scope: McpScope;
+  timeoutMs: number;
+  timeoutDefaulted?: boolean;
+  disabled?: boolean;
+}
+
+/** The servers read from files. A built-in is never among them: it is a run-time spec (RunServerSpec). */
 export type McpServerSpec = StdioServerSpec | HttpServerSpec;
+/** Every server a run can start: the files' servers, and Codoptic's own. */
+export type RunServerSpec = McpServerSpec | BuiltinServerSpec;
+/** The file servers among a run's servers. A built-in server has no file, approval, pin or sign-in to check. */
+export function fileSpec(spec: RunServerSpec): McpServerSpec | undefined {
+  return spec.transport === 'builtin' ? undefined : spec;
+}
 
 export type McpConfigResult = { ok: true; servers: McpServerSpec[] } | { ok: false; code: string; reason: string };
 
@@ -330,7 +354,9 @@ export function isCodopticKeyName(name: string): boolean {
  * Fills the `${NAME}` templates of a server from the environment and checks the result with the same rules as a plain
  * value. A variable that is not set fails the server and names the variable; the value is never shown or kept.
  */
-export function expandServerSpec(spec: McpServerSpec, env: Record<string, string | undefined>): { ok: true; spec: McpServerSpec } | { ok: false; code: string; reason: string } {
+export function expandServerSpec(spec: RunServerSpec, env: Record<string, string | undefined>): { ok: true; spec: RunServerSpec } | { ok: false; code: string; reason: string } {
+  // Codoptic's own server has no template or file value to fill: it passes unchanged.
+  if (spec.transport === 'builtin') return { ok: true, spec };
   const fail = (code: string, reason: string) => ({ ok: false as const, code, reason: `server "${spec.name}" ${reason}` });
   // The model and mail keys Codoptic runs on are the person's: only a server they added themself may be given one.
   const allowed = spec.scope === 'user' ? env : Object.fromEntries(Object.entries(env).filter(([name]) => !isCodopticKeyName(name)));

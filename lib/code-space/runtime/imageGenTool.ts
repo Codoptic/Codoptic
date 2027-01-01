@@ -28,7 +28,7 @@ export const LEGACY_IMAGE_GEN_NAME = 'generate_image';
 const EXT_FORMAT: Record<string, OutputFormat> = { '.png': 'png', '.jpg': 'jpg', '.jpeg': 'jpg', '.webp': 'webp' };
 export const IMAGE_GEN_MODEL_IDS = MODELS.filter((m) => m.tier !== 'paid').map((m) => m.id);
 
-export type ImageGate = (call: ToolCall, ctx: CodeAgentContext, toolName: string, reason?: string, options?: { everyTime?: boolean }) => Promise<ToolExecutionResult | null>;
+export type ImageGate = (call: ToolCall, ctx: CodeAgentContext, toolName: string, reason?: string, options?: { everyTime?: boolean; always?: boolean }) => Promise<ToolExecutionResult | null>;
 
 export interface ImageGenDeps {
   store?: JobStore;
@@ -97,7 +97,7 @@ export async function runImageGen(call: ToolCall, ctx: CodeAgentContext, gate: I
     // Paid always asks, every time. The card shows the model, the number of pictures and the cost; approval runs only these arguments.
     const cost = route.estimate.totalUsd === null ? 'price not known' : `estimated cost $${route.estimate.totalUsd}`;
     const reason = `Paid picture: ${route.estimate.count} picture${route.estimate.count === 1 ? '' : 's'} with ${route.model.label} (${route.model.id}), ${cost}. The words are sent to the provider.`;
-    const blockedPaid = await gate(call, ctx, name, reason, { everyTime: true });
+    const blockedPaid = await gate(call, ctx, name, reason, { everyTime: true, always: true });
     if (blockedPaid) {
       await cancelJob(runner, planned.planned.job.id);
       return blockedPaid;

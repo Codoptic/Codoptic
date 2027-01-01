@@ -412,7 +412,7 @@ export function liveWatchDeps(wake: WatchDeps['wake'], options: { home?: string 
       // Mac Calendar and Google Calendar, whichever is turned on. Each line is one event as its tool wrote it.
       const tools = [
         ...(settings.apple?.on === true ? appleTools(true).filter((item) => item.spec.name === 'calendar_events') : []),
-        ...(settings.google?.on === true ? googleTools(true).filter((item) => item.spec.name === 'gcal_events') : []),
+        ...(settings.google?.on === true ? googleTools(true, {}, settings.google?.apps).filter((item) => item.spec.name === 'gcal_events') : []),
       ];
       if (!tools.length) throw new Error('No calendar is connected, so this watch cannot look.');
       const from = new Date();
@@ -429,7 +429,7 @@ export function liveWatchDeps(wake: WatchDeps['wake'], options: { home?: string 
     mail: async (ticId, account, query) => {
       const settings = await readSettings(ticId);
       const tool = account === 'gmail'
-        ? googleTools(settings.google?.on === true).find((item) => item.spec.name === 'gmail_search')
+        ? googleTools(settings.google?.on === true, {}, settings.google?.apps).find((item) => item.spec.name === 'gmail_search')
         : appleTools(settings.apple?.on === true).find((item) => item.spec.name === 'mail_search');
       if (!tool) throw new Error(`${ACCOUNT_WORDS[account]} is not connected, so this watch cannot look.`);
       const words = query.replace(/["()]/g, ' ').trim();

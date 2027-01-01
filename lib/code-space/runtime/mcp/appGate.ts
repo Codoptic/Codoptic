@@ -26,6 +26,8 @@ export interface AppToolRule {
 export type AppGateAction = 'today' | 'run' | 'ask' | 'ask_every_time' | 'refuse';
 
 export interface AppGate {
+  /** Asks at full access too (mail sent in the person's name). */
+  always?: boolean;
   action: AppGateAction;
   reason: string;
   message?: string;
@@ -88,4 +90,36 @@ export function gateAppTool(rule: AppToolRule | undefined, autonomy: AutonomyLev
   if (answer.alwaysAsks) return { action: 'ask_every_time', reason: 'This tool always asks: it deletes for good or moves money.' };
   if (answer.permission === 'allow' && answer.known) return { action: 'run', reason: 'Allowed on the Plugins page.' };
   return TODAY;
+}
+
+/** What a built-in tool does for this call: its kind, and the text the card shows (recipients, subject, whole body). */
+export interface BuiltinAction {
+  kind: 'read' | 'change' | 'send' | 'delete' | 'buy';
+  preview?: string;
+}
+
+/**
+ * The gate for a tool of Codoptic's own server (Code's Google). It has no Plugins page entry, so it gets its own rule here.
+ * Reading what the person switched on never asks. Making or changing a file runs at full access and asks at suggest-only.
+ * A send, a delete, a purchase or an invitation asks each time at every level: no remembered rule lifts it.
+ */
+export function gateBuiltinTool(name: string, action: BuiltinAction | undefined, autonomy: AutonomyLevel, readOnlyMode = false): AppGate {
+  // A tool the server does not know is not run without a question.
+  if (!action) return { action: 'ask_every_time', always: true, reason: 'This tool is not in Codoptic’s Google set, so it asks first.' };
+  if (action.kind === 'read') return { action: 'run', reason: 'Reading what you switched on does not ask.' };
+  if (readOnlyMode) {
+    return {
+      action: 'refuse',
+      reason: 'Plan and Ask modes allow only reading.',
+      refused: 'mode',
+      message: `${name} changes things, and Plan and Ask modes allow only reading. Do not retry it here.`,
+      recoverable: false,
+    };
+  }
+  if (action.kind === 'send' || action.kind === 'delete' || action.kind === 'buy') {
+    const reason = action.preview ?? 'This sends, deletes or buys something, so it asks each time.';
+    return { action: 'ask_every_time', always: true, reason };
+  }
+  if (autonomy === 'suggest_only') return { action: 'ask', reason: action.preview ?? 'You review each change, so this asks first.' };
+  return { action: 'run', reason: 'Making or changing a file you asked for does not ask.' };
 }

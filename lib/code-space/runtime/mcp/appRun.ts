@@ -1,6 +1,7 @@
 import type { AutonomyLevel } from '@/lib/code-space/domain';
 import type { PluginsView } from '@/lib/plugins/types';
-import { gateAppTool, type AppGate, type AppToolAnswer, type AppToolRule } from './appGate';
+import { gateAppTool, gateBuiltinTool, type AppGate, type AppToolAnswer, type AppToolRule } from './appGate';
+import { describeGoogleCall, GOOGLE_SERVER_NAME } from '../../../google/server';
 
 /**
  * The Plugins page as one run reads it: which person-list apps the coding agent may start, and each tool's answer. A page that
@@ -117,7 +118,9 @@ export class AppRun {
     for (const id of ids) this.suggested.add(id);
   }
 
-  gateFor(name: string, autonomy: AutonomyLevel, readOnlyMode = false): AppGate {
+  gateFor(name: string, autonomy: AutonomyLevel, readOnlyMode = false, input?: unknown): AppGate {
+    // Codoptic's own Google server has no Plugins page entry: it gets its own rule, read from the call's input (never from {}).
+    if (name.startsWith(`mcp__${GOOGLE_SERVER_NAME}__`)) return gateBuiltinTool(name, describeGoogleCall(name, input), autonomy, readOnlyMode);
     const rule = this.rules.get(name);
     return gateAppTool(rule, autonomy, Boolean(rule && this.signedOut().has(rule.server)), readOnlyMode);
   }

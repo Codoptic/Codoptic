@@ -763,7 +763,7 @@ describe('image_gen', () => {
         expect.anything(),
         'image_gen',
         expect.stringContaining('gpt-image-2.6-flare'),
-        { everyTime: true },
+        { everyTime: true, always: true },
       );
       expect(String(host.gate.mock.calls[0]![3])).toContain('price not known');
       expect(fetchMock).not.toHaveBeenCalled();

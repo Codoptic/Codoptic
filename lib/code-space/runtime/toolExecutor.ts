@@ -305,7 +305,8 @@ export class ToolExecutor implements ToolHost {
           recoverable: isAutonomyPolicyFailureRecoverable(ctx.autonomy, decision.permission),
         };
       }
-      if (decision.permission === 'approval_required')
+      // Money always asks, also where the level allows the tool itself without a question.
+      if (decision.permission === 'approval_required' || options?.always)
         return (await this.parkApproval(call, ctx, toolName, reason ?? decision.reason, options ?? {})) ?? null;
       return null;
     },
@@ -734,13 +735,13 @@ export class ToolExecutor implements ToolHost {
               });
             }
             // An app on the person's list: the Plugins page's answer decides (mcp/appRun.ts). Any other server keeps the rule below.
-            const app = ctx.appRun?.gateFor(call.name, ctx.autonomy, ctx.permissionMode === 'plan' || ctx.permissionMode === 'ask' || ctx.isSubagent === true);
+            const app = ctx.appRun?.gateFor(call.name, ctx.autonomy, ctx.permissionMode === 'plan' || ctx.permissionMode === 'ask' || ctx.isSubagent === true, call.input);
             if (app && app.action !== 'today') {
               if (app.action === 'refuse')
                 return { refused: app.refused ?? 'needs_approval', content: app.message ?? app.reason, isError: true, recoverable: app.recoverable ?? false };
               // Asked every time: no remembered rule lifts it, and it offers no "always allow" (parkApproval skips both).
               if (app.action !== 'run') {
-                const parked = await this.parkApproval(call, ctx, call.name, app.reason, app.action === 'ask_every_time' ? { everyTime: true } : undefined);
+                const parked = await this.parkApproval(call, ctx, call.name, app.reason, app.action === 'ask_every_time' ? { everyTime: true, ...(app.always ? { always: true } : {}) } : undefined);
                 if (parked) return parked;
               }
               return signInAfterCall(ctx, call.name, await invokeMcp(this, call, ctx));
@@ -782,7 +783,7 @@ export class ToolExecutor implements ToolHost {
     ctx: CodeAgentContext,
     name: string,
     reason: string,
-    options: { everyTime?: boolean; site?: string; grant?: string; setup?: 'accessibility' | 'screen'; ownRule?: boolean; yours?: string } = {},
+    options: { everyTime?: boolean; always?: boolean; site?: string; grant?: string; setup?: 'accessibility' | 'screen'; ownRule?: boolean; yours?: string } = {},
   ): Promise<ToolExecutionResult | null> {
     const parked = await this.parkApprovalOnce(call, ctx, name, reason, options);
     // An approval can wait a long time, and the person may edit files while its card is open. When this call is the only one of
@@ -801,7 +802,7 @@ export class ToolExecutor implements ToolHost {
     // A check the harness runs by itself asks the person nothing: what would need approval is refused, and the agent may run it itself.
     if (ctx.nothingAsked) return { content: `Not run: ${reason} needs the person's approval, and a check the harness runs by itself does not ask for it. Run it yourself if it is needed.`, isError: true, recoverable: true, refused: 'needs_approval' };
     // The one place every permission question passes. A rule the person wrote to be asked is theirs, and macOS's own switches are not ours to flip.
-    if (!options.setup && !options.ownRule && !options.yours && neverAsks(ctx)) return null;
+    if (!options.setup && !options.ownRule && !options.yours && !options.always && neverAsks(ctx)) return null;
     const { approvalTimeoutMs, isApprovedForSession, parkToolCall, sessionApprovalKey, takeParkedToolCall, takeRejectionReason, waitForApproval } =
       await import('./pendingToolApproval');
     const input = call.input as Record<string, unknown>;
