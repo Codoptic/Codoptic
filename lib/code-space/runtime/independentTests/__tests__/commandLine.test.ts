@@ -188,7 +188,7 @@ describe('the independent check of a command-line program', () => {
         const printed = /Total: 230/.test(content) ? 'Total: 230' : '';
         const failed = /"exitCode": (\d+)/.exec(content);
         const wrongPart = failed && failed[1] !== '0' ? `"exitCode": ${failed[1]}` : printed;
-        return call(name, { correct: 'a single JSON object whose total is 230', correct_kind: 'string', found: '', verdict: right ? 'right' : wrongPart ? 'wrong' : 'cannot_tell', wrong_part: wrongPart, missing_part: '', why: 'The output is not the JSON object the request asks for.', stands: true });
+        return call(name, { correct: 'a single JSON object whose total is 230', correct_kind: 'string', found: '', verdict: right ? 'right' : wrongPart ? 'wrong' : 'cannot_tell', wrong_part: wrongPart, missing_part: '', why: 'The output is not the JSON object the request asks for.', taken_back: false });
       }
       return call(name, { working: '', input_valid: true, evidence_exact: true, claim_holds: true, why: '' });
     });

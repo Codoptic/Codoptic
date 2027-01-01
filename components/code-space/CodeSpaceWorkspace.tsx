@@ -1137,6 +1137,12 @@ export function CodeSpaceWorkspace() {
   return (
     <AgentPanel
           session={paneSession}
+          onStartConversation={() => ensureSession().id}
+          onDropConversation={(id) => {
+            // Only an empty conversation goes: one that has a message is a conversation the person kept.
+            const made = sessions.find((session) => session.id === id);
+            if (made && made.messages.length === 0) void sessionStore.removeSession(id);
+          }}
           paneActive={paneActive}
           onOpenBeside={narrow ? undefined : (sessionId) => (sessionId ? openBesideSession(sessionId) : newConversationBeside())}
           loading={!sessionsHydrated}

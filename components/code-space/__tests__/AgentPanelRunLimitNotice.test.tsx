@@ -103,7 +103,8 @@ describe('AgentPanel run-limit notice', () => {
 
     expect(rendered?.querySelector('[aria-label="Active runs"]')).toBeNull();
     expect(rendered?.textContent).not.toContain('Runs holding the slots');
-    // The always-visible summary lists runs on its own, so the only requests allowed are reads (active runs, access, which providers have a key, a sleeping run), never a cancel.
-    expect(fetchMock.mock.calls.map((call) => (call as unknown[])[0]).filter((url) => url !== '/api/code-space/access' && url !== '/api/agent/keys' && !String(url).startsWith('/api/code-space/wakes?') && !String(url).startsWith('/api/analytics/usage'))).toEqual(['/api/code-space/runs/active']);
+    // The always-visible summary lists runs on its own, so the only requests allowed are reads (active runs, access, which providers have a key, a sleeping run, this conversation's goal), never a cancel.
+    expect(fetchMock.mock.calls.every((call) => ((call as unknown[])[1] as RequestInit | undefined)?.method === undefined)).toBe(true);
+    expect(fetchMock.mock.calls.map((call) => (call as unknown[])[0]).filter((url) => url !== '/api/code-space/goals/session-1' && url !== '/api/code-space/access' && url !== '/api/agent/keys' && !String(url).startsWith('/api/code-space/wakes?') && !String(url).startsWith('/api/analytics/usage'))).toEqual(['/api/code-space/runs/active']);
   });
 });

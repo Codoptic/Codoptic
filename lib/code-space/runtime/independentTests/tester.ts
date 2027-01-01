@@ -128,9 +128,9 @@ const READ_TOOL: ToolSpec = {
       wrong_part: { type: 'string', description: 'When something in the output is wrong: that piece, copied exactly, at most 200 characters. Otherwise empty.' },
       missing_part: { type: 'string', description: 'When something is absent: the shortest exact text that any correct output would contain and this one does not, such as a tag or a field name. Otherwise empty.' },
       why: { type: 'string', description: 'What is wrong and what it should be, in one or two plain sentences.' },
-      stands: { type: 'boolean', description: 'Now that it is written down: false when saying why showed that the output is right after all, or that you cannot be sure.' },
+      taken_back: { type: 'boolean', description: 'True only when you said wrong, and writing down why showed you that the output is right after all or that you cannot be sure. False when the output is wrong.' },
     },
-    required: ['correct', 'correct_kind', 'found', 'verdict', 'wrong_part', 'missing_part', 'why', 'stands'],
+    required: ['correct', 'correct_kind', 'found', 'verdict', 'wrong_part', 'missing_part', 'why', 'taken_back'],
   },
 };
 
@@ -192,6 +192,44 @@ async function leftOpen(input: Ask, about: { request: string; point: Point; prob
   const content = `The request:\n${about.request}\n\nThe words of the request the reviewer goes by:\n${about.point.asked}\n\nWhat was called:\n${about.probe}\n\nWhat it gives:\n${about.shown.slice(0, 4_000)}\n\nWhat the reviewer says is wrong:\n${about.why}`;
   const answers = await Promise.all([0, 1, 2].map(() => ask(input, RESTS_SYSTEM, content, RESTS_TOOL, (row) => (typeof row.left_open === 'boolean' ? { open: row.left_open } : null))));
   return answers.every((answer) => answer?.open === true);
+}
+
+const POINTS_AT_TOOL: ToolSpec = {
+  name: 'points_at_thing',
+  description: 'How the file points at a thing the software made.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      written: { type: 'string', description: 'What the file passes to point at the thing, copied from the call, such as 1 or made. Empty when it points at none.' },
+      form_known: { type: 'boolean', description: 'True when the request, or what the interface says a call takes and gives back, shows that this is the right thing to pass.' },
+    },
+    required: ['written', 'form_known'],
+  },
+};
+const POINTS_AT_SYSTEM = `A short file calls some software that makes things and gives each one an id, such as add(text) and then complete(id). Say what the file passes when it points at one of those things, and whether that is known to be right.
+It is not known when the file made the id up, as in complete(1): whether ids start at 0 or 1, or are text, is the author's choice. It is not known either when the file passes on what an earlier call returned and nothing says whether that is the id or the whole thing with the id inside. It is known when the file itself gives the thing that id while making it, or when the request or the interface says so.
+An amount, a size, a position in a list the file wrote, or a text to work on points at nothing: leave written empty. Call points_at_thing once.`;
+
+/**
+ * What a probe passes to point at a thing, when nobody knows that it is right. A right to-do list was sent back twice because
+ * complete(0) completed nothing: its ids started at 1. Its author then changed them to start at 0 (2 January 2027). Told never to guess,
+ * a model still did in 7 of 17 probes, and others passed on the whole item that add gave back.
+ */
+async function unsureOf(input: Ask, about: { request: string; interfaces: string; probe: string }): Promise<string | null> {
+  const content = `The request:\n${about.request}\n\nThe public interface:\n${about.interfaces}\n\nThe file:\n${about.probe}`;
+  // Any doubt is enough: looking once more costs a few seconds, and a wrong complaint has good code changed.
+  const answers = await Promise.all([0, 1, 2].map(() => ask(input, POINTS_AT_SYSTEM, content, POINTS_AT_TOOL, (row) => (typeof row.form_known === 'boolean' ? { known: row.form_known, written: text(row.written).trim() } : null))));
+  return answers.find((answer) => answer && !answer.known && answer.written && squeeze(about.probe).includes(squeeze(answer.written)))?.written ?? null;
+}
+
+/** Whether a rewritten probe passed on a real id. `made.id`, where the field is called something else, is undefined, and a model wrote that 6 times in 10. */
+export function passedAnId(shown: string): boolean {
+  try {
+    const passed = (JSON.parse(shown) as { passed?: unknown } | null)?.passed;
+    return typeof passed === 'number' ? Number.isFinite(passed) : typeof passed === 'string' && !['', 'undefined', 'null', 'NaN', '[object Object]'].includes(passed);
+  } catch {
+    return false;
+  }
 }
 
 const COMMENTS_TOOL: ToolSpec = {
@@ -287,7 +325,7 @@ Call weigh_claim once.`;
 /** Said only where it applies: told to everyone, a model loaded seven of 47 typed modules with require(), and none of those probes ran. */
 const PROBE_COMMONJS = '\n- A file marked as a CommonJS module is loaded with require(); in an ES module test, make one with createRequire(import.meta.url).';
 /** Said only where a command-line program is listed. */
-const PROBE_PROGRAMS = '\n- A command-line program the interface lists is never imported. Run it with runProgram, or run_program in Python, with the arguments the request describes, and show the result. Hand it any input file through files, and write none yourself.';
+const PROBE_PROGRAMS = '\n- A command-line program the interface lists is never imported. Run it with runProgram, or run_program in Python, with the arguments the request describes, and show the result. Hand it any input file through files, and write none yourself. Each run starts afresh: it knows nothing of what the file did by calling functions, or of an earlier run, except what was saved in a file. So probe either the functions or the program, never one through the other.';
 const probeSystem = (interfaces: string) => `${PROBE_SYSTEM}${interfaces.includes(COMMON_JS_NOTE) ? PROBE_COMMONJS : ''}${interfaces.includes(PROGRAMS_MARK) ? PROBE_PROGRAMS : ''}`;
 
 export type Ask = { session: ProviderSession; signal?: AbortSignal; clock?: CheckClock };
@@ -430,7 +468,7 @@ function probeShape(bench: TestBench): string {
   return `${showImport(bench)}\n${bench.kind === 'jest' ? '' : `import { it } from '${FRAMEWORK[bench.kind]}';\n`}\nit('probe', async () => {\n  await show(() => ...);\n});`;
 }
 
-async function writeProbe({ session, signal, clock }: Ask, input: { request: string; interfaces: string; bench: TestBench; point: Point; /** A probe of the same point by someone else: this one shows it another way. */ other?: string; /** The author says this probe calls the code the wrong way: only how it is called may be taken from that. */ objection?: { probe: string; answer: string }; /** Conditions of the point that nobody has shown to hold for this probe's input: the file shows them instead of the point. */ conditions?: { probe: string; words: string[] }; broken?: { code: string; output: string; reached?: boolean; misuse?: boolean } }): Promise<string> {
+async function writeProbe({ session, signal, clock }: Ask, input: { request: string; interfaces: string; bench: TestBench; point: Point; /** A probe of the same point by someone else: this one shows it another way. */ other?: string; /** The author says this probe calls the code the wrong way: only how it is called may be taken from that. */ objection?: { probe: string; answer: string }; /** Conditions of the point that nobody has shown to hold for this probe's input: the file shows them instead of the point. */ conditions?: { probe: string; words: string[] }; /** What the probe passes to point at a thing, when that may be wrong: first a file that shows what the code gives back, then the probe again with it. */ pointing?: { probe: string; written: string; gave?: string }; broken?: { code: string; output: string; reached?: boolean; misuse?: boolean } }): Promise<string> {
   const { bench, broken, point } = input;
   const content = [
     `The request, for context:\n${input.request}`,
@@ -439,6 +477,8 @@ async function writeProbe({ session, signal, clock }: Ask, input: { request: str
     bench.sample ? `A test this project already has, for its imports (${bench.sample.path}):\n${bench.sample.text}` : '',
     input.other ? `Someone else probed this point like this, and it is not certain that their input was right:\n${input.other}\n\nShow the point another way: a different and simpler input, built from the document's own words. Where a count or a size matters, build it in code, such as Array(20).fill('word').join(' '), instead of writing it out.` : '',
     input.objection ? `This file probed the point:\n${input.objection.probe}\n\nThe author of the code answered this, about it and perhaps about other points:\n${input.objection.answer.slice(0, 3_000)}\n\nIf the author says that this file calls the code in a wrong way (a name, an id or an argument the project does not have), look in the public interface and the request whether that is so, and write the file with the right call. Keep every other value as it is, so that a mistake in the code would still show. The author may be making an excuse: take over nothing about what the result should be.` : '',
+    input.pointing && input.pointing.gave === undefined ? `Do not probe the point itself now. This file probed it, and nobody knows whether ${input.pointing.written} is what the code takes to point at that thing:\n${input.pointing.probe}\n\nWrite a file that makes the same things with the same calls and shows one object: made, what the first call that makes a thing returned, whole, and listed, what the code lists then, whole, or null when it offers no list. Call nothing else.` : '',
+    input.pointing?.gave !== undefined ? `This file probed the point:\n${input.pointing.probe}\n\nIt passes ${input.pointing.written} to point at a thing the code made, which may be the wrong thing to pass. This is what the code really gives back for the same calls (made: what the first call returned; listed: what it lists):\n${input.pointing.gave.slice(0, 2_000)}\n\nWrite the file again so that it passes the thing's own id and nothing else, read from what the call returned, by the field that holds it in made; only when made holds no id, from listed. Ids may differ from one start to the next, so read it in the file and do not copy its value. Keep the rest as it is, and end the file with one call of the helper and no other, in this form:\n${SHOWS_PASSED[bench.kind]}` : '',
     input.conditions ? `Do not probe the point itself now. This file probed it:\n${input.conditions.probe}\n\nWhether the point is about that input depends on these conditions, which nobody has looked up:\n${input.conditions.words.map((item) => `- ${item}`).join('\n')}\n\nWrite a file that shows, for exactly the same input, what the project's own code or data says about each condition: the setting, the kind or the record it depends on. Read it from the project; do not write it in yourself.` : '',
     `Write ${probeFile(bench, point.id)} with ${FRAMEWORK[bench.kind]}, in this shape:\n${probeShape(bench)}`,
   ].filter(Boolean).join('\n\n');
@@ -448,6 +488,14 @@ async function writeProbe({ session, signal, clock }: Ask, input: { request: str
   const turn = await counted(clock, 'probing', () => soonest((either) => chatTurnWithTools(session, [{ role: 'system', content: probeSystem(input.interfaces) }, { role: 'user', content }, ...again], [], { signal: either, maxTokens: 6_000, usage: { kind: 'check', agent: 'codoptic' } }), SLOW_MS, signal));
   return mended(bench, unfenced(turn.text));
 }
+
+/** How a probe shows the id it passed beside its result, so that the id can be looked at without a model. */
+const SHOWS_IN_JS = 'const result = ...; // what the file showed before\nawait show(() => ({ passed: id, result })); // id: exactly what was passed to point at the thing';
+const SHOWS_PASSED: Record<TestBench['kind'], string> = {
+  vitest: SHOWS_IN_JS, jest: SHOWS_IN_JS, node: SHOWS_IN_JS,
+  pytest: 'result = ...  # what the file showed before\nshow(lambda: {"passed": the_id, "result": result})  # the_id: exactly what was passed to point at the thing',
+  go: 'codopticShow(func() any { return map[string]any{"passed": id, "result": result} }) // id: exactly what was passed to point at the thing',
+};
 
 /** Points whose first probes one reply writes. */
 const PROBES_A_REPLY = 4;
@@ -509,16 +557,25 @@ const squeeze = (value: string) => value.replace(/\s+/g, '');
 /** A "wrong" that proves itself: its quote is in the output, or what it calls missing is not. */
 export function proven(shown: string, wrongPart: string, missingPart: string): string | null {
   const all = squeeze(shown);
-  if (squeeze(wrongPart).length >= 2 && all.includes(squeeze(wrongPart))) return `The output has: ${wrongPart}`;
-  if (squeeze(missingPart).length >= 2 && !all.includes(squeeze(missingPart))) return `${NOT_THERE} ${missingPart}`;
+  // One character proves something only as a whole value: a count that gave 2 for 1 could never be called wrong (2 January 2027).
+  const has = (part: string) => (squeeze(part).length > 1 ? all.includes(squeeze(part)) : new RegExp(`(?<![\\w.-])${squeeze(part)}(?![\\w.])`).test(shown));
+  const counts = (part: string) => squeeze(part).length > 1 || /^[a-z0-9]$/i.test(squeeze(part));
+  if (counts(wrongPart) && has(wrongPart)) return `The output has: ${wrongPart}`;
+  if (counts(missingPart) && !has(missingPart)) return `${NOT_THERE} ${missingPart}`;
   return null;
 }
 
+const marksOff = (value: string) => value.replace(/[^\p{L}\p{N}]+/gu, '');
+const sameWords = (a: string, b: string) => Boolean(marksOff(a)) && marksOff(a) === marksOff(b);
+
 interface Shown { request: string; interfaces: string; point: Point; probe: string; shown: string }
+
+/** A right to-do list was called wrong because its command line did not list what the probe had added in memory (2 January 2027). */
+const OWN_PROCESS = '\n\nA fact about this probe: each run of a program starts afresh, in a process of its own. What the probe did by calling functions is not in it, and neither is what an earlier run held in memory. That the program does not show such things is no fault, unless the request says they are saved.';
 
 function whatHappened({ request, interfaces, point, probe, shown }: Shown): string {
   const seen = shown.length <= READ_CHARS ? shown : `${shown.slice(0, READ_CHARS)}\n[${shown.length - READ_CHARS} more characters are not shown]`;
-  return `The request:\n${request}\n\nThe public interface:\n${interfaces}\n\nThe point:\n${forReader(point)}\n\nThe probe:\n${probe}\n\nWhat the code gave back:\n${seen}`;
+  return `The request:\n${request}\n\nThe public interface:\n${interfaces}\n\nThe point:\n${forReader(point)}\n\nThe probe:\n${probe}\n\nWhat the code gave back:\n${seen}${/\b(runProgram|run_program)\(/.test(probe) ? OWN_PROCESS : ''}`;
 }
 
 async function readResult(asked: Ask, input: Shown): Promise<Reading | null> {
@@ -528,10 +585,12 @@ async function readResult(asked: Ask, input: Shown): Promise<Reading | null> {
     const why = text(row.why);
     if (verdict !== 'wrong') return { verdict, evidence: '', why };
     // Live: "wrong", and then "the output shows 0, which is correct. Wait, let me re-read".
-    if (row.stands === false) return { verdict: 'cannot_tell', evidence: '', why };
+    // Asked whether it "stands", a model said no of the output, not of its complaint: 17 of 25 complaints about broken code were dropped (2 January 2027).
+    if (row.taken_back === true) return { verdict: 'cannot_tell', evidence: '', why };
     const evidence = proven(input.shown, text(row.wrong_part, 400), text(row.missing_part, 400));
     // Live: "wrong: 3.5; it should be 3.5". What it calls wrong is what it worked out as correct.
-    if (letters(text(row.wrong_part, 400)) && letters(text(row.wrong_part, 400)) === letters(text(row.correct, 400))) return { verdict: 'cannot_tell', evidence: '', why };
+    // Capitals count: "al" for "AL" was taken for the same, so a fault in them could never be found (2 January 2027).
+    if (sameWords(text(row.wrong_part, 400), text(row.correct, 400))) return { verdict: 'cannot_tell', evidence: '', why };
     return evidence ? { verdict, evidence, why, kind: text(row.correct_kind) } : { verdict: 'cannot_tell', evidence: '', why };
   });
 }
@@ -932,8 +991,32 @@ export async function testIndependently(input: TesterInput): Promise<Independent
       faults.push(fault);
       return;
     }
-    const what = { request, interfaces, point, probe, shown };
-    const reading = await readResult(within, what);
+    let what = { request, interfaces, point, probe, shown };
+    let reading = await readResult(within, what);
+    // The complaint may only be about an id nobody has. Asked for with the id the code gave, a true fault shows again.
+    const unsure = reading?.verdict === 'wrong' && sound ? await unsureOf(within, what) : null;
+    // What the code really gives back settles how it is pointed at: its id may be in a field nobody would think of.
+    if (unsure) {
+      // Each of the two files gets one correction; without a proper answer the complaint may be about an id that nobody has.
+      const shownBy = async (pointing: { probe: string; written: string; gave?: string }, good: (shown: string) => boolean, wanted: string) => {
+        let broken: { code: string; output: string } | undefined;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const file = await newProbe(point, { pointing, ...(broken ? { broken } : {}) });
+          const ran = file.sound ? await runProbe(root, bench, point.id, file.probe, within.signal, input.terminal) : null;
+          if (ran && ran.shown !== null && !failedInProbe(ran.shown, bench, point.id) && good(ran.shown)) return { ...file, shown: ran.shown };
+          broken = { code: file.probe, output: `${(ran?.shown ?? ran?.output ?? '').slice(-1_500)}\n\n${wanted}` };
+        }
+        return null;
+      };
+      const look = await shownBy({ probe, written: unsure }, () => true, 'It has to show one object with made and listed.');
+      const made = look && await shownBy({ probe, written: unsure, gave: look.shown }, passedAnId, 'It has to show one object with passed, the id itself, and result.');
+      if (!made) return void delete probes[point.id];
+      ({ probe, sound, shown } = made);
+      probes[point.id] = probe;
+      outputs[point.id] = shown;
+      what = { request, interfaces, point, probe, shown };
+      reading = await readResult(within, what);
+    }
     if (reading?.verdict === 'right') held.push(point.id);
     // A probe that does not show its point is written anew next time.
     if (reading?.verdict === 'cannot_tell') delete probes[point.id];

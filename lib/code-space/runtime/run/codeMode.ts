@@ -6,7 +6,7 @@ import { redactSecretText } from '@/lib/security/secrets';
 import { readBrowserSettings } from '@/lib/browser-bridge/install';
 import { isMacControlOn } from '@/lib/mac-control/helper';
 import { restoreProposals, savedProposals } from '../savedProposals';
-import { runIsUnattended, unattendedWaitCeilingMs } from '../unattendedRun';
+import { approvalIsLimited, runIsUnattended, unattendedWaitCeilingMs } from '../unattendedRun';
 import { safeReadTextFile } from '../repoMap';
 import { registerLiveRunThread } from '../liveRunThreads';
 import { planBuildList } from '../buildList';
@@ -287,6 +287,8 @@ export interface CodeRunOptions {
   resumedFrom?: string;
   /** Called at the start of every turn. */
   onTurn?: () => void;
+  /** One round of an improve goal: nobody answers it, so an unanswered question is declined after the goal limit. */
+  improveRound?: boolean;
   /** A comparison run: nobody answers, so nothing that needs an answer is parked (see CodeAgentContext.nobodyAnswers). */
   nobodyAnswers?: boolean;
   /** A saved workflow to run instead of the model loop (set on the server by agentRuntime, from the person's message). */
@@ -514,7 +516,7 @@ async function runCode(
   const budget = newBudget();
   let goal = options.goal;
   // A question nobody answers is declined after the same time for a goal and for a scheduled run, so neither hangs forever.
-  if (runIsUnattended({ goal: goal !== undefined, unattended: request.unattended })) ctx.approvalTimeoutMs = goalApprovalTimeoutMs();
+  if (approvalIsLimited({ goal: goal !== undefined, unattended: request.unattended, improveRound: options.improveRound })) ctx.approvalTimeoutMs = goalApprovalTimeoutMs();
   const session: ProviderSession = {
     id: request.providerId,
     model: request.model,

@@ -16,6 +16,8 @@ export interface TeamCardMember {
   doing?: string;
   /** Running and queued for a file another helper holds: the file, and who holds it. */
   waitingFor?: { file: string; holder: string; since: number };
+  /** The helper that started this one, when that helper is a member of this team: it is listed right after it. */
+  startedBy?: string;
   /** Ended: how it ended with the checks that really ran. */
   outcome?: string;
   items: string[];
@@ -74,7 +76,23 @@ export function teamCardOf(input: TeamCardInput): TeamCard | undefined {
   const views = new Map(input.helpers.map((view) => [view.id, view]));
   const owned = (helperId: string) => input.boardItems.filter((item) => item.owner === helperId).map((item) => item.id);
   const textOf = new Map(input.boardItems.map((item) => [item.id, item.text]));
-  const members = team.members.map((member): TeamCardMember => {
+  const known = new Set(team.members.map((member) => member.helperId));
+  // A member started by another member is listed right after it, so the card reads as the helper and the work it started.
+  const startedByMember = (member: TeamRecord['members'][number]) => (member.startedBy && known.has(member.startedBy) && member.startedBy !== member.helperId ? member.startedBy : undefined);
+  const ordered = ((): TeamRecord['members'] => {
+    const placed = new Set<string>();
+    const out: TeamRecord['members'] = [];
+    const place = (member: TeamRecord['members'][number]) => {
+      if (placed.has(member.helperId)) return;
+      placed.add(member.helperId);
+      out.push(member);
+      for (const child of team.members) if (startedByMember(child) === member.helperId) place(child);
+    };
+    for (const member of team.members) if (!startedByMember(member)) place(member);
+    for (const member of team.members) place(member);
+    return out;
+  })();
+  const members = ordered.map((member): TeamCardMember => {
     const view = views.get(member.helperId);
     // A member with no start in the run's log never started: it is a failure, not a restart.
     const state: HelperState = view?.state ?? 'failed';
@@ -86,6 +104,7 @@ export function teamCardOf(input: TeamCardInput): TeamCard | undefined {
       id: `helper:${input.runId}/${member.helperId}`,
       helperId: member.helperId,
       role: redactSecretText(member.role),
+      ...(startedByMember(member) ? { startedBy: startedByMember(member) } : {}),
       state,
       ...(running ? { doing: view?.lastStep ? clip(firstLine(view.lastStep), 240) : 'Starting' } : {}),
       ...(waiting ? { waitingFor: { file: redactSecretText(waiting.file), holder: redactSecretText(waiting.heldBy), since: waiting.since } } : {}),

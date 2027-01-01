@@ -26,6 +26,7 @@ import { salvageCutOffWrite, salvageNote } from './cutOffWrite';
 import { CompletionEvidence, isTestPath, isValidationCommand, namedFilesOf, unnamedNewFiles } from './completionEvidence';
 import { noChecksAsked, noteCommandRun } from './independentTests/skipRule';
 import { failedNamesLine, failedTestList, isRecognisedCheckCommand, ranNoTests, testsFailedInOutput } from './checkCommands';
+import { checksIn } from './commandProof';
 import { modelCopy } from './rtk';
 import { REPEAT_HARD_THRESHOLD, RepeatGuard, hungBlockedMessage, hungRepeatWarning, nearRepeatWarning, repeatBlockedMessage, repeatWarning } from './repeatGuard';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
@@ -132,7 +133,7 @@ export async function openProof(ctx: CodeAgentContext, task: string): Promise<Pr
 /** Tools that end or pause the run, start helpers, or change what is offered: the model calls these itself, never a script. */
 /** Starts the answer to a question that was turned back before the person saw it. */
 const NOT_ASKED = 'Not asked yet.';
-const NOT_IN_SCRIPTS = new Set(['wait_for', 'message_run', 'start_run', 'manage_schedule', 'run_script', 'attempt_completion', 'ask_clarifying_questions', 'write_plan_artifact', 'exit_plan_mode', 'spawn_subagent', 'wait_subagents', 'message_subagent', 'stop_subagent', 'load_tools', 'tool_search', 'record_verdict', 'report_findings', 'rule_on_findings']);
+const NOT_IN_SCRIPTS = new Set(['wait_for', 'message_run', 'start_run', 'manage_schedule', 'run_script', 'attempt_completion', 'ask_clarifying_questions', 'write_plan_artifact', 'exit_plan_mode', 'spawn_subagent', 'wait_subagents', 'message_subagent', 'stop_subagent', 'load_tools', 'tool_search', 'record_verdict', 'report_findings', 'rule_on_findings', 'propose_number_goal']);
 const scriptTools = (offered: Set<string>): string[] => [...offered].filter((name) => !NOT_IN_SCRIPTS.has(name));
 const COMMANDS_THAT_WRITE = new Set(['run_command', 'run_script', 'job_output', 'terminal_wait']);
 const PAUSE_TOOLS: Record<string, CodeAgentLoopResult['stopReason']> = {
@@ -2598,12 +2599,13 @@ export class CodeAgentLoop {
 
     // `npm test 2>&1 | tail -40` exits 0 whatever the tests did, because the pipe reports tail's exit code. When the output of a
     // recognised check reports failing tests, say so in the result and do not count the run as a check that passed (live probe P40).
-    const maskedFailure = !repeatBlocked && !result.isError && call.name !== 'run_validation_matrix' && Boolean(result.command && isRecognisedCheckCommand(result.command)) && testsFailedInOutput(result.content);
-    if (!repeatBlocked && call.name !== 'run_validation_matrix' && result.command && isRecognisedCheckCommand(result.command)) {
-      if (testsFailedInOutput(result.content)) this.lastFailedCheck = { command: result.command, ...failedTestList(result.content), artifactId: result.artifactId };
+    const checks = !repeatBlocked && call.name !== 'run_validation_matrix' && result.command ? checksIn({ line: result.command, exitCode: result.exitCode ?? (result.isError ? 1 : 0), output: result.content, stages: result.stages, pipes: result.pipes }, ctx.root) : [];
+    const maskedFailure = !result.isError && checks.some((check) => check.exitCode);
+    if (checks.length) {
+      if (maskedFailure || testsFailedInOutput(result.content)) this.lastFailedCheck = { command: (checks.find((check) => check.exitCode) ?? checks.at(-1)!).command, ...failedTestList(result.content), artifactId: result.artifactId };
       else if (!result.isError) this.lastFailedCheck = null;
     }
-    if (maskedFailure) result = { ...result, content: `${result.content}\n\n[Note: this command exited 0, but its output reports failing tests. A pipe such as "| tail" hides the exit code of the command before it. The tests did not pass; do not report them as passing.]` };
+    if (maskedFailure) result = { ...result, content: `${result.content}\n\n[Note: this command exited 0, but its output reports failing tests. A pipe such as "| tail", or a command after it, hides the exit code of the command before it. The tests did not pass; do not report them as passing.]` };
     // An existing test changed (live probe P40: the agent changed an expectation so the suite passed). The reminder comes once per
     // test file, at the moment it happens; whether the person asked for the change is the model's to read from the request.
     // A new test file (empty search) is not a change to an existing one.
@@ -2628,19 +2630,21 @@ export class CodeAgentLoop {
     }
     if (!repeatBlocked && !result.isError && !maskedFailure) {
       if (mutating && ['edit_file', 'edit_notebook', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) { const edited = pathsOfCall(call.name, call.input); this.evidence.noteEdit(edited); for (const file of edited) this.evidence.noteEditedPath(file); }
-      else if (call.name === 'run_validation_matrix' || (result.command && isValidationCommand(result.command))) {
+      else if (call.name === 'run_validation_matrix' || checks.length || (result.command && isValidationCommand(result.command))) {
         // A run that found no tests exited 0 and checked nothing: it does not clear the gate (F3).
         if (call.name === 'run_validation_matrix' || !ranNoTests(result.content)) this.evidence.noteValidationPassed();
         // A check the agent ran itself and that passed counts toward "verified" (audit GM-2). The end-of-run
         // validation covers run_validation_matrix, and a script run by path is not a check.
-        if (call.name !== 'run_validation_matrix' && result.command && isRecognisedCheckCommand(result.command) && !ranNoTests(result.content)) {
-          (ctx.passedChecks ??= []).push(result.command);
-          const failure = ctx.failedChecks?.get(result.command);
-          if (failure !== undefined) (ctx.recoveredChecks ??= new Map()).set(result.command, failure);
+        if (!ranNoTests(result.content)) for (const check of checks) {
+          // A pipe whose codes the shell did not keep counts by its output, as it always has.
+          if (check.exitCode !== 0 && !(check.exitCode === null && isRecognisedCheckCommand(result.command!))) continue;
+          (ctx.passedChecks ??= []).push(check.command);
+          const failure = ctx.failedChecks?.get(check.command);
+          if (failure !== undefined) (ctx.recoveredChecks ??= new Map()).set(check.command, failure);
         }
       }
     }
-    if (!repeatBlocked && result.isError && result.command && call.name !== 'run_validation_matrix' && isRecognisedCheckCommand(result.command)) (ctx.failedChecks ??= new Map()).set(result.command, result.content.slice(-2_000));
+    if (result.isError || maskedFailure) for (const check of checks) if (check.exitCode !== 0) (ctx.failedChecks ??= new Map()).set(check.command, result.content.slice(-2_000));
     // A blocked call did not run: recording its message would reset the streak it is blocking.
     // What the run's requirement ledger records from this call: edits, commands and browser checks, as they happened.
     if (!repeatBlocked && !hookDecision.block && !workHold && ctx.work?.observe(call.name, call.input, result, mutating ? pathsOfCall(call.name, call.input) : [])) {

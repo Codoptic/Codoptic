@@ -2,7 +2,7 @@ import { DECLINED_REASON } from '../approvalKinds';
 import { monitorTool, waitFor } from './tools/waitTool';
 import { loopJournalTool } from './loopJournal/tool';
 import { tellPersonTool } from './loopJournal/tellPerson';
-import { noteRunCommand } from './loopJournal/evidence';
+import { noteRunLine } from './loopJournal/evidence';
 import { sleepHint } from './loopJournal/sleepHint';
 import { listRunsTool, manageScheduleTool, messageRunTool, readRunTool, startRunTool } from './tools/runsTools';
 import { neverAsks } from './fullAccess';
@@ -113,6 +113,7 @@ import { suggestApp } from './mcp/suggestApp';
 import type { ToolHost } from './tools/host';
 import { invalidateRepositoryFileCache } from './repoMap';
 import { blockedByMode } from './tools/modePolicy';
+import { proposeNumberGoalTool } from '@/lib/improve/cardTool';
 
 export {
   type CheckpointSink,
@@ -362,7 +363,7 @@ export class ToolExecutor implements ToolHost {
       // Always a scope of its own: a call made inside another (a script's, a helper's) must not inherit the outer call's allowance.
       const result = await ruleScope.run({ allowed: Boolean(gate.allowed) }, run);
       // A foreground command's exit status is the evidence a loop journal record is checked against (loopJournal/evidence.ts).
-      if (call.name === 'run_command' && result.command && !call.input?.background && (ctx.journalId ?? ctx.sessionId)) noteRunCommand(ctx.journalId ?? ctx.sessionId, result.command, result.exitCode ?? null);
+      if (call.name === 'run_command' && result.command && !call.input?.background && (ctx.journalId ?? ctx.sessionId)) noteRunLine(ctx.journalId ?? ctx.sessionId, { line: result.command, exitCode: result.exitCode ?? null, output: result.content, stages: result.stages, pipes: result.pipes }, ctx.root);
       if (call.name === 'run_command' && !result.isError && !call.input?.background && !ctx.isSubagent) {
         const hint = sleepHint(ctx.sessionId, str(call.input?.command));
         if (hint) return { ...result, content: `${result.content}${hint}` };
@@ -697,6 +698,8 @@ export class ToolExecutor implements ToolHost {
           };
         case 'tool_search':
           return toolSearch(this, call, ctx);
+        case 'propose_number_goal':
+          return await proposeNumberGoalTool(ctx, call);
         case 'suggest_app':
           return await suggestApp(ctx, typeof call.input.need === 'string' ? call.input.need : '');
         default:

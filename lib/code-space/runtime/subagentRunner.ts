@@ -60,6 +60,7 @@ import { modelForRole } from './roleRouting';
 import { isolatedNoBranchNote } from './helperOutcome';
 import { isModelMissing, markModelMissing, noteMissingModelOnce } from '@/lib/agent/utils/modelMissing';
 import { addWorktree, handOffWorktree, worktreePath } from './worktreeManager';
+import { helperQueueKey, queueHelperBranch } from './helperQueue';
 import { getProviderFastModel } from '@/lib/agent/utils/provider-models';
 import { requirementsBrief } from './workTracker';
 import { REPORT_PREAMBLE, emitHelperSignal, frameHelperNote, frameHelperReport, helperViewsFromEvents, onHelperSignal, registerHelpers, unregisterHelpers, type HelperActionResult, type HelperControls, type HelperNote, type HelperNoteKind, type HelperState, type HelperView } from './helperBoard';
@@ -761,7 +762,7 @@ export class SubagentRunner implements HelperControls {
     const id = `h${this.helperSeq}`;
     const record = this.track(id, { role: request.role, task: request.task, files: owned?.length ? owned : undefined, callId: request.callId, timeoutMs });
     // When the lead decided on a team, the helper is a member of it: the team record is kept on disk with the conversation.
-    recordTeamMember(this.parentCtx.root, helperHome(this.parentCtx.runId, this.parentCtx.sessionId), { helperId: id, role: request.role, items: [], files: owned ?? [] }, this.parentCtx.runId);
+    recordTeamMember(this.parentCtx.root, helperHome(this.parentCtx.runId, this.parentCtx.sessionId), { helperId: id, role: request.role, items: [], files: owned ?? [], ...(request.callerId ? { startedBy: request.callerId } : {}) }, this.parentCtx.runId);
     if (request.callId) this.byCall.set(request.callId, id);
     // Announced before any wait for its files, so a restart knows the id is taken (a queued helper was invisible until it started).
     void this.parentCtx.emitRuntime('subagent.queued', { helperId: id, role: request.role, task: request.task.slice(0, 300), ...(owned?.length ? { files: owned } : {}), ...(request.callId ? { callId: request.callId } : {}) }).catch(() => undefined);
@@ -1638,7 +1639,7 @@ export class SubagentRunner implements HelperControls {
     if (presetId === undefined) this.helperSeq += 1;
     const helperId = presetId ?? `h${this.helperSeq}`;
     // A helper started in the foreground joins the team as a background one does (its start records the member too).
-    if (presetId === undefined) recordTeamMember(this.parentCtx.root, helperHome(this.parentCtx.runId, this.parentCtx.sessionId), { helperId, role, items: [], files: ownedFiles ?? [] }, this.parentCtx.runId);
+    if (presetId === undefined) recordTeamMember(this.parentCtx.root, helperHome(this.parentCtx.runId, this.parentCtx.sessionId), { helperId, role, items: [], files: ownedFiles ?? [], ...(request.callerId ? { startedBy: request.callerId } : {}) }, this.parentCtx.runId);
     const helper: RetainedHelper = {
       id: helperId,
       role,
@@ -1938,9 +1939,15 @@ export class SubagentRunner implements HelperControls {
       const changed = Array.from(childCtx.ledger.keys());
       summary = `It went silent twice (no model output and nothing running for ${secondsText(this.stallAfterMs)} each time), so it was stopped. Its last words: "${lastWords(loop.exportThread())}". ${changed.length ? `Files it changed: ${listNames(changed)}.` : 'It changed no files.'} What is left: the rest of its subtask, "${opts.task.split('\n')[0] ?? ''}".`;
     }
+    const state: HelperState = record?.stopReason ?? (silentNow ? 'stopped' : timedOut ? 'timed_out' : byPerson || this.parentCtx.signal?.aborted ? 'stopped' : success ? 'done' : 'failed');
     if (opts.isolation) {
       if (handoff?.branch) {
-        summary += `\n\nThis helper worked in its own copy of the last commit, without the uncommitted changes in your working tree. Its changes are on branch ${handoff.branch} (${handoff.files.length} file${handoff.files.length === 1 ? '' : 's'}: ${handoff.files.slice(0, 12).join(', ')}${handoff.files.length > 12 ? ', ...' : ''}). Nothing was changed in your working tree. To bring them in: git merge ${handoff.branch}`;
+        // Only a helper that finished is queued: a stopped or failed one leaves its branch for the lead to judge, as before.
+        const queued = state === 'done' ? queueHelperBranch(this.parentCtx.root, helperQueueKey(this.parentCtx.runId, helper.id), handoff.branch, `${role}: ${opts.task.split('\n')[0] ?? ''}`.slice(0, 100)) : undefined;
+        const where = queued?.ok
+          ? `It is not in your folder yet. When the task needs it, bring it in yourself before you go on or finish: merge_branch ${handoff.branch}, or git merge ${handoff.branch} in the shell. It is also in the merge queue, at place ${queued.position}: what you leave there is checked and merged in order when the person runs the queue.`
+          : `To bring them in: git merge ${handoff.branch}${queued && !queued.ok ? ` (it could not be put in the merge queue: ${queued.reason})` : ''}`;
+        summary += `\n\nThis helper worked in its own copy of the last commit, without the uncommitted changes in your working tree. Its changes are on branch ${handoff.branch} (${handoff.files.length} file${handoff.files.length === 1 ? '' : 's'}: ${handoff.files.slice(0, 12).join(', ')}${handoff.files.length > 12 ? ', ...' : ''}). Nothing was changed in your working tree. ${where}`;
         if (handoff.problem) summary += `\n\nNot all of its work is on that branch: ${handoff.problem}`;
       } else if (handoff?.problem) {
         summary += `\n\nThe helper's changes could not be saved on a branch: ${handoff.problem}`;
@@ -1948,7 +1955,6 @@ export class SubagentRunner implements HelperControls {
         summary += `\n\n${isolatedNoBranchNote(Array.from(childCtx.ledger.keys()))}`;
       }
     }
-    const state: HelperState = record?.stopReason ?? (silentNow ? 'stopped' : timedOut ? 'timed_out' : byPerson || this.parentCtx.signal?.aborted ? 'stopped' : success ? 'done' : 'failed');
     // Every result says what changed, what checks it reports, and what is left, whatever the helper wrote itself.
     // A continued helper still names the files its earlier attempts changed.
     const changedHere = opts.isolation ? handoff?.files ?? [] : [...new Set([...(helper.changedBefore ?? []), ...childCtx.ledger.keys()])];

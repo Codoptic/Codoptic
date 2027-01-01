@@ -436,6 +436,15 @@ export function markCopyMerged(root: string, sessionId: string): void {
 export const copyRecordFor = (root: string, sessionId: string): CopyRecord | undefined => readRecord(root, sessionId);
 
 /**
+ * Records a branch that a helper finished in its own folder as a copy of the project, so the merge queue can check and merge it
+ * the same way as a conversation's copy. An existing record is kept as it is (a branch is recorded once).
+ */
+export function recordBranchCopy(root: string, sessionId: string, branch: string, from: string, base: string): void {
+  if (readRecord(root, sessionId)) return;
+  writeRecord(root, { sessionId, branch, from, base });
+}
+
+/**
  * Merges the conversation's branch into the branch it started from. The merge is made in a throwaway folder first, so a
  * conflict leaves the person's folder exactly as it was and names the files. Only when it is clean is the branch moved, and
  * the folder brought up to it, which refuses (and changes nothing) if a local change would be overwritten.

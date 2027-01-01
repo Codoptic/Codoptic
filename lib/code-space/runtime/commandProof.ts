@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { isRecognisedCheckCommand, testsFailedInOutput } from './checkCommands';
 import { analyzeShellCommand } from './shell/parse';
 
 /**
@@ -150,6 +151,25 @@ export function commandResult(cited: string, ran: readonly RanLine[], root?: str
   const oldest = results.reduce((oldest, result) => ('seq' in result && 'seq' in oldest && result.seq < oldest.seq ? result : oldest));
   // Several commands were cited: how one of them ran does not describe them all.
   return results.length > 1 && 'ranAs' in oldest ? { ...oldest, ranAs: undefined } : oldest;
+}
+
+/**
+ * The tests, builds and lint runs in a line that ran, each with its last exit code, or null when the line hid it. Codoptic looked only at
+ * how a line starts: `npm test; echo "EXIT: $?"` and `rm -f out.json && npm test` were no test runs, so an agent whose tests passed was
+ * told ten times in 160 seconds that they had not (a small to-do task, 2 January 2027).
+ */
+export function checksIn(run: { line: string; exitCode: number | null; output?: string; stages?: number[]; pipes?: number[][] }, root?: string | null): Array<{ command: string; exitCode: number | null }> {
+  const output = run.output ?? '';
+  const last = new Map<string, number | null>();
+  for (const step of commandSteps(run.line, root, printedCodes(run.line.trim(), output), run.stages, run.pipes)) {
+    if (!isRecognisedCheckCommand(step.label)) continue;
+    last.delete(step.label);
+    last.set(step.label, step.exit === 'hidden' ? null : (step.code ?? run.exitCode));
+  }
+  const checks = [...last].map(([command, exitCode]) => ({ command, exitCode }));
+  // Its own report of failing tests counts over an exit code that says otherwise.
+  if (checks.length && !checks.some((check) => check.exitCode) && testsFailedInOutput(output)) checks.at(-1)!.exitCode = 1;
+  return checks;
 }
 
 /** The commands proven to have exited 0 after `cutoff`, newest first, for a refusal to name what could be cited instead. */

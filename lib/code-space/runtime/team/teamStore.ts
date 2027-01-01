@@ -18,6 +18,8 @@ export interface TeamMember {
   /** The task-list items it claimed, and the files it named. */
   items: string[];
   files: string[];
+  /** The helper that started this one, when another helper started it (its writer, say). Absent for one the lead started. */
+  startedBy?: string;
 }
 
 export interface TeamRecord {

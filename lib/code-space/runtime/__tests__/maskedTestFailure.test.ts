@@ -104,7 +104,7 @@ describe('a test run behind a pipe', () => {
 
   it('is a passed check, with no note, when the tests pass', async () => {
     const { ctx, loop } = await runPiped("it('works', () => assert.equal(1, 1));");
-    expect(ctx.passedChecks).toEqual(['node --test 2>&1 | tail -20']);
+    expect(ctx.passedChecks).toEqual(['node --test']);
     expect(toolText(loop)).not.toMatch(/reports failing tests/);
   });
 });

@@ -12,6 +12,7 @@ import { formatTokens } from '@/lib/analytics/format';
 import type { BudgetUse } from '@/lib/analytics/types';
 import { todoList, type OutsideAgent, type OutsideAsk, type OutsideSession, type OutsideSignal, type OutsideTurn } from '@/lib/agents/outside/types';
 import { isRecognisedCheckCommand, ranNoTests } from '../checkCommands';
+import { checksIn } from '../commandProof';
 import { CodeAgentLoop, type CodeAgentLoopOptions, type CodeAgentLoopResult } from '../codeAgentLoop';
 import { takeFinishRequest } from '../finishRequest';
 import { isFullAccess } from '../fullAccess';
@@ -401,13 +402,15 @@ export class OutsideLoop extends CodeAgentLoop {
     const command = call.name === 'run_command' ? text(call.input.command) : '';
     if (command) Object.assign(result, { command, exitCode: result.isError ? 1 : 0, ...(result.isError ? { recoverable: true } : {}) });
     this.messages.push({ role: 'assistant', content: call.words, toolCalls: [{ id, name: call.name, input: call.input }] }, { role: 'tool', content: '', toolResults: [{ toolCallId: id, content: result.content, isError: result.isError }] });
-    if (command && isRecognisedCheckCommand(command)) {
-      this.failing = result.isError ? command : '';
-      if (result.isError) (ctx.failedChecks ??= new Map()).set(command, result.content.slice(-2_000));
+    for (const { command: check, exitCode } of command ? checksIn({ line: command, exitCode: result.isError ? 1 : 0, output: result.content }, ctx.root) : []) {
+      // Hidden by a later command, with nothing in the output that says it failed: it proves nothing either way.
+      if (exitCode === null && !isRecognisedCheckCommand(command)) continue;
+      this.failing = exitCode ? check : '';
+      if (exitCode) (ctx.failedChecks ??= new Map()).set(check, result.content.slice(-2_000));
       else if (!ranNoTests(result.content)) {
-        (ctx.passedChecks ??= []).push(command);
-        const failure = ctx.failedChecks?.get(command);
-        if (failure !== undefined) (ctx.recoveredChecks ??= new Map()).set(command, failure);
+        (ctx.passedChecks ??= []).push(check);
+        const failure = ctx.failedChecks?.get(check);
+        if (failure !== undefined) (ctx.recoveredChecks ??= new Map()).set(check, failure);
       }
     }
     const items = (call.input.edits ?? call.input.files) as Array<{ path?: string }> | undefined;

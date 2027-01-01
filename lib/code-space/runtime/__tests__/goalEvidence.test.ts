@@ -1,4 +1,4 @@
-import { appendFile, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GoalEvidence } from '../goalEvidence';
@@ -75,6 +75,27 @@ describe("a goal's own record of what its tools returned", () => {
     expect((await GoalEvidence.open(goal, files)).text()).toContain('kept');
     expect((await stat(file)).mode & 0o077).toBe(0);
     expect(await readFile(file, 'utf8')).toContain('kept');
+  });
+});
+
+describe("the goal's files on disk", () => {
+  it('lists what is there now, says which is empty, and leaves out what is gone', async () => {
+    const root = path.join(dir, 'project');
+    await mkdir(path.join(root, 'test'), { recursive: true });
+    await writeFile(path.join(root, 'test/a.test.js'), 'one\ntwo\n');
+    await writeFile(path.join(root, 'test/b.test.js'), '');
+    const evidence = GoalEvidence.unkept();
+    expect(evidence.filesOnDisk()).toBeUndefined();
+    await evidence.noteFiles(root, new Map());
+    expect(evidence.filesOnDisk()).toBeUndefined();
+    const made = new Map(['test/a.test.js', 'test/b.test.js', 'gone.js'].map((name) => [name, { afterContent: 'x' }]));
+    const mark = evidence.mark();
+    await evidence.noteFiles(root, made);
+    expect(evidence.filesOnDisk()).toBe('test/a.test.js (2 lines)\ntest/b.test.js (empty)');
+    expect(evidence.ranSince(mark)).toBe(false);
+    // The agent's own words in a command are not Codoptic's listing.
+    evidence.note({ name: 'run_command', input: { command: 'echo x' } }, { content: 'test/c.test.js (9 lines)' }, made);
+    expect(evidence.filesOnDisk()).not.toContain('c.test.js');
   });
 });
 

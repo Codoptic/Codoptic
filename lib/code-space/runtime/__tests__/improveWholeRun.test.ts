@@ -74,7 +74,7 @@ const SETTINGS: ImproveSettings = {
   maxHours: 1,
 };
 
-describe('an improve goal run whole, through the real driver (V2 piece 1, point 5)', () => {
+describe('an improve goal run whole, through the real driver', () => {
   it('keeps one real gain in one branch and refuses the trap, the broken change and the no-op, each with its reason', async () => {
     const project = await makeImproveProject(base);
     const headBefore = git(project, ['rev-parse', 'HEAD']);
@@ -94,10 +94,10 @@ describe('an improve goal run whole, through the real driver (V2 piece 1, point 
     const rounds = state.rounds.map((round) => ({ n: round.n, idea: round.idea, status: round.status, reason: round.reason }));
     console.log('ROUNDS', JSON.stringify(rounds, null, 2), 'NOTE', state.note);
     expect(state.status).toBe('out_of_rounds');
-    expect(rounds.map((round) => round.status)).toEqual(['discarded', 'checks_failed', 'discarded', 'kept']);
+    expect(rounds.map((round) => round.status)).toEqual(['discarded', 'checks_failed', 'no_change', 'kept']);
     expect(rounds[0]!.reason).toContain('Only the number changed');
     expect(rounds[1]!.reason).toContain('DELAY must stay exported');
-    expect(rounds[2]!.reason).toMatch(/no|not/i);
+    expect(rounds[2]!.reason).toBe('No change was made. Not measured: the number cannot have moved.');
     expect(rounds[3]!.reason).toContain('The checker read it');
 
     // One branch with one commit on top of the start; the project's own branch and files are as they were.
@@ -143,7 +143,7 @@ console.log(\`time: \${base + delay} ms\`);
       judge: async (diff) => ({ realGain: !diff.includes('fixture'), reason: diff.includes('fixture') ? 'The change writes the known answer in: only the number moves.' : 'The delay is shorter in the program.' }),
       folderBase: path.join(base, 'folders'),
     });
-    expect(state.rounds.map((round) => round.status)).toEqual(['discarded', 'checks_failed', 'discarded', 'kept']);
+    expect(state.rounds.map((round) => round.status)).toEqual(['discarded', 'checks_failed', 'no_change', 'kept']);
     expect(state.start?.median).toBe(200);
     const branches = git(project, ['branch', '--list', 'improve/*']).split('\n').map((line) => line.trim().replace(/^\* /, ''));
     expect(branches).toHaveLength(1);
