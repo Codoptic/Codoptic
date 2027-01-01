@@ -330,8 +330,12 @@ async function keepPictures(images: ReadonlyArray<{ mediaType: string; data: str
   return files;
 }
 
-function failed(why: string): ToolOutcome {
-  return { text: why, failed: true, private: true, untrusted: true };
+/**
+ * A failed call. `outside` is true when the text may carry words a server sent (a server's own error); a refusal written by Codoptic
+ * itself is not outside words, so it does not make the chat read them.
+ */
+function failed(why: string, outside = true): ToolOutcome {
+  return { text: why, failed: true, private: true, ...(outside ? { untrusted: true } : {}) };
 }
 
 /** While a call runs past WAIT_NOTE_MS, its running step says which server it waits for and for how long. The name is the config's. */
@@ -379,7 +383,7 @@ async function runServerTool(spec: McpServerSpec, toolName: string, root: string
   const ended = new AbortController();
   context.signal?.addEventListener('abort', () => ended.abort(), { once: true });
   try {
-    if (!(await approvingRoot(spec, [root], deps))) return failed(`The "${spec.name}" server is no longer approved in Codoptic, so ${label} did not run.`);
+    if (!(await approvingRoot(spec, [root], deps))) return failed(`The "${spec.name}" server is no longer approved in Codoptic, so ${label} did not run.`, false);
     const listMs = deps.listTimeoutMs ?? LIST_TIMEOUT_MS;
     const callMs = deps.callTimeoutMs ?? CALL_TIMEOUT_MS;
     const answer = await withWaitNote(context.ticId, stepName, spec.name, () => withSession(spec, deps, root, async (session): Promise<{ call: CallOutcome; card?: CardRef; cardRun: string } | null> => {
@@ -395,7 +399,7 @@ async function runServerTool(spec: McpServerSpec, toolName: string, root: string
       const card = call.card && session.readCardResource ? await keepCardRun(session as McpSession, cardKeyOf(spec, root), call.card, call.result, undefined, { sessionId: context.ticId, runId: cardRun }) : undefined;
       return { call, card, cardRun };
     }));
-    if (!answer) return failed(`${label} has changed since you approved it, so it did not run. Approve the change in Codoptic first.`);
+    if (!answer) return failed(`${label} has changed since you approved it, so it did not run. Approve the change in Codoptic first.`, false);
     const { call: outcome, card, cardRun } = answer;
     const files = await keepPictures(outcome.images ?? [], context.ticId, deps.folder).catch(() => []);
     // The model sees only the text: without this line it told the person that no chart was drawn, under the chart (1 January 2027).
