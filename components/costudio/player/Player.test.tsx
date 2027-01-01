@@ -142,6 +142,17 @@ describe('the player plays the film as it is exported', () => {
     expect(Math.abs(music.currentTime - 7)).toBeLessThanOrEqual(0.3);
   });
 
+  it('shows a small move of the slider where it went, so the keys of the slider can move the playhead a tenth at a time', async () => {
+    await mount(film());
+    const slider = box.querySelector<HTMLInputElement>('input[aria-label="Position in the film"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, '0.1');
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await wait(10);
+    expect(Number(slider.value)).toBeCloseTo(0.1, 5);
+  });
+
   it('still lowers the music under a line when the export\u2019s duck curve cannot be read', async () => {
     await mount(film({ music: { asset: 'm'.repeat(64), title: 'Bed', level: 1 } }));
     await wait(900);
