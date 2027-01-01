@@ -91,6 +91,12 @@ export function voicedSpan(silences: Silence[], duration: number): { start: numb
   return { start: round(start), end: round(Math.max(start, end)) };
 }
 
+/** A line's sound, if it has been made before, read from the cache without making it. Null when it has not. */
+export async function cachedSpoken(text: string, opts: { voice: string; rate: number; cacheDir: string }): Promise<SpokenFile | null> {
+  const key = voiceCacheKey({ text: text.trim(), voice: opts.voice, rate: opts.rate });
+  return readJson<SpokenFile>(path.join(opts.cacheDir, 'speech', `${key}.json`));
+}
+
 export function voiceCacheKey(input: { text: string; voice: string; rate: number }): string {
   return createHash('sha256').update(JSON.stringify(['v1', input.text, input.voice, input.rate])).digest('hex').slice(0, 24);
 }
@@ -101,6 +107,16 @@ export const DEFAULT_VOICE = 'Samantha';
 /** The voice to speak with: the person's choice, or the default. */
 export function voiceFor(chosen: string): string {
   return chosen.trim() || DEFAULT_VOICE;
+}
+
+let voiceNames: { at: number; names: Set<string> } | null = null;
+/** Whether this Mac has a voice of that name (from say). The list is read once every ten minutes. */
+export async function voiceOnThisMac(name: string): Promise<boolean> {
+  if (!voiceNames || Date.now() - voiceNames.at > 600_000) {
+    const list = await listEnglishVoices().catch(() => []);
+    voiceNames = { at: Date.now(), names: new Set(list.map((v) => v.name)) };
+  }
+  return voiceNames.names.has(name);
 }
 
 /** The voices this Mac has in English, from say. */

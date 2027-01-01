@@ -18,7 +18,7 @@ import { TAIL_MOVE, clipTailOf, filmMoveFor } from './clipCamera';
 import { FILM_NEEDS_BYTES, freeBytesAt, lowSpaceWordsFor } from './freeSpace';
 import { captionCues, captionOptions, frameSize, titleLines, titleWrap } from './overlayRules';
 import { drawOverlays, type OverlayJob } from './words';
-import { speakLine, voiceFor, type SpokenFile } from './voice';
+import { DEFAULT_VOICE, speakLine, voiceFor, voiceOnThisMac, type SpokenFile } from './voice';
 
 export interface PieceOverlay {
   key: string;
@@ -33,7 +33,9 @@ export interface PieceOverlay {
 export interface PieceSpec {
   key: string;
   /** For a clip: its real length in seconds (the frames it kept), and whether its words ask for a steady camera (then the film adds the move). */
-  source: { kind: 'still' | 'clip'; file: string; key: string; seconds?: number; steady?: boolean };
+  source: { kind: 'still' | 'clip'; file: string; key: string; seconds?: number; steady?: boolean; from?: number };
+  /** The piece's place in its shot's camera move (a split shot's second half runs the rest of the move). Absent: the whole shot. */
+  part?: { offset: number; of: number };
   move: Move;
   seconds: number;
   width: number;
@@ -86,12 +88,12 @@ function ease(n: number): string {
  * The renderer's version. It is part of every piece's key, so a change to how a move or a caption is drawn makes new pieces rather
  * than reusing old ones.
  */
-export const PIECE_VERSION = 5;
+export const PIECE_VERSION = 6;
 const ZOOM_TOP = 1 + ZOOM_RANGE;
 
 /** The zoom and pan expressions for one move. None uses a comma, which ffmpeg's filter syntax would read as a new option. */
-function moveExpressions(move: Move, n: number, fx: number, fy: number): { z: string; x: string; y: string } {
-  const e = ease(n);
+function moveExpressions(move: Move, n: number, fx: number, fy: number, part?: { offset: number; of: number }): { z: string; x: string; y: string } {
+  const e = moveEase(n, part);
   const panX = `(iw-iw/zoom)*${fx}`;
   const panY = `(ih-ih/zoom)*${fy}`;
   switch (move) {
@@ -109,6 +111,14 @@ function moveExpressions(move: Move, n: number, fx: number, fy: number): { z: st
     default:
       return { z: `1+${ZOOM_RANGE}*${e}`, x: panX, y: panY };
   }
+}
+
+/** The ease of a move over a piece. A piece that is part of a longer shot eases over the whole shot, from where it starts. */
+function moveEase(n: number, part?: { offset: number; of: number }): string {
+  if (!part) return ease(n);
+  const off = Math.round(part.offset * FPS);
+  const total = Math.max(n, Math.round(part.of * FPS));
+  return `(1-cos(PI*min(1,(${off}+on)/(${total}-1))))/2`;
 }
 
 /** The ffmpeg arguments for one shot's piece. Pure: no file is read or written here. */
@@ -130,7 +140,7 @@ export function pieceArgs(spec: PieceSpec, out: string): string[] {
     inputs.push('-loop', '1', '-framerate', String(FPS), '-t', sec, '-i', spec.source.file);
     parts.push(`[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}:(in_w-${W})*${fx}:(in_h-${H})*${fy},setsar=1,format=yuv420p[base]`);
   } else if (isZoom) {
-    const m = moveExpressions(spec.move, n, fx, fy);
+    const m = moveExpressions(spec.move, n, fx, fy, spec.part);
     inputs.push('-i', spec.source.file);
     parts.push(
       `[0:v]scale=${UW}:${UH}:force_original_aspect_ratio=increase,crop=${UW}:${UH}:(in_w-${UW})*${fx}:(in_h-${UH})*${fy}` +
@@ -140,8 +150,12 @@ export function pieceArgs(spec: PieceSpec, out: string): string[] {
     // A clip is cropped to the frame. A move the person chose runs over the whole shot, as a still's does. A shot longer than its
     // clip is filled: with that move, or, for "Fixed camera", the clip plays as made and its last frame pushes in slowly for the rest.
     inputs.push('-i', spec.source.file);
-    const clipBase = `[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}:(in_w-${W})*${fx}:(in_h-${H})*${fy},fps=${FPS}`;
-    const clipSeconds = spec.source.seconds;
+    // The clip plays from its in-point: a trimmed start or a split's second half begins there, not at the clip's first frame.
+    const from = spec.source.from ?? 0;
+    const seek = from > 0 ? `trim=start=${fmt(from)},setpts=PTS-STARTPTS,` : '';
+    const clipBase = `[0:v]${seek}scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}:(in_w-${W})*${fx}:(in_h-${H})*${fy},fps=${FPS}`;
+    const available = spec.source.seconds === undefined ? undefined : Math.max(0, spec.source.seconds - from);
+    const clipSeconds = available;
     const tail = clipSeconds === undefined ? 0 : clipTailOf(clipSeconds, spec.seconds);
     if (clipSeconds !== undefined && tail > 0 && spec.move === 'hold') {
       const cs = fmt(clipSeconds);
@@ -155,7 +169,7 @@ export function pieceArgs(spec: PieceSpec, out: string): string[] {
       );
       parts.push('[mainClip][tailClip]concat=n=2:v=1:a=0,setsar=1,format=yuv420p[base]');
     } else if (spec.move !== 'hold') {
-      const m = moveExpressions(spec.move, n, fx, fy);
+      const m = moveExpressions(spec.move, n, fx, fy, spec.part);
       parts.push(
         `${clipBase},tpad=stop_mode=clone:stop_duration=${sec},trim=duration=${sec},setpts=PTS-STARTPTS,scale=${UW}:${UH}:flags=lanczos` +
           `,zoompan=z='${m.z}':x='${m.x}':y='${m.y}':d=1:s=${W}x${H}:fps=${FPS},setsar=1,format=yuv420p[base]`,
@@ -206,6 +220,8 @@ export function pieceKey(spec: PieceSpec): string {
     source: spec.source.key,
     clip: spec.source.seconds ?? null,
     steady: spec.source.steady ?? null,
+    from: spec.source.from ?? null,
+    part: spec.part ? [fmt(spec.part.offset), fmt(spec.part.of)] : null,
     move: spec.move,
     seconds: spec.seconds,
     size: [spec.width, spec.height],
@@ -306,7 +322,8 @@ export function joinArgs(input: JoinInput): string[] {
     parts.push(`[${split ? 'va2' : speech}][${under}]amix=inputs=2:duration=first:normalize=0[mix]`);
     parts.push(`[mix]${loudness}[aout]`);
   } else {
-    parts.push(`[${speech}]${loudness}[aout]`);
+    // A film with no voice and no music is digital silence, and loudnorm turns silence into NaN (the encoder then fails on short films).
+    parts.push(`[${speech}]${voices.length === 0 ? 'anull' : loudness}[aout]`);
   }
   const enc = input.draft ? ENCODE_DRAFT : ENCODE_FINAL;
   return [
@@ -426,7 +443,11 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
       const line = shot.line.trim();
       if (!line) continue;
       opts.onStep?.(`Speaking shot "${shot.name}"`, null);
-      const made = await speakLine(line, { voice: voiceFor(shot.voice ?? project.voice.name), rate: project.voice.rate, cacheDir: workDir, signal: opts.signal });
+      // A film from another Mac may name a voice this Mac does not have: that line uses the default voice, and the person is told.
+      const wanted = voiceFor(shot.voice ?? project.voice.name);
+      const usable = (await voiceOnThisMac(wanted)) ? wanted : DEFAULT_VOICE;
+      if (usable !== wanted) opts.onStep?.(`The voice ${wanted} is not on this Mac, so ${DEFAULT_VOICE} speaks "${shot.name}".`, null);
+      const made = await speakLine(line, { voice: usable, rate: project.voice.rate, cacheDir: workDir, signal: opts.signal });
       voiceFiles[shot.id] = made;
       spoken[shot.id] = { seconds: made.seconds, words: made.words };
     }
@@ -495,6 +516,7 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
       // A clip made with a steady camera gets the chosen move here; an older clip already has its move in its words (filmMoveFor).
       move: filmMoveFor(shot.move, source.kind === 'clip' ? { steady: source.steady === true } : null),
       seconds: p.seconds,
+      part: shot.part,
       width: W,
       height: H,
       focus,
@@ -564,7 +586,7 @@ export function pictureOf(shot: Shot, assetPath: (id: string) => string | null):
   if (!take) return null;
   const file = assetPath(take.asset);
   if (!file) return null;
-  return take.kind === 'clip' ? { kind: 'clip', file, key: take.asset, seconds: take.seconds, steady: take.camera === 'steady' } : { kind: take.kind, file, key: take.asset };
+  return take.kind === 'clip' ? { kind: 'clip', file, key: take.asset, seconds: take.seconds, steady: take.camera === 'steady', from: take.trimFrom ?? 0 } : { kind: take.kind, file, key: take.asset };
 }
 
 function fileExistsSync(file: string): boolean {

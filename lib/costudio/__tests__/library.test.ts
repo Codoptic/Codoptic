@@ -106,4 +106,21 @@ describe('library', () => {
     const words = await saveToLibrary({ kind: 'person', name: 'The owner', look: 'woman, 50s, apron' });
     expect(words).toMatchObject({ ok: true, entry: { asset: null } });
   });
+
+  it('five saves at the same moment keep all five', async () => {
+    const saves = await Promise.all([1, 2, 3, 4, 5].map((n) => saveToLibrary({ kind: 'look', name: `Look ${n}`, look: `style ${n}` })));
+    expect(saves.every((r) => r.ok)).toBe(true);
+    expect((await listLibrary()).map((e) => e.name).sort()).toEqual(['Look 1', 'Look 2', 'Look 3', 'Look 4', 'Look 5']);
+  });
+
+  it('a damaged index is kept beside the library, not overwritten, and the library starts again', async () => {
+    await fs.mkdir(path.join(root, 'costudio', 'library'), { recursive: true });
+    const file = path.join(root, 'costudio', 'library', 'library.json');
+    await fs.writeFile(file, '{"entries": [ this is damaged');
+    expect(await listLibrary()).toEqual([]);
+    const names = await fs.readdir(path.join(root, 'costudio', 'library'));
+    expect(names.some((n) => n.startsWith('library.json.damaged-'))).toBe(true);
+    expect((await saveToLibrary({ kind: 'place', name: 'Shop', look: 'bright' })).ok).toBe(true);
+    expect((await listLibrary()).map((e) => e.name)).toEqual(['Shop']);
+  });
 });

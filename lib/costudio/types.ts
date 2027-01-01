@@ -39,6 +39,8 @@ export interface Take {
   height: number;
   /** A clip's own length. */
   seconds?: number;
+  /** Where this clip starts playing, in seconds inside the clip. Set by a trim or a split; absent: 0. Belongs to the clip, so a later clip starts at 0. */
+  trimFrom?: number;
   /** What made it: a model's name, or 'upload'. */
   by: string;
   /** The words it was made from, so a later change of the shot shows that this take is older than its words. */
@@ -74,10 +76,10 @@ export interface Shot {
   clip: string | null;
   /** The voice that speaks this shot's line, from the system list. Absent or null: the film's voice. */
   voice?: string | null;
-  /** Where this shot's clip starts, in seconds inside the clip. A split second half and a trimmed start both use it. Absent: 0. */
-  trimFrom?: number;
-  /** True on the first half of a split shot: its line may run on past the shot's end, into the next shots, until it ends. */
-  carry?: boolean;
+  /** On the first half of a split: the id of its second half. Its line may run on past its end into that half only. Cleared when the line changes. */
+  carry?: string;
+  /** Where this piece sits in its shot's camera move: it starts `offset` seconds into a shot `of` seconds long. Absent: the whole shot. */
+  part?: { offset: number; of: number };
 }
 
 /** Someone or something that must look the same in every shot. */
@@ -223,6 +225,8 @@ export interface Placed {
   words: { text: string; start: number; end: number }[];
   /** When this shot's spoken line starts on the film's clock. Absent when the shot has no line. Usually the shot's start; later when the line before it runs on. */
   speech?: number;
+  /** True when the film was made longer so that this shot's line is not cut at the end. The editor says so. */
+  grown?: boolean;
 }
 
 export const LIMITS = { shots: 60, shotSeconds: { min: 1, max: 20 }, level: { min: 0, max: 2 }, filmSeconds: 600, words: { picture: 1200, line: 600, title: 90, name: 60 }, takes: 30, references: 12 } as const;

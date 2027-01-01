@@ -79,7 +79,7 @@ describe('split a shot', () => {
     const split = run(p, [{ op: 'split_shot', id: 's1', at: 3 }]);
     const [a, b] = split.project.shots;
     expect(a!.clip).toBe('k1');
-    expect(b!.trimFrom).toBe(3);
+    expect(b!.takes.find((t) => t.id === b!.clip)!.trimFrom).toBe(3);
     expect(b!.clip).not.toBe('k1');
     expect(b!.takes[0]!.asset).toBe(clipTake(8).asset);
   });
@@ -88,7 +88,7 @@ describe('split a shot', () => {
     // A split first half (4 s) carries its 8 s line; the next shot has a line of its own and starts at 4 s.
     const spoken: Spoken = { s1: { seconds: 8, words: words('a long line', 8) }, s2: { seconds: 2, words: words('next', 2) } };
     const p = project({
-      shots: [shot('s1', { seconds: 4, line: 'a long line', carry: true }), shot('s2', { seconds: 3, line: 'next' })],
+      shots: [shot('s1', { seconds: 4, line: 'a long line', carry: 's2' }), shot('s2', { seconds: 3, line: 'next' })],
     });
     const plan = place(p, spoken);
     const s2 = plan.placed.find((x) => x.shot === 's2')!;
@@ -103,7 +103,7 @@ describe('trim a shot', () => {
   it('trims a 4.9 s clip to 1 to 3 s: the shot is 2 s and starts 1 s into the clip', () => {
     const p = project({ shots: [shot('s1', { seconds: 4.9, clip: 'k1', takes: [clipTake(4.9)] })] });
     const r = run(p, [{ op: 'trim_shot', id: 's1', from: 1, to: 3 }]);
-    expect(r.project.shots[0]).toMatchObject({ seconds: 2, trimFrom: 1 });
+    expect(r.project.shots[0]).toMatchObject({ seconds: 2, takes: [{ id: 'k1', trimFrom: 1 }] });
   });
 
   it('refuses a trim that ends after the clip', () => {
@@ -343,5 +343,54 @@ describe('undo and redo in random order', () => {
       }
     }
     expect({ firstFailure, failures, edits: edits > 1000, undos: undos > 100, redos: redos > 10 }).toEqual({ firstFailure: '', failures: 0, edits: true, undos: true, redos: true });
+  });
+});
+
+describe('what the person sees (placed length, carry, speech kept)', () => {
+  const line = 'one two three four five six seven eight nine';
+  const spoken: Spoken = { s1: { seconds: 8, words: words(line, 8) } };
+
+  it('a 5 s shot with an 8 s line is seen as 8.4 s: splitting it at 3 s or 6 s changes neither the film length nor the next shot', () => {
+    const p = project({ shots: [shot('s1', { seconds: 5, line }), shot('s2', { seconds: 3, line: 'next' })] });
+    const before = place(p, { ...spoken, s2: { seconds: 1, words: words('next', 1) } });
+    for (const at of [3, 6]) {
+      const split = run(p, [{ op: 'split_shot', id: 's1', at }], { spoken: { ...spoken, s2: { seconds: 1, words: words('next', 1) } } });
+      const after = place(split.project, { ...spoken, s2: { seconds: 1, words: words('next', 1) } });
+      expect(after.total).toBe(before.total);
+      const nextNow = after.placed.find((x) => x.shot === 's2')!;
+      const nextBefore = before.placed.find((x) => x.shot === 's2')!;
+      expect(nextNow.start).toBe(nextBefore.start);
+      expect(nextNow.speech).toBe(nextBefore.speech);
+    }
+  });
+
+  it('a split that would be refused: the person is told which shot is at stake, and nothing changes', () => {
+    const p = project({ shots: [shot('s1', { seconds: 5, line }), shot('s2', { seconds: 3 })] });
+    expect(apply(p, [{ op: 'split_shot', id: 's1', at: 8 }], { spoken })).toMatchObject({ ok: false });
+  });
+
+  it('the last shot split at 4 s, then its second half deleted: the line is not cut, the film is made as long as the line', () => {
+    const p = project({ shots: [shot('s1', { seconds: 10, line })] });
+    const split = run(p, [{ op: 'split_shot', id: 's1', at: 4 }], { spoken });
+    const removed = run(split.project, [{ op: 'remove_shot', id: split.project.shots[1]!.id }], { spoken });
+    const plan = place(removed.project, spoken);
+    expect(plan.total).toBeGreaterThanOrEqual(8);
+    expect(plan.placed[0]!.seconds).toBeGreaterThanOrEqual(8);
+  });
+
+  it('a carried line ends when its line changes: the next shot then gets the ordinary rule', () => {
+    const p = project({ shots: [shot('s1', { seconds: 10, line }), shot('s2', { seconds: 3, line: '' , picture: 'next' })] });
+    const split = run(p, [{ op: 'split_shot', id: 's1', at: 4 }], { spoken });
+    const changed = run(split.project, [{ op: 'set_shot', id: 's1', fields: { line: 'short' } }], { spoken });
+    expect(changed.project.shots[0]!.carry).toBeUndefined();
+  });
+
+  it('a carry holds only while its own second half follows: moving the second half away ends it', () => {
+    const p = project({ shots: [shot('s1', { seconds: 10, line }), shot('s2', { seconds: 3, picture: 'other' })] });
+    const split = run(p, [{ op: 'split_shot', id: 's1', at: 4 }], { spoken });
+    const moved = run(split.project, [{ op: 'move_shot', id: split.project.shots[1]!.id, to: 3 }], { spoken });
+    // The first half is no longer followed by its second half, so it is made as long as its line needs again.
+    const plan = place(moved.project, spoken);
+    expect(plan.placed[0]!.seconds).toBeGreaterThan(4);
   });
 });

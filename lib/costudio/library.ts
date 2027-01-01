@@ -8,6 +8,8 @@ import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { screenPrompt } from '../media/safety';
+import { withFileLock } from '../code-space/runtime/fileLock';
+import { writeFileAtomic } from '../code-space/runtime/atomicWrite';
 import { checkAsset } from './assets';
 import { changeProject, costudioRoot, readProject, storeAsset, type ChangeOutcome } from './store';
 import { LIMITS, type Reference } from './types';
@@ -34,19 +36,36 @@ const assetFile = (hash: string, ext: string) => path.join(libraryRoot(), 'asset
 const ID = /^[a-z0-9]{8,24}$/;
 
 async function readIndex(): Promise<LibraryEntry[]> {
+  let text: string;
   try {
-    const raw = JSON.parse(await fs.readFile(indexFile(), 'utf8')) as { entries?: LibraryEntry[] };
-    return Array.isArray(raw.entries) ? raw.entries : [];
+    text = await fs.readFile(indexFile(), 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw err;
+  }
+  try {
+    const raw = JSON.parse(text) as { entries?: unknown };
+    return Array.isArray(raw.entries) ? (raw.entries as LibraryEntry[]) : [];
   } catch {
+    // A damaged index is kept beside the library, never overwritten, and the library starts again from what it can read.
+    await fs.rename(indexFile(), `${indexFile()}.damaged-${Date.now()}`).catch(() => undefined);
     return [];
   }
 }
 
 async function writeIndex(entries: LibraryEntry[]): Promise<void> {
   await fs.mkdir(libraryRoot(), { recursive: true });
-  const tmp = `${indexFile()}.${process.pid}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify({ entries }, null, 2));
-  await fs.rename(tmp, indexFile());
+  await writeFileAtomic(indexFile(), JSON.stringify({ entries }, null, 2));
+}
+
+/** Reads and changes the index under one lock, so two saves at once keep both entries. */
+function changeIndex<T>(change: (entries: LibraryEntry[]) => Promise<{ entries: LibraryEntry[]; result: T }>): Promise<T> {
+  return withFileLock(indexFile(), async () => {
+    await fs.mkdir(libraryRoot(), { recursive: true });
+    const { entries, result } = await change(await readIndex());
+    await writeIndex(entries);
+    return result;
+  });
 }
 
 export async function listLibrary(): Promise<LibraryEntry[]> {
@@ -87,10 +106,9 @@ export async function saveToLibrary(input: {
     if (!exists) await fs.writeFile(target, input.picture);
     asset = { hash, ext: checked.ext, mime: checked.mime };
   }
-  const entries = await readIndex();
   const id = (input.newId ?? defaultId)();
   const entry: LibraryEntry = { id, kind, name, look, asset, at: Date.now() };
-  await writeIndex([...entries, entry]);
+  await changeIndex(async (entries) => ({ entries: [...entries, entry], result: undefined }));
   return { ok: true, entry };
 }
 
@@ -99,11 +117,13 @@ const defaultId = () => createHash('sha256').update(`${Date.now()}${Math.random(
 /** Removes an entry. Its picture is removed only when no other entry holds the same picture; films have their own copies. */
 export async function removeFromLibrary(id: string): Promise<LibraryResult<{ removed: boolean }>> {
   if (!ID.test(id)) return { ok: false, error: 'There is no such library entry.' };
-  const entries = await readIndex();
-  const gone = entries.find((e) => e.id === id);
+  const result = await changeIndex(async (entries) => {
+    const gone = entries.find((e) => e.id === id);
+    const rest = entries.filter((e) => e.id !== id);
+    return { entries: gone ? rest : entries, result: { gone, rest } };
+  });
+  const { gone, rest } = result;
   if (!gone) return { ok: true, removed: false };
-  const rest = entries.filter((e) => e.id !== id);
-  await writeIndex(rest);
   if (gone.asset && !rest.some((e) => e.asset?.hash === gone.asset!.hash)) {
     await fs.rm(assetFile(gone.asset.hash, gone.asset.ext), { force: true });
   }

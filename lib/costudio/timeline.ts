@@ -30,7 +30,9 @@ export function place(project: Project, spoken: Spoken): Plan {
   let previous: { seconds: number } | null = null;
   // When the last spoken line stops, on the film's clock. A line that starts before then waits for it.
   let speechEnd = 0;
-  project.shots.forEach((shot: Shot) => {
+  project.shots.forEach((shot: Shot, index: number) => {
+    // A split's first half keeps its line only while its own second half follows it. Otherwise the ordinary rule holds.
+    const carried = shot.carry !== undefined && project.shots[index + 1]?.id === shot.carry;
     const line = spoken[shot.id];
     const lineSeconds = line?.seconds ?? 0;
     const hasLine = !!line && line.words.length > 0;
@@ -42,14 +44,19 @@ export function place(project: Project, spoken: Spoken): Plan {
     // shot is not made longer for it, so the line runs on into the next shots and the film keeps its length.
     const speechStart = hasLine ? Math.max(shotStart, speechEnd) : shotStart;
     const base = clamp(shot.seconds, LIMITS.shotSeconds.min, LIMITS.shotSeconds.max);
-    const wanted = !hasLine || shot.carry ? base : Math.max(base, speechStart - shotStart + lineSeconds + BREATH_SECONDS);
+    const wanted = !hasLine || carried ? base : Math.max(base, speechStart - shotStart + lineSeconds + BREATH_SECONDS);
     const seconds = clamp(wanted, LIMITS.shotSeconds.min, LIMITS.shotSeconds.max);
     if (hasLine) speechEnd = speechStart + lineSeconds;
     const words = (line?.words ?? []).map((w) => ({ text: w.text, start: speechStart + w.start, end: speechStart + w.end }));
     placed.push({ shot: shot.id, start: round(shotStart), seconds: round(seconds), overlap: round(overlap), words: words.map(roundWord), ...(hasLine ? { speech: round(speechStart) } : {}) });
     previous = { seconds };
   });
+  // A line that still runs when the film ends is never cut: the last shot is made as long as it needs, and says so.
   const last = placed[placed.length - 1];
+  if (last && speechEnd > last.start + last.seconds + 1e-6) {
+    last.seconds = round(speechEnd - last.start);
+    last.grown = true;
+  }
   return { placed, total: last ? round(last.start + last.seconds) : 0 };
 }
 

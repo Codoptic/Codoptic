@@ -53,7 +53,7 @@ export async function posterFile(project: Project, assetPath: (id: string) => st
   if (start.take.kind === 'still') return source;
   // The clip's own time: the trimmed start of the shot, plus the time chosen inside it, kept inside the clip.
   const length = start.take.seconds ?? 0;
-  const clipTime = Math.min(Math.max(0, (start.shot.trimFrom ?? 0) + start.at), Math.max(0, length - 0.05));
+  const clipTime = Math.min(Math.max(0, (start.take.trimFrom ?? 0) + start.at), Math.max(0, length - 0.05));
   const out = path.join(workDir, 'posters', `${posterKey(start.take.asset, clipTime)}.png`);
   const existing = await fs.stat(out).then(() => true, () => false);
   if (existing) return out;

@@ -98,7 +98,7 @@ describe.skipIf(!ENABLED)('exported films, measured', () => {
       lineSeconds: round(lineSeconds),
       voiceOnset: round(onset),
       voiceEnd: round(speechEnd),
-      splitShots: split.project.shots.map((s) => [s.id, s.seconds, s.carry === true]),
+      splitShots: split.project.shots.map((s) => [s.id, s.seconds, s.carry !== undefined]),
     };
     await writeOut('split-carry', result);
     expect(Math.abs(result.exportedSeconds - 10)).toBeLessThan(0.15);

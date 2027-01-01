@@ -44,7 +44,7 @@ describe('a frame of a clip', () => {
       const at0 = await posterFile(project({ shots: [shot('s3', { seconds: 4, takes: [clipTake], clip: 'c1' })], poster: { shot: 's3', at: 0 } }), (id) => assets.get(id) ?? null, work);
       expect(at0).not.toBe(at2);
       // A shot trimmed to start at 1 s, with its frame at 1 s: the same frame as the clip's own 2 s.
-      const trimmed = await posterFile(project({ shots: [shot('s3', { seconds: 2, trimFrom: 1, takes: [clipTake], clip: 'c1' })], poster: { shot: 's3', at: 1 } }), (id) => assets.get(id) ?? null, path.join(dir, 'work2'));
+      const trimmed = await posterFile(project({ shots: [shot('s3', { seconds: 2, takes: [{ ...clipTake, trimFrom: 1 }], clip: 'c1' })], poster: { shot: 's3', at: 1 } }), (id) => assets.get(id) ?? null, path.join(dir, 'work2'));
       expect((await fs.readFile(trimmed!)).equals(await fs.readFile(at2!))).toBe(true);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });

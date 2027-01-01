@@ -4,7 +4,7 @@
  * change too. A model writes these changes, so the input is read forgivingly (parseOps) before any check.
  */
 import { CUTS, FORMATS, LIMITS, MOVES, MUSIC_MOODS, TITLE_PLACES, type Cut, type Format, type Move, type Op, type Project, type Reference, type Shot, type ShotFields, type Take } from './types';
-import { BREATH_SECONDS, estimateSpoken, type Spoken } from './timeline';
+import { BREATH_SECONDS, estimateSpoken, place, type Spoken } from './timeline';
 
 export interface ApplyOptions {
   /** Makes the id of a new shot, take or reference when none is given. Tests pass a counter. */
@@ -397,35 +397,44 @@ function runOp(project: Project, op: Op, newId: () => string, spoken: Spoken): S
     case 'split_shot': {
       const index = locate(project, op.id);
       const shot = project.shots[index]!;
+      // The person sees the placed length (a line may have made the shot longer), so the split is made on that length.
+      const plan = place(project, spoken);
+      const visible = plan.placed[index]!.seconds;
       const at = round1(Number(op.at));
-      if (!Number.isFinite(at) || at < LIMITS.shotSeconds.min || shot.seconds - at < LIMITS.shotSeconds.min) {
-        refuse(`A split needs at least ${LIMITS.shotSeconds.min} s on each side. Shot "${shot.id}" is ${shot.seconds} s: split it between ${LIMITS.shotSeconds.min} and ${shot.seconds - LIMITS.shotSeconds.min} s.`);
+      if (!Number.isFinite(at) || at < LIMITS.shotSeconds.min || visible - at < LIMITS.shotSeconds.min) {
+        refuse(`A split needs at least ${LIMITS.shotSeconds.min} s on each side. Shot "${shot.id}" is ${visible} s long: split it between ${LIMITS.shotSeconds.min} and ${round1(visible - LIMITS.shotSeconds.min)} s.`);
       }
       const id = op.into ?? newId();
       const takeIds = new Map<string, string>();
       const takes = shot.takes.map((t) => {
         const tid = `${id}.${t.id}`;
         takeIds.set(t.id, tid);
-        return { ...t, id: tid };
+        // The clip the second half plays starts where the first half stops; any other clip starts at 0 when it is chosen.
+        const isClip = t.id === shot.clip && t.kind === 'clip';
+        return isClip ? { ...t, id: tid, trimFrom: round1((t.trimFrom ?? 0) + at) } : { ...t, id: tid };
       });
       const hasLine = shot.line.trim() !== '';
-      // The first half keeps the line. A line that is longer than the half runs on into the next shots: the film does not grow.
-      const first: Shot = { ...shot, seconds: at, carry: hasLine || shot.carry === true };
+      const of = shot.part?.of ?? visible;
+      const offset = shot.part?.offset ?? 0;
+      // The first half keeps the line. Its line may run on into the second half only; the second half is silent.
+      const first: Shot = { ...shot, seconds: at, part: { offset, of } };
+      if (hasLine) first.carry = id;
+      else delete first.carry;
       const second: Shot = {
         ...shot,
         id,
         name: `${shot.name} (2)`.slice(0, LIMITS.words.name),
-        seconds: round1(shot.seconds - at),
+        seconds: round1(visible - at),
         line: '',
         title: null,
         voice: null,
-        carry: false,
-        trimFrom: round1((shot.trimFrom ?? 0) + at),
         references: [...shot.references],
         takes,
         still: shot.still ? takeIds.get(shot.still) ?? null : null,
         clip: shot.clip ? takeIds.get(shot.clip) ?? null : null,
+        part: { offset: round1(offset + at), of },
       };
+      delete second.carry;
       const shots = [...project.shots];
       shots[index] = first;
       shots.splice(index + 1, 0, second);
@@ -437,6 +446,16 @@ function runOp(project: Project, op: Op, newId: () => string, spoken: Spoken): S
         next = { ...next, poster: { shot: id, at: round1(poster.at - at) } };
         inverse.push({ op: 'put_poster', poster });
       }
+      // A split must change nothing else: the film's length, and where every other shot and line starts.
+      const after = place(next, spoken);
+      const same = (a: number, b: number) => Math.abs(a - b) < 1e-4;
+      const moved = after.total !== plan.total || project.shots.some((x, k) => {
+        if (k === index) return false;
+        const a = plan.placed[k]!;
+        const b = after.placed[k < index ? k : k + 1]!;
+        return !same(a.start, b.start) || !same(a.seconds, b.seconds) || (a.speech !== undefined || b.speech !== undefined ? !same(a.speech ?? -1, b.speech ?? -1) : false);
+      }) || !same(after.placed[index]!.start, plan.placed[index]!.start);
+      if (moved) refuse(`Splitting shot "${shot.id}" here would move a later shot or line. Split it somewhere else, or shorten the line first.`);
       return { project: next, inverse, changed: [shot.id, id], resolved: { ...op, into: id } };
     }
     case 'trim_shot': {
@@ -460,10 +479,16 @@ function runOp(project: Project, op: Op, newId: () => string, spoken: Spoken): S
         const need = round1((spoken[shot.id]?.seconds ?? estimateSpoken(line, project.voice.rate)) + BREATH_SECONDS);
         if (length < need) refuse(`The voice needs ${need} s for this line. Make the shot at least ${need} s, or change the line.`);
       }
-      const updated: Shot = { ...shot, seconds: length, trimFrom: clip ? from : shot.trimFrom };
+      // The in-point belongs to the clip: a still has none, and a later clip starts at 0.
+      const takes = clip ? shot.takes.map((t) => (t.id === clip.id ? { ...t, trimFrom: from } : t)) : shot.takes;
+      const updated: Shot = { ...shot, seconds: length, takes };
       const shots = [...project.shots];
       shots[index] = updated;
-      return { project: withShots(project, shots), inverse: [{ op: 'put_shot', shot, at: index }], changed: [shot.id] };
+      // A start picture that sits past the new end is brought back inside the shot.
+      const clamped = project.poster?.shot === shot.id && project.poster.at > length ? { ...project, poster: { shot: shot.id, at: length } } : project;
+      const inverse: Op[] = [{ op: 'put_shot', shot, at: index }];
+      if (clamped !== project) inverse.push({ op: 'put_poster', poster: project.poster });
+      return { project: withShots(clamped, shots), inverse, changed: [shot.id] };
     }
     case 'add_shot': {
       const raw = { ...(op.shot as Record<string, unknown>) };
@@ -499,6 +524,8 @@ function runOp(project: Project, op: Op, newId: () => string, spoken: Spoken): S
       const fields = shotFields(op.fields as Record<string, unknown>, project, shot.id);
       if (fields.picture === '' && !(fields.line ?? shot.line)) refuse(`Shot "${shot.id}" needs a picture or a line to say.`);
       const updated: Shot = { ...shot, ...fields } as Shot;
+      // A changed line is a new line: it no longer runs on into the next shot.
+      if ('line' in fields && fields.line !== shot.line) delete updated.carry;
       const shots = [...project.shots];
       shots[index] = updated;
       return { project: withShots(project, shots), inverse: [{ op: 'put_shot', shot, at: index }], changed: [shot.id] };
@@ -538,6 +565,7 @@ function runOp(project: Project, op: Op, newId: () => string, spoken: Spoken): S
       });
       const copy: Shot = {
         ...shot,
+        carry: undefined,
         id,
         name: `${shot.name} (copy)`.slice(0, LIMITS.words.name),
         references: [...shot.references],
