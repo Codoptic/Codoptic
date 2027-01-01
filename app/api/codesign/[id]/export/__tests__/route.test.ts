@@ -176,3 +176,43 @@ describe('the export route: Word and SVG', () => {
     expect(notesOf(res)[0]).toMatch(/^Presses do not play in the HTML file/);
   });
 });
+
+describe('the export route: a stopped export leaves nothing behind', () => {
+  // Every file a stopped export could leave: the design's own folder and the system's temporary folder, where the drawn checks work.
+  const snapshot = async () => {
+    const { readdir } = await import('node:fs/promises');
+    const list = async (dir: string): Promise<string[]> => {
+      const names = await readdir(dir, { recursive: true }).catch(() => [] as string[]);
+      return names.map(String).sort();
+    };
+    return { state: await list(root), temp: (await list(os.tmpdir())).filter((n) => n.startsWith('codoptic-draw-')) };
+  };
+
+  it('a request cancelled before the file is made sends no file and leaves no scratch folder', async () => {
+    const made = await sampleDesign('Stopped export');
+    const before = await snapshot();
+    const controller = new AbortController();
+    controller.abort();
+    const res = await post(made.id, { format: 'pptx' }, controller.signal);
+    expect(res.status).toBe(499);
+    expect(res.headers.get('content-disposition')).toBeNull();
+    const after = await snapshot();
+    expect(after.state).toEqual(before.state);
+    expect(after.temp).toEqual(before.temp);
+  }, 60_000);
+
+  it('a request cancelled while the PowerPoint is being made leaves no file and no scratch folder', async () => {
+    const made = await sampleDesign('Stopped mid export');
+    const before = await snapshot();
+    const controller = new AbortController();
+    const pending = post(made.id, { format: 'pptx' }, controller.signal);
+    setTimeout(() => controller.abort(), 20);
+    const res = await pending;
+    // Either the cancel won and no file was sent, or the file was finished first and sent whole; never a part of one.
+    expect([200, 499]).toContain(res.status);
+    if (res.status === 200) expect(res.headers.get('content-type')).toContain('presentationml');
+    const after = await snapshot();
+    expect(after.state).toEqual(before.state);
+    expect(after.temp).toEqual(before.temp);
+  }, 120_000);
+});
