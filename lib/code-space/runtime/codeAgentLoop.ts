@@ -337,6 +337,8 @@ export class CodeAgentLoop {
   /** A completion with no file changes is questioned once, then accepted (it may be an answer). */
   private noEditCompletionQuestioned = false;
   private doneQuestioned = false;
+  /** A finish that says success false and gives no summary is asked once for its blocker (2 Jan 2027: a helper ended so, with its check passed). */
+  private blockerQuestioned = false;
   /** Tool errors a question was already turned back for. */
   private readonly troubleAskedAbout = new Set<string>();
   /** The project's AGENTS.md/CLAUDE.md text is put in the thread once; it used to appear only after the first compaction. */
@@ -372,6 +374,7 @@ export class CodeAgentLoop {
     this.overBudgetTurns = 0;
     this.noEditCompletionQuestioned = false;
     this.doneQuestioned = false;
+    this.blockerQuestioned = false;
     this.constitutionSeeded = false;
     this.replyLimitNoted = false;
     this.messages.push({ role: 'system', content: withToday(systemPrompt) });
@@ -2170,6 +2173,16 @@ export class CodeAgentLoop {
               isError: true,
               content:
                 'Your attempt_completion did not say whether the task is done. Call it again with the same summary: success=true and completedOriginalRequest=true if everything asked for is done, or success=false with what is left.',
+            });
+            continue;
+          }
+          // success false with no summary says nothing the person can act on: asked once for the exact blocker, before the run is ended as failed.
+          if (!success && call.input?.success === false && !(typeof call.input?.summary === 'string' && call.input.summary.trim()) && !this.blockerQuestioned) {
+            this.blockerQuestioned = true;
+            toolResults.push({
+              toolCallId: call.id,
+              isError: true,
+              content: 'Your attempt_completion gives no summary with success=false. Call it again with a summary: success=true and completedOriginalRequest=true with what was done, or success=false with the exact blocker and what is left.',
             });
             continue;
           }
