@@ -90,9 +90,8 @@ export function ShotDetails(props: ShotDetailsProps) {
   useEffect(() => {
     if (!props.focusLine) return;
     const timer = setTimeout(() => {
-      const words = lineBox.current?.querySelector<HTMLTextAreaElement>('textarea');
-      if (!words) return;
-      words.focus();
+      // The flag is used up even when no words box is there: otherwise it stays set, and choosing this shot later takes the keyboard.
+      lineBox.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus();
       onFocusedLine?.();
     }, 0);
     return () => clearTimeout(timer);

@@ -254,3 +254,13 @@ it('does not take the keyboard for a shot that was not just added', async () => 
   outside.remove();
   root.unmount();
 });
+
+it('uses up the keyboard request even when the words box is not there, so choosing the shot later does not take the keyboard', async () => {
+  const root = createRoot(box);
+  const onFocusedLine = vi.fn();
+  await act(async () => root.render(<ShotDetails {...props(shot({ line: '' }))} focusLine onFocusedLine={onFocusedLine} />));
+  // The words box is not in the page when the focus waits its turn (a phone's sheet not open yet).
+  box.querySelector('[aria-label="Spoken line"] textarea')?.remove();
+  await vi.waitFor(() => expect(onFocusedLine).toHaveBeenCalledTimes(1));
+  root.unmount();
+});
