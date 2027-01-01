@@ -86,7 +86,8 @@ export function ModeToggle() {
   };
 
   // The address says where you are; the stored mode catches up a moment later.
-  const here = Object.values(MODE_ROUTES).find((route) => pathname === route || pathname.startsWith(`${route}/`));
+  // Needs you is a page under Runs, so its address lights Runs.
+  const here = pathname === '/needs-you' ? MODE_ROUTES.runs : Object.values(MODE_ROUTES).find((route) => pathname === route || pathname.startsWith(`${route}/`));
   const isActive = (place: (typeof PLACES)[number]) => (here ? place.covers.some((id) => MODE_ROUTES[id] === here) : place.covers.includes(mode));
   const hidden = PLACES.filter((place) => UNDER_MORE.includes(place.id));
 
