@@ -19,6 +19,8 @@ const Body = z.discriminatedUnion('op', [
     tool: z.string().min(1).max(64),
     args: z.record(z.string(), z.unknown()).default({}),
     askId: z.string().regex(/^[a-f0-9]{32}$/).optional(),
+    /** The run the card came from (its kept answer's id): the call asks as that run's access level would. */
+    runId: Hash,
   }),
 ]);
 
@@ -36,5 +38,5 @@ export async function POST(req: Request): Promise<Response> {
   const body = Body.safeParse(read.value);
   if (!body.success) return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
   if (body.data.op === 'view') return NextResponse.json(await readView(body.data));
-  return NextResponse.json(await runCardCall({ key: body.data.key, tool: body.data.tool, args: body.data.args, askId: body.data.askId, signal: req.signal }));
+  return NextResponse.json(await runCardCall({ key: body.data.key, tool: body.data.tool, args: body.data.args, askId: body.data.askId, runId: body.data.runId, signal: req.signal }));
 }

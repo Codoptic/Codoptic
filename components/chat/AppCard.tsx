@@ -192,7 +192,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep }: AppCar
     const key = String(request);
     pending.current.set(key, controller);
     try {
-      const res = await fetch('/api/mcp-apps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'call', key: keep?.key, tool: name, args: callArgs, askId }), signal: controller.signal });
+      const res = await fetch('/api/mcp-apps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'call', key: keep?.key, tool: name, args: callArgs, askId, runId: keep?.resultId }), signal: controller.signal });
       const body = (await res.json().catch(() => null)) as { ok?: boolean; code?: string; reason?: string; text?: string; isError?: boolean; askId?: string; result?: Record<string, unknown> } | null;
       if (body?.ok) reply(okAnswer(request, body.result ?? { content: [{ type: 'text', text: body.text ?? '' }], isError: body.isError === true }));
       else if (body?.code === 'needs_confirmation' && body.askId) queueAsk({ kind: 'call', name, args: callArgs, request, askId: body.askId });

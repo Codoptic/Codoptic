@@ -8,6 +8,7 @@ import { parseMcpToolName } from '../mcpRuntime';
 import { expandServerSpec, type HttpServerSpec, type McpServerSpec } from './configFile';
 import { resolveSecretHeaders } from './secretRefs';
 import type { TokenStore } from './oauth';
+import type { AutonomyLevel } from '@/lib/code-space/domain';
 import { McpSession, type CallOptions, type DiscoveredTool } from './session';
 import { annotationPhrases, mcpToolReadsOnly, type McpToolAnnotations } from './annotations';
 import { rememberOffers } from './serverOffers';
@@ -445,7 +446,8 @@ export class McpManager {
     return lines.join('\n');
   }
 
-  async invoke(name: string, args: Record<string, unknown>, options: CallOptions = {}): Promise<McpCallResult> {
+  /** `run` is the access level of the turn that made the call: a card's later calls ask as that turn would. */
+  async invoke(name: string, args: Record<string, unknown>, options: CallOptions = {}, run?: { autonomy: AutonomyLevel }): Promise<McpCallResult> {
     const parsed = parseMcpToolName(name);
     const entry = this.catalogue.get(name);
     if (!parsed || !entry) return { text: `The MCP tool ${name} is not available in this run.`, isError: true, code: 'mcp_tool_unknown' };
@@ -477,7 +479,7 @@ export class McpManager {
     try {
       const result = await session.callTool(entry.tool, args, options);
       const cardKey = this.cardKeys.get(entry.server);
-      const card = result.card && cardKey ? await keepCardRun(session, cardKey, result.card, result.result) : undefined;
+      const card = result.card && cardKey ? await keepCardRun(session, cardKey, result.card, result.result, run?.autonomy) : undefined;
       return { text: result.text, images: result.images, links: result.links, isError: result.isError, truncated: result.truncated, ...(card ? { card } : {}) };
     } catch (error) {
       const code = error instanceof McpError ? error.code : 'mcp_call_failed';

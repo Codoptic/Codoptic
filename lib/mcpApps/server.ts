@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import type { CardToolResult, McpSession } from '@/lib/code-space/runtime/mcp/session';
 import { processShared } from '@/lib/processShared';
-import { planCardCall, type Permission } from './policy';
+import type { AutonomyLevel } from '@/lib/code-space/domain';
+import { planCardCall, type CallPlan, type Permission } from './policy';
+import { planTurnCall } from './turnRule';
 import { CARD_MIME, MAX_CARD_HTML_BYTES } from './constants';
 import { loadCardHtml, loadCardResult, sha256, storeCardHtml, storeCardResult } from './store';
 
@@ -17,9 +19,24 @@ const MAX_PENDING_ASKS = 200;
 type Registered = { session: McpSession; name: string };
 type AskEntry = { key: string; tool: string; digest: string };
 type PendingAsk = AskEntry & { expires: number };
-type Registry = { servers: Map<string, Registered>; asks: Map<string, PendingAsk> };
+/** The access level of each kept run, by its answer's id. A run whose id was kept with two levels forgets both (then its calls ask). */
+const MAX_RUNS = 500;
+type Registry = { servers: Map<string, Registered>; asks: Map<string, PendingAsk>; runs: Map<string, AutonomyLevel | null> };
 
-const registry = (): Registry => processShared<Registry>('mcpApps.registry', () => ({ servers: new Map(), asks: new Map() }));
+const registry = (): Registry => processShared<Registry>('mcpApps.registry', () => ({ servers: new Map(), asks: new Map(), runs: new Map() }));
+
+function rememberRun(runId: string, autonomy: AutonomyLevel): void {
+  const runs = registry().runs;
+  const known = runs.get(runId);
+  runs.delete(runId);
+  runs.set(runId, known === undefined || known === autonomy ? autonomy : null);
+  while (runs.size > MAX_RUNS) runs.delete(runs.keys().next().value as string);
+}
+
+function autonomyOf(runId: string | undefined): AutonomyLevel | undefined {
+  if (!runId) return undefined;
+  return registry().runs.get(runId) ?? undefined;
+}
 
 /** The key of one server of one project: folder, scope, name and configuration. */
 export function cardServerKey(input: { root: string; scope: string; name: string; fingerprint: string }): string {
@@ -43,8 +60,11 @@ export interface CardRef {
   resultId?: string;
 }
 
-/** Keeps what a card needs when its tool has run: its page (once for each content hash) and the whole answer. Never throws. */
-export async function keepCardRun(session: McpSession, key: string, uri: string, result: CardToolResult | undefined): Promise<CardRef> {
+/**
+ * Keeps what a card needs when its tool has run: its page (once for each content hash) and the answer (cut when it is over the
+ * limit). The run's access level is kept with the answer, so the card's later calls ask exactly as that run would. Never throws.
+ */
+export async function keepCardRun(session: McpSession, key: string, uri: string, result: CardToolResult | undefined, autonomy?: AutonomyLevel): Promise<CardRef> {
   let htmlHash: string | undefined;
   try {
     const view = await session.readCardResource(uri);
@@ -53,6 +73,7 @@ export async function keepCardRun(session: McpSession, key: string, uri: string,
     htmlHash = undefined;
   }
   const resultId = result ? ((await storeCardResult(result).catch(() => null)) ?? undefined) : undefined;
+  if (resultId && autonomy) rememberRun(resultId, autonomy);
   return { uri, key, ...(htmlHash ? { htmlHash } : {}), ...(resultId ? { resultId } : {}) };
 }
 
@@ -89,19 +110,19 @@ export type CallAnswer =
   | { ok: false; code: 'needs_confirmation' | 'refused' | 'server_not_running' | 'call_failed'; reason: string; askId?: string };
 
 /** For tests: replaces the person's choice for a tool. Null goes back to the Plugins page's choice. */
-let choiceOverride: ((name: string, tool: string) => Promise<Permission>) | null = null;
-export function setCardChoiceForTests(override: ((name: string, tool: string) => Promise<Permission>) | null): void {
+let choiceOverride: ((name: string, tool: string) => Promise<Permission | null>) | null = null;
+export function setCardChoiceForTests(override: ((name: string, tool: string) => Promise<Permission | null>) | null): void {
   choiceOverride = override;
 }
 
-/** The person's choice for a tool of an app. A tool with no known choice asks (fails closed). */
-async function choiceFor(name: string, tool: string): Promise<Permission> {
+/** The person's choice for a tool of an app on the Plugins page. Null when the server is not such an app: the turn's rule decides then. */
+async function choiceFor(name: string, tool: string): Promise<Permission | null> {
   if (choiceOverride) return choiceOverride(name, tool);
   try {
     const answer = await (await import('@/lib/plugins/permissions')).permissionFor(name, tool);
-    return answer.known ? answer.permission : 'ask';
+    return answer.known ? answer.permission : null;
   } catch {
-    return 'ask';
+    return null;
   }
 }
 
@@ -143,13 +164,16 @@ function spendAsk(id: string | undefined, entry: AskEntry): boolean {
  * Runs one card call. A call that needs asking runs only with an ask the server gave out for this same call. A flag from the
  * card alone is not an approval: it gets a new ask back instead, and nothing runs.
  */
-export async function runCardCall(input: { key: string; tool: string; args: Record<string, unknown>; askId?: string; signal?: AbortSignal }): Promise<CallAnswer> {
+export async function runCardCall(input: { key: string; tool: string; args: Record<string, unknown>; askId?: string; runId?: string; signal?: AbortSignal }): Promise<CallAnswer> {
   const entry = registry().servers.get(input.key);
   if (!entry || entry.session.state !== 'ready') return { ok: false, code: 'server_not_running', reason: 'The app is not running.' };
   const session = entry.session;
   const info = session.toolInfo(input.tool);
   const permission = await choiceFor(entry.name, input.tool);
-  const decision = planCardCall({ sameServer: true, appVisible: info?.appVisible === true, permission, readOnly: info?.readOnly === true });
+  const appVisible = info?.appVisible === true;
+  const decision: CallPlan = permission === null
+    ? planTurnCall({ name: `mcp__${entry.name}__${input.tool}`, appVisible, autonomy: autonomyOf(input.runId) })
+    : planCardCall({ sameServer: true, appVisible, permission, readOnly: info?.readOnly === true });
   if (decision.plan === 'refuse') return { ok: false, code: 'refused', reason: decision.why };
   if (decision.plan === 'ask') {
     const call: AskEntry = { key: input.key, tool: input.tool, digest: digestOf(input.args) };
@@ -167,4 +191,5 @@ export async function runCardCall(input: { key: string; tool: string; args: Reco
 export function resetCardRegistryForTests(): void {
   registry().servers.clear();
   registry().asks.clear();
+  registry().runs.clear();
 }

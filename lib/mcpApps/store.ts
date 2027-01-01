@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { stateFolder } from '@/lib/plugins/files';
+import type { CardToolResult } from '@/lib/code-space/runtime/mcp/session';
 import { MAX_CARD_HTML_BYTES } from './constants';
 
 /**
@@ -53,10 +54,31 @@ export async function loadCardHtml(hash: string): Promise<string | null> {
   }
 }
 
-/** Keeps the whole answer of one run. Returns its id, or null when it is too large to keep. */
-export async function storeCardResult(result: unknown): Promise<string | null> {
-  const json = JSON.stringify(result);
-  if (json === undefined || Buffer.byteLength(json, 'utf8') > MAX_KEPT_RESULT_BYTES) return null;
+export const CUT_NOTE = 'The whole answer was larger than 4 MB, so only its first parts are kept. The app view shows what was kept.';
+
+/**
+ * The answer as it is kept. One over the limit keeps its first content parts that fit, with a note, and drops the rest (and the
+ * structured data, which cannot be cut in a way that stays true). Under the limit it is kept whole.
+ */
+export function fitCardResult(result: CardToolResult): CardToolResult {
+  const whole = JSON.stringify(result) ?? '';
+  if (Buffer.byteLength(whole, 'utf8') <= MAX_KEPT_RESULT_BYTES) return result;
+  const head = JSON.stringify({ content: [], isError: result.isError, note: CUT_NOTE }) ?? '';
+  let used = Buffer.byteLength(head, 'utf8');
+  const content: unknown[] = [];
+  for (const part of Array.isArray(result.content) ? result.content : []) {
+    const size = Buffer.byteLength(JSON.stringify(part) ?? 'null', 'utf8') + 1;
+    if (used + size > MAX_KEPT_RESULT_BYTES) break;
+    content.push(part);
+    used += size;
+  }
+  return { content, isError: result.isError, note: CUT_NOTE };
+}
+
+/** Keeps the answer of one run (cut when it is over the limit). Returns its id, or null when it cannot be kept. */
+export async function storeCardResult(result: CardToolResult): Promise<string | null> {
+  const json = JSON.stringify(fitCardResult(result));
+  if (json === undefined) return null;
   const id = sha256(json);
   await writeOnce(path.join(folderOf('results'), `${id}.json`), json);
   return id;

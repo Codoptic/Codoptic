@@ -101,6 +101,8 @@ export interface CardToolResult {
   structuredContent?: unknown;
   _meta?: unknown;
   isError: boolean;
+  /** Set when the kept answer was cut to fit the size limit: what was left out, in words the card can show. */
+  note?: string;
 }
 
 const TOOL_NAME = /^[A-Za-z0-9_.-]{1,64}$/;

@@ -23,6 +23,7 @@ import {
 import { type AutonomyLevel } from '@/lib/code-space/domain';
 import { ToolRegistry, createDefaultToolRegistry } from './toolRegistry';
 import { PermissionManager } from './permissionManager';
+import { mcpRegistryTool } from './mcp/registryTool';
 import {
   formatAutonomyBlockedToolMessage,
   isAutonomyPolicyFailureRecoverable,
@@ -719,19 +720,7 @@ export class ToolExecutor implements ToolHost {
             // access, still lets it through; nothing makes it run without one of those.
             if (!this.registry.get(call.name)) {
               const spec = ctx.mcp?.toolSpecs().find((item) => item.name === call.name);
-              this.registry.register({
-                name: call.name,
-                description: spec?.description ?? call.name,
-                inputSchema: { type: 'object', properties: {}, additionalProperties: true },
-                riskLevel: 'high',
-                permission: 'approval_required',
-                timeoutMs: 60_000,
-                retryPolicy: { retries: 0, retryableErrors: [] },
-                cancellable: true,
-                logPolicy: 'summary',
-                secretRedaction: true,
-                observationCompression: 'truncate',
-              });
+              this.registry.register(mcpRegistryTool(call.name, spec?.description ?? call.name));
             }
             // An app on the person's list: the Plugins page's answer decides (mcp/appRun.ts). Any other server keeps the rule below.
             const app = ctx.appRun?.gateFor(call.name, ctx.autonomy, ctx.permissionMode === 'plan' || ctx.permissionMode === 'ask' || ctx.isSubagent === true);
