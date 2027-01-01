@@ -7,11 +7,13 @@ import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import type { BuiltinServerSpec } from './configFile';
 import { createGoogleServer } from '../../../google/server';
 import type { AppId } from '../../../google/scopes';
+import { createMicrosoftServer } from '../../../microsoft/server';
+import type { MicrosoftAppId } from '../../../microsoft/scopes';
 
 export type BuiltinFactory = (spec: BuiltinServerSpec) => Server;
 
-/** The production factory: the Google tools with the person's own sign-in (the Keychain). Tests replace it with setBuiltinFactory. */
-const production: BuiltinFactory = (spec) => createGoogleServer({}, spec.apps as AppId[]);
+/** The production factory: the Google or Microsoft 365 tools with the person's own sign-in (the Keychain). Tests replace it with setBuiltinFactory. */
+const production: BuiltinFactory = (spec) => (spec.builtin === 'microsoft' ? createMicrosoftServer({}, spec.apps as MicrosoftAppId[]) : createGoogleServer({}, spec.apps as AppId[]));
 let factory: BuiltinFactory = production;
 
 /** A test seam. Production never calls it. */

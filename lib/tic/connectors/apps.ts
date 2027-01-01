@@ -12,6 +12,7 @@ import type { McpServerSpec } from '@/lib/code-space/runtime/mcp/configFile';
 import { createPinnedFetch } from '@/lib/code-space/runtime/mcp/ssrf';
 import { listedApp } from '@/lib/plugins/listing';
 import { GOOGLE_BUILTIN_NAME } from '@/lib/google/codeSpec';
+import { MICROSOFT_BUILTIN_NAME } from '@/lib/microsoft/codeSpec';
 import { sessionFor } from '@/lib/plugins/probe';
 import type { ToolSpec } from '@/lib/agent/providers/types';
 import type { ActionKind } from '../policy';
@@ -96,7 +97,7 @@ export function appToolName(appId: string, toolName: string): string | undefined
 /** Whether an app's tools are offered to Tic at all: connected, on, and the person let Tic use it. */
 export function usableByTic(app: ConnectedApp): boolean {
   // Google is Tic's own tools (connectors/google.ts): the same app never reaches Tic a second time, as the built-in Google server or a catalogue entry.
-  if (app.id === GOOGLE_BUILTIN_NAME) return false;
+  if (app.id === GOOGLE_BUILTIN_NAME || app.id === MICROSOFT_BUILTIN_NAME) return false;
   return app.agents.tic && (app.state === 'on' || app.state === 'expired');
 }
 

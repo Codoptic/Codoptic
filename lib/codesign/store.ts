@@ -258,6 +258,9 @@ export async function trashDesign(id: string): Promise<boolean> {
     await fs.rm(fileOf(id, '.lock'), { force: true });
     try {
       await fs.rename(dirOf(id), path.join(trashRoot(), id));
+      // A trashed design's share links end for good. Restoring the design does not revive them. (Dynamic: share/store imports this file.)
+      const { endLinksForDesign } = await import('@/lib/share/store');
+      endLinksForDesign(id);
       return true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
