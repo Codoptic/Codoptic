@@ -24,7 +24,8 @@ export const GOOGLE_TYPE: Record<FileKind, string> = {
 /** A number written as text ("1200", "-3.5") is a number, so sums work; everything else stays text, and a leading "=" is text. */
 export function cellFrom(raw: string): Cell {
   const trimmed = raw.trim();
-  if (/^-?\d+(\.\d+)?$/.test(trimmed)) return Number(trimmed);
+  // A leading zero (a phone number, a post code) or more than 15 digits (an account or card) is a name made of digits, not an amount.
+  if (/^-?(0|[1-9]\d*)(\.\d+)?$/.test(trimmed) && trimmed.replace(/\D/g, '').length <= 15) return Number(trimmed);
   return raw;
 }
 
