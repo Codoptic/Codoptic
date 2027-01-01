@@ -9,7 +9,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { ffmpegPath, ffprobePath } from '../exec';
 import { apply } from '../ops';
 import { renderFilm } from '../film';
@@ -55,9 +55,20 @@ async function windowLoudness(file: string, from: number, to: number): Promise<n
   return m ? Number(m[1]) : Number.NaN;
 }
 
+const made: string[] = [];
+async function madeDir(): Promise<string> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'v9-measure-'));
+  made.push(dir);
+  return dir;
+}
+
 describe.skipIf(!ENABLED)('exported films, measured', () => {
+  afterAll(async () => {
+    for (const dir of made) await fs.rm(dir, { recursive: true, force: true });
+  });
+
   it('a 10 s shot with a long line, split at 4 s: the film is still 10 s, the line runs on across the cut, and it is heard from 0', async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'v9-measure-'));
+    const dir = await madeDir();
     const assets = new Map<string, string>();
     await still(dir, HASH(1), assets, 0x2060a0);
     // A line of about 8 s at the rate the film uses.
@@ -99,7 +110,7 @@ describe.skipIf(!ENABLED)('exported films, measured', () => {
   }, 240_000);
 
   it('a second shot after a trim of a clip: its line starts on the cut, within 50 ms', async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'v9-measure-'));
+    const dir = await madeDir();
     const assets = new Map<string, string>();
     await still(dir, HASH(2), assets, 0x806020);
     await clip(dir, HASH(3), assets, 8);
@@ -131,7 +142,7 @@ describe.skipIf(!ENABLED)('exported films, measured', () => {
   }, 240_000);
 
   it('a film from before this change: same length as its plan, and each line starts on its shot', async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'v9-measure-'));
+    const dir = await madeDir();
     const assets = new Map<string, string>();
     await still(dir, HASH(6), assets, 0x305030);
     const a = 'Welcome to the bakery.';
@@ -159,7 +170,7 @@ describe.skipIf(!ENABLED)('exported films, measured', () => {
   }, 240_000);
 
   it('the voice level changes the voice against the music, and the same change is measured in the film', async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'v9-measure-'));
+    const dir = await madeDir();
     const assets = new Map<string, string>();
     await still(dir, HASH(4), assets, 0x404040);
     const music = path.join(dir, 'music.wav');
