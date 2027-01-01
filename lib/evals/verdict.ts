@@ -122,7 +122,9 @@ export function compareExamples(examples: ExampleRuns[], fingerprints?: { baseli
     const p = result ? adjustedFor.get(index) ?? 1 : 1;
     let status: ExampleStatus = 'not enough runs';
     if (result) {
-      if (result.candidateRate === result.baselineRate || p > alpha) status = 'same';
+      // "same" only when the pass rates are equal. A difference that is not proven yet is not the same: it is not enough runs.
+      if (result.candidateRate === result.baselineRate) status = 'same';
+      else if (p > alpha) status = 'not enough runs';
       else status = (result.candidateRate ?? 0) > (result.baselineRate ?? 0) ? 'better' : 'worse';
     }
     const baselineRate = example.baseline.length ? baselinePass / example.baseline.length : null;

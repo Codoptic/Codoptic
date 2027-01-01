@@ -1635,7 +1635,7 @@ export function AgentPanel({
             ...(session ? [{ id: 'rename', label: 'Rename conversation', icon: Pencil, tone: 'change' as const, separated: true, onSelect: () => onRenameSession(session) }] : []),
             { id: 'export', label: 'Export as Markdown', icon: Download, disabled: !canExport, onSelect: () => session && downloadTextFile(conversationMarkdown(session.title, session.messages), conversationFileName(session.title), 'text/markdown;charset=utf-8') },
           ]}
-          trigger={(menu) => <IconButton {...menu} icon={Ellipsis} label="More" side="bottom" />}
+          trigger={(menu) => <IconButton {...menu} data-dialog-return icon={Ellipsis} label="More" side="bottom" />}
         />
         {onShowTasks && taskCount.all > 0 && (
           <span className="relative">

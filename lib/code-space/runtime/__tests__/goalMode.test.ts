@@ -531,6 +531,26 @@ describe('waiting out a provider outage', () => {
     expect(await loadGoal('s-goal')).toMatchObject({ status: 'met', checklist: ['The tests pass.', 'A tab clef.'], checks: [{ met: false }, { met: false }, { met: true }] });
   });
 
+  it('a comparison run never waits for the person on a point that could not settle: it ends, and says so', async () => {
+    const { driveToGoal } = await import('../run/goalDriver');
+    const { withWritesHeld } = await import('../evalHold');
+    mocked.mockResolvedValue(call('point_asked', { user_asked_for_it: true }));
+    const ok = { completed: true, success: true, summary: 'Done.', stopReason: 'completed' as const };
+    const points = [{ id: 'P1', requirement: 'One sharp.', example: 'e', expected: 'x' }];
+    // The check could not run, so nothing settles the point: outside a comparison the goal waits for the person's word.
+    const unavailable = async () => ({ mark: '', rounds: 1, result: { status: 'unavailable', points, held: [], faults: [], open: ['P1'], probes: {}, outputs: {} } });
+    const drive = async (goalId: string) => {
+      const goal = await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+      const ctx = { runId: 'r', ledger: new Map(), agreedPoints: points, emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
+      const go = () => driveToGoal({ goal, loop: { run: async () => ok, continueWith: async () => ok, exportThread: () => [], startAfresh: () => undefined, failingTests: () => '' } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: (async () => ({ met: true, reason: 'ok', checklist: [] })) as never, independent: unavailable as never, waitUnitMs: 1 } as never);
+      await withWritesHeld(go, { trustedCopy: root });
+      return goalId;
+    };
+    await drive('s-goal');
+    expect((await loadGoal('s-goal'))!.status).toBe('failed');
+    expect((await loadGoal('s-goal'))!.note).toContain('Not settled in the comparison');
+  });
+
   it('does not send the agent back for an unsettled point the request never asked for', async () => {
     const { driveToGoal } = await import('../run/goalDriver');
     const ok = { completed: true, success: true, summary: 'Done.', stopReason: 'completed' as const };

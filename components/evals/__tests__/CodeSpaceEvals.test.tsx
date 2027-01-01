@@ -86,6 +86,48 @@ describe('E3: the examples panel says what happened and can add an example', () 
   });
 });
 
+describe('V1-E6 point 3: keyboard focus is never lost to the page', () => {
+  it('after an example is added, focus goes to "Add an example", not to the page body', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { do: string };
+      if (body.do === 'add') return json({ id: 'abc' }, 201);
+      if (body.do === 'list') return json({ cases: [] });
+      return json({ text: 'Be brief.' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await act(async () => root!.render(<CodeSpaceEvals projectRoot="/p" item="agent:notes" copy="project" model={model} />));
+    await flush();
+    await act(async () => button('Add an example')!.click());
+    await act(async () => setValue(container!.querySelector('textarea') as HTMLTextAreaElement, 'List the notes'));
+    await act(async () => { const check = container!.querySelector('select') as HTMLSelectElement; check.value = 'contains'; check.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => setValue(container!.querySelector('input') as HTMLInputElement, 'notes'));
+    const addExample = button('Add example')!;
+    addExample.focus();
+    await act(async () => addExample.click());
+    await flush();
+    // The form's button is gone once the form closes; focus must not fall to the body.
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.textContent?.trim()).toBe('Add an example');
+  });
+
+  it('after Cancel on the add form, focus goes back to "Add an example"', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { do: string };
+      if (body.do === 'list') return json({ cases: [] });
+      return json({ text: 'Be brief.' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await act(async () => root!.render(<CodeSpaceEvals projectRoot="/p" item="agent:notes" copy="project" model={model} />));
+    await flush();
+    await act(async () => button('Add an example')!.click());
+    const cancel = button('Cancel')!;
+    cancel.focus();
+    await act(async () => cancel.click());
+    await flush();
+    expect(document.activeElement?.textContent?.trim()).toBe('Add an example');
+  });
+});
+
 describe('V1-E5 point 2: an example with two or more checks keeps every check when it is edited', () => {
   const twoChecks = { id: 'a409372324b7282f465e', input: 'Find every deprecated symbol', expected: 'Lists each hit', checks: [{ kind: 'contains', text: 'search_text' }, { kind: 'pattern', pattern: 'hit' }] };
   const checkInputs = () => [...container!.querySelectorAll('input')].map((item) => item.value).filter((value) => value !== '');

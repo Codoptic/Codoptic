@@ -1,4 +1,5 @@
 import { goalTimeSignal } from './goalTimeLimit';
+import { isComparisonSession } from './evalHold';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { askedFor, RESTART_HEADING } from '@/lib/code-space/clarificationAnswers';
 import { AgentRuntime } from './agentRuntime';
@@ -42,6 +43,12 @@ export async function resumeGoals(
   const started: string[] = [];
   for (const goal of await listGoals()) {
     if (goal.updatedAt >= startedBefore) continue;
+    // A comparison is a job: the server stopped it, the runs it finished are kept, and nothing starts it again. Started here, its
+    // runs have no comparison to report to, so they asked the person inside the throwaway copy.
+    if (isComparisonSession(goal.sessionId)) {
+      if (goal.status === 'active') await updateOwnRecord(goal, (record) => { record.status = 'stopped'; }).catch(() => undefined);
+      continue;
+    }
     // An improve goal is the improve loop's: it is never started as an ordinary run in the person's project folder.
     if (goal.goalKind === 'improve') {
       if (await resumeImprove(goal, askForKey, improveRun)) started.push(goal.sessionId);

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui';
 import { CodeSpaceCompare } from './CodeSpaceCompare';
 import { CodeSpaceSaveButton } from './CodeSpaceSave';
@@ -56,6 +56,14 @@ export function CodeSpaceEvals({ projectRoot, item, copy, model, lastRunId, last
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState(EMPTY_DRAFT);
   const [adding, setAdding] = useState(false);
+  /** Where keyboard focus goes once a form closes: 'add' or an example's id. The form's own button is gone by then. */
+  const [focusAfterForm, setFocusAfterForm] = useState<string | null>(null);
+  const sectionRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (adding || editing !== null || focusAfterForm === null) return;
+    const selector = focusAfterForm === 'add' ? '[data-add-example]' : `[data-edit-id="${focusAfterForm}"]`;
+    sectionRef.current?.querySelector<HTMLElement>(selector)?.focus();
+  }, [adding, editing, focusAfterForm]);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [message, setMessage] = useState('');
 
@@ -92,6 +100,16 @@ export function CodeSpaceEvals({ projectRoot, item, copy, model, lastRunId, last
     setDraft({ input: example.input, expected: example.expected, checks: example.checks.map((check) => ({ kind: check.kind, value: checkValue(check) })) });
   };
 
+  /** Closing a form puts focus back on the button that opened it: the form's own buttons are gone once it closes. */
+  const closeAdd = () => {
+    setFocusAfterForm('add');
+    setAdding(false);
+  };
+  const closeEdit = (id: string) => {
+    setFocusAfterForm(id);
+    setEditing(null);
+  };
+
   const startAdd = () => {
     setMessage('');
     setEditing(null);
@@ -119,6 +137,7 @@ export function CodeSpaceEvals({ projectRoot, item, copy, model, lastRunId, last
     }
     const result = await post({ do: 'edit', id, input: draft.input, expected: draft.expected, checks: built.checks });
     if (result.ok) {
+      setFocusAfterForm(id);
       setEditing(null);
       setMessage('Saved. The example is changed for its next comparison.');
       await load();
@@ -135,6 +154,7 @@ export function CodeSpaceEvals({ projectRoot, item, copy, model, lastRunId, last
     }
     const result = await post({ do: 'add', input: draft.input, expected: draft.expected, checks: built.checks });
     if (result.ok) {
+      setFocusAfterForm('add');
       setAdding(false);
       setDraft(EMPTY_DRAFT);
       setMessage('Example added.');
@@ -197,14 +217,14 @@ export function CodeSpaceEvals({ projectRoot, item, copy, model, lastRunId, last
   );
 
   return (
-    <section aria-labelledby="code-space-examples" className="space-y-3">
+    <section ref={sectionRef} aria-labelledby="code-space-examples" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 id="code-space-examples" className="text-[15px] font-semibold text-ink-100">Examples</h3>
-        {!adding && !editing && <Button className="min-h-11" title="Type an input and what a good answer does." onClick={startAdd}>Add an example</Button>}
+        {!adding && !editing && <Button className="min-h-11" data-add-example title="Type an input and what a good answer does." onClick={startAdd}>Add an example</Button>}
       </div>
       {adding && (
         <div className="rounded-xl border border-ink-600 p-3 text-[14px] text-ink-200">
-          {exampleForm(() => void add(), () => setAdding(false), 'Add example')}
+          {exampleForm(() => void add(), closeAdd, 'Add example')}
         </div>
       )}
       {examples === null && <p className="text-[14px] text-ink-200">Loading examples…</p>}
@@ -215,7 +235,7 @@ export function CodeSpaceEvals({ projectRoot, item, copy, model, lastRunId, last
           <li key={example.id} className="space-y-2 rounded-xl border border-ink-600 p-3 text-[14px] text-ink-200">
             {editing === example.id ? (
               <div className="space-y-2">
-                {exampleForm(() => void save(example.id), () => setEditing(null), 'Save example')}
+                {exampleForm(() => void save(example.id), () => closeEdit(example.id), 'Save example')}
               </div>
             ) : (
               <div className="space-y-1">
@@ -223,7 +243,7 @@ export function CodeSpaceEvals({ projectRoot, item, copy, model, lastRunId, last
                 <p className="break-words"><span className="font-medium text-ink-100">Input:</span> {example.input}</p>
                 <p>{example.checks.length ? `Checks: ${example.checks.map((check) => `${CHECK_LABEL[check.kind]} "${checkValue(check)}"`).join('; ')}` : 'No check: a model judges the answer.'}</p>
                 <div className="flex flex-wrap gap-2 pt-1">
-                  <Button className="min-h-11" onClick={() => startEdit(example)} aria-label={`Edit the example: ${example.input}`}>Edit</Button>
+                  <Button className="min-h-11" data-edit-id={example.id} onClick={() => startEdit(example)} aria-label={`Edit the example: ${example.input}`}>Edit</Button>
                   {confirmDelete === example.id ? (
                     <>
                       <Button className="min-h-11" onClick={() => void remove(example.id)}>Yes, delete it</Button>

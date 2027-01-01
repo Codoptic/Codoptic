@@ -118,6 +118,14 @@ describe('resuming Code-mode runs after a server stop', () => {
     }
   });
 
+  it('does not start a comparison again after a restart: it is a job the server stopped, and it would ask the person in its copy', async () => {
+    // A comparison's runs carry the comparison's session id. Started again here they have no comparison to report to, so they asked.
+    await createRun({ runId: 'run:cmp', root: ROOT, request: request('eval-0a1b2c3d4e5f') });
+    expect(await restart()).toEqual([]);
+    expect(started).toEqual([]);
+    expect((await loadRun('eval-0a1b2c3d4e5f'))?.status).toBe('stopped');
+  });
+
   it('does not start a run that ended on its own or was stopped', async () => {
     await createRun({ runId: 'run:2', root: ROOT, request: request('s2') });
     await closeRunRecord('s2', 'run:2', false);
