@@ -114,6 +114,8 @@ describe('Compare runs two versions of an agent', () => {
     const outcome = await comparison(tic.id);
     expect(outcome.state).toBe('done');
     expect(outcome.summary).toMatch(/Better: \d+ of \d+ runs passed, \d+ of \d+ before\./);
+    // An unproven change still says which way it went: never “same or unclear”.
+    expect(outcome.summary).not.toMatch(/same or unclear/);
     expect(outcome.summary).toMatch(/Versions: earlier [0-9a-f]{12}, now [0-9a-f]{12}/);
     expect(outcome.summary).toMatch(/Nothing was sent or changed/);
     // The judge is asked blind: its prompt carries the expected result and the answer, never a version name.

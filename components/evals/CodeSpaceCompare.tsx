@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui';
 import type { Verdict } from '@/lib/evals/verdict';
+import { rowWord } from '@/lib/evals/rowWords';
 
 interface CompareResult {
   verdict: Verdict;
@@ -30,7 +31,6 @@ interface Unsaved {
   untracked: string[];
 }
 
-const STATUS: Record<string, string> = { better: 'Better', worse: 'Worse', same: 'Same', 'not enough runs': 'Not enough runs' };
 const FREE_PROVIDERS = new Set(['freerouter', 'local']);
 const POLL_MS = 1_500;
 
@@ -220,7 +220,7 @@ export function CodeSpaceCompare({
           <ul className="space-y-1">
             {job.result.verdict.examples.map((row) => (
               <li key={row.id} className="break-words">
-                <span className="font-medium">{STATUS[row.status] ?? row.status}</span>: {row.label} ({row.baselinePass} of {row.baselineRuns} before, {row.candidatePass} of {row.candidateRuns} changed)
+                <span className="font-medium">{rowWord(row).replace(/^./, (letter) => letter.toUpperCase())}</span>: {row.label} ({row.baselinePass} of {row.baselineRuns} earlier, {row.candidatePass} of {row.candidateRuns} now)
               </li>
             ))}
           </ul>

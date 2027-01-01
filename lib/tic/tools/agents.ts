@@ -22,6 +22,7 @@ import { compareAgent, type CompareOutcome } from '../agents/compareAgent';
 import { startJob } from '../jobs';
 import { agentHistory, keepVersion, readVersion } from '../agents/agentStore';
 import { changedFirst, rateLine } from '../../evals/verdict';
+import { rowWord } from '../../evals/rowWords';
 import type { ActionKind } from '../policy';
 import { listTics, newId, saveTic } from '../store';
 import { object, text, type TicTool, type ToolContext, type ToolOutcome } from '../tool';
@@ -159,7 +160,7 @@ function comparisonText(name: string, exampleCount: number, outcome: CompareOutc
   const v = outcome.verdict;
   if (v.overall === 'same text') return { text: `${name}: ${v.headline} Nothing was sent or changed.`, private: private_ };
   const ordered = changedFirst(v.examples);
-  const rows = ordered.map((row) => `${row.label}: ${row.status === 'better' ? 'better' : row.status === 'worse' ? 'worse' : row.status === 'same' ? 'same or unclear' : 'not enough runs'}. Earlier ${rateLine(row.baselinePass, row.baselineRuns)}; now ${rateLine(row.candidatePass, row.candidateRuns)}.`);
+  const rows = ordered.map((row) => `${row.label}: ${rowWord(row)}. Earlier ${rateLine(row.baselinePass, row.baselineRuns)}; now ${rateLine(row.candidatePass, row.candidateRuns)}.`);
   const stopped = outcome.stopped ? `Stopped: ${outcome.runsFinished} of ${outcome.runsPlanned} runs finished, and the rest were not run.` : '';
   const early = outcome.stoppedEarly ? `Stopped early: ${outcome.stoppedEarly}` : '';
   const text = [
