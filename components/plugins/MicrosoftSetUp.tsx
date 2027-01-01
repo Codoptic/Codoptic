@@ -29,6 +29,8 @@ export function MicrosoftSetUp({ onState }: { onState?: (patch: { waiting?: bool
   const [tenant, setTenant] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [link, setLink] = useState<string | null>(null);
+  // Set when Connect has opened the browser; cleared when it fails, or when the page shows a result.
+  const [waitingHere, setWaitingHere] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const on = (app: MicrosoftAppId) => status?.apps?.[app] === true;
 
@@ -54,10 +56,12 @@ export function MicrosoftSetUp({ onState }: { onState?: (patch: { waiting?: bool
     // The tab is opened inside the press, so the browser counts it as the person's own click.
     const tab = openSignInTab();
     setBusy('connect');
+    setWaitingHere(true);
     onState?.({ waiting: true });
     void call<MicrosoftStatus & { url?: string }>(MICROSOFT_ROUTE, { do: 'connect' }).then((reply) => {
       setBusy(null);
       if (!reply.ok || !reply.data.url) {
+        setWaitingHere(false);
         onState?.({ waiting: false });
         setError(reply.ok ? 'Microsoft did not give a sign-in page. Try again.' : reply.error);
         tab?.close();
@@ -73,6 +77,7 @@ export function MicrosoftSetUp({ onState }: { onState?: (patch: { waiting?: bool
     void act(`app-${app}`, { do: 'apps', apps });
   };
 
+  const waiting = waitingHere && status?.connected !== true && !status?.lastFailure;
   const state = status ? cardState({ configured: status.configured, connected: status.connected, ended: status.ended, lastFailure: status.lastFailure, account: status.account, needsSignIn: status.needsSignIn }) : undefined;
 
   return (
@@ -110,11 +115,11 @@ export function MicrosoftSetUp({ onState }: { onState?: (patch: { waiting?: bool
       <section aria-labelledby="ms-sign-in" className="flex flex-col gap-2">
         <h3 id="ms-sign-in" className="text-[13px] font-semibold text-ink-100">Sign in</h3>
         <div className="flex flex-wrap gap-2">
-          <Button filled busy={busy === 'connect'} disabled={!status?.configured} onClick={connect}>{status?.connected ? 'Sign in again' : 'Connect Microsoft 365'}</Button>
+          <Button filled busy={busy === 'connect' || waiting} disabled={!status?.configured || waiting} onClick={connect}>{status?.connected ? 'Sign in again' : 'Connect Microsoft 365'}</Button>
           {status?.connected && <Button icon={Trash2} onClick={() => void act('disconnect', { do: 'disconnect' })} busy={busy === 'disconnect'}>Disconnect</Button>}
         </div>
         {link && <p className="text-[13px]">Open this page to sign in: <a className="underline" href={link} target="_blank" rel="noreferrer noopener">Microsoft sign-in</a></p>}
-        {state === 'waiting' && <p className="text-[13px] text-ink-400">Finish the sign-in in the browser, then come back here.</p>}
+        {waiting && <p role="status" className="text-[13px] text-ink-400">Finish the sign-in in the browser, then come back here.</p>}
       </section>
 
       <section aria-labelledby="ms-apps" className="flex flex-col gap-1">

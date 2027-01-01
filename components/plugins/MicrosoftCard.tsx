@@ -17,7 +17,8 @@ const TONE: Record<string, string> = { good: 'text-accent-cool', warn: 'text-war
 export function MicrosoftCard({ open, onOpen, onClose }: { open: boolean; onOpen: () => void; onClose: () => void }) {
   const { status, problem, load } = useMicrosoftStatus();
   const [extra, setExtra] = useState<{ waiting?: boolean }>({});
-  const waiting = extra.waiting === true && status?.connected !== true;
+  // A sign-in that has failed is no longer waiting: the card shows the failure instead.
+  const waiting = extra.waiting === true && status?.connected !== true && !status?.lastFailure;
   // A sign-in finishes in the browser, so coming back to this window reads the result.
   useEffect(() => {
     if (!waiting) return;
