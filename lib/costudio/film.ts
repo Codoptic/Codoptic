@@ -56,6 +56,8 @@ export interface JoinInput {
   /** The voice's level: 1 is the level the voice was made at. Absent: 1. */
   voiceLevel?: number;
   music: { file: string; level: number; under?: number } | null;
+  /** False only when a measurement needs the mix before loudness normalisation (a single-pass loudnorm changes its gain over time). Absent: true. */
+  normalise?: boolean;
   total: number;
   out: string;
   width: number;
@@ -251,37 +253,60 @@ export function joinArgs(input: JoinInput): string[] {
   parts.push(`[${acc}]format=yuv420p,fps=${FPS}[vout]`);
   parts.push(`[${accA}]aformat=sample_fmts=fltp:channel_layouts=stereo[va]`);
   const lengthSec = fmt(total);
+  const loudness = input.normalise === false ? 'anull' : 'loudnorm=I=-14:TP=-1.5:LRA=11';
   // The spoken lines: each is delayed to its start and mixed over the silent picture track. A line may run past its shot.
+  // Two mixes are made from the same lines: the music ducks under the voice at its own level, and the voice is mixed at the
+  // voice level. So the voice level changes the voice against the music, and does not also change how far the music ducks.
   let speech = 'va';
+  let key = 'va';
   if (voices.length > 0) {
     const level = input.voiceLevel ?? 1;
-    const names: string[] = [];
+    // Without music there is nothing to duck under, so the lines are mixed once.
+    const twice = music !== null;
+    const keyIns: string[] = twice ? ['[vkA]'] : [];
+    const outIns: string[] = [twice ? '[voA]' : '[va]'];
+    if (twice) parts.push('[va]asplit=2[vkA][voA]');
     voices.forEach((v, k) => {
       const index = pieces.length + k;
       inputs.push('-i', v.file);
       const ms = Math.max(0, Math.round(v.start * 1000));
-      parts.push(`[${index}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${fmt(level)},adelay=${ms}:all=1[vv${k}]`);
-      names.push(`[vv${k}]`);
+      const from = `[${index}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo`;
+      if (twice) {
+        parts.push(`${from},asplit=2[vk${k}s][vo${k}s]`);
+        parts.push(`[vk${k}s]adelay=${ms}:all=1[vk${k}]`);
+        parts.push(`[vo${k}s]volume=${fmt(level)},adelay=${ms}:all=1[vo${k}]`);
+        keyIns.push(`[vk${k}]`);
+        outIns.push(`[vo${k}]`);
+      } else {
+        parts.push(`${from},volume=${fmt(level)},adelay=${ms}:all=1[vo${k}]`);
+        outIns.push(`[vo${k}]`);
+      }
     });
-    parts.push(`[va]${names.join('')}amix=inputs=${voices.length + 1}:duration=first:dropout_transition=0:normalize=0[vmix]`);
-    speech = 'vmix';
+    if (twice) {
+      parts.push(`${keyIns.join('')}amix=inputs=${voices.length + 1}:duration=first:dropout_transition=0:normalize=0[speechKey]`);
+      key = 'speechKey';
+    }
+    parts.push(`${outIns.join('')}amix=inputs=${voices.length + 1}:duration=first:dropout_transition=0:normalize=0[speechOut]`);
+    speech = 'speechOut';
   }
   if (music) {
     // The music loops and is cut to the film, so its input follows the voices and has the next index.
     inputs.push('-stream_loop', '-1', '-i', music.file);
     const mi = pieces.length + voices.length;
     parts.push(`[${mi}:a]atrim=0:${lengthSec},asetpts=N/SR/TB,afade=t=in:st=0:d=1,afade=t=out:st=${fmt(Math.max(0, total - 2))}:d=2,volume=${fmt(music.level * 0.6)}[mu]`);
-    parts.push(`[${speech}]asplit=2[va1][va2]`);
-    parts.push(`[mu][va1]${duckingFilter()}[duck]`);
+    // The key and the mixed voice are one stream when there are no lines: split it so each is used once.
+    const split = key === speech;
+    if (split) parts.push(`[${key}]asplit=2[va1][va2]`);
+    parts.push(`[mu][${split ? 'va1' : key}]${duckingFilter()}[duck]`);
     let under = 'duck';
     if (music.under !== undefined && music.under !== 1) {
       parts.push(`[duck]volume=${fmt(music.under)}[duckU]`);
       under = 'duckU';
     }
-    parts.push(`[va2][${under}]amix=inputs=2:duration=first:normalize=0[mix]`);
-    parts.push('[mix]loudnorm=I=-14:TP=-1.5:LRA=11[aout]');
+    parts.push(`[${split ? 'va2' : speech}][${under}]amix=inputs=2:duration=first:normalize=0[mix]`);
+    parts.push(`[mix]${loudness}[aout]`);
   } else {
-    parts.push(`[${speech}]loudnorm=I=-14:TP=-1.5:LRA=11[aout]`);
+    parts.push(`[${speech}]${loudness}[aout]`);
   }
   const enc = input.draft ? ENCODE_DRAFT : ENCODE_FINAL;
   return [
@@ -371,6 +396,8 @@ export interface FilmResult {
 }
 
 export interface RenderOptions extends Omit<JobOptions, 'totalSeconds'> {
+  /** For a measurement only: the film's mix before loudness normalisation, in a file of its own. The product never sets it. */
+  normalise?: boolean;
   /** Called with the job's name and its fraction, from 0 to 1. */
   onStep?: (says: string, fraction: number | null) => void;
   /** The free bytes where the film is made. Read from the disk when absent. */
@@ -491,7 +518,8 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
   // 4. Join the pieces and mix in the music.
   const tJoin = Date.now();
   const musicFile = input.bed ? await input.bed(plan.total) : project.music.asset ? input.assetPath(project.music.asset) : null;
-  const film = path.join(workDir, 'films', `${project.id}-${format.replace(':', 'x')}-${draft ? 'draft' : 'final'}.mp4`);
+  const raw = opts.normalise === false ? '-raw' : '';
+  const film = path.join(workDir, 'films', `${project.id}-${format.replace(':', 'x')}-${draft ? 'draft' : 'final'}${raw}.mp4`);
   opts.onStep?.(draft ? 'Joining the draft' : 'Joining the film', 0);
   await runFfmpegJob(
     joinArgs({
@@ -499,6 +527,7 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
       voices: plan.placed.flatMap((p) => (p.speech !== undefined && voiceFiles[p.shot] ? [{ file: voiceFiles[p.shot]!.file, start: p.speech }] : [])),
       voiceLevel: project.voice.level ?? 1,
       music: musicFile ? { file: musicFile, level: project.music.level, under: project.music.under ?? 1 } : null,
+      normalise: opts.normalise !== false,
       total: plan.total,
       out: film,
       width: W,
