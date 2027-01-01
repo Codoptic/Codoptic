@@ -46,6 +46,8 @@ export interface ImproveDriveInput {
   signal?: AbortSignal;
   /** The wait unit of the outage waits in minutes (tests shorten it). Default: one minute. */
   waitUnitMs?: number;
+  /** Told how many minutes each wait after an outage is. */
+  onWait?: (minutes: number) => void;
   /** Where the try folders go. Outside the state folder (the sandbox denies writes there) and outside /var (the run's path guard blocks it). */
   folderBase?: string;
 }
@@ -261,14 +263,19 @@ export async function superviseImprove(input: ImproveDriveInput): Promise<LoopSt
   const controller = registerLoop(goal.sessionId, id, input.signal);
   const unit = input.waitUnitMs ?? 60_000;
   try {
+    let rounds = (await loadState(id).catch(() => null))?.rounds.length ?? 0;
     for (let failures = 0; ; failures += 1) {
       const state = await runLoopOnce(input, id, controller);
       if (state.status !== 'paused' || controller.signal.aborted) return state;
+      // A round was finished since the last outage: this is a new outage, so the waits start short again.
+      if (state.rounds.length > rounds) failures = 0;
+      rounds = state.rounds.length;
       const minutes = OUTAGE_WAITS_MIN[Math.min(failures, OUTAGE_WAITS_MIN.length - 1)]!;
       await updateGoal(goal.sessionId, (record) => {
         record.status = 'waiting';
         record.note = `${state.note} Trying again in ${minutes} min.`;
       }).catch(() => undefined);
+      input.onWait?.(minutes);
       await abortableSleep(minutes * unit, controller.signal).catch(() => undefined);
       if (controller.signal.aborted) {
         await markImproveStopped(goal);
@@ -402,7 +409,13 @@ async function runLoopOnce(input: ImproveDriveInput, id: string, controller: Abo
     };
 
     // The loop saves its own final state (status, owner cleared) before it returns.
-    return await runImprove(state, ports, { signal, persist });
+    const ended = await runImprove(state, ports, { signal, persist });
+    // A loop that has ended never runs again: its folders (each with its own packages) go. Every kept change stays on its branch.
+    if (TERMINAL.includes(ended.status)) {
+      const names = [`${id}-best`, ...(ended.running ? [ended.running.dir] : [])];
+      for (const name of names) await git.removeFolder(name).catch(() => undefined);
+    }
+    return ended;
   } catch (error) {
     await updateGoal(goal.sessionId, (record) => {
       record.status = 'failed';

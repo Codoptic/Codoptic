@@ -27,16 +27,17 @@ const DEPENDENCY_FOLDERS = ['node_modules', '.venv', 'venv', 'vendor'];
  * Gives a try its own copy of the project's installed packages. A copy, not a link: a package a try installs (or a build
  * writes) would otherwise land in the person's own folder. On macOS the copy shares its blocks until a file changes
  * (clonefile), so it costs little disk. Only folders git ignores are copied: a tracked one is in the try already.
+ * Never a blocking copy: a big node_modules takes many seconds, and the whole app would stand still each round.
  */
-export function copyDependencyFolders(projectRoot: string, folder: string): string[] {
+export async function copyDependencyFolders(projectRoot: string, folder: string): Promise<string[]> {
   const copied: string[] = [];
   for (const name of DEPENDENCY_FOLDERS) {
     const source = path.join(projectRoot, name);
     const target = path.join(folder, name);
     if (existsSync(target) || !existsSync(source) || !statSync(source).isDirectory()) continue;
-    if (spawnSync('git', ['check-ignore', '-q', `${name}/`], { cwd: projectRoot }).status !== 0) continue;
+    if (!(await run('git', ['check-ignore', '-q', `${name}/`], { cwd: projectRoot }).then(() => true, () => false))) continue;
     const args = process.platform === 'darwin' ? ['-cR', source, target] : ['-R', '--reflink=auto', source, target];
-    if (spawnSync('cp', args).status === 0) copied.push(name);
+    if (await run('cp', args, { maxBuffer: 16 * 1024 * 1024 }).then(() => true, () => false)) copied.push(name);
   }
   return copied;
 }
@@ -77,11 +78,11 @@ export function gitFolderPorts(options: { projectRoot: string; folderRoot: strin
     head: () => git(projectRoot, ['rev-parse', 'HEAD']),
     makeFolder: async (name, commit) => {
       await fs.mkdir(folderRoot, { recursive: true, mode: 0o700 });
-      // A folder removed by hand while git still lists it: only this path's registration is cleared, not other worktrees'.
-      if (!existsSync(pathOf(name))) await git(projectRoot, ['worktree', 'remove', '--force', pathOf(name)]).catch(() => undefined);
+      // Git may still list this path, with its folder or without: only this path's registration is cleared, not other worktrees'.
+      await git(projectRoot, ['worktree', 'remove', '--force', pathOf(name)]).catch(() => undefined);
       await fs.rm(pathOf(name), { recursive: true, force: true });
       await git(projectRoot, ['worktree', 'add', '--detach', pathOf(name), commit]);
-      copyDependencyFolders(projectRoot, pathOf(name));
+      await copyDependencyFolders(projectRoot, pathOf(name));
     },
     removeFolder: async (name) => {
       // Removes this worktree from git's list, then its folder; a folder already gone is not an error. Never a prune: that would

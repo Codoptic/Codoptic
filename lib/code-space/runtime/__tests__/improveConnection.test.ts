@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadState, saveState, type LoopState } from '@/lib/improve/state';
 import { POST } from '@/app/api/code-space/goals/[sessionId]/route';
 import { resumeGoals } from '../goalResume';
-import { driveImprove } from '../run/improveDriver';
+import { driveImprove, superviseImprove } from '../run/improveDriver';
+import { copyDependencyFolders } from '@/lib/improve/gitPorts';
 import { createGoal, createImproveGoal, loadGoal, updateGoal, type GoalRecord, type ImproveSettings } from '../goalStore';
 import { improveId } from '../run/improveDriver';
 import { git, makeImproveProject } from './improveProject';
@@ -250,7 +251,8 @@ describe('point 4: starting over something that runs', () => {
     expect(response.status).toBe(202);
     expect((await loadGoal('p4-ended'))?.createdAt).not.toBe(goal.createdAt);
     const { stopImprove } = await import('../run/improveDriver');
-    stopImprove('p4-ended');
+    // Stop, then wait until the loop has really ended: the test's folder is removed after this.
+    while (stopImprove('p4-ended')) await new Promise((resolve) => setTimeout(resolve, 20));
   });
 });
 
@@ -362,6 +364,94 @@ describe('point 7: a measure that can prove a gain, and one that can tell anythi
     expect(state.status).toBe('stuck');
     expect(state.note).toMatch(/too coarse to tell/);
   }, 120_000);
+});
+
+describe('ordinary numbers, folders and waits (coordinator review)', () => {
+  const started = (sessionId: string, settings: Partial<ImproveSettings>) => createImproveGoal({ settings: { ...SETTINGS, ...settings }, root: project, sessionId, request: request(sessionId), maxMs: 3_600_000 });
+
+  it('a number that starts at 0 and should go up (tests passing, coverage) is not called too coarse', async () => {
+    const goal = await started('r-up', { command: `node -e "console.log('time: 0 ms')"`, direction: 'higher' });
+    const state = await driveImprove({ goal, runTry: async () => 'The model could not be reached.', session: null, folderBase: path.join(base, 'folders') });
+    expect(state.status).toBe('paused');
+    expect(state.start?.median).toBe(0);
+  }, 120_000);
+
+  it('a count already at its target of 0 is met, not too coarse', async () => {
+    const goal = await started('r-zero', { command: `node -e "console.log('time: 0 ms')"`, target: 0 });
+    const state = await driveImprove({ goal, runTry: async () => 'The model could not be reached.', session: null, folderBase: path.join(base, 'folders') });
+    expect(state.status).toBe('met');
+  }, 120_000);
+
+  it('leaves no folder behind once the loop has ended, and keeps them while it is paused', async () => {
+    const folders = path.join(base, 'folders');
+    const left = async () => (await fs.readdir(path.join(folders, 'tries')).catch(() => [] as string[])).length;
+    const paused = await started('r-paused', {});
+    await driveImprove({ goal: paused, runTry: async () => 'The model could not be reached.', session: null, folderBase: folders });
+    expect(await left()).toBe(1);
+    const stop = new AbortController();
+    const stopped = await started('r-stopped', {});
+    const other = path.join(base, 'folders-2');
+    const state = await driveImprove({ goal: stopped, runTry: async () => { stop.abort(); return null; }, session: null, folderBase: other, signal: stop.signal });
+    expect(state.status).toBe('stopped');
+    expect(await fs.readdir(path.join(other, 'tries'))).toEqual([]);
+    expect(git(project, ['worktree', 'list']).split('\n').filter((line) => line.includes('folders-2'))).toEqual([]);
+  }, 120_000);
+
+  it('the waits after an outage start short again once a round has been finished', async () => {
+    const goal = await started('r-waits', { maxRounds: 2 });
+    const notes: string[] = [];
+    let call = 0;
+    // Outage, outage, a round, outage, a round.
+    const answers = ['down', 'down', null, 'down', null];
+    await superviseImprove({
+      goal, session: null, folderBase: path.join(base, 'folders'), waitUnitMs: 1,
+      runTry: async () => answers[call++] ?? null,
+      onWait: (minutes) => notes.push(String(minutes)),
+    });
+    expect(notes).toEqual(['1', '2', '1']);
+  }, 120_000);
+
+  it('a loop stopped before its starting number was measured measures it when it goes on', async () => {
+    const goal = await started('r-start', { maxRounds: 1 });
+    const folders = path.join(base, 'folders');
+    const first = await driveImprove({ goal, runTry: async () => 'The model could not be reached.', session: null, folderBase: folders });
+    // What a server that died during the first measure leaves: the best version is named, and there is no starting number.
+    await saveState({ ...first, status: 'running', start: null, best: { ...first.best!, runs: [], median: 0 }, owner: { pid: 2_147_483_600, at: Date.now() } } as LoopState);
+    const resumed = await driveImprove({ goal, runTry: async () => 'The model could not be reached.', session: null, folderBase: folders });
+    expect(resumed.start?.median).toBe(first.start?.median);
+    expect(resumed.best?.median).toBe(first.start?.median);
+    expect(resumed.best?.commit).toBe(first.best?.commit);
+  }, 120_000);
+
+  it('a loop whose folders were cleared while it was paused goes on from its best version', async () => {
+    const goal = await started('r-cleared', { maxRounds: 1 });
+    const folders = path.join(base, 'folders');
+    await driveImprove({ goal, runTry: async () => 'The model could not be reached.', session: null, folderBase: folders });
+    await rm(folders, { recursive: true, force: true });
+    const resumed = await driveImprove({
+      goal, session: null, folderBase: folders,
+      runTry: async ({ folder }: { folder: string }) => { await fs.writeFile(path.join(folder, 'src', 'speed.ts'), 'export const DELAY = 100;\n'); return null; },
+      judge: async () => ({ realGain: true, reason: 'faster' }),
+    });
+    expect(resumed.status).toBe('out_of_rounds');
+    expect(resumed.rounds[0]?.status).toBe('kept');
+    expect(resumed.best?.median).toBe(100);
+  }, 120_000);
+
+  it('copying packages does not hold up the app', async () => {
+    const from = path.join(base, 'pk');
+    await fs.mkdir(path.join(from, 'node_modules'), { recursive: true });
+    await fs.writeFile(path.join(from, '.gitignore'), 'node_modules/\n');
+    for (let i = 0; i < 400; i += 1) await fs.writeFile(path.join(from, 'node_modules', `f${i}.js`), 'x');
+    git(from, ['init', '-q']);
+    await fs.mkdir(path.join(base, 'pk-copy'));
+    let ticks = 0;
+    const timer = setInterval(() => { ticks += 1; }, 1);
+    expect(await copyDependencyFolders(from, path.join(base, 'pk-copy'))).toEqual(['node_modules']);
+    clearInterval(timer);
+    expect(ticks).toBeGreaterThan(0);
+    expect(await fs.readdir(path.join(base, 'pk-copy', 'node_modules'))).toHaveLength(400);
+  });
 });
 
 describe('point 8: a target the starting version already meets', () => {

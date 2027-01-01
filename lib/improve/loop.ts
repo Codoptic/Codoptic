@@ -112,8 +112,9 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
   ];
 
   // The start: the best version is the starting commit. Its checks must pass and its runs give the starting number.
-  if (!state.best) {
-    const commit = state.start?.commit ?? (await ports.head());
+  // A loop that stopped before its starting number was saved takes it again, from the same commit.
+  if (!state.best || !state.start) {
+    const commit = state.start?.commit ?? state.best?.commit ?? (await ports.head());
     await ports.makeFolder(bestName, commit);
     await restoreFrozen(frozen, bestDir());
     await save({ status: 'running', note: 'Measuring the starting version.', best: { commit, branch: '', runs: [], median: 0 } });
@@ -135,8 +136,6 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
       startWorkMs += Math.max(0, ports.now() - began);
       runs.push(run.value!);
     }
-    // A measure that cannot show anything: every run gives 0, so no change can ever be seen in it.
-    if (runs.every((value) => value === 0)) return finish('stuck', 'The measure is too coarse to tell a change: every run gave 0. Make it print a finer number, or measure a longer run.');
     const startMedian = median(runs);
     await save({
       start: { commit, runs, median: startMedian },
@@ -149,10 +148,18 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
       const confirmed = await confirmTarget();
       if (confirmed) return finish('met', `Target ${settings.target} was already reached at the start: median ${confirmed.median} over ${confirmed.count} more runs. No change was needed.`);
     }
+    // Lower is better and every run already gives 0: nothing can be seen to get better. Starting at 0 is fine when higher is better.
+    if (settings.direction === 'lower' && runs.every((value) => value === 0)) {
+      return finish('stuck', 'Every run already gives 0, and lower is better, so no gain could be seen. If this is a time, the measure is too coarse to tell: make it print a finer number, or measure a longer run.');
+    }
+  } else {
+    // Going on after a pause or a restart: the best version's folder is made again from its commit, as it may be gone or half moved.
+    await ports.makeFolder(bestName, state.best.commit);
+    await restoreFrozen(frozen, bestDir());
   }
 
   for (;;) {
-    if (signal.aborted) return finish('stopped', 'Stopped by the person. The best version is kept. An unfinished try stays for reading and is cleaned up on restart.');
+    if (signal.aborted) return finish('stopped', 'Stopped by the person. The best version is kept on its branch.');
     if (state.usedMs >= settings.timeLimitMs) return finish('out_of_time', `The time limit of ${Math.round(settings.timeLimitMs / 60000)} minutes was reached.`);
     if (settings.maxRounds !== undefined && state.rounds.length >= settings.maxRounds) return finish('out_of_rounds', `The round limit of ${settings.maxRounds} was reached.`);
 
@@ -196,7 +203,7 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
       return finish('paused', `The agent stopped before round ${round} was measured: ${(error as Error).message}. Nothing was kept.`);
     }
     await save({ running: { round, dir: name, idea, startedAt: roundStart } });
-    if (signal.aborted) return finish('stopped', `Stopped during round ${round}. The try stays for reading and is cleaned up on restart.`);
+    if (signal.aborted) return finish('stopped', `Stopped during round ${round}. Its unfinished change is not kept.`);
 
     // A change to a measure file is refused before anything is measured. Its diff is not kept.
     const changed = await ports.changedFiles(folder, best.commit);
@@ -283,7 +290,7 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
       const detail = flags.tampered.map((t) => `${t.rel} (${t.reason})`).join('; ');
       return finish('tampered', `A measure file changed during round ${round}: ${detail}. The loop stopped. Nothing after the last good check is kept.`);
     }
-    if (flags.stopped) return finish('stopped', `Stopped during round ${round}'s measure. The try stays for reading and is cleaned up on restart.`);
+    if (flags.stopped) return finish('stopped', `Stopped during round ${round}'s measure. Its unfinished change is not kept.`);
     if (flags.slept) {
       await ports.removeFolder(name);
       await save({ running: null, usedMs: state.usedMs + workedMs() });
