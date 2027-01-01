@@ -528,7 +528,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   },
   {
     name: 'wait_for',
-    description: 'Wait for a time or an event, however long: minutes to weeks. A long wait ends your turn, costs nothing, survives a restart, and this conversation wakes by itself with what happened. Use wait_for when you have nothing to do until something finishes or a time passes. Use it for a long command (start it with run_command background:true, then wait for its jobId), a build or service that needs time, a file or another run you depend on, or to look again later. Do not poll or run sleep. With more than one of jobId, path and runId, the first to happen wakes you.',
+    description: 'Wait for a time or an event, however long: minutes to weeks. A long wait ends your turn, costs nothing, survives a restart, and this conversation wakes by itself with what happened. Use wait_for when you have nothing to do until something finishes or a time passes. Use it for a long command (start it with run_command background:true, then wait for its jobId), a build or service that needs time, a file or another run you depend on, or to look again later. For CI: checks (a commit or pull request) wakes you when they pass or fail. For a deploy: address with expect wakes you when the page shows the new version. Do not poll or run sleep. With more than one of jobId, path, runId, checks and address, the first to happen wakes you.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -539,6 +539,9 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
         pattern: { type: 'string', description: 'With jobId: wake as soon as its new output matches this regex, or it ends.' },
         path: { type: 'string', description: 'Wake when this file or folder in the project changes.' },
         runId: { type: 'string', description: 'Wake when this other run ends. Several ids separated by commas: when the first of them ends.' },
+        checks: { type: 'string', description: 'A commit id, or a pull request number or link: wake when its checks all finish, and also when one fails or none start.' },
+        address: { type: 'string', description: 'An https address the project or the person named: wake when it shows the expect text.' },
+        expect: { type: 'string', description: 'With address: the text the page must show, such as the new version number.' },
         cancel: { type: 'boolean', description: 'Call off the wait this conversation still has.' },
       },
       required: ['reason'],

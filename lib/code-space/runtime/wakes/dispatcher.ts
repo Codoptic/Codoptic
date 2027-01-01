@@ -17,11 +17,12 @@ import { continueSession, latestContinuation } from '../sessionContinuation';
 import { enqueueSteer } from '../steerQueue';
 import { recipeBlock } from '../loopJournal/recipe';
 import { restoreMonitors, tellPersonLost } from './monitors';
+import { ciGapMs, NO_CHECKS_LIMIT_MS, readAddress, readChecks, type WatchLook } from './ciWatch';
 import { listWakes, loadWake, saveWake, takeUnstarted, takeWake, wakeStarted, type Wake } from './store';
 
 /** What woke it. `asked`: the person pressed Wake now. */
 /** `pull_request`: a pull request Codoptic opened has failing checks or new review comments (pullRequests/watcher.ts). */
-export type WakeCause = 'time' | 'job' | 'file' | 'run' | 'asked' | 'pull_request' | 'helper';
+export type WakeCause = 'time' | 'job' | 'file' | 'run' | 'asked' | 'pull_request' | 'helper' | 'ci' | 'address';
 
 /** A project another run works in, or no free place: tried again after these minutes, the last one for as long as it takes. */
 const BUSY_WAITS_MIN = [1, 2, 5, 10];
@@ -58,7 +59,15 @@ export interface WakeDeps {
   tellQuiet: (wake: Wake) => Promise<void>;
   /** Tells the person once that a wake could not start after the whole busy schedule; the wait stays and is tried again. */
   tellLost?: (wake: Wake, reason: 'busy' | 'gone' | 'needs_key') => Promise<void>;
+  /** Reads a wait's checks or address once. Never throws in practice; the default reads gh and the address. */
+  watch?: (wake: Wake) => Promise<WatchLook>;
+  /** Tells the person once that a wait cannot be watched now (gh signed out, for example). The wait keeps looking. */
+  tellUnwatched?: (wake: Wake, message: string) => Promise<void>;
 }
+
+/** What a check or address wait found, kept until its wake message is written. Keyed by conversation and wait. */
+const found = processShared('wakes.found', () => new Map<string, { outcome: WatchLook['outcome']; facts: string }>());
+const foundKey = (wake: Wake) => `${wake.sessionId}:${wake.armedAt}`;
 
 const defaultDeps: WakeDeps = {
   now: () => Date.now(),
@@ -84,6 +93,14 @@ const defaultDeps: WakeDeps = {
   tellLost: async (wake, reason) => {
     const why = reason === 'gone' ? 'its last run is no longer on record' : reason === 'needs_key' ? 'its model key is missing' : 'the project is busy';
     await (await import('@/lib/alerts/service')).alertPerson(wake.runId, `Codoptic could not wake this conversation (${why}). It still waits for: ${wake.reason}. It keeps trying every few minutes.`, 'urgent');
+  },
+  watch: async (wake) => {
+    if (wake.ci) return readChecks(wake.projectRoot, wake.ci.ref);
+    if (wake.address) return readAddress(wake.address.url, wake.address.expect);
+    return { outcome: 'pending', facts: '' };
+  },
+  tellUnwatched: async (wake, message) => {
+    await (await import('@/lib/alerts/service')).alertPerson(wake.runId, `${message} Codoptic keeps the wait: ${wake.reason}`, 'urgent');
   },
 };
 
@@ -138,6 +155,7 @@ function listen(wake: Wake, deps: WakeDeps): void {
     }
     stop.push(() => { clearTimeout(settle); watcher?.close(); });
   }
+  if (wake.ci || wake.address) watchLater(wake, deps, fire, stop);
   if (wake.forRunId) {
     const others = runsIn(wake.forRunId);
     // One that sleeps goes on by itself, in a later run of the same conversation: that is waited for in its place.
@@ -150,13 +168,68 @@ function listen(wake: Wake, deps: WakeDeps): void {
 
 const runsIn = (ids: string): string[] => ids.split(',').map((id) => id.trim()).filter(Boolean);
 
+/**
+ * Looks at a wait's checks or address: at once, then after a gap that doubles while nothing changes (ten minutes at most). A
+ * pass or a failure wakes it; no check starting within fifteen minutes wakes it too. Gh signed out or missing is told once, and
+ * the wait keeps looking. Timers follow the wall clock, so a sleeping Mac or a restart does not lose the wait.
+ */
+function watchLater(wake: Wake, deps: WakeDeps, fire: (cause: WakeCause) => void, stop: Array<() => void>): void {
+  const read = deps.watch ?? defaultDeps.watch!;
+  const cause: WakeCause = wake.ci ? 'ci' : 'address';
+  let cancel: (() => void) | undefined;
+  let stopped = false;
+  let told = false;
+  stop.push(() => { stopped = true; cancel?.(); });
+  const look = async (looks: number): Promise<void> => {
+    if (stopped) return;
+    const result = await read(wake).catch((): WatchLook => ({ outcome: 'pending', facts: '' }));
+    if (stopped) return;
+    if (result.outcome === 'passed' || result.outcome === 'failed') {
+      found.set(foundKey(wake), { outcome: result.outcome, facts: result.facts });
+      return fire(cause);
+    }
+    let wait = ciGapMs(looks);
+    if (result.outcome === 'no_checks') {
+      const limit = wake.armedAt + NO_CHECKS_LIMIT_MS - deps.now();
+      if (limit <= 0) {
+        found.set(foundKey(wake), { outcome: 'no_checks', facts: '' });
+        return fire(cause);
+      }
+      wait = Math.min(wait, limit);
+    }
+    if (result.outcome === 'unavailable' && !told) {
+      told = true;
+      await deps.tellUnwatched?.(wake, result.message ?? 'Codoptic cannot read the checks.').catch(() => undefined);
+    }
+    if (stopped) return;
+    cancel = afterLong(wait, () => void look(looks + 1), deps.now);
+  };
+  void look(0);
+}
+
 async function messageFor(wake: Wake, cause: WakeCause, now: number): Promise<{ message: string; notice: string }> {
   const waited = duration(now - wake.armedAt);
   const lines = [`${WAKE_HEADING} You ended your turn to wait: ${wake.reason}`];
   let notice = `Woke up after ${waited}: ${wake.reason}`;
   // A timed wait with nothing else to wait for is told as "nothing new", so repeated quiet wakes fold into one line in the conversation.
-  if (cause === 'time' && !wake.jobId && !wake.path && !wake.forRunId) notice = `Nothing new after ${waited}: ${wake.reason}`;
-  if (cause === 'time') lines.push(wake.jobId || wake.path || wake.forRunId ? `The time you allowed (${waited}) is up, and what you waited for has not happened.` : `${waited} have passed.`);
+  if (cause === 'time' && !wake.jobId && !wake.path && !wake.forRunId && !wake.ci && !wake.address) notice = `Nothing new after ${waited}: ${wake.reason}`;
+  if (cause === 'time') lines.push(wake.jobId || wake.path || wake.forRunId || wake.ci || wake.address ? `The time you allowed (${waited}) is up, and what you waited for has not happened.` : `${waited} have passed.`);
+  if (cause === 'ci' || cause === 'address') {
+    const seen = found.get(foundKey(wake));
+    found.delete(foundKey(wake));
+    const outcome = seen?.outcome ?? 'pending';
+    if (wake.ci) {
+      const ref = wake.ci.ref;
+      if (outcome === 'passed') lines.push(`The checks on ${ref} all passed.`);
+      else if (outcome === 'failed') lines.push(`The checks on ${ref} failed. Read what failed before you go on, and do not call the work done.`);
+      else lines.push(`No checks have started on ${ref} within ${duration(NO_CHECKS_LIMIT_MS)}. Check that the commit was pushed and that its checks run on it.`);
+      notice = outcome === 'passed' ? `Checks on ${ref} passed after ${waited}` : outcome === 'failed' ? `Checks on ${ref} failed after ${waited}` : `No checks started on ${ref}`;
+    } else if (wake.address) {
+      lines.push(outcome === 'passed' ? `${wake.address.url} shows "${wake.address.expect}" now.` : `${wake.address.url} still does not show "${wake.address.expect}".`);
+      notice = `${wake.address.url} ${outcome === 'passed' ? 'shows' : 'does not show'} "${wake.address.expect}"`;
+    }
+    if (seen?.facts) lines.push(redactSecretText(seen.facts));
+  }
   if (cause === 'asked') {
     lines.push(`The person asked you to go on now, after ${waited}.`);
     notice = `You woke it after ${waited}: ${wake.reason}`;
