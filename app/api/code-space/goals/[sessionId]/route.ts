@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { runtimeTry } from '@/lib/code-space/runtime/improveRun';
-import { driveImprove, improveId, stopImprove } from '@/lib/code-space/runtime/run/improveDriver';
+import { improveId, stopImprove, superviseImprove } from '@/lib/code-space/runtime/run/improveDriver';
 import { createImproveGoal, goalView, ImproveSettingsSchema, loadGoal, updateGoal } from '@/lib/code-space/runtime/goalStore';
 import { ProviderIdSchema } from '@/lib/agent/providers/schema';
 import type { ProviderId } from '@/lib/agent/providers';
@@ -51,7 +51,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ session
   const goal = await createImproveGoal({
     settings: body.improve, root: body.projectRoot, sessionId, request: request as never, maxMs: Math.round((body.improve.maxHours ?? 90 * 24) * 60 * 60_000),
   });
-  void driveImprove({
+  void superviseImprove({
     goal,
     runTry: runtimeTry({ projectName: body.projectName, model: body.model, providerId, apiKey: body.apiKey }),
     session: { id: providerId, model: body.model, apiKey: body.apiKey },

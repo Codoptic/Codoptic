@@ -17,10 +17,12 @@ import { freezeMeasure, proposeMeasureSpecs, type FrozenManifest } from '@/lib/i
 import { gitFolderPorts } from '@/lib/improve/gitPorts';
 import { runImprove, type AgentContext, type LoopPorts } from '@/lib/improve/loop';
 import { runMeasure, stopGroup, type MeasureRun } from '@/lib/improve/measure';
-import { ownedElsewhere, loadState, recoverAfterRestart, saveState, stateRoot, type LoopSettings, type LoopState, type LoopStatus, type RoundRecord } from '@/lib/improve/state';
+import { ownedElsewhere, loadState, recoverAfterRestart, saveState, stateRoot, TERMINAL, type LoopSettings, type LoopState, type LoopStatus, type RoundRecord } from '@/lib/improve/state';
 import { wrapSandboxedCommand } from '../sandboxRuntime';
 import { processAlive } from '../fileLock';
 import { loadGoal, updateGoal, type GoalRecord, type GoalStatus } from '../goalStore';
+import { OUTAGE_WAITS_MIN } from '../outageWaits';
+import { abortableSleep } from '../codeAgentLoop';
 
 const HOUR = 60 * 60_000;
 const DEFAULT_MEASURE_TIMEOUT_MS = 10 * 60_000;
@@ -39,22 +41,60 @@ export interface ImproveDriveInput {
   /** The checker itself, when it is not the session's model (tests). Defaults to sessionChecker on `session`. */
   judge?: LoopPorts['judge'];
   signal?: AbortSignal;
+  /** The wait unit of the outage waits in minutes (tests shorten it). Default: one minute. */
+  waitUnitMs?: number;
   /** Where the try folders go. Outside the state folder (the sandbox denies writes there) and outside /var (the run's path guard blocks it). */
   folderBase?: string;
 }
 
-const activeLoops = new Map<string, AbortController>();
+/** The loops running in this process, by loop id: the session's, and the controller that stops it. */
+const activeLoops = new Map<string, { sessionId: string; controller: AbortController }>();
 
 /** The loop's id for a session: a fixed, safe name. */
 export function improveId(sessionId: string): string {
   return `imp-${createHash('sha256').update(sessionId).digest('hex').slice(0, 24)}`;
 }
 
-/** Stops the improve loop of a session. Returns false when none is running in this process. */
+/** Stops the improve loop of a session, also while it waits between tries after an outage. Returns false when none is running here. */
 export function stopImprove(sessionId: string): boolean {
-  const controller = activeLoops.get(improveId(sessionId));
-  if (!controller) return false;
-  controller.abort();
+  let found = false;
+  for (const entry of activeLoops.values()) {
+    if (entry.sessionId !== sessionId) continue;
+    entry.controller.abort();
+    found = true;
+  }
+  return found;
+}
+
+/** Registers a loop as running in this process. A second one for the same loop id is refused. */
+function registerLoop(sessionId: string, id: string, outer?: AbortSignal): AbortController {
+  if (activeLoops.has(id)) throw new Error('This improve goal is already running.');
+  const controller = new AbortController();
+  activeLoops.set(id, { sessionId, controller });
+  outer?.addEventListener('abort', () => controller.abort(), { once: true });
+  return controller;
+}
+
+function unregisterLoop(id: string, controller: AbortController): void {
+  if (activeLoops.get(id)?.controller === controller) activeLoops.delete(id);
+}
+
+/**
+ * Marks an improve goal stopped by the person: its loop state and its goal record. Used when the loop is not running in this
+ * process (a restart, or a wait between tries that Stop ended). A goal that has already ended is left as it is.
+ */
+export async function markImproveStopped(goal: GoalRecord): Promise<boolean> {
+  const id = improveId(goal.sessionId);
+  const state = await loadState(id).catch(() => null);
+  const current = (await loadGoal(goal.sessionId).catch(() => null)) ?? goal;
+  const live = (state !== null && !TERMINAL.includes(state.status)) || ['active', 'waiting', 'asleep'].includes(current.status);
+  if (!live) return false;
+  const note = 'Stopped by the person. The best version is kept.';
+  if (state && !TERMINAL.includes(state.status)) await saveState({ ...state, status: 'stopped', note, running: null, owner: null });
+  await updateGoal(goal.sessionId, (record) => {
+    record.status = 'stopped';
+    record.note = note;
+  }).catch(() => undefined);
   return true;
 }
 
@@ -181,7 +221,7 @@ function runChecks(command: string, cwd: string, signal: AbortSignal, onStart: (
 }
 
 /**
- * Runs one improve loop for a goal until it ends, or pauses (an outage), or is stopped. A loop left by a stopped server is picked
+ * Runs one improve loop for a goal until it ends, or pauses (an outage), or is stopped. Stop is a signal of `input.signal`. A loop left by a stopped server is picked
  * up here: its running try becomes "lost", its folder is removed, and a measure process it recorded is stopped by that id.
  * Returns the loop's final state. Every change is saved as it happens, and mirrored onto the goal record.
  */
@@ -189,15 +229,51 @@ export async function driveImprove(input: ImproveDriveInput): Promise<LoopState>
   const { goal } = input;
   if (goal.goalKind !== 'improve' || !goal.improve) throw new Error('Not an improve-by-number goal.');
   const id = improveId(goal.sessionId);
+  const controller = registerLoop(goal.sessionId, id, input.signal);
+  try {
+    return await runLoopOnce(input, id, controller);
+  } finally {
+    unregisterLoop(id, controller);
+  }
+}
+
+/**
+ * Runs the loop again after each outage pause, waiting between tries as a goal does (goalDriver's waits). Stop ends the wait too.
+ * Returns the state the loop ended in: a pause only when the wait is stopped by the person.
+ */
+export async function superviseImprove(input: ImproveDriveInput): Promise<LoopState> {
+  const { goal } = input;
+  if (goal.goalKind !== 'improve' || !goal.improve) throw new Error('Not an improve-by-number goal.');
+  const id = improveId(goal.sessionId);
+  const controller = registerLoop(goal.sessionId, id, input.signal);
+  const unit = input.waitUnitMs ?? 60_000;
+  try {
+    for (let failures = 0; ; failures += 1) {
+      const state = await runLoopOnce(input, id, controller);
+      if (state.status !== 'paused' || controller.signal.aborted) return state;
+      const minutes = OUTAGE_WAITS_MIN[Math.min(failures, OUTAGE_WAITS_MIN.length - 1)]!;
+      await updateGoal(goal.sessionId, (record) => {
+        record.status = 'waiting';
+        record.note = `${state.note} Trying again in ${minutes} min.`;
+      }).catch(() => undefined);
+      await abortableSleep(minutes * unit, controller.signal).catch(() => undefined);
+      if (controller.signal.aborted) {
+        await markImproveStopped(goal);
+        return (await loadState(id)) ?? state;
+      }
+    }
+  } finally {
+    unregisterLoop(id, controller);
+  }
+}
+
+async function runLoopOnce(input: ImproveDriveInput, id: string, controller: AbortController): Promise<LoopState> {
+  const { goal } = input;
+  if (goal.goalKind !== 'improve' || !goal.improve) throw new Error('Not an improve-by-number goal.');
   const settings = settingsFor(goal, id);
   const folderBase = input.folderBase ?? path.join(os.homedir(), '.cache', 'codoptic', 'improve-tries', id);
   const now = () => Date.now();
-  const controller = new AbortController();
-  if (activeLoops.has(id)) throw new Error('This improve goal is already running.');
-  activeLoops.set(id, controller);
   const signal = controller.signal;
-  const forward = () => controller.abort();
-  input.signal?.addEventListener('abort', forward, { once: true });
 
   // The measure's and the checks' process id, recorded in the state file while it runs, so a restart can stop it by that id.
   const live = { pid: undefined as number | undefined, state: null as LoopState | null };
@@ -298,9 +374,6 @@ export async function driveImprove(input: ImproveDriveInput): Promise<LoopState>
       record.note = (error as Error).message;
     }).catch(() => undefined);
     throw error;
-  } finally {
-    input.signal?.removeEventListener('abort', forward);
-    activeLoops.delete(id);
   }
 }
 

@@ -3,7 +3,7 @@ import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { askedFor, RESTART_HEADING } from '@/lib/code-space/clarificationAnswers';
 import { AgentRuntime } from './agentRuntime';
 import { takeLostJobsReport } from './backgroundJobs';
-import { closeRunTime, goalTimeLeft, listGoals, loadGoal, updateOwnRecord, type GoalRecord } from './goalStore';
+import { closeRunTime, goalTimeLeft, listGoals, loadGoal, updateGoal, updateOwnRecord, type GoalRecord } from './goalStore';
 import { isPaused } from './pauseSwitch';
 import { takeRestoredApprovals, type ParkedToolCall } from './pendingToolApproval';
 import { getRunAbortSignal } from './runAbortRegistry';
@@ -13,6 +13,9 @@ import { noteAwayRun } from './sessionContinuation';
 import { trackRun, untrackRun } from './runClients';
 import { readRunRecord } from './runIndex';
 import { loadSessionThread } from './sessionThreadStore';
+import { runtimeTry } from './improveRun';
+import { goalStatusFor, improveId, superviseImprove } from './run/improveDriver';
+import { loadState, TERMINAL } from '@/lib/improve/state';
 
 /** Restarts in a row that never completed a turn before a run is left for the person: whatever stops it is not chance. */
 export const MAX_RESTARTS_WITHOUT_PROGRESS = 2;
@@ -29,11 +32,21 @@ const RESUME_MESSAGE =
  * with the old process, so nobody could answer it. A run a person stopped, or one that asked in words, is not started. Pause all
  * holds every restart until it is turned off. Returns the sessions it started.
  */
-export async function resumeGoals(startedBefore: number, run: (goal: GoalRecord, unanswered: ParkedToolCall[]) => Promise<void> = runGoalAgain, askForKey: (goal: GoalRecord) => Promise<void> = askOnceForKey): Promise<string[]> {
+export async function resumeGoals(
+  startedBefore: number,
+  run: (goal: GoalRecord, unanswered: ParkedToolCall[]) => Promise<void> = runGoalAgain,
+  askForKey: (goal: GoalRecord) => Promise<void> = askOnceForKey,
+  improveRun: (goal: GoalRecord) => Promise<void> = runImproveAgain,
+): Promise<string[]> {
   if (isPaused()) return [];
   const started: string[] = [];
   for (const goal of await listGoals()) {
     if (goal.updatedAt >= startedBefore) continue;
+    // An improve goal is the improve loop's: it is never started as an ordinary run in the person's project folder.
+    if (goal.goalKind === 'improve') {
+      if (await resumeImprove(goal, askForKey, improveRun)) started.push(goal.sessionId);
+      continue;
+    }
     if (goal.status !== 'active') {
       // A clock a run left open when the server stopped (a goal met, waiting or asleep): closed at its last mark.
       if (goal.runStartedAt || goal.wait) await updateOwnRecord(goal, (record) => closeRunTime(record, record.updatedAt)).catch(() => undefined);
@@ -106,6 +119,47 @@ export async function resumeGoals(startedBefore: number, run: (goal: GoalRecord,
     });
   }
   return started;
+}
+
+/**
+ * An improve goal after a restart. It runs again when it was active, or when an outage paused its loop (the goal waits, as other
+ * goals do). Without a key on the server it waits, and the person is asked once. A loop that ended is not started again.
+ */
+async function resumeImprove(goal: GoalRecord, askForKey: (goal: GoalRecord) => Promise<void>, improveRun: (goal: GoalRecord) => Promise<void>): Promise<boolean> {
+  const loop = await loadState(improveId(goal.sessionId)).catch(() => null);
+  if (loop && TERMINAL.includes(loop.status)) {
+    // It ended before the server stopped: the goal shows how it ended, and nothing runs.
+    if (goal.status === 'active' || goal.status === 'waiting') {
+      await updateGoal(goal.sessionId, (record) => { record.status = goalStatusFor(loop.status); record.note = loop.note; }).catch(() => undefined);
+    }
+    return false;
+  }
+  const pausedByOutage = goal.status === 'waiting' && loop?.status === 'paused';
+  if (goal.status !== 'active' && !pausedByOutage) return false;
+  if (!(await canRunWithoutKey(goal))) {
+    await updateGoal(goal.sessionId, (record) => {
+      record.status = 'waiting';
+      record.note = 'The server stopped, and this improve goal needs its API key again. The key was given only with the request and is not kept. Stop it and start it again from the page to go on.';
+    }).catch(() => undefined);
+    // Asked once: a second restart does not ask again.
+    if (!goal.keyAsked) {
+      await updateGoal(goal.sessionId, (record) => { record.keyAsked = true; }).catch(() => undefined);
+      await askForKey(goal).catch((error: unknown) => console.error('[goal] key question not sent', error instanceof Error ? error.message : error));
+    }
+    return false;
+  }
+  void improveRun(goal).catch((error: unknown) => console.error('[goal] improve goal could not start again', error instanceof Error ? error.message : error));
+  return true;
+}
+
+/** An improve goal's loop, started again after a restart: one loop per goal, with the same waits as a goal after an outage. */
+async function runImproveAgain(goal: GoalRecord): Promise<void> {
+  const { projectName, model, providerId } = goal.request;
+  await superviseImprove({
+    goal,
+    runTry: runtimeTry({ projectName, model, providerId, apiKey: '' }),
+    session: { id: providerId, model, apiKey: '' } as never,
+  });
 }
 
 /** Waits out the rest a restart interrupted, then runs the goal again. Nothing runs if the person stopped the goal during the rest. */

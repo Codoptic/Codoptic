@@ -1,0 +1,141 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { loadState, saveState, type LoopState } from '@/lib/improve/state';
+import { resumeGoals } from '../goalResume';
+import { createGoal, createImproveGoal, loadGoal, updateGoal, type GoalRecord, type ImproveSettings } from '../goalStore';
+import { improveId } from '../run/improveDriver';
+import { makeImproveProject } from './improveProject';
+import { resetPauseForTests, setPaused } from '../pauseSwitch';
+
+// V2 piece 1 (V2_D.md), point by point. Each test runs against the real goal store and the real restart path.
+
+const saved = { state: process.env.CODOPTIC_STATE_DIR, home: process.env.HOME, openai: process.env.OPENAI_API_KEY };
+let base: string;
+let project: string;
+const SETTINGS: ImproveSettings = {
+  command: 'node scripts/bench.mjs',
+  rule: { kind: 'line', pattern: 'time: (\\d+) ms' },
+  direction: 'lower',
+  checksCommand: 'npm run check',
+  runsPerMeasure: 3,
+  maxRuns: 3,
+  maxRounds: 3,
+  noGainRounds: 8,
+  measureTimeoutMs: 20_000,
+  maxHours: 1,
+};
+
+beforeEach(async () => {
+  base = await mkdtemp(path.join(process.cwd(), '.tmp-improve-conn-'));
+  process.env.CODOPTIC_STATE_DIR = path.join(base, 'state');
+  process.env.HOME = path.join(base, 'home');
+  delete process.env.OPENAI_API_KEY;
+  project = await makeImproveProject(base);
+});
+
+afterEach(async () => {
+  resetPauseForTests();
+  if (saved.state === undefined) delete process.env.CODOPTIC_STATE_DIR; else process.env.CODOPTIC_STATE_DIR = saved.state;
+  if (saved.home === undefined) delete process.env.HOME; else process.env.HOME = saved.home;
+  if (saved.openai === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = saved.openai;
+  await rm(base, { recursive: true, force: true });
+});
+
+function request(sessionId: string, providerId = 'local') {
+  return { sessionId, projectRoot: project, projectName: 'demo', messages: [{ role: 'user' as const, content: 'Improve by number' }], mode: 'code' as const, model: 'm', providerId } as never;
+}
+
+async function improveGoal(sessionId: string, providerId = 'local'): Promise<GoalRecord> {
+  return createImproveGoal({ settings: SETTINGS, root: project, sessionId, request: request(sessionId, providerId), maxMs: 3_600_000 });
+}
+
+/** A loop state as the driver leaves it, at a given status. */
+function loopAt(goal: GoalRecord, status: LoopState["status"]): LoopState {
+  const settings = { id: improveId(goal.sessionId), projectRoot: project, command: SETTINGS.command, rule: SETTINGS.rule, direction: SETTINGS.direction, runsPerMeasure: 3, maxRuns: 7, noGainRounds: 8, timeLimitMs: 3_600_000, measureTimeoutMs: 20_000, protectProject: true };
+  return { version: 1, settings, status, note: "", start: null, best: null, rounds: [], ruledOut: [], running: null, usedMs: 0, owner: null, createdAt: Date.now(), updatedAt: Date.now() } as unknown as LoopState;
+}
+
+/** A restart: every goal last written before `startedBefore` is a candidate. */
+const restartAfter = () => Date.now() + 60_000;
+
+describe('point 1: a restart runs an improve goal through the improve loop, not as an ordinary run', () => {
+  it('an active improve goal is given to the improve loop, and no ordinary run is started for it', async () => {
+    await improveGoal('p1-active');
+    const ordinary: string[] = [];
+    const improved: string[] = [];
+    await resumeGoals(restartAfter(), async (goal) => { ordinary.push(goal.sessionId); }, async () => undefined, async (goal) => { improved.push(goal.sessionId); });
+    expect(ordinary).toEqual([]);
+    expect(improved).toEqual(['p1-active']);
+  });
+
+  it('a goal paused by an outage starts again by itself, as the loop paused', async () => {
+    const goal = await improveGoal('p1-outage');
+    await saveState(loopAt(goal, 'paused'));
+    await updateGoal('p1-outage', (record) => { record.status = 'waiting'; });
+    const improved: string[] = [];
+    await resumeGoals(restartAfter(), async () => undefined, async () => undefined, async (g) => { improved.push(g.sessionId); });
+    expect(improved).toEqual(['p1-outage']);
+  });
+
+  it('a goal the person stopped does not start again', async () => {
+    const goal = await improveGoal('p1-stopped');
+    await saveState(loopAt(goal, 'stopped'));
+    await updateGoal('p1-stopped', (record) => { record.status = 'stopped'; });
+    const improved: string[] = [];
+    await resumeGoals(restartAfter(), async () => undefined, async () => undefined, async (g) => { improved.push(g.sessionId); });
+    expect(improved).toEqual([]);
+  });
+
+  it('no key on the server: the goal waits, and the person is asked once', async () => {
+    await improveGoal('p1-key', 'openai');
+    const asked: string[] = [];
+    const improved: string[] = [];
+    const ask = async (goal: GoalRecord) => { asked.push(goal.sessionId); };
+    const run = async (g: GoalRecord) => { improved.push(g.sessionId); };
+    await resumeGoals(restartAfter(), async () => undefined, ask, run);
+    await resumeGoals(restartAfter(), async () => undefined, ask, run);
+    expect(improved).toEqual([]);
+    expect(asked).toEqual(['p1-key']);
+    expect((await loadGoal('p1-key'))?.status).toBe('waiting');
+  });
+
+  it('pause all holds an improve goal back', async () => {
+    await improveGoal('p1-paused');
+    setPaused(true);
+    const improved: string[] = [];
+    await resumeGoals(restartAfter(), async () => undefined, async () => undefined, async (g) => { improved.push(g.sessionId); });
+    expect(improved).toEqual([]);
+  });
+
+  it('an ordinary goal is still given to the ordinary run path', async () => {
+    await createGoal({ condition: 'the tests pass', maxMs: 3_600_000, root: project, request: { sessionId: 'p1-plain', projectRoot: project, projectName: 'demo', messages: [{ role: 'user', content: 'the tests pass' }], mode: 'code', providerId: 'local', model: 'm' } as never });
+    const ordinary: string[] = [];
+    await resumeGoals(restartAfter(), async (goal) => { ordinary.push(goal.sessionId); }, async () => undefined, async () => undefined);
+    expect(ordinary).toEqual(['p1-plain']);
+  });
+});
+
+describe('point 1: an outage pause is tried again by the loop, after the waits', () => {
+  it('the supervised loop waits after an outage and runs the next try itself', async () => {
+    const { superviseImprove } = await import('../run/improveDriver');
+    const goal = await improveGoal('p1-supervised');
+    let calls = 0;
+    const state = await superviseImprove({
+      goal,
+      runTry: async ({ folder, sessionId }) => {
+        calls += 1;
+        if (calls === 1) return 'The model could not be reached.';
+        const { writeFile } = await import('node:fs/promises');
+        const round = Number(/-try-(\d+)$/.exec(sessionId)?.[1]);
+        await writeFile(path.join(folder, 'src', 'speed.ts'), `export const DELAY = ${round === 1 ? 100 : 200};\n`);
+        return null;
+      },
+      session: null,
+      folderBase: path.join(base, 'folders'),
+      waitUnitMs: 5,
+    });
+    expect(calls).toBeGreaterThan(1);
+    expect(state.rounds[0]).toMatchObject({ n: 1, status: 'kept' });
+  }, 120_000);
+});
