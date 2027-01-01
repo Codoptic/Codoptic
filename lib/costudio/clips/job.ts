@@ -105,6 +105,7 @@ export function makeClip(env: ClipEnv): Runner {
         by: CLIP_MODEL.by,
         prompt: takePrompt(shot),
         costCents: 0,
+        camera: 'steady',
         at: Date.now(),
       };
       // A stale revision means someone changed the film while the clip was made: read it again and send once more.

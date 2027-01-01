@@ -137,12 +137,23 @@ describe('which camera a clip shot is given', () => {
 
   it('tells the person which way a shorter clip is filled', () => {
     expect(tailWordsOf('hold', 4.9, 8)).toBe('The clip is 4.9 s. The last 3.1 s of this shot slowly push in on its last frame.');
-    expect(tailWordsOf('pan_left', 4.9, 8)).toBe('The clip is 4.9 s. Your camera move runs over the whole shot.');
+    expect(tailWordsOf('pan_left', 4.9, 8)).toBe('The clip is 4.9 s. After it ends, the picture stands still while the camera moves.');
     expect(tailWordsOf('hold', 8, 8)).toBeNull();
   });
 
   it('a tail shorter than a twentieth of a second is no tail', () => {
     expect(clipTailOf(4.96, 5)).toBe(0);
     expect(clipTailOf(4.9, 8)).toBeCloseTo(3.1, 3);
+  });
+});
+
+describe('a clip whose words already hold a move', () => {
+  it('gets the chosen move once: a steady clip from now on, and an older clip keeps its own move only in its words', async () => {
+    const { pictureOf } = await import('../film');
+    const take = (camera?: 'steady') => ({ id: 't', kind: 'clip' as const, asset: 'a1', mime: 'video/mp4', width: 832, height: 480, seconds: 2, by: 'x', prompt: '', costCents: 0, at: 0, ...(camera ? { camera } : {}) });
+    const shot = (t: ReturnType<typeof take>) => ({ id: 's', clip: 't', still: null, takes: [t] }) as never;
+    const file = () => '/f.mp4';
+    expect(pictureOf(shot(take('steady')), file)).toMatchObject({ kind: 'clip', steady: true });
+    expect(pictureOf(shot(take()), file)).toMatchObject({ kind: 'clip', steady: false });
   });
 });

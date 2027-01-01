@@ -32,8 +32,8 @@ export interface PieceOverlay {
 }
 export interface PieceSpec {
   key: string;
-  /** For a clip: its real length in seconds (the frames it kept). A shot longer than that is filled with a slow move. */
-  source: { kind: 'still' | 'clip'; file: string; key: string; seconds?: number };
+  /** For a clip: its real length in seconds (the frames it kept), and whether its words ask for a steady camera (then the film adds the move). */
+  source: { kind: 'still' | 'clip'; file: string; key: string; seconds?: number; steady?: boolean };
   move: Move;
   seconds: number;
   width: number;
@@ -197,6 +197,7 @@ export function pieceKey(spec: PieceSpec): string {
     v: PIECE_VERSION,
     source: spec.source.key,
     clip: spec.source.seconds ?? null,
+    steady: spec.source.steady ?? null,
     move: spec.move,
     seconds: spec.seconds,
     size: [spec.width, spec.height],
@@ -434,7 +435,8 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
     const spec: PieceSpec = {
       key: '',
       source,
-      move: shot.move,
+      // A clip made with a steady camera gets the chosen move here. An older clip already has its move in its words, so it gets none twice.
+      move: source.kind === 'clip' && !source.steady ? 'hold' : shot.move,
       seconds: p.seconds,
       width: W,
       height: H,
@@ -492,7 +494,7 @@ function transitionOf(cut: Shot['cut']): 'fade' | 'fadeblack' {
 }
 
 /** The picture a shot uses: its chosen clip, else its chosen still. Null when neither is there. */
-function pictureOf(shot: Shot, assetPath: (id: string) => string | null): PieceSpec['source'] | null {
+export function pictureOf(shot: Shot, assetPath: (id: string) => string | null): PieceSpec['source'] | null {
   const pick = (takeId: string | null) => (takeId ? shot.takes.find((t) => t.id === takeId) ?? null : null);
   const clip = pick(shot.clip);
   const still = pick(shot.still);
@@ -500,7 +502,7 @@ function pictureOf(shot: Shot, assetPath: (id: string) => string | null): PieceS
   if (!take) return null;
   const file = assetPath(take.asset);
   if (!file) return null;
-  return take.kind === 'clip' ? { kind: 'clip', file, key: take.asset, seconds: take.seconds } : { kind: take.kind, file, key: take.asset };
+  return take.kind === 'clip' ? { kind: 'clip', file, key: take.asset, seconds: take.seconds, steady: take.camera === 'steady' } : { kind: take.kind, file, key: take.asset };
 }
 
 function fileExistsSync(file: string): boolean {

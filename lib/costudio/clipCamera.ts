@@ -45,5 +45,5 @@ export function tailWordsOf(move: Move, clipSeconds: number, shotSeconds: number
   const clip = clipSeconds.toFixed(1);
   const rest = tail.toFixed(1);
   if (move === 'hold') return `The clip is ${clip} s. The last ${rest} s of this shot slowly push in on its last frame.`;
-  return `The clip is ${clip} s. Your camera move runs over the whole shot.`;
+  return `The clip is ${clip} s. After it ends, the picture stands still while the camera moves.`;
 }

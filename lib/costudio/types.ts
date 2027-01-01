@@ -43,6 +43,8 @@ export interface Take {
   by: string;
   /** The words it was made from, so a later change of the shot shows that this take is older than its words. */
   prompt: string;
+  /** A clip made with a steady camera in its words: the film adds the shot's chosen move. Absent on older clips, whose words hold the move. */
+  camera?: 'steady';
   costCents: number;
   at: number;
 }

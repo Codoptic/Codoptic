@@ -11,12 +11,14 @@ describe('the words for a clip', () => {
     const words = clipWordsFor(p, s);
     expect(words.indexOf('warm film grain')).toBeLessThan(words.indexOf('The baker lifts the tray'));
     expect(words.indexOf('The baker lifts the tray')).toBeLessThan(words.indexOf('The rest of the picture stays still.'));
-    expect(words.endsWith('The camera slowly pushes in.')).toBe(true);
+    expect(words.endsWith('The camera stays steady.')).toBe(true);
+    // The move is the film's to add, so the words never name it.
+    expect(words).not.toContain('pushes in');
   });
 
   it('keeps the camera fixed when the shot holds still, and falls back to the picture when there is no action', () => {
     const p = project();
-    expect(clipWordsFor(p, shot('s1', { action: 'Rain falls.', move: 'hold' }))).toContain('Fixed camera.');
+    expect(clipWordsFor(p, shot('s1', { action: 'Rain falls.', move: 'hold' }))).toContain('The camera stays steady.');
     expect(clipWordsFor(p, shot('s1', { action: '', picture: 'A red door on a brick wall.', move: 'hold' }))).toContain('A red door on a brick wall.');
     // With nothing said about movement, the clip still moves.
     expect(clipWordsFor(p, shot('s1', { action: '', picture: 'A red door on a brick wall.', move: 'hold' }))).toContain('moves gently and naturally');

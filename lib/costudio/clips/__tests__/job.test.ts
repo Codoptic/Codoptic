@@ -189,7 +189,7 @@ describe('making a clip', () => {
     expect(args[args.indexOf('--picture') + 1]).toBe(stillPath);
     expect(args[args.indexOf('--frames') + 1]).toBe('101');
     expect(args[args.indexOf('--width') + 1]).toBe('832');
-    expect(args[args.indexOf('--prompt') + 1]).toContain('The camera slowly pushes in.');
+    expect(args[args.indexOf('--prompt') + 1]).toContain('The camera stays steady.');
     expect(seen.order).toEqual(['stopPictures', 'spawn']);
     expect(seen.command).toBe('/venv/bin/python');
   });

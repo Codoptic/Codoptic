@@ -196,8 +196,10 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
     if (top) {
       // A clip keeps its own motion and gets the same camera as the export (lib/costudio/clipCamera.ts): the chosen move over the shot,
       // or, for Fixed camera on a shorter clip, a slow push in over the rest.
+      // An older clip has its move in its words, so the film gives it none: the preview does the same.
+      const clipMove = clipTake?.camera === 'steady' ? shot.move : 'hold';
       const cam = clipTake
-        ? clipCameraOf(shot.move, clipTake.seconds ?? p.seconds, p.seconds, local)
+        ? clipCameraOf(clipMove, clipTake.seconds ?? p.seconds, p.seconds, local)
         : { move: shot.move, progress: shot.seconds > 0 ? local / Math.max(p.seconds, 0.01) : 0 };
       const camera = cameraStyleFor(cam.move, cam.progress, reduced, focusOf(p0, shot));
       top.style.transform = camera.transform;
