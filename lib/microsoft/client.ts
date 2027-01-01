@@ -203,7 +203,8 @@ export interface CallOptions {
 export async function call(r: Resolved, session: Session, url: string, options: CallOptions = {}, retried = false): Promise<{ status: number; headers: Headers; text: string }> {
   const method = options.method ?? 'GET';
   const token = await accessToken(r, session, retried);
-  const body = options.raw ?? (options.json === undefined ? undefined : JSON.stringify(options.json));
+  // A raw body is text or file bytes; both are valid fetch bodies.
+  const body = (options.raw ?? (options.json === undefined ? undefined : JSON.stringify(options.json))) as BodyInit | undefined;
   const headers: Record<string, string> = { authorization: `Bearer ${token}`, ...(options.headers ?? {}) };
   if (options.json !== undefined) headers['content-type'] = 'application/json';
   const response = await send(r, url, { method, headers, body });

@@ -116,7 +116,7 @@ describe('Outlook mail', () => {
     expect(out.failed).toBeUndefined();
     const sends = net.seen.filter((s) => s.url.endsWith('/me/sendMail'));
     expect(sends.length).toBe(1);
-    expect(JSON.parse(sends[0].body).saveToSentItems).toBe(true);
+    expect(JSON.parse(sends[0]?.body ?? '{}').saveToSentItems).toBe(true);
   });
 
   it('a send that answers 500 says it may have been sent, and is not sent again', async () => {

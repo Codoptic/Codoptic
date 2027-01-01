@@ -103,7 +103,7 @@ export function microsoftStandIn(start = 1_800_000_000_000): MicrosoftStandIn {
     if (!route) return new Response(JSON.stringify({ error: { code: 'NotFound' } }), { status: 404, headers: { 'content-type': 'application/json' } });
     const reply = await route.handle({ url, method, headers, body: raw, json });
     if (fault?.kind === 'after') throw new Error('connection lost after the write');
-    const payload: BodyInit = reply.bytes ?? (reply.json !== undefined ? JSON.stringify(reply.json) : (reply.text ?? ''));
+    const payload = (reply.bytes ?? (reply.json !== undefined ? JSON.stringify(reply.json) : (reply.text ?? ''))) as BodyInit;
     return new Response(payload, { status: reply.status ?? 200, headers: { 'content-type': reply.bytes ? 'application/octet-stream' : 'application/json', ...(reply.headers ?? {}) } });
   }) as typeof fetch;
   return state;

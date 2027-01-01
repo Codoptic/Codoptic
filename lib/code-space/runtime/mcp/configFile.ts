@@ -68,7 +68,7 @@ export interface HttpServerSpec {
  */
 export interface BuiltinServerSpec {
   transport: 'builtin';
-  builtin: 'google';
+  builtin: 'google' | 'microsoft';
   /** The apps whose switch is on for Code. Only these tools are listed. */
   apps: string[];
   name: string;

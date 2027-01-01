@@ -59,7 +59,7 @@ describe('Teams chats', () => {
     const out = await tool('teams_send_chat').run({ chat_id: CHAT, text: 'Meeting at 3' }, ctx);
     expect(out.text).toMatch(/may have been done/);
     expect(sent(net, 'POST', '/messages').length).toBe(1);
-    expect(JSON.parse(sent(net, 'POST', '/messages')[0].body).body.contentType).toBe('text');
+    expect(JSON.parse(sent(net, 'POST', '/messages')[0]?.body ?? '{}').body.contentType).toBe('text');
   });
 
   it('a chat id with a bad character is refused before any request', async () => {
@@ -146,7 +146,7 @@ describe('OneDrive and SharePoint', () => {
     expect(action.preview).toContain('new words');
     route(net, (url, method) => method === 'PUT' && url.endsWith('/items/f1/content'), () => undefined);
     await tool('files_overwrite').run({ id: 'f1', etag: '"v7"', text: 'new words' }, ctx);
-    expect(sent(net, 'PUT', '/items/f1/content')[0].headers['if-match']).toBe('"v7"');
+    expect(sent(net, 'PUT', '/items/f1/content')[0]?.headers['if-match']).toBe('"v7"');
   });
 
   it('a file changed since it was read is not overwritten (412), and it is not retried', async () => {

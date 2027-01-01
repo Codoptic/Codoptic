@@ -52,7 +52,7 @@ export function htmlToText(html: string): HtmlText {
     addText(cleaned.slice(last, match.index));
     last = tags.lastIndex;
     const closing = match[1] === '/';
-    const name = match[2].toLowerCase();
+    const name = (match[2] ?? '').toLowerCase();
     const attrs = match[3] ?? '';
     if (closing) {
       // Close the nearest open element with this name, and everything opened inside it.

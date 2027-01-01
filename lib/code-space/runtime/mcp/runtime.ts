@@ -1,6 +1,7 @@
 import { loadPluginServers } from './plugins';
 import { fileSpec, loadMcpServers, type McpServerSpec, type RunServerSpec } from './configFile';
 import { googleCodeSpec, GOOGLE_BUILTIN_NAME } from '../../../google/codeSpec';
+import { microsoftCodeSpec, MICROSOFT_BUILTIN_NAME } from '../../../microsoft/codeSpec';
 import { McpManager, type HeldMcpTool } from './manager';
 import { defaultTokenStore, issuerIdentity, LoopbackOAuthProvider, TokenStore, tokenKey } from './oauth';
 import { signInKeysFor } from './signInKey';
@@ -73,7 +74,7 @@ export async function startRunMcp(
     ? { servers: seams.servers, findings: [] as string[] }
     : await configuredServers(root, userFile);
   // A file can never start a built-in server, and cannot take a built-in name: Codoptic's own entries are added below.
-  const reserved = loaded.servers.filter((server) => server.transport === 'builtin' || server.name === GOOGLE_BUILTIN_NAME);
+  const reserved = loaded.servers.filter((server) => server.transport === 'builtin' || server.name === GOOGLE_BUILTIN_NAME || server.name === MICROSOFT_BUILTIN_NAME);
   const fromFiles = loaded.servers.filter((server) => !reserved.includes(server));
   const reservedFindings = reserved.map((server) => `server ${server.name} is not used: the name belongs to Codoptic's own server`);
   const builtins = seams.builtins ?? (await defaultBuiltins());
@@ -108,6 +109,7 @@ export async function defaultBuiltins(): Promise<RunServerSpec[]> {
   const { readSettings } = await import('../../../tic/settings');
   const tic = await firstTic().catch(() => undefined);
   if (!tic) return [];
-  const spec = googleCodeSpec((await readSettings(tic.id)).google);
-  return spec ? [spec] : [];
+  const settings = await readSettings(tic.id);
+  const specs = [googleCodeSpec(settings.google), microsoftCodeSpec(settings.microsoft)];
+  return specs.filter((spec): spec is NonNullable<typeof spec> => spec !== undefined);
 }
