@@ -5,7 +5,7 @@
 import type { Rect } from './viewport';
 
 export interface Guide { axis: 'x' | 'y'; at: number; from: number; to: number }
-export interface Snapped { dx: number; dy: number; guides: Guide[] }
+export interface Snapped { dx: number; dy: number; guides: Guide[]; gaps?: Gap[] }
 export interface Gap { side: 'left' | 'right' | 'above' | 'below'; px: number }
 
 export function snapToGrid(value: number, step: number): number {
@@ -71,5 +71,56 @@ export function gapsTo(moving: Rect, others: Rect[]): Gap[] {
   nearest('right', others.filter(overlapsY), (o) => o.x - (moving.x + moving.w));
   nearest('above', others.filter(overlapsX), (o) => moving.y - (o.y + o.h));
   nearest('below', others.filter(overlapsX), (o) => o.y - (moving.y + moving.h));
-  return gaps.filter((g) => g.side === 'left' || g.side === 'right' || true).slice(0, 4).filter((g) => g.side === 'left' || g.side === 'right');
+  return gaps.slice(0, 4);
+}
+
+/**
+ * Equal spacing: a move that puts the box the same distance from a neighbour as two other boxes are apart snaps to it.
+ * Only pairs that sit in the same row (or column) as the moving box count. Returns the offset and the two gaps made equal.
+ */
+export function snapSpacing(moving: Rect, others: Rect[], threshold: number): { dx: number; dy: number; gaps: Gap[] } {
+  let bestX: { delta: number; d: number } | null = null;
+  let bestY: { delta: number; d: number } | null = null;
+  const rowOf = (o: Rect) => o.y < moving.y + moving.h && o.y + o.h > moving.y;
+  const colOf = (o: Rect) => o.x < moving.x + moving.w && o.x + o.w > moving.x;
+  for (const a of others) {
+    for (const b of others) {
+      if (a === b) continue;
+      if (rowOf(a) && rowOf(b) && a.x + a.w <= b.x) {
+        const d = b.x - (a.x + a.w);
+        if (d > 0) {
+          const between = d > moving.w ? [a.x + a.w + (d - moving.w) / 2] : [];
+          for (const x of [b.x + b.w + d, a.x - d - moving.w, ...between]) {
+            const delta = x - moving.x;
+            if (Math.abs(delta) <= threshold && (!bestX || Math.abs(delta) < Math.abs(bestX.delta))) bestX = { delta, d };
+          }
+        }
+      }
+      if (colOf(a) && colOf(b) && a.y + a.h <= b.y) {
+        const d = b.y - (a.y + a.h);
+        if (d > 0) {
+          const between = d > moving.h ? [a.y + a.h + (d - moving.h) / 2] : [];
+          for (const y of [b.y + b.h + d, a.y - d - moving.h, ...between]) {
+            const delta = y - moving.y;
+            if (Math.abs(delta) <= threshold && (!bestY || Math.abs(delta) < Math.abs(bestY.delta))) bestY = { delta, d };
+          }
+        }
+      }
+    }
+  }
+  const dx = bestX?.delta ?? 0;
+  const dy = bestY?.delta ?? 0;
+  const placed = { x: moving.x + dx, y: moving.y + dy, w: moving.w, h: moving.h };
+  const gaps = gapsTo(placed, others).filter((g) => (bestX && (g.side === 'left' || g.side === 'right')) || (bestY && (g.side === 'above' || g.side === 'below')));
+  return { dx, dy, gaps };
+}
+
+/** Edge, centre and equal-spacing snapping together, for one moving box. Spacing only fills an axis that did not snap. */
+export function snapAll(moving: Rect, others: Rect[], threshold: number): Snapped {
+  const edges = snapMove(moving, others, threshold);
+  const spacing = snapSpacing({ ...moving, x: moving.x + edges.dx, y: moving.y + edges.dy }, others, threshold);
+  const dx = edges.dx !== 0 ? edges.dx : spacing.dx;
+  const dy = edges.dy !== 0 ? edges.dy : spacing.dy;
+  const placed = { x: moving.x + dx, y: moving.y + dy, w: moving.w, h: moving.h };
+  return { dx, dy, guides: edges.guides, gaps: gapsTo(placed, others) };
 }

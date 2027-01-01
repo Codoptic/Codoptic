@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gapsTo, snapMove, snapToGrid, type Snapped } from './snap';
+import { gapsTo, snapAll, snapMove, snapSpacing, snapToGrid, type Snapped } from './snap';
 
 describe('snapToGrid', () => {
   it('rounds to the nearest grid step, including below zero', () => {
@@ -42,5 +42,68 @@ describe('gapsTo', () => {
       { side: 'left', px: 30 },
       { side: 'right', px: 20 },
     ]);
+  });
+});
+
+describe('gaps above and below', () => {
+  it('reports the neighbours above and below as well as left and right', () => {
+    const moving = { x: 40, y: 100, w: 20, h: 20 };
+    const others = [
+      { x: 40, y: 40, w: 20, h: 20 }, // 40 px above
+      { x: 40, y: 170, w: 20, h: 20 }, // 50 px below
+      { x: 80, y: 100, w: 10, h: 20 }, // 20 px right
+    ];
+    expect(gapsTo(moving, others)).toEqual([
+      { side: 'right', px: 20 },
+      { side: 'above', px: 40 },
+      { side: 'below', px: 50 },
+    ]);
+  });
+});
+
+describe('snapSpacing', () => {
+  // Two boxes in one row: 0..100 and 200..300, so the gap between them is 100 px.
+  const row = [
+    { x: 0, y: 0, w: 100, h: 50 },
+    { x: 200, y: 0, w: 100, h: 50 },
+  ];
+
+  it('snaps a box that sits in the middle of the gap to equal gaps on both sides', () => {
+    // A 50 px box at x=125 has 25 px on each side. Starting from x=120 it should snap to 125.
+    const result = snapSpacing({ x: 120, y: 0, w: 50, h: 50 }, row, 6);
+    expect(result.dx).toBe(5);
+    expect(result.gaps).toEqual([
+      { side: 'left', px: 25 },
+      { side: 'right', px: 25 },
+    ]);
+  });
+
+  it('snaps a box placed after the second box to the same gap as the two were apart', () => {
+    // The gap is 100 px, so a box 50 px wide sits at x=400 (100 px right of the second box).
+    expect(snapSpacing({ x: 404, y: 0, w: 50, h: 50 }, row, 6).dx).toBe(-4);
+  });
+
+  it('leaves the box alone when no equal gap is within the threshold', () => {
+    expect(snapSpacing({ x: 150, y: 0, w: 50, h: 50 }, row, 6)).toEqual({ dx: 0, dy: 0, gaps: [] });
+  });
+
+  it('does not snap to a gap between boxes in different rows', () => {
+    const far = [
+      { x: 0, y: 0, w: 100, h: 50 },
+      { x: 200, y: 300, w: 100, h: 50 },
+    ];
+    expect(snapSpacing({ x: 120, y: 0, w: 50, h: 50 }, far, 6).dx).toBe(0);
+  });
+});
+
+describe('snapAll', () => {
+  it('uses the edge snap first, and the equal gap only on an axis with no edge snap', () => {
+    const row = [
+      { x: 0, y: 0, w: 100, h: 50 },
+      { x: 200, y: 0, w: 100, h: 50 },
+    ];
+    const result = snapAll({ x: 120, y: 0, w: 50, h: 50 }, row, 6);
+    expect(result.dx).toBe(5);
+    expect(result.gaps.map((g) => g.side)).toEqual(['left', 'right']);
   });
 });

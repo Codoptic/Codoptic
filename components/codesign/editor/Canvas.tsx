@@ -7,7 +7,7 @@ import { boardSrcdoc } from '../canvas/boardSrcdoc';
 import { assetDataUrls } from '../present/presentAssets';
 import { bundledFacesFor } from '@/lib/codesign/fonts';
 import { boardScreenRect, pageBounds, visibleBoards } from '../canvas/visible';
-import { gapsTo, snapMove, type Gap, type Guide } from '../canvas/snap';
+import { snapAll, type Gap, type Guide } from '../canvas/snap';
 import { panBy, worldToScreen, wheelToView, type View } from '../canvas/viewport';
 import { insertionLine, type InsertLine } from '../canvas/insertion';
 import { dropTarget, type Container, type Drop } from '../canvas/drop';
@@ -479,8 +479,8 @@ export function Canvas(props: Props) {
       const group = pageBounds(moving);
       if (!group) return;
       const raw = { x: group.x + dx, y: group.y + dy, w: group.w, h: group.h };
-      const snapped = snapMove(raw, others, SNAP_PX / d.zoom);
-      const next: Live = { dx: dx + snapped.dx, dy: dy + snapped.dy, dw: 0, dh: 0, guides: snapped.guides, gaps: gapsTo({ ...raw, x: raw.x + snapped.dx, y: raw.y + snapped.dy }, others), insert: null };
+      const snapped = snapAll(raw, others, SNAP_PX / d.zoom);
+      const next: Live = { dx: dx + snapped.dx, dy: dy + snapped.dy, dw: 0, dh: 0, guides: snapped.guides, gaps: snapped.gaps ?? [], insert: null };
       liveRef.current = next;
       setLive(next);
       return;
@@ -498,7 +498,7 @@ export function Canvas(props: Props) {
     const others = Object.entries(boxes[d.board] ?? {}).filter(([id]) => !d.ids.includes(id) && id !== boardObj.root.id).map(([, b]) => b);
     // The board's edges, its margin and centre are snap lines too. Ctrl (held) turns snapping off.
     const frame: Rect[] = [{ x: 0, y: 0, w: boardObj.w, h: boardObj.h }, { x: BOARD_MARGIN, y: BOARD_MARGIN, w: boardObj.w - 2 * BOARD_MARGIN, h: boardObj.h - 2 * BOARD_MARGIN }];
-    const snapped = d.layout || e.ctrlKey ? { dx: 0, dy: 0, guides: [] as Guide[] } : snapMove(group, [...others, ...frame], SNAP_PX / d.zoom);
+    const snapped = d.layout || e.ctrlKey ? { dx: 0, dy: 0, guides: [] as Guide[], gaps: [] as Gap[] } : snapAll(group, [...others, ...frame], SNAP_PX / d.zoom);
     const ox = dx + snapped.dx;
     const oy = dy + snapped.dy;
     // In a row or column (without Alt) the element reorders: the outline follows the pointer and a line shows the landing place.
@@ -511,7 +511,7 @@ export function Canvas(props: Props) {
         insert = target?.line ?? null;
       }
     }
-    const next: Live = { dx: ox, dy: oy, dw: 0, dh: 0, guides: snapped.guides, gaps: gapsTo({ ...group, x: group.x + snapped.dx, y: group.y + snapped.dy }, [...others, ...frame]), insert };
+    const next: Live = { dx: ox, dy: oy, dw: 0, dh: 0, guides: snapped.guides, gaps: snapped.gaps ?? [], insert };
     liveRef.current = next;
     setLive(next);
     if (!d.layout) {
@@ -700,7 +700,7 @@ export function Canvas(props: Props) {
         <div data-marquee className="pointer-events-none absolute border border-accent" style={{ left: Math.min(marquee.x0, marquee.x1), top: Math.min(marquee.y0, marquee.y1), width: Math.abs(marquee.x1 - marquee.x0), height: Math.abs(marquee.y1 - marquee.y0), background: 'color-mix(in srgb, var(--accent) 12%, transparent)' }} />
       ) : null}
       {live?.guides.map((g, i) => <GuideLine key={`${g.axis}-${i}`} guide={g} view={view} />)}
-      {live?.gaps.map((g) => <GapLabel key={g.side} gap={g} />)}
+      {live?.gaps.map((g, i) => <GapLabel key={g.side} gap={g} index={i} />)}
       {editingEl && editingBoard && editing && boxes[editingBoard.id]?.[editing.id] ? (
         <TextEditor
           key={`${editing.board}-${editing.id}`}
@@ -755,10 +755,12 @@ function GuideLine({ guide, view }: { guide: Guide; view: View }) {
   return <div aria-hidden data-guide className="pointer-events-none absolute h-px bg-accent" style={{ left: at.x, top: at.y, width: end.x - at.x }} />;
 }
 
-function GapLabel({ gap }: { gap: Gap }) {
+const GAP_WORDS: Record<Gap['side'], string> = { left: 'to the left', right: 'to the right', above: 'above', below: 'below' };
+
+function GapLabel({ gap, index }: { gap: Gap; index: number }) {
   return (
-    <div aria-hidden className="pointer-events-none absolute rounded bg-accent px-1 text-[11px] leading-4 text-ink-950" style={{ left: 8, top: 8 }}>
-      {Math.round(gap.px)} px to the {gap.side}
+    <div aria-hidden className="pointer-events-none absolute rounded bg-accent px-1 text-[11px] leading-4 text-ink-950" style={{ left: 8, top: 8 + index * 22 }}>
+      {Math.round(gap.px)} px {GAP_WORDS[gap.side]}
     </div>
   );
 }
