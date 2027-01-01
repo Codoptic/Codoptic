@@ -15,6 +15,7 @@ import { EXTENSION, MIME, outputFormatOf } from '@/lib/media/sniff';
 import { expandServerSpec, readMcpConfigFile, type McpServerSpec } from '@/lib/code-space/runtime/mcp/configFile';
 import { USER_MCP_FILE } from '@/lib/code-space/runtime/mcp/userServers';
 import { MAX_CALL_MS, McpSession, type CallOutcome, type DiscoveredTool } from '@/lib/code-space/runtime/mcp/session';
+import { cardServerKey, keepCardRun, registerCardServer, unregisterCardServer, type CardRef } from '@/lib/mcpApps/server';
 import type { McpToolAnnotations } from '@/lib/code-space/runtime/mcp/annotations';
 import type { QuestionOutcome } from '../serverQuestions';
 import { pinAccepts } from '@/lib/code-space/runtime/mcp/manager';
@@ -49,7 +50,7 @@ const PROVIDER_NAME_PART = /^[A-Za-z0-9_-]+$/;
 const PROVIDER_NAME_LIMIT = 64;
 
 /** The part of a session this file uses. Tests give a fake. */
-export type McpLike = Pick<McpSession, 'start' | 'listTools' | 'callTool' | 'close'>;
+export type McpLike = Pick<McpSession, 'start' | 'listTools' | 'callTool' | 'close'> & Partial<Pick<McpSession, 'readCardResource'>>;
 
 /**
  * Which tools a list keeps first when it is over MCP_TOOL_LIMIT. Tools the person used before come first, then tools named in the
@@ -138,6 +139,8 @@ interface Held {
   active: number;
   dead: boolean;
   idle?: ReturnType<typeof setTimeout>;
+  /** The key the app views of this session are found by (lib/mcpApps/server.ts), registered while the session is kept. */
+  card: string;
 }
 
 const sharedPool = new Map<string, Held>();
@@ -154,15 +157,22 @@ function poolFor(deps: McpDeps): Map<string, Held> {
   return pool;
 }
 
-const poolKey = (spec: McpServerSpec): string => `${spec.scope}\u0000${spec.name}\u0000${mcpServerFingerprint(spec)}`;
+const poolKey = (spec: McpServerSpec, root: string): string => `${root}\u0000${spec.scope}\u0000${spec.name}\u0000${mcpServerFingerprint(spec)}`;
+
+/** The key an app view is found by: the approving folder, the scope, the name and the configuration (as the Code Space run makes it). */
+const cardKeyOf = (spec: McpServerSpec, root: string): string => cardServerKey({ root, scope: spec.scope, name: spec.name, fingerprint: mcpServerFingerprint(spec) });
 
 /** The session of one server, made once and kept while calls use it. Making it reads nothing and starts nothing. */
-function leaseSession(spec: McpServerSpec, deps: McpDeps): Held {
+function leaseSession(spec: McpServerSpec, deps: McpDeps, root: string): Held {
   const pool = poolFor(deps);
-  const key = poolKey(spec);
+  const key = poolKey(spec, root);
   let held = pool.get(key);
   if (!held) {
-    held = { session: (deps.open ?? openSession)(spec), key, pool, active: 0, dead: false };
+    const session = (deps.open ?? openSession)(spec);
+    const card = cardKeyOf(spec, root);
+    held = { session, key, pool, active: 0, dead: false, card };
+    // Registered for the card's calls while the session is kept; the cast is safe because a card only reads a real session's views.
+    registerCardServer(card, spec.name, session as McpSession);
     pool.set(key, held);
   }
   if (held.idle) clearTimeout(held.idle);
@@ -174,6 +184,7 @@ function leaseSession(spec: McpServerSpec, deps: McpDeps): Held {
 /** Closes a session nobody is using any more, and takes it out of the pool if it is still there. */
 function closeHeld(held: Held): Promise<void> {
   if (held.pool.get(held.key) === held) held.pool.delete(held.key);
+  unregisterCardServer(held.card, held.session as McpSession);
   if (held.idle) clearTimeout(held.idle);
   held.idle = undefined;
   return held.session.close().catch(() => undefined);
@@ -254,8 +265,8 @@ async function approvingRoot(spec: McpServerSpec, roots: string[], deps: McpDeps
 }
 
 /** Runs work on the server's kept session. A failure ends the session for new calls; a success keeps it for the next call. */
-async function withSession<T>(spec: McpServerSpec, deps: McpDeps, work: (session: McpLike) => Promise<T>): Promise<T> {
-  const held = leaseSession(spec, deps);
+async function withSession<T>(spec: McpServerSpec, deps: McpDeps, root: string, work: (session: McpLike) => Promise<T>): Promise<T> {
+  const held = leaseSession(spec, deps, root);
   let failed = false;
   try {
     return await work(held.session);
@@ -278,7 +289,7 @@ interface Listing {
 
 async function listOffered(spec: McpServerSpec, root: string, deps: McpDeps): Promise<Listing> {
   const ms = deps.listTimeoutMs ?? LIST_TIMEOUT_MS;
-  return withSession(spec, deps, async (session) => {
+  return withSession(spec, deps, root, async (session) => {
     await within(session.start(), ms);
     const { tools, rejected } = await within(session.listTools(), ms);
     const pins = (await (deps.pinsOf ?? getMcpToolPins)(root, spec.name, spec.scope, mcpServerFingerprint(spec))) ?? {};
@@ -365,15 +376,19 @@ async function runServerTool(spec: McpServerSpec, toolName: string, root: string
     if (!(await approvingRoot(spec, [root], deps))) return failed(`The "${spec.name}" server is no longer approved in Codoptic, so ${label} did not run.`);
     const listMs = deps.listTimeoutMs ?? LIST_TIMEOUT_MS;
     const callMs = deps.callTimeoutMs ?? CALL_TIMEOUT_MS;
-    const outcome = await withWaitNote(context.ticId, stepName, spec.name, () => withSession(spec, deps, async (session): Promise<CallOutcome | null> => {
+    const answer = await withWaitNote(context.ticId, stepName, spec.name, () => withSession(spec, deps, root, async (session): Promise<{ call: CallOutcome; card?: CardRef } | null> => {
       await within(session.start(), listMs);
       const { tools } = await within(session.listTools(), listMs);
       const pins = (await (deps.pinsOf ?? getMcpToolPins)(root, spec.name, spec.scope, mcpServerFingerprint(spec))) ?? {};
       const current = tools.find((tool) => tool.name === toolName);
       if (!current || !acceptedBy(current, pins)) return null;
-      return within(session.callTool(toolName, input, { signal: context.signal, onQuestion: questionHandler(spec, deps, context.ticId, context.via, notes, ended.signal) }), callMs);
+      const call = await within(session.callTool(toolName, input, { signal: context.signal, onQuestion: questionHandler(spec, deps, context.ticId, context.via, notes, ended.signal) }), callMs);
+      // The view's page and the whole answer are kept with the run, so the card still opens after a reload (lib/mcpApps/server.ts).
+      const card = call.card && session.readCardResource ? await keepCardRun(session as Pick<McpSession, 'readCardResource'>, cardKeyOf(spec, root), call.card, call.result) : undefined;
+      return { call, card };
     }));
-    if (!outcome) return failed(`${label} has changed since you approved it, so it did not run. Approve the change in Codoptic first.`);
+    if (!answer) return failed(`${label} has changed since you approved it, so it did not run. Approve the change in Codoptic first.`);
+    const { call: outcome, card } = answer;
     const files = await keepPictures(outcome.images ?? [], context.ticId, deps.folder).catch(() => []);
     const text = [outcome.text.slice(0, RESULT_LIMIT) || 'The server returned no text.', ...notes].join('\n\n');
     return {
@@ -382,6 +397,8 @@ async function runServerTool(spec: McpServerSpec, toolName: string, root: string
       private: true,
       untrusted: true,
       ...(files.length ? { files } : {}),
+      // The app view this tool declares, as a pointer: the chat shows it under this reply (components/chat/AppCard.tsx).
+      ...(card ? { appView: { server: spec.name, tool: toolName, uri: card.uri, text: outcome.text.slice(0, 600), keep: { key: card.key, htmlHash: card.htmlHash, resultId: card.resultId } } } : {}),
     };
   } catch (error) {
     return failed(`${label} could not run: ${message(error)}`);

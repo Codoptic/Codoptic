@@ -64,7 +64,7 @@ export interface CardRef {
  * Keeps what a card needs when its tool has run: its page (once for each content hash) and the answer (cut when it is over the
  * limit). The run's access level is kept with the answer, so the card's later calls ask exactly as that run would. Never throws.
  */
-export async function keepCardRun(session: McpSession, key: string, uri: string, result: CardToolResult | undefined, autonomy?: AutonomyLevel): Promise<CardRef> {
+export async function keepCardRun(session: Pick<McpSession, 'readCardResource'>, key: string, uri: string, result: CardToolResult | undefined, autonomy?: AutonomyLevel): Promise<CardRef> {
   let htmlHash: string | undefined;
   try {
     const view = await session.readCardResource(uri);

@@ -53,6 +53,15 @@ export interface TicFile {
   size?: number;
 }
 
+/** An app's view under a reply: the view's address, the server and tool that declared it, its text, and what the run kept for it (lib/mcpApps/server.ts). */
+export interface AppViewRef {
+  server: string;
+  tool: string;
+  uri: string;
+  text?: string;
+  keep?: { key?: string; htmlHash?: string; resultId?: string };
+}
+
 export interface Entry {
   id: string;
   at: number;
@@ -89,7 +98,7 @@ export interface Entry {
   /** Small cards under this reply: a button that opens a page, such as connecting an app or signing in again. */
   cards?: TicCard[];
   /** An app's view this tool result opens in the chat. Set from the tool result (see tool.ts). */
-  appView?: { server: string; tool: string; uri: string; text?: string };
+  appView?: AppViewRef;
   /** The id the screen gave the message it sent, so the screen can tell it has reached the server. */
   clientId?: string;
   /** The person's rating of this reply. Kept on this Mac with the thread, never sent anywhere else. */

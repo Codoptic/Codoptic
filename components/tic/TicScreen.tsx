@@ -161,6 +161,18 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
     if (keptFor.current) writeDraft(keptFor.current, text);
   }, []);
 
+  // A card's text goes on a new line of the box. The card gets back how to take it out, as long as the box still holds it.
+  const addCardText = useCallback((text: string) => {
+    const before = draftNow.current;
+    const after = [before, text].filter((part) => part !== '').join('\n');
+    setDraft(after);
+    return () => {
+      if (draftNow.current !== after) return false;
+      setDraft(before);
+      return true;
+    };
+  }, [setDraft]);
+
   // Each Tic keeps its own unsent words, and the messages still being sent.
   useEffect(() => {
     if (!ticId) return;
@@ -421,6 +433,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
               void attach.add([file]);
             }}
             onPictureUse={(_job, file) => void attach.add([file])}
+            onCardText={addCardText}
           />
           {view.private && <p className="shrink-0 px-4 pt-1 text-[13px] leading-5 text-ink-400">Private conversation: read only by the model on this Mac.</p>}
           {view.incognito && <p role="status" className="shrink-0 px-4 pt-1 text-[13px] leading-5 text-ink-300">Private chat: Tic does not learn from it or keep memories from it.</p>}
