@@ -63,7 +63,7 @@ import { getProviderFastModel } from '@/lib/agent/utils/provider-models';
 import { requirementsBrief } from './workTracker';
 import { REPORT_PREAMBLE, emitHelperSignal, frameHelperNote, frameHelperReport, helperViewsFromEvents, onHelperSignal, registerHelpers, unregisterHelpers, type HelperActionResult, type HelperControls, type HelperNote, type HelperNoteKind, type HelperState, type HelperView } from './helperBoard';
 import { hasPendingSteer, onSteerArrival } from './steerQueue';
-import { SameFileWatch, sameFileNoteText } from './helperWatch';
+import { SameFileWatch, pathsWritten, sameFileNoteText } from './helperWatch';
 import { clip } from './tools/shared';
 import { runPromptHooks, runTeammateIdleHooks } from './userHooks';
 import { registerTodoBoard, unregisterTodoBoard } from './todoBoard';
@@ -1038,10 +1038,6 @@ export class SubagentRunner implements HelperControls {
     return this.tracked.get(id)?.report;
   }
 
-  /**
-   * Waits for helpers (all of them, or the named ones) and returns their status and reports. It returns early when the user
-   * sends a message, so the main agent can read it; the helpers keep working.
-   */
   /** Resolves with a background helper's result once it has ended. Undefined for an id this run does not know. */
   async awaitHelper(id: string): Promise<SubagentResult | undefined> {
     const record = this.tracked.get(id);
@@ -1080,6 +1076,10 @@ export class SubagentRunner implements HelperControls {
     return { minutes: Math.floor((Date.now() - record.startedAt) / 60_000), lastStep: record.lastStep };
   }
 
+  /**
+   * Waits for helpers (all of them, or the named ones) and returns their status and reports. It returns early when the user
+   * sends a message, so the main agent can read it; the helpers keep working.
+   */
   async wait(ids: string[] | undefined, options: { mode: 'all' | 'any'; timeoutMs: number }): Promise<HelperActionResult> {
     let targets: TrackedHelper[];
     if (ids?.length) {
@@ -1406,9 +1406,9 @@ export class SubagentRunner implements HelperControls {
       emit: (event) => {
         this.noteStep(helper.id, event);
         if (event.type === 'tool_start') {
-          const input = (event as { input?: unknown }).input as { path?: unknown; command?: unknown } | undefined;
+          const input = (event as { input?: unknown }).input as { command?: unknown } | undefined;
           const callId = (event as { toolCallId?: string }).toolCallId ?? '';
-          if ((event.tool === 'edit_file' || event.tool === 'create_files') && typeof input?.path === 'string') sameFile.noteEdit(input.path, Date.now());
+          for (const file of pathsWritten(event.tool ?? '', (event as { input?: unknown }).input)) sameFile.noteEdit(file, Date.now());
           if (event.tool === 'run_command' && typeof input?.command === 'string') commands.set(callId, input.command);
           noteSameFile();
         }

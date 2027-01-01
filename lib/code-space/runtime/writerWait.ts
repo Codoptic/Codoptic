@@ -13,10 +13,12 @@ export type WriterWaitEnd = 'done' | 'limit' | 'steer';
 export function waitForWriters(all: Promise<unknown>, options: { limitMs: number; steer?: Promise<unknown> }): Promise<WriterWaitEnd> {
   return new Promise<WriterWaitEnd>((resolve) => {
     const timer = setTimeout(() => resolve('limit'), options.limitMs);
-    void all.then(() => {
+    // A writer that rejected has ended too: the wait is over, and the rejection is the caller's to read, not an unhandled one here.
+    const finished = () => {
       clearTimeout(timer);
       resolve('done');
-    });
+    };
+    void all.then(finished, finished);
     void options.steer?.then(() => {
       clearTimeout(timer);
       resolve('steer');

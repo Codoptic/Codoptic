@@ -33,3 +33,11 @@ describe('the create call waits for its writers at most five minutes', () => {
     await expect(end).resolves.toBe('steer');
   });
 });
+
+describe('a writer that rejects has ended', () => {
+  it('ends the wait as done, and leaves the rejection to its caller', async () => {
+    const failed = Promise.reject(new Error('provider gave out'));
+    const end = waitForWriters(failed, { limitMs: WRITER_WAIT_MS });
+    await expect(end).resolves.toBe('done');
+  });
+});

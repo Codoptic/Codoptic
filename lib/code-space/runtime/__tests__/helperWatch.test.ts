@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SAME_FILE_NOTE_MS, SameFileWatch, sameFileNoteText } from '../helperWatch';
+import { SAME_FILE_NOTE_MS, SameFileWatch, pathsWritten, sameFileNoteText } from '../helperWatch';
 
 const MIN = 60_000;
 
@@ -30,5 +30,26 @@ describe('a helper that keeps changing one file with no check', () => {
     const once = new SameFileWatch();
     once.noteEdit('a.ts', 0);
     expect(once.due(40 * MIN)).toBeUndefined();
+  });
+});
+
+describe('each file has its own start, and the paths a write names are all counted', () => {
+  it('does not report a file that was edited twice in the last minute for thirty minutes', () => {
+    const watch = new SameFileWatch();
+    watch.noteEdit('old.ts', 0);
+    watch.noteEdit('old.ts', MIN);
+    watch.noteEdit('new.ts', 29 * MIN);
+    watch.noteEdit('new.ts', 30 * MIN);
+    const note = watch.due(30 * MIN);
+    expect(note?.file).toBe('old.ts');
+    expect(watch.due(31 * MIN)).toBeUndefined();
+    expect(watch.due(SAME_FILE_NOTE_MS + 29 * MIN)?.file).toBe('new.ts');
+  });
+
+  it('names every path of an edit_file edits list and of a create_files files list', () => {
+    expect(pathsWritten('edit_file', { edits: [{ path: './src/a.ts', search: 'x', replace: 'y' }, { path: 'src/b.ts' }] })).toEqual(['src/a.ts', 'src/b.ts']);
+    expect(pathsWritten('create_files', { files: [{ path: 'c.ts', content: '' }] })).toEqual(['c.ts']);
+    expect(pathsWritten('edit_file', { file_path: 'd.ts' })).toEqual(['d.ts']);
+    expect(pathsWritten('run_command', { path: 'x.ts' })).toEqual([]);
   });
 });

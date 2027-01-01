@@ -10,36 +10,55 @@ export interface SameFileNote {
   minutes: number;
 }
 
-/** Counts a helper's edits to one file since its last check result. Any check result, passing or not, starts the count again. */
+interface FileRun {
+  /** When this file's run of edits began (its first edit since the last check). */
+  since: number;
+  edits: number;
+  told: boolean;
+}
+
+/** Counts a helper's edits per file since its last check result. Any check result, passing or not, starts every count again. */
 export class SameFileWatch {
-  private since?: number;
-  private counts = new Map<string, number>();
-  private told = false;
+  private files = new Map<string, FileRun>();
 
   /** A write to `file` at `now`. */
   noteEdit(file: string, now: number): void {
-    if (this.since === undefined) this.since = now;
-    this.counts.set(file, (this.counts.get(file) ?? 0) + 1);
+    const run = this.files.get(file);
+    if (run) run.edits += 1;
+    else this.files.set(file, { since: now, edits: 1, told: false });
   }
 
-  /** A check ran: the count starts again. */
+  /** A check ran: every count starts again. */
   noteCheck(): void {
-    this.since = undefined;
-    this.counts = new Map();
-    this.told = false;
+    this.files = new Map();
   }
 
-  /** The note, once, when the same file has gone on for the limit without a check. */
+  /** The note for the file edited longest without a check, once per file, when it has gone on for the limit. */
   due(now: number): SameFileNote | undefined {
-    if (this.told || this.since === undefined || now - this.since < SAME_FILE_NOTE_MS) return undefined;
-    const [file, edits] = [...this.counts.entries()].sort((a, b) => b[1] - a[1])[0] ?? [];
-    if (!file || edits === undefined || edits < 2) return undefined;
-    this.told = true;
-    return { file, edits, minutes: Math.floor((now - this.since) / 60_000) };
+    let best: { file: string; run: FileRun } | undefined;
+    for (const [file, run] of this.files) {
+      if (run.told || run.edits < 2 || now - run.since < SAME_FILE_NOTE_MS) continue;
+      if (!best || run.edits > best.run.edits) best = { file, run };
+    }
+    if (!best) return undefined;
+    best.run.told = true;
+    return { file: best.file, edits: best.run.edits, minutes: Math.floor((now - best.run.since) / 60_000) };
   }
 }
 
 /** What the main agent is told, in the helper's quiet-note form. */
 export function sameFileNoteText(helperId: string, note: SameFileNote): string {
   return `${helperId} has worked on ${note.file} for ${note.minutes} min: ${note.edits} edits, no test result yet. Nothing has been stopped. Wait for it, message it, or stop it.`;
+}
+
+/** The files a write tool call names: a path at the top, or in its edits or files list (edit_file, create_files). */
+export function pathsWritten(tool: string, input: unknown): string[] {
+  if (tool !== 'edit_file' && tool !== 'create_files') return [];
+  const given = (input ?? {}) as Record<string, unknown>;
+  const paths: unknown[] = [given.path, given.file_path];
+  for (const list of [given.edits, given.files, given.files_to_create]) {
+    if (Array.isArray(list)) for (const item of list) if (item && typeof item === 'object') paths.push((item as Record<string, unknown>).path, (item as Record<string, unknown>).file_path);
+  }
+  const clean = paths.filter((value): value is string => typeof value === 'string').map((value) => value.trim().replace(/^(\.\/)+/, '')).filter(Boolean);
+  return [...new Set(clean)];
 }
