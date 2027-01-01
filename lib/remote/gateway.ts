@@ -10,6 +10,7 @@ import { AccessError, endSession, finishPairing, finishSignIn, pairingOptions, r
 import { CONFIRMED_HEADER, GATE_HEADER, gateValue, PHONE_HEADER } from './gate';
 import { LOCK_CSS, LOCK_JS, lockPage, MANIFEST, SERVICE_WORKER } from './lockPage';
 import { serveShare } from '@/lib/share/serve';
+import { limitConnections } from './connections';
 
 /**
  * The only thing the tunnel can reach. It listens on this Mac's loopback, lets in a paired phone with a live session, and
@@ -138,7 +139,8 @@ export function createGateway(options: GatewayOptions): http.Server {
   // Each reader below has its own, shorter limit; this one leaves room for pictures over a slow line.
   server.requestTimeout = 130_000;
   server.headersTimeout = 15_000;
-  server.maxConnections = 200;
+  // Idle connections are closed, the oldest first when full, so a flood of silent sockets cannot keep a paired phone out.
+  limitConnections(server);
   return server;
 }
 
