@@ -69,7 +69,10 @@ export const PAGE_SCRIPT = [
   "var frame=$('#frame'),stage=$('#stage'),pos=$('#pos'),prev=$('#prev'),next=$('#next'),msg=$('#msg');",
   "function say(text,bad){msg.textContent=text||'';msg.className=bad?'bad':'';}",
   "function headers(extra){var h={'x-share-key':key};if(extra)for(var k in extra)h[k]=extra[k];return h;}",
-  "function fit(){if(!boards.length)return;var b=boards[current];var web=b.kind==='screen';var s=web?stage.clientWidth/b.w:Math.min(stage.clientWidth/b.w,stage.clientHeight/b.h,1);var h=b.h*s;var box=$('#box');box.style.width=(b.w*s)+'px';box.style.height=h+'px';box.style.left=Math.max(0,(stage.clientWidth-b.w*s)/2)+'px';box.style.top=(web?0:Math.max(0,(stage.clientHeight-h)/2))+'px';stage.style.overflowY=web?'auto':'hidden';frame.style.width=b.w+'px';frame.style.height=b.h+'px';frame.style.transform='scale('+s+')';}",
+  // The frame is no taller than the tallest board needs at this width, so a wide board on a phone has no empty space under it. One
+  // height for all boards: the buttons under it stay in place from board to board.
+  "function room(){stage.style.height='';if(document.fullscreenElement)return;var full=stage.clientHeight,wide=stage.clientWidth,need=0;boards.forEach(function(b){var s=wide/b.w;need=Math.max(need,b.h*(b.kind==='screen'?s:Math.min(s,1)));});if(need<full)stage.style.height=Math.ceil(need+stage.offsetHeight-full)+'px';}",
+  "function fit(){if(!boards.length)return;room();var b=boards[current];var web=b.kind==='screen';var s=web?stage.clientWidth/b.w:Math.min(stage.clientWidth/b.w,stage.clientHeight/b.h,1);var h=b.h*s;var box=$('#box');box.style.width=(b.w*s)+'px';box.style.height=h+'px';box.style.left=Math.max(0,(stage.clientWidth-b.w*s)/2)+'px';box.style.top=(web?0:Math.max(0,(stage.clientHeight-h)/2))+'px';stage.style.overflowY=web?'auto':'hidden';frame.style.width=b.w+'px';frame.style.height=b.h+'px';frame.style.transform='scale('+s+')';}",
   "function show(index){if(!boards.length)return;current=Math.max(0,Math.min(boards.length-1,index));var b=boards[current];",
   "  var css=shared.css||'';",
   "  frame.onload=function(){var ch=new MessageChannel();port=ch.port1;port.onmessage=function(ev){handleFrame(ev.data);};frame.contentWindow.postMessage({v:1,type:'init'},'*',[ch.port2]);port.postMessage({v:1,type:'play',on:true});};",
