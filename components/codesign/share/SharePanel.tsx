@@ -9,6 +9,8 @@ interface LinkRow {
   title: string;
   /** True when the key is kept here, so Copy link works. */
   canCopy: boolean;
+  /** Open now, as the server decided it: not ended and not past its expiry. */
+  open: boolean;
   createdAt: number;
   expiresAt: number | null;
   revision: number;
@@ -258,7 +260,7 @@ export function SharePanel({ designId, boardId, onClose, onSendToChat }: { desig
             {state.links.map((link) => {
               const older = isOlder(link, state.design.revision);
               // An expired link is not open: no Update and no Keep it on a text, as the copy is gone and the server refuses both.
-              const open = link.endedAt === null && (link.expiresAt === null || Date.now() < link.expiresAt);
+              const open = link.open;
               const status = link.endedAt !== null ? 'Stopped' : !state.remote.on ? 'Paused: remote access is off' : older ? 'Open · the design has changed since this link was made' : 'Open';
               const comments = state.comments?.[link.id] ?? [];
               return (

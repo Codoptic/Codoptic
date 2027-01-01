@@ -49,7 +49,7 @@ describe('SharePanel', () => {
   });
 
   const LEFT = { removed: [{ key: 'b1:0:aa', boardId: 'b1', boardName: 'One', text: 'Old supplier' }], notChecked: [], notOnShow: [] };
-  const LINK = { id: 'x', title: 'T', revision: 1, createdAt: 0, expiresAt: null, endedAt: null, snapshotAt: 0, boards: 1, lastViewAt: null, views: 0, canCopy: true, left: LEFT };
+  const LINK = { id: 'x', title: 'T', revision: 1, createdAt: 0, expiresAt: null, endedAt: null, snapshotAt: 0, boards: 1, lastViewAt: null, views: 0, canCopy: true, open: true, left: LEFT };
   const serve = (post: unknown, links: () => unknown[]) => vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => new Response(JSON.stringify(init?.method === 'POST' ? post : {
     design: { id: 'd', title: 'T', revision: 2, boards: [{ id: 'b1', name: 'One', kind: 'screen' }] }, links: links(), comments: [], remote: { on: true, address: 'https://share.example.test' },
   }), { status: 200, headers: { 'content-type': 'application/json' } })));
@@ -85,7 +85,7 @@ describe('SharePanel', () => {
   });
 
   it('says a link is older only while it is open and the design has changed', () => {
-    const base = { id: 'x', title: 'T', createdAt: 0, expiresAt: null, snapshotAt: 0, boards: 1, lastViewAt: null, views: 0, canCopy: true };
+    const base = { id: 'x', title: 'T', createdAt: 0, expiresAt: null, snapshotAt: 0, boards: 1, lastViewAt: null, views: 0, canCopy: true, open: true };
     expect(isOlder({ ...base, revision: 1, endedAt: null }, 2)).toBe(true);
     expect(isOlder({ ...base, revision: 2, endedAt: null }, 2)).toBe(false);
     expect(isOlder({ ...base, revision: 1, endedAt: 5 }, 2)).toBe(false);

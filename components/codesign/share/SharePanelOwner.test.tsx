@@ -20,7 +20,7 @@ afterEach(() => {
 
 const link = (over: Record<string, unknown> = {}) => ({
   id: 'L1', title: 'Spring menu', canCopy: true, createdAt: 1000, expiresAt: null, revision: 2, snapshotAt: 1000,
-  boards: 2, endedAt: null, lastViewAt: null, views: 0, commentsOff: false, ...over,
+  boards: 2, endedAt: null, lastViewAt: null, views: 0, commentsOff: false, open: true, ...over,
 });
 const state = (over: Record<string, unknown> = {}) => ({
   design: { id: 'd', title: 'Spring menu', revision: 2, boards: [{ id: 'b1', name: 'Menu', kind: 'screen' }, { id: 'b2', name: 'Drinks', kind: 'screen' }] },
@@ -166,7 +166,7 @@ describe('panel helpers', () => {
 describe('Share panel: an expired link', () => {
   it('shows no Update link and no Keep it on a text', async () => {
     const left = { removed: [{ key: 'k1', boardName: 'Menu', text: 'Secret plan' }], notChecked: [], notOnShow: [] };
-    route(state({ links: [link({ revision: 1, expiresAt: Date.now() - 60_000, canCopy: false, left })] }));
+    route(state({ links: [link({ revision: 1, expiresAt: Date.now() - 60_000, open: false, canCopy: false, left })] }));
     await act(async () => root.render(<SharePanel designId="d" boardId="b1" />));
     await settle();
     expect(button('Update link')).toBeUndefined();

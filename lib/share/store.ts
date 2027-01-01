@@ -60,7 +60,11 @@ export interface LeftOut {
 export const NO_LEFT_OUT: LeftOut = { removed: [], notChecked: [], notOnShow: [] };
 
 /** What the panel may show: the record without the key hash. */
-export type LinkView = Omit<LinkRecord, 'keyHash' | 'key'> & { canCopy: boolean };
+export type LinkView = Omit<LinkRecord, 'keyHash' | 'key'> & {
+  canCopy: boolean;
+  /** Open now: not ended and not past its expiry. Decided here, with the server's clock. */
+  open: boolean;
+};
 
 const root = () => path.join(stateDir(), 'share');
 const folderOf = (id: string) => path.join(root(), id);
@@ -313,7 +317,8 @@ export const isOpen = (record: Pick<LinkRecord, 'endedAt' | 'expiresAt'>, now: n
 function publicView(record: LinkRecord): LinkView {
   const { keyHash: _hidden, key, ...rest } = record;
   void _hidden;
-  return { ...rest, canCopy: Boolean(key) && isOpen(record, Date.now()) };
+  const open = isOpen(record, Date.now());
+  return { ...rest, canCopy: Boolean(key) && open, open };
 }
 
 /** The key of an open link, for "Copy link". Only the owner's approved request reaches this (route POST). */
