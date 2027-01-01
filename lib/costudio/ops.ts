@@ -424,7 +424,9 @@ function runOp(project: Project, op: Op, newId: () => string, spoken: Spoken): S
         ...shot,
         id,
         name: `${shot.name} (2)`.slice(0, LIMITS.words.name),
-        seconds: round1(visible - at),
+        // Not rounded to a tenth: the shot's placed length can have hundredths in it (a line plus its breath), and a rounded second half
+        // would move every later shot.
+        seconds: Math.round((visible - at) * 1e6) / 1e6,
         line: '',
         title: null,
         voice: null,
