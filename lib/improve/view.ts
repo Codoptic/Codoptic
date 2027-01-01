@@ -93,6 +93,11 @@ const pct = (from: number, to: number, direction: Direction): number | undefined
   return Math.round((gain / Math.abs(from)) * 1000) / 10;
 };
 
+/** The reason without the outcome's own words at its start: "No change was made. Not measured…" reads once under "No change was made". */
+function withoutOutcome(outcome: string, reason: string): string {
+  return reason.startsWith(`${outcome}.`) || reason.startsWith(`${outcome}:`) ? reason.slice(outcome.length + 1).trimStart() : reason;
+}
+
 function outcomeOf(round: RoundRecord): string {
   switch (round.status) {
     case 'kept':
@@ -139,14 +144,17 @@ export function viewStateOf(state: LoopState | null, goalStatus: string): Improv
   }
 }
 
-export function improveViewOf(state: LoopState | null, goal: { status: string; maxMs: number; usedMs: number; note?: string; improveRetryAt?: number; limitSet?: boolean }, asking: PendingToolApproval | null = null): ImproveView {
+export function improveViewOf(state: LoopState | null, goal: { status: string; maxMs: number; usedMs: number; note?: string; improveRetryAt?: number; limitSet?: boolean }, asking: PendingToolApproval | null = null, now = Date.now()): ImproveView {
   const direction: Direction = state?.settings.direction ?? 'lower';
   const view: ImproveViewState = asking ? 'asking' : viewStateOf(state, goal.status);
   const startNumber = state?.start?.median;
   const nowNumber = state?.best?.median ?? startNumber;
   const rounds = state?.rounds ?? [];
   const keptRounds = rounds.filter((round) => round.status === 'kept');
-  const running = state?.running ? { round: state.running.round, idea: state.running.idea } : undefined;
+  // A round's idea is the round number when the agent named none: the card says the round once, not twice.
+  const running = state?.running ? { round: state.running.round, idea: /^round \d+$/.test(state.running.idea) ? '' : state.running.idea } : undefined;
+  // The goal's time is saved at a round's end, so the round that runs now is counted as it goes.
+  const usedMs = goal.usedMs + (state?.running ? Math.max(0, now - state.running.startedAt) : 0);
   const note = state?.note || goal.note || '';
   return {
     state: view,
@@ -167,7 +175,7 @@ export function improveViewOf(state: LoopState | null, goal: { status: string; m
       ...(round.bestMedian !== undefined && round.trialMedian !== undefined && pct(round.bestMedian, round.trialMedian, direction) !== undefined ? { gainPct: pct(round.bestMedian, round.trialMedian, direction) } : {}),
       kept: round.status === 'kept',
       outcome: outcomeOf(round),
-      reason: ERROR_WORDS.test(round.idea) ? `${round.idea}${round.reason ? ` ${round.reason}` : ''}` : round.reason,
+      reason: withoutOutcome(outcomeOf(round), ERROR_WORDS.test(round.idea) ? `${round.idea}${round.reason ? ` ${round.reason}` : ''}` : round.reason),
       ...(round.runId ? { runId: round.runId } : {}),
     })),
     kept: keptRounds.map((round) => ({
@@ -180,7 +188,7 @@ export function improveViewOf(state: LoopState | null, goal: { status: string; m
     ...(running ? { running } : {}),
     ...(asking ? { asking } : {}),
     ...(view === 'waiting' && goal.improveRetryAt ? { retryAt: goal.improveRetryAt } : {}),
-    usedMs: goal.usedMs,
+    usedMs,
     maxMs: goal.maxMs,
     limitSet: goal.limitSet === true,
     noGainRounds: state?.settings.noGainRounds ?? 8,
