@@ -1956,7 +1956,7 @@ export class SubagentRunner implements HelperControls {
     // Shown beside the report, not inside it, so the report text stays what the helper wrote.
     const footer = helperFooter({ changed: changedHere, ...(helper.checksNow?.report() ?? { checks: [] }), state, listed: listNames(changedHere) });
     seen.end(state, summary);
-    await this.parentCtx.emitRuntime('subagent.completed', { role, success, summary: sanitizeAgentDisplayText(summary) || summary, helperId: helper.id, state, footer: sanitizeAgentDisplayText(footer) || footer, ...(failure ? { failure } : {}) });
+    await this.parentCtx.emitRuntime('subagent.completed', { role, success, summary: sanitizeAgentDisplayText(summary) || summary, helperId: helper.id, state, footer: redactSecretText(footer), ...(failure ? { failure } : {}) });
 
     // An isolated helper's folder is gone once its work is on a branch, so only a helper in the run's own tree is kept.
     const continuable = !opts.isolation && this.retain(helper);
