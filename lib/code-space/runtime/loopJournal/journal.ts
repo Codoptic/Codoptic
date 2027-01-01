@@ -1,4 +1,5 @@
 import { redactSecretText } from '@/lib/security/secrets';
+import { isRecognisedCheckCommand } from '../checkCommands';
 
 /**
  * A round of long work, recorded stage by stage. The order is fixed; a stage that needs a command result takes it from the
@@ -131,12 +132,21 @@ export function recordEntry(journal: Journal, input: RecordInput, evidenceSince:
   }
   // Counted from the end of the round before, not from this round's first record: work is often done first and recorded after.
   const before = next.rounds[next.rounds.indexOf(round) - 1];
-  const evidence = NEEDS_COMMAND.has(stage) ? evidenceSince(before?.entries.at(-1)?.at ?? 0).slice(-EVIDENCE_KEPT) : [];
+  const since = NEEDS_COMMAND.has(stage) ? evidenceSince(before?.entries.at(-1)?.at ?? 0) : [];
+  const evidence = since.slice(-EVIDENCE_KEPT);
   if (NEEDS_COMMAND.has(stage) && evidence.length === 0) {
     return { ok: false, reason: `No command ran in this conversation${before ? ` since round ${before.n} ended` : ''}. Run the check first; its exit status is attached from the run itself.` };
   }
   if (stage === 'Revalidate' && input.acceptance === 'pass' && ![...lastRuns(evidence).values()].includes(0)) {
     return { ok: false, reason: 'A pass needs a command in this round that exited 0 when it last ran. None did.' };
+  }
+  // The project's own check decides a pass: a check that failed and has not passed since stands against it. Other commands are evidence only.
+  if (stage === 'Revalidate' && input.acceptance === 'pass') {
+    const failing = [...lastRuns(since)].find(([command, code]) => isRecognisedCheckCommand(command) && code !== 0);
+    if (failing) {
+      const [command, code] = failing;
+      return { ok: false, reason: `The project's check \`${command.length > 60 ? `${command.slice(0, 59)}…` : command}\` ended with ${code ?? 'no status'} and has not passed since. A pass needs it to exit 0: run it again, fix what it shows, then record the pass.` };
+    }
   }
   const entry: Entry = {
     stage,
