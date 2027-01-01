@@ -5,6 +5,7 @@ import { CARD_MAX_HEIGHT_PX, CARD_MIN_HEIGHT_PX, CARD_START_HEIGHT_PX, MAX_DRAFT
 import { cardDocument } from '@/lib/mcpApps/document';
 import { clampCardHeight, createRateLimiter, errorAnswer, initializeResult, okAnswer, readFrameMessage, type FrameRequest } from '@/lib/mcpApps/messages';
 import { claimLive, releaseLive, subscribeLive } from '@/lib/mcpApps/liveCards';
+import { dropCardLine, setCardLine, subscribeCardTaken } from '@/lib/mcpApps/cardContext';
 
 /**
  * An app's view in the chat, in the MCP Apps wire format. The frame is sandboxed with allow-scripts only (an opaque origin, no
@@ -22,6 +23,8 @@ export interface AppCardProps {
   args?: Record<string, unknown>;
   /** Adds text to the message box on a new line. Never sends it. */
   onDraft?: (text: string) => void;
+  /** The conversation this card is in: what the view leaves for the model waits there for the next message (cardContext.ts). */
+  conversation?: string;
   /** What the run kept for this card (lib/mcpApps/store.ts): the server's key, the page's hash and the whole answer's id. */
   keep?: { key?: string; htmlHash?: string; resultId?: string };
 }
@@ -29,7 +32,7 @@ export interface AppCardProps {
 type Status = 'loading' | 'live' | 'parked' | 'stopped' | 'gone' | 'closed' | 'error';
 type Ask = { kind: 'call'; name: string; args: Record<string, unknown>; request: number | string; askId?: string } | { kind: 'link'; url: string; request: number | string };
 
-export function AppCard({ server, tool, uri, text, args, onDraft, keep }: AppCardProps) {
+export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversation }: AppCardProps) {
   const [id] = useState(() => `${server}|${uri}|${randomHex()}`);
   const [status, setStatus] = useState<Status>('loading');
   const [srcDoc, setSrcDoc] = useState<string | null>(null);
@@ -55,6 +58,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep }: AppCar
   const limiter = useRef(createRateLimiter(MAX_MESSAGES_PER_SECOND));
   const root = useRef<HTMLElement>(null);
   // Without an onDraft, the text is offered to the nearest chat: the event bubbles from this card to its panel only.
+  const label = `${server} · ${tool}`;
   const draft = onDraft ?? ((value: string) => root.current?.dispatchEvent(new CustomEvent('codoptic:draft', { detail: value, bubbles: true })));
   const latest = useRef({ tool, text, args, draft });
   latest.current = { tool, text, args, draft };
@@ -98,6 +102,10 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep }: AppCar
   useEffect(() => {
     claimLive(id);
     void buildView();
+    // The line this card left goes with the next message: once it has gone, the card stops showing it as waiting.
+    const offTaken = subscribeCardTaken((taken, card) => {
+      if (conversation !== undefined && taken === conversation && card === label) setModelLine(null);
+    });
     const off = subscribeLive((event) => {
       if (event.id !== id) return;
       stopPending();
@@ -105,6 +113,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep }: AppCar
     });
     return () => {
       off();
+      offTaken();
       releaseLive(id);
       stopPending();
     };
@@ -212,7 +221,10 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep }: AppCar
       return reply(okAnswer(request.id, {}));
     }
     if (request.kind === 'context') {
-      setModelLine(request.text.slice(0, MAX_DRAFT_CHARS));
+      // Each new line replaces the last one; it waits for the next message and is never sent by the card.
+      const line = request.text.slice(0, MAX_DRAFT_CHARS);
+      setModelLine(line || null);
+      if (conversation !== undefined) setCardLine(conversation, label, line);
       return reply(okAnswer(request.id, {}));
     }
     if (request.kind === 'link') {
@@ -332,7 +344,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep }: AppCar
       {modelLine ? (
         <div className="flex items-center justify-between gap-2 border-t border-ink-700 px-2 py-1" role="status">
           <span className="min-w-0 truncate">The card adds: {modelLine}</span>
-          <button type="button" onClick={() => setModelLine(null)} className="ui-target shrink-0 rounded px-2 hover:bg-ink-850">
+          <button type="button" onClick={() => { setModelLine(null); if (conversation !== undefined) dropCardLine(conversation, label); }} className="ui-target shrink-0 rounded px-2 hover:bg-ink-850">
             Leave it out
           </button>
         </div>
