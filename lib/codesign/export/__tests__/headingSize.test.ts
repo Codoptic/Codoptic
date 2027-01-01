@@ -45,7 +45,8 @@ describe('heading sizes follow the board', () => {
     expect(agreeDoc.headingSizes?.[1]).toBeGreaterThan(0);
     expect(agreeDoc.pages![0]!.blocks.every((b) => b.type !== 'heading' || b.size === undefined)).toBe(true);
 
-    const differ = design(1200, [el('a', 'div', [{ text: 'One' }], { 'font-size': '64px' }), el('b', 'div', [{ text: 'Two' }], { 'font-size': '40px' })]);
+    // The board's ordinary text is a paragraph of body size: both large lines are judged against it (V10 point 1).
+    const differ = design(1200, [el('a', 'div', [{ text: 'One' }], { 'font-size': '64px' }), el('b', 'div', [{ text: 'Two' }], { 'font-size': '40px' }), el('p', 'p', [{ text: 'A paragraph of ordinary body text, set at the size most words on the board have.' }], { 'font-size': '14px' })]);
     const differDoc = wordPlan(differ, [differ.boards[0]!.id], {}).doc;
     expect(differDoc.headingSizes?.[1]).toBeUndefined();
     const sizes = differDoc.pages![0]!.blocks.map((b) => (b.type === 'heading' ? b.size : undefined));

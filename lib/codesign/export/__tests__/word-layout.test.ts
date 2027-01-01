@@ -161,7 +161,7 @@ describe('a design\'s own colour, alignment and weight reach the Word file', () 
 
   it('reads a long line set large as a paragraph, and a short one as a heading', () => {
     const long = 'Describe a screen, check it on phone and desktop, and export it to Word or SVG in minutes.';
-    const design = sample([E_('p', { 'font-size': '20px' }, [{ text: long }]), E_('p', { 'font-size': '24px' }, [{ text: 'Short heading' }])]);
+    const design = sample([E_('p', { 'font-size': '20px' }, [{ text: long }]), E_('p', { 'font-size': '30px' }, [{ text: 'Short heading' }])]);  // 1.5 times the 20 px body text of this board (V10 point 1)
     const blocks = blocksOf(design);
     expect(blocks[0]!.type).toBe('text');
     expect(blocks[1]).toMatchObject({ type: 'heading', text: 'Short heading', level: 3 });

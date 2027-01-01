@@ -39,6 +39,61 @@ interface WalkContext {
   inherited: Inherited;
   /** Elements left out of the body because the page footer takes them (a design's own footer with its page number). */
   skip?: Set<DesignElement>;
+  /** The board's ordinary text size and how many lines sit at each size: a large line is judged against them (V10 point 1). */
+  profile?: BoardProfile;
+}
+
+/** A board's text, measured in CSS pixels: its ordinary size (the size most of its characters have) and the lines set at each size. */
+export interface BoardProfile {
+  body: number;
+  lines: Map<number, number>;
+}
+
+/** The size text takes when the design sets none: the browser's own default. */
+const BROWSER_BODY_PX = 16;
+/** A line this many times the ordinary size, or more, is a heading; a line no larger than this is text. */
+const HEADING_RATIO = 1.3;
+/** A line this many times the ordinary size, or more, is set large enough to keep its size in Word as text. */
+const LARGE_TEXT_RATIO = 1.15;
+/** Lines set at one size more than this many times are body text, however large that size is. */
+const SHARED_SIZE_LINES = 3;
+
+/** The board's ordinary text size, and how many lines are set at each size. A board with one size of text has none: it is the browser's default. */
+export function boardProfile(board: Board): BoardProfile {
+  const chars = new Map<number, number>();
+  const lines = new Map<number, number>();
+  const walk = (el: DesignElement, inherited: number) => {
+    if (el.hidden) return;
+    const px = ownPx(el) ?? inherited;
+    let hasText = false;
+    for (const node of el.children as DesignNode[]) {
+      if (!isElement(node)) {
+        const n = node.text.trim().length;
+        if (n) {
+          chars.set(px, (chars.get(px) ?? 0) + n);
+          hasText = true;
+        }
+      } else walk(node, px);
+    }
+    if (hasText && !INLINE.has(el.tag)) lines.set(px, (lines.get(px) ?? 0) + 1);
+  };
+  walk(board.root, BROWSER_BODY_PX);
+  // The most common size by characters; on a tie the smaller size, as ordinary text is the smaller one.
+  let body = BROWSER_BODY_PX;
+  if (chars.size > 1) {
+    let best = -1;
+    for (const [px, n] of [...chars].sort((a, b) => a[0] - b[0])) if (n > best) {
+      best = n;
+      body = px;
+    }
+  }
+  return { body, lines };
+}
+
+/** The font size an element sets for itself in pixels, or undefined when it sets none. */
+function ownPx(el: DesignElement): number | undefined {
+  const m = /^(\d+(?:\.\d+)?)px$/.exec(el.style['font-size'] ?? '');
+  return m ? Number(m[1]) : undefined;
 }
 
 /** The look a text block takes from the design: its colour (#RRGGBB), how it is aligned, and whether it is bold. */
@@ -118,6 +173,7 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
     const blocks: Block[] = [];
     const used = new Set<string>();
     ctx.boardWidth = board.w;
+    ctx.profile = boardProfile(board);
     ctx.rootFill = resolveColour(board.root.style['background-color'] ?? board.root.style.background, design.tokens);
     ctx.ptPerPx = board.w > 0 ? textPt / board.w : undefined;
     ctx.rootColor = resolveColour(board.root.style.color, design.tokens);
@@ -276,7 +332,7 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
   if (heading) {
     const text = inlineText(el).text;
     // A heading set at a size of its own takes the level that size stands for; otherwise its tag decides.
-    const level = headingBySize(el) ?? heading;
+    const level = headingBySize(el, ctx, true) ?? heading;
     if (text) out.push({ type: 'heading', text, level, ...headingLook(ctx), ...headingSize(el, ctx) });
     return;
   }
@@ -363,7 +419,7 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
     return;
   }
   // Text that is set large and has nothing but words inside it is a heading, as a heading tag would be.
-  const level = headingBySize(el);
+  const level = headingBySize(el, ctx);
   // A long line set large is a lead paragraph, not a heading: only a short line (60 characters or fewer) of large words is taken as one.
   if (level && inlineText(el).text && inlineText(el).text.length <= 60) {
     out.push({ type: 'heading', text: inlineText(el).text, level, ...headingLook(ctx), ...headingSize(el, ctx) });
@@ -379,10 +435,10 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
       // The button's fill shades its words only, not the whole line, and a link keeps its ink on that fill.
       const { fill, ...rest } = look;
       const linked = (runs ?? [{ text }]).map((r) => ({ ...r, ...(href ? { href } : {}), ...(fill ? { fill } : {}) }));
-      out.push({ type: 'text', text, runs: linked, ...rest });
+      out.push({ type: 'text', text, runs: linked, ...rest, ...textSizeOf(el, ctx) });
       return;
     }
-    if (text) out.push({ type: 'text', text, ...(runs ? { runs } : {}), ...look });
+    if (text) out.push({ type: 'text', text, ...(runs ? { runs } : {}), ...look, ...textSizeOf(el, ctx) });
     return;
   }
   // An empty box with a height is a space to write in (a form's field, a notes box): Word keeps that room as blank lines.
@@ -394,7 +450,7 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
   }
   // A container: its own words first, then its children in order. A container with boxes placed by hand reads them by place.
   const own = directTextOf(el);
-  if (own) out.push({ type: 'text', text: own, ...lookOf(ctx) });
+  if (own) out.push({ type: 'text', text: own, ...lookOf(ctx), ...textSizeOf(el, ctx) });
   const kids = inPlaceOrder(drawnChildren(el));
   for (let i = 0; i < kids.length; i++) {
     const child = kids[i]!;
@@ -550,18 +606,31 @@ export function pictureBox(el: DesignElement, boardWidth: number): { share?: num
   return {};
 }
 
-/** The heading level a large line of text stands for, or undefined. Only a container with inline words only is judged. */
-function headingBySize(el: DesignElement): 1 | 2 | 3 | undefined {
+/**
+ * The heading level a large line of text stands for, or undefined. The line is judged against the board: its size over the board's
+ * ordinary text, and whether other lines share its size (several lines of one size are body text, as a list is). A heading tag
+ * keeps its level, so only its size is read (`tagged`). Only a container with inline words only is judged.
+ */
+function headingBySize(el: DesignElement, ctx: WalkContext, tagged = false): 1 | 2 | 3 | undefined {
   if (el.children.some((c) => isElement(c) && !INLINE.has(c.tag))) return undefined;
   // A quotation, code or a link set large is not a heading, whatever its size.
   if (['blockquote', 'pre', 'code', 'a', 'label', 'button'].includes(el.tag)) return undefined;
-  const size = /^(\d+(?:\.\d+)?)px$/.exec(el.style['font-size'] ?? '');
-  if (!size) return undefined;
-  const px = Number(size[1]);
-  if (px >= 36) return 1;
-  if (px >= 26) return 2;
-  if (px >= 20) return 3;
-  return undefined;
+  const px = ownPx(el);
+  if (px === undefined) return undefined;
+  const ratio = px / (ctx.profile?.body ?? BROWSER_BODY_PX);
+  if (ratio <= HEADING_RATIO) return undefined;
+  if (!tagged && (ctx.profile?.lines.get(px) ?? 0) > SHARED_SIZE_LINES) return undefined;
+  if (ratio >= 2.2) return 1;
+  if (ratio >= 1.6) return 2;
+  return 3;
+}
+
+/** The size a text line keeps in Word when the design sets it clearly larger than the board's ordinary text (scaled as a heading is). */
+function textSizeOf(el: DesignElement, ctx: WalkContext): { size?: number } {
+  const px = ownPx(el);
+  if (px === undefined || !ctx.ptPerPx || !ctx.bodyPt || !ctx.profile) return {};
+  if (px / ctx.profile.body <= LARGE_TEXT_RATIO) return {};
+  return headingSize(el, ctx);
 }
 
 /**

@@ -89,9 +89,9 @@ export function blockParagraphs(block: Block, theme: Theme, pictures: Map<string
     case 'text':
       // Links, bold, slant and code stay as Word text, in the order they were written.
       if (block.runs?.length) {
-        return [new Paragraph({ ...(introduces ? { keepNext: true } : {}), ...(block.fill ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill: block.fill.replace('#', '') } } : {}), ...(block.align ? { alignment: alignmentOf(block.align) } : {}), spacing: { before: 0, after: introduces ? 100 : 140 }, children: runParts(block.runs, theme, theme.scale.body * 2, block.color ?? theme.colors.ink, block.bold, block.fill !== undefined || block.runs.some((r) => r.fill !== undefined)) })];
+        return [new Paragraph({ ...(introduces ? { keepNext: true } : {}), ...(block.fill ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill: block.fill.replace('#', '') } } : {}), ...(block.align ? { alignment: alignmentOf(block.align) } : {}), spacing: { before: 0, after: introduces ? 100 : 140 }, children: runParts(block.runs, theme, (block.size ?? theme.scale.body) * 2, block.color ?? theme.colors.ink, block.bold, block.fill !== undefined || block.runs.some((r) => r.fill !== undefined)) })];
       }
-      return [para(block.text, theme, { keepNext: introduces, after: introduces ? 100 : 140, ...(block.color ? { color: block.color } : {}), ...(block.bold ? { bold: true } : {}), ...(block.align ? { align: block.align } : {}), ...(block.fill ? { fill: block.fill } : {}) })];
+      return [para(block.text, theme, { keepNext: introduces, after: introduces ? 100 : 140, ...(block.color ? { color: block.color } : {}), ...(block.bold ? { bold: true } : {}), ...(block.align ? { align: block.align } : {}), ...(block.fill ? { fill: block.fill } : {}), ...(block.size ? { size: block.size } : {}) })];
     case 'quote':
       // Room above and below, the quote with its speaker on the next line, and both kept together.
       return [new Paragraph({ keepNext: true, indent: { left: 720 }, spacing: { before: 280, after: 80 }, children: [new TextRun({ text: `\u201C${block.text}\u201D`, italics: true, font: theme.fonts.heading, size: (theme.scale.heading) * 2, color: hex(theme.colors.accent) })] }),
