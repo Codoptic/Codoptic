@@ -45,20 +45,27 @@ describe('chat kept with a design', () => {
   it('writes while a reply streams at most every two seconds, and at the start and end of a turn', async () => {
     vi.useFakeTimers();
     const store = await import('./chatStore');
-    const spy = vi.spyOn(localStorage, 'setItem');
-    const key = 'codesign.chat.design-streamed';
-    const writes = () => spy.mock.calls.filter((c) => c[0] === key).length;
+    // Saves are counted as requests to the chat route: a save is what the server receives, and the gap is between those.
+    const puts: number[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') puts.push(Date.now());
+      return Response.json({ ok: true, revision: puts.length, chat: { lines: [], history: [] } });
+    }));
+    const writes = () => puts.length;
     store.changeChat('design-streamed', () => ({ since: Date.now(), lines: [{ kind: 'user', text: 'Go' }] }));
     expect(writes()).toBe(1);
     for (let i = 0; i < 50; i += 1) {
       store.changeChat('design-streamed', (now) => ({ lines: [...now.lines, { kind: 'assistant', text: `word ${i}` }] }));
     }
     expect(writes()).toBe(1);
-    vi.advanceTimersByTime(2000);
+    // The first save is answered, then the changes made while it was on its way go out after the gap.
+    await vi.advanceTimersByTimeAsync(1);
+    expect(writes()).toBe(1);
+    await vi.advanceTimersByTimeAsync(2000);
     expect(writes()).toBe(2);
     store.changeChat('design-streamed', () => ({ since: null }));
+    await vi.advanceTimersByTimeAsync(1);
     expect(writes()).toBe(3);
-    spy.mockRestore();
   });
 
   it('shows the server copy when it is newer than this browser\'s, and keeps what was typed before the answer came', async () => {

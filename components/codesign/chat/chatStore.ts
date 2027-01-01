@@ -1,19 +1,26 @@
 /**
  * One conversation per design, kept outside the panel. The panel is taken down whenever another tab is opened or the panel is
  * closed, so a conversation kept inside it was lost, and a turn still running had nothing to report to. The conversation is kept
- * with the design on the server (the chat route), and a copy stays in this browser's local storage for a quick start. Both are
- * written when a message is sent and when a turn ends, and at most every two seconds in between while a reply streams.
+ * with the design on the server (the chat route), and a copy stays in this browser's local storage for a quick start.
+ *
+ * Saving: one save is on its way at a time per design. A change made meanwhile waits and sends the latest state when the answer
+ * comes. A save is written when a message is sent and when a turn ends, and at most every SAVE_GAP_MS while a reply streams.
+ *
+ * Agreeing: after each accepted save the page keeps the list it sent (the "agreed" list) and the revision. When the server holds a
+ * newer chat, the server's list is shown as it is and only what this page added since the agreed list is put after it (see
+ * `rebase`). Storage keeps the lines, the revision and the agreed list together, so an unsent tail survives a reload.
  */
 import type { Line } from './transcript';
 
 export interface ChatFile { name: string; data: string }
+type Message = { role: 'user' | 'assistant'; content: string };
 export interface ChatState {
   lines: Line[];
   draft: string;
   files: ChatFile[];
   /** When the running turn began, or null when none runs. */
   since: number | null;
-  history: Array<{ role: 'user' | 'assistant'; content: string }>;
+  history: Message[];
   /** The last offer of words taken from the editor, so an offer lands once however often the panel opens. */
   taken: number | null;
   /** The last saved revision this page knows of (the server's count). A chat saved without one counts as 0. */
@@ -22,22 +29,46 @@ export interface ChatState {
 
 /** The least time between two writes while a reply streams. */
 export const SAVE_GAP_MS = 2000;
-/** The most lines kept over a reload. */
+/** What the server keeps of the lines and of the model's history (the server trims to these). */
 const KEPT_LINES = 80;
-/** The most messages of the model's history kept over a reload. */
 const HISTORY_KEPT = 40;
+/** What this browser keeps in storage, from the end. The same number is dropped from the lines and from the agreed lines. */
+const STORED_LINES = 400;
+const STORED_HISTORY = 100;
 const EMPTY: ChatState = { lines: [], draft: '', files: [], since: null, history: [], taken: null, revision: 0 };
 const KEY = (id: string) => `codesign.chat.${id}`;
 
+interface Agreed { lines: Line[]; history: Message[] }
+interface Sync { agreed: Agreed; flight: boolean; dirty: boolean; refused: boolean; last: number; timer: ReturnType<typeof setTimeout> | null }
+
 const chats = new Map<string, ChatState>();
+const syncs = new Map<string, Sync>();
 const listeners = new Map<string, Set<() => void>>();
 const running = new Map<string, AbortController>();
+
+function syncOf(id: string): Sync {
+  let s = syncs.get(id);
+  if (!s) {
+    s = { agreed: { lines: [], history: [] }, flight: false, dirty: false, refused: false, last: 0, timer: null };
+    syncs.set(id, s);
+  }
+  return s;
+}
 
 function saved(id: string): ChatState {
   try {
     // A chat saved by an earlier build of this tab is read once, then moved to local storage on the next write.
-    const raw = JSON.parse(localStorage.getItem(KEY(id)) ?? sessionStorage.getItem(KEY(id)) ?? 'null') as Partial<ChatState> | null;
-    if (raw && Array.isArray(raw.lines) && Array.isArray(raw.history)) return { ...EMPTY, lines: raw.lines, history: raw.history, revision: typeof raw.revision === 'number' ? raw.revision : 0 };
+    const raw = JSON.parse(localStorage.getItem(KEY(id)) ?? sessionStorage.getItem(KEY(id)) ?? 'null') as {
+      lines?: unknown; history?: unknown; revision?: unknown; agreed?: { lines?: unknown; history?: unknown };
+    } | null;
+    if (raw && Array.isArray(raw.lines) && Array.isArray(raw.history)) {
+      // A chat saved before the agreed list existed: what it held is taken as agreed.
+      const agreed = raw.agreed && Array.isArray(raw.agreed.lines) && Array.isArray(raw.agreed.history)
+        ? { lines: raw.agreed.lines as Line[], history: raw.agreed.history as Message[] }
+        : { lines: raw.lines as Line[], history: raw.history as Message[] };
+      syncOf(id).agreed = agreed;
+      return { ...EMPTY, lines: raw.lines as Line[], history: raw.history as Message[], revision: typeof raw.revision === 'number' ? raw.revision : 0 };
+    }
   } catch {
     // Storage blocked or unreadable: the conversation starts empty.
   }
@@ -54,23 +85,32 @@ export function readChat(id: string): ChatState {
   return state;
 }
 
-/** Lines from both copies, each kept once per time it appears (so a message sent twice is kept twice). The server's come first. */
-export function mergeLines<T>(server: T[], mine: T[]): T[] {
-  const left = new Map<string, number>();
-  for (const x of server) left.set(JSON.stringify(x), (left.get(JSON.stringify(x)) ?? 0) + 1);
-  const extra = mine.filter((x) => {
-    const key = JSON.stringify(x);
-    const n = left.get(key) ?? 0;
-    if (n > 0) {
-      left.set(key, n - 1);
-      return false;
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * The list as this page sees it, after the server's newer list. `agreed` is the list at the last accepted save; `current` is what
+ * this page holds. The lines both share from the start are agreed; the rest of `current` is new here and goes after the server's
+ * list. Where this page changed an agreed line (a reply still being written, say), the server's copy of the old one is taken out,
+ * so the reply stays one line. Compared by position, never by a search for the same text.
+ */
+function rebase<T>(server: T[], agreed: T[], current: T[]): T[] {
+  let k = 0;
+  while (k < agreed.length && k < current.length && same(agreed[k], current[k])) k += 1;
+  const replaced = agreed.slice(k);
+  const tail = current.slice(k);
+  let base = server;
+  if (replaced.length) {
+    for (let i = server.length - replaced.length; i >= 0; i -= 1) {
+      if (replaced.every((line, j) => same(server[i + j], line))) {
+        base = [...server.slice(0, i), ...server.slice(i + replaced.length)];
+        break;
+      }
     }
-    return true;
-  });
-  return [...server, ...extra];
+  }
+  return [...base, ...tail];
 }
 
-/** The server's copy is read once per design. The newer revision wins; whatever was typed here before the answer arrived is kept after it. */
+/** The server's copy is read once per design. Its newer list is shown as it is, with this page's unsaved additions after it. */
 const fetched = new Set<string>();
 async function loadFromServer(id: string): Promise<void> {
   if (fetched.has(id) || typeof fetch === 'undefined') return;
@@ -80,71 +120,119 @@ async function loadFromServer(id: string): Promise<void> {
     if (!res.ok) return;
     const body = (await res.json()) as { chat?: { lines?: unknown; history?: unknown; revision?: unknown } };
     if (!Array.isArray(body.chat?.lines) || !Array.isArray(body.chat?.history)) return;
-    const server = { lines: body.chat.lines as Line[], history: body.chat.history as ChatState['history'], revision: typeof body.chat.revision === 'number' ? body.chat.revision : 0 };
+    const lines = body.chat.lines as Line[];
+    const history = body.chat.history as Message[];
+    const revision = typeof body.chat.revision === 'number' ? body.chat.revision : 0;
+    const s = syncOf(id);
     const now = chats.get(id) ?? EMPTY;
-    chats.set(id, { ...now, lines: mergeLines(server.lines, now.lines), history: mergeLines(server.history, now.history), revision: Math.max(server.revision, now.revision) });
+    chats.set(id, { ...now, lines: rebase(lines, s.agreed.lines, now.lines), history: rebase(history, s.agreed.history, now.history), revision });
+    s.agreed = { lines, history };
+    keepHere(id, chats.get(id)!, s.agreed);
     for (const tell of listeners.get(id) ?? []) tell();
   } catch {
     // No server answer: this browser's copy is the one shown.
   }
 }
 
-const lastWrite = new Map<string, number>();
-const pendingWrite = new Map<string, ReturnType<typeof setTimeout>>();
-
-/** Writes the conversation to this browser and to the design on the server. A refused write (409, a newer chat is saved) merges the
- * two and sends again, at most twice. Other errors are left: the next write tries again. */
-function write(id: string, attempt = 0): void {
-  const state = chats.get(id) ?? EMPTY;
-  lastWrite.set(id, Date.now());
-  const chat = { lines: state.lines.slice(-KEPT_LINES), history: state.history };
+/** Keeps the conversation in this browser: its lines, its revision and the agreed list, together. */
+function keepHere(id: string, state: ChatState, agreed: Agreed): void {
+  const lineDrop = Math.max(0, state.lines.length - STORED_LINES);
+  const historyDrop = Math.max(0, state.history.length - STORED_HISTORY);
   try {
-    localStorage.setItem(KEY(id), JSON.stringify({ ...chat, revision: state.revision }));
+    localStorage.setItem(KEY(id), JSON.stringify({
+      lines: state.lines.slice(lineDrop),
+      history: state.history.slice(historyDrop),
+      revision: state.revision,
+      agreed: { lines: agreed.lines.slice(lineDrop), history: agreed.history.slice(historyDrop) },
+    }));
   } catch {
     // Storage blocked or full: the server copy is still written.
   }
-  if (typeof fetch === 'undefined') return;
-  void fetch(`/api/codesign/${encodeURIComponent(id)}/chat`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat, basedOn: state.revision }) })
+}
+
+const isChat = (value: unknown): value is { lines: Line[]; history: Message[]; revision: number } => {
+  const c = value as { lines?: unknown; history?: unknown; revision?: unknown } | undefined;
+  return Boolean(c && Array.isArray(c.lines) && Array.isArray(c.history) && typeof c.revision === 'number');
+};
+
+/** Sends the conversation. One save is on its way at a time: a call made meanwhile only marks the design as changed. */
+function write(id: string): void {
+  const s = syncOf(id);
+  if (s.flight) {
+    s.dirty = true;
+    return;
+  }
+  const state = chats.get(id) ?? EMPTY;
+  const sent: Agreed = { lines: state.lines, history: state.history };
+  const basedOn = state.revision;
+  s.flight = true;
+  s.dirty = false;
+  s.refused = false;
+  s.last = Date.now();
+  keepHere(id, state, s.agreed);
+  const chat = { lines: state.lines.slice(-KEPT_LINES), history: state.history.slice(-HISTORY_KEPT) };
+  void fetch(`/api/codesign/${encodeURIComponent(id)}/chat`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat, basedOn }) })
     .then(async (res) => {
-      const body = (await res.json().catch(() => ({}))) as { revision?: unknown; chat?: { lines?: unknown; history?: unknown; revision?: unknown } };
+      const body = (await res.json().catch(() => ({}))) as { revision?: unknown; chat?: unknown };
       if (res.ok) {
-        const revision = typeof body.revision === 'number' ? body.revision : state.revision;
-        chats.set(id, { ...(chats.get(id) ?? EMPTY), revision });
+        const revision = typeof body.revision === 'number' ? body.revision : basedOn;
+        s.agreed = sent;
+        const now = chats.get(id) ?? EMPTY;
+        const next = { ...now, revision };
+        chats.set(id, next);
+        keepHere(id, next, s.agreed);
         return;
       }
-      if (res.status !== 409 || attempt >= 2 || !Array.isArray(body.chat?.lines) || !Array.isArray(body.chat?.history)) return;
-      const newer = body.chat;
-      const now = chats.get(id) ?? EMPTY;
-      chats.set(id, {
-        ...now,
-        lines: mergeLines(newer.lines as Line[], now.lines),
-        history: mergeLines(newer.history as ChatState['history'], now.history),
-        revision: typeof newer.revision === 'number' ? newer.revision : now.revision,
-      });
-      for (const tell of listeners.get(id) ?? []) tell();
-      write(id, attempt + 1);
+      if (res.status === 409 && isChat(body.chat)) {
+        // A newer chat is saved. This page's own earlier list is the agreed one, so its new lines are found; then it sends again.
+        const newer = body.chat;
+        const now = chats.get(id) ?? EMPTY;
+        const next = { ...now, lines: rebase(newer.lines, s.agreed.lines, now.lines), history: rebase(newer.history, s.agreed.history, now.history), revision: newer.revision };
+        s.agreed = { lines: newer.lines, history: newer.history };
+        chats.set(id, next);
+        keepHere(id, next, s.agreed);
+        s.dirty = true;
+        s.refused = true;
+        for (const tell of listeners.get(id) ?? []) tell();
+      }
     })
-    .catch(() => undefined);
+    .catch(() => undefined)
+    .finally(() => {
+      s.flight = false;
+      // A refused save is merged and sent again at once; a change made meanwhile waits for the gap, as a stream does.
+      if (s.dirty && s.refused) write(id);
+      else if (s.dirty) schedule(id);
+    });
+}
+
+/** Writes now, or when the gap since the last write has passed. */
+function schedule(id: string): void {
+  const s = syncOf(id);
+  if (s.timer) return;
+  const wait = Math.max(0, s.last + SAVE_GAP_MS - Date.now());
+  if (wait === 0) {
+    write(id);
+    return;
+  }
+  s.timer = setTimeout(() => {
+    s.timer = null;
+    write(id);
+  }, wait);
 }
 
 /** Sends the words now when a message is sent or a turn ends; while a reply streams, at most every SAVE_GAP_MS. */
 function persist(id: string, now: ChatState, next: ChatState): void {
   const turnStarted = now.since === null && next.since !== null;
   const turnEnded = now.since !== null && next.since === null;
+  const s = syncOf(id);
   if (turnStarted || turnEnded) {
-    clearTimeout(pendingWrite.get(id));
-    pendingWrite.delete(id);
+    if (s.timer) clearTimeout(s.timer);
+    s.timer = null;
     write(id);
     return;
   }
   if (next.lines === now.lines && next.history === now.history) return;
-  if (pendingWrite.has(id)) return;
-  const wait = Math.max(0, (lastWrite.get(id) ?? 0) + SAVE_GAP_MS - Date.now());
-  if (wait === 0) write(id);
-  else pendingWrite.set(id, setTimeout(() => {
-    pendingWrite.delete(id);
-    write(id);
-  }, wait));
+  schedule(id);
 }
 
 /** What the server draws, before there is a tab to read. */
