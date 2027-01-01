@@ -179,8 +179,6 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, optio
   } catch {
     return send(res, 400, { error: { code: 'bad_request', message: 'That address is not valid.' } });
   }
-  // A browser's check before a shared link's request. It carries no data and no address header, so only the share code answers it.
-  if (method === 'OPTIONS' && (url.pathname === '/d' || url.pathname.startsWith('/d/'))) return serveShare(req, res, url.pathname, method);
   // The Worker says which address was asked for. Anything but the one we set up is somebody else's page in front of it.
   if (!site || req.headers['x-forwarded-host'] !== site.host) return send(res, 421, { error: { code: 'wrong_address', message: 'This address does not lead to Codoptic.' } });
   const { pathname } = url;

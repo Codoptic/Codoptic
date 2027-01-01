@@ -24,8 +24,6 @@ nav button{font:inherit;min-width:44px;min-height:44px;border:1px solid var(--li
 nav button:disabled{opacity:.4;cursor:default}
 nav button:focus-visible,textarea:focus-visible,input:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #pos{min-width:8em;text-align:center;color:var(--muted)}
-#states{list-style:none;padding:0;margin:0 0 12px;color:var(--muted);font-size:.9rem}
-#states li{display:inline-block;margin:0 12px 4px 0}
 #msg{min-height:1.4em;color:var(--muted);margin:6px 0 0}
 #msg.bad{color:#b3261e}
 h2{font-size:1.05rem;margin:24px 0 8px}
@@ -124,7 +122,6 @@ export const PAGE_SCRIPT = [
   "fetch(base+'/data',{credentials:'omit',cache:'no-store',headers:headers()})",
   "  .then(function(r){if(!r.ok)throw new Error('gone');return r.json();})",
   "  .then(function(j){shared=j;boards=j.boards||[];document.title=(j.title||'Shared design')+' · Codoptic';$('#title').textContent=j.title||'Shared design';",
-  "    var st=$('#states');st.textContent='';(j.states||[]).forEach(function(s){var li=document.createElement('li');li.textContent=s.name+': '+s.value;st.appendChild(li);});",
   "    if(!boards.length){$('#stage').textContent='';say('There is nothing to show here.');return;}",
   "    show(0);return loadComments();})",
   "  .catch(function(){$('#title').textContent='This link is not here';say('This link may have ended. Ask the person who sent it for a new one.',true);});",
@@ -155,7 +152,6 @@ export function pageHtml(): string {
     '<span id="pos" aria-live="polite"></span>',
     '<button id="next" type="button" aria-label="Next board" title="Next board (→)">›</button>',
     '</nav>',
-    '<ul id="states" aria-label="States"></ul>',
     '<p id="msg" role="status"></p>',
     '<section id="comments" aria-labelledby="comments-h">',
     '<h2 id="comments-h">Comments</h2>',

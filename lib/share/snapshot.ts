@@ -51,8 +51,8 @@ export interface ShareSnapshot {
   /** Tokens and fonts the chosen boards use, and the pictures as custom properties. One stylesheet. */
   css: string;
   boards: ShareBoard[];
-  /** The design's named states, as names and starting values. Playing states is not in this version. */
-  states: Array<{ name: string; value: string }>;
+  /** The design's states the chosen boards use only, renumbered (s1, s2 ...), with the starting value. Never shown as text. */
+  states: Array<{ id: string; start: string }>;
 }
 
 interface Context {
@@ -68,6 +68,12 @@ interface Context {
   readAsset: AssetReader;
   /** Token names the chosen boards use. */
   tokenNames: Set<string>;
+  /** The frame the board being cleaned is drawn in, for words pushed off it. */
+  box: { w: number; h: number };
+  /** File-name words of the design's pictures, so a picture's alt text that is its own file name is dropped. */
+  fileWords: Set<string>;
+  /** Design state names the chosen boards use, with the number each is sent under (s1, s2 ...). */
+  states: Map<string, string>;
 }
 
 function cleanAsset(ctx: Context, original: string): string | null {
@@ -100,9 +106,50 @@ function cleanStyle(ctx: Context, style: Record<string, string>): Record<string,
   return out;
 }
 
+/** Pixels from a CSS length such as 12px; anything else is unknown (null). */
+function px(value: string | undefined): number | null {
+  if (value === undefined) return null;
+  const m = /^(-?\d+(?:\.\d+)?)px$/.exec(value.trim());
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * True when nothing of the element can be seen: hidden by CSS, made transparent or empty, or placed wholly off the frame.
+ * Only the cases a style can state plainly are judged; anything else is kept.
+ */
+export function cssHidden(style: Record<string, string>, box: { w: number; h: number }): boolean {
+  const v = (name: string) => style[name]?.trim().toLowerCase();
+  if (v('display') === 'none') return true;
+  if (v('visibility') === 'hidden' || v('visibility') === 'collapse') return true;
+  const opacity = v('opacity');
+  if (opacity !== undefined && /^0+(\.0+)?$/.test(opacity)) return true;
+  if (v('color') === 'transparent') return true;
+  const size = v('font-size');
+  if (size !== undefined && /^0(px)?$/.test(size)) return true;
+  if (v('position') === 'absolute' || v('position') === 'fixed') {
+    const left = px(style.left);
+    const top = px(style.top);
+    const width = px(style.width) ?? 0;
+    const height = px(style.height) ?? 0;
+    if (left !== null && (left >= box.w || left + width <= 0)) return true;
+    if (top !== null && (top >= box.h || top + height <= 0)) return true;
+  }
+  return false;
+}
+
+/** A word that is the name of a file (with an extension, or the name an insert gave it) is not a word a visitor should see. */
+export function looksLikeFileName(value: string, fileWords: Set<string>): boolean {
+  const t = value.trim();
+  if (!t) return false;
+  if (fileWords.has(t)) return true;
+  return /\.[A-Za-z0-9]{2,5}$/.test(t) && !/\s/.test(t);
+}
+
 function cleanElement(ctx: Context, el: DesignElement): DesignElement | null {
   // A hidden element was the person's choice not to show it. It stays out of the copy.
   if (el.hidden) return null;
+  // What no visitor can see stays out too: hidden by its style, transparent, or off the frame.
+  if (cssHidden(el.style, ctx.box)) return null;
   const id = `e${++ctx.nextElement}`;
   ctx.elements.set(el.id, id);
   const attrs: Record<string, string> = {};
@@ -115,6 +162,8 @@ function cleanElement(ctx: Context, el: DesignElement): DesignElement | null {
       const assetId = m ? cleanAsset(ctx, m[1]!) : null;
       if (assetId) attrs.src = `asset:${assetId}`;
     } else if (KEPT_ATTRS.has(name) && ATTR_SET.has(name) && !attrProblem(name, value)) {
+      // Words a picture was given from its file name are not shown either: alt, title and aria-label are read out.
+      if ((name === 'alt' || name === 'title' || name === 'aria-label' || name === 'value') && looksLikeFileName(value, ctx.fileWords)) continue;
       attrs[name] = value;
     }
   }
@@ -165,6 +214,23 @@ function fontCss(ctx: Context): string {
   return rules.join('');
 }
 
+/** The base of a picture's name, as the picture insert gives it to alt text: no folder, no extension, separators as spaces. */
+function fileWord(name: string): string {
+  const base = name.replace(/^.*[\\/]/, '').replace(/\.[A-Za-z0-9]{1,5}$/, '');
+  return base.replace(/[-_.]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+}
+
+/** Notes the design states a board uses, through its `when` and its set presses. Only those states leave the Mac. */
+function collectStates(el: DesignElement, design: Design, ctx: Context): void {
+  const use = (name: string | undefined) => {
+    if (!name || !(name in design.states) || ctx.states.has(name)) return;
+    ctx.states.set(name, `s${ctx.states.size + 1}`);
+  };
+  use(el.when?.state);
+  for (const action of el.interactions ?? []) if (action.do === 'set') use(action.state);
+  for (const child of el.children) if ('tag' in child) collectStates(child, design, ctx);
+}
+
 /**
  * Builds the shared copy of the chosen boards, in the order chosen. Ids the design does not hold are ignored. Throws
  * ShareTooLarge past 100 MB. The caller reads pictures and fonts; this function decides which ones may travel.
@@ -183,10 +249,15 @@ export function buildSnapshot(design: Design, chosen: string[], readAsset: Asset
     assets: new Map(),
     readAsset,
     tokenNames: new Set(),
+    box: { w: 0, h: 0 },
+    fileWords: new Set(Object.values(design.assets).map((a) => fileWord(a.name))),
+    states: new Map(),
   };
 
   const kept: Array<{ board: Board; root: DesignElement }> = [];
   for (const board of boards) {
+    ctx.box = { w: board.w, h: board.h };
+    collectStates(board.root, design, ctx);
     const root = cleanElement(ctx, board.root);
     if (root) kept.push({ board, root });
   }
@@ -208,9 +279,7 @@ export function buildSnapshot(design: Design, chosen: string[], readAsset: Asset
     createdAt: now,
     css: `${tokenCss(design, ctx)}${fontCss(ctx)}`,
     boards: shared,
-    states: Object.entries(design.states)
-      .slice(0, 200)
-      .map(([name, value]) => ({ name: name.slice(0, 60), value: String(value).slice(0, 200) })),
+    states: [...ctx.states].slice(0, 200).map(([original, id]) => ({ id, start: String(design.states[original] ?? '').slice(0, 200) })),
   };
   if (JSON.stringify(snapshot).length > SNAPSHOT_MAX_BYTES) throw new ShareTooLarge();
   return snapshot;

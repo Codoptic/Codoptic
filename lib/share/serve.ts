@@ -1,19 +1,31 @@
 /**
  * Answers the requests for a shared link. The gateway calls this for every address under /d/ before any session code, and it
- * never passes a request on to Codoptic. It reads only the link's own folder: the file names come from the snapshot, never from
+ * never passes a request on to Codoptic. It reads only the link's own folder: the file names come from the record, never from
  * the address. Every refusal is the same answer, so a guessed id, a wrong key, an ended or expired link look alike.
+ *
+ * Limits, so a visitor cannot stop the Mac: at most 6 open requests for one address, 60 in all; the copy is streamed from disk
+ * with backpressure and a reader that takes nothing for 30 s is cut; a link may send 256 MB of copy a minute; a comment body has
+ * 10 s to arrive.
  */
 import { randomBytes } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import type http from 'node:http';
 import { pageCsp, pageHtml } from './page';
 import { checkComment, COMMENTS_PER_MINUTE_ADDRESS, COMMENTS_PER_MINUTE_LINK, type Comment } from './comments';
-import { appendComment, LINK_ID, openLink, readComments, readSnapshotFile, recordView } from './store';
+import { appendComment, hasCommentRef, LINK_ID, openLink, readComments, recordView } from './store';
 import { SHARE_CONNECTIONS_MAX, SHARE_REQUESTS_PER_MINUTE, Slots, Window } from './limits';
-import type { ShareSnapshot } from './snapshot';
+
+export const OPEN_PER_ADDRESS = 6;
+export const IDLE_CUT_MS = 30_000;
+export const BODY_WITHIN_MS = 10_000;
+/** Copy a link may send in one minute, over all its readers. */
+export const BYTES_PER_MINUTE = 256 * 1024 * 1024;
 
 const slots = new Slots(SHARE_CONNECTIONS_MAX);
 const perAddress = new Window();
 const perLink = new Window();
+const openByAddress = new Map<string, number>();
+const sentByLink = new Map<string, Array<{ at: number; bytes: number }>>();
 const COMMENT_BODY = 16 * 1024;
 const KEY_HEADER = 'x-share-key';
 
@@ -41,13 +53,25 @@ function notHere(req: http.IncomingMessage, res: http.ServerResponse): void {
   json(res, 404, NOT_HERE, corsFor(req));
 }
 
-async function readLimited(req: http.IncomingMessage, limit: number): Promise<string | null> {
+/** Reads a small body; a body over the limit is refused (null), and one that takes longer than 10 s is 'late'. */
+async function readLimited(req: http.IncomingMessage, limit: number): Promise<string | null | 'late'> {
   const parts: Buffer[] = [];
   let size = 0;
-  for await (const part of req as AsyncIterable<Buffer>) {
-    size += part.length;
-    if (size > limit) return null;
-    parts.push(part);
+  let late = false;
+  const timer = setTimeout(() => {
+    late = true;
+    req.destroy();
+  }, BODY_WITHIN_MS);
+  try {
+    for await (const part of req as AsyncIterable<Buffer>) {
+      size += part.length;
+      if (size > limit) return null;
+      parts.push(part);
+    }
+  } catch {
+    return late ? 'late' : null;
+  } finally {
+    clearTimeout(timer);
   }
   return Buffer.concat(parts).toString('utf8');
 }
@@ -61,45 +85,83 @@ function addressOf(req: http.IncomingMessage): string {
   return String(req.headers['cf-connecting-ip'] ?? 'unknown');
 }
 
-/** Handles one request under /d/. Returns nothing; every path answers the response itself. */
+/** Copy bytes a link has sent in the last minute. A request that would go over the budget is refused. */
+function takeBytes(id: string, bytes: number, now: number): boolean {
+  const recent = (sentByLink.get(id) ?? []).filter((entry) => now - entry.at < 60_000);
+  const total = recent.reduce((sum, entry) => sum + entry.bytes, 0);
+  if (total + bytes > BYTES_PER_MINUTE) {
+    sentByLink.set(id, recent);
+    return false;
+  }
+  recent.push({ at: now, bytes });
+  sentByLink.set(id, recent);
+  return true;
+}
+
+/** Handles one request under /d/. Every path answers the response itself. */
 export async function serveShare(req: http.IncomingMessage, res: http.ServerResponse, pathname: string, method: string, now = Date.now()): Promise<void> {
   if (!slots.enter()) return json(res, 503, { error: { code: 'busy', message: 'Shared links are busy. Try again in a moment.' } }, { 'retry-after': '10', ...corsFor(req) });
   res.once('close', () => slots.leave());
   const address = addressOf(req);
+  const open = openByAddress.get(address) ?? 0;
+  if (open >= OPEN_PER_ADDRESS) return json(res, 429, { error: { code: 'slow_down', message: 'Too many requests at once. Wait a moment.' } }, { 'retry-after': '10', ...corsFor(req) });
+  openByAddress.set(address, open + 1);
+  res.once('close', () => {
+    const left = (openByAddress.get(address) ?? 1) - 1;
+    if (left > 0) openByAddress.set(address, left);
+    else openByAddress.delete(address);
+  });
   if (!perAddress.take(`share:${address}`, SHARE_REQUESTS_PER_MINUTE, now)) {
     return json(res, 429, { error: { code: 'slow_down', message: 'Too many requests. Wait a minute.' } }, { 'retry-after': '60', ...corsFor(req) });
   }
-
-  // Preflight from the visitor page: answered for any address, with no link looked up.
-  if (method === 'OPTIONS') {
-    res.writeHead(204, { ...FIXED_HEADERS, ...corsFor(req), 'access-control-allow-methods': 'GET, POST', 'access-control-allow-headers': `content-type, ${KEY_HEADER}`, 'access-control-max-age': '600' });
-    return void res.end();
-  }
-
   if (perAddress.size() > 10_000) perAddress.prune(now);
   if (perLink.size() > 10_000) perLink.prune(now);
 
+  // The page is the same for every id, so a guessed id sees exactly what a real one does. It asks for its copy with the key.
   const parts = pathname.split('/');
   const id = parts[2] ?? '';
   const rest = parts.slice(3).join('/');
-  // The page is the same for every id, so a guessed id sees exactly what a real one does. It asks for its copy with the key.
   if (parts[1] === 'd' && parts.length === 3 && (method === 'GET' || method === 'HEAD')) {
     res.writeHead(200, { ...FIXED_HEADERS, 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': pageCsp() });
     return void res.end(method === 'HEAD' ? undefined : pageHtml());
   }
+  // Preflight from the visitor page: answered after the checks above, with no link looked up.
+  if (method === 'OPTIONS') {
+    res.writeHead(204, { ...FIXED_HEADERS, ...corsFor(req), 'access-control-allow-methods': 'GET, POST', 'access-control-allow-headers': `content-type, ${KEY_HEADER}`, 'access-control-max-age': '600' });
+    return void res.end();
+  }
   // /d/<id>/data and /d/<id>/comments are the only other shapes. Anything else is the same not-here answer.
-  if (parts[1] !== 'd' || parts.length < 4 || parts.length > 4 || !LINK_ID.test(id)) return notHere(req, res);
+  if (parts[1] !== 'd' || parts.length !== 4 || !LINK_ID.test(id)) return notHere(req, res);
 
-  const key = keyOf(req);
-  const link = openLink(id, key, now);
+  const link = openLink(id, keyOf(req), now);
   if (!link) return notHere(req, res);
   const cors = corsFor(req);
 
   if (rest === 'data' && method === 'GET') {
+    if (!takeBytes(id, link.bytes, now)) return json(res, 429, { error: { code: 'slow_down', message: 'This link has sent a lot in the last minute. Try again shortly.' } }, { 'retry-after': '60', ...cors });
     recordView(id, now);
-    const text = readSnapshotFile(link.snapshotFile);
-    res.writeHead(200, { ...FIXED_HEADERS, ...cors, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-    return void res.end(text);
+    res.writeHead(200, { ...FIXED_HEADERS, ...cors, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'content-length': String(link.bytes) });
+    // Nothing is read whole: the file goes out as the reader takes it (pipe applies backpressure). A reader that takes nothing
+    // for 30 s is cut.
+    const file = createReadStream(link.snapshotFile, { highWaterMark: 64 * 1024 });
+    let idle: NodeJS.Timeout;
+    const cut = (): void => {
+      file.destroy();
+      res.destroy();
+    };
+    const arm = (): void => {
+      clearTimeout(idle);
+      idle = setTimeout(cut, IDLE_CUT_MS);
+    };
+    arm();
+    file.on('data', arm);
+    res.on('drain', arm);
+    res.once('close', () => {
+      clearTimeout(idle);
+      file.destroy();
+    });
+    file.on('error', () => res.destroy());
+    return void file.pipe(res);
   }
 
   if (rest === 'comments' && method === 'GET') {
@@ -113,6 +175,7 @@ export async function serveShare(req: http.IncomingMessage, res: http.ServerResp
       return json(res, 429, { error: { code: 'slow_down', message: 'Too many comments. Wait a minute, then try again.' } }, { 'retry-after': '60', ...cors });
     }
     const body = await readLimited(req, COMMENT_BODY);
+    if (body === 'late') return json(res, 408, { error: { code: 'too_slow', message: 'That took too long to send. Try again.' } }, cors);
     if (body === null) return json(res, 413, { error: { code: 'too_large', message: 'That comment is too large.' } }, cors);
     let input: unknown;
     try {
@@ -120,12 +183,10 @@ export async function serveShare(req: http.IncomingMessage, res: http.ServerResp
     } catch {
       return json(res, 400, { error: { code: 'bad_request', message: 'That comment could not be read.' } }, cors);
     }
-    const boards = (JSON.parse(readSnapshotFile(link.snapshotFile)) as ShareSnapshot).boards.map((board) => board.id);
-    const checked = checkComment(input, boards);
+    const checked = checkComment(input, link.boardIds);
     if (!checked.ok) return json(res, 400, { error: { code: 'bad_comment', message: checked.message } }, cors);
     // A retry of the same comment (same reference) is answered as stored, and stored once.
-    if (checked.ref && readComments(id).some((c) => c.ref === checked.ref)) return json(res, 200, { ok: true, duplicate: true }, cors);
-    // The oldest comment makes way once the cap is reached (appendComment keeps the last COMMENT_MAX_COMMENTS).
+    if (checked.ref && hasCommentRef(id, checked.ref)) return json(res, 200, { ok: true, duplicate: true }, cors);
     const comment: Comment = { id: randomBytes(8).toString('hex'), board: checked.board, text: checked.text, name: checked.name, at: now, ref: checked.ref };
     appendComment(id, comment);
     return json(res, 200, { ok: true }, cors);

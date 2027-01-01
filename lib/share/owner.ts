@@ -7,29 +7,40 @@ import path from 'node:path';
 import { readDesign, designsRoot } from '@/lib/codesign/store';
 import type { Design } from '@/lib/codesign/types';
 import { buildSnapshot, SNAPSHOT_MAX_BYTES, type AssetBytes, type ShareSnapshot } from './snapshot';
+import { cleanPicture, toAssetBytes } from './clean';
 import { createLink, endLink, listLinks, updateLink, type ExpiryChoice, type LinkView } from './store';
 
 const SAFE_FILE = /^[A-Za-z0-9._-]{1,200}$/;
 
-/** A picture or font of the design, read from the design's own assets folder. Anything odd reads as missing. */
-export function readDesignAsset(designId: string, design: Design): (assetId: string) => AssetBytes | null {
-  return (assetId) => {
-    const asset = design.assets[assetId];
-    if (!asset || !SAFE_FILE.test(asset.file) || path.basename(asset.file) !== asset.file) return null;
+/**
+ * The pictures and fonts the chosen boards use, read from the design's own assets folder and cleaned of everything but their
+ * pixels. A picture that cannot be read or cleaned is left out (the boards then show it as empty, and the panel says so).
+ */
+export async function cleanedAssets(designId: string, design: Design, boards: Design['boards']): Promise<Map<string, AssetBytes>> {
+  const found = new Set<string>();
+  const text = JSON.stringify(boards);
+  for (const m of text.matchAll(/asset:([A-Za-z0-9_-]{1,64})/g)) found.add(m[1]!);
+  for (const m of text.matchAll(/asset\(([A-Za-z0-9_-]{1,64})\)/gi)) found.add(m[1]!);
+  const out = new Map<string, AssetBytes>();
+  for (const id of found) {
+    const asset = design.assets[id];
+    if (!asset || !SAFE_FILE.test(asset.file) || path.basename(asset.file) !== asset.file) continue;
     const file = path.join(designsRoot(), designId, 'assets', asset.file);
     try {
-      if (statSync(file).size > SNAPSHOT_MAX_BYTES) return null;
-      return {
-        mime: asset.mime,
-        base64: readFileSync(file).toString('base64'),
-        family: asset.family,
-        weight: asset.weight,
-        style: asset.style,
-      };
+      if (statSync(file).size > SNAPSHOT_MAX_BYTES) continue;
+      const raw = readFileSync(file);
+      const from = { family: asset.family, weight: asset.weight, style: asset.style };
+      if (asset.mime === 'font/woff2') {
+        out.set(id, { mime: asset.mime, base64: raw.toString('base64'), ...from });
+        continue;
+      }
+      const cleaned = await cleanPicture(raw, asset.mime);
+      if (cleaned) out.set(id, toAssetBytes(cleaned, from));
     } catch {
-      return null;
+      // Left out: the copy shows nothing for this picture.
     }
-  };
+  }
+  return out;
 }
 
 export type ShareResult = { ok: true; snapshot: ShareSnapshot; chosen: string[] } | { ok: false; status: number; message: string };
@@ -40,8 +51,9 @@ export async function snapshotOf(designId: string, chosen: string[]): Promise<Sh
   if (!design) return { ok: false, status: 404, message: 'There is no such design.' };
   const known = [...new Set(chosen)].filter((id) => design.boards.some((board) => board.id === id));
   if (known.length === 0) return { ok: false, status: 400, message: 'Choose at least one board to share.' };
+  const assets = await cleanedAssets(designId, design, design.boards.filter((board) => known.includes(board.id)));
   try {
-    return { ok: true, snapshot: buildSnapshot(design, known, readDesignAsset(designId, design)), chosen: known };
+    return { ok: true, snapshot: buildSnapshot(design, known, (id) => assets.get(id) ?? null), chosen: known };
   } catch (error) {
     if (error instanceof Error && error.name === 'ShareTooLarge') return { ok: false, status: 413, message: error.message };
     throw error;

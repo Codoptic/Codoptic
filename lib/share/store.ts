@@ -7,7 +7,7 @@
  * learns nothing from which one it was.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { designsRoot, DESIGN_ID } from '@/lib/codesign/store';
 import { stateDir } from '@/lib/speech/paths';
@@ -33,6 +33,8 @@ export interface LinkRecord {
   boards: number;
   /** The design's board ids the link was made from, so an update rebuilds the same boards. Never sent to a visitor. */
   chosen: string[];
+  /** The shared ids of the boards in the copy (b1, b2 ...), so a comment is checked without reading the copy. */
+  boardIds: string[];
   keyHash: string;
   endedAt: number | null;
   lastViewAt: number | null;
@@ -99,6 +101,7 @@ export function createLink(input: { designId: string; snapshot: ShareSnapshot; e
     snapshotAt: now,
     boards: input.snapshot.boards.length,
     chosen: [...(input.chosen ?? [])],
+    boardIds: input.snapshot.boards.map((board) => board.id),
     keyHash: sha(key).toString('hex'),
     endedAt: null,
     lastViewAt: null,
@@ -121,7 +124,7 @@ export function updateLink(id: string, snapshot: ShareSnapshot, now = Date.now()
   const record = records[id];
   if (!record || record.endedAt !== null || !LINK_ID.test(id)) return null;
   writeSnapshot(id, snapshot);
-  records[id] = { ...record, revision: snapshot.revision, snapshotAt: now, title: snapshot.title, boards: snapshot.boards.length };
+  records[id] = { ...record, revision: snapshot.revision, snapshotAt: now, title: snapshot.title, boards: snapshot.boards.length, boardIds: snapshot.boards.map((board) => board.id) };
   writeRecords(records);
   return publicView(records[id]);
 }
@@ -132,6 +135,7 @@ export function endLink(id: string, now = Date.now()): boolean {
   const record = records[id];
   if (!record || !LINK_ID.test(id)) return false;
   rmSync(folderOf(id), { recursive: true, force: true });
+  commentCache.delete(id);
   records[id] = { ...record, endedAt: record.endedAt ?? now };
   writeRecords(records);
   return true;
@@ -173,7 +177,7 @@ export function listLinks(designId: string): LinkView[] {
  * The link's shared copy, if the id and key are right and the link is open. Every other case returns null: a wrong id, a wrong
  * key, an ended or expired link, or a design that is gone. The key is compared by hash, in constant time.
  */
-export function openLink(id: string, key: string, now = Date.now()): { snapshotFile: string; record: LinkRecord } | null {
+export function openLink(id: string, key: string, now = Date.now()): { snapshotFile: string; record: LinkRecord; bytes: number; boardIds: string[] } | null {
   const known = LINK_ID.test(id) && KEY.test(key);
   const records = readRecords();
   const record = known ? records[id] : undefined;
@@ -183,7 +187,8 @@ export function openLink(id: string, key: string, now = Date.now()): { snapshotF
   const keyOk = timingSafeEqual(given, expected) && Boolean(record);
   if (!keyOk || !record || !isOpen(record, now) || !designExists(record.designId)) return null;
   const snapshotFile = path.join(folderOf(id), 'snapshot.json');
-  return existsSync(snapshotFile) ? { snapshotFile, record } : null;
+  if (!existsSync(snapshotFile)) return null;
+  return { snapshotFile, record, bytes: statSync(snapshotFile).size, boardIds: record.boardIds ?? [] };
 }
 
 /** Counts one view, for the panel's "last view". */
@@ -199,25 +204,62 @@ export function readSnapshotFile(file: string): string {
   return readFileSync(file, 'utf8');
 }
 
-/** Visitors' comments for a link. Kept in the link's own folder, never in the design. */
-export function readComments(id: string): Comment[] {
-  if (!LINK_ID.test(id)) return [];
-  const file = path.join(folderOf(id), 'comments.json');
-  if (!existsSync(file)) return [];
-  try {
-    const value: unknown = JSON.parse(readFileSync(file, 'utf8'));
-    return Array.isArray(value) ? (value as Comment[]) : [];
-  } catch {
-    return [];
+/**
+ * Visitors' comments, one JSON line each in the link's own comments.jsonl (0600). A comment is appended, never rewritten; the
+ * references already stored are kept in memory after the first read, so a request does not read the whole file again.
+ */
+const commentCache = new Map<string, { refs: Set<string>; count: number }>();
+const commentsFile = (id: string) => path.join(folderOf(id), 'comments.jsonl');
+
+function cacheOf(id: string): { refs: Set<string>; count: number } {
+  const known = commentCache.get(id);
+  if (known) return known;
+  const fresh = { refs: new Set<string>(), count: 0 };
+  for (const comment of readComments(id)) {
+    fresh.count += 1;
+    if (comment.ref) fresh.refs.add(comment.ref);
   }
+  commentCache.set(id, fresh);
+  return fresh;
 }
 
-/** Adds one comment, with the cap applied: the oldest comment goes when the cap is reached. */
+export function readComments(id: string): Comment[] {
+  if (!LINK_ID.test(id)) return [];
+  const file = commentsFile(id);
+  if (!existsSync(file)) return [];
+  const out: Comment[] = [];
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    if (!line) continue;
+    try {
+      out.push(JSON.parse(line) as Comment);
+    } catch {
+      // A torn line is skipped, never shown.
+    }
+  }
+  return out;
+}
+
+/** Whether a comment with this reference is already stored. */
+export function hasCommentRef(id: string, ref: string): boolean {
+  return cacheOf(id).refs.has(ref);
+}
+
+/** Adds one comment. At the cap, the oldest goes (the file is rewritten only then). */
 export function appendComment(id: string, comment: Comment): void {
   if (!LINK_ID.test(id)) throw new Error('That link id is not valid.');
-  const all = [...readComments(id), comment].slice(-COMMENT_MAX_COMMENTS);
+  const known = cacheOf(id);
   mkdirSync(folderOf(id), { recursive: true, mode: 0o700 });
-  writePrivate(path.join(folderOf(id), 'comments.json'), JSON.stringify(all));
+  if (known.count >= COMMENT_MAX_COMMENTS) {
+    const kept = readComments(id).slice(-(COMMENT_MAX_COMMENTS - 1));
+    kept.push(comment);
+    writePrivate(commentsFile(id), kept.map((c) => JSON.stringify(c)).join('\n') + '\n');
+    known.count = kept.length;
+    known.refs = new Set(kept.map((c) => c.ref).filter((r): r is string => Boolean(r)));
+    return;
+  }
+  appendFileSync(commentsFile(id), JSON.stringify(comment) + '\n', { mode: 0o600 });
+  known.count += 1;
+  if (comment.ref) known.refs.add(comment.ref);
 }
 
 /** Test helper and the gateway's guard: the folder a link's files live in. */
