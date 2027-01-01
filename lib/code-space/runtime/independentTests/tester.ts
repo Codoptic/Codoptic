@@ -168,6 +168,32 @@ const ASKED_SYSTEM = `Software was changed for a request. Afterwards a reviewer 
 Decide whether the request asks for this behaviour itself to change: it reports it as a fault, or describes how it should be from now on. That the request is about the same project, file or subject is not enough, and neither is a name or a type that suggests something else.
 Call asked_to_change once.`;
 
+const RESTS_TOOL: ToolSpec = {
+  name: 'complaint_rests_on',
+  description: 'What the complaint rests on.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      words: { type: 'string', description: "The person's own words that the result breaks, copied exactly. Empty when none do." },
+      left_open: { type: 'boolean', description: 'True when the person left the detail open, so the result is as right as what the reviewer wants.' },
+    },
+    required: ['words', 'left_open'],
+  },
+};
+const RESTS_SYSTEM = `A person asked for software. It was built, and a reviewer now complains about one result. Decide whether the complaint rests on what the person wrote, or on a detail the reviewer chose where the person left it open (a name, a type, a wording, a message, an order, a case not mentioned). Two careful developers given only the request could differ on such a detail, and both would be right. What a word in the request plainly means is not left open: a count that is wrong, or a thing that does not do what its name says, breaks the request. Call complaint_rests_on once.`;
+
+/**
+ * Whether a complaint is about a detail the person left open. A finished to-do list was sent back twice because its ids were text and
+ * because it printed a line on success, neither of which the request mentions (2 January 2027). Three answers have to agree, and the
+ * point then stays open rather than being dropped. On 24 examples, twelve of them never used while this was written, it let go of 8 of 12 invented
+ * complaints and none of 12 true ones.
+ */
+async function leftOpen(input: Ask, about: { request: string; point: Point; probe: string; shown: string; why: string }): Promise<boolean> {
+  const content = `The request:\n${about.request}\n\nThe words of the request the reviewer goes by:\n${about.point.asked}\n\nWhat was called:\n${about.probe}\n\nWhat it gives:\n${about.shown.slice(0, 4_000)}\n\nWhat the reviewer says is wrong:\n${about.why}`;
+  const answers = await Promise.all([0, 1, 2].map(() => ask(input, RESTS_SYSTEM, content, RESTS_TOOL, (row) => (typeof row.left_open === 'boolean' ? { open: row.left_open } : null))));
+  return answers.every((answer) => answer?.open === true);
+}
+
 const COMMENTS_TOOL: ToolSpec = {
   name: 'where_demands_are',
   description: 'Whether the request leaves what the code must do to the comments in it.',
@@ -927,7 +953,14 @@ export async function testIndependently(input: TesterInput): Promise<Independent
     })() : null;
     // Awaited below only when it is needed.
     elsewhere?.catch(() => undefined);
-    const [second, third] = await Promise.all([readResult(within, what), readResult(within, what)]);
+    // A demand from a document or a comment is settled by its words, which the checks below go by.
+    const fromRequest = !point.passage && Boolean(point.asked) && saidIn(request, point.asked!);
+    const [second, third, chosen] = await Promise.all([
+      readResult(within, what),
+      readResult(within, what),
+      fromRequest ? leftOpen(within, { request, point, probe, shown, why: reading.why }) : false,
+    ]);
+    if (chosen) return void delete probes[point.id];
     const others = [second?.verdict, second?.verdict === 'wrong' ? undefined : third?.verdict];
     // A point from a document rests on one sentence of it, and a miscounted or wrongly built input reads as a fault: 8 of 9 faults
     // found in a rebuild that was right gave the very same output on the original. A real one shows with another input too.
