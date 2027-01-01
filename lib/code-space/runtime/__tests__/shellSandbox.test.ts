@@ -187,6 +187,22 @@ describe('the protected files are in the profile, not only in the policy (QA pas
     expect(profile).toContain('(deny file-write* (literal "/srv/me/api-token"))');
   });
 
+  it('denies a state folder set elsewhere by CODOPTIC_STATE_DIR, for every command, at every level (improve measures live there)', () => {
+    const before = process.env.CODOPTIC_STATE_DIR;
+    process.env.CODOPTIC_STATE_DIR = '/srv/me/codoptic-state';
+    try {
+      for (const protectProject of [false, true]) {
+        for (const minimal of [false, true]) {
+          const profile = buildSeatbeltProfile({ root: dir, home: '/nonexistent-home', network: true, protectProject, minimal });
+          expect(profile, `protectProject=${protectProject} minimal=${minimal}`).toContain('(deny file-write* (subpath "/srv/me/codoptic-state"))');
+        }
+      }
+    } finally {
+      if (before === undefined) delete process.env.CODOPTIC_STATE_DIR;
+      else process.env.CODOPTIC_STATE_DIR = before;
+    }
+  });
+
   it('below full access also denies instruction files, MCP and hook config and git hooks at any depth, by pattern', () => {
     const open = buildSeatbeltProfile({ root: dir, home: '/nonexistent-home', network: true, protectProject: false });
     expect(open).not.toContain('AGENTS');
