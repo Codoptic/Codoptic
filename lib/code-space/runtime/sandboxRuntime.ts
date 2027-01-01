@@ -6,7 +6,7 @@ import { buildBwrapArgs, buildLandlockInvocation, linuxSandboxKind, resetLinuxSa
 import { ownPorts } from '@/lib/security/ownServer';
 import { terminalApprovalFile } from '@/lib/security/terminalApproval';
 import { quoted, spellings, TOOL_BIN_DENY, writableFolders } from './sandboxPaths';
-import { configuredStateDirs } from './stateFolders';
+import { configuredStateDirs, ownCopyOf } from './stateFolders';
 
 /**
  * The shell sandbox (parity audit, Codex and Claude Code; decided with the user).
@@ -176,11 +176,17 @@ function anyCase(word: string): string {
 }
 
 /** The files and folders that hold Codoptic's own trust, rules, approvals and token, and its own port. No command may change or reach them. */
-function stateDenials(home: string, stateFiles: string[], stateDirs: string[] = configuredStateDirs()): string[] {
+function stateDenials(home: string, stateFiles: string[], root: string, stateDirs: string[] = configuredStateDirs()): string[] {
   const rules: string[] = [];
-  for (const item of spellings(path.join(home, '.codoptic'))) rules.push(`(deny file-write* (subpath "${quoted(item)}"))`);
+  // A run with its own copy of the project works inside the state folder: its copy is left out of the denial, so a build or a test can
+  // write there as in any project. What is closed inside a project (steering files, git hooks) stays closed in the copy.
+  const copy = ownCopyOf(root);
+  const closed = (item: string) => (copy
+    ? `(deny file-write* (require-all (subpath "${quoted(item)}") ${spellings(copy).map((own) => `(require-not (subpath "${quoted(own)}"))`).join(' ')}))`
+    : `(deny file-write* (subpath "${quoted(item)}"))`);
+  for (const item of spellings(path.join(home, '.codoptic'))) rules.push(closed(item));
   // A state folder set elsewhere (CODOPTIC_STATE_DIR) holds the same trust, approvals and improve-loop measures, so it is denied too.
-  for (const dir of stateDirs) for (const item of spellings(dir)) rules.push(`(deny file-write* (subpath "${quoted(item)}"))`);
+  for (const dir of stateDirs) for (const item of spellings(dir)) rules.push(closed(item));
   for (const file of stateFiles) for (const item of spellings(file)) rules.push(`(deny file-write* (literal "${quoted(item)}"))`);
   // The secret that lets a terminal or editor approve (V4 point 1): the shell may not read it, and it must not reach the port either.
   // It may not write it either (a command that plants its own secret would turn the switch on), nor move the file or any folder
@@ -208,7 +214,7 @@ export function buildSeatbeltProfile(input: ProfileInput): string {
   const home = input.home ?? os.homedir();
   const stateFiles = input.stateFiles ?? configuredStateFiles();
   const stateDirs = input.stateDirs ?? configuredStateDirs();
-  if (input.minimal) return ['(version 1)', '(allow default)', ...(input.network ? [] : ['(deny network*)']), ...stateDenials(home, stateFiles, stateDirs)].join('');
+  if (input.minimal) return ['(version 1)', '(allow default)', ...(input.network ? [] : ['(deny network*)']), ...stateDenials(home, stateFiles, input.root, stateDirs)].join('');
   const writable = writableFolders(input.root, home, input.tmp ?? [os.tmpdir(), '/tmp', '/private/tmp', '/var/folders', '/private/var/folders'], existsSync);
   const rules = ['(version 1)', '(allow default)', ...(input.network ? [] : ['(deny network*)']), '(deny file-write*)'];
   for (const dir of writable) rules.push(`(allow file-write* (subpath "${quoted(dir)}"))`);
@@ -250,7 +256,7 @@ export function buildSeatbeltProfile(input: ProfileInput): string {
     // A check has to be able to run: without these, vitest and tsc die before the first test (see SCRATCH_WRITES).
     for (const tail of SCRATCH_WRITES) rules.push(`(allow file-write* (regex #"${projectRegex(roots, tail)}"))`);
   }
-  rules.push(...stateDenials(home, stateFiles, stateDirs));
+  rules.push(...stateDenials(home, stateFiles, input.root, stateDirs));
   return rules.join('');
 }
 
