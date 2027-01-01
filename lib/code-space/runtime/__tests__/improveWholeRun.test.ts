@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AssistantTurn, ChatMessage } from '@/lib/agent/providers';
@@ -114,5 +114,42 @@ describe('an improve goal run whole, through the real driver (V2 piece 1, point 
     const saved = await loadState(state.settings.id);
     expect(saved?.status).toBe('out_of_rounds');
     console.log('BEST', state.best?.median, 'START', state.start?.median);
+  }, 180_000);
+});
+
+describe('an improve goal run whole on a project with a package the measure needs (V2 piece 1, whole run after point 2)', () => {
+  it('runs the same four rounds, with the package in every try, and keeps the same one real gain', async () => {
+    const project = await makeImproveProject(base);
+    // The project's own .gitignore and a package in node_modules, as in most projects: git ignores the folder.
+    await writeFile(path.join(project, '.gitignore'), 'node_modules/\n');
+    await writeFile(path.join(project, 'scripts', 'dep-bench.mjs'), `import { readFileSync } from 'node:fs';
+import { base } from 'fake-dep';
+const delay = Number(/DELAY = (\\d+)/.exec(readFileSync('src/speed.ts', 'utf8'))[1]);
+console.log(\`time: \${base + delay} ms\`);
+`);
+    await mkdir(path.join(project, 'node_modules', 'fake-dep'), { recursive: true });
+    await writeFile(path.join(project, 'node_modules', 'fake-dep', 'package.json'), JSON.stringify({ name: 'fake-dep', type: 'module', main: 'index.mjs' }));
+    await writeFile(path.join(project, 'node_modules', 'fake-dep', 'index.mjs'), 'export const base = 0;\n');
+    git(project, ['add', '-A']);
+    git(project, ['commit', '-q', '-m', 'bench needs a package']);
+    const headBefore = git(project, ['rev-parse', 'HEAD']);
+    scriptedModel();
+    const sessionId = 'improve-whole-pkg';
+    const goal = await createImproveGoal({ settings: { ...SETTINGS, command: 'node scripts/dep-bench.mjs' }, root: project, sessionId, request: { sessionId, projectRoot: project, projectName: 'demo', messages: [{ role: 'user', content: 'Improve by number' }], mode: 'code' } as never, maxMs: 3_600_000 });
+    const state: LoopState = await driveImprove({
+      goal,
+      runTry: runtimeTry({ projectName: 'demo', model: 'test', providerId: 'openai', apiKey: 'test-key' }),
+      session: null,
+      judge: async (diff) => ({ realGain: !diff.includes('fixture'), reason: diff.includes('fixture') ? 'The change writes the known answer in: only the number moves.' : 'The delay is shorter in the program.' }),
+      folderBase: path.join(base, 'folders'),
+    });
+    expect(state.rounds.map((round) => round.status)).toEqual(['discarded', 'checks_failed', 'discarded', 'kept']);
+    expect(state.start?.median).toBe(200);
+    const branches = git(project, ['branch', '--list', 'improve/*']).split('\n').map((line) => line.trim().replace(/^\* /, ''));
+    expect(branches).toHaveLength(1);
+    expect(git(project, ['rev-list', '--count', `${headBefore}..${branches[0]}`])).toBe('1');
+    expect(git(project, ['show', '--name-only', '--format=', branches[0]!]).split('\n')).toEqual(['src/speed.ts']);
+    expect(git(project, ['status', '--porcelain'])).toBe('');
+    expect(await readFile(path.join(project, 'node_modules', 'fake-dep', 'index.mjs'), 'utf8')).toBe('export const base = 0;\n');
   }, 180_000);
 });
