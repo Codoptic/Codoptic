@@ -1,0 +1,140 @@
+/**
+ * The library: people, places and looks saved once and used in any film. A film copies what it uses (its words, and its picture
+ * under the film's own folder), so a later change or removal of a library entry never changes a film, and a film in the trash
+ * never takes a picture from the library. A realistic picture of a real, named person is refused when it is saved and again
+ * when it is used, by the same rule that refuses it in a shot (lib/media/safety.ts).
+ */
+import { createHash } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { screenPrompt } from '../media/safety';
+import { checkAsset } from './assets';
+import { changeProject, costudioRoot, readProject, storeAsset, type ChangeOutcome } from './store';
+import { LIMITS, type Reference } from './types';
+
+export const LIBRARY_KINDS = ['person', 'place', 'look'] as const;
+export type LibraryKind = (typeof LIBRARY_KINDS)[number];
+
+export interface LibraryEntry {
+  id: string;
+  kind: LibraryKind;
+  name: string;
+  /** The words that go into every picture the entry appears in. */
+  look: string;
+  /** The picture, kept in the library's own folder under its hash. Null for words only. */
+  asset: { hash: string; ext: string; mime: string } | null;
+  at: number;
+}
+
+export type LibraryResult<T> = ({ ok: true } & T) | { ok: false; error: string };
+
+const libraryRoot = () => path.join(costudioRoot(), 'library');
+const indexFile = () => path.join(libraryRoot(), 'library.json');
+const assetFile = (hash: string, ext: string) => path.join(libraryRoot(), 'assets', `${hash}.${ext}`);
+const ID = /^[a-z0-9]{8,24}$/;
+
+async function readIndex(): Promise<LibraryEntry[]> {
+  try {
+    const raw = JSON.parse(await fs.readFile(indexFile(), 'utf8')) as { entries?: LibraryEntry[] };
+    return Array.isArray(raw.entries) ? raw.entries : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeIndex(entries: LibraryEntry[]): Promise<void> {
+  await fs.mkdir(libraryRoot(), { recursive: true });
+  const tmp = `${indexFile()}.${process.pid}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify({ entries }, null, 2));
+  await fs.rename(tmp, indexFile());
+}
+
+export async function listLibrary(): Promise<LibraryEntry[]> {
+  return readIndex();
+}
+
+/** The refusal for a name and look with, or without, a picture: the same rule a shot's picture meets. Null when it may be used. */
+function refusalFor(name: string, look: string, withPicture: boolean): string | null {
+  const screen = screenPrompt(`${name}\n${look}`, { references: withPicture ? 1 : 0 });
+  return screen.ok ? null : screen.reason;
+}
+
+/** Saves a person, place or look to the library, with an optional picture. Refused when the rule refuses it. */
+export async function saveToLibrary(input: {
+  kind: string;
+  name: unknown;
+  look: unknown;
+  picture?: Uint8Array;
+  newId?: () => string;
+}): Promise<LibraryResult<{ entry: LibraryEntry }>> {
+  const kind = String(input.kind) as LibraryKind;
+  if (!(LIBRARY_KINDS as readonly string[]).includes(kind)) return { ok: false, error: 'A library entry is a person, a place or a look.' };
+  const name = typeof input.name === 'string' ? input.name.trim() : '';
+  if (!name) return { ok: false, error: 'Give the entry a name, such as "The baker".' };
+  if (name.length > LIMITS.words.name) return { ok: false, error: `The name is ${name.length} characters. The most is ${LIMITS.words.name}: shorten it.` };
+  const look = typeof input.look === 'string' ? input.look.trim() : '';
+  if (look.length > LIMITS.words.picture) return { ok: false, error: `The look is ${look.length} characters. The most is ${LIMITS.words.picture}: shorten it.` };
+  const refused = refusalFor(name, look, input.picture !== undefined);
+  if (refused) return { ok: false, error: refused };
+  let asset: LibraryEntry['asset'] = null;
+  if (input.picture) {
+    const checked = checkAsset('picture', input.picture);
+    if (!checked.ok) return { ok: false, error: checked.reason };
+    const hash = createHash('sha256').update(input.picture).digest('hex');
+    await fs.mkdir(path.join(libraryRoot(), 'assets'), { recursive: true });
+    const target = assetFile(hash, checked.ext);
+    const exists = await fs.stat(target).then(() => true, () => false);
+    if (!exists) await fs.writeFile(target, input.picture);
+    asset = { hash, ext: checked.ext, mime: checked.mime };
+  }
+  const entries = await readIndex();
+  const id = (input.newId ?? defaultId)();
+  const entry: LibraryEntry = { id, kind, name, look, asset, at: Date.now() };
+  await writeIndex([...entries, entry]);
+  return { ok: true, entry };
+}
+
+const defaultId = () => createHash('sha256').update(`${Date.now()}${Math.random()}`).digest('hex').slice(0, 12);
+
+/** Removes an entry. Its picture is removed only when no other entry holds the same picture; films have their own copies. */
+export async function removeFromLibrary(id: string): Promise<LibraryResult<{ removed: boolean }>> {
+  if (!ID.test(id)) return { ok: false, error: 'There is no such library entry.' };
+  const entries = await readIndex();
+  const gone = entries.find((e) => e.id === id);
+  if (!gone) return { ok: true, removed: false };
+  const rest = entries.filter((e) => e.id !== id);
+  await writeIndex(rest);
+  if (gone.asset && !rest.some((e) => e.asset?.hash === gone.asset!.hash)) {
+    await fs.rm(assetFile(gone.asset.hash, gone.asset.ext), { force: true });
+  }
+  return { ok: true, removed: true };
+}
+
+/**
+ * Uses a library entry in a film: its picture is copied into the film's own files, and the film gets a reference with the entry's
+ * words. The refusal is the same as at save. `rev` is the film's revision the person has read (a stale one is refused).
+ */
+export async function useFromLibrary(
+  projectId: string,
+  entryId: string,
+  req: { rev: number; requestId: string; by: 'person' | 'agent' },
+): Promise<LibraryResult<{ outcome: ChangeOutcome; reference: Reference }>> {
+  if (!ID.test(entryId)) return { ok: false, error: 'There is no such library entry.' };
+  const entry = (await readIndex()).find((e) => e.id === entryId);
+  if (!entry) return { ok: false, error: 'There is no such library entry. It may have been removed.' };
+  const refused = refusalFor(entry.name, entry.look, entry.asset !== null);
+  if (refused) return { ok: false, error: refused };
+  const project = await readProject(projectId);
+  if (!project) return { ok: false, error: 'There is no such film.' };
+  let asset: string | null = null;
+  if (entry.asset) {
+    const bytes = await fs.readFile(assetFile(entry.asset.hash, entry.asset.ext)).catch(() => null);
+    if (!bytes) return { ok: false, error: 'The library picture is missing. Save the entry again with its picture.' };
+    const stored = await storeAsset(projectId, 'picture', new Uint8Array(bytes));
+    if (!stored.ok) return { ok: false, error: stored.reason };
+    asset = stored.hash;
+  }
+  const reference: Reference = { id: `lib-${entry.id}`, name: entry.name, kind: entry.kind === 'look' ? 'style' : entry.kind, look: entry.look, asset };
+  const outcome = await changeProject(projectId, { rev: req.rev, requestId: req.requestId, by: req.by, ops: [{ op: 'set_reference', reference }] });
+  return { ok: true, outcome, reference };
+}
