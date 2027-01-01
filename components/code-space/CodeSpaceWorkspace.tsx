@@ -894,7 +894,7 @@ export function CodeSpaceWorkspace() {
       await projectActions.addProject(project);
     }
     // The turns before the latest one are in the agent's saved thread, not in this page's run: they are added so the conversation is whole.
-    const earlier = await fetch(`/api/code-space/sessions/${encodeURIComponent(state.sessionId)}/earlier`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ root: state.projectRoot }) })
+    const earlier = await fetch(`/api/code-space/sessions/${encodeURIComponent(state.sessionId)}/earlier`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ root: state.projectRoot, latest: state.request }), signal: AbortSignal.timeout(5_000) })
       .then((answer) => (answer.ok ? answer.json() as Promise<{ turns?: Array<{ role: 'user' | 'assistant'; content: string }> }> : null))
       .then((body) => body?.turns ?? [], () => []);
     const fromElsewhere = sessionFromElsewhere(state, project.id);

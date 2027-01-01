@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '@/lib/agent/providers';
-import { constitutionPrefix } from '../compactionEngine';
+import { constitutionPrefix, NEWEST_NOTE } from '../compactionEngine';
 import { carryPersonMessages, personMessageFile, readPersonMessages, recordPersonMessages } from '../personMessageLog';
 
 // Which message of a thread is the brief is decided by its content, not by whether the log is empty: a conversation whose log
@@ -37,6 +37,16 @@ describe('the brief of a thread whose log holds other messages', () => {
     expect(file).toContain('.agent/person-messages/');
     expect((await readFile(path.join(root, file), 'utf8')).split('MIDDLE-BRIEF-2').length - 1).toBe(1);
   });
+});
+
+it('does not say of an earlier message that it is the newest', async () => {
+  const thread: ChatMessage[] = [
+    { role: 'system', content: 'System contract.' },
+    { role: 'user', content: 'Name a colour.' },
+    { role: 'assistant', content: 'Blue.' },
+    ...['Name a fruit.', 'Name a number.'].map((text) => ({ role: 'user' as const, content: `${text}${NEWEST_NOTE}` })),
+  ];
+  expect((await carryPersonMessages(root, 's-newest', thread)).summary).toEqual(['Name a fruit.', 'Name a number.']);
 });
 
 it('keeps two long tasks that open with the same words apart, and does not cut a follow-up', async () => {

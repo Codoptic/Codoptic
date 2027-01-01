@@ -115,6 +115,7 @@ import { noteSessionAgent, sessionAgents } from '@/lib/agents/outside/conversati
 import type { OutsideAgentId } from '@/lib/agents/outside/types';
 import { outsideAgent } from '@/lib/agents/outside/registry';
 import { missedWords, OutsideLoop } from './outsideLoop';
+import { NEWEST_NOTE } from '../compactionEngine';
 import { providerNotSetUpAnswer } from '@/lib/health/providers';
 
 const MISSION_JOURNAL = 'Round 1 of the loop journal is already open. Do the work, then record its stages in order with loop_journal, several in one call, each with its evidence; Revalidate comes last and decides the round. This run cannot finish until the journal records a complete round. Run the project\'s checks before you finish.';
@@ -727,7 +728,7 @@ async function runCode(
     await refreshRunSkills(ctx, loadedInstructions);
     await restorePendingChanges(ledger, ctx.root, priorThread.pendingChanges);
     loop.appendUserMessage(
-      outside ? prompt : `${prompt}\n\n(This is the person's newest message, and it is the work to do now. What came before is background: if this asks for something new, do that, however finished the earlier work is. Files may have changed since your last turn, by you or the user: re-read a file before editing it.)${skillHint(prompt, ctx.diskSkills ?? diskSkills)}`,
+      outside ? prompt : `${prompt}${NEWEST_NOTE}${skillHint(prompt, ctx.diskSkills ?? diskSkills)}`,
     );
     recordTurnMark(holder, loop, options.resumed, holder.savedCount ?? request.messages.filter((message) => message.role === 'user').length, runId);
     await emitRuntime('plan.updated', {
