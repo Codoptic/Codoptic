@@ -42,14 +42,29 @@ interface Element { paragraph?: Paragraph; table?: { tableRows?: Array<{ tableCe
 interface DocBody { content?: Element[] }
 interface Tab { tabProperties?: { title?: string }; childTabs?: Tab[]; documentTab?: DocumentTab }
 
-/** One run of a paragraph as words. */
+/**
+ * One run of a paragraph as words. A person, link, date or picture is set off with a space on each side, so the words either side
+ * do not run into it ("Pat Example" then "Budget sheet", never "ExampleBudget sheet"); bodyText collapses the extra spaces (A6).
+ */
 function runText(run: Run): string {
   if (run.textRun) return run.textRun.content ?? '';
-  if (run.person) return run.person.personProperties?.name || run.person.personProperties?.email || 'a person';
-  if (run.richLink) return run.richLink.richLinkProperties?.title || 'a link';
-  if (run.dateElement) return run.dateElement.dateElementProperties?.displayText || 'a date';
-  if (run.inlineObjectElement) return '[picture not read]';
+  if (run.person) return ` ${run.person.personProperties?.name || run.person.personProperties?.email || 'a person'} `;
+  if (run.richLink) return ` ${run.richLink.richLinkProperties?.title || 'a link'} `;
+  if (run.dateElement) return ` ${run.dateElement.dateElementProperties?.displayText || 'a date'} `;
+  if (run.inlineObjectElement) return ' [picture not read] ';
   return '';
+}
+
+/** The words of one paragraph. Where a person, link, date or picture sits, runs of spaces are made one space; other spacing is kept. */
+function paragraphWords(elements: Run[]): string {
+  const joined = elements.map(runText).join('');
+  const marked = elements.some((run) => run.person || run.richLink || run.dateElement || run.inlineObjectElement);
+  if (!marked) return joined;
+  const words = joined.replace(/ {2,}/g, ' ');
+  // A line that starts with a person, link, date or picture does not start with the space set before it.
+  const first = elements[0];
+  const startsMarked = Boolean(first && (first.person || first.richLink || first.dateElement || first.inlineObjectElement));
+  return startsMarked ? words.replace(/^ /, '') : words;
 }
 
 /** Headers, footers and footnotes of one set of stories, each labelled. */
@@ -68,7 +83,7 @@ export function bodyText(content: Element[] | undefined): string {
   for (const part of content ?? []) {
     if (part.paragraph) {
       // Text, people, links to files and dates are carried; a picture is named, so it is never silently left out (A6).
-      const text = (part.paragraph.elements ?? []).map(runText).join('');
+      const text = paragraphWords(part.paragraph.elements ?? []);
       if (text.trim() !== '') out += part.paragraph.bullet ? `- ${text.replace(/\n$/, '')}\n` : text;
     } else if (part.table) {
       for (const row of part.table.tableRows ?? []) {
