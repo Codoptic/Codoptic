@@ -18,7 +18,7 @@ const ROUND_LIMIT_MS = 8 * 60_000;
 /** After that, time to finish what was found: comparing the faults with how it was before. */
 const WIND_UP_MS = 2 * 60_000;
 const EARLIER_CHARS = 6_000;
-const CODE = /\.(?:[cm]?[jt]sx?|py)$/;
+const CODE = /\.(?:[cm]?[jt]sx?|py|go)$/;
 
 export interface IndependentState {
   result: IndependentResult;
@@ -40,6 +40,14 @@ export function unverifiedLanguages(files: string[]): string[] {
   const found = new Set<string>();
   for (const file of files) for (const [pattern, name] of LANGUAGES) if (pattern.test(file)) found.add(name);
   return LANGUAGES.map(([, name]) => name).filter((name) => found.has(name));
+}
+
+/** The note naming what was not checked, or null when everything the change holds was checked. Go is checked when its own bench ran. */
+export function uncheckedBeside(result: IndependentResult, changed: string[], ledgerFiles: string[]): string | null {
+  const all = unverifiedLanguages(ledgerFiles);
+  const goBench = changed.some((file) => file.endsWith('.go')) && !changed.some((file) => /\.(?:[cm]?[jt]sx?|py)$/.test(file));
+  const missing = result.status === 'no_runner' ? all : all.filter((name) => !(name === 'Go' && goBench));
+  return missing.length ? `not checked: ${missing.join(', ')}` : null;
 }
 
 export const markOf = (ctx: Ctx) => Array.from(ctx.ledger, ([file, entry]) => `${file}:${entry.deleted ? 'gone' : entry.afterContent}`).sort().join('\0');
@@ -121,6 +129,9 @@ export async function independentRound(ctx: Ctx, input: { session?: ProviderSess
   } finally {
     clearTimeout(clock);
   }
+  // Code in a language the check did not call is named beside the result of what it did call (a mixed change, or no runner at all).
+  const unchecked = uncheckedBeside(result, changed, Array.from(ctx.ledger, ([file, entry]) => (entry.deleted ? '' : file)).filter(Boolean));
+  if (unchecked) result = { ...result, note: unchecked };
   ctx.independent = { result, mark, rounds: (ctx.independent?.rounds ?? 0) + 1 };
   const settled = result.status === 'passed' || result.status === 'failed';
   await ctx.emitRuntime('review.completed', { critic: 'independent-tests', summary: independentSummary(result), success: result.status !== 'unavailable', verdict: result.status === 'failed' ? 'concerns' : settled ? 'pass' : 'unknown', transcript: false, timing: timing.report() });
@@ -171,9 +182,10 @@ const unreadWords = (parts: number) => `${parts} part${parts === 1 ? '' : 's'} o
 export function independentSummary(result: IndependentResult): string {
   if (result.status === 'nothing_to_check') return 'Nothing in the request could be checked by calling the code';
   if (result.status === 'no_runner') return result.note?.startsWith('not checked') ? result.note : 'Nothing here can run the independent check: no test runner';
-  if (result.status === 'unavailable') return result.points.length ? `Independent check: too little could be checked (${result.held.length} of ${result.points.length})` : 'The independent check could not run';
+  const named = result.note?.startsWith('not checked') ? `; ${result.note}` : '';
+  if (result.status === 'unavailable') return (result.points.length ? `Independent check: too little could be checked (${result.held.length} of ${result.points.length})` : result.note?.startsWith('not checked') ? result.note : 'The independent check could not run') + (result.points.length ? named : '');
   const open = `${result.open.length ? `, ${result.open.length} not settled` : ''}${result.unread ? `, ${unreadWords(result.unread)}` : ''}`;
-  return result.faults.length ? `Independent check: ${result.faults.length} of ${result.points.length} points are wrong${open}` : `Independent check: ${result.held.length} of ${result.points.length} points hold${open}`;
+  return (result.faults.length ? `Independent check: ${result.faults.length} of ${result.points.length} points are wrong${open}` : `Independent check: ${result.held.length} of ${result.points.length} points hold${open}`) + named;
 }
 
 export function faultsForAgent(result: IndependentResult): string {

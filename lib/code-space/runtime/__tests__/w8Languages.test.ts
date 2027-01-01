@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { checkVerdict, independentRound, unverifiedLanguages } from '../independentTests/round';
+import { checkVerdict, independentRound, uncheckedBeside, unverifiedLanguages } from '../independentTests/round';
 import { rerunFor } from '../flakyTests';
 import { checksFor } from '../tryEvidence';
 import type { TerminalCommand } from '../terminalPolicy';
@@ -36,7 +36,7 @@ describe('the independent check says which languages it could not call (F8)', ()
 
   it('a Go-only change gets the language named, and the work is not called unsettled', async () => {
     const ledger = new Map([['server/main.go', entry('package main\n\nfunc Add(a, b int) int { return a + b }\n')]]);
-    const state = await independentRound({ ledger, root: '/nonexistent', autonomy: 'auto', personSaid: [], agreedPoints: [] } as never, { session: {} as never, prompt: 'Add an Add function' });
+    const state = await independentRound({ ledger, root: '/nonexistent', autonomy: 'auto', personSaid: [], agreedPoints: [], emit: () => undefined, emitRuntime: async () => undefined, runId: 'r' } as never, { session: {} as never, prompt: 'Add an Add function' });
     expect(state?.result.status).toBe('no_runner');
     expect(checkVerdict(state, 0)).toEqual({ kind: 'not_checkable', reason: 'not checked: Go' });
     expect(checkVerdict(state, 3)).toEqual({ kind: 'not_checkable', reason: 'not checked: Go' });
@@ -44,7 +44,7 @@ describe('the independent check says which languages it could not call (F8)', ()
 
   it('names every language left out, in one line', async () => {
     const ledger = new Map([['main.go', entry('package main\n')], ['src/lib.rs', entry('fn main() {}\n')]]);
-    const state = await independentRound({ ledger, root: '/nonexistent', autonomy: 'auto', personSaid: [], agreedPoints: [] } as never, { session: {} as never, prompt: 'Build it' });
+    const state = await independentRound({ ledger, root: '/nonexistent', autonomy: 'auto', personSaid: [], agreedPoints: [], emit: () => undefined, emitRuntime: async () => undefined, runId: 'r' } as never, { session: {} as never, prompt: 'Build it' });
     expect(checkVerdict(state, 0)).toEqual({ kind: 'not_checkable', reason: 'not checked: Go, Rust' });
   });
 });
@@ -102,5 +102,18 @@ describe('the fast checks are found in more kinds of project (F13)', () => {
     const found = checksFor(root);
     expect(found.map((check) => check.name)).toEqual(['tests', 'lint']);
     expect(found.every((check) => check.cwd === 'web')).toBe(true);
+  });
+});
+
+describe('a mixed change names the part that was not checked (point 2)', () => {
+  const passed = { status: 'passed', points: [], held: [], faults: [], open: [], probes: {}, outputs: {} } as never;
+  it('names Go next to a TypeScript result', () => {
+    expect(uncheckedBeside(passed, ['src/a.ts'], ['src/a.ts', 'pkg/x.go'])).toBe('not checked: Go');
+  });
+  it('says nothing when the Go bench itself checked the Go code', () => {
+    expect(uncheckedBeside(passed, ['pkg/x.go'], ['pkg/x.go'])).toBeNull();
+  });
+  it('an ordinary TypeScript change is left as it was', () => {
+    expect(uncheckedBeside(passed, ['src/a.ts'], ['src/a.ts', 'README.md'])).toBeNull();
   });
 });

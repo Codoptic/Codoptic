@@ -4,13 +4,14 @@ import path from 'node:path';
 import { isTestPath } from '../completionEvidence';
 import type { TerminalCommand } from '../terminalPolicy';
 import { TerminalRunner } from '../terminalRunner';
+import { hasTool } from '../validationRunner';
 
 /**
  * Runs a probe the way the project runs its own tests, so its settings, aliases and TypeScript work. A probe builds one input, calls
  * the code and hands the result to `show`, which writes it to a file: nothing is read from the runner's prose.
  */
 
-export type BenchKind = 'vitest' | 'jest' | 'node' | 'pytest';
+export type BenchKind = 'vitest' | 'jest' | 'node' | 'pytest' | 'go';
 
 export interface TestBench {
   kind: BenchKind;
@@ -25,6 +26,8 @@ export interface TestBench {
   flags?: string[];
   /** An older test of the project, for its style and imports. Never one this run wrote. */
   sample?: { path: string; text: string };
+  /** Go only: the package the probe joins, which is the package the code is in. */
+  package?: string;
 }
 
 export interface ProbeRun {
@@ -61,7 +64,7 @@ export async function findBench(root: string, input: { projectFiles: string[]; c
     return { kind: 'pytest', home: '', folder: folderOf(sample?.path ?? tests[0], 'tests'), extension: '.py', python: { command: command.command, args: command.args.slice(0, at + 1) }, sample };
   }
   const script = source.find((file) => /\.[cm]?[jt]sx?$/.test(file));
-  if (!script) return null;
+  if (!script) return goBench(root, source);
   let home = path.posix.dirname(script);
   while (home !== '.' && !projectFiles.includes(`${home}/package.json`)) home = path.posix.dirname(home);
   if (home === '.') home = '';
@@ -76,6 +79,30 @@ export async function findBench(root: string, input: { projectFiles: string[]; c
   const flags = kind === 'node' ? nodeTestFlags(manifest.scripts) : [];
   return { kind, home, folder: folderOf(sample?.path ?? tests[0], path.posix.join(home || '.', 'tests')), extension, ...(flags.length ? { flags } : {}), sample };
 }
+
+/**
+ * A Go probe joins the package of the changed code, as a test in it. Null when the code is in no module, or when the go tool is not
+ * installed here, so the check says it is not checked rather than failing every probe.
+ */
+async function goBench(root: string, source: string[]): Promise<TestBench | null> {
+  const goFile = source.find((file) => file.endsWith('.go') && !file.endsWith('_test.go'));
+  if (!goFile || !hasTool('go')) return null;
+  // go.mod is not in the project's file list (only source files are), so the folders are looked at directly.
+  const has = (folder: string) => access(path.join(root, folder, 'go.mod')).then(() => true, () => false);
+  let home = path.posix.dirname(goFile);
+  while (home !== '.' && !(await has(home))) home = path.posix.dirname(home);
+  if (home === '.') {
+    if (!(await has(''))) return null;
+    home = '';
+  }
+  const text = await readFile(path.join(root, goFile), 'utf8').catch(() => '');
+  const name = /^package\s+(\w+)/m.exec(text)?.[1];
+  if (!name) return null;
+  return { kind: 'go', home, folder: path.posix.dirname(goFile), extension: '_test.go', package: name };
+}
+
+/** Whether a Go program is a run of the probe's own package that the module cache cannot serve: the project's own dependencies are not downloaded. */
+export const GO_NOT_DOWNLOADED = /module lookup disabled|no required module provided|cannot find module providing package|missing go\.sum entry/;
 
 /** Flags of node that take the next word as their value. */
 const WITH_VALUE = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions']);
@@ -107,10 +134,56 @@ const shared = (a: string, b: string) => {
   return a.split(/[/._-]/).filter((part) => part && other.has(part)).length;
 };
 
-export const probeFile = (bench: TestBench, id: string) => path.posix.join(bench.folder, bench.kind === 'pytest' ? `test_${NAME.replace('-', '_')}_${id}.py` : `${NAME}-${id}${bench.extension}`);
-const helperFile = (bench: TestBench) => path.posix.join(bench.folder, bench.kind === 'pytest' ? 'codoptic_show.py' : `codoptic-show.${/\.tsx?$/.test(bench.extension) ? 'ts' : 'mjs'}`);
+/** A Go probe's test name: every probe is run by the prefix, so the name only has to start with it. */
+export const GO_PROBE_PREFIX = 'TestCodopticIndependent';
+export const probeFile = (bench: TestBench, id: string) => path.posix.join(bench.folder, bench.kind === 'go' ? `codoptic_independent_${id.replace(/\W/g, '_')}_test.go` : bench.kind === 'pytest' ? `test_${NAME.replace('-', '_')}_${id}.py` : `${NAME}-${id}${bench.extension}`);
+const helperFile = (bench: TestBench) => path.posix.join(bench.folder, bench.kind === 'go' ? 'codoptic_show_test.go' : bench.kind === 'pytest' ? 'codoptic_show.py' : `codoptic-show.${/\.tsx?$/.test(bench.extension) ? 'ts' : 'mjs'}`);
+
+/** The helper for a Go package: `show` writes what it is given to the file the runner names, as the other helpers do. */
+const goShow = (pkg: string) => `package ${pkg}
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+)
+
+var codopticShown []string
+
+func show(run func() any) {
+	out := ""
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				out = fmt.Sprintf("It threw an error: %v", r)
+			}
+		}()
+		value := run()
+		if text, ok := value.(string); ok {
+			out = text
+			return
+		}
+		if data, err := json.MarshalIndent(value, "", " "); err == nil {
+			out = string(data)
+		} else {
+			out = fmt.Sprint(value)
+		}
+	}()
+	codopticShown = append(codopticShown, out)
+	text := out
+	if len(codopticShown) > 1 {
+		parts := make([]string, 0, len(codopticShown))
+		for index, item := range codopticShown {
+			parts = append(parts, fmt.Sprintf("Call %d:\\n%s", index+1, item))
+		}
+		text = strings.Join(parts, "\\n\\n")
+	}
+	_ = os.WriteFile(os.Getenv("CODOPTIC_SHOW_FILE"), []byte(text), 0o644)
+}
+`;
 /** How a probe imports `show`, as written in its first line. */
-export const showImport = (bench: TestBench) => (bench.kind === 'pytest' ? 'from codoptic_show import show, run_program' : `import { show, runProgram } from './${/\.tsx?$/.test(bench.extension) && bench.kind !== 'node' ? 'codoptic-show' : path.posix.basename(helperFile(bench))}';`);
+export const showImport = (bench: TestBench) => (bench.kind === 'go' ? '' : bench.kind === 'pytest' ? 'from codoptic_show import show, run_program' : `import { show, runProgram } from './${/\.tsx?$/.test(bench.extension) && bench.kind !== 'node' ? 'codoptic-show' : path.posix.basename(helperFile(bench))}';`);
 
 // An error from the code under test is a result like any other. One in the probe itself fails before show is called.
 // Every call shown is kept, under the call as it was written. Only the last one was: a probe of 6.74 and 6.76 left "7", which was
@@ -282,7 +355,7 @@ def run_program(program, args=(), input='', files=None):
 export async function withBench<T>(root: string, bench: TestBench, work: () => Promise<T>): Promise<T> {
   const helper = path.join(root, helperFile(bench));
   await mkdir(path.dirname(helper), { recursive: true });
-  await writeFile(helper, bench.kind === 'pytest' ? SHOW_PYTHON : helper.endsWith('.ts') ? `// @ts-nocheck\n${SHOW_SCRIPT}` : SHOW_SCRIPT);
+  await writeFile(helper, bench.kind === 'go' ? goShow(bench.package ?? 'main') : bench.kind === 'pytest' ? SHOW_PYTHON : helper.endsWith('.ts') ? `// @ts-nocheck\n${SHOW_SCRIPT}` : SHOW_SCRIPT);
   try {
     return await work();
   } finally {
@@ -290,7 +363,41 @@ export async function withBench<T>(root: string, bench: TestBench, work: () => P
   }
 }
 
+/** Go probes share one package, and `go test` builds all of it: they run one at a time, so no probe sees another's half-written file. */
+const goRuns = new Map<string, Promise<unknown>>();
+function inTurn<T>(root: string, work: () => Promise<T>): Promise<T> {
+  const next = (goRuns.get(root) ?? Promise.resolve()).catch(() => undefined).then(work);
+  goRuns.set(root, next);
+  return next;
+}
+
 export async function runProbe(root: string, bench: TestBench, id: string, code: string, signal?: AbortSignal, terminal: Pick<TerminalRunner, 'run'> = new TerminalRunner()): Promise<ProbeRun> {
+  if (bench.kind === 'go') return inTurn(root, () => runGoProbe(root, bench, id, code, signal, terminal));
+  return runFileProbe(root, bench, id, code, signal, terminal);
+}
+
+async function runGoProbe(root: string, bench: TestBench, id: string, code: string, signal: AbortSignal | undefined, terminal: Pick<TerminalRunner, 'run'>): Promise<ProbeRun> {
+  const file = probeFile(bench, id);
+  const full = path.join(root, file);
+  const shownAt = path.join(root, '.agent', 'tests', `${NAME}-${id}-${process.pid}.txt`);
+  await mkdir(path.dirname(shownAt), { recursive: true });
+  const away = await mkdtemp(path.join(await realpath(tmpdir()), 'codoptic-program-'));
+  const pkgDir = path.posix.relative(bench.home || '.', bench.folder) || '.';
+  try {
+    await writeFile(full, code);
+    const ran = await terminal.run({ kind: 'test', command: 'env', args: [`CODOPTIC_SHOW_FILE=${shownAt}`, `CODOPTIC_PROGRAM_ROOT=${await realpath(root)}`, `CODOPTIC_PROGRAM_COPY=${path.join(away, 'project')}`, 'GOPROXY=off', 'GOTOOLCHAIN=local', 'GOFLAGS=-mod=readonly', 'go', 'test', '-count=1', '-run', `^${GO_PROBE_PREFIX}`, `./${pkgDir}`], cwd: path.join(root, bench.home), timeoutMs: TEST_LIMIT_MS, reason: 'Independent check of the request' } as TerminalCommand, root, signal, { sandbox: true, offline: true });
+    // A dependency the module cache does not hold says nothing about the code: the check is not run, and that is named.
+    if (GO_NOT_DOWNLOADED.test(ran.output)) throw new Error('not checked: Go (a dependency is not downloaded)');
+    const shown = await readFile(shownAt, 'utf8').then((text) => text.slice(0, SHOWN_CHARS), () => null);
+    return { shown, output: ran.output.slice(-3_000) };
+  } finally {
+    await rm(full, { force: true });
+    await rm(shownAt, { force: true });
+    await rm(away, { recursive: true, force: true });
+  }
+}
+
+async function runFileProbe(root: string, bench: TestBench, id: string, code: string, signal?: AbortSignal, terminal: Pick<TerminalRunner, 'run'> = new TerminalRunner()): Promise<ProbeRun> {
   const file = probeFile(bench, id);
   const full = path.join(root, file);
   const shownAt = path.join(root, '.agent', 'tests', `${NAME}-${id}-${process.pid}.txt`);
@@ -303,6 +410,7 @@ export async function runProbe(root: string, bench: TestBench, id: string, code:
     jest: { command: 'npx', args: ['--no-install', 'jest', '--runTestsByPath', local] },
     node: { command: 'node', args: [...(bench.flags ?? []), '--test', local] },
     pytest: { command: bench.python?.command ?? 'python3', args: [...(bench.python?.args ?? ['-m', 'pytest']), local, '-q', '-p', 'no:cacheprovider'] },
+    go: { command: 'go', args: [] },
   };
   try {
     await writeFile(full, code);
@@ -324,7 +432,7 @@ export async function runProbe(root: string, bench: TestBench, id: string, code:
  * - `as any`, taken out: the type checker then says whether the call is a real one.
  */
 export function mended(bench: TestBench, code: string): string {
-  if (bench.kind === 'pytest') return code;
+  if (bench.kind === 'pytest' || bench.kind === 'go') return code;
   let text = code.replace(/\s+as any\b(?!\[)/g, '');
   const uses = /(?<![\w$.])require\s*\(/.test(text);
   const made = /\b(?:const|let|var)\s+require\b|\bfunction\s+require\b/.test(text);
@@ -381,6 +489,8 @@ export async function misuseIn(root: string, bench: TestBench, id: string, code:
  * was read as a function that gives its input back. Read from its imports alone, so a probe is turned back only when none of them is used.
  */
 export function usesProject(code: string): boolean {
+  // A Go probe is in the package of the code: every name there is the project's own.
+  if (/^package\s+\w+/m.test(code)) return true;
   // A command-line program of the project is run by the probe, which is a call into the project as much as an import is.
   if (/(?<![\w$])run_?[Pp]rogram\s*\(/.test(code)) return true;
   const own = /codoptic[-_]show|^(?:vitest|@jest\/globals|pytest|unittest|assert)$|^node:/;

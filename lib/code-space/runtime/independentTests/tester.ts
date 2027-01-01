@@ -396,9 +396,10 @@ export function failedInProbe(shown: string, bench: TestBench, id: string): bool
   return Boolean(first?.includes(probe));
 }
 
-const FRAMEWORK = { vitest: 'vitest', jest: 'jest', node: 'node:test', pytest: 'pytest' };
+const FRAMEWORK = { vitest: 'vitest', jest: 'jest', node: 'node:test', pytest: 'pytest', go: 'go test' };
 
 function probeShape(bench: TestBench): string {
+  if (bench.kind === 'go') return `package ${bench.package}\n\nimport "testing"\n\nfunc TestCodopticIndependentProbe(t *testing.T) {\n\tshow(func() any { return ... })\n}\n\nThe name must start with TestCodopticIndependent. Call show in the package's own names, with no import of the package.`;
   if (bench.kind === 'pytest') return `${showImport(bench)}\n\ndef test_probe():\n    show(lambda: ...)`;
   return `${showImport(bench)}\n${bench.kind === 'jest' ? '' : `import { it } from '${FRAMEWORK[bench.kind]}';\n`}\nit('probe', async () => {\n  await show(() => ...);\n});`;
 }
