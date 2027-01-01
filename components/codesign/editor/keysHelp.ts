@@ -41,6 +41,8 @@ export const KEY_GROUPS: Array<{ title: string; rows: Array<[string, string]> }>
       ['R', 'Add a rectangle'],
       ['O', 'Add a circle'],
       ['L', 'Add a line'],
+      ['A', 'Add an arrow'],
+      ['I', 'Open the Insert menu, then press a letter in it: P picture, I icon, B bars, N line chart, D donut chart, G table'],
       ['Enter', 'Rename the selected board'],
     ],
   },

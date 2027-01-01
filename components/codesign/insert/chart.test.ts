@@ -80,3 +80,20 @@ describe('chartElement and chartSpecOf', () => {
     expect(json).toContain('var(--colour-chart-2, var(--colour-accent-2))');
   });
 });
+
+/** Every font size in px under a node, so a label on a small board can be checked. */
+function fontSizes(node: DesignNode): number[] {
+  if (!('tag' in node)) return [];
+  const own = node.style['font-size'] ? [parseFloat(node.style['font-size'])] : [];
+  return [...own, ...node.children.flatMap(fontSizes)];
+}
+
+describe('chart labels on a small board', () => {
+  it('keeps every label at least 12 px, even when the chart is scaled down for a phone', () => {
+    // A 390 px phone board gives a chart 332 px wide, which is about 0.77 of its drawn 432 px.
+    const element = chartElement('chart-1', sampleChart('bars'), { x: 0, y: 0 }, 332 / 432);
+    const sizes = fontSizes(element);
+    expect(sizes.length).toBeGreaterThan(0);
+    for (const size of sizes) expect(size).toBeGreaterThanOrEqual(12);
+  });
+});

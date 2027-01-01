@@ -670,9 +670,9 @@ export function CodesignEditor({ id }: { id: string }) {
     ...(design.boards.filter((b) => b.page === page).length > 4 ? [{ id: 'wrap', label: 'Arrange the boards in rows', icon: LayoutGrid, run: wrapBoards, desktopOnly: true }] : []),
     { id: 'keys', label: 'Keys', shortcut: '?', icon: CircleQuestionMark, desktopOnly: true, run: () => setHelp(true) },
     { id: 'chat', label: panel === 'chat' ? 'Hide the chat' : 'Open the chat', icon: MessageSquare, text: 'Chat', alwaysText: true, pressed: panel === 'chat', run: () => setPanel(panel === 'chat' ? null : 'chat') },
-    { id: 'zoom-out', label: 'Zoom out', shortcut: '-', icon: Minus, disabled: view.zoom <= MIN_ZOOM, desktopOnly: true, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 0.8)) },
+    { id: 'zoom-out', label: view.zoom <= MIN_ZOOM ? 'Zoom out: already at the smallest size' : 'Zoom out', shortcut: '-', icon: Minus, disabled: view.zoom <= MIN_ZOOM, desktopOnly: true, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 0.8)) },
     { id: 'zoom', label: 'Zoom', text: `${zoomPercent}%`, readout: true, desktopOnly: true },
-    { id: 'zoom-in', label: 'Zoom in', shortcut: '+', icon: Plus, disabled: view.zoom >= MAX_ZOOM, desktopOnly: true, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1.25)) },
+    { id: 'zoom-in', label: view.zoom >= MAX_ZOOM ? 'Zoom in: already at the largest size' : 'Zoom in', shortcut: '+', icon: Plus, disabled: view.zoom >= MAX_ZOOM, desktopOnly: true, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1.25)) },
     { id: 'fit', label: 'Fit the page', shortcut: '⇧1', icon: Maximize2, text: 'Fit', run: fit },
     { id: 'actual', label: '100 per cent', shortcut: '⇧0', text: '100%', desktopOnly: true, run: () => setView((v) => zoomTo(v, size, 1)) },
     { id: 'export', label: 'Export', icon: Download, text: 'Export', run: () => setExporting(true) },
@@ -825,11 +825,11 @@ export function CodesignEditor({ id }: { id: string }) {
           const at = pageBoards.indexOf(current);
           return (
             <nav aria-label="Boards" className="absolute bottom-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-md border border-ink-800 bg-ink-900 p-1 shadow-lg">
-              <IconButton size="sm" icon={ChevronLeft} label="Previous board" disabled={at <= 0} onClick={() => stepBoard('prev')} />
+              <IconButton size="sm" icon={ChevronLeft} label={at <= 0 ? 'Previous board: this is the first' : 'Previous board'} disabled={at <= 0} onClick={() => stepBoard('prev')} />
               <button type="button" onClick={() => setView(boardView(current, size, true))} className="max-w-40 truncate px-2 text-sm text-ink-100">
                 {current.name} <span className="text-ink-400 tabular-nums">{at + 1} of {pageBoards.length}</span>
               </button>
-              <IconButton size="sm" icon={ChevronRight} label="Next board" disabled={at >= pageBoards.length - 1} onClick={() => stepBoard('next')} />
+              <IconButton size="sm" icon={ChevronRight} label={at >= pageBoards.length - 1 ? 'Next board: this is the last' : 'Next board'} disabled={at >= pageBoards.length - 1} onClick={() => stepBoard('next')} />
             </nav>
           );
         })() : null}

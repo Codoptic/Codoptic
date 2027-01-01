@@ -117,8 +117,15 @@ export function chartScaleOf(element: Pick<DesignElement, 'style'>): number {
 }
 
 /** Every length in pixels made `k` times as big. Inside an svg the view box does it, so only the svg's own box is changed. */
+/** The smallest label a chart shows, in px, so a chart on a small phone board still reads. */
+export const CHART_MIN_LABEL_PX = 12;
+
 function scaled(node: DesignElement, k: number): DesignElement {
-  const style = Object.fromEntries(Object.entries(node.style).map(([name, value]) => [name, value.replace(/(-?\d+(?:\.\d+)?)px/g, (_m, n: string) => px(Math.round(Number(n) * k * 100) / 100))]));
+  const style = Object.fromEntries(Object.entries(node.style).map(([name, value]) => {
+    const next = value.replace(/(-?\d+(?:\.\d+)?)px/g, (_m, n: string) => px(Math.round(Number(n) * k * 100) / 100));
+    if (name === 'font-size' && parseFloat(next) < CHART_MIN_LABEL_PX) return [name, px(CHART_MIN_LABEL_PX)];
+    return [name, next];
+  }));
   return { ...node, style, children: node.tag === 'svg' ? node.children : node.children.map((c) => ('tag' in c ? scaled(c, k) : c)) };
 }
 

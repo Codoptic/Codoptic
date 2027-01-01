@@ -24,6 +24,12 @@ describe('KEY_GROUPS', () => {
 
   it('names the insert, board and arrange keys that the editor really handles', () => {
     const keys = rows.map(([k]) => k);
-    for (const k of ['T', 'R', 'O', 'L', '⌥ ←', '⌘G', '⇧⌘G', '⌘]', '⌘[', '⇧⌘L', '?']) expect(keys).toContain(k);
+    for (const k of ['T', 'R', 'O', 'L', 'A', 'I', '⌥ ←', '⌘G', '⇧⌘G', '⌘]', '⌘[', '⇧⌘L', '?']) expect(keys).toContain(k);
+  });
+
+  it('names every insert key the Insert menu shows, so the sheet is complete', () => {
+    const insertRow = rows.find(([k]) => k === 'I');
+    expect(insertRow).toBeDefined();
+    for (const letter of ['P ', 'I ', 'B ', 'N ', 'D ', 'G ']) expect(insertRow![1]).toContain(letter);
   });
 });
