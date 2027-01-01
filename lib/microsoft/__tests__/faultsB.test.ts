@@ -68,3 +68,23 @@ describe('a token request or a draft is described truthfully', () => {
     expect(out.text).not.toContain('Sent Items');
   });
 });
+
+describe('a refresh asks for the scopes that were granted', () => {
+  it('the refresh request carries the recorded Graph scopes and offline_access', async () => {
+    const { net } = setup();
+    const secrets = fakeSecrets({
+      [ACCOUNT.clientId]: STAND_IN_CLIENT_ID,
+      [ACCOUNT.refresh]: 'rt-0',
+      [ACCOUNT.granted]: 'https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/User.Read openid',
+    });
+    const deps: MicrosoftDeps = { fetch: net.fetch, secrets, wait: async () => undefined, maxWaitMs: 10_000, timeoutMs: 2_000 };
+    const [mail] = microsoftTools(true, deps, { mail: true }).filter((t) => t.spec.name === 'outlook_read');
+    expect(mail).toBeDefined();
+    await mail!.run({ id: 'm1' }, ctx);
+    const refresh = net.seen.find((s) => s.url.includes('/oauth2/v2.0/token'));
+    expect(refresh).toBeDefined();
+    const scope = new URLSearchParams(refresh!.body).get('scope') ?? '';
+    expect(scope.split(' ')).toEqual(expect.arrayContaining(['https://graph.microsoft.com/Mail.ReadWrite', 'https://graph.microsoft.com/User.Read', 'offline_access']));
+    expect(scope.split(' ')).not.toContain('openid');
+  });
+});

@@ -68,6 +68,18 @@ export const resolve = (deps: MicrosoftDeps): Resolved => ({
   wait: deps.wait ?? ((ms) => new Promise((done) => setTimeout(done, ms))),
 });
 
+/**
+ * The scopes a refresh asks for: the ones granted at sign-in (recorded by signIn.ts), plus offline_access so a new refresh token is
+ * given. A refresh that names no Graph scope gets a token for Graph's defaults only, so the granted list is sent. The OpenID scopes
+ * are left out: Graph does not need them. Source: Microsoft identity platform, scopes and permissions, updated 5 December 2026
+ * (read 1 January 2027). The refresh-tokens page (updated 10 December 2026) does not state this rule.
+ */
+export async function refreshScope(r: Resolved): Promise<string> {
+  const granted = (await r.secrets.get(ACCOUNT.granted))?.split(' ').filter(Boolean) ?? [];
+  const graph = granted.filter((scope) => !['openid', 'profile', 'email', 'offline_access'].includes(scope));
+  return [...new Set([...graph, 'offline_access'])].join(' ');
+}
+
 /** Where the person looks to learn whether a change went through. */
 export function placeToCheck(url: string): string {
   // Teams messages are posted under /chats or /channels, so they are tested first: their addresses also end in /messages.
@@ -143,7 +155,7 @@ export async function accessToken(r: Resolved, session: Session, force = false):
   const { status, text } = await send(r, `${authorityOf(tenant)}/token`, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: form({ grant_type: 'refresh_token', refresh_token: refresh, client_id: id, scope: 'offline_access' }),
+    body: form({ grant_type: 'refresh_token', refresh_token: refresh, client_id: id, scope: await refreshScope(r) }),
   }, true);
   const body = parse(text);
   if (status === 200 && typeof body.access_token === 'string') {
