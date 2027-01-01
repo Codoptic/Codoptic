@@ -531,7 +531,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
     baseTool({
       name: 'wait_for',
       description: 'Wait for a time, a background job, a file or another run. A long wait ends the turn, and the conversation wakes by itself.',
-      inputSchema: objectSchema({ reason: { type: 'string' }, minutes: { type: 'number' }, at: { type: 'string' }, jobId: { type: 'string' }, pattern: { type: 'string' }, path: { type: 'string' }, runId: { type: 'string' }, cancel: { type: 'boolean' } }, ['reason']),
+      inputSchema: objectSchema({ reason: { type: 'string' }, minutes: { type: 'number' }, at: { type: 'string' }, jobId: { type: 'string' }, pattern: { type: 'string' }, path: { type: 'string' }, runId: { type: 'string' }, checks: { type: 'string' }, address: { type: 'string' }, expect: { type: 'string' }, cancel: { type: 'boolean' } }, ['reason']),
       riskLevel: 'safe',
       permission: 'auto',
       timeoutMs: 300_000,
