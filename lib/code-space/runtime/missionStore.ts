@@ -49,8 +49,31 @@ export interface MissionRecord {
   blockers: string[];
   openQuestions: string[];
   budget: MissionBudget;
+  /** Approaches turned down, each with the reason (W1; filled from "Rejected: X because Y" decisions, and W2's list). Oldest first. */
+  ruledOut?: RuledOut[];
   updatedAt: number;
   seq: number;
+}
+
+/** An approach that was tried or considered and dropped, and why. Kept so a later round does not go back to it. */
+export interface RuledOut {
+  approach: string;
+  reason: string;
+}
+
+/**
+ * The goal's own facts for the block: its time (worked, left, outage waiting, which is not counted) and its done-when list with each
+ * item's state. Read when the block is written, so it is as current as the run's clock at that moment (W1).
+ */
+export interface GoalBlockFacts {
+  maxMs: number;
+  usedMs: number;
+  leftMs: number;
+  /** Time waited on a provider that could not answer. It is not counted in usedMs. */
+  outageMs: number;
+  doneWhen: Array<{ text: string; state: 'open' | 'shown' | 'waiting' }>;
+  /** The goal's checks and the last result of each ("passed", "failed", "not run"), when one ran. */
+  checks: Array<{ command: string; result?: string }>;
 }
 
 export interface MissionLimits {
@@ -58,6 +81,8 @@ export interface MissionLimits {
   wallMsMax?: number;
   /** Tokens across the whole mission. Counts for every provider, including ones that record $0 (search F8). */
   tokensMax?: number;
+  /** The goal's facts, when the run is a goal. A function, so the block reads the clock as it is when it is written. */
+  goal?: () => GoalBlockFacts | undefined;
 }
 
 /**
@@ -200,6 +225,7 @@ export async function updateMission(
     mission.decisions = mission.decisions.slice(-LIST_CAP);
     mission.directions = mission.directions.slice(-LIST_CAP);
     mission.rejections = mission.rejections.slice(-LIST_CAP);
+    if (mission.ruledOut) mission.ruledOut = mission.ruledOut.slice(-LIST_CAP);
     mission.blockers = mission.blockers.slice(-LIST_CAP);
     mission.openQuestions = mission.openQuestions.slice(-LIST_CAP);
     mission.seq += 1;
@@ -259,16 +285,43 @@ export function renderMissionSummary(mission: MissionRecord, limits: MissionLimi
 
 export const MISSION_BLOCK_START = 'Mission state (durable record';
 
+const minutes = (ms: number) => Math.round(ms / MINUTE_MS);
+const MINUTE_MS = 60_000;
+
+/** The goal's time and its standing advice, in plain words (W1). Empty for a run that is not a goal. */
+function goalTimeLines(facts: GoalBlockFacts): string[] {
+  const hours = Math.round((facts.maxMs / 3_600_000) * 10) / 10;
+  const ends = new Date(Date.now() + Math.max(0, facts.leftMs)).toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit' });
+  const left = Math.max(0, facts.leftMs) / facts.maxMs;
+  const advice = left <= 0.1
+    ? ['Less than a tenth of the time is left: start no new long work. Finish what is open, run the checks, and say what is still not shown.']
+    : left <= 0.25 ? ['Less than a quarter of the time is left: start no new long work. Finish what is open and run the checks.'] : [];
+  return [
+    `Goal time (the whole goal): ${minutes(facts.usedMs)} min worked of ${hours} h; ${minutes(Math.max(0, facts.leftMs))} min left, so it ends about ${ends}. Time waiting on the model provider is not counted${facts.outageMs ? ` (${minutes(facts.outageMs)} min so far)` : ''}.`,
+    ...advice,
+  ];
+}
+
+const STATE_WORD: Record<GoalBlockFacts['doneWhen'][number]['state'], string> = { open: 'open', shown: 'shown', waiting: 'not judged yet' };
+
 /** The block re-read after every compaction and on resume. Every field a model must not lose is in it. */
 export function formatMissionBlock(mission: MissionRecord, limits: MissionLimits = {}): string {
   const list = (items: string[]) => (items.length ? items.map((item) => `- ${item}`).join('\n') : '- none');
   const budget = mission.budget;
+  const facts = limits.goal?.();
+  const doneWhen = facts?.doneWhen ?? [];
+  const shown = doneWhen.filter((item) => item.state === 'shown').length;
   const lines = [
     `${MISSION_BLOCK_START}, re-read after every compaction; trust it over memory):`,
     `Goal (original brief):\n${mission.goal || '(not recorded)'}`,
+    ...(facts ? goalTimeLines(facts) : []),
+    // Left out for an ordinary run: its list is empty, and "none" there would read as a goal with nothing to show.
+    ...(doneWhen.length ? [`Done when (${shown} of ${doneWhen.length} shown):\n${doneWhen.map((item, index) => `${index + 1}. ${item.text} — ${STATE_WORD[item.state]}`).join('\n')}`] : []),
+    ...(facts?.checks.length ? [`Checks (the last result of each):\n${facts.checks.map((check) => `- ${check.command}: ${check.result ?? 'not run yet'}`).join('\n')}`] : []),
     `Decisions and directions:\n${list([...mission.decisions, ...mission.directions])}`,
     // Left out when there is none: "Declined by the user: none" was read as "declined by the user", and a new request was refused for it.
     ...(mission.rejections.length ? [`Single tool calls the person said no to (only those calls, not the work they were for; anything they ask for later is a yes):\n${list(mission.rejections)}`] : []),
+    ...(mission.ruledOut?.length ? [`Ruled out (do not go back to these unless the facts change):\n${list(mission.ruledOut.map((item) => `${item.approach}: ${item.reason}`))}`] : []),
     `Open blockers:\n${list(mission.blockers)}`,
     `Open questions (ask the user or settle them; mark each resolved with record_decision once answered):\n${list(mission.openQuestions)}`,
     `Budget used so far (whole mission): turns ${budget.turnsUsed}${limits.spendMaxUsd ? `; spend $${budget.spendUsd.toFixed(2)} of $${limits.spendMaxUsd}` : ''}${limits.wallMsMax ? `; wall clock ${Math.round(budget.wallMsUsed / 1000)} s of ${Math.round(limits.wallMsMax / 1000)} s` : ''}.`,

@@ -27,6 +27,8 @@ export async function missionTool(call: ToolCall, ctx: CodeAgentContext): Promis
 }
 
 const KINDS = ['decision', 'open_question', 'resolved'] as const;
+/** The form record_decision asks for a turned-down approach in: "Rejected: <approach> because <reason>" (W1 point 6). */
+const REJECTED = /^rejected:\s*(.+?)\s+because\s+(.+)$/i;
 
 /**
  * Lets the model write what it settled, and what is still unanswered, into the mission record. The record is what a
@@ -45,6 +47,12 @@ export async function recordDecision(call: ToolCall, ctx: CodeAgentContext): Pro
   await updateMission(ctx.root, ctx.sessionId, (mission) => {
     if (kind === 'decision') {
       if (!mission.decisions.includes(text)) mission.decisions.push(text);
+      // Kept apart as well, so the block lists each approach ruled out with its reason, and a later round does not go back to it.
+      const rejected = REJECTED.exec(text);
+      if (rejected) {
+        const approach = rejected[1]!.trim();
+        mission.ruledOut = [...(mission.ruledOut ?? []).filter((item) => item.approach !== approach), { approach, reason: rejected[2]!.trim() }];
+      }
     } else if (kind === 'open_question') {
       if (!mission.openQuestions.includes(text)) mission.openQuestions.push(text);
     } else {
