@@ -1437,7 +1437,7 @@ function reportText(summary: string, max: number): string {
  * took about 12 minutes a file, so a run ended at its two-hour limit with 10 of 20 modules. The reports go back to the main
  * agent, which reviews and runs the checks.
  */
-async function writeThroughWriters(files: Array<{ path: string; reason: string; uses?: string[]; draft?: boolean }>, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+export async function writeThroughWriters(files: Array<{ path: string; reason: string; uses?: string[]; draft?: boolean }>, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
   const ended = new Map<string, { path: string; success: boolean; turns: number; summary: string }>();
   const started = new Set<string>();
   const request = (ctx.userRequest ?? '').trim();
