@@ -529,7 +529,7 @@ export class SubagentRunner implements HelperControls {
     private readonly options: { loadEvents?: (runId: string) => Promise<Array<{ type: string; payload: unknown; createdAt?: number }>>; resuming?: boolean; stallAfterMs?: number; outageWaitUnitMs?: number } = {},
   ) {
     this.resuming = options.resuming === true;
-    this.mailbox = new TeamMailbox(parentCtx.root, helperHome(parentCtx.runId, parentCtx.sessionId), !(process.env.VITEST && !process.env.CODOPTIC_STATE_DIR));
+    this.mailbox = new TeamMailbox(parentCtx.root, helperHome(parentCtx.runId, parentCtx.sessionId));
     this.stallAfterMs = options.stallAfterMs ?? STALL_AFTER_MS;
     this.outageWaitUnitMs = options.outageWaitUnitMs;
     parentCtx.helpers ??= this;

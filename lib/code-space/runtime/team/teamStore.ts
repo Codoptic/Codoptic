@@ -50,6 +50,28 @@ export interface TeamFile {
 
 const EMPTY = (): TeamFile => ({ mail: [] });
 
+/** Whether team files are written in this process (tests write nothing unless CODOPTIC_STATE_DIR names a temporary folder). */
+export const teamStoreOn = (): boolean => !(process.env.VITEST && !process.env.CODOPTIC_STATE_DIR);
+
+/**
+ * The lead's decision on a plan: a team, or one agent, with its reason and the plan's title. The decision is the model's own
+ * judgement, sent as fields; nothing in the person's words is read for it.
+ */
+export function recordTeamDecision(root: string, key: string, decision: { team: boolean; reason: string; title: string }): void {
+  if (!teamStoreOn()) return;
+  updateTeam(root, key, (data) => {
+    const now = Date.now();
+    data.team = {
+      title: decision.title,
+      mode: decision.team ? 'team' : 'one_agent',
+      reason: decision.reason,
+      members: data.team?.members ?? [],
+      startedAt: data.team?.startedAt ?? now,
+      updatedAt: now,
+    };
+  });
+}
+
 /** The file of one conversation in one project folder. `key` is the conversation's key (its session, or its run when it has none). */
 export function teamFileOf(root: string, key: string): string {
   const digest = createHash('sha256').update(key).digest('hex').slice(0, 32);

@@ -1,4 +1,4 @@
-import { loadTeam, saveTeam, type MailState, type TeamFile, type TeamMail } from './teamStore';
+import { loadTeam, saveTeam, teamStoreOn, type MailState, type TeamFile, type TeamMail } from './teamStore';
 
 /**
  * Messages between the helpers of one run. A message is stored in the conversation's team mailbox with a state:
@@ -17,7 +17,7 @@ export const TEAM_MAIL_PING_PONG_LIMIT = 20;
 export class TeamMailbox {
   private memory: TeamFile = { mail: [] };
 
-  constructor(private readonly root: string, private readonly key: string, private readonly persist: boolean) {}
+  constructor(private readonly root: string, private readonly key: string, private readonly persist: boolean = teamStoreOn()) {}
 
   /** Reads the latest copy, applies `change`, and saves only when something changed. */
   change<T>(change: (data: TeamFile) => T): T {

@@ -965,10 +965,13 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'todo_write',
     description:
-      'Create or replace the live TODO list for this run. Own the task breakdown; update as work progresses.',
+      'Create or replace the live TODO list for this run. Own the task breakdown; update as work progresses. Also say whether this plan is a team: team true when two or more items can start now and touch different files (helpers then work at once, each on its own items); team false when the steps depend on each other, so one agent does them in order. Give a short teamReason. Decide from the work itself, never from a word in the request.',
     inputSchema: {
       type: 'object',
       properties: {
+        title: { type: 'string', description: 'The plan\'s short title, used as the team\'s name.' },
+        team: { type: 'boolean', description: 'true: a team of helpers can do the items at once. false: one agent does them in order.' },
+        teamReason: { type: 'string', description: 'One short sentence: why this is a team, or why it is one agent.' },
         todos: {
           type: 'array',
           items: {

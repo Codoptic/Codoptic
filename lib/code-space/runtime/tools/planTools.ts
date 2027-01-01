@@ -12,6 +12,8 @@ import { MODEL_SPAWN_ROLES, parseSubagentRole } from '../subagentRoles';
 import { agentSpawnRequest } from '../customAgents';
 import { frameSubagentResult } from '../helperBoard';
 import { runTaskCreatedHooks } from '../userHooks';
+import { helperHome } from '../helperRetain';
+import { recordTeamDecision } from '../team/teamStore';
 
 /**
  * Normalize a model-supplied clarifying question into the richer schema.
@@ -327,7 +329,19 @@ export async function todoWrite(
     });
   }
   const notes = result?.notes ?? [];
-  return { content: [ctx.todoBoard?.format() || 'todo_write requires a live todo board.', ...notes.map((note) => `Note: ${note}`)].join('\n') };
+  // The lead's team decision on this plan, when it gave one (team: true or false, with a short reason).
+  const decision = teamDecisionOf(call.input);
+  if (decision && ctx.root) recordTeamDecision(ctx.root, helperHome(ctx.runId, ctx.sessionId), decision);
+  const teamLine = decision ? [`Team: ${decision.team ? 'yes' : 'no, one agent'}. ${decision.reason}`] : [];
+  return { content: [ctx.todoBoard?.format() || 'todo_write requires a live todo board.', ...notes.map((note) => `Note: ${note}`), ...teamLine].join('\n') };
+}
+
+/** The team decision a todo_write carries: `team` must be a boolean, and the reason is kept short. Absent: no decision. */
+export function teamDecisionOf(input: Record<string, unknown>): { team: boolean; reason: string; title: string } | undefined {
+  if (typeof input.team !== 'boolean') return undefined;
+  const reason = typeof input.teamReason === 'string' ? input.teamReason.replace(/\s+/g, ' ').trim().slice(0, 240) : '';
+  const title = typeof input.title === 'string' ? input.title.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+  return { team: input.team, reason: reason || (input.team ? 'The steps can run at once.' : 'The steps depend on each other.'), title: title || 'Plan' };
 }
 
 export function todoUpdate(
