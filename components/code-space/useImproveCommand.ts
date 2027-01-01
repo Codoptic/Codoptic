@@ -15,6 +15,8 @@ export interface OpenImproveCard {
   provider: ImproveProvider;
   requestId: number;
   pending: boolean;
+  /** The conversation was made by this /improve, in a new chat: closing the card without starting removes it. */
+  createdChat?: boolean;
 }
 
 /** What the improve command needs from the message box: it is emptied for a sent command, and gets a sentence back. */
@@ -32,11 +34,17 @@ export function useImproveCommand({
   sessionId,
   setReviewNotice,
   box,
+  startConversation,
+  dropConversation,
 }: {
   projectRootPath: string | null | undefined;
   sessionId: string | undefined;
   setReviewNotice: (notice: { text: string } | null) => void;
   box: ImproveBox;
+  /** Makes a conversation the way the first message does, for /improve typed in a new chat (V2_J point 2). */
+  startConversation?: () => string | undefined;
+  /** Removes a conversation that was made for a card and never started. */
+  dropConversation?: (sessionId: string) => void;
 }) {
   const [improveTick, setImproveTick] = useState(0);
   const [improveCard, setImproveCard] = useState<OpenImproveCard | null>(null);
@@ -54,14 +62,16 @@ export function useImproveCommand({
    */
   const runImproveCommand = (sentence: string) => {
     if (!projectRootPath) return setReviewNotice({ text: 'Open a folder to improve a number.' });
-    // The goal belongs to a conversation: in a new chat the sentence stays in the box until one message has been sent.
-    if (!sessionId) return setReviewNotice({ text: 'Send one message first. /improve works inside a conversation, and your sentence stays in the box.' });
+    // The goal belongs to a conversation. In a new chat the conversation is made here, as the first message would make it.
+    const madeChat = sessionId ? undefined : startConversation?.();
+    const chat = sessionId ?? madeChat;
+    if (!chat) return setReviewNotice({ text: 'Send one message first. /improve works inside a conversation, and your sentence stays in the box.' });
     const root = projectRootPath;
     const name = root.split('/').filter(Boolean).pop() ?? root;
     const providerInfo = improveProviderInfo();
     const requestId = ++improveRequests.current;
     const blank = (text: string, reason: string): ImproveCardProposal => ({ sentence: text, settings: { command: '', rule: { kind: 'line', pattern: '' }, direction: 'lower' }, reason });
-    const open = (card: ImproveCardProposal, pending: boolean) => setImproveCard({ card, root, name, sessionId, provider: providerInfo, requestId, pending });
+    const open = (card: ImproveCardProposal, pending: boolean) => setImproveCard({ card, root, name, sessionId: chat, provider: providerInfo, requestId, pending, ...(madeChat ? { createdChat: true } : {}) });
     box.empty();
     if (!sentence) return open(blank('', 'Say which number to improve, or fill in the card.'), false);
     open(blank(sentence, 'Working out the measure...'), true);
@@ -78,6 +88,8 @@ export function useImproveCommand({
   /** Closes the card and puts its sentence back in the box, unless the box has something typed. */
   const closeImproveCard = () => {
     const sentence = improveCard?.card.sentence ?? '';
+    // A conversation this card made, closed before anything was started, is not left behind in the sidebar.
+    if (improveCard?.createdChat) dropConversation?.(improveCard.sessionId);
     setImproveCard(null);
     if (sentence) box.restore(sentence);
   };

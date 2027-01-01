@@ -187,6 +187,10 @@ interface AgentPanelProps {
   taskCount?: { running: number; all: number };
   changeCount?: number;
   onSubmitPrompt: (prompt: string, attachments?: SelectedMention[], options?: CodeSpacePromptOptions) => void;
+  /** Makes a conversation for /improve typed in a new chat, the way the first message makes it (V2_J point 2). */
+  onStartConversation?: () => string | undefined;
+  /** Removes a conversation an /improve card made and that never started. */
+  onDropConversation?: (sessionId: string) => void;
   /** Resolves with ok=false when the server rejected the message, so the draft can be restored. */
   onSteer?: (prompt: string, mode?: 'queue' | 'steer' | 'interrupt') => Promise<{ ok: boolean; error?: string; waitingForApproval?: boolean } | void> | void;
   /** Edit or remove a message that was queued during the run, before the agent reads it. */
@@ -591,6 +595,8 @@ const composerDrafts = new Map<string, { text: string; mentions: SelectedMention
 
 export function AgentPanel({
   session,
+  onStartConversation,
+  onDropConversation,
   loading = false,
   pendingApprovals = [],
   onApprovalResolved,
@@ -1229,6 +1235,8 @@ export function AgentPanel({
   const improve = useImproveCommand({
     projectRootPath,
     sessionId: session?.id,
+    startConversation: onStartConversation,
+    dropConversation: onDropConversation,
     setReviewNotice,
     box: {
       empty: () => {
