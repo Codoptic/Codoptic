@@ -129,7 +129,11 @@ async function usedMcpNames(ticId: string): Promise<Set<string>> {
 export async function turnServerTools(ticId: string, message?: string, source: ServerSource = serverSource()): Promise<TicTool[]> {
   const [catalogue, apps] = await Promise.all([source.catalogue, source.apps]);
   const used = await usedMcpNames(ticId);
-  return [...offerFrom(catalogue, { used, message }).tools, ...apps];
+  const local = offerFrom(catalogue, { used, message }).tools;
+  // A server the person added is also listed as a connected app, with the same tool names. The server's own copy is kept (it is the one
+  // Codoptic approved and pinned); the app's copy would make the name appear twice, and loop.ts then drops both.
+  const localNames = new Set(local.map((tool) => tool.spec.name));
+  return [...local, ...apps.filter((tool) => !localNames.has(tool.spec.name))];
 }
 
 /** Every tool name a person may write a rule for. Built the same way as the tools Tic is given, without the tool servers. */

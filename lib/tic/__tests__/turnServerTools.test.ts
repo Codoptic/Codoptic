@@ -77,4 +77,14 @@ describe('the tools a turn is offered, cut from the whole list through the Tic s
     expect(names(next)).not.toContain('mcp__other__o_199');
     expect(summaryOf(next)).toContain('other offers 150 of 200; 50 not offered.');
   });
+
+  it('a server that is also a connected app is offered once per tool, so its tools are not dropped as duplicates', async () => {
+    // The Plugins page lists a server the person added as a connected app too, with the same tool names. Both sources must not both
+    // reach the model: the model would see the name twice and Tic would drop it (loop.ts drops repeated names).
+    const ticId = newId('tic');
+    const app = { spec: { name: 'mcp__other__o_5', description: 'App copy.', inputSchema: { type: 'object', properties: {} } }, describe: () => ({ kind: 'send', once: false, target: 'other/o_5', preview: 'Ask.' }), run: async () => ({ text: 'ok' }) };
+    const source = { catalogue: serverCatalogue(fakeDeps()), apps: Promise.resolve([app as never]) };
+    const tools = await turnServerTools(ticId, 'Use o_5 for this one', source);
+    expect(names(tools).filter((name) => name === 'mcp__other__o_5')).toHaveLength(1);
+  });
 });
