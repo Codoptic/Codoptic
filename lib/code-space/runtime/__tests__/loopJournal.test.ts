@@ -93,17 +93,33 @@ describe('evidence', () => {
     let j = emptyJournal(SESSION, NOW);
     for (const stage of STAGES) {
       noteRunCommand(SESSION, 'npm run typecheck', 0, NOW);
-      // A failing command that is not the project's check: it is evidence only. A failing project check now refuses a pass (W2.4).
-      noteRunCommand(SESSION, 'node scripts/report.js', 1, NOW);
+      noteRunCommand(SESSION, 'npm test', 1, NOW);
       const input = stage === 'Revalidate' ? { summary: 'Ran the typecheck and the tests again', acceptance: 'pass', open: 0 } : { summary: stage === 'Test' ? 'Ran the tests' : summary(stage), findings: 0 };
+      const out = recordEntry(j, { stage, ...input }, (since) => commandsSince(SESSION, since), 'run-j', NOW);
+      if (!out.ok) {
+        // A pass over the project's failing npm test is refused (W2.4): the round stays open.
+        expect(stage).toBe('Revalidate');
+        expect(out.reason).toMatch(/npm test/);
+        return;
+      }
+      j = out.value.journal;
+    }
+    throw new Error('the pass over a failing npm test was accepted');
+  });
+
+  it('accepts the same round when the pass names the failing npm test as old, and lists it as excused', () => {
+    let j = emptyJournal(SESSION, NOW);
+    for (const stage of STAGES) {
+      noteRunCommand(SESSION, 'npm run typecheck', 0, NOW);
+      noteRunCommand(SESSION, 'npm test', 1, NOW);
+      const input = stage === 'Revalidate' ? { summary: 'Ran the typecheck; npm test was already failing before the work, so it is old', acceptance: 'pass', open: 0 } : { summary: stage === 'Test' ? 'Ran the tests' : summary(stage), findings: 0 };
       const out = recordEntry(j, { stage, ...input }, (since) => commandsSince(SESSION, since), 'run-j', NOW);
       if (!out.ok) throw new Error(out.reason);
       j = out.value.journal;
     }
     const decided = decideRound(j, NOW);
     expect(decided).toMatchObject({ ok: true, value: { decision: 'complete' } });
-    // It said "every check ran and exited 0" with the tests failing.
-    expect((decided as { value: { note: string } }).value.note).toBe('Round 1 passed: npm run typecheck exited 0, and node scripts/report.js ended with 1.');
+    expect((decided as { value: { note: string } }).value.note).toBe('Round 1 passed: npm run typecheck exited 0, and npm test ended with 1. Excused, failing before the work: npm test.');
   });
 
   it('refuses a pass whose command did not exit 0', () => {

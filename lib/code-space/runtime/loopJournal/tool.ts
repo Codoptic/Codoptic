@@ -6,6 +6,9 @@ import { decideRound, journalTable, nextAnswer, recordEntry, type Journal } from
 import { changeJournal, loadJournal } from './store';
 import { clearRefusals, isWithdrawn, noteRefusal, withdraw } from './withdrawal';
 
+/** The person asked for passing tests, in words like "make the tests pass" or "fix the failing checks". */
+const ASKS_FOR_PASS = /\b(tests?|checks?|suite|specs?)\b[^.\n]*\b(pass|passing|green)\b|\b(pass|passing|green)\b[^.\n]*\b(tests?|checks?|suite)\b|\bfix\b[^.\n]*\b(failing|broken)\b/i;
+
 const refuse = (content: string): ToolExecutionResult => ({ content, isError: true, recoverable: true });
 
 const numberOf = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
@@ -81,6 +84,8 @@ export async function loopJournalTool(call: ToolCall, ctx: CodeAgentContext): Pr
         (since) => commandsSince(sessionId, since),
         ctx.runId,
         now,
+        // No failure from before the work is known to this journal yet (the mission's own baseline is private to it), so a failure is old only when the pass names it.
+        { asksForPass: ASKS_FOR_PASS.test(ctx.userRequest ?? ''), failingBefore: [] },
       );
       if (!result.ok) return result;
       // Revalidate is decided at once, by the same rules as "decide": a model that never asked went on into round after round.
