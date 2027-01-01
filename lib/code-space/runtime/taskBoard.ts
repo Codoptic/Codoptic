@@ -71,8 +71,8 @@ const firstLine = (text: string, limit: number) => {
 };
 
 /** A reviewer's task is its whole brief, which opens by telling the model what it is. The row says what it does for the person. */
-export function helperTitle(task: string): string {
-  if (task.startsWith('You are a clean-context critic.')) return 'Review the change';
+export function helperTitle(task: string, role?: string): string {
+  if (role === 'critic' || task.startsWith('You are a clean-context critic.')) return 'Review the change';
   if (task.startsWith('You are a fact-checker.')) {
     const file = /(?:the text of|You check) (\S+?)(?: below|, below)/.exec(task)?.[1];
     return file ? `Check the facts in ${redactSecretText(file)}` : 'Check the facts';
@@ -106,7 +106,7 @@ async function helperRows(runId: string): Promise<TaskRow[]> {
   return [...tracked, ...others].map((helper) => ({
     id: `helper:${runId}/${helper.id}`,
     kind: 'helper' as const,
-    title: helperTitle(helper.task),
+    title: helperTitle(helper.task, helper.role),
     by: helper.role,
     ...HELPER[helper.state],
     ...(helperNoteText(helper) ? { note: helperNoteText(helper) } : {}),
