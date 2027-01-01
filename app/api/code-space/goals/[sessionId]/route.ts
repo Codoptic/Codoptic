@@ -5,6 +5,9 @@ import { improveId, markImproveStopped, stopImprove, superviseImprove } from '@/
 import { createImproveGoal, goalView, ImproveSettingsSchema, loadGoal, updateGoal } from '@/lib/code-space/runtime/goalStore';
 import { loadState } from '@/lib/improve/state';
 import { improveViewOf } from '@/lib/improve/view';
+import { roundAskingFor } from '@/lib/improve/asking';
+import { allRunRecords } from '@/lib/code-space/runtime/runIndex';
+import { listParkedToolCalls } from '@/lib/code-space/runtime/pendingToolApproval';
 import { ProviderIdSchema } from '@/lib/agent/providers/schema';
 import type { ProviderId } from '@/lib/agent/providers';
 
@@ -19,7 +22,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ session
   if (!goal) return Response.json({ goal: null });
   if (goal.goalKind !== 'improve') return Response.json({ goal: goalView(goal) });
   const state = await loadState(improveId(goal)).catch(() => null);
-  return Response.json({ goal: goalView(goal), improve: improveViewOf(state, { ...goal, usedMs: goalView(goal).usedMs, limitSet: goal.improve?.maxHours !== undefined }) });
+  const asking = roundAskingFor(goal.sessionId, await allRunRecords(), (runId) => listParkedToolCalls(runId));
+  return Response.json({ goal: goalView(goal), improve: improveViewOf(state, { ...goal, usedMs: goalView(goal).usedMs, limitSet: goal.improve?.maxHours !== undefined }, asking) });
 }
 
 const StartBody = z.object({

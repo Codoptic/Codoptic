@@ -5,10 +5,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, ErrorLine, field } from '@/components/ui';
 import { fetchImproveView, sendImproveNote, stopImproveGoal, type ImproveViewWire } from '@/lib/code-space/client/improveRequests';
 import { formatDuration } from '@/lib/code-space/runInfo';
+import { ToolApprovalCard } from '@/components/code-space/ToolApprovalCard';
 import type { ImproveRoundView, ImproveViewState } from '@/lib/improve/view';
 
 const LIVE_GOAL = ['active', 'waiting', 'asleep'];
 const TONE: Record<ImproveViewState, string> = {
+  asking: 'text-warn',
   first_measure: 'text-accent',
   running: 'text-accent',
   waiting: 'text-warn',
@@ -21,6 +23,7 @@ const TONE: Record<ImproveViewState, string> = {
   stuck: 'text-danger',
 };
 const MARK: Record<ImproveViewState, string> = {
+  asking: '!',
   first_measure: '…',
   running: '…',
   waiting: '⏸',
@@ -114,6 +117,7 @@ export function ImproveGoal({ sessionId }: { sessionId: string }) {
       </div>
       <p className="mt-1 text-ink-300 break-words">{data.condition}</p>
       {view.note ? <p className="mt-1 break-words text-ink-300">{view.note}</p> : null}
+      {view.asking ? <div className="mt-3"><ToolApprovalCard approvals={[view.asking]} onResolved={() => void refresh()} /></div> : null}
 
       <dl className="mt-3 grid grid-cols-3 gap-2 text-center">
         <div className="rounded-md bg-ink-950 p-2"><dt className="text-ink-300">At the start</dt><dd className="text-base font-semibold tabular-nums">{numberText(view.startNumber)}</dd></div>

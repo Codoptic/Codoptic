@@ -4,9 +4,11 @@
  * and this turns them into the view. Nothing here decides a change; it only says what the loop has decided.
  */
 import type { Direction } from './keepRule';
+import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import type { LoopState, RoundRecord } from './state';
 
 export type ImproveViewState =
+  | 'asking'
   | 'first_measure'
   | 'running'
   | 'waiting'
@@ -54,6 +56,8 @@ export interface ImproveView {
   /** The branch of the best version, when one was kept. */
   bestBranch?: string;
   running?: { round: number; idea: string };
+  /** The approval a round is waiting on, shown with Approve and Decline on the card (V2_J point 0). */
+  asking?: PendingToolApproval;
   /** When the next try after an outage is, in ms since the epoch. */
   retryAt?: number;
   usedMs: number;
@@ -71,6 +75,7 @@ const ERROR_WORDS = /\(no API key found\)/;
 
 const LABELS: Record<ImproveViewState, string> = {
   first_measure: 'Measuring the number at the start',
+  asking: 'Waiting for you',
   running: 'Working on a change',
   waiting: 'Waiting for the model',
   needs_you: 'Needs you',
@@ -134,9 +139,9 @@ export function viewStateOf(state: LoopState | null, goalStatus: string): Improv
   }
 }
 
-export function improveViewOf(state: LoopState | null, goal: { status: string; maxMs: number; usedMs: number; note?: string; improveRetryAt?: number; limitSet?: boolean }): ImproveView {
+export function improveViewOf(state: LoopState | null, goal: { status: string; maxMs: number; usedMs: number; note?: string; improveRetryAt?: number; limitSet?: boolean }, asking: PendingToolApproval | null = null): ImproveView {
   const direction: Direction = state?.settings.direction ?? 'lower';
-  const view = viewStateOf(state, goal.status);
+  const view: ImproveViewState = asking ? 'asking' : viewStateOf(state, goal.status);
   const startNumber = state?.start?.median;
   const nowNumber = state?.best?.median ?? startNumber;
   const rounds = state?.rounds ?? [];
@@ -173,6 +178,7 @@ export function improveViewOf(state: LoopState | null, goal: { status: string; m
     })),
     ...(state?.best?.branch ? { bestBranch: state.best.branch } : {}),
     ...(running ? { running } : {}),
+    ...(asking ? { asking } : {}),
     ...(view === 'waiting' && goal.improveRetryAt ? { retryAt: goal.improveRetryAt } : {}),
     usedMs: goal.usedMs,
     maxMs: goal.maxMs,
