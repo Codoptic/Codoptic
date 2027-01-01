@@ -2,6 +2,8 @@
 
 /** Said first in the export menu and kept in the web page's note: presses do not play in the HTML file until the player (V11) is in. */
 export const HTML_PRESS_NOTE = 'Presses do not play in the HTML file. Its pictures and words are exact, but buttons only show.';
+/** Said under the Word choice, so nobody expects the exact look from it. */
+export const WORD_NOTE = 'Word keeps the words and pictures, in reading order, so you can edit the text. PDF keeps the exact look.';
 
 export const EXPORT_FORMATS = [
   { id: 'pdf', label: 'PDF: exact look', making: 'PDF', extension: 'pdf', mime: 'application/pdf', scope: 'file' },

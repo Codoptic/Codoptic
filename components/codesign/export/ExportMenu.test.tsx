@@ -75,3 +75,19 @@ it('does not say so when every chosen board has one size', async () => {
   expect(document.querySelector('[role="note"]')).toBeNull();
   await act(async () => root.unmount());
 });
+
+it('says the press note only for the web page, and what Word keeps only for Word', async () => {
+  const root = await mount();
+  await act(async () => button('Export').click());
+  const text = () => dialog()?.textContent ?? '';
+  const pick = async (label: string) => act(async () => ([...document.querySelectorAll('input[type="radio"]')].find((i) => i.closest('label')?.textContent === label) as HTMLInputElement).click());
+  expect(text()).not.toContain('Presses do not play');
+  expect(text()).not.toContain('Word keeps the words');
+  await pick('Web page, one file that works offline');
+  expect(text()).toContain('Presses do not play in the HTML file');
+  expect(text()).not.toContain('Word keeps the words');
+  await pick('Word: edit the text');
+  expect(text()).not.toContain('Presses do not play');
+  expect(text()).toContain('Word keeps the words and pictures');
+  await act(async () => root.unmount());
+});
