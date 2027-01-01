@@ -7,7 +7,7 @@
  * learns nothing from which one it was.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { designsRoot, DESIGN_ID } from '@/lib/codesign/store';
 import { stateDir } from '@/lib/speech/paths';
@@ -81,7 +81,23 @@ function writePrivate(file: string, text: string): void {
   renameSync(temp, file);
 }
 
+/** Whether the first read since the server started has swept the share folder. */
+let swept = false;
+
+/** The link records. The first read since the server started first removes what a crash left behind (see sweepOrphanLinks). */
 function readRecords(): Record<string, LinkRecord> {
+  if (!swept) {
+    swept = true;
+    try {
+      sweepOrphanLinks();
+    } catch {
+      // A sweep that fails leaves the files as they are; the links still work.
+    }
+  }
+  return readRawRecords();
+}
+
+function readRawRecords(): Record<string, LinkRecord> {
   if (!existsSync(linksFile())) return {};
   try {
     const value: unknown = JSON.parse(readFileSync(linksFile(), 'utf8'));
@@ -106,6 +122,45 @@ export function withLinkLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
     if (linkQueues.get(id) === tail) linkQueues.delete(id);
   });
   return run;
+}
+
+/** A link folder or temp file this code made and left behind: older than this, and with no record, it is removed. */
+const ORPHAN_AGE_MS = 10 * 60 * 1000;
+const LINK_FOLDER_NAME = /^[A-Za-z0-9_-]{43}$/;
+const TEMP_FILE_NAME = /^links\.json\.\d+\.tmp$/;
+
+/**
+ * Removes what a kill left behind: a link folder with no record (a kill between the copy and links.json), and a links.json temp
+ * file (a kill during a write). Only names this code makes, and only when older than 10 minutes, so a copy being made is never
+ * touched. A symbolic link is never followed: it is left as it is. Returns how many were removed.
+ */
+export function sweepOrphanLinks(now = Date.now()): number {
+  let names: string[];
+  try {
+    names = readdirSync(root());
+  } catch {
+    return 0;
+  }
+  const records = readRawRecords();
+  let removed = 0;
+  for (const name of names) {
+    const target = path.join(root(), name);
+    let info;
+    try {
+      info = lstatSync(target);
+    } catch {
+      continue;
+    }
+    if (info.isSymbolicLink() || now - info.mtimeMs < ORPHAN_AGE_MS) continue;
+    if (info.isFile() && TEMP_FILE_NAME.test(name)) {
+      rmSync(target, { force: true });
+      removed += 1;
+    } else if (info.isDirectory() && LINK_FOLDER_NAME.test(name) && !Object.prototype.hasOwnProperty.call(records, name)) {
+      rmSync(target, { recursive: true, force: true });
+      removed += 1;
+    }
+  }
+  return removed;
 }
 
 /** A design's own file is the proof it still exists. A design moved to the trash has none here, so its links stop. */
