@@ -18,6 +18,7 @@
  */
 import { createHash } from 'node:crypto';
 import { isReadOnlyShellLine } from './shell/policy';
+import { commandShape } from './helperProgress';
 
 export const REPEAT_SOFT_THRESHOLD = 3;
 export const REPEAT_HARD_THRESHOLD = 5;
@@ -73,8 +74,33 @@ export function movedToJob(output: string): string | undefined {
   return MOVED_TO_JOB.exec(output)?.[1];
 }
 
+/**
+ * The key a command that hangs is counted by: its shape, so "node --test x.js 2>&1 | head -180" after "node --test x.js" is the
+ * same attempt. The normal repeat streak keeps the full key, because "| head" and "| tail" of one command are two useful reads.
+ */
+function hungKeyOf(tool: string, input: unknown): string {
+  const given = (input ?? {}) as Record<string, unknown>;
+  if (tool !== 'run_command' || typeof given.command !== 'string') return RepeatGuard.keyOf(tool, input);
+  return RepeatGuard.keyOf(tool, { ...given, command: commandShape(given.command) });
+}
+
 function digest(text: string): string {
   return createHash('sha1').update(text.replace(RUN_TIME, '$1')).digest('hex');
+}
+
+/**
+ * What a result is compared by. A read's first line carries its numbers (the lines read, the count of the file, the line
+ * asked for past the end), which change with every range asked for even when the result is the same dead end (1 Jan 2027:
+ * twelve reads past the end of a 432-line file were never the same). Those numbers are set aside; the body is not.
+ */
+function resultDigest(tool: string, output: string): string {
+  if (tool !== 'read_file') return digest(output);
+  // Only the read's own wording is set aside: its header, and its past-the-end message. A numbered line of the file is data.
+  const masked = output
+    .replace(/\(lines \d+-\d+ of \d+\)/, '(lines of #)')
+    .replace(/^(.*?)has \d+ lines?, so startLine \d+ is past the end\. Read from line 1 to \d+\./, '$1past the end')
+    .replace(/ \(\d+ lines\)\.$/, ' (lines)');
+  return digest(masked);
 }
 
 const NUMBER = /\d+/g;
@@ -121,7 +147,7 @@ export class RepeatGuard {
     // The call would be the next one of a cycle that has already repeated the hard threshold times.
     const cycleBlock = CYCLE_PERIODS.some((period) => this.history.length >= period && this.history[this.history.length - period]?.key === key && this.cycleReps(period) >= REPEAT_HARD_THRESHOLD);
     const nearBlock = this.near !== null && this.nearStreak >= REPEAT_NEAR_HARD_THRESHOLD - 1 && this.near.id === nearIdOf(tool, input);
-    const hungBlock = this.hung !== null && this.hung.key === key && this.hung.stopped >= HUNG_MAX_RUNS;
+    const hungBlock = this.hung !== null && this.hung.key === hungKeyOf(tool, input) && this.hung.stopped >= HUNG_MAX_RUNS;
     if (streakBlock || cycleBlock || nearBlock || hungBlock) {
       this.blockedHung = hungBlock;
       this.blockedNear = !hungBlock && !streakBlock && !cycleBlock;
@@ -148,8 +174,8 @@ export class RepeatGuard {
     const key = RepeatGuard.keyOf(tool, input);
     // A read counts as the same only when its result is identical: a different part of a file is a different result.
     const id = nearIdOf(tool, input);
-    const hash = digest(output);
-    const sameNear = this.near !== null && this.near.id === id && (tool === 'read_file' ? digest(this.near.output) === hash : sameButFor(this.near, key, output));
+    const hash = resultDigest(tool, output);
+    const sameNear = this.near !== null && this.near.id === id && (tool === 'read_file' ? resultDigest(tool, this.near.output) === hash : sameButFor(this.near, key, output));
     this.nearStreak = NEAR_TOOLS.has(tool) && sameNear ? this.nearStreak + 1 : 1;
     this.near = NEAR_TOOLS.has(tool) ? { id, key, output } : null;
     if (key === this.lastKey && hash === this.lastOutput) this.streak += 1;
@@ -177,7 +203,7 @@ export class RepeatGuard {
       if (mutated) this.hung = null;
       return false;
     }
-    const key = RepeatGuard.keyOf(tool, input);
+    const key = hungKeyOf(tool, input);
     const jobId = movedToJob(output);
     if (!jobId) {
       // It ended this time, or another command may have changed what the hanging one will meet.

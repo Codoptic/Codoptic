@@ -10,6 +10,7 @@ import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 import { planCommit } from '../commitSafety';
 import { addWorktree, commitWorktree } from '../worktreeManager';
+import { claimAsRun } from './conversationFixtures';
 
 // Real git in temp folders. A secret-looking file is never committed by accident: it is named back, and only an explicit list commits it.
 const AWS_KEY = 'AKIAIOSFODNN7EXAMPLE';
@@ -70,7 +71,9 @@ describe('planCommit', () => {
 
 describe('git_commit', () => {
   it('commits the code and leaves the secrets out, naming them in the result', async () => {
-    const result = await new ToolExecutor().execute(call('git_commit', { message: 'work' }), ctxFor(repo));
+    const ctx = ctxFor(repo);
+    claimAsRun(ctx, repo, ['src/app.ts', 'src/new.ts', '.env', 'id_rsa', 'notes.txt']);
+    const result = await new ToolExecutor().execute(call('git_commit', { message: 'work' }), ctx);
     expect(result.isError).toBeFalsy();
     expect(lastCommitFiles()).toEqual(['src/app.ts', 'src/new.ts']);
     expect(result.content).toMatch(/Left out, because they look like secrets/);

@@ -3,7 +3,7 @@
  * guessed about what the text should say, and an edit that still lacks its search or replace is left for the tool to refuse.
  */
 
-const FIELDS = 'path|file_path|search|replace|reason|replaceAll|replace_all';
+const FIELDS = 'path|file_path|search|replace|old_string|new_string|reason|replaceAll|replace_all';
 /** After a quote that ends a text: the next field of the same edit, or the end of the edit or the list. */
 const ENDS_TEXT = new RegExp(`^\\s*(?:,\\s*"(?:${FIELDS})"\\s*:|\\}\\s*(?:,\\s*\\{|\\]|$))`);
 const NAMES_FIELD = new RegExp(`^(?:${FIELDS})"\\s*:`);
@@ -69,6 +69,18 @@ function joinPieces(edits: unknown[]): unknown[] {
   return out;
 }
 
+/**
+ * An edit named with either pair of words is the same edit: old_string and new_string are the names the schema gives, and
+ * search and replace are the names the tool has always read. Only a missing name is filled, from the other pair.
+ */
+export function withEditNames(edit: unknown): unknown {
+  if (!isObject(edit)) return edit;
+  const out: Record<string, unknown> = { ...edit };
+  if (out.search === undefined && typeof out.old_string === 'string') out.search = out.old_string;
+  if (out.replace === undefined && typeof out.new_string === 'string') out.replace = out.new_string;
+  return out;
+}
+
 /** The edits of a call as a list, or null when what arrived is no list of edits. */
 export function readEdits(value: unknown): unknown[] | null {
   let edits = value;
@@ -82,5 +94,5 @@ export function readEdits(value: unknown): unknown[] | null {
     }
   }
   if (isObject(edits)) edits = [edits];
-  return Array.isArray(edits) ? joinPieces(edits) : null;
+  return Array.isArray(edits) ? joinPieces(edits).map(withEditNames) : null;
 }
