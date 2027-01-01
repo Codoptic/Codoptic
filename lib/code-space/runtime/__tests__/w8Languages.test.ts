@@ -156,3 +156,10 @@ describe('checks of several packages, and a check that cannot run (point 5)', ()
     expect(await runWithTerminal({ command: 'no-such-tool-codoptic', args: ['test'], name: 'tests' }, os.tmpdir(), new AbortController().signal)).toBeNull();
   });
 });
+
+describe('a check that broke is not a check that could not run (point 4)', () => {
+  it('a script that prints "command not found" and fails is a failed try, not a missing tool', async () => {
+    const check = { command: 'node', args: ['-e', 'console.log("build step: command not found"); process.exit(1)'], name: 'tests' };
+    expect(await runWithTerminal(check, os.tmpdir(), new AbortController().signal)).toBe(false);
+  });
+});

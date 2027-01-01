@@ -140,7 +140,7 @@ describe('every package a change touches is checked (point 5)', () => {
       'api/b.ts': 'export const b = 2;\n',
     });
     const tests = (await new ValidationRunner().detectValidationCommands(root, ['web/a.ts', 'api/b.ts'])).filter((command) => command.kind === 'test');
-    expect(tests.map((command) => command.cwd).sort()).toEqual([path.join(root, 'api'), path.join(root, 'web')]);
+    expect(tests.map((command) => command.cwd).sort()).toEqual([path.join(root, 'api'), root, path.join(root, 'web')].sort());
   });
 
   it('checks a Go module below the root, in its own folder', async () => {
@@ -148,5 +148,44 @@ describe('every package a change touches is checked (point 5)', () => {
     const commands = await new ValidationRunner().detectValidationCommands(root, ['services/api/main.go']);
     if (!hasTool('go')) return expect(commands).toEqual([]);
     expect(commands).toEqual([expect.objectContaining({ kind: 'test', command: 'go', args: ['test', './...'], cwd: path.join(root, 'services', 'api') })]);
+  });
+});
+
+describe('a change in another language is checked even when the project has a package.json (points 1 and 2)', () => {
+  it('runs the Go module for a Go change, and not the root package checks for it', async () => {
+    const root = await project({
+      'package.json': JSON.stringify({ scripts: { test: 'node -e "process.exit(1)"' } }),
+      'svc/go.mod': 'module example.com/svc\n\ngo 1.21\n',
+      'svc/main.go': 'package main\n',
+    });
+    const tests = (await new ValidationRunner().detectValidationCommands(root, ['svc/main.go'])).filter((command) => command.kind === 'test');
+    if (!hasTool('go')) return expect(tests).toEqual([]);
+    expect(tests).toEqual([expect.objectContaining({ command: 'go', cwd: path.join(root, 'svc') })]);
+  });
+
+  it('checks a Go module alongside the JavaScript package a mixed change touches', async () => {
+    const root = await project({
+      'web/package.json': JSON.stringify({ scripts: { test: 'vitest run' } }),
+      'svc/go.mod': 'module example.com/svc\n',
+      'web/a.ts': '',
+      'svc/main.go': 'package main\n',
+    });
+    const commands = (await new ValidationRunner().detectValidationCommands(root, ['web/a.ts', 'svc/main.go'])).filter((command) => command.kind === 'test');
+    if (!hasTool('go')) return expect(commands.map((command) => command.cwd)).toEqual([path.join(root, 'web')]);
+    expect(commands.map((command) => command.cwd).sort()).toEqual([path.join(root, 'svc'), path.join(root, 'web')].sort());
+  });
+
+  it('names a Go tool that is not installed even when other checks ran', async () => {
+    const root = await project({ 'package.json': JSON.stringify({ scripts: { test: 'node -e "0"' } }), 'svc/go.mod': 'module example.com/svc\n', 'svc/main.go': 'package main\n' });
+    const saved = process.env.PATH;
+    process.env.PATH = '/nonexistent-dir';
+    try {
+      const runner = new ValidationRunner();
+      const commands = (await runner.detectValidationCommands(root, ['svc/main.go'])).filter((command) => command.kind === 'test' && command.command === 'node');
+      const results = await runner.runValidationCommands(root, 'run-mixed', commands, undefined, {}, ['svc/main.go']);
+      expect(results.map((result) => result.output).join('\n')).toContain('not checked: Go');
+    } finally {
+      process.env.PATH = saved;
+    }
   });
 });

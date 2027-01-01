@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { isTestPath } from '../completionEvidence';
@@ -34,7 +34,12 @@ export interface ProbeRun {
   /** What the code gave back, or the error it threw. Null when the probe itself could not run: that says nothing about the code. */
   shown: string | null;
   output: string;
+  /** Set when nothing can run here at all (a dependency is not downloaded, or the package's own tests do not build): the check says so by name. */
+  unrunnable?: string;
 }
+
+/** The first line of every file a Go check writes into the person's package. Only files that start with it are ever removed. */
+export const GO_MARK = '// codoptic-independent-probe: written by Codoptic for one check and removed after it. Safe to delete.';
 
 const NAME = 'codoptic-independent';
 const TEST_LIMIT_MS = 120_000;
@@ -98,7 +103,24 @@ async function goBench(root: string, source: string[]): Promise<TestBench | null
   const text = await readFile(path.join(root, goFile), 'utf8').catch(() => '');
   const name = /^package\s+(\w+)/m.exec(text)?.[1];
   if (!name) return null;
-  return { kind: 'go', home, folder: path.posix.dirname(goFile), extension: '_test.go', package: name };
+  const folder = path.posix.dirname(goFile);
+  await removeStaleGoFiles(root, folder);
+  return { kind: 'go', home, folder, extension: '_test.go', package: name };
+}
+
+/**
+ * Files a Go check left behind (a crash or a stop): only those that start with the marker line are removed, and never a file of the
+ * person's own. Run when a check starts, before anything is written.
+ */
+export async function removeStaleGoFiles(root: string, folder: string): Promise<void> {
+  const dir = path.join(root, folder);
+  const names = await readdir(dir).catch(() => [] as string[]);
+  for (const name of names) {
+    if (!name.endsWith('_test.go')) continue;
+    if (name !== 'codoptic_show_test.go' && !/^codoptic_independent_.*_test\.go$/.test(name)) continue;
+    const head = await readFile(path.join(dir, name), 'utf8').then((text) => text.split('\n')[0], () => '');
+    if (head === GO_MARK) await rm(path.join(dir, name), { force: true });
+  }
 }
 
 /** Whether a Go program is a run of the probe's own package that the module cache cannot serve: the project's own dependencies are not downloaded. */
@@ -140,7 +162,8 @@ export const probeFile = (bench: TestBench, id: string) => path.posix.join(bench
 const helperFile = (bench: TestBench) => path.posix.join(bench.folder, bench.kind === 'go' ? 'codoptic_show_test.go' : bench.kind === 'pytest' ? 'codoptic_show.py' : `codoptic-show.${/\.tsx?$/.test(bench.extension) ? 'ts' : 'mjs'}`);
 
 /** The helper for a Go package: `show` writes what it is given to the file the runner names, as the other helpers do. */
-const goShow = (pkg: string) => `package ${pkg}
+const goShow = (pkg: string) => `${GO_MARK}
+package ${pkg}
 
 import (
 	"encoding/json"
@@ -151,7 +174,7 @@ import (
 
 var codopticShown []string
 
-func show(run func() any) {
+func codopticShow(run func() any) {
 	out := ""
 	func() {
 		defer func() {
@@ -384,12 +407,17 @@ async function runGoProbe(root: string, bench: TestBench, id: string, code: stri
   const away = await mkdtemp(path.join(await realpath(tmpdir()), 'codoptic-program-'));
   const pkgDir = path.posix.relative(bench.home || '.', bench.folder) || '.';
   try {
-    await writeFile(full, code);
+    await writeFile(full, `${GO_MARK}\n${code}`);
     const ran = await terminal.run({ kind: 'test', command: 'env', args: [`CODOPTIC_SHOW_FILE=${shownAt}`, `CODOPTIC_PROGRAM_ROOT=${await realpath(root)}`, `CODOPTIC_PROGRAM_COPY=${path.join(away, 'project')}`, 'GOPROXY=off', 'GOTOOLCHAIN=local', 'GOFLAGS=-mod=readonly', 'go', 'test', '-count=1', '-run', `^${GO_PROBE_PREFIX}`, `./${pkgDir}`], cwd: path.join(root, bench.home), timeoutMs: TEST_LIMIT_MS, reason: 'Independent check of the request' } as TerminalCommand, root, signal, { sandbox: true, offline: true });
-    // A dependency the module cache does not hold says nothing about the code: the check is not run, and that is named.
-    if (GO_NOT_DOWNLOADED.test(ran.output)) throw new Error('not checked: Go (a dependency is not downloaded)');
+    const output = ran.output.slice(-3_000);
+    // A dependency the module cache does not hold says nothing about the code: nothing here can run it, and that is named.
+    if (GO_NOT_DOWNLOADED.test(ran.output)) return { shown: null, output, unrunnable: 'not checked: Go (a dependency is not downloaded)' };
+    // A build failure in a file that is not the probe's or its helper is the package's own tests, which do not build: the code is not judged.
+    const probeFiles = [path.posix.basename(file), 'codoptic_show_test.go'];
+    const failures = [...ran.output.matchAll(/^(\S+\.go):\d+/gm)].map((match) => path.posix.basename(match[1]!));
+    if (/\[(?:setup|build) failed\]/.test(ran.output) && failures.some((name) => !probeFiles.includes(name))) return { shown: null, output, unrunnable: 'not checked: Go (its tests do not build)' };
     const shown = await readFile(shownAt, 'utf8').then((text) => text.slice(0, SHOWN_CHARS), () => null);
-    return { shown, output: ran.output.slice(-3_000) };
+    return { shown, output };
   } finally {
     await rm(full, { force: true });
     await rm(shownAt, { force: true });

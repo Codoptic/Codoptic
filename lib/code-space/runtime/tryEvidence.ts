@@ -199,8 +199,10 @@ export const runWithTerminal: RunCommand = async (cmd, cwd, signal) => {
   if (!installed) return null;
   const command: TerminalCommand = { kind: 'test', command: cmd.command, args: cmd.args, reason: 'Compares the tries of a comparison', timeoutMs: 300_000, ...(cmd.cwd ? { cwd: cmd.cwd } : {}) };
   const result = await new TerminalRunner().run(command, cwd, signal);
-  // Pytest not installed in the project's Python is the same: the check could not run.
-  if (/No module named pytest|command not found/.test(result.output)) return null;
+  // The shell's own "not found" exit: the program is missing, so the check could not run. Pytest missing from the project's Python is
+  // the same, and only its last lines count, since a failing script can print that text anywhere.
+  if (result.exitCode === 127) return null;
+  if (cmd.command === 'python3' && /No module named pytest/.test(result.output.split('\n').slice(-3).join('\n'))) return null;
   return result.status === 'skipped' ? null : result.status === 'passed';
 };
 

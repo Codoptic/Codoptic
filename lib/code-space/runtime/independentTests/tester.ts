@@ -231,7 +231,7 @@ const LEFT_OUT_SYSTEM = `Someone listed what a request demands. Read the request
 Return only those, each with one worked example, the way points_to_check asks. Return an empty list when nothing is left out. Do not repeat or reword what is there, and add nothing the request does not ask for.`;
 
 const PROBE_SYSTEM = `You write a short probe for software you have not seen: one test file that builds one input, calls the code and shows the result. Reply with the file and nothing else: no explanation, no code fence.
-- Give the call to show as a function: show(() => theCall(input)). In JavaScript and TypeScript, await it. Show the code's whole return value, or the few values the point is about. Several calls can be shown as one object.
+- Give the call to show as a function: show(() => theCall(input)). In Go the helper is codopticShow(func() any { return theCall(input) }). In JavaScript and TypeScript, await it. Show the code's whole return value, or the few values the point is about. Several calls can be shown as one object.
 - Write no assertions and no judgement of your own.
 - Import only what the interface lists, by the same kind of path and the same kind of import the sample test uses.
 - Give ids, names and objects in the form the listed calls and the documents use. A title in a sentence, such as "the Essay task", is not the id the code takes. If none shows it, read it from the project's own data in the probe.
@@ -399,7 +399,7 @@ export function failedInProbe(shown: string, bench: TestBench, id: string): bool
 const FRAMEWORK = { vitest: 'vitest', jest: 'jest', node: 'node:test', pytest: 'pytest', go: 'go test' };
 
 function probeShape(bench: TestBench): string {
-  if (bench.kind === 'go') return `package ${bench.package}\n\nimport "testing"\n\nfunc TestCodopticIndependentProbe(t *testing.T) {\n\tshow(func() any { return ... })\n}\n\nThe name must start with TestCodopticIndependent. Call show in the package's own names, with no import of the package.`;
+  if (bench.kind === 'go') return `package ${bench.package}\n\nimport "testing"\n\nfunc TestCodopticIndependentProbe(t *testing.T) {\n\tcodopticShow(func() any { return ... })\n}\n\nThe name must start with TestCodopticIndependent. Call codopticShow with a function that returns the value, in the package's own names, with no import of the package.`;
   if (bench.kind === 'pytest') return `${showImport(bench)}\n\ndef test_probe():\n    show(lambda: ...)`;
   return `${showImport(bench)}\n${bench.kind === 'jest' ? '' : `import { it } from '${FRAMEWORK[bench.kind]}';\n`}\nit('probe', async () => {\n  await show(() => ...);\n});`;
 }
@@ -450,7 +450,7 @@ export function probesIn(reply: string, ids: string[]): Map<string, string> {
   const parts = reply.split(/^[ \t]*=== *(P\d+)[ =]*$/m);
   for (let at = 1; at + 1 < parts.length; at += 2) {
     const code = unfenced(parts[at + 1]!);
-    if (ids.includes(parts[at]!) && !found.has(parts[at]!) && code.includes('show(')) found.set(parts[at]!, code);
+    if (ids.includes(parts[at]!) && !found.has(parts[at]!) && (code.includes('show(') || code.includes('codopticShow('))) found.set(parts[at]!, code);
   }
   return found;
 }
@@ -865,10 +865,13 @@ export async function testIndependently(input: TesterInput): Promise<Independent
     let probe = previous?.probes[point.id] ?? '';
     let shown: string | null = null;
     let output = '';
+    let unrunnable: string | undefined;
     for (let attempt = 0; attempt < PROBE_ATTEMPTS && shown === null; attempt += 1) {
       within.signal?.throwIfAborted();
       if (!probe || attempt) ({ probe, sound } = await newProbe(point, { broken: probe ? { code: probe, output } : undefined }));
-      ({ shown, output } = await runProbe(root, bench, point.id, probe, within.signal, input.terminal));
+      ({ shown, output, unrunnable } = await runProbe(root, bench, point.id, probe, within.signal, input.terminal));
+      // Nothing can run here at all: asking again would say the same.
+      if (unrunnable) break;
     }
     // Live: a CommonJS module loaded as an ES module has none of its names, and two functions that were there were reported missing.
     if (shown !== null && failedInProbe(shown, bench, point.id) && probe !== previous?.probes[point.id]) {
@@ -877,7 +880,7 @@ export async function testIndependently(input: TesterInput): Promise<Independent
       // Twice it did not get as far as the code, so it says nothing about it.
       if (shown !== null && failedInProbe(shown, bench, point.id)) [shown, output] = [null, shown];
     }
-    if (shown === null) return void (problem = output.slice(-600));
+    if (shown === null) return void (problem = unrunnable ?? output.slice(-600));
     probes[point.id] = probe;
     outputs[point.id] = shown;
     if (previous && probe === previous.probes[point.id] && shown === previous.outputs[point.id]) {

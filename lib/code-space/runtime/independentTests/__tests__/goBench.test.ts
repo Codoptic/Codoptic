@@ -1,9 +1,10 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chatTurnWithTools, type AssistantTurn, type ChatMessage, type ToolSpec } from '@/lib/agent/providers';
 import { independentRound } from '../round';
+import { findBench } from '../testBench';
 
 // The Go bench with the real go tool, in a throwaway copy of a small module. A scripted model writes the probe and judges what the
 // probe showed, so the run tests the plumbing: a right change passes, a wrong one is a fault, a probe that does not compile is not a fault.
@@ -19,7 +20,7 @@ const PROBE = `package m
 import "testing"
 
 func TestCodopticIndependentP1(t *testing.T) {
-	show(func() any { return map[string]int{"result": Add(4, 4)} })
+	codopticShow(func() any { return map[string]int{"result": Add(4, 4)} })
 }
 `;
 const BROKEN_PROBE = `package m
@@ -27,7 +28,7 @@ const BROKEN_PROBE = `package m
 import "testing"
 
 func TestCodopticIndependentP1(t *testing.T) {
-	show(func() any { return map[string]int{"result": Missing(4, 4)} })
+	codopticShow(func() any { return map[string]int{"result": Missing(4, 4)} })
 }
 `;
 
@@ -51,13 +52,14 @@ afterEach(async () => {
 });
 
 /** A copy of a small module with `add` as its code, and the change recorded as the run would have it. */
-async function run(addGo: string, probe: string, prompt = 'Add returns the sum of two numbers') {
+async function run(addGo: string, probe: string, prompt = 'Add returns the sum of two numbers', extra: Record<string, string> = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'w8-go-'));
   dirs.push(root);
   process.env.CODOPTIC_STATE_DIR = path.join(root, '.state');
   await writeFile(path.join(root, 'go.mod'), 'module example.com/m\n\ngo 1.21\n');
   await mkdir(path.join(root, 'pkg'), { recursive: true });
   await writeFile(path.join(root, 'pkg', 'add.go'), addGo);
+  for (const [name, text] of Object.entries(extra)) await writeFile(path.join(root, name), text);
   const saw: string[] = [];
   mocked.mockImplementation(async (...args: unknown[]) => {
     const content = (args[1] as ChatMessage[]).map((message) => message.content).join('\n');
@@ -97,4 +99,40 @@ describe('the Go bench with the real go tool', () => {
     expect(state?.result.faults).toEqual([]);
     expect(state?.result.status).not.toBe('failed');
   }, 180_000);
+
+  it('the helper is named codopticShow, so a package with its own show still works', async () => {
+    const { state } = await run(ADD('a + b') + '\nfunc show() string { return "mine" }\n', PROBE);
+    expect(state?.result.status).toBe('passed');
+  }, 180_000);
+
+  it("says its own tests do not build, and does not judge the code", async () => {
+    const { state } = await run(ADD('a + b'), PROBE, undefined, { 'pkg/own_test.go': 'package m\n\nimport "testing"\n\nfunc TestOwn(t *testing.T) { missingThing() }\n' });
+    expect(state?.result.note).toContain('not checked: Go (its tests do not build)');
+    expect(state?.result.faults).toEqual([]);
+  }, 180_000);
+
+  it('says a dependency is not downloaded, and keeps the points it could not settle', async () => {
+    const { state } = await run(ADD('a + b'), PROBE, undefined, { 'go.mod': 'module example.com/m\n\ngo 1.21\n\nrequire example.com/dep v1.0.0\n', 'pkg/add.go': 'package m\n\nimport "example.com/dep"\n\nfunc Add(a, b int) int { return dep.Add(a, b) }\n' });
+    expect(state?.result.note).toContain('not checked: Go (a dependency is not downloaded)');
+    expect(state?.result.points.map((point) => point.id)).toEqual(['P1']);
+    expect(state?.result.open).toEqual(['P1']);
+    expect(state?.result.faults).toEqual([]);
+  }, 180_000);
+});
+
+describe('a Go check leaves only its own files in the package', () => {
+  it('removes a stale marked probe or helper when a check starts, and keeps the person\'s own files', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'w8-stale-'));
+    dirs.push(root);
+    await mkdir(path.join(root, 'pkg'), { recursive: true });
+    await writeFile(path.join(root, 'go.mod'), 'module example.com/m\n');
+    await writeFile(path.join(root, 'pkg', 'add.go'), 'package m\n');
+    const marked = '// codoptic-independent-probe: written by Codoptic for one check and removed after it. Safe to delete.\npackage m\n';
+    await writeFile(path.join(root, 'pkg', 'codoptic_independent_P9_test.go'), marked);
+    await writeFile(path.join(root, 'pkg', 'codoptic_show_test.go'), marked);
+    await writeFile(path.join(root, 'pkg', 'codoptic_independent_mine_test.go'), 'package m\n');
+    await findBench(root, { projectFiles: [], changed: ['pkg/add.go'], written: new Set(), validation: undefined });
+    expect(await readdir(path.join(root, 'pkg'))).toEqual(expect.arrayContaining(['add.go', 'codoptic_independent_mine_test.go']));
+    expect(await readdir(path.join(root, 'pkg'))).not.toEqual(expect.arrayContaining(['codoptic_independent_P9_test.go', 'codoptic_show_test.go']));
+  });
 });
