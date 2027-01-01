@@ -8,7 +8,7 @@ export type DocumentKind = 'deck' | 'report' | 'sheet' | 'poster';
 export const DOCUMENT_KINDS: DocumentKind[] = ['deck', 'report', 'sheet', 'poster'];
 
 export type Block =
-  | { type: 'heading'; text: string; level?: 1 | 2 | 3; color?: string; align?: Align; /** Word: the run's size in points, when it differs from the level's style. */ size?: number }
+  | { type: 'heading'; text: string; level?: 1 | 2 | 3; color?: string; align?: Align; /** Word: the run's size in points, when it differs from the level's style. */ size?: number; /** Word: false when the design's words are not bold, so the heading style's bold is turned off. */ bold?: boolean }
   | { type: 'text'; text: string; runs?: Run[]; color?: string; align?: Align; bold?: boolean; /** Word: the paragraph's own shading (a band or button), #RRGGBB. */ fill?: string; /** Word: the text's size in points, when the design sets it clearly larger than body text. */ size?: number }
   | { type: 'bullets'; items: string[]; ordered?: boolean; levels?: number[]; native?: NativeList; /** The items' ink, #RRGGBB, when the theme's is not right (a band). */ color?: string }
   | { type: 'table'; header: string[]; rows: (string | number)[][]; caption?: string; plain?: boolean; summaryRows?: number; look?: TableLook }

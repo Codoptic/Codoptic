@@ -95,7 +95,7 @@ export function blockParagraphs(block: Block, theme: Theme, pictures: Map<string
     case 'heading': {
       const level = block.level ?? 2;
       // A heading inside a cell of a row starts at the top of the cell, with no space above it.
-      return [new Paragraph({ heading: level === 1 ? HeadingLevel.HEADING_1 : level === 3 ? HeadingLevel.HEADING_3 : HeadingLevel.HEADING_2, ...(width !== undefined ? { spacing: { before: 0, after: 60 } } : {}), ...(block.align ? { alignment: alignmentOf(block.align) } : {}), children: [new TextRun({ text: block.text, ...(block.size ? { size: Math.round(block.size * 2) } : {}), ...(block.color ? { color: hex(block.color) } : {}) })] })];
+      return [new Paragraph({ heading: level === 1 ? HeadingLevel.HEADING_1 : level === 3 ? HeadingLevel.HEADING_3 : HeadingLevel.HEADING_2, ...(width !== undefined ? { spacing: { before: 0, after: 60 } } : {}), ...(block.align ? { alignment: alignmentOf(block.align) } : {}), children: [new TextRun({ text: block.text, ...(block.size ? { size: Math.round(block.size * 2) } : {}), ...(block.color ? { color: hex(block.color) } : {}), ...(block.bold === false ? { bold: false } : {}) })] })];
     }
     case 'text':
       // Links, bold, slant and code stay as Word text, in the order they were written.
