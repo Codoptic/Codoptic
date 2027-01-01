@@ -28,13 +28,15 @@ export function LibrarySection({ library }: { library: LibraryView }) {
       {library.loaded && count === 0 ? <p className="text-sm text-ink-400">The library is empty. Save a person, place or look from a shot.</p> : null}
       <ul className="grid gap-2">
         {library.entries.map((item) => (
-          <li key={item.id} className="flex min-w-0 items-center gap-2 rounded-lg border border-ink-800 p-2">
+          <li key={item.id} className="grid min-w-0 grid-cols-[4rem_minmax(0,1fr)] items-center gap-2 rounded-lg border border-ink-800 p-2">
             <Thumb item={item} />
-            <div className="grid min-w-0 flex-1 gap-0.5">
+            <div className="grid min-w-0 gap-1">
               <CommitText label={`Name of ${KIND_NAMES[item.kind].toLowerCase()} ${item.name}`} value={item.name} onCommit={(name) => void library.rename(item.id, name)} />
-              <span className="text-xs text-ink-400">{KIND_NAMES[item.kind]}</span>
+              <div className="flex min-w-0 items-center justify-between gap-2">
+                <span className="text-xs text-ink-400">{KIND_NAMES[item.kind]}</span>
+                <button type="button" aria-label={`Remove ${item.name} from the library`} title="Remove from the library" onClick={() => library.remove(item.id)} className="inline-flex min-h-11 shrink-0 items-center rounded-lg px-3 text-sm text-ink-300 hover:text-ink-100 md:min-h-8">Remove</button>
+              </div>
             </div>
-            <button type="button" aria-label={`Remove ${item.name} from the library`} title="Remove from the library" onClick={() => library.remove(item.id)} className="inline-flex min-h-11 shrink-0 items-center rounded-lg px-3 text-sm text-ink-300 hover:text-ink-100 md:min-h-9">Remove</button>
           </li>
         ))}
       </ul>
@@ -72,9 +74,10 @@ export function SaveToLibrary({ shotName, disabled, onSave }: { shotName: string
   const [kind, setKind] = useState<LibraryItem['kind']>('person');
   const [name, setName] = useState(shotName);
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
   const kindId = useId();
   return (
-    <form className="grid gap-2" onSubmit={(e) => { e.preventDefault(); if (!name.trim() || busy) return; setBusy(true); void onSave(kind, name.trim()).finally(() => setBusy(false)); }}>
+    <form className="grid gap-2" onSubmit={(e) => { e.preventDefault(); if (!name.trim() || busy) return; setBusy(true); setSaved(null); void onSave(kind, name.trim()).then((ok) => setSaved(ok ? `Saved to the library: ${name.trim()}.` : null)).finally(() => setBusy(false)); }}>
       <label className="grid gap-1 text-xs text-ink-300"><span>Name in the library</span>
         <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} className="h-11 w-full min-w-0 rounded-lg border border-ink-700 bg-ink-950 px-3 text-sm text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:h-9" />
       </label>
@@ -88,6 +91,7 @@ export function SaveToLibrary({ shotName, disabled, onSave }: { shotName: string
         ))}
       </fieldset>
       <button type="submit" disabled={disabled || busy || !name.trim()} className={BUTTON}>{busy ? 'Saving to the library…' : 'Save to library'}</button>
+      {saved ? <p role="status" className="text-xs text-ink-300">{saved}</p> : null}
     </form>
   );
 }
