@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -486,6 +486,136 @@ describe('ordinary work of this conversation is committed', () => {
     const result = await executor.execute(commit('after a failed call'), a);
     expect(result.content).toMatch(/kept\.js/);
     expect(headText('kept.js')).toBe('module.exports = 1;\n');
+  });
+});
+
+// Reads, waits and approvals never take a line the person wrote. Each case fails on 4509ee35 (except the controls).
+describe('what the person writes is not taken by reads, waits or approvals', () => {
+  const read = (file: string): ToolCall => ({ id: 'r', name: 'read_file', input: { path: file } });
+  const list = (): ToolCall => ({ id: 'l', name: 'list_files', input: {} });
+  const question = (): ToolCall => ({ id: 'q', name: 'ask_clarifying_questions', input: { questions: [{ question: 'Which version?', rationale: 'The change depends on it.', options: [{ label: 'One', description: 'Keep one' }, { label: 'Two', description: 'Keep two' }] }] } });
+  const headText = (file: string) => git(root, 'show', `HEAD:${file}`);
+  const person = (file: string) => appendFile(path.join(root, file), '// PERSON\n', 'utf8');
+
+  it('L: a read of the file before the commit does not take the person\'s line', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
+    await person('kept.js');
+    await executor.execute(read('kept.js'), a);
+    const result = await executor.execute(commit('after a read'), a);
+    process.stdout.write('\nRESULT L ' + JSON.stringify(result.content) + '\n');
+    expect(headText('kept.js')).toBe('module.exports = 1;\n');
+    expect(result.content).toMatch(/kept\.js/);
+  });
+
+  it('M: a listing before the commit does not take the person\'s line', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
+    await person('kept.js');
+    await executor.execute(list(), a);
+    const result = await executor.execute(commit('after a listing'), a);
+    process.stdout.write('\nRESULT M ' + JSON.stringify(result.content) + '\n');
+    expect(headText('kept.js')).toBe('module.exports = 1;\n');
+    expect(result.content).toMatch(/kept\.js/);
+  });
+
+  it('N: the person writes while a read is running', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
+    const reading = executor.execute(read('kept.js'), a);
+    await person('kept.js');
+    await reading;
+    const result = await executor.execute(commit('during a read'), a);
+    process.stdout.write('\nRESULT N ' + JSON.stringify(result.content) + '\n');
+    expect(headText('kept.js')).toBe('module.exports = 1;\n');
+    expect(result.content).toMatch(/kept\.js/);
+  });
+
+  it('O (control): a command that only reads the status leaves the line out and names it', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
+    await person('kept.js');
+    await executor.execute(run('git status'), a);
+    const result = await executor.execute(commit('after status'), a);
+    process.stdout.write('\nRESULT O ' + JSON.stringify(result.content) + '\n');
+    expect(headText('kept.js')).toBe('module.exports = 1;\n');
+    expect(result.content).toMatch(/kept\.js/);
+  });
+
+  it('P: the conversation reads the file, then edits it again, after the person wrote a line', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
+    await person('kept.js');
+    await executor.execute(read('kept.js'), a);
+    await executor.execute(edit('kept.js', 'module.exports = 2;', 'module.exports = 3;'), a);
+    const result = await executor.execute(commit('read then edit'), a);
+    process.stdout.write('\nRESULT P ' + JSON.stringify(result.content) + '\n');
+    expect(headText('kept.js')).toBe('module.exports = 1;\n');
+    expect(result.content).toMatch(/kept\.js/);
+  });
+
+  it('Q: the person edits the file while a question is open, then the question is answered and the change committed', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
+    await executor.execute(question(), a);
+    await person('kept.js');
+    const result = await executor.execute(commit('after the answer'), a);
+    process.stdout.write('\nRESULT Q ' + JSON.stringify(result.content) + '\n');
+    expect(headText('kept.js')).toBe('module.exports = 1;\n');
+    expect(result.content).toMatch(/kept\.js/);
+  });
+
+  it('R: a helper touches other files; the person edits kept.js while no helper call runs; the main commit leaves kept.js out', async () => {
+    const executor = new ToolExecutor();
+    const main = contextFor(root, 'conv-a', 'run-main');
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), main);
+    const helper = contextFor(root, 'conv-a', 'run-helper', { isSubagent: true } as Partial<CodeAgentContext>);
+    await executor.execute(edit('mine.js', 'mine base', 'mine one'), helper);
+    await executor.execute(read('mine.js'), helper);
+    await person('kept.js');
+    await executor.execute(list(), helper);
+    const result = await executor.execute(commit('helper and person'), main);
+    process.stdout.write('\nRESULT R ' + JSON.stringify(result.content) + '\n');
+    expect(headText('kept.js')).toBe('module.exports = 1;\n');
+    expect(headText('mine.js')).toBe('mine one\n');
+    expect(result.content).toMatch(/kept\.js/);
+  });
+
+  it('S: a command waits for approval; the person edits kept.js meanwhile; once approved, the command runs and kept.js is left out', async () => {
+    const { listEveryParkedToolCall, resolveApproval } = await import('../pendingToolApproval');
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
+    const waiting = contextFor(root, 'conv-a', 'run-a', { autonomy: 'approval_required' } as Partial<CodeAgentContext>);
+    const command = executor.execute(run("echo 'other' > other.txt"), waiting);
+    for (let i = 0; i < 200 && !listEveryParkedToolCall().some((parked) => parked.toolCallId === 'cmd'); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    await person('kept.js');
+    resolveApproval('cmd', 'approved');
+    await command;
+    const result = await executor.execute(commit('after approval'), a);
+    process.stdout.write('\nRESULT S ' + JSON.stringify(result.content) + '\n');
+    expect(headText('kept.js')).toBe('module.exports = 1;\n');
+    expect(result.content).toMatch(/kept\.js/);
+  });
+
+  it('T: a read, a listing and a question, with nobody touching the files: the edit is committed, nothing is left out', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
+    await executor.execute(read('kept.js'), a);
+    await executor.execute(list(), a);
+    await executor.execute(question(), a);
+    const result = await executor.execute(commit('nobody touched it'), a);
+    process.stdout.write('\nRESULT T ' + JSON.stringify(result.content) + '\n');
+    expect(result.isError).toBeFalsy();
+    expect(result.content).not.toMatch(/Left out/);
+    expect(headText('kept.js')).toBe('module.exports = 2;\n');
   });
 });
 

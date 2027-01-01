@@ -87,6 +87,11 @@ export function beginCall(root: string, sessionId: string): boolean {
   return running === 0;
 }
 
+/** True when the only call of the conversation running is the one asking (called by a call that has already begun). */
+export function soleCall(root: string, sessionId: string): boolean {
+  return (inFlight.get(recordFile(root, sessionId)) ?? 0) === 1;
+}
+
 /** A call of this conversation ends, however it ended. */
 export function endCall(root: string, sessionId: string): void {
   const key = recordFile(root, sessionId);
