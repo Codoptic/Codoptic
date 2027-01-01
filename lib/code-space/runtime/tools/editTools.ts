@@ -778,6 +778,8 @@ export async function editFile(
     if (isAgentScratchPath(normalized)) {
       // Written to disk for the run's own use, but not a project change: no ledger entry, patch card or review.
       (ctx.scratchFiles ??= new Set()).add(normalized);
+      // The run wrote this text itself, and it is not in the ledger, so without this its own next edit was told to read it first.
+      ctx.readFiles.add(normalized);
       ctx.readHashes ??= new Map();
       ctx.readHashes.set(normalized, hashContent(preview.afterContent));
       applied.push(normalized);

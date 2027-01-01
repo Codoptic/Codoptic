@@ -68,6 +68,12 @@ async function modulesNamedIn(root: string, tests: readonly string[]): Promise<S
       if (bare.startsWith('.')) out.add(path.posix.normalize(path.posix.join(path.posix.dirname(test), bare)));
       else if (bare.includes('/')) out.add(bare.replace(/^(?:[@~#]\/|\/)/, ''));
     }
+    // A program is tested by running it: execSync('node bin/todo.js add milk') imports nothing and still checks it.
+    if (/\bchild_process\b|\bexeca\b/.test(text)) {
+      for (const [, script] of text.matchAll(/(?<![\w.-])((?:[\w.-]+\/)*[\w-][\w.-]*?)\.[cm]?[jt]sx?(?![\w.-])/g)) {
+        out.add(script!.replace(/^(?:\.{1,2}\/)+/, ''));
+      }
+    }
   }));
   return out;
 }
@@ -87,7 +93,7 @@ export async function findOpenProof(input: { root: string; task: string; ledger:
     for (const file of newModules) {
       const bare = file.replace(/\.\w+$/, '');
       const covered = [...named].some((name) => bare === name || bare === `${name}/index` || bare.endsWith(`/${name}`) || bare.endsWith(`/${name}/index`));
-      if (!covered) items.push({ kind: 'untested', path: file, text: `${file} is new and no test file imports it` });
+      if (!covered) items.push({ kind: 'untested', path: file, text: `${file} is new and no test file imports or runs it` });
     }
   }
 

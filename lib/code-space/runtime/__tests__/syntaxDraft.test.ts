@@ -134,3 +134,14 @@ describe('a whole-file write that does not parse, as a proposal', () => {
     expect(ctx.editFailures.has('test/items.test.js')).toBe(true);
   });
 });
+
+describe('a throwaway check under .agent/scratch', () => {
+  it('can be edited right after it was written, without reading it back', async () => {
+    const ctx = makeContext();
+    const executor = new ToolExecutor();
+    await executor.execute(create('.agent/scratch/try.mjs', "import '../src/a.js';\n"), ctx);
+    const fixed = await executor.execute(edit('.agent/scratch/try.mjs', '../src/a.js', '../../src/a.js'), ctx);
+    expect(fixed.isError, fixed.content).toBeFalsy();
+    expect(await readFile(path.join(tmpDir, '.agent/scratch/try.mjs'), 'utf8')).toBe("import '../../src/a.js';\n");
+  });
+});

@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { runFolderName } from './runFolderName';
 
 /**
  * Where a run puts throwaway checks: a script that tries a function, a quick reproduction, a sample input.
@@ -66,6 +67,16 @@ export async function removeScratchFiles(root: string, files: Iterable<string>):
   // Deepest first, so a folder is empty by the time its parent is checked.
   const ordered = [...dirs, path.resolve(root, '.agent')].sort((a, b) => b.length - a.length);
   for (const dir of ordered) {
+    const left = await fs.readdir(dir).catch(() => null);
+    if (left && left.length === 0) await fs.rmdir(dir).catch(() => undefined);
+  }
+}
+
+/** Delete this run's helper test folder, then .agent/tests and .agent themselves if nothing else is left. */
+export async function removeRunTestScripts(root: string, runId: string): Promise<void> {
+  const testsDir = path.join(root, '.agent', 'tests');
+  await fs.rm(path.join(testsDir, runFolderName(runId)), { recursive: true, force: true });
+  for (const dir of [testsDir, path.join(root, '.agent')]) {
     const left = await fs.readdir(dir).catch(() => null);
     if (left && left.length === 0) await fs.rmdir(dir).catch(() => undefined);
   }

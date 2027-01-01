@@ -55,6 +55,16 @@ describe('what a run still owes', () => {
     expect(await open('Build it.', [...files.keys()].map(added))).toEqual(['untested src/c.js', 'untested app/two.py']);
   });
 
+  it('counts a test that runs a program as a command, and no other mention of a file', async () => {
+    await put({
+      'bin/todo.js': '1', 'src/cli.js': '1', 'src/store.js': '1', 'src/other.js': '1',
+      'test/todo.test.js': "import { execSync } from 'node:child_process';\nconst out = execSync('node bin/todo.js add milk');",
+      'test/cli.test.js': "import { execFileSync } from 'node:child_process';\nexecFileSync('node', [new URL('../src/cli.js', import.meta.url).pathname]);",
+      'test/store.test.js': "import { it } from 'node:test';\n// src/store.js is described here",
+    });
+    expect(await open('Build it.', [...files.keys()].map(added))).toEqual(['untested src/store.js', 'untested src/other.js']);
+  });
+
   it('asks nothing about one new module when the run wrote no test, but does about several', async () => {
     await put({ 'src/a.js': '1', 'src/b.js': '1', 'src/c.js': '1' });
     expect(await open('Add a.', [added('src/a.js')])).toEqual([]);
@@ -117,7 +127,7 @@ describe('the completion gate', () => {
   it('sends the run back twice, then lets it end', async () => {
     const { result, sentBack } = await run([write, finish(), finish(), finish()]);
     expect(sentBack).toHaveLength(2);
-    expect(sentBack[0]!.content).toContain('src/b.js is new and no test file imports it');
+    expect(sentBack[0]!.content).toContain('src/b.js is new and no test file imports or runs it');
     expect(result).toMatchObject({ completed: true, success: true });
   });
 

@@ -49,7 +49,7 @@ import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 import { TodoBoard } from '../todoBoard';
 import { runFolderName } from '../runFolderName';
-import { removeScratchFiles } from '../agentScratch';
+import { removeRunTestScripts, removeScratchFiles } from '../agentScratch';
 import { recoverInterruptedBaseline } from '../validationBaseline';
 import { createRunSpendMeter } from '../spendMeter';
 import { loadUserHooks } from '../userHooks';
@@ -314,16 +314,6 @@ interface CodeRunHolder {
   /** The worktree this run is in, read when the conversation is saved. */
   readWorktree?: () => string | undefined;
   readExtraDirs?: () => string[] | undefined;
-}
-
-/** Delete this run's helper test folder, then .agent/tests and .agent themselves if nothing else is left. */
-async function removeRunTestScripts(root: string, runId: string): Promise<void> {
-  const testsDir = path.join(root, '.agent', 'tests');
-  await fs.rm(path.join(testsDir, runFolderName(runId)), { recursive: true, force: true });
-  for (const dir of [testsDir, path.join(root, '.agent')]) {
-    const left = await fs.readdir(dir).catch(() => null);
-    if (left && left.length === 0) await fs.rmdir(dir).catch(() => undefined);
-  }
 }
 
 /** The other agent of this run, in the conversation it had in this session, with what was said there since. */

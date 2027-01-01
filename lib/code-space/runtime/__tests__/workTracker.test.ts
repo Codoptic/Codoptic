@@ -33,6 +33,18 @@ describe('WorkTracker: requirements and evidence', () => {
     expect(tracker.contract.requirements[1]).toMatchObject({ status: 'met', evidence: [{ kind: 'command', command: 'npm test' }] });
   });
 
+  it('counts files the person kept after review as changed by this request, without asking again for the work to be declared', async () => {
+    const tracker = await WorkTracker.open(null, 's', fresh());
+    run(tracker, 'npm test');
+    expect(tracker.mark({ id: 'R1', status: 'met', evidence: [{ file: 'src/parser.ts' }] })).toMatchObject({ ok: false });
+    tracker.noteKept(['src/parser.ts']);
+    expect(tracker.completionHold(true) ?? '').not.toContain('declare the work first');
+    // The check from before they were written proves nothing about them.
+    expect(tracker.mark({ id: 'R2', status: 'met', evidence: [{ command: 'npm test' }] })).toMatchObject({ ok: false });
+    run(tracker, 'npm test');
+    expect(tracker.mark({ id: 'R1', status: 'met', evidence: [{ file: 'src/parser.ts' }, { command: 'npm test' }] })).toMatchObject({ ok: true });
+  });
+
   it('is not met while a file it names does not exist, whatever else was changed', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'named-file-'));
     try {

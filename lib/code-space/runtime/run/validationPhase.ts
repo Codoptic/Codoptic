@@ -70,6 +70,7 @@ import { writeFileAtomic } from '../atomicWrite';
 import { createRunSpendMeter, type SpendMeter } from '../spendMeter';
 import { type ProviderSession } from '@/lib/agent/providers';
 import { AgentRuntimeEmit, AgentRuntimeRequest, ResumeValidationRequest } from './schemas';
+import { removeRunTestScripts, removeScratchFiles } from '../agentScratch';
 import {
   buildAggregatedDiff,
   readPlanMarkdown,
@@ -782,6 +783,7 @@ export async function resumeValidation(
     // Nothing is read yet. The first message only outlines a few evidence files, and counting the whole bundle as read let a
     // resumed run replace finished files with shorter ones it wrote blind.
     readFiles: new Set<string>(),
+    scratchFiles: new Set<string>(),
     artifacts: new Map(),
     checkpoints: [],
     contextLedger: new ContextLedger(runId),
@@ -814,6 +816,7 @@ export async function resumeValidation(
     });
     emit({ type: 'file_applied', filePath: file.path, beforeContent: file.beforeContent, afterContent: after, deleted: file.deleted, hash: hashContent(after) });
   }
+  work.noteKept(kept.files.map((file) => file.path));
   if (kept.checkpoint) {
     ctx.checkpoints.push(kept.checkpoint);
     await persistCheckpoint(kept.checkpoint);
@@ -852,21 +855,27 @@ export async function resumeValidation(
   );
 
   const todos = host.planning.buildTodos('code', context);
-  await runValidationPhase(host, {
-    projectName: projectId,
-    root,
-    prompt: record.prompt,
-    runId,
-    todos,
-    validationCommands,
-    ctx,
-    loop,
-    loopOptions,
-    subagentRunner,
-    emit,
-    emitRuntime,
-    signal,
-  });
+  try {
+    await runValidationPhase(host, {
+      projectName: projectId,
+      root,
+      prompt: record.prompt,
+      runId,
+      todos,
+      validationCommands,
+      ctx,
+      loop,
+      loopOptions,
+      subagentRunner,
+      emit,
+      emitRuntime,
+      signal,
+    });
+  } finally {
+    // As at the end of any other run: throwaway checks do not stay in the project.
+    await removeRunTestScripts(root, runId);
+    await removeScratchFiles(root, ctx.scratchFiles ?? []);
+  }
   await removePendingValidation(runId);
 }
 

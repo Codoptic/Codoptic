@@ -87,6 +87,8 @@ export interface LedgerState {
   seq: number;
   /** The seq of the last edit to each changed file, and of the last edit to anything. */
   editSeq: Record<string, number>;
+  /** The moment the files the person kept after review were counted as changed (noteKept). */
+  keptSeq?: number;
   lastEditSeq: number;
   commands: CommandRun[];
   browsers: BrowserRun[];
@@ -207,6 +209,20 @@ export class WorkTracker {
     const file = this.file;
     const payload = JSON.stringify(this.state);
     this.saving = this.saving.then(() => writeFileAtomic(file, payload)).catch(() => undefined);
+  }
+
+  /**
+   * The files the person kept after review are this request's changes. They were written outside any tool call, so citing one was
+   * refused as "not a file this run changed", and the agent staged the person's files in git to get past it (2 January 2027).
+   */
+  noteKept(files: readonly string[]): void {
+    if (!files.length) return;
+    const s = this.state;
+    s.seq += 1;
+    for (const file of files) s.editSeq[normalizePath(file)] = s.seq;
+    s.lastEditSeq = s.seq;
+    s.keptSeq = s.seq;
+    this.save();
   }
 
   /** Records what a finished tool call did. Returns true when the ledger changed, so the caller can show it. */
@@ -486,7 +502,7 @@ export class WorkTracker {
   completionHold(success: boolean, proposing = false, summary = '', nothingRuns = false): string | null {
     if (!success) return null;
     const s = this.state;
-    if (!this.declared() && !s.declarationAsked && Object.keys(s.editSeq).some((file) => !isNonCode(file))) {
+    if (!this.declared() && !s.declarationAsked && Object.entries(s.editSeq).some(([file, seq]) => seq !== s.keptSeq && !isNonCode(file))) {
       s.declarationAsked = true;
       this.save();
       return `Cannot complete yet: declare the work first. ${DECLARE_FIRST} Then close each requirement with mark_requirement and call attempt_completion again.`;
