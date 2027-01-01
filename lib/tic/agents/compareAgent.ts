@@ -8,7 +8,7 @@
  * An outage, from the agent or from the judge, is retried like any outage and never a fail.
  */
 import { fingerprintOf } from '../../evals/fingerprint';
-import { runRepeats, DEFAULT_RUNS, MAX_RUNS, type RepeatRecord, type RunResult } from '../../evals/repeats';
+import { runRepeats, DEFAULT_RUNS, MAX_RUNS, type RepeatRecord, type RunOutcome, type RunResult } from '../../evals/repeats';
 import { changeStore, keepVersion, loadStore } from '../../evals/store';
 import { compareExamples, MAX_LOOKS, ALPHA_PER_LOOK, type ExampleRuns, type Verdict } from '../../evals/verdict';
 import { isOutage } from '../../code-space/runtime/goalJudge';
@@ -30,6 +30,13 @@ export interface CompareOptions {
   runs?: number;
   /** True for "Run N more": adds to the runs already kept for these two fingerprints, up to MAX_LOOKS looks. */
   more?: boolean;
+  /** The first run number of this look. Default: after the last run kept for these two versions. */
+  startRun?: number;
+  /**
+   * True when a comparison that was stopped or cut off by a restart is continued: its finished runs are kept and only the
+   * runs not yet finished are run, so the same look is not counted twice.
+   */
+  resume?: boolean;
   /** True when a judge model scores the answers. */
   judge: (expected: string, output: string, signal: AbortSignal) => Promise<boolean | null>;
   signal?: AbortSignal;
@@ -52,6 +59,28 @@ export interface CompareOutcome {
 }
 
 const keyOf = (baseline: string, candidate: string) => `${baseline}:${candidate}`;
+
+/** Outcomes that count as a run finished: it is not run again when a comparison is continued. */
+const FINISHED: ReadonlySet<RunOutcome> = new Set<RunOutcome>(['pass', 'fail', 'error', 'unjudged']);
+
+/** The first run number for a new look: after the last run kept for either version. */
+export function nextRunOf(records: RepeatRecord[], fingerprints: { baseline: string; candidate: string }): number {
+  return records.filter((record) => record.version === fingerprints.baseline || record.version === fingerprints.candidate).reduce((max, record) => Math.max(max, record.run + 1), 0);
+}
+
+/** How many runs of one look have finished, out of those planned: what a restart says to the chat. */
+export function finishedOf(records: RepeatRecord[], fingerprints: { baseline: string; candidate: string }, startRun: number, runs: number, cases: number): { finished: number; planned: number } {
+  const planned = cases * 2 * runs;
+  let finished = 0;
+  for (let caseIndex = 0; caseIndex < cases; caseIndex += 1) {
+    for (const version of [fingerprints.baseline, fingerprints.candidate]) {
+      for (let run = startRun; run < startRun + runs; run += 1) {
+        if (records.some((record) => record.caseId === String(caseIndex) && record.version === version && record.run === run && FINISHED.has(record.outcome))) finished += 1;
+      }
+    }
+  }
+  return { finished, planned };
+}
 
 /**
  * Said at once, before any job starts, when a "more" comparison has had every look allowed. Undefined when it may go on.
@@ -80,7 +109,7 @@ export async function compareAgent(options: CompareOptions): Promise<CompareOutc
   if (options.more && looksSoFar >= MAX_LOOKS) {
     return none(compareExamples([], fingerprints), looksSoFar, `This comparison has had its ${MAX_LOOKS} looks. Change the agent or its examples to compare again.`);
   }
-  if (!options.more && looksSoFar > 0) {
+  if (!options.more && looksSoFar > 0 && !options.resume) {
     // A comparison already has runs for these two versions: its verdict is read again from them, without new runs.
     return finish(options, fingerprints, key, looksSoFar, runs);
   }
@@ -88,7 +117,7 @@ export async function compareAgent(options: CompareOptions): Promise<CompareOutc
   await keepVersion(options.itemId, { fingerprint: fingerprints.baseline, text: options.baseline.text, label: options.baseline.label }, now());
   await keepVersion(options.itemId, { fingerprint: fingerprints.candidate, text: options.candidate.text, label: options.candidate.label }, now());
   const caseIds = options.examples.map((_, index) => String(index));
-  const startRun = (before.records.filter((record) => record.version === fingerprints.baseline || record.version === fingerprints.candidate).reduce((max, record) => Math.max(max, record.run + 1), 0));
+  const startRun = options.startRun ?? nextRunOf(before.records, fingerprints);
   const sides = { [fingerprints.baseline]: options.baseline, [fingerprints.candidate]: options.candidate };
 
   const planned = options.examples.length * 2 * runs;
@@ -98,6 +127,8 @@ export async function compareAgent(options: CompareOptions): Promise<CompareOutc
     versions: [fingerprints.baseline, fingerprints.candidate],
     runs,
     startRun,
+    // A continued look runs only what did not finish: the runs kept as finished are never run again.
+    ...(options.resume ? { skip: (caseId: string, version: string, run: number) => before.records.some((record) => record.caseId === caseId && record.version === version && record.run === run && FINISHED.has(record.outcome)) } : {}),
     signal: options.signal,
     now,
     sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),

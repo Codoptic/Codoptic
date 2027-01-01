@@ -33,6 +33,8 @@ export interface RepeatOptions {
   /** The first run number, so a later look continues the count instead of repeating it. */
   startRun?: number;
   run: (caseId: string, version: string, run: number, signal: AbortSignal) => Promise<RunResult>;
+  /** Runs already finished, which a continued comparison does not run again. */
+  skip?: (caseId: string, version: string, run: number) => boolean;
   signal?: AbortSignal;
   /** Called after each record, so a restart finds what finished. */
   onRecord?: (record: RepeatRecord) => Promise<void> | void;
@@ -69,7 +71,7 @@ export function plan(caseIds: string[], versions: [string, string], runs: number
 
 export async function runRepeats(options: RepeatOptions): Promise<RepeatOutcome> {
   const runs = Math.min(MAX_RUNS, Math.max(1, Math.floor(options.runs)));
-  const queue = plan(options.caseIds, options.versions, runs, options.startRun ?? 0);
+  const queue = plan(options.caseIds, options.versions, runs, options.startRun ?? 0).filter((item) => !options.skip?.(item.caseId, item.version, item.run));
   const records: RepeatRecord[] = [];
   const retries = options.outageRetries ?? 2;
   const waitMs = options.outageWaitMs ?? 2_000;

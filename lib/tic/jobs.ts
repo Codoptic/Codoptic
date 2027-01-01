@@ -13,7 +13,7 @@ import { shared } from './shared';
 import { newId, ticFolder } from './store';
 import type { ReplyTo } from './types';
 
-export type JobKind = 'research' | 'browser' | 'task' | 'goal';
+export type JobKind = 'research' | 'browser' | 'task' | 'goal' | 'compare';
 export type JobState = 'running' | 'waiting' | 'done' | 'failed' | 'stopped' | 'lost';
 export type JobHold = 'browser' | 'screen' | 'file';
 
@@ -183,6 +183,11 @@ async function patch(ticId: string, jobId: string, change: Partial<Job>): Promis
     const job = jobs.find((item) => item.id === jobId);
     if (job) Object.assign(job, change, { updatedAt: Date.now() });
   });
+}
+
+/** Records that the chat has been told about a restart of this job, so it is not told again. */
+export async function markNoticed(ticId: string, jobId: string): Promise<void> {
+  await patch(ticId, jobId, { pendingNotice: false, noticedAt: Date.now() });
 }
 
 const holdKey = (ticId: string, hold: JobHold) => `${ticId}:${hold}`;
@@ -359,8 +364,9 @@ export async function recoverJobs(ticId: string, outcome?: (job: Job) => Promise
           job.state = 'lost';
           job.progress = lostWords(job);
         }
-        // A goal is carried on by the restart itself (service.ts), so it does not also tell its chat to continue it.
-        if (job.channel && job.kind !== 'goal') job.pendingNotice = true;
+        // A goal is carried on by the restart itself (service.ts), so it does not also tell its chat to continue it. A comparison
+        // is told once by its own notice (tools/agents.ts), which says how many runs had finished.
+        if (job.channel && job.kind !== 'goal' && job.kind !== 'compare') job.pendingNotice = true;
         job.updatedAt = Date.now();
         changed.push({ ...job });
       }

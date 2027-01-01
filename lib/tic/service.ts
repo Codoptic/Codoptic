@@ -18,7 +18,7 @@ import { imageTools } from './tools/image';
 import { designTools } from './tools/design';
 import { cloudSession, inBackground, localSession, NoLocalModel, SLOW_NOTE_MS, SLOW_WORDS, ticModel } from './model';
 import { answerApproval, BACKGROUND_VIAS, lapseAndTell, lapseApprovals, markInterruptedApprovals, runTic, type TicDeps } from './loop';
-import { agentTools } from './tools/agents';
+import { agentTools, compareRestart, noticeRestartedComparisons, type AgentToolDeps } from './tools/agents';
 import { allAgentCards, type AgentCard } from './agents/agentView';
 import { pauseAgentForFailures } from './agents/failurePause';
 import { withHandled } from './agents/handled';
@@ -153,10 +153,15 @@ async function toChannelsLearned(ticId: string, facts: LearnedFact[]): Promise<v
 /** A plain question to the Tic's model, for agent drafting. Private conversations stay on this Mac, as every reply does. */
 const askAgentModel = (settings: TicSettings) => async (prompt: string, context: { private: boolean }) => (await modelFor(settings)([{ role: 'user', content: prompt }], [], { private: context.private })).text;
 
+/** What the agent tools need from the app: the model, the tools, and the real loop for one example. */
+function agentDepsOf(settings: TicSettings, allTools: () => TicTool[]): AgentToolDeps {
+  return { ask: askAgentModel(settings), connected: knownToolNames, allTools, runExample: (instruction, exampleTools, isPrivate) => runExampleThroughLoop({ instruction, tools: exampleTools, model: modelFor(settings), private: isPrivate }) };
+}
+
 async function deps(ticId: string): Promise<TicDeps> {
   const settings = await readSettings(ticId);
   const tools: TicTool[] = [...coreTools(), ...routineTools(), ...withReminderUndo(ticId, withCalendarUndo(ticId, appleTools(settings.apple?.on === true)), { runner: runOsascript }), ...meetingTools({ ticId }), ...googleTools(settings.google?.on === true),
-      ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...designTools(), ...handoffTools(), ...tidyTools(), ...scriptTools(), ...downloadTools(), ...installTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames, allTools: () => tools, runExample: (instruction, exampleTools, isPrivate) => runExampleThroughLoop({ instruction, tools: exampleTools, model: modelFor(settings), private: isPrivate }) }), ...connectServerTools(), ...(await serverTools())];
+      ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...designTools(), ...handoffTools(), ...tidyTools(), ...scriptTools(), ...downloadTools(), ...installTools(), ...agentTools(agentDepsOf(settings, () => tools)), ...connectServerTools(), ...(await serverTools())];
   return {
     tokensToday: ticTokensToday,
     onTokenLimit: (id) => { limitHit.add(id); },
@@ -1434,6 +1439,13 @@ export async function startTic(): Promise<void> {
   setGoalStarter((ticId, condition) => startGoal(ticId, condition));
   setGoalExtender((ticId) => extendLatestGoal(ticId));
   await Promise.all((await listTics()).map((item) => recoverJobs(item.id, researchOutcome(researchPort)).catch(() => undefined)));
+  // A comparison cut off by the restart is said once to its chat, with how many runs had finished; Continue runs the rest.
+  registerRestart('compare', async (ticId, job) => {
+    const settings = await readSettings(ticId);
+    const { tools } = await deps(ticId);
+    return compareRestart(agentDepsOf(settings, () => [...tools]))(ticId, job);
+  });
+  for (const item of await listTics()) await noticeRestartedComparisons(item.id).catch(() => undefined);
   // A goal cut off by the restart carries on by itself, from its last finished turn (goal.ts); it is not asked to be started again.
   for (const item of await listTics()) {
     for (const job of (await listJobs(item.id)).filter((candidate) => candidate.kind === 'goal' && candidate.state === 'lost' && candidate.goal && !candidate.goal.ended && candidate.request)) {
