@@ -159,8 +159,7 @@ export class MemoryManager {
    * The first prompt is not the only key: this is called again when the work moves on. Empty when nothing new matches.
    */
   async recallNew(root: string, text: string, alreadyInThread: ReadonlySet<string>, limit = 2): Promise<MemoryEntry[]> {
-    const terms = memoryTerms(text);
-    if (!terms.length) return [];
+    if (!recallWords(text).size) return [];
     const usage = await readMemoryUse(root);
     const now = this.clock();
     const entries: MemoryEntry[] = [];
@@ -168,8 +167,10 @@ export class MemoryManager {
       if (alreadyInThread.has(file)) continue;
       const entry = await this.backend.read(root, file);
       if (!entry) continue;
-      const scored = withAge(scoreMemory(entry, terms), usage, now);
-      if (scored.score > 0) entries.push(scored);
+      const evidence = recallEvidence(entry, text);
+      if (evidence === null) continue;
+      const scored = withAge({ ...entry, score: evidence, reasons: [`evidence:${evidence}`] }, usage, now);
+      entries.push(scored);
     }
     const picked = entries.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path)).slice(0, Math.max(0, limit));
     if (picked.length) await recordMemoryUse(root, picked.map((entry) => entry.path), now);
@@ -367,6 +368,52 @@ function scoreMemory(entry: MemoryEntry, terms: string[]): MemoryEntry {
     reasons.add(`matches:${term}`);
   }
   return { ...entry, score, reasons: Array.from(reasons) };
+}
+
+/** Words too common in a project, or in an error, to say what a run is about. Never evidence on their own. */
+const RECALL_GENERIC = new Set([
+  'lib', 'src', 'app', 'api', 'apps', 'components', 'pages', 'tests', 'test', 'spec', 'specs', 'index', 'route', 'routes', 'main', 'utils',
+  'types', 'memories', 'memory', 'project', 'file', 'files', 'error', 'errors', 'expected', 'received', 'name', 'undefined', 'null', 'type',
+  'cannot', 'read', 'reading', 'properties', 'property', 'value', 'values', 'failed', 'failing', 'fail', 'line', 'found', 'not', 'the', 'and',
+  'for', 'with', 'from', 'this', 'that', 'when', 'into', 'true', 'false', 'string', 'number', 'object', 'code', 'space', 'please',
+  'implement', 'review', 'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'json', 'md', 'py', 'rs', 'go', 'css', 'html', 'yml', 'yaml', 'sh', 'txt',
+]);
+
+/** Whole words of a text, lower case, without the generic ones. Path parts are split into their folder and file names. */
+function recallWords(text: string): Set<string> {
+  const words = new Set<string>();
+  for (const word of wholeWords(text)) if (isRecallWord(word)) words.add(word);
+  return words;
+}
+
+function recallPathWords(text: string): Set<string> {
+  const words = new Set<string>();
+  for (const match of text.matchAll(/[\p{L}\p{N}_.\-]+(?:\/[\p{L}\p{N}_.\-]+)+/gu)) {
+    for (const part of match[0].split('/')) {
+      for (const word of part.replace(/\.[a-z0-9]+$/i, '').split(/[._-]+/)) if (isRecallWord(word.toLowerCase())) words.add(word.toLowerCase());
+    }
+  }
+  return words;
+}
+
+function isRecallWord(word: string): boolean {
+  return word.length >= 3 && !/^\d+$/.test(word) && !RECALL_GENERIC.has(word);
+}
+
+function wholeWords(text: string): string[] {
+  return text.toLowerCase().normalize('NFKC').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+}
+
+/**
+ * Evidence that a memory matches what the run is doing now: a folder or file name from a path the text names, that the memory
+ * names too, or at least two different uncommon words. Null when there is no such evidence (a weak match is not evidence).
+ */
+function recallEvidence(entry: MemoryEntry, text: string): number | null {
+  const memoryWords = new Set(wholeWords(`${entry.path}\n${entry.title}\n${entry.content}`));
+  const pathHits = [...recallPathWords(text)].filter((word) => memoryWords.has(word));
+  const wordHits = [...recallWords(text)].filter((word) => memoryWords.has(word));
+  if (pathHits.length === 0 && wordHits.length < 2) return null;
+  return wordHits.length + pathHits.length * 2;
 }
 
 function memoryTerms(prompt: string): string[] {
