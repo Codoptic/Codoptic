@@ -27,7 +27,7 @@ export const CARD_WORDS: Record<GoogleCardState, { word: string; tone: 'good' | 
   unreachable: { word: 'Google could not be reached', tone: 'danger' },
   ended: { word: 'Google ended the sign-in. Sign in again.', tone: 'danger' },
   signed_out: { word: 'Not signed in', tone: 'warn' },
-  needs_sign_in: { word: 'One app needs a new sign-in', tone: 'warn' },
+  needs_sign_in: { word: 'Needs a new sign-in', tone: 'warn' },
   seven_days: { word: 'Sign-in is seven days old. Google may end it.', tone: 'warn' },
   connected: { word: 'Signed in', tone: 'good' },
 };
