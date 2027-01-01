@@ -109,8 +109,11 @@ export async function POST(req: NextRequest) {
   const clampNote = autonomy.clamped ? `This server limits autonomy to "${autonomy.ceiling}", so the requested level was lowered.` : null;
   // Diagram attachments travel in the prompt as data; file and folder paths go to the context engine.
   const split = splitAttachments(body.data.attachments);
+  // Only the terminal and the editor's headless client may say a request continues the session (see the schema).
+  const continuesSession = body.data.continuesSession === true && ['terminal', 'headless'].includes(req.headers.get(CLIENT_KIND_HEADER)?.trim().toLowerCase() ?? '');
   const runRequest = {
     ...body.data,
+    continuesSession,
     messages: appendDiagramsToMessages(body.data.messages, split.diagrams),
     attachments: split.paths,
     autonomy: autonomy.value,

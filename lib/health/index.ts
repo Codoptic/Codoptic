@@ -18,7 +18,11 @@ type Check = () => HealthResult | HealthResult[] | Promise<HealthResult | Health
  * Runs every check. A check that throws becomes a failed result, so one broken check never hides the others.
  * Nothing in the report carries a key, a password, a token or an address.
  */
-export async function runHealthChecks(env: Record<string, string | undefined> = process.env): Promise<HealthReport> {
+export async function runHealthChecks(
+  env: Record<string, string | undefined> = process.env,
+  options: { models?: boolean } = {},
+): Promise<HealthReport> {
+  const models = options.models !== false;
   const store = getCodeSpaceStore();
   const storeFolder = path.dirname(store.databasePath);
   const checks: Check[] = [
@@ -32,7 +36,7 @@ export async function runHealthChecks(env: Record<string, string | undefined> = 
     () => checkGit(),
     () => checkSandbox(sandboxStatus(env)),
     () => checkDisk({ freeBytes: statfsFreeBytes, folder: storeFolder }),
-    () => checkProviders(defaultProviderDeps(env)),
+    () => (models ? checkProviders(defaultProviderDeps(env)) : [skippedModels()]),
     () => checkEmailSignIn(),
     () => checkNtfy(),
   ];
@@ -47,6 +51,17 @@ export async function runHealthChecks(env: Record<string, string | undefined> = 
   );
   const results = settled.flat().map((result) => scrub(result, env));
   return buildReport(results);
+}
+
+/** Said in place of the provider checks when --no-models leaves out their one-token requests. It is a warning, so a script sees it. */
+function skippedModels(): HealthResult {
+  return {
+    id: 'providers',
+    name: 'Model providers',
+    status: 'warning',
+    found: 'The model checks were left out (--no-models), so no provider was asked for an answer.',
+    fix: 'Run the check again without --no-models to send one short request to each provider that has a key.',
+  };
 }
 
 function scrub(result: HealthResult, env: Record<string, string | undefined>): HealthResult {

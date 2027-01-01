@@ -272,6 +272,11 @@ export async function listRunRecords(isLive: (runId: string) => boolean, limit =
   return (await allRunRecords()).slice(0, limit).map((record) => settleRecord(record, isLive));
 }
 
+/** Every run of one conversation, newest first, with no limit: the newest 100 of all runs can leave out an old conversation. */
+export async function listSessionRunRecords(sessionId: string, isLive: (runId: string) => boolean): Promise<RunIndexRecord[]> {
+  return (await allRunRecords()).filter((record) => record.sessionId === sessionId).map((record) => settleRecord(record, isLive));
+}
+
 /** A finished run copied onto another conversation, so a fork can be listed and opened. */
 export async function copyRunRecord(record: RunIndexRecord, runId: string, sessionId: string): Promise<void> {
   const next = { ...record, runId, sessionId };

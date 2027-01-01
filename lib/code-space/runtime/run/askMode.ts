@@ -30,6 +30,7 @@ import { AgentRuntimeEmit, AgentRuntimeRequest } from './schemas';
 import { finishCancelled, missionFor, resolveProviderCredentials, streamAnswer } from './shared';
 import type { RuntimeHost } from './host';
 import { createRunSpendMeter } from '../spendMeter';
+import { loadSessionConversation, saveSessionConversation } from './sessionConversation';
 
 export async function finishAsk(
   host: RuntimeHost,
@@ -103,27 +104,41 @@ export async function finishAsk(
   };
   Object.assign(ctx, runEffortFor(request));
   const loop = new CodeAgentLoop(new ToolExecutor(ctx.registry, ctx.permission));
-  loop.seed(
-    buildCodeSystemPrompt(
-      request.projectName,
-      instructionPaths(loadedInstructions),
-      'suggest_only',
-      'ask',
-      loadedInstructions.some((item) => item.trusted === true),
-      diskSkills,
-    ),
-    await buildReadOnlySeedMessage(root, prompt, context, request.model, memoryContext) + skillHint(prompt, diskSkills),
+  const systemPrompt = buildCodeSystemPrompt(
+    request.projectName,
+    instructionPaths(loadedInstructions),
+    'suggest_only',
+    'ask',
+    loadedInstructions.some((item) => item.trusted === true),
+    diskSkills,
   );
-  const result = await loop.run(ctx, {
-    session,
-    budget,
-    signal,
-    spend: ctx.spendMeter,
-    tools: ASK_MODE_TOOL_SPECS,
-    constitution: formatConstitution(loadedInstructions),
-    task: prompt,
-    mission: missionFor(request, root),
-  });
+  // The session's earlier conversation comes first, as in code mode: a follow-up sees what was asked and answered before it.
+  const conversation = await loadSessionConversation(request, root);
+  if (conversation.prior) {
+    loop.importThread(conversation.prior.messages);
+    loop.replaceSystemPrompt(systemPrompt);
+    loop.appendUserMessage(prompt + skillHint(prompt, diskSkills));
+  } else {
+    loop.seed(systemPrompt, await buildReadOnlySeedMessage(root, prompt, context, request.model, memoryContext) + skillHint(prompt, diskSkills));
+  }
+  let result;
+  try {
+    result = await loop.run(ctx, {
+      session,
+      budget,
+      signal,
+      spend: ctx.spendMeter,
+      tools: ASK_MODE_TOOL_SPECS,
+      constitution: formatConstitution(loadedInstructions),
+      task: prompt,
+      mission: missionFor(request, root),
+    });
+  } finally {
+    // Saved whether the answer came or the run was stopped, so the next message still sees this one (as code mode does).
+    await saveSessionConversation(request, root, conversation, loop.exportThread()).catch((error: unknown) =>
+      emitRuntime('run.persistence.failed', { what: 'session thread', reason: error instanceof Error ? error.message : String(error) }).catch(() => undefined),
+    );
+  }
   if (result.stopReason === 'aborted' || signal?.aborted) {
     await finishCancelled(ctx, emit, emitRuntime);
     return;

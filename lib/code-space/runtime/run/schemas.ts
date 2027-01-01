@@ -74,6 +74,12 @@ export const AgentRuntimeRequestSchema = z.object({
   ownCopy: z.boolean().optional(),
   /** The branch the run's own copy starts from, so the copy is stacked on it. The project folder stays on its own branch. */
   copyFrom: z.string().trim().min(1).max(200).optional(),
+  /**
+   * Set by a terminal or editor client (`codoptic exec`, the ACP server), which sends only the new message each time. The run
+   * then continues the session's saved conversation: it is not a rewind, and the saved count goes up by one. The route keeps
+   * this only for those clients (see app/api/code-space/agent/route.ts).
+   */
+  continuesSession: z.boolean().optional(),
   /** Folders besides the project that this run may read and edit, named by the CLI's --add-dir. */
   extraDirs: z.array(z.string().trim().min(1).max(1_000)).max(8).optional(),
   /** The final answer must be JSON matching this schema (`codoptic exec --json-schema`). */

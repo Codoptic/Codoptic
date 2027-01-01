@@ -117,6 +117,18 @@ async function findRun(deps: RunCommandDeps, query: string | undefined, command:
   return resolveRun(await deps.client.board(), query);
 }
 
+/** A full run id as the runtime makes it. Such a query names one run, so the board is not read for it. */
+const FULL_RUN_ID = /^run:[0-9]{1,16}:[a-z0-9]{1,16}$/;
+
+/**
+ * The run an approve or decline acts on. A full run id is read alone (the board grows with every run); a short id or a
+ * search is still matched against the board, so the same run is found either way.
+ */
+async function findApprovalRun(deps: RunCommandDeps, query: string | undefined, command: string): Promise<BoardRun> {
+  if (query && FULL_RUN_ID.test(query.trim())) return deps.client.runOnly(query.trim());
+  return findRun(deps, query, command);
+}
+
 /** y or yes, typed at a prompt. Anything else is no. */
 const isYes = (answer: string | null): boolean => /^y(es)?$/i.test((answer ?? '').trim());
 
@@ -319,7 +331,7 @@ export async function runApproveCommand(argv: string[], deps: RunCommandDeps): P
   const yes = parsed.bool.has('--yes');
   const forRun = parsed.bool.has('--for-run');
   if (yes && !id) throw usage(`--yes needs the approval's id, so a script names the step it approves. Usage: codoptic approve <run> <approval-id> --yes`);
-  const run = await findRun(deps, query, 'approve');
+  const run = await findApprovalRun(deps, query, 'approve');
   const approval = chooseApproval(run, id, 'approve');
   if (approval.atMac) throw usage('This has to be set up on your Mac in Code. From here you can only decline it: codoptic decline <run> <approval-id>');
   if (forRun && approval.forRun === 'no') throw usage('This step cannot be allowed for the whole run. Approve it once instead.');
@@ -345,7 +357,7 @@ export async function runDeclineCommand(argv: string[], deps: RunCommandDeps): P
   const parsed = parseRunArgs(argv);
   if (parsed instanceof RunCommandError) throw parsed;
   const [query, id] = parsed.positional;
-  const run = await findRun(deps, query, 'decline');
+  const run = await findApprovalRun(deps, query, 'decline');
   const approval = chooseApproval(run, id, 'decline');
   const reason = parsed.value['--reason']?.trim() || 'The person declined this step from the terminal. Find another way, or say in your final reply what was not done.';
   await deps.client.decide(approval.id, { approve: false, reason });

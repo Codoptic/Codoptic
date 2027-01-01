@@ -261,9 +261,11 @@ describe('codoptic follow', () => {
 
 describe('approving and declining', () => {
   const waitingRun = run({ runId: RUN, approvals: [APPROVAL] });
+  // The single-run route answers an approve or decline that names the full id (the board is not read for it).
+  const singleRun = () => Response.json({ run: { ...waitingRun, approvals: undefined }, approvals: [APPROVAL] });
 
   it('refuses to approve from a script unless the id is named', async () => {
-    const server = fakeServer({ 'GET /api/code-space/board': board([waitingRun]) });
+    const server = fakeServer({ 'GET /api/code-space/board': board([waitingRun]), [`GET /api/code-space/runs/${RUN}`]: singleRun });
     const { deps: d } = deps(server);
     await expect(runRunCommand('approve', [RUN], d)).rejects.toMatchObject({ exitCode: EXIT.usage });
     await expect(runRunCommand('approve', [RUN, '--yes'], d)).rejects.toMatchObject({ exitCode: EXIT.usage, message: expect.stringContaining('--yes needs') });
@@ -271,15 +273,24 @@ describe('approving and declining', () => {
   });
 
   it('approves once when the id is named with --yes, and sends no question', async () => {
-    const server = fakeServer({ 'GET /api/code-space/board': board([waitingRun]), 'POST /api/code-space/tool-calls/call-9/approve': Response.json({ toolCallId: 'call-9', resumed: true }) });
+    const server = fakeServer({ 'GET /api/code-space/board': board([waitingRun]), [`GET /api/code-space/runs/${RUN}`]: singleRun, 'POST /api/code-space/tool-calls/call-9/approve': Response.json({ toolCallId: 'call-9', resumed: true }) });
     const { deps: d, out } = deps(server);
     expect(await runRunCommand('approve', [RUN, 'call-9', '--yes'], d)).toBe(EXIT.ok);
     expect(server.calls.find((call) => call.path.endsWith('/approve'))?.body).toEqual({ scope: 'once' });
     expect(out.join('')).toContain('Approved: run command');
   });
 
+  it('reads only the named run when an approval names its full id, and not the board', async () => {
+    const server = fakeServer({ [`GET /api/code-space/runs/${RUN}`]: singleRun, 'POST /api/code-space/tool-calls/call-9/approve': Response.json({ toolCallId: 'call-9', resumed: true }) });
+    const { deps: d, out } = deps(server);
+    expect(await runRunCommand('approve', [RUN, 'call-9', '--yes'], d)).toBe(EXIT.ok);
+    expect(server.calls.some((call) => call.path === '/api/code-space/board')).toBe(false);
+    expect(server.calls.filter((call) => call.path === `/api/code-space/runs/${RUN}`)).toHaveLength(1);
+    expect(out.join('')).toContain('Approved: run command');
+  });
+
   it('prints what will happen and asks y/N first; n sends nothing', async () => {
-    const server = fakeServer({ 'GET /api/code-space/board': board([waitingRun]) });
+    const server = fakeServer({ 'GET /api/code-space/board': board([waitingRun]), [`GET /api/code-space/runs/${RUN}`]: singleRun });
     const { deps: d, out } = deps(server, { interactive: true, ask: async () => 'n' });
     expect(await runRunCommand('approve', [RUN], d)).toBe(EXIT.ok);
     expect(out.join('')).toContain('rm -rf build');
@@ -288,7 +299,7 @@ describe('approving and declining', () => {
   });
 
   it('asks the page\'s second question for allowing it for the run, and only then sends the session scope', async () => {
-    const server = fakeServer({ 'GET /api/code-space/board': board([waitingRun]), 'POST /api/code-space/tool-calls/call-9/approve': Response.json({ resumed: true }) });
+    const server = fakeServer({ 'GET /api/code-space/board': board([waitingRun]), [`GET /api/code-space/runs/${RUN}`]: singleRun, 'POST /api/code-space/tool-calls/call-9/approve': Response.json({ resumed: true }) });
     const answers = ['y', 'y'];
     const { deps: d } = deps(server, { interactive: true, ask: async () => answers.shift() ?? null });
     expect(await runRunCommand('approve', [RUN, 'call-9', '--for-run'], d)).toBe(EXIT.ok);
@@ -297,7 +308,7 @@ describe('approving and declining', () => {
 
   it('refuses a step that needs the Mac, and a step that cannot be allowed for a run', async () => {
     const macRun = run({ runId: RUN, approvals: [{ ...APPROVAL, atMac: true }] });
-    const server = fakeServer({ 'GET /api/code-space/board': board([macRun]) });
+    const server = fakeServer({ 'GET /api/code-space/board': board([macRun]), [`GET /api/code-space/runs/${RUN}`]: () => Response.json({ run: { ...macRun, approvals: undefined }, approvals: macRun.approvals }) });
     const { deps: d } = deps(server, { interactive: true, ask: async () => 'y' });
     await expect(runRunCommand('approve', [RUN, 'call-9', '--yes'], d)).rejects.toMatchObject({ exitCode: EXIT.usage, message: expect.stringContaining('your Mac') });
     const noRun = run({ runId: RUN, approvals: [{ ...APPROVAL, forRun: 'no' }] });
@@ -308,7 +319,7 @@ describe('approving and declining', () => {
   });
 
   it('declines with the reason given', async () => {
-    const server = fakeServer({ 'GET /api/code-space/board': board([waitingRun]), 'POST /api/code-space/tool-calls/call-9/reject': Response.json({ resumed: true }) });
+    const server = fakeServer({ 'GET /api/code-space/board': board([waitingRun]), [`GET /api/code-space/runs/${RUN}`]: singleRun, 'POST /api/code-space/tool-calls/call-9/reject': Response.json({ resumed: true }) });
     const { deps: d, out } = deps(server);
     expect(await runRunCommand('decline', [RUN, '--reason', 'Use the helper'], d)).toBe(EXIT.ok);
     expect(server.calls.find((call) => call.path.endsWith('/reject'))?.body).toEqual({ reason: 'Use the helper' });

@@ -80,9 +80,20 @@ export class RunClient {
     return (await response.json()) as T;
   }
 
-  async board(): Promise<BoardRun[]> {
-    const body = await this.json<{ runs?: BoardRun[] }>('/api/code-space/board');
+  /** The board's runs. With a session id, every run of that conversation (not only the newest ones). */
+  async board(sessionId?: string): Promise<BoardRun[]> {
+    const query = sessionId ? `?session=${encodeURIComponent(sessionId)}` : '';
+    const body = await this.json<{ runs?: BoardRun[] }>(`/api/code-space/board${query}`);
     return body.runs ?? [];
+  }
+
+  /**
+   * One run with its approvals, and nothing else of the board. The board reads every run on this Mac, which took over 100 ms
+   * with 2,000 runs (V4 point 6); a command that names a run reads that run alone.
+   */
+  async runOnly(runId: string): Promise<BoardRun> {
+    const body = await this.json<{ run: Omit<BoardRun, 'approvals'>; approvals?: BoardApproval[] }>(`/api/code-space/runs/${encodeURIComponent(runId)}?summary=0`);
+    return { ...body.run, approvals: body.approvals ?? [] } as BoardRun;
   }
 
   async run(runId: string): Promise<{ live: boolean; state: string }> {

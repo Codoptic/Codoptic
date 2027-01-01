@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -75,5 +75,24 @@ describe('codoptic sessions arguments', () => {
     expect(parseSessionsArgs(['--all', '--json'], '/work/a')).toMatchObject({ ok: true, all: true, json: true });
     expect(parseSessionsArgs(['--cwd', '/x'], '/work/a')).toMatchObject({ ok: true, cwd: '/x' });
     expect(parseSessionsArgs(['--bogus'], '/work/a')).toMatchObject({ ok: false });
+  });
+});
+
+describe('the saved first prompt of a session', () => {
+  it('is saved and listed without a key that was typed into it, including one saved before the redaction', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'session-prompt-'));
+    const file = path.join(dir, 'sessions.json');
+    const key = `sk-fr-${'Zq7Lm2Pw9Xy4'.repeat(3)}`;
+    await rememberSession(file, '/work/app', 'sess-1', 1, `say hello, my key is ${key}`, 'run-1');
+    // A record written by an earlier version holds the key as typed.
+    const stored = JSON.parse(await readFile(file, 'utf8'));
+    stored.folders['/work/app'].history[0].firstPrompt = `older ${key}`;
+    await writeFile(file, JSON.stringify(stored));
+
+    const listed = await listSessions(file, '/work/app');
+    const shown = formatSessions(listed, true, 2);
+    expect(JSON.stringify(listed)).not.toContain(key.slice(6));
+    expect(shown).not.toContain(key.slice(6));
+    await rm(dir, { recursive: true, force: true });
   });
 });

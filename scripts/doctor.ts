@@ -1,39 +1,30 @@
 /**
  * Codoptic health check from the terminal.
  *
- *   npm run doctor            # prints each check, what was found, and the fix
- *   npm run doctor -- --json  # the same report as JSON
+ *   npm run doctor                   # prints each check, what was found, and the fix
+ *   npm run doctor -- --json         # the same report as JSON
+ *   npm run doctor -- --no-models    # the same checks, with no request to a model provider
  *
- * Exits 1 when any check failed, so it can gate a script. Warnings exit 0. Reads .env and .env.local the way the
- * app does. Makes real one-token requests to each model provider that has a key set.
+ * Exits 1 when any check failed, so it can gate a script. Warnings exit 0. The same command as `codoptic doctor`
+ * (lib/health/doctorCli.ts). Makes real one-token requests to each model provider that has a key set, unless --no-models.
  */
-import { codopticEnv } from '@/lib/agent/providers/keyPool';
-import { runHealthChecks, type HealthResult, type HealthStatus } from '@/lib/health';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadProjectEnv, runDoctor } from '@/lib/health/doctorCli';
 
-const MARK: Record<HealthStatus, string> = { ok: 'ok     ', warning: 'warning', failed: 'FAILED ' };
-
-function printText(results: HealthResult[], overall: HealthStatus): void {
-  for (const result of results) {
-    console.log(`[${MARK[result.status]}] ${result.name}`);
-    console.log(`           ${result.found}`);
-    if (result.fix) console.log(`           Fix: ${result.fix}`);
-  }
-  const summary = overall === 'ok' ? 'All checks passed.' : overall === 'warning' ? 'Passed with warnings.' : 'Some checks failed.';
-  console.log(`\n${summary}`);
-}
+const REPO_ROOT = path.resolve(fileURLToPath(import.meta.url), '../..');
 
 async function main(): Promise<number> {
   // Command-line scripts do not load .env files as Next does. Real environment values still win.
-  for (const [key, value] of Object.entries(codopticEnv())) {
-    if (value !== undefined && process.env[key] === undefined) process.env[key] = value;
-  }
-  const report = await runHealthChecks();
-  if (process.argv.includes('--json')) {
-    console.log(JSON.stringify(report, null, 2));
-  } else {
-    printText(report.results, report.overall);
-  }
-  return report.overall === 'failed' ? 1 : 0;
+  await loadProjectEnv(process.env);
+  return runDoctor(process.argv.slice(2), {
+    env: process.env,
+    cwd: process.cwd(),
+    checkoutRoot: REPO_ROOT,
+    fetch,
+    stdout: (text) => void process.stdout.write(text),
+    stderr: (text) => void process.stderr.write(text),
+  });
 }
 
 main().then(
