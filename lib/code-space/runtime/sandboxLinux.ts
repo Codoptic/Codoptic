@@ -3,6 +3,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TOOL_BIN_DENY, spellings, writableFolders } from './sandboxPaths';
+import { terminalApprovalFile } from '../../security/terminalApproval';
 
 /**
  * The Linux shell sandbox: bubblewrap when it is installed, Landlock where it is not (decided with the user). The same write
@@ -95,6 +96,8 @@ export function buildBwrapArgs(input: LinuxPolicyInput, command: string, args: s
   for (const dir of writable) if (dir !== '/dev') out.push('--bind', dir, dir);
   // Read-only mounts come after the writable ones, so a protected file inside the project stays protected.
   for (const file of readOnly) out.push('--ro-bind', file, file);
+  // The terminal approval secret (V4 point 1) is masked with an empty file: the shell reads nothing there. Landlock cannot mask a read.
+  for (const item of spellings(terminalApprovalFile())) if (existsSync(item)) out.push('--ro-bind', '/dev/null', item);
   if (!input.network) out.push('--unshare-net');
   out.push('--die-with-parent', '--new-session', '--', command, ...args);
   return out;

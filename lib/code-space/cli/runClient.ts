@@ -5,6 +5,7 @@
  */
 import { IN_PROCESS_ORIGIN } from './inProcessFetch';
 import { EXIT, isLocalServerUrl } from './exec';
+import { TERMINAL_APPROVAL_HEADER, readTerminalApprovalSecret } from '../../security/terminalApproval';
 
 export const CLIENT_HEADER = { 'x-codoptic-client': 'terminal' } as const;
 
@@ -52,6 +53,13 @@ export interface RunClientOptions {
   fetch: typeof fetch;
   headers: () => Record<string, string>;
 }
+
+/** What a terminal or editor is told when the Settings switch is off (V4 point 1). The run keeps waiting. */
+export const APPROVE_OFF_MESSAGE = (baseUrl: string) =>
+  `Approving from here is off. Turn on 'Approve from the terminal and editors' in Settings, once: ${baseUrl}/settings`;
+
+export const APPROVE_REFUSED_MESSAGE = (baseUrl: string) =>
+  `The server refused this approval. Turn 'Approve from the terminal and editors' off and on again in Settings, then try again: ${baseUrl}/settings`;
 
 export const NO_SERVER_HELP = 'Start Codoptic first: run npm run dev (or npm start) in the Codoptic folder, then try again.';
 
@@ -128,7 +136,23 @@ export class RunClient {
   async decide(toolCallId: string, decision: { approve: true; scope: 'once' | 'session' } | { approve: false; reason: string }): Promise<void> {
     const route = `/api/code-space/tool-calls/${encodeURIComponent(toolCallId)}/${decision.approve ? 'approve' : 'reject'}`;
     const body = decision.approve ? { scope: decision.scope } : { reason: decision.reason };
-    await this.json(route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!decision.approve) {
+      // Declining needs the token only: it grants nothing (V4 point 1).
+      await this.json(route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      return;
+    }
+    // Approving needs the terminal secret, which exists only while the person has the Settings switch on.
+    const secret = readTerminalApprovalSecret();
+    const response = await this.request(route, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(secret ? { [TERMINAL_APPROVAL_HEADER]: secret } : {}) },
+      body: JSON.stringify(body),
+    });
+    if (response.status === 403) {
+      // No secret on this machine means the switch is off; a secret the server refused means it is out of date.
+      throw new RunCommandError(secret ? APPROVE_REFUSED_MESSAGE(this.options.baseUrl) : APPROVE_OFF_MESSAGE(this.options.baseUrl), EXIT.approval);
+    }
+    if (!response.ok) throw await refusal(response);
   }
 }
 

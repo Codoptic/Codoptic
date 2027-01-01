@@ -7,6 +7,7 @@ import {
   getApprovalNonce,
   requiresApprovalNonce,
 } from '@/lib/security/approvalAuthority';
+import { TERMINAL_APPROVAL_HEADER, terminalApprovalAllows } from '@/lib/security/terminalApproval';
 
 // Every API route is local-only, same-origin only (lib/security/requestGuard.ts) and needs the
 // per-launch token (lib/security/apiToken.ts). Decisions that approve tool calls also need the approval
@@ -42,7 +43,9 @@ export function proxy(req: NextRequest) {
         cookie: req.headers.get('cookie'),
         secFetchSite: req.headers.get('sec-fetch-site'),
       });
-      if (!approval.ok) {
+      // The terminal and editors approve with their own secret, on the one approve route (V4 point 1). Nothing else takes it.
+      const terminal = !approval.ok && terminalApprovalAllows(req.nextUrl.pathname, req.headers.get(TERMINAL_APPROVAL_HEADER));
+      if (!approval.ok && !terminal) {
         return NextResponse.json({ error: { code: 'approval_refused', message: approval.reason } }, { status: 403 });
       }
     }
