@@ -4,7 +4,8 @@ import { ADAPTERS } from './adapters';
 import { MODELS } from './catalog';
 import { Slots } from './slots';
 import { EXTENSION, MAX_OUTPUT_BYTES, outputFormatOf, sniffImage } from './sniff';
-import { JobStore, type JobRecord, type JobOwner } from './store';
+import { JobStore, mediaRoot, type JobRecord, type JobOwner } from './store';
+import { freeBytesAt, lowSpaceWordsFor } from '@/lib/costudio/freeSpace';
 import type { Estimate, ImageRequest, MediaProvider, ProviderAdapter, ProviderCall, Tier } from './types';
 import { BadProviderReply, ProviderRefusal } from './types';
 import { MANAGED_LOCAL } from './localSetup';
@@ -14,8 +15,18 @@ import type { Lease } from './localRunner';
 /** Two picture jobs at once. A third waits for a slot. */
 export const MAX_CONCURRENT_JOBS = 2;
 
+/** A picture job writes its pictures and a local model's work files: a few gigabytes are kept spare. */
+export const PICTURE_NEEDS_BYTES = 2 * 1024 * 1024 * 1024;
+
+/** The plain words that refuse a picture job for lack of room on the disk, or null when there is room. */
+export async function spaceRefusalFor(freeBytes?: (dir: string) => Promise<number | null>): Promise<string | null> {
+  return lowSpaceWordsFor(await (freeBytes ?? freeBytesAt)(mediaRoot()), PICTURE_NEEDS_BYTES);
+}
+
 export interface RunnerDeps {
   store: JobStore;
+  /** The free bytes where pictures are kept. Read from the disk when absent. */
+  freeBytes?: (dir: string) => Promise<number | null>;
   adapters?: Record<MediaProvider, ProviderAdapter>;
   fetch?: typeof fetch;
   keyOf(provider: MediaProvider): string;

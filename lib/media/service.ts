@@ -6,7 +6,7 @@ import { chooseRoute, type Availability, type Route } from './catalog';
 import { checkCap, paidSpentThisMonth } from './cap';
 import { screenPrompt } from './safety';
 import { MAX_REFERENCES, MAX_REFERENCE_BYTES, sniffImage } from './sniff';
-import { createJob, runJob, type RunnerDeps } from './runner';
+import { createJob, runJob, spaceRefusalFor, type RunnerDeps } from './runner';
 import type { JobOwner, JobRecord } from './store';
 import type { ImageOp, OutputFormat } from './types';
 
@@ -60,6 +60,8 @@ export async function planImage(input: ImageInput, owner: JobOwner, deps: Runner
   if (!screen.ok) return { ok: false, error: screen.reason };
   const route = chooseRoute({ op, references, count, model: input.model }, deps.availability);
   if ('error' in route) return { ok: false, error: route.error };
+  const low = await spaceRefusalFor(deps.freeBytes);
+  if (low) return { ok: false, error: low };
   if (route.tier === 'paid') {
     const cap = checkCap(route, { spentUsd: await paidSpentThisMonth(deps.store), capUsd: deps.monthlyPaidCapUsd });
     if (!cap.ok) return { ok: false, error: cap.reason };
