@@ -62,7 +62,7 @@ const LABELS: Record<ImproveViewState, string> = {
   first_measure: 'Measuring the number at the start',
   running: 'Working on a change',
   waiting: 'Waiting for the model',
-  stopped: 'Stopped by you. The best version is kept',
+  stopped: 'Stopped',
   met: 'Target met',
   no_gain: 'No more gains',
   round_limit: 'Round limit reached',

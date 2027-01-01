@@ -147,7 +147,7 @@ export function ImproveCard({
 
       <div className="mt-3 rounded-md border border-ink-600 bg-ink-950 p-2.5" aria-live="polite">
         <div className="flex flex-wrap items-center gap-2">
-          <Button tone="plain" onClick={tryMeasure} busy={trying}>Try the measure</Button>
+          <Button tone="plain" filled onClick={tryMeasure} busy={trying}>Try the measure</Button>
           {!tried && !trying ? <span className="text-ink-300">Not tried yet. The command runs once, and you see the number it reads.</span> : null}
         </div>
         {tried?.ok ? (
@@ -164,7 +164,7 @@ export function ImproveCard({
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button tone="go" filled icon={Play} busy={starting} onClick={start}>Start</Button>
-        <Button tone="plain" onClick={onSendNormal}>Send as a normal message</Button>
+        <Button tone="plain" filled onClick={onSendNormal}>Send as a normal message</Button>
         <span className="min-w-0 text-ink-300">Runs on a copy of {projectName}. Nothing is merged.</span>
       </div>
     </section>

@@ -102,12 +102,12 @@ export function ImproveGoal({ sessionId }: { sessionId: string }) {
   return (
     <section aria-label="Improve a number" className="rounded-lg border border-ink-600 bg-ink-900 p-3 text-[13px] leading-5 text-ink-100">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <p className="min-w-0 flex-1">
+        <p className="min-w-0 basis-full sm:flex-1 sm:basis-auto">
           <span className={`font-semibold ${tone}`}><span aria-hidden className="mr-1.5">{MARK[view.state]}</span>{view.label}</span>
           {runningRound ? <span className="text-ink-300"> · {runningRound}{view.running?.idea ? `: ${view.running.idea}` : ''}</span> : null}
           {view.state === 'waiting' && view.retryAt ? <span className="text-ink-300"> · Trying again at {clock(view.retryAt)}</span> : null}
         </p>
-        <p className="tabular-nums text-ink-300">Used {formatDuration(data.usedMs)} of {formatDuration(data.maxMs)}</p>
+        <p className="mr-auto tabular-nums text-ink-300 sm:mr-0">Used {formatDuration(data.usedMs)} of {formatDuration(data.maxMs)}</p>
         {live ? <Button tone="stop" icon={Square} busy={stopping} onClick={stop}>Stop</Button> : null}
       </div>
       <p className="mt-1 text-ink-300 break-words">{data.condition}</p>
@@ -141,7 +141,7 @@ export function ImproveGoal({ sessionId }: { sessionId: string }) {
           <label className="block text-ink-300" htmlFor={`note-${sessionId}`}>Note for the agent</label>
           <div className="flex gap-2">
             <textarea id={`note-${sessionId}`} rows={2} value={note} onChange={(event) => setNote(event.target.value)} className={`${field} min-h-[44px] py-2`} placeholder="For example: try caching the parsed file" />
-            <Button tone="go" filled onClick={send} disabled={!note.trim()}>Send</Button>
+            <Button tone="go" filled onClick={send} className={note.trim() ? '' : 'opacity-60'} aria-disabled={!note.trim()}>Send</Button>
           </div>
           {noteState ? <ErrorLine message={noteState.error ? noteState.text : null} /> : null}
           {noteState && !noteState.error ? <p role="status" className="text-ink-300">{noteState.text}</p> : null}
@@ -169,8 +169,8 @@ function RoundLine({ rounds, total, kept }: { rounds: ImproveRoundView[]; total:
 
 function RoundTable({ rounds }: { rounds: ImproveRoundView[] }) {
   return (
-    <div className="mt-3 max-h-56 overflow-auto">
-      <table className="w-full min-w-[320px] border-collapse text-left">
+    <div className="mt-3">
+      <table className="w-full border-collapse text-left">
         <caption className="sr-only">Rounds: the idea, the number, the gain and whether it was kept</caption>
         <thead className="sticky top-0 bg-ink-900 text-ink-300">
           <tr>
@@ -187,7 +187,7 @@ function RoundTable({ rounds }: { rounds: ImproveRoundView[] }) {
               <td className="py-1 pr-2 tabular-nums">{round.n}</td>
               <td className="py-1 pr-2 break-words">{round.idea || 'an idea'}</td>
               <td className="py-1 pr-2 text-right tabular-nums">{numberText(round.number)}</td>
-              <td className="py-1 pr-2 text-right tabular-nums">{round.gainPct === undefined ? '–' : `${round.gainPct} %`}</td>
+              <td className="whitespace-nowrap py-1 pr-2 text-right tabular-nums">{round.gainPct === undefined ? '–' : `${round.gainPct} %`}</td>
               <td className={`py-1 ${round.kept ? 'text-accent-cool' : 'text-ink-300'}`}>{round.outcome}{round.reason && !round.kept ? <span className="block text-ink-400">{round.reason}</span> : null}</td>
             </tr>
           ))}
