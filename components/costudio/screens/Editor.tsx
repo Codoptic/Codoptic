@@ -8,8 +8,7 @@ import { IconButton } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui';
 import { assetUrl, environment, exportFilm, makePicture, revealFile, stopJob, uploadAsset } from '../api';
 import { exportFileName } from '../model/fileName';
-import { estimateSpokenFor, useSpokenPlan } from '../client/plan';
-import { BREATH_SECONDS } from '@/lib/costudio/timeline';
+import { lineNeedFor, useSpokenState } from '../client/plan';
 import { useFilm, type Sync } from '../client/useFilm';
 import { useClipSetup } from '../client/useClipSetup';
 import { useFocusReturn } from '../client/focusReturn';
@@ -24,6 +23,9 @@ import { FilmSettings } from './FilmSettings';
 import { ShotDetails } from './ShotDetails';
 import { Storyboard } from './Storyboard';
 import { Timeline } from './Timeline';
+
+/** Rounds to a tenth of a second, as the engine's seconds are. */
+const round1 = (n: number) => Math.round(n * 10) / 10;
 
 const SYNC_LINE: Record<Sync, string> = {
   loading: 'Loading…',
@@ -54,7 +56,7 @@ export function Editor({ id }: { id: string }) {
   const clip = useClipSetup(id);
   // Bumped when a spoken line's real length is known, so the plan (and the shots' places in it) use the real length.
   const [spokenRev, setSpokenRev] = useState(0);
-  const plan = useSpokenPlan(id, project, spokenRev);
+  const { plan, spoken } = useSpokenState(id, project, spokenRev);
   const phone = usePhone();
   const [pickedId, setSelectedId] = useState<string | null>(null);
   const [format, setFormat] = useState<Format | null>(null);
@@ -113,6 +115,11 @@ export function Editor({ id }: { id: string }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [film, splitHere]);
+
+  /** A trim of a shot's start or end: the engine checks the change, so a line is never cut and a clip never runs past its end. */
+  const trimShot = (shotId: string, change: { from: number; seconds: number }) => {
+    film.act([{ op: 'trim_shot', id: shotId, from: change.from, to: round1(change.from + change.seconds) }], 'Trim a shot');
+  };
 
   const setShot = (fields: Partial<Shot>, label = 'Change shot') => {
     if (!selected) return;
@@ -239,6 +246,8 @@ export function Editor({ id }: { id: string }) {
       plan={plan}
       jobs={film.jobs}
       onSet={(fields) => setShot(fields)}
+      onTrim={(change) => selected && trimShot(selected.id, change)}
+      trimNeed={selected ? lineNeedFor(project, spoken, selected) : null}
       onMakePicture={() => void pictureFor(selected.id)}
       onUseTake={(take, kind) => film.act([{ op: 'use_take', shot: selected.id, take, kind }], kind === 'clip' ? 'Use a clip' : 'Use a picture')}
       onUseStill={(stillId) => film.act([{ op: 'use_take', shot: selected.id, take: stillId, kind: 'still' }, { op: 'use_take', shot: selected.id, take: null, kind: 'clip' }], 'Use the still')}
@@ -271,10 +280,9 @@ export function Editor({ id }: { id: string }) {
     <Player project={project} plan={plan} format={currentFormat} onFormat={setFormat} selectedIndex={selectedIndex} onSelectIndex={onSelectIndex} onTime={setPlayhead} onVoiceReady={() => setSpokenRev((n) => n + 1)} phone={phone} />
   );
 
-  // The length each line needs, from its estimate until the real voice has made it: the end of a shot stops there.
-  const spokenEstimate = estimateSpokenFor(project);
+  // The length each line needs: the real spoken length once the voice has made it, the estimate before that. The ends stop there.
   const timeline = (
-    <Timeline shots={shots} selectedId={selectedId} music={project.music.asset ? project.music.title || 'Music' : null} voiceOn={project.voice.on} playhead={playhead} onSelect={setSelectedId} onSeconds={(shotId, seconds) => film.act([{ op: 'set_shot', id: shotId, fields: { seconds } }], 'Change a length')} needFor={(shot) => (shot.line.trim() && spokenEstimate[shot.id] ? spokenEstimate[shot.id]!.seconds + BREATH_SECONDS : null)} />
+    <Timeline shots={shots} selectedId={selectedId} music={project.music.asset ? project.music.title || 'Music' : null} voiceOn={project.voice.on} playhead={playhead} onSelect={setSelectedId} onTrim={trimShot} needFor={(shot) => lineNeedFor(project, spoken, shot)} />
   );
 
   const settings = <FilmSettings filmId={id} project={project} onAct={(ops, label) => film.act(ops, label)} onUpload={async (f) => (await uploadAsset(id, f)).asset} />;

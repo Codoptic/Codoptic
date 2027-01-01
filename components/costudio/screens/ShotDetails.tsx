@@ -14,6 +14,7 @@ import { filmMoveFor, tailWordsOf } from '@/lib/costudio/clipCamera';
 import { CommitText } from './Commit';
 import { ClipMaker } from './ClipMaker';
 import type { ClipControl } from '../client/useClipSetup';
+import { TRIM_BUTTON_STEP, needWords, trimChange, type LineNeed } from '../model/trim';
 
 export interface ShotDetailsProps {
   filmId: string;
@@ -32,6 +33,10 @@ export interface ShotDetailsProps {
   clip?: ClipControl;
   /** Stops one clip job of the film. */
   onStopJob?: (jobId: string) => void;
+  /** Trims the shot's start or end: the engine gets the change (the clip's in-point and the length). */
+  onTrim?: (change: { from: number; seconds: number }) => void;
+  /** The length this shot's line needs, and whether the voice made it. The trim buttons stop there. */
+  trimNeed?: LineNeed | null;
 }
 
 const MOVE_NAMES: Record<Move, string> = { hold: 'Still', push_in: 'Move in', pull_out: 'Move out', pan_left: 'Pan left', pan_right: 'Pan right', tilt_up: 'Tilt up', tilt_down: 'Tilt down' };
@@ -68,6 +73,13 @@ export function ShotDetails(props: ShotDetailsProps) {
   const [reduced] = useState(() => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const videoRef = useRef<HTMLVideoElement>(null);
   const previewTake = shot.takes.find((t) => t.id === previewId && t.kind === 'clip') ?? null;
+  const [trimNote, setTrimNote] = useState<string | null>(null);
+  /** One trim button step on the start or end: a change goes to the engine, a line that stops it is said in words. */
+  const trimStep = (edge: 'start' | 'end', delta: number) => {
+    const { change, note } = trimChange(shot, edge, delta, props.trimNeed ?? null);
+    setTrimNote(note);
+    if (change) props.onTrim?.(change);
+  };
 
   return (
     <div className="grid gap-5">
@@ -175,7 +187,7 @@ export function ShotDetails(props: ShotDetailsProps) {
             {VOICES.map((v) => <option key={v} value={v}>{v}</option>)}
           </select>
         </label>
-        <p className={`text-xs ${note ? 'text-accent-warm' : 'text-ink-400'}`} role="status">{note ?? `Fits in ${shot.seconds} s`}</p>
+        <p className={`text-xs ${note ? 'text-accent-warm' : 'text-ink-400'}`} role="status">{note ?? (props.trimNeed ? `${needWords(props.trimNeed.seconds, props.trimNeed.spoken)}; the shot is ${shot.seconds} s` : `Fits in ${shot.seconds} s`)}</p>
       </section>
 
       <section className={SECTION} aria-label="Title">
@@ -192,12 +204,18 @@ export function ShotDetails(props: ShotDetailsProps) {
       </section>
 
       <section className={SECTION} aria-label="Length">
-        <p className={LABEL}>Length</p>
-        <div className="flex items-center gap-2">
-          <button type="button" aria-label="Shorter by a second" disabled={shot.seconds <= 1} onClick={() => onSet({ seconds: Math.max(1, shot.seconds - 1) })} className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-ink-700 text-ink-100 disabled:opacity-40 md:h-9 md:w-9">−</button>
-          <span className="w-16 text-center text-sm tabular-nums text-ink-100">{shot.seconds} s</span>
-          <button type="button" aria-label="Longer by a second" disabled={shot.seconds >= 20} onClick={() => onSet({ seconds: Math.min(20, shot.seconds + 1) })} className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-ink-700 text-ink-100 disabled:opacity-40 md:h-9 md:w-9">+</button>
+        <p className={LABEL}>Trim</p>
+        <div className="grid gap-2">
+          {(['start', 'end'] as const).map((edge) => (
+            <div key={edge} role="group" aria-label={edge === 'start' ? 'Start of the shot' : 'End of the shot'} className="flex flex-wrap items-center gap-2">
+              <span className="w-12 text-xs text-ink-300">{edge === 'start' ? 'Start' : 'End'}</span>
+              <button type="button" aria-label={`${edge === 'start' ? 'Start' : 'End'}: shorter`} title="Shorter" onClick={() => trimStep(edge, edge === 'start' ? TRIM_BUTTON_STEP : -TRIM_BUTTON_STEP)} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-ink-700 px-3 text-sm text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:min-h-9">Shorter</button>
+              <button type="button" aria-label={`${edge === 'start' ? 'Start' : 'End'}: longer`} title="Longer" onClick={() => trimStep(edge, edge === 'start' ? -TRIM_BUTTON_STEP : TRIM_BUTTON_STEP)} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-ink-700 px-3 text-sm text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:min-h-9">Longer</button>
+            </div>
+          ))}
         </div>
+        <p className="text-xs tabular-nums text-ink-300">{shot.seconds} s</p>
+        {trimNote ? <p role="status" className="text-xs text-accent-warm">{trimNote}</p> : null}
       </section>
 
       <section className={SECTION} aria-labelledby={moveName}>
@@ -233,6 +251,8 @@ export function ShotDetails(props: ShotDetailsProps) {
 /** The note under a line that is longer than its shot, or null when the shot is long enough for its line. */
 export function lengthNote(shot: Shot, plan: Plan): string | null {
   const placed = plan.placed.find((p) => p.shot === shot.id);
+  // The film was made longer so that this line is not cut: the person is told, and why.
+  if (placed?.grown) return 'Longer, so the voice is not cut';
   const last = placed?.words[placed.words.length - 1];
   if (!placed || !last) return null;
   // The line's own length, from its first word to its last: the shot's length is not the line's.

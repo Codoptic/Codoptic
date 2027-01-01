@@ -24,9 +24,9 @@ const shot = (id: string, seconds: number): Shot => ({
 });
 
 it('draws shots, a voice row and a music row, and changes a length from its edge', async () => {
-  const onSeconds = vi.fn();
+  const onTrim = vi.fn();
   const root = createRoot(box);
-  await act(async () => root.render(<Timeline shots={[shot('a', 5), shot('b', 10)]} selectedId="a" music="Morning" onSelect={vi.fn()} onSeconds={onSeconds} playhead={0} voiceOn />));
+  await act(async () => root.render(<Timeline shots={[shot('a', 5), shot('b', 10)]} selectedId="a" music="Morning" onSelect={vi.fn()} onTrim={onTrim} playhead={0} voiceOn />));
   expect(box.querySelector('[aria-label="Voice"]')).not.toBeNull();
   expect(box.querySelector('[aria-label="Music"]')?.textContent).toContain('Morning');
   const blocks = box.querySelectorAll<HTMLElement>('[data-block]');
@@ -36,17 +36,32 @@ it('draws shots, a voice row and a music row, and changes a length from its edge
 });
 
 it('moves an end by a tenth of a second with the arrow keys, and stops where the voice needs the time', async () => {
-  const onSeconds = vi.fn();
+  const onTrim = vi.fn();
   const root = createRoot(box);
-  const needFor = () => 3.2;
-  await act(async () => root.render(<Timeline shots={[shot('a', 3.3)]} selectedId="a" music={null} onSelect={vi.fn()} onSeconds={onSeconds} playhead={0} voiceOn needFor={needFor} />));
-  await act(async () => box.querySelector<HTMLElement>('[role="slider"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
-  expect(onSeconds).toHaveBeenLastCalledWith('a', 3.2);
+  const needFor = () => ({ seconds: 3.2, spoken: true });
+  await act(async () => root.render(<Timeline shots={[shot('a', 3.3)]} selectedId="a" music={null} onSelect={vi.fn()} onTrim={onTrim} playhead={0} voiceOn needFor={needFor} />));
+  await act(async () => box.querySelector<HTMLElement>('[aria-label="Length of shot 1"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
+  expect(onTrim).toHaveBeenLastCalledWith('a', { from: 0, seconds: 3.2 });
   expect(box.querySelector('[role="status"]')).toBeNull();
-  // At the line's length the end stops there, and says why.
-  await act(async () => root.render(<Timeline shots={[shot('a', 3.2)]} selectedId="a" music={null} onSelect={vi.fn()} onSeconds={onSeconds} playhead={0} voiceOn needFor={needFor} />));
-  await act(async () => box.querySelector<HTMLElement>('[role="slider"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
-  expect(onSeconds).toHaveBeenLastCalledWith('a', 3.2);
+  // At the line's length the end stops there, and says why; no change is sent.
+  await act(async () => root.render(<Timeline shots={[shot('a', 3.2)]} selectedId="a" music={null} onSelect={vi.fn()} onTrim={onTrim} playhead={0} voiceOn needFor={needFor} />));
+  await act(async () => box.querySelector<HTMLElement>('[aria-label="Length of shot 1"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
+  expect(onTrim).toHaveBeenCalledTimes(1);
   expect(box.querySelector('[role="status"]')?.textContent).toContain('The voice needs 3.2 s');
+  root.unmount();
+});
+
+it('moves the start with the arrow keys: right is later, which is shorter', async () => {
+  const onTrim = vi.fn();
+  const root = createRoot(box);
+  const clip = { ...shot('a', 4), clip: 't1', takes: [{ id: 't1', kind: 'clip' as const, asset: 'x', mime: 'video/mp4', width: 1, height: 1, seconds: 6, by: 'x', prompt: '', costCents: 0, at: 0 }] };
+  await act(async () => root.render(<Timeline shots={[clip]} selectedId="a" music={null} onSelect={vi.fn()} onTrim={onTrim} playhead={0} voiceOn={false} />));
+  await act(async () => box.querySelector<HTMLElement>('[aria-label="Start of shot 1"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
+  expect(onTrim).toHaveBeenLastCalledWith('a', { from: 0.1, seconds: 3.9 });
+  // The film now holds the start at 0.1 s: the left arrow brings it back to the clip's beginning.
+  const moved = { ...clip, seconds: 3.9, takes: [{ ...clip.takes[0], trimFrom: 0.1 }] };
+  await act(async () => root.render(<Timeline shots={[moved]} selectedId="a" music={null} onSelect={vi.fn()} onTrim={onTrim} playhead={0} voiceOn={false} />));
+  await act(async () => box.querySelector<HTMLElement>('[aria-label="Start of shot 1"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
+  expect(onTrim).toHaveBeenLastCalledWith('a', { from: 0, seconds: 4 });
   root.unmount();
 });
