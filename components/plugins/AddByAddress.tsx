@@ -5,14 +5,24 @@ import { Button, Dialog, ErrorLine } from '@/components/ui';
 import { field } from '@/components/ui/Field';
 import { PLUGIN_NAME_MAX, PLUGIN_WHERE_MAX } from '@/lib/plugins/actionSchema';
 import type { PluginAction, PluginAnswer } from '@/lib/plugins/types';
+import { readWhere } from '@/lib/code-space/runtime/mcp/configFile';
 
 type Run = (key: string, action: PluginAction) => Promise<PluginAnswer | null>;
 
-/** A web address goes in as an address; anything else is taken as a command on this Mac. */
+/**
+ * A web address goes in as an address, with https:// added when it has none (mcp.notion.com/mcp). Anything else is taken as a command
+ * on this Mac. A mistyped scheme is not sent: the box says what to fix (see addProblem).
+ */
 export function addAction(name: string, where: string, key: string): PluginAction {
-  const text = where.trim();
-  const isAddress = /^https?:\/\//i.test(text);
-  return { do: 'add', name: name.trim(), ...(isAddress ? { url: text } : { command: text }), ...(key.trim() ? { key: key.trim() } : {}) };
+  const asked = readWhere(where);
+  const target = asked.kind === 'address' ? { url: asked.url } : { command: asked.kind === 'command' ? asked.command : where.trim() };
+  return { do: 'add', name: name.trim(), ...target, ...(key.trim() ? { key: key.trim() } : {}) };
+}
+
+/** The words to show instead of adding, when the address or command needs fixing first. */
+export function addProblem(where: string): string | null {
+  const asked = readWhere(where);
+  return asked.kind === 'problem' ? asked.says : null;
 }
 
 /** An app that is not in the list. Codoptic has not checked it, and it says so before the person adds it. */
@@ -25,6 +35,11 @@ export function AddByAddress({ run, onClose, onAdded, initialName = '' }: { run:
 
   const add = async () => {
     setError(null);
+    const problem = addProblem(where);
+    if (problem) {
+      setError(problem);
+      return;
+    }
     const answer = await run(`add:${name.trim()}`, addAction(name, where, key));
     if (!answer) return;
     if (answer.ok) onAdded(`${name.trim()} is added.`);

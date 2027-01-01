@@ -10,6 +10,8 @@ export interface LiveStep {
   tool: string;
   done: boolean;
   failed?: boolean;
+  /** Words under a running step, such as what a server call waits for. Optional: an older server may not send it. */
+  note?: string;
 }
 
 /** A reply while Tic is still writing it: the words so far, and its steps. */

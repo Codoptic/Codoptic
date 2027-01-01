@@ -682,7 +682,7 @@ async function runCode(
   const offlineNotes = [...runMcp.manager.signInNotices(), ...runMcp.findings.map((finding) => `Configuration not used: ${finding.replace(/\s+/g, ' ').slice(0, 200)}`)];
   const extraNote = extraDirNote(ctx.extraDirs ?? []);
   const schemaNote = request.jsonSchema ? jsonSchemaNote(request.jsonSchema) : '';
-  const systemPromptWithMcp = [systemPrompt, extraNote, schemaNote, appRun.promptLine(), offlineNotes.length ? `MCP servers that offer no tools in this run, and why:\n${offlineNotes.map((line) => `- ${line}`).join('\n')}` : ''].filter(Boolean).join('\n\n');
+  const systemPromptWithMcp = [systemPrompt, extraNote, schemaNote, appRun.promptLine(), offlineNotes.length ? `MCP servers that offer no tools in this run, or need attention before the next run (a sign-in that is about to end), and why:\n${offlineNotes.map((line) => `- ${line}`).join('\n')}` : ''].filter(Boolean).join('\n\n');
   const priorThread = request.sessionId
     ? await loadSessionThread(
         request.sessionId,

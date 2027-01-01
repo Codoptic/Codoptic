@@ -6,7 +6,7 @@
  * The service (lib/plugins/service.ts) is reached only through AppsPort, so tests give fakes and never contact an app.
  */
 import { McpError } from '@/lib/code-space/runtime/mcp/errors';
-import type { CallOutcome, DiscoveredTool } from '@/lib/code-space/runtime/mcp/session';
+import { MAX_CALL_MS, type CallOutcome, type DiscoveredTool } from '@/lib/code-space/runtime/mcp/session';
 import { defaultTokenStore, type TokenStore } from '@/lib/code-space/runtime/mcp/oauth';
 import type { McpServerSpec } from '@/lib/code-space/runtime/mcp/configFile';
 import { createPinnedFetch } from '@/lib/code-space/runtime/mcp/ssrf';
@@ -40,7 +40,8 @@ export interface AppsDeps {
 export const DIRECT_APP_TOOLS = 12;
 /** Each app's list is given this long; an app that is slower keeps its last known tools (appToolsFor). */
 export const LIST_MS = 8_000;
-const CALL_MS = 60_000;
+/** A call is stopped by its session: a plain call gets five minutes without progress, and progress extends it (session.ts). This is only the outer limit behind that. */
+const CALL_MS = MAX_CALL_MS + 10_000;
 const DESCRIPTION_LIMIT = 400;
 const RESULT_LIMIT = 20_000;
 const PROVIDER_NAME_PART = /^[A-Za-z0-9_-]+$/;

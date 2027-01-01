@@ -40,10 +40,38 @@ export interface CallOptions {
   onQuestion?: (request: { message: string; requestedSchema: unknown }) => Promise<{ action: 'accept'; content: Record<string, string | number | boolean> } | { action: 'decline' } | { action: 'cancel' }>;
 }
 
-/** How long a call has waited for the person's answers, and how many questions are open now. */
+/** How long a call has waited for the person's answers, how many questions are open now, and when the server last did anything for the call. */
 interface QuestionClock {
   open: number;
   waited: number;
+  /** Epoch milliseconds of the last progress report, or of the last answer the person gave. A call's own limit counts from here. */
+  last: number;
+  /** Whether the server has sent any progress for this call. A call that never reported is a silent hang. */
+  progressed: boolean;
+}
+
+/**
+ * The longest one tool call may run, however much progress it reports. A server that keeps sending progress is stopped here, and the
+ * stop is a cancel: the server survives and the next call runs.
+ */
+export const MAX_CALL_MS = 10 * 60_000;
+
+/**
+ * How long a call may go without a progress report when the person's file gives no timeout for the server. Most servers never send
+ * progress, so this is the window a plain call gets. A timeout the person set in the file is obeyed instead (spec.timeoutMs).
+ * Starting and listing keep the spec's 30 seconds.
+ */
+export const CALL_WITHOUT_PROGRESS_MS = 5 * 60_000;
+
+/** Starting, listing and reading are quick steps: whatever the file says, they stop after 120 s (audit round six). */
+export const QUICK_STEP_MAX_MS = 120_000;
+export function quickLimitMs(timeoutMs: number): number {
+  return Math.min(timeoutMs, QUICK_STEP_MAX_MS);
+}
+
+/** The window one tool call gets between progress reports (or from its start, without any). */
+export function callWindowOf(spec: { timeoutMs: number; timeoutDefaulted?: boolean }, silentMs: number = CALL_WITHOUT_PROGRESS_MS): number {
+  return spec.timeoutDefaulted ? silentMs : spec.timeoutMs;
 }
 
 export interface CallOutcome {
@@ -69,10 +97,12 @@ export class McpSession {
   private readonly inflight = new Set<(error: McpError) => void>();
   /** The first typed fault from the transport (for example a refused address), kept so it is reported, not a generic close. */
   private fault?: McpError;
+  /** Set when a silent call ran past its limit and the server was killed for it. That is a timeout, not a crash. */
+  killedByTimeout = false;
 
   constructor(
     readonly spec: StdioServerSpec | HttpServerSpec,
-    private readonly options: { cwd?: string; fetch?: FetchLike; authProvider?: SessionAuthProvider; onToolsChanged?: () => void } = {},
+    private readonly options: { cwd?: string; fetch?: FetchLike; authProvider?: SessionAuthProvider; onToolsChanged?: () => void; maxCallMs?: number; silentCallMs?: number } = {},
   ) {}
 
   /** The protocol revision the server agreed to, for example 2026-07-28 or 2025-11-25. Undefined before the connection is up. */
@@ -120,7 +150,7 @@ export class McpSession {
     // The server says its tool list changed: the manager re-lists it. The notice carries no data, so nothing from it is trusted.
     client.setNotificationHandler('notifications/tools/list_changed', () => this.options.onToolsChanged?.());
     try {
-      await this.guard(client.connect(transport), this.spec.timeoutMs, 'mcp_init_timeout');
+      await this.guard(client.connect(transport), quickLimitMs(this.spec.timeoutMs), 'mcp_init_timeout');
       this.state = 'ready';
     } catch (error) {
       await this.kill();
@@ -135,7 +165,7 @@ export class McpSession {
 
   async listTools(): Promise<{ tools: DiscoveredTool[]; rejected: RejectedTool[] }> {
     const client = this.requireReady();
-    const result = await this.guard(client.listTools(), this.spec.timeoutMs, 'mcp_list_timeout').catch((error) => {
+    const result = await this.guard(client.listTools(), quickLimitMs(this.spec.timeoutMs), 'mcp_list_timeout').catch((error) => {
       throw this.asCallError(error);
     });
     const tools: DiscoveredTool[] = [];
@@ -176,7 +206,7 @@ export class McpSession {
   async callTool(name: string, args: Record<string, unknown>, options: CallOptions = {}): Promise<CallOutcome> {
     const client = this.requireReady();
     const onQuestion = options.onQuestion;
-    const clock: QuestionClock = { open: 0, waited: 0 };
+    const clock: QuestionClock = { open: 0, waited: 0, last: Date.now(), progressed: false };
     let since = 0;
     const ask: CallOptions['onQuestion'] = onQuestion && (async (request) => {
       if (clock.open === 0) since = Date.now();
@@ -186,6 +216,8 @@ export class McpSession {
       } finally {
         clock.open -= 1;
         if (clock.open === 0) clock.waited += Date.now() - since;
+        // The person's answer is activity: the server's own limit starts again from it.
+        clock.last = Date.now();
       }
     });
     if (ask) this.questionHandlers.add(ask);
@@ -198,24 +230,50 @@ export class McpSession {
 
   /**
    * One tool call. A stop (`signal`) is sent to the server as notifications/cancelled by the SDK; progress reports from the server
-   * go to `onProgress`. The server's own limit stays the wall-clock limit below, so progress does not extend it. The SDK's timer is
-   * set a little longer, so this limit is the one that fires.
+   * go to `onProgress` and restart the call's own limit (the spec's timeout, counted from the last progress report). The whole call
+   * is stopped at MAX_CALL_MS however much progress there is. A limit that fires after progress is a cancel: the server is alive,
+   * so it keeps running and the next call runs on it. A call that never reported is a silent hang, and its server is killed, as before.
    */
   private async callToolWith(client: Client, name: string, args: Record<string, unknown>, options: CallOptions, clock: QuestionClock): Promise<CallOutcome> {
-    const response = await this.guard(
-      client.callTool({ name, arguments: args }, {
-        signal: options.signal,
-        // With questions possible, the limit below is the only one: the SDK's own timer cannot be stopped while the person answers.
-        timeout: options.onQuestion ? 2_147_483_647 : this.spec.timeoutMs + 5_000,
-        ...(options.onProgress ? { onprogress: (report: { progress: number; total?: number; message?: string }) => options.onProgress?.(report) } : {}),
-      }),
-      this.spec.timeoutMs,
-      'mcp_call_timeout',
-      clock,
-    ).catch((error) => {
+    const controller = new AbortController();
+    const stopWithCaller = () => controller.abort();
+    if (options.signal?.aborted) controller.abort();
+    options.signal?.addEventListener('abort', stopWithCaller, { once: true });
+    const ceilingMs = this.options.maxCallMs ?? MAX_CALL_MS;
+    let response: Awaited<ReturnType<Client['callTool']>>;
+    try {
+      response = await this.guard(
+        client.callTool({ name, arguments: args }, {
+          signal: controller.signal,
+          // With questions possible, or a progress ceiling, the limits below are the only ones: the SDK's own timer must not fire first.
+          timeout: options.onQuestion ? 2_147_483_647 : ceilingMs + 5_000,
+          onprogress: (report: { progress: number; total?: number; message?: string }) => {
+            clock.last = Date.now();
+            clock.progressed = true;
+            options.onProgress?.(report);
+          },
+        }),
+        callWindowOf(this.spec, this.options.silentCallMs),
+        'mcp_call_timeout',
+        clock,
+        {
+          ceilingMs,
+          onLimit: () => {
+            if (clock.progressed) {
+              controller.abort();
+              return;
+            }
+            this.killedByTimeout = true;
+            void this.kill();
+          },
+        },
+      );
+    } catch (error) {
       if (options.signal?.aborted) throw new McpError('mcp_call_cancelled', 'the call was stopped');
       throw this.asCallError(error);
-    });
+    } finally {
+      options.signal?.removeEventListener('abort', stopWithCaller);
+    }
     const parts = Array.isArray(response.content) ? response.content : [];
     const rendered = renderCallContent(parts, response.structuredContent);
     return { text: rendered.text, images: rendered.images, links: rendered.links, isError: response.isError === true, truncated: rendered.truncated, originalBytes: rendered.originalBytes };
@@ -224,7 +282,7 @@ export class McpSession {
   /** The resources a server offers, capped. Their text is a server's words: callers frame it as data. */
   async listResources(): Promise<Array<{ uri: string; name: string; description: string; mimeType: string }>> {
     const client = this.requireReady();
-    const result = await this.guard(client.listResources(), this.spec.timeoutMs, 'mcp_list_timeout').catch((error) => {
+    const result = await this.guard(client.listResources(), quickLimitMs(this.spec.timeoutMs), 'mcp_list_timeout').catch((error) => {
       throw this.asCallError(error);
     });
     return result.resources.slice(0, MAX_LISTED).map((item) => ({
@@ -238,7 +296,7 @@ export class McpSession {
   /** The text of one resource, capped; binary parts are named, not returned. */
   async readResource(uri: string): Promise<CallOutcome> {
     const client = this.requireReady();
-    const response = await this.guard(client.readResource({ uri }), this.spec.timeoutMs, 'mcp_call_timeout').catch((error) => {
+    const response = await this.guard(client.readResource({ uri }), quickLimitMs(this.spec.timeoutMs), 'mcp_call_timeout').catch((error) => {
       throw this.asCallError(error);
     });
     const text = response.contents
@@ -250,7 +308,7 @@ export class McpSession {
 
   async listPrompts(): Promise<Array<{ name: string; description: string; arguments: string[] }>> {
     const client = this.requireReady();
-    const result = await this.guard(client.listPrompts(), this.spec.timeoutMs, 'mcp_list_timeout').catch((error) => {
+    const result = await this.guard(client.listPrompts(), quickLimitMs(this.spec.timeoutMs), 'mcp_list_timeout').catch((error) => {
       throw this.asCallError(error);
     });
     return result.prompts.slice(0, MAX_LISTED).map((item) => ({
@@ -263,7 +321,7 @@ export class McpSession {
   /** The messages a prompt expands to, as text, capped. The result is a server's words: callers frame it as data. */
   async getPrompt(name: string, args: Record<string, string>): Promise<CallOutcome> {
     const client = this.requireReady();
-    const response = await this.guard(client.getPrompt({ name, arguments: args }), this.spec.timeoutMs, 'mcp_call_timeout').catch((error) => {
+    const response = await this.guard(client.getPrompt({ name, arguments: args }), quickLimitMs(this.spec.timeoutMs), 'mcp_call_timeout').catch((error) => {
       throw this.asCallError(error);
     });
     const text = response.messages
@@ -351,7 +409,14 @@ export class McpSession {
   }
 
   /** Races a request against its timeout and against transport-level aborts, so no request waits forever. */
-  private async guard<T>(work: Promise<T>, ms: number, timeoutCode: string, clock?: QuestionClock): Promise<T> {
+  private async guard<T>(
+    work: Promise<T>,
+    ms: number,
+    timeoutCode: string,
+    clock?: QuestionClock,
+    /** A call's limit: progress restarts the `ms` window, the whole call stops at `ceilingMs`, and a limit that fires calls `onLimit` (a cancel) instead of killing the server. */
+    extend?: { ceilingMs: number; onLimit: () => void },
+  ): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let abort!: (error: McpError) => void;
     const aborted = new Promise<never>((_, reject) => {
@@ -361,10 +426,22 @@ export class McpSession {
     const timedOut = new Promise<never>((_, reject) => {
       const started = Date.now();
       const due = () => {
+        const now = Date.now();
         // Time the person takes over a question is not the server's: it is given back, and nothing runs out while one is open.
-        const left = clock ? (clock.open > 0 ? ms : ms - (Date.now() - started - clock.waited)) : 0;
+        let left: number;
+        if (extend && clock) {
+          left = clock.open > 0 ? ms : Math.min(clock.last + ms - now, started + extend.ceilingMs + clock.waited - now);
+        } else {
+          left = clock ? (clock.open > 0 ? ms : ms - (now - started - clock.waited)) : 0;
+        }
         if (left > 0) {
           timer = setTimeout(due, left);
+          return;
+        }
+        if (extend) {
+          const inAll = started + extend.ceilingMs + (clock?.waited ?? 0) <= now;
+          reject(new McpError(timeoutCode, inAll ? `the server did not finish within ${extend.ceilingMs} ms` : `the server did not answer within ${ms} ms, and sent no progress in that time`));
+          extend.onLimit();
           return;
         }
         reject(new McpError(timeoutCode, `the server did not answer within ${ms} ms`));

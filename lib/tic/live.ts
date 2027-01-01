@@ -12,6 +12,8 @@ export interface LiveStep {
   tool: string;
   done: boolean;
   failed?: boolean;
+  /** Words under a running step, such as what a server call waits for. Set and cleared while it runs. */
+  note?: string;
 }
 
 export interface LiveTurn {
@@ -204,6 +206,15 @@ export function stepStart(ticId: string, id: string, tool: string): void {
   if (!turn) return;
   turn.steps.push({ id, tool, done: false });
   emit(ticId, { type: 'step', turn: turn.id, steps: turn.steps.map((step) => ({ ...step })), startedAt: turn.startedAt, via: turn.via });
+}
+
+/** Sets or clears the words under the last running step of this tool. Nothing is kept after the step ends. */
+export function stepNote(ticId: string, tool: string, note?: string): void {
+  const turn = turns.get(ticId);
+  const step = turn && [...turn.steps].reverse().find((item) => item.tool === tool && !item.done);
+  if (!turn || !step || step.note === note) return;
+  step.note = note;
+  emit(ticId, { type: 'step', turn: turn.id, steps: turn.steps.map((item) => ({ ...item })), startedAt: turn.startedAt, via: turn.via });
 }
 
 export function stepEnd(ticId: string, id: string, failed: boolean): void {

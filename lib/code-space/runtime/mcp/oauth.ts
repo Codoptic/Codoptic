@@ -35,6 +35,8 @@ interface StoredEntry {
   askedScope?: string;
   /** The address the sign-in was made for. A folder sign-in is moved over only for the same address (signInKey.ts). */
   serverUrl?: string;
+  /** When the access token ends, as epoch milliseconds, from the server's expires_in when the sign-in was saved (round six W6.4). */
+  expiresAt?: number;
 }
 
 export function mcpTokenStorePath(): string {
@@ -269,7 +271,18 @@ export class LoopbackOAuthProvider implements OAuthClientProvider {
 
   /** A sign-in that succeeded has what the server asked for, so the asked scope is cleared. */
   async saveTokens(tokens: OAuthTokens): Promise<void> {
-    await this.write({ tokens, askedScope: undefined });
+    const expiresAt = typeof tokens.expires_in === 'number' && Number.isFinite(tokens.expires_in) ? Date.now() + tokens.expires_in * 1000 : undefined;
+    await this.write({ tokens, askedScope: undefined, expiresAt });
+  }
+
+  /**
+   * When a stored sign-in ends, and whether it can be renewed without the person (it has a refresh token). Undefined when no sign-in
+   * is stored or the server did not say how long it lasts. Read before a run, so a sign-in about to end is said so (audit F9).
+   */
+  async signInEnds(): Promise<{ at: number; renewable: boolean } | undefined> {
+    const stored = await this.current();
+    if (!stored.tokens || stored.expiresAt === undefined) return undefined;
+    return { at: stored.expiresAt, renewable: typeof stored.tokens.refresh_token === 'string' && stored.tokens.refresh_token !== '' };
   }
 
   /** A 403 insufficient_scope: the stored token does not carry the scope, so the person must sign in again for that scope. */

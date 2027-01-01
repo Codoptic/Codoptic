@@ -25,6 +25,25 @@ import type { OAuthClientProvider } from '@modelcontextprotocol/client';
  * never keeps a server off for another run (audit F3).
  */
 
+/** How many servers start at the same time. Two waves of five start ten servers; more would start a process per server at once. */
+export const START_CONCURRENCY = 5;
+
+/** Runs `work` for every item, with at most `limit` running at once. Each item's work starts as soon as a slot is free. */
+export async function inParallel<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const lanes = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const item = items[next];
+      next += 1;
+      await work(item as T);
+    }
+  });
+  await Promise.all(lanes);
+}
+
+/** A sign-in that ends within this long, and cannot be renewed, is said before a run starts. */
+export const SIGN_IN_WARNING_MS = 10 * 60_000;
+
 export const MAX_RESTARTS = 3;
 export const RESTART_BASE_PAUSE_MS = 30_000;
 export const MAX_RESTART_PAUSE_MS = 10 * 60_000;
@@ -158,6 +177,8 @@ export class McpManager {
   private readonly crashes = new Map<string, number[]>();
   /** Servers that need the person to sign in again. Their failures are not crashes, so they never count toward a pause. */
   private readonly signInPending = new Set<string>();
+  /** Sign-ins about to end, with no way to renew them without the person: said before the run, so it does not fail in the middle. */
+  private readonly signInEnding = new Map<string, string>();
   private readonly specs: Map<string, McpServerSpec>;
   private readonly now: () => number;
 
@@ -166,24 +187,41 @@ export class McpManager {
     this.now = options.now ?? Date.now;
   }
 
-  /** Brings every approved stdio server up and lists its tools. Unapproved and turned-off servers are never started. */
+  /**
+   * Brings every approved stdio server up and lists its tools. Unapproved and turned-off servers are never started. Servers start
+   * side by side, START_CONCURRENCY at a time, so ten servers that take two seconds each are up in about four, not twenty.
+   */
   async prepare(): Promise<void> {
-    for (const spec of this.specs.values()) {
-      const approved = await this.isApproved(spec);
-      if (!approved || spec.disabled) {
-        await this.stop(spec.name);
-        continue;
-      }
-      const session = this.sessions.get(spec.name);
-      if (session?.state === 'ready') continue;
-      // A crash while nothing was asked of it is counted before the decision, as in a call; counted after it, one restart too many went through.
-      if (session?.state === 'error' && !this.signInPending.has(spec.name)) this.noteCrash(spec.name);
-      if (!this.mayRestart(spec.name)) {
-        this.recordPause(spec.name);
-        continue;
-      }
-      await this.start(spec);
+    await inParallel([...this.specs.values()], START_CONCURRENCY, (spec) => this.prepareOne(spec));
+    await inParallel([...this.specs.values()], START_CONCURRENCY, (spec) => this.checkSignIn(spec));
+  }
+
+  /** A remote server whose stored sign-in ends within SIGN_IN_WARNING_MS, and cannot be renewed, is named before the run (audit F9). */
+  private async checkSignIn(spec: McpServerSpec): Promise<void> {
+    this.signInEnding.delete(spec.name);
+    if (spec.transport !== 'http' || spec.disabled || !this.options.workspaceTrusted) return;
+    const provider = this.options.remote?.authProvider?.(spec) as (OAuthClientProvider & { signInEnds?: () => Promise<{ at: number; renewable: boolean } | undefined> }) | undefined;
+    const ends = await provider?.signInEnds?.().catch(() => undefined);
+    if (!ends || ends.renewable || ends.at - this.now() > SIGN_IN_WARNING_MS) return;
+    const when = new Date(ends.at).toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit' });
+    this.signInEnding.set(spec.name, `Sign-in for "${spec.name}" ends at ${when}, and cannot be renewed by itself. Sign in again on its row in Tool servers before then.`);
+  }
+
+  private async prepareOne(spec: McpServerSpec): Promise<void> {
+    const approved = await this.isApproved(spec);
+    if (!approved || spec.disabled) {
+      await this.stop(spec.name);
+      return;
     }
+    const session = this.sessions.get(spec.name);
+    if (session?.state === 'ready') return;
+    // A crash while nothing was asked of it is counted before the decision, as in a call; counted after it, one restart too many went through.
+    if (session?.state === 'error' && !this.signInPending.has(spec.name) && !session.killedByTimeout) this.noteCrash(spec.name);
+    if (!this.mayRestart(spec.name)) {
+      this.recordPause(spec.name);
+      return;
+    }
+    await this.start(spec);
   }
 
   /**
@@ -345,7 +383,7 @@ export class McpManager {
 
   /** Only the sign-in lines: they are written by the app, so they can go in the run's own instructions. A failure reason is a server's words, and stays in framed output. */
   signInNotices(): string[] {
-    return this.startFailures().filter((failure) => failure.code === 'mcp_sign_in_required').map((failure) => signInNotice(failure.server));
+    return [...this.startFailures().filter((failure) => failure.code === 'mcp_sign_in_required').map((failure) => signInNotice(failure.server)), ...this.signInEnding.values()];
   }
 
   /** The tools held back because they changed since the person accepted them, or are new, in the order the servers listed them. */
@@ -410,7 +448,7 @@ export class McpManager {
     if (!session || session.state !== 'ready') {
       // A crash earlier in the run: restart the server for this call, inside the same cap as any start. The call that crashed it is not run again.
       const spec = this.specs.get(entry.server);
-      if (session) this.noteCrash(entry.server);
+      if (session && !session.killedByTimeout) this.noteCrash(entry.server);
       if (spec && (await this.isApproved(spec))) {
         if (this.mayRestart(entry.server)) {
           await this.start(spec);
@@ -626,7 +664,7 @@ export class McpManager {
     this.sessions.delete(server);
     this.dropCatalogue(server);
     // A session that already failed on its own, seen only now: the crash counts toward the cap, once.
-    if (session?.state === 'error' && !this.signInPending.has(server)) this.noteCrash(server);
+    if (session?.state === 'error' && !this.signInPending.has(server) && !session.killedByTimeout) this.noteCrash(server);
     if (session) await session.close();
   }
 }
