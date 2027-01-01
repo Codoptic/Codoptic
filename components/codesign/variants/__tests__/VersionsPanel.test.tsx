@@ -151,6 +151,18 @@ describe('the versions panel', () => {
     await act(async () => root.unmount());
   });
 
+  it('a stopped job with versions not yet made offers Go on, which asks the server to go on', async () => {
+    const calls = stubFetch({
+      get: () => json({ job: job('stopped', [{ n: 1, name: 'Bold type', status: 'done' }, { n: 2, name: 'Quiet grid', status: 'waiting' }]), running: false }),
+      post: () => json({ job: job('running', [{ n: 1, name: 'Bold type', status: 'done' }, { n: 2, name: 'Quiet grid', status: 'running' }]), running: true }, 202),
+    });
+    const { root } = await mount();
+    await act(async () => {});
+    await act(async () => button('Go on')!.click());
+    expect(calls.find((c) => c.method === 'POST')?.body).toMatchObject({ action: 'resume' });
+    await act(async () => root.unmount());
+  });
+
   it('Stop asks the server to stop, and Escape closes the panel', async () => {
     const calls = stubFetch({
       get: () => json({ job: job('running', [{ n: 1, name: 'Bold type', status: 'running' }]), running: true }),

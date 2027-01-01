@@ -3,7 +3,7 @@
  * Versions of a design, made side by side. A person asks for 2 to 6 versions, each with its own direction; they run one after
  * another and can be stopped. Keep replaces the design (or the one screen) in one change that Undo takes back.
  */
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { VersionsJob } from '@/lib/codesign/variants/job';
 import { chosenModel } from '@/components/shared/chosenModel';
 import { startWords, statusWord, versionActions } from './versionWords';
@@ -30,8 +30,8 @@ interface State {
   running: boolean;
 }
 
-/** The preview scale in the compare view. Each board is drawn at this share of its size. */
-const PREVIEW_SCALE = 0.28;
+/** The preview scale when the width cannot be measured. Otherwise each board fills its column. */
+const PREVIEW_SCALE = 0.22;
 
 const BUTTON = 'inline-flex min-h-11 items-center justify-center rounded-md border border-ink-700 px-3 text-sm text-ink-100 hover:border-ink-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50';
 const PRIMARY = 'inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 text-sm font-medium text-ink-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50';
@@ -184,6 +184,7 @@ export function VersionsPanel({ designId, boards, currentBoardId, onClose, onKep
           </ul>
           <div className="flex flex-wrap gap-2">
             {state.running ? <button type="button" onClick={() => void stop()} disabled={busy} className={BUTTON}>Stop</button> : null}
+            {!state.running && job.versions.some((v) => v.status === 'waiting') ? <button type="button" onClick={() => void goOn()} disabled={busy} className={PRIMARY}>Go on</button> : null}
             {finished.length > 0 ? <button type="button" onClick={() => setCompare((c) => !c)} aria-pressed={compare} className={BUTTON}>{compare ? 'Hide the comparison' : 'Compare'}</button> : null}
           </div>
         </div>
@@ -191,28 +192,43 @@ export function VersionsPanel({ designId, boards, currentBoardId, onClose, onKep
 
       {job && compare && board ? (
         <div className="grid gap-3 md:grid-cols-3" aria-label="Side by side">
-          {[0, ...finished.map((v) => v.n)].map((n) => {
-            const b = board;
-            const label = n === 0 ? 'Now' : job.versions.find((v) => v.n === n)?.name ?? '';
-            return (
-              <figure key={n} className="grid gap-1 text-sm">
-                <figcaption className="text-ink-300">{label}</figcaption>
-                <div className="overflow-hidden rounded-md border border-ink-700 bg-ink-950" style={{ width: b.w * PREVIEW_SCALE, height: b.h * PREVIEW_SCALE }}>
-                  <iframe
-                    title={`${label} preview`}
-                    src={`/api/codesign/${designId}/variants/${n}/board?board=${encodeURIComponent(b.id)}`}
-                    sandbox=""
-                    width={b.w}
-                    height={b.h}
-                    style={{ transform: `scale(${PREVIEW_SCALE})`, transformOrigin: 'top left', border: 0 }}
-                  />
-                </div>
-              </figure>
-            );
-          })}
+          {[0, ...finished.map((v) => v.n)].map((n) => (
+            <Preview key={n} designId={designId} n={n} board={board} label={n === 0 ? 'Now' : job.versions.find((v) => v.n === n)?.name ?? ''} />
+          ))}
         </div>
       ) : null}
 
     </section>
+  );
+}
+
+/** One board, drawn offline in a frame that cannot run script, scaled to its column's width. */
+function Preview({ designId, n, board, label }: { designId: string; n: number; board: PanelBoard; label: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(PREVIEW_SCALE);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry?.contentRect.width ?? 0;
+      if (width > 0) setScale(width / board.w);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [board.w]);
+  return (
+    <figure className="grid min-w-0 gap-1 text-sm">
+      <figcaption className="text-ink-300">{label}</figcaption>
+      <div ref={box} className="relative w-full overflow-hidden rounded-md border border-ink-700 bg-ink-950" style={{ aspectRatio: `${board.w} / ${board.h}` }}>
+        <iframe
+          title={`${label} preview`}
+          src={`/api/codesign/${designId}/variants/${n}/board?board=${encodeURIComponent(board.id)}`}
+          sandbox=""
+          width={board.w}
+          height={board.h}
+          style={{ position: 'absolute', left: 0, top: 0, transform: `scale(${scale})`, transformOrigin: 'top left', border: 0 }}
+        />
+      </div>
+    </figure>
   );
 }
