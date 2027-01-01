@@ -5,6 +5,24 @@ import path from 'node:path';
 import { containsCredential } from '@/lib/security/secrets';
 import { isSecretFilePath } from './repoMap';
 
+/**
+ * The first line of a file an independent check writes for one run and removes after it (GO_MARK in
+ * independentTests/testBench.ts starts with it). A crash can leave such a file behind, and it is never the person's work.
+ */
+export const CHECK_PROBE_MARK = '// codoptic-independent-probe';
+const CHECK_PROBE_NAME = /^(?:codoptic_show_test\.go|codoptic_independent_.*_test\.go)$/;
+
+/** A check's temporary file: named as one, and marked on its first line. A file of the person's own with the same name is not one. */
+export function isCheckProbe(relativePath: string, fullPath: string): boolean {
+  const name = path.basename(relativePath);
+  if (!CHECK_PROBE_NAME.test(name)) return false;
+  try {
+    return readFileSync(fullPath, 'utf8').slice(0, 200).split('\n', 1)[0]!.startsWith(CHECK_PROBE_MARK);
+  } catch {
+    return false;
+  }
+}
+
 /** Only the start of a file is read: a credential is written near the top, and a large file is not read whole. */
 const READ_LIMIT = 256 * 1024;
 
@@ -50,6 +68,8 @@ export function planCommit(dir: string, options: { explicit?: string[]; leaveOut
   for (const file of changed) {
     // Transcripts and caches of Codoptic itself, whatever the repository's own ignore rules say.
     if (AGENT_STATE_DIRS.some((own) => file.startsWith(own))) continue;
+    // A check's temporary file is not work to commit, and is not named as a secret either.
+    if (isCheckProbe(file, path.join(dir, file))) continue;
     if (isSecretFilePath(file)) excluded.push({ path: file, why: 'its name looks like a secret file' });
     else if (holdsCredential(path.join(dir, file))) excluded.push({ path: file, why: 'it holds what looks like a credential' });
     else files.push(file);
