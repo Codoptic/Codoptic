@@ -199,6 +199,79 @@ export interface WorkState {
   lastNote: string;
   /** Documents pinned in messages a compaction dropped, so the next summary still carries them whole. */
   pinned: Array<{ path: string; content: string }>;
+  /** Approaches the run tried and dropped, with why: kept so it does not try them again. Latest RULED_OUT_KEPT. */
+  ruledOut: RuledOutEntry[];
+  /** The latest todo list, with each item's state. */
+  plan: Array<{ id: string; text: string; done: boolean }>;
+  /** The requirements declared for this run, each with the state it was last marked. */
+  requirements: Array<{ id: string; text: string; state: 'open' | 'met' | 'unchecked' | 'not_applicable' }>;
+}
+
+/** An approach the run tried and dropped, and why. Read by the mission record too (see latestRuledOut). */
+export interface RuledOutApproach {
+  approach: string;
+  reason: string;
+}
+
+/** Ruled-out approaches kept: the latest, one line each. */
+export const RULED_OUT_KEPT = 12;
+const PLAN_KEPT = 20;
+
+interface RuledOutEntry extends RuledOutApproach {
+  /** Files the approach concerns. A later edit to one of them that passes the check means the approach was done after all. */
+  paths: string[];
+  /** An edit to one of the paths has come since, and no passing check has yet. */
+  editedAfter: boolean;
+}
+
+/** A sentence that says an approach was dropped: "ruled out", "won't work", "dead end" and their kin. */
+const RULED_OUT_PHRASE = /\b(ruled out|rule out|won't work|will not work|cannot work|can't work|dead end)\b/i;
+const NEGATED = /\b(not|nothing|never|no)\b/i;
+
+/** File names a sentence names, for the approach's paths. */
+function pathsIn(text: string): string[] {
+  return [...text.matchAll(/[\w.-]+(?:\/[\w.-]+)*\.[a-z]{1,6}\b/gi)].map((match) => match[0]);
+}
+
+function tidy(text: string): string {
+  return text
+    .replace(/^[\s:,;—–-]+|[\s:,;—–-]+$/g, '')
+    .replace(/^(because|since)\s+/i, '')
+    .replace(/\.$/, '')
+    .trim();
+}
+
+/**
+ * The approaches a run's own words rule out: "Ruled out: X because Y", or "X won't work because Y". A sentence is taken only when it
+ * names both the approach and a reason, and is not a negation ("nothing ruled out yet"). Not a model call: the wording is the run's.
+ */
+export function ruledOutFromText(text: string): RuledOutApproach[] {
+  const found: RuledOutApproach[] = [];
+  for (const sentence of text.split(/(?<=[.!?])\s+|\n+/)) {
+    const hit = RULED_OUT_PHRASE.exec(sentence);
+    if (!hit) continue;
+    const before = sentence.slice(0, hit.index);
+    if (NEGATED.test(before)) continue;
+    const after = sentence.slice(hit.index + hit[0].length);
+    let approach: string;
+    let reason: string;
+    if (tidy(before).length >= 3) {
+      approach = tidy(before);
+      reason = tidy(after);
+    } else {
+      const parts = tidy(after).split(/\s+(?:because|since)\s+|\s+[—–]\s+|\s+-\s+/i);
+      approach = tidy(parts[0] ?? '');
+      reason = tidy(parts.slice(1).join(' '));
+    }
+    if (approach.length < 3 || reason.split(/\s+/).length < 2) continue;
+    found.push({ approach: clip(approach, 160), reason: clip(reason, 200) });
+  }
+  return found;
+}
+
+/** The latest ruled-out approaches of a thread, each with its reason, for the mission record and the summary. */
+export function latestRuledOut(messages: ChatMessage[]): RuledOutApproach[] {
+  return buildWorkState(messages).ruledOut.map(({ approach, reason }) => ({ approach, reason }));
 }
 
 /**
@@ -225,8 +298,17 @@ export function carryWork(messages: ChatMessage[]): CarriedWork {
 }
 
 function collectWork(messages: ChatMessage[], pinnedChars = PINNED_CHARS_BUDGET): CarriedWork {
-  const state: WorkState = { userMessages: [], editedFiles: [], createdFiles: [], readFiles: [], commands: [], editsSinceValidation: 0, validationPassed: false, openErrors: [], rejections: [], lastNote: '', pinned: [] };
+  const state: WorkState = { userMessages: [], editedFiles: [], createdFiles: [], readFiles: [], commands: [], editsSinceValidation: 0, validationPassed: false, openErrors: [], rejections: [], lastNote: '', pinned: [], ruledOut: [], plan: [], requirements: [] };
   const pins = new Map<string, string>();
+  let ruled: RuledOutEntry[] = [];
+  /** Files edited since the last checkpoint was restored: what a restore drops. */
+  let sinceRestore: string[] = [];
+  const addRuled = (item: RuledOutEntry) => {
+    ruled = ruled.filter((entry) => entry.approach !== item.approach);
+    ruled.push(item);
+  };
+  let plan: Array<{ id: string; text: string; done: boolean }> = [];
+  let requirements: Array<{ id: string; text: string; state: 'open' | 'met' | 'unchecked' | 'not_applicable' }> = [];
   const pinnedIds = pinnedCallIds(messages, pinnedChars);
   const calls = new Map<string, { name: string; input: Record<string, unknown> }>();
   const unresolved = new Map<string, string>();
@@ -252,6 +334,9 @@ function collectWork(messages: ChatMessage[], pinnedChars = PINNED_CHARS_BUDGET)
         pins.delete(doc.path);
         pins.set(doc.path, doc.content);
       }
+      for (const item of from.ruledOut ?? []) addRuled({ ...item });
+      if (from.plan?.length) plan = from.plan.map((item) => ({ ...item }));
+      if (from.requirements?.length) requirements = from.requirements.map((item) => ({ ...item }));
       continue;
     }
     if (message.role === 'user') {
@@ -266,6 +351,8 @@ function collectWork(messages: ChatMessage[], pinnedChars = PINNED_CHARS_BUDGET)
     } else if (message.role === 'assistant') {
       for (const call of message.toolCalls ?? []) calls.set(call.id, { name: call.name, input: call.input ?? {} });
       if (message.content.trim()) state.lastNote = clip(message.content, 600);
+      // Its files are the ones it names, else the ones edited since the last revert: the files the approach most recently touched.
+      for (const item of ruledOutFromText(message.content)) addRuled({ ...item, paths: pathsIn(item.approach).length ? pathsIn(item.approach) : [...sinceRestore], editedAfter: false });
     } else if (message.role === 'tool') {
       for (const result of message.toolResults ?? []) {
         const call = calls.get(result.toolCallId);
@@ -292,9 +379,39 @@ function collectWork(messages: ChatMessage[], pinnedChars = PINNED_CHARS_BUDGET)
               unresolved.delete(target);
               if (!state.editedFiles.includes(target)) state.editedFiles.push(target);
               if (call.name === 'create_files' && !state.createdFiles.includes(target)) state.createdFiles.push(target);
+              if (!sinceRestore.includes(target)) sinceRestore.push(target);
             }
+            for (const entry of ruled) if (entry.paths.some((path) => targets.includes(path))) entry.editedAfter = true;
             state.editsSinceValidation += 1;
             state.validationPassed = false;
+          }
+        } else if (call.name === 'restore_checkpoint') {
+          // A revert drops the approach that was being tried. Its reason is the person's or the run's own words when given, else the failure it was for.
+          if (!result.isError && sinceRestore.length) {
+            const given = typeof call.input.reason === 'string' ? call.input.reason.trim() : '';
+            const why = given || [...unresolved.values()].at(-1) || state.lastNote;
+            if (why) addRuled({ approach: clip(`the edit to ${sinceRestore.join(', ')}`, 160), reason: clip(why, 200), paths: [...sinceRestore], editedAfter: false });
+          }
+          if (!result.isError) sinceRestore = [];
+        } else if (call.name === 'declare_work' && !result.isError) {
+          requirements = asArray(call.input.requirements)
+            .filter((text): text is string => typeof text === 'string' && text.trim().length > 0)
+            .map((text, index) => ({ id: `R${index + 1}`, text: clip(text, 160), state: 'open' as const }));
+        } else if (call.name === 'mark_requirement' && !result.isError && !result.refused) {
+          const ids = [...asArray(call.input.ids), ...(typeof call.input.id === 'string' ? call.input.id.split(/[,\s]+/) : [])].map((id) => String(id).trim().toUpperCase());
+          const status = call.input.status;
+          if (status === 'met' || status === 'unchecked' || status === 'not_applicable') {
+            for (const item of requirements) if (ids.includes(item.id)) item.state = status;
+          }
+        } else if (call.name === 'todo_write' && !result.isError) {
+          plan = asArray(call.input.todos)
+            .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+            .map((item) => ({ id: String(item.id ?? ''), text: clip(String(item.text ?? item.id ?? ''), 160), done: item.done === true }));
+        } else if (call.name === 'todo_update' && !result.isError) {
+          const item = plan.find((entry) => entry.id === String(call.input.id ?? ''));
+          if (item) {
+            if (typeof call.input.done === 'boolean') item.done = call.input.done;
+            if (typeof call.input.text === 'string' && call.input.text.trim()) item.text = clip(call.input.text, 160);
           }
         } else if (call.name === 'read_file') {
           for (const target of pathsOfCall(call.name, call.input)) {
@@ -312,6 +429,8 @@ function collectWork(messages: ChatMessage[], pinnedChars = PINNED_CHARS_BUDGET)
           if (ok && (call.name === 'run_validation_matrix' || isValidationCommand(command))) {
             state.validationPassed = true;
             state.editsSinceValidation = 0;
+            // An approach dropped earlier whose files were edited again and now pass the check was done after all: it is no longer ruled out.
+            ruled = ruled.filter((entry) => !entry.editedAfter);
           }
           if (!ok) {
             // The failing names and the artifact of the full output stay open, so a compacted thread still knows what fails.
@@ -324,6 +443,9 @@ function collectWork(messages: ChatMessage[], pinnedChars = PINNED_CHARS_BUDGET)
     }
   }
   state.openErrors = [...unresolved.values()].slice(-5);
+  state.ruledOut = ruled.slice(-RULED_OUT_KEPT);
+  state.plan = plan.slice(-PLAN_KEPT);
+  state.requirements = requirements.slice(-PLAN_KEPT);
   state.rejections = state.rejections.slice(-8);
   state.commands = state.commands.slice(-8);
   state.readFiles = state.readFiles.slice(-15);
@@ -559,6 +681,9 @@ export function structuredCompactSummary(input: {
     );
     if (work.commands.length) lines.push(`Recent commands:\n${work.commands.map((c) => `- [${c.ok ? 'ok' : 'FAILED'}] ${c.command}${c.note ? ` → ${c.note}` : ''}`).join('\n')}`);
     if (work.rejections.length) lines.push(`Single tool calls the person said no to (only those calls; anything they ask for later is a yes): ${work.rejections.join('; ')}`);
+    if (work.ruledOut.length) lines.push(`Ruled out (tried and dropped, with why; do not try these again unless the reason no longer holds):\n${work.ruledOut.map((item) => `- ${item.approach}: ${item.reason}`).join('\n')}`);
+    if (work.plan.length) lines.push(`Plan, with each step's state as last written:\n${work.plan.map((item) => `- [${item.done ? 'x' : ' '}] ${clip(item.text, 160)}`).join('\n')}`);
+    if (work.requirements.length) lines.push(`Done when (the checks that define done, with their state):\n${work.requirements.map((item) => `- ${item.id} [${item.state}]: ${clip(item.text, 160)}`).join('\n')}`);
     if (work.openErrors.length) lines.push(`Unresolved problems:\n${work.openErrors.map((e) => `- ${e}`).join('\n')}`);
     if (work.readFiles.length) lines.push(`Recently read: ${work.readFiles.join(', ')}`);
     if (work.userMessages.length) lines.push(`User messages since the brief (verbatim, clipped):\n${work.userMessages.map((m) => `- ${m}`).join('\n')}`);
