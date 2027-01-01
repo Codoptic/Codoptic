@@ -247,6 +247,8 @@ export async function driveImprove(input: ImproveDriveInput): Promise<LoopState>
         return result;
       },
       agent: async (folder: string, context: AgentContext) => {
+        // A Stop that arrived before this round's turn: nothing is started; the loop sees the stop after the agent.
+        if (signal.aborted) return { idea: '' };
         const notes = (await loadGoal(goal.sessionId).catch(() => null))?.improveNotes ?? [];
         if (notes.length) await updateGoal(goal.sessionId, (record) => { record.improveNotes = []; }).catch(() => undefined);
         const prompt = improvePrompt({
