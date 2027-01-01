@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { projectOf } from '@/lib/remote/actions';
 import { notThePhone, phoneCaller } from '@/lib/remote/gate';
-import { approveCheck, changeHeld, mergeAnyway, queueProgress, readQueue, removeFromQueue, reorderQueue, runQueue, setQueuePaused, stopQueue } from '@/lib/code-space/runtime/mergeQueue';
+import { approveCheck, changeHeld, mergeAnyway, queueProgress, readQueue, settleQueue, removeFromQueue, reorderQueue, runQueue, setQueuePaused, stopQueue } from '@/lib/code-space/runtime/mergeQueue';
 import { readJsonBody } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
@@ -21,6 +21,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   if (!phoneCaller(req)) return notThePhone();
   const project = await projectOf(decodeURIComponent((await params).id));
   if (!project) return Response.json({ ok: false, reason: 'That project is no longer on this Mac.' }, { status: 404 });
+  if (!queueProgress(project.root)) settleQueue(project.root);
   return Response.json({ ok: true, queue: readQueue(project.root), progress: queueProgress(project.root) });
 }
 

@@ -153,6 +153,24 @@ export function addToQueue(root: string, sessionId: string, title?: string): { o
   return { ok: true };
 }
 
+/**
+ * Marks the queued copies whose work is already in the branch they started from, however it got there: the agent merges a helper's
+ * branch itself when its task needs the work, and a person may do so in a terminal. Left as waiting, each would be checked and merged again.
+ */
+export function settleQueue(root: string): void {
+  const open = readQueue(root).items.filter((item) => item.status === 'waiting' || item.status === 'held');
+  const done = new Map(open.flatMap((item) => {
+    const from = copyRecordFor(root, item.sessionId)?.from;
+    return from && gitIn(root, ['merge-base', '--is-ancestor', item.branch, from]).status === 0 ? [[item.id, from] as const] : [];
+  }));
+  if (!done.size) return;
+  const state = readQueue(root);
+  state.items = state.items.map((item) => (done.has(item.id) && (item.status === 'waiting' || item.status === 'held')
+    ? { ...item, status: 'merged', hold: undefined, reason: `Already in ${done.get(item.id)}.`, failure: undefined, pending: undefined, skipChecks: undefined, updatedAt: Date.now() }
+    : item));
+  writeQueue(root, state);
+}
+
 /** Removes a copy from the queue. A copy being merged right now is not removed. */
 export function removeFromQueue(root: string, id: string): { ok: true } | { ok: false; reason: string } {
   const state = readQueue(root);
@@ -328,6 +346,7 @@ async function mergeOne(root: string, item: QueueItem, state: QueueState, deps: 
 export async function runQueue(root: string, mode: 'next' | 'all', deps: QueueDeps = defaultQueueDeps): Promise<QueueRun> {
   if (running.has(root)) return { ok: false, reason: 'The queue is already running in this project. Wait for it to finish.' };
   if (operationIn(root)) return { ok: false, reason: 'A merge or rebase is unfinished in your project folder. Settle it first, then run the queue.' };
+  settleQueue(root);
   running.add(root);
   try {
     const merged: string[] = [];

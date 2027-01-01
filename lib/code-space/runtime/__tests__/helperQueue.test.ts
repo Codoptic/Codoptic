@@ -10,7 +10,7 @@ import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 import type { CodeAgentContext, LedgerEntry } from '../tools/context';
 import { alreadyRead } from './alreadyRead';
-import { readQueue, runQueue, type QueueDeps } from '../mergeQueue';
+import { readQueue, settleQueue, runQueue, type QueueDeps } from '../mergeQueue';
 
 // A helper's finished branch goes into the merge queue by itself. The queue merges it only when the person runs it.
 // Real git in a throwaway folder and the real runner; only the model and the project checks are stubbed.
@@ -163,6 +163,20 @@ describe('a finished helper branch goes into the merge queue', () => {
     expect(existsSync(path.join(repo, 'note.txt'))).toBe(false);
     expect(readQueue(repo).items[0]).toMatchObject({ branch: result.branch, status: 'waiting' });
     expect(readFileSync(path.join(repo, 'README.md'), 'utf8')).toBe('# my unsaved edit\n');
+  });
+
+  it('the lead is told to bring the work in itself when the task needs it, and the queue then has nothing left to merge', async () => {
+    mockedTurn.mockImplementation(writerModel('A', 'from A\n'));
+    const result = await runHelper('HELPER-A write note');
+    expect(result.summary).toContain(`merge_branch ${result.branch}`);
+    settleQueue(repo);
+    expect(readQueue(repo).items[0]?.status).toBe('waiting');
+    // Merged outside the queue, as the agent or a person in a terminal does it.
+    git(repo, ['merge', '--no-edit', '--no-ff', result.branch!]);
+    const head = git(repo, ['rev-parse', 'HEAD']);
+    expect(await runQueue(repo, 'all', green)).toMatchObject({ ok: true, merged: [] });
+    expect(readQueue(repo).items[0]).toMatchObject({ status: 'merged', reason: 'Already in main.' });
+    expect(git(repo, ['rev-parse', 'HEAD'])).toBe(head);
   });
 
   it('a restart in the middle neither merges a branch twice nor forgets one', async () => {

@@ -1945,7 +1945,7 @@ export class SubagentRunner implements HelperControls {
         // Only a helper that finished is queued: a stopped or failed one leaves its branch for the lead to judge, as before.
         const queued = state === 'done' ? queueHelperBranch(this.parentCtx.root, helperQueueKey(this.parentCtx.runId, helper.id), handoff.branch, `${role}: ${opts.task.split('\n')[0] ?? ''}`.slice(0, 100)) : undefined;
         const where = queued?.ok
-          ? `It is in the merge queue at place ${queued.position}. The queue checks it against the newest code and merges it in order, once the person runs the queue; nothing is merged before then.`
+          ? `It is not in your folder yet. When the task needs it, bring it in yourself before you go on or finish: merge_branch ${handoff.branch}. It is also in the merge queue, at place ${queued.position}: what you leave there is checked and merged in order when the person runs the queue.`
           : `To bring them in: git merge ${handoff.branch}${queued && !queued.ok ? ` (it could not be put in the merge queue: ${queued.reason})` : ''}`;
         summary += `\n\nThis helper worked in its own copy of the last commit, without the uncommitted changes in your working tree. Its changes are on branch ${handoff.branch} (${handoff.files.length} file${handoff.files.length === 1 ? '' : 's'}: ${handoff.files.slice(0, 12).join(', ')}${handoff.files.length > 12 ? ', ...' : ''}). Nothing was changed in your working tree. ${where}`;
         if (handoff.problem) summary += `\n\nNot all of its work is on that branch: ${handoff.problem}`;
