@@ -7,6 +7,7 @@
  * Every server's words are data: descriptions are clipped and marked, results are untrusted and private, and what a tool
  * may do comes from the server's hints, which are only a claim.
  */
+import { serverStillOn } from '@/lib/code-space/runtime/mcp/stillOn';
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -291,17 +292,15 @@ async function withSession<T>(spec: McpServerSpec, deps: McpDeps, root: string, 
  */
 function cardHooks(spec: McpServerSpec, deps: McpDeps, root: string): CardServerHooks {
   const ms = deps.listTimeoutMs ?? LIST_TIMEOUT_MS;
+  const stillOn = async (): Promise<string | null> => serverStillOn(spec, deps.servers ?? (await userServers()), async (current) => Boolean(await approvingRoot(current, [root], deps)));
   return {
     rulesRoot: root,
+    stillOn,
     revive: async () => {
-      const same = (item: McpServerSpec): boolean => item.name === spec.name && item.scope === spec.scope;
-      const current = (deps.servers ?? (await userServers())).find(same);
-      if (!current) return 'it is no longer in your tool servers';
-      if (current.disabled) return 'it is turned off in your tool servers';
-      if (mcpServerFingerprint(current) !== mcpServerFingerprint(spec)) return 'its set-up changed since this card was made, so ask for the card again';
-      if (!(await approvingRoot(current, [root], deps))) return 'it is no longer approved in Codoptic';
+      const off = await stillOn();
+      if (off) return off;
       try {
-        await withSession(current, deps, root, async (session) => {
+        await withSession(spec, deps, root, async (session) => {
           await within(session.start(), ms);
           await within(session.listTools(), ms);
         });

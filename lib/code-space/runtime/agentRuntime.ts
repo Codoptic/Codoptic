@@ -1,3 +1,4 @@
+import { splitCardBlock } from '@/lib/mcpApps/cardContext';
 import { neverAsks, withAccess } from './fullAccess';
 import { effortPayload } from './runEffort';
 import { stopJobsOf } from './backgroundJobs';
@@ -261,6 +262,14 @@ export class AgentRuntime implements RuntimeHost {
       .reverse()
       .find((message) => message.role === 'user');
     if (!latestUserMessage) throw new Error('A user message is required to start the agent.');
+    // What an app view left for the model came in front of the person's words. From here the message is the words alone.
+    const parts = splitCardBlock(latestUserMessage.content);
+    if (parts.card) {
+      const before = latestUserMessage;
+      const words = { ...before, content: parts.words };
+      latestUserMessage = words;
+      request = { ...request, appNote: parts.card, messages: request.messages.map((message) => (message === before ? words : message)) };
+    }
     // Pictures reach the model only in Code and Plan runs, and only when the model can take them. Otherwise the person is
     // told and the run goes on without them, rather than sending a picture the model cannot read or dropping it silently.
     const pictures = request.images ?? [];

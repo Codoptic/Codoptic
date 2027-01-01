@@ -1,4 +1,5 @@
 import { skillHint } from '../skills';
+import { appNoteOf } from '../appNote';
 import { runEffortFor } from '../runEffort';
 import { type ContextGraphResult } from '../contextGraphEngine';
 import { instructionPaths } from '../instructionLoader';
@@ -120,9 +121,9 @@ export async function finishAsk(
     loop.replaceSystemPrompt(systemPrompt);
     // The current memory replaces the copy the conversation kept, as in code mode; the new message comes after it.
     loop.setMemoryBlock(formatMemoryContext(memoryContext));
-    loop.appendUserMessage(prompt + skillHint(prompt, diskSkills));
+    loop.appendUserMessage(prompt + skillHint(prompt, diskSkills) + appNoteOf(request));
   } else {
-    loop.seed(systemPrompt, await buildReadOnlySeedMessage(root, prompt, context, request.model, memoryContext) + skillHint(prompt, diskSkills));
+    loop.seed(systemPrompt, await buildReadOnlySeedMessage(root, prompt, context, request.model, memoryContext) + skillHint(prompt, diskSkills) + appNoteOf(request));
   }
   let result;
   try {

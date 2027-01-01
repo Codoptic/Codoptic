@@ -1,3 +1,4 @@
+import { serverStillOn } from '@/lib/code-space/runtime/mcp/stillOn';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { ToolSpec } from '@/lib/agent/providers';
@@ -98,6 +99,8 @@ export interface McpManagerOptions {
   /** The caller's answer from the workspace trust store. The manager never spawns without it. */
   workspaceTrusted: boolean;
   servers: RunServerSpec[];
+  /** The servers as the files list them now. A card outlives its run, so its calls go by this and not by `servers`. */
+  listedNow?: () => Promise<McpServerSpec[]>;
   now?: () => number;
   /** Code-only seams for remote servers. Never read from configuration. */
   remote?: { fetch?: FetchLike; authProvider?: (spec: HttpServerSpec) => OAuthClientProvider | undefined };
@@ -530,6 +533,8 @@ export class McpManager {
     const spec = this.specs.get(name);
     if (!spec) return 'the app is no longer part of this project';
     if (spec.disabled) return 'the app is turned off on the Plugins page';
+    const off = await this.stillOnForCard(name);
+    if (off) return off;
     if (this.sessions.get(name)?.state === 'ready') return null;
     if (!(await this.isApproved(spec))) return 'the app is not approved to start: approve it on its row in Tool servers';
     await this.prepareOne(spec);
@@ -539,6 +544,14 @@ export class McpManager {
     }
     if (this.signInPending.has(name)) return signInNotice(name);
     return this.startFailureReasons.get(name)?.reason ?? 'the app did not start';
+  }
+
+  /** Why a card may not use its server any more, read fresh, or null. */
+  async stillOnForCard(name: string): Promise<string | null> {
+    const spec = this.specs.get(name);
+    if (!spec) return 'the app is no longer part of this project';
+    if (!this.options.listedNow || spec.transport === 'builtin') return null;
+    return serverStillOn(spec, await this.options.listedNow(), (current) => this.isApproved(current));
   }
 
   /** Stops a server a card started, once the run is over. While the run is still going, the run keeps its server. */
@@ -633,7 +646,7 @@ export class McpManager {
     if (spec.transport !== 'builtin') {
       const cardKey = cardServerKey({ root: this.options.root, scope: spec.scope, name: spec.name, fingerprint: mcpServerFingerprint(spec) });
       this.cardKeys.set(spec.name, cardKey);
-      registerCardServer(cardKey, spec.name, session, { revive: () => this.reviveForCard(spec.name), retire: () => this.retireForCard(spec.name) }, this.options.root);
+      registerCardServer(cardKey, spec.name, session, { revive: () => this.reviveForCard(spec.name), retire: () => this.retireForCard(spec.name), stillOn: () => this.stillOnForCard(spec.name) }, this.options.root);
     }
     try {
       await session.start();

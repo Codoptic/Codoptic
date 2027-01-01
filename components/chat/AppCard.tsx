@@ -8,6 +8,7 @@ import { claimLive, liveOrParked, releaseLive, subscribeLive } from '@/lib/mcpAp
 import { readableResult, unframedResult } from '@/lib/mcpApps/cardWords';
 import { offerDraft, type DraftUndo } from '@/lib/mcpApps/draftOffer';
 import { dropCardLine, setCardLine, subscribeCardTaken } from '@/lib/mcpApps/cardContext';
+import { readableArgs } from '@/lib/mcpApps/readableArgs';
 
 /**
  * An app's view in the chat, in the MCP Apps wire format. The frame is sandboxed with allow-scripts only (an opaque origin, no
@@ -44,14 +45,30 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
   // Asks wait in order: a second ask never replaces the first, so no call is left hanging unanswered.
   const [asks, setAsks] = useState<Ask[]>([]);
   const ask = asks[0] ?? null;
-  const waiting = useRef(0);
+  // The same list as the latest message sees it.
+  const waiting = useRef<Ask[]>([]);
+  const putAsks = (items: Ask[]) => {
+    waiting.current = items;
+    setAsks(items);
+  };
+  /** The server forgets questions nobody will allow, so they don't count against the app's next ones. */
+  const letGo = (items: Ask[]) => {
+    const askIds = items.flatMap((item) => (item.kind === 'call' && item.askId ? [item.askId] : []));
+    if (askIds.length > 0 && keep?.key) void fetch('/api/mcp-apps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'dropAsks', key: keep.key, askIds }) }).catch(() => undefined);
+  };
+  const clearAsks = () => {
+    letGo(waiting.current);
+    putAsks([]);
+  };
   // Times in a row the person said no. After a few, the card's questions are refused for them until they open it again.
   const refusals = useRef(0);
   /** Puts a question to the person, or answers no for them when the card keeps asking. */
   const queueAsk = (next: Ask) => {
-    if (refusals.current >= MAX_REFUSALS || waiting.current >= MAX_QUESTIONS_WAITING) return reply(errorAnswer(next.request, 'The app has asked too many questions.'));
-    waiting.current += 1;
-    setAsks((items) => [...items, next]);
+    if (refusals.current >= MAX_REFUSALS || waiting.current.length >= MAX_QUESTIONS_WAITING) {
+      letGo([next]);
+      return reply(errorAnswer(next.request, 'The app has asked too many questions.'));
+    }
+    putAsks([...waiting.current, next]);
   };
   const [note, setNote] = useState('');
   // Addresses the view declares that the person has not allowed yet. The view opens without them, and one line asks.
@@ -111,8 +128,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
     ready.current = false;
     stopPending();
     // A question of the card as it was before the move has nobody left to answer.
-    setAsks([]);
-    waiting.current = 0;
+    clearAsks();
   }
 
   async function buildView() {
@@ -215,8 +231,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
         clearTimeout(timer);
         if (tearing.current?.done === finish) tearing.current = null;
         setSrcDoc(null);
-        setAsks([]);
-        waiting.current = 0;
+        clearAsks();
         setStatus(next);
         resolve();
       };
@@ -343,14 +358,13 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
   function decide(allow: boolean) {
     if (!ask) return;
     const current = ask;
-    waiting.current -= 1;
+    if (!allow) letGo([current]);
+    putAsks(waiting.current.slice(1));
     refusals.current = allow ? 0 : refusals.current + 1;
-    setAsks((items) => items.slice(1));
     if (refusals.current >= MAX_REFUSALS) {
       // The ones still waiting get the same answer: the person has said it often enough.
-      for (const left of asks.slice(1)) reply(errorAnswer(left.request, 'The person did not allow this.'));
-      waiting.current = 0;
-      setAsks([]);
+      for (const left of waiting.current) reply(errorAnswer(left.request, 'The person did not allow this.'));
+      clearAsks();
       setNote('This app kept asking, so its questions are refused now. Close it and open it again to let it ask.');
     }
     if (current.kind === 'call') {
@@ -432,7 +446,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
       ) : null}
       {modelLine ? (
         <div className="flex items-center justify-between gap-2 border-t border-ink-700 px-2 py-1" role="status">
-          <span className="min-w-0 truncate">The card adds: {modelLine}</span>
+          <span className="max-h-24 min-w-0 overflow-auto whitespace-pre-wrap break-words">The card adds: {modelLine}</span>
           <button type="button" onClick={() => { setModelLine(null); if (conversation !== undefined) dropCardLine(conversation, label); }} className="ui-target shrink-0 rounded px-2 hover:bg-ink-850">
             Leave it out
           </button>
@@ -486,14 +500,6 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
       ) : null}
     </section>
   );
-}
-
-/** The arguments as readable lines, cut short if long. The call that runs is the one these lines describe. */
-export function readableArgs(args: Record<string, unknown>): string {
-  const lines = Object.entries(args).map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`);
-  if (lines.length === 0) return 'No arguments.';
-  const whole = lines.join('\n');
-  return whole.length > 600 ? `${whole.slice(0, 600)}… (cut short)` : whole;
 }
 
 function randomHex(): string {

@@ -87,6 +87,7 @@ export async function startRunMcp(
     workspaceTrusted,
     secrets: store,
     servers,
+    ...(seams.servers ? {} : { listedNow: async () => (await configuredServers(root, userFile)).servers }),
     ...(seams.onFailure ? { onFailure: seams.onFailure } : {}),
     ...(seams.onHeld ? { onHeld: seams.onHeld } : {}),
     remote: {

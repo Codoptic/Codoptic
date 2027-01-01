@@ -1,7 +1,10 @@
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage } from '@/lib/agent/providers';
 import { constitutionPrefix, NEWEST_NOTE } from '../compactionEngine';
+import { buildJitSeed } from '../contextAssembler';
 import { earlierTurns } from '../earlierTurns';
+import { buildPlanSeedMessage } from '../planAgentLoop';
 import { formatSteerInjection } from '../steerQueue';
 
 // A saved thread of three turns as a `codoptic exec --continue` run leaves it: the agent's steps (tool calls and output)
@@ -27,6 +30,23 @@ describe('the turns of a conversation the page did not start', () => {
       { role: 'user', content: 'Turn two: name a fruit.' },
       { role: 'assistant', content: 'Apple.' },
     ]);
+  });
+
+  it('shows the first message as it was typed, without the label and files the run puts around it', () => {
+    const seeded = (typed: string): ChatMessage[] => [{ role: 'user', content: buildJitSeed({ task: typed, fileIndex: ['a.ts'] }) }, { role: 'assistant', content: 'Blue.' }];
+    expect(earlierTurns([...seeded('Name a colour.'), { role: 'user', content: 'And a fruit.' }], 'And a fruit.')[0]).toEqual({ role: 'user', content: 'Name a colour.' });
+    // The run the page already shows is that first message: it must be recognised, or it is there twice.
+    expect(earlierTurns(seeded('Name a colour.'), 'Name a colour.')).toEqual([]);
+    expect(earlierTurns([...seeded('Task: name one.'), { role: 'user', content: 'Task: another.' }, { role: 'user', content: 'Last.' }], 'Last.').filter((turn) => turn.role === 'user').map((turn) => turn.content)).toEqual(['Task: name one.', 'Task: another.']);
+  });
+
+  it('shows a plan’s first message as it was typed', async () => {
+    const context = { files: [], nodes: [], edges: [] } as never;
+    const enough = { status: 'sufficient', confidence: 'high', score: 1, blockers: [], warnings: [], requiredEvidence: [], recommendedRecall: [] } as never;
+    for (const answers of [undefined, 'Use the second way.']) {
+      const seed = await buildPlanSeedMessage(path.join(process.cwd(), 'lib', 'mcpApps'), 'Plan a refactor.\n\nKeep the API.', context, [], enough, answers);
+      expect(earlierTurns([{ role: 'user', content: seed }, { role: 'user', content: 'Next.' }], 'Next.')).toEqual([{ role: 'user', content: 'Plan a refactor.\n\nKeep the API.' }]);
+    }
   });
 
   it('is empty for a conversation with one turn, so that conversation does not change', () => {

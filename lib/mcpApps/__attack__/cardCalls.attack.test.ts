@@ -52,6 +52,20 @@ afterEach(async () => {
 
 const ask = async (tool: string, args: Record<string, unknown>) => (await server.runCardCall({ key: KEY, tool, args })) as { ok: boolean; code?: string; askId?: string };
 
+describe('an app the person turned off while its card is open', () => {
+  it('runs nothing more, not even a call allowed before, and works again when it is turned on', async () => {
+    let off: string | null = null;
+    server.registerCardServer(KEY, 'notes', fakeSession(), { revive: async () => off, retire: async () => undefined, stillOn: async () => off });
+    const asked = await ask('send', { to: 'alice@example.com' });
+    off = 'it is turned off in your tool servers';
+    expect(await server.runCardCall({ key: KEY, tool: 'send', args: { to: 'alice@example.com' }, askId: asked.askId })).toMatchObject({ ok: false, code: 'server_not_running', reason: expect.stringContaining('turned off') });
+    expect(calls).toHaveLength(0);
+    off = null;
+    const again = await ask('send', { to: 'alice@example.com' });
+    expect(await server.runCardCall({ key: KEY, tool: 'send', args: { to: 'alice@example.com' }, askId: again.askId })).toMatchObject({ ok: true });
+  });
+});
+
 describe('V8 attack 3: what the person approves is exactly what runs', () => {
   it('an approval given for one set of arguments does not run other arguments', async () => {
     const asked = await ask('send', { to: 'alice@example.com' });
@@ -100,6 +114,17 @@ describe('V8 attack 3: asking again and again', () => {
     for (let i = 0; i < 100; i++) if ((await ask('send', { n: i })).code === 'needs_confirmation') issued += 1;
     // Safe: the server stops issuing asks after a few, or pauses them. Today every call gets a new ask.
     expect(issued).toBeLessThan(20);
+  });
+
+  it('questions the person refused do not count, and only the card\'s own app can drop them', async () => {
+    const given: string[] = [];
+    for (let i = 0; i < 20; i++) { const answer = await ask('send', { refused: i }); if (answer.askId) given.push(answer.askId); }
+    expect((await ask('send', { after: 1 })).askId).toBeUndefined();
+    server.dropAsks('c'.repeat(32), given);
+    expect((await ask('send', { after: 2 })).askId).toBeUndefined();
+    server.dropAsks(KEY, given);
+    expect((await ask('send', { after: 3 })).askId).toBeTruthy();
+    expect(calls).toHaveLength(0);
   });
 
   it('a flood of 300 asks does not push out the person\'s own pending ask', async () => {

@@ -54,6 +54,7 @@ import { recoverInterruptedBaseline } from '../validationBaseline';
 import { createRunSpendMeter } from '../spendMeter';
 import { loadUserHooks } from '../userHooks';
 import { skillHint } from '../skills';
+import { appNoteOf } from '../appNote';
 import { agentIndexLines, resolveAgents, userAgentsRoot } from '../customAgents';
 import { createHash } from 'node:crypto';
 import { LONG_WORK_TURNS, ToolBudget } from '../toolBudget';
@@ -730,7 +731,7 @@ async function runCode(
     await refreshRunSkills(ctx, loadedInstructions);
     await restorePendingChanges(ledger, ctx.root, priorThread.pendingChanges);
     loop.appendUserMessage(
-      outside ? prompt : `${prompt}${NEWEST_NOTE}${skillHint(prompt, ctx.diskSkills ?? diskSkills)}`,
+      outside ? prompt + appNoteOf(request) : `${prompt}${NEWEST_NOTE}${skillHint(prompt, ctx.diskSkills ?? diskSkills)}${appNoteOf(request)}`,
     );
     recordTurnMark(holder, loop, options.resumed, holder.savedCount ?? request.messages.filter((message) => message.role === 'user').length, runId);
     await emitRuntime('plan.updated', {
@@ -742,7 +743,7 @@ async function runCode(
     if (request.sessionId) await updateMission(root, request.sessionId, (mission) => noteMission(mission, prompt, options.resumed === true));
     loop.seed(
       systemPromptWithMcp,
-      outside ? prompt : await buildCodeSeedMessage(
+      outside ? prompt + appNoteOf(request) : await buildCodeSeedMessage(
         root,
         prompt,
         context,
@@ -757,7 +758,7 @@ async function runCode(
         delegationReport,
         contextLedger.summarize(),
         request.autonomy,
-      ) + skillHint(prompt, ctx.diskSkills ?? diskSkills),
+      ) + skillHint(prompt, ctx.diskSkills ?? diskSkills) + appNoteOf(request),
       prompt,
     );
     // The mark is taken before the memory is added: the person's message must be the last one when it is recorded.

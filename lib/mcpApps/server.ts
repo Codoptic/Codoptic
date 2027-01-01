@@ -29,10 +29,12 @@ type PendingAsk = AskEntry & { expires: number };
 const MAX_RUNS = 500;
 /**
  * How a card brings its server back after the run ended: revive (null when running, else the reason in words), and retire. `hold`
- * keeps a server that closes by itself open while a card's call runs; what it returns is called when the call ends. `rulesRoot` is the
+ * keeps a server that closes by itself open while a card's call runs; what it returns is called when the call ends.
+ * `stillOn` reads the person's list as it is now: null, or why the server may not be used any more. It is asked before every call, because
+ * a running server outlives the moment it is turned off. `rulesRoot` is the
  * project that approved the server, for one that has no run: that project's deny and ask rules hold, and its allow rules lift nothing.
  */
-export type CardServerHooks = { revive: () => Promise<string | null>; retire: () => Promise<void>; hold?: () => (failed: boolean) => void; rulesRoot?: string };
+export type CardServerHooks = { revive: () => Promise<string | null>; retire: () => Promise<void>; hold?: () => (failed: boolean) => void; stillOn?: () => Promise<string | null>; rulesRoot?: string };
 /** The time a server a card started stays up after the card's last call. */
 export const CARD_KEEP_MS = 60 * 1000;
 type Registry = {
@@ -245,6 +247,12 @@ function issueAsk(entry: AskEntry): string | null {
   return id;
 }
 
+/** Questions the person refused, or that went away with their card: they no longer count, so the app can ask again when it is let. Nothing runs. */
+export function dropAsks(key: string, ids: readonly string[]): void {
+  const asks = registry().asks;
+  for (const id of ids) if (asks.get(id)?.key === key) asks.delete(id);
+}
+
 /** Uses an ask. It is removed whatever the answer, so an ask is never used twice. True only when it was given out for this very call. */
 function spendAsk(id: string | undefined, entry: AskEntry): boolean {
   if (!id) return false;
@@ -269,6 +277,8 @@ export async function runCardCall(input: { key: string; tool: string; args: Reco
       return { ok: false, code: 'server_not_running', reason: `The app is not running: ${reason ?? 'it did not start'}.` };
     }
   }
+  const off = await registry().hooks.get(input.key)?.stillOn?.();
+  if (off) return { ok: false, code: 'server_not_running', reason: `The app can't be used: ${off}.` };
   if (registry().hooks.has(input.key)) keepFor(input.key);
   const session = entry.session;
   const info = session.toolInfo(input.tool);

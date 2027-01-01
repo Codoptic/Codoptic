@@ -119,7 +119,10 @@ export const AgentRuntimeRequestSchema = z.object({
     .optional(),
 });
 
-export type AgentRuntimeRequest = z.infer<typeof AgentRuntimeRequestSchema>;
+export type AgentRuntimeRequest = z.infer<typeof AgentRuntimeRequestSchema> & {
+  /** What an app view left for the model. The runtime takes it out of the message itself; a client never sends it on its own. */
+  appNote?: string;
+};
 
 export type AgentRuntimeEmit = (event: AgentSSEEvent) => void | Promise<void>;
 

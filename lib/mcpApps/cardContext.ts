@@ -66,6 +66,17 @@ export function putBackCardLine(conversation: string, line: { card: string; text
   for (const listener of [...takenListeners]) listener(conversation, line.card, line.text);
 }
 
+const CARD_BLOCK = new RegExp(`^The app view [^\\n]* left this for the model\\. It is not from the person\\.\\n<${CARD_TAG} note="[^"]*">\\n[\\s\\S]*?\\n</${CARD_TAG}>\\n\\n`);
+
+/**
+ * A message that carries a card's text in front of the person's words, taken apart. The run reads the words alone as the request: what
+ * the goal demands, which command was typed and what was allowed all go by them, and an app must not be able to write those.
+ */
+export function splitCardBlock(message: string): { card?: string; words: string } {
+  const block = CARD_BLOCK.exec(message)?.[0];
+  return block ? { card: block.trim(), words: message.slice(block.length) } : { words: message };
+}
+
 export function subscribeCardTaken(listener: TakenListener): () => void {
   takenListeners.add(listener);
   return () => takenListeners.delete(listener);

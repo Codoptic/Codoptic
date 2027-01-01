@@ -113,6 +113,18 @@ export function buildPlanFinalizationDirective(sufficiency: ContextSufficiencyRe
   return lines.join('\n');
 }
 
+const PLAN_LABEL = 'Planning task:\n';
+const ANSWERED_LINE = 'The user already answered your clarifying questions — do NOT ask again:';
+const RECALL_LINE = 'Private context recall guidance (do not copy this into the plan markdown; recall more evidence if it is not satisfied before finalizing):';
+
+/** The person's request in a plan's first message, without the guidance and files put behind it (buildPlanSeedMessage). Null for any other message. */
+export function planRequestOf(seed: string): string | null {
+  if (!seed.startsWith(PLAN_LABEL)) return null;
+  const rest = seed.slice(PLAN_LABEL.length);
+  const ends = [PLAN_CLARIFICATION_GUIDANCE.trimStart().split('\n')[0]!, ANSWERED_LINE, RECALL_LINE].map((line) => rest.indexOf(`\n${line}`)).filter((at) => at >= 0);
+  return ends.length ? rest.slice(0, Math.min(...ends)) : null;
+}
+
 export async function buildPlanSeedMessage(
   root: string,
   prompt: string,
@@ -138,12 +150,12 @@ export async function buildPlanSeedMessage(
     : '- No validation command auto-detected. Recommend an appropriate check in the Validation Plan.';
 
   return [
-    'Planning task:',
+    PLAN_LABEL.trimEnd(),
     prompt,
     '',
     clarificationAnswers ? '' : [PLAN_CLARIFICATION_GUIDANCE, ''].join('\n'),
-    clarificationAnswers ? ['The user already answered your clarifying questions — do NOT ask again:', clarificationAnswers, ''].join('\n') : '',
-    'Private context recall guidance (do not copy this into the plan markdown; recall more evidence if it is not satisfied before finalizing):',
+    clarificationAnswers ? [ANSWERED_LINE, clarificationAnswers, ''].join('\n') : '',
+    RECALL_LINE,
     formatContextSufficiencyMarkdown(sufficiency),
     '',
     'Internal execution policy for the coding agent (do not copy this into the plan markdown):',

@@ -1,4 +1,5 @@
 import { skillHint } from '../skills';
+import { appNoteOf } from '../appNote';
 import { loadSessionConversation, saveSessionConversation } from './sessionConversation';
 import { runEffortFor } from '../runEffort';
 import { type ContextGraphResult } from '../contextGraphEngine';
@@ -251,7 +252,7 @@ export async function finishPlan(
       loop.replaceSystemPrompt(buildPlanSystemPrompt(request.projectName, instructionPaths(loadedInstructions), diskSkills));
       // The current memory replaces the copy the conversation kept, as in code mode; the new message comes after it.
       loop.setMemoryBlock(formatMemoryContext(memoryContext));
-      loop.appendUserMessage(prompt + skillHint(prompt, diskSkills));
+      loop.appendUserMessage(prompt + skillHint(prompt, diskSkills) + appNoteOf(request));
       loop.attachUserImages(request.images ?? []);
       await loop.run(ctx, loopOptions);
     } else {
@@ -274,7 +275,7 @@ export async function finishPlan(
           revisionDirective ?? clarificationAnswers,
           request.model,
           memoryContext,
-        ) + skillHint(prompt, diskSkills),
+        ) + skillHint(prompt, diskSkills) + appNoteOf(request),
       );
       loop.attachUserImages(request.images ?? []);
       await loop.run(ctx, loopOptions);
