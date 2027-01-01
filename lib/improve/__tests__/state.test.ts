@@ -147,5 +147,5 @@ describe('random mixes of saves, crashes and reloads', () => {
       if (JSON.stringify(back?.rounds) !== JSON.stringify(lastSaved)) failures += 1;
     }
     expect(failures).toBe(0);
-  });
+  }, 120_000); // every save is fsynced: 300 trials of ~12 saves each are slow on a busy Mac, not wrong
 });
