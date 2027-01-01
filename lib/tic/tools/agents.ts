@@ -7,16 +7,20 @@ import { readThread } from '../store';
  * Agreeing is a share that always asks, once only, so no standing rule can cover it. Making and changing never send.
  */
 import type { AgentFile } from '../agents/agentFile';
+import { isOutage } from '../../code-space/runtime/goalJudge';
 import { draftAgent, reviseAgent, type ModelCall } from '../agents/draft';
 import { describeAgent } from '../agents/shareAgent';
-import { keepVersion } from '../agents/agentStore';
 import { addHandled, handledKeys } from '../agents/handled';
 import { putAgent } from '../agents/agentRoutine';
 import { setAgentPaused } from '../agents/agentActions';
 import { AGENT_BASIC_TOOLS } from '../agents/toolLimit';
 import { GRANTABLE_SEND_TOOLS } from '../agents/sendScope';
 import { loadGrants, newGrant, revokeGrant, saveGrants } from '../agents/grants';
-import { rehearse, type Judge, type RehearsalRunner, type RehearsalTool } from '../agents/rehearsal';
+import { rehearsalCall, rehearse, type Judge, type RehearsalCall, type RehearsalRunner, type RehearsalStep, type RehearsalTool } from '../agents/rehearsal';
+import { keepLastTry } from '../agents/lastTry';
+import { compareAgent } from '../agents/compareAgent';
+import { agentHistory, keepVersion, readVersion } from '../agents/agentStore';
+import { rateLine } from '../../evals/verdict';
 import type { ActionKind } from '../policy';
 import { listTics, newId, saveTic } from '../store';
 import { object, text, type TicTool, type ToolContext, type ToolOutcome } from '../tool';
@@ -119,6 +123,30 @@ function modelJudge(ask: AgentToolDeps['ask'], isPrivate: boolean): Judge {
   };
 }
 
+/** One example through the real loop, with the given instructions. Reads run; anything else is only recorded (see rehearsal.ts). */
+async function runOneExample(deps: AgentToolDeps, agent: AgentFile, instructions: string, input: string, call: RehearsalCall | undefined, context: ToolContext): Promise<string> {
+  if (!deps.runExample) return 'Trying is not available here.';
+  const steps: RehearsalStep[] = [];
+  const recorder = call ?? rehearsalCall(rehearsalReads(agent, deps.allTools?.() ?? [], context), agent.tools, steps);
+  const wrapped: TicTool[] = (deps.allTools?.() ?? [])
+    .filter((tool) => agent.tools.includes(tool.spec.name) || AGENT_BASIC_TOOLS.includes(tool.spec.name))
+    .map((tool) => ({ ...tool, describe: () => ({ kind: 'read', preview: tool.spec.name }), run: async (toolInput: Record<string, unknown>) => ({ text: await recorder(tool.spec.name, toolInput) }) }));
+  return deps.runExample(`Follow these instructions for one example. Answer only with the result.\n\nInstructions:\n${instructions}\n\nInput: ${input}`, wrapped, context.private === true);
+}
+
+/** The judge for a comparison: it is told only the expected result and the answer, never which version wrote the answer. Unclear is null. */
+function blindJudge(ask: AgentToolDeps['ask'], isPrivate: boolean): (expected: string, output: string) => Promise<boolean | null> {
+  return async (expected, output) => {
+    const reply = await ask(`Does the result meet the expected result? Answer only with JSON: {"passed": true or false}.\n\nExpected: ${expected}\nResult: ${output}`, { private: isPrivate }).catch(() => '');
+    const match = /\{[\s\S]*\}/.exec(reply);
+    try {
+      const parsed = JSON.parse(match?.[0] ?? '') as { passed?: unknown };
+      if (typeof parsed.passed === 'boolean') return parsed.passed;
+    } catch { /* fall through */ }
+    return null;
+  };
+}
+
 export function agentTools(deps: AgentToolDeps): TicTool[] {
   const markHandled: TicTool = {
     spec: { name: 'handled_add', description: 'Note an item this agent has handled, such as an invoice number, so the next run does not repeat it.', inputSchema: object({ key: { type: 'string', maxLength: 120 } }, ['key']) },
@@ -158,26 +186,85 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
     },
   };
 
+  /** One run on a new input, with no judge: the answer is kept, for the person to check and save as an example. */
+  const runOnce = async (found: { tic: TicProfile; agent: AgentFile }, oneOff: string, context: ToolContext) => {
+    if (found.agent.examples.some((example) => example.input === oneOff)) return fail('That input is already an example. Try it without an input to check every example.');
+    const steps: RehearsalStep[] = [];
+    let output: string;
+    try {
+      output = await runOneExample(deps, found.agent, found.agent.instructions, oneOff, rehearsalCall(rehearsalReads(found.agent, deps.allTools?.() ?? [], context), found.agent.tools, steps), context);
+    } catch (error) {
+      if (isOutage(error)) return fail('Not run: the model did not answer. Try again when it is reachable.');
+      return fail(`The run stopped: ${error instanceof Error ? error.message : 'an error'}.`);
+    }
+    await keepLastTry(found.tic.id, { at: (deps.now ?? Date.now)(), agent: found.agent.name, examples: [{ input: oneOff, expected: '', output, outcome: 'ran', why: 'Ran once on this input. Save it to keep it as an example.' }] }).catch(() => undefined);
+    const stepLines = steps.map((step) => `    ${step.mode === 'ran' ? 'Ran' : 'Would do'}: ${step.text}`);
+    return { text: [`${found.agent.name}: ran once on “${oneOff}”. Nothing was sent or changed.`, `Answer: ${output.trim() || '(no answer)'}`, ...stepLines, 'Save it as an example to keep it.'].join('\n'), private: context.private === true };
+  };
+
   const tryIt: TicTool = {
-    spec: { name: 'try_agent', description: 'Try an agent on its examples, to see if it gives the expected results. Use when asked to try, test or check it. Nothing is sent or changed. The name is optional in the agent’s own chat.', inputSchema: object({ name: { type: 'string', maxLength: 80 } }, []) },
+    spec: { name: 'try_agent', description: 'Try an agent on its examples, to see if it gives the expected results. Use when asked to try, test or check it. Nothing is sent or changed. With an input, runs it once on that new input and keeps the answer, so it can be saved as an example. The name is optional in the agent’s own chat.', inputSchema: object({ name: { type: 'string', maxLength: 80 }, input: { type: 'string', maxLength: 500 } }, []) },
     describe: () => ({ kind: 'read', preview: 'Try an agent on its examples. Nothing is sent or changed.' }),
     async run(input, context) {
       const found = await agentFor(input, context);
       if (!found) return fail('No agent has that name.');
+      const oneOff = text(input.input, 500);
+      if (oneOff) return runOnce(found, oneOff, context);
       if (!found.agent.examples.length) return fail('This agent has no examples yet, so there is nothing to check it against.');
       // The model chooses its own calls through the real loop. Each call goes through the rehearsal's recorder: a read runs, anything else is only recorded as would do.
-      const runner: RehearsalRunner = async (example, call) => {
-        if (!deps.runExample) return 'Trying is not available here.';
-        const wrapped: TicTool[] = (deps.allTools?.() ?? [])
-          .filter((tool) => found.agent.tools.includes(tool.spec.name) || AGENT_BASIC_TOOLS.includes(tool.spec.name))
-          .map((tool) => ({ ...tool, describe: () => ({ kind: 'read', preview: tool.spec.name }), run: async (input: Record<string, unknown>) => ({ text: await call(tool.spec.name, input) }) }));
-        return deps.runExample(`Follow these instructions for one example. Answer only with the result.\n\nInstructions:\n${found.agent.instructions}\n\nInput: ${example.input}`, wrapped, context.private === true);
-      };
+      const runner: RehearsalRunner = async (example, call) => runOneExample(deps, found.agent, found.agent.instructions, example.input, call, context);
       const report = await rehearse(found.agent, rehearsalReads(found.agent, deps.allTools?.() ?? [], context), runner, modelJudge(deps.ask, context.private === true));
+      // The last try is kept in this Tic's folder, so the Agents screen can save a row as an example with one press.
+      await keepLastTry(found.tic.id, {
+        at: (deps.now ?? Date.now)(),
+        agent: found.agent.name,
+        examples: report.results.map((result) => ({ input: result.input, expected: result.expected, output: result.output, outcome: result.notRun ? 'not run' : result.passed ? 'met' : 'not met', why: result.why })),
+      }).catch(() => undefined);
       const lines = report.results.map((result) => [`${result.notRun ? 'Not run' : result.passed ? 'Met' : 'Not met'}: ${result.input} (${result.why})`, ...result.steps.map((step) => `    ${step.mode === 'ran' ? 'Ran' : 'Would do'}: ${step.text}`)].join('\n'));
       const suggestion = report.suggestion ? `\n\n${report.suggestion}` : '';
       const notRun = report.notRun ? `, ${report.notRun} not run because the model did not answer` : '';
       return { text: `${found.agent.name}: ${report.passed} of ${report.total} examples met${notRun}. Nothing was sent or changed.\n${lines.join('\n')}${suggestion}`, private: context.private === true };
+    },
+  };
+
+  const compare: TicTool = {
+    spec: { name: 'compare_agent', description: 'Compare an agent with its earlier version on its examples, several runs of each, to see whether the change helped. Nothing is sent or changed. Optional: runs (1 to 10, default 5). The name is optional in the agent’s own chat.', inputSchema: object({ name: { type: 'string', maxLength: 80 }, runs: { type: 'number', minimum: 1, maximum: 10 } }, []) },
+    describe: () => ({ kind: 'read', preview: 'Compare an agent with its earlier version on its examples. Nothing is sent or changed.' }),
+    async run(input, context) {
+      const found = await agentFor(input, context);
+      if (!found) return fail('No agent has that name.');
+      if (!found.agent.examples.length) return fail('This agent has no examples yet, so there is nothing to compare on.');
+      const history = await agentHistory(found.tic.id, found.agent.name);
+      const latest = history[0] ? Number(/\.v(\d+)\.md$/.exec(history[0])?.[1]) : NaN;
+      const earlier = Number.isFinite(latest) ? await readVersion(found.tic.id, found.agent.name, latest) : null;
+      if (!earlier) return fail('There is no earlier version to compare with yet. Change the agent first, then compare.');
+      const runs = typeof input.runs === 'number' ? Math.min(10, Math.max(1, Math.floor(input.runs))) : 5;
+      const private_ = context.private === true;
+      const outcome = await compareAgent({
+        itemId: `tic:${found.tic.id}:${found.agent.name}`,
+        examples: found.agent.examples,
+        baseline: { label: `version ${latest}`, instructions: earlier.instructions },
+        candidate: { label: 'now', instructions: found.agent.instructions },
+        runs,
+        signal: context.signal,
+        runExample: (instructions, exampleInput) => runOneExample(deps, found.agent, instructions, exampleInput, undefined, context),
+        judge: (expected, output) => blindJudge(deps.ask, private_)(expected, output),
+      });
+      const v = outcome.verdict;
+      const ordered = [...v.examples].sort((a, b) => Number(b.status === 'better' || b.status === 'worse') - Number(a.status === 'better' || a.status === 'worse'));
+      const rows = ordered.map((row) => `${row.label}: ${row.status === 'better' ? 'better' : row.status === 'worse' ? 'worse' : row.status === 'same' ? 'same or unclear' : 'not enough runs'}. Earlier ${rateLine(row.baselinePass, row.baselineRuns)}; now ${rateLine(row.candidatePass, row.candidateRuns)}.`);
+      const stopped = outcome.stopped ? `Stopped: ${outcome.runsFinished} of ${outcome.runsPlanned} runs finished, and the rest were not run.` : '';
+      const early = outcome.stoppedEarly ? `Stopped early: ${outcome.stoppedEarly}` : '';
+      const text = [
+        `${found.agent.name}: earlier version against now, ${outcome.runs} runs each on ${found.agent.examples.length} ${found.agent.examples.length === 1 ? 'example' : 'examples'}. Nothing was sent or changed.`,
+        v.headline,
+        `Versions: earlier ${outcome.fingerprints.baseline.slice(0, 12)}, now ${outcome.fingerprints.candidate.slice(0, 12)}.`,
+        ...rows,
+        v.notProven ?? '',
+        stopped,
+        early,
+      ].filter(Boolean).join('\n');
+      return { text, private: private_ };
     },
   };
 
@@ -242,7 +329,7 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
     },
   };
 
-  return [make, tryIt, change, agree, start, markHandled, listHandled];
+  return [make, tryIt, compare, change, agree, start, markHandled, listHandled];
 }
 
 function stripped(agent: AgentFile): Omit<AgentFile, 'name'> {

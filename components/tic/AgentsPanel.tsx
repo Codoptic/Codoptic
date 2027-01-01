@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowLeft, Download, Pause, Pencil, Play, Plus, Undo2, Upload, Zap } from 'lucide-react';
+import { ArrowLeft, Download, Pause, Pencil, Play, Plus, Scale, Undo2, Upload, Zap } from 'lucide-react';
 import { useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
 import { importAgent } from '@/lib/tic/agents/shareAgent';
@@ -12,6 +12,7 @@ import { AgentGallery } from './AgentGallery';
 import { ChooseRecipients } from './ChooseRecipients';
 import { AgentServers } from './AgentServers';
 import type { ConnectionView } from '@/lib/tic/connectors/connections';
+import { LastTryList } from '@/components/evals/LastTry';
 
 export interface AgentsPanelProps {
   /** The Tic whose screen this is, used to route an import. */
@@ -205,6 +206,7 @@ function AgentPage({ agent, live, act, onWrite, onBack, connections }: { agent: 
           {agent.paused ? 'Resume' : 'Pause'}
         </Button>
         <Button icon={Play} filled className="min-h-11" disabled={!live} title="Puts a request to try it on its examples in the message box. Nothing is sent or changed." onClick={() => onWrite(`Try ${agent.name}`)}>Try it</Button>
+        <Button icon={Scale} filled className="min-h-11" disabled={!live} title="Puts a request to compare it with its earlier version in the message box. Nothing is sent or changed." onClick={() => onWrite(`Compare ${agent.name}`)}>Compare</Button>
         {agent.routineIds.length > 0 && (
           <Button icon={Zap} filled className="min-h-11" disabled={!live} title="Run it now, as its schedule would" onClick={() => void runAll(agent.routineIds, agent.ticId, run)}>Run now</Button>
         )}
@@ -214,6 +216,7 @@ function AgentPage({ agent, live, act, onWrite, onBack, connections }: { agent: 
         <Button icon={Download} filled className="min-h-11" onClick={download}>Export</Button>
         <Button icon={Pencil} filled className="min-h-11" disabled={!live} title="Puts a change in the message box for you to finish. Nothing is sent." onClick={() => onWrite(`Change ${agent.name}: `)}>Change</Button>
       </div>
+      <LastTryList ticId={agent.ticId} live={live} examplesFull={false} />
       {message && <p role="status" className="text-[14px] text-ink-200">{message}</p>}
     </div>
   );
