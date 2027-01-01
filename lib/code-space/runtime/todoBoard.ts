@@ -52,6 +52,8 @@ export class TodoBoard {
   carriedOver = 0;
   private persistFile?: string;
   private saving: Promise<void> = Promise.resolve();
+  /** The set of missing ids the lead was last told about (see stalledOnMissing). */
+  private missingNoted?: string;
 
   constructor(private readonly runId: string) {}
 
@@ -201,6 +203,26 @@ export class TodoBoard {
   /** The open items this one waits for. An item that names an unknown item waits for it too, so a typo does not look free. */
   waitingOn(item: LiveTodo): string[] {
     return (item.dependsOn ?? []).filter((dep) => this.items.get(dep)?.done !== true);
+  }
+
+  /**
+   * The lead's one line, when nothing open can start now and no helper holds an open item, but some open item waits for an id that
+   * is not on the list. Said once for each set of missing ids; a later end with the same gap says nothing.
+   */
+  stalledOnMissing(): string | undefined {
+    const open = this.list().filter((item) => !item.done);
+    if (!open.length || open.some((item) => item.owner) || this.freeItems().length) return undefined;
+    const missing = new Map<string, string[]>();
+    for (const item of open) {
+      const gaps = (item.dependsOn ?? []).filter((dep) => !this.items.has(dep));
+      if (gaps.length) missing.set(item.id, gaps);
+    }
+    if (!missing.size) return undefined;
+    const key = [...new Set([...missing.values()].flat())].sort().join(',');
+    if (this.missingNoted === key) return undefined;
+    this.missingNoted = key;
+    const waits = [...missing].map(([id, gaps]) => `${id} waits for ${gaps.join(', ')}`).join('; ');
+    return `Nothing else on the list can start. ${waits}, which is not on the list. Add the missing item, or say it is not needed.`;
   }
 
   /** Gives back the open items a helper claimed, when it ends. Done items keep their owner as a record. */

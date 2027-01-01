@@ -522,6 +522,8 @@ export class SubagentRunner implements HelperControls {
   /** Messages between helpers since a file change or command last happened, and whether the lead has been told. */
   private mailSinceProgress = 0;
   private mailNoted = false;
+  /** Notes the run itself owes the lead (not a helper's), given at the lead's next step. */
+  private readonly runNotes: HelperNote[] = [];
 
   constructor(
     private readonly parentCtx: CodeAgentContext,
@@ -925,6 +927,7 @@ export class SubagentRunner implements HelperControls {
   /** The notes not yet given to the main agent, each once, in the order they were sent. */
   private takeUndelivered(): string {
     const lines: string[] = [];
+    for (const note of this.runNotes.splice(0)) lines.push(frameHelperNote({ id: 'run', role: 'team', kind: note.kind, text: note.text }));
     for (const helper of this.tracked.values()) {
       for (const note of helper.undelivered.splice(0)) lines.push(frameHelperNote({ id: helper.id, role: helper.role, kind: note.kind, text: note.text, files: note.files }));
     }
@@ -1888,6 +1891,10 @@ export class SubagentRunner implements HelperControls {
       }
       // A helper that ends, by finishing or by a stop, gives back the items it claimed, so another helper can take them.
       this.parentCtx.todoBoard?.release(helper.id);
+      // With the claims given back, the list may have nothing left that can start: the lead is told once, with the ids it lacks.
+      const stalled = this.parentCtx.todoBoard?.stalledOnMissing();
+      // The run's own note: it is not a helper's, and the helper that ended is no longer tracked, so it waits on the runner.
+      if (stalled) this.runNotes.push({ kind: 'blocker', text: stalled, at: Date.now() });
       // An isolated helper's edits are in its own folder, not in the parent's tree, so they are not merged into the
       // parent's ledger. They are saved on a branch, and the folder removed (or kept, if that failed).
       if (retrying) {
