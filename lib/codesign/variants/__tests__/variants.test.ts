@@ -133,7 +133,6 @@ describe('the versions run one after another, on copies', () => {
 
   it('a restart marks a run in progress as stopped, and keeps the finished versions', async () => {
     const design = await seed('Restart check');
-    const calls = { n: 0, copies: [] as string[] };
     const job = newJob({ designId: design.id, baseRevision: design.revision, request: 'A page', count: 2 });
     job.versions[0]!.status = 'done';
     job.versions[1]!.status = 'running';

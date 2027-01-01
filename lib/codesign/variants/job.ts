@@ -40,6 +40,8 @@ export interface VersionsJob {
 }
 
 const JOB_FILE = 'versions.job.json';
+/** The file a version's copy carries: a design folder with it is a version, so the start page leaves it out. */
+export const VERSION_MARKER = 'variant-of.json';
 const JOB_ID = /^[a-f0-9]{12}$/;
 
 export function jobFile(designId: string): string {

@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { IconButton } from '@/components/ui/Button';
-import { Code2, Download, Play, MessageSquare, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ChevronLeft, ChevronRight, CircleQuestionMark, ClipboardPaste, Copy, Frame, Lock, LayoutGrid, Maximize2, Minus, Plus, Redo2, StickyNote, Trash2, Undo2, Unlock } from 'lucide-react';
+import { Code2, Download, Play, MessageSquare, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ChevronLeft, ChevronRight, CircleQuestionMark, ClipboardPaste, Copy, Frame, Layers, Lock, LayoutGrid, Maximize2, Minus, Plus, Redo2, StickyNote, Trash2, Undo2, Unlock } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from '@/components/ui';
 import type { Board, DesignElement, DesignOp } from '@/lib/codesign/types';
@@ -15,6 +15,7 @@ import { boardScreenRect, pageBounds } from '../canvas/visible';
 import { fitRect, MAX_ZOOM, MIN_ZOOM, screenToWorld, zoomAt, zoomTo, type View } from '../canvas/viewport';
 import { Canvas, type Boxes, type ElementSelection } from './Canvas';
 import { ExportMenu } from '../export/ExportMenu';
+import { VersionsPanel } from '../variants/VersionsPanel';
 import { PhoneMoreMenu } from './PhoneMoreMenu';
 import { headerSlotClass, headerTextClass } from './headerWidth';
 import { nextPageName } from './pageName';
@@ -93,6 +94,7 @@ export function CodesignEditor({ id }: { id: string }) {
   const [measured, setMeasured] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [exporting, setExporting] = useState(false);
+  const [versioning, setVersioning] = useState(false);
   const [handing, setHanding] = useState(false);
   const designId = design?.id;
   const [panHeld, setPanHeld] = useState(false);
@@ -735,6 +737,7 @@ export function CodesignEditor({ id }: { id: string }) {
     { id: 'zoom-in', label: view.zoom >= MAX_ZOOM ? 'Zoom in: already at the largest size' : 'Zoom in', shortcut: '+', icon: Plus, disabled: view.zoom >= MAX_ZOOM, desktopOnly: true, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1.25)) },
     { id: 'fit', label: 'Fit the page', shortcut: '⇧1', icon: Maximize2, text: 'Fit', run: fit },
     { id: 'actual', label: '100 per cent', shortcut: '⇧0', text: '100%', desktopOnly: true, run: () => setView((v) => zoomTo(v, size, 1)) },
+    { id: 'versions', label: 'Versions', icon: Layers, text: 'Versions', run: () => setVersioning(true) },
     { id: 'export', label: 'Export', icon: Download, text: 'Export', run: () => setExporting(true) },
     { id: 'to-code', label: 'Hand to Code', icon: Code2, text: 'Hand to Code', run: () => setHanding(true) },
     { id: 'present', label: 'Present', icon: Play, text: 'Present', run: () => router.push(`/codesign/${design?.id ?? id}/present`) },
@@ -795,6 +798,11 @@ export function CodesignEditor({ id }: { id: string }) {
         </div>
       </div>
       {design ? <ExportMenu designId={design.id} boards={readingOrder(design.boards, design.pages).map((b) => ({ id: b.id, name: b.name, w: b.w, h: b.h }))} open={exporting} onOpenChange={setExporting} /> : null}
+      {design && versioning ? (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-ink-950/70 p-4">
+          <VersionsPanel designId={design.id} boards={readingOrder(design.boards, design.pages).map((b) => ({ id: b.id, name: b.name, w: b.w, h: b.h }))} currentBoardId={selectedBoardId ?? undefined} onClose={() => setVersioning(false)} />
+        </div>
+      ) : null}
       {design && handing ? <HandToCode designId={design.id} title={design.title} onClose={() => setHanding(false)} /> : null}
       {notice ? (
         <div role="alert" className="flex items-center justify-between gap-3 border-b border-ink-800 bg-ink-900 px-3 py-2 text-sm text-ink-100">

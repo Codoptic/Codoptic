@@ -11,7 +11,7 @@ import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { runTurnWithRepair } from '@/lib/codesign/agent/repair';
 import { DESIGN_ID, applyChange, createVersion, designsRoot, duplicateDesign, readDesign, trashDesign } from '@/lib/codesign/store';
 import { parseCount } from '@/lib/codesign/variants/directions';
-import { readJob, writeJob, type VersionsJob } from '@/lib/codesign/variants/job';
+import { VERSION_MARKER, readJob, writeJob, type VersionsJob } from '@/lib/codesign/variants/job';
 import { isRunning, newJob, runJob, stopJob, type RunDeps } from '@/lib/codesign/variants/run';
 import { keepVersion, type KeepDeps } from '@/lib/codesign/variants/keep';
 
@@ -37,7 +37,12 @@ const plain = (error: string, status: number) => Response.json({ error }, { stat
 /** The real turn: the design model works on the copy with the person's settings, and a version is done when the turn finished. */
 function liveDeps(session: z.infer<typeof SessionBody>): RunDeps {
   return {
-    duplicate: (id) => duplicateDesign(id),
+    duplicate: async (id) => {
+      const copy = await duplicateDesign(id);
+      // A marker says this design is a version, so the start page can leave it out (listDesigns reads it, see the report).
+      await fs.writeFile(path.join(designsRoot(), copy.id, VERSION_MARKER), JSON.stringify({ of: id, at: Date.now() }));
+      return copy;
+    },
     discard: (copyId) => trashDesign(copyId),
     // Stop reaches the model call through the run's own signal, so a stopped version ends at once.
     turn: async (copyId, prompt, runSignal) => {

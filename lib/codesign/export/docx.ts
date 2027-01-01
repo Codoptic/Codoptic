@@ -4,7 +4,8 @@
  * Word's built-in themes, not the design's own fonts and colours: PDF is the exact look.
  */
 import { encode } from '@/lib/documents';
-import type { Block, DocumentModel, Page, ThemeName } from '@/lib/documents/model';
+import type { Block, DocumentModel, Page } from '@/lib/documents/model';
+import type { ThemeName } from '@/lib/documents/themes';
 import { pictureSize, type PictureInfo } from '@/lib/documents/image';
 import { TEXT_TAGS, isElement, textOf, directTextOf } from '@/lib/codesign/checks/context';
 import type { Board, Design, DesignElement, DesignNode } from '@/lib/codesign/types';
