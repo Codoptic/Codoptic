@@ -196,3 +196,15 @@ async function checkOneProvider(id: ProviderId, deps: ProviderDeps): Promise<Hea
     clearTimeout(timer);
   }
 }
+
+/**
+ * The refusal for a run whose provider has no key. It keeps the plain wording, and names the providers that are set up in this
+ * environment (never their keys) with how to choose one, so the person is not left with no working option.
+ */
+export function providerNotSetUpAnswer(providerId: string, what: string): string {
+  const plain = `The "${providerId}" provider is not configured (no API key found), so ${what}. Add a provider key and retry.`;
+  const others = configuredProviderIds().filter((id) => id !== providerId);
+  if (others.length === 0) return plain;
+  const names = others.map((id) => `${PROVIDER_LABEL[id]} (${id})`).join(', ');
+  return `${plain} Set up here: ${names}. Choose one in the model picker, or run with --provider ${others[0]}.`;
+}

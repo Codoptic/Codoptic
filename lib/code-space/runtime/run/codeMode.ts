@@ -115,6 +115,7 @@ import { noteSessionAgent, sessionAgents } from '@/lib/agents/outside/conversati
 import type { OutsideAgentId } from '@/lib/agents/outside/types';
 import { outsideAgent } from '@/lib/agents/outside/registry';
 import { missedWords, OutsideLoop } from './outsideLoop';
+import { providerNotSetUpAnswer } from '@/lib/health/providers';
 
 const MISSION_JOURNAL = 'Round 1 of the loop journal is already open. Do the work, then record its stages in order with loop_journal, several in one call, each with its evidence; Revalidate comes last and decides the round. This run cannot finish until the journal records a complete round. Run the project\'s checks before you finish.';
 
@@ -357,7 +358,7 @@ async function runCode(
 ) {
   const credentials = await resolveProviderCredentials(root, request);
   if (!credentials.apiKey && request.providerId !== 'local' && !request.agent) {
-    const answer = `The "${request.providerId}" provider is not configured (no API key found), so Code mode cannot run autonomously. Add a provider key and retry.`;
+    const answer = providerNotSetUpAnswer(request.providerId, 'Code mode cannot run autonomously');
     await streamAnswer(answer, emit, emitRuntime);
     await emitRuntime('run.completed', {
       status: 'needs_review',
