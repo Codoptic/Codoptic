@@ -23,11 +23,12 @@ describe('Slides are made from the document engine and converted by Drive (A3, A
     expect(made.link).toContain('docs.google.com');
     const upload = net.seen.filter((s) => s.url.includes('/upload/drive/v3/files'));
     expect(upload).toHaveLength(1);
-    expect(upload[0].body).toContain('application/vnd.google-apps.presentation');
-    expect(upload[0].body).toContain('First slide words');
-    expect(upload[0].body.startsWith('--')).toBe(true);
+    const first = upload[0]!;
+    expect(first.body).toContain('application/vnd.google-apps.presentation');
+    expect(first.body).toContain('First slide words');
+    expect(first.body.startsWith('--')).toBe(true);
     // The file part is a zip (PPTX): it starts with the local file header "PK\x03\x04".
-    expect(upload[0].body.includes('PK\u0003\u0004')).toBe(true);
+    expect(first.body.includes('PK\u0003\u0004')).toBe(true);
     expect(net.seen.filter((s) => s.url.endsWith(':batchUpdate'))).toHaveLength(0);
   });
 });

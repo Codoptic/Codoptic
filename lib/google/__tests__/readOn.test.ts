@@ -20,7 +20,7 @@ describe('a long text is cut with the real totals, and can be read on', () => {
     let from = 0;
     for (let guard = 0; guard < 10; guard += 1) {
       const out = clip(big, from);
-      const body = out.split('\n\n[')[0];
+      const body = out.split('\n\n[')[0] ?? '';
       parts.push(body);
       const next = /from (\d+)\./.exec(out);
       if (!next) break;

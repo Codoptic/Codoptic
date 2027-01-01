@@ -55,6 +55,6 @@ export function describeGoogleCall(toolName: string, input: unknown): { kind: 'r
   const all = Object.fromEntries(APPS.map((app) => [app, true])) as Partial<Record<AppId, boolean>>;
   const tool = googleTools(true, {}, all).find((item) => item.spec.name === short);
   if (!tool) return undefined;
-  const { kind, preview } = tool.describe(input as Record<string, unknown> | undefined);
+  const { kind, preview } = tool.describe((input ?? {}) as Record<string, unknown>);
   return { kind: kind as 'read' | 'change' | 'send' | 'delete' | 'buy', preview };
 }

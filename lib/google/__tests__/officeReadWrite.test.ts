@@ -92,7 +92,7 @@ describe('writing to files', () => {
 
   it('a cell that starts with = stays text; a number written as text becomes a number (A4, model level)', () => {
     const model = sheetModel('Totals', [['Item', 'Cost'], ['=SUM(B2:B3)', '1200']]) as { sheets: Array<{ rows: unknown[][] }> };
-    expect(model.sheets[0].rows[0]).toEqual(['=SUM(B2:B3)', 1200]);
+    expect(model.sheets[0]!.rows[0]).toEqual(['=SUM(B2:B3)', 1200]);
   });
 
   it('a sheet is uploaded as a Google Sheet, converted from a real workbook', async () => {
