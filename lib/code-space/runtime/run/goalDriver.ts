@@ -18,6 +18,7 @@ import { takeFinishRequest } from '../finishRequest';
 import { waitWhilePaused } from '../pauseSwitch';
 import type { CodeAgentContext } from '../toolExecutor';
 import { ToolBudget } from '../toolBudget';
+import { holdingWrites } from '../evalHold';
 import { backgroundJobsOfRun } from '../backgroundJobs';
 import { helpersForRun } from '../helperBoard';
 
@@ -673,6 +674,11 @@ export async function driveToGoal(input: {
     if (shown && shown.runId === ctx.runId) await ctx.emitRuntime('goal.updated', goalView(shown));
     if (checked.met) return result;
     if (needsLook) {
+      // A comparison has nobody to answer: a question would wait in its copy for ever. It ends as not settled, and the verdict says so.
+      if (holdingWrites()) {
+        await settle(goal.sessionId, 'failed', `Not settled in the comparison: ${needsLook}.`, ctx.emitRuntime, ctx.runId);
+        return result;
+      }
       await settle(goal.sessionId, 'waiting', `Needs a look: ${needsLook}. Send a message to go on.`, ctx.emitRuntime, ctx.runId);
       return result;
     }

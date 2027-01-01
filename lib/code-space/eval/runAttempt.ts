@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { AgentRuntime } from '../runtime/agentRuntime';
 import { clampAutonomy } from '../runtime/autonomyCeiling';
-import { withWritesHeld } from '../runtime/evalHold';
+import { comparisonSessionId, withWritesHeld } from '../runtime/evalHold';
 import { InstructionLoader } from '../runtime/instructionLoader';
 import { stopJobsOf } from '../runtime/backgroundJobs';
 import { AgentRuntimeRequestSchema, type AgentRuntimeRequest } from '../runtime/run/schemas';
@@ -85,7 +85,7 @@ export function runtimeAttempt(model: EvalModel, target: EvalTarget): Attempt {
     await fs.writeFile(file, version, { encoding: 'utf8', mode: 0o600 });
     const id = randomBytes(6).toString('hex');
     const request = AgentRuntimeRequestSchema.parse({
-      sessionId: `eval-${id}`,
+      sessionId: comparisonSessionId(id),
       projectRoot: dir,
       projectName: 'Saved example run',
       messages: [{ role: 'user', content: messageFor(target, input) }],

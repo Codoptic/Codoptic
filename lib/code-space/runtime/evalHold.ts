@@ -19,6 +19,15 @@ export function withWritesHeld<T>(run: () => Promise<T>, options: { trustedCopy?
   return scope.run(options.trustedCopy ? { trustedCopy: real(options.trustedCopy) } : {}, run);
 }
 
+/** The session id a comparison's runs carry. Only a comparison starts runs with it, so a restart can tell them apart. */
+export function comparisonSessionId(id: string): string {
+  return `eval-${id}`;
+}
+
+export function isComparisonSession(sessionId: string): boolean {
+  return sessionId.startsWith('eval-');
+}
+
 export function holdingWrites(): boolean {
   return scope.getStore() !== undefined;
 }
