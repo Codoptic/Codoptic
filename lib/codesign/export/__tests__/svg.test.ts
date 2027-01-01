@@ -18,10 +18,10 @@ describe('SVG text and pictures are escaped and checked', () => {
   it('writes text as <text> with its font named, and never a foreignObject', () => {
     const svg = svgDocument(200, 100, [
       { kind: 'rect', x: 0, y: 0, w: 200, h: 100, fill: 'rgb(1, 2, 3)', rx: 12 },
-      { kind: 'text', x: 10, y: 30, text: 'Hi <b>&', family: '"Inter", sans-serif', size: 16, weight: '700', fill: 'rgb(0, 0, 0)' },
+      { kind: 'text', x: 10, y: 30, w: 80, text: 'Hi <b>&', family: '"Inter", sans-serif', size: 16, weight: '700', fill: 'rgb(0, 0, 0)' },
       { kind: 'image', x: 0, y: 0, w: 10, h: 10, href: 'https://example.com/x.png' },
     ], 'Home');
-    expect(svg).toContain('<text x="10" y="30" font-family="&quot;Inter&quot;, sans-serif" font-size="16" font-weight="700" fill="rgb(0, 0, 0)" xml:space="preserve">Hi &lt;b&gt;&amp;</text>');
+    expect(svg).toContain('<text x="10" y="30" font-family="&quot;Inter&quot;, sans-serif" font-size="16" font-weight="700" textLength="80" lengthAdjust="spacingAndGlyphs" fill="rgb(0, 0, 0)" xml:space="preserve">Hi &lt;b&gt;&amp;</text>');
     expect(svg).toContain('rx="12"');
     expect(svg).toContain('<title>Home</title>');
     expect(svg).not.toContain('foreignObject');

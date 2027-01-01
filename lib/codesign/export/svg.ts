@@ -11,7 +11,7 @@ import { designHtml } from './html';
 export type SvgItem =
   | { kind: 'rect'; x: number; y: number; w: number; h: number; fill: string; rx: number }
   | { kind: 'image'; x: number; y: number; w: number; h: number; href: string }
-  | { kind: 'text'; x: number; y: number; text: string; family: string; size: number; weight: string; fill: string };
+  | { kind: 'text'; x: number; y: number; w: number; text: string; family: string; size: number; weight: string; fill: string };
 
 /** XML escaping for text and attribute values: the five characters that can end or break an element. */
 export function escapeXml(value: string): string {
@@ -38,7 +38,9 @@ export function svgDocument(width: number, height: number, items: SvgItem[], tit
       return `<image x="${num(item.x)}" y="${num(item.y)}" width="${num(item.w)}" height="${num(item.h)}" preserveAspectRatio="none" href="${href}"/>`;
     }
     const weight = item.weight && item.weight !== '400' ? ` font-weight="${escapeXml(item.weight)}"` : '';
-    return `<text x="${num(item.x)}" y="${num(item.y)}" font-family="${escapeXml(item.family)}" font-size="${num(item.size)}"${weight} fill="${escapeXml(item.fill)}" xml:space="preserve">${escapeXml(item.text)}</text>`;
+    // textLength fixes the line to the width the browser measured, so a program with other metrics keeps it in its place.
+    const length = item.w > 0 ? ` textLength="${num(item.w)}" lengthAdjust="spacingAndGlyphs"` : '';
+    return `<text x="${num(item.x)}" y="${num(item.y)}" font-family="${escapeXml(item.family)}" font-size="${num(item.size)}"${weight}${length} fill="${escapeXml(item.fill)}" xml:space="preserve">${escapeXml(item.text)}</text>`;
   });
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -83,8 +85,10 @@ export const SVG_IN_PAGE = `(() => {
         if (!rects.length) continue;
         const q = rects[0];
         const key = Math.round(q.top);
-        if (!lines.has(key)) lines.set(key, { words: [], left: q.left, top: q.top, height: q.height });
-        lines.get(key).words.push(m[0]);
+        if (!lines.has(key)) lines.set(key, { words: [], left: q.left, top: q.top, right: q.right });
+        const line = lines.get(key);
+        line.words.push(m[0]);
+        line.right = Math.max(line.right, q.right);
       }
       const size = parseFloat(cs.fontSize) || 16;
       for (const line of lines.values()) {
@@ -92,6 +96,7 @@ export const SVG_IN_PAGE = `(() => {
         out.items.push({
           kind: 'text',
           x: line.left - origin.left,
+          w: line.right - line.left,
           // The baseline sits about 80% of the font size below the top of the line box in Chromium's metrics.
           y: line.top - origin.top + size * 0.8,
           text: cs.textTransform === 'uppercase' ? text.toUpperCase() : text,
