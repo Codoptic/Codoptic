@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { newDesign } from '../../template';
 import type { Design, DesignElement, DesignNode } from '../../types';
 import { exportWord, pictureBox, wordPlan } from '../docx';
+const contrastOf = (a: string, b: string) => { const L = (h: string) => { const c = (i: number) => { const v = parseInt(h.slice(1 + i * 2, 3 + i * 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * c(0) + 0.7152 * c(1) + 0.0722 * c(2); }; const [x, y] = [L(a), L(b)].sort((p, q) => q - p) as [number, number]; return (x + 0.05) / (y + 0.05); };
+
+const E_ = (tag: DesignElement['tag'], style: Record<string, string>, children: DesignNode[] = []): DesignElement => ({ id: `t${Math.random().toString(36).slice(2, 8)}`, tag, style, children });
 import { readZip } from '../zip';
 
 // A 1 by 1 PNG, as a design stores a picture: its bytes as a data address.
@@ -126,5 +129,41 @@ describe('a hidden paragraph follows the browser, which moves a block out of it'
     expect(text).toContain('MOVED_BLOCK');
     expect(text).toContain('TAIL_WORDS');
     expect(text).toContain('VISIBLE_P');
+  });
+});
+
+describe('a design\'s own colour, alignment and weight reach the Word file', () => {
+  const blocksOf = (design: Design) => wordPlan(design, [design.boards[0]!.id], {}).doc.pages![0]!.blocks;
+
+  it('takes the alignment and the bold from the ancestors, and the colour from the element', () => {
+    const design = sample([E_('p', { 'font-weight': '700', color: 'rgb(170, 180, 200)' }, [{ text: 'Total due' }])]);
+    design.boards[0]!.root.style = { 'text-align': 'center', background: 'rgb(12, 16, 28)' } as never;
+    const block = blocksOf(design)[0] as { align?: string; bold?: boolean; color?: string };
+    expect(block.align).toBe('center');
+    expect(block.bold).toBe(true);
+    expect(block.color).toBe('#AAB4C8');
+  });
+
+  it('replaces a colour that does not read on the page with one that does', () => {
+    const design = sample([E_('p', { color: 'rgb(255, 255, 255)' }, [{ text: 'White on yellow' }])]);
+    design.boards[0]!.root.style = { background: 'rgb(255, 210, 80)' } as never;
+    const block = blocksOf(design)[0] as { color?: string };
+    expect(block.color).toBeDefined();
+    expect(contrastOf(block.color!, '#FFD250')).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('keeps a box with a height as blank lines, so a form has room to write', () => {
+    const design = sample([E_('div', { height: '120px', border: '1px solid rgb(150, 155, 170)' }, [])]);
+    const blocks = blocksOf(design);
+    expect(blocks.length).toBe(5);
+    expect(blocks.every((b) => b.type === 'text' && b.text === '\u00a0')).toBe(true);
+  });
+
+  it('reads a long line set large as a paragraph, and a short one as a heading', () => {
+    const long = 'Describe a screen, check it on phone and desktop, and export it to Word or SVG in minutes.';
+    const design = sample([E_('p', { 'font-size': '20px' }, [{ text: long }]), E_('p', { 'font-size': '24px' }, [{ text: 'Short heading' }])]);
+    const blocks = blocksOf(design);
+    expect(blocks[0]!.type).toBe('text');
+    expect(blocks[1]).toMatchObject({ type: 'heading', text: 'Short heading', level: 3 });
   });
 });

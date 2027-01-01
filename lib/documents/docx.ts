@@ -21,7 +21,7 @@ import {
   Table,
   TextRun,
 } from 'docx';
-import type { Block, DocumentModel, Run } from './model';
+import type { Align, Block, DocumentModel, Run } from './model';
 import { themeFor, type Theme } from './themes';
 import { fitInside, type PictureInfo } from './image';
 import { wordTable, isFigure } from './wordTable';
@@ -35,9 +35,10 @@ const TWIPS_PER_INCH = 1440;
 const PAGE_WIDTH_IN = 11906 / TWIPS_PER_INCH;
 export const textWidthIn = (theme: Theme): number => PAGE_WIDTH_IN - 2 * theme.margin;
 
-export function para(text: string, theme: Theme, opts: { size?: number; bold?: boolean; italic?: boolean; color?: string; keepNext?: boolean; before?: number; after?: number } = {}): Paragraph {
+export function para(text: string, theme: Theme, opts: { size?: number; bold?: boolean; italic?: boolean; color?: string; keepNext?: boolean; before?: number; after?: number; align?: Align } = {}): Paragraph {
   return new Paragraph({
     ...(opts.keepNext ? { keepNext: true } : {}),
+    ...(opts.align ? { alignment: alignmentOf(opts.align) } : {}),
     spacing: { before: opts.before ?? 0, after: opts.after ?? 140 },
     children: [new TextRun({ text, font: theme.fonts.body, size: (opts.size ?? theme.scale.body) * 2, bold: opts.bold, italics: opts.italic, color: hex(opts.color ?? theme.colors.ink) })],
   });
@@ -50,14 +51,14 @@ export function blockParagraphs(block: Block, theme: Theme, pictures: Map<string
   switch (block.type) {
     case 'heading': {
       const level = block.level ?? 2;
-      return [new Paragraph({ heading: level === 1 ? HeadingLevel.HEADING_1 : level === 3 ? HeadingLevel.HEADING_3 : HeadingLevel.HEADING_2, children: [new TextRun({ text: block.text })] })];
+      return [new Paragraph({ heading: level === 1 ? HeadingLevel.HEADING_1 : level === 3 ? HeadingLevel.HEADING_3 : HeadingLevel.HEADING_2, ...(block.align ? { alignment: alignmentOf(block.align) } : {}), children: [new TextRun({ text: block.text, ...(block.color ? { color: hex(block.color) } : {}) })] })];
     }
     case 'text':
       // Links, bold, slant and code stay as Word text, in the order they were written.
       if (block.runs?.length) {
-        return [new Paragraph({ ...(introduces ? { keepNext: true } : {}), spacing: { before: 0, after: introduces ? 100 : 140 }, children: runParts(block.runs, theme, theme.scale.body * 2, theme.colors.ink) })];
+        return [new Paragraph({ ...(introduces ? { keepNext: true } : {}), ...(block.align ? { alignment: alignmentOf(block.align) } : {}), spacing: { before: 0, after: introduces ? 100 : 140 }, children: runParts(block.runs, theme, theme.scale.body * 2, block.color ?? theme.colors.ink, block.bold) })];
       }
-      return [para(block.text, theme, { keepNext: introduces, after: introduces ? 100 : 140 })];
+      return [para(block.text, theme, { keepNext: introduces, after: introduces ? 100 : 140, ...(block.color ? { color: block.color } : {}), ...(block.bold ? { bold: true } : {}), ...(block.align ? { align: block.align } : {}) })];
     case 'quote':
       // Room above and below, the quote with its speaker on the next line, and both kept together.
       return [new Paragraph({ keepNext: true, indent: { left: 720 }, spacing: { before: 280, after: 80 }, children: [new TextRun({ text: `\u201C${block.text}\u201D`, italics: true, font: theme.fonts.heading, size: (theme.scale.heading) * 2, color: hex(theme.colors.accent) })] }),
@@ -124,10 +125,12 @@ export function blockParagraphs(block: Block, theme: Theme, pictures: Map<string
   }
 }
 
+const alignmentOf = (align: Align): (typeof AlignmentType)[keyof typeof AlignmentType] => (align === 'center' ? AlignmentType.CENTER : align === 'right' ? AlignmentType.RIGHT : AlignmentType.LEFT);
+
 /** The runs of one paragraph as Word text. A link is a real link for a web, mail or phone address; any other address is plain text. */
-export function runParts(runs: Run[], theme: Theme, size: number, color: string): (TextRun | ExternalHyperlink)[] {
+export function runParts(runs: Run[], theme: Theme, size: number, color: string, bold?: boolean): (TextRun | ExternalHyperlink)[] {
   return runs.map((run) => {
-    const look = { text: run.text, font: run.code ? theme.fonts.mono : theme.fonts.body, size, bold: run.bold, italics: run.italic, color: hex(run.href ? theme.colors.accent : color) };
+    const look = { text: run.text, font: run.code ? theme.fonts.mono : theme.fonts.body, size, bold: run.bold || bold, italics: run.italic, color: hex(run.href ? theme.colors.accent : color) };
     if (run.href && /^(https?:\/\/|mailto:|tel:)/i.test(run.href)) {
       return new ExternalHyperlink({ link: run.href, children: [new TextRun({ ...look, underline: {} })] });
     }

@@ -10,7 +10,9 @@ import { pictureSize, type PictureInfo } from '@/lib/documents/image';
 import { TEXT_TAGS, isElement, textOf, directTextOf } from '@/lib/codesign/checks/context';
 import { readingOrder } from '@/lib/codesign/order';
 import type { Board, Design, DesignElement, DesignNode } from '@/lib/codesign/types';
-import { designWordLook } from './docxLook';
+import { contrastOf, designWordLook, resolveColour } from './docxLook';
+import { themeFor } from '@/lib/documents/themes';
+import type { Align } from '@/lib/documents/model';
 
 /** Elements that sit inside a line of text: a container with only these is text, and its size can make it a heading. */
 const INLINE = new Set(['a', 'strong', 'em', 'u', 's', 'small', 'sup', 'sub', 'span', 'code', 'mark', 'br']);
@@ -23,6 +25,18 @@ const PICTURE_DATA = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/;
 interface WalkContext {
   lists: number;
   boardWidth: number;
+  tokens: Design['tokens'];
+  /** The board's own text colour: a block in it takes the theme's ink, so only a colour that differs from it is written. */
+  rootColor?: string;
+  /** The colour, alignment and weight the element inherits from its ancestors, as the browser sets them. */
+  inherited: Inherited;
+}
+
+/** The look a text block takes from the design: its colour (#RRGGBB), how it is aligned, and whether it is bold. */
+interface Inherited {
+  color?: string;
+  align?: Align;
+  bold?: boolean;
 }
 
 /** A design's pixels are 96 to the inch, as Word's own picture sizes are. */
@@ -45,7 +59,7 @@ export interface WordPlan {
 
 /** The nearest built-in Word theme: a dark board reads as `night`, anything else as `plain`. */
 export function nearestTheme(board: Board | undefined): ThemeName {
-  const bg = board?.root.style['background-color'];
+  const bg = board?.root.style['background-color'] ?? board?.root.style.background;
   const m = bg ? /rgba?\(\s*(\d+)[ ,]+(\d+)[ ,]+(\d+)/.exec(bg) : null;
   if (!m) return 'plain';
   const [r, g, b] = [Number(m[1]), Number(m[2]), Number(m[3])];
@@ -58,12 +72,13 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
   const left: WordNotes = { charts: 0, drawings: 0, missingPictures: 0, unsupportedPictures: 0 };
   const pages: Page[] = [];
   const boards = boardIds.map((id) => design.boards.find((b) => b.id === id)).filter((b): b is Board => b !== undefined);
-  const ctx: WalkContext = { lists: 0, boardWidth: 0 };
+  const ctx: WalkContext = { lists: 0, boardWidth: 0, tokens: design.tokens, inherited: {} };
   const ownHeading: boolean[] = [];
   boards.forEach((board, index) => {
     const blocks: Block[] = [];
     const used = new Set<string>();
     ctx.boardWidth = board.w;
+    ctx.rootColor = resolveColour(board.root.style.color, design.tokens);
     collect(board.root, blocks, left, assets, pictures, used, ctx);
     // A board with a heading of its own is titled by that heading: the design's title and the board's name are left out.
     // A board without one is titled by its name; the design's title is written once, above the first board, only when that board has no heading.
@@ -75,7 +90,40 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
   const look = designWordLook(design, boards, theme);
   const titleLine = ownHeading[0] !== true;
   const doc: DocumentModel = { kind: 'report', title: design.title || 'Codesign', theme, pages, titleLine, pageHeader: false, ...(look ? { customTheme: look.theme } : {}) };
+  readableOnPage(doc);
   return { doc, pictures, left, look: { applied: look !== null, substituted: look?.substituted ?? [] } };
+}
+
+/** A heading's colour and alignment as the design sets them. */
+function headingLook(ctx: WalkContext): { color?: string; align?: Align } {
+  const { inherited } = ctx;
+  return { ...(colourOf(inherited, ctx) ? { color: colourOf(inherited, ctx) } : {}), ...(inherited.align && inherited.align !== 'left' ? { align: inherited.align } : {}) };
+}
+
+/** The colour a block is written in, when the design sets one that differs from the board's own text colour. */
+function colourOf(inherited: Inherited, ctx: WalkContext): string | undefined {
+  return inherited.color && inherited.color !== ctx.rootColor ? inherited.color : undefined;
+}
+
+/**
+ * Word does not draw a design's background shapes, so a colour chosen for a shape's page can be unreadable on the page that
+ * remains. A text colour that does not read on the page is replaced by the page's own ink, which is what a reader sees.
+ */
+function readableOnPage(doc: DocumentModel): void {
+  const base = themeFor(doc.theme);
+  const page = normalise(doc.customTheme?.colors.page ?? base.colors.page);
+  const ink = doc.customTheme?.colors.ink ?? base.colors.ink;
+  // The design's ink first; if that does not read either, the plainest of black and white that does.
+  const fallback = [normalise(ink), '#FFFFFF', '#000000'].reduce((best, c) => (contrastOf(c, page) > contrastOf(best, page) ? c : best));
+  const fix = (color: string | undefined): string | undefined => (color && contrastOf(normalise(color), page) < 4.5 ? fallback : color);
+  for (const p of doc.pages ?? [])
+    for (const b of p.blocks) if ((b.type === 'text' || b.type === 'heading') && b.color) b.color = fix(b.color);
+}
+
+/** A #RRGGBB value from the writer's own colour, with the short form expanded. */
+function normalise(color: string): string {
+  const h = color.replace('#', '');
+  return '#' + (h.length === 3 ? h.split('').map((c) => c + c).join('') : h.slice(0, 6)).toUpperCase();
 }
 
 /**
@@ -113,8 +161,35 @@ function isText(el: DesignElement): boolean {
  */
 const CLOSES_PARAGRAPH = new Set(['address', 'article', 'aside', 'blockquote', 'dd', 'details', 'dialog', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'summary', 'table', 'ul']);
 
-/** Visits an element in reading order, turning it into blocks. Hidden elements are left out, as in the drawn board. */
+/** Visits an element in reading order. What it inherits (colour, alignment, weight) is set for its own words and its children. */
 function collect(el: DesignElement, out: Block[], left: WordNotes, assets: Record<string, string>, pictures: Map<string, PictureInfo>, used: Set<string>, ctx: WalkContext): void {
+  const saved = ctx.inherited;
+  ctx.inherited = inheritedLook(saved, el, ctx.tokens);
+  try {
+    visit(el, out, left, assets, pictures, used, ctx);
+  } finally {
+    ctx.inherited = saved;
+  }
+}
+
+/** The look an element passes on: its own colour, alignment or weight where it sets one, otherwise what it inherited. */
+function inheritedLook(parent: Inherited, el: DesignElement, tokens: Design['tokens']): Inherited {
+  const color = resolveColour(el.style.color, tokens) ?? parent.color;
+  const align = el.style['text-align'];
+  const weight = el.style['font-weight'];
+  const numeric = weight && /^\d+$/.test(weight) ? Number(weight) : undefined;
+  const bold = weight === 'bold' || weight === 'bolder' || (numeric !== undefined && numeric >= 600) ? true : weight === 'normal' || (numeric !== undefined && numeric < 600) ? false : parent.bold;
+  const left: Align | undefined = align === 'center' ? 'center' : align === 'right' || align === 'end' ? 'right' : align === 'left' || align === 'start' ? 'left' : undefined;
+  return { color, align: left ?? parent.align, bold };
+}
+
+/** The colour, alignment and weight a text block carries, left out where the design sets none. */
+function lookOf(ctx: WalkContext): { color?: string; align?: Align; bold?: boolean } {
+  const { inherited } = ctx;
+  return { ...(colourOf(inherited, ctx) ? { color: colourOf(inherited, ctx) } : {}), ...(inherited.align && inherited.align !== 'left' ? { align: inherited.align } : {}), ...(inherited.bold ? { bold: true } : {}) };
+}
+
+function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<string, string>, pictures: Map<string, PictureInfo>, used: Set<string>, ctx: WalkContext): void {
   if (el.hidden) {
     if (el.tag === 'p') afterHiddenParagraph(el, out, left, assets, pictures, used, ctx);
     return;
@@ -126,7 +201,9 @@ function collect(el: DesignElement, out: Block[], left: WordNotes, assets: Recor
   const heading = HEADING_LEVEL[el.tag];
   if (heading) {
     const text = inlineText(el).text;
-    if (text) out.push({ type: 'heading', text, level: heading });
+    // A heading set at a size of its own takes the level that size stands for; otherwise its tag decides.
+    const level = headingBySize(el) ?? heading;
+    if (text) out.push({ type: 'heading', text, level, ...headingLook(ctx) });
     return;
   }
   if (el.tag === 'ul' || el.tag === 'ol') {
@@ -200,18 +277,26 @@ function collect(el: DesignElement, out: Block[], left: WordNotes, assets: Recor
   }
   // Text that is set large and has nothing but words inside it is a heading, as a heading tag would be.
   const level = headingBySize(el);
-  if (level && inlineText(el).text) {
-    out.push({ type: 'heading', text: inlineText(el).text, level });
+  // A long line set large is a lead paragraph, not a heading: only a short line (60 characters or fewer) of large words is taken as one.
+  if (level && inlineText(el).text && inlineText(el).text.length <= 60) {
+    out.push({ type: 'heading', text: inlineText(el).text, level, ...headingLook(ctx) });
     return;
   }
   if (isText(el)) {
     const { text, runs } = inlineText(el);
-    if (text) out.push(runs ? { type: 'text', text, runs } : { type: 'text', text });
+    if (text) out.push({ type: 'text', text, ...(runs ? { runs } : {}), ...lookOf(ctx) });
+    return;
+  }
+  // An empty box with a height is a space to write in (a form's field, a notes box): Word keeps that room as blank lines.
+  const height = /^(\d+(?:\.\d+)?)px$/.exec(el.style.height ?? '');
+  if (!el.children.length && height && Number(height[1]) >= 20) {
+    const lines = Math.min(20, Math.max(1, Math.round(Number(height[1]) / 24)));
+    for (let i = 0; i < lines; i++) out.push({ type: 'text', text: '\u00a0' });
     return;
   }
   // A container: its own words first, then its children in order. A container with boxes placed by hand reads them by place.
   const own = directTextOf(el);
-  if (own) out.push({ type: 'text', text: own });
+  if (own) out.push({ type: 'text', text: own, ...lookOf(ctx) });
   for (const child of inPlaceOrder(el.children as DesignNode[])) if (isElement(child)) collect(child, out, left, assets, pictures, used, ctx);
 }
 
@@ -233,6 +318,8 @@ export function pictureBox(el: DesignElement, boardWidth: number): { share?: num
 /** The heading level a large line of text stands for, or undefined. Only a container with inline words only is judged. */
 function headingBySize(el: DesignElement): 1 | 2 | 3 | undefined {
   if (el.children.some((c) => isElement(c) && !INLINE.has(c.tag))) return undefined;
+  // A quotation, code or a link set large is not a heading, whatever its size.
+  if (['blockquote', 'pre', 'code', 'a', 'label', 'button'].includes(el.tag)) return undefined;
   const size = /^(\d+(?:\.\d+)?)px$/.exec(el.style['font-size'] ?? '');
   if (!size) return undefined;
   const px = Number(size[1]);

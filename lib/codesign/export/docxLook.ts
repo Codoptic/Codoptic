@@ -75,6 +75,21 @@ export function resolveColour(value: string | undefined, tokens: Design['tokens'
   return named ? toHex(named) : undefined;
 }
 
+/** Relative luminance of a #RRGGBB colour, as WCAG defines it. */
+export function luminance(hex: string): number {
+  const channel = (i: number) => {
+    const v = parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * channel(0) + 0.7152 * channel(1) + 0.0722 * channel(2);
+}
+
+/** The contrast ratio of two #RRGGBB colours (1 to 21). */
+export function contrastOf(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
+  return (hi + 0.05) / (lo + 0.05);
+}
+
 /** The first family of a font stack that Word has, or the first family named, for a note. */
 export function fontOf(stack: string | undefined): { face?: string; named?: string } {
   if (!stack) return {};
@@ -120,7 +135,7 @@ export function designWordLook(design: Design, boards: readonly Board[], base: T
   const tokens = design.tokens;
   const baseTheme = themeFor(base);
   const page = resolveColour(root['background-color'] ?? root.background, tokens);
-  const ink = resolveColour(root.color, tokens);
+  const ink0 = resolveColour(root.color, tokens);
   const headingEl = firstElement(first.root.children as DesignNode[], (el) => /^h[1-3]$/.test(el.tag));
   const headingColour = headingEl ? resolveColour(headingEl.style.color, tokens) : undefined;
   const accentToken = tokens.find((t) => /^(colour-|color-)?(accent|primary|brand)$/i.test(t.name));
@@ -130,9 +145,11 @@ export function designWordLook(design: Design, boards: readonly Board[], base: T
   const heading = headingEl ? fontOf(fontStack(headingEl.style['font-family'], tokens)) : {};
   const named = [...new Set([body.named, heading.named].filter((n): n is string => n !== undefined))];
   const substituted = named.map((n) => `${n} is not an Office font, so Word uses ${baseTheme.fonts.body} in its place`);
-  const set = page || ink || headingColour || accent || body.face || heading.face;
+  const set = page || ink0 || headingColour || accent || body.face || heading.face;
   if (!set) return null;
   const dark = page !== undefined && Number.parseInt(page.slice(1, 3), 16) * 0.299 + Number.parseInt(page.slice(3, 5), 16) * 0.587 + Number.parseInt(page.slice(5, 7), 16) * 0.114 < 110;
+  // The design's ink is used when it reads on the page; otherwise the light or dark ink that does.
+  const ink = ink0 && (!page || contrastOf(ink0, page) >= 4.5) ? ink0 : page ? (dark ? '#E6EDF3' : '#12141C') : ink0;
   const theme = designTheme(base, {
     fonts: { body: body.face ?? baseTheme.fonts.body, heading: heading.face ?? body.face ?? baseTheme.fonts.heading },
     colors: {

@@ -8,14 +8,17 @@ export type DocumentKind = 'deck' | 'report' | 'sheet' | 'poster';
 export const DOCUMENT_KINDS: DocumentKind[] = ['deck', 'report', 'sheet', 'poster'];
 
 export type Block =
-  | { type: 'heading'; text: string; level?: 1 | 2 | 3 }
-  | { type: 'text'; text: string; runs?: Run[] }
+  | { type: 'heading'; text: string; level?: 1 | 2 | 3; color?: string; align?: Align }
+  | { type: 'text'; text: string; runs?: Run[]; color?: string; align?: Align; bold?: boolean }
   | { type: 'bullets'; items: string[]; ordered?: boolean; levels?: number[]; native?: NativeList }
   | { type: 'table'; header: string[]; rows: (string | number)[][]; caption?: string; plain?: boolean; summaryRows?: number }
   | { type: 'chart'; kind: 'bar' | 'line' | 'pie'; title?: string; categories: string[]; series: { name: string; values: number[] }[] }
   | { type: 'image'; path: string; alt: string; width?: number; share?: number }
   | { type: 'quote'; text: string; by?: string }
   | { type: 'stat'; value: string; label: string };
+
+/** How a line is set across the page. Only set by a writer that has it (a design); the rest are set by the theme. */
+export type Align = 'left' | 'center' | 'right';
 
 /**
  * A list written with Word's own numbering: each item is numbered or bulleted by its own kind, nested items go one level in,
