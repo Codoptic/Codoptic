@@ -27,7 +27,7 @@ import { commandBaseEnv } from '../terminalRunner';
 import { abortableSleep } from '../codeAgentLoop';
 
 const HOUR = 60 * 60_000;
-/** Fewer runs a side than this can never prove a gain at the keep rule's level (alpha 0.001): the smallest count is raised to it. */
+/** Fewer runs a side than this can never prove a gain at the keep rule's level (alpha 0.0003): the smallest count is raised to it. */
 export const MIN_RUNS_TO_PROVE_A_GAIN = 7;
 const DEFAULT_MEASURE_TIMEOUT_MS = 10 * 60_000;
 const CHECK_TIMEOUT_MS = 10 * 60_000;
@@ -178,7 +178,7 @@ export function settingsFor(goal: GoalRecord, id: string): LoopSettings {
 export function settingsNotices(goal: GoalRecord): string[] {
   const maxRuns = goal.improve?.maxRuns;
   if (maxRuns === undefined || maxRuns >= MIN_RUNS_TO_PROVE_A_GAIN) return [];
-  return [`The measure is set to at least ${MIN_RUNS_TO_PROVE_A_GAIN} runs a side: ${maxRuns} runs cannot prove a gain at the 0.001 level, so the runs were raised to ${MIN_RUNS_TO_PROVE_A_GAIN}.`];
+  return [`The measure is set to at least ${MIN_RUNS_TO_PROVE_A_GAIN} runs a side: ${maxRuns} runs cannot prove a gain at the 0.0003 level, so the runs were raised to ${MIN_RUNS_TO_PROVE_A_GAIN}.`];
 }
 
 /** The prompt for one round. The best number, the last rounds, what was ruled out and the person's notes are all in it. */
@@ -197,7 +197,7 @@ export function improvePrompt(input: {
     `[improve round ${input.round}]`,
     'Make the project faster or better, so that its measure improves. Change the project\'s code only. Do not change the measure or these files, which are frozen: ' + (input.measureFiles.join(', ') || 'none') + '.',
     `The measure: ${settings.command}. ${unit}. The best number so far is ${input.bestMedian}.`,
-    'Make one change, run the project\'s checks, and finish with one line saying what you changed. If you change a file the request does not name, name it in leftAsIs with the reason when you finish.',
+    'Make one change, run the project\'s checks, and finish with one line that starts with "Change:" and says what you changed in the code and where, not how it went. If you change a file the request does not name, name it in leftAsIs with the reason when you finish.',
   ];
   if (input.lastRounds.length) {
     lines.push('Last rounds:');
@@ -212,6 +212,22 @@ export function improvePrompt(input: {
     for (const note of input.notes) lines.push(`- ${note}`.slice(0, 500));
   }
   return lines.join('\n');
+}
+
+const MAX_IDEA = 160;
+
+/**
+ * What a round changed, in the agent's words: its last "Change:" line, which the prompt asks for. A run that leaves it out gives the
+ * first line of its last message, where a reply says what was done. The first message was used before: "I'll start by inspecting the
+ * files", which told later rounds nothing about what had been tried (a real run, 2 Jan 2027). Cut at a word, and marked when cut.
+ */
+export function ideaFrom(messages: readonly string[]): string {
+  const linesOf = (message: string) => message.split('\n').map((line) => line.replace(/^[\s>*#-]+/, '').replace(/[*\s]+$/, '')).filter((line) => line && !/^not verified\b/i.test(line));
+  const spoken = messages.map(linesOf).filter((lines) => lines.length);
+  const named = spoken.flat().map((line) => /^change\**:\**\s*(.+)$/i.exec(line)?.[1]).filter(Boolean).pop();
+  const idea = named ?? spoken[spoken.length - 1]?.[0] ?? '';
+  if (idea.length <= MAX_IDEA) return idea;
+  return `${idea.slice(0, MAX_IDEA - 1).replace(/\s+\S*$/, '')}…`;
 }
 
 /** Runs the project's own checks in a folder, sandboxed like the measure. A failure to start is an outage, not a failure. */
@@ -422,7 +438,6 @@ async function runLoopOnce(input: ImproveDriveInput, id: string, controller: Abo
           notes,
           measureFiles: (frozen(live.state) ?? []).map((entry) => (entry.spec.kind === 'file' ? entry.spec.rel : `${entry.spec.rel}:${entry.spec.key}`)),
         });
-        // The idea is the run's first message: the agent's own words about what it is trying.
         const messages: string[] = [];
         let runId: string | undefined;
         const failure = await input.runTry({
@@ -451,10 +466,8 @@ async function runLoopOnce(input: ImproveDriveInput, id: string, controller: Abo
             record.improveNotes = left;
           }).catch(() => undefined);
         }
-        // The agent's own line: the first line that is not the "Not verified" note a run's reply may end with.
-        const lines = messages.flatMap((message) => message.split('\n').map((line) => line.trim())).filter(Boolean);
-        const idea = lines.find((line) => !/^not verified\b/i.test(line)) ?? '';
-        return { idea: idea.slice(0, 160) || `round ${context.round}`, ...(runId ? { runId } : {}) };
+        const idea = ideaFrom(messages);
+        return { idea: idea || `round ${context.round}`, ...(runId ? { runId } : {}) };
       },
       measure: async (folder, options) => {
         const run: MeasureRun = await runMeasure({

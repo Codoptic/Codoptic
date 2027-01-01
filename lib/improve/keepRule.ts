@@ -2,7 +2,10 @@
  * The keep rule for the improve-by-number loop. Pure, so it is tested and simulated without a project or a model.
  *
  * A change is kept only when its measured runs beat the best's runs in a one-sided rank test (Mann-Whitney) AND the median
- * gain is larger than the spread of the runs (so noise cannot pass as a gain). When every run on both sides gives the same
+ * gain is larger than the spread of the middle half of the runs (so noise cannot pass as a gain). The whole range was used at first: one
+ * slow run on a busy computer then threw a real gain away (a real run, 2 Jan 2027: 13% better, p below 0.001, not kept). Simulated with
+ * 15% slow runs, a real 20% gain was kept in 15% of rounds by the range and in 50% by the middle half, with under 1 in 100 loops of 30
+ * rounds keeping a change that was no better. When every run on both sides gives the same
  * number, there is no noise to test against: any improvement is kept. When the runs do not yet decide, the verdict is "more":
  * the caller adds runs (up to its limit) and asks again. A change that is significantly worse is discarded at once.
  */
@@ -34,18 +37,18 @@ export interface KeepDecision {
   gain: number;
   /** gain divided by the best median, or null when the best median is zero. */
   gainPct: number | null;
-  /** The larger of the two runs' ranges (max - min). */
+  /** The larger of the two sides' middle halves (third quartile - first quartile). Zero when at least half the runs agree. */
   spread: number;
   /** One-sided p-value that the change is better (null when there was no test, e.g. identical numbers). */
   p: number | null;
 }
 
 /**
- * One-sided level per look. Chosen by scripts/improve/keep-sim.ts over 30-round runs: at 0.05 about 5% of runs with no real change
- * kept a wrong change (14% with noisy runs); at 0.001 it is 0% steady and 0.07% noisy. A clean split of 5 against 5 has
- * p = 0.004, so a decision needs 10 runs a side at this level.
+ * One-sided level per look, chosen by simulation over loops of 30 rounds with the middle-half spread above: at 0.001 about 2 loops in 100
+ * kept a change that was no better, at 0.0003 under 1 in 100, steady or noisy. Seven runs a side can just reach it (p 0.00029), and a
+ * clean split of 5 against 5 has p = 0.004, so a decision usually needs 10 runs a side.
  */
-export const DEFAULT_ALPHA = 0.001;
+export const DEFAULT_ALPHA = 0.0003;
 
 /** The median of a non-empty list (NaN for an empty one, as before). The one median lives in lib/evals/stats.ts. */
 export function median(values: number[]): number {
@@ -58,7 +61,16 @@ export { mannWhitneySmaller };
 const rangeOf = (values: number[]) => Math.max(...values) - Math.min(...values);
 
 
-const rangeWidth = (values: number[]) => (values.length ? rangeOf(values) : 0);
+/** The value a share of the way through the sorted runs, between two of them when it falls there. */
+function quantile(values: number[], share: number): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const at = (sorted.length - 1) * share;
+  const low = Math.floor(at);
+  const high = Math.min(low + 1, sorted.length - 1);
+  return sorted[low]! + (sorted[high]! - sorted[low]!) * (at - low);
+}
+
+const middleHalf = (values: number[]) => quantile(values, 0.75) - quantile(values, 0.25);
 
 /** The keep decision for one trial against the best's runs. All numbers are in the measure's own unit. */
 export function decideKeep(input: KeepInput): KeepDecision {
@@ -74,12 +86,13 @@ export function decideKeep(input: KeepInput): KeepDecision {
   const trialMedian = median(t) * sign;
   const gain = (median(b) - median(t));
   const gainPct = bestMedian === 0 ? null : gain / Math.abs(bestMedian);
-  const spread = Math.max(rangeWidth(b), rangeWidth(t));
+  const spread = Math.max(middleHalf(b), middleHalf(t));
+  const steady = rangeOf(b) === 0 && rangeOf(t) === 0;
   const base = { bestMedian, trialMedian, gain, gainPct, spread };
   const fmt = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(3));
 
   // No noise on either side: each side gives one number on every run, so any improvement counts (bytes, a count).
-  if (spread === 0) {
+  if (steady) {
     if (gain > 0) return { ...base, verdict: 'keep', p: null, reason: `Every run gave ${fmt(bestMedian)} before and ${fmt(trialMedian)} now.` };
     return { ...base, verdict: 'discard', p: null, reason: `Every run gave ${fmt(bestMedian)}. No change.` };
   }
@@ -87,8 +100,9 @@ export function decideKeep(input: KeepInput): KeepDecision {
   const p = mannWhitneySmaller(t, b);
   const pWorse = mannWhitneySmaller(b, t);
   const summary = `median ${fmt(trialMedian)} against ${fmt(bestMedian)}, ${trial.length} and ${best.length} runs, spread ${fmt(spread)}`;
-  if (gain > spread && p <= alpha) return { ...base, verdict: 'keep', p, reason: `Better: ${summary}, p ${p.toFixed(3)}.` };
-  if (gain < 0 && pWorse <= alpha) return { ...base, verdict: 'discard', p, reason: `Worse: ${summary}, p ${pWorse.toFixed(3)}.` };
-  if (final) return { ...base, verdict: 'discard', p, reason: `Not proven better: ${summary}, p ${p.toFixed(3)}.` };
-  return { ...base, verdict: 'more', p, reason: `Not decided yet: ${summary}, p ${p.toFixed(3)}. More runs needed.` };
+  const chance = (value: number) => (value < 0.001 ? 'p below 0.001' : `p ${value.toFixed(3)}`);
+  if (gain > spread && p <= alpha) return { ...base, verdict: 'keep', p, reason: `Better: ${summary}, ${chance(p)}.` };
+  if (gain < 0 && pWorse <= alpha) return { ...base, verdict: 'discard', p, reason: `Worse: ${summary}, ${chance(pWorse)}.` };
+  if (final) return { ...base, verdict: 'discard', p, reason: `Not proven better: ${summary}, ${chance(p)}.` };
+  return { ...base, verdict: 'more', p, reason: `Not decided yet: ${summary}, ${chance(p)}. More runs needed.` };
 }
