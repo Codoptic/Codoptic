@@ -77,15 +77,17 @@ export function gitFolderPorts(options: { projectRoot: string; folderRoot: strin
     head: () => git(projectRoot, ['rev-parse', 'HEAD']),
     makeFolder: async (name, commit) => {
       await fs.mkdir(folderRoot, { recursive: true, mode: 0o700 });
+      // A folder removed by hand while git still lists it: only this path's registration is cleared, not other worktrees'.
+      if (!existsSync(pathOf(name))) await git(projectRoot, ['worktree', 'remove', '--force', pathOf(name)]).catch(() => undefined);
       await fs.rm(pathOf(name), { recursive: true, force: true });
       await git(projectRoot, ['worktree', 'add', '--detach', pathOf(name), commit]);
       copyDependencyFolders(projectRoot, pathOf(name));
     },
     removeFolder: async (name) => {
-      // Removes the worktree from git's list first, then the folder; a folder already gone is not an error.
+      // Removes this worktree from git's list, then its folder; a folder already gone is not an error. Never a prune: that would
+      // clear the registrations of other worktrees too.
       await git(projectRoot, ['worktree', 'remove', '--force', pathOf(name)]).catch(() => undefined);
       await fs.rm(pathOf(name), { recursive: true, force: true });
-      await git(projectRoot, ['worktree', 'prune']).catch(() => undefined);
     },
     moveFolder: async (name, commit) => {
       await git(pathOf(name), ['reset', '--hard', commit]);

@@ -440,3 +440,22 @@ describe('point 10: checks and measure get the environment the run\'s own comman
     }
   }, 120_000);
 });
+
+describe('point 11: a try folder removed by hand while git still lists it', () => {
+  it('the next start of that try works, and another stale registration is left alone', async () => {
+    const { gitFolderPorts } = await import('@/lib/improve/gitPorts');
+    const ports = gitFolderPorts({ projectRoot: project, folderRoot: path.join(base, 'tries') });
+    const head = git(project, ['rev-parse', 'HEAD']);
+    await ports.makeFolder('stale-try-1', head);
+    await rm(ports.pathOf('stale-try-1'), { recursive: true, force: true });
+    // Someone else's stale registration, which this loop must not clear.
+    await ports.makeFolder('other-try-1', head);
+    await rm(ports.pathOf('other-try-1'), { recursive: true, force: true });
+
+    await expect(ports.makeFolder('stale-try-1', head)).resolves.toBeUndefined();
+    expect(existsSync(ports.pathOf('stale-try-1'))).toBe(true);
+
+    await ports.removeFolder('stale-try-1');
+    expect(git(project, ['worktree', 'list', '--porcelain'])).toContain(ports.pathOf('other-try-1'));
+  });
+});
