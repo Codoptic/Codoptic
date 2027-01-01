@@ -324,7 +324,7 @@ function collectWork(messages: ChatMessage[], pinnedChars = PINNED_CHARS_BUDGET)
     } else if (message.role === 'assistant') {
       for (const call of message.toolCalls ?? []) calls.set(call.id, { name: call.name, input: call.input ?? {} });
       if (message.content.trim()) state.lastNote = clip(message.content, 600);
-      // Its files are the ones it names, else the ones edited since the last revert: the files the approach most recently touched.
+      // A line the run wrote itself, then each record_decision it made.
       for (const item of ruledOutFromLines(message.content)) addRuled(item);
       for (const call of message.toolCalls ?? []) {
         const decided = call.name === 'record_decision' ? ruledOutFromDecision((call.input ?? {}) as Record<string, unknown>) : null;

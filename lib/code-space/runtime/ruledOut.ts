@@ -18,8 +18,6 @@ export interface RuledOutEntry extends RuledOutApproach {
   key: string;
   /** Set when an edit with this approach's reason came again and a check passed after it: it was done after all, so it goes. */
   reapplied: boolean;
-  /** Failing checks this pass excused because they were there before the work. Listed in the note. */
-  excused?: string[];
 }
 
 export function keyOf(text: string): string {
@@ -38,14 +36,25 @@ function splitApproach(text: string): RuledOutApproach | null {
   return { approach: approach.slice(0, 160), reason: reason.slice(0, 200) };
 }
 
-/** Lines that begin "Ruled out:" in the run's own message, one approach per line. */
+/**
+ * Lines of the run's own message that begin "Ruled out: <approach> because <reason>". A bullet, a number, a quote mark, and bold or
+ * italic around the words are allowed. "Ruled out: nothing yet" (or none, no, not yet as the whole approach) gives nothing.
+ */
 export function ruledOutFromLines(text: string): RuledOutApproach[] {
   const found: RuledOutApproach[] = [];
   for (const line of text.split('\n')) {
-    const match = /^\s*ruled out:\s*(.+)$/i.exec(line);
-    // "Ruled out: nothing yet" says there is nothing to name.
-    if (match && /^(nothing|none|no|not yet)\b/i.test(match[1]!.trim())) continue;
-    const parsed = match ? splitApproach(match[1]!) : null;
+    const body = line
+      .trim()
+      .replace(/^(?:\s|[-*+•>]|\d+[.)]|["“'_*])+/, '')
+      .replace(/\*+/g, '')
+      .replace(/^_+|_+$/g, '')
+      .replace(/["“”']+$/, '')
+      .trim();
+    const match = /^ruled out\s*:\s*(.+)$/i.exec(body);
+    if (!match) continue;
+    const head = match[1]!.split(/\s+(?:because|since)\s+|\s+[—–-]\s+/i)[0]!.trim();
+    if (/^(nothing|none|no|not yet)(\s+yet)?[.!]?$/i.test(head)) continue;
+    const parsed = splitApproach(match[1]!);
     if (parsed) found.push(parsed);
   }
   return found;
