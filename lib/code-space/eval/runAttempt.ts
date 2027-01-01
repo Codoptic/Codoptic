@@ -38,6 +38,17 @@ export function messageFor(target: EvalTarget, input: string): string {
   return target.kind === 'agent' ? `Use the custom agent "${target.name}" for this task.\n\n${input}` : `/${target.name}\n\n${input}`;
 }
 
+/**
+ * Adds one model turn's tokens to a run's total. A turn that reports none adds nothing. Returns undefined until a turn has
+ * reported a count, so a run with no count is never shown as a free run.
+ */
+export function addTurnTokens(total: { input: number; output: number } | undefined, payload: Record<string, unknown>): { input: number; output: number } | undefined {
+  const input = typeof payload.promptTokens === 'number' && Number.isFinite(payload.promptTokens) ? payload.promptTokens : undefined;
+  const output = typeof payload.completionTokens === 'number' && Number.isFinite(payload.completionTokens) ? payload.completionTokens : undefined;
+  if (input === undefined && output === undefined) return total;
+  return { input: (total?.input ?? 0) + (input ?? 0), output: (total?.output ?? 0) + (output ?? 0) };
+}
+
 export function runtimeAttempt(model: EvalModel, target: EvalTarget): Attempt {
   return async ({ dir, version, input, signal }) => {
     const file = versionFileFor(dir, target);
@@ -59,6 +70,7 @@ export function runtimeAttempt(model: EvalModel, target: EvalTarget): Attempt {
     });
     const answers: string[] = [];
     const toolsUsed = new Set<string>();
+    let tokens: { input: number; output: number } | undefined;
     let failure = undefined as Error | undefined;
     // B9: the whole run, its helpers and its scripts are held: nothing it does may leave the throwaway copy.
     // A background command started by the run ends with it: it must not outlive the copy it runs in.
@@ -73,6 +85,7 @@ export function runtimeAttempt(model: EvalModel, target: EvalTarget): Attempt {
           const fields = (payload ?? {}) as Record<string, unknown>;
           if (type === 'message.assistant.completed' && typeof fields.content === 'string') answers.push(fields.content);
           if (type === 'tool.started' && typeof fields.tool === 'string') toolsUsed.add(fields.tool);
+          if (type === 'model.turn') tokens = addTurnTokens(tokens, fields);
           if (type === 'run.failed') {
             const message = typeof fields.message === 'string' ? fields.message : 'The model did not answer.';
             failure = OUTAGE_KINDS.has(String(fields.kind)) ? Object.assign(new Error(message), { status: 503 }) : new Error(message);
@@ -86,6 +99,6 @@ export function runtimeAttempt(model: EvalModel, target: EvalTarget): Attempt {
       if (runId) stopJobsOf(runId);
     }
     if (failure) throw failure;
-    return { answer: answers.at(-1) ?? '', toolsUsed: [...toolsUsed] };
+    return { answer: answers.at(-1) ?? '', toolsUsed: [...toolsUsed], ...(tokens ? { tokens } : {}) };
   };
 }

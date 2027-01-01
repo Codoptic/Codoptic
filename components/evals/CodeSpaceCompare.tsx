@@ -71,6 +71,8 @@ export function CodeSpaceCompare({
   const [withUnsaved, setWithUnsaved] = useState(false);
   // C16: the time one run took last time, read after the page is drawn (the server draws the page without a browser store).
   const [perRun, setPerRun] = useState(0);
+  // E1 point 2: the dollars for one run, from the kept runs' tokens at the person's own price. Null: not known yet.
+  const [usdPerRun, setUsdPerRun] = useState<number | null>(null);
 
   useEffect(() => {
     setPerRun(Number(window.localStorage.getItem(speedKey(model.providerId))) || 0);
@@ -92,6 +94,20 @@ export function CodeSpaceCompare({
       .catch(() => undefined);
     return () => { current = false; };
   }, [projectRoot, item]);
+
+  // E1 point 2: read again when a comparison ends, since its kept runs are the estimate's basis. A free or local model has no price.
+  useEffect(() => {
+    if (FREE_PROVIDERS.has(model.providerId)) {
+      setUsdPerRun(null);
+      return;
+    }
+    let current = true;
+    void post({ do: 'estimate', item, model: { providerId: model.providerId, model: model.model } })
+      .then((response) => (response?.ok ? response.json() : null))
+      .then((body: { usdPerRun?: number } | null) => { if (current) setUsdPerRun(typeof body?.usdPerRun === 'number' ? body.usdPerRun : null); })
+      .catch(() => undefined);
+    return () => { current = false; };
+  }, [item, model.providerId, model.model, job?.state]);
 
   // C15: a comparison started earlier, here or before a reload, is read again from the server.
   useEffect(() => {
@@ -131,6 +147,11 @@ export function CodeSpaceCompare({
   const planned = caseCount === null ? null : caseCount * 2 * runs;
   const free = FREE_PROVIDERS.has(model.providerId);
   const estimate = planned !== null && perRun > 0 ? minutesText(planned * perRun) : null;
+  const runWord = planned === 1 ? 'run' : 'runs';
+  // E1 point 2: "about $0.40 for 30 runs" once a price is known; otherwise "Price not known yet: 30 runs". A free model gets no price line.
+  const priceLine = usdPerRun === null || planned === null
+    ? `Price not known yet: ${planned ?? ''} ${runWord}`
+    : `${usdPerRun * planned < 0.01 ? 'under $0.01' : `about $${(usdPerRun * planned).toFixed(2)}`} for ${planned} ${runWord}`;
 
   const start = async () => {
     setConfirming(false);
@@ -174,8 +195,7 @@ export function CodeSpaceCompare({
       </label>
       {planned !== null && !busy && (
         <p className="text-[14px] text-ink-200">
-          {planned} model {planned === 1 ? 'run' : 'runs'}{estimate ? `, ${estimate} from your last comparison` : ''}.{' '}
-          {!free && `Price not known, ${planned} ${planned === 1 ? 'run' : 'runs'}. Nothing starts until you say yes.`}
+          {free ? `${planned} model ${runWord}` : priceLine}{estimate ? `, ${estimate} from your last comparison` : ''}.
         </p>
       )}
       {unsavedCount > 0 && (

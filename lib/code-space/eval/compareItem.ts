@@ -24,6 +24,8 @@ export interface AttemptJob {
 export interface AttemptResult {
   answer: string;
   toolsUsed?: string[];
+  /** The model's tokens for this run, summed over its turns, when the runtime reported them. */
+  tokens?: { input: number; output: number };
 }
 
 /** Runs the item once. Throws on a provider outage (see isOutage in goalJudge.ts). */
@@ -90,19 +92,21 @@ export async function compareCodeSpaceItem(options: CodeSpaceCompareOptions): Pr
           const attempted = await options.attempt({ dir, version: textOf(version), input: item.input, signal });
           const answer = attempted.answer;
           const checks = item.checks.length ? runChecks(item.checks, { answer, toolsUsed: attempted.toolsUsed ?? [], dir }) : null;
-          return { answer, checks };
+          return { answer, checks, tokens: attempted.tokens };
         }, { withUnsaved: options.withUnsaved });
       } catch (error) {
         if (isOutage(error)) return { outcome: 'outage', judged: false, note: 'The model did not answer.' };
         return { outcome: 'error', judged: false, note: error instanceof Error ? error.message.slice(0, 200) : 'The run failed.' };
       }
+      // The run's own tokens. The judge's tokens are not counted: they are a check, not the example's run.
+      const tokens = scored.tokens;
       if (scored.checks) {
-        if (scored.checks.passed) return { outcome: 'pass', judged: false };
-        return { outcome: 'fail', judged: false, note: `Failed: ${scored.checks.failed.join('; ')}`.slice(0, 200) };
+        if (scored.checks.passed) return { outcome: 'pass', judged: false, tokens };
+        return { outcome: 'fail', judged: false, note: `Failed: ${scored.checks.failed.join('; ')}`.slice(0, 200), tokens };
       }
       const passed = await options.judge(item.expected, scored.answer, signal).catch(() => null);
-      if (passed === null) return { outcome: 'unjudged', judged: true, note: 'The judge gave no clear answer.' };
-      return { outcome: passed ? 'pass' : 'fail', judged: true };
+      if (passed === null) return { outcome: 'unjudged', judged: true, note: 'The judge gave no clear answer.', tokens };
+      return { outcome: passed ? 'pass' : 'fail', judged: true, tokens };
     },
     onRecord: async (record: RepeatRecord) => {
       await changeStore(options.itemId, (store) => { store.records.push(record); });

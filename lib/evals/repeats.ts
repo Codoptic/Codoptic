@@ -17,6 +17,13 @@ export interface RepeatRecord {
   seconds: number;
   /** A short reason, shown for outages and errors. */
   note?: string;
+  /** The model's input and output tokens for this run, when the runtime reported them (E1 point 2: the price estimate). */
+  tokens?: RunTokens;
+}
+
+export interface RunTokens {
+  input: number;
+  output: number;
 }
 
 /** What one run returns. `outage` means the model did not answer; `unjudged` means the judge's answer was unclear. */
@@ -24,6 +31,7 @@ export interface RunResult {
   outcome: Exclude<RunOutcome, 'stopped'>;
   judged: boolean;
   note?: string;
+  tokens?: RunTokens;
 }
 
 export interface RepeatOptions {
@@ -105,7 +113,7 @@ export async function runRepeats(options: RepeatOptions): Promise<RepeatOutcome>
         record = { caseId: item.caseId, version: item.version, run: item.run, outcome: 'stopped', judged: false, seconds };
         break;
       }
-      record = { caseId: item.caseId, version: item.version, run: item.run, outcome: result.outcome, judged: result.judged, seconds, ...(result.note ? { note: result.note } : {}) };
+      record = { caseId: item.caseId, version: item.version, run: item.run, outcome: result.outcome, judged: result.judged, seconds, ...(result.note ? { note: result.note } : {}), ...(result.tokens ? { tokens: result.tokens } : {}) };
       if (result.outcome !== 'outage') break;
       if (attempt >= retries) break;
       await sleep(waitMs * 2 ** attempt);
