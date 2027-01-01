@@ -18,6 +18,7 @@
  */
 import { createHash } from 'node:crypto';
 import { isReadOnlyShellLine } from './shell/policy';
+import { commandShape } from './helperProgress';
 
 export const REPEAT_SOFT_THRESHOLD = 3;
 export const REPEAT_HARD_THRESHOLD = 5;
@@ -71,6 +72,16 @@ const MOVED_TO_JOB = /(?:^|\n)Still running after [^\n]*?moved to background job
 /** The job a command's result says it moved to, or undefined when the command ended. */
 export function movedToJob(output: string): string | undefined {
   return MOVED_TO_JOB.exec(output)?.[1];
+}
+
+/**
+ * The key a command that hangs is counted by: its shape, so "node --test x.js 2>&1 | head -180" after "node --test x.js" is the
+ * same attempt. The normal repeat streak keeps the full key, because "| head" and "| tail" of one command are two useful reads.
+ */
+function hungKeyOf(tool: string, input: unknown): string {
+  const given = (input ?? {}) as Record<string, unknown>;
+  if (tool !== 'run_command' || typeof given.command !== 'string') return RepeatGuard.keyOf(tool, input);
+  return RepeatGuard.keyOf(tool, { ...given, command: commandShape(given.command) });
 }
 
 function digest(text: string): string {
@@ -136,7 +147,7 @@ export class RepeatGuard {
     // The call would be the next one of a cycle that has already repeated the hard threshold times.
     const cycleBlock = CYCLE_PERIODS.some((period) => this.history.length >= period && this.history[this.history.length - period]?.key === key && this.cycleReps(period) >= REPEAT_HARD_THRESHOLD);
     const nearBlock = this.near !== null && this.nearStreak >= REPEAT_NEAR_HARD_THRESHOLD - 1 && this.near.id === nearIdOf(tool, input);
-    const hungBlock = this.hung !== null && this.hung.key === key && this.hung.stopped >= HUNG_MAX_RUNS;
+    const hungBlock = this.hung !== null && this.hung.key === hungKeyOf(tool, input) && this.hung.stopped >= HUNG_MAX_RUNS;
     if (streakBlock || cycleBlock || nearBlock || hungBlock) {
       this.blockedHung = hungBlock;
       this.blockedNear = !hungBlock && !streakBlock && !cycleBlock;
@@ -192,7 +203,7 @@ export class RepeatGuard {
       if (mutated) this.hung = null;
       return false;
     }
-    const key = RepeatGuard.keyOf(tool, input);
+    const key = hungKeyOf(tool, input);
     const jobId = movedToJob(output);
     if (!jobId) {
       // It ended this time, or another command may have changed what the hanging one will meet.

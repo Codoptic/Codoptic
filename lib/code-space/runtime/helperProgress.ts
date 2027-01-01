@@ -56,6 +56,20 @@ export function normalizeOutput(output: string): string {
     .replace(/\bpid[:= ]\d+/gi, 'pid <n>');
 }
 
+/**
+ * A command with what does not change its result set aside: a pipe to head, tail, tee, less, more or wc, the stderr
+ * redirect, reporter flags and spacing. "node --test x.js 2>&1 | head -180" and "node --test x.js" are one attempt.
+ * Numbers are kept, so two test files named t1 and t2 stay two commands.
+ */
+export function commandShape(command: string): string {
+  return command
+    .replace(/\s*\|\s*(?:head|tail|tee|less|more|wc)\b[^|;&\n]*/g, '')
+    .replace(/\s*2>&1/g, '')
+    .replace(/\s--?(?:test-)?reporter(?:=|\s+)\S+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /** A result's identity: the tool, its input and its normalised output. */
 export function outcomeKey(outcome: ToolOutcome): string {
   return sha1(`${outcome.name}\u0000${JSON.stringify(outcome.input ?? null)}\u0000${normalizeOutput(outcome.output)}`);
