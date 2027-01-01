@@ -4,7 +4,7 @@ import { readDesign } from '@/lib/codesign/store';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { remoteStatus } from '@/lib/remote/service';
 import { refreshLink, shareDesign, stopLink } from '@/lib/share/owner';
-import { deleteComment, endAllLinks, listLinks, ownerComments, revealKey, setCommentsOff } from '@/lib/share/store';
+import { deleteComment, endLinksForDesign, listLinks, ownerComments, revealKey, setCommentsOff } from '@/lib/share/store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -56,8 +56,8 @@ export async function POST(req: Request, { params }: Params) {
     return done.ok ? Response.json({ link: done.link }) : Response.json({ error: done.message }, { status: done.status });
   }
   if (body.action === 'endAll') {
-    // Every open link, as the decision says. Ends links of other designs too; the panel's words say so.
-    return Response.json({ ended: endAllLinks() });
+    // The button stands in one design's panel, so it ends that design's links and no others.
+    return Response.json({ ended: endLinksForDesign(id) });
   }
   if (body.action === 'commentsOff') {
     const ours = listLinks(id).some((link) => link.id === body.linkId);
