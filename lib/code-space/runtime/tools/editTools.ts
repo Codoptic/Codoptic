@@ -1493,16 +1493,17 @@ export async function writeThroughWriters(files: Array<{ path: string; reason: s
   } else {
     await all;
   }
+  // Taken together, before any await: a writer that ends while this reply is made is still named as working, and reports later.
   const reports = files.filter((file) => ended.has(file.path)).map((file) => ended.get(file.path)!);
+  const waiting = files.filter((file) => !ended.has(file.path));
   // A report given in this reply is delivered now, so it is not sent again when its writer ends.
   for (const report of reports) if (report.helperId) helpers?.markDelivered?.(report.helperId);
   // An empty file is not a written one: a writer can create it and end before its text arrives.
   const written = await Promise.all(reports.map(async (report) => ({ ...report, exists: Boolean((await readDisk(ctx, report.path))?.trim()) })));
   const lines = written.map((report) => `- ${report.path}: ${report.exists ? (report.success ? 'written' : 'written, writer stopped early') : 'NOT written'} (${report.turns} turns). ${reportText(report.summary, 4_000)}`);
   const missing = written.filter((report) => !report.exists).length;
-  const waiting = files.filter((file) => !ended.has(file.path));
   const waitingLines = waiting.map((file) => {
-    if (!started.has(file.path)) return `- ${file.path}: to come. It starts in the background once the files it uses are written, and its report reaches you when it ends.`;
+    if (!started.has(file.path)) return `- ${file.path}: to come. It starts in the background once the files it uses are written, and its report reaches you when it ends. Check that it exists before you finish: it does not start by itself after a restart.`;
     const id = helperOf.get(file.path);
     const status = id ? helpers?.writerStatus?.(id) : undefined;
     return `- ${file.path}: still being written${id ? ` by ${id}` : ''}, working for ${status?.minutes ?? 0} min${status?.lastStep ? `, last step: ${status.lastStep}` : ''}. Do not write it yourself: its writer holds it. Its report reaches you when it ends, or collect it with wait_subagents; message it or stop it with message_subagent or stop_subagent.`;

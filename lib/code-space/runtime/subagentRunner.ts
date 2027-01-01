@@ -1046,18 +1046,23 @@ export class SubagentRunner implements HelperControls {
     return record.result;
   }
 
-  /** Resolves when the person sends a note to this run, or the run stops, or `cancel` ends the wait first. */
+  /** Resolves when the person sends a note to this run, a helper asks the main agent something, the run stops, or `cancel` ends the wait first. */
   waitForSteer(cancel: AbortSignal): Promise<void> {
     const runId = this.parentCtx.runId;
     return new Promise<void>((resolve) => {
       let unsubscribe: () => void = () => undefined;
+      let unsubscribeNotes: () => void = () => undefined;
       const finish = () => {
         unsubscribe();
+        unsubscribeNotes();
         cancel.removeEventListener('abort', finish);
         this.parentCtx.signal?.removeEventListener('abort', finish);
         resolve();
       };
       unsubscribe = onSteerArrival(runId, finish);
+      unsubscribeNotes = onHelperSignal(runId, (signal) => {
+        if (signal.kind === 'note' && signal.asks) finish();
+      });
       cancel.addEventListener('abort', finish, { once: true });
       this.parentCtx.signal?.addEventListener('abort', finish, { once: true });
       if (cancel.aborted || this.parentCtx.signal?.aborted || hasPendingSteer(runId)) finish();
