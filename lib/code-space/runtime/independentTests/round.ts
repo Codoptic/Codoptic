@@ -29,6 +29,19 @@ export interface IndependentState {
 
 type Ctx = Pick<CodeAgentContext, 'root' | 'ledger' | 'emit' | 'emitRuntime' | 'runId' | 'autonomy' | 'personSaid' | 'independent' | 'agreedPoints' | 'checkAhead'>;
 
+/** Code in languages the check has no runner for. Named as they are, so the person sees which part was not checked. */
+const LANGUAGES: Array<[RegExp, string]> = [
+  [/\.go$/, 'Go'], [/\.rs$/, 'Rust'], [/\.java$/, 'Java'], [/\.kt$/, 'Kotlin'], [/\.swift$/, 'Swift'], [/\.rb$/, 'Ruby'], [/\.cs$/, 'C#'],
+  [/\.(?:c|cc|cpp|cxx|h|hpp)$/, 'C/C++'], [/\.php$/, 'PHP'], [/\.dart$/, 'Dart'], [/\.sql$/, 'SQL'],
+];
+
+/** The languages among these files that the check cannot call, in a fixed order. Prose and the languages it can call are left out. */
+export function unverifiedLanguages(files: string[]): string[] {
+  const found = new Set<string>();
+  for (const file of files) for (const [pattern, name] of LANGUAGES) if (pattern.test(file)) found.add(name);
+  return LANGUAGES.map(([, name]) => name).filter((name) => found.has(name));
+}
+
 export const markOf = (ctx: Ctx) => Array.from(ctx.ledger, ([file, entry]) => `${file}:${entry.deleted ? 'gone' : entry.afterContent}`).sort().join('\0');
 
 /** The source files a check could call. None for prose, tests, styles, or a change of comments alone. */
@@ -51,7 +64,13 @@ export function requestText(prompt: string, said: string[] = [], condition?: str
 export async function independentRound(ctx: Ctx, input: { session?: ProviderSession; prompt: string; condition?: string; answer?: string; validation?: TerminalCommand[]; signal?: AbortSignal; test?: typeof testIndependently; /** Run again even when nothing changed: an unsettled check is not an answer. */ fresh?: boolean; /** Others still reading the project: the original files are put back for the comparison only once they are done. */ readers?: Promise<unknown> }): Promise<IndependentState | null> {
   const { session, signal } = input;
   const changed = checkableFiles(ctx.ledger);
-  if (!session || signal?.aborted || ctx.autonomy === 'suggest_only' || !changed.length) return null;
+  if (!session || signal?.aborted || ctx.autonomy === 'suggest_only') return null;
+  if (!changed.length) {
+    // Nothing the check can call, but code in a language it has no runner for: say which, rather than that nothing could be called.
+    const unchecked = unverifiedLanguages(Array.from(ctx.ledger, ([file, entry]) => (entry.deleted ? '' : file)).filter(Boolean));
+    if (!unchecked.length) return null;
+    return { result: { status: 'no_runner', points: [], held: [], faults: [], open: [], probes: {}, outputs: {}, note: `not checked: ${unchecked.join(', ')}` }, mark: markOf(ctx), rounds: ctx.independent?.rounds ?? 0 };
+  }
   const mark = markOf(ctx);
   // The same files with the same words are the same answer; an answer to its faults is weighed even when no file changed.
   if (!input.fresh && ctx.independent?.mark === mark && !(input.answer && ctx.independent.result.status === 'failed')) return ctx.independent;
@@ -151,7 +170,7 @@ const unreadWords = (parts: number) => `${parts} part${parts === 1 ? '' : 's'} o
 
 export function independentSummary(result: IndependentResult): string {
   if (result.status === 'nothing_to_check') return 'Nothing in the request could be checked by calling the code';
-  if (result.status === 'no_runner') return 'Nothing here can run the independent check: no test runner';
+  if (result.status === 'no_runner') return result.note?.startsWith('not checked') ? result.note : 'Nothing here can run the independent check: no test runner';
   if (result.status === 'unavailable') return result.points.length ? `Independent check: too little could be checked (${result.held.length} of ${result.points.length})` : 'The independent check could not run';
   const open = `${result.open.length ? `, ${result.open.length} not settled` : ''}${result.unread ? `, ${unreadWords(result.unread)}` : ''}`;
   return result.faults.length ? `Independent check: ${result.faults.length} of ${result.points.length} points are wrong${open}` : `Independent check: ${result.held.length} of ${result.points.length} points hold${open}`;
