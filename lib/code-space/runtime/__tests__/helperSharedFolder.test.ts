@@ -171,4 +171,40 @@ describe("a helper's check in a folder another helper is writing in", () => {
     expect(aDone.text).toContain('Check passed: npm test -- a.test.mjs.');
     expect(aDone.text).not.toContain('Check failed: npm test.');
   });
+
+  it("excuses nothing once the other helper has finished: its failing test is this helper's check again", async () => {
+    let bTurns = 0;
+    let aTurns = 0;
+    let aFirstSummaryRefused = false;
+    mockedTurn.mockImplementation(async (_session, messages) => {
+      if (marked(messages, 'HELPER-B')) {
+        bTurns += 1;
+        if (bTurns === 1) return create([{ path: 'b.mjs', content: 'export const b = 1;\n' }, { path: 'b.test.mjs', content: '// BROKEN: expects 2\n' }]);
+        return finish('B stopped at its broken test');
+      }
+      if (marked(messages, 'HELPER-A')) {
+        aTurns += 1;
+        if (aTurns === 1) return create([{ path: 'a.mjs', content: 'export const a = 1;\n' }, { path: 'a.test.mjs', content: '// a passes\n' }]);
+        if (aTurns === 2) return shell('npm test');
+        if (aTurns === 3) return shell('npm test -- a.test.mjs');
+        if (aTurns === 4) return finish('a.mjs and its test are done');
+        aFirstSummaryRefused = true;
+        return finish('A retried after a refusal');
+      }
+      throw new Error('unexpected model call');
+    });
+
+    const bRunner = runnerFor('run-b');
+    await bRunner.spawn({ role: 'implementer', task: 'HELPER-B write b.mjs and its test', ownedFiles: ['b.mjs', 'b.test.mjs'], background: true });
+    await bRunner.wait(undefined, { mode: 'all', timeoutMs: 10_000 });
+
+    const aRunner = runnerFor('run-a');
+    await aRunner.spawn({ role: 'implementer', task: 'HELPER-A write a.mjs and its test', ownedFiles: ['a.mjs', 'a.test.mjs'], background: true });
+    const aDone = await aRunner.wait(undefined, { mode: 'all', timeoutMs: 10_000 });
+
+    // B has ended, so its claim is gone: the same failing test is A's check, and A's finish is held for it.
+    expect(aFirstSummaryRefused).toBe(true);
+    expect(aDone.text).toContain('Check failed: npm test.');
+    expect(aDone.text).not.toContain("another helper's files");
+  });
 });
