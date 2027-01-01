@@ -144,10 +144,7 @@ export function Editor({ id }: { id: string }) {
     }
   };
 
-  // The shot just added keeps its keyboard focus target until another shot is chosen.
-  useEffect(() => {
-    if (newShotId && selectedId !== newShotId) setNewShotId(null);
-  }, [selectedId, newShotId]);
+
 
   const setShot = (fields: Partial<Shot>, label = 'Change shot') => {
     if (!selected) return;
@@ -308,6 +305,7 @@ export function Editor({ id }: { id: string }) {
       onSet={(fields) => setShot(fields)}
       onTrim={(change) => selected && trimShot(selected.id, change)}
       focusLine={selected ? newShotId === selected.id : false}
+      onFocusedLine={() => setNewShotId(null)}
       trimNeed={selected ? lineNeedFor(project, spoken, selected) : null}
       onMakePicture={() => void pictureFor(selected.id)}
       onUseTake={(take, kind) => film.act([{ op: 'use_take', shot: selected.id, take, kind }], kind === 'clip' ? 'Use a clip' : 'Use a picture')}

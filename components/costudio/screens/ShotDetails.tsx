@@ -45,6 +45,8 @@ export interface ShotDetailsProps {
   trimNeed?: LineNeed | null;
   /** The shot was just added: its spoken-line box takes the keyboard at once. */
   focusLine?: boolean;
+  /** Called once the spoken-line box has taken the keyboard, so the request is used up. */
+  onFocusedLine?: () => void;
   /** The library: save this shot's person, place or look to it, or use an entry in this shot. Without it the shot shows neither. */
   library?: LibraryView;
   /** Uses a library entry in this shot: one change in the film. */
@@ -82,13 +84,19 @@ export function ShotDetails(props: ShotDetailsProps) {
   const chosen = chosenStill(shot);
   const picker = useRef<HTMLInputElement>(null);
   const lineBox = useRef<HTMLDivElement>(null);
+  const { onFocusedLine } = props;
   // A shot that was just added takes the keyboard in its spoken-line box, so its words can be written at once.
   // The focus waits a turn: a dialog that holds this panel (a phone's sheet) moves the keyboard to its own button when it opens.
   useEffect(() => {
     if (!props.focusLine) return;
-    const timer = setTimeout(() => lineBox.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus(), 0);
+    const timer = setTimeout(() => {
+      const words = lineBox.current?.querySelector<HTMLTextAreaElement>('textarea');
+      if (!words) return;
+      words.focus();
+      onFocusedLine?.();
+    }, 0);
     return () => clearTimeout(timer);
-  }, [props.focusLine, shot.id]);
+  }, [props.focusLine, shot.id, onFocusedLine]);
   const moveName = useId();
   const cutName = useId();
   const titleLabel = useId();

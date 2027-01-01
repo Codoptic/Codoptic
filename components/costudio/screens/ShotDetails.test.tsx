@@ -237,9 +237,11 @@ it('shows the title places (Middle, Lower third, Top) only when the shot has a t
 
 it('a shot just added takes the keyboard in its spoken-line box', async () => {
   const root = createRoot(box);
-  await act(async () => root.render(<ShotDetails {...props(shot({ line: '' }))} focusLine />));
+  const onFocusedLine = vi.fn();
+  await act(async () => root.render(<ShotDetails {...props(shot({ line: '' }))} focusLine onFocusedLine={onFocusedLine} />));
   const words = box.querySelector<HTMLTextAreaElement>('[aria-label="Spoken line"] textarea');
   await vi.waitFor(() => expect(document.activeElement).toBe(words));
+  expect(onFocusedLine).toHaveBeenCalledTimes(1);
   root.unmount();
 });
 
