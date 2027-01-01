@@ -291,7 +291,7 @@ describe('point 6: notes to the agent', () => {
 
   it('a note survives an outage and reaches the first turn that works, then is removed', async () => {
     const { driveImprove } = await import('../run/improveDriver');
-    const goal = await improveGoal('p6-outage');
+    await improveGoal('p6-outage');
     expect((await note('p6-outage', 'Try the cache first.')).status).toBe(200);
     const down = await driveImprove({ goal: (await loadGoal('p6-outage'))!, runTry: async () => 'The model could not be reached.', session: null, folderBase: path.join(base, 'folders') });
     expect(down.status).toBe('paused');
