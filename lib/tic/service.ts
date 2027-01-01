@@ -5,7 +5,7 @@ import type { ProviderSession } from '@/lib/agent/providers';
 import { attachedFacts, TIC_MESSAGE_CHARS } from './attachments';
 import { appleTools } from './connectors/apple';
 import { googleTools } from './connectors/google';
-import { mcpTools } from './connectors/mcp';
+import { appTools, offerFrom, serverCatalogue, type ServerCatalogue } from './connectors/mcp';
 import { ticAppsPort } from './connectors/appsPort';
 import { pluginsVersion } from '@/lib/plugins/changes';
 import type { HandRequest, TicTool, ToolOutcome } from './tool';
@@ -91,11 +91,36 @@ async function ensureRunning(endpoint = '', onStart?: () => void): Promise<void>
  * Listing a tool server or an app starts its program or asks the app, so the list is kept for a few minutes, and dropped at once when
  * the Plugins page changes something. Each call still checks the tool again.
  */
-let servers: { at: number; version: number; tools: Promise<TicTool[]> } | null = null;
-function serverTools(): Promise<TicTool[]> {
+interface ServerSource { catalogue: Promise<ServerCatalogue>; apps: Promise<TicTool[]> }
+let servers: ({ at: number; version: number } & ServerSource) | null = null;
+/** The whole list of the person's servers and apps, kept for a few minutes. Each turn cuts it again (turnServerTools). */
+function serverSource(): ServerSource {
   const stale = !servers || Date.now() - servers.at > 5 * 60_000 || servers.version !== pluginsVersion();
-  if (stale) servers = { at: Date.now(), version: pluginsVersion(), tools: mcpTools({ apps: { port: ticAppsPort() } }).catch(() => []) };
-  return servers!.tools;
+  if (stale) {
+    const deps = { apps: { port: ticAppsPort() } };
+    servers = { at: Date.now(), version: pluginsVersion(), catalogue: serverCatalogue(deps).catch(() => ({ built: [], failed: 0, remote: 0, waiting: 0, details: [] })), apps: appTools(deps).catch(() => []) };
+  }
+  return servers!;
+}
+
+/** The names of the MCP tools this Tic has used in its own conversation, from the entries it keeps. Read only. */
+async function usedMcpNames(ticId: string): Promise<Set<string>> {
+  const names = new Set<string>();
+  for (const entry of await readThread(ticId).catch(() => [])) {
+    if (entry.toolName?.startsWith('mcp__')) names.add(entry.toolName);
+    for (const call of entry.toolCalls ?? []) if (call.name.startsWith('mcp__')) names.add(call.name);
+  }
+  return names;
+}
+
+/**
+ * The server and app tools offered in one turn: the kept list cut for this turn, with the tools this Tic used before and the
+ * tools the message names first. `source` lets a test give its own list; the person's own list is used otherwise.
+ */
+export async function turnServerTools(ticId: string, message?: string, source: ServerSource = serverSource()): Promise<TicTool[]> {
+  const [catalogue, apps] = await Promise.all([source.catalogue, source.apps]);
+  const used = await usedMcpNames(ticId);
+  return [...offerFrom(catalogue, { used, message }).tools, ...apps];
 }
 
 /** Every tool name a person may write a rule for. Built the same way as the tools Tic is given, without the tool servers. */
@@ -153,10 +178,10 @@ async function toChannelsLearned(ticId: string, facts: LearnedFact[]): Promise<v
 /** A plain question to the Tic's model, for agent drafting. Private conversations stay on this Mac, as every reply does. */
 const askAgentModel = (settings: TicSettings) => async (prompt: string, context: { private: boolean }) => (await modelFor(settings)([{ role: 'user', content: prompt }], [], { private: context.private })).text;
 
-async function deps(ticId: string): Promise<TicDeps> {
+async function deps(ticId: string, message?: string): Promise<TicDeps> {
   const settings = await readSettings(ticId);
   const tools: TicTool[] = [...coreTools(), ...routineTools(), ...withReminderUndo(ticId, withCalendarUndo(ticId, appleTools(settings.apple?.on === true)), { runner: runOsascript }), ...meetingTools({ ticId }), ...googleTools(settings.google?.on === true),
-      ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...designTools(), ...handoffTools(), ...tidyTools(), ...scriptTools(), ...downloadTools(), ...installTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames, allTools: () => tools, runExample: (instruction, exampleTools, isPrivate) => runExampleThroughLoop({ instruction, tools: exampleTools, model: modelFor(settings), private: isPrivate }) }), ...connectServerTools(), ...(await serverTools())];
+      ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...designTools(), ...handoffTools(), ...tidyTools(), ...scriptTools(), ...downloadTools(), ...installTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames, allTools: () => tools, runExample: (instruction, exampleTools, isPrivate) => runExampleThroughLoop({ instruction, tools: exampleTools, model: modelFor(settings), private: isPrivate }) }), ...connectServerTools(), ...(await turnServerTools(ticId, message))];
   return {
     tokensToday: ticTokensToday,
     onTokenLimit: (id) => { limitHit.add(id); },
@@ -625,7 +650,7 @@ export async function say(ticId: string, message: string, via: Via, skillId?: st
     return { queued: true };
   }
   void inSlot(ticId, async () => {
-    await turn(ticId, via, async (signal) => runTic(ticId, { text: words, via, ...attachedFacts(words), ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}), ...(clientId ? { clientId } : {}) }, await deps(ticId), signal));
+    await turn(ticId, via, async (signal) => runTic(ticId, { text: words, via, ...attachedFacts(words), ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}), ...(clientId ? { clientId } : {}) }, await deps(ticId, words), signal));
     afterTurn(ticId);
     await learnLater(ticId);
   }).catch(() => undefined);
@@ -669,7 +694,7 @@ export async function ask(ticId: string, message: string, via: Via, facts: { pri
   standAsideFor(ticId, via);
   return inSlot(ticId, async () => {
     const report = options.report ?? {};
-    const reply = await turn(ticId, via, async (signal) => runTic(ticId, { text: message.slice(0, 20_000), via, ...facts }, { ...(await deps(ticId)), ...(options.preferences?.length ? { briefPreferences: options.preferences } : {}), ...(options.replyTo ? { replyTo: options.replyTo } : {}) }, signal), report, options.signal);
+    const reply = await turn(ticId, via, async (signal) => runTic(ticId, { text: message.slice(0, 20_000), via, ...facts }, { ...(await deps(ticId, message)), ...(options.preferences?.length ? { briefPreferences: options.preferences } : {}), ...(options.replyTo ? { replyTo: options.replyTo } : {}) }, signal), report, options.signal);
     afterTurn(ticId);
     await learnLater(ticId).catch(() => undefined);
     // Telegram and mail have no buttons, so the options are written out there.

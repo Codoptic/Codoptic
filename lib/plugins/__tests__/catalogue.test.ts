@@ -35,14 +35,14 @@ describe('the app catalogue', () => {
 describe('the apps checked on 1 January 2027', () => {
   const expected: Record<string, string> = {
     elevenlabs: 'browser', mapbox: 'browser', 'mapbox-docs': 'none', 'tomtom-maps': 'browser', 'tomorrow-io': 'browser', buffer: 'browser',
-    'discord-docs': 'none', perplexity: 'browser', mailchimp: 'browser', smartsheet: 'browser', greenhouse: 'own_client', booking: 'key', vidiq: 'browser',
+    'discord-docs': 'none', perplexity: 'browser', mailchimp: 'browser', greenhouse: 'own_client', booking: 'key', vidiq: 'browser',
     filesystem: 'none', 'chrome-devtools': 'none', playwright: 'none',
   };
   it('lists each checked app with the sign-in it really asks for', () => {
     for (const [id, signIn] of Object.entries(expected)) expect(catalogueApp(id)?.signIn, id).toBe(signIn);
   });
   it('leaves out the apps that did not answer as expected, and the templates', () => {
-    for (const id of ['zoom', 'adobe-creativity', 'shopify-customer', 'databricks-managed', 'elastic-agent-builder', 'figma-desktop', 'docker-mcp-gateway']) {
+    for (const id of ['smartsheet', 'pagerduty', 'auth0', 'clerk', 'supabase', 'motherduck', 'dropbox', 'zoom', 'adobe-creativity', 'shopify-customer', 'databricks-managed', 'elastic-agent-builder', 'figma-desktop', 'docker-mcp-gateway']) {
       expect(catalogueApp(id), id).toBeUndefined();
     }
   });

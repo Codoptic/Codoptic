@@ -327,10 +327,6 @@ async function withWaitNote<T>(ticId: string, step: string, server: string, work
 }
 
 /**
- * Runs one tool. The server is listed again first and the tool must still carry the pin the person accepted, so a server that
- * changed the tool since then is refused rather than called.
- */
-/**
  * A server's question during a call. With no way to park it, it is declined; a password, token or key is refused. Either way the
  * note goes into the tool's result, so the person sees it in Tic.
  */
@@ -349,6 +345,10 @@ function questionHandler(spec: McpServerSpec, context: ToolContext, deps: McpDep
   };
 }
 
+/**
+ * Runs one tool. The server is listed again first and the tool must still carry the pin the person accepted, so a server that
+ * changed the tool since then is refused rather than called.
+ */
 async function runServerTool(spec: McpServerSpec, toolName: string, root: string, input: Record<string, unknown>, context: ToolContext, deps: McpDeps, stepName: string): Promise<ToolOutcome> {
   const label = `${toolName} on the "${spec.name}" server`;
   const notes: string[] = [];
@@ -406,9 +406,18 @@ export async function mcpTools(deps: McpDeps = {}): Promise<TicTool[]> {
 }
 
 /** The connected apps' tools, find_app_tools when there are many, and suggest_app. Never throws. */
-async function appTools(deps: McpDeps): Promise<TicTool[]> {
+export async function appTools(deps: McpDeps): Promise<TicTool[]> {
   if (!deps.apps?.port) return [];
   return [...(await appToolsFor(deps.apps)), ...suggestAppTools({ port: deps.apps.port })];
+}
+
+/** The person's own servers' tools, kept whole, with what did not start. Kept between turns; each turn cuts it with offerFrom. */
+export interface ServerCatalogue {
+  built: Built[];
+  failed: number;
+  remote: number;
+  waiting: number;
+  details: string[];
 }
 
 /**
@@ -423,7 +432,8 @@ interface LocalTools {
 
 const plural = (count: number, one: string, many: string): string => (count === 1 ? one : many);
 
-async function localTools(deps: McpDeps): Promise<LocalTools> {
+/** Every accepted tool of every approved server, with the failures and waits. Not cut: see offerFrom. Never throws. */
+export async function serverCatalogue(deps: McpDeps): Promise<ServerCatalogue> {
   const details: string[] = [];
   let failed = 0;
   let remote = 0;
@@ -459,13 +469,23 @@ async function localTools(deps: McpDeps): Promise<LocalTools> {
       }
     }
   } catch {
-    return { tools: [], summary: [], details: [] };
+    return { built: [], failed: 0, remote: 0, waiting: 0, details: [] };
   }
+  return { built, failed, remote, waiting, details };
+}
+
+/**
+ * The tools a turn is offered from a catalogue: the first MCP_TOOL_LIMIT in the order of orderForLimit, with the summary for this turn
+ * (each server that lost tools, and the total). Pure: the catalogue is not changed.
+ */
+export function offerFrom(catalogue: ServerCatalogue, hints?: LimitHints): LocalTools {
+  const { built, failed, remote, waiting } = catalogue;
+  const details = [...catalogue.details];
   const summary: string[] = [];
   if (failed) summary.push(`${failed} ${plural(failed, 'server', 'servers')} ${plural(failed, 'did', 'did')} not start.`);
   if (remote) summary.push(`${remote} remote ${plural(remote, 'server is', 'servers are')} not used by Tic yet.`);
   if (waiting) summary.push(`${waiting} ${plural(waiting, 'tool waits', 'tools wait')} for approval in Codoptic.`);
-  const ordered = orderForLimit(built, deps.limit);
+  const ordered = orderForLimit(built, hints);
   const kept = ordered.slice(0, MCP_TOOL_LIMIT).map((entry) => entry.item);
   if (built.length > MCP_TOOL_LIMIT) {
     // Name every server that lost tools, with what it offers of its total; the limit itself is stated once, as before.
@@ -485,4 +505,8 @@ async function localTools(deps: McpDeps): Promise<LocalTools> {
   if (!deferred && summary.length === 0 && details.length === 0) return { tools, summary, details };
   const serverNames = [...new Set(kept.map((tool) => tool.spec.name.split('__')[1] ?? ''))].filter(Boolean);
   return { tools: [findServerToolsTool(deferred ? tools : [], serverNames, summary, details), ...tools], summary, details };
+}
+
+async function localTools(deps: McpDeps): Promise<LocalTools> {
+  return offerFrom(await serverCatalogue(deps), deps.limit);
 }
