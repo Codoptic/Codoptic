@@ -27,3 +27,16 @@ it('keeps each library row inside the list when a name is long', async () => {
   expect(list.querySelector('li')?.className).toContain('min-w-0');
   root.unmount();
 });
+
+/** An entry whose picture file is gone shows a word in place of the picture, not the browser's broken-image mark. */
+it('shows a word when an entry\'s picture file is missing', async () => {
+  const withPicture = { ...item(2, 'Harbour 002'), asset: { hash: 'a'.repeat(64) } } as unknown as LibraryItem;
+  const root = createRoot(box);
+  await act(async () => root.render(<LibraryPicker library={view([withPicture])} disabled={false} onPick={vi.fn()} />));
+  const img = box.querySelector('img') as HTMLImageElement;
+  expect(img).not.toBeNull();
+  await act(async () => { img.dispatchEvent(new Event('error')); });
+  expect(box.querySelector('img')).toBeNull();
+  expect(box.textContent).toContain('No picture');
+  root.unmount();
+});

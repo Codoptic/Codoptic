@@ -12,10 +12,12 @@ const BUTTON = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border
 
 /** A library entry's thumbnail, or a word when it has no picture. */
 function Thumb({ item }: { item: LibraryItem }) {
-  return item.asset ? (
-    <img src={libraryPictureUrl(item.asset.hash)} alt="" loading="lazy" className="h-12 w-16 shrink-0 rounded object-cover" />
+  // A picture file that is gone shows a plain word, not the browser's broken-image mark.
+  const [broken, setBroken] = useState(false);
+  return item.asset && !broken ? (
+    <img src={libraryPictureUrl(item.asset.hash)} alt="" loading="lazy" onError={() => setBroken(true)} className="h-12 w-16 shrink-0 rounded object-cover" />
   ) : (
-    <span className="grid h-12 w-16 shrink-0 place-items-center rounded bg-ink-800 text-[10px] text-ink-400" aria-hidden>Words</span>
+    <span className="grid h-12 w-16 shrink-0 place-items-center rounded bg-ink-800 text-[10px] text-ink-400" aria-hidden>{item.asset ? 'No picture' : 'Words'}</span>
   );
 }
 
