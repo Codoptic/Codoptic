@@ -70,8 +70,8 @@ export const isChecksRef = (ref: string): boolean => /^[0-9a-f]{7,40}$/i.test(re
 const unavailable = (message: string): WatchLook => ({ outcome: 'unavailable', facts: '', message });
 
 /**
- * Reads the checks for a commit or a pull request in `cwd`. `unavailable` when gh is missing, signed out or cannot read the
- * commit (the wait cannot be watched); `pending` with a reason when gh failed for a passing reason, so the wait goes on.
+ * Reads the checks for a commit or a pull request in `cwd`. `unavailable` when gh is missing, signed out, or cannot read the
+ * commit: the wait cannot be watched, and that is said.
  */
 export async function readChecks(cwd: string, ref: string, gh: Gh = runGh): Promise<WatchLook> {
   let sha = ref.replace(/^#/, '');
@@ -96,10 +96,10 @@ export async function readChecks(cwd: string, ref: string, gh: Gh = runGh): Prom
   return { outcome: summary.outcome, facts: redactSecretText(`${label}: ${summary.facts}`.trim()) };
 }
 
+/** Every failure is said, never waited on silently. Once a wait runs, the person is told once and it keeps looking. */
 function fromGhFailure(result: Extract<GhResult, { ok: false }>, what: string): WatchLook {
   if (result.kind === 'signed_out' || result.kind === 'missing') return unavailable(result.message);
-  // A failure that may pass on its own (a network blip, a timeout) leaves the wait on; it is looked at again.
-  return { outcome: 'pending', facts: `Could not read ${what} just now: ${result.message}` };
+  return unavailable(`Codoptic could not read ${what}: ${result.message}`);
 }
 
 function parseRuns(text: string): CheckRun[] {

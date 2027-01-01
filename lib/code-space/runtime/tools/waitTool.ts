@@ -113,7 +113,7 @@ export async function waitFor(call: ToolCall, ctx: CodeAgentContext): Promise<To
   }
   asleep.set(ctx.runId, wake);
   const events = [jobId && (pattern ? `job ${jobId} writes /${str(pattern)}/ or ends` : `job ${jobId} ends`), file && `${file} changes`, forRunId && `run ${forRunId} ends`, checksRef && `the checks on ${checksRef} finish`, address && `${address} shows "${expectText}"`].filter(Boolean).join(', or ');
-  const seen = checksRef && look ? ` ${look.facts.split('\n')[0] ?? ''}` : '';
+  const seen = !look ? '' : look.outcome === 'no_checks' ? ` No checks have started on ${checksRef} yet. Codoptic will say so if none start within 15 minutes.` : ` ${(look.facts.split('\n')[0] ?? '').trim()}`;
   const since = watching ? ` Waiting since ${localTime(now)}.` : '';
   return { content: `Asleep until ${localTime(until)}${events ? `, or until ${events}` : ''}. ${reason}${since}${seen}` };
 }

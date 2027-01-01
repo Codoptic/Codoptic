@@ -110,6 +110,13 @@ describe('readChecks with the real gh program (a fake on the PATH)', () => {
     expect(look.message).toMatch(/not installed/);
   });
 
+  it('says at once when gh cannot find the pull request, rather than waiting on it silently', async () => {
+    await fakeGh({ 'pr view 999': { stderr: 'no pull requests found for branch "x"', code: 1 } });
+    const look = await readChecks(root, '999');
+    expect(look.outcome).toBe('unavailable');
+    expect(look.message).toMatch(/could not read pull request 999/);
+  });
+
   it('reads a pull request through its head commit', async () => {
     await fakeGh({ 'pr view 42': { stdout: JSON.stringify({ headRefOid: SHA }) }, [`commits/${SHA}/check-runs`]: { stdout: runsJson([{ name: 'unit', status: 'in_progress', conclusion: null }]) }, [`commits/${SHA}/status`]: { stdout: statusJson('pending') } });
     const look = await readChecks(root, '42');
@@ -161,6 +168,15 @@ describe('waitFor for checks and addresses', () => {
     const view = wakeView(wake);
     expect(view.ci).toEqual({ ref: SHA });
     expect(view.armedAt).toBeGreaterThanOrEqual(before);
+  });
+
+  it('says at once when no checks have started on the commit yet, and that it will say so if none start', async () => {
+    await fakeGh({ [`commits/${SHA}/check-runs`]: { stdout: runsJson([]) }, [`commits/${SHA}/status`]: { stdout: statusJson('pending') } });
+    const result = await ask({ reason: 'the build', checks: SHA });
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toMatch(/No checks have started on/);
+    expect(result.content).toMatch(/15 minutes/);
+    expect(await listWakes()).toHaveLength(1);
   });
 
   it('refuses an address that nothing in the project or the person names', async () => {
@@ -240,6 +256,18 @@ describe('waking on checks and addresses', () => {
     expect(woken[0]).toMatch(/No checks have started/);
     await advance(60 * 60_000);
     expect(woken).toHaveLength(1);
+    vi.useRealTimers();
+  });
+
+  it('a Mac that slept past the fifteen minutes says so within about 30 seconds of waking', async () => {
+    const start = Date.now();
+    const { value, woken } = deps([{ outcome: 'no_checks', facts: '' }]);
+    await arm(wakeOf({ ci: { ref: SHA }, armedAt: start }), value);
+    // The clock jumps while the timers are asleep, as it does when the lid is closed for an hour.
+    vi.setSystemTime(start + 60 * 60_000);
+    await advance(30_000);
+    await settle(() => expect(woken).toHaveLength(1));
+    expect(woken[0]).toMatch(/No checks have started/);
     vi.useRealTimers();
   });
 
