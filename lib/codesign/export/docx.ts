@@ -622,8 +622,9 @@ function allPlaced(el: DesignElement): boolean {
 
 /** A box placed by hand: its left, top and height in CSS pixels (a height of 24 when it sets none). */
 function placedAt(e: DesignElement): { l: number; t: number; h: number } | undefined {
+  // A position of zero may be written without its unit (left: 0).
   const px = (key: 'left' | 'top' | 'height') => {
-    const m = /^(-?\d+(?:\.\d+)?)px$/.exec(e.style[key] ?? '');
+    const m = /^(-?\d+(?:\.\d+)?)(?:px)?$/.exec((e.style[key] ?? '').trim());
     return m ? Number(m[1]) : undefined;
   };
   const l = px('left');
@@ -1072,7 +1073,7 @@ export function inlineText(el: DesignElement): { text: string; runs?: Run[] } {
 function inPlaceOrder(children: DesignNode[]): DesignNode[] {
   const els = children.filter(isElement);
   const px = (e: DesignElement, key: 'left' | 'top' | 'height') => {
-    const m = /^(-?\d+(?:\.\d+)?)px$/.exec(e.style[key] ?? '');
+    const m = /^(-?\d+(?:\.\d+)?)(?:px)?$/.exec((e.style[key] ?? '').trim());
     return m ? Number(m[1]) : undefined;
   };
   const placed = els.filter((e) => px(e, 'left') !== undefined && px(e, 'top') !== undefined);
