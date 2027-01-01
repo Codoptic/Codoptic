@@ -8,7 +8,7 @@ import { followTaskDetail } from '@/lib/code-space/client/followTaskDetail';
 import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import type { TeamCard, TeamCardMember } from '@/lib/code-space/runtime/team/teamCard';
-import { MEMBER_STATE, MEMBER_WORD, memberLine, teamSummary, unreadWord } from '@/components/code-space/teamCardLines';
+import { MEMBER_STATE, MEMBER_WORD, memberLine, memberName, teamSummary, unreadWord } from '@/components/code-space/teamCardLines';
 import { send } from './connection';
 import { ago, useNow, Words } from './parts';
 
@@ -196,7 +196,7 @@ export function TasksSheet({ runId, tasks, finished = [], live, team, onClose, o
           </div>
           <ul className="divide-y divide-ink-700">
             {team.members.map((member) => {
-              const title = [...tasks, ...finished].find((task) => task.id === member.id)?.title ?? member.role;
+              const title = memberName(member, [...tasks, ...finished].find((task) => task.id === member.id)?.title);
               const item = memberItem(member, title);
               const word = MEMBER_WORD[member.state];
               return (

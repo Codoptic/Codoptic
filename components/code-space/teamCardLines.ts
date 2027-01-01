@@ -19,6 +19,11 @@ export function memberLine(member: TeamCardMember): string | undefined {
   return member.outcome === 'Stopped by a restart' ? undefined : member.outcome;
 }
 
+/** A member's name in the card: its one item says what it does, otherwise the task's title, otherwise its role. The Mac and the phone both use this. */
+export function memberName(member: TeamCardMember, taskTitle?: string): string {
+  return member.items.length === 1 ? member.items[0]! : taskTitle ?? member.role;
+}
+
 export const unreadWord = (count: number): string => (count === 1 ? '1 unread message' : `${count} unread messages`);
 
 /** `3 helpers, 2 working`. */

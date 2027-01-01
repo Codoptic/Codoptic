@@ -8,7 +8,7 @@ import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import type { TaskDetail, TaskRow, TaskState } from '@/lib/code-space/runtime/taskBoard';
 import type { TeamCard, TeamCardMember } from '@/lib/code-space/runtime/team/teamCard';
 import { SLOW_REPLY_MS } from './workspace/runStatus';
-import { MEMBER_STATE, memberLine, teamSummary, unreadWord } from './teamCardLines';
+import { MEMBER_STATE, memberLine, memberName, teamSummary, unreadWord } from './teamCardLines';
 import type { Tasks } from './useTasks';
 
 const KIND: Record<TaskRow['kind'], { icon: LucideIcon; word: string }> = {
@@ -171,7 +171,7 @@ function memberRow(member: TeamCardMember, row: TaskRow | undefined, startedAt: 
   return {
     ...(row ?? { id: member.id, kind: 'helper' as const, title: member.role, state: MEMBER_STATE[member.state], startedAt, canStop: false }),
     // One item says what it does in fewer words than the whole instruction, which is in the opened row.
-    ...(member.items.length === 1 ? { title: member.items[0]! } : {}),
+    title: memberName(member, row?.title),
     by: member.role,
     note: line || undefined,
     canStop: member.canStop,
