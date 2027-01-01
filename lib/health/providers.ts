@@ -203,7 +203,12 @@ async function checkOneProvider(id: ProviderId, deps: ProviderDeps): Promise<Hea
  */
 export function providerNotSetUpAnswer(providerId: string, what: string): string {
   const plain = `The "${providerId}" provider is not configured (no API key found), so ${what}. Add a provider key and retry.`;
-  const others = configuredProviderIds().filter((id) => id !== providerId);
+  let others: ProviderId[] = [];
+  try {
+    others = configuredProviderIds().filter((id) => id !== providerId);
+  } catch {
+    // The list is a help. Without it the run must still end with its refusal.
+  }
   if (others.length === 0) return plain;
   const names = others.map((id) => `${PROVIDER_LABEL[id]} (${id})`).join(', ');
   return `${plain} Set up here: ${names}. Choose one in the model picker, or run with --provider ${others[0]}.`;
