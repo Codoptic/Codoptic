@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { toolWords } from '@/components/tic/labels';
 import { listReviews, type CodeReview } from '@/lib/code-space/runtime/codeReview';
 import { listGoals } from '@/lib/code-space/runtime/goalStore';
-import { getParkedToolCall, listParkedToolCalls, type ParkedToolCall } from '@/lib/code-space/runtime/pendingToolApproval';
+import { getParkedToolCall, listAllParkedToolCalls, listParkedToolCalls, type ParkedToolCall } from '@/lib/code-space/runtime/pendingToolApproval';
 import { folderQuestion } from '@/lib/code-space/approvalKinds';
 import { reduceToolApprovals } from '@/lib/code-space/toolApprovals';
 import { allRunRecords, hasEnded, listRunRecords } from '@/lib/code-space/runtime/runIndex';
@@ -103,10 +103,11 @@ export async function needsYou({ phone = false, now = Date.now() }: { phone?: bo
  * What changed in the Code runs since the last look: each run's state and times, the approvals parked for an answer, and which
  * runs are live. Reading these is cheap; the home view that follows is not.
  */
-async function codeFingerprint(): Promise<string> {
+export async function codeFingerprint(): Promise<string> {
   const records = await allRunRecords();
   const runs = records.map((run) => `${run.runId}:${run.state}:${run.updatedAt}:${run.endedAt ?? ''}:${run.needsLook ? 1 : 0}:${isLive(run.runId) ? 1 : 0}`).join('|');
-  const parked = listParkedToolCalls('').map((call) => call.toolCallId).join(',');
+  // Every parked call, the runs' own as well as the folder questions: a run's record is written to disk only now and then.
+  const parked = listAllParkedToolCalls().map((call) => `${call.runId}/${call.toolCallId}`).sort().join(',');
   return createHash('sha1').update(`${runs}#${parked}`).digest('hex');
 }
 

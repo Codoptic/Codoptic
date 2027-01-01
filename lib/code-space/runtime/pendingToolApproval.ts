@@ -183,6 +183,11 @@ export function listParkedToolCalls(runId: string): ParkedToolCall[] {
   return [...parked.values()].filter((call) => call.runId === runId);
 }
 
+/** Every parked call: each run's, and the folder questions that belong to no run. */
+export function listAllParkedToolCalls(): ParkedToolCall[] {
+  return [...parked.values()];
+}
+
 /** JSON with object keys sorted at every level, so equal inputs always serialise to the same text. */
 export function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(',')}]`;
