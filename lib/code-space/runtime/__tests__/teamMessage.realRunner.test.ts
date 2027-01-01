@@ -79,9 +79,9 @@ const whoIs = (args: unknown[]): 'A' | 'B' | '?' => {
   return '?';
 };
 /** Every prompt text a helper was sent, in order. */
-const promptsOf = (who: 'A' | 'B') => mockedTurn.mock.calls.filter((call) => whoIs(call as unknown[]) === who).map((call) => JSON.stringify(call[1]));
+const promptsOf = (who: 'A' | 'B' | '?') => mockedTurn.mock.calls.filter((call) => whoIs(call as unknown[]) === who).map((call) => JSON.stringify(call[1]));
 /** The last prompt sent to a helper: the tool results it was given are in it. */
-const lastPromptOf = (who: 'A' | 'B'): string => promptsOf(who).at(-1) ?? '';
+const lastPromptOf = (who: 'A' | 'B' | '?'): string => promptsOf(who).at(-1) ?? '';
 
 function startPair(): { ctx: CodeAgentContext; spawn: (task: string) => Promise<unknown> } {
   const ctx = makeParent();
