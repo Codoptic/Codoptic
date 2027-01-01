@@ -109,7 +109,7 @@ export function blockParagraphs(block: Block, theme: Theme, pictures: Map<string
           numbering: { reference: block.native!.orderedItems[i] ? ORDERED_LIST : BULLET_LIST, level: Math.min(8, Math.max(0, block.levels?.[i] ?? 0)), instance: block.native!.instance },
           ...(i < block.items.length - 1 ? { keepNext: true } : {}),
           spacing: { before: i === 0 ? 60 : 0, after: 80 },
-          children: [new TextRun({ text: t, font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) })],
+          children: [new TextRun({ text: t, font: theme.fonts.body, size: theme.scale.body * 2, color: hex(block.color ?? theme.colors.ink) })],
         }));
       }
       // Numbered and nested lists are written with their numbers and indents; a plain list is unchanged.
@@ -121,12 +121,12 @@ export function blockParagraphs(block: Block, theme: Theme, pictures: Map<string
             ...(i < block.items.length - 1 ? { keepNext: true } : {}),
             indent: { left: 360 + level * 360, hanging: 360 },
             spacing: { before: i === 0 ? 60 : 0, after: 80 },
-            children: [new TextRun({ text: `${number}${t}`, font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) })],
+            children: [new TextRun({ text: `${number}${t}`, font: theme.fonts.body, size: theme.scale.body * 2, color: hex(block.color ?? theme.colors.ink) })],
           });
         });
       }
       // Items stay together, and the list keeps with what follows; the last item closes the run.
-      return block.items.map((t, i) => new Paragraph({ bullet: { level: 0 }, ...(i < block.items.length - 1 ? { keepNext: true } : {}), spacing: { before: i === 0 ? 60 : 0, after: 80 }, children: [new TextRun({ text: t, font: theme.fonts.body, size: theme.scale.body * 2 })] }));
+      return block.items.map((t, i) => new Paragraph({ bullet: { level: 0 }, ...(i < block.items.length - 1 ? { keepNext: true } : {}), spacing: { before: i === 0 ? 60 : 0, after: 80 }, children: [new TextRun({ text: t, font: theme.fonts.body, size: theme.scale.body * 2, ...(block.color ? { color: hex(block.color) } : {}) })] }));
     case 'stat':
       return [
         new Paragraph({ spacing: { after: 40 }, children: [new TextRun({ text: block.value, bold: true, font: theme.fonts.heading, size: theme.scale.heading * 2, color: hex(theme.colors.accent) })] }),

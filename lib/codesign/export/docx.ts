@@ -195,6 +195,16 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
   });
   const theme = baseTheme;
   const look = designWordLook(design, boards, theme);
+  // Word has one page colour for the file. A board whose background differs from it is a shaded block across the width, with
+  // its own words' colours (V10 point 5), so the words stay readable on the colour the design gave them.
+  const filePage = normalise(look?.theme.colors.page ?? themeFor(theme).colors.page);
+  boards.forEach((board, index) => {
+    const fill = resolveColour(board.root.style['background-color'] ?? board.root.style.background, design.tokens);
+    const page = pages[index];
+    if (!page || !fill || normalise(fill) === filePage) return;
+    const ink = resolveColour(board.root.style.color, design.tokens);
+    page.blocks = [{ type: 'columns', cells: [inkFor(page.blocks, normalise(fill), ink)], fill: normalise(fill) }];
+  });
   const titleLine = ownHeading[0] !== true;
   const doc: DocumentModel = { kind: 'report', title: design.title || 'Codesign', theme, pages, titleLine, pageHeader: false, ...(look ? { customTheme: look.theme } : {}), ...(footer ? { footer } : {}) };
   const headingSizes = styleSizes(pages);
@@ -206,7 +216,8 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
 /** A heading's colour and alignment as the design sets them. */
 function headingLook(ctx: WalkContext): { color?: string; align?: Align } {
   const { inherited } = ctx;
-  return { ...(colourOf(inherited, ctx) ? { color: colourOf(inherited, ctx) } : {}), ...(inherited.align && inherited.align !== 'left' ? { align: inherited.align } : {}) };
+  // A heading takes the design's colour whenever it has one, even the board's own text colour: Word's heading styles have colours of their own.
+  return { ...(inherited.color ? { color: inherited.color } : {}), ...(inherited.align && inherited.align !== 'left' ? { align: inherited.align } : {}) };
 }
 
 /** The colour a block is written in, when the design sets one that differs from the board's own text colour. */
@@ -231,6 +242,25 @@ function readableOnPage(doc: DocumentModel): void {
       const own = b.type === 'text' ? (b.fill ?? b.runs?.find((r) => r.fill)?.fill) : undefined;
       b.color = fix(b.color, own ? normalise(own) : page);
     }
+}
+
+/**
+ * The blocks of a board shaded in its own colour: a text or heading with no colour of its own takes the board's ink, and any colour
+ * that does not read on the shading is replaced by the plainer of black and white that does (V10 point 5).
+ */
+function inkFor(blocks: Block[], fill: string, ink: string | undefined): Block[] {
+  const fallback = contrastOf('#FFFFFF', fill) >= contrastOf('#000000', fill) ? '#FFFFFF' : '#000000';
+  const readable = (c: string | undefined): string | undefined => (!c ? undefined : contrastOf(normalise(c), fill) >= 4.5 ? normalise(c) : fallback);
+  const inkOf = ink ? readable(ink) : undefined;
+  return blocks.map((b): Block => {
+    if (b.type === 'text' || b.type === 'heading') {
+      const color = readable(b.color) ?? inkOf ?? fallback;
+      return { ...b, color };
+    }
+    if (b.type === 'bullets') return { ...b, color: inkOf ?? fallback };
+    if (b.type === 'columns') return { ...b, cells: b.cells.map((cell) => inkFor(cell, fill, ink)), ...(b.rows ? { rows: b.rows.map((r) => r.map((cell) => inkFor(cell, fill, ink))) } : {}) };
+    return b;
+  });
 }
 
 /** A #RRGGBB value from the writer's own colour, with the short form expanded. */
