@@ -95,3 +95,17 @@ it('starts a blank phone-sized design and opens it', async () => {
   expect(nav.push).toHaveBeenCalledWith('/codesign/blank9');
   await act(async () => root.unmount());
 });
+
+it('shows the blank start near the top, above the examples, and says no model is needed', async () => {
+  stubList([]);
+  const root = createRoot(box);
+  await act(async () => root.render(<CodesignHome />));
+  await flush();
+  const blank = [...box.querySelectorAll('button')].find((b) => b.textContent === 'Blank') as HTMLButtonElement;
+  const examples = [...box.querySelectorAll('h2')].find((h) => h.textContent?.includes('start from an example'));
+  expect(examples).toBeDefined();
+  // DOCUMENT_POSITION_FOLLOWING (4): the examples heading comes after the blank button.
+  expect(blank.compareDocumentPosition(examples!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(box.textContent).toContain('Nothing is sent to a model');
+  await act(async () => root.unmount());
+});
