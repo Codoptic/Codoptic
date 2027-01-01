@@ -104,6 +104,7 @@ import { declareWork, markRequirement } from './tools/workTools';
 import { checkLogs, createPullRequest, gitCommit, mergeBranchTool, mergeStateTool, pullRequestStatus, replyToReview, sessionMove, sessionRename, worktreeCreate, worktreeEnter, worktreeLeave, worktreeRemove } from './tools/vcsTools';
 import { invokeMcp, toolSearch } from './tools/integrationTools';
 import { signInAfterCall } from './mcp/appNotices';
+import { heldByComparison } from './evalHold';
 import { suggestApp } from './mcp/suggestApp';
 import type { ToolHost } from './tools/host';
 import { invalidateRepositoryFileCache } from './repoMap';
@@ -304,6 +305,9 @@ export class ToolExecutor implements ToolHost {
       if (saved.length) ctx.extraDirs = mergeExtraDirs(ctx.extraDirs, saved);
     }
     const call = this.repairToolName(rawCall);
+    // B9: a comparison run holds every write here, before any other check (see evalHold.ts).
+    const held = heldByComparison(call.name, (name) => ctx.mcp?.readsOnly(name) ?? false);
+    if (held) return held;
     const several = call.name === 'read_file' && Array.isArray(call.input?.paths) ? [...new Set(call.input.paths.filter((path): path is string => typeof path === 'string' && Boolean(path)))] : [];
     if (several.length) return this.readSeveral(call, several, ctx);
     try {

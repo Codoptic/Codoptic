@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { AgentRuntime } from '../runtime/agentRuntime';
 import { clampAutonomy } from '../runtime/autonomyCeiling';
+import { withWritesHeld } from '../runtime/evalHold';
 import { AgentRuntimeRequestSchema, type AgentRuntimeRequest } from '../runtime/run/schemas';
 import type { Attempt } from './compareItem';
 
@@ -57,7 +58,8 @@ export function runtimeAttempt(model: EvalModel, target: EvalTarget): Attempt {
     const answers: string[] = [];
     const toolsUsed = new Set<string>();
     let failure = undefined as Error | undefined;
-    await new AgentRuntime().run(
+    // B9: the whole run, its helpers and its scripts are held: nothing it does may leave the throwaway copy.
+    await withWritesHeld(() => new AgentRuntime().run(
       request,
       (event) => {
         if (event.type === 'agent_error') failure = new Error(String(event.message ?? 'The run failed.'));
@@ -72,7 +74,7 @@ export function runtimeAttempt(model: EvalModel, target: EvalTarget): Attempt {
         }
       },
       signal,
-    );
+    ));
     if (failure) throw failure;
     return { answer: answers.at(-1) ?? '', toolsUsed: [...toolsUsed] };
   };
