@@ -40,8 +40,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ session
   const parsed = StartBody.safeParse(raw);
   if (!parsed.success) return Response.json({ error: 'The measure is not complete: check the command, the number rule and the direction.' }, { status: 400 });
   const body = parsed.data;
+  // A goal that is still running, waiting or asleep is not replaced: the person stops it first. An ended one is replaced.
   const existing = await loadGoal(sessionId);
-  if (existing?.goalKind === 'improve' && existing.status === 'active') return Response.json({ error: 'This improve goal is already running.' }, { status: 409 });
+  if (existing && ['active', 'waiting', 'asleep'].includes(existing.status)) {
+    const what = existing.goalKind === 'improve' ? 'An improve-by-number goal' : `The goal "${existing.condition.slice(0, 120)}"`;
+    const state = existing.status === 'waiting' ? 'is waiting to go on' : existing.status === 'asleep' ? 'is asleep' : 'is still running';
+    return Response.json({ error: `${what} ${state} in this chat. Stop it before you start another.` }, { status: 409 });
+  }
 
   const providerId = body.providerId as ProviderId;
   const request = {

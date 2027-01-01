@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadState, saveState, type LoopState } from '@/lib/improve/state';
+import { POST } from '@/app/api/code-space/goals/[sessionId]/route';
 import { resumeGoals } from '../goalResume';
 import { createGoal, createImproveGoal, loadGoal, updateGoal, type GoalRecord, type ImproveSettings } from '../goalStore';
 import { improveId } from '../run/improveDriver';
@@ -218,4 +219,35 @@ describe('point 3: one loop per improve goal, not per session', () => {
     expect(secondState.rounds.find((round) => round.status === 'kept')?.branch).not.toBe(firstState.rounds.find((round) => round.status === 'kept')?.branch);
     expect(git(project, ['branch', '--list', 'improve/*']).split('\n').filter(Boolean)).toHaveLength(2);
   }, 120_000);
+});
+
+describe('point 4: starting over something that runs', () => {
+  const startBody = () => JSON.stringify({ projectRoot: project, projectName: 'demo', improve: SETTINGS, model: 'test', providerId: 'local', apiKey: '' });
+  const start = (sessionId: string) => POST(new Request('http://x', { method: 'POST', body: startBody() }), { params: Promise.resolve({ sessionId }) });
+
+  it('an ordinary goal still running in the chat is not overwritten: 409 with words', async () => {
+    await createGoal({ condition: 'the tests pass', maxMs: 3_600_000, root: project, request: { sessionId: 'p4-goal', projectRoot: project, projectName: 'demo', messages: [{ role: 'user', content: 'the tests pass' }], mode: 'code', providerId: 'local', model: 'm' } as never });
+    const response = await start('p4-goal');
+    expect(response.status).toBe(409);
+    expect(((await response.json()) as { error: string }).error).toMatch(/goal/i);
+    expect((await loadGoal('p4-goal'))?.goalKind).toBeUndefined();
+  });
+
+  it('an improve goal that is waiting after an outage is not overwritten', async () => {
+    const goal = await improveGoal('p4-waiting');
+    await updateGoal('p4-waiting', (record) => { record.status = 'waiting'; });
+    const response = await start('p4-waiting');
+    expect(response.status).toBe(409);
+    expect((await loadGoal('p4-waiting'))?.createdAt).toBe(goal.createdAt);
+  });
+
+  it('an improve goal that has ended can be replaced', async () => {
+    const goal = await improveGoal('p4-ended');
+    await updateGoal('p4-ended', (record) => { record.status = 'stopped'; });
+    const response = await start('p4-ended');
+    expect(response.status).toBe(202);
+    expect((await loadGoal('p4-ended'))?.createdAt).not.toBe(goal.createdAt);
+    const { stopImprove } = await import('../run/improveDriver');
+    stopImprove('p4-ended');
+  });
 });
