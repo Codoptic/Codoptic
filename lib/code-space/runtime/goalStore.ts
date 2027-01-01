@@ -55,6 +55,10 @@ export interface GoalRecord {
   runStartedAt?: number;
   /** The rest or outage wait the run is in, from when it began to when it ends. Kept so a restart finishes the rest it interrupted. */
   wait?: { from: number; until: number };
+  /** A provider outage wait in progress: its clock is stopped, and the time is not working time (W1). */
+  outage?: { from: number };
+  /** Outage waiting so far, kept out of the working time up to a cap (OUTAGE_NOT_COUNTED_MAX_MS in goalDriver.ts). */
+  outageMs?: number;
   runId?: string;
   checks: GoalCheck[];
   checkCount: number;
@@ -102,6 +106,8 @@ const RecordSchema = z.object({
   usedMs: z.number(),
   runStartedAt: z.number().optional(),
   wait: z.object({ from: z.number(), until: z.number() }).optional(),
+  outage: z.object({ from: z.number() }).optional(),
+  outageMs: z.number().optional(),
   runId: z.string().optional(),
   checks: z.array(z.object({ at: z.number(), met: z.boolean(), reason: z.string() })),
   checkCount: z.number(),
@@ -215,13 +221,21 @@ async function write(goal: GoalRecord): Promise<GoalRecord> {
   return next;
 }
 
+/**
+ * Sets a goal. The same condition again, for a goal not yet met, keeps what was done: its time, its checks, its checklist and its
+ * mission document (W1). A different condition starts fresh, with no time and no history.
+ */
 export async function createGoal(input: { condition: string; maxMs: number; root: string; request: AgentRuntimeRequest }): Promise<GoalRecord> {
   // As for runs: the key and the pictures are not kept on disk; a resumed goal reads its text.
   const { apiKey: _key, images: _images, ...request } = input.request;
   const now = Date.now();
+  const before = await loadGoal(request.sessionId).catch(() => null);
+  const kept = before && before.kind === 'goal' && before.condition === input.condition && before.projectRoot === input.root && before.status !== 'met' ? before : null;
   return write({
-    version: 1, kind: 'goal', sessionId: request.sessionId, projectRoot: input.root, condition: input.condition, status: 'active', createdAt: now, updatedAt: now,
-    maxMs: input.maxMs, usedMs: 0, checks: [], checkCount: 0, restartsWithoutProgress: 0, request, keyTyped: Boolean(input.request.apiKey),
+    version: 1, kind: 'goal', sessionId: request.sessionId, projectRoot: input.root, condition: input.condition, status: 'active', createdAt: kept?.createdAt ?? now, updatedAt: now,
+    maxMs: input.maxMs, usedMs: kept?.usedMs ?? 0, checks: kept?.checks ?? [], checkCount: kept?.checkCount ?? 0,
+    ...(kept ? { checklist: kept.checklist, points: kept.points, mission: kept.mission, outageMs: kept.outageMs } : {}),
+    restartsWithoutProgress: 0, request, keyTyped: Boolean(input.request.apiKey),
   });
 }
 
@@ -296,9 +310,16 @@ export function checkpointRunTime(goal: GoalRecord, now = Date.now()): void {
 export function goalView(goal: GoalRecord) {
   return {
     condition: goal.condition, status: goal.status, note: goal.note, maxMs: goal.maxMs, usedMs: Math.min(goal.maxMs, goal.maxMs - goalTimeLeft(goal)),
-    checkCount: goal.checkCount, lastCheck: goal.checks.at(-1), runId: goal.runId, updatedAt: goal.updatedAt,
+    /** Outage waiting, shown apart from the working time (it is not counted in usedMs). */
+    outageMs: goal.outageMs ?? 0,
+    checkCount: goal.checkCount, lastCheck: goal.checks.at(-1), neverChecked: neverChecked(goal), runId: goal.runId, updatedAt: goal.updatedAt,
     ...(goal.mission ? { mission: missionView(goal.checklist ?? [], goal.mission) } : {}),
   };
+}
+
+/** True when no check of the goal has run: neither a judged check nor one of the mission's checks beside the work (W1, "never checked"). */
+export function neverChecked(goal: GoalRecord): boolean {
+  return goal.checkCount === 0 && !goal.mission?.checks.some((check) => check.last !== undefined);
 }
 
 const ROUNDS_VIEWED = 12;

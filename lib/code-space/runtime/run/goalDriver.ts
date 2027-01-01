@@ -4,7 +4,9 @@ import type { AgentEventType } from '../events';
 import { askedPoints, goalChecklist, isOutage, isPermanentQuota, judgeGoal, reasonSaysStillFails, type GoalVerdict } from '../goalJudge';
 import { providerFailureKind } from '@/lib/agent/providers/retry';
 import { listRepositoryFiles } from '../repoMap';
-import { closeRunTime, goalView, loadGoal, updateGoal, updateRun, type GoalRecord, type GoalStatus } from '../goalStore';
+import { closeRunTime, goalTimeLeft, goalView, loadGoal, neverChecked, startRunClock, updateGoal, updateRun, type GoalRecord, type GoalStatus } from '../goalStore';
+import type { GoalBlockFacts } from '../missionStore';
+import { MID_CHECK_EVERY_MIN, startMidRunWatch, type LookAtRun, type MidRunWatch } from './midRunWatch';
 import { checkVerdict, faultsForAgent, GOAL_ROUNDS, independentRound, independentSummary } from '../independentTests/round';
 import { doubtfulFinish, failureSignature } from '../goalFinish';
 import { noChecksAsked } from '../independentTests/skipRule';
@@ -111,6 +113,8 @@ export interface OutagePolicy {
   /** A failure that waiting cannot clear for this caller: it ends the work at once. */
   givesUp?: (error: unknown) => boolean;
   refused?: () => void;
+  /** Stops the goal's clock for an outage wait, and starts it again after (W1: outage waiting is not working time). */
+  outage?: { begin(): Promise<void>; end(): Promise<void> };
 }
 
 /**
@@ -119,7 +123,7 @@ export interface OutagePolicy {
  * runs with nobody watching; `refused` is called first when the provider would not take the request as it is.
  */
 export async function throughOutages<T>(work: () => Promise<T>, again: () => Promise<T>, stopped: () => T, ctx: CodeAgentContext, policy: OutagePolicy = {}): Promise<T> {
-  const { signal, waitUnitMs = 60_000, tellLong, tellAfterMin = LONG_OUTAGE_MIN, longAfterMin = LONG_OUTAGE_MIN, onlyOutages = false, givesUp, refused, lastReplyAt } = policy;
+  const { signal, waitUnitMs = 60_000, tellLong, tellAfterMin = LONG_OUTAGE_MIN, longAfterMin = LONG_OUTAGE_MIN, onlyOutages = false, givesUp, refused, lastReplyAt, outage } = policy;
   let failures = 0;
   let others = 0;
   let alike = 0;
@@ -175,7 +179,9 @@ export async function throughOutages<T>(work: () => Promise<T>, again: () => Pro
       const title = `The model provider cannot answer (${shortFailure(error)}). Trying again in ${minutes < 1 ? `${Math.round(minutes * 60)} s` : `${minutes} min`}.`;
       await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:outage`, title, phase: 'model_turn', status: 'warning', createdAt: Date.now() } });
       await ctx.emitRuntime('turn.retried', { attempt: failures, waitMs: minutes * waitUnitMs, reason: title });
+      await outage?.begin();
       await abortableSleep(minutes * waitUnitMs, signal ?? new AbortController().signal).catch(() => undefined);
+      await outage?.end();
       if (signal?.aborted) return stopped();
       next = again;
     }
@@ -241,6 +247,23 @@ export async function waitForRunningWork(ctx: CodeAgentContext, options: { signa
   }
 }
 
+/** Outage waiting left out of the goal's time, up to this much in all: an endless outage must not end a goal without any work (W1). */
+export const OUTAGE_NOT_COUNTED_MAX_MS = 6 * 60 * 60_000;
+
+/** The goal's facts for the mission block, read from the clock as it is now. */
+export function goalBlockFacts(record: GoalRecord, now = Date.now()): GoalBlockFacts {
+  const leftMs = Math.max(0, goalTimeLeft(record, now));
+  const unmet = record.mission?.unmet;
+  return {
+    maxMs: record.maxMs,
+    usedMs: Math.max(0, record.maxMs - leftMs),
+    leftMs,
+    outageMs: record.outageMs ?? 0,
+    doneWhen: (record.checklist ?? []).map((text, index) => ({ text, state: unmet === undefined ? 'waiting' : unmet.includes(index + 1) ? 'open' : 'shown' })),
+    checks: (record.mission?.checks ?? []).map((check) => ({ command: check.command, result: check.last?.result })),
+  };
+}
+
 /** What an agent that stopped short is told: the tests that fail, when a run of them says so. Its own words back to it moved nothing (mission 5). */
 function unfinished(loop: CodeAgentLoop, summary: string): string {
   const failing = loop.failingTests();
@@ -286,8 +309,99 @@ export async function driveToGoal(input: {
   const { goal, loop, ctx, options, signal } = input;
   const judge = input.judge ?? judgeGoal;
   const tellLong = input.tellStuck && ((note: string) => input.tellStuck!(ctx.runId, note));
-  const work = (start: () => Promise<CodeAgentLoopResult>) =>
-    throughOutages(start, () => loop.run(ctx, options), (): CodeAgentLoopResult => ({ completed: false, success: false, summary: 'Run stopped.', stopReason: 'aborted' }), ctx, { signal, waitUnitMs: input.waitUnitMs, tellLong, refused: () => loop.startAfresh(), lastReplyAt: () => loop.lastReplyAt });
+  const unit = input.waitUnitMs ?? 60_000;
+  // The goal as the mission block reads it. Refreshed at each change of its clock, checks and list, so the block is current when written.
+  let live: GoalRecord = goal;
+  const refreshLive = async () => {
+    const fresh = await loadGoal(goal.sessionId).catch(() => null);
+    if (fresh && fresh.runId === ctx.runId) live = fresh;
+  };
+  // An outage clock a run left open when it was cut off: its time is unknown, so it is not counted, and the run starts its clock afresh.
+  await updateGoal(goal.sessionId, (record) => { if (record.runId === ctx.runId) record.outage = undefined; }).catch(() => undefined);
+  await refreshLive();
+  if (options.mission) options.mission = { ...options.mission, limits: { ...options.mission.limits, goal: () => goalBlockFacts(live) } };
+  // Outage waiting stops the goal's clock, so the person's hours are spent on work (W1). Capped, so a provider that never answers ends the goal.
+  const outageClock = {
+    begin: async () => {
+      const saved = await updateGoal(goal.sessionId, (record) => {
+        if (record.runId !== ctx.runId || record.status !== 'active' || record.outage || (record.outageMs ?? 0) >= OUTAGE_NOT_COUNTED_MAX_MS) return;
+        closeRunTime(record);
+        record.outage = { from: Date.now() };
+      }).catch(() => null);
+      if (saved?.runId === ctx.runId) live = saved;
+    },
+    end: async () => {
+      const saved = await updateGoal(goal.sessionId, (record) => {
+        if (record.runId !== ctx.runId || !record.outage) return;
+        record.outageMs = (record.outageMs ?? 0) + Math.max(0, Date.now() - record.outage.from);
+        record.outage = undefined;
+        if (record.status === 'active') startRunClock(record);
+      }).catch(() => null);
+      if (saved?.runId === ctx.runId) live = saved;
+    },
+  };
+  // While the agent works, the goal is looked at beside it (W1 point 1): a check about every 30 minutes when something changed, and
+  // sooner when requirements moved. Quiet notes only: the agent is never stopped, and the judge still runs when it stops.
+  const watchedAt = Date.now();
+  let lastMark = '';
+  let movedAt = Date.now();
+  let stuckNoted = false;
+  let timeNoted = 0;
+  let timeNote: string | undefined;
+  const lookAtRun = async (): Promise<LookAtRun> => {
+    const record = await loadGoal(goal.sessionId).catch(() => null);
+    const items = record?.mission?.items ?? [];
+    const shown = record?.mission?.unmet && record.checklist ? record.checklist.length - record.mission.unmet.length : 0;
+    return { mark: progressMark(ctx, loop), shape: items.filter((item) => item.state !== 'open').length + shown };
+  };
+  const tick = async (look: LookAtRun) => {
+    await refreshLive();
+    const now = Date.now();
+    if (look.mark !== lastMark) {
+      lastMark = look.mark;
+      movedAt = now;
+      stuckNoted = false;
+    } else if (!stuckNoted && (now - movedAt) / unit >= MID_CHECK_EVERY_MIN) {
+      stuckNoted = true;
+      await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:watch`, title: `Nothing has changed for ${MID_CHECK_EVERY_MIN} min. The agent keeps going; the goal is judged when it stops.`, phase: 'goal_check', status: 'warning', createdAt: now } });
+    }
+    if (live.maxMs > 0) {
+      const facts = goalBlockFacts(live, now);
+      const share = facts.leftMs / live.maxMs;
+      const level = share <= 0.1 ? 2 : share <= 0.25 ? 1 : 0;
+      if (level > timeNoted) {
+        timeNoted = level;
+        const title = `${level === 2 ? 'A tenth' : 'A quarter'} of the goal's time is left (${Math.round(facts.leftMs / unit)} min). No new long work is to be started.`;
+        timeNote = title;
+        await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:time`, title, phase: 'goal_check', status: 'warning', createdAt: now } });
+      }
+    }
+  };
+  const watchWhileWorking = async (): Promise<MidRunWatch> => startMidRunWatch({
+    unit,
+    start: await lookAtRun(),
+    look: lookAtRun,
+    tick,
+    check: async (checkSignal) => {
+      const found = await ctx.mission?.watchCheck(checkSignal);
+      if (!found?.ran) return;
+      const minutesNow = Math.round((Date.now() - watchedAt) / unit);
+      const title = found.failed.length
+        ? `At ${minutesNow} min, ${found.failed.join(', ')} ${found.failed.length === 1 ? 'fails' : 'fail'}. The agent keeps working; the goal is judged when it stops.`
+        : found.passed.length
+          ? `At ${minutesNow} min, ${found.passed.join(', ')} ${found.passed.length === 1 ? 'passes' : 'pass'} so far. The agent keeps working.`
+          : `At ${minutesNow} min, nothing could be run yet to check the goal. The agent keeps working.`;
+      await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:watch`, title, phase: 'goal_check', status: found.failed.length ? 'warning' : 'running', createdAt: Date.now() } });
+    },
+  });
+  const work = async (start: () => Promise<CodeAgentLoopResult>): Promise<CodeAgentLoopResult> => {
+    const watch = await watchWhileWorking();
+    try {
+      return await throughOutages(start, () => loop.run(ctx, options), (): CodeAgentLoopResult => ({ completed: false, success: false, summary: 'Run stopped.', stopReason: 'aborted' }), ctx, { signal, waitUnitMs: input.waitUnitMs, tellLong, refused: () => loop.startAfresh(), lastReplyAt: () => loop.lastReplyAt, outage: outageClock });
+    } finally {
+      await watch.stop();
+    }
+  };
   let result = input.first ?? (await work(() => loop.run(ctx, options)));
   // Carried over from the run before: a goal that slept and woke, or was restarted, is as stuck as it was.
   let { idle, rests, mark, giveUps } = goal.stall ?? { idle: 0, rests: 0, mark: '', giveUps: 0 };
@@ -342,13 +456,13 @@ export async function driveToGoal(input: {
         ? { met: false, reason: `Codoptic ran the mission's checks, and not all of them pass.\n${checks.problem}` }
         : result.stopReason === 'completed' && !result.success && result.summary.trim() && checklist
         ? { met: false, reason: unfinished(loop, result.summary) }
-        : await throughOutages(check, check, () => null, ctx, { signal, waitUnitMs: input.waitUnitMs, tellLong });
+        : await throughOutages(check, check, () => null, ctx, { signal, waitUnitMs: input.waitUnitMs, tellLong, outage: outageClock });
       for (const minutes of UNUSABLE_WAITS_MIN) {
         if (verdict || signal?.aborted) break;
         const waitMs = minutes * (input.waitUnitMs ?? 60_000);
         await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:goal`, title: `The goal could not be checked yet. Trying again in ${minutes} min.`, phase: 'goal_check', status: 'warning', createdAt: Date.now() } });
         await abortableSleep(waitMs, signal ?? new AbortController().signal).catch(() => undefined);
-        if (!signal?.aborted) verdict = await throughOutages(check, check, () => null, ctx, { signal, waitUnitMs: input.waitUnitMs, tellLong });
+        if (!signal?.aborted) verdict = await throughOutages(check, check, () => null, ctx, { signal, waitUnitMs: input.waitUnitMs, tellLong, outage: outageClock });
       }
     } catch (error) {
       if (signal?.aborted) return { ...result, stopReason: 'aborted' };
@@ -548,12 +662,29 @@ export async function driveToGoal(input: {
       loop.startAfresh();
       giveUps = 0;
     }
+    const timeLine = timeNote;
+    timeNote = undefined;
     result = await work(() => loop.continueWith(
-      `${afresh ? AFRESH : ''}${news ? `${news}\n\n` : ''}${sendBack ?? `The goal is not met yet, so the run goes on. The condition: ${goal.condition}\n\nA separate check of what your tools returned found: ${checked.reason}\n\nDo what is missing, run what proves it, then call attempt_completion again. If something only the person can decide or provide is in the way, ask with ask_clarifying_questions.`}`,
+      `${afresh ? AFRESH : ''}${news ? `${news}\n\n` : ''}${timeLine ? `${timeLine}\n\n` : ''}${sendBack ?? `The goal is not met yet, so the run goes on. The condition: ${goal.condition}\n\nA separate check of what your tools returned found: ${checked.reason}\n\nDo what is missing, run what proves it, then call attempt_completion again. If something only the person can decide or provide is in the way, ask with ask_clarifying_questions.`}`,
       ctx,
       options,
     ));
   }
+}
+
+/**
+ * What a goal that ended unmet says about its checks, in words for the person: never checked, or what failed and what the last check
+ * found. Without it a goal that ran no check read the same as one that was checked (W1, "never checked").
+ */
+export function checkWords(goal: GoalRecord): string {
+  if (neverChecked(goal)) return ' Never checked, so nothing is shown to pass.';
+  const failing = (goal.mission?.checks ?? []).filter((check) => check.last?.result === 'failed').map((check) => check.command);
+  const last = goal.checks.at(-1);
+  const parts = [
+    failing.length ? `Failing at the last check: ${failing.join(', ')}.` : '',
+    last && !last.met ? `The last check found: ${last.reason.replace(/\s+/g, ' ').trim().slice(0, 200)}` : '',
+  ].filter(Boolean);
+  return parts.length ? ` ${parts.join(' ')}` : '';
 }
 
 /** The goal's last word when a run ends. One the driver already settled is left alone. */
@@ -564,10 +695,10 @@ export async function closeGoalRun(sessionId: string, runId: string, signal: Abo
     if (record.status !== 'active') return;
     if (signal?.aborted && signal.reason?.name === 'TimeoutError') {
       record.status = 'out_of_time';
-      record.note = 'The time you allowed is used up. What was done is kept; set the goal again to go on.';
+      record.note = `The time you allowed is used up. What was done is kept; set the goal again to go on.${checkWords(record)}`;
     } else if (signal?.aborted) {
       record.status = 'stopped';
-      record.note = 'You stopped the run.';
+      record.note = `You stopped the run.${checkWords(record)}`;
     } else {
       // An error (a model that refused, a lost connection) ends the run, not the goal: as 'failed' it could not be picked up
       // again, and the next message started an ordinary run instead (goal-long2, 26 Dec 2026, 100 minutes in).
