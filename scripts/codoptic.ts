@@ -17,8 +17,17 @@ import { formatSessions, lastRunFor, lastSessionFor, listSessions, rememberSessi
 import { parseRewindArgs, runRewind } from '../lib/code-space/cli/rewind';
 import { TERMINAL_COMMANDS, runTerminalCommand } from '../lib/code-space/cli/runTerminal';
 import { grantWorkspaceTrust } from '../lib/code-space/runtime/workspaceTrust';
+import { loadProjectEnv, runDoctor } from '../lib/health/doctorCli';
+import { redactSecretText } from '../lib/security/secrets';
+import { isLocalServerUrl } from '../lib/code-space/cli/exec';
 import { resolveEvalCreds } from './agent-eval/lib/env';
 import { authHeaders } from './agent-eval/lib/token';
+
+/** The commands this file adds to the list: printed after the exec usage, so `codoptic --help` names them. */
+const EXTRA_HELP = `       codoptic doctor [--json] [--no-models]   Check that Codoptic can run here (sends a request to each provider with a key unless --no-models)
+       codoptic usage [--days N] [--json]       Token use and cost, as the Analytics page shows them
+       codoptic export <session> [file] [--json] Write one session's conversation to a file (no secrets)
+       codoptic acp                             Run Codoptic as the agent inside an editor (Agent Client Protocol; the editor starts it)`;
 
 const REPO_ROOT = path.resolve(fileURLToPath(import.meta.url), '../..');
 
@@ -85,15 +94,64 @@ async function continueConversation(request: { sessionId: string; projectRoot: s
   return code;
 }
 
+/** `codoptic doctor`: the same checks as npm run doctor (lib/health/doctorCli.ts). */
+async function doctorCommand(rest: string[]): Promise<number> {
+  await loadProjectEnv(process.env);
+  return runDoctor(rest, {
+    env: process.env,
+    cwd: process.cwd(),
+    checkoutRoot: REPO_ROOT,
+    fetch,
+    stdout: (text) => void process.stdout.write(text),
+    stderr: (text) => void process.stderr.write(text),
+  });
+}
+
+/**
+ * `codoptic acp`: an editor starts this and talks over standard input and output. Standard output carries only protocol
+ * messages, so nothing is logged to it. The token goes to the server, so the address must be this machine, as elsewhere.
+ */
+async function serveEditor(rest: string[]): Promise<number> {
+  if (rest.includes('-h') || rest.includes('--help')) {
+    console.log('Usage: codoptic acp\n\nRuns Codoptic as an agent for an editor that speaks the Agent Client Protocol (for example Zed).\nThe editor starts this command. It needs the Codoptic server running (npm run dev or npm start).\nThe server address is CODOPTIC_URL, default http://127.0.0.1:3000; it must be this machine.');
+    return EXIT.ok;
+  }
+  if (rest.length) {
+    console.error(`codoptic: acp takes no options. Unknown: ${rest[0]}`);
+    return EXIT.usage;
+  }
+  const baseUrl = (process.env.CODOPTIC_URL?.trim() || 'http://127.0.0.1:3000').replace(/\/+$/, '');
+  if (!isLocalServerUrl(baseUrl)) {
+    console.error(`codoptic acp: ${baseUrl} is not this machine. The API token is sent to the server, so this is refused.`);
+    return EXIT.usage;
+  }
+  pointAtCheckoutToken();
+  const { runAcpServer } = await import('../lib/acp/server/run');
+  return runAcpServer({
+    baseUrl,
+    fetch,
+    headers: () => authHeaders(),
+    creds: async () => {
+      const creds = resolveEvalCreds(REPO_ROOT, process.env.CODOPTIC_PROVIDER ?? 'freerouter');
+      return { model: creds.model, providerId: creds.providerId, apiKey: creds.apiKey, ...(creds.endpoint ? { endpoint: creds.endpoint } : {}) };
+    },
+    redact: (value) => redactSecretText(value, process.env),
+    stdin: process.stdin,
+    stdout: process.stdout,
+  });
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   if (command === 'mcp') return serveDiagrams(rest);
+  if (command === 'doctor') return doctorCommand(rest);
+  if (command === 'acp') return serveEditor(rest);
   if (command && (TERMINAL_COMMANDS as readonly string[]).includes(command)) {
     pointAtCheckoutToken();
     return runTerminalCommand(command, { argv: rest, env: process.env, cwd: process.cwd(), stdin: process.stdin, stdout: process.stdout, stderr: process.stderr, fetch, headers: () => authHeaders(), readStdin, continueConversation });
   }
   if (!command || command === '-h' || command === '--help') {
-    console.log(USAGE);
+    console.log(`${USAGE}\n${EXTRA_HELP}`);
     return command ? EXIT.ok : EXIT.usage;
   }
   if (command === 'sessions') {
@@ -125,7 +183,7 @@ async function main(argv: string[]): Promise<number> {
     return runRewind(rewind, { fetch, headers: () => authHeaders(), stdout: (text) => void process.stdout.write(text), stderr: (text) => void process.stderr.write(text) });
   }
   if (command !== 'exec') {
-    console.error(`codoptic: unknown command "${command}". The available commands are: exec, sessions, rewind, runs, follow, send, answer, stop, approve, decline, completion, mcp.`);
+    console.error(`codoptic: unknown command "${command}". The available commands are: exec, sessions, rewind, runs, follow, send, answer, stop, approve, decline, completion, mcp, doctor, usage, export, acp.`);
     return EXIT.usage;
   }
   const stdin = rest.includes('-') ? await readStdin() : undefined;
