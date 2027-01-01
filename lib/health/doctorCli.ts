@@ -30,6 +30,8 @@ Exit codes: 0 when no check failed (warnings are allowed), 1 when a check failed
 
 const MARK: Record<HealthStatus, string> = { ok: 'ok     ', warning: 'warning', failed: 'FAILED ' };
 const SERVER_WAIT_MS = 5_000;
+// A provider answer can take as long as its own probe (20 seconds each), so the server gets more time for this one request.
+const SERVER_PROVIDERS_WAIT_MS = 90_000;
 
 export type DoctorArgs = { ok: true; json: boolean; models: boolean } | { ok: false; help: true } | { ok: false; error: string };
 
@@ -114,6 +116,29 @@ export async function checkServer(baseUrl: string, token: string, fetcher: typeo
   }
 }
 
+/**
+ * The provider results of the running server (its POST /api/health: one short request to each provider that has a key there).
+ * Null when the server gives no such report, so the check falls back to this shell and says where it looked.
+ */
+export async function askServerForProviders(baseUrl: string, token: string, fetcher: typeof fetch): Promise<HealthResult[] | null> {
+  try {
+    const response = await fetcher(`${baseUrl}/api/health`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(SERVER_PROVIDERS_WAIT_MS),
+    });
+    if (!response.ok) return null;
+    const json = (await response.json().catch(() => null)) as { results?: unknown } | null;
+    if (!json || !Array.isArray(json.results)) return null;
+    const results = json.results.filter((item): item is HealthResult => Boolean(item) && typeof item === 'object' && typeof (item as HealthResult).id === 'string' && (item as HealthResult).id.startsWith('provider'));
+    // The server's "no key" line is its own environment's answer: it is kept as a provider result, named as the server's.
+    const noKey = json.results.filter((item): item is HealthResult => Boolean(item) && typeof item === 'object' && (item as HealthResult).id === 'providers');
+    return [...results, ...noKey];
+  } catch {
+    return null;
+  }
+}
+
 function printText(results: HealthResult[], overall: HealthStatus, write: (text: string) => void): void {
   for (const result of results) {
     write(`[${MARK[result.status]}] ${result.name}\n`);
@@ -147,18 +172,20 @@ export async function runDoctor(argv: string[], deps: DoctorDeps): Promise<numbe
     const found = findApiToken(deps.env, deps.cwd, deps.checkoutRoot);
     const serverBaseUrl = (deps.serverBaseUrl ?? deps.env.CODOPTIC_URL ?? 'http://127.0.0.1:3000').replace(/\/+$/, '');
     const runChecks = deps.runChecks ?? ((models: boolean) => runHealthChecks(deps.env as NodeJS.ProcessEnv, { models }));
-    const [base, token, server] = await Promise.all([
-      runChecks(parsed.models),
-      Promise.resolve(checkApiToken(found)),
-      checkServer(serverBaseUrl, found.token, deps.fetch),
-    ]);
+    const server = await checkServer(serverBaseUrl, found.token, deps.fetch);
+    // The runs use the keys of the running server, not the ones of this shell. So with a server that accepts the token, the
+    // providers are asked there; this shell's environment is only used when no server answers.
+    const serverProviders = parsed.models && server.status === 'ok' && found.token ? await askServerForProviders(serverBaseUrl, found.token, deps.fetch) : null;
+    const base = await runChecks(parsed.models && !serverProviders);
+    const baseResults = serverProviders ? base.results.filter((result) => result.id !== 'providers') : base.results;
+    const token = checkApiToken(found);
     // Every result is scrubbed here, whoever made it: a provider's error text can hold anything, and this is what gets printed.
     const clean = (result: HealthResult): HealthResult => ({
       ...result,
       found: withoutAddresses(redactSecretText(result.found, deps.env as NodeJS.ProcessEnv)),
       fix: result.fix === null ? null : withoutAddresses(redactSecretText(result.fix, deps.env as NodeJS.ProcessEnv)),
     });
-    report = buildReport([...base.results, token, server].map(clean));
+    report = buildReport([...baseResults, ...(serverProviders ?? []), token, server].map(clean));
   } catch (error) {
     deps.stderr(`${error instanceof Error ? error.message : 'The health checks could not run.'}\n`);
     return 1;

@@ -125,8 +125,8 @@ export async function checkProviders(deps: ProviderDeps = defaultProviderDeps())
         id: 'providers',
         name: 'Model providers',
         status: 'warning',
-        found: 'No model provider has a key set, so runs cannot reach a model.',
-        fix: 'Add a key for at least one provider to .env.local, then run the check again.',
+        found: 'No model provider has a key set in the environment that was checked: the running server\'s, or this shell\'s when no server answered.',
+        fix: 'Add a key for at least one provider to the .env.local of the checkout, then run the check again.',
       },
     ];
   }
