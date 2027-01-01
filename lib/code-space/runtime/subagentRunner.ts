@@ -1383,7 +1383,8 @@ export class SubagentRunner implements HelperControls {
         checks.noteCommand(type, payload);
         const act = this.activity.get(helper.id);
         if (act) trackActivity(act, { type, toolCallId: (payload as { toolCallId?: string } | null)?.toolCallId, waitMs: (payload as { waitMs?: number } | null)?.waitMs }, Date.now());
-        return this.parentCtx.emitRuntime(type, payload);
+        // Every tool event names its helper, so a run log with two helpers at once can be read (audit F4).
+        return this.parentCtx.emitRuntime(type, type.startsWith('tool.') ? { ...(payload ?? {}), helperId: helper.id } : payload);
       },
       isSubagent: true,
       get mission() { return parent.mission; },
