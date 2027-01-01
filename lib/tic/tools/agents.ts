@@ -18,15 +18,18 @@ import { GRANTABLE_SEND_TOOLS } from '../agents/sendScope';
 import { loadGrants, newGrant, revokeGrant, saveGrants } from '../agents/grants';
 import { rehearsalCall, rehearse, type Judge, type RehearsalCall, type RehearsalRunner, type RehearsalStep, type RehearsalTool } from '../agents/rehearsal';
 import { keepLastTry } from '../agents/lastTry';
-import { compareAgent, lookRefusal, type CompareOutcome } from '../agents/compareAgent';
-import { startJob } from '../jobs';
+import { caseIdsOf, compareAgent, finishedOf, lookRefusal, nextRunOf, type CompareOutcome, type CompareSide } from '../agents/compareAgent';
+import { fingerprintOf } from '../../evals/fingerprint';
+import { loadStore } from '../../evals/store';
+import { listJobs, markNoticed, startJob, type JobSpec, type Restart } from '../jobs';
+import { sendToChannel } from '../channelReplies';
 import { agentHistory, keepVersion, readVersion } from '../agents/agentStore';
 import { changedFirst, rateLine } from '../../evals/verdict';
 import { rowWord } from '../../evals/rowWords';
 import type { ActionKind } from '../policy';
 import { appendEntry, listTics, newId, saveTic } from '../store';
 import { object, text, type TicTool, type ToolContext, type ToolOutcome } from '../tool';
-import type { TicProfile } from '../types';
+import type { ReplyTo, TicProfile } from '../types';
 
 /**
  * The schedule the person named in their own recent messages, newest first, read in code. A reply such as “yes” to an
@@ -193,6 +196,150 @@ function blindJudge(ask: AgentToolDeps['ask'], isPrivate: boolean): (expected: s
   };
 }
 
+
+/** What a comparison job needs to be run again after a restart: the two versions by fingerprint and the look's numbers. */
+export interface CompareRequest { compare: string; baseline: string; candidate: string; startRun: number; runs: number; more: boolean }
+
+/** The evals item a Tic agent's comparisons are kept under. */
+const compareItemOf = (ticId: string, agentName: string) => `tic:${ticId}:${agentName}`;
+
+export function parseCompareRequest(request: string | undefined): CompareRequest | null {
+  try {
+    const value = JSON.parse(request ?? '') as Partial<CompareRequest>;
+    if (typeof value.compare === 'string' && typeof value.baseline === 'string' && typeof value.candidate === 'string' && Number.isInteger(value.startRun) && Number.isInteger(value.runs) && typeof value.more === 'boolean') {
+      return value as CompareRequest;
+    }
+  } catch { /* not a comparison request */ }
+  return null;
+}
+
+/** A stored version as an agent, for running its examples: the stored definition over the agent's current name and schedule. */
+function versionAsAgent(current: AgentFile, storedText: string): AgentFile {
+  return { ...current, ...(JSON.parse(storedText) as Partial<AgentFile>) };
+}
+
+interface CompareJobParams {
+  ticId: string;
+  itemId: string;
+  agent: AgentFile;
+  baseline: { label: string; version: AgentFile };
+  candidate: { label: string; version: AgentFile };
+  runs: number;
+  more: boolean;
+  startRun: number;
+  resume: boolean;
+  private_: boolean;
+  request: string;
+  channel?: ReplyTo;
+  reuseId?: string;
+}
+
+/**
+ * A comparison as a job in Jobs: its runs are kept as they finish, Stop ends it, and its result is said in the chat (and its
+ * channel) once. A comparison that throws says so in the chat too. A restart runs it again with `resume`, so finished runs stay.
+ */
+function compareJobSpec(deps: AgentToolDeps, params: CompareJobParams): JobSpec {
+  const { agent, itemId } = params;
+  const examples = agent.examples.length;
+  return {
+    name: `Compare ${agent.name}`,
+    kind: 'compare',
+    safe: true,
+    request: params.request,
+    ...(params.private_ ? { local: true } : {}),
+    ...(params.channel ? { channel: params.channel } : {}),
+    ...(params.reuseId ? { reuseId: params.reuseId } : {}),
+    run: async (run) => {
+      const side = (label: string, version: AgentFile): CompareSide => ({
+        label,
+        text: versionText(version),
+        runExample: (exampleInput: string, signal: AbortSignal) => runOneExample(deps, version, version.instructions, exampleInput, undefined, { ticId: params.ticId, via: 'mac', private: params.private_, signal: AbortSignal.any([run.signal, signal]) }),
+      });
+      let outcome: CompareOutcome;
+      try {
+        outcome = await compareAgent({
+          itemId,
+          examples: agent.examples,
+          baseline: side(params.baseline.label, params.baseline.version),
+          candidate: side(params.candidate.label, params.candidate.version),
+          runs: params.runs,
+          more: params.more,
+          startRun: params.startRun,
+          resume: params.resume,
+          signal: run.signal,
+          progress: (done, planned) => { void run.progress(`${done} of ${planned} runs done.`); },
+          judge: (expected, output) => blindJudge(deps.ask, params.private_)(expected, output),
+        });
+      } catch (error) {
+        const said = `${agent.name}: the comparison stopped with an error: ${error instanceof Error ? error.message.slice(0, 200) : 'an unknown error'}. Nothing was sent or changed.`;
+        await appendEntry(params.ticId, { role: 'tic', text: said, ...(params.private_ ? { private: true } : {}) });
+        return { state: 'failed', summary: said };
+      }
+      const said = outcome.refused
+        ? { text: `${agent.name}: ${outcome.refused}`, private: params.private_ }
+        : comparisonText(agent.name, examples, outcome, params.private_);
+      await appendEntry(params.ticId, { role: 'tic', text: said.text, ...(said.private ? { private: true } : {}) });
+      return outcome.refused ? { state: 'failed', summary: said.text } : { state: 'done', summary: said.text, stopped: said.text };
+    },
+  };
+}
+
+/**
+ * The restart for a comparison job (registered in service.ts): the two stored versions are read back, and only the runs that
+ * had not finished are run. Nothing is sent, so a comparison is safe to run again.
+ */
+export function compareRestart(deps: AgentToolDeps): Restart {
+  return async (ticId, job) => {
+    const request = parseCompareRequest(job.request);
+    const found = request ? await findAgent(request.compare) : null;
+    if (!request || !found || found.tic.id !== ticId) throw new Error('This comparison cannot be rebuilt, because the agent has changed.');
+    const store = await loadStore(compareItemOf(ticId, found.agent.name));
+    const baselineText = store.versions[request.baseline]?.text;
+    const candidateText = store.versions[request.candidate]?.text;
+    if (!baselineText || !candidateText) throw new Error('The two versions it compares are no longer kept.');
+    const agent = found.agent;
+    const started = await startJob(ticId, compareJobSpec(deps, {
+      ticId,
+      itemId: compareItemOf(ticId, agent.name),
+      agent,
+      baseline: { label: 'earlier', version: versionAsAgent(agent, baselineText) },
+      candidate: { label: 'now', version: versionAsAgent(agent, candidateText) },
+      runs: request.runs,
+      more: request.more,
+      startRun: request.startRun,
+      resume: true,
+      private_: job.local === true,
+      request: job.request ?? '',
+      ...(job.channel ? { channel: job.channel } : {}),
+      reuseId: job.id,
+    }));
+    return started;
+  };
+}
+
+/**
+ * Said once to the chat after a restart for each comparison that was cut off: how many of its runs had finished, and how to
+ * carry on. Also sent to the channel it came from. Marked as told, so it is not said again.
+ */
+export async function noticeRestartedComparisons(ticId: string): Promise<void> {
+  const lost = (await listJobs(ticId)).filter((job) => job.kind === 'compare' && job.state === 'lost' && job.noticedAt === undefined);
+  for (const job of lost) {
+    const request = parseCompareRequest(job.request);
+    const found = request ? await findAgent(request.compare) : null;
+    let said: string;
+    if (!request || !found || found.tic.id !== ticId) {
+      said = `Tic restarted while “${job.name}” was running. It cannot be carried on, so it has not run again.`;
+    } else {
+      const store = await loadStore(compareItemOf(ticId, request.compare));
+      const { finished, planned } = finishedOf(store.records, { baseline: request.baseline, candidate: request.candidate }, request.startRun, request.runs, caseIdsOf(found.agent.examples));
+      said = `Tic restarted while “${job.name}” was running. ${finished} of ${planned} runs had finished, and they are kept. Say “continue ${job.name}” to run the rest.`;
+    }
+    await appendEntry(ticId, { role: 'tic', text: said, ...(job.local ? { private: true } : {}) }).catch(() => undefined);
+    if (job.channel) await sendToChannel(ticId, job.channel, said).catch(() => false);
+    await markNoticed(ticId, job.id);
+  }
+}
+
 export function agentTools(deps: AgentToolDeps): TicTool[] {
   const markHandled: TicTool = {
     spec: { name: 'handled_add', description: 'Note an item this agent has handled, such as an invoice number, so the next run does not repeat it.', inputSchema: object({ key: { type: 'string', maxLength: 120 } }, ['key']) },
@@ -290,45 +437,29 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
       const more = input.more === true;
       const agent = found.agent;
       const examples = agent.examples.length;
-      const itemId = `tic:${found.tic.id}:${agent.name}`;
+      const itemId = compareItemOf(found.tic.id, agent.name);
       // A look that is not allowed any more is said at once, here in the chat, and no job is started for it.
       const refused = await lookRefusal(itemId, versionText(earlier), versionText(agent), more);
       if (refused) return fail(refused);
-      const side = (label: string, version: AgentFile, runSignal: AbortSignal) => ({
-        label,
-        text: versionText(version),
-        runExample: (exampleInput: string, signal: AbortSignal) => { void signal; return runOneExample(deps, version, version.instructions, exampleInput, undefined, { ...context, private: private_, signal: AbortSignal.any([runSignal, signal]) }); },
-      });
+      const fingerprints = { baseline: fingerprintOf(versionText(earlier)), candidate: fingerprintOf(versionText(agent)) };
+      const startRun = nextRunOf((await loadStore(itemId)).records, fingerprints);
+      const request: CompareRequest = { compare: agent.name, baseline: fingerprints.baseline, candidate: fingerprints.candidate, startRun, runs, more };
       // The comparison is a job: it holds no chat turn and no reminder. Its own signal (from Stop in Jobs) ends it, and the
-      // finished runs stay in the evals store, so a comparison started again adds to them. Its words are said in the chat the
-      // request came from (and its channel), once, when it ends: a stopped one keeps what finished.
-      await startJob(context.ticId, {
-        name: `Compare ${agent.name}`,
-        kind: 'task',
-        safe: true,
-        request: `Compare ${agent.name}`,
-        ...(private_ ? { local: true } : {}),
+      // finished runs stay in the evals store, so a comparison started again adds to them.
+      await startJob(context.ticId, compareJobSpec(deps, {
+        ticId: context.ticId,
+        itemId,
+        agent,
+        baseline: { label: `version ${latest}`, version: earlier },
+        candidate: { label: 'now', version: agent },
+        runs,
+        more,
+        startRun,
+        resume: false,
+        private_,
+        request: JSON.stringify(request),
         ...(context.replyTo ? { channel: context.replyTo } : {}),
-        run: async (run) => {
-          const outcome = await compareAgent({
-            itemId,
-            examples: agent.examples,
-            baseline: side(`version ${latest}`, earlier, run.signal),
-            candidate: side('now', agent, run.signal),
-            runs,
-            more,
-            signal: run.signal,
-            progress: (done, planned) => { void run.progress(`${done} of ${planned} runs done.`); },
-            judge: (expected, output) => blindJudge(deps.ask, private_)(expected, output),
-          });
-          const said = outcome.refused
-            ? { text: `${agent.name}: ${outcome.refused}`, private: private_ }
-            : comparisonText(agent.name, examples, outcome, private_);
-          await appendEntry(context.ticId, { role: 'tic', text: said.text, ...(said.private ? { private: true } : {}) });
-          const failed = Boolean(outcome.refused);
-          return failed ? { state: 'failed', summary: said.text } : { state: 'done', summary: said.text, stopped: said.text };
-        },
-      });
+      }));
       return { text: `${agent.name}: comparing the earlier version with now on ${examples} ${examples === 1 ? 'example' : 'examples'}, ${runs} ${runs === 1 ? 'run' : 'runs'} each. It runs in Jobs, so this chat stays free. Stop it there. Its result is posted here when it ends. Nothing was sent or changed.`, private: private_ };
     },
   };

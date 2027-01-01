@@ -13,6 +13,8 @@ import { readSettings } from '../settings';
 import { watchStartState } from './watchStart';
 import { resolveAgentSkills, type AgentSkillView } from './agentSkills';
 import { listTics, ticFolder } from '../store';
+import { jobViews, type JobState, type TicJobView } from '../jobs';
+import { agentHistory } from './agentStore';
 import type { TicProfile } from '../types';
 import type { AgentFile } from './agentFile';
 import { GRANT_DAILY_MAX, loadGrants, type GrantEntry } from './grants';
@@ -20,6 +22,23 @@ import { labelOfEnd, localZone } from './agreementEnd';
 import { dayKeyOf } from './grantRun';
 import { describeAgent, exportAgent, type PlainSummary } from './shareAgent';
 import { GRANTABLE_SEND_TOOLS } from './sendScope';
+
+/** An agent's latest comparison, read from its own Tic's jobs, so the agent's page shows its progress, Stop and result. */
+export interface AgentComparison {
+  id: string;
+  state: JobState;
+  progress: string;
+  summary?: string;
+  /** Continue is offered only when the comparison can run again safely (cut off by a restart, or stopped). */
+  canContinue: boolean;
+}
+
+/** The job in Jobs that is this agent's comparison most recently started, or null when there is none. */
+export function latestComparisonOf(jobs: TicJobView[], agentName: string): AgentComparison | null {
+  const found = jobs.filter((job) => job.kind === 'compare' && job.name === `Compare ${agentName}`).sort((a, b) => b.startedAt - a.startedAt)[0];
+  if (!found) return null;
+  return { id: found.id, state: found.state, progress: found.progress, ...(found.summary ? { summary: found.summary } : {}), canContinue: found.canContinue };
+}
 
 export interface AgentCard {
   ticId: string;
@@ -54,6 +73,12 @@ export interface AgentCard {
   nextHeld?: string;
   /** Watch starts still waiting, and those that failed every try with the reason. */
   watchStarts: { waiting: number; failed: Array<{ watch: string; reason: string }> };
+  /** The latest comparison of this agent, from its own Tic's jobs. Null when it has never been compared. */
+  comparison: AgentComparison | null;
+  /** How many examples it has. Compare needs at least one. */
+  examples: number;
+  /** Whether an earlier version is kept to compare with. Compare needs one. */
+  hasEarlier: boolean;
 }
 
 const minutesOf = (hhmm: string): number => {
@@ -82,6 +107,8 @@ export async function agentCardsOf(tics: TicProfile[], connected: readonly strin
     const quiet = (await readSettings(tic.id)).quiet;
     const nextHeld = nextAt !== null && quiet && inQuietSpan(nextAt, quiet.from, quiet.to) ? clockWords(quiet.to) : undefined;
     const watchStarts = await watchStartState(tic.id);
+    const comparison = latestComparisonOf(await jobViews(tic.id), tic.name);
+    const earlier = (await agentHistory(tic.id, tic.name)).length > 0;
     const grants = (await loadGrants(tic.id)).filter((grant) => grant.revokedAt === undefined && grant.endsAt > now);
     const grant = grants.at(-1);
     const today = dayKeyOf(now);
@@ -89,6 +116,7 @@ export async function agentCardsOf(tics: TicProfile[], connected: readonly strin
     if (!agent.tools.some((tool) => GRANTABLE_SEND_TOOLS.has(tool)) && agent.sendsTo.length) needs.push('Connect your mail to let it send');
     for (const tool of agent.tools) if (!connected.includes(tool)) needs.push(`${tool} is not connected yet`);
     if (agent.sendsTo.length && !grant) needs.push('Agree its sends to let it email anyone');
+    const versions = await Promise.all((await versionsOf(tic.id, tic.name)).map(async (version) => ({ version, does: (await readVersion(tic.id, tic.name, version))?.purpose ?? 'Could not be read.' })));
     cards.push({
       ticId: tic.id,
       name: tic.name,
@@ -108,7 +136,10 @@ export async function agentCardsOf(tics: TicProfile[], connected: readonly strin
       needs,
       log: (grant?.log ?? []).slice(-10).reverse().map((entry) => ({ at: entry.at, to: entry.to, ref: entry.ref, status: entry.status, undo: entry.undo })),
       file: exportAgent(agent).text,
-      versions: await Promise.all((await versionsOf(tic.id, tic.name)).map(async (version) => ({ version, does: (await readVersion(tic.id, tic.name, version))?.purpose ?? 'Could not be read.' }))),
+      versions,
+      comparison,
+      examples: agent.examples.length,
+      hasEarlier: earlier,
     });
   }
   return cards;
