@@ -339,6 +339,8 @@ export async function runApproveCommand(argv: string[], deps: RunCommandDeps): P
   const description = describeApproval(run, approval, forRun);
   if (!yes) {
     if (!deps.interactive) throw usage(`Approving needs a terminal to confirm. To approve from a script, name the step: codoptic approve ${shortRunId(run.runId)} ${approval.id} --yes`);
+    // Said before the question: a y/N that the switch would then refuse is a question the person should never be asked.
+    deps.client.assertApprovalSwitchOn();
     deps.stdout(`${description}\n`);
     if (!isYes(await deps.ask('Approve? [y/N] '))) {
       deps.stdout('Not approved. The step stays waiting.\n');
