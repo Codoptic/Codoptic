@@ -93,6 +93,8 @@ describe('the player', () => {
 
   it('the visitor page holds the player text and has a syntax-valid script', () => {
     expect(PAGE_SCRIPT).toContain('cdxBoardDocument');
+    // A closing script tag inside the page script would end it early in the browser (the hash would then match nothing).
+    expect(PAGE_SCRIPT.toLowerCase()).not.toContain('</script');
     expect(() => new Function(PAGE_SCRIPT)).not.toThrow();
   });
 });

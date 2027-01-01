@@ -54,8 +54,8 @@ export function playerSource(csp: string): string {
     '    "<meta name=\\"referrer\\" content=\\"no-referrer\\">" +',
     '    "<style>" + (css || "") + " html,body{margin:0;background:#fff} [hidden]{display:none !important} img:not([src]){background:#eef0f4}</style></head>" +',
     '    "<body><main data-board=\\"" + board.id + "\\">" + board.html + "</main>" +',
-    '    "<script type=\\"application/json\\" id=\\"cdx-play\\">" + json + "</script>" +',
-    '    "<script>" + CDX_BRIDGE + "</script><script>" + CDX_FORWARD + "</script></body></html>";',
+    '    "<script type=\\"application/json\\" id=\\"cdx-play\\">" + json + "<\\/script>" +',
+    '    "<script>" + CDX_BRIDGE + "<\\/script><script>" + CDX_FORWARD + "<\\/script></body></html>";',
     '}',
   ].join('\n');
 }
