@@ -600,8 +600,6 @@ describe('stop and change of direction by mail', () => {
 });
 
 describe('Tic mailbox: open mail and restarts', () => {
-  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
   it('says a message cut off by a restart once, in its own thread, when the mailbox is next checked', async () => {
     const box = fakeBox();
     await setUp(box);
@@ -630,13 +628,20 @@ describe('Tic mailbox: open mail and restarts', () => {
   it('keeps the owner’s mail on the open list while Tic is still answering it, and closes it once the answer is sent', async () => {
     const box = fakeBox();
     let release: (entry: Entry) => void = () => undefined;
-    box.deps.ask = (() => new Promise<Entry>((resolve) => { release = resolve; })) as unknown as typeof ask;
+    let started: () => void = () => undefined;
+    const asked = new Promise<void>((resolve) => { started = resolve; });
+    box.deps.ask = (() => new Promise<Entry>((resolve) => { release = resolve; started(); })) as unknown as typeof ask;
     await setUp(box);
     box.messages.push(raw(2));
     const pass = checkEmailNow(ticId, box.deps);
-    await sleep(50);
-    expect(await readOpen(ticId)).toEqual([expect.objectContaining({ key: 'em:2', channel: 'email', target: OWNER, thread: '<m2@example.com>' })]);
-    release({ id: 'e', at: 0, role: 'tic', text: 'Moved it to 4pm.' } satisfies Entry);
+    try {
+      // Waited for by what it waits for, not for a fixed time: on a busy machine the question is asked later than 50 ms.
+      await asked;
+      expect(await readOpen(ticId)).toEqual([expect.objectContaining({ key: 'em:2', channel: 'email', target: OWNER, thread: '<m2@example.com>' })]);
+    } finally {
+      // Always answered: an answer left open would hold every later test in this file, which waits for all open replies.
+      release({ id: 'e', at: 0, role: 'tic', text: 'Moved it to 4pm.' } satisfies Entry);
+    }
     await pass;
     await settleEmailReplies();
     expect(box.sent).toHaveLength(1);

@@ -190,7 +190,9 @@ describe('the mark and the quiet checks', () => {
       expect(seen).toHaveLength(0);
       vi.advanceTimersByTime(1);
       await vi.waitFor(() => expect(seen).toHaveLength(1));
-      expect((await readState(id)).memory.map((item) => item.text)).toEqual(['Learned once']);
+      // The model is asked before the memory is written, so the memory is waited for too.
+      await vi.waitFor(async () => expect((await readState(id)).memory.map((item) => item.text)).toEqual(['Learned once']), { timeout: 20_000 });
+      expect(seen).toHaveLength(1);
     } finally {
       vi.useRealTimers();
     }

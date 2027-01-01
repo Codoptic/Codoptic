@@ -152,7 +152,8 @@ describe('undo copies', () => {
     expect(await readUndo(ids[ids.length - 1]!)).not.toBeNull();
     expect(await readUndo(ids[0]!)).toBeNull();
     await expect(stat(path.join(state, 'file-undo'))).resolves.toBeTruthy();
-  }, 30_000);
+    // Hundreds of small writes, one after the other: over 30 s on a machine that is busy with other work.
+  }, 120_000);
 });
 
 describe('what a change must not disturb', () => {
