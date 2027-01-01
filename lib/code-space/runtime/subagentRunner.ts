@@ -60,6 +60,7 @@ import { modelForRole } from './roleRouting';
 import { isolatedNoBranchNote } from './helperOutcome';
 import { isModelMissing, markModelMissing, noteMissingModelOnce } from '@/lib/agent/utils/modelMissing';
 import { addWorktree, handOffWorktree, worktreePath } from './worktreeManager';
+import { helperQueueKey, queueHelperBranch } from './helperQueue';
 import { getProviderFastModel } from '@/lib/agent/utils/provider-models';
 import { requirementsBrief } from './workTracker';
 import { REPORT_PREAMBLE, emitHelperSignal, frameHelperNote, frameHelperReport, helperViewsFromEvents, onHelperSignal, registerHelpers, unregisterHelpers, type HelperActionResult, type HelperControls, type HelperNote, type HelperNoteKind, type HelperState, type HelperView } from './helperBoard';
@@ -1938,9 +1939,15 @@ export class SubagentRunner implements HelperControls {
       const changed = Array.from(childCtx.ledger.keys());
       summary = `It went silent twice (no model output and nothing running for ${secondsText(this.stallAfterMs)} each time), so it was stopped. Its last words: "${lastWords(loop.exportThread())}". ${changed.length ? `Files it changed: ${listNames(changed)}.` : 'It changed no files.'} What is left: the rest of its subtask, "${opts.task.split('\n')[0] ?? ''}".`;
     }
+    const state: HelperState = record?.stopReason ?? (silentNow ? 'stopped' : timedOut ? 'timed_out' : byPerson || this.parentCtx.signal?.aborted ? 'stopped' : success ? 'done' : 'failed');
     if (opts.isolation) {
       if (handoff?.branch) {
-        summary += `\n\nThis helper worked in its own copy of the last commit, without the uncommitted changes in your working tree. Its changes are on branch ${handoff.branch} (${handoff.files.length} file${handoff.files.length === 1 ? '' : 's'}: ${handoff.files.slice(0, 12).join(', ')}${handoff.files.length > 12 ? ', ...' : ''}). Nothing was changed in your working tree. To bring them in: git merge ${handoff.branch}`;
+        // Only a helper that finished is queued: a stopped or failed one leaves its branch for the lead to judge, as before.
+        const queued = state === 'done' ? queueHelperBranch(this.parentCtx.root, helperQueueKey(this.parentCtx.runId, helper.id), handoff.branch, `${role}: ${opts.task.split('\n')[0] ?? ''}`.slice(0, 100)) : undefined;
+        const where = queued?.ok
+          ? `It is in the merge queue at place ${queued.position}. The queue checks it against the newest code and merges it in order, once the person runs the queue; nothing is merged before then.`
+          : `To bring them in: git merge ${handoff.branch}${queued && !queued.ok ? ` (it could not be put in the merge queue: ${queued.reason})` : ''}`;
+        summary += `\n\nThis helper worked in its own copy of the last commit, without the uncommitted changes in your working tree. Its changes are on branch ${handoff.branch} (${handoff.files.length} file${handoff.files.length === 1 ? '' : 's'}: ${handoff.files.slice(0, 12).join(', ')}${handoff.files.length > 12 ? ', ...' : ''}). Nothing was changed in your working tree. ${where}`;
         if (handoff.problem) summary += `\n\nNot all of its work is on that branch: ${handoff.problem}`;
       } else if (handoff?.problem) {
         summary += `\n\nThe helper's changes could not be saved on a branch: ${handoff.problem}`;
@@ -1948,7 +1955,6 @@ export class SubagentRunner implements HelperControls {
         summary += `\n\n${isolatedNoBranchNote(Array.from(childCtx.ledger.keys()))}`;
       }
     }
-    const state: HelperState = record?.stopReason ?? (silentNow ? 'stopped' : timedOut ? 'timed_out' : byPerson || this.parentCtx.signal?.aborted ? 'stopped' : success ? 'done' : 'failed');
     // Every result says what changed, what checks it reports, and what is left, whatever the helper wrote itself.
     // A continued helper still names the files its earlier attempts changed.
     const changedHere = opts.isolation ? handoff?.files ?? [] : [...new Set([...(helper.changedBefore ?? []), ...childCtx.ledger.keys()])];

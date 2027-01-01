@@ -138,7 +138,7 @@ function writeQueue(root: string, state: QueueState): void {
 }
 
 /** Adds a copy that has changes to merge. A copy already in the queue is left where it is. */
-export function addToQueue(root: string, sessionId: string): { ok: true } | { ok: false; reason: string } {
+export function addToQueue(root: string, sessionId: string, title?: string): { ok: true } | { ok: false; reason: string } {
   const record = copyRecordFor(root, sessionId);
   if (!record) return { ok: false, reason: 'This conversation has no copy of the project, so there is nothing to queue.' };
   const status = sessionCopyStatus(root, sessionId);
@@ -147,8 +147,8 @@ export function addToQueue(root: string, sessionId: string): { ok: true } | { ok
   const id = copyIdFor(sessionId);
   if (state.items.some((item) => item.id === id && item.status !== 'merged' && item.status !== 'skipped')) return { ok: true };
   const now = Date.now();
-  const title = record.branch.replace(/^codoptic\//, '').replace(/-[0-9a-f]{6}$/, '').replace(/-/g, ' ');
-  state.items = [...state.items.filter((item) => item.id !== id), { id, sessionId, branch: record.branch, title, status: 'waiting', addedAt: now, updatedAt: now }];
+  const shown = title?.trim() || record.branch.replace(/^codoptic\//, '').replace(/-[0-9a-f]{6}$/, '').replace(/-/g, ' ');
+  state.items = [...state.items.filter((item) => item.id !== id), { id, sessionId, branch: record.branch, title: shown, status: 'waiting', addedAt: now, updatedAt: now }];
   writeQueue(root, state);
   return { ok: true };
 }
