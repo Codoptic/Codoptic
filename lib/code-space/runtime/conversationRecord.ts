@@ -248,6 +248,8 @@ export function noteConversationChanges(root: string, sessionId: string, ledger:
 /**
  * Before a call runs, when no other call of the conversation is running: a recorded file that no longer holds what the
  * conversation left in it changed while nothing of the conversation was writing. It is marked, and left out until committed.
+ * A changed file that matches HEAD was committed (by the person, in their own terminal) or put back: nothing in it is waiting,
+ * so it starts clean, and what the conversation writes next is its own.
  */
 export function noteOutsideChanges(root: string, sessionId: string): Promise<void> {
   return inOrder(root, sessionId, async () => {
@@ -256,7 +258,6 @@ export function noteOutsideChanges(root: string, sessionId: string): Promise<voi
     const repos = new Map<string, string | null>();
     const byRepo = new Map<string, Array<{ abs: string; rel: string; entry: RecordedChange }>>();
     for (const [abs, entry] of record) {
-      if (entry.outside) continue;
       const repo = await repoOfFile(abs, repos);
       if (!repo) continue;
       byRepo.set(repo, [...(byRepo.get(repo) ?? []), { abs, rel: path.relative(repo, abs).split(path.sep).join('/'), entry }]);
@@ -264,11 +265,16 @@ export function noteOutsideChanges(root: string, sessionId: string): Promise<voi
     let changed = false;
     for (const [repo, items] of byRepo) {
       const disk = await diskBlobs(repo, items.map((item) => item.rel));
-      for (const { abs, rel, entry } of items) {
-        if ((disk.get(rel) ?? null) !== entry.afterBlob) {
-          record.set(abs, { ...entry, outside: true });
-          changed = true;
-        }
+      const moved = items.filter(({ rel, entry }) => entry.outside || (disk.get(rel) ?? null) !== entry.afterBlob);
+      if (!moved.length) continue;
+      const heads = await headBlobs(repo);
+      for (const { abs, rel, entry } of moved) {
+        const now = disk.get(rel) ?? null;
+        const head = heads.get(rel) ?? null;
+        if (now === head) record.set(abs, { afterBlob: now, existedBefore: head !== null, clean: true, baseBlob: head });
+        else if (!entry.outside) record.set(abs, { ...entry, outside: true });
+        else continue;
+        changed = true;
       }
     }
     if (changed) save(root, sessionId, record);

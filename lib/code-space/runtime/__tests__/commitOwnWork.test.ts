@@ -617,5 +617,46 @@ describe('what the person writes is not taken by reads, waits or approvals', () 
     expect(result.content).not.toMatch(/Left out/);
     expect(headText('kept.js')).toBe('module.exports = 2;\n');
   });
-});
 
+  it('U: the person commits the file themself, then the conversation edits it again: that edit is the conversation\'s own', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
+    await person('kept.js');
+    git(root, 'commit', '-qam', 'the person commits');
+    await executor.execute(edit('kept.js', 'module.exports = 2;', 'module.exports = 3;'), a);
+    const result = await executor.execute(commit('the next edit'), a);
+    expect(result.isError).toBeFalsy();
+    expect(result.content).not.toMatch(/Left out/);
+    expect(headText('kept.js')).toContain('module.exports = 3;');
+  });
+
+  it('V: a file marked as changed from outside is the conversation\'s again once the person has committed it', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
+    await person('kept.js');
+    await executor.execute(run("echo 'other' > other.txt"), a);
+    git(root, 'commit', '-qam', 'the person commits');
+    await executor.execute(edit('kept.js', 'module.exports = 2;', 'module.exports = 3;'), a);
+    const result = await executor.execute(commit('the next edit'), a);
+    expect(headText('kept.js')).toContain('module.exports = 3;');
+    expect(result.content).not.toMatch(/kept\.js \(/);
+  });
+
+  it('W: the person edits a file while a long test run goes on: their line is left out and named', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await writeFile(path.join(root, 'slow.test.mjs'), "import test from 'node:test';\ntest('slow', () => new Promise((resolve) => setTimeout(resolve, 1500)));\n");
+    git(root, 'add', 'slow.test.mjs');
+    git(root, 'commit', '-qm', 'slow test');
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
+    const tests = executor.execute(run('node --test slow.test.mjs'), a);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await person('kept.js');
+    await tests;
+    const result = await executor.execute(commit('after the tests'), a);
+    expect(headText('kept.js')).toBe('module.exports = 1;\n');
+    expect(result.content).toMatch(/kept\.js \(it changed/);
+  });
+});

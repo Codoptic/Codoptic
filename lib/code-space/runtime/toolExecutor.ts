@@ -30,6 +30,7 @@ import {
 import { writeAgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { CodeAgentContext, ToolExecutionResult } from './tools/context';
 import { beginCall, endCall, noteConversationChanges, noteOutsideChanges, soleCall } from './conversationRecord';
+import { isRecognisedCheckCommand } from './checkCommands';
 import { mergeExtraDirs } from './extraDirs';
 import { loadExtraDirs } from './sessionExtraDirs';
 import { str } from './tools/shared';
@@ -194,7 +195,6 @@ export function unknownToolMessage(name: string, known: readonly string[] = []):
   return `Unknown tool "${name}". Use one of the provided tools (read_file, glob, search_text, edit_file, create_files, run_command), or load_tools for one listed under "More tools".`;
 }
 
-/** Tools that never change the file set, so the cached file list stays valid after them. */
 /**
  * Calls that wait rather than write. Each one is neither counted as in flight nor brings the record up to disk: ask_clarifying_questions
  * records its questions and returns (the run pauses), and the others wait for or start helpers, whose own calls count for themselves.
@@ -207,6 +207,18 @@ function countsAsWriting(name: string): boolean {
   return !READ_ONLY_TOOLS.has(name) && !NOT_WRITING_CALLS.has(name);
 }
 
+/**
+ * A command that is one recognised test or type check, with no word that makes it rewrite files. Anything else may write: a
+ * project's lint script often repairs files as it goes.
+ */
+function onlyLooks(call: ToolCall): boolean {
+  if (call.name !== 'run_command') return false;
+  const command = typeof call.input?.command === 'string' ? call.input.command.trim() : '';
+  if (!command || /[;&|><`\n]|\$\(/.test(command) || /(?:^|\s)(?:--?(?:fix|write|update|u|w)\b|--updateSnapshot\b|(?:\S*[:-])?(?:fix|format|build|lint|check|eslint|ruff)\b)/i.test(command)) return false;
+  return isRecognisedCheckCommand(command);
+}
+
+/** Tools that never change the file set, so the cached file list stays valid after them. */
 const READ_ONLY_TOOLS = new Set(['compile_diagram', 'read_file', 'list_files', 'glob', 'search_text', 'repo_map', 'dependency_trace', 'lsp', 'read_artifact', 'grep_artifact', 'job_output', 'job_list', 'load_tools', 'run_script']);
 
 const MAX_PATHS_PER_READ = 16;
@@ -358,8 +370,11 @@ export class ToolExecutor implements ToolHost {
       // Anything that is not a pure read may have created or removed files (edits, commands, terminals, git).
       if (!READ_ONLY_TOOLS.has(call.name)) invalidateRepositoryFileCache(ctx.root);
       // What this call wrote joins the conversation's record, so a commit later (in any run or helper) knows its own files.
-      // A read or a wait writes nothing, so it brings nothing to disk: whatever the person wrote meanwhile stays theirs.
-      if (countsAsWriting(call.name)) {
+      // A read or a wait writes nothing, so it brings nothing to disk: whatever the person wrote meanwhile stays theirs. A test
+      // or type check only looks too: it can run for minutes, and the person may edit one of the files meanwhile.
+      if (countsAsWriting(call.name) && ctx.sessionId && soleCall(ctx.root, ctx.sessionId) && onlyLooks(call)) {
+        await noteOutsideChanges(ctx.root, ctx.sessionId).catch(() => {});
+      } else if (countsAsWriting(call.name)) {
         try { await noteConversationChanges(ctx.root, ctx.sessionId || ctx.runId, ctx.ledger); } catch { /* the record is a guide to commits, never a reason to fail a tool */ }
       }
     }
