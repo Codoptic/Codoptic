@@ -2,15 +2,23 @@ import { z } from 'zod';
 import { runtimeTry } from '@/lib/code-space/runtime/improveRun';
 import { improveId, markImproveStopped, stopImprove, superviseImprove } from '@/lib/code-space/runtime/run/improveDriver';
 import { createImproveGoal, goalView, ImproveSettingsSchema, loadGoal, updateGoal } from '@/lib/code-space/runtime/goalStore';
+import { loadState } from '@/lib/improve/state';
+import { improveViewOf } from '@/lib/improve/view';
 import { ProviderIdSchema } from '@/lib/agent/providers/schema';
 import type { ProviderId } from '@/lib/agent/providers';
 
 export const runtime = 'nodejs';
 
-/** The session's goal, with the run working on it now: after a server restart that is a run the page did not start. */
+/**
+ * The session's goal, with the run working on it now: after a server restart that is a run the page did not start. An improve-by-number
+ * goal also carries its loop's view (`improve`): the numbers, the rounds and the kept changes, in words the page can show.
+ */
 export async function GET(_req: Request, { params }: { params: Promise<{ sessionId: string }> }) {
   const goal = await loadGoal((await params).sessionId);
-  return Response.json({ goal: goal ? goalView(goal) : null });
+  if (!goal) return Response.json({ goal: null });
+  if (goal.goalKind !== 'improve') return Response.json({ goal: goalView(goal) });
+  const state = await loadState(improveId(goal)).catch(() => null);
+  return Response.json({ goal: goalView(goal), improve: improveViewOf(state, { ...goal, usedMs: goalView(goal).usedMs }) });
 }
 
 const StartBody = z.object({

@@ -271,9 +271,11 @@ export async function superviseImprove(input: ImproveDriveInput): Promise<LoopSt
       if (state.rounds.length > rounds) failures = 0;
       rounds = state.rounds.length;
       const minutes = OUTAGE_WAITS_MIN[Math.min(failures, OUTAGE_WAITS_MIN.length - 1)]!;
+      const retryAt = Date.now() + minutes * unit;
       await updateGoal(goal.sessionId, (record) => {
         record.status = 'waiting';
         record.note = `${state.note} Trying again in ${minutes} min.`;
+        record.improveRetryAt = retryAt;
       }).catch(() => undefined);
       input.onWait?.(minutes);
       await abortableSleep(minutes * unit, controller.signal).catch(() => undefined);
@@ -307,6 +309,7 @@ async function runLoopOnce(input: ImproveDriveInput, id: string, controller: Abo
       record.status = goalStatusFor(next.status);
       record.note = [...settingsNotices(goal), ...extraNotices, next.note].filter(Boolean).join(' ');
       record.usedMs = next.usedMs;
+      if (next.status !== 'paused') record.improveRetryAt = undefined;
     }).catch(() => undefined);
   };
   const recordPid = (pid: number) => {

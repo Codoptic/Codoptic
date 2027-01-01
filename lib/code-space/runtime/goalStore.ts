@@ -92,6 +92,8 @@ export interface GoalRecord {
   improve?: ImproveSettings;
   /** Notes the person wrote to the improve goal; the agent hears them with its next round. */
   improveNotes?: string[];
+  /** When an improve goal paused for an outage will try again (ms since the epoch). Set only while it waits. */
+  improveRetryAt?: number;
 }
 
 /** The measure the person set up for an improve goal (piece 1 of V2). Validated again where it is read. */
@@ -179,6 +181,7 @@ const RecordSchema = z.object({
   goalKind: z.literal('improve').optional(),
   improve: ImproveSettingsSchema.optional(),
   improveNotes: z.array(z.string().max(2_000)).max(50).optional(),
+  improveRetryAt: z.number().optional(),
 });
 
 export function goalDir(): string {

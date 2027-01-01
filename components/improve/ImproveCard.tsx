@@ -1,0 +1,172 @@
+'use client';
+
+import { Play, Target } from 'lucide-react';
+import { useState } from 'react';
+import { Button, Field, Segmented, ErrorLine, field } from '@/components/ui';
+import { startImproveGoal, tryImproveMeasure, type ImproveCardProposal, type ImproveProvider, type TryResult } from '@/lib/code-space/client/improveRequests';
+import type { ImproveSettings } from '@/lib/code-space/runtime/goalStore';
+
+/** The card's fields as the person sees them. Every one can be changed before Start. */
+interface Draft {
+  command: string;
+  ruleKind: 'line' | 'json';
+  pattern: string;
+  jsonPath: string;
+  direction: 'lower' | 'higher';
+  checksCommand: string;
+  target: string;
+  maxHours: string;
+}
+
+const DIRECTIONS = [
+  { id: 'lower' as const, label: 'Lower is better' },
+  { id: 'higher' as const, label: 'Higher is better' },
+];
+const RULES = [
+  { id: 'line' as const, label: 'From a line of text' },
+  { id: 'json' as const, label: 'From a JSON field' },
+];
+
+function draftFrom(card: ImproveCardProposal): Draft {
+  const s = card.settings;
+  return {
+    command: s.command,
+    ruleKind: s.rule.kind,
+    pattern: s.rule.kind === 'line' ? s.rule.pattern : '',
+    jsonPath: s.rule.kind === 'json' ? s.rule.path.join('.') : '',
+    direction: s.direction,
+    checksCommand: s.checksCommand ?? '',
+    target: s.target !== undefined ? String(s.target) : '',
+    maxHours: s.maxHours !== undefined ? String(s.maxHours) : '',
+  };
+}
+
+/** The draft as the goal's settings. Words when a field is not usable yet. */
+export function settingsFromDraft(draft: Draft): { ok: true; settings: ImproveSettings } | { ok: false; error: string } {
+  const command = draft.command.trim();
+  if (!command) return { ok: false, error: 'Add the command that prints the number.' };
+  const rule: ImproveSettings['rule'] | null = draft.ruleKind === 'line'
+    ? draft.pattern.trim() ? { kind: 'line', pattern: draft.pattern.trim() } : null
+    : draft.jsonPath.trim() ? { kind: 'json', path: draft.jsonPath.split('.').map((key) => key.trim()).filter(Boolean) } : null;
+  if (!rule) return { ok: false, error: draft.ruleKind === 'line' ? 'Add the pattern that reads the number.' : 'Add the field that holds the number.' };
+  const target = draft.target.trim() ? Number(draft.target) : undefined;
+  if (target !== undefined && !Number.isFinite(target)) return { ok: false, error: 'The target must be a number, or left empty.' };
+  const maxHours = draft.maxHours.trim() ? Number(draft.maxHours) : undefined;
+  if (maxHours !== undefined && (!Number.isFinite(maxHours) || maxHours <= 0)) return { ok: false, error: 'The time limit must be a number of hours, or left empty.' };
+  return {
+    ok: true,
+    settings: {
+      command,
+      rule,
+      direction: draft.direction,
+      ...(target !== undefined ? { target } : {}),
+      ...(draft.checksCommand.trim() ? { checksCommand: draft.checksCommand.trim() } : {}),
+      ...(maxHours !== undefined ? { maxHours } : {}),
+    },
+  };
+}
+
+/**
+ * The card a sentence becomes: the command, the number it reads, the way that is better, and the optional checks, target and time
+ * limit. "Try the measure" runs the command once and shows what it read. Start begins the goal once.
+ */
+export function ImproveCard({
+  card, projectRoot, projectName, sessionId, provider, onStarted, onSendNormal,
+}: {
+  card: ImproveCardProposal;
+  projectRoot: string;
+  projectName: string;
+  sessionId: string;
+  provider: ImproveProvider;
+  onStarted: (goal: unknown) => void;
+  onSendNormal: () => void;
+}) {
+  const [draft, setDraft] = useState<Draft>(() => draftFrom(card));
+  const [tried, setTried] = useState<TryResult | null>(null);
+  const [trying, setTrying] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const update = <K extends keyof Draft>(key: K, value: Draft[K]) => {
+    setDraft((current) => ({ ...current, [key]: value }));
+    setTried(null);
+  };
+
+  const tryMeasure = async () => {
+    const built = settingsFromDraft(draft);
+    if (!built.ok) return setTried({ ok: false, error: built.error, sample: '', notices: [] });
+    setTrying(true);
+    setError(null);
+    const result = await tryImproveMeasure({ projectRoot, command: built.settings.command, rule: built.settings.rule });
+    setTrying(false);
+    setTried(result);
+  };
+
+  const start = async () => {
+    const built = settingsFromDraft(draft);
+    if (!built.ok) return setError(built.error);
+    setStarting(true);
+    setError(null);
+    const started = await startImproveGoal(sessionId, { projectRoot, projectName, improve: built.settings, ...provider });
+    setStarting(false);
+    if (started.ok) onStarted(started.goal);
+    else setError(started.error);
+  };
+
+  const line = draft.ruleKind === 'line';
+  return (
+    <section aria-label="Measure card" className="rounded-lg border border-ink-600 bg-ink-900 p-3 text-[13px] leading-5 text-ink-100">
+      <p className="flex items-start gap-2"><Target size={16} aria-hidden className="mt-0.5 shrink-0 text-accent" /><span className="min-w-0"><span className="font-semibold">Improve a number</span><span className="block text-ink-300">{card.reason}</span></span></p>
+
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <Field label="Command that prints the number" className="sm:col-span-2">
+          <input className={field} value={draft.command} onChange={(event) => update('command', event.target.value)} spellCheck={false} />
+        </Field>
+        <Segmented label="Where the number is" value={draft.ruleKind} options={RULES} onChange={(value) => update('ruleKind', value)} className="sm:col-span-2" />
+        {line ? (
+          <Field label="Pattern around the number, with one bracket" className="sm:col-span-2">
+            <input className={field} value={draft.pattern} onChange={(event) => update('pattern', event.target.value)} spellCheck={false} placeholder="time: ([0-9.]+)" />
+          </Field>
+        ) : (
+          <Field label="Field that holds the number, keys separated by dots" className="sm:col-span-2">
+            <input className={field} value={draft.jsonPath} onChange={(event) => update('jsonPath', event.target.value)} spellCheck={false} placeholder="bench.time" />
+          </Field>
+        )}
+        <Segmented label="Which way is better" value={draft.direction} options={DIRECTIONS} onChange={(value) => update('direction', value)} className="sm:col-span-2" />
+        <Field label="Checks that must still pass (optional)">
+          <input className={field} value={draft.checksCommand} onChange={(event) => update('checksCommand', event.target.value)} spellCheck={false} placeholder="npm test" />
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Target (optional)">
+            <input className={field} inputMode="decimal" value={draft.target} onChange={(event) => update('target', event.target.value)} />
+          </Field>
+          <Field label="Time limit in hours (optional)">
+            <input className={field} inputMode="decimal" value={draft.maxHours} onChange={(event) => update('maxHours', event.target.value)} />
+          </Field>
+        </div>
+      </div>
+
+      <div className="mt-3 rounded-md border border-ink-600 bg-ink-950 p-2.5" aria-live="polite">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button tone="plain" onClick={tryMeasure} busy={trying}>Try the measure</Button>
+          {!tried && !trying ? <span className="text-ink-300">Not tried yet. The command runs once, and you see the number it reads.</span> : null}
+        </div>
+        {tried?.ok ? (
+          <div className="mt-2 space-y-1.5">
+            <p className="text-ink-100">It reads <span className="font-semibold tabular-nums">{tried.value}</span> from this output:</p>
+            {tried.sample ? <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-ink-900 p-2 font-mono text-[12px] text-ink-300">{tried.sample}</pre> : null}
+          </div>
+        ) : null}
+        {tried && !tried.ok && !trying ? <p role="alert" className="mt-2 text-warn">No number was found: {tried.error}</p> : null}
+        {tried?.notices.map((note) => <p key={note} className="mt-2 text-ink-300">{note}</p>)}
+      </div>
+
+      <ErrorLine message={error} className="mt-2" />
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Button tone="go" filled icon={Play} busy={starting} onClick={start}>Start</Button>
+        <Button tone="plain" onClick={onSendNormal}>Send as a normal message</Button>
+        <span className="min-w-0 text-ink-300">Runs on a copy of {projectName}. Nothing is merged.</span>
+      </div>
+    </section>
+  );
+}

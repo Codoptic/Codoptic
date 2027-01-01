@@ -101,6 +101,9 @@ import { startBestTries } from '@/components/runs/bestOfTries';
 import { parseAuditCommand } from '@/lib/code-space/client/auditCommand';
 import { startAudit, startReview } from '@/components/runs/runsApi';
 import { getApiKey } from './workspace/helpers';
+import { ImproveCard } from '@/components/improve/ImproveCard';
+import { ImproveGoal } from '@/components/improve/ImproveGoal';
+import { proposeImproveCard, type ImproveCardProposal, type ImproveProvider } from '@/lib/code-space/client/improveRequests';
 import { planBranch } from './workspace/branchConversation';
 import { useRegisterPaletteCommands } from '@/components/command-palette/CommandPaletteProvider';
 import { BranchBanner } from './BranchBanner';
@@ -669,6 +672,8 @@ export function AgentPanel({
   const [agentsWanted, setAgentsWanted] = useState(false);
   const agents = useAgentViews(agentsWanted || Boolean(agent));
   const [prompt, setPrompt] = useState(() => composerDrafts.get(session?.id ?? '')?.text ?? '');
+  const [improveTick, setImproveTick] = useState(0);
+  const [improveCard, setImproveCard] = useState<{ card: ImproveCardProposal; root: string; name: string; sessionId: string; provider: ImproveProvider } | null>(null);
   // An app card's text is added to this chat's message box on a new line; it is never sent from here. The card's event
   // bubbles up to this panel only, so a second chat open at the same time does not receive it (components/chat/AppCard.tsx).
   const panelRoot = useRef<HTMLDivElement>(null);
@@ -1221,7 +1226,28 @@ export function AgentPanel({
   const ownCommandNames = slashCommands.filter((command) => command.origin === 'project' || command.origin === 'user').map((command) => command.name);
 
   /** The one way out of the message box, for Enter and for the button. */
+  /**
+   * A plain message in Code mode may be a number goal in one sentence (V2). The model decides (lib/improve/propose.ts): when it
+   * proposes a card, the card waits in front of the composer and nothing is sent; otherwise the message goes on exactly as before.
+   * A conversation with a goal that is still going is never asked, so its messages and steers are unchanged.
+   */
   const send = (text: string, mentions: SelectedMention[], now = false) => {
+    const value = text.trim();
+    const goalLive = Boolean(session?.runInfo?.goal && ['active', 'waiting', 'asleep'].includes(session.runInfo.goal.status));
+    if (value && !value.startsWith('/') && !pointing.items.length && !mentions.length && !isRunning && !goalLive && agentMode === 'code' && projectRootPath && session?.id) {
+      const { provider } = useDiagramStore.getState();
+      const providerInfo = { providerId: provider.provider, model: provider.customModel?.trim() || provider.model || getProviderDefaultModel(provider.provider), apiKey: provider.apiKey || getApiKey(provider.provider) || '' };
+      void proposeImproveCard(value, providerInfo).then((card) => {
+        if (card) setImproveCard({ card, root: projectRootPath, name: projectRootPath.split('/').filter(Boolean).pop() ?? projectRootPath, sessionId: session.id, provider: providerInfo });
+        else sendPlainRef.current(text, mentions, now);
+      });
+      return;
+    }
+    sendPlainRef.current(text, mentions, now);
+  };
+  const sendPlainRef = useRef<(text: string, mentions: SelectedMention[], now?: boolean) => void>(() => undefined);
+
+  const sendPlain = (text: string, mentions: SelectedMention[], now = false) => {
     const value = text.trim();
     if (!value && !pointing.items.length) return;
     const app = parseAppCommand(value, ownCommandNames);
@@ -1269,6 +1295,8 @@ export function AgentPanel({
     setPrompt('');
     setPromptMentions([]);
   };
+
+  sendPlainRef.current = sendPlain;
 
   const handleOpenPlanFile = (filePath: string) => {
     if (onOpenPlanFile) {
@@ -1598,6 +1626,31 @@ export function AgentPanel({
       </header>
 
       {session?.runInfo ? <RunHeader info={session.runInfo} running={isRunning} onOpenFile={onOpenMissionFile} /> : null}
+      {improveCard ? (
+        <div className="mx-auto w-full max-w-[780px] px-3 pt-2 sm:px-6">
+          <ImproveCard
+            card={improveCard.card}
+            projectRoot={improveCard.root}
+            projectName={improveCard.name}
+            sessionId={improveCard.sessionId}
+            provider={improveCard.provider}
+            onStarted={() => {
+              setImproveCard(null);
+              setImproveTick((tick) => tick + 1);
+            }}
+            onSendNormal={() => {
+              const sentence = improveCard.card.sentence;
+              setImproveCard(null);
+              sendPlainRef.current(sentence, []);
+            }}
+          />
+        </div>
+      ) : null}
+      {session?.id ? (
+        <div className="mx-auto w-full max-w-[780px] px-3 pt-2 sm:px-6">
+          <ImproveGoal key={`${session.id}:${improveTick}`} sessionId={session.id} />
+        </div>
+      ) : null}
       <RequirementChecklist contract={session?.coverageLedger} />
 
       <div className="relative flex min-h-0 flex-1 flex-col">

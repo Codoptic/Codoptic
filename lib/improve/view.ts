@@ -1,0 +1,163 @@
+/**
+ * What the person sees of an improve-by-number goal, from its loop state and its goal record: one state in plain words, the number
+ * at the start and now, the gain, the last rounds, the kept changes and the working time. Pure: the route reads the two records
+ * and this turns them into the view. Nothing here decides a change; it only says what the loop has decided.
+ */
+import type { Direction } from './keepRule';
+import type { LoopState, RoundRecord } from './state';
+
+export type ImproveViewState =
+  | 'first_measure'
+  | 'running'
+  | 'waiting'
+  | 'stopped'
+  | 'met'
+  | 'no_gain'
+  | 'round_limit'
+  | 'out_of_time'
+  | 'stuck';
+
+export interface ImproveRoundView {
+  n: number;
+  idea: string;
+  /** The number read on this round's change, when it was measured. */
+  number?: number;
+  /** Gain on this round compared with the best before it, in per cent (positive is better). */
+  gainPct?: number;
+  kept: boolean;
+  /** Plain words: "Kept", "Not kept: ..." or "Lost when the server stopped". */
+  outcome: string;
+  reason: string;
+}
+
+export interface ImproveView {
+  state: ImproveViewState;
+  /** The state in words for the person: a short line. */
+  label: string;
+  /** The loop's own line about what it is doing or why it stopped. */
+  note: string;
+  direction: Direction;
+  target?: number;
+  startNumber?: number;
+  nowNumber?: number;
+  /** Gain from the start to now, in per cent (positive is better). */
+  gainPct?: number;
+  roundCount: number;
+  keptCount: number;
+  /** The last rounds, oldest first (at most 12). */
+  rounds: ImproveRoundView[];
+  /** Every kept change, oldest first, with its branch. */
+  kept: Array<{ n: number; idea: string; gainPct?: number; branch?: string }>;
+  /** The branch of the best version, when one was kept. */
+  bestBranch?: string;
+  running?: { round: number; idea: string };
+  /** When the next try after an outage is, in ms since the epoch. */
+  retryAt?: number;
+  usedMs: number;
+  maxMs: number;
+  noGainRounds: number;
+}
+
+const LABELS: Record<ImproveViewState, string> = {
+  first_measure: 'Measuring the number at the start',
+  running: 'Working on a change',
+  waiting: 'Waiting for the model',
+  stopped: 'Stopped by you. The best version is kept',
+  met: 'Target met',
+  no_gain: 'No more gains',
+  round_limit: 'Round limit reached',
+  out_of_time: 'Out of time',
+  stuck: 'Stuck',
+};
+
+const pct = (from: number, to: number, direction: Direction): number | undefined => {
+  if (!from) return undefined;
+  const gain = direction === 'lower' ? from - to : to - from;
+  return Math.round((gain / Math.abs(from)) * 1000) / 10;
+};
+
+function outcomeOf(round: RoundRecord): string {
+  switch (round.status) {
+    case 'kept':
+      return 'Kept';
+    case 'discarded':
+      return 'Not kept: no clear gain';
+    case 'refused':
+      return 'Not kept: it changed the measure';
+    case 'checks_failed':
+      return 'Not kept: the checks failed';
+    case 'measure_failed':
+      return 'Not kept: the measure failed';
+    case 'lost':
+      return 'Lost when the server stopped';
+  }
+}
+
+/** The view's state: the loop's own status, with "no gain" told apart from a stuck loop by the loop's own words. */
+export function viewStateOf(state: LoopState | null, goalStatus: string): ImproveViewState {
+  if (!state) return 'first_measure';
+  switch (state.status) {
+    case 'ready':
+      return 'first_measure';
+    case 'running':
+      return state.start ? 'running' : 'first_measure';
+    case 'paused':
+      return 'waiting';
+    case 'stopped':
+      return 'stopped';
+    case 'met':
+      return 'met';
+    case 'out_of_time':
+      return 'out_of_time';
+    case 'out_of_rounds':
+      return 'round_limit';
+    case 'stuck':
+      return state.note.startsWith('No kept change') ? 'no_gain' : 'stuck';
+    default:
+      return goalStatus === 'stopped' ? 'stopped' : 'stuck';
+  }
+}
+
+export function improveViewOf(state: LoopState | null, goal: { status: string; maxMs: number; usedMs: number; note?: string; improveRetryAt?: number }): ImproveView {
+  const direction: Direction = state?.settings.direction ?? 'lower';
+  const view = viewStateOf(state, goal.status);
+  const startNumber = state?.start?.median;
+  const nowNumber = state?.best?.median ?? startNumber;
+  const rounds = state?.rounds ?? [];
+  const keptRounds = rounds.filter((round) => round.status === 'kept');
+  const running = state?.running ? { round: state.running.round, idea: state.running.idea } : undefined;
+  const note = state?.note || goal.note || '';
+  return {
+    state: view,
+    label: LABELS[view],
+    note,
+    direction,
+    ...(state?.settings.target !== undefined ? { target: state.settings.target } : {}),
+    ...(startNumber !== undefined ? { startNumber } : {}),
+    ...(nowNumber !== undefined ? { nowNumber } : {}),
+    ...(startNumber !== undefined && nowNumber !== undefined && pct(startNumber, nowNumber, direction) !== undefined ? { gainPct: pct(startNumber, nowNumber, direction) } : {}),
+    roundCount: rounds.length,
+    keptCount: keptRounds.length,
+    rounds: rounds.slice(-12).map((round) => ({
+      n: round.n,
+      idea: round.idea,
+      ...(round.trialMedian !== undefined ? { number: round.trialMedian } : {}),
+      ...(round.bestMedian !== undefined && round.trialMedian !== undefined && pct(round.bestMedian, round.trialMedian, direction) !== undefined ? { gainPct: pct(round.bestMedian, round.trialMedian, direction) } : {}),
+      kept: round.status === 'kept',
+      outcome: outcomeOf(round),
+      reason: round.reason,
+    })),
+    kept: keptRounds.map((round) => ({
+      n: round.n,
+      idea: round.idea,
+      ...(round.bestMedian !== undefined && round.trialMedian !== undefined && pct(round.bestMedian, round.trialMedian, direction) !== undefined ? { gainPct: pct(round.bestMedian, round.trialMedian, direction) } : {}),
+      ...(round.branch ? { branch: round.branch } : {}),
+    })),
+    ...(state?.best?.branch ? { bestBranch: state.best.branch } : {}),
+    ...(running ? { running } : {}),
+    ...(view === 'waiting' && goal.improveRetryAt ? { retryAt: goal.improveRetryAt } : {}),
+    usedMs: goal.usedMs,
+    maxMs: goal.maxMs,
+    noGainRounds: state?.settings.noGainRounds ?? 8,
+  };
+}
