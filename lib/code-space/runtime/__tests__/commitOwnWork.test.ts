@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,6 +10,7 @@ import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 import { forgetConversationRecords } from '../conversationRecord';
+import { claimAsRun } from './conversationFixtures';
 
 // git_commit takes only what this conversation changed. Every case uses real git in a temp folder and the real write tools
 // (edit_file, run_command), so the ledger and the record are filled the way a run fills them.
@@ -231,11 +232,18 @@ describe('git_commit takes the conversation\'s own changes', () => {
   it('with nothing of its own changed, says so and names what it left out', async () => {
     await writeFile(path.join(root, 'person.js'), 'person unsaved\n', 'utf8');
     const before = commitCount();
-    const result = await new ToolExecutor().execute(commit('nothing of mine'), contextFor(root, 'conv-a', 'run-a'));
-    expect(result.isError).toBe(true);
-    expect(result.content).toMatch(/No change of this conversation is left to commit/);
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    // A plain result, not an error: it says what changed and how to commit it on purpose, so the next call can succeed.
+    const result = await executor.execute(commit('nothing of mine'), a);
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toMatch(/not its own work/);
     expect(result.content).toMatch(/person\.js/);
+    expect(result.content).toMatch(/list these files in files/);
     expect(commitCount()).toBe(before);
+    const named = await executor.execute(commit('the person asked for it', { files: ['person.js'] }), a);
+    expect(named.isError).toBeFalsy();
+    expect(headFiles()).toEqual(['person.js']);
   });
 
   it('an added folder that is its own repository: commits there, and names the project folder left alone', async () => {
@@ -273,8 +281,100 @@ describe('git_commit takes the conversation\'s own changes', () => {
     await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
     await writeFile(path.join(root, 'kept.js'), 'module.exports = 2;\nsomeone added this\n', 'utf8');
     const result = await executor.execute(commit('after outside edit'), a);
-    expect(result.isError).toBe(true);
+    expect(result.isError).toBeFalsy();
     expect(result.content).toMatch(/kept\.js/);
+    expect(result.content).toMatch(/someone else changed it after this conversation last wrote it/);
     expect(commitCount()).toBe(1);
   });
+
+  // Everyday cases from the review. Each one fails on the commit before the record was made to follow the person's own commits.
+  it('a file committed by hand, then edited again by the conversation, is committed', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
+    git(root, 'add', 'kept.js');
+    git(root, 'commit', '-q', '-m', 'hand commit');
+    await executor.execute(edit('kept.js', 'module.exports = 2;', 'module.exports = 3;'), a);
+    const result = await executor.execute(commit('second change'), a);
+    expect(result.isError).toBeFalsy();
+    expect(git(root, 'show', 'HEAD:kept.js')).toBe('module.exports = 3;\n');
+    expect(headSubject()).toBe('second change');
+  });
+
+  it('two conversations running commands at the same time: a file both wrote is left out of both, and named', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const b = contextFor(root, 'conv-b', 'run-b');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
+    const running = executor.execute(run('sleep 1'), a);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await executor.execute(edit('mine.js', 'mine base', 'mine from the other chat'), b);
+    await running;
+
+    const fromA = await executor.execute(commit('conversation a'), a);
+    expect(fromA.content).toMatch(/mine\.js/);
+    expect(headFiles()).toEqual(['kept.js']);
+    const fromB = await executor.execute(commit('conversation b'), b);
+    expect(fromB.content).toMatch(/mine\.js/);
+    expect(headFiles()).toEqual(['kept.js']);
+    expect(status()).toContain('mine.js');
+  });
+
+  it('a line someone else writes between two of the conversation\'s edits to a file is not committed', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
+    await writeFile(path.join(root, 'kept.js'), 'module.exports = 2;\nsomeone else added this\n', 'utf8');
+    await executor.execute(edit('kept.js', 'module.exports = 2;', 'module.exports = 4;'), a);
+    const result = await executor.execute(commit('two edits'), a);
+    expect(result.content).toMatch(/kept\.js/);
+    expect(commitCount()).toBe(1);
+    expect(git(root, 'show', 'HEAD:kept.js')).toBe('module.exports = 1;\n');
+    expect(status()).toContain('kept.js');
+  });
+
+  it('under core.autocrlf, a file checked out with CRLF line endings is committed once the conversation edits it', async () => {
+    // Git stores LF; the working copy holds CRLF, as a checkout with autocrlf gives. The file is clean to git.
+    git(root, 'config', 'core.autocrlf', 'true');
+    await writeFile(path.join(root, 'kept.js'), 'module.exports = 1;\r\n', 'utf8');
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(run("printf 'module.exports = 2;\\r\\n' > kept.js"), a);
+    const result = await executor.execute(commit('crlf file'), a);
+    expect(result.isError).toBeFalsy();
+    expect(headFiles()).toEqual(['kept.js']);
+    expect(status()).toBe('');
+  });
+
+  it('"fix all the failing tests, then commit" with all set commits the conversation\'s files, not the person\'s', async () => {
+    await writeFile(path.join(root, 'person.js'), 'person half-written\n', 'utf8');
+    const a = contextFor(root, 'conv-a', 'run-a', { userRequest: 'Fix all the failing tests, then commit.' });
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
+    const result = await executor.execute(commit('fix the tests', { all: true }), a);
+    expect(result.isError).toBeFalsy();
+    expect(headFiles()).toEqual(['kept.js']);
+    expect(status()).toContain('person.js');
+  });
+
+  it('a commit of three hundred new files, changed and committed again, is done in a few seconds', async () => {
+    const dir = path.join(root, 'many');
+    await mkdir(dir, { recursive: true });
+    const names = Array.from({ length: 300 }, (_, i) => `many/file${i}.txt`);
+    for (const name of names) await writeFile(path.join(root, name), `line ${name}\n`, 'utf8');
+    const a = contextFor(root, 'conv-a', 'run-a');
+    claimAsRun(a, root, names);
+    const executor = new ToolExecutor();
+    const started = Date.now();
+    const first = await executor.execute(commit('add many files'), a);
+    expect(first.isError).toBeFalsy();
+    for (const name of names) await writeFile(path.join(root, name), `changed ${name}\n`, 'utf8');
+    claimAsRun(a, root, names);
+    const second = await executor.execute(commit('change many files'), a);
+    expect(second.isError).toBeFalsy();
+    const seconds = (Date.now() - started) / 1000;
+    process.stdout.write(`\nthree hundred files: commit, change and commit again took ${seconds.toFixed(1)} s\n`);
+    expect(seconds).toBeLessThan(20);
+    expect(headFiles().filter((file) => file.startsWith('many/'))).toHaveLength(300);
+  }, 60_000);
 });

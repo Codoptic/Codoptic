@@ -12,7 +12,7 @@ export function claimAsRun(ctx: CodeAgentContext, root: string, files: string[])
   for (const file of files) {
     let before: string | null = null;
     try {
-      before = execFileSync('git', ['show', `HEAD:${file}`], { cwd: root, encoding: 'utf8' });
+      before = execFileSync('git', ['show', `HEAD:${file}`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
     } catch {
       before = null;
     }

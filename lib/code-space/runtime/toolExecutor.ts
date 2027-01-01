@@ -29,7 +29,7 @@ import {
 } from './autonomyPolicy';
 import { writeAgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { CodeAgentContext, ToolExecutionResult } from './tools/context';
-import { noteConversationChanges } from './conversationRecord';
+import { noteConversationChanges, noteOutsideChanges } from './conversationRecord';
 import { mergeExtraDirs } from './extraDirs';
 import { loadExtraDirs } from './sessionExtraDirs';
 import { str } from './tools/shared';
@@ -305,6 +305,8 @@ export class ToolExecutor implements ToolHost {
       if (saved.length) ctx.extraDirs = mergeExtraDirs(ctx.extraDirs, saved);
     }
     const call = this.repairToolName(rawCall);
+    // Before anything that may write: a recorded file that someone else has written since is marked, so a commit leaves it out.
+    if (!READ_ONLY_TOOLS.has(call.name) && ctx.sessionId) await noteOutsideChanges(ctx.root, ctx.sessionId).catch(() => {});
     const several = call.name === 'read_file' && Array.isArray(call.input?.paths) ? [...new Set(call.input.paths.filter((path): path is string => typeof path === 'string' && Boolean(path)))] : [];
     if (several.length) return this.readSeveral(call, several, ctx);
     try {
@@ -333,7 +335,7 @@ export class ToolExecutor implements ToolHost {
       // Anything that is not a pure read may have created or removed files (edits, commands, terminals, git).
       if (!READ_ONLY_TOOLS.has(call.name)) invalidateRepositoryFileCache(ctx.root);
       // What this call changed joins the conversation's record, so a commit later (in any run or helper) knows its own files.
-      try { noteConversationChanges(ctx.root, ctx.sessionId || ctx.runId, ctx.ledger); } catch { /* the record is a guide to commits, never a reason to fail a tool */ }
+      try { await noteConversationChanges(ctx.root, ctx.sessionId || ctx.runId, ctx.ledger); } catch { /* the record is a guide to commits, never a reason to fail a tool */ }
     }
   }
 

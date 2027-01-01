@@ -39,10 +39,15 @@ const DECLARE_FIRST =
  * Such an edit is not held for a declaration; larger work, several files, or a file the message does not name still is.
  * Unsure means held.
  */
+/** Words that make a request a bug fix, which must be seen failing before it is changed, named file or not. */
+const BUG_WORDS = /\b(?:fix|fixes|fixed|fixing|bugs?|crash(?:es|ed|ing)?|errors?|fails?|failing|failed|failure|broken|breaks?|regressions?|wrong|not working|doesn'?t work|exceptions?|throws?|hangs?|traceback|stack trace)\b/i;
+
 function isNamedSingleEdit(editedPaths: string[], message: string): boolean {
   const code = editedPaths.filter((file) => !isTestPath(file) && !isNonCode(file));
   // A long request is larger work even when it names a file, so only a short message can name a small change.
   if (code.length !== 1 || !message.trim() || message.length > 400) return false;
+  // A request that reads as a bug fix keeps the hold: the bug has to be seen failing first.
+  if (BUG_WORDS.test(message)) return false;
   const file = code[0]!;
   const name = file.split('/').pop() ?? file;
   const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

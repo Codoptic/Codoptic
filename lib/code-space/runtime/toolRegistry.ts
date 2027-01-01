@@ -883,7 +883,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
     { name: 'propose_work_graph', description: 'Propose a work graph for review. Nothing runs from it.', riskLevel: 'safe', permission: 'auto' },
     { name: 'consult_advisor', description: 'Ask a second model for advice. Sends the question out of the workspace.', riskLevel: 'medium', permission: 'auto' },
     { name: 'read_lints', description: 'Read lint diagnostics for the workspace.', riskLevel: 'safe', permission: 'auto' },
-    { name: 'git_commit', description: 'Create a git commit of the staged changes.', riskLevel: 'high', permission: 'approval_required' },
+    { name: 'git_commit', description: "Commit this conversation's own changes, with a message that matches recent commits (git_log). Files it did not change are left out and named back. Pass files to commit named files. Never skip hooks or force-push.", riskLevel: 'high', permission: 'approval_required' },
     { name: 'worktree_create', description: 'Make a detached git worktree of this repository.', riskLevel: 'high', permission: 'approval_required' },
     { name: 'worktree_remove', description: 'Remove a git worktree this project made.', riskLevel: 'high', permission: 'approval_required' },
     { name: 'worktree_enter', description: 'Move this run into a worktree it made.', riskLevel: 'high', permission: 'approval_required' },
