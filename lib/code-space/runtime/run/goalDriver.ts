@@ -476,12 +476,13 @@ export async function driveToGoal(input: {
     if (signal?.aborted) return { ...result, stopReason: 'aborted' };
     const news = ctx.mission?.takeNews();
     checklist = (ctx.mission && (await loadGoal(goal.sessionId))?.checklist) ?? checklist;
+    await ctx.goalEvidence?.noteFiles(ctx.root, ctx.ledger);
     await ctx.goalEvidence?.saved();
     try {
       // Read afresh each time: the judge takes "every module" apart into the files that are there now.
       const projectFiles = await listRepositoryFiles(ctx.root).catch(() => []);
       const unsettled = unsettledNow?.points;
-      const check = () => judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread(), projectFiles, checklist, evidence: ctx.goalEvidence?.text(), unsettled, printed: ctx.goalEvidence && ((line: string) => ctx.goalEvidence!.printed(line)), proves: ctx.goalEvidence && ((line: string) => ctx.goalEvidence!.proves(line)) }, signal);
+      const check = () => judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread(), projectFiles, checklist, evidence: ctx.goalEvidence?.text(), unsettled, printed: ctx.goalEvidence && ((line: string) => ctx.goalEvidence!.printed(line)), proves: ctx.goalEvidence && ((line: string) => ctx.goalEvidence!.proves(line)), filesOnDisk: ctx.goalEvidence?.filesOnDisk() }, signal);
       // An agent that says itself it has not finished needs no judge: it goes on with what it named. The first check still runs, since
       // it takes the condition apart into the checklist.
       verdict = checks?.problem

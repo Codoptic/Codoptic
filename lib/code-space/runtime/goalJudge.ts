@@ -335,7 +335,7 @@ const LINE_SHOWS_INSTRUCTIONS = `You are given a statement about a piece of work
  * line that a run printed and that no later change to the files has put out of date, and that shows the
  * point when read on its own: one answer in ten took "prints no items when empty" as proof that the items are listed.
  */
-async function shownPoints(session: ProviderSession, input: { request: string; points: Array<{ point: string; line?: string }>; evidence: string; proves: (line: string) => RunOutput | null }, signal?: AbortSignal): Promise<string[]> {
+async function shownPoints(session: ProviderSession, input: { request: string; points: Array<{ point: string; line?: string }>; evidence: string; proves: (line: string) => RunOutput | null; files?: string }, signal?: AbortSignal): Promise<string[]> {
   /** Whether this line is real, still true, and about this point: "No items." was once taken to show that a list prints its items. */
   const lineShows = async (point: string, line: string) => {
     const run = input.proves(line);
@@ -344,7 +344,9 @@ async function shownPoints(session: ProviderSession, input: { request: string; p
     return value?.shows ?? false;
   };
   const shown = await Promise.all(input.points.map(async ({ point, line }) => {
-    if (line && (await lineShows(point, line))) return true;
+    // The files on disk are put to the point as they are: in a long record the model looked past them and quoted "pass 7" four times in five.
+    const quoted = await Promise.all([line, input.files].map((part) => (part ? lineShows(point, part) : false)));
+    if (quoted.includes(true)) return true;
     const { value } = await askModels(session, signal, POINT_SHOWN_INSTRUCTIONS, `The request, for context:\n${input.request}\n\nEvidence, oldest first:\n${input.evidence}\n\nThe one thing to settle:\n${point}`, POINT_SHOWN_TOOL, (row) => (typeof row?.holds === 'boolean' && typeof row.line === 'string' ? { holds: row.holds, line: row.line } : null));
     return Boolean(value?.holds && (await lineShows(point, value.line)));
   }));
@@ -363,7 +365,7 @@ function unsettledBlock(numbers: number[], quoted: boolean): string {
  */
 export async function judgeGoal(
   session: ProviderSession,
-  input: { condition: string; request: string; summary: string; filesChanged: string[]; messages: ChatMessage[]; projectFiles?: string[]; checklist?: string[]; /** Points the independent check left open. */ unsettled?: string[]; /** Whether a run printed a line; with it, an open point counts only with a quoted line. */ printed?: (line: string) => boolean; /** The run that printed a line, when no file changed after it. */ proves?: (line: string) => RunOutput | null; /** The goal's own record of what its tools returned. Without one, the conversation's calls. */ evidence?: string },
+  input: { condition: string; request: string; summary: string; filesChanged: string[]; messages: ChatMessage[]; projectFiles?: string[]; checklist?: string[]; /** Points the independent check left open. */ unsettled?: string[]; /** Whether a run printed a line; with it, an open point counts only with a quoted line. */ printed?: (line: string) => boolean; /** The run that printed a line, when no file changed after it. */ proves?: (line: string) => RunOutput | null; /** The goal's files that are on disk, as Codoptic listed them. */ filesOnDisk?: string; /** The goal's own record of what its tools returned. Without one, the conversation's calls. */ evidence?: string },
   signal?: AbortSignal,
 ): Promise<GoalVerdict | null> {
   const files = filesBlock(input.projectFiles);
@@ -395,7 +397,7 @@ export async function judgeGoal(
   // Everything else holds: each open point is settled on its own, before the goal ends or the agent is sent round again for it.
   if (verdict && proof && input.proves && (verdict.met || (verdict.unmet ?? []).every((number) => open.includes(number)))) {
     const points = open.map((number) => ({ point: items[number - 1]!, line: given.find((entry) => entry.number === number && proof.printed(entry.line))?.line }));
-    const shown = await shownPoints(session, { request: clip(input.request.trim() || input.condition, REQUEST_CHARS), points, evidence: input.evidence ?? goalEvidence(input.messages), proves: input.proves }, signal);
+    const shown = await shownPoints(session, { request: clip(input.request.trim() || input.condition, REQUEST_CHARS), points, evidence: input.evidence ?? goalEvidence(input.messages), proves: input.proves, files: input.filesOnDisk }, signal);
     const missing = open.filter((number) => !shown.includes(items[number - 1]!));
     if (!missing.length) verdict = verdict.met ? verdict : { met: true, unmet: [], reason: `Shown by what was run: ${shown.join('; ')}.`.slice(0, 1_500) };
     else verdict = { met: false, unmet: missing, reason: `${verdict.met ? `What was run does not show ${missing.map((number) => `R${number}`).join(', ')}.` : verdict.reason.split('\nNot shown yet:')[0]}\nNot shown yet:\n${missing.map((number) => `- R${number}. ${items[number - 1]}`).join('\n')}` };
