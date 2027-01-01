@@ -1,6 +1,6 @@
 import { isMcpServerApproved } from '../workspaceTrust';
 import { mcpServerFingerprint } from '../mcpApproval';
-import type { McpServerSpec } from './configFile';
+import { fileSpec, type McpServerSpec } from './configFile';
 import { configuredServers, mcpWorkspaceTrusted, startRunMcp, type RunMcpSeams } from './runtime';
 import { offersOf, type ServerOffers } from './serverOffers';
 import { untrustedFrame } from '@/lib/security/untrustedFrame';
@@ -39,7 +39,7 @@ const PLAIN_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
 async function approvedOffers(root: string, trusted: boolean, seams: RunMcpSeams): Promise<Array<{ spec: McpServerSpec; offers: ServerOffers }>> {
   if (!trusted) return [];
   const { servers } = seams.servers ? { servers: seams.servers } : await configuredServers(root);
-  const known = await offersOf(servers.filter((spec) => !spec.disabled && PLAIN_NAME.test(spec.name)));
+  const known = await offersOf(servers.flatMap((spec) => { const file = fileSpec(spec); return file && !file.disabled && PLAIN_NAME.test(file.name) ? [file] : []; }));
   const approved = await Promise.all(known.map(({ spec }) => isMcpServerApproved(root, spec.name, mcpServerFingerprint(spec), spec.scope).catch(() => false)));
   return known.filter((_, i) => approved[i]);
 }
@@ -124,7 +124,8 @@ export function parseServerPromptArgs(rest: string, declared: string[]): Record<
 async function missingPrompt(token: string, root: string, trusted: boolean, seams: RunMcpSeams): Promise<{ command: string; origin: 'mcp'; expanded: string } | null> {
   const name = token.slice(0, token.indexOf(':'));
   const { servers } = seams.servers ? { servers: seams.servers } : await configuredServers(root);
-  const spec = servers.find((server) => server.name === name);
+  const found = servers.find((server) => server.name === name);
+  const spec = found ? fileSpec(found) : undefined;
   if (!spec) return null;
   const approved = await isMcpServerApproved(root, spec.name, mcpServerFingerprint(spec), spec.scope).catch(() => false);
   const why = !trusted ? 'this folder is not trusted yet, so none of its servers is started' : spec.disabled ? 'that server is switched off' : approved ? 'that server has not offered a prompt of that name' : 'that server is not approved for this folder yet, so it was not started. It is approved on the Mac, in Code, under Tool servers';

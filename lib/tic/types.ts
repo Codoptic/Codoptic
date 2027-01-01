@@ -320,7 +320,7 @@ export interface TicSettings {
   /** A short preparation note offered before a meeting from the calendar; off when unset. */
   meetingPrep?: { on: boolean; minutesBefore: number };
   apple?: { on: boolean };
-  google?: { on: boolean; apps?: Partial<Record<'gmail' | 'calendar' | 'drive' | 'docs' | 'sheets' | 'slides', boolean>> };
+  google?: { on: boolean; code?: boolean; apps?: Partial<Record<'gmail' | 'calendar' | 'drive' | 'docs' | 'sheets' | 'slides', boolean>> };
   /** The read-only research digest: off when unset or null. Topics are the person's own words; only they are searched. */
   research?: { topics: string[]; at: string } | null;
   /** Learn lasting facts from the person's own messages; on when unset. */

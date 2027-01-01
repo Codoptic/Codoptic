@@ -5,7 +5,7 @@ import { getMcpToolPins, isMcpServerApproved, setMcpToolPins } from '../workspac
 import { mcpServerFingerprint } from '../mcpApproval';
 import { McpError } from './errors';
 import { parseMcpToolName } from '../mcpRuntime';
-import { expandServerSpec, type HttpServerSpec, type McpServerSpec } from './configFile';
+import { expandServerSpec, fileSpec, type HttpServerSpec, type McpServerSpec, type RunServerSpec } from './configFile';
 import { resolveSecretHeaders } from './secretRefs';
 import type { TokenStore } from './oauth';
 import { McpSession, type CallOptions, type DiscoveredTool } from './session';
@@ -91,7 +91,7 @@ export interface McpManagerOptions {
   root: string;
   /** The caller's answer from the workspace trust store. The manager never spawns without it. */
   workspaceTrusted: boolean;
-  servers: McpServerSpec[];
+  servers: RunServerSpec[];
   now?: () => number;
   /** Code-only seams for remote servers. Never read from configuration. */
   remote?: { fetch?: FetchLike; authProvider?: (spec: HttpServerSpec) => OAuthClientProvider | undefined };
@@ -143,7 +143,8 @@ export function pinAccepts(stored: string, tool: DiscoveredTool): boolean {
 }
 
 /** The configuration part of the approval card. Values are never shown: only names, origins and the command. */
-export function serverConfigCard(spec: McpServerSpec): string {
+export function serverConfigCard(spec: RunServerSpec): string {
+  if (spec.transport === 'builtin') return `${spec.name}: built into Codoptic (Google: ${spec.apps.join(', ') || 'no apps'}). It runs inside Codoptic: no program starts and no token is passed.`;
   if (spec.transport === 'stdio') {
     return [
       `MCP server "${spec.name}" (${spec.scope} configuration)`,
@@ -179,7 +180,7 @@ export class McpManager {
   private readonly signInPending = new Set<string>();
   /** Sign-ins about to end, with no way to renew them without the person: said before the run, so it does not fail in the middle. */
   private readonly signInEnding = new Map<string, string>();
-  private readonly specs: Map<string, McpServerSpec>;
+  private readonly specs: Map<string, RunServerSpec>;
   private readonly now: () => number;
 
   constructor(private readonly options: McpManagerOptions) {
@@ -197,7 +198,7 @@ export class McpManager {
   }
 
   /** A remote server whose stored sign-in ends within SIGN_IN_WARNING_MS, and cannot be renewed, is named before the run (audit F9). */
-  private async checkSignIn(spec: McpServerSpec): Promise<void> {
+  private async checkSignIn(spec: RunServerSpec): Promise<void> {
     this.signInEnding.delete(spec.name);
     if (spec.transport !== 'http' || spec.disabled || !this.options.workspaceTrusted) return;
     const provider = this.options.remote?.authProvider?.(spec) as (OAuthClientProvider & { signInEnds?: () => Promise<{ at: number; renewable: boolean } | undefined> }) | undefined;
@@ -207,7 +208,7 @@ export class McpManager {
     this.signInEnding.set(spec.name, `Sign-in for "${spec.name}" ends at ${when}, and cannot be renewed by itself. Sign in again on its row in Tool servers before then.`);
   }
 
-  private async prepareOne(spec: McpServerSpec): Promise<void> {
+  private async prepareOne(spec: RunServerSpec): Promise<void> {
     const approved = await this.isApproved(spec);
     if (!approved || spec.disabled) {
       await this.stop(spec.name);
@@ -335,7 +336,8 @@ export class McpManager {
     const [resources, prompts] = await Promise.all([session.listResources().catch(() => []), session.listPrompts().catch(() => [])]);
     const spec = this.specs.get(server);
     // What the server offers as prompts is kept for the `/` list, so it can be shown without starting the server.
-    if (spec) await rememberOffers(spec, { prompts, resources }).catch(() => undefined);
+    const file = spec ? fileSpec(spec) : undefined;
+    if (file) await rememberOffers(file, { prompts, resources }).catch(() => undefined);
     const taken = new Set([...this.catalogue.values()].filter((entry) => entry.server === server).map((entry) => entry.tool));
     const add = (tool: string, description: string, inputSchema: Record<string, unknown>) => {
       if (taken.has(tool)) return;
@@ -503,7 +505,7 @@ export class McpManager {
   /** The tool pins of a server, read from the record that approves it: its folder's, or the person-wide one for a server from the person's list. */
   private pinsOf(server: McpServerSpec | string): Promise<Record<string, string> | undefined> {
     const named = typeof server === 'string' ? this.specs.get(server) : server;
-    if (!named) return Promise.resolve(undefined);
+    if (!named || named.transport === 'builtin') return Promise.resolve(undefined);
     return getMcpToolPins(this.options.root, named.name, named.scope, mcpServerFingerprint(named));
   }
 
@@ -512,8 +514,10 @@ export class McpManager {
     return { ...(merge ? { merge: true } : {}), scope: server.scope, fingerprint: mcpServerFingerprint(server) };
   }
 
-  private async isApproved(spec: McpServerSpec): Promise<boolean> {
+  private async isApproved(spec: RunServerSpec): Promise<boolean> {
     if (!this.options.workspaceTrusted) return false;
+    // Codoptic's own server needs no file approval: its switch in Tic's settings is the approval, and it is read when the run starts.
+    if (spec.transport === 'builtin') return true;
     return isMcpServerApproved(this.options.root, spec.name, mcpServerFingerprint(spec), spec.scope);
   }
 
@@ -547,7 +551,7 @@ export class McpManager {
     this.options.onFailure?.(name, 'the server stopped while it was in use');
   }
 
-  private async start(configured: McpServerSpec): Promise<void> {
+  private async start(configured: RunServerSpec): Promise<void> {
     // The old session's crash is recorded by stop() first, so that one crash is not counted twice.
     await this.stop(configured.name);
     this.crashCounted.delete(configured.name);
@@ -580,15 +584,17 @@ export class McpManager {
       await session.start();
       const { tools, rejected } = await session.listTools();
       this.serverNotes.set(spec.name, rejected.map((item) => (item.code === 'mcp_tools_over_limit' ? item.reason : `${item.name}: ${item.reason}`)));
-      const stored = await this.pinsOf(configured);
+      // Codoptic's own server has no file to pin: its tools are listed as they are.
+      const stored = configured.transport === 'builtin' ? undefined : await this.pinsOf(configured);
       this.replaceCatalogue(spec.name, tools, stored);
-      if (stored) {
+      const fileConfigured = fileSpec(configured);
+      if (stored && fileConfigured) {
         const upgrade = legacyPinsToUpgrade(stored, tools);
-        if (Object.keys(upgrade).length > 0) await setMcpToolPins(this.options.root, spec.name, upgrade, this.pinWrite(configured, true)).catch(() => undefined);
+        if (Object.keys(upgrade).length > 0) await setMcpToolPins(this.options.root, spec.name, upgrade, this.pinWrite(fileConfigured, true)).catch(() => undefined);
       }
       await this.addBuiltins(spec.name, session);
       // The first listing after approval is what the person approved the server for: pin it. A later difference is held, not pinned.
-      if (!stored) await setMcpToolPins(this.options.root, spec.name, Object.fromEntries(tools.map((tool) => [tool.name, pinOf(tool)])), this.pinWrite(configured));
+      if (!stored && configured.transport !== 'builtin') await setMcpToolPins(this.options.root, spec.name, Object.fromEntries(tools.map((tool) => [tool.name, pinOf(tool)])), this.pinWrite(configured));
     } catch (error) {
       // Keep why: a server that cannot start must not look like a server with no tools (live probe P37).
       const reason = (error instanceof Error ? error.message : String(error)).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);

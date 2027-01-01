@@ -5,6 +5,7 @@
 import { appleTools, calendarSnapshot, runOsascript, type CalendarSnapshot, type JxaRunner } from '../connectors/apple';
 import { googleTools } from '../connectors/google';
 import { readSettings } from '../settings';
+import { appsOn } from '@/lib/google/scopes';
 import { plain } from './notes';
 
 export interface EventFacts {
@@ -45,10 +46,10 @@ export const MAIL_SEARCH = { gmail: 'gmail_search', apple: 'mail_search' } as co
  */
 export async function recentMail(ticId: string, address: string): Promise<string[]> {
   const settings = await readSettings(ticId);
-  const useGmail = settings.google?.on === true;
+  const useGmail = settings.google?.on === true && appsOn(settings.google?.apps).includes('gmail');
   if (!useGmail && settings.apple?.on !== true) throw new Error('Turn on Gmail or Mac Mail so Tic can check recent mail.');
   const tool = useGmail
-    ? googleTools(true).find((item) => item.spec.name === MAIL_SEARCH.gmail)
+    ? googleTools(true, {}, settings.google?.apps).find((item) => item.spec.name === MAIL_SEARCH.gmail)
     : appleTools(true).find((item) => item.spec.name === MAIL_SEARCH.apple);
   if (!tool) throw new Error('The mail search tool is not available, so recent mail was not read.');
   const input = useGmail ? { query: `newer_than:180d ${address}`, max: 3 } : { query: address, days: 180 };

@@ -19,6 +19,7 @@ import { currentAppSeams, finishAppRun, planAppRun } from '../mcp/appRun';
 import { SIGN_IN_CODE } from '../mcp/appNotices';
 import { parseMcpToolName } from '../mcpRuntime';
 import { requestMcpToolChangeApproval } from '../mcp/approvalPrompt';
+import { fileSpec } from '../mcp/configFile';
 import { isFullAccess } from '../fullAccess';
 import { preloadedMcpNames } from '../mcp/loadout';
 import { promises as fs } from 'node:fs';
@@ -412,7 +413,9 @@ async function runCode(
     onHeld: async (server, held) => {
       const spec = runMcp.servers.find((item) => item.name === server);
       if (!spec) return false;
-      await requestMcpToolChangeApproval({ root, spec, held, emitRuntime: (type, payload) => emitRuntime(type, payload) });
+      const file = fileSpec(spec);
+      if (!file) return false;
+      await requestMcpToolChangeApproval({ root, spec: file, held, emitRuntime: (type, payload) => emitRuntime(type, payload) });
       return isFullAccess();
     },
   });

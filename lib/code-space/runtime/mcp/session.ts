@@ -4,7 +4,8 @@ import { McpError } from './errors';
 import type { FetchLike } from '@modelcontextprotocol/client';
 import { MAX_DESCRIPTION_BYTES, MAX_TOOLS_PER_SERVER, schemaProblem } from './schemaLimits';
 import { StdioProcessTransport } from './stdioTransport';
-import type { HttpServerSpec, StdioServerSpec } from './configFile';
+import { createBuiltinTransport } from './builtins';
+import type { BuiltinServerSpec, HttpServerSpec, StdioServerSpec } from './configFile';
 import { createPinnedFetch } from './ssrf';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { UnauthorizedError, type OAuthClientProvider } from '@modelcontextprotocol/client';
@@ -101,7 +102,7 @@ export class McpSession {
   killedByTimeout = false;
 
   constructor(
-    readonly spec: StdioServerSpec | HttpServerSpec,
+    readonly spec: StdioServerSpec | HttpServerSpec | BuiltinServerSpec,
     private readonly options: { cwd?: string; fetch?: FetchLike; authProvider?: SessionAuthProvider; onToolsChanged?: () => void; maxCallMs?: number; silentCallMs?: number } = {},
   ) {}
 
@@ -120,7 +121,7 @@ export class McpSession {
 
   async start(): Promise<void> {
     if (this.state === 'ready') return;
-    const transport = this.spec.transport === 'stdio' ? this.createStdio(this.spec) : this.createRemote(this.spec);
+    const transport = this.spec.transport === 'stdio' ? this.createStdio(this.spec) : this.spec.transport === 'builtin' ? createBuiltinTransport(this.spec) : this.createRemote(this.spec);
     this.transport = transport;
     // Form questions from the server are answered by elicitation.ts: refused or declined, never filled in.
     const client = new Client(CLIENT_INFO, { capabilities: { elicitation: { form: {} } } });

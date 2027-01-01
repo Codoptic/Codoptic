@@ -1,5 +1,6 @@
 import { loadPluginServers } from './plugins';
-import { loadMcpServers, type McpServerSpec } from './configFile';
+import { fileSpec, loadMcpServers, type McpServerSpec, type RunServerSpec } from './configFile';
+import { googleCodeSpec, GOOGLE_BUILTIN_NAME } from '../../../google/codeSpec';
 import { McpManager, type HeldMcpTool } from './manager';
 import { defaultTokenStore, issuerIdentity, LoopbackOAuthProvider, TokenStore, tokenKey } from './oauth';
 import { signInKeysFor } from './signInKey';
@@ -27,9 +28,11 @@ export function mcpWorkspaceTrusted(instructions: ReadonlyArray<{ trusted?: bool
 export interface RunMcpSeams {
   fetch?: FetchLike;
   tokenStore?: TokenStore;
-  servers?: McpServerSpec[];
+  servers?: RunServerSpec[];
+  /** Codoptic's own servers for this run. Defaults to the ones the person’s settings allow (googleCodeSpec). Tests pass their own. */
+  builtins?: RunServerSpec[];
   /** Keeps a configured server only when this says so: the Plugins page switches an app off for the coding agent here (appRun.ts). */
-  include?: (server: McpServerSpec) => boolean;
+  include?: (server: RunServerSpec) => boolean;
   /** A server that fails during the run, reported to the run so the person sees it (audit F3). */
   onFailure?: (server: string, reason: string) => void;
   /** Tools a server changed or added during the run, put to the person on a card (audit F2). */
@@ -61,7 +64,7 @@ export async function startRunMcp(
   workspaceTrusted: boolean,
   userFile?: string,
   seams: RunMcpSeams = {},
-): Promise<{ manager: McpManager; findings: string[]; servers: McpServerSpec[] }> {
+): Promise<{ manager: McpManager; findings: string[]; servers: RunServerSpec[] }> {
   const store = seams.tokenStore ?? defaultTokenStore();
   // A plain token typed into the person's own list is moved behind a reference first, so no run reads it from the file as text.
   if (!seams.servers) await moveLiteralHeaders(userFile ?? USER_MCP_FILE(), store).catch(() => undefined);
@@ -69,9 +72,15 @@ export async function startRunMcp(
   const loaded = seams.servers
     ? { servers: seams.servers, findings: [] as string[] }
     : await configuredServers(root, userFile);
-  const servers = seams.include ? loaded.servers.filter((server) => seams.include?.(server)) : loaded.servers;
+  // A file can never start a built-in server, and cannot take a built-in name: Codoptic's own entries are added below.
+  const reserved = loaded.servers.filter((server) => server.transport === 'builtin' || server.name === GOOGLE_BUILTIN_NAME);
+  const fromFiles = loaded.servers.filter((server) => !reserved.includes(server));
+  const reservedFindings = reserved.map((server) => `server ${server.name} is not used: the name belongs to Codoptic's own server`);
+  const builtins = seams.builtins ?? (await defaultBuiltins());
+  const withBuiltins = [...fromFiles, ...builtins];
+  const servers = seams.include ? withBuiltins.filter((server) => seams.include?.(server)) : withBuiltins;
   // A person-list server reads its sign-in from the person-wide key once it has one (signInKey.ts), so the key is found before the run starts.
-  const signInKeys = await signInKeysFor(store, root, servers);
+  const signInKeys = await signInKeysFor(store, root, servers.flatMap((server) => (fileSpec(server) ? [fileSpec(server)!] : [])));
   const manager = new McpManager({
     root,
     workspaceTrusted,
@@ -90,5 +99,15 @@ export async function startRunMcp(
     },
   });
   await manager.prepare();
-  return { manager, findings: loaded.findings, servers };
+  return { manager, findings: [...loaded.findings, ...reservedFindings], servers };
+}
+
+/** Codoptic's own servers the person's settings allow. Read from Tic's settings; none when Tic has not been set up. */
+async function defaultBuiltins(): Promise<RunServerSpec[]> {
+  const { firstTic } = await import('../../../tic/store');
+  const { readSettings } = await import('../../../tic/settings');
+  const tic = await firstTic().catch(() => undefined);
+  if (!tic) return [];
+  const spec = googleCodeSpec((await readSettings(tic.id)).google);
+  return spec ? [spec] : [];
 }

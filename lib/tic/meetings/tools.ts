@@ -8,6 +8,7 @@ import { readSettings } from '../settings';
 import { object, text, type TicTool, type ToolAction, type ToolContext, type ToolOutcome } from '../tool';
 import { TIC_USAGE_PROJECT } from '../types';
 import { findEvent, recentMail, type EventFacts } from './live';
+import { appsOn } from '@/lib/google/scopes';
 import { followUpPrompt, followUpsText, parseFollowUps, plain, prepNote, readMeetings, readTranscript, saveMeeting, validateFollowUps, type Drafted } from './notes';
 
 /** Runs a prompt on a model on this Mac only. Null when no such model is running: a cloud model never reads a transcript. */
@@ -49,7 +50,7 @@ const WHEN = (start: string, end: string): string => {
 /** The send tool of the mail account the person turned on: Gmail first, then Mac Mail. */
 async function defaultSender(ticId: string): Promise<TicTool | undefined> {
   const settings = await readSettings(ticId);
-  if (settings.google?.on === true) return googleTools(true).find((item) => item.spec.name === 'gmail_send');
+  if (settings.google?.on === true && appsOn(settings.google?.apps).includes('gmail')) return googleTools(true, {}, settings.google?.apps).find((item) => item.spec.name === 'gmail_send');
   if (settings.apple?.on === true) return appleTools(true).find((item) => item.spec.name === 'mail_send');
   return undefined;
 }
