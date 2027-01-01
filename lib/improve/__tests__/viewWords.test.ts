@@ -35,4 +35,10 @@ describe('the improve view words (V2_H points C and D)', () => {
     const view = improveViewOf(state([{ n: 1, idea: 'Cache the parsed config', status: 'discarded', reason: 'No clear gain.' }]), { status: 'active', maxMs: 1, usedMs: 0 });
     expect(view.rounds[0]).toMatchObject({ idea: 'Cache the parsed config', reason: 'No clear gain.' });
   });
+
+  it('D: an idea that speaks of errors or failures is still an idea', () => {
+    const ideas = ['Skip the failed lookups', 'Handle the error path once', 'Stop early when a match could not be better'];
+    const view = improveViewOf(state(ideas.map((idea, at) => ({ n: at + 1, idea, status: 'discarded' as const, reason: 'No clear gain.' }))), { status: 'active', maxMs: 1, usedMs: 0 });
+    expect(view.rounds.map((round) => round.idea).sort()).toEqual([...ideas].sort());
+  });
 });

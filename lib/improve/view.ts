@@ -63,8 +63,11 @@ export interface ImproveView {
   noGainRounds: number;
 }
 
-/** A failure's words, not an idea: what a run says when it could not work. Such text is never shown as an idea. */
-const ERROR_WORDS = /\b(not configured|no api key|could not be reached|could not|cannot (run|answer|start)|failed|error)\b/i;
+/**
+ * The one failure that old rounds kept as their idea: no key. A run that could not work makes no round any more (loop.ts), so nothing
+ * else is taken for an error: "skip the failed lookups" and "handle the error path once" are ideas.
+ */
+const ERROR_WORDS = /\(no API key found\)/;
 
 const LABELS: Record<ImproveViewState, string> = {
   first_measure: 'Measuring the number at the start',
