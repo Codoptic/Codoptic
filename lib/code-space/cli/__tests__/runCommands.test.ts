@@ -1,5 +1,9 @@
 // @vitest-environment node
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { disableTerminalApproval, enableTerminalApproval, terminalApprovalFile } from '../../../security/terminalApproval';
 import { EXIT } from '../exec';
 import { completionScript } from '../completion';
 import { followRun, handleTypedLine, outcomeOf, renderEvent, FollowState, type FollowIO } from '../follow';
@@ -290,20 +294,59 @@ describe('approving and declining', () => {
   });
 
   it('prints what will happen and asks y/N first; n sends nothing', async () => {
-    const server = fakeServer({ 'GET /api/code-space/board': board([waitingRun]), [`GET /api/code-space/runs/${RUN}`]: singleRun });
-    const { deps: d, out } = deps(server, { interactive: true, ask: async () => 'n' });
-    expect(await runRunCommand('approve', [RUN], d)).toBe(EXIT.ok);
-    expect(out.join('')).toContain('rm -rf build');
-    expect(out.join('')).toContain('Once: this one step runs');
-    expect(server.calls.some((call) => call.path.endsWith('/approve'))).toBe(false);
+    const stateDir = mkdtempSync(path.join(os.tmpdir(), 'codoptic-cli-ask-'));
+    const savedState = process.env.CODOPTIC_STATE_DIR;
+    process.env.CODOPTIC_STATE_DIR = stateDir;
+    try {
+      enableTerminalApproval(terminalApprovalFile());
+      const server = fakeServer({ 'GET /api/code-space/board': board([waitingRun]), [`GET /api/code-space/runs/${RUN}`]: singleRun });
+      const { deps: d, out } = deps(server, { interactive: true, ask: async () => 'n' });
+      expect(await runRunCommand('approve', [RUN], d)).toBe(EXIT.ok);
+      expect(out.join('')).toContain('rm -rf build');
+      expect(out.join('')).toContain('Once: this one step runs');
+      expect(server.calls.some((call) => call.path.endsWith('/approve'))).toBe(false);
+    } finally {
+      if (savedState === undefined) delete process.env.CODOPTIC_STATE_DIR;
+      else process.env.CODOPTIC_STATE_DIR = savedState;
+      rmSync(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it('with the Settings switch off, approving from a terminal says so before it asks y/N, and sends nothing', async () => {
+    const stateDir = mkdtempSync(path.join(os.tmpdir(), 'codoptic-cli-off-'));
+    const savedState = process.env.CODOPTIC_STATE_DIR;
+    process.env.CODOPTIC_STATE_DIR = stateDir;
+    try {
+      disableTerminalApproval(terminalApprovalFile());
+      const server = fakeServer({ 'GET /api/code-space/board': board([waitingRun]), [`GET /api/code-space/runs/${RUN}`]: singleRun, 'POST /api/code-space/tool-calls/call-9/approve': Response.json({ resumed: true }) });
+      const ask = vi.fn(async () => 'y');
+      const { deps: d } = deps(server, { interactive: true, ask });
+      await expect(runRunCommand('approve', [RUN], d)).rejects.toMatchObject({ exitCode: EXIT.approval, message: expect.stringContaining("Turn on 'Approve from the terminal and editors'") });
+      expect(ask).not.toHaveBeenCalled();
+      expect(server.calls.some((call) => call.path.endsWith('/approve'))).toBe(false);
+    } finally {
+      if (savedState === undefined) delete process.env.CODOPTIC_STATE_DIR;
+      else process.env.CODOPTIC_STATE_DIR = savedState;
+      rmSync(stateDir, { recursive: true, force: true });
+    }
   });
 
   it('asks the page\'s second question for allowing it for the run, and only then sends the session scope', async () => {
     const server = fakeServer({ 'GET /api/code-space/board': board([waitingRun]), [`GET /api/code-space/runs/${RUN}`]: singleRun, 'POST /api/code-space/tool-calls/call-9/approve': Response.json({ resumed: true }) });
-    const answers = ['y', 'y'];
-    const { deps: d } = deps(server, { interactive: true, ask: async () => answers.shift() ?? null });
-    expect(await runRunCommand('approve', [RUN, 'call-9', '--for-run'], d)).toBe(EXIT.ok);
-    expect(server.calls.find((call) => call.path.endsWith('/approve'))?.body).toEqual({ scope: 'session' });
+    const stateDir = mkdtempSync(path.join(os.tmpdir(), 'codoptic-cli-forrun-'));
+    const savedState = process.env.CODOPTIC_STATE_DIR;
+    process.env.CODOPTIC_STATE_DIR = stateDir;
+    try {
+      enableTerminalApproval(terminalApprovalFile());
+      const answers = ['y', 'y'];
+      const { deps: d } = deps(server, { interactive: true, ask: async () => answers.shift() ?? null });
+      expect(await runRunCommand('approve', [RUN, 'call-9', '--for-run'], d)).toBe(EXIT.ok);
+      expect(server.calls.find((call) => call.path.endsWith('/approve'))?.body).toEqual({ scope: 'session' });
+    } finally {
+      if (savedState === undefined) delete process.env.CODOPTIC_STATE_DIR;
+      else process.env.CODOPTIC_STATE_DIR = savedState;
+      rmSync(stateDir, { recursive: true, force: true });
+    }
   });
 
   it('refuses a step that needs the Mac, and a step that cannot be allowed for a run', async () => {

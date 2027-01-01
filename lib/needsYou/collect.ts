@@ -4,7 +4,9 @@ import { createHash } from 'node:crypto';
 import { toolWords } from '@/components/tic/labels';
 import { listReviews, type CodeReview } from '@/lib/code-space/runtime/codeReview';
 import { listGoals } from '@/lib/code-space/runtime/goalStore';
-import { getParkedToolCall, listParkedToolCalls } from '@/lib/code-space/runtime/pendingToolApproval';
+import { getParkedToolCall, listParkedToolCalls, type ParkedToolCall } from '@/lib/code-space/runtime/pendingToolApproval';
+import { folderQuestion } from '@/lib/code-space/approvalKinds';
+import { reduceToolApprovals } from '@/lib/code-space/toolApprovals';
 import { allRunRecords, hasEnded, listRunRecords } from '@/lib/code-space/runtime/runIndex';
 import { askingNeedItem, roundAskingFor } from '@/lib/improve/asking';
 import { home, isLive } from '@/lib/remote/inbox';
@@ -93,6 +95,8 @@ export async function needsYou({ phone = false, now = Date.now() }: { phone?: bo
   ]);
   const dismissed = await dismissedMap();
   const view = groupNeeds(items, dismissed);
+  // The whole card is for the Mac's list. The phone opens a request in full by itself.
+  if (phone) for (const group of GROUPS) view.groups[group] = view.groups[group].map(({ card: _card, ...item }) => item);
   return redactSecretsDeep({ ...view, unreadable: unreadable.sort() }) as NeedsYouView;
 }
 
@@ -116,6 +120,16 @@ async function codeRunsCached(now: number): Promise<NeedItem[]> {
   return items;
 }
 
+/**
+ * The full card of a question about a folder: trust in its files or hooks, or a tool server. It belongs to no conversation, so there
+ * is no other page to open for it: the list shows what would be allowed and takes the answer.
+ */
+export function folderCard(call: ParkedToolCall): Pick<NeedItem, 'card'> {
+  if (call.runId || !folderQuestion(call.name)) return {};
+  const [card] = reduceToolApprovals([], { type: 'tool.approval.required', payload: { toolCallId: call.toolCallId, tool: call.name, reason: call.reason, input: call.input, cwd: call.cwd, card: call.card } });
+  return card ? { card } : {};
+}
+
 /** Approvals and questions from the phone's home view, and runs that are ready to build, merge or read. */
 async function codeRuns(): Promise<NeedItem[]> {
   const out: NeedItem[] = [];
@@ -129,7 +143,7 @@ async function codeRuns(): Promise<NeedItem[]> {
     if (need.kind === 'approval') {
       // Decline here always; Approve only for a plain request. A risky one opens in full first, and a Mac-only setup goes to the run.
       const call = need.toolCallId ? getParkedToolCall(need.toolCallId) ?? null : null;
-      out.push({ id: `approval:${need.toolCallId}`, group: 'waiting', kind: 'approval', who, what: need.message.headline, since: need.since, at: need.since, href, runId: need.runId, sessionId: need.sessionId, ...approvalFields(need, call), dismissable: false });
+      out.push({ id: `approval:${need.toolCallId}`, group: 'waiting', kind: 'approval', who, what: need.message.headline, since: need.since, at: need.since, href, runId: need.runId, sessionId: need.sessionId, ...approvalFields(need, call), ...(call ? folderCard(call) : {}), dismissable: false });
     } else if (need.kind === 'question') {
       out.push({ id: `question:${need.runId}`, group: 'waiting', kind: 'question', who, what: need.message.headline, since: need.since, at: need.since, href, runId: need.runId, sessionId: need.sessionId, ask: questionAsk(need), dismissable: false });
     } else if (need.kind === 'review') {

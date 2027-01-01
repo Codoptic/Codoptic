@@ -15,8 +15,32 @@ export interface FileClaim {
 
 const claims = processShared('fileClaims.byFolder', () => new Map<string, Map<string, FileClaim>>());
 const wakers = processShared('fileClaims.wakers', () => new Set<() => void>());
+/** A helper waiting for a file another helper holds: which file, who holds it, and since when. By folder, then by the waiter. */
+const waits = processShared('fileClaims.waits', () => new Map<string, Map<string, FileWait>>());
+
+export interface FileWait {
+  /** The file the waiter is waiting for. */
+  file: string;
+  /** The holder's key (its run and its id), and what is told about it. */
+  holder: string;
+  heldBy: string;
+  since: number;
+}
 
 const folderOf = (root: string) => path.resolve(root);
+
+/** What `waiter` is waiting for in this folder, or undefined when it is not waiting. */
+export function waitingFor(root: string, waiter: string): FileWait | undefined {
+  return waits.get(folderOf(root))?.get(waiter);
+}
+
+function setWait(folder: string, waiter: string, wait: FileWait | undefined): void {
+  const held = waits.get(folder) ?? new Map<string, FileWait>();
+  if (wait) held.set(waiter, wait);
+  else held.delete(waiter);
+  if (held.size) waits.set(folder, held);
+  else waits.delete(folder);
+}
 
 /** The claim on `file` by a helper other than `holder` (pass undefined for an agent that holds nothing), or undefined. */
 export function claimedElsewhere(root: string, file: string, holder?: string): FileClaim | undefined {
@@ -27,9 +51,17 @@ export function claimedElsewhere(root: string, file: string, holder?: string): F
 /** Holds `files` for `holder`, waiting while another helper holds any of them. False when `signal` ends the wait first. */
 export async function claimFiles(root: string, holder: string, label: string, files: readonly string[], signal?: AbortSignal): Promise<boolean> {
   const folder = folderOf(root);
+  let since: number | undefined;
   for (;;) {
-    if (signal?.aborted) return false;
-    if (!files.some((file) => claimedElsewhere(root, file, holder))) break;
+    if (signal?.aborted) {
+      setWait(folder, holder, undefined);
+      return false;
+    }
+    const blocked = files.map((file) => ({ file, claim: claimedElsewhere(root, file, holder) })).find((item) => item.claim);
+    if (!blocked) break;
+    // The wait says whom it waits for and since when; it is kept until the claim is won or the wait ends.
+    since ??= Date.now();
+    setWait(folder, holder, { file: blocked.file, holder: blocked.claim!.holder, heldBy: blocked.claim!.label, since });
     await new Promise<void>((resolve) => {
       const wake = () => {
         wakers.delete(wake);
@@ -41,6 +73,7 @@ export async function claimFiles(root: string, holder: string, label: string, fi
     });
   }
   // Nothing awaits between the check above and this write, so no other helper can claim the same files in between.
+  setWait(folder, holder, undefined);
   const held = claims.get(folder) ?? new Map<string, FileClaim>();
   for (const file of files) held.set(file, { holder, label });
   claims.set(folder, held);

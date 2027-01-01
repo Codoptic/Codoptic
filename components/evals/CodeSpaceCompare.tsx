@@ -183,6 +183,8 @@ export function CodeSpaceCompare({
   return (
     <section aria-labelledby="code-space-compare" className="space-y-3">
       <h3 id="code-space-compare" className="text-[15px] font-semibold text-ink-100">Compare</h3>
+      {/* V1-E5 point 3: the engine runs both versions on one model, so that is said, not implied. */}
+      <p className="text-[14px] text-ink-200">Both versions run on the model you chose here: {model.model}. Comparing two models is not available yet.</p>
       <label className="block text-[14px] text-ink-200">
         Changed version
         <textarea className="mt-1 w-full rounded-xl border border-ink-600 bg-ink-950 p-2 text-[14px] text-ink-100 placeholder:text-ink-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" rows={6} value={candidate} onChange={(event) => setCandidate(event.target.value)} />

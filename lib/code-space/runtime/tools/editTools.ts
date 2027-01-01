@@ -1145,7 +1145,7 @@ export async function createFiles(
         newDelegated.push(added);
       }
   }
-  if (enough()) {
+  if (enough() && !smallAndWritten(newDelegated, ctx)) {
     const writtenNow = files.filter((file) => !newDelegated.includes(file) || !file.textFollows);
     let first: ToolExecutionResult | undefined;
     if (writtenNow.length) {
@@ -1402,6 +1402,24 @@ function buildSize(paths: string[], ctx: CodeAgentContext): number {
  */
 function partOfBuild(paths: string[], ctx: CodeAgentContext): boolean {
   return paths.length >= WRITER_FANOUT_MIN || !ctx.buildPaths || paths.some((filePath) => ctx.buildPaths!.has(filePath));
+}
+
+/** The most text, in characters, of a build that is small enough to need no writers: about 200 lines in all its files. */
+export const SMALL_BUILD_CHARS = 8_000;
+
+/**
+ * Whether the whole listed build was sent with its text and is small. Its writers would only read it again: on six small jobs of five
+ * to seven files (2 January 2027) the files were written after 15 seconds, and six writers then took 74 of the next 112 seconds, five
+ * of them to say that no change was needed. The run's own tests and its check at the end still judge the files. A build whose list
+ * could not be made, or with any file still to be written, keeps its writers.
+ */
+function smallAndWritten(files: Array<{ path: string; content: string; textFollows?: boolean }>, ctx: CodeAgentContext): boolean {
+  if (!ctx.buildPaths || files.some((file) => file.textFollows)) return false;
+  const made = [...ctx.ledger].filter(([filePath, entry]) => !entry.existedBefore && !entry.deleted && !isAgentScratchPath(filePath));
+  const here = new Set([...files.map((file) => file.path), ...made.map(([filePath]) => filePath)]);
+  if ([...ctx.buildPaths].some((filePath) => !here.has(filePath))) return false;
+  const chars = files.reduce((sum, file) => sum + file.content.length, 0) + made.reduce((sum, [filePath, entry]) => sum + (files.some((file) => file.path === filePath) ? 0 : entry.afterContent.length), 0);
+  return chars <= SMALL_BUILD_CHARS;
 }
 
 /** Marks the inner create_files call that writes drafts before their writers run, so it does not hand them on again. */

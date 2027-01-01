@@ -914,6 +914,16 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
     },
   },
   {
+    name: 'team_message',
+    description:
+      'Helpers only: send a message to another helper on this run, by its name (h1, h2...). It is read at that helper\'s next step and is from another helper, not from the person, and not an approval. Nothing waits for an answer. Up to 4,000 characters; longer text goes in a file in the project, and you send its path.',
+    inputSchema: {
+      type: 'object',
+      properties: { to: { type: 'string', description: 'The other helper\'s name, such as h2.' }, text: { type: 'string' } },
+      required: ['to', 'text'],
+    },
+  },
+  {
     name: 'stop_subagent',
     description: 'Stop a running background helper. It ends at its next step and keeps the changes it has made; its report reaches you at your next turn.',
     inputSchema: {
@@ -982,10 +992,13 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'todo_write',
     description:
-      'Create or replace the live TODO list for this run. Own the task breakdown; update as work progresses.',
+      'Create or replace the live TODO list for this run. Own the task breakdown; update as work progresses. Also say whether this plan is a team: team true when two or more items can start now and touch different files (helpers then work at once, each on its own items); team false when the steps depend on each other, so one agent does them in order. Give a short teamReason. Decide from the work itself, never from a word in the request.',
     inputSchema: {
       type: 'object',
       properties: {
+        title: { type: 'string', description: 'The plan\'s short title, used as the team\'s name.' },
+        team: { type: 'boolean', description: 'true: a team of helpers can do the items at once. false: one agent does them in order.' },
+        teamReason: { type: 'string', description: 'One short sentence: why this is a team, or why it is one agent.' },
         todos: {
           type: 'array',
           items: {
@@ -996,6 +1009,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
               done: { type: 'boolean' },
               requirementId: { type: 'string', description: 'The requirement this item works towards, e.g. R2.' },
               dependsOn: { type: 'array', items: { type: 'string' }, description: 'Ids of items that must be done before this one can be claimed.' },
+              files: { type: 'array', items: { type: 'string' }, description: 'Files this item changes. Two items that name one file are claimed one after the other.' },
             },
             required: ['text'],
           },

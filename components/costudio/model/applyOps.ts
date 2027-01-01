@@ -63,7 +63,8 @@ function applyOne(project: Project, op: Op, makeId: () => string): ApplyResult {
       if (i < 0) return unknownShot(op.id);
       const shots = [...project.shots];
       const [moved] = shots.splice(i, 1);
-      shots.splice(clamp(op.to, 0, shots.length), 0, moved!);
+      // The place counts from one, as the server's does: the copy on the screen must match the film it is saved as.
+      shots.splice(clamp(op.to - 1, 0, shots.length), 0, moved!);
       return { ok: true, project: { ...project, shots } };
     }
     case 'remove_shot': {

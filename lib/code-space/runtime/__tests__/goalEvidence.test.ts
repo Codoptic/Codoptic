@@ -1,4 +1,4 @@
-import { appendFile, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GoalEvidence } from '../goalEvidence';
@@ -78,7 +78,50 @@ describe("a goal's own record of what its tools returned", () => {
   });
 });
 
+describe("the goal's files on disk", () => {
+  it('lists what is there now, says which is empty, and leaves out what is gone', async () => {
+    const root = path.join(dir, 'project');
+    await mkdir(path.join(root, 'test'), { recursive: true });
+    await writeFile(path.join(root, 'test/a.test.js'), 'one\ntwo\n');
+    await writeFile(path.join(root, 'test/b.test.js'), '');
+    const evidence = GoalEvidence.unkept();
+    expect(evidence.filesOnDisk()).toBeUndefined();
+    await evidence.noteFiles(root, new Map());
+    expect(evidence.filesOnDisk()).toBeUndefined();
+    const made = new Map(['test/a.test.js', 'test/b.test.js', 'gone.js'].map((name) => [name, { afterContent: 'x' }]));
+    const mark = evidence.mark();
+    await evidence.noteFiles(root, made);
+    expect(evidence.filesOnDisk()).toBe('test/a.test.js (2 lines)\ntest/b.test.js (empty)');
+    expect(evidence.ranSince(mark)).toBe(false);
+    // The agent's own words in a command are not Codoptic's listing.
+    evidence.note({ name: 'run_command', input: { command: 'echo x' } }, { content: 'test/c.test.js (9 lines)' }, made);
+    expect(evidence.filesOnDisk()).not.toContain('c.test.js');
+  });
+});
+
 describe('a line quoted as run output', () => {
+  it('takes several lines of one run as a quote, never lines of two runs, and a short part only as a whole line', async () => {
+    const evidence = await GoalEvidence.open({ sessionId: 'quote-lines', createdAt: 4 }, files);
+    evidence.note(run('npm test'), { content: 'Exit code 0\n$ npm test\ntests 9\nsuites 0\npass 9\nfail 0\nok' }, files);
+    evidence.note(run('node list.mjs'), { content: 'Exit code 0\n$ node list.mjs\nFirst item' }, files);
+    expect(evidence.printed('tests 9\npass 9\nfail 0')).toBe(true);
+    expect(evidence.printed('tests 9\nFirst item')).toBe(false);
+    expect(evidence.printed('tests 9\nok')).toBe(true);
+    expect(evidence.printed('tests 9\nas')).toBe(false);
+    await evidence.saved();
+  });
+
+  it('proves nothing any more once a file changed after the run that printed it', async () => {
+    const evidence = await GoalEvidence.open({ sessionId: 'quote-stale', createdAt: 5 }, files);
+    evidence.note(run('npm test'), { content: 'Exit code 0\n$ npm test\npass 9' }, files);
+    expect(evidence.proves('pass 9')).toEqual({ command: JSON.stringify({ command: 'npm test' }), output: 'pass 9' });
+    expect(evidence.proves('pass 8')).toBeNull();
+    evidence.note({ name: 'edit_file', input: { path: 'late.ts' } }, { content: 'Edited.' }, new Map([...files, ['late.ts', { afterContent: 'x' }]]) as never);
+    expect(evidence.printed('pass 9')).toBe(true);
+    expect(evidence.proves('pass 9')).toBeNull();
+    await evidence.saved();
+  });
+
   it('counts only when a run printed it, not when it was sent, echoed, read or reported by a helper', async () => {
     const evidence = await GoalEvidence.open({ sessionId: 'quote', createdAt: 2 }, files);
     evidence.note(run('node report.mjs --format json'), { content: 'Exit code 0 · 12ms\n$ node report.mjs --format json\nTotal:   230\n  north: 150' }, files);

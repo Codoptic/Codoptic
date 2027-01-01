@@ -580,7 +580,9 @@ export class AgentRuntime implements RuntimeHost {
         { buildPlanPath },
         async () => this.instructions.loadProjectInstructions(root),
       );
-      if (loadedInstructions.length && !loadedInstructions.some((item) => item.trusted === true)) {
+      // A comparison has nobody to ask: its copy's trust, hooks and MCP servers are not asked about. Untrusted ones stay inert.
+      const comparing = options.comparisonId !== undefined;
+      if (!comparing && loadedInstructions.length && !loadedInstructions.some((item) => item.trusted === true)) {
         // Untrusted repository files are shown to the model as data. The user is asked, without holding the run (audit SK-1).
         await requestWorkspaceTrust({
           root,
@@ -591,7 +593,7 @@ export class AgentRuntime implements RuntimeHost {
       }
       // Command hooks in .agent/hooks.json are inert until the user trusts them (audit H-01). Ask once per digest.
       const hooksAtStart = await loadUserHooks(root);
-      if (hooksAtStart.pinned && !hooksAtStart.pinned.trusted && hooksAtStart.pinned.digest) {
+      if (!comparing && hooksAtStart.pinned && !hooksAtStart.pinned.trusted && hooksAtStart.pinned.digest) {
         await requestHookTrust({
           root,
           digest: hooksAtStart.pinned.digest,
@@ -655,7 +657,7 @@ export class AgentRuntime implements RuntimeHost {
         if (loaded.context) prompt = `${prompt}\n\n[Context added by this project's hooks, which the person trusted]\n${loaded.context}`;
       }
       // MCP servers that are not approved yet are asked about here, without holding the run (MCP audit F24).
-      for (const item of await unapprovedMcpServers(root)) {
+      for (const item of comparing ? [] : await unapprovedMcpServers(root)) {
         await requestMcpServerApproval({ root, spec: item.spec, card: item.card, emitRuntime: (type, payload) => emitRuntime(type, payload) });
       }
       const memoryContext = await emitTool(
@@ -773,7 +775,7 @@ export class AgentRuntime implements RuntimeHost {
         sufficiency,
         memoryContext,
         combinedSignal,
-        { goal: goal ?? undefined, adoptGoal, resumed: options.resumeGoal === true, resumedFrom: options.resumedFrom, onTurn: () => heartbeat?.(), ...(options.improveGoal !== undefined ? { improveRound: true } : {}), ...(workflowFlow?.kind === 'run' ? { workflow: workflowFlow.call } : {}) },
+        { goal: goal ?? undefined, adoptGoal, resumed: options.resumeGoal === true, resumedFrom: options.resumedFrom, onTurn: () => heartbeat?.(), ...(options.improveGoal !== undefined ? { improveRound: true } : {}), ...(comparing ? { nobodyAnswers: true } : {}), ...(workflowFlow?.kind === 'run' ? { workflow: workflowFlow.call } : {}) },
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

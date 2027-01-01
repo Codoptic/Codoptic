@@ -2,6 +2,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Project } from '@/lib/costudio/types';
+import type { LibraryView } from '../client/useLibrary';
 import { FilmSettings } from './FilmSettings';
 
 const api = vi.hoisted(() => ({ listenVoice: vi.fn(async () => ({ ok: true })), uploadAsset: vi.fn(async () => ({ asset: 'data:ref' })), setMusic: vi.fn(async () => ({ ok: true })), assetUrl: (film: string, hash: string) => `/api/costudio/${film}/assets/${hash}` }));
@@ -83,4 +84,24 @@ it('makes another version with no mood, and turns the music off', async () => {
   await act(async () => [...box.querySelectorAll('button')].find((b) => b.textContent === 'No music')!.click());
   expect(api.setMusic).toHaveBeenLastCalledWith('abcdef0123456789', { off: true });
   root.unmount();
+});
+
+/** The film's settings list has the same search from 12 entries on. */
+it('searches the library on the film settings from 12 entries', async () => {
+  const { LibrarySection } = await import('./Library');
+  const { createRoot } = await import('react-dom/client');
+  const box = document.body.appendChild(document.createElement('div'));
+  const entries = Array.from({ length: 12 }, (_, i) => ({ id: `e${i}`, kind: 'look', name: `Look ${i}`, look: '', asset: null }));
+  const library = { entries, limit: 200, loaded: true, rename: vi.fn(), remove: vi.fn(), undoRemove: vi.fn(), pending: null, notice: null } as unknown as LibraryView;
+  const root = createRoot(box);
+  await act(async () => root.render(<LibrarySection library={library} />));
+  const input = box.querySelector('input[type="search"]') as HTMLInputElement;
+  expect(input).not.toBeNull();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'look 3');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(box.querySelectorAll('ul.grid > li')).toHaveLength(1);
+  root.unmount();
+  box.remove();
 });

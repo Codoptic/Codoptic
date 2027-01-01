@@ -72,6 +72,11 @@ export class RunClient {
     return this.options.baseUrl;
   }
 
+  /** Refuses before anything is asked of the person when the Settings switch is off: no secret here means no approval can be sent. */
+  assertApprovalSwitchOn(): void {
+    if (!readTerminalApprovalSecret()) throw new RunCommandError(APPROVE_OFF_MESSAGE(this.options.baseUrl), EXIT.approval);
+  }
+
   /** The request with the token, or a RunCommandError when no server answered. */
   async request(route: string, init: RequestInit = {}): Promise<Response> {
     const headers = { ...CLIENT_HEADER, ...this.options.headers(), ...(init.headers as Record<string, string> | undefined) };

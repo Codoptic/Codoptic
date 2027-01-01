@@ -234,7 +234,8 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
     sound.sync({ t, playing: playingRef.current, line: lineAt(list, (id) => sound.secondsOf(id), t), seek });
     const ov = overlaysRef.current.get(shot.id);
     const cue = ov ? cueAt(ov.cues, local) : -1;
-    setShown((s) => (s.index === index && s.cue === cue && Math.abs(s.t - t) < 0.25 ? s : { index, cue, t }));
+    // A seek (the slider, a keyboard step) always shows its place: a small step under a quarter second must not snap the slider back.
+    setShown((s) => (!seek && s.index === index && s.cue === cue && Math.abs(s.t - t) < 0.25 ? s : { index, cue, t }));
   };
 
   const seek = (t: number) => {

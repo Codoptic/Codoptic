@@ -879,6 +879,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
     { name: 'todo_update', description: 'Update one task on the list.', riskLevel: 'safe', permission: 'auto' },
     { name: 'todo_claim', description: 'Claim one open task on the list (helpers only).', riskLevel: 'safe', permission: 'auto' },
     { name: 'tell_main', description: 'Tell the main agent a question, blocker or finding while a helper works (helpers only).', riskLevel: 'safe', permission: 'auto' },
+    { name: 'team_message', description: 'Send a message to another helper on this run (helpers only).', riskLevel: 'safe', permission: 'auto' },
     { name: 'declare_work', description: 'Declare the kind of work, its requirements and reproduction command.', riskLevel: 'safe', permission: 'auto' },
     { name: 'mark_requirement', description: 'Mark a requirement met with evidence, or not applicable with a reason.', riskLevel: 'safe', permission: 'auto' },
     { name: 'read_skill', description: 'Read the full text of a skill from the skill index.', riskLevel: 'safe', permission: 'auto' },

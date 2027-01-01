@@ -34,7 +34,9 @@ let ASKED = 'Double a number';
 let words = '';
 let kind = 'number';
 let clean = false;
-beforeEach(() => void ((ASKED = 'Double a number'), (words = ''), (kind = 'number'), (clean = false)));
+/** What each of the three answers says about whether the person left the detail open. */
+let open: Array<boolean | undefined> = [];
+beforeEach(() => void ((ASKED = 'Double a number'), (words = ''), (kind = 'number'), (clean = false), (open = [])));
 const answer = (holds: boolean | ((content: string) => boolean)) => {
   seen.length = 0;
   let readings = 0;
@@ -45,6 +47,7 @@ const answer = (holds: boolean | ((content: string) => boolean)) => {
     if (tool === 'points_to_check') return call(tool, { points: [{ asked: ASKED, requirement: 'It doubles a number.', example: '4', expected: '8' }] });
     if (tool === 'where_demands_are') return call(tool, { in_comments: false, words: '' });
     if (tool === 'write') return turn({ text: "```js\nimport { show } from './codoptic-show.mjs';\nimport { it } from 'node:test';\nimport { double } from '../double.mjs';\nit('probe', async () => { await show(() => ({ result: double(4) })); });\n```", stopReason: 'end_turn' });
+    if (tool === 'complaint_rests_on') return call(tool, { words: '', left_open: open.shift() ?? false });
     if (tool === 'asked_to_change') return call(tool, { about: '', asked: Boolean(words), words });
     const good = /"result": 8/.test(content);
     readings += tool === 'read_result' ? 1 : 0;
@@ -205,6 +208,19 @@ describe('the independent check, with node:test', () => {
     await project('x * 2');
     expect(await testIndependently(input(first))).toMatchObject({ status: 'passed', held: ['P1'], faults: [] });
     expect(seen.filter((item) => item.tool === 'points_to_check')).toHaveLength(1);
+  }, 30_000);
+
+  it('leaves a point open when all three answers say the person left the detail to the author, and keeps the fault otherwise', async () => {
+    await project('x + 2');
+    answer(true);
+    open = [true, true, true];
+    const chosen = await testIndependently(input());
+    expect(chosen.faults).toEqual([]);
+    expect(chosen.held).toEqual([]);
+    expect(chosen.open).toEqual(['P1']);
+    answer(true);
+    open = [true, false, true];
+    expect(await testIndependently(input())).toMatchObject({ status: 'failed', faults: [{ point: { id: 'P1' } }] });
   }, 30_000);
 
   it('uses the list and probes made while the author was at work, for the same names only', async () => {

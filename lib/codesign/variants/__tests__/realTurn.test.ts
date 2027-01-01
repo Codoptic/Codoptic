@@ -48,6 +48,8 @@ describe('one version through the real design turn', () => {
     const calls = scripted([
       { text: '', toolCalls: [{ id: 'c1', name: 'set_tokens', input: { tokens: { 'colour-accent': '#0a7a4b' } } }], stopReason: 'tool_use' },
       { text: 'Made the version.', toolCalls: [], stopReason: 'end_turn' },
+      // The second version (count 2) gets its own turn; with none left the script throws and the retry waits 30 s.
+      { text: 'Made the second version.', toolCalls: [], stopReason: 'end_turn' },
     ]);
     const deps: RunDeps = {
       duplicate: (id) => duplicateDesign(id),

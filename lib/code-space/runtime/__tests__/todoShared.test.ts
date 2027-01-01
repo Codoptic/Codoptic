@@ -73,6 +73,6 @@ describe('the shared task list across a restart', () => {
     const first = board.claim('only', 'h1');
     const second = board.claim('only', 'h2');
     expect(first.ok).toBe(true);
-    expect(second).toEqual({ ok: false, reason: 'only is claimed by h1.' });
+    expect(second).toEqual({ ok: false, reason: 'only is claimed by h1. Nothing else is free now.' });
   });
 });

@@ -1,3 +1,4 @@
+import { DECLINED_REASON } from '../approvalKinds';
 import { monitorTool, waitFor } from './tools/waitTool';
 import { loopJournalTool } from './loopJournal/tool';
 import { tellPersonTool } from './loopJournal/tellPerson';
@@ -99,7 +100,7 @@ import {
   waitSubagentsTool,
   writePlanArtifactTool,
 } from './tools/planTools';
-import { helperTodoUpdate, helperTodoWriteRefused, tellMainTool, todoClaimTool } from './tools/helperTools';
+import { helperTodoUpdate, helperTodoWriteRefused, teamMessageTool, tellMainTool, todoClaimTool } from './tools/helperTools';
 import { computer } from './tools/computerTool';
 import { simulatorScreenshot } from './tools/simulatorTool';
 import { userBrowser } from './tools/userBrowserTool';
@@ -661,6 +662,8 @@ export class ToolExecutor implements ToolHost {
           return todoClaimTool(call, ctx);
         case 'tell_main':
           return tellMainTool(call, ctx);
+        case 'team_message':
+          return teamMessageTool(call, ctx);
         case 'declare_work':
           return declareWork(this, call, ctx);
         case 'mark_requirement':
@@ -799,6 +802,8 @@ export class ToolExecutor implements ToolHost {
     if (ctx.nothingAsked) return { content: `Not run: ${reason} needs the person's approval, and a check the harness runs by itself does not ask for it. Run it yourself if it is needed.`, isError: true, recoverable: true, refused: 'needs_approval' };
     // The one place every permission question passes. A rule the person wrote to be asked is theirs, and macOS's own switches are not ours to flip.
     if (!options.setup && !options.ownRule && !options.yours && !options.always && neverAsks(ctx)) return null;
+    // A comparison has nobody to answer: parking a question would show it under Needs you for the person, so it is refused here.
+    if (ctx.nobodyAnswers) return { content: `Not run: ${reason} needs the person's approval, and a comparison has nobody to give it. Go on without it.`, isError: true, recoverable: true, refused: 'needs_approval' };
     const { approvalTimeoutMs, isApprovedForSession, parkToolCall, sessionApprovalKey, takeParkedToolCall, takeRejectionReason, waitForApproval } =
       await import('./pendingToolApproval');
     const input = call.input as Record<string, unknown>;
@@ -884,7 +889,9 @@ export class ToolExecutor implements ToolHost {
       // The person's own words, verbatim, when they gave a reason; the model follows them and is not told it failed.
       const reason = takeRejectionReason(call.id);
       declinedActs.set(ctx, (declinedActs.get(ctx) ?? new Set()).add(asked));
-      const content = reason
+      const content = reason === DECLINED_REASON
+        ? `${name} did not run. ${reason}`
+        : reason
         ? `User rejected ${name}. They wrote:\n${reason}\nThis is their decision, not a tool failure: follow what they wrote, or change approach. The same call will not be put to them again unless they write to you.`
         : `User rejected ${name}. This is their decision, not a tool failure: change approach. The same call will not be put to them again unless they write to you.`;
       await runPermissionDeniedHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: name, reason: reason || 'declined' }).catch(() => undefined);

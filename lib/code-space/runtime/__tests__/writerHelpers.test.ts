@@ -461,6 +461,31 @@ describe('a build whose files are named one at a time (re-bench sysC12)', () => 
     expect((await run(['a.ts', 'b.ts', 'c.ts'], ['a.test.ts'])).owned).toHaveLength(4);
   });
 
+  // Six small jobs of 2 January 2027: every file was written at once, and its writers then took longer than the writing to change nothing.
+  it('writes a small build that was sent whole itself, and keeps the writers for a large or unfinished one', async () => {
+    const run = async (sent: Record<string, string>, plan: () => Promise<string[]>) => {
+      const ctx = makeParent();
+      const owned: string[] = [];
+      ctx.spawnSubagent = async (request) => {
+        owned.push(request.ownedFiles![0]!);
+        return { role: 'implementer', summary: 'done', success: true, toolCalls: 1 };
+      };
+      ctx.planBuildList = async () => (await plan()).map((file) => ({ path: file, reason: 'x', uses: [] }));
+      const result = await new ToolExecutor().execute({ id: 'cf', name: 'create_files', input: { files: Object.entries(sent).map(([file, content]) => ({ path: file, reason: 'x', content })) } }, ctx);
+      expect(result.isError ?? false).toBe(false);
+      for (const [file, content] of Object.entries(sent)) expect(await readFile(path.join(tmpDir, file), 'utf8')).toBe(content);
+      await Promise.all(Object.keys(sent).map((file) => rm(path.join(tmpDir, file))));
+      return owned.sort();
+    };
+    const small = { 'a.js': 'export const a = 1;\n', 'b.js': 'export const b = 2;\n', 'c.js': 'export const c = 3;\n' };
+    const long = `${'export const x = 1;\n'.repeat(300)}`;
+    expect(await run(small, async () => Object.keys(small))).toEqual([]);
+    expect(await run(small, async () => [])).toEqual([]);
+    expect(await run({ ...small, 'c.js': long, 'b.js': long }, async () => [])).toEqual(['a.js', 'b.js', 'c.js']);
+    expect(await run(small, async () => ['d.js'])).toEqual(['a.js', 'b.js', 'c.js', 'd.js']);
+    expect(await run(small, async () => { throw new Error('upstream'); })).toEqual(['a.js', 'b.js', 'c.js']);
+  });
+
   it('leaves a single small job to the main agent when the list adds nothing', async () => {
     const ctx = makeParent();
     ctx.spawnSubagent = async () => { throw new Error('no writer expected'); };

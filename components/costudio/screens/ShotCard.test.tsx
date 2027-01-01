@@ -64,3 +64,12 @@ it('says the clip is in the film, with the film mark, when a clip is in use', as
   expect(box.querySelector('[data-clip-mark]')).not.toBeNull();
   root.unmount();
 });
+
+/** At 768 the card is narrow: the length "4 s" stays on one line, not split into "4" and "s". */
+it('keeps the length of a shot on one line', async () => {
+  const { root } = await card([], vi.fn(), shot({ seconds: 4 }));
+  const length = [...box.querySelectorAll('span')].find((s) => s.textContent?.trim() === '4 s') as HTMLElement;
+  expect(length).toBeTruthy();
+  expect(length.className).toContain('whitespace-nowrap');
+  root.unmount();
+});

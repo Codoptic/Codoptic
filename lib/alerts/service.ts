@@ -1,3 +1,4 @@
+import { folderQuestion } from '@/lib/code-space/approvalKinds';
 import { givenName } from '@/lib/code-space/runtime/conversationList';
 import { createHash, randomBytes } from 'node:crypto';
 import { countChanges, unifiedDiff } from '@/lib/code-space/lineDiff';
@@ -234,7 +235,7 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
     return {
       message: {
         ...base,
-        headline: 'May the agent do this?',
+        headline: folderQuestion(call.name)?.title ?? 'May the agent do this?',
         body: call.name === 'user_browser' ? 'It wants to do this in your browser, signed in as you.' : call.setup ? 'This has to be set up once at your Mac: open the conversation in Codoptic there.' : call.name === 'computer' ? 'It wants to do this on your Mac.' : `${call.name === 'run_command' ? 'It wants to run a command.' : `It wants to use ${call.name.replace(/_/g, ' ')}.`}${purpose}`,
         detail: command,
         choices: [

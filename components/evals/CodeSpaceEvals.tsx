@@ -37,7 +37,11 @@ const checkValue = (check: ExampleView['checks'][number]) => check.text ?? check
 const checkFrom = (kind: CheckKind, value: string) =>
   kind === 'contains' ? { kind, text: value } : kind === 'pattern' ? { kind, pattern: value } : kind === 'fileExists' ? { kind, path: value } : { kind, tool: value };
 
-const EMPTY_DRAFT = { input: '', expected: '', kind: NO_CHECK as CheckKind | typeof NO_CHECK, value: '' };
+/** One check row in the form. An example can hold up to this many checks; the server refuses more. */
+const FORM_CHECK_LIMIT = 20;
+interface CheckRow { kind: CheckKind; value: string }
+interface Draft { input: string; expected: string; checks: CheckRow[] }
+const EMPTY_DRAFT: Draft = { input: '', expected: '', checks: [] };
 
 /**
  * The examples of one Code Space agent or skill, and the comparison of its text. An example can be added by hand, or saved from the
@@ -84,8 +88,8 @@ export function CodeSpaceEvals({ projectRoot, item, copy, model, lastRunId, last
     setConfirmDelete(null);
     setAdding(false);
     setEditing(example.id);
-    const first = example.checks[0];
-    setDraft({ input: example.input, expected: example.expected, kind: first?.kind ?? NO_CHECK, value: first ? checkValue(first) : '' });
+    // Every check the example holds is shown, so saving the form keeps them all.
+    setDraft({ input: example.input, expected: example.expected, checks: example.checks.map((check) => ({ kind: check.kind, value: checkValue(check) })) });
   };
 
   const startAdd = () => {
@@ -96,10 +100,24 @@ export function CodeSpaceEvals({ projectRoot, item, copy, model, lastRunId, last
     setAdding(true);
   };
 
-  const checksOf = () => (draft.kind !== NO_CHECK && draft.value.trim() ? [checkFrom(draft.kind, draft.value.trim())] : []);
+  /** The checks as the server stores them. A row with no text is refused, so a check is never dropped without saying so. */
+  const checksOf = (): { checks: ReturnType<typeof checkFrom>[] } | { problem: string } => {
+    const checks: ReturnType<typeof checkFrom>[] = [];
+    for (const [index, row] of draft.checks.entries()) {
+      const value = row.value.trim();
+      if (!value) return { problem: `Check ${index + 1} has no text yet. Type it, or remove the check.` };
+      checks.push(checkFrom(row.kind, value));
+    }
+    return { checks };
+  };
 
   const save = async (id: string) => {
-    const result = await post({ do: 'edit', id, input: draft.input, expected: draft.expected, checks: checksOf() });
+    const built = checksOf();
+    if ('problem' in built) {
+      setMessage(built.problem);
+      return;
+    }
+    const result = await post({ do: 'edit', id, input: draft.input, expected: draft.expected, checks: built.checks });
     if (result.ok) {
       setEditing(null);
       setMessage('Saved. The example is changed for its next comparison.');
@@ -110,7 +128,12 @@ export function CodeSpaceEvals({ projectRoot, item, copy, model, lastRunId, last
   };
 
   const add = async () => {
-    const result = await post({ do: 'add', input: draft.input, expected: draft.expected, checks: checksOf() });
+    const built = checksOf();
+    if ('problem' in built) {
+      setMessage(built.problem);
+      return;
+    }
+    const result = await post({ do: 'add', input: draft.input, expected: draft.expected, checks: built.checks });
     if (result.ok) {
       setAdding(false);
       setDraft(EMPTY_DRAFT);
@@ -138,20 +161,34 @@ export function CodeSpaceEvals({ projectRoot, item, copy, model, lastRunId, last
         <label htmlFor={`${formId}-expected`}>What a good answer does</label>
         <textarea id={`${formId}-expected`} className="mt-1 w-full rounded-xl border border-ink-600 bg-ink-950 p-2 text-[14px] text-ink-100 placeholder:text-ink-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" rows={3} value={draft.expected} onChange={(event) => setDraft({ ...draft, expected: event.target.value })} />
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <label htmlFor={`${formId}-check`}>Check</label>
-        <select id={`${formId}-check`} className="min-h-11 rounded-lg border border-ink-600 bg-ink-950 px-2 text-[14px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" value={draft.kind} onChange={(event) => setDraft({ ...draft, kind: event.target.value as CheckKind | typeof NO_CHECK })}>
-          <option value={NO_CHECK}>No check: a model judges it</option>
-          {CHECK_KINDS.map((kind) => <option key={kind} value={kind}>{CHECK_LABEL[kind]}</option>)}
-        </select>
-        {draft.kind !== NO_CHECK && (
-          <>
-            <label htmlFor={`${formId}-value`} className="min-w-0">{CHECK_LABEL[draft.kind]}</label>
-            <input id={`${formId}-value`} className="min-h-11 min-w-0 flex-1 rounded-lg border border-ink-600 bg-ink-950 px-2 text-[14px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" value={draft.value} onChange={(event) => setDraft({ ...draft, value: event.target.value })} />
-          </>
-        )}
-      </div>
-      {draft.kind !== NO_CHECK && <p className="text-[13px] text-ink-400">{CHECK_HELP[draft.kind]}</p>}
+      {draft.checks.length === 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor={`${formId}-check-none`}>Check</label>
+          <select id={`${formId}-check-none`} className="min-h-11 rounded-lg border border-ink-600 bg-ink-950 px-2 text-[14px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" value={NO_CHECK} onChange={(event) => { if (event.target.value !== NO_CHECK) setDraft({ ...draft, checks: [{ kind: event.target.value as CheckKind, value: '' }] }); }}>
+            <option value={NO_CHECK}>No check: a model judges it</option>
+            {CHECK_KINDS.map((kind) => <option key={kind} value={kind}>{CHECK_LABEL[kind]}</option>)}
+          </select>
+        </div>
+      )}
+      {draft.checks.map((row, index) => (
+        <div key={index} className="space-y-1 rounded-lg border border-ink-700 p-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor={`${formId}-check-${index}`}>{`Check ${index + 1}`}</label>
+            <select id={`${formId}-check-${index}`} className="min-h-11 rounded-lg border border-ink-600 bg-ink-950 px-2 text-[14px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" value={row.kind} onChange={(event) => setDraft({ ...draft, checks: draft.checks.map((item, at) => (at === index ? { ...item, kind: event.target.value as CheckKind } : item)) })}>
+              {CHECK_KINDS.map((kind) => <option key={kind} value={kind}>{CHECK_LABEL[kind]}</option>)}
+            </select>
+            <label htmlFor={`${formId}-value-${index}`} className="min-w-0">{CHECK_LABEL[row.kind]}</label>
+            <input id={`${formId}-value-${index}`} className="min-h-11 min-w-0 flex-1 rounded-lg border border-ink-600 bg-ink-950 px-2 text-[14px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" value={row.value} onChange={(event) => setDraft({ ...draft, checks: draft.checks.map((item, at) => (at === index ? { ...item, value: event.target.value } : item)) })} />
+            <Button className="min-h-11" aria-label={`Remove check ${index + 1}`} onClick={() => setDraft({ ...draft, checks: draft.checks.filter((_, at) => at !== index) })}>Remove</Button>
+          </div>
+          <p className="text-[13px] text-ink-400">{CHECK_HELP[row.kind]}</p>
+        </div>
+      ))}
+      {draft.checks.length > 0 && (
+        <div>
+          <Button className="min-h-11" disabled={draft.checks.length >= FORM_CHECK_LIMIT} onClick={() => setDraft({ ...draft, checks: [...draft.checks, { kind: 'contains', value: '' }] })}>Add a check</Button>
+        </div>
+      )}
       <div className="flex gap-2">
         <Button filled className="min-h-11" disabled={!draft.input.trim()} onClick={onSave}>{saveLabel}</Button>
         <Button className="min-h-11" onClick={onCancel}>Cancel</Button>

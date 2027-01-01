@@ -33,7 +33,7 @@ export interface FilmPort {
   /** The person's own words so far: the request and anything they said after it. */
   given(): string;
   /** Whether a picture maker is set up. Optional: a route that does not say leaves the reply silent about pictures. */
-  pictureMaker?(): boolean;
+  pictureMaker?(): boolean | Promise<boolean>;
   /** Composes the film's music bed in a mood, or another version, or turns the music off. Optional: a route without it cannot change music. */
   setMusic?(choice: { mood?: MusicMood; off?: true }): Promise<ChangeOutcome>;
 }
@@ -210,7 +210,7 @@ async function planFilm(input: Record<string, unknown>, port: FilmPort, ctx: Fil
   }
   const total = draft.shots.reduce((sum, s) => sum + s.seconds, 0);
   const asks = [...checked.gaps, ...cast.asks];
-  return { text: planReply({ title: draft.title || project.title, kind: draft.kind, shots: draft.shots.length, seconds: total, dropped, asks, pictureMaker: port.pictureMaker?.() }) };
+  return { text: planReply({ title: draft.title || project.title, kind: draft.kind, shots: draft.shots.length, seconds: total, dropped, asks, pictureMaker: await port.pictureMaker?.() }) };
 }
 
 function kindOf(k: string): CastKind {

@@ -30,7 +30,8 @@ describe('the Word plan from a design', () => {
     const plan = wordPlan(design, [design.boards[0]!.id], { hero: PNG });
     const blocks = plan.doc.pages![0]!.blocks;
     expect(blocks.map((b) => b.type)).toEqual(['heading', 'text', 'bullets', 'table', 'image']);
-    expect(blocks[0]).toEqual({ type: 'heading', text: 'Quarterly plan', level: 1 });
+    // The heading takes the design's colour (V10 last, point 1), so the check is on its words and level.
+    expect(blocks[0]).toMatchObject({ type: 'heading', text: 'Quarterly plan', level: 1 });
     expect(blocks[2]).toEqual({ type: 'bullets', items: ['One', 'Two'], native: { instance: 1, orderedItems: [false, false] } });
     expect(blocks[3]).toEqual({ type: 'table', header: ['Item', 'Cost'], rows: [['Desk', '40']] });
     expect(plan.pictures.get('hero')?.type).toBe('png');
@@ -47,7 +48,8 @@ describe('the Word plan from a design', () => {
       el('shown', 'p', [{ text: 'Visible' }]),
     ]);
     const plan = wordPlan(design, [design.boards[0]!.id], {});
-    expect(plan.doc.pages![0]!.blocks).toEqual([{ type: 'text', text: 'Visible' }]);
+    // The board is wider than high, so its words carry their size (V10 last, point 2).
+    expect(plan.doc.pages![0]!.blocks).toMatchObject([{ type: 'text', text: 'Visible' }]);
     expect(plan.left).toEqual({ charts: 1, drawings: 1, missingPictures: 1, unsupportedPictures: 1 });
     const notes = wordNotes(plan.left).join(' ');
     expect(notes).toContain('1 chart and 1 drawing were left out');
@@ -60,7 +62,8 @@ describe('the Word plan from a design', () => {
     const second = { ...design.boards[0]!, id: 'second', name: 'Settings', root: el('r2', 'div', [el('b2', 'p', [{ text: 'Board two' }])]) };
     design.boards.push(second);
     const plan = wordPlan(design, ['second', design.boards[0]!.id], {});
-    expect(plan.doc.pages!.map((p) => p.title)).toEqual(['Settings', 'Home']);
+    // A board's name is never printed (V10 last, point 4): no page has a title from its name.
+    expect(plan.doc.pages!.map((p) => p.title)).toEqual([undefined, undefined]);
     expect(plan.doc.pages!.map((p) => p.newPage)).toEqual([false, true]);
     expect(plan.doc.title).toBe('Plan <b>&</b>');
   });

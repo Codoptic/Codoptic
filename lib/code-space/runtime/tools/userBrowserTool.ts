@@ -501,6 +501,8 @@ const HAND_OVER_POLL_MS = 1_000;
  * their hands, and the run goes on by itself once the page shows that it is done, or when they hand it back.
  */
 async function handOver(host: ToolHost, call: ToolCall, ctx: CodeAgentContext, driver: BrowserDriver, tabId: number, input: Record<string, unknown>): Promise<ToolExecutionResult> {
+  // A comparison has nobody to hand the page to: it is not asked, and the run goes on without it.
+  if (ctx.nobodyAnswers) return { content: 'Not run: hand_over needs the person, and a comparison has nobody to hand the page to. Go on without it.', isError: true, recoverable: true, refused: 'needs_approval' };
   const before = await readPage(driver, tabId, ctx.signal);
   const site = siteOf(before.tab.url);
   const what = str(input.text).trim().replace(/\s+/g, ' ').slice(0, 200) || (before.check ? `Do the ${before.check} check` : '');

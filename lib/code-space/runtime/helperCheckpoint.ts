@@ -19,6 +19,11 @@ export function isHelperActive(home: string, id: string): boolean {
   return active.has(keyOf(home, id));
 }
 
+/** A process that died takes its active checkpoints with it. A test that simulates a restart within one process calls this first. */
+export function forgetActiveCheckpoints(): void {
+  active.clear();
+}
+
 export interface Checkpoint {
   /** Asks for a save and returns at once. */
   request(): void;

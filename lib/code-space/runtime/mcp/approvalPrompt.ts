@@ -47,14 +47,16 @@ export async function requestMcpServerApproval(options: {
   const toolCallId = mcpApprovalPromptId(options.root, options.spec.name, fingerprint);
   if (getParkedToolCall(toolCallId)) return false;
   const input = { root: options.root, server: options.spec.name, fingerprint };
-  parkToolCall({ toolCallId, runId: '', name: MCP_APPROVAL_TOOL, input, cwd: options.root, createdAt: Date.now() } satisfies ParkedToolCall);
+  const reason = 'A configured MCP server is waiting for approval. Its tools are offered to the agent only after you approve this exact server.';
+  const { card } = options;
+  parkToolCall({ toolCallId, runId: '', name: MCP_APPROVAL_TOOL, input, cwd: options.root, createdAt: Date.now(), reason, card } satisfies ParkedToolCall);
   await options.emitRuntime('tool.approval.required', {
     tool: MCP_APPROVAL_TOOL,
-    reason: 'A configured MCP server is waiting for approval. Its tools are offered to the agent only after you approve this exact server.',
+    reason,
     toolCallId,
     input,
     cwd: options.root,
-    card: options.card,
+    card,
   });
   return true;
 }
@@ -106,14 +108,16 @@ export async function requestMcpToolChangeApproval(options: {
   const toolCallId = mcpApprovalPromptId(options.root, options.spec.name, `${fingerprint}:${shownSet}`);
   if (getParkedToolCall(toolCallId)) return null;
   const input = { root: options.root, server: options.spec.name, fingerprint, pins };
-  parkToolCall({ toolCallId, runId: '', name: MCP_APPROVAL_TOOL, input, cwd: options.root, createdAt: Date.now() } satisfies ParkedToolCall);
+  const reason = 'An approved MCP server changed or added tools. They stay held back until you approve this exact list.';
+  const card = mcpToolChangeCard(options.spec, options.held);
+  parkToolCall({ toolCallId, runId: '', name: MCP_APPROVAL_TOOL, input, cwd: options.root, createdAt: Date.now(), reason, card } satisfies ParkedToolCall);
   await options.emitRuntime('tool.approval.required', {
     tool: MCP_APPROVAL_TOOL,
-    reason: 'An approved MCP server changed or added tools. They stay held back until you approve this exact list.',
+    reason,
     toolCallId,
     input,
     cwd: options.root,
-    card: mcpToolChangeCard(options.spec, options.held),
+    card,
   });
   return toolCallId;
 }

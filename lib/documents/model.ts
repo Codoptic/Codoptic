@@ -8,17 +8,40 @@ export type DocumentKind = 'deck' | 'report' | 'sheet' | 'poster';
 export const DOCUMENT_KINDS: DocumentKind[] = ['deck', 'report', 'sheet', 'poster'];
 
 export type Block =
-  | { type: 'heading'; text: string; level?: 1 | 2 | 3; color?: string; align?: Align }
-  | { type: 'text'; text: string; runs?: Run[]; color?: string; align?: Align; bold?: boolean }
-  | { type: 'bullets'; items: string[]; ordered?: boolean; levels?: number[]; native?: NativeList }
-  | { type: 'table'; header: string[]; rows: (string | number)[][]; caption?: string; plain?: boolean; summaryRows?: number }
+  | { type: 'heading'; text: string; level?: 1 | 2 | 3; color?: string; align?: Align; /** Word: the run's size in points, when it differs from the level's style. */ size?: number; /** Word: false when the design's words are not bold, so the heading style's bold is turned off. */ bold?: boolean }
+  | { type: 'text'; text: string; runs?: Run[]; color?: string; align?: Align; bold?: boolean; /** Word: the paragraph's own shading (a band or button), #RRGGBB. */ fill?: string; /** Word: the text's size in points, when the design sets it clearly larger than body text. */ size?: number }
+  | { type: 'bullets'; items: string[]; ordered?: boolean; levels?: number[]; native?: NativeList; /** The items' ink, #RRGGBB, when the theme's is not right (a band). */ color?: string }
+  | { type: 'table'; header: string[]; rows: (string | number)[][]; caption?: string; plain?: boolean; summaryRows?: number; look?: TableLook }
   | { type: 'chart'; kind: 'bar' | 'line' | 'pie'; title?: string; categories: string[]; series: { name: string; values: number[] }[] }
   | { type: 'image'; path: string; alt: string; width?: number; share?: number }
   | { type: 'quote'; text: string; by?: string }
+  /** Two or three parts side by side with no lines (Word: a table of one row). `shares` are the parts' widths. */
+  /**
+   * Parts side by side with no lines. `rows`, when given, is the whole grid (each row's cells) and `cells` is its first row: rows
+   * that follow each other share one set of column widths. `rule` draws a line under each row; `rowPad` is the space above and
+   * below each row, in CSS pixels; `gap` is the space after each part, in CSS pixels (the design's own gap). `fill` shades the row.
+   */
+  | { type: 'columns'; cells: Block[][]; shares?: number[]; rows?: Block[][][]; rule?: string; rowPad?: number; gap?: number; /** A band: the row's shading across the width, #RRGGBB. */ fill?: string }
   | { type: 'stat'; value: string; label: string };
 
 /** How a line is set across the page. Only set by a writer that has it (a design); the rest are set by the theme. */
 export type Align = 'left' | 'center' | 'right';
+
+/**
+ * A table's own look, set by a writer that has one (a design). Only what the design sets is given: a header fill and ink (none
+ * when the design has none), the rule colour, column widths as shares of the width, and each column's alignment.
+ */
+export interface TableLook {
+  headFill?: string;
+  headInk?: string;
+  rule?: string;
+  widths?: number[];
+  align?: Align[];
+  /** The design's padding above and below each row, in CSS pixels. Undefined keeps the writer's own padding. */
+  rowPad?: number;
+  /** True when the design draws a rule under each row (and none above the table). */
+  rowRules?: boolean;
+}
 
 /**
  * A list written with Word's own numbering: each item is numbered or bulleted by its own kind, nested items go one level in,
@@ -37,6 +60,10 @@ export interface Run {
   code?: boolean;
   /** A web, mail or phone address. Anything else is written as plain text. */
   href?: string;
+  /** Word: the words' own shading (a button's fill), #RRGGBB. */
+  fill?: string;
+  /** Word: a thin border round the words (an outlined button), #RRGGBB. No fill. */
+  outline?: string;
 }
 
 export type SlideLayout =
@@ -52,6 +79,8 @@ export interface Page {
   source?: string;
   /** Starts a new Word page. Word sections otherwise run on. */
   newPage?: boolean;
+  /** Word: the page is landscape (a board wider than high). Pages that differ in this start a new section. */
+  landscape?: boolean;
   /** A brief's side column: the ask. Other formats leave it out. */
   aside?: Block[];
 }
@@ -143,6 +172,13 @@ export interface DocumentModel {
   titleLine?: boolean;
   /** Word only: false leaves the page header empty. Default true, which repeats the title on each page after the first. */
   pageHeader?: boolean;
+  /** Word only: the size in points of each heading level's style, where a design sets one size for all headings of a level. */
+  headingSizes?: { 1?: number; 2?: number; 3?: number };
+  /**
+   * Word only: a design's own footer, written once as the footer of every page. `left` is its words; `page` is how its page
+   * number reads ("Page 1 of 1", or "1 / 5"), written as Word's own page fields. `rule` is the footer's top rule colour.
+   */
+  footer?: { left: string; page: 'page-of' | 'slash'; rule?: string };
 }
 
 export type ValidResult = { ok: true; document: DocumentModel } | { ok: false; errors: string[] };

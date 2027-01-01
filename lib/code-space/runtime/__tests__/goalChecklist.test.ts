@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssistantTurn, ChatMessage } from '@/lib/agent/providers';
 import { chatTurnWithTools } from '@/lib/agent/providers';
-import { judgeGoal, askedPoints } from '../goalJudge';
+import { judgeGoal, askedPoints, demandAnswer } from '../goalJudge';
 
 // The goal judge derives its checklist once per goal and keeps it, so later checks judge the same numbered items.
 vi.mock('@/lib/agent/providers', () => {
@@ -80,10 +80,72 @@ describe('a point the independent check could not settle', () => {
     expect(JSON.stringify(tools)).toContain('shown');
   });
 
+  // The judge quoted real output for a point and still listed it as not shown, in 6 of 8 answers on the same evidence.
+  const alone = async (answers: { line?: string; holds?: boolean; shows?: boolean; unmet?: number[]; quoted?: boolean }) => {
+    mocked.mockReset();
+    mocked.mockImplementation(async (...args: unknown[]) => {
+      const tool = (args[2] as Array<{ name: string }>)[0]!.name;
+      if (tool === 'goal_verdict') return call('goal_verdict', { unmet: answers.unmet ?? [1], reason: 'R1 is shown by Total: 230.', shown: answers.quoted === false ? [] : [{ item: 1, line: 'Total: 230' }] });
+      if (tool === 'point_shown') return call('point_shown', { line: answers.line ?? 'Total: 230', holds: answers.holds ?? true });
+      return call('line_shows_it', { shows_it: answers.shows ?? true });
+    });
+    return judgeGoal(session, { ...input, printed, proves: (line: string) => (printed(line) ? { command: 'node report.mjs', output: 'Total: 230' } : null) });
+  };
+
+  it('is looked at on its own when only such points are left, and met when a run shows it', async () => {
+    expect(await alone({})).toEqual({ met: true, unmet: [], reason: 'Shown by what was run: prints JSON.' });
+  });
+
+  it('stays unmet when the judge says met and the line it quotes is about something else', async () => {
+    expect(await alone({ unmet: [], shows: false })).toMatchObject({ met: false, unmet: [1], reason: expect.stringContaining('What was run does not show R1.') });
+  });
+
+  it.each([
+    ['the line was never printed', { quoted: false, line: '{"total":230}' }],
+    ['it does not hold', { quoted: false, holds: false }],
+    ['the line is about something else', { shows: false }],
+    ['another item is missing too', { unmet: [1, 2] }],
+  ])('stays unmet when %s', async (_why, answers) => {
+    expect((await alone(answers))?.met).toBe(false);
+  });
+
+  it('is settled by the files that are on disk, when it is about them', async () => {
+    const listed = 'test/a.test.js (9 lines)\ntest/b.test.js (4 lines)';
+    const verdict = async (filesOnDisk: string | undefined, shows: boolean) => {
+      mocked.mockReset();
+      mocked.mockImplementation(async (...args: unknown[]) => {
+        const tool = (args[2] as Array<{ name: string }>)[0]!.name;
+        if (tool === 'goal_verdict') return call('goal_verdict', { unmet: [1], reason: 'Nothing shows R1.', shown: [] });
+        // In a long record the model looks past the list and quotes a bare count.
+        if (tool === 'point_shown') return call('point_shown', { line: 'Total: 230', holds: true });
+        return call('line_shows_it', { shows_it: shows && JSON.stringify(args[1]).includes('b.test.js') });
+      });
+      return (await judgeGoal(session, { ...input, checklist: ['tests exist for a and b'], unsettled: ['tests exist for a and b'], printed, filesOnDisk, proves: (line: string) => (line === listed ? { command: 'list', output: listed } : printed(line) ? { command: 'node report.mjs', output: 'Total: 230' } : null) }))?.met;
+    };
+    expect(await verdict(listed, true)).toBe(true);
+    expect(await verdict(undefined, true)).toBe(false);
+    expect(await verdict(listed, false)).toBe(false);
+  });
+
   it('asks for no quote when nothing was left open', async () => {
     mocked.mockReset();
     mocked.mockResolvedValue(call('goal_verdict', { unmet: [], reason: 'Shown.' }));
     expect((await judgeGoal(session, { ...input, unsettled: undefined, printed }))?.met).toBe(true);
+  });
+});
+
+describe('a sentence that only asks for a reply', () => {
+  const session = { id: 'openai', model: 'test', apiKey: '' } as never;
+  const input = { sentence: 'Tell me the result.', request: 'Add a store. Tell me the result.', items: ['the store exists'] };
+  const answered = async (row: Record<string, unknown>) => {
+    mocked.mockReset().mockResolvedValue(call('sentence_is_demand', row));
+    return demandAnswer(session, input);
+  };
+
+  it('is no demand on the work, and a demand is still one when the answer leaves that out', async () => {
+    expect((await answered({ must_hold: true, missing: true, only_reply: true })).mustHold).toBe(false);
+    expect((await answered({ must_hold: true, missing: true, only_reply: false })).mustHold).toBe(true);
+    expect((await answered({ must_hold: true, missing: true })).mustHold).toBe(true);
   });
 });
 
