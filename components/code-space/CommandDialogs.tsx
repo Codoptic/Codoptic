@@ -3,6 +3,7 @@
 import { Check, Download, Minimize2, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Dialog, IconButton } from '@/components/ui';
+import { CodeSpaceEvals } from '@/components/evals/CodeSpaceEvals';
 import { HealthPanel } from '@/components/health/HealthPanel';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { field } from '@/components/ui/Field';
@@ -232,7 +233,10 @@ export function HelpDialog({ commands, onPick, onClose }: { commands: readonly S
 }
 
 /** `/skills`: what the agent can use here, and what Claude has on this computer that can be added. */
-export function SkillsDialog({ skills, onPick, onChanged, onClose }: { skills: readonly SlashCommand[]; onPick: (name: string) => void; onChanged: () => void; onClose: () => void }) {
+/** C17: the model a comparison of an agent or skill uses: the session's own model, as a run uses it. */
+export interface EvalModelView { providerId: string; model: string; apiKey?: string; endpoint?: string }
+
+export function SkillsDialog({ skills, onPick, onChanged, onClose, projectRoot, model }: { skills: readonly SlashCommand[]; onPick: (name: string) => void; onChanged: () => void; onClose: () => void; projectRoot?: string; model?: EvalModelView }) {
   const [offers, setOffers] = useState<ClaudeSkillOffer[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -269,6 +273,7 @@ export function SkillsDialog({ skills, onPick, onChanged, onClose }: { skills: r
   };
   return (
     <Dialog title="Skills" description="Instructions the agent reads when a job calls for them. Name one with / to be sure it is used." onClose={onClose} width={680}>
+      {projectRoot && model && <SkillExamples skills={skills} projectRoot={projectRoot} model={model} />}
       {problem && <p role="alert" className="mb-3 text-danger">{problem}</p>}
       <input data-autofocus type="search" aria-label="Find a skill" className={`${field} mb-4`} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a skill" />
       <section aria-label="Skills Claude has">
@@ -425,7 +430,7 @@ export function HooksDialog({ projectRoot, projectId, onClose }: { projectRoot?:
 }
 
 /** `/agents`: named helpers this project and this computer can start, and a way to make or edit one. */
-export function AgentsDialog({ projectRoot, projectId, onClose }: { projectRoot?: string; projectId?: string; onClose: () => void }) {
+export function AgentsDialog({ projectRoot, projectId, onClose, model }: { projectRoot?: string; projectId?: string; onClose: () => void; model?: EvalModelView }) {
   const [agents, setAgents] = useState<NamedHelper[] | null>(null);
   const [trusted, setTrusted] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -498,6 +503,11 @@ export function AgentsDialog({ projectRoot, projectId, onClose }: { projectRoot?
             <input type="checkbox" checked={origin === 'project'} onChange={(event) => setOrigin(event.target.checked ? 'project' : 'user')} />
             Keep it in this project
           </label>
+        )}
+        {editing !== 'new' && projectRoot && model && editing.origin === 'project' && (
+          <div className="mt-4 border-t border-ink-600 pt-4">
+            <CodeSpaceEvals projectRoot={projectRoot} item={`agent:${editing.name}`} copy="project" model={model} />
+          </div>
         )}
       </Dialog>
     );
@@ -632,5 +642,24 @@ export function EvalReviewDialog({ projectRoot, projectId, onClose }: { projectR
       {!output && !problem && <p className="text-ink-400">Scoring…</p>}
       {output && <pre className="whitespace-pre-wrap text-[13px] leading-5 text-ink-200">{output}</pre>}
     </Dialog>
+  );
+}
+
+/** C17: the examples of one skill of this project, with a picker. Skills with no file in the project have no comparison. */
+function SkillExamples({ skills, projectRoot, model }: { skills: readonly SlashCommand[]; projectRoot: string; model: EvalModelView }) {
+  const names = useMemo(() => skills.filter((skill) => skill.origin === 'skill').map((skill) => skill.name), [skills]);
+  const [chosen, setChosen] = useState('');
+  const pick = chosen || names[0] || '';
+  if (!names.length) return null;
+  return (
+    <section aria-label="Skill examples" className="mb-4 space-y-3">
+      <label className="block text-[13px] text-ink-200">
+        Examples and comparison for
+        <select className={`${field} ml-2`} value={pick} onChange={(event) => setChosen(event.target.value)}>
+          {names.map((name) => <option key={name} value={name}>{name}</option>)}
+        </select>
+      </label>
+      {pick && <CodeSpaceEvals key={pick} projectRoot={projectRoot} item={`skill:${pick}`} copy="project" model={model} />}
+    </section>
   );
 }

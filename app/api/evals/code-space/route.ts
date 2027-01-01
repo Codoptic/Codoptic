@@ -1,4 +1,6 @@
 /** Code Space saved examples: save a finished run as an example, list an item's examples, and compare two versions of it. */
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import { z } from 'zod';
 import { compareCodeSpaceItem } from '@/lib/code-space/eval/compareItem';
 import { caseDir, deleteCase, listCases, saveCase, updateCase } from '@/lib/code-space/eval/caseStore';
@@ -36,6 +38,7 @@ const CheckSchema = z.discriminatedUnion('kind', [
 const Body = z.discriminatedUnion('do', [
   z.object({ do: z.literal('edit'), projectRoot: Project, item: Item, id: z.string().max(64), input: z.string().max(8_000).optional(), expected: z.string().max(8_000).optional(), checks: z.array(CheckSchema).max(20).optional() }).strict(),
   z.object({ do: z.literal('delete'), projectRoot: Project, item: Item, id: z.string().max(64) }).strict(),
+  z.object({ do: z.literal('text'), projectRoot: Project, item: Item }).strict(),
   z.object({ do: z.literal('save'), projectRoot: Project, item: Item, runId: Id }).strict(),
   z.object({ do: z.literal('list'), projectRoot: Project, item: Item }).strict(),
   z.object({
@@ -89,6 +92,16 @@ export async function POST(req: Request) {
     return result.ok ? Response.json({ ok: true }) : Response.json({ error: result.reason }, { status: 409 });
   }
   if (body.do === 'delete') return Response.json({ deleted: await deleteCase(root, body.item, body.id) });
+  // C17: the text a comparison starts from is the item's own file. The item name is already limited to safe characters.
+  if (body.do === 'text') {
+    const [kind, name] = body.item.split(':') as ['agent' | 'skill', string];
+    const file = kind === 'agent' ? path.join(root, '.codoptic', 'agents', `${name}.md`) : path.join(root, '.codoptic', 'skills', name, 'SKILL.md');
+    try {
+      return Response.json({ text: await fs.readFile(file, 'utf8') });
+    } catch {
+      return bad('That agent or skill has no file in this project.', 404);
+    }
+  }
 
   if (body.do === 'save') {
     const draft = await draftFromRun(body.runId);

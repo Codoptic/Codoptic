@@ -62,4 +62,16 @@ describe('C12: the compare route judges examples without a code check', () => {
     const removed = await call({ do: 'delete', projectRoot: root, item: 'skill:hello', id: saved.id });
     expect((await removed.json()).deleted).toBe(true);
   });
+
+  it('the text of a project agent or skill is read from its file (C17)', async () => {
+    const { mkdirSync, writeFileSync } = await import('node:fs');
+    mkdirSync(path.join(root, '.codoptic', 'skills', 'hello'), { recursive: true });
+    writeFileSync(path.join(root, '.codoptic', 'skills', 'hello', 'SKILL.md'), 'Say hi.\n');
+    const { POST } = await import('../route');
+    const read = await POST(new Request('http://127.0.0.1/api/evals/code-space', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ do: 'text', projectRoot: root, item: 'skill:hello' }) }));
+    expect(read.status).toBe(200);
+    expect((await read.json()).text).toBe('Say hi.\n');
+    const missing = await POST(new Request('http://127.0.0.1/api/evals/code-space', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ do: 'text', projectRoot: root, item: 'skill:nothere' }) }));
+    expect(missing.status).toBe(404);
+  });
 });
