@@ -175,7 +175,7 @@ export function CodeSpaceCompare({
       {planned !== null && !busy && (
         <p className="text-[14px] text-ink-200">
           {planned} model {planned === 1 ? 'run' : 'runs'}{estimate ? `, ${estimate} from your last comparison` : ''}.{' '}
-          {!free && 'This model is paid, so its cost is not estimated here. Nothing starts until you say yes.'}
+          {!free && `Price not known, ${planned} ${planned === 1 ? 'run' : 'runs'}. Nothing starts until you say yes.`}
         </p>
       )}
       {unsavedCount > 0 && (
