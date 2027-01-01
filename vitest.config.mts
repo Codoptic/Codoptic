@@ -15,7 +15,7 @@ export default defineConfig({
     // The page address relative requests go to. The default, localhost:3000, is where a person's own dev server may be listening.
     environmentOptions: { happyDOM: { url: 'http://codoptic-tests.invalid/' } },
     include: ['lib/**/*.test.ts', 'scripts/**/*.test.ts', 'app/**/*.test.ts', 'components/**/*.test.{ts,tsx}', 'tests/**/*.spec.ts'],
-    exclude: ['tests/e2e/**', 'node_modules/**', '.next/**'],
+    exclude: ['tests/e2e/**', 'node_modules/**', '.next/**', 'lib/share/__attack__/**'],
     globals: false,
     setupFiles: ['./vitest.setup.ts'],
     // Many tests run a real runtime, git or a shell. The 5 s default failed two of them (taking 1.8 s to 5 s alone) when a probe run or the

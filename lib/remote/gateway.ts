@@ -9,6 +9,9 @@ import { APPROVAL_COOKIE, getApprovalNonce } from '@/lib/security/approvalAuthor
 import { AccessError, endSession, finishPairing, finishSignIn, pairingOptions, readSession, signInOptions, SESSION_MAX_MS, takeAttempt, takeConfirmed, type Site } from './access';
 import { CONFIRMED_HEADER, GATE_HEADER, gateValue, PHONE_HEADER } from './gate';
 import { LOCK_CSS, LOCK_JS, lockPage, MANIFEST, SERVICE_WORKER } from './lockPage';
+import { serveShare } from '@/lib/share/serve';
+import { limitConnections } from './connections';
+import { visitorAddress, visitorProofSecret } from '@/lib/share/visitor';
 
 /**
  * The only thing the tunnel can reach. It listens on this Mac's loopback, lets in a paired phone with a live session, and
@@ -137,7 +140,8 @@ export function createGateway(options: GatewayOptions): http.Server {
   // Each reader below has its own, shorter limit; this one leaves room for pictures over a slow line.
   server.requestTimeout = 130_000;
   server.headersTimeout = 15_000;
-  server.maxConnections = 200;
+  // Idle connections are closed, the oldest first when full, so a flood of silent sockets cannot keep a paired phone out.
+  limitConnections(server);
   return server;
 }
 
@@ -183,6 +187,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, optio
   const { pathname } = url;
   // An encoded slash, dot or backslash means one thing here and another to whoever decodes it next. No address of ours has one.
   if (/^[^?]*(%(2e|2f|5c|25|00)|\\|\/\/)/i.test(req.url ?? '')) return send(res, 404, { error: { code: 'not_here', message: 'That is not available on the phone.' } });
+  // Shared links are answered here, from their own folder, before any session or Codoptic code. They never reach the app.
+  if (pathname === '/d' || pathname.startsWith('/d/')) return serveShare(req, res, pathname, method);
 
   if (method === 'GET' || method === 'HEAD') {
     if (pathname === '/manifest.webmanifest') return asset(res, 'application/manifest+json', MANIFEST);
@@ -253,7 +259,7 @@ async function auth(req: http.IncomingMessage, res: http.ServerResponse, site: S
     if (pathname === '/auth/me') return send(res, 200, { unlocked: Boolean(readSession(token)) });
     return send(res, 404, { error: { code: 'not_here', message: 'That is not available on the phone.' } });
   }
-  const from = String(req.headers['cf-connecting-ip'] ?? 'unknown');
+  const from = visitorAddress(req, visitorProofSecret());
   // A code or passkey cannot be guessed at any rate, so the shared limit only spares this Mac. Low, it would let a stranger keep the owner out.
   if (!takeAttempt(`auth:${from}`, 20) || !takeAttempt('auth:everyone', 600)) return send(res, 429, { error: { code: 'slow_down', message: 'Too many tries. Wait a minute, then try again.' } }, { 'retry-after': '60' });
   // Nobody signs in over a dozen connections. Held open and slow, they would keep others out.
