@@ -7,6 +7,7 @@ import { runtimeAttempt } from '@/lib/code-space/eval/runAttempt';
 import { unsavedChanges } from '@/lib/code-space/eval/unsaved';
 import { sweepLeftCopiesOnce } from '@/lib/code-space/eval/copyLedger';
 import { modelJudge } from '@/lib/code-space/eval/judge';
+import { readJob, writeJob } from '@/lib/code-space/eval/jobs';
 import { AgentRuntimeRequestSchema } from '@/lib/code-space/runtime/run/schemas';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { guardPath } from '@/lib/security/pathGuard';
@@ -90,22 +91,38 @@ export async function POST(req: Request) {
   await sweepLeftCopiesOnce();
   const controller = new AbortController();
   running.set(body.compareId, controller);
-  try {
-    const outcome = await compareCodeSpaceItem({
-      itemId: `code-space:${body.item}`,
-      projectRoot: body.copy === 'project' ? root : null,
-      cases,
-      baseline: body.baseline,
-      candidate: body.candidate,
-      runs: body.runs,
-      withUnsaved: body.withUnsaved,
-      signal: controller.signal,
-      attempt: runtimeAttempt(body.model, { kind, name }),
-      // C12: an example with no code check is judged by the session's own model, blind (see judge.ts).
-      judge: modelJudge(body.model),
-    });
-    return Response.json(outcome);
-  } finally {
-    running.delete(body.compareId);
-  }
+  const planned = cases.length * 2 * body.runs;
+  const startedAt = Date.now();
+  // C15: the comparison is a job. It goes on after this reply; the page reads its progress with GET, also after a reload.
+  await writeJob({ compareId: body.compareId, item: body.item, state: 'running', runsFinished: 0, runsPlanned: planned, startedAt, updatedAt: startedAt });
+  void (async () => {
+    try {
+      const outcome = await compareCodeSpaceItem({
+        itemId: `code-space:${body.item}`,
+        projectRoot: body.copy === 'project' ? root : null,
+        cases,
+        baseline: body.baseline,
+        candidate: body.candidate,
+        runs: body.runs,
+        withUnsaved: body.withUnsaved,
+        signal: controller.signal,
+        attempt: runtimeAttempt(body.model, { kind, name }),
+        judge: modelJudge(body.model),
+        onProgress: (runsFinished, runsPlanned) => void writeJob({ compareId: body.compareId, item: body.item, state: 'running', runsFinished, runsPlanned, startedAt, updatedAt: Date.now() }).catch(() => undefined),
+      });
+      await writeJob({ compareId: body.compareId, item: body.item, state: outcome.stopped ? 'stopped' : 'done', runsFinished: outcome.runsFinished, runsPlanned: outcome.runsPlanned, startedAt, updatedAt: Date.now(), result: outcome });
+    } catch (error) {
+      await writeJob({ compareId: body.compareId, item: body.item, state: 'failed', runsFinished: 0, runsPlanned: planned, startedAt, updatedAt: Date.now(), error: error instanceof Error ? error.message.slice(0, 200) : 'The comparison failed.' }).catch(() => undefined);
+    } finally {
+      running.delete(body.compareId);
+    }
+  })();
+  return Response.json({ compareId: body.compareId, state: 'running', runsPlanned: planned }, { status: 202 });
+}
+
+/** The job's progress, or its result once it is done. Reads the same after a reload, and after a restart. */
+export async function GET(req: Request) {
+  const compareId = new URL(req.url).searchParams.get('compareId') ?? '';
+  const job = await readJob(compareId, new Set(running.keys()));
+  return job ? Response.json(job) : bad('No such comparison.', 404);
 }

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 // C12: a compare of examples without a code check is judged by the session's model, not refused with "not connected yet".
-const compare = vi.fn(async () => ({ verdict: { headline: 'ok', examples: [], notProven: '' }, runsFinished: 0, runsPlanned: 0, stopped: false, runs: 1 }));
+const compare = vi.fn(async (_options: unknown) => ({ verdict: { headline: 'ok', examples: [], notProven: '' }, runsFinished: 0, runsPlanned: 0, stopped: false, runs: 1 }));
 vi.mock('@/lib/code-space/eval/compareItem', () => ({ compareCodeSpaceItem: compare }));
 vi.mock('@/lib/code-space/eval/caseStore', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/code-space/eval/caseStore')>()),
@@ -21,7 +21,7 @@ beforeAll(() => {
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe('C12: the compare route judges examples without a code check', () => {
-  it('starts the comparison with a model judge, not a refusal', async () => {
+  it('starts the comparison with a model judge, not a refusal, and answers at once with its id', async () => {
     const { POST } = await import('../route');
     const body = {
       do: 'compare', compareId: 'abcd1234', projectRoot: root, item: 'skill:hello', copy: 'empty',
@@ -29,9 +29,21 @@ describe('C12: the compare route judges examples without a code check', () => {
       model: { providerId: 'freerouter', model: 'free-model' },
     };
     const response = await POST(new Request('http://127.0.0.1/api/evals/code-space', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }));
-    if (response.status !== 200) throw new Error(`status ${response.status}: ${await response.text()}`);
-    expect(compare).toHaveBeenCalledTimes(1);
-    const options = compare.mock.calls[0]![0] as { judge: unknown };
+    if (response.status !== 202) throw new Error(`status ${response.status}: ${await response.text()}`);
+    expect((await response.json()).compareId).toBe('abcd1234');
+    await vi.waitFor(() => expect(compare).toHaveBeenCalledTimes(1));
+    const options = compare.mock.calls[0]![0] as { judge: unknown; onProgress: unknown };
     expect(typeof options.judge).toBe('function');
+    expect(typeof options.onProgress).toBe('function');
+  });
+
+  it('the job reads back as done with its result, and an unknown id reads as not found', async () => {
+    const { GET } = await import('../route');
+    await vi.waitFor(async () => {
+      const job = await (await GET(new Request('http://127.0.0.1/api/evals/code-space?compareId=abcd1234'))).json();
+      expect(job.state).toBe('done');
+    });
+    const missing = await GET(new Request('http://127.0.0.1/api/evals/code-space?compareId=nosuchjob'));
+    expect(missing.status).toBe(404);
   });
 });

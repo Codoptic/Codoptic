@@ -40,6 +40,8 @@ export interface CodeSpaceCompareOptions {
   runs?: number;
   /** B8: apply the person's tracked unsaved changes to each copy. Off by default: the copy is the last commit. */
   withUnsaved?: boolean;
+  /** C15: told after each run is kept, so a job can show its progress. */
+  onProgress?: (runsFinished: number, runsPlanned: number) => void;
   attempt: Attempt;
   /** True when the answer meets the expected result, false when it does not, null when unclear. */
   judge: (expected: string, answer: string, signal: AbortSignal) => Promise<boolean | null>;
@@ -71,6 +73,8 @@ export async function compareCodeSpaceItem(options: CodeSpaceCompareOptions): Pr
   const caseById = new Map(options.cases.map((item) => [item.id, item]));
   const caseIds = options.cases.map((item) => item.id);
 
+  let finished = 0;
+  const planned = caseIds.length * 2 * runs;
   const outcome = await runRepeats({
     caseIds,
     versions: [fingerprints.baseline, fingerprints.candidate],
@@ -102,6 +106,7 @@ export async function compareCodeSpaceItem(options: CodeSpaceCompareOptions): Pr
     },
     onRecord: async (record: RepeatRecord) => {
       await changeStore(options.itemId, (store) => { store.records.push(record); });
+      if (record.outcome !== 'stopped') options.onProgress?.(++finished, planned);
     },
   });
 

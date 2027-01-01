@@ -12,16 +12,40 @@ interface CompareResult {
   stoppedEarly?: string;
 }
 
+/** A comparison as the server keeps it: its progress, and its result once it is done. */
+interface Job {
+  compareId: string;
+  item: string;
+  state: 'running' | 'done' | 'stopped' | 'failed';
+  runsFinished: number;
+  runsPlanned: number;
+  startedAt: number;
+  updatedAt: number;
+  result?: CompareResult;
+  error?: string;
+}
+
 interface Unsaved {
   tracked: string[];
   untracked: string[];
 }
 
 const STATUS: Record<string, string> = { better: 'Better', worse: 'Worse', same: 'Same', 'not enough runs': 'Not enough runs' };
+const FREE_PROVIDERS = new Set(['freerouter', 'local']);
+const POLL_MS = 1_500;
+
+const jobKey = (projectRoot: string, item: string) => `codoptic.compare:${projectRoot}:${item}`;
+const speedKey = (providerId: string) => `codoptic.compare.msPerRun:${providerId}`;
+
+const minutesText = (ms: number) => {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  return `about ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+};
 
 /**
- * Compares the text in the box against the saved version on the item's examples. Runs happen in throwaway copies of the project;
- * Stop keeps what has finished. Labels are short; the result says when a difference is not proven.
+ * Compares the text in the box against the saved version on the item's examples. A comparison is a job: it goes on after the
+ * page is closed, its progress is read again after a reload, and Stop keeps what has finished. Nothing starts for a paid model
+ * until the person says yes.
  */
 export function CodeSpaceCompare({
   projectRoot,
@@ -38,46 +62,102 @@ export function CodeSpaceCompare({
 }) {
   const [candidate, setCandidate] = useState(baseline.text);
   const [runs, setRuns] = useState(5);
-  const [compareId, setCompareId] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<CompareResult | null>(null);
+  const [job, setJob] = useState<Job | null>(null);
   const [message, setMessage] = useState('');
+  const [caseCount, setCaseCount] = useState<number | null>(null);
+  const [confirming, setConfirming] = useState(false);
   // B8: the copies are the last commit. Unsaved work is named here, and the person may include its tracked part.
   const [unsaved, setUnsaved] = useState<Unsaved | null>(null);
   const [withUnsaved, setWithUnsaved] = useState(false);
+  // C16: the time one run took last time, read after the page is drawn (the server draws the page without a browser store).
+  const [perRun, setPerRun] = useState(0);
 
   useEffect(() => {
+    setPerRun(Number(window.localStorage.getItem(speedKey(model.providerId))) || 0);
+  }, [model.providerId]);
+
+  const post = (body: Record<string, unknown>) =>
+    fetch('/api/evals/code-space', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+
+  // B8: unsaved work, and how many examples there are, for the start line.
+  useEffect(() => {
     let current = true;
-    void fetch('/api/evals/code-space', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ do: 'unsaved', projectRoot }) })
-      .then((response) => (response.ok ? response.json() : null))
+    void post({ do: 'unsaved', projectRoot })
+      .then((response) => (response?.ok ? response.json() : null))
       .then((body: Unsaved | null) => { if (current && body) setUnsaved(body); })
       .catch(() => undefined);
+    void post({ do: 'list', projectRoot, item })
+      .then((response) => (response?.ok ? response.json() : null))
+      .then((body: { cases?: unknown[] } | null) => { if (current && body?.cases) setCaseCount(body.cases.length); })
+      .catch(() => undefined);
     return () => { current = false; };
-  }, [projectRoot]);
+  }, [projectRoot, item]);
 
-  const unsavedCount = (unsaved?.tracked.length ?? 0) + (unsaved?.untracked.length ?? 0);
+  // C15: a comparison started earlier, here or before a reload, is read again from the server.
+  useEffect(() => {
+    const saved = window.localStorage.getItem(jobKey(projectRoot, item));
+    if (!saved) return;
+    let current = true;
+    void fetch(`/api/evals/code-space?compareId=${encodeURIComponent(saved)}`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body: Job | null) => {
+        if (!current) return;
+        if (body) setJob(body);
+        else window.localStorage.removeItem(jobKey(projectRoot, item));
+      })
+      .catch(() => undefined);
+    return () => { current = false; };
+  }, [projectRoot, item]);
 
-  const compare = async () => {
-    const id = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
-    setCompareId(id);
-    setBusy(true);
-    setResult(null);
+  // C15: while a comparison runs, its progress is read until it ends.
+  useEffect(() => {
+    if (job?.state !== 'running') return;
+    const timer = window.setTimeout(() => {
+      fetch(`/api/evals/code-space?compareId=${encodeURIComponent(job.compareId)}`)
+        .then((response) => (response.ok ? response.json() : null))
+        .then((body: Job | null) => {
+          if (!body) return;
+          setJob(body);
+          if (body.state !== 'running' && body.runsFinished > 0) {
+            const elapsed = Math.max(1, body.updatedAt - body.startedAt);
+            window.localStorage.setItem(speedKey(model.providerId), String(elapsed / body.runsFinished));
+          }
+        })
+        .catch(() => undefined);
+    }, POLL_MS);
+    return () => window.clearTimeout(timer);
+  }, [job, model.providerId]);
+
+  const planned = caseCount === null ? null : caseCount * 2 * runs;
+  const free = FREE_PROVIDERS.has(model.providerId);
+  const estimate = planned !== null && perRun > 0 ? minutesText(planned * perRun) : null;
+
+  const start = async () => {
+    setConfirming(false);
     setMessage('');
-    const response = await fetch('/api/evals/code-space', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ do: 'compare', compareId: id, projectRoot, item, copy, baseline: { label: baseline.label, text: baseline.text }, candidate: { label: 'Changed', text: candidate }, runs, model, withUnsaved: withUnsaved && (unsaved?.tracked.length ?? 0) > 0 }),
-    }).catch(() => null);
-    const body = (await response?.json().catch(() => null)) as (CompareResult & { error?: string }) | null;
-    if (response?.ok && body) setResult(body);
-    else setMessage(body?.error ?? 'Could not compare.');
-    setBusy(false);
-    setCompareId('');
+    const id = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+    const response = await post({ do: 'compare', compareId: id, projectRoot, item, copy, baseline: { label: baseline.label, text: baseline.text }, candidate: { label: 'Changed', text: candidate }, runs, model, withUnsaved: withUnsaved && (unsaved?.tracked.length ?? 0) > 0 });
+    const body = (await response?.json().catch(() => null)) as { compareId?: string; runsPlanned?: number; error?: string } | null;
+    if (response?.status === 202 && body?.compareId) {
+      window.localStorage.setItem(jobKey(projectRoot, item), body.compareId);
+      setJob({ compareId: body.compareId, item, state: 'running', runsFinished: 0, runsPlanned: body.runsPlanned ?? 0, startedAt: Date.now(), updatedAt: Date.now() });
+    } else {
+      setMessage(body?.error ?? 'Could not compare.');
+    }
+  };
+
+  // C16: a paid model waits for a yes; a free or local model starts at one press.
+  const compare = () => {
+    if (free) void start();
+    else setConfirming(true);
   };
 
   const stop = () => {
-    if (compareId) void fetch('/api/evals/code-space', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ do: 'stop', compareId }) });
+    if (job?.compareId) void post({ do: 'stop', compareId: job.compareId });
   };
+
+  const busy = job?.state === 'running';
+  const unsavedCount = (unsaved?.tracked.length ?? 0) + (unsaved?.untracked.length ?? 0);
 
   return (
     <section aria-labelledby="code-space-compare" className="space-y-3">
@@ -92,6 +172,12 @@ export function CodeSpaceCompare({
           {Array.from({ length: 10 }, (_, index) => index + 1).map((count) => <option key={count} value={count}>{count}</option>)}
         </select>
       </label>
+      {planned !== null && !busy && (
+        <p className="text-[14px] text-ink-200">
+          {planned} model {planned === 1 ? 'run' : 'runs'}{estimate ? `, ${estimate} from your last comparison` : ''}.{' '}
+          {!free && 'This model is paid, so its cost is not estimated here. Nothing starts until you say yes.'}
+        </p>
+      )}
       {unsavedCount > 0 && (
         <div className="space-y-1 rounded-xl border border-ink-600 p-2 text-[14px] text-ink-200">
           <p>{unsavedCount === 1 ? '1 changed file' : `${unsavedCount} changed files`} not saved yet. The runs use the last saved commit, so they do not have {unsavedCount === 1 ? 'it' : 'them'}.</p>
@@ -104,19 +190,35 @@ export function CodeSpaceCompare({
           {(unsaved?.untracked.length ?? 0) > 0 && <p>New files not yet added to git are never included.</p>}
         </div>
       )}
-      <div className="flex gap-2">
-        <Button filled className="min-h-11" disabled={busy} title="Runs each example on both versions in throwaway copies." onClick={() => void compare()}>Compare</Button>
-        {busy && <Button className="min-h-11" title="Keeps the runs that have finished and stops the rest." onClick={stop}>Stop</Button>}
-      </div>
+      {confirming ? (
+        <div role="alertdialog" aria-label="Confirm paid comparison" className="space-y-2 text-[14px] text-ink-200">
+          <p>Start {planned ?? 'these'} runs on a paid model?</p>
+          <div className="flex gap-2">
+            <Button filled className="min-h-11" onClick={() => void start()}>Yes, start</Button>
+            <Button className="min-h-11" onClick={() => setConfirming(false)}>Not now</Button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex gap-2">
+          <Button filled className="min-h-11" disabled={busy} title="Runs each example on both versions in throwaway copies." onClick={compare}>Compare</Button>
+          {busy && <Button className="min-h-11" title="Keeps the runs that have finished and stops the rest." onClick={stop}>Stop</Button>}
+        </div>
+      )}
+      {busy && job && (
+        <p role="status" className="text-[14px] text-ink-200">
+          {job.runsFinished} of {job.runsPlanned} runs{job.runsFinished > 0 ? `, ${minutesText(((Date.now() - job.startedAt) / job.runsFinished) * (job.runsPlanned - job.runsFinished))} left` : ''}.
+        </p>
+      )}
       {message && <p role="status" className="text-[14px] text-ink-200">{message}</p>}
-      {result && (
+      {job?.state === 'failed' && <p role="status" className="text-[14px] text-ink-200">{job.error ?? 'The comparison failed.'}</p>}
+      {job && job.state !== 'running' && job.result && (
         <div role="status" className="space-y-2 text-[14px] leading-6 text-ink-200">
-          <p className="font-medium text-ink-100">{result.verdict.headline}</p>
-          {result.verdict.notProven && <p>{result.verdict.notProven}</p>}
-          {result.stoppedEarly && <p>{result.stoppedEarly}</p>}
-          {result.stopped && <p>Stopped: {result.runsFinished} of {result.runsPlanned} runs finished.</p>}
+          <p className="font-medium text-ink-100">{job.result.verdict.headline}</p>
+          {job.result.verdict.notProven && <p>{job.result.verdict.notProven}</p>}
+          {job.result.stoppedEarly && <p>{job.result.stoppedEarly}</p>}
+          {job.result.stopped && <p>Stopped: {job.result.runsFinished} of {job.result.runsPlanned} runs finished.</p>}
           <ul className="space-y-1">
-            {result.verdict.examples.map((row) => (
+            {job.result.verdict.examples.map((row) => (
               <li key={row.id} className="break-words">
                 <span className="font-medium">{STATUS[row.status] ?? row.status}</span>: {row.label} ({row.baselinePass} of {row.baselineRuns} before, {row.candidatePass} of {row.candidateRuns} changed)
               </li>
