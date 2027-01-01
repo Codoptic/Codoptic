@@ -711,7 +711,7 @@ async function runCode(
     if (note) runMcp.manager.noteApp(note);
   }
   // The tools this request names are loaded already: say so, so the model uses them before it searches the files (V5_E point 1).
-  const namedLine = named.length ? `Loaded for this request: ${named.map((name) => name.replace(/^mcp__[^_]+__/, '')).join(', ')}. Use them for what the request asks, and search the files only for what they cannot answer.` : '';
+  const namedLine = named.length ? `Loaded for this request: ${named.map((name) => name.replace(/^mcp__[^_]+__/, '')).join(', ')}. When the request is about what the person keeps in that app, use them. When it is about this project's code, work in the files.` : '';
   const systemPromptWithMcp = [systemPrompt, extraNote, schemaNote, connectedAppsLine(appRun.connected(), builtinSpecs), namedLine, offlineNotes.length ? `MCP servers that offer no tools in this run, or need attention before the next run (a sign-in that is about to end), and why:\n${offlineNotes.map((line) => `- ${line}`).join('\n')}` : ''].filter(Boolean).join('\n\n');
   // A terminal or editor client sends one message per request and says it continues the session: it is no rewind, so no count
   // is checked, and the saved count goes up by one (holder.savedCount, which the save at the end of the run uses).

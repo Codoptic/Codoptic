@@ -104,6 +104,17 @@ describe('the tools a request names are offered from the start', () => {
     expect(requestedMcpNames(neon, 'fix the login page', new Map([['neon', { name: 'Neon', purpose: 'Postgres projects.' }]]))).toEqual([]);
   });
 
+  it('offers none for ordinary coding requests that share a word with a tool, while Google is on', () => {
+    for (const request of ['write the docs for the API', 'update docs/setup.md', 'add a slides component to the landing page', 'the sheet component overlaps the header, fix it', 'Sheet component overlaps the header', 'draft a README',
+      'read the events table and add an index', 'replace the text on the button', 'why does the drive letter parsing fail on Windows', 'Drive the tests from one script', 'make the cells in the table sortable', 'style sheets are not loaded in production', 'fix the calendar page']) {
+      expect(requestedMcpNames(tools, request, apps), request).toEqual([]);
+    }
+    const stripe = [{ name: 'mcp__stripe__create_refund', description: 'Refunds a payment' }];
+    const named = new Map([['stripe', { name: 'Stripe', purpose: 'Payments.' }]]);
+    expect(requestedMcpNames(stripe, 'add a stripe to the table rows', named)).toEqual([]);
+    expect(requestedMcpNames(stripe, 'refund the last payment in Stripe', named)).toEqual(['mcp__stripe__create_refund']);
+  });
+
   it('offers nothing for an empty request', () => {
     expect(requestedMcpNames(tools, '', apps)).toEqual([]);
   });
