@@ -10,6 +10,7 @@ import { boardScreenRect, pageBounds, visibleBoards } from '../canvas/visible';
 import { gapCentre, snapAll, type Gap, type Guide } from '../canvas/snap';
 import { panBy, worldToScreen, wheelToView, type View } from '../canvas/viewport';
 import { insertionLine, type InsertLine } from '../canvas/insertion';
+import { dragShift, gapLabelAt, inFlow } from '../canvas/dragShift';
 import { dropTarget, type Container, type Drop } from '../canvas/drop';
 import { openFrameLink, type FrameLink } from './framePort';
 import { cloneElement, findElement, isTextual, moveStyle, parentOf, resizeStyle, textOf } from './elements';
@@ -249,7 +250,7 @@ export function Canvas(props: Props) {
   const elBoard = elSel ? boards.find((b) => b.id === elSel.board) ?? null : null;
   const elRect = elBoard ? boardScreenRect(elBoard, view) : null;
   // The box the handles and the outline sit on: the group of the unlocked selected elements, moving with a drag and set by a resize.
-  const selOffset = live && active?.kind === 'elements' && elBoard && elSel && active.board === elBoard.id ? { x: live.dx, y: live.dy } : { x: 0, y: 0 };
+  const selOffset = elBoard && elSel ? dragShift(active, live, elBoard.id) : { x: 0, y: 0 };
   const handleRect: Rect | null = (() => {
     if (!elBoard || !elSel) return null;
     if (live?.resize) return live.resize.group;
@@ -336,8 +337,8 @@ export function Canvas(props: Props) {
           const b = boxes[board.id]?.[id];
           if (b) start[id] = b;
         }
-        const parent = parentOf(board.root, elSel.ids[0]!);
-        const layout = Boolean(parent && /flex|grid/.test(parent.style.display ?? '')) && !metaKey;
+        const first = elSel.ids[0]!;
+        const layout = inFlow(parentOf(board.root, first), findElement(board.root, first)) && !metaKey;
         drag.current = { kind: 'elements', x: x0, y: y0, zoom, board: board.id, ids: movable, start, layout, copy: altKey };
         setActive(drag.current);
         return;
@@ -402,8 +403,7 @@ export function Canvas(props: Props) {
         const b = boxes[board.id]?.[id];
         if (b) start[id] = b;
       }
-      const parent = parentOf(board.root, element.id);
-      const layout = Boolean(parent && /flex|grid/.test(parent.style.display ?? '')) && !metaKey;
+      const layout = inFlow(parentOf(board.root, element.id), findElement(board.root, element.id)) && !metaKey;
       drag.current = { kind: 'elements', x: x0, y: y0, zoom, board: board.id, ids: movable, start, layout, copy: altKey };
       setActive(drag.current);
     });
@@ -667,7 +667,7 @@ export function Canvas(props: Props) {
             {elSel.ids.map((id) => {
               const b = boxes[elBoard.id]?.[id];
               if (!b) return null;
-              const offset = live && active?.kind === 'elements' && active.board === elBoard.id && elSel.ids.includes(id) ? { x: live.dx, y: live.dy } : { x: 0, y: 0 };
+              const offset = elSel.ids.includes(id) ? dragShift(active, live, elBoard.id) : { x: 0, y: 0 };
               const r = live?.resize?.rects[id] ?? { x: b.x + offset.x, y: b.y + offset.y, w: b.w, h: b.h };
               return <div key={id} data-element={id} className="pointer-events-none absolute outline outline-1 outline-accent" style={{ left: r.x * view.zoom, top: r.y * view.zoom, width: r.w * view.zoom, height: r.h * view.zoom }} />;
             })}
@@ -757,12 +757,13 @@ function GuideLine({ guide, view }: { guide: Guide; view: View }) {
 
 const GAP_WORDS: Record<Gap['side'], string> = { left: 'to the left', right: 'to the right', above: 'above', below: 'below' };
 
-/** A distance label, centred in the gap it measures (board pixels to screen pixels through the view). */
+/** A distance label: the number only, inside the gap it measures when it fits, else just beside the gap. The words are for screen readers. */
 function GapLabel({ gap, box, view }: { gap: Gap; box: Rect; view: View }) {
-  const at = worldToScreen(view, gapCentre(box, gap));
+  const centre = worldToScreen(view, gapCentre(box, gap));
+  const at = gapLabelAt(centre, gap.side, gap.px, view.zoom);
   return (
-    <div aria-hidden className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-accent px-1 text-[11px] leading-4 text-ink-950" style={{ left: at.x, top: at.y }}>
-      {Math.round(gap.px)} px {GAP_WORDS[gap.side]}
+    <div aria-label={`${Math.round(gap.px)} px ${GAP_WORDS[gap.side]}`} className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-accent px-1 text-[11px] leading-4 text-ink-950" style={{ left: at.x, top: at.y }}>
+      {Math.round(gap.px)}
     </div>
   );
 }
