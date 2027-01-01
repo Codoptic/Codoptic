@@ -22,8 +22,8 @@ afterEach(() => {
 function buildApp(): void {
   mkdirSync(path.join(app, '.next'), { recursive: true });
   writeFileSync(path.join(app, '.next', 'BUILD_ID'), 'test');
-  mkdirSync(path.join(app, 'node_modules', 'next', 'dist', 'bin'), { recursive: true });
-  writeFileSync(path.join(app, 'node_modules', 'next', 'dist', 'bin', 'next'), '');
+  mkdirSync(path.join(app, 'scripts'), { recursive: true });
+  writeFileSync(path.join(app, 'scripts', 'local-server.mjs'), '');
 }
 
 const label = () => loginStartLabel(app);
@@ -90,6 +90,30 @@ describe.runIf(process.platform === 'darwin')('Tic always on', () => {
     writeFileSync(path.join(dir, 'state', 'always-on', `${label()}.json`), JSON.stringify({ on: true, port: 3000, root: app, node: '/gone/node', label: label() }));
     resumeAlwaysOnAtBoot();
     expect(readAlwaysOnSettings()?.node).toBe(process.execPath);
+    await setAlwaysOn(false, 3000);
+  });
+
+  it('saves the PATH the app runs with, with node first, so the login start finds npx, git and the rest', async () => {
+    buildApp();
+    vi.stubEnv('PATH', '/opt/homebrew/bin:/usr/bin:/Users/example/project/node_modules/.bin');
+    await setAlwaysOn(true, 3000);
+    const saved = readAlwaysOnSettings()?.path ?? '';
+    expect(saved.split(':')[0]).toBe(path.dirname(process.execPath));
+    expect(saved).toContain('/opt/homebrew/bin');
+    expect(saved).not.toContain('node_modules/.bin');
+    expect(readFileSync(launcher(), 'utf8')).toContain(`PATH='${saved}:/usr/bin:/bin:/usr/sbin:/sbin'`);
+    await setAlwaysOn(false, 3000);
+  });
+
+  it('a start from a stripped environment keeps the saved PATH instead of overwriting it with a short one', async () => {
+    buildApp();
+    vi.stubEnv('PATH', '/opt/homebrew/bin:/usr/local/bin:/usr/bin');
+    await setAlwaysOn(true, 3000);
+    const saved = readAlwaysOnSettings()?.path ?? '';
+    vi.stubEnv('PATH', '/usr/bin:/bin');
+    resumeAlwaysOnAtBoot();
+    expect(readAlwaysOnSettings()?.path).toBe(saved);
+    expect(readFileSync(launcher(), 'utf8')).toContain(saved);
     await setAlwaysOn(false, 3000);
   });
 

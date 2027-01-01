@@ -5,7 +5,7 @@ import { processShared } from '@/lib/processShared';
 import { listRoutines } from '@/lib/tic/routines';
 import { listTics } from '@/lib/tic/store';
 import { awakeMode, keepAwake, type AwakeMode } from './keepAwake';
-import { loginAgentFile, loginStartLabel, renderLauncher, renderLoginAgent } from './loginStart';
+import { launchPath, loginAgentFile, loginStartLabel, pathToKeep, renderLauncher, renderLoginAgent } from './loginStart';
 
 /**
  * Tic always on: Codoptic starts at login, and this Mac stays awake while a Tic job runs or is due within ten minutes.
@@ -19,7 +19,7 @@ const LOOK_EVERY_MS = 30_000;
 const LOOKS_TO_CHANGE = 2;
 const DEFAULT_PORT = 3000;
 
-export interface AlwaysOnSettings { on: boolean; port: number; root: string; node: string; label: string }
+export interface AlwaysOnSettings { on: boolean; port: number; root: string; node: string; label: string; /** The PATH the app ran with when it was turned on, for the login start. */ path: string }
 export interface AlwaysOnView { supported: boolean; on: boolean; port: number; holding: boolean; warnings: string[] }
 export class AlwaysOnError extends Error {}
 
@@ -38,18 +38,19 @@ export function readAlwaysOnSettings(label = currentLabel()): AlwaysOnSettings |
     const raw = JSON.parse(readFileSync(settingsFile(label), 'utf8')) as Partial<AlwaysOnSettings>;
     if (raw.on !== true || typeof raw.root !== 'string' || typeof raw.node !== 'string') return null;
     const port = Number.isInteger(raw.port) && (raw.port as number) > 0 && (raw.port as number) < 65536 ? (raw.port as number) : DEFAULT_PORT;
-    return { on: true, port, root: raw.root, node: raw.node, label };
+    const savedPath = typeof raw.path === 'string' && raw.path ? raw.path : launchPath(undefined, path.dirname(raw.node));
+    return { on: true, port, root: raw.root, node: raw.node, label, path: savedPath };
   } catch {
     return null;
   }
 }
 
 /** Built here means `next start` can run: the build marker and the next binary are both there. */
-export const isBuilt = (root: string): boolean => existsSync(path.join(root, '.next', 'BUILD_ID')) && existsSync(path.join(root, 'node_modules', 'next', 'dist', 'bin', 'next'));
+export const isBuilt = (root: string): boolean => existsSync(path.join(root, '.next', 'BUILD_ID')) && existsSync(path.join(root, 'scripts', 'local-server.mjs'));
 
 function writeLoginStart(settings: AlwaysOnSettings): void {
   mkdirSync(folder(), { recursive: true, mode: 0o700 });
-  writeFileSync(scriptFile(settings.label), renderLauncher({ root: settings.root, node: settings.node, port: settings.port, log: logFile(settings.label) }), { mode: 0o700 });
+  writeFileSync(scriptFile(settings.label), renderLauncher({ root: settings.root, node: settings.node, port: settings.port, log: logFile(settings.label), path: settings.path }), { mode: 0o700 });
   chmodSync(scriptFile(settings.label), 0o700);
   const file = loginAgentFile(agentHome(), settings.label);
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -189,7 +190,7 @@ export async function setAlwaysOn(on: boolean, port: number): Promise<AlwaysOnVi
   }
   const root = appRoot();
   if (!isBuilt(root)) throw new AlwaysOnError('Build Codoptic once first (npm run build), then turn this on.');
-  const settings: AlwaysOnSettings = { on: true, port, root, node: process.execPath, label };
+  const settings: AlwaysOnSettings = { on: true, port, root, node: process.execPath, label, path: launchPath(process.env.PATH, path.dirname(process.execPath)) };
   try {
     writeLoginStart(settings);
   } catch {
@@ -208,7 +209,9 @@ export function resumeAlwaysOnAtBoot(): void {
   if (!settings) return;
   try {
     if (isBuilt(appRoot())) {
-      const refreshed: AlwaysOnSettings = { ...settings, root: appRoot(), node: process.execPath };
+      const nodeDir = path.dirname(process.execPath);
+      const fresh = launchPath(process.env.PATH, nodeDir);
+      const refreshed: AlwaysOnSettings = { ...settings, root: appRoot(), node: process.execPath, path: pathToKeep(settings.path, fresh, nodeDir) };
       writeLoginStart(refreshed);
       writeFileSync(settingsFile(refreshed.label), JSON.stringify(refreshed), { mode: 0o600 });
     }
