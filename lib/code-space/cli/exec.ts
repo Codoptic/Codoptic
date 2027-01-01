@@ -734,6 +734,8 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
     sessionId: options.sessionId,
     ...common,
     messages: [{ role: 'user', content }],
+    // One message per request: the server continues the saved conversation of this session (see the schema).
+    continuesSession: true,
     mode: options.mode,
     maxToolCalls: options.maxToolCalls,
     ...(options.autonomy ? { autonomy: options.autonomy } : {}),

@@ -260,6 +260,8 @@ export class AcpServer {
         apiKey: creds.apiKey,
         ...(creds.endpoint ? { endpoint: creds.endpoint } : {}),
         messages: [{ role: 'user', content }],
+        // One message per prompt: the server continues this session's saved conversation (see the schema).
+        continuesSession: true,
         mode: 'code',
       };
       const stream = await this.options.backend.startTurn(body, turn.controller.signal);
