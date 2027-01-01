@@ -96,17 +96,20 @@ beforeEach(() => {
   requests.length = 0;
 });
 
+/** Long enough for two calls that start together to be seen together on a busy computer; one after the other they never are. */
+const OVERLAP_MS = 600;
+
 describe('the listing runs side by side where it can', () => {
   it('asks which documents to follow and what the request asks for at the same time', async () => {
     scripted();
-    plan = (kind) => (kind === 'where_demands_are' || kind === 'documents_to_follow' ? 40 : 0);
+    plan = (kind) => (kind === 'where_demands_are' || kind === 'documents_to_follow' ? OVERLAP_MS : 0);
     expect(await testIndependently(input())).toMatchObject({ status: 'passed', held: ['P1'], faults: [] });
     expect(together.has('documents_to_follow+where_demands_are')).toBe(true);
   }, 30_000);
 
   it('lists the whole request and the parts of the documents at the same time', async () => {
     scripted();
-    plan = (kind) => (kind === 'points' || kind === 'part' ? 40 : 0);
+    plan = (kind) => (kind === 'points' || kind === 'part' ? OVERLAP_MS : 0);
     expect(await testIndependently(input())).toMatchObject({ status: 'passed', held: ['P1'], faults: [] });
     expect(together.has('part+points')).toBe(true);
     expect(requests.filter((kind) => kind === 'part').length).toBeGreaterThanOrEqual(1);
@@ -134,6 +137,12 @@ describe('the listing has a time limit', () => {
     for (let at = 0; at < limitMs && !settled; at += 1_000) {
       await vi.advanceTimersByTimeAsync(1_000);
       await realSleep(3);
+      // A file still being read takes no fake time: on a busy computer it took a second or two of it, and the limit looked missed.
+      // Quiet several times in a row, since one read often follows another.
+      for (let quiet = 0; quiet < 5 && !settled; quiet += 1) {
+        if (process.getActiveResourcesInfo().some((name) => /^(FSReq|Process)/.test(name))) quiet = -1;
+        await realSleep(1);
+      }
     }
     return work;
   }
