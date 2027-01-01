@@ -42,6 +42,11 @@ describe('number choices for the measure card (V2 piece 3)', () => {
     expect(numberChoices(repeated).map((choice) => choice.value)).not.toContain(4);
   });
 
+  it('does not offer the parts of a version as a measure', () => {
+    const choices = numberChoices('> bench-sample@1.0.0 bench\ntime: 120 ms\n');
+    expect(choices.map((choice) => choice.value)).toEqual([120]);
+  });
+
   it('keeps the JSON path of each number', () => {
     const choices = numberChoices('{"bench":{"time":12.5,"name":"x"}}');
     expect(choices).toEqual([{ value: 12.5, context: 'bench.time: 12.5', rule: { kind: 'json', path: ['bench', 'time'] } }]);

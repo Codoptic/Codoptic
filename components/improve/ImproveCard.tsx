@@ -18,6 +18,9 @@ interface Draft {
   maxHours: string;
 }
 
+/** Reads nothing: used only to run the command once before a rule is chosen. */
+const NO_RULE_YET = { kind: 'line' as const, pattern: '(?!)(x)' };
+
 const DIRECTIONS = [
   { id: 'lower' as const, label: 'Lower is better' },
   { id: 'higher' as const, label: 'Higher is better' },
@@ -115,7 +118,9 @@ export function ImproveCard({
   /** One run of the measure with the rule as it stands. Returns the result, which the card keeps for its words and choices. */
   const tryMeasure = async (): Promise<TryResult> => {
     const built = settingsFromDraft(draft);
-    if (!built.ok) {
+    // No rule yet: the command still runs once, so the numbers it prints can be pressed. The placeholder reads nothing.
+    const noRuleYet = !built.ok && draft.command.trim() !== '' && (draft.ruleKind === 'line' ? !draft.pattern.trim() : !draft.jsonPath.trim());
+    if (!built.ok && !noRuleYet) {
       const failed: TryResult = { ok: false, error: built.error, sample: '', notices: [], choices: [], frozen: [] };
       setTried(failed);
       return failed;
@@ -123,7 +128,10 @@ export function ImproveCard({
     setTrying(true);
     setError(null);
     setChosen(null);
-    const result = await tryImproveMeasure({ projectRoot, command: built.settings.command, rule: built.settings.rule });
+    const command = draft.command.trim();
+    const rule = built.ok ? built.settings.rule : NO_RULE_YET;
+    const ran = await tryImproveMeasure({ projectRoot, command, rule });
+    const result: TryResult = noRuleYet ? { ...ran, ok: false, value: undefined, error: 'Press the number to measure below. It sets the rule.' } : ran;
     setTrying(false);
     setTried(result);
     return result;

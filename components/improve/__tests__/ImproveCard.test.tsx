@@ -126,4 +126,15 @@ describe('ImproveCard while the model is asked', () => {
     expect(onStarted).toHaveBeenCalledTimes(1);
     expect(container?.textContent).toContain('Frozen while the loop runs');
   });
+
+  it('runs the command once with no rule yet, so its numbers can be pressed', async () => {
+    tryMock.mockResolvedValue(result({ ok: false, error: 'No number matched the pattern.', sample: 'time: 12.5 s', choices: [{ value: 12.5, context: 'time: 12.5 s', rule: { kind: 'line', pattern: 'time: ([0-9.]+) s' } }] }));
+    render(<ImproveCard card={answered('npm run bench', '')} projectRoot="/p" projectName="p" sessionId="s" provider={provider} onStarted={vi.fn()} />);
+    await act(async () => button('Try the measure').click());
+    await flush();
+    expect(tryMock).toHaveBeenCalledTimes(1);
+    expect(container?.textContent).toContain('Press the number to measure below');
+    act(() => button('12.5').click());
+    expect(field('Pattern around the number').value).toBe('time: ([0-9.]+) s');
+  });
 });

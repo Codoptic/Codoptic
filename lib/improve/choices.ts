@@ -20,6 +20,8 @@ const NUMBER_TOKEN = /\d+(?:,\d{3})*(?:\.\d+)?/g;
 const CONTEXT_CHARS = 30;
 const MAX_CHOICES = 12;
 const MAX_JSON_DEPTH = 6;
+/** Three or more numbers joined by dots: a version. */
+const VERSION = /\d+(?:\.\d+){2,}/g;
 
 const escapeLiteral = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 
@@ -61,10 +63,13 @@ export function numberChoices(output: string): NumberChoice[] {
   const seen = new Set<string>();
   for (const line of output.split(/\r?\n/)) {
     if (found.length >= MAX_CHOICES) break;
+    // Parts of a version such as 1.0.0 are not measures: a person's own number is never one of them.
+    const versions = [...line.matchAll(VERSION)].map((match) => [match.index, match.index + match[0].length] as const);
     for (const match of line.matchAll(NUMBER_TOKEN)) {
       if (found.length >= MAX_CHOICES) break;
       const start = match.index;
       const end = start + match[0].length;
+      if (versions.some(([from, to]) => start >= from && end <= to)) continue;
       const before = line.slice(Math.max(0, start - CONTEXT_CHARS), start);
       const after = line.slice(end, end + CONTEXT_CHARS);
       const pattern = `${wildcardText(before)}(${NUMBER_SOURCE})${wildcardText(after)}`;

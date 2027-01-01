@@ -53,7 +53,9 @@ export function useImproveCommand({
    * into. The box is emptied as for any sent command; closing the card puts the sentence back.
    */
   const runImproveCommand = (sentence: string) => {
-    if (!projectRootPath || !sessionId) return setReviewNotice({ text: 'Open a folder to improve a number.' });
+    if (!projectRootPath) return setReviewNotice({ text: 'Open a folder to improve a number.' });
+    // The goal belongs to a conversation: in a new chat the sentence stays in the box until one message has been sent.
+    if (!sessionId) return setReviewNotice({ text: 'Send one message first. /improve works inside a conversation, and your sentence stays in the box.' });
     const root = projectRootPath;
     const name = root.split('/').filter(Boolean).pop() ?? root;
     const providerInfo = improveProviderInfo();
