@@ -51,6 +51,18 @@ describe('SVG keeps the board as drawn, measured with the transform taken off', 
     expect(svg).toContain('clip-path="url(#cd-clip-1)"');
   }, 60_000);
 
+  it('a frame of a box that hides its overflow is not cut by the overflow cut', async () => {
+    const framed = box('framed', { width: '100px', height: '60px', overflow: 'hidden', 'border-width': '2px', 'border-style': 'solid', 'border-color': 'rgb(200, 0, 0)' }, [box('inner', { width: '300px', height: '20px', 'background-color': 'rgb(9, 9, 9)' })]);
+    const design = boardWith([framed]);
+    const { svg } = await exportBoardSvg(design, design.boards[0]!.id, {});
+    // The frame is drawn, and the group that draws it has no clip: only the content inside the border is cut.
+    const at = svg.indexOf('stroke="rgb(200, 0, 0)"');
+    expect(at).toBeGreaterThan(-1);
+    const opened = svg.lastIndexOf('<g ', at);
+    const openTag = svg.slice(opened, svg.indexOf('>', opened));
+    expect(openTag).not.toContain('clip-path');
+  }, 60_000);
+
   it('a border of four equal sides is kept as a stroke with its width and colour', async () => {
     const framed = box('framed', { width: '100px', height: '60px', 'border-width': '2px', 'border-style': 'solid', 'border-color': 'rgb(200, 0, 0)' });
     const design = boardWith([framed]);
@@ -88,6 +100,19 @@ describe('SVG keeps the board as drawn, measured with the transform taken off', 
     expect(svg).toContain('<path');
     expect(svg).toContain('d="M0 0L10 0L10 10Z"');
     expect(svg).toContain('fill="rgb(255, 0, 0)"');
+  }, 60_000);
+
+  it('a right-to-left line keeps its full measured width, so its letters are not squeezed', async () => {
+    const line: DesignElement = { id: 'rtl', tag: 'p', style: { margin: '0', 'font-size': '24px', direction: 'rtl', 'text-align': 'right' }, children: [{ text: 'مرحبا بكم في التصميم الجديد' }] };
+    const design = boardWith([line]);
+    const { svg } = await exportBoardSvg(design, design.boards[0]!.id, {});
+    const length = Number(/textLength="([\d.]+)"/.exec(svg)?.[1] ?? 0);
+    // The whole line at 24 px is well over 150 px wide; a line that measured only its first word is about 60 px.
+    expect(length).toBeGreaterThan(150);
+    expect(svg).toContain('direction="rtl"');
+    // The line sits at the right of its box: the x is the right edge, and it runs leftwards from there.
+    const x = Number(/<text x="([\d.-]+)"/.exec(svg)?.[1] ?? 0);
+    expect(x).toBeGreaterThan(200);
   }, 60_000);
 
   it('a picture is kept with its fit: a cover picture is sliced, not stretched', async () => {

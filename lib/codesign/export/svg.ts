@@ -26,7 +26,7 @@ export type SvgItem =
   | { kind: 'image'; x: number; y: number; w: number; h: number; href: string; fit?: string }
   | { kind: 'text'; x: number; y: number; w: number; text: string; family: string; size: number; weight: string; fill: string; fillOpacity?: number; italic?: boolean; decoration?: string; letterSpacing?: number; rtl?: boolean }
   | { kind: 'drawing'; x: number; y: number; w: number; h: number; markup: string }
-  | { kind: 'group'; transform: string; opacity?: number; clip?: { w: number; h: number; rx: number }; children: SvgItem[] };
+  | { kind: 'group'; transform: string; opacity?: number; clip?: { x: number; y: number; w: number; h: number; rx: number }; children: SvgItem[] };
 
 /** XML escaping for text and attribute values: the five characters that can end or break an element. */
 export function escapeXml(value: string): string {
@@ -90,7 +90,7 @@ function renderItem(item: SvgItem, ctx: RenderContext): string {
       ctx.clips += 1;
       const id = `cd-clip-${ctx.clips}`;
       const rx = item.clip.rx > 0 ? ` rx="${num(item.clip.rx)}"` : '';
-      ctx.defs.push(`<clipPath id="${id}"><rect x="0" y="0" width="${num(item.clip.w)}" height="${num(item.clip.h)}"${rx}/></clipPath>`);
+      ctx.defs.push(`<clipPath id="${id}"><rect x="${num(item.clip.x)}" y="${num(item.clip.y)}" width="${num(item.clip.w)}" height="${num(item.clip.h)}"${rx}/></clipPath>`);
       attrs.push(`clip-path="url(#${id})"`);
     }
     return `<g ${attrs.join(' ')}>${item.children.map((child) => renderItem(child, ctx)).join('')}</g>`;
@@ -203,6 +203,8 @@ export const SVG_IN_PAGE = `(() => {
         if (!byTop.has(key)) byTop.set(key, { words: [], left: q.left, top: q.top, right: q.right });
         const line = byTop.get(key);
         line.words.push(m[0]);
+        // A right-to-left line starts with its rightmost word, so the edges are the least left and the most right of its words.
+        line.left = Math.min(line.left, q.left);
         line.right = Math.max(line.right, q.right);
       }
       for (const line of byTop.values()) {
@@ -210,7 +212,7 @@ export const SVG_IN_PAGE = `(() => {
         if (cs.textTransform === 'uppercase') text = text.toUpperCase();
         else if (cs.textTransform === 'lowercase') text = text.toLowerCase();
         else if (cs.textTransform === 'capitalize') text = text.replace(/\\b\\p{L}/gu, (ch) => ch.toUpperCase());
-        lines.push({ text, left: line.left, top: line.top, w: line.right - line.left, size });
+        lines.push({ text, left: line.left, right: line.right, top: line.top, w: line.right - line.left, size });
       }
     }
     return lines;
@@ -365,6 +367,7 @@ export const SVG_IN_PAGE = `(() => {
     const h = r.height;
     const tag = e.tagName.toLowerCase();
     const own = [];
+    let paintCount = 0;
     if (cs.boxShadow && cs.boxShadow !== 'none' && cs.visibility === 'visible') counts.shadows += 1;
     if (cs.visibility === 'visible' && w > 0 && h > 0) {
       const rad = radiusOf(cs);
@@ -389,6 +392,8 @@ export const SVG_IN_PAGE = `(() => {
           own.push({ kind: 'line', x1: seg[0], y1: seg[1], x2: seg[2], y2: seg[3], stroke: s.c.fill, strokeWidth: t, strokeOpacity: s.c.a, dash: dashOf(s.st, t) || undefined, round: s.st === 'dotted' });
         });
       }
+      // Everything before this mark is the element's own background and frame, which are painted outside the overflow cut.
+      paintCount = own.length;
       if (tag === 'img') own.push({ kind: 'image', x: 0, y: 0, w, h, href: e.currentSrc || e.getAttribute('src') || '', fit: ({ fill: 'none', contain: 'xMidYMid meet', cover: 'xMidYMid slice', 'scale-down': 'xMidYMid meet' })[cs.objectFit] });
       if (tag === 'svg' && info.markup) own.push({ kind: 'drawing', x: 0, y: 0, w, h, markup: info.markup });
       for (const line of info.lines) {
@@ -399,7 +404,8 @@ export const SVG_IN_PAGE = `(() => {
         const ls = cs.letterSpacing && cs.letterSpacing !== 'normal' ? parseFloat(cs.letterSpacing) : 0;
         own.push({
           kind: 'text',
-          x: line.left - r.left,
+          // Right-to-left text runs leftwards from its x, so it starts at the right edge of its line.
+          x: (cs.direction === 'rtl' ? line.right : line.left) - r.left,
           y: line.top - r.top + line.size * 0.8,
           w: line.w,
           text: line.text,
@@ -423,11 +429,24 @@ export const SVG_IN_PAGE = `(() => {
       }
       kids.sort((a, b) => a.z - b.z);
     }
-    const children = [...own, ...kids.map((k) => k.n)];
+    const paint = own.slice(0, paintCount);
+    const content = [...own.slice(paintCount), ...kids.map((k) => k.n)];
+    let children;
+    if (tag !== 'svg' && [cs.overflowX, cs.overflowY].some((v) => v && v !== 'visible')) {
+      // Content that overflows is cut at the padding box, inside the border, as the browser cuts it. The frame and background stay whole.
+      const bl = parseFloat(cs.borderLeftWidth) || 0;
+      const br = parseFloat(cs.borderRightWidth) || 0;
+      const bt = parseFloat(cs.borderTopWidth) || 0;
+      const bb = parseFloat(cs.borderBottomWidth) || 0;
+      const clip = { x: bl, y: bt, w: Math.max(0, w - bl - br), h: Math.max(0, h - bt - bb), rx: Math.max(0, radiusOf(cs) - Math.max(bl, bt)) };
+      children = [...paint];
+      if (content.length) children.push({ kind: 'group', transform: 'matrix(1 0 0 1 0 0)', clip, children: content });
+    } else {
+      children = [...paint, ...content];
+    }
     if (children.length === 0) return null;
     const node = { kind: 'group', transform, children };
     if (opacity < 1) node.opacity = opacity;
-    if (tag !== 'svg' && [cs.overflowX, cs.overflowY].some((v) => v && v !== 'visible')) node.clip = { w, h, rx: radiusOf(cs) };
     return node;
   };
 

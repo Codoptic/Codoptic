@@ -93,8 +93,13 @@ describe('the SVG file, opened in LibreOffice', () => {
       const rect = /<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)"[^>]*fill="rgb\(190, 220, 255\)"/.exec(svg);
       expect(rect).not.toBeNull();
       const scale = pages[0]!.width / 1440;
-      const cardRight = (Number(rect![1]) + Number(rect![3])) * scale;
-      const cardTop = Number(rect![2]) * scale;
+      // The card sits inside a group moved to its place on the board, so its position includes that group's translate.
+      const moves = [...svg.slice(0, rect!.index).matchAll(/transform="matrix\(1 0 0 1 ([\d.]+) ([\d.]+)\)"/g)];
+      const last = moves[moves.length - 1];
+      const ox = last ? Number(last[1]) : 0;
+      const oy = last ? Number(last[2]) : 0;
+      const cardRight = (ox + Number(rect![1]) + Number(rect![3])) * scale;
+      const cardTop = (oy + Number(rect![2])) * scale;
       const cardLines = pages[0]!.boxes.filter((b) => b.y0 >= cardTop - 1);
       expect(cardLines.length).toBeGreaterThan(0);
       for (const box of cardLines) expect(box.x1).toBeLessThanOrEqual(cardRight + 2);
