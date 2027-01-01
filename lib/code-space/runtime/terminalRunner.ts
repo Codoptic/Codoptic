@@ -35,6 +35,11 @@ const KILL_GRACE_MS = 3_000;
  */
 const NON_INTERACTIVE_DEFAULTS: Record<string, string> = { GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'false', EDITOR: 'false', VISUAL: 'false', GIT_PAGER: 'cat', PAGER: 'cat', TERM: 'dumb', NO_COLOR: '1' };
 
+/** The environment a command the run makes is started with: no credentials, and the non-interactive defaults. Shared with the improve loop's checks and measure. */
+export function commandBaseEnv(extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
+  return scrubbedChildEnv({ ...NON_INTERACTIVE_DEFAULTS, ...process.env }, extra);
+}
+
 /** Most text held back while a line is open, so a long unbroken line cannot hold the stream for good. */
 const OPEN_LINE_HOLD = 4096;
 

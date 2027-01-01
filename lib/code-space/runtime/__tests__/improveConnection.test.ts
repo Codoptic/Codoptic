@@ -420,3 +420,23 @@ describe('point 9: the person\'s unsaved changes, and a folder that is not a who
     await expect(driveImprove({ goal, runTry: down, session: null, folderBase: path.join(base, 'folders') })).rejects.toThrow(/top folder of the git project/);
   });
 });
+
+describe('point 10: checks and measure get the environment the run\'s own commands get', () => {
+  it('a key in the server\'s environment does not reach the measure or the checks', async () => {
+    const { driveImprove } = await import('../run/improveDriver');
+    const before = process.env.OPENAI_API_KEY;
+    process.env.OPENAI_API_KEY = 'sk-planted-fake-0123456789abcdef';
+    try {
+      const probe = `process.env.OPENAI_API_KEY ? 999 : 5`;
+      const goal = await createImproveGoal({
+        settings: { ...SETTINGS, command: `node -e "console.log('time: ' + (${probe}) + ' ms')"`, checksCommand: `node -e "process.exit(process.env.OPENAI_API_KEY ? 3 : 0)"` },
+        root: project, sessionId: 'p10-env', request: request('p10-env'), maxMs: 3_600_000,
+      });
+      const state = await driveImprove({ goal, runTry: async () => 'The model could not be reached.', session: null, folderBase: path.join(base, 'folders'), waitUnitMs: 5 });
+      expect(state.start?.median).toBe(5);
+      expect(state.note).not.toMatch(/checks exit with code 3/);
+    } finally {
+      if (before === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = before;
+    }
+  }, 120_000);
+});

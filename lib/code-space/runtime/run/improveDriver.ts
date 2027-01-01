@@ -22,6 +22,7 @@ import { wrapSandboxedCommand } from '../sandboxRuntime';
 import { processAlive } from '../fileLock';
 import { loadGoal, updateGoal, type GoalRecord, type GoalStatus } from '../goalStore';
 import { OUTAGE_WAITS_MIN } from '../outageWaits';
+import { commandBaseEnv } from '../terminalRunner';
 import { abortableSleep } from '../codeAgentLoop';
 
 const HOUR = 60 * 60_000;
@@ -195,7 +196,7 @@ function runChecks(command: string, cwd: string, signal: AbortSignal, onStart: (
     const launch = wrapSandboxedCommand('/bin/sh', ['-c', command], cwd, { protectProject: true });
     let child;
     try {
-      child = spawn(launch.command, launch.args, { cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: process.env });
+      child = spawn(launch.command, launch.args, { cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: commandBaseEnv() });
     } catch (error) {
       return resolve({ ok: false, detail: `The checks could not start: ${(error as Error).message}`, outage: true });
     }
@@ -388,6 +389,7 @@ async function runLoopOnce(input: ImproveDriveInput, id: string, controller: Abo
           timeoutMs: settings.measureTimeoutMs,
           signal: options.signal,
           sandbox: options.sandbox,
+          env: commandBaseEnv(),
           onStart: (pid) => recordPid(pid),
         });
         live.pid = undefined;
