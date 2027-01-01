@@ -675,7 +675,8 @@ export function AgentPanel({
   const agents = useAgentViews(agentsWanted || Boolean(agent));
   const [prompt, setPrompt] = useState(() => composerDrafts.get(session?.id ?? '')?.text ?? '');
   const [improveTick, setImproveTick] = useState(0);
-  const [improveCard, setImproveCard] = useState<{ card: ImproveCardProposal; root: string; name: string; sessionId: string; provider: ImproveProvider } | null>(null);
+  const [improveCard, setImproveCard] = useState<{ card: ImproveCardProposal; root: string; name: string; sessionId: string; provider: ImproveProvider; requestId: number; pending: boolean } | null>(null);
+  const improveRequests = useRef(0);
   // An app card's text is added to this chat's message box on a new line; it is never sent from here. The card's event
   // bubbles up to this panel only, so a second chat open at the same time does not receive it (components/chat/AppCard.tsx).
   const panelRoot = useRef<HTMLDivElement>(null);
@@ -1227,28 +1228,45 @@ export function AgentPanel({
   /** A name the project or the person gave a command of their own keeps its meaning. */
   const ownCommandNames = slashCommands.filter((command) => command.origin === 'project' || command.origin === 'user').map((command) => command.name);
 
-  /** The one way out of the message box, for Enter and for the button. */
   /** The model, as a number goal's proposal asks for it. */
   const improveProviderInfo = (): ImproveProvider => {
     const { provider } = useDiagramStore.getState();
     return { providerId: provider.provider, model: provider.customModel?.trim() || provider.model || getProviderDefaultModel(provider.provider), apiKey: provider.apiKey || getApiKey(provider.provider) || '' };
   };
-  /** /improve <sentence>: the card at once, from the propose route. An empty card when the sentence is missing or no card came back. */
+  /**
+   * /improve <sentence>: the card at once, with "Working out the measure...". The answer fills the fields the person has not typed into.
+   * The box is emptied as for any sent command; closing the card puts the sentence back.
+   */
   const runImproveCommand = (sentence: string) => {
     if (!projectRootPath || !session?.id) return setReviewNotice({ text: 'Open a folder to improve a number.' });
     const root = projectRootPath;
     const name = root.split('/').filter(Boolean).pop() ?? root;
     const sessionId = session.id;
     const providerInfo = improveProviderInfo();
-    const show = (card: ImproveCardProposal) => setImproveCard({ card, root, name, sessionId, provider: providerInfo });
+    const requestId = ++improveRequests.current;
     const blank = (text: string, reason: string): ImproveCardProposal => ({ sentence: text, settings: { command: '', rule: { kind: 'line', pattern: '' }, direction: 'lower' }, reason });
-    if (!sentence) return show(blank('', 'Say which number to improve, or fill in the card.'));
+    const open = (card: ImproveCardProposal, pending: boolean) => setImproveCard({ card, root, name, sessionId, provider: providerInfo, requestId, pending });
+    setPrompt('');
+    setPromptMentions([]);
+    setSlash(null);
+    if (!sentence) return open(blank('', 'Say which number to improve, or fill in the card.'), false);
+    open(blank(sentence, 'Working out the measure...'), true);
     void proposeImproveCard(sentence, providerInfo).then(({ card, unreachable }) => {
-      if (card) return show(card);
-      show(blank(sentence, unreachable ? 'The model cannot be reached, so no card was made. Fill in the card, or send the sentence as a message.' : 'No number to improve was found in that sentence. Fill in the card, or send the sentence as a message.'));
+      // A card closed, or replaced by a newer /improve, takes no answer.
+      setImproveCard((current) => {
+        if (!current || current.requestId !== requestId) return current;
+        const next = card ?? blank(sentence, unreachable ? 'The model cannot be reached, so no card was made. Fill in the card, or send the sentence as a message.' : 'No number to improve was found in that sentence. Fill in the card, or send the sentence as a message.');
+        return { ...current, card: next, pending: false };
+      });
     });
   };
+  const closeImproveCard = () => {
+    const sentence = improveCard?.card.sentence ?? '';
+    setImproveCard(null);
+    if (sentence) setPrompt((current) => (current.trim() ? current : sentence));
+  };
 
+  /** The one way out of the message box, for Enter and for the button. */
   const send = (text: string, mentions: SelectedMention[], now = false) => {
     const value = text.trim();
     if (!value && !pointing.items.length) return;
@@ -1648,11 +1666,14 @@ export function AgentPanel({
       {improveCard ? (
         <div className="mx-auto w-full max-w-[780px] px-3 pt-2 sm:px-6">
           <ImproveCard
+            key={improveCard.requestId}
             card={improveCard.card}
+            pending={improveCard.pending}
             projectRoot={improveCard.root}
             projectName={improveCard.name}
             sessionId={improveCard.sessionId}
             provider={improveCard.provider}
+            onClose={closeImproveCard}
             onStarted={() => {
               setImproveCard(null);
               setImproveTick((tick) => tick + 1);

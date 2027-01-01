@@ -1,7 +1,7 @@
 'use client';
 
 import { Play, Target } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Field, Segmented, ErrorLine, field } from '@/components/ui';
 import { startImproveGoal, tryImproveMeasure, type ImproveCardProposal, type ImproveProvider, type TryResult } from '@/lib/code-space/client/improveRequests';
 import type { ImproveSettings } from '@/lib/code-space/runtime/goalStore';
@@ -71,9 +71,11 @@ export function settingsFromDraft(draft: Draft): { ok: true; settings: ImproveSe
  * limit. "Try the measure" runs the command once and shows what it read. Start begins the goal once.
  */
 export function ImproveCard({
-  card, projectRoot, projectName, sessionId, provider, onStarted, onSendNormal,
+  card, pending = false, projectRoot, projectName, sessionId, provider, onStarted, onSendNormal, onClose,
 }: {
   card: ImproveCardProposal;
+  /** The model is still being asked: the fields fill when it answers, and Try and Start wait. */
+  pending?: boolean;
   projectRoot: string;
   projectName: string;
   sessionId: string;
@@ -81,18 +83,36 @@ export function ImproveCard({
   onStarted: (goal: unknown) => void;
   /** Absent on a card from the conversation: the message was already sent as an ordinary one. */
   onSendNormal?: () => void;
+  /** Closes the card. The sentence it came from is the caller's to put back. */
+  onClose?: () => void;
 }) {
   const [draft, setDraft] = useState<Draft>(() => draftFrom(card));
   const [tried, setTried] = useState<TryResult | null>(null);
   const [trying, setTrying] = useState(false);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A field the person has typed into is never overwritten by an answer that arrives later.
+  const typed = useRef(new Set<keyof Draft>());
   const update = <K extends keyof Draft>(key: K, value: Draft[K]) => {
+    typed.current.add(key);
     setDraft((current) => ({ ...current, [key]: value }));
     setTried(null);
   };
+  // Keyed on the values, not the object: the timeline passes a new object on every render.
+  const answerKey = JSON.stringify([card.settings, card.reason, pending]);
+  useEffect(() => {
+    const fresh = draftFrom(card);
+    setDraft((current) => {
+      const merged = { ...fresh } as Record<keyof Draft, string>;
+      for (const key of typed.current) merged[key] = current[key];
+      return merged as Draft;
+    });
+    if (!pending) setTried(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [answerKey]);
 
   const tryMeasure = async () => {
+    if (pending) return;
     const built = settingsFromDraft(draft);
     if (!built.ok) return setTried({ ok: false, error: built.error, sample: '', notices: [] });
     setTrying(true);
@@ -103,6 +123,7 @@ export function ImproveCard({
   };
 
   const start = async () => {
+    if (pending) return;
     const built = settingsFromDraft(draft);
     if (!built.ok) return setError(built.error);
     setStarting(true);
@@ -148,7 +169,7 @@ export function ImproveCard({
 
       <div className="mt-3 rounded-md border border-ink-600 bg-ink-950 p-2.5" aria-live="polite">
         <div className="flex flex-wrap items-center gap-2">
-          <Button tone="plain" filled onClick={tryMeasure} busy={trying}>Try the measure</Button>
+          <Button tone="plain" filled onClick={tryMeasure} busy={trying || pending}>Try the measure</Button>
           {!tried && !trying ? <span className="text-ink-300">Not tried yet. The command runs once, and you see the number it reads.</span> : null}
         </div>
         {tried?.ok ? (
@@ -164,8 +185,9 @@ export function ImproveCard({
       <ErrorLine message={error} className="mt-2" />
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button tone="go" filled icon={Play} busy={starting} onClick={start}>Start</Button>
+        <Button tone="go" filled icon={Play} busy={starting || pending} onClick={start}>Start</Button>
         {onSendNormal ? <Button tone="plain" filled onClick={onSendNormal}>Send as a normal message</Button> : null}
+        {onClose ? <Button tone="plain" filled onClick={onClose}>Close</Button> : null}
         <span className="min-w-0 text-ink-300">Runs on a copy of {projectName}. Nothing is merged.</span>
       </div>
     </section>
