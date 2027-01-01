@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { planFor, estimateSpokenFor } from './plan';
+import { planFor, estimateSpokenFor, lineNeedFor } from './plan';
+import { trimChange } from '../model/trim';
 import type { Project, Shot } from '@/lib/costudio/types';
 
 const shot = (id: string, extra: Partial<Shot> = {}): Shot => ({
@@ -46,5 +47,26 @@ describe('a spoken line that is still the shot\'s line', () => {
     const p = project([shot('a', { seconds: 2, line: '  Hello   there.  ' })]);
     const plan = planFor(p, { a: { seconds: 6, words: [{ text: 'Hello', start: 0, end: 3 }, { text: 'there.', start: 3, end: 6 }] } });
     expect(plan.placed[0]?.seconds).toBe(6.4);
+  });
+});
+
+describe('the trim handle once the voice has made a line', () => {
+  const words = [{ text: 'Hello', start: 0, end: 3 }, { text: 'there.', start: 3, end: 6 }];
+
+  it('stops at the spoken length and says "The voice needs", not "about", after the voice made the line', () => {
+    const p = project([shot('a', { seconds: 2, line: 'Hello there.' })]);
+    const need = lineNeedFor(p, { a: { seconds: 6, words } }, p.shots[0]!);
+    expect(need).toEqual({ seconds: 6.4, spoken: true });
+    const { change, note } = trimChange(p.shots[0]!, 'end', -10, need);
+    expect(change).toEqual({ from: 0, seconds: 6.4 });
+    expect(note).toBe('The voice needs 6.4 s');
+  });
+
+  it('goes back to the estimate when the line was changed after it was made', () => {
+    const p = project([shot('a', { seconds: 2, line: 'Something new.' })]);
+    const need = lineNeedFor(p, { a: { seconds: 6, words } }, p.shots[0]!);
+    expect(need?.spoken).toBe(false);
+    const { note } = trimChange(p.shots[0]!, 'end', -10, need);
+    expect(note).toMatch(/^The voice will need about \d+ s$/);
   });
 });
