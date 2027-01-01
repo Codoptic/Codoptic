@@ -1,65 +1,94 @@
 import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import { promises as fs, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { projectStateBase } from '../projectStateDir';
-import { addWorktree, removeWorktree } from '../runtime/worktreeManager';
+import { isRepositoryTop } from '../runtime/worktreeManager';
 import { EVAL_DIR } from './caseStore';
 import { unsavedPatch } from './unsaved';
 import { forgetCopy, recordCopy } from './copyLedger';
 
 /**
- * Runs one attempt in a throwaway copy of the project, as the best-of tries do: a git worktree of the last commit, detached, so
- * no branch is made and the person's own files and status are not touched. The copy is removed afterwards, also when the attempt
- * throws. A skill test with no project files gets an empty folder in the state folder instead.
+ * Runs one attempt in a throwaway copy of the project. The copy is a repository of its own, not a worktree of the project: it holds
+ * the files of the project's last commit, made into one commit of its own, so its git commands cannot reach the project's history,
+ * branches or objects. The saved examples are left out before that commit, so neither the files nor the history show the expected
+ * answers (B7). The copy sits in the system's temporary folder, outside the Codoptic state folder, so the sandbox can write to it.
+ * Removed afterwards, also when the attempt throws. A skill test with no project files gets an empty folder instead.
  */
 export async function inThrowawayCopy<T>(projectRoot: string | null, attempt: (dir: string) => Promise<T>, options: { withUnsaved?: boolean } = {}): Promise<T> {
-  if (projectRoot === null) {
-    const base = path.join(projectStateBase(), 'eval-copies');
-    await fs.mkdir(base, { recursive: true, mode: 0o700 });
-    const dir = await fs.mkdtemp(path.join(base, 'empty-'));
-    const entry = { kind: 'folder' as const, path: dir };
-    await recordCopy(entry); // B11
-    try {
-      return await attempt(dir);
-    } finally {
-      await fs.rm(dir, { recursive: true, force: true });
-      await forgetCopy(entry);
-    }
-  }
-  const id = `eval-${randomBytes(6).toString('hex')}`;
-  const made = addWorktree(projectRoot, id);
-  if (!made.ok) throw new Error(`The throwaway copy could not be made: ${made.output.trim().split('\n').at(-1) ?? 'git failed'}`);
-  const entry = { kind: 'worktree' as const, projectRoot, id };
-  await recordCopy(entry); // B11: a crash leaves this entry, and the next start removes the copy.
-  hideEvalCases(made.path);
-  // B8: the person may include their tracked unsaved changes; the copy is otherwise the last commit.
-  if (options.withUnsaved && projectRoot) applyUnsaved(projectRoot, made.path);
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codoptic-eval-'));
+  const entry = { kind: 'folder' as const, path: dir };
+  await recordCopy(entry); // B11: a crash leaves this entry, and the next start removes the folder.
   try {
-    return await attempt(made.path);
+    if (projectRoot !== null) {
+      const made = makeOwnRepository(projectRoot, dir, options);
+      if (!made.ok) throw new Error(`The throwaway copy could not be made: ${made.output}`);
+    }
+    return await attempt(dir);
   } finally {
-    removeWorktree(projectRoot, id);
-    await fs.rm(made.path, { recursive: true, force: true }).catch(() => undefined);
-    spawnSync('git', ['worktree', 'prune'], { cwd: projectRoot });
+    rmSync(dir, { recursive: true, force: true });
     await forgetCopy(entry);
   }
 }
 
+/** Git with a fixed identity and no hooks, for the copy's own repository only. */
+const COPY_GIT = ['-c', 'user.name=Codoptic comparison', '-c', 'user.email=comparison@codoptic.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null'];
+
+/** Folders of installed dependencies: linked into the copy, so tests can run, and hidden from its status. */
+const DEPENDENCY_FOLDERS = ['node_modules', '.venv', 'venv', 'vendor'];
+
 /**
- * B7: the saved examples are committed with the project, so a copy would show the expected answers. The folder is removed from
- * the copy and its tracked files are marked skip-worktree in the copy's own index, so git status and git diff show no change.
- * `git show HEAD:` still reaches a committed file: a worktree cannot hide history, and the report says so.
+ * Builds the copy as a repository of its own: the last commit's files (read from the project, never written to), the saved examples
+ * removed, one commit, then the person's tracked unsaved changes as a patch when asked for (B8).
  */
-export function hideEvalCases(copy: string): void {
-  const listed = spawnSync('git', ['ls-files', '-z', '--', EVAL_DIR], { cwd: copy, encoding: 'utf8' });
-  const files = (listed.stdout ?? '').split('\0').filter(Boolean);
-  if (files.length) spawnSync('git', ['update-index', '--skip-worktree', '--', ...files], { cwd: copy });
-  rmSync(path.join(copy, EVAL_DIR), { recursive: true, force: true });
+export function makeOwnRepository(projectRoot: string, dir: string, options: { withUnsaved?: boolean } = {}): { ok: true } | { ok: false; output: string } {
+  // A project folder inside a larger repository would copy the wrong root.
+  if (!isRepositoryTop(projectRoot)) return { ok: false, output: 'The project folder is not the top of a git repository.' };
+  const archive = spawnSync('git', ['archive', '--format=tar', 'HEAD'], { cwd: projectRoot, maxBuffer: 512 * 1024 * 1024 });
+  if (archive.status !== 0) return { ok: false, output: archive.stderr?.toString().trim() || 'git archive failed' };
+  const untar = spawnSync('tar', ['-x', '-C', dir], { input: archive.stdout });
+  if (untar.status !== 0) return { ok: false, output: 'The files of the last commit could not be unpacked.' };
+  // B7: the examples are taken out before the copy's one commit, so its history has no copy of them either.
+  rmSync(path.join(dir, EVAL_DIR), { recursive: true, force: true });
+  const run = (args: string[]) => spawnSync('git', [...COPY_GIT, ...args], { cwd: dir, encoding: 'utf8' });
+  // An empty template: no hook samples, so nothing in the copy runs a hook.
+  if (run(['init', '-q', '--template=']).status !== 0) return { ok: false, output: 'git init failed in the copy.' };
+  run(['add', '-A']);
+  if (run(['commit', '-q', '--no-verify', '-m', 'Comparison copy']).status !== 0) return { ok: false, output: 'The copy could not be committed.' };
+  // B8: the person's tracked unsaved changes are applied on top, uncommitted. A patch that does not fit leaves the copy as the commit.
+  if (options.withUnsaved) {
+    const patch = unsavedPatch(projectRoot);
+    if (patch) spawnSync('git', ['apply', '--whitespace=nowarn'], { cwd: dir, input: patch, encoding: 'utf8' });
+  }
+  linkDependencies(projectRoot, dir);
+  return { ok: true };
 }
 
-/** B8: applies the tracked unsaved changes to the copy. A patch that does not fit leaves the copy as the commit. */
-function applyUnsaved(projectRoot: string, copy: string): void {
-  const patch = unsavedPatch(projectRoot);
-  if (!patch) return;
-  spawnSync('git', ['apply', '--whitespace=nowarn'], { cwd: copy, input: patch, encoding: 'utf8' });
+/**
+ * Links installed dependencies from the project into the copy. Only folders git ignores in the project, so tracked ones are not
+ * replaced. A link is hidden from the copy's status through its own exclude file. Writes through the link land in the project,
+ * which the sandbox refuses for a command run in the copy.
+ */
+function linkDependencies(projectRoot: string, dir: string): void {
+  for (const name of DEPENDENCY_FOLDERS) {
+    const source = path.join(projectRoot, name);
+    const target = path.join(dir, name);
+    try {
+      if (existsSync(target) || !lstatSync(source).isDirectory()) continue;
+      if (spawnSync('git', ['check-ignore', '-q', `${name}/`], { cwd: projectRoot }).status !== 0) continue;
+      symlinkSync(source, target, 'dir');
+      mkdirSync(path.join(dir, '.git', 'info'), { recursive: true });
+      appendFileSync(path.join(dir, '.git', 'info', 'exclude'), `/${name}\n`);
+    } catch {
+      // Without the folder there is nothing to link; a command that needs it is told by its own output.
+    }
+  }
+}
+
+/**
+ * B7: kept for the saved-example check. The examples are no longer in the copy at all: makeOwnRepository removes them before the
+ * copy's commit, so this only removes any folder left at the examples' path.
+ */
+export function hideEvalCases(copy: string): void {
+  rmSync(path.join(copy, EVAL_DIR), { recursive: true, force: true });
 }

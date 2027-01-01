@@ -4,6 +4,7 @@ import path from 'node:path';
 import { AgentRuntime } from '../runtime/agentRuntime';
 import { clampAutonomy } from '../runtime/autonomyCeiling';
 import { withWritesHeld } from '../runtime/evalHold';
+import { stopJobsOf } from '../runtime/backgroundJobs';
 import { AgentRuntimeRequestSchema, type AgentRuntimeRequest } from '../runtime/run/schemas';
 import type { Attempt } from './compareItem';
 
@@ -42,8 +43,9 @@ export function runtimeAttempt(model: EvalModel, target: EvalTarget): Attempt {
     const file = versionFileFor(dir, target);
     await fs.mkdir(path.dirname(file), { recursive: true });
     await fs.writeFile(file, version, { encoding: 'utf8', mode: 0o600 });
+    const id = randomBytes(6).toString('hex');
     const request = AgentRuntimeRequestSchema.parse({
-      sessionId: `eval-${randomBytes(6).toString('hex')}`,
+      sessionId: `eval-${id}`,
       projectRoot: dir,
       projectName: 'Saved example run',
       messages: [{ role: 'user', content: messageFor(target, input) }],
@@ -59,24 +61,30 @@ export function runtimeAttempt(model: EvalModel, target: EvalTarget): Attempt {
     const toolsUsed = new Set<string>();
     let failure = undefined as Error | undefined;
     // B9: the whole run, its helpers and its scripts are held: nothing it does may leave the throwaway copy.
-    await withWritesHeld(() => new AgentRuntime().run(
-      request,
-      (event) => {
-        if (event.type === 'agent_error') failure = new Error(String(event.message ?? 'The run failed.'));
-        if (event.type !== 'structured_event') return;
-        const { type, payload } = event.event;
-        const fields = (payload ?? {}) as Record<string, unknown>;
-        if (type === 'message.assistant.completed' && typeof fields.content === 'string') answers.push(fields.content);
-        if (type === 'tool.started' && typeof fields.tool === 'string') toolsUsed.add(fields.tool);
-        if (type === 'run.failed') {
-          const message = typeof fields.message === 'string' ? fields.message : 'The model did not answer.';
-          failure = OUTAGE_KINDS.has(String(fields.kind)) ? Object.assign(new Error(message), { status: 503 }) : new Error(message);
-        }
-      },
-      signal,
-      // B10: a comparison run is the app's own kind of hidden run: no alert, Needs you, inbox or recent-run entry (see alerts/service.ts).
-      { comparisonId: request.sessionId },
-    ));
+    // A background command started by the run ends with it: it must not outlive the copy it runs in.
+    let runId: string | undefined;
+    try {
+      await withWritesHeld(() => new AgentRuntime().run(
+        request,
+        (event) => {
+          if (event.type === 'agent_error') failure = new Error(String(event.message ?? 'The run failed.'));
+          if (event.type !== 'structured_event') return;
+          const { type, payload } = event.event;
+          const fields = (payload ?? {}) as Record<string, unknown>;
+          if (type === 'message.assistant.completed' && typeof fields.content === 'string') answers.push(fields.content);
+          if (type === 'tool.started' && typeof fields.tool === 'string') toolsUsed.add(fields.tool);
+          if (type === 'run.failed') {
+            const message = typeof fields.message === 'string' ? fields.message : 'The model did not answer.';
+            failure = OUTAGE_KINDS.has(String(fields.kind)) ? Object.assign(new Error(message), { status: 503 }) : new Error(message);
+          }
+        },
+        signal,
+        // B10: a comparison run is the app's own kind of hidden run: no alert, Needs you, inbox or recent-run entry (see alerts/service.ts).
+        { comparisonId: request.sessionId, onRunId: (started) => { runId = started; } },
+      ));
+    } finally {
+      if (runId) stopJobsOf(runId);
+    }
     if (failure) throw failure;
     return { answer: answers.at(-1) ?? '', toolsUsed: [...toolsUsed] };
   };

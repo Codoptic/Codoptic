@@ -246,7 +246,7 @@ export class AgentRuntime implements RuntimeHost {
     request: AgentRuntimeRequest,
     emit: AgentRuntimeEmit,
     signal?: AbortSignal,
-    options: { resumeGoal?: boolean; /** The run a stopped server left, when this one starts it again. */ resumedFrom?: string; comparisonId?: string } = {},
+    options: { resumeGoal?: boolean; /** The run a stopped server left, when this one starts it again. */ resumedFrom?: string; comparisonId?: string; /** Told the run's id as soon as it exists, so a caller can stop the run's background jobs. */ onRunId?: (runId: string) => void } = {},
   ): Promise<void> {
     // The API accepts a run with no model named; it gets the provider's default.
     if (!request.model.trim()) request = { ...request, model: getProviderDefaultModel(request.providerId) };
@@ -325,6 +325,7 @@ export class AgentRuntime implements RuntimeHost {
     }
 
     const runId = `run:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+    options.onRunId?.(runId);
     const abort = registerRunAbort(runId);
     const combinedSignal = composeAbortSignals(signal, abort.signal);
     let state = createRunState(runId);

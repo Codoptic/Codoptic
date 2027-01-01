@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { readOnlyShellAvailable } from './sandboxRuntime';
 
 /**
  * A comparison run (eval) may read, but nothing it does may leave its throwaway copy. The hold is an async scope, so every call
@@ -25,6 +26,15 @@ export const HELD_READ_TOOLS: ReadonlySet<string> = new Set([
   'compile_diagram', 'attempt_completion',
 ]);
 
+/**
+ * Commands a comparison may run only inside the Mac sandbox (sandboxRuntime.ts): writes stay in the copy and its temporary folder,
+ * and the network is off. Where that sandbox is not there, the command is held like a write and the panel says so.
+ */
+export const SANDBOXED_TOOLS: ReadonlySet<string> = new Set(['run_command']);
+
+/** Helpers run under the same hold: every call a helper makes is checked by this gate in its own turn (the scope follows it). */
+export const HELPER_TOOLS: ReadonlySet<string> = new Set(['spawn_subagent']);
+
 /** Writes to the run's own copy only. The copy is removed afterwards, so these cannot leave it. */
 export const HELD_COPY_WRITES: ReadonlySet<string> = new Set(['edit_file', 'create_files', 'create_directory', 'edit_notebook']);
 
@@ -39,7 +49,14 @@ export function heldWriteMessage(name: string): string {
  */
 export function heldByComparison(name: string, readsOnlyApp: (name: string) => boolean): { content: string; isError: false } | null {
   if (!holdingWrites()) return null;
-  if (HELD_READ_TOOLS.has(name) || HELD_COPY_WRITES.has(name)) return null;
+  if (HELD_READ_TOOLS.has(name) || HELD_COPY_WRITES.has(name) || HELPER_TOOLS.has(name)) return null;
   if (name.startsWith('mcp__') && readsOnlyApp(name)) return null;
+  if (SANDBOXED_TOOLS.has(name)) {
+    if (readOnlyShellAvailable()) return null;
+    return { content: SANDBOX_HELD_MESSAGE, isError: false };
+  }
   return { content: heldWriteMessage(name), isError: false };
 }
+
+/** What a command gets back when no sandbox can hold it. Nothing is run. */
+export const SANDBOX_HELD_MESSAGE = 'Test run: commands are held, because the Mac sandbox that keeps them inside the copy and off the network is not available here. Nothing was run.';

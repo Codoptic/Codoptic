@@ -175,6 +175,8 @@ function anyCase(word: string): string {
 function stateDenials(home: string, stateFiles: string[]): string[] {
   const rules: string[] = [];
   for (const item of spellings(path.join(home, '.codoptic'))) rules.push(`(deny file-write* (subpath "${quoted(item)}"))`);
+  // The state folder a run was given by CODOPTIC_STATE_DIR (a test, or a moved install) is closed the same way.
+  if (process.env.CODOPTIC_STATE_DIR) for (const item of spellings(process.env.CODOPTIC_STATE_DIR)) rules.push(`(deny file-write* (subpath "${quoted(item)}"))`);
   for (const file of stateFiles) for (const item of spellings(file)) rules.push(`(deny file-write* (literal "${quoted(item)}"))`);
   // The per-launch token and the approval cookies live in a .codoptic-cache folder wherever the server runs.
   rules.push('(deny file-write* (regex #"/\\.codoptic-cache(/|$)"))');

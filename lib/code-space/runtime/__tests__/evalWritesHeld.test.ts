@@ -14,7 +14,7 @@ import { TerminalRunner } from '../terminalRunner';
 const REACHED = 'REACHED';
 const HELD_NAMES = [
   'run_command', 'git_commit', 'create_pull_request', 'merge_branch', 'reply_to_review', 'manage_schedule', 'wait_for',
-  'start_run', 'message_run', 'tell_person', 'tell_main', 'propose_memory_update', 'record_decision', 'spawn_subagent',
+  'start_run', 'message_run', 'tell_person', 'tell_main', 'propose_memory_update', 'record_decision',
   'run_script', 'browser_open', 'terminal_start', 'session_move', 'todo_write', 'worktree_create', 'restore_checkpoint',
   'make_document', 'mission', 'consult_advisor', 'check_logs', 'monitor',
 ];
@@ -67,13 +67,20 @@ function spyBuiltIns(executor: ToolExecutor) {
   return vi.spyOn(executor as unknown as { executeCall: (...args: unknown[]) => Promise<unknown> }, 'executeCall').mockResolvedValue({ content: REACHED });
 }
 
+let previousSandbox: string | undefined;
+
 beforeEach(() => {
   dir = mkdtempSync(path.join(os.tmpdir(), 'eval-hold-'));
   recorded = [];
+  // Fixed: with no sandbox, a command is held. Other test files may switch the sandbox on for their own run.
+  previousSandbox = process.env.CODE_SPACE_SANDBOX;
+  process.env.CODE_SPACE_SANDBOX = 'off';
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
+  if (previousSandbox === undefined) delete process.env.CODE_SPACE_SANDBOX;
+  else process.env.CODE_SPACE_SANDBOX = previousSandbox;
 });
 
 describe('B9: a comparison run holds every write at the one gate', () => {
@@ -84,7 +91,8 @@ describe('B9: a comparison run holds every write at the one gate', () => {
       executor.execute({ id: 'h1', name, input: { command: 'git push origin main', to: 'someone' } }, ctxWith(dir, stand([]))),
     );
     expect(spy).not.toHaveBeenCalled();
-    expect(result.content).toMatch(/Test run: recorded that this would run/);
+    // run_command is not a recorded write: with no sandbox here it is held with its own message (see SANDBOX_HELD_MESSAGE).
+    expect(result.content).toMatch(/Test run: (recorded that this would run|commands are held)/);
     expect(result.isError).not.toBe(true);
   });
 
@@ -101,6 +109,23 @@ describe('B9: a comparison run holds every write at the one gate', () => {
     const result = await executor.execute({ id: 'c1', name: 'git_commit', input: { message: 'x' } }, ctxWith(dir, stand([])));
     expect(spy).toHaveBeenCalledTimes(1);
     expect(result.content).toBe(REACHED);
+  });
+});
+
+describe('point 1d: helpers run under the same hold', () => {
+  it('spawn_subagent is not refused at the gate, and a write its helper makes inside the run is still held', async () => {
+    const executor = new ToolExecutor();
+    const spy = spyBuiltIns(executor);
+    // A helper's own call: made from inside the run's scope, as a nested run would make it.
+    const helper = async () => executor.execute({ id: 'nested1', name: 'git_commit', input: { message: 'helper' } }, ctxWith(dir, stand([])));
+    const nested = await withWritesHeld(async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+      return helper();
+    });
+    expect(spy).not.toHaveBeenCalled();
+    expect(nested.content).toMatch(/Test run: recorded that this would run/);
+    const gate = await withWritesHeld(() => executor.execute({ id: 'spawn1', name: 'spawn_subagent', input: { task: 'x' } }, ctxWith(dir, stand([]))));
+    expect(gate.content).not.toMatch(/Test run: recorded that this would run/);
   });
 });
 
