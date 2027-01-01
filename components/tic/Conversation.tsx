@@ -4,7 +4,8 @@ import { Words } from '@/components/phone/parts';
 import { ArrowDown, Check, LoaderCircle, Square, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
-import type { Approval } from '@/lib/tic/types';
+import type { Approval, ScreenQuestion } from '@/lib/tic/types';
+import { ServerQuestionForm } from '@/components/code-space/ServerQuestionForm';
 import { Face, type FaceLook, type FaceState } from './Face';
 import { approvalWords, clockOf } from './labels';
 import { LiveReply } from './LiveReply';
@@ -42,6 +43,9 @@ export interface ConversationProps {
   face: { state: FaceState; colour: string; look: FaceLook };
   /** `only` is set for a request with several recipients: the ones still ticked. */
   onAnswer: (approval: Approval, yes: boolean, remember: boolean, only?: string[]) => void;
+  /** A tool server's questions waiting on the screen, and how the person answered one: its values, skip, or stop. */
+  questions?: ScreenQuestion[];
+  onQuestion?: (question: ScreenQuestion, outcome: 'accept' | 'skip' | 'stop', values?: Record<string, unknown>) => void;
   onSuggest: (text: string) => void;
   onChoose: (text: string) => void;
   onOwnAnswer: () => void;
@@ -157,6 +161,11 @@ export function Conversation(props: ConversationProps) {
                 <ApprovalCard approval={approval} now={now} busy={answering === approval.id} disabled={answering !== null && answering !== approval.id} onAnswer={props.onAnswer} />
               </li>
             ))}
+            {(props.questions ?? []).map((question) => (
+              <li key={`question-${question.id}`}>
+                <ScreenQuestionCard question={question} onQuestion={props.onQuestion} />
+              </li>
+            ))}
             {pending.map((item) => (
               <li key={item.id} className="flex flex-col items-end">
                 <div className="max-w-[86%] break-words rounded-2xl rounded-br-md bg-accent/15 px-4 py-2.5 text-[16px] leading-6 text-ink-100 [&_p]:whitespace-pre-wrap"><Words text={item.text} asTyped /></div>
@@ -212,6 +221,21 @@ export function Conversation(props: ConversationProps) {
         )}
       </div>
     </div>
+  );
+}
+
+/** A tool server's question, as a card: the app's words, the fields it needs, Send and Skip. Several fields do not block other questions. */
+function ScreenQuestionCard({ question, onQuestion }: { question: ScreenQuestion; onQuestion?: ConversationProps['onQuestion'] }) {
+  return (
+    <section aria-label={`Question from ${question.server}`} className="rounded-2xl border border-ink-600 bg-ink-900 p-4">
+      <ServerQuestionForm
+        question={{ server: question.server, message: question.prompt, fields: question.fields }}
+        disabled={!onQuestion}
+        labels={{ send: 'Send', decline: 'Skip' }}
+        onSend={(values) => onQuestion?.(question, 'accept', values)}
+        onDecline={() => onQuestion?.(question, 'skip')}
+      />
+    </section>
   );
 }
 

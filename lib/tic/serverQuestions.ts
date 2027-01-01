@@ -259,8 +259,8 @@ export function endQuestions(ticId: string | null, reason: string): number {
 }
 
 /** The questions waiting on the Tic screen for one Tic: what the screen shows and answers. */
-export function screenQuestions(ticId: string): { id: number; server: string; prompt: string; fields: QuestionField[] }[] {
-  return (screens.get(ticId) ?? []).map((open) => ({ id: open.id, server: open.server, prompt: headOf(open.server, open.message), fields: open.fields }));
+export function screenQuestions(ticId: string): { id: number; server: string; prompt: string; fields: QuestionField[]; at: number }[] {
+  return (screens.get(ticId) ?? []).map((open) => ({ id: open.id, server: open.server, prompt: headOf(open.server, open.message), fields: open.fields, at: open.askedAt }));
 }
 
 /** The screen's answer to a question: values are checked against the question's fields, and a value that does not fit is refused. */

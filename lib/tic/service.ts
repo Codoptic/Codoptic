@@ -6,7 +6,7 @@ import { attachedFacts, TIC_MESSAGE_CHARS } from './attachments';
 import { appleTools } from './connectors/apple';
 import { googleTools } from './connectors/google';
 import { appTools, offerFrom, serverCatalogue, type ServerCatalogue } from './connectors/mcp';
-import { replyInChat, type Channel } from './serverQuestions';
+import { replyInChat, screenQuestions, type Channel } from './serverQuestions';
 import { ticAppsPort } from './connectors/appsPort';
 import { pluginsVersion } from '@/lib/plugins/changes';
 import type { HandRequest, TicTool, ToolOutcome } from './tool';
@@ -64,7 +64,7 @@ import { meetingTools } from './meetings/tools';
 import { offerCutOffTidyUps } from './tidy/restart';
 import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './watches';
 import { watchingView, type WatchingView } from './watching';
-import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandOut, type ReplyTo, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
+import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandOut, type ReplyTo, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type ScreenQuestion, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
 import type { WatchNotice } from './watches';
 import { phoneState, pushToPhones, type AlertKind } from '@/lib/remote/push';
 import { GENERIC_APPROVAL, GENERIC_LAPSED, holdForMorning, sendMorning, type MorningDelivery } from './morning';
@@ -922,6 +922,8 @@ export interface TicView {
   /** "Show Tic how": what is being watched, or the steps waiting to be checked. Null when there is nothing. */
   recording: RecordingView | null;
   approvals: Approval[];
+  /** Questions a tool server asks the person, waiting on the Tic screen (see serverQuestions.ts). */
+  serverQuestions: ScreenQuestion[];
   tasks: TicState['tasks'];
   /** Long work for this conversation, newest first in the page: running, waiting, or ended with its result. */
   jobs: TicJobView[];
@@ -993,7 +995,7 @@ export async function ticView(wanted?: string): Promise<TicView> {
     conversations: pastConversations(thread),
     channels: await routineChannelsOf(settings),
     queued: state.queue ?? [],
-    approvals: state.approvals.filter((item) => item.status === 'waiting'), tasks: state.tasks, jobs: await jobViews(tic.id), memory: state.memory, rules: state.rules,
+    approvals: state.approvals.filter((item) => item.status === 'waiting'), serverQuestions: screenQuestions(tic.id), tasks: state.tasks, jobs: await jobViews(tic.id), memory: state.memory, rules: state.rules,
     usage: await ticUsage(tic.id),
   };
 }
