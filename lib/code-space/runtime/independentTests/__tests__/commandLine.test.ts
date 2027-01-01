@@ -93,6 +93,19 @@ describe('a probe that runs a command-line program', () => {
     expect(await readdir(path.join(root, 'tests'))).toEqual([]);
   }, 60_000);
 
+  it('leaves no folder behind that the project did not have, and keeps one it had, even when that is empty', async () => {
+    await project(RIGHT);
+    await rm(path.join(root, 'tests'), { recursive: true });
+    await mkdir(path.join(root, 'kept'));
+    const before = (await readdir(root)).sort();
+    const bench = nodeBench();
+    await withBench(root, bench, async () => void (await runProbe(root, bench, 'P1', PROBE, undefined, terminal)));
+    expect((await readdir(root)).sort()).toEqual(before);
+    await mkdir(path.join(root, 'tests'));
+    await withBench(root, bench, async () => undefined);
+    expect(await readdir(path.join(root, 'tests'))).toEqual([]);
+  }, 60_000);
+
   it('shows a wrong printout as printed, and a non-zero exit with its error', async () => {
     await project("const file = process.argv.at(-1);\nconsole.log('Total: 230');\n");
     const bench = nodeBench();
@@ -148,7 +161,7 @@ else console.log(items.join(), readFileSync('given/in.txt', 'utf8'));
       const outside = await runProbe(root, bench, 'P2', probe(`[], { files: { '../out.txt': 'x' } }`), undefined, terminal);
       expect(outside.shown).toContain('must lie inside the project');
     });
-    expect((await readdir(root)).sort()).toEqual(['.agent', 'bin', 'package.json', 'sales.csv', 'tests']);
+    expect((await readdir(root)).sort()).toEqual(['bin', 'package.json', 'sales.csv', 'tests']);
     expect(await readFile(path.join(root, 'sales.csv'), 'utf8')).toBe(CSV);
     expect(await left()).toEqual(before);
   }, 60_000);

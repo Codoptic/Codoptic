@@ -15,6 +15,7 @@
  * baseline is replayed from it on the next run. A file a check rewrote during the baseline (a formatter, a snapshot
  * update) is set aside next to the journal, and the run's version is restored over it.
  */
+import { removeEmptyFolders } from './agentScratch';
 import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -278,6 +279,7 @@ async function restoreOriginals(root: string, ledger: Map<string, LedgerEntry>):
   const restore = async () => {
     await putBack(root, entries, placed);
     await fs.rm(path.join(root, JOURNAL), { force: true });
+    await removeEmptyFolders(path.join(root, JOURNAL_DIR), path.join(root, '.agent'));
   };
   try {
     for (const { file, abs, entry } of targets) {

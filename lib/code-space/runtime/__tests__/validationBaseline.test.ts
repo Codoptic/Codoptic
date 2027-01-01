@@ -68,6 +68,12 @@ describe('markPreExistingFailures', () => {
       ['new.ts', { beforeContent: '', afterContent: 'created\n', deleted: false, existedBefore: false }],
     ]);
 
+  it('leaves no folder of its own in the project', async () => {
+    await markPreExistingFailures({ root, results: [result('failed', 'Error: x')], commands: [build], ledger: ledger(), runCommand: async () => result('failed', 'Error: x') });
+    expect(existsSync(path.join(root, '.agent'))).toBe(false);
+    expect(await readFile(path.join(root, 'a.ts'), 'utf8')).toBe('after\n');
+  });
+
   it('runs the command on the original files, marks a failure that was already there, and puts the run\'s files back', async () => {
     const seen: Array<{ a: string; newExists: boolean }> = [];
     const out = await markPreExistingFailures({

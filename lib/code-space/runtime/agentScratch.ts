@@ -72,12 +72,18 @@ export async function removeScratchFiles(root: string, files: Iterable<string>):
   }
 }
 
+/** Removes a folder while it is empty, then the folders above it that this leaves empty, up to and including `top`. */
+export async function removeEmptyFolders(folder: string, top: string): Promise<void> {
+  const last = path.resolve(top);
+  for (let dir = path.resolve(folder); dir === last || dir.startsWith(`${last}${path.sep}`); dir = path.dirname(dir)) {
+    // rmdir refuses a folder that holds anything.
+    if (!(await fs.rmdir(dir).then(() => true, () => false))) return;
+  }
+}
+
 /** Delete this run's helper test folder, then .agent/tests and .agent themselves if nothing else is left. */
 export async function removeRunTestScripts(root: string, runId: string): Promise<void> {
   const testsDir = path.join(root, '.agent', 'tests');
   await fs.rm(path.join(testsDir, runFolderName(runId)), { recursive: true, force: true });
-  for (const dir of [testsDir, path.join(root, '.agent')]) {
-    const left = await fs.readdir(dir).catch(() => null);
-    if (left && left.length === 0) await fs.rmdir(dir).catch(() => undefined);
-  }
+  await removeEmptyFolders(testsDir, path.join(root, '.agent'));
 }

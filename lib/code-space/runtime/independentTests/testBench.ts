@@ -1,3 +1,4 @@
+import { removeEmptyFolders } from '../agentScratch';
 import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -378,12 +379,16 @@ def run_program(program, args=(), input='', files=None):
 /** Puts the helper beside the tests for as long as `work` takes, and removes it and anything a probe left. */
 export async function withBench<T>(root: string, bench: TestBench, work: () => Promise<T>): Promise<T> {
   const helper = path.join(root, helperFile(bench));
-  await mkdir(path.dirname(helper), { recursive: true });
+  // The first folder this had to make, when the project has none by that name.
+  const made = await mkdir(path.dirname(helper), { recursive: true });
   await writeFile(helper, bench.kind === 'go' ? goShow(bench.package ?? 'main') : bench.kind === 'pytest' ? SHOW_PYTHON : helper.endsWith('.ts') ? `// @ts-nocheck\n${SHOW_SCRIPT}` : SHOW_SCRIPT);
   try {
     return await work();
   } finally {
     await rm(helper, { force: true });
+    // An empty tests folder beside the project's own test folder was left in every project this looked at (2 January 2027).
+    if (made) await removeEmptyFolders(path.dirname(helper), made);
+    await removeEmptyFolders(path.join(root, '.agent', 'tests'), path.join(root, '.agent'));
   }
 }
 
