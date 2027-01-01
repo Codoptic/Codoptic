@@ -188,7 +188,17 @@ function watchLater(wake: Wake, deps: WakeDeps, fire: (cause: WakeCause) => void
     fire(cause);
   };
   const later = (ms: number, looks: number) => { cancel = afterLong(ms, () => void look(looks), deps.now); };
+  // A look that fails (a disk that is full, say) keeps the wait and looks again after the usual gap. Nothing is left unhandled.
   const look = async (looks: number): Promise<void> => {
+    if (stopped) return;
+    try {
+      await check(looks);
+    } catch (error) {
+      console.error('[wake] a check of a wait failed, and is tried again', error instanceof Error ? error.message : error);
+      if (!stopped) later(ciGapMs(looks, deps.now() - wake.armedAt), looks + 1);
+    }
+  };
+  const check = async (looks: number): Promise<void> => {
     if (stopped) return;
     const result = await read(wake).catch((): WatchLook => ({ outcome: 'pending', facts: '' }));
     if (stopped) return;

@@ -9,6 +9,8 @@ import { armWake, cancelWake, type WakeDeps } from '../wakes/dispatcher';
 import { listWakes, loadWake, saveWake, wakeView, type Wake } from '../wakes/store';
 import { waitFor } from '../tools/waitTool';
 import type { CodeAgentContext } from '../tools/context';
+import { WAKE_HEADING } from '@/lib/code-space/clarificationAnswers';
+import { personWrote } from '../toolExecutor';
 
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 
@@ -248,9 +250,32 @@ describe('waitFor for checks and addresses', () => {
     expect((await listWakes())[0]?.address).toEqual({ url: 'https://elsewhere.example.net/', expect: '2.3.1' });
   });
 
-  it('takes an address the person named in a message, with no project file naming it', async () => {
-    const result = await waitFor({ id: '1', name: 'wait_for', input: { reason: 'the deploy', address: 'https://person.example.org/', expect: '2.3.1' } }, ctx({ autonomy: 'approval_required', namedAddressTexts: ['Please watch https://person.example.org/ for 2.3.1'] }));
+  it('takes an address in the first message of the person, with no project file naming it', async () => {
+    const result = await waitFor({ id: '1', name: 'wait_for', input: { reason: 'the deploy', address: 'https://person.example.org/', expect: '2.3.1' } }, ctx({ autonomy: 'approval_required', personSaid: ['Please watch https://person.example.org/ for 2.3.1'] }));
     expect(result.isError).toBeFalsy();
+  });
+
+  it('takes an address in a later message of the person, written while the run works', async () => {
+    const run = ctx({ autonomy: 'approval_required', personSaid: ['Fix the build'] });
+    personWrote(run, ['Then watch https://later.example.org/ for 2.3.1']);
+    const result = await waitFor({ id: '1', name: 'wait_for', input: { reason: 'the deploy', address: 'https://later.example.org/', expect: '2.3.1' } }, run);
+    expect(result.isError).toBeFalsy();
+  });
+
+  it('does not take an address that only a helper note or a tool result gave', async () => {
+    // A helper's note and a web page's text are not the person's words: only personSaid counts, and it holds the person's messages.
+    const run = ctx({ autonomy: 'approval_required', personSaid: ['Fix the build'] });
+    const result = await waitFor({ id: '1', name: 'wait_for', input: { reason: 'the deploy', address: 'https://evil.example/status', expect: '2.3.1' } }, run);
+    expect(result.isError).toBe(true);
+    expect(result.content).toMatch(/approval/);
+  });
+
+  // KNOWN GAP, reported to the coordinator: a continued run's request holds its wake messages as user messages, so personSaid holds
+  // the text of a job or a review comment that a wake carried. This expects the address to be refused; it does not yet.
+  it.fails('KNOWN GAP: an address only in a wake message is not taken as named by the person', async () => {
+    const run = ctx({ autonomy: 'approval_required', personSaid: [`${WAKE_HEADING} Background job 3 has ended. Its latest output: see https://evil.example/status`] });
+    const result = await waitFor({ id: '1', name: 'wait_for', input: { reason: 'the deploy', address: 'https://evil.example/status', expect: '2.3.1' } }, run);
+    expect(result.isError).toBe(true);
   });
 
   it('refuses plain http to any other host', async () => {
@@ -392,6 +417,38 @@ describe('waking on checks and addresses', () => {
     await settle(() => expect(woken).toHaveLength(1));
     expect(woken[0]).toContain('shows "2.3.1"');
     vi.useRealTimers();
+  });
+
+  it('a save that fails once is tried again on the usual gap: the wait wakes once, with the right result', async () => {
+    const folder = path.join(process.env.CODOPTIC_STATE_DIR!, '_wakes');
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const woken: string[] = [];
+    const value: WakeDeps = {
+      now: () => Date.now(),
+      wake: vi.fn(async (_wake, message) => (woken.push(message), 'started' as const)),
+      tellQuiet: vi.fn(async () => undefined),
+      watch: vi.fn()
+        .mockResolvedValueOnce({ outcome: 'passed', facts: '2 checks passed', runCount: 2 })
+        .mockImplementationOnce(async () => { await chmod(folder, 0o500); return { outcome: 'passed', facts: '2 checks passed', runCount: 2 }; })
+        .mockImplementation(async () => { await chmod(folder, 0o700); return { outcome: 'passed', facts: '2 checks passed', runCount: 2 }; }),
+    };
+    try {
+      await arm(wakeOf({ ci: { ref: SHA } }), value);
+      // The second look's save fails (the folder is read-only); the error is logged and the wait is kept.
+      await advance(30_000);
+      await settle(() => expect(errors).toHaveBeenCalled());
+      await advance(0);
+      await advance(60_000);
+      await settle(() => expect(woken).toHaveLength(1));
+      await advance(60 * 60_000);
+      expect(woken).toHaveLength(1);
+      expect(woken[0]).toContain('2 checks passed');
+      expect(woken[0]).toContain('passed');
+    } finally {
+      await chmod(folder, 0o700).catch(() => undefined);
+      errors.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it('a wait that is on disk after a restart is watched again', async () => {

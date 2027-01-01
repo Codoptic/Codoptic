@@ -1,7 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { redactSecretText } from '@/lib/security/secrets';
-import { WAKE_HEADING } from '@/lib/code-space/clarificationAnswers';
 import { gh as runGh, type GhResult } from '../pullRequests/gh';
 
 /**
@@ -172,13 +171,6 @@ const clock = (at: number): string => {
   const date = new Date(at);
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 };
-
-/** The person's own words in the conversation: their messages, not the wake messages the runtime writes itself. */
-export function personNamedTexts(messages: Array<{ role: string; content: unknown }>): string[] {
-  return messages
-    .filter((message) => message.role === 'user' && typeof message.content === 'string' && !String(message.content).startsWith(WAKE_HEADING))
-    .map((message) => String(message.content));
-}
 
 /** The address (with or without its trailing slash) appears in text the person or the project wrote. */
 export function isNamedAddress(url: string, sources: string[]): boolean {

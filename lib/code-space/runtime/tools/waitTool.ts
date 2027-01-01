@@ -58,7 +58,8 @@ export async function waitFor(call: ToolCall, ctx: CodeAgentContext): Promise<To
     if (!expectText) return refuse('Say in expect what the page must show before it counts as done, for example the version number.');
     // An address the person or the project named is read as it is. Any other is read only when a web page read would be allowed
     // in this run, so it never needs more approval than a page read does.
-    const named = isNamedAddress(address, [...(ctx.namedAddressTexts ?? []), ...(await projectTexts(ctx.root))]);
+    // ctx.personSaid holds only the person's own messages (see toolExecutor personWrote); the project's own files are the other source.
+    const named = isNamedAddress(address, [...(ctx.personSaid ?? []), ...(await projectTexts(ctx.root))]);
     if (!named && new PermissionManager().decide({ name: 'fetch_url', permission: 'auto', riskLevel: 'safe' } as RuntimeToolDefinition, ctx.autonomy).approvalRequired) {
       return refuse(`${address} is named neither by the person nor by the project, and reading an address the run has not been given is a web read: it needs the person's approval here. Ask them, and set the wait once they agree.`);
     }
