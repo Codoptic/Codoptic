@@ -1570,7 +1570,7 @@ export function AgentPanel({
             <p role="status" className="py-10 text-ink-400">Loading the conversation…</p>
           ) : agentTimeline.length === 0 ? (
             <div className="py-10">
-              <p className="text-xl font-semibold text-ink-100">{projectRootPath ? `What should change in ${activeProjectName ?? 'this project'}?` : 'Open a project to start'}</p>
+              <p className="text-xl font-semibold text-ink-100">{projectRootPath ? `What should change in ${activeProjectName ?? 'this project'}?` : 'Open a folder to start'}</p>
               <p className="mt-2 max-w-md leading-6 text-ink-400">{projectRootPath ? 'Describe the result you want. The agent reads the project, makes the change, checks it, and shows you every edit.' : 'The agent works inside one project folder at a time.'}</p>
               {projectRootPath && (
                 <div className="mt-6 space-y-4">
@@ -1805,7 +1805,11 @@ export function AgentPanel({
               {voice.state !== 'idle' ? null : isRunning && onSteer && prompt.trim() ? (
                 <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" label="Send now, without waiting for the agent's current step" tip={pointing.waitingPictures ? 'Send now. Points with a picture go with your next message' : 'Send now'} shortcut="⌘↵" onClick={() => sendSteer(pointing.steerText(withLineNotes(prompt.trim())), promptMentions, 'steer', pointing.clearSteered)} />
               ) : isRunning ? null : (
-                <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" type="submit" label="Send" shortcut="↵" disabled={!prompt.trim() && !pointing.items.length} />
+                <>
+                  {/* Send stays off until there is a folder and a message; the reason sits beside it, in words. */}
+                  {!projectRootPath && !prompt.trim() && <span className="mr-1 text-[13px] leading-5 text-ink-400">Open a folder first</span>}
+                  <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" type="submit" label="Send" shortcut="↵" disabled={!prompt.trim() && !pointing.items.length} />
+                </>
               )}
             </span>
           </div>
