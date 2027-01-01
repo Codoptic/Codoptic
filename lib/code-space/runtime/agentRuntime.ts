@@ -773,7 +773,7 @@ export class AgentRuntime implements RuntimeHost {
         sufficiency,
         memoryContext,
         combinedSignal,
-        { goal: goal ?? undefined, adoptGoal, resumed: options.resumeGoal === true, resumedFrom: options.resumedFrom, onTurn: () => heartbeat?.(), ...(workflowFlow?.kind === 'run' ? { workflow: workflowFlow.call } : {}) },
+        { goal: goal ?? undefined, adoptGoal, resumed: options.resumeGoal === true, resumedFrom: options.resumedFrom, onTurn: () => heartbeat?.(), ...(options.improveGoal !== undefined ? { improveRound: true } : {}), ...(workflowFlow?.kind === 'run' ? { workflow: workflowFlow.call } : {}) },
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
