@@ -288,3 +288,20 @@ it('keeps every edit made while the app is not answering, and sends them by itse
     vi.useRealTimers();
   }
 });
+
+it('asks before the page is left only while an edit is waiting to be sent', async () => {
+  // The change never comes back: the edit stays waiting.
+  api.change.mockReturnValue(new Promise(() => {}));
+  const leave = () => {
+    const e = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  const root = createRoot(box);
+  await act(async () => root.render(<Probe onView={capture} />));
+  await flush();
+  expect(leave()).toBe(false);
+  await act(async () => seen.current!.act([{ op: 'set', fields: { title: 'Waiting' } }], 'Rename'));
+  expect(leave()).toBe(true);
+  root.unmount();
+});

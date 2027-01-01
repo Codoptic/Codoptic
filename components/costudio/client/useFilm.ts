@@ -183,6 +183,17 @@ export function useFilm(id: string): FilmView {
     drainAgain.current = drain;
   }, [drain]);
 
+  // The browser asks before the page is left only while an edit is waiting to be sent: never otherwise.
+  useEffect(() => {
+    const leaving = (e: BeforeUnloadEvent) => {
+      if (!queue.current.some((q) => q.kind === 'change' || q.kind === 'place')) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', leaving);
+    return () => window.removeEventListener('beforeunload', leaving);
+  }, []);
+
   useEffect(() => {
     let live = true;
     void readFilm(id).then((r) => {
@@ -194,7 +205,12 @@ export function useFilm(id: string): FilmView {
       refreshHistory();
     }).catch(() => live && setSync('offline'));
     const online = () => void drain();
+    // A page seen again tries the edits that did not go: the same as the connection coming back.
+    const seen = () => {
+      if (document.visibilityState === 'visible' && queue.current.length > 0) void drain();
+    };
     window.addEventListener('online', online);
+    document.addEventListener('visibilitychange', seen);
     const stop = subscribe(id, (e: FilmEvent) => {
       if (e.type === 'job') {
         setJobsState((prev) => [...prev.filter((j) => j.id !== e.job.id), e.job]);
@@ -218,6 +234,7 @@ export function useFilm(id: string): FilmView {
       live = false;
       if (retry.current) clearTimeout(retry.current);
       window.removeEventListener('online', online);
+      document.removeEventListener('visibilitychange', seen);
       stop();
     };
   }, [id, adopt, drain, reload, refreshHistory]);
