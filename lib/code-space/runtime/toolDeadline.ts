@@ -54,7 +54,7 @@ function workedMs(scope: WriteScope, startedAt: number): number {
  * Tools that wait on the user, run a helper loop, or enforce their own longer limit. Their declared timeout is not
  * applied at dispatch, because cutting them short would abandon a wait or a run that is still working (audit F8).
  */
-const DEADLINE_EXEMPT_TOOLS = new Set(['spawn_subagent', 'ask_clarifying_questions', 'run_command', 'deep_research', 'user_browser', 'computer', 'wait_for', 'start_run', 'manage_schedule', 'message_run']);
+const DEADLINE_EXEMPT_TOOLS = new Set(['spawn_subagent', 'wait_subagents', 'ask_clarifying_questions', 'run_command', 'deep_research', 'user_browser', 'computer', 'wait_for', 'start_run', 'manage_schedule', 'message_run']);
 /** Tools whose every disk write goes through `beginWrite`. */
 const GUARDED_WRITERS = new Set(['edit_file', 'create_files', 'apply_patch', 'restore_checkpoint']);
 /** How long a write that has begun may take to finish after the limit. */
