@@ -131,7 +131,9 @@ export function ImproveCard({
     const command = draft.command.trim();
     const rule = built.ok ? built.settings.rule : NO_RULE_YET;
     const ran = await tryImproveMeasure({ projectRoot, command, rule });
-    const result: TryResult = noRuleYet ? { ...ran, ok: false, value: undefined, error: 'Press the number to measure below. It sets the rule.' } : ran;
+    // Numbers on offer: the rule reads none of them yet, which is not an error.
+    const result: TryResult = noRuleYet ? { ...ran, ok: false, value: undefined, error: 'Press the number to measure below. It sets the rule.' }
+      : !ran.ok && ran.choices.length > 0 ? { ...ran, error: 'The rule reads no number in this output yet.' } : ran;
     setTrying(false);
     setTried(result);
     return result;
@@ -220,7 +222,7 @@ export function ImproveCard({
             {tried.sample ? <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-ink-900 p-2 font-mono text-[12px] text-ink-300">{tried.sample}</pre> : null}
           </div>
         ) : null}
-        {tried && !tried.ok && !trying ? <p role="alert" className="mt-2 text-warn">{tried.error}</p> : null}
+        {tried && !tried.ok && !trying ? (tried.choices.length === 0 ? <p role="alert" className="mt-2 text-warn">{tried.error}</p> : <p className="mt-2 text-ink-300">{tried.error}</p>) : null}
         {tried && !trying && tried.choices.length > 0 ? (
           <div className="mt-3">
             <p className="text-ink-300">Press the number to measure. The card reads it the same way next time.</p>

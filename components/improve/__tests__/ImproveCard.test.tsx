@@ -127,6 +127,16 @@ describe('ImproveCard while the model is asked', () => {
     expect(container?.textContent).toContain('Frozen while the loop runs');
   });
 
+  it('when the rule reads nothing but numbers are offered, the card does not show a red error', async () => {
+    tryMock.mockResolvedValue(result({ ok: false, error: 'No number matched the pattern.', sample: 'time: 12.5 s', choices: [{ value: 12.5, context: 'time: 12.5 s', rule: { kind: 'line', pattern: 'time: ([0-9.]+) s' } }] }));
+    render(<ImproveCard card={answered('npm run bench', 'time: ([0-9.]+)')} projectRoot="/p" projectName="p" sessionId="s" provider={provider} onStarted={vi.fn()} />);
+    await act(async () => button('Try the measure').click());
+    await flush();
+    expect(container?.querySelector('[role="alert"]')).toBeNull();
+    expect(container?.textContent).toContain('The rule reads no number in this output yet.');
+    expect(container?.textContent).toContain('Press the number to measure.');
+  });
+
   it('runs the command once with no rule yet, so its numbers can be pressed', async () => {
     tryMock.mockResolvedValue(result({ ok: false, error: 'No number matched the pattern.', sample: 'time: 12.5 s', choices: [{ value: 12.5, context: 'time: 12.5 s', rule: { kind: 'line', pattern: 'time: ([0-9.]+) s' } }] }));
     render(<ImproveCard card={answered('npm run bench', '')} projectRoot="/p" projectName="p" sessionId="s" provider={provider} onStarted={vi.fn()} />);
