@@ -29,10 +29,10 @@ nav button:focus-visible,textarea:focus-visible,input:focus-visible,button:focus
 #msg{min-height:1.4em;color:var(--muted);margin:6px 0 0}
 #msg.bad{color:#b3261e}
 h2{font-size:1.05rem;margin:24px 0 8px}
-form label{display:block;margin:0 0 10px;font-size:.9rem}
+#form label{display:block;margin:0 0 10px;font-size:.9rem}
 input,textarea{display:block;width:100%;margin-top:4px;font:inherit;padding:8px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--ink)}
 textarea{min-height:96px;resize:vertical}
-form button{font:inherit;min-height:44px;padding:0 18px;border:0;border-radius:8px;background:var(--accent);color:#fff;cursor:pointer}
+#form button{font:inherit;min-height:44px;padding:0 18px;border:0;border-radius:8px;background:var(--accent);color:#fff;cursor:pointer}
 form button:disabled{opacity:.5}
 #list{list-style:none;padding:0;margin:12px 0 0}
 #list li{border-top:1px solid var(--line);padding:10px 0}
@@ -110,7 +110,7 @@ export const PAGE_SCRIPT = [
   "prev.addEventListener('click',function(){show(current-1);});",
   "next.addEventListener('click',function(){show(current+1);});",
   "window.addEventListener('resize',fit);",
-  "$('#form').addEventListener('submit',function(e){",
+  "$('#send').addEventListener('click',function(e){",
   "  e.preventDefault();var send=$('#send');var text=$('#text').value;",
   "  send.disabled=true;say('Sending…');",
   "  fetch(base+'/comments',{method:'POST',credentials:'omit',cache:'no-store',headers:headers({'content-type':'application/json'}),",
@@ -158,11 +158,11 @@ export function pageHtml(): string {
     '<p id="msg" role="status"></p>',
     '<section id="comments" aria-labelledby="comments-h">',
     '<h2 id="comments-h">Comments</h2>',
-    '<form id="form">',
+    '<div id="form">',
     '<label>Name <input id="name" maxlength="60" autocomplete="off" placeholder="Your name"></label>',
     '<label>Comment <textarea id="text" maxlength="2000" placeholder="Write a comment on this board"></textarea></label>',
-    '<button id="send" type="submit">Post comment</button>',
-    '</form>',
+    '<button id="send" type="button">Post comment</button>',
+    '</div>',
     '<ul id="list" aria-live="polite"></ul>',
     '</section>',
     '</main>',
