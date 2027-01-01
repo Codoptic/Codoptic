@@ -123,12 +123,16 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
       if (!checks.ok) return finish('stuck', `The project's own checks fail before any change, so no gain can be trusted: ${checks.detail}`);
     }
     const runs: number[] = [];
+    // The first measure is working time: each run that finished counts against the limit.
+    let startWorkMs = 0;
     for (let i = 0; i < settings.runsPerMeasure; i += 1) {
       const problems = await guard(bestDir());
       if (problems.length) return finish('tampered', `A measure file changed before the first measure: ${problems.map((p) => p.rel).join(', ')}.`);
+      const began = ports.now();
       const run = await ports.measure(bestDir(), { signal, sandbox: measureSandbox });
       if (run.stopped) return finish('stopped', 'Stopped during the first measure.');
       if (!run.ok) return finish('stuck', `The measure fails on the starting version, so there is nothing to compare: ${run.error}`);
+      startWorkMs += Math.max(0, ports.now() - began);
       runs.push(run.value!);
     }
     // A measure that cannot show anything: every run gives 0, so no change can ever be seen in it.
@@ -137,6 +141,7 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
     await save({
       start: { commit, runs, median: startMedian },
       best: { commit, branch: '', runs, median: startMedian },
+      usedMs: state.usedMs + startWorkMs,
       note: `Starting point: median ${startMedian} over ${runs.length} runs.`,
     });
     // A target the starting version already meets is believed only after more runs of it: then no try is needed.
@@ -163,6 +168,9 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
     const name = tryName(round);
     const folder = ports.pathOf(name);
     const roundStart = ports.now();
+    // The last moment something in this round worked. A round that ends in an outage counts as working time only up to here.
+    let workedAt = roundStart;
+    const workedMs = () => Math.max(0, workedAt - roundStart);
     const best = state.best!;
     // Recorded before the folder exists, so a restart can remove it by name.
     await save({ status: 'running', running: { round, dir: name, idea: '', startedAt: roundStart } });
@@ -179,9 +187,10 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
     let idea: string;
     try {
       ({ idea } = await ports.agent(folder, { round, ruledOut: state.ruledOut, bestMedian: best.median, direction: settings.direction }));
+      workedAt = ports.now();
     } catch (error) {
       await ports.removeFolder(name);
-      await save({ running: null });
+      await save({ running: null, usedMs: state.usedMs + workedMs() });
       // A run the person stopped may report an error as it ends: that is a stop, not an outage, so it does not start again.
       if (signal.aborted) return finish('stopped', `Stopped during round ${round}. Nothing was kept.`);
       return finish('paused', `The agent stopped before round ${round} was measured: ${(error as Error).message}. Nothing was kept.`);
@@ -205,7 +214,7 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
       const checks = await ports.runChecks(folder);
       if (checks.outage) {
         await ports.removeFolder(name);
-        await save({ running: null });
+        await save({ running: null, usedMs: state.usedMs + workedMs() });
         return finish('paused', `The checks could not run in round ${round}: ${checks.detail}. Nothing was kept.`);
       }
       if (!checks.ok) {
@@ -213,6 +222,7 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
         await endRound('checks_failed', `The project's own checks fail with this change: ${checks.detail}`, idea, { files: changed });
         continue;
       }
+      workedAt = ports.now();
     }
 
     // Measure the best and the try in turns, in the same window. Frozen files are checked before each run.
@@ -235,6 +245,7 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
         }
         // The Mac slept during this measure: its time was not work, so the run is thrown away and measured again.
         if (sleptBetween(began, ports.now()) > 0) continue;
+        if (run.ok) workedAt = ports.now();
         if (!run.ok) {
           // A failure of the best version is an outage of the measure, not a result about the change.
           flags.measureError = target === 'best' ? `The measure failed on the best version: ${run.error}` : `The measure failed on this change: ${run.error}`;
@@ -275,14 +286,14 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
     if (flags.stopped) return finish('stopped', `Stopped during round ${round}'s measure. The try stays for reading and is cleaned up on restart.`);
     if (flags.slept) {
       await ports.removeFolder(name);
-      await save({ running: null });
+      await save({ running: null, usedMs: state.usedMs + workedMs() });
       return finish('paused', `The Mac slept during every try at round ${round}'s measure, so those measures were thrown away. Nothing was kept; resume when the Mac is awake.`);
     }
     if (flags.measureError !== null || !decision) {
       await ports.removeFolder(name);
       // The measure of the best version is an outage: the loop pauses. A failure on the change counts against it.
       if (flags.measureError?.startsWith('The measure failed on the best')) {
-        await save({ running: null });
+        await save({ running: null, usedMs: state.usedMs + workedMs() });
         return finish('paused', `${flags.measureError}. Nothing was kept; resume when the measure works.`);
       }
       measureErrorsInARow += 1;

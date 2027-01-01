@@ -480,3 +480,13 @@ describe('point 12: the idea is the agent\'s own line, not the "Not verified" no
     expect(state.rounds[0]?.idea).toBe('Cut the wait in half.');
   }, 120_000);
 });
+
+describe('point 13: the time limit counts the first measure', () => {
+  it('the first measure is working time, so it is counted against the limit', async () => {
+    const { driveImprove } = await import('../run/improveDriver');
+    const goal = await improveGoal('p13-time');
+    const state = await driveImprove({ goal, runTry: async () => 'The model could not be reached.', session: null, folderBase: path.join(base, 'folders'), waitUnitMs: 5 });
+    expect(state.status).toBe('paused');
+    expect(state.usedMs).toBeGreaterThan(0);
+  }, 120_000);
+});
