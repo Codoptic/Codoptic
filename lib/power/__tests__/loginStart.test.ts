@@ -69,6 +69,12 @@ describe('the login start agent for this copy', () => {
     expect(loginAgentFile('/Users/example', a)).toBe(`/Users/example/Library/LaunchAgents/${a}.plist`);
   });
 
+  it('starts with the node on the PATH when an upgrade removed the one that was saved', async () => {
+    const app = fakeApp(0);
+    expect(await launch(app, await freePort(), { node: path.join(dir, 'Cellar', 'node', '24.1.0', 'bin', 'node') })).toBe(0);
+    expect(starts(app)).toBe(1);
+  });
+
   it('renders a plist that runs only the launcher, at login, and never keeps the app alive by itself', () => {
     const plist = renderLoginAgent({ label: 'com.codoptic.always-on.abc', script: '/x/a & "b".sh' });
     expect(plist).toContain('<key>RunAtLoad</key><true/>');
@@ -134,7 +140,7 @@ describe('the login start agent for this copy', () => {
 
   it('stops with a note when node is not where it was', async () => {
     const app = fakeApp(0);
-    expect(await launch(app, await freePort(), { node: path.join(dir, 'no-node') })).toBe(78);
+    expect(await launch(app, await freePort(), { node: path.join(dir, 'no-node'), savedPath: path.join(dir, 'empty') })).toBe(78);
     expect(readFileSync(app.log, 'utf8')).toContain('Node is missing');
   });
 

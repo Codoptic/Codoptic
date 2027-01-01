@@ -83,7 +83,8 @@ if [ -f "$LOG" ] && [ "$(wc -c < "$LOG" | tr -d ' ')" -gt ${LOG_LIMIT_BYTES} ]; 
   tail -c ${LOG_KEEP_BYTES} "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"
 fi
 if [ ! -d "$ROOT" ]; then log "Codoptic's folder is missing: $ROOT"; exit 66; fi
-if [ ! -x "$NODE" ]; then log "Node is missing: $NODE"; exit 78; fi
+# An upgrade (Homebrew keeps each version in its own folder) removes the node that was saved: the one on the PATH takes its place.
+if [ ! -x "$NODE" ]; then NODE=$(command -v node) || { log "Node is missing. Install it, then open Codoptic once."; exit 78; }; fi
 if [ ! -f "$ROOT/.next/BUILD_ID" ] || [ ! -f "$LOCAL" ]; then log "Codoptic is not built in $ROOT"; exit 66; fi
 if /usr/bin/curl -s -o /dev/null --max-time 3 "http://127.0.0.1:$PORT/"; then log "Codoptic is already open on port $PORT"; exit 0; fi
 WAIT=\${CODOPTIC_RESTART_WAIT:-20}
