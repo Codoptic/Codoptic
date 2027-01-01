@@ -2604,7 +2604,7 @@ export class CodeAgentLoop {
     const maskedFailure = !result.isError && checks.some((check) => check.exitCode);
     // A helper's failing test that is only in files another live helper holds in this folder is named as that helper's, not counted
     // against this one (sharedFolderFailures.ts). Nothing is excused once that helper has ended: its claims are gone by then.
-    const elsewhere = ctx.isSubagent && checks.length && (maskedFailure || testsFailedInOutput(result.content)) ? failuresOwnedElsewhere(result.content, ctx.otherHelperFiles?.() ?? []) : undefined;
+    const elsewhere = ctx.isSubagent && checks.length && (maskedFailure || testsFailedInOutput(result.content)) ? failuresOwnedElsewhere(result.content, ctx.otherHelperFiles?.() ?? [], ctx.root) : undefined;
     // An excused failure leaves the last failed check as it was.
     if (checks.length && !elsewhere) {
       if (maskedFailure || testsFailedInOutput(result.content)) this.lastFailedCheck = { command: (checks.find((check) => check.exitCode) ?? checks.at(-1)!).command, ...failedTestList(result.content), artifactId: result.artifactId };

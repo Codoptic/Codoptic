@@ -1459,7 +1459,7 @@ export class SubagentRunner implements HelperControls {
   private helperContext(helper: RetainedHelper, signal: AbortSignal | undefined): CodeAgentContext {
     const ledger = new Map<string, LedgerEntry>();
     // A failing test in a file another live helper holds is that helper's, not this one's (sharedFolderFailures.ts).
-    const checks = new HelperChecks(ledger, (output) => failuresOwnedElsewhere(output, this.otherClaims(helper)) !== undefined);
+    const checks = new HelperChecks(ledger, (output) => failuresOwnedElsewhere(output, this.otherClaims(helper), this.parentCtx.root) !== undefined);
     // Same-file edits with no check (audit F2): the main agent is told once, and the helper is never ended for it.
     const sameFile = new SameFileWatch();
     const commands = new Map<string, string>();

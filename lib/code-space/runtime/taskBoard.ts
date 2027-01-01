@@ -70,6 +70,16 @@ const firstLine = (text: string, limit: number) => {
   return line.length > limit ? `${line.slice(0, limit)}…` : line;
 };
 
+/** A reviewer's task is its whole brief, which opens by telling the model what it is. The row says what it does for the person. */
+export function helperTitle(task: string): string {
+  if (task.startsWith('You are a clean-context critic.')) return 'Review the change';
+  if (task.startsWith('You are a fact-checker.')) {
+    const file = /(?:the text of|You check) (\S+?)(?: below|, below)/.exec(task)?.[1];
+    return file ? `Check the facts in ${redactSecretText(file)}` : 'Check the facts';
+  }
+  return firstLine(task, 240);
+}
+
 /** Helpers of runs that have ended, read once from their log: it does not change any more and the list is asked for every few seconds. */
 type PastHelper = ReturnType<typeof helperViewsFromEvents>[number];
 const past = new Map<string, PastHelper[]>();
@@ -96,7 +106,7 @@ async function helperRows(runId: string): Promise<TaskRow[]> {
   return [...tracked, ...others].map((helper) => ({
     id: `helper:${runId}/${helper.id}`,
     kind: 'helper' as const,
-    title: firstLine(helper.task, 240),
+    title: helperTitle(helper.task),
     by: helper.role,
     ...HELPER[helper.state],
     ...(helperNoteText(helper) ? { note: helperNoteText(helper) } : {}),

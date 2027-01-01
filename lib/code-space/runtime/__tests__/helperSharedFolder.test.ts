@@ -44,6 +44,7 @@ for (const file of files) {
     console.log('PASS  ' + file);
   }
 }
+if (failed) console.log(' Test Files  ' + failed + ' failed | ' + passed + ' passed (' + (failed + passed) + ')');
 console.log('Tests  ' + failed + ' failed | ' + passed + ' passed (' + (failed + passed) + ')');
 process.exit(failed ? 1 : 0);
 `;
