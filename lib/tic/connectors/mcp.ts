@@ -44,6 +44,12 @@ const CALL_TIMEOUT_MS = MAX_CALL_MS + 10_000;
 /** A server's session is kept for this long after its last call, then closed. One session per server, not one per call. */
 const POOL_IDLE_MS = 60_000;
 const DESCRIPTION_LIMIT = 400;
+/** What the model is told about the app's own card: Codoptic's chat shows it, on the Mac and the phone; WhatsApp, Telegram and the rest can't. */
+export function cardNote(via: ToolContext['via']): string {
+  return via === 'mac' || via === 'phone'
+    ? '[Codoptic: the person sees this result as an interactive card in the chat. Say so in a few words; do not repeat what it shows.]'
+    : '[Codoptic: this result also has an interactive card, which only Codoptic itself shows. Give the person the answer in words.]';
+}
 const RESULT_LIMIT = 20_000;
 /** A provider's tool name: letters, digits, underscore and hyphen, at most 64 characters in all. */
 const PROVIDER_NAME_PART = /^[A-Za-z0-9_-]+$/;
@@ -392,7 +398,8 @@ async function runServerTool(spec: McpServerSpec, toolName: string, root: string
     if (!answer) return failed(`${label} has changed since you approved it, so it did not run. Approve the change in Codoptic first.`);
     const { call: outcome, card, cardRun } = answer;
     const files = await keepPictures(outcome.images ?? [], context.ticId, deps.folder).catch(() => []);
-    const text = [outcome.text.slice(0, RESULT_LIMIT) || 'The server returned no text.', ...notes].join('\n\n');
+    // The model sees only the text: without this line it told the person that no chart was drawn, under the chart (1 January 2027).
+    const text = [outcome.text.slice(0, RESULT_LIMIT) || 'The server returned no text.', ...notes, ...(card ? [cardNote(context.via)] : [])].join('\n\n');
     return {
       text,
       failed: outcome.isError,

@@ -104,5 +104,13 @@ describe('a Tic tool result with an app view', () => {
   it('adds no view to a result without one', async () => {
     const outcome = await (await runTool('add')).run({}, ctx);
     expect(outcome.appView).toBeUndefined();
+    expect(outcome.text).toBe('Added.');
+  });
+
+  it('tells the model where the card can be seen: in Codoptic it is on screen, in a chat app it is not', async () => {
+    const inApp = await (await runTool('show_chart')).run({}, ctx);
+    expect(inApp.text).toMatch(/^Chart of 3 values\.\n\n\[Codoptic: the person sees this result as an interactive card/);
+    const inWhatsApp = await (await runTool('show_chart')).run({}, { ...ctx, via: 'whatsapp' });
+    expect(inWhatsApp.text).toMatch(/only Codoptic itself shows\. Give the person the answer in words/);
   });
 });
