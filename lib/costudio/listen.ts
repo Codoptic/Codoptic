@@ -7,12 +7,15 @@ import path from 'node:path';
 import { costudioRoot, readProject, storeAsset } from './store';
 import { lineVoiceOf, speakLine, voiceToSpeak } from './voice';
 import { ToolMissingError } from './exec';
+import { SMALL_FILE_NEEDS_BYTES, freeBytesAt, lowSpaceWordsFor } from './freeSpace';
 
 export interface ListenDeps {
   readProject: typeof readProject;
   storeAsset: typeof storeAsset;
   speak: typeof speakLine;
   workDir: (id: string) => string;
+  /** Free bytes on the disk at a folder. Absent: the real disk is read. A test can replace it. */
+  freeBytes?: (dir: string) => Promise<number | null>;
 }
 
 export const realListenDeps: ListenDeps = {
@@ -30,6 +33,9 @@ export type ListenResult =
 export async function listenTo(id: string, text: string, deps: ListenDeps = realListenDeps, voice?: string): Promise<ListenResult> {
   const film = await deps.readProject(id);
   if (!film) return { ok: false, why: 'gone', error: 'There is no such film.' };
+  // A full disk is said in words before the line is made; the film is not touched.
+  const low = lowSpaceWordsFor(await (deps.freeBytes ?? freeBytesAt)(deps.workDir(id)), SMALL_FILE_NEEDS_BYTES);
+  if (low) return { ok: false, why: 'failed', error: low };
   try {
     // The shot's voice, as the export says it: the player hears the same sound the film will have.
     const chosen = lineVoiceOf({ voice: voice ?? null }, film.voice.name);
