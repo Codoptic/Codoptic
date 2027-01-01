@@ -52,3 +52,41 @@ export class Slots {
     return this.open;
   }
 }
+
+/**
+ * Bytes of copy a link has actually sent in the last minute, kept in one-second buckets. Charged as the copy is read from disk
+ * (the pipe reads only as fast as the visitor takes it), so a request closed at once costs little. One address may use at most
+ * `perAddress` of the minute's bytes, so a single visitor cannot spend the whole link's budget.
+ */
+export class ByteBudget {
+  private readonly buckets = new Map<number, { bytes: number; by: Map<string, number> }>();
+
+  constructor(private readonly most: number, private readonly perAddress: number) {}
+
+  /** Bytes still allowed for this address in the last minute (never more than the link has left). */
+  left(address: string, now = Date.now()): number {
+    this.prune(now);
+    let total = 0;
+    let mine = 0;
+    for (const bucket of this.buckets.values()) {
+      total += bucket.bytes;
+      mine += bucket.by.get(address) ?? 0;
+    }
+    return Math.max(0, Math.min(this.most - total, this.perAddress - mine));
+  }
+
+  /** Counts bytes that were sent for this address. */
+  charge(address: string, bytes: number, now = Date.now()): void {
+    const second = Math.floor(now / 1000);
+    const bucket = this.buckets.get(second) ?? { bytes: 0, by: new Map<string, number>() };
+    bucket.bytes += bytes;
+    bucket.by.set(address, (bucket.by.get(address) ?? 0) + bytes);
+    this.buckets.set(second, bucket);
+    this.prune(now);
+  }
+
+  private prune(now: number): void {
+    const oldest = Math.floor(now / 1000) - 59;
+    for (const second of this.buckets.keys()) if (second < oldest) this.buckets.delete(second);
+  }
+}
