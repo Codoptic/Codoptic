@@ -137,7 +137,7 @@ export function Conversation(props: ConversationProps) {
   };
 
   // The note that a new conversation began is not something to read: the greeting shows until there are words.
-  const empty = entries.every((entry) => 'fresh' in entry && entry.fresh === true) && approvals.length === 0 && pending.length === 0 && !live && queued.length === 0;
+  const empty = entries.every((entry) => 'fresh' in entry && entry.fresh === true) && approvals.length === 0 && pending.length === 0 && !live && queued.length === 0 && (props.questions ?? []).length === 0;
   const thread = { readOnly: props.readOnly, busy, now, name, onEdit: props.onEdit, onRetry: props.onRetry, onChoose: props.onChoose, onOwnAnswer: props.onOwnAnswer, onRate: props.onRate, onStartRecording: props.onStartRecording, onSaveSkill: props.onSaveSkill, savingSkill: props.savingSkill, onKeepFact: props.onKeepFact, onForgetFact: props.onForgetFact, onUseFile: props.onUseFile, onPictureChange: props.onPictureChange, onPictureUse: props.onPictureUse };
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
@@ -227,7 +227,7 @@ export function Conversation(props: ConversationProps) {
 /** A tool server's question, as a card: the app's words, the fields it needs, Send and Skip. Several fields do not block other questions. */
 function ScreenQuestionCard({ question, onQuestion }: { question: ScreenQuestion; onQuestion?: ConversationProps['onQuestion'] }) {
   return (
-    <section aria-label={`Question from ${question.server}`} className="rounded-2xl border border-ink-600 bg-ink-900 p-4">
+    <div className="rounded-2xl border border-ink-600 bg-ink-900 p-4">
       <ServerQuestionForm
         question={{ server: question.server, message: question.prompt, fields: question.fields }}
         disabled={!onQuestion}
@@ -235,7 +235,7 @@ function ScreenQuestionCard({ question, onQuestion }: { question: ScreenQuestion
         onSend={(values) => onQuestion?.(question, 'accept', values)}
         onDecline={() => onQuestion?.(question, 'skip')}
       />
-    </section>
+    </div>
   );
 }
 
