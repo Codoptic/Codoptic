@@ -581,8 +581,8 @@ export interface ExecDeps {
   /** Called once when the command finishes, with the run the server made, so the caller can remember it for `codoptic rewind`. */
   onRun?: (info: { runId: string; snapshotId: string }) => void;
   /**
-   * Called before the server is first asked, with the session id. The caller remembers the session here, so a run whose
-   * connection broke (the server may already hold the conversation) can still be continued with --continue.
+   * Called once the server has accepted the run, with the session id. The caller remembers the session here, so a run whose
+   * connection broke after it started (the server holds the conversation) can still be continued with --continue.
    */
   onStart?: (info: { sessionId: string }) => Promise<void> | void;
   /** After this much silence from the server, one line on standard error says the model is busy (it may be waiting out a rate limit). */
@@ -725,6 +725,14 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
     return summary.exit_code;
   };
 
+  // The session is noted once, when the server accepts the first run of it (a refused or unreachable server has no conversation).
+  let startNoted = false;
+  const noteStart = async () => {
+    if (startNoted || !deps.onStart) return;
+    startNoted = true;
+    await Promise.resolve(deps.onStart({ sessionId: options.sessionId })).catch(() => undefined);
+  };
+
   const stream = async (route: string, body: unknown): Promise<'done' | 'approval' | 'failed-request'> => {
     const response = await post(route, body);
     if (!response.ok || !response.body) {
@@ -732,6 +740,7 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
       state.errorMessage = response.status === 401 || response.status === 403 ? 'The server refused the request. Check CODOPTIC_API_TOKEN or the token file.' : `The server returned ${response.status}${detail ? `: ${detail.slice(0, 300)}` : ''}`;
       return 'failed-request';
     }
+    await noteStart();
     for await (const event of readSse(response.body)) {
       armBusyNotice();
       const line = state.consume(event);
@@ -791,7 +800,6 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
   });
 
   try {
-    if (deps.onStart) await Promise.resolve(deps.onStart({ sessionId: options.sessionId })).catch(() => undefined);
     armBusyNotice();
     emitLine({ type: 'system', subtype: 'init', cwd: options.cwd, mode: options.mode, session_id: options.sessionId, model, autonomy: options.autonomy ?? 'default', server: options.noServer ? 'in-process' : options.baseUrl });
     const first = await stream('/api/code-space/agent', agentRequest(options.prompt));

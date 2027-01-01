@@ -31,13 +31,20 @@ function depsWith(fetchImpl: typeof fetch, overrides: Partial<ExecDeps> = {}): E
   };
 }
 
-describe('a session is remembered when it starts', () => {
-  it('a run whose connection breaks before any answer still leaves its session for --continue', async () => {
+describe('a session is remembered when the server accepts its run', () => {
+  it('a run whose connection breaks after the server accepted it still leaves its session for --continue', async () => {
     const options = parseExecArgs(['--cwd', dir, 'start the migration'], {}, dir);
     if (!options.ok) throw new Error('parse failed');
     const sessionId = options.options.sessionId;
+    // The server answers 200 and starts the stream, then the connection drops before any event.
     const broken = depsWith(async () => {
-      throw new TypeError('terminated');
+      const encoder = new TextEncoder();
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'structured_event', event: { type: 'run.started', runId: 'run:1', payload: {} } })}\n\n`));
+          controller.error(new TypeError('terminated'));
+        },
+      }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
     }, {
       onStart: async ({ sessionId: started }) => rememberSession(file, dir, started, 1000, 'start the migration'),
     });
@@ -46,21 +53,22 @@ describe('a session is remembered when it starts', () => {
     expect(await lastSessionFor(file, dir)).toBe(sessionId);
   });
 
-  it('the run is remembered with the id it was given, before the server is asked', async () => {
-    const options = parseExecArgs(['--cwd', dir, '--session', 'cli-known-1', 'keep going'], {}, dir);
+  it('a run the server never accepted (unreachable, or refused) is not remembered', async () => {
+    const options = parseExecArgs(['--cwd', dir, '--session', 'cli-never-1', 'keep going'], {}, dir);
     if (!options.ok) throw new Error('parse failed');
-    const order: string[] = [];
-    await runExec(options.options, depsWith(async (url) => {
-      order.push(`request ${url}`);
+    const calls: string[] = [];
+    const deps = depsWith(async () => {
+      calls.push('request');
       return new Response('nope', { status: 500 });
     }, {
       onStart: async ({ sessionId }) => {
-        order.push(`start ${sessionId}`);
+        calls.push(`start ${sessionId}`);
         await rememberSession(file, dir, sessionId, 1000, 'keep going');
       },
-    }));
-    expect(order[0]).toBe('start cli-known-1');
-    expect(order[1]).toMatch(/^request /);
-    expect(await lastSessionFor(file, dir)).toBe('cli-known-1');
+    });
+    await runExec(options.options, deps);
+    expect(calls).toEqual(['request']);
+    expect(await lastSessionFor(file, dir)).toBeNull();
+    await expect(runExec(options.options, depsWith(async () => { throw new TypeError('fetch failed'); }, { onStart: async () => undefined }))).resolves.not.toBe(0);
   });
 });
