@@ -438,7 +438,7 @@ async function handOver(fromId: string, chain: string[], request: HandRequest): 
 
 /** One handed-over task run in the receiving Tic's own chat, then its result reported back. Runs inside the Tic's turn slot. */
 async function runHanded(ticId: string, handed: HandedFrom, words: string): Promise<void> {
-  const prepared = { ...(await deps(ticId)), handoff: handoffFor(ticId, handed.chain) };
+  const prepared = { ...(await deps(ticId)), handoff: handoffFor(ticId, handed.chain), textOnlyCards: true };
   const reply = await turn(ticId, 'tic', (signal) => runTic(ticId, { text: words, via: 'tic', untrusted: true, ...(handed.private ? { private: true } : {}) }, prepared, signal));
   await reportBack(ticId, handed, reply);
 }

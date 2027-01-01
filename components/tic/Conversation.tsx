@@ -12,6 +12,7 @@ import { LiveReply } from './LiveReply';
 import type { ChoiceEntry, LiveTurn, Queued } from './liveTypes';
 import { Starters } from './Starters';
 import { ThreadItems, type ThreadActions } from './Thread';
+import type { DraftUndo } from '@/components/chat/AppCard';
 import type { TicSettings } from '@/lib/tic/types';
 import { PictureProgress } from '@/components/media/PictureProgress';
 import type { JobView } from '@/lib/media/jobView';
@@ -36,6 +37,8 @@ export interface ConversationProps {
   /** Change it and Use it on a picture line: the picture goes to the message box. */
   onPictureChange?: (job: JobView, file: File) => void;
   onPictureUse?: (job: JobView, file: File) => void;
+  /** Text a card in the chat adds to the message box, on a new line. It is never sent by the card. */
+  onCardText?: (text: string) => DraftUndo | void;
   busy: boolean;
   /** No progress for a while: say so and offer Stop. */
   slow: boolean;
@@ -140,7 +143,7 @@ export function Conversation(props: ConversationProps) {
 
   // The note that a new conversation began is not something to read: the greeting shows until there are words.
   const empty = entries.every((entry) => 'fresh' in entry && entry.fresh === true) && approvals.length === 0 && pending.length === 0 && !live && queued.length === 0 && (props.questions ?? []).length === 0;
-  const thread = { conversation: props.conversation, readOnly: props.readOnly, busy, now, name, onEdit: props.onEdit, onRetry: props.onRetry, onChoose: props.onChoose, onOwnAnswer: props.onOwnAnswer, onRate: props.onRate, onStartRecording: props.onStartRecording, onSaveSkill: props.onSaveSkill, savingSkill: props.savingSkill, onKeepFact: props.onKeepFact, onForgetFact: props.onForgetFact, onUseFile: props.onUseFile, onPictureChange: props.onPictureChange, onPictureUse: props.onPictureUse };
+  const thread = { conversation: props.conversation, readOnly: props.readOnly, busy, now, name, onEdit: props.onEdit, onRetry: props.onRetry, onChoose: props.onChoose, onOwnAnswer: props.onOwnAnswer, onRate: props.onRate, onStartRecording: props.onStartRecording, onCardText: props.onCardText, onSaveSkill: props.onSaveSkill, savingSkill: props.savingSkill, onKeepFact: props.onKeepFact, onForgetFact: props.onForgetFact, onUseFile: props.onUseFile, onPictureChange: props.onPictureChange, onPictureUse: props.onPictureUse };
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={box} onScroll={follow} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-3">

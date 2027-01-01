@@ -13,6 +13,9 @@ import { dropCardLine, setCardLine, subscribeCardTaken } from '@/lib/mcpApps/car
  * Nothing is sent to the view before it says it is initialized. Anything that needs the person's word (a call that may change
  * something, a link) is asked here, outside the frame. Text for the chat is added to the message box and never sent.
  */
+/** Takes back the text a card added to the message box. False when the box has changed since, so nothing is taken out. */
+export type DraftUndo = () => boolean;
+
 export interface AppCardProps {
   /** The server that declared the view, the tool that opened it, and the view's ui:// address. */
   server: string;
@@ -21,8 +24,8 @@ export interface AppCardProps {
   /** The tool's text result, and the arguments the tool ran with. Both go to the view as data. */
   text?: string;
   args?: Record<string, unknown>;
-  /** Adds text to the message box on a new line. Never sends it. */
-  onDraft?: (text: string) => void;
+  /** Adds text to the message box on a new line. Never sends it. Returns how to take that text back, when the box can do so. */
+  onDraft?: (text: string) => DraftUndo | void;
   /** The conversation this card is in: what the view leaves for the model waits there for the next message (cardContext.ts). */
   conversation?: string;
   /** What the run kept for this card (lib/mcpApps/store.ts): the server's key, the page's hash and the whole answer's id. */
@@ -43,6 +46,8 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
   const [note, setNote] = useState('');
   // Addresses the view declares that the person has not allowed yet. The view opens without them, and one line asks.
   const [netAsk, setNetAsk] = useState<string[]>([]);
+  // How to take back the last text the view added to the message box (Undo). Kept until the person undoes it or the card adds more.
+  const [added, setAdded] = useState<DraftUndo | null>(null);
   // A line the view gave the model (ui/update-model-context). It is shown, and the person can leave it out.
   const [modelLine, setModelLine] = useState<string | null>(null);
   // The frame's height follows the view's own size report, up to the fixed limit (ui/notifications/size-changed).
@@ -69,7 +74,10 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
   const root = useRef<HTMLElement>(null);
   // Without an onDraft, the text is offered to the nearest chat: the event bubbles from this card to its panel only.
   const label = `${server} · ${tool}`;
-  const draft = onDraft ?? ((value: string) => root.current?.dispatchEvent(new CustomEvent('codoptic:draft', { detail: value, bubbles: true })));
+  const draft = onDraft ?? ((value: string) => {
+    root.current?.dispatchEvent(new CustomEvent('codoptic:draft', { detail: value, bubbles: true }));
+    return undefined;
+  });
   const latest = useRef({ tool, text, args, draft });
   latest.current = { tool, text, args, draft };
 
@@ -240,7 +248,8 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
     }
     if (request.kind === 'call') return void runCall(request.id, request.name, request.args);
     if (request.kind === 'message') {
-      put(request.text.slice(0, MAX_DRAFT_CHARS));
+      const undo = put(request.text.slice(0, MAX_DRAFT_CHARS));
+      setAdded(() => undo ?? null);
       setNote('Added to the message box on a new line. Not sent.');
       return reply(okAnswer(request.id, {}));
     }
@@ -306,6 +315,13 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
     if (!allow) return reply(errorAnswer(current.request, 'The person did not open that link.'));
     window.open(current.url, '_blank', 'noopener,noreferrer');
     reply(okAnswer(current.request, {}));
+  }
+
+  function undoDraft() {
+    const take = added;
+    setAdded(null);
+    if (!take) return;
+    setNote(take() ? 'Taken out of the message box.' : 'The message box changed after that, so the text stays there.');
   }
 
   function close() {
@@ -388,10 +404,10 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
           </p>
           {ask.kind === 'call' ? <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-ink-850 p-2 text-[12px]">{argsText}</pre> : null}
           <div className="mt-1 flex gap-2">
-            <button type="button" onClick={() => decide(true)} className="ui-target rounded border border-ink-600 px-2 hover:bg-ink-850">
+            <button type="button" onClick={() => decide(true)} aria-label={ask.kind === 'call' ? `Allow ${ask.name} on ${server}` : 'Allow opening the link'} className="ui-target rounded border border-ink-600 px-2 hover:bg-ink-850">
               Allow
             </button>
-            <button type="button" onClick={() => decide(false)} className="ui-target rounded border border-ink-600 px-2 hover:bg-ink-850">
+            <button type="button" onClick={() => decide(false)} aria-label={ask.kind === 'call' ? `Don't allow ${ask.name} on ${server}` : "Don't allow opening the link"} className="ui-target rounded border border-ink-600 px-2 hover:bg-ink-850">
               Don&apos;t allow
             </button>
           </div>
@@ -408,9 +424,15 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
           ) : null}
         </div>
       ) : null}
-      {note ? (
-        <p role="status" aria-live="polite" className="px-2 pb-1 text-ink-400">
-          {note}
+      {status === 'loading' ? <p role="status" className="px-2 py-1 text-ink-400">Loading the app view…</p> : null}
+      {note || added ? (
+        <p role="status" aria-live="polite" className="flex flex-wrap items-center gap-x-2 px-2 pb-1 text-ink-400">
+          <span>{note}</span>
+          {added ? (
+            <button type="button" onClick={undoDraft} className="ui-target rounded px-2 text-accent hover:underline" aria-label={`Undo: take the text from ${server} out of the message box`}>
+              Undo
+            </button>
+          ) : null}
         </p>
       ) : null}
     </section>

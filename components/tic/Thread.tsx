@@ -12,7 +12,7 @@ import { Rating } from './Rating';
 import type { ChoiceEntry, Choices } from './liveTypes';
 import { FileCards } from './FileCards';
 import { TicCards } from './TicCards';
-import { AppCard } from '@/components/chat/AppCard';
+import { AppCard, type DraftUndo } from '@/components/chat/AppCard';
 import type { JobView } from '@/lib/media/jobView';
 import type { LearnedFact, TicFile } from '@/lib/tic/types';
 
@@ -44,6 +44,8 @@ export interface ThreadActions {
   /** Change it and Use it on a picture's line: the words go back in and the picture is attached. */
   onPictureChange?: (job: JobView, file: File) => void;
   onPictureUse?: (job: JobView, file: File) => void;
+  /** Text a card adds to the message box, on a new line. Never sent. */
+  onCardText?: (text: string) => DraftUndo | void;
 }
 
 /** The thread as list items, with a day break wherever the day changes. Wrap them in an ordered list. */
@@ -66,7 +68,7 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
         return (
           <li key={entry.id} className="space-y-3">
             {newDay && <p className="pt-1 text-center text-[13px] font-medium leading-5 text-ink-400">{dayOf(entry.at, actions.now)}</p>}
-            {entry.role === 'tool' ? <><FileCards files={entry.files ?? []} onUse={actions.onUseFile} onPictureChange={actions.onPictureChange} onPictureUse={actions.onPictureUse} />{entry.cards?.length ? <TicCards cards={entry.cards} /> : null}{entry.appView ? <AppCard server={entry.appView.server} tool={entry.appView.tool} uri={entry.appView.uri} text={entry.appView.text} conversation={actions.conversation} /> : null}</> : <><Bubble
+            {entry.role === 'tool' ? <><FileCards files={entry.files ?? []} onUse={actions.onUseFile} onPictureChange={actions.onPictureChange} onPictureUse={actions.onPictureUse} />{entry.cards?.length ? <TicCards cards={entry.cards} /> : null}{entry.appView ? <AppCard server={entry.appView.server} tool={entry.appView.tool} uri={entry.appView.uri} text={entry.appView.text} keep={entry.appView.keep} conversation={actions.conversation} onDraft={actions.onCardText} /> : null}</> : <><Bubble
               entry={entry}
               outsideFrom={entry.id === marked}
               {...actions}

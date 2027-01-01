@@ -2,7 +2,7 @@
 import type { ToolSpec } from '@/lib/agent/providers/types';
 import type { ActionKind } from './policy';
 import type { AskedFor } from './asked';
-import type { Choices, TicCard, TicFile, Via } from './types';
+import type { AppViewRef, Choices, TicCard, TicFile, Via } from './types';
 import type { OpenFigures } from '@/lib/documents/figureGate';
 import type { GivenWords } from '@/lib/documents/givenFigures';
 import type { TurnStream } from '@/lib/codesign/agent/loop';
@@ -50,7 +50,7 @@ export interface ToolOutcome {
   /** Cards to show under the reply: see TicCard. */
   cards?: TicCard[];
   /** An app's view this result opens in the chat (components/chat/AppCard.tsx). The view is read by the card, never from this text. */
-  appView?: { server: string; tool: string; uri: string; text?: string };
+  appView?: AppViewRef;
   /** The figures a made document holds that the person never gave (none, once put right): the final answer says so once. */
   unsourced?: OpenFigures;
 }

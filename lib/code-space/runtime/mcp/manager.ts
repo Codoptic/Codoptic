@@ -623,9 +623,12 @@ export class McpManager {
       onToolsChanged: () => this.relist(spec.name),
     });
     this.sessions.set(spec.name, session);
-    const cardKey = cardServerKey({ root: this.options.root, scope: spec.scope, name: spec.name, fingerprint: mcpServerFingerprint(spec) });
-    this.cardKeys.set(spec.name, cardKey);
-    registerCardServer(cardKey, spec.name, session, { revive: () => this.reviveForCard(spec.name), retire: () => this.retireForCard(spec.name) }, this.options.root);
+    // The built-in Google app runs inside Codoptic and draws no view of its own.
+    if (spec.transport !== 'builtin') {
+      const cardKey = cardServerKey({ root: this.options.root, scope: spec.scope, name: spec.name, fingerprint: mcpServerFingerprint(spec) });
+      this.cardKeys.set(spec.name, cardKey);
+      registerCardServer(cardKey, spec.name, session, { revive: () => this.reviveForCard(spec.name), retire: () => this.retireForCard(spec.name) }, this.options.root);
+    }
     try {
       await session.start();
       const { tools, rejected } = await session.listTools();
