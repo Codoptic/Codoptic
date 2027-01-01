@@ -12,8 +12,23 @@ import type { Board, BoardKind, Design, DesignElement, DesignNode, Interaction }
 export const SNAPSHOT_MAX_BYTES = 100 * 1024 * 1024;
 const TEXT_MAX = 20_000;
 const FAMILY_OK = /^[A-Za-z0-9 _-]{1,60}$/;
-/** Attributes a shared copy keeps. Links and pictures are handled on their own; none of these carries a person's words except the text a control shows. */
-const KEPT_ATTRS = new Set(['type', 'value', 'placeholder', 'alt', 'title', 'for', 'd', 'viewBox', 'points', 'role', 'aria-label', 'aria-hidden', 'colspan', 'rowspan', 'scope', 'checked', 'selected', 'disabled', 'readonly', 'rows', 'cols']);
+/**
+ * Attributes a shared copy does not keep, each with the reason. Every other attribute the design may hold (ATTR_SET) is kept,
+ * so a drawing keeps its fill, stroke, place and size. A new allowed attribute reaches the copy unless it is written here.
+ */
+export const LEFT_OUT_ATTRS: ReadonlyMap<string, string> = new Map([
+  ['href', 'A link: renumbered to the copy’s own ids in its own step (rewriteLinks).'],
+  ['src', 'A picture: replaced by the copy’s own picture id in its own step.'],
+  ['name', 'The name of a form field: the owner’s own naming, which no visitor sees.'],
+  ['data-sample', 'Marks words made up as samples, for the owner’s check. The copy shows the words, not the mark.'],
+  ['data-chart', 'The numbers a chart was drawn from. The copy keeps the drawn chart; the numbers stay on this Mac.'],
+]);
+/**
+ * Attributes a shared copy keeps: ATTR_SET without the ones left out above. A test checks that the two make ATTR_SET.
+ * A url(#id) in fill, stroke or clip-path is kept as the design has it. The design keeps no element id (id is not in ATTR_SET), so
+ * such a gradient or clip path draws nothing, in the design and in the copy alike.
+ */
+export const KEPT_ATTRS: ReadonlySet<string> = new Set([...ATTR_SET].filter((name) => !LEFT_OUT_ATTRS.has(name)));
 
 export class ShareTooLarge extends Error {
   constructor() {
