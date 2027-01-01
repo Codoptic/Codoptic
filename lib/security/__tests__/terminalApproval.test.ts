@@ -45,6 +45,21 @@ const tokenOnly = { authorization: `Bearer ${PINNED}` };
 const withSecret = (secret: string) => ({ ...tokenOnly, [TERMINAL_APPROVAL_HEADER]: secret });
 const withCookie = { ...tokenOnly, cookie: `${APPROVAL_COOKIE}=${getApprovalNonce()}`, 'sec-fetch-site': 'same-origin' };
 
+describe('trusting a folder from the comparison panel', () => {
+  it('is only the page\'s: neither the token alone nor the terminal\'s own secret may press it', async () => {
+    const url = `${BASE}/api/code-space/folder-trust`;
+    expect((await proxy(request(url, tokenOnly))).status).toBe(403);
+    expect((await proxy(request(url, { ...tokenOnly, 'sec-fetch-site': 'same-origin' }))).status).toBe(403);
+    enableTerminalApproval(file);
+    try {
+      expect((await proxy(request(url, withSecret(readTerminalApprovalSecret(file))))).status).toBe(403);
+    } finally {
+      disableTerminalApproval(file);
+    }
+    expect((await proxy(request(url, withCookie))).headers.get('x-middleware-next')).toBe('1');
+  });
+});
+
 describe('terminal approval secret file (V4 point 1)', () => {
   it('is off by default, and turning it on writes a 32-byte secret at 0600 in its own file', () => {
     expect(terminalApprovalOn(file)).toBe(false);
