@@ -9,7 +9,7 @@ import { runNotificationHooks, runPermissionDeniedHooks, runPermissionRequestHoo
 import { finishRequested } from './finishRequest';
 import { existsSync } from 'node:fs';
 import { lspQuery } from './tools/lspTools';
-import { ToolDeadlineError, withToolDeadline } from './toolDeadline';
+import { ToolDeadlineError, whilePersonDecides, withToolDeadline } from './toolDeadline';
 import { runMakeDocumentCode, runReadDocument } from './tools/documentTools';
 import { evaluateRules, isRuleOfferable, loadRules, ruleScope, suggestRuleFor } from './permissionRules';
 import { CODE_CORE_TOOL_NAMES, CODE_MODE_TOOL_SPECS, isLoadableTool } from './tools/specs';
@@ -856,7 +856,7 @@ export class ToolExecutor implements ToolHost {
     if (gaveUpSlot) releaseRunSlot(ctx.runId);
     let verdict: Awaited<ReturnType<typeof waitForApproval>>;
     try {
-      verdict = await waitForApproval(call.id, ctx.signal, timeoutMs);
+      verdict = await whilePersonDecides(() => waitForApproval(call.id, ctx.signal, timeoutMs));
     } catch (error) {
       // Stopped while waiting: the run's own cleanup releases the slot, which it no longer holds.
       throw error;
@@ -864,7 +864,7 @@ export class ToolExecutor implements ToolHost {
     if (gaveUpSlot) {
       if (!tryReserveRunSlot(ctx.runId).ok) {
         await ctx.emitRuntime('run.waiting_for_slot', { toolCallId: call.id, tool: name, waiting: runsWaitingForSlot() + 1 });
-        if ((await waitForRunSlot(ctx.runId, ctx.signal)) === 'aborted') throw new DOMException('Aborted', 'AbortError');
+        if ((await whilePersonDecides(() => waitForRunSlot(ctx.runId, ctx.signal))) === 'aborted') throw new DOMException('Aborted', 'AbortError');
       }
     }
     if (verdict === 'timeout') {

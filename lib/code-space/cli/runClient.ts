@@ -17,6 +17,8 @@ export interface BoardApproval {
   forRun: 'site' | 'action' | 'no';
   /** Set up on the Mac first, from the conversation in Code. A terminal can only decline it. */
   atMac: boolean;
+  /** Trust or MCP server question, answered in Codoptic. A terminal can only decline it. */
+  inCodoptic?: boolean;
 }
 
 /** A run as the board route returns it. Only the fields the terminal commands read are typed. */

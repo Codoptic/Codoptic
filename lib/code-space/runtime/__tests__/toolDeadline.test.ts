@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { beginWrite, ToolDeadlineError, withToolDeadline } from '../toolDeadline';
+import { beginWrite, ToolDeadlineError, whilePersonDecides, withToolDeadline } from '../toolDeadline';
 
 // Long-horizon audit, group C (F8): a tool's declared timeout is enforced at dispatch, and a tool that waits on the
 // user or runs its own limit is not cut short.
@@ -53,4 +53,32 @@ describe('an edit that passes its limit (platform audit)', () => {
   });
 
   it('puts no limit on a write made outside a tool call', () => expect(() => beginWrite()).not.toThrow());
+});
+
+describe('the time a person takes to answer is not the tool\u2019s time', () => {
+  it('an edit approved long after its limit is still made', async () => {
+    let written = false;
+    const result = await withToolDeadline('edit_file', async () => {
+      await whilePersonDecides(() => wait(150));
+      beginWrite();
+      written = true;
+      return 'edited';
+    }, 30);
+    expect(result).toBe('edited');
+    expect(written).toBe(true);
+  });
+
+  it('a tool that hangs after the answer is still stopped', async () => {
+    const error = await withToolDeadline('edit_file', async () => {
+      await whilePersonDecides(() => wait(60));
+      await wait(5_000);
+    }, 40).catch((caught: unknown) => caught);
+    expect((error as ToolDeadlineError).outcome).toBe('not_written');
+  });
+
+  it('a question asked from a call inside another stops both clocks, and two questions at once are counted once', async () => {
+    const ask = () => whilePersonDecides(() => wait(120));
+    const inner = () => withToolDeadline('edit_file', async () => { await Promise.all([ask(), ask()]); return 'inner'; }, 30);
+    expect(await withToolDeadline('read_lints', inner, 30)).toBe('inner');
+  });
 });
