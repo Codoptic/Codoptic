@@ -111,7 +111,8 @@ export async function compareCodeSpaceItem(options: CodeSpaceCompareOptions): Pr
   });
 
   const examples: ExampleRuns[] = options.cases.map((item) => {
-    const mine = outcome.records.filter((record) => record.caseId === item.id && (record.outcome === 'pass' || record.outcome === 'fail'));
+    // An error is a run that did not meet the example, so it counts as a fail. An outage and an unclear judge are left out.
+    const mine = outcome.records.filter((record) => record.caseId === item.id && (record.outcome === 'pass' || record.outcome === 'fail' || record.outcome === 'error'));
     return {
       id: item.id,
       label: item.input,
@@ -120,7 +121,9 @@ export async function compareCodeSpaceItem(options: CodeSpaceCompareOptions): Pr
       judged: outcome.records.some((record) => record.caseId === item.id && record.judged),
     };
   });
-  const verdict = compareExamples(examples, fingerprints);
+  const decided = compareExamples(examples, fingerprints);
+  // Nothing counted: the headline says why, so an unclear judge is never reported as a model that did not answer.
+  const verdict = decided.overall === 'not run' ? { ...decided, headline: notRunHeadline(outcome.records) } : decided;
   return {
     verdict,
     fingerprints,
@@ -130,4 +133,11 @@ export async function compareCodeSpaceItem(options: CodeSpaceCompareOptions): Pr
     ...(outcome.stoppedEarly ? { stoppedEarly: outcome.stoppedEarly } : {}),
     runs,
   };
+}
+
+/** Why nothing was counted, in the person's words. An outage, an unclear judge and an error are not the same fault. */
+function notRunHeadline(records: Array<{ outcome: string }>): string {
+  if (records.some((record) => record.outcome === 'outage')) return 'Not run: no model answered, so nothing was counted.';
+  if (records.some((record) => record.outcome === 'unjudged')) return 'Not judged: the judge gave no clear answer, so nothing was counted.';
+  return 'Not run: the runs failed with an error, so nothing was counted.';
 }
