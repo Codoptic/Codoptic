@@ -26,7 +26,12 @@ export interface TurnCreds {
 
 export type Decision = { approve: true; scope: 'once' | 'session' } | { approve: false; reason: string };
 
+/** The run-scope rule of an approval, as the app's card reads it from the run's board. */
+export type ApprovalScope = 'site' | 'action' | 'no';
+
 export interface CodopticBackend {
+  /** The run-scope rule the board gives an approval (site, action or no), or null when the board does not list it. */
+  scopeOf(toolCallId: string): Promise<ApprovalScope | null>;
   /** Resolves when a server answers and accepts the token. Rejects with a BackendError otherwise. */
   probe(signal: AbortSignal): Promise<void>;
   /** Starts a turn and returns its event stream. Rejects with a BackendError (busy when the folder is in use). */
@@ -88,6 +93,18 @@ export function httpBackend(options: HttpBackendOptions): CodopticBackend {
       if (response.status === 409) throw new BackendError('busy', detail || 'Another run is using this folder. Wait for it to finish, or stop it, then send again.');
       if (response.status === 401 || response.status === 403) throw new BackendError('refused', 'The Codoptic server refused the API token.');
       throw new BackendError('failed', detail || `The Codoptic server returned ${response.status}.`);
+    },
+    async scopeOf(toolCallId) {
+      try {
+        const runs = await client.board();
+        for (const run of runs) {
+          const found = run.approvals.find((approval) => approval.id === toolCallId);
+          if (found) return found.forRun;
+        }
+        return null;
+      } catch {
+        return null;
+      }
     },
     async decide(toolCallId, decision) {
       try {

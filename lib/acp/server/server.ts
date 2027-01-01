@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { encodeMessage, type FramedItem } from '../framing';
 import { ExecState, readSse, type Approval, type RawEvent } from '../../code-space/cli/exec';
 import { BackendError, type CodopticBackend, type Decision } from './backend';
+import { approvalView, toolCallTitle, toolDiffs, toolLocations } from './display';
 
 export const PROTOCOL_VERSION = 1;
 const AGENT_VERSION = '1';
@@ -78,7 +79,8 @@ interface Turn {
   stop?: Promise<void>;
   /** Per approval id: facts the run's own event gave about it. */
   setup: Map<string, boolean>;
-  forRun: Map<string, 'site' | 'action' | 'no'>;
+  /** Per approval id: the folder the command or step runs in, as the run's event names it. */
+  cwds: Map<string, string>;
   asked: Set<string>;
 }
 
@@ -246,7 +248,7 @@ export class AcpServer {
     for (const file of attached) parts.push(await this.attachment(session, file));
     const content = parts.join('\n').trim();
     if (!content) throw new RpcError('The prompt is empty.', ERR.invalidParams);
-    const turn: Turn = { session, controller: new AbortController(), cancelled: false, runId: '', setup: new Map(), forRun: new Map(), asked: new Set() };
+    const turn: Turn = { session, controller: new AbortController(), cancelled: false, runId: '', setup: new Map(), cwds: new Map(), asked: new Set() };
     session.turn = turn;
     this.turns.add(turn);
     try {
@@ -363,8 +365,7 @@ export class AcpServer {
     const id = text(payload.toolCallId);
     if (!id) return;
     turn.setup.set(id, Boolean(payload.setup));
-    // Mirrors the app's card: a site grant is offered for the run, an action every time is not, and anything else is one action.
-    turn.forRun.set(id, typeof payload.site === 'string' && payload.site ? 'site' : payload.everyTime === true ? 'no' : 'action');
+    turn.cwds.set(id, text(payload.cwd));
   }
 
   /** Puts an approval to the editor without holding up the stream: the run is parked until the answer comes. */
@@ -379,24 +380,25 @@ export class AcpServer {
   private async decideInEditor(turn: Turn, approval: Approval): Promise<void> {
     const sessionId = turn.session.id;
     const atMac = turn.setup.get(approval.toolCallId) === true;
-    const forRun = turn.forRun.get(approval.toolCallId) ?? 'action';
+    // What the app's card shows: the same text, and the same rule for whether the step can be allowed for the run. The rule is
+    // read from the run's board, where the app takes it. When the board cannot be read, the run is not offered (the safe choice).
+    const view = approvalView({ tool: approval.tool, input: approval.input, cwd: turn.cwds.get(approval.toolCallId), projectRoot: turn.session.cwd, reason: approval.reason ?? '', redact: this.options.redact });
+    const scope = atMac ? 'no' : await this.options.backend.scopeOf(approval.toolCallId).catch(() => null);
     const offered = new Map<string, Decision>();
     if (!atMac) offered.set('allow_once', { approve: true, scope: 'once' });
-    if (!atMac && forRun !== 'no') offered.set('allow_for_run', { approve: true, scope: 'session' });
+    if (!atMac && !view.cut && (scope === 'site' || scope === 'action')) offered.set('allow_for_run', { approve: true, scope: 'session' });
     offered.set('reject_once', { approve: false, reason: REJECT_REASON });
     const options = [...offered.keys()].map((optionId) => ({
       optionId,
       name: optionId === 'allow_once' ? 'Allow once' : optionId === 'allow_for_run' ? 'Allow for this run' : 'Reject',
       kind: optionId === 'allow_once' ? 'allow_once' : optionId === 'allow_for_run' ? 'allow_always' : 'reject_once',
     }));
-    const tool = approval.tool.replace(/_/g, ' ');
-    const title = atMac ? `${tool} (set up on your Mac: open Codoptic to answer)` : tool;
-    const reason = this.options.redact(approval.reason ?? '');
+    const title = atMac ? `${view.title} (set up on your Mac: open Codoptic to answer)` : view.title;
     let answer: Json;
     try {
       answer = await this.askEditor(sessionId, 'session/request_permission', {
         sessionId,
-        toolCall: { toolCallId: approval.toolCallId, title, kind: toolKind(approval.tool), status: 'pending', ...(reason ? { content: [{ type: 'content', content: { type: 'text', text: reason } }] } : {}) },
+        toolCall: { toolCallId: approval.toolCallId, title, kind: toolKind(approval.tool), status: 'pending', content: [{ type: 'content', content: { type: 'text', text: view.text } }] },
         options,
       });
     } catch {
@@ -422,7 +424,17 @@ export class AcpServer {
       case 'tool_use': {
         const tool = text(line.tool) || 'tool';
         const id = text(line.id) || `tool-${this.nextToolNumber++}`;
-        this.notify(sessionId, { sessionUpdate: 'tool_call', toolCallId: id, title: tool.replace(/_/g, ' '), kind: toolKind(tool), status: 'in_progress' });
+        const cwd = this.sessionCwd(sessionId);
+        const diffs = toolDiffs(tool, line.input, cwd, this.options.redact);
+        this.notify(sessionId, {
+          sessionUpdate: 'tool_call',
+          toolCallId: id,
+          title: this.options.redact(toolCallTitle(tool, line.input)).slice(0, 300),
+          kind: toolKind(tool),
+          status: 'in_progress',
+          ...(toolLocations(tool, line.input, cwd).length ? { locations: toolLocations(tool, line.input, cwd) } : {}),
+          ...(diffs.length ? { content: diffs } : {}),
+        });
         return;
       }
       case 'tool_result': {
@@ -441,6 +453,10 @@ export class AcpServer {
       default:
         return;
     }
+  }
+
+  private sessionCwd(sessionId: string): string {
+    return this.sessions.get(sessionId)?.cwd ?? process.cwd();
   }
 
   private say(sessionId: string, message: string): void {

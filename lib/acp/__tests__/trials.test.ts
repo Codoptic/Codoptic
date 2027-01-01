@@ -84,6 +84,9 @@ function fakeBackend(random: () => number): CodopticBackend {
         },
       });
     },
+    async scopeOf() {
+      return 'action' as const;
+    },
     async decide(toolCallId, decision) {
       const answer = parked.get(toolCallId);
       if (!answer) throw new BackendError('failed', 'That approval is not waiting.');
