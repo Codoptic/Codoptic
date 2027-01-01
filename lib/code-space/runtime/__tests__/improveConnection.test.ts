@@ -459,3 +459,24 @@ describe('point 11: a try folder removed by hand while git still lists it', () =
     expect(git(project, ['worktree', 'list', '--porcelain'])).toContain(ports.pathOf('other-try-1'));
   });
 });
+
+describe('point 12: the idea is the agent\'s own line, not the "Not verified" note', () => {
+  it('a round whose first text is a "Not verified" note takes the agent\'s own line as its idea', async () => {
+    const { driveImprove } = await import('../run/improveDriver');
+    const goal = await improveGoal('p12-idea');
+    const state = await driveImprove({
+      goal,
+      runTry: async ({ folder, sessionId, onText }) => {
+        onText('Not verified: its last check failed.', true);
+        onText('Cut the wait in half.', true);
+        const round = Number(/-try-(\d+)$/.exec(sessionId)?.[1]);
+        await fs.writeFile(path.join(folder, 'src', 'speed.ts'), `export const DELAY = ${round === 1 ? 100 : 200};\n`);
+        return null;
+      },
+      session: null,
+      folderBase: path.join(base, 'folders'),
+      waitUnitMs: 5,
+    });
+    expect(state.rounds[0]?.idea).toBe('Cut the wait in half.');
+  }, 120_000);
+});

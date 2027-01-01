@@ -378,7 +378,9 @@ async function runLoopOnce(input: ImproveDriveInput, id: string, controller: Abo
             record.improveNotes = left;
           }).catch(() => undefined);
         }
-        const idea = (messages.find((message) => message.trim()) ?? '').trim().split('\n')[0] ?? '';
+        // The agent's own line: the first line that is not the "Not verified" note a run's reply may end with.
+        const lines = messages.flatMap((message) => message.split('\n').map((line) => line.trim())).filter(Boolean);
+        const idea = lines.find((line) => !/^not verified\b/i.test(line)) ?? '';
         return { idea: idea.slice(0, 160) || `round ${context.round}` };
       },
       measure: async (folder, options) => {
