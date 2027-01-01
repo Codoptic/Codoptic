@@ -25,6 +25,22 @@ import type { OAuthClientProvider } from '@modelcontextprotocol/client';
  * never keeps a server off for another run (audit F3).
  */
 
+/** How many servers start at the same time. Two waves of five start ten servers; more would start a process per server at once. */
+export const START_CONCURRENCY = 5;
+
+/** Runs `work` for every item, with at most `limit` running at once. Each item's work starts as soon as a slot is free. */
+export async function inParallel<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const lanes = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const item = items[next];
+      next += 1;
+      await work(item as T);
+    }
+  });
+  await Promise.all(lanes);
+}
+
 export const MAX_RESTARTS = 3;
 export const RESTART_BASE_PAUSE_MS = 30_000;
 export const MAX_RESTART_PAUSE_MS = 10 * 60_000;
@@ -166,24 +182,29 @@ export class McpManager {
     this.now = options.now ?? Date.now;
   }
 
-  /** Brings every approved stdio server up and lists its tools. Unapproved and turned-off servers are never started. */
+  /**
+   * Brings every approved stdio server up and lists its tools. Unapproved and turned-off servers are never started. Servers start
+   * side by side, START_CONCURRENCY at a time, so ten servers that take two seconds each are up in about four, not twenty.
+   */
   async prepare(): Promise<void> {
-    for (const spec of this.specs.values()) {
-      const approved = await this.isApproved(spec);
-      if (!approved || spec.disabled) {
-        await this.stop(spec.name);
-        continue;
-      }
-      const session = this.sessions.get(spec.name);
-      if (session?.state === 'ready') continue;
-      // A crash while nothing was asked of it is counted before the decision, as in a call; counted after it, one restart too many went through.
-      if (session?.state === 'error' && !this.signInPending.has(spec.name) && !session.killedByTimeout) this.noteCrash(spec.name);
-      if (!this.mayRestart(spec.name)) {
-        this.recordPause(spec.name);
-        continue;
-      }
-      await this.start(spec);
+    await inParallel([...this.specs.values()], START_CONCURRENCY, (spec) => this.prepareOne(spec));
+  }
+
+  private async prepareOne(spec: McpServerSpec): Promise<void> {
+    const approved = await this.isApproved(spec);
+    if (!approved || spec.disabled) {
+      await this.stop(spec.name);
+      return;
     }
+    const session = this.sessions.get(spec.name);
+    if (session?.state === 'ready') return;
+    // A crash while nothing was asked of it is counted before the decision, as in a call; counted after it, one restart too many went through.
+    if (session?.state === 'error' && !this.signInPending.has(spec.name) && !session.killedByTimeout) this.noteCrash(spec.name);
+    if (!this.mayRestart(spec.name)) {
+      this.recordPause(spec.name);
+      return;
+    }
+    await this.start(spec);
   }
 
   /**
