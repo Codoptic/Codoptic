@@ -13,7 +13,7 @@ const MIN = 60_000;
 const DAY = 24 * MIN * 60;
 let state: string;
 
-const snap = (revision: number, title = 'Plan'): ShareSnapshot => ({ format: 1, title, revision, createdAt: 0, css: '', boards: [{ id: 'b1', name: 'One', kind: 'screen', w: 10, h: 10, html: '<p>x</p>' }], states: [] });
+const snap = (revision: number, title = 'Plan'): ShareSnapshot => ({ format: 1, title, revision, createdAt: 0, css: '', boards: [{ id: 'b1', name: 'One', kind: 'screen', w: 10, h: 10, html: '<p>x</p>', play: {} }], states: [] });
 
 /** A small seeded generator, so a failing trial can be replayed from its number. */
 function rng(seed: number) {

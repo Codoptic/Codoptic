@@ -4,6 +4,12 @@
  * its own sandboxed frame, whose script only reports clicks, keys and swipes to this page. Everything is shown with textContent.
  */
 import { createHash } from 'node:crypto';
+import { BRIDGE_SOURCE } from '@/lib/codesign/bridge';
+import { FORWARD_SOURCE, frameCsp, playerSource } from './player';
+
+const sri = (text: string) => `sha256-${createHash('sha256').update(text, 'utf8').digest('base64')}`;
+/** The player (bridge and forwarder) as text for the page. Its frames allow exactly the two scripts, by hash. */
+const PLAYER_TEXT = playerSource(frameCsp([sri(BRIDGE_SOURCE), sri(FORWARD_SOURCE)]));
 
 const hash = (text: string) => `'sha256-${createHash('sha256').update(text, 'utf8').digest('base64')}'`;
 
@@ -18,7 +24,8 @@ h1{font-size:1.25rem;margin:0 0 4px;overflow-wrap:anywhere}
 .note{margin:0;color:var(--muted);font-size:.9rem}
 main{padding:8px 16px 32px;max-width:980px;margin:0 auto}
 #stage{position:relative;width:100%;height:min(70vh,640px);border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#fff;touch-action:pan-y}
-#frame{position:absolute;left:50%;top:50%;border:0;background:#fff;transform-origin:center center}
+#box{position:absolute;left:0;top:0}
+#frame{position:absolute;left:0;top:0;border:0;background:#fff;transform-origin:0 0}
 nav{display:flex;align-items:center;justify-content:center;gap:12px;margin:12px 0}
 nav button{font:inherit;min-width:44px;min-height:44px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--ink);cursor:pointer}
 nav button:disabled{opacity:.4;cursor:default}
@@ -44,28 +51,15 @@ form button:disabled{opacity:.5}
  * The board frame's script. It only tells the page what the person did inside the board: a click on a link to another board,
  * a key press, or a swipe. It reads nothing and changes nothing.
  */
-export const BOARD_SCRIPT = [
-  "(function(){",
-  "document.addEventListener('click',function(e){",
-  "  var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;",
-  "  if(!a)return;",
-  "  e.preventDefault();",
-  "  var href=a.getAttribute('href')||'';",
-  "  if(href.indexOf('#board=')===0)parent.postMessage({type:'share-board',board:href.slice(7)},'*');",
-  "});",
-  "function isControl(t){return !!t&&(/^(BUTTON|INPUT|TEXTAREA|SELECT|A|LABEL|SUMMARY)$/.test(t.tagName)||!!t.isContentEditable);}",
-  "document.addEventListener('keydown',function(e){if(isControl(e.target))return;parent.postMessage({type:'share-key',key:e.key},'*');});",
-  "var start=null;",
-  "document.addEventListener('touchstart',function(e){var t=e.changedTouches[0];start={x:t.clientX,y:t.clientY};},{passive:true});",
-  "document.addEventListener('touchend',function(e){if(!start)return;var t=e.changedTouches[0];parent.postMessage({type:'share-swipe',dx:t.clientX-start.x,dy:t.clientY-start.y},'*');start=null;},{passive:true});",
-  "})();",
-].join('\n');
+/** The forwarder every frame runs (keys and swipes to this page). The board play rules are in lib/codesign/bridge.ts. */
+export const BOARD_SCRIPT = FORWARD_SOURCE;
 
 /** The visitor page's script. It fetches the shared copy with the key from the address's #, and shows one board at a time. */
 export const PAGE_SCRIPT = [
   "(function(){",
   "'use strict';",
-  "var BOARD_SCRIPT=" + JSON.stringify(BOARD_SCRIPT) + ";",
+  PLAYER_TEXT,
+  "var port=null;",
   "var parts=location.pathname.split('/');",
   "var id=parts[2]||'';",
   "var key=(location.hash||'').slice(1);",
@@ -75,10 +69,11 @@ export const PAGE_SCRIPT = [
   "var frame=$('#frame'),stage=$('#stage'),pos=$('#pos'),prev=$('#prev'),next=$('#next'),msg=$('#msg');",
   "function say(text,bad){msg.textContent=text||'';msg.className=bad?'bad':'';}",
   "function headers(extra){var h={'x-share-key':key};if(extra)for(var k in extra)h[k]=extra[k];return h;}",
-  "function fit(){if(!boards.length)return;var b=boards[current];var s=Math.min(stage.clientWidth/b.w,stage.clientHeight/b.h,1);frame.style.width=b.w+'px';frame.style.height=b.h+'px';frame.style.transform='translate(-50%,-50%) scale('+s+')';}",
+  "function fit(){if(!boards.length)return;var b=boards[current];var web=b.kind==='screen';var s=web?stage.clientWidth/b.w:Math.min(stage.clientWidth/b.w,stage.clientHeight/b.h,1);var h=b.h*s;var box=$('#box');box.style.width=(b.w*s)+'px';box.style.height=h+'px';box.style.left=Math.max(0,(stage.clientWidth-b.w*s)/2)+'px';box.style.top=(web?0:Math.max(0,(stage.clientHeight-h)/2))+'px';stage.style.overflowY=web?'auto':'hidden';frame.style.width=b.w+'px';frame.style.height=b.h+'px';frame.style.transform='scale('+s+')';}",
   "function show(index){if(!boards.length)return;current=Math.max(0,Math.min(boards.length-1,index));var b=boards[current];",
   "  var css=shared.css||'';",
-  "  frame.srcdoc='<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>'+css+'body{margin:0;background:#fff}</style><script>'+BOARD_SCRIPT+'<\\/script></head><body>'+b.html+'</body></html>';",
+  "  frame.onload=function(){var ch=new MessageChannel();port=ch.port1;port.onmessage=function(ev){handleFrame(ev.data);};frame.contentWindow.postMessage({v:1,type:'init'},'*',[ch.port2]);port.postMessage({v:1,type:'play',on:true});};",
+  "  frame.srcdoc=cdxBoardDocument(b,shared.states||[],css);",
   "  frame.title=b.name||'Board';",
   "  pos.textContent=(current+1)+' of '+boards.length+' · '+(b.name||'');",
   "  prev.disabled=current===0;next.disabled=current===boards.length-1;",
@@ -97,6 +92,7 @@ export const PAGE_SCRIPT = [
   "  if(ev.source!==frame.contentWindow)return;",
   "  var d=ev.data||{};",
   "  if(d.type==='share-board'){var i=boardIndex(String(d.board));if(i>=0)show(i);return;}",
+  "  if(d.type==='share-key'||d.type==='share-swipe'){}",
   "  if(d.type==='share-key')return press(String(d.key));",
   "  if(d.type==='share-swipe'){if(Math.abs(d.dx)>40&&Math.abs(d.dx)>Math.abs(d.dy)*1.5)return press(d.dx<0?'ArrowRight':'ArrowLeft');}",
   "});",
@@ -109,7 +105,10 @@ export const PAGE_SCRIPT = [
   "document.addEventListener('keydown',function(e){if(isControl(e.target))return;press(e.key);});",
   "prev.addEventListener('click',function(){show(current-1);});",
   "next.addEventListener('click',function(){show(current+1);});",
+  "function handleFrame(d){if(!d||typeof d!=='object')return;if(d.type!=='press')return;if(d.do==='go'){var i=boardIndex(String(d.board));if(i>=0)show(i);}else if(d.do==='back')show(current-1);}",
   "window.addEventListener('resize',fit);",
+  "document.addEventListener('fullscreenchange',fit);",
+  "$('#full').addEventListener('click',function(){if(stage.requestFullscreen)stage.requestFullscreen();});",
   "$('#send').addEventListener('click',function(e){",
   "  e.preventDefault();var send=$('#send');var text=$('#text').value;",
   "  if(!pendingRef){var bytes=new Uint8Array(12);crypto.getRandomValues(bytes);pendingRef=Array.prototype.map.call(bytes,function(b){return ('0'+b.toString(16)).slice(-2);}).join('');}",
@@ -148,11 +147,12 @@ export function pageHtml(): string {
     '<p class="note">Anyone with this link can see these boards and comment. It works while this Mac is awake and Codoptic is open.</p>',
     '</header>',
     '<main>',
-    '<div id="stage"><iframe id="frame" sandbox="allow-scripts" title="Board" referrerpolicy="no-referrer"></iframe></div>',
+    '<div id="stage"><div id="box"><iframe id="frame" sandbox="allow-scripts" title="Board" referrerpolicy="no-referrer"></iframe></div></div>',
     '<nav aria-label="Boards">',
     '<button id="prev" type="button" aria-label="Previous board" title="Previous board (←)">‹</button>',
     '<span id="pos" aria-live="polite"></span>',
     '<button id="next" type="button" aria-label="Next board" title="Next board (→)">›</button>',
+    '<button id="full" type="button" aria-label="Full screen">Full screen</button>',
     '</nav>',
     '<p id="msg" role="status"></p>',
     '<section id="comments" aria-labelledby="comments-h">',
@@ -179,7 +179,7 @@ export function pageCsp(): string {
   return [
     'sandbox allow-scripts',
     "default-src 'none'",
-    `script-src ${hash(PAGE_SCRIPT)} ${hash(BOARD_SCRIPT)}`,
+    `script-src ${hash(PAGE_SCRIPT)} ${hash(BRIDGE_SOURCE)} ${hash(FORWARD_SOURCE)}`,
     "style-src 'self' 'unsafe-inline'",
     'img-src data: blob:',
     'font-src data:',

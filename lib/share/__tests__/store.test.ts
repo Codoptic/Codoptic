@@ -11,7 +11,7 @@ const DAY = 24 * 60 * 60 * 1000;
 let state: string;
 
 function snap(revision = 1): ShareSnapshot {
-  return { format: 1, title: 'Plan', revision, createdAt: 0, css: '', boards: [{ id: 'b1', name: 'One', kind: 'screen', w: 10, h: 10, html: '<p>hi</p>' }], states: [] };
+  return { format: 1, title: 'Plan', revision, createdAt: 0, css: '', boards: [{ id: 'b1', name: 'One', kind: 'screen', w: 10, h: 10, html: '<p>hi</p>', play: {} }], states: [] };
 }
 
 function makeDesign(id = DESIGN): void {

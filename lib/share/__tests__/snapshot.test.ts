@@ -76,7 +76,7 @@ describe('buildSnapshot', () => {
 
   it('links between chosen boards work; a link to an unchosen board does nothing', () => {
     const snap = buildSnapshot(design(), ['board1x', 'board2x'], () => bytes('image/png'));
-    expect(snap.boards[0]!.html).toContain('href="#board=b2"');
+    expect(snap.boards[0]!.html).toContain('href="#b2"');
     expect(snap.boards[0]!.html).toContain('href="#"');
     expect(snap.boards[0]!.html).not.toContain('boardOther');
   });

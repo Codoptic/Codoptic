@@ -6,7 +6,7 @@
  */
 import { writeHtml } from '@/lib/codesign/html';
 import { ASSET_MIME_SET, ATTR_SET, CSS_PROPS, assetIdsIn, attrProblem, cssValueProblem } from '@/lib/codesign/allow';
-import type { Board, BoardKind, Design, DesignElement, DesignNode } from '@/lib/codesign/types';
+import type { Board, BoardKind, Design, DesignElement, DesignNode, Interaction } from '@/lib/codesign/types';
 
 /** The most a snapshot may hold, as JSON with its pictures inside. */
 export const SNAPSHOT_MAX_BYTES = 100 * 1024 * 1024;
@@ -40,7 +40,21 @@ export interface ShareBoard {
   h: number;
   /** The board's markup, written by the same writer the preview uses. Pictures are inline data. */
   html: string;
+  /** Play rules of the board's elements (the same shape Play uses), renumbered and kept only between chosen boards. */
+  play: Record<string, PlayEntry>;
 }
+
+/** One element's play rules. Ids are the copy's ids; a press to a board or element that is not in the copy is not sent at all. */
+export interface PlayEntry {
+  when?: { state: string; is: string };
+  interactions?: PlayAction[];
+}
+
+export type PlayAction =
+  | { on: 'press'; do: 'go'; board: string; motion?: 'none' | 'fade' | 'slide' }
+  | { on: 'press'; do: 'back' }
+  | { on: 'press'; do: 'toggle' | 'show' | 'hide'; element: string }
+  | { on: 'press' | 'change'; do: 'set'; state: string; value: string };
 
 export interface ShareSnapshot {
   format: 1;
@@ -74,6 +88,11 @@ interface Context {
   fileWords: Set<string>;
   /** Design state names the chosen boards use, with the number each is sent under (s1, s2 ...). */
   states: Map<string, string>;
+  /** Kept elements with their original rules, read after every board is cleaned (a press may name a later element). */
+  pending: Array<{ id: string; board: string; el: DesignElement }>;
+  /** The new element ids of each new board. A toggle, show or hide only reaches an element of its own board. */
+  boardElements: Map<string, Set<string>>;
+  currentBoard: string;
 }
 
 function cleanAsset(ctx: Context, original: string): string | null {
@@ -152,6 +171,8 @@ function cleanElement(ctx: Context, el: DesignElement): DesignElement | null {
   if (cssHidden(el.style, ctx.box)) return null;
   const id = `e${++ctx.nextElement}`;
   ctx.elements.set(el.id, id);
+  ctx.pending.push({ id, board: ctx.currentBoard, el });
+  ctx.boardElements.get(ctx.currentBoard)?.add(id);
   const attrs: Record<string, string> = {};
   for (const [name, value] of Object.entries(el.attrs ?? {})) {
     if (name === 'href') {
@@ -180,10 +201,47 @@ function cleanElement(ctx: Context, el: DesignElement): DesignElement | null {
 }
 
 /** A link goes to a chosen board (or to an element of the same board). Anything else does nothing. */
+/**
+ * One element's play rules, with every id renumbered. A rule that points at something outside the copy is dropped, so a press
+ * to a board that was not chosen does nothing. `open` (a link out of the copy) is not carried at all.
+ */
+function playFor(entry: { id: string; board: string; el: DesignElement }, ctx: Context): PlayEntry | null {
+  const out: PlayEntry = {};
+  const when = entry.el.when;
+  const state = when ? ctx.states.get(when.state) : undefined;
+  if (when && state !== undefined) out.when = { state, is: String(when.is).slice(0, 200) };
+  const same = ctx.boardElements.get(entry.board) ?? new Set<string>();
+  const actions: PlayAction[] = [];
+  for (const action of entry.el.interactions ?? []) {
+    const mapped = mapAction(action, ctx, same);
+    if (mapped) actions.push(mapped);
+  }
+  if (actions.length) out.interactions = actions;
+  return out.when || out.interactions ? out : null;
+}
+
+function mapAction(action: Interaction, ctx: Context, same: Set<string>): PlayAction | null {
+  if (action.on !== 'press' && action.on !== 'change') return null;
+  if (action.do === 'go') {
+    const board = ctx.boards.get(action.board);
+    return board && action.on === 'press' ? { on: 'press', do: 'go', board, ...(action.motion ? { motion: action.motion } : {}) } : null;
+  }
+  if (action.do === 'back') return action.on === 'press' ? { on: 'press', do: 'back' } : null;
+  if (action.do === 'toggle' || action.do === 'show' || action.do === 'hide') {
+    const element = ctx.elements.get(action.element);
+    return action.on === 'press' && element && same.has(element) ? { on: 'press', do: action.do, element } : null;
+  }
+  if (action.do === 'set') {
+    const state = ctx.states.get(action.state);
+    return state === undefined ? null : { on: action.on, do: 'set', state, value: String(action.value).slice(0, 200) };
+  }
+  return null;
+}
+
 function rewriteLinks(el: DesignElement, ctx: Context): void {
   if (el.attrs?.href !== undefined) {
     const target = el.attrs.href.startsWith('#') ? el.attrs.href.slice(1) : '';
-    if (target && ctx.boards.has(target)) el.attrs.href = `#board=${ctx.boards.get(target)}`;
+    if (target && ctx.boards.has(target)) el.attrs.href = `#${ctx.boards.get(target)}`;
     else if (target && ctx.elements.has(target)) el.attrs.href = `#${ctx.elements.get(target)}`;
     else el.attrs.href = '#';
   }
@@ -252,11 +310,16 @@ export function buildSnapshot(design: Design, chosen: string[], readAsset: Asset
     box: { w: 0, h: 0 },
     fileWords: new Set(Object.values(design.assets).map((a) => fileWord(a.name))),
     states: new Map(),
+    pending: [],
+    boardElements: new Map(),
+    currentBoard: '',
   };
 
   const kept: Array<{ board: Board; root: DesignElement }> = [];
   for (const board of boards) {
     ctx.box = { w: board.w, h: board.h };
+    ctx.currentBoard = ctx.boards.get(board.id)!;
+    ctx.boardElements.set(ctx.currentBoard, new Set());
     collectStates(board.root, design, ctx);
     const root = cleanElement(ctx, board.root);
     if (root) kept.push({ board, root });
@@ -270,7 +333,14 @@ export function buildSnapshot(design: Design, chosen: string[], readAsset: Asset
     w: board.w,
     h: board.h,
     html: writeHtml(root, { asset: (id) => (ctx.assets.has(id) ? `data:${ctx.assets.get(id)!.mime};base64,${ctx.assets.get(id)!.base64}` : undefined) }),
+    play: {},
   }));
+  for (const entry of ctx.pending) {
+    const play = playFor(entry, ctx);
+    if (!play) continue;
+    const owner = shared.find((board) => board.id === entry.board);
+    if (owner) owner.play[entry.id] = play;
+  }
 
   const snapshot: ShareSnapshot = {
     format: 1,

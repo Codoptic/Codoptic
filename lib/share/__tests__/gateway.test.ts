@@ -33,7 +33,7 @@ function request(method: string, url: string, headers: Record<string, string> = 
 }
 
 function snap(text = 'Hello board'): ShareSnapshot {
-  return { format: 1, title: 'Plan', revision: 3, createdAt: 0, css: '', boards: [{ id: 'b1', name: 'One', kind: 'screen', w: 100, h: 100, html: `<p>${text}</p>` }], states: [] };
+  return { format: 1, title: 'Plan', revision: 3, createdAt: 0, css: '', boards: [{ id: 'b1', name: 'One', kind: 'screen', w: 100, h: 100, html: `<p>${text}</p>`, play: {} }], states: [] };
 }
 
 function makeDesign(): void {
