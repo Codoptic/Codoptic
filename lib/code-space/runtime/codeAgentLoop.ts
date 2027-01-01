@@ -27,7 +27,7 @@ import { CompletionEvidence, isTestPath, isValidationCommand, namedFilesOf, unna
 import { noChecksAsked, noteCommandRun } from './independentTests/skipRule';
 import { failedNamesLine, failedTestList, isRecognisedCheckCommand, ranNoTests, testsFailedInOutput } from './checkCommands';
 import { modelCopy } from './rtk';
-import { REPEAT_HARD_THRESHOLD, RepeatGuard, nearRepeatWarning, repeatBlockedMessage, repeatWarning } from './repeatGuard';
+import { REPEAT_HARD_THRESHOLD, RepeatGuard, hungBlockedMessage, hungRepeatWarning, nearRepeatWarning, repeatBlockedMessage, repeatWarning } from './repeatGuard';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
 import {
   CODE_MODE_TOOL_SPECS,
@@ -886,6 +886,9 @@ export class CodeAgentLoop {
     // New work, so its own allowance of send-backs: the pass that ended the run may have used them all.
     this.textOnlyTurnBacks = 0;
     this.cutOffNotes = 0;
+    // A goal keeps this loop for all its attempts: one that ended as stuck would otherwise end each later one at its first call.
+    this.repeatGuard.startOver();
+    this.lastRefusals = null;
     return this.drive(ctx, opts);
   }
 
@@ -2493,7 +2496,7 @@ export class CodeAgentLoop {
       };
     } else if (repeatGuard.check(call.name, call.input) === 'block') {
       repeatBlocked = true;
-      result = { content: repeatBlockedMessage(call.name, repeatGuard.blockedNear), isError: true, recoverable: true };
+      result = { content: repeatGuard.blockedHung ? hungBlockedMessage() : repeatBlockedMessage(call.name, repeatGuard.blockedNear), isError: true, recoverable: true };
     } else if (EDIT_TOOLS.has(call.name) && !(await this.changeWanted(ctx, pathsOfCall(call.name, call.input)))) {
       const asked = (ctx.userRequest ?? '').trim().slice(0, 1_000);
       result = {
@@ -2600,6 +2603,7 @@ export class CodeAgentLoop {
     const verdict = repeatBlocked ? 'ok' : repeatGuard.record(call.name, call.input, result.content, mutating && !result.isError);
     if (verdict === 'warn') result = { ...result, content: result.content + repeatWarning(call.name, repeatGuard.repeats) };
     if (verdict === 'warn-near') result = { ...result, content: result.content + nearRepeatWarning() };
+    if (verdict === 'warn-hung') result = { ...result, content: result.content + hungRepeatWarning() };
     const stuck = repeatGuard.stuck;
 
     if (salvage) result = { ...result, content: `${result.content}${salvageNote(salvage, !result.isError)}` };

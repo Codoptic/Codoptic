@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PermissionManager } from '../permissionManager';
+import { movedToJob } from '../repeatGuard';
 import { TerminalRunner } from '../terminalRunner';
 import { ToolExecutor, type CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
@@ -60,6 +61,8 @@ describe('a foreground command past its time limit moves to a background job', (
     expect(started.content).not.toMatch(/Timed out|killed/);
     const jobId = jobIdIn(started.content);
     expect(jobId).toBeDefined();
+    // The repeat guard reads the job from this text to see a command that hangs each time it is run.
+    expect(movedToJob(started.content)).toBe(jobId);
 
     // wait returns on new output as well as on the end, so read until the job says it has finished.
     let read = await executor.execute({ id: 'j1', name: 'job_output', input: { jobId, wait: true, timeoutMs: 10_000 } }, ctx);

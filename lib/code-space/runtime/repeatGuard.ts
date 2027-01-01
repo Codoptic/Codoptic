@@ -11,8 +11,13 @@
  * A command that differs from the last only in its numbers, and gives the same output once those numbers are set
  * aside, is the same command: one model wrote and ran regex1.js, regex2.js and on to regex404.js until its time ran
  * out (28 Dec 2026). These are less certain than an exact repeat, so they are allowed twice as often.
+ *
+ * A command that hangs moves to a background job, and each job has an id of its own, so neither rule above sees it run again:
+ * a four-hour goal started one hanging test, stopped it and started it again 63 times in 92 minutes (1 Jan 2027). That is
+ * counted on its own, by command, and the count starts again after any change to the files.
  */
 import { createHash } from 'node:crypto';
+import { isReadOnlyShellLine } from './shell/policy';
 
 export const REPEAT_SOFT_THRESHOLD = 3;
 export const REPEAT_HARD_THRESHOLD = 5;
@@ -21,7 +26,11 @@ export const REPEAT_NEAR_HARD_THRESHOLD = 10;
 /** Hard blocks tolerated before the run is ended as stuck. */
 export const REPEAT_MAX_BLOCKS = 3;
 
-export type RepeatVerdict = 'ok' | 'warn' | 'warn-near' | 'block';
+/** Runs of one hanging command, each stopped by the agent with nothing changed since, before it is warned and before it is refused. */
+export const HUNG_WARN_RUNS = 2;
+export const HUNG_MAX_RUNS = 3;
+
+export type RepeatVerdict = 'ok' | 'warn' | 'warn-near' | 'warn-hung' | 'block';
 
 /** Cycle lengths checked for alternating calls: A,B,A,B (2) and A,B,C,A,B,C (3). */
 const CYCLE_PERIODS = [2, 3];
@@ -56,6 +65,14 @@ function nearIdOf(tool: string, input: unknown): string {
   return `read_file:${stableStringify(rest)}`;
 }
 
+/** What run_command says when a command moves to the background (terminalTools.ts), with the id of its job. */
+const MOVED_TO_JOB = /(?:^|\n)Still running after [^\n]*?moved to background job (job:[\w:-]+)/;
+
+/** The job a command's result says it moved to, or undefined when the command ended. */
+export function movedToJob(output: string): string | undefined {
+  return MOVED_TO_JOB.exec(output)?.[1];
+}
+
 function digest(text: string): string {
   return createHash('sha1').update(text.replace(RUN_TIME, '$1')).digest('hex');
 }
@@ -86,6 +103,10 @@ export class RepeatGuard {
   private nearStreak = 0;
   /** Whether the last block was for commands that only differ in their numbers. */
   blockedNear = false;
+  /** The command that last moved to the background: its job, how many runs in a row did, and how many of those were stopped. */
+  private hung: { key: string; jobId: string; runs: number; stopped: number } | null = null;
+  /** Whether the last block was for a command that hangs each time it runs. */
+  blockedHung = false;
   /** Recent (call, output) pairs since the last successful change, for alternating loops with unchanged output. */
   private history: Array<{ key: string; hash: string }> = [];
 
@@ -100,8 +121,10 @@ export class RepeatGuard {
     // The call would be the next one of a cycle that has already repeated the hard threshold times.
     const cycleBlock = CYCLE_PERIODS.some((period) => this.history.length >= period && this.history[this.history.length - period]?.key === key && this.cycleReps(period) >= REPEAT_HARD_THRESHOLD);
     const nearBlock = this.near !== null && this.nearStreak >= REPEAT_NEAR_HARD_THRESHOLD - 1 && this.near.id === nearIdOf(tool, input);
-    if (streakBlock || cycleBlock || nearBlock) {
-      this.blockedNear = !streakBlock && !cycleBlock;
+    const hungBlock = this.hung !== null && this.hung.key === key && this.hung.stopped >= HUNG_MAX_RUNS;
+    if (streakBlock || cycleBlock || nearBlock || hungBlock) {
+      this.blockedHung = hungBlock;
+      this.blockedNear = !hungBlock && !streakBlock && !cycleBlock;
       this.blocks += 1;
       return 'block';
     }
@@ -110,6 +133,7 @@ export class RepeatGuard {
 
   /** After a call ran. `mutated` is true when it changed the workspace successfully. */
   record(tool: string, input: unknown, output: string, mutated: boolean): RepeatVerdict {
+    const hungAgain = this.noteHung(tool, input, output, mutated);
     // A command counts as a change whether or not it changed anything, so only what it gives says whether it did.
     if (mutated && tool !== 'run_command') {
       this.lastKey = null;
@@ -120,6 +144,7 @@ export class RepeatGuard {
       this.nearStreak = 0;
       return 'ok';
     }
+    if (hungAgain) return 'warn-hung';
     const key = RepeatGuard.keyOf(tool, input);
     // A read counts as the same only when its result is identical: a different part of a file is a different result.
     const id = nearIdOf(tool, input);
@@ -141,6 +166,30 @@ export class RepeatGuard {
     return this.nearStreak === REPEAT_NEAR_SOFT_THRESHOLD && this.streak < REPEAT_SOFT_THRESHOLD ? 'warn-near' : 'ok';
   }
 
+  /** Keeps count of a command that hangs, is stopped and is run again. True when this run is the one to warn about. */
+  private noteHung(tool: string, input: unknown, output: string, mutated: boolean): boolean {
+    const given = (input ?? {}) as Record<string, unknown>;
+    if (tool === 'job_kill') {
+      if (this.hung && String(given.jobId ?? given.id ?? '') === this.hung.jobId && output.startsWith('Stopping job')) this.hung.stopped += 1;
+      return false;
+    }
+    if (tool !== 'run_command') {
+      if (mutated) this.hung = null;
+      return false;
+    }
+    const key = RepeatGuard.keyOf(tool, input);
+    const jobId = movedToJob(output);
+    if (!jobId) {
+      // It ended this time, or another command may have changed what the hanging one will meet.
+      if (this.hung && (this.hung.key === key || !isReadOnlyShellLine(String(given.command ?? '')))) this.hung = null;
+      return false;
+    }
+    // A run that was left to finish is a long command, not a hanging one.
+    const again = this.hung !== null && this.hung.key === key && this.hung.stopped === this.hung.runs;
+    this.hung = again && this.hung ? { ...this.hung, jobId, runs: this.hung.runs + 1 } : { key, jobId, runs: 1, stopped: 0 };
+    return this.hung.runs === HUNG_WARN_RUNS;
+  }
+
   /**
    * Full repetitions of the trailing cycle of `period` distinct calls, where each call returned the same output as
    * the last time it ran. A single repeated call is a streak, not a cycle, and is counted above.
@@ -160,6 +209,11 @@ export class RepeatGuard {
     return Math.floor((matches + period) / period);
   }
 
+  /** New work on the same conversation: what was repeated is still refused, but earlier refusals do not end it. */
+  startOver(): void {
+    this.blocks = 0;
+  }
+
   get stuck(): boolean {
     return this.blocks >= REPEAT_MAX_BLOCKS;
   }
@@ -175,6 +229,16 @@ export function repeatWarning(tool: string, count: number): string {
 
 export function nearRepeatWarning(): string {
   return `\n\n[Loop warning] The last ${REPEAT_NEAR_SOFT_THRESHOLD} commands differ only in their numbers and gave the same result. Running another copy will not change it. Use what this result already tells you: write the code, or try something different.`;
+}
+
+const HUNG_ADVICE = 'Something it starts never ends, or it waits for something that never comes. Find the part that hangs: run one test or one file at a time with a short timeoutMs, and look for a server, timer or connection left open, or a promise that never settles. Then change the code or the test before you run this command again. For a server that is meant to keep running, use background: true.';
+
+export function hungRepeatWarning(): string {
+  return `\n\n[Loop warning] This command has now hung ${HUNG_WARN_RUNS} times with no change to the files in between, so it will hang again. ${HUNG_ADVICE}`;
+}
+
+export function hungBlockedMessage(): string {
+  return `Not run: this command hung ${HUNG_MAX_RUNS} times and was stopped each time, and no file has changed since. ${HUNG_ADVICE}`;
 }
 
 export function repeatBlockedMessage(tool: string, near = false): string {
