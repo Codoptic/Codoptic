@@ -14,6 +14,7 @@ import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { stateDir } from '@/lib/speech/paths';
 import { apply, parseOps } from './ops';
 import { checkAsset, type AssetKind } from './assets';
+import { startPicture } from './poster';
 import { LIMITS, type Format, type Op, type Project } from './types';
 
 export const PROJECT_ID = /^[a-f0-9]{16}$/;
@@ -382,8 +383,8 @@ export async function trashProject(id: string): Promise<void> {
 
 /** What the start page shows for a film: its words, its planned length, its shot count and its poster. */
 export function summaryOf(p: Project): ProjectSummary {
-  const posterShot = p.shots.find((s) => s.still);
-  const take = posterShot?.takes.find((t) => t.id === posterShot.still);
+  // The start picture: the chosen frame, else the first still. A clip frame is made on demand (poster.ts) and shows on its own route.
+  const start = startPicture(p);
   return {
     id: p.id,
     title: p.title,
@@ -392,7 +393,7 @@ export function summaryOf(p: Project): ProjectSummary {
     rev: p.rev,
     updatedAt: p.updatedAt,
     seconds: Math.round(p.shots.reduce((total, s) => total + s.seconds, 0) * 10) / 10,
-    poster: take?.asset ?? null,
+    poster: start && start.take.kind === 'still' ? start.take.asset : null,
     formats: p.formats,
   };
 }
