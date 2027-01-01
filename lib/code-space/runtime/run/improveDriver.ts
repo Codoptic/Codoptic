@@ -50,9 +50,12 @@ export interface ImproveDriveInput {
 /** The loops running in this process, by loop id: the session's, and the controller that stops it. */
 const activeLoops = new Map<string, { sessionId: string; controller: AbortController }>();
 
-/** The loop's id for a session: a fixed, safe name. */
-export function improveId(sessionId: string): string {
-  return `imp-${createHash('sha256').update(sessionId).digest('hex').slice(0, 24)}`;
+/**
+ * The loop's id for a goal: a fixed, safe name made from the session and the goal's creation time, so each improve goal in a chat
+ * has its own loop, state, folders and branches. A restart finds the same id, because the record keeps its creation time.
+ */
+export function improveId(goal: Pick<GoalRecord, 'sessionId' | 'createdAt'>): string {
+  return `imp-${createHash('sha256').update(`${goal.sessionId}\n${goal.createdAt}`).digest('hex').slice(0, 24)}`;
 }
 
 /** Stops the improve loop of a session, also while it waits between tries after an outage. Returns false when none is running here. */
@@ -84,7 +87,7 @@ function unregisterLoop(id: string, controller: AbortController): void {
  * process (a restart, or a wait between tries that Stop ended). A goal that has already ended is left as it is.
  */
 export async function markImproveStopped(goal: GoalRecord): Promise<boolean> {
-  const id = improveId(goal.sessionId);
+  const id = improveId(goal);
   const state = await loadState(id).catch(() => null);
   const current = (await loadGoal(goal.sessionId).catch(() => null)) ?? goal;
   const live = (state !== null && !TERMINAL.includes(state.status)) || ['active', 'waiting', 'asleep'].includes(current.status);
@@ -228,7 +231,7 @@ function runChecks(command: string, cwd: string, signal: AbortSignal, onStart: (
 export async function driveImprove(input: ImproveDriveInput): Promise<LoopState> {
   const { goal } = input;
   if (goal.goalKind !== 'improve' || !goal.improve) throw new Error('Not an improve-by-number goal.');
-  const id = improveId(goal.sessionId);
+  const id = improveId(goal);
   const controller = registerLoop(goal.sessionId, id, input.signal);
   try {
     return await runLoopOnce(input, id, controller);
@@ -244,7 +247,7 @@ export async function driveImprove(input: ImproveDriveInput): Promise<LoopState>
 export async function superviseImprove(input: ImproveDriveInput): Promise<LoopState> {
   const { goal } = input;
   if (goal.goalKind !== 'improve' || !goal.improve) throw new Error('Not an improve-by-number goal.');
-  const id = improveId(goal.sessionId);
+  const id = improveId(goal);
   const controller = registerLoop(goal.sessionId, id, input.signal);
   const unit = input.waitUnitMs ?? 60_000;
   try {

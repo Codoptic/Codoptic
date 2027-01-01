@@ -56,7 +56,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ session
     runTry: runtimeTry({ projectName: body.projectName, model: body.model, providerId, apiKey: body.apiKey }),
     session: { id: providerId, model: body.model, apiKey: body.apiKey },
   }).catch(() => undefined);
-  return Response.json({ goal: goalView(goal), loop: improveId(sessionId) }, { status: 202 });
+  return Response.json({ goal: goalView(goal), loop: improveId(goal) }, { status: 202 });
 }
 
 /** Stops the improve loop of this session. The best version is kept; an unfinished try is cleaned up on the next start. */

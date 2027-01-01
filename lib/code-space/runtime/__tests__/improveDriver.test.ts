@@ -73,7 +73,7 @@ async function waitFor(check: () => Promise<boolean>, what: string, seen: () => 
   }
 }
 
-const stateOf = (goal: GoalRecord) => loadState(improveId(goal.sessionId));
+const stateOf = (goal: GoalRecord) => loadState(improveId(goal));
 
 describe('the improve goal record (V2 piece 1, point 1)', () => {
   it('keeps the improve settings on the goal, and an older goal record loads with no kind', async () => {
@@ -188,7 +188,7 @@ describe('Stop, a note, an outage and restarts through the driver (V2 piece 1, p
     const json = (await started.json()) as { goal: { condition: string } };
     expect(json.goal.condition).toContain('node scripts/bench.mjs');
     // No model answers, so no round can change the program: the loop ends on its own limit, and the goal says so.
-    await waitFor(async () => (await loadGoal('route-ok'))?.status === 'stalled', 'the route goal to end', async () => ({ goal: (await loadGoal('route-ok'))?.status, loop: (await loadState(improveId('route-ok')))?.status }));
+    await waitFor(async () => (await loadGoal('route-ok'))?.status === 'stalled', 'the route goal to end', async () => ({ goal: (await loadGoal('route-ok'))?.status, loop: (await loadState(improveId((await loadGoal('route-ok'))!)))?.status }));
   }, 120_000);
 });
 
@@ -201,6 +201,6 @@ describe('the round prompt (V2 piece 1, point 2)', () => {
     expect(prompts[1]).toContain('The best number so far is 200.');
     expect(prompts[1]).toContain('Ideas already tried and ruled out');
     expect(prompts[1]).toMatch(/Last rounds:\n- /);
-    expect(await readFile(stateFile(improveId(SESSION)), 'utf8')).toContain('"status": "out_of_rounds"');
+    expect(await readFile(stateFile(improveId(goal)), 'utf8')).toContain('"status": "out_of_rounds"');
   }, 120_000);
 });

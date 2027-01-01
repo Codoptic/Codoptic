@@ -126,7 +126,7 @@ export async function resumeGoals(
  * goals do). Without a key on the server it waits, and the person is asked once. A loop that ended is not started again.
  */
 async function resumeImprove(goal: GoalRecord, askForKey: (goal: GoalRecord) => Promise<void>, improveRun: (goal: GoalRecord) => Promise<void>): Promise<boolean> {
-  const loop = await loadState(improveId(goal.sessionId)).catch(() => null);
+  const loop = await loadState(improveId(goal)).catch(() => null);
   if (loop && TERMINAL.includes(loop.status)) {
     // It ended before the server stopped: the goal shows how it ended, and nothing runs.
     if (goal.status === 'active' || goal.status === 'waiting') {

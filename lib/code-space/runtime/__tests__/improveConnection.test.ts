@@ -54,7 +54,7 @@ async function improveGoal(sessionId: string, providerId = 'local'): Promise<Goa
 
 /** A loop state as the driver leaves it, at a given status. */
 function loopAt(goal: GoalRecord, status: LoopState["status"]): LoopState {
-  const settings = { id: improveId(goal.sessionId), projectRoot: project, command: SETTINGS.command, rule: SETTINGS.rule, direction: SETTINGS.direction, runsPerMeasure: 3, maxRuns: 7, noGainRounds: 8, timeLimitMs: 3_600_000, measureTimeoutMs: 20_000, protectProject: true };
+  const settings = { id: improveId(goal), projectRoot: project, command: SETTINGS.command, rule: SETTINGS.rule, direction: SETTINGS.direction, runsPerMeasure: 3, maxRuns: 7, noGainRounds: 8, timeLimitMs: 3_600_000, measureTimeoutMs: 20_000, protectProject: true };
   return { version: 1, settings, status, note: "", start: null, best: null, rounds: [], ruledOut: [], running: null, usedMs: 0, owner: null, createdAt: Date.now(), updatedAt: Date.now() } as unknown as LoopState;
 }
 
@@ -196,5 +196,26 @@ console.log(\`time: \${base + delay} ms\`);
     const kept = state.rounds.find((round) => round.status === 'kept');
     expect(kept?.files).toEqual(['src/speed.ts']);
     expect(git(project, ['show', '--name-only', '--format=', kept!.branch!]).split('\n')).toEqual(['src/speed.ts']);
+  }, 120_000);
+});
+
+describe('point 3: one loop per improve goal, not per session', () => {
+  it('a second improve goal in the same chat runs its own loop with its own settings', async () => {
+    const { driveImprove } = await import('../run/improveDriver');
+    const runTry = (delay: number) => async ({ folder }: { folder: string }) => {
+      await fs.writeFile(path.join(folder, 'src', 'speed.ts'), `export const DELAY = ${delay};\n`);
+      return null;
+    };
+    const first = await improveGoal('p3-chat');
+    const firstState = await driveImprove({ goal: first, runTry: runTry(100), session: null, folderBase: path.join(base, 'folders'), waitUnitMs: 5 });
+    expect(firstState.status).toBe('out_of_rounds');
+
+    const second = await createImproveGoal({ settings: { ...SETTINGS, maxRounds: 2 }, root: project, sessionId: 'p3-chat', request: request('p3-chat'), maxMs: 3_600_000 });
+    const secondState = await driveImprove({ goal: second, runTry: runTry(50), session: null, folderBase: path.join(base, 'folders') });
+    expect(secondState.settings.maxRounds).toBe(2);
+    expect(secondState.settings.id).not.toBe(firstState.settings.id);
+    expect(secondState.rounds.find((round) => round.status === 'kept')?.branch).toMatch(/^improve\/imp-[0-9a-f]+\/1$/);
+    expect(secondState.rounds.find((round) => round.status === 'kept')?.branch).not.toBe(firstState.rounds.find((round) => round.status === 'kept')?.branch);
+    expect(git(project, ['branch', '--list', 'improve/*']).split('\n').filter(Boolean)).toHaveLength(2);
   }, 120_000);
 });
