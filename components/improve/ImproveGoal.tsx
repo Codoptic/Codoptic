@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { Square } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, ErrorLine, field } from '@/components/ui';
@@ -191,7 +192,7 @@ function RoundTable({ rounds }: { rounds: ImproveRoundView[] }) {
           {[...rounds].reverse().map((round) => (
             <tr key={round.n} className="border-t border-ink-700 align-top">
               <td className="py-1 pr-2 tabular-nums">{round.n}</td>
-              <td className="py-1 pr-2 break-words">{round.idea || 'an idea'}</td>
+              <td className="py-1 pr-2 break-words">{round.runId ? <Link href={`/runs#run-${round.runId}`} className="underline underline-offset-4">{round.idea || 'an idea'}</Link> : round.idea || 'an idea'}</td>
               <td className="py-1 pr-2 text-right tabular-nums">{numberText(round.number)}{round.runs ? <span className="block text-[12px] text-ink-300">median of {round.runs}</span> : null}</td>
               <td className="whitespace-nowrap py-1 pr-2 text-right tabular-nums">{round.gainPct === undefined ? '–' : `${round.gainPct} %`}</td>
               <td className={`py-1 ${round.kept ? 'text-accent-cool' : 'text-ink-300'}`}>{round.outcome}{round.reason && !round.kept ? <span className="block text-ink-400" title={round.figures}>{round.reason}</span> : null}</td>
