@@ -39,6 +39,11 @@ describe('applyOps', () => {
     expect(r.ok && r.project.shots.map((s) => s.id)).toEqual(['b', 'c', 'a']);
   });
 
+  it('counts a place from one, the same way the server does, so a shot lands where the screen shows it', () => {
+    const r = applyOps(project([shot('a'), shot('b'), shot('c')]), [{ op: 'move_shot', id: 'c', to: 1 }], makeId);
+    expect(r.ok && r.project.shots.map((s) => s.id)).toEqual(['c', 'a', 'b']);
+  });
+
   it('removes a shot and duplicates one right after itself with a new id', () => {
     const r = applyOps(project([shot('a'), shot('b')]), [{ op: 'duplicate_shot', id: 'a' }, { op: 'remove_shot', id: 'b' }], makeId);
     expect(r.ok && r.project.shots.map((s) => s.id)).toEqual(['a', 'new2']);
