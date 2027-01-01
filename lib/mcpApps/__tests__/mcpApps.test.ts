@@ -90,6 +90,10 @@ describe('messages from the frame, in the MCP Apps wire format (messages.ts)', (
     expect(readFrameMessage(rpc('ui/notifications/size-changed', { width: 300, height: 200 }))).toMatchObject({ ok: true, request: { kind: 'size' } });
     expect(readFrameMessage(rpc('ping', {}, 6))).toMatchObject({ ok: true, request: { kind: 'ping', id: 6 } });
   });
+  it('answers a display-mode request as inline, whatever mode it asks for', () => {
+    const parsed = readFrameMessage({ jsonrpc: '2.0', id: 3, method: 'ui/request-display-mode', params: { mode: 'fullscreen' } });
+    expect(parsed).toEqual({ ok: true, request: { kind: 'displayMode', id: 3 } });
+  });
   it('refuses a bad shape, and a message of the wrong content', () => {
     expect(readFrameMessage('text')).toMatchObject({ ok: false, reason: 'format' });
     expect(readFrameMessage({ jsonrpc: '1.0', id: 1, method: 'tools/call' })).toMatchObject({ ok: false, reason: 'format' });
@@ -101,7 +105,7 @@ describe('messages from the frame, in the MCP Apps wire format (messages.ts)', (
     expect(readFrameMessage(rpc('tools/call', { name: 'ok', arguments: { blob: 'x'.repeat(MAX_MESSAGE_BYTES) } }, 1))).toMatchObject({ ok: false, reason: 'size' });
   });
   it('answers an unknown request as unsupported, and ignores unknown notifications', () => {
-    expect(readFrameMessage(rpc('ui/request-display-mode', {}, 9))).toMatchObject({ ok: true, request: { kind: 'unsupported', method: 'ui/request-display-mode' } });
+    expect(readFrameMessage(rpc('ui/something-new', {}, 9))).toMatchObject({ ok: true, request: { kind: 'unsupported', method: 'ui/something-new' } });
     expect(readFrameMessage(rpc('something/else', {}))).toMatchObject({ ok: true, request: { kind: 'unsupported', id: null } });
   });
   it('limits messages per second with an injected clock', () => {

@@ -18,6 +18,7 @@ export type FrameRequest =
   | { kind: 'link'; id: number | string; url: string }
   | { kind: 'size'; width: number; height: number }
   | { kind: 'ping'; id: number | string }
+  | { kind: 'displayMode'; id: number | string }
   | { kind: 'unsupported'; id: number | string | null; method: string };
 
 export type Parsed = { ok: true; request: FrameRequest } | { ok: false; reason: 'format' | 'size' | 'params' };
@@ -64,6 +65,8 @@ export function readFrameMessage(data: unknown): Parsed {
   if (id === null) return { ok: true, request: { kind: 'unsupported', id: null, method } };
   if (method === 'ui/initialize') return { ok: true, request: { kind: 'initialize', id } };
   if (method === 'ping') return { ok: true, request: { kind: 'ping', id } };
+  // A card is always shown inline in the chat: whatever mode it asks for, the answer is inline.
+  if (method === 'ui/request-display-mode') return { ok: true, request: { kind: 'displayMode', id } };
   if (method === 'tools/call') {
     const name = params.name;
     const args = params.arguments ?? {};

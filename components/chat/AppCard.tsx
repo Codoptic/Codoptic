@@ -155,6 +155,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep }: AppCar
     }
     if (request.kind === 'size') return; // The height is fixed; a size report changes nothing.
     if (request.kind === 'ping') return reply(okAnswer(request.id, {}));
+    if (request.kind === 'displayMode') return reply(okAnswer(request.id, { mode: 'inline' }));
     if (request.kind === 'unsupported') {
       if (request.id !== null) reply(errorAnswer(request.id, `This host does not support ${request.method}.`, -32601));
       return;
