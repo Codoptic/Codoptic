@@ -3,7 +3,7 @@
  * consent to; checked on learn.microsoft.com permissions reference, 24 December 2026). Messages are HTML written by others: they become
  * text, untrusted. Channels sit behind their own switch (scopes.ts).
  */
-import { GRAPH, call, pages, safeId, type Resolved, type Session } from './client';
+import { GRAPH, call, callJson, pages, safeId, type Resolved, type Session } from './client';
 import { htmlToText } from './html';
 
 export interface ChatSummary { id: string; topic: string; type: string; updated: string; members: string[] }
@@ -17,13 +17,20 @@ const who = (m: Record<string, unknown>): string => {
 export async function listChats(r: Resolved, s: Session): Promise<ChatSummary[]> {
   // Members are expanded so a chat with no topic can be named by the people in it.
   const { items } = await pages(r, s, `${GRAPH}/me/chats?$top=20&$expand=members&$select=id,topic,chatType,lastUpdatedDateTime`, {}, 1);
-  return items.map((c) => ({
-    id: String(c.id ?? ''),
-    topic: String(c.topic ?? ''),
-    type: String(c.chatType ?? ''),
-    updated: String(c.lastUpdatedDateTime ?? ''),
-    members: Array.isArray(c.members) ? (c.members as Array<{ displayName?: unknown }>).map((m) => String(m.displayName ?? '')).filter(Boolean) : [],
-  }));
+  return items.map(toChat);
+}
+
+const toChat = (c: Record<string, unknown>): ChatSummary => ({
+  id: String(c.id ?? ''),
+  topic: String(c.topic ?? ''),
+  type: String(c.chatType ?? ''),
+  updated: String(c.lastUpdatedDateTime ?? ''),
+  members: Array.isArray(c.members) ? (c.members as Array<{ displayName?: unknown }>).map((m) => String(m.displayName ?? '')).filter(Boolean) : [],
+});
+
+/** One chat by its id, with its members: the name behind an id the person is asked about. */
+export async function oneChat(r: Resolved, s: Session, chatId: string): Promise<ChatSummary> {
+  return toChat(await callJson(r, s, `${GRAPH}/chats/${safeId(chatId, 'chat id')}?$expand=members`));
 }
 
 /** The latest messages of one chat, as text. System messages (members joined) are not listed. */

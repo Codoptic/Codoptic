@@ -157,15 +157,12 @@ describe('an approval names the chat or file, from what was listed or read', () 
     expect(tool('teams_send_chat').describe({ chat_id: '19:b@unq.gbl.spaces', text: 'Hi' }).preview).toContain('Bo Lee');
   });
 
-  it('a chat nobody listed is not asked about: it is refused before any send', async () => {
-    const { net, tool } = allSetup();
+  it('a send to a chat nobody listed is still a send, never a read, and its preview shows no id as if it were a name', () => {
+    const { tool } = allSetup();
     const action = tool('teams_send_chat').describe({ chat_id: '19:zz@thread.v2', text: 'Hi' });
-    expect(action.kind).toBe('read');
-    expect(action.preview).toBeUndefined();
-    const out = await tool('teams_send_chat').run({ chat_id: '19:zz@thread.v2', text: 'Hi' }, ctx);
-    expect(out.failed).toBe(true);
-    expect(out.text).toContain('List the Teams chats first');
-    expect(net.seen.filter((s) => s.method === 'POST').length).toBe(0);
+    expect(action.kind).toBe('send');
+    expect(action.preview).toContain('could not look up');
+    expect(action.preview).not.toContain('19:zz');
   });
 
   it('an overwrite names the file and its folder, not the id, from the search that listed it', async () => {
@@ -182,12 +179,11 @@ describe('an approval names the chat or file, from what was listed or read', () 
     expect(action.preview).not.toContain('(id f1)');
   });
 
-  it('an overwrite of a file nobody read or listed is refused before any write', async () => {
-    const { net, tool } = allSetup();
-    const out = await tool('files_overwrite').run({ id: 'f9', etag: 'e1', text: 'x' }, ctx);
-    expect(out.failed).toBe(true);
-    expect(out.text).toContain('files_read');
-    expect(net.seen.filter((s) => s.method === 'PUT').length).toBe(0);
+  it('an overwrite of a file nobody read or listed is still a delete, never a read', () => {
+    const { tool } = allSetup();
+    const action = tool('files_overwrite').describe({ id: 'f9', etag: 'e1', text: 'x' });
+    expect(action.kind).toBe('delete');
+    expect(action.preview).toContain('could not look up');
   });
 });
 

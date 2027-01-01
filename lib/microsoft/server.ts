@@ -12,7 +12,8 @@ import { hintsFor } from '../google/server';
 import type { MicrosoftDeps } from './client';
 import { APPS, type MicrosoftAppId } from './scopes';
 import { MICROSOFT_BUILTIN_NAME } from './codeSpec';
-import { codeNames } from './names';
+import { codeNames, type MicrosoftNames } from './names';
+import type { BuiltinAction } from '../code-space/runtime/mcp/appGate';
 
 export const MICROSOFT_SERVER_NAME = MICROSOFT_BUILTIN_NAME;
 export const MICROSOFT_SERVER_VERSION = '1.0.0';
@@ -35,17 +36,25 @@ export function createMicrosoftServer(deps: MicrosoftDeps = {}, apps?: readonly 
   return server;
 }
 
+/** Why a send or an overwrite can't be asked about yet: the person would see only an id. Said to the model, which can put it right. */
+function unnamed(tool: string, input: Record<string, unknown>, names: MicrosoftNames): string | undefined {
+  if (tool === 'teams_send_chat' && !names.chatName(String(input.chat_id ?? ''))) return 'The person has to see which chat this is. Call teams_chats first, then send again. Nothing was sent.';
+  if (tool === 'files_overwrite' && !names.fileName(String(input.id ?? ''), typeof input.site === 'string' ? input.site : undefined)) return 'The person has to see which file this is. Call files_read first, then overwrite it. Nothing was changed.';
+  return undefined;
+}
+
 /**
  * What a call of Codoptic's Microsoft server does, read from its input the same way as the card (describe(input)). A name of another
  * server gives nothing. A tool this server does not have gives 'undefined', so the gate asks.
  */
-export function describeMicrosoftCall(toolName: string, input: unknown): { kind: 'read' | 'change' | 'send' | 'delete' | 'buy'; preview?: string } | undefined {
+export function describeMicrosoftCall(toolName: string, input: unknown, names: MicrosoftNames = codeNames): BuiltinAction | undefined {
   const prefix = `mcp__${MICROSOFT_SERVER_NAME}__`;
   if (!toolName.startsWith(prefix)) return undefined;
   const short = toolName.slice(prefix.length);
   const all = Object.fromEntries(APPS.map((app) => [app, true])) as Partial<Record<MicrosoftAppId, boolean>>;
-  const tool = microsoftTools(true, {}, all, codeNames).find((item) => item.spec.name === short);
+  const tool = microsoftTools(true, {}, all, names).find((item) => item.spec.name === short);
   if (!tool) return undefined;
   const { kind, preview } = tool.describe((input ?? {}) as Record<string, unknown>);
-  return { kind: kind as 'read' | 'change' | 'send' | 'delete' | 'buy', preview };
+  const refuse = unnamed(short, (input ?? {}) as Record<string, unknown>, names);
+  return { kind: kind as BuiltinAction['kind'], preview, ...(refuse ? { refuse } : {}) };
 }

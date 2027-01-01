@@ -45,6 +45,12 @@ export async function searchSites(r: Resolved, s: Session, words: string): Promi
   return items.map((i) => ({ id: String(i.id ?? ''), name: String(i.displayName ?? i.name ?? ''), url: String(i.webUrl ?? '') }));
 }
 
+/** A file's name and folder by its id, without reading it: what the person is asked about. */
+export async function fileName(r: Resolved, s: Session, base: string, id: string): Promise<{ name: string; folder: string }> {
+  const meta = await callJson(r, s, `${base}/items/${safeId(id, 'file id')}?$select=id,name,parentReference`);
+  return { name: String(meta.name ?? '') || 'a file with no name', folder: folderOf(meta) };
+}
+
 export interface FileText { name: string; etag: string; text: string; notes: string[]; folder: string }
 
 /** The text of one file, with its version tag. Refused above the byte limit before any download. */

@@ -1,7 +1,7 @@
 /**
  * The names the approval preview shows for a Teams chat or a file. A preview is built from the id sent, and the name shown must be the
- * one Microsoft gave for that id. So a name is remembered only from what was listed or read in the same run; an id never listed or read
- * has no name, and the tool refuses before it asks (lib/tic/connectors/microsoft.ts).
+ * one Microsoft gave for that id, so only names from Microsoft's own answers are remembered here. An id with no name yet is looked up
+ * when Tic asks (detail in lib/tic/connectors/microsoft.ts) and refused at the coding agent's gate (server.ts).
  */
 
 export class MicrosoftNames {
@@ -17,12 +17,13 @@ export class MicrosoftNames {
     return this.chats.get(id);
   }
 
-  rememberFile(id: string, name: string, folder: string): void {
-    this.files.set(id, { name, folder });
+  /** A file id means something only within its drive, so the site it belongs to is part of the key. */
+  rememberFile(id: string, name: string, folder: string, site = ''): void {
+    this.files.set(`${site}|${id}`, { name, folder });
   }
 
-  fileName(id: string): { name: string; folder: string } | undefined {
-    return this.files.get(id);
+  fileName(id: string, site = ''): { name: string; folder: string } | undefined {
+    return this.files.get(`${site}|${id}`);
   }
 }
 
