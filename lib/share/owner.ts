@@ -10,7 +10,7 @@ import { buildSnapshot, SNAPSHOT_MAX_BYTES, type AssetBytes, type ShareSnapshot 
 import { cleanPicture, toAssetBytes } from './clean';
 import { bundledFacesFor, faceCss } from '@/lib/codesign/fonts';
 import { readBundledFace } from '@/lib/codesign/fonts-read';
-import { createLinkForLiveDesign, DesignGone, endLink, listLinks, updateLink, type ExpiryChoice, type LinkView } from './store';
+import { createLinkForLiveDesign, DesignGone, endLink, listLinks, NO_LEFT_OUT, updateLink, type ExpiryChoice, type LeftOut, type LinkView } from './store';
 import { removeHiddenText, UNCHECKED_MESSAGE, type ListedText } from './hiddenText';
 import { descriptionsToReview } from './descriptions';
 
@@ -59,6 +59,13 @@ export interface TextLists {
   removedTexts: ListedText[];
   notChecked: ListedText[];
   notOnShow: ListedText[];
+  /** Texts that would have been left out and are kept, because the owner chose Keep it for them. */
+  kept: ListedText[];
+}
+
+/** The lists of a check, in the form the link keeps them. */
+function leftOutOf(lists: TextLists): LeftOut {
+  return { removed: lists.removedTexts, notChecked: lists.notChecked, notOnShow: lists.notOnShow };
 }
 
 export type ShareResult = ({ ok: true; snapshot: ShareSnapshot; chosen: string[]; leftOut: string[] } & TextLists) | { ok: false; status: number; message: string };
@@ -80,7 +87,7 @@ export async function snapshotOf(designId: string, chosen: string[], keep: strin
     const built = buildSnapshot(design, known, (id) => assets.get(id) ?? null, Date.now(), faces.join(' '));
     // Drawn in a browser, every text that cannot be seen is taken out. With no browser nothing is checked, so no copy is made.
     const checked = await removeHiddenText(built, { keep });
-    return { ok: true, snapshot: checked.snapshot, chosen: known, leftOut, removedTexts: checked.removedTexts, notChecked: checked.notChecked, notOnShow: checked.notOnShow };
+    return { ok: true, snapshot: checked.snapshot, chosen: known, leftOut, removedTexts: checked.removedTexts, notChecked: checked.notChecked, notOnShow: checked.notOnShow, kept: checked.kept };
   } catch (error) {
     if (error instanceof Error && error.name === 'ShareTooLarge') return { ok: false, status: 413, message: error.message };
     if (error instanceof Error && error.name === 'HiddenTextUnchecked') return { ok: false, status: 503, message: UNCHECKED_MESSAGE };
@@ -95,7 +102,8 @@ export async function shareDesign(designId: string, chosen: string[], expiry: Ex
   // Made under the design's lock, the same lock trashing takes. A design trashed while its copy was read gets no link.
   const created = await withDesignLock(designId, async () => {
     try {
-      return createLinkForLiveDesign({ designId, snapshot: made.snapshot, expiry, chosen: made.chosen });
+      // The kept texts are those the check found and kept, so a key that matched nothing is not remembered.
+      return createLinkForLiveDesign({ designId, snapshot: made.snapshot, expiry, chosen: made.chosen, kept: made.kept.map((text) => text.key), left: leftOutOf(made) });
     } catch (error) {
       if (error instanceof DesignGone) return null;
       throw error;
@@ -106,16 +114,33 @@ export async function shareDesign(designId: string, chosen: string[], expiry: Ex
   const link = listLinks(designId).find((view) => view.id === record.id);
   if (!link) return { ok: false, status: 500, message: 'The link could not be read back.' };
   // Descriptions the owner should read before the link goes out (a blind visitor hears them; the board does not show them).
-  return { ok: true, snapshot: made.snapshot, chosen: made.chosen, leftOut: made.leftOut, removedTexts: made.removedTexts, notChecked: made.notChecked, notOnShow: made.notOnShow, key, link, descriptions: descriptionsToReview(made.snapshot) };
+  return { ok: true, snapshot: made.snapshot, chosen: made.chosen, leftOut: made.leftOut, removedTexts: made.removedTexts, notChecked: made.notChecked, notOnShow: made.notOnShow, kept: made.kept, key, link, descriptions: descriptionsToReview(made.snapshot) };
 }
 
-/** Replaces a link's copy with the design as it is now. The link itself stays the same. */
-export async function refreshLink(designId: string, linkId: string): Promise<{ ok: true; link: LinkView } | { ok: false; status: number; message: string }> {
+/** What Update can answer: the link is updated, or it stops to say which texts the new copy would leave out. */
+export type RefreshOutcome =
+  | { ok: true; link: LinkView }
+  | { ok: true; pending: true; newlyLeftOut: ListedText[] }
+  | { ok: false; status: number; message: string };
+
+/**
+ * Replaces a link's copy with the design as it is now. The link itself stays the same. A Keep it (`keep`) puts one left-out text
+ * back; Update without `confirm` stops first when the copy would leave out a text it did not leave out last time.
+ */
+export async function refreshLink(designId: string, linkId: string, options: { keep?: string; confirm?: boolean } = {}): Promise<RefreshOutcome> {
   const existing = listLinks(designId).find((link) => link.id === linkId && link.endedAt === null);
   if (!existing) return { ok: false, status: 404, message: 'That link is not open.' };
-  const made = await snapshotOf(designId, existing.chosen);
+  const before = existing.left ?? NO_LEFT_OUT;
+  if (options.keep !== undefined && !before.removed.some((text) => text.key === options.keep)) {
+    return { ok: false, status: 404, message: 'That text is no longer left out of this copy.' };
+  }
+  // Kept texts stay kept; a Keep it adds one. A kept text the design no longer has simply matches nothing and is dropped.
+  const keep = [...(existing.kept ?? []), ...(options.keep !== undefined ? [options.keep] : [])];
+  const made = await snapshotOf(designId, existing.chosen, keep);
   if (!made.ok) return made;
-  const link = updateLink(linkId, made.snapshot);
+  const newlyLeftOut = made.removedTexts.filter((text) => !before.removed.some((old) => old.key === text.key));
+  if (options.keep === undefined && !options.confirm && newlyLeftOut.length > 0) return { ok: true, pending: true, newlyLeftOut };
+  const link = updateLink(linkId, made.snapshot, Date.now(), { kept: made.kept.map((text) => text.key), left: leftOutOf(made) });
   return link ? { ok: true, link } : { ok: false, status: 404, message: 'That link is not open.' };
 }
 

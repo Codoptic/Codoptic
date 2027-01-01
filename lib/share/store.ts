@@ -12,6 +12,7 @@ import path from 'node:path';
 import { designsRoot, DESIGN_ID } from '@/lib/codesign/store';
 import { stateDir } from '@/lib/speech/paths';
 import type { ShareSnapshot } from './snapshot';
+import type { ListedText } from './hiddenText';
 import { COMMENT_MAX_COMMENTS, type Comment } from './comments';
 
 export const LINK_ID = /^[A-Za-z0-9_-]{43}$/;
@@ -43,7 +44,20 @@ export interface LinkRecord {
   views: number;
   /** The owner has closed comments on this link. Reading the copy still works. Unset on records made before this. */
   commentsOff?: boolean;
+  /** The keys of texts the owner chose to keep in this link's copy (Keep it). Kept across Update; a text that changed is dropped. */
+  kept?: string[];
+  /** What the copy left out when it was last made or updated. The panel shows it, and Update compares with it. */
+  left?: LeftOut;
 }
+
+/** The texts the last check left out, kept or could not check, as the panel lists them. Texts are the owner's own, in the private store. */
+export interface LeftOut {
+  removed: ListedText[];
+  notChecked: ListedText[];
+  notOnShow: ListedText[];
+}
+
+export const NO_LEFT_OUT: LeftOut = { removed: [], notChecked: [], notOnShow: [] };
 
 /** What the panel may show: the record without the key hash. */
 export type LinkView = Omit<LinkRecord, 'keyHash' | 'key'> & { canCopy: boolean };
@@ -107,7 +121,7 @@ export function createLinkForLiveDesign(input: Parameters<typeof createLink>[0])
 }
 
 /** Makes a link. The key is returned once, here; only its hash is kept. */
-export function createLink(input: { designId: string; snapshot: ShareSnapshot; expiry: ExpiryChoice; chosen?: string[]; now?: number }): { record: LinkRecord; key: string } {
+export function createLink(input: { designId: string; snapshot: ShareSnapshot; expiry: ExpiryChoice; chosen?: string[]; kept?: string[]; left?: LeftOut; now?: number }): { record: LinkRecord; key: string } {
   flushViews();
   const now = input.now ?? Date.now();
   const id = randomBytes(32).toString('base64url');
@@ -124,6 +138,8 @@ export function createLink(input: { designId: string; snapshot: ShareSnapshot; e
     boards: input.snapshot.boards.length,
     chosen: [...(input.chosen ?? [])],
     boardIds: input.snapshot.boards.map((board) => board.id),
+    kept: [...(input.kept ?? [])],
+    left: input.left ?? NO_LEFT_OUT,
     keyHash: sha(key).toString('hex'),
     key,
     endedAt: null,
@@ -142,13 +158,13 @@ function writeSnapshot(id: string, snapshot: ShareSnapshot): void {
 }
 
 /** Replaces the copy a link shows, with the same id and key, so the link the person sent still works. */
-export function updateLink(id: string, snapshot: ShareSnapshot, now = Date.now()): LinkView | null {
+export function updateLink(id: string, snapshot: ShareSnapshot, now = Date.now(), check: { kept: string[]; left: LeftOut } = { kept: [], left: NO_LEFT_OUT }): LinkView | null {
   flushViews();
   const records = readRecords();
   const record = records[id];
   if (!record || record.endedAt !== null || !LINK_ID.test(id)) return null;
   writeSnapshot(id, snapshot);
-  records[id] = { ...record, revision: snapshot.revision, snapshotAt: now, title: snapshot.title, boards: snapshot.boards.length, boardIds: snapshot.boards.map((board) => board.id) };
+  records[id] = { ...record, revision: snapshot.revision, snapshotAt: now, title: snapshot.title, boards: snapshot.boards.length, boardIds: snapshot.boards.map((board) => board.id), kept: [...check.kept], left: check.left };
   writeRecords(records);
   return publicView(records[id]);
 }

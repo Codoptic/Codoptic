@@ -14,7 +14,8 @@ type Params = { params: Promise<{ id: string }> };
 /** Three things only: make a link, refresh its copy, or stop it. Every write here is under the approval check already. */
 const ShareBody = z.discriminatedUnion('action', [
   z.object({ action: z.literal('create'), boards: z.array(z.string().min(1).max(64)).min(1).max(50), expiry: z.enum(['7d', '30d', 'never']), keep: z.array(z.string().min(1).max(200)).max(500).optional() }).strict(),
-  z.object({ action: z.literal('update'), linkId: z.string().min(1).max(64) }).strict(),
+  z.object({ action: z.literal('update'), linkId: z.string().min(1).max(64), confirm: z.boolean().optional() }).strict(),
+  z.object({ action: z.literal('keepText'), linkId: z.string().min(1).max(64), textKey: z.string().min(1).max(200) }).strict(),
   z.object({ action: z.literal('stop'), linkId: z.string().min(1).max(64) }).strict(),
   z.object({ action: z.literal('reveal'), linkId: z.string().min(1).max(64) }).strict(),
   z.object({ action: z.literal('deleteComment'), linkId: z.string().min(1).max(64), commentId: z.string().min(1).max(64) }).strict(),
@@ -49,11 +50,13 @@ export async function POST(req: Request, { params }: Params) {
     if (!made.ok) return Response.json({ error: made.message }, { status: made.status });
     const remote = await remoteStatus();
     // The descriptions that say something the board does not show: listed before sharing (Piece A fills them in).
-    return Response.json({ link: made.link, key: made.key, path: `/d/${made.link.id}#${made.key}`, leftOut: made.leftOut, removedTexts: made.removedTexts, notChecked: made.notChecked, notOnShow: made.notOnShow, descriptions: made.descriptions, remote: { on: remote.enabled && remote.running, address: remote.address } });
+    return Response.json({ link: made.link, key: made.key, path: `/d/${made.link.id}#${made.key}`, leftOut: made.leftOut, removedTexts: made.removedTexts, notChecked: made.notChecked, notOnShow: made.notOnShow, kept: made.kept, descriptions: made.descriptions, remote: { on: remote.enabled && remote.running, address: remote.address } });
   }
-  if (body.action === 'update') {
-    const done = await refreshLink(id, body.linkId);
-    return done.ok ? Response.json({ link: done.link }) : Response.json({ error: done.message }, { status: done.status });
+  if (body.action === 'update' || body.action === 'keepText') {
+    // Update asks first when the copy would leave out more than last time; the panel then sends it again with confirm.
+    const done = await refreshLink(id, body.linkId, body.action === 'keepText' ? { keep: body.textKey } : { confirm: body.confirm });
+    if (!done.ok) return Response.json({ error: done.message }, { status: done.status });
+    return 'pending' in done ? Response.json({ pending: true, newlyLeftOut: done.newlyLeftOut }) : Response.json({ link: done.link });
   }
   if (body.action === 'endAll') {
     // The button stands in one design's panel, so it ends that design's links and no others.

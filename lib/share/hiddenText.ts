@@ -47,6 +47,8 @@ export interface HiddenTextCheck {
   notChecked: ListedText[];
   /** Words of select, option and textarea that are not on show: kept, and listed. */
   notOnShow: ListedText[];
+  /** Texts that would have been taken out, and are kept because the person chose Keep it for them. */
+  kept: ListedText[];
 }
 
 export interface HiddenTextOptions {
@@ -717,7 +719,7 @@ async function cleanBoard(
   css: string,
   states: ShareSnapshot['states'],
   keep: Set<string>,
-): Promise<{ html: string; removedTexts: ListedText[]; notChecked: ListedText[]; notOnShow: ListedText[] }> {
+): Promise<{ html: string; removedTexts: ListedText[]; notChecked: ListedText[]; notOnShow: ListedText[]; kept: ListedText[] }> {
   const judged = await judgeBoard(context, board, css, states);
   const page = await context.newPage();
   try {
@@ -729,14 +731,26 @@ async function cleanBoard(
     const removedTexts: ListedText[] = [];
     const notChecked: ListedText[] = [];
     const notOnShow: ListedText[] = [];
+    const kept: ListedText[] = [];
+    // The same words can stand twice on a board: each unseen one is numbered among its equals, never by its place on the board.
+    const met = new Map<string, number>();
+    const nth = (text: string) => {
+      const words = text.trim();
+      const n = met.get(words) ?? 0;
+      met.set(words, n + 1);
+      return n;
+    };
     texts.forEach((text, i) => {
       if (judged.seen[i]) return;
-      const listed: ListedText = { key: keyOf(board.id, i, text), boardId: board.id, boardName: board.name, text: text.replace(/\s+/g, ' ').slice(0, 60) };
+      const listed: ListedText = { key: keyOf(board.id, nth(text), text), boardId: board.id, boardName: board.name, text: text.replace(/\s+/g, ' ').slice(0, 60) };
       if (judged.form[i]) {
         notOnShow.push(listed);
         return;
       }
-      if (keep.has(listed.key)) return;
+      if (keep.has(listed.key)) {
+        kept.push(listed);
+        return;
+      }
       if (!judged.complete) {
         notChecked.push(listed);
         return;
@@ -749,15 +763,18 @@ async function cleanBoard(
     });
     const result = (await page.evaluate(`window.__cdx.removeAt(${JSON.stringify(removeIdx)})`)) as { removed: number; html: string };
     if (result.removed !== removeIdx.length) throw new HiddenTextUnchecked();
-    return { html: result.html, removedTexts, notChecked, notOnShow };
+    return { html: result.html, removedTexts, notChecked, notOnShow, kept };
   } finally {
     await page.close();
   }
 }
 
-/** A stable key for one text: its board, its place in the board's words, and a short hash of its words. */
-export function keyOf(boardId: string, index: number, text: string): string {
-  return `${boardId}:${index}:${createHash('sha256').update(text.trim(), 'utf8').digest('hex').slice(0, 12)}`;
+/**
+ * A stable key for one text: its board, its number among the unseen texts with the same words, and a short hash of its words.
+ * Its place on the board is not in it, so a Keep it still holds after other texts are added or taken away.
+ */
+export function keyOf(boardId: string, nth: number, text: string): string {
+  return `${boardId}:${nth}:${createHash('sha256').update(text.trim(), 'utf8').digest('hex').slice(0, 12)}`;
 }
 
 /**
@@ -784,14 +801,16 @@ export async function removeHiddenText(snapshot: ShareSnapshot, options: HiddenT
           const removedTexts: ListedText[] = [];
           const notChecked: ListedText[] = [];
           const notOnShow: ListedText[] = [];
+          const kept: ListedText[] = [];
           for (const board of snapshot.boards) {
             const cleaned = await cleanBoard(context, board, snapshot.css, snapshot.states, keep);
             removedTexts.push(...cleaned.removedTexts);
             notChecked.push(...cleaned.notChecked);
             notOnShow.push(...cleaned.notOnShow);
+            kept.push(...cleaned.kept);
             boards.push({ ...board, html: cleaned.html });
           }
-          return { snapshot: { ...snapshot, boards }, removed: removedTexts.length, removedTexts, notChecked, notOnShow };
+          return { snapshot: { ...snapshot, boards }, removed: removedTexts.length, removedTexts, notChecked, notOnShow, kept };
         } finally {
           await context.close();
         }

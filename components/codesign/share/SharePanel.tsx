@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useId, useState } from 'react';
+import { LeftOutLists, NO_LEFT_OUT, type LeftOutState, type ListedLine } from './LeftOutLists';
 
 /** What the panel reads from the share route. Keys never come back: a link's key is shown once, when it is made. */
 interface LinkRow {
@@ -18,6 +19,8 @@ interface LinkRow {
   views: number;
   /** The owner has closed comments on this link. */
   commentsOff?: boolean;
+  /** What the copy left out: the lists the owner can keep a text from. */
+  left?: LeftOutState;
 }
 interface ShareComment {
   id: string;
@@ -89,7 +92,9 @@ export function SharePanel({ designId, boardId, onClose, onSendToChat }: { desig
   const [state, setState] = useState<ShareState | null>(null);
   const [chosen, setChosen] = useState<string[]>([]);
   const [expiry, setExpiry] = useState<Expiry>('30d');
-  const [made, setMade] = useState<{ url: string | null; title: string; leftOut: string[] } & ShareDescriptions | null>(null);
+  const [made, setMade] = useState<{ url: string | null; title: string; leftOut: string[]; linkId: string | null } & ShareDescriptions | null>(null);
+  /** An Update that would leave out more texts than the last copy: asked first, then done only on the person's press. */
+  const [pendingUpdate, setPendingUpdate] = useState<{ linkId: string; newlyLeftOut: ListedLine[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [stopping, setStopping] = useState<string | null>(null);
@@ -133,10 +138,10 @@ export function SharePanel({ designId, boardId, onClose, onSendToChat }: { desig
     setBusy(true);
     setError('');
     setSent('');
-    const result = await call<{ path: string; leftOut: string[]; descriptions?: string[]; remote: { address: string | null } }>(designId, { action: 'create', boards: chosen, expiry });
+    const result = await call<{ path: string; leftOut: string[]; descriptions?: string[]; link?: { id: string }; remote: { address: string | null } }>(designId, { action: 'create', boards: chosen, expiry });
     setBusy(false);
     if (!result.ok) return setError(result.error);
-    setMade({ url: fullLink(result.data.remote.address, result.data.path), title: state?.design.title ?? '', leftOut: result.data.leftOut ?? [], descriptions: result.data.descriptions ?? [] });
+    setMade({ url: fullLink(result.data.remote.address, result.data.path), title: state?.design.title ?? '', leftOut: result.data.leftOut ?? [], descriptions: result.data.descriptions ?? [], linkId: result.data.link?.id ?? null });
     void load();
   }
 
@@ -204,6 +209,7 @@ export function SharePanel({ designId, boardId, onClose, onSendToChat }: { desig
           {made.leftOut.length > 0 && (
             <p className="rounded-lg border border-ink-700 p-3 text-sm text-ink-300">Left out, because their hidden details could not be removed: {made.leftOut.join(', ')}. The copy shows nothing in their place.</p>
           )}
+          {made.linkId && <LeftOutLists lists={state?.links.find((link) => link.id === made.linkId)?.left ?? NO_LEFT_OUT} busy={busy} onKeep={(key) => void change({ action: 'keepText', linkId: made.linkId, textKey: key })} />}
           {made.descriptions.length > 0 && (
             <div className="grid gap-1 rounded-lg border border-ink-700 p-3 text-sm">
               <p className="text-ink-200">Check these descriptions. They say something the board does not show:</p>
@@ -259,7 +265,7 @@ export function SharePanel({ designId, boardId, onClose, onSendToChat }: { desig
                         </button>
                       )}
                       {older && (
-                        <button type="button" onClick={() => change({ action: 'update', linkId: link.id })} disabled={busy} className={BTN} title="Copy the design as it is now. The link stays the same.">
+                        <button type="button" onClick={() => change({ action: 'update', linkId: link.id }, (data) => { if (data.pending) setPendingUpdate({ linkId: link.id, newlyLeftOut: data.newlyLeftOut as ListedLine[] }); })} disabled={busy} className={BTN} title="Copy the design as it is now. The link stays the same.">
                           Update link
                         </button>
                       )}
@@ -277,6 +283,21 @@ export function SharePanel({ designId, boardId, onClose, onSendToChat }: { desig
                     </div>
                   )}
                   {link.endedAt === null && link.commentsOff && <p className="text-ink-400">Comments are closed on this link.</p>}
+                  {link.endedAt === null && (
+                    <LeftOutLists lists={link.left ?? NO_LEFT_OUT} busy={busy} onKeep={(key) => void change({ action: 'keepText', linkId: link.id, textKey: key })} />
+                  )}
+                  {pendingUpdate?.linkId === link.id && (
+                    <div role="group" aria-label="Update a link" className="grid gap-2 rounded-lg border border-ink-700 p-3">
+                      <p className="text-ink-200">Update will leave out {pendingUpdate.newlyLeftOut.length === 1 ? '1 more text' : `${pendingUpdate.newlyLeftOut.length} more texts`}. They cannot be seen on the board, so they will not be in the copy:</p>
+                      <ul className="grid list-disc gap-1 pl-5 text-ink-300">
+                        {pendingUpdate.newlyLeftOut.map((line) => <li key={line.key} className="break-words">{line.boardName || 'Untitled board'}: “{line.text}”</li>)}
+                      </ul>
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" onClick={() => change({ action: 'update', linkId: link.id, confirm: true }, () => setPendingUpdate(null))} disabled={busy} className={BTN}>Yes, update</button>
+                        <button type="button" onClick={() => setPendingUpdate(null)} className={BTN}>Keep the copy as it is</button>
+                      </div>
+                    </div>
+                  )}
                   {comments.length > 0 && (
                     <div className="grid gap-3 pt-2">
                       <p className="text-ink-300">Comments from the link ({comments.length})</p>
