@@ -1,4 +1,4 @@
-import { act } from 'react';
+import { act, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { LibraryItem } from '../api';
@@ -17,7 +17,10 @@ const item = (id: string, name: string): LibraryItem => ({ id, kind: 'person', n
 let box: HTMLDivElement;
 const seen: { current: LibraryView | null } = { current: null };
 function Probe() {
-  seen.current = useLibrary();
+  const view = useLibrary();
+  useEffect(() => {
+    seen.current = view;
+  });
   return null;
 }
 // Waits for promises only (not timers), so the fake clock below still runs the removal's timer when it is told to.

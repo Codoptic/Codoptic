@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { listLibrary, removeFromLibrary, saveToLibrary, useFromLibrary } from '../library';
+import { listLibrary, removeFromLibrary, saveToLibrary, placeFromLibrary } from '../library';
 import { createProject, readAsset, readProject, restoreFromTrash, trashProject } from '../store';
 
 const SCRATCH = path.join(os.tmpdir(), 'costudio-tests');
@@ -43,8 +43,8 @@ describe('library', () => {
     if (!saved.ok) throw new Error(saved.error);
     const a = await film('A');
     const b = await film('B');
-    const ua = await useFromLibrary(a.id, saved.entry.id, { rev: a.rev, requestId: rid(), by: 'person' });
-    const ub = await useFromLibrary(b.id, saved.entry.id, { rev: b.rev, requestId: rid(), by: 'person' });
+    const ua = await placeFromLibrary(a.id, saved.entry.id, { rev: a.rev, requestId: rid(), by: 'person' });
+    const ub = await placeFromLibrary(b.id, saved.entry.id, { rev: b.rev, requestId: rid(), by: 'person' });
     if (!ua.ok || !ub.ok) throw new Error('use refused');
     expect(ua.reference.asset).toBe(ub.reference.asset);
     expect((await readProject(a.id))!.references[0]).toMatchObject({ name: 'The baker', look: 'woman, 50s, apron', asset: ua.reference.asset });
@@ -57,7 +57,7 @@ describe('library', () => {
     const saved = await saveToLibrary({ kind: 'place', name: 'The shop front', look: 'daylight', picture: otherPng });
     if (!saved.ok) throw new Error(saved.error);
     const f = await film('Trashed');
-    const used = await useFromLibrary(f.id, saved.entry.id, { rev: f.rev, requestId: rid(), by: 'person' });
+    const used = await placeFromLibrary(f.id, saved.entry.id, { rev: f.rev, requestId: rid(), by: 'person' });
     if (!used.ok) throw new Error(used.error);
     await trashProject(f.id);
     const entryFile = path.join(root, 'costudio', 'library', 'assets', `${saved.entry.asset!.hash}.${saved.entry.asset!.ext}`);
@@ -70,7 +70,7 @@ describe('library', () => {
     const saved = await saveToLibrary({ kind: 'look', name: 'Film grain', look: 'soft grain, warm', picture: png });
     if (!saved.ok) throw new Error(saved.error);
     const f = await film('Keeps');
-    const used = await useFromLibrary(f.id, saved.entry.id, { rev: f.rev, requestId: rid(), by: 'person' });
+    const used = await placeFromLibrary(f.id, saved.entry.id, { rev: f.rev, requestId: rid(), by: 'person' });
     if (!used.ok) throw new Error(used.error);
     const before = JSON.stringify((await readProject(f.id))!.references);
     const gone = await removeFromLibrary(saved.entry.id);
@@ -95,7 +95,7 @@ describe('library', () => {
       JSON.stringify({ entries: [{ id: 'oldperson01', kind: 'person', name: 'Jane Smith', look: 'a realistic photo of Jane Smith', asset: null, at: 1 }] }),
     );
     const f = await film('Refused');
-    const used = await useFromLibrary(f.id, 'oldperson01', { rev: f.rev, requestId: rid(), by: 'person' });
+    const used = await placeFromLibrary(f.id, 'oldperson01', { rev: f.rev, requestId: rid(), by: 'person' });
     expect(used.ok).toBe(false);
     expect((await readProject(f.id))!.references).toEqual([]);
   });

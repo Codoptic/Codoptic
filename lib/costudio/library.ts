@@ -201,7 +201,7 @@ export async function removeFromLibrary(id: string): Promise<LibraryResult<{ rem
  * Uses a library entry in a film: its picture is copied into the film's own files, and the film gets a reference with the entry's
  * words. The refusal is the same as at save. `rev` is the film's revision the person has read (a stale one is refused).
  */
-export async function useFromLibrary(
+export async function placeFromLibrary(
   projectId: string,
   entryId: string,
   req: { rev: number; requestId: string; by: 'person' | 'agent'; shot?: string },

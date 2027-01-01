@@ -24,6 +24,11 @@ const api = vi.hoisted(() => ({
   stopClipSetup: vi.fn(async () => ({ ok: true })),
   makeClip: vi.fn(async () => ({ ok: true })),
   stopJob: vi.fn(async () => ({ ok: true })),
+  listLibrary: vi.fn(async () => ({ entries: [], limit: 200 })),
+  saveShotToLibrary: vi.fn(async () => ({ ok: false, detail: 'not in this test' })),
+  renameLibraryEntry: vi.fn(async () => ({ ok: true })),
+  removeLibraryEntry: vi.fn(async () => true),
+  placeLibraryEntry: vi.fn(async () => ({ ok: false, why: 'invalid', detail: 'not in this test' })),
 }));
 vi.mock('../api', () => api);
 vi.mock('next/navigation', () => ({ usePathname: () => '/costudio/f1', useRouter: () => ({ push: vi.fn() }) }));

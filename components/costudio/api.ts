@@ -320,7 +320,7 @@ export async function saveShotToLibrary(filmId: string, shot: string, kind: Libr
 }
 
 /** Uses a library entry in a film, and in a shot when one is named: one change, so one Undo takes it back. */
-export async function useLibraryEntry(filmId: string, req: { entry: string; shot?: string; rev: number; requestId: string }): Promise<ChangeResult> {
+export async function placeLibraryEntry(filmId: string, req: { entry: string; shot?: string; rev: number; requestId: string }): Promise<ChangeResult> {
   try {
     const { status, body } = await send<{ ok?: boolean; why?: string; error?: string; rev?: number; project?: Project }>(`/${filmId}/library`, {
       method: 'POST',

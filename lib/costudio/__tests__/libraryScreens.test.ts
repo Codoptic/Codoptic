@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { listLibrary, renameInLibrary, saveShotToLibrary, saveToLibrary, useFromLibrary } from '../library';
+import { listLibrary, renameInLibrary, saveShotToLibrary, saveToLibrary, placeFromLibrary } from '../library';
 import { changeProject, createProject, readProject } from '../store';
 
 const SCRATCH = path.join(os.tmpdir(), 'costudio-tests');
@@ -60,7 +60,7 @@ describe('library on the screen: rename, save from a shot, use in a shot', () =>
     const saved = await saveToLibrary({ kind: 'person', name: 'The baker', look: 'woman, 50s, apron' });
     if (!saved.ok) throw new Error(saved.error);
     const f = await filmWithShot('The baker at the counter');
-    const used = await useFromLibrary(f.id, saved.entry.id, { rev: f.rev, requestId: rid(), by: 'person', shot: 'shotone' });
+    const used = await placeFromLibrary(f.id, saved.entry.id, { rev: f.rev, requestId: rid(), by: 'person', shot: 'shotone' });
     if (!used.ok) throw new Error(used.error);
     const after = (await readProject(f.id))!;
     expect(after.rev).toBe(f.rev + 1);

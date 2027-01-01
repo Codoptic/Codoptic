@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { PROJECT_ID } from '@/lib/costudio/store';
-import { saveShotToLibrary, useFromLibrary } from '@/lib/costudio/library';
+import { saveShotToLibrary, placeFromLibrary } from '@/lib/costudio/library';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
@@ -31,7 +31,7 @@ export async function POST(req: Request, { params }: Params) {
     if (!result.ok) return Response.json(result, { status: result.error.startsWith('The library holds') ? 409 : result.error.startsWith('There is no such') ? 404 : 422 });
     return Response.json(result, { status: 201 });
   }
-  const result = await useFromLibrary(id, body.entry, { rev: body.rev, requestId: body.requestId, by: 'person', shot: body.shot });
+  const result = await placeFromLibrary(id, body.entry, { rev: body.rev, requestId: body.requestId, by: 'person', shot: body.shot });
   if (!result.ok) return Response.json(result, { status: result.error.startsWith('There is no such') ? 404 : 422 });
   const { outcome } = result;
   if (outcome.ok) return Response.json(outcome);
