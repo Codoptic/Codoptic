@@ -208,7 +208,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
                   </button>
                 )}
               />
-              {project && <IconButton icon={Plus} label={`New conversation in ${item.name}`} size="sm" onClick={() => props.onNewSession(project.id)} />}
+              {project && <IconButton icon={Plus} label={`New chat in ${item.name}`} size="sm" onClick={() => props.onNewSession(project.id)} />}
             </span>
           )}
         </div>
@@ -234,7 +234,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
   return (
     <aside aria-label="Conversations" style={{ width: props.width }} className="flex min-h-0 shrink-0 flex-col bg-ink-900">
       <div className="flex h-12 shrink-0 items-center gap-1 px-2">
-        <button type="button" aria-label="New conversation" title="New conversation" onClick={() => (activeProject ? props.onNewSession() : props.onOpenFolder())} className="ui-target flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-sm font-medium text-ink-100 hover:bg-ink-800">
+        <button type="button" aria-label="New chat" title="New chat" onClick={() => (activeProject ? props.onNewSession() : props.onOpenFolder())} className="ui-target flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-sm font-medium text-ink-100 hover:bg-ink-800">
           <SquarePen size={16} aria-hidden className="shrink-0 text-accent" />
           <span className="truncate">New</span>
         </button>
@@ -264,7 +264,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 pt-1">
         {empty && (
           <div className="px-2 py-6 text-[13px] leading-5 text-ink-400">
-            <p>Open a project first. The agent works inside its folder.</p>
+            <p>Open a folder first. The agent works inside its folder.</p>
             <Button icon={FolderInput} tone="go" filled className="mt-3" onClick={props.onOpenFolder}>Open a folder</Button>
           </div>
         )}

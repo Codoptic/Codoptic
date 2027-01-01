@@ -27,7 +27,7 @@ describe('PauseAllSwitch', () => {
     root = createRoot(container);
     act(() => root?.render(<PauseAllSwitch />));
     await flush();
-    expect(container.textContent).toContain('Pause runs and schedules');
+    expect(container.textContent).toContain('Pause all');
 
     await act(async () => {
       document.dispatchEvent(new Event('visibilitychange'));

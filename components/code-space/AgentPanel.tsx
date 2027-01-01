@@ -241,7 +241,7 @@ function BranchButton({ session, messageId, onBranch }: { session: CodeSpaceAgen
       icon={GitBranch}
       size="sm"
       label={reason ? `Branch from here unavailable: ${reason}` : 'Branch from here'}
-      tip={reason ?? 'New conversation from here. Files stay as they are.'}
+      tip={reason ?? 'New chat from here. Files stay as they are.'}
       disabled={!plan.ok}
       onClick={() => onBranch(messageId)}
     />
@@ -1515,7 +1515,7 @@ export function AgentPanel({
             width={280}
             align="start"
             items={[
-              { id: 'new', label: 'New conversation', hint: 'Starts an empty one in this project', onSelect: () => onOpenBeside(null) },
+              { id: 'new', label: 'New chat', hint: 'Starts an empty one in this project', onSelect: () => onOpenBeside(null) },
               ...(conversations?.() ?? []).filter((item) => item.id !== session?.id).slice(0, 5).map((item) => ({ id: item.id, label: item.title || 'Untitled conversation', hint: item.project || undefined, onSelect: () => onOpenBeside(item.id) })),
             ]}
             trigger={(menu) => <IconButton {...menu} icon={Columns2} label="Open a conversation beside this one" side="bottom" />}

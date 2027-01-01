@@ -28,7 +28,7 @@ export function codeSpacePaletteCommands(input: CodeSpacePaletteInput): PaletteC
 
   commands.push({
     id: 'code:new-conversation',
-    title: 'New conversation',
+    title: 'New chat',
     group: 'Code Space',
     keywords: ['chat', 'session', 'thread', 'fresh', 'clear'],
     disabledReason: input.hasProject ? undefined : 'Open a project first',

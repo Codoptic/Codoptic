@@ -37,7 +37,7 @@ import { ReportsSheet } from './Reports';
 
 const TABS = [
   { id: 'tic', label: 'Tic', icon: Bot },
-  { id: 'sessions', label: 'Sessions', icon: MessagesSquare },
+  { id: 'sessions', label: 'Chats', icon: MessagesSquare },
   { id: 'new', label: 'New chat', icon: Plus },
   { id: 'more', label: 'More', icon: Settings2 },
 ] as const;
@@ -212,7 +212,7 @@ function PauseAll({ paused, live, onSaid }: { paused: boolean; live: boolean; on
     onSaid(await send('act', { do: 'pause', paused: !paused }));
     setBusy(false);
   };
-  if (!paused) return <IconButton icon={Pause} label="Pause all" tip="Pause all" tone="warn" className="!h-11 !w-11 shrink-0" disabled={!live || busy} onClick={() => void press()} />;
+  if (!paused) return <IconButton icon={Pause} label="Pause all" tip="Pause runs and schedules" tone="warn" className="!h-11 !w-11 shrink-0" disabled={!live || busy} onClick={() => void press()} />;
   return (
     <div className="flex items-center gap-3 rounded-2xl border border-warn/60 bg-warn/10 py-2 pl-4 pr-2">
       <p className="min-w-0 flex-1 text-[15px] leading-5 text-ink-100">Every chat and schedule is paused.</p>
