@@ -43,6 +43,8 @@ export interface ShotDetailsProps {
   onTrim?: (change: { from: number; seconds: number }) => void;
   /** The length this shot's line needs, and whether the voice made it. The trim buttons stop there. */
   trimNeed?: LineNeed | null;
+  /** The shot was just added: its spoken-line box takes the keyboard at once. */
+  focusLine?: boolean;
   /** The library: save this shot's person, place or look to it, or use an entry in this shot. Without it the shot shows neither. */
   library?: LibraryView;
   /** Uses a library entry in this shot: one change in the film. */
@@ -79,6 +81,11 @@ export function ShotDetails(props: ShotDetailsProps) {
   const note = lengthNote(shot, plan);
   const chosen = chosenStill(shot);
   const picker = useRef<HTMLInputElement>(null);
+  const lineBox = useRef<HTMLDivElement>(null);
+  // A shot that was just added takes the keyboard in its spoken-line box, so its words can be written at once.
+  useEffect(() => {
+    if (props.focusLine) lineBox.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus();
+  }, [props.focusLine, shot.id]);
   const moveName = useId();
   const cutName = useId();
   const titleLabel = useId();
@@ -246,7 +253,9 @@ export function ShotDetails(props: ShotDetailsProps) {
 
       <section className={SECTION} aria-label="Spoken line">
         <p className={LABEL}>Spoken line</p>
-        <CommitText multiline label="What is said over this shot" value={shot.line} onCommit={(line) => onSet({ line })} placeholder="The narrator's words, or leave empty." />
+        <div ref={lineBox}>
+          <CommitText multiline label="What is said over this shot" value={shot.line} onCommit={(line) => onSet({ line })} placeholder="The narrator's words, or leave empty." />
+        </div>
         <label className="grid gap-1 text-xs text-ink-300"><span>Voice for this shot</span>
           <select aria-label="Voice for this shot" value={shot.voice ?? ''} onChange={(e) => onSet({ voice: e.target.value || null })} className="h-11 w-full min-w-0 rounded-lg border border-ink-700 bg-ink-950 px-3 text-sm text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:h-9">
             <option value="">As the film</option>

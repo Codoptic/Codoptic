@@ -72,6 +72,11 @@ export function Storyboard(props: StoryboardProps) {
           />
         </li>
       ))}
+      <li className={phone ? 'w-[40%] shrink-0 snap-center' : ''}>
+        <button type="button" onClick={props.onAdd} className="flex min-h-32 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-ink-700 text-sm text-ink-200 hover:border-ink-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+          <Plus size={16} strokeWidth={1.8} aria-hidden />Add a shot
+        </button>
+      </li>
     </ol>
   );
 }

@@ -234,3 +234,21 @@ it('shows the title places (Middle, Lower third, Top) only when the shot has a t
   expect(box.textContent).toContain('Lower third');
   root.unmount();
 });
+
+it('a shot just added takes the keyboard in its spoken-line box', async () => {
+  const root = createRoot(box);
+  await act(async () => root.render(<ShotDetails {...props(shot({ line: '' }))} focusLine />));
+  const words = box.querySelector<HTMLTextAreaElement>('[aria-label="Spoken line"] textarea');
+  expect(document.activeElement).toBe(words);
+  root.unmount();
+});
+
+it('does not take the keyboard for a shot that was not just added', async () => {
+  const root = createRoot(box);
+  const outside = document.body.appendChild(document.createElement('button'));
+  outside.focus();
+  await act(async () => root.render(<ShotDetails {...props(shot({ line: '' }))} />));
+  expect(document.activeElement).toBe(outside);
+  outside.remove();
+  root.unmount();
+});

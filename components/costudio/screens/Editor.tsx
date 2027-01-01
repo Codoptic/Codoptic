@@ -61,6 +61,7 @@ export function Editor({ id }: { id: string }) {
   const clip = useClipSetup(id);
   // Bumped when a spoken line's real length is known, so the plan (and the shots' places in it) use the real length.
   const [spokenRev, setSpokenRev] = useState(0);
+  const [newShotId, setNewShotId] = useState<string | null>(null);
   const { plan, spoken } = useSpokenState(id, project, spokenRev);
   const phone = usePhone();
   const [pickedId, setSelectedId] = useState<string | null>(null);
@@ -135,8 +136,16 @@ export function Editor({ id }: { id: string }) {
   /** A new shot has only a name. It is chosen at once, so its words can be written beside it. */
   const addShot = () => {
     const shotId = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    if (film.act([{ op: 'add_shot', shot: { id: shotId, name: 'New shot' } }], 'Add a shot')) setSelectedId(shotId);
+    if (film.act([{ op: 'add_shot', shot: { id: shotId, name: 'New shot' } }], 'Add a shot')) {
+      setSelectedId(shotId);
+      setNewShotId(shotId);
+    }
   };
+
+  // The shot just added keeps its keyboard focus target until another shot is chosen.
+  useEffect(() => {
+    if (newShotId && selectedId !== newShotId) setNewShotId(null);
+  }, [selectedId, newShotId]);
 
   const setShot = (fields: Partial<Shot>, label = 'Change shot') => {
     if (!selected) return;
@@ -296,6 +305,7 @@ export function Editor({ id }: { id: string }) {
       jobs={film.jobs}
       onSet={(fields) => setShot(fields)}
       onTrim={(change) => selected && trimShot(selected.id, change)}
+      focusLine={selected ? newShotId === selected.id : false}
       trimNeed={selected ? lineNeedFor(project, spoken, selected) : null}
       onMakePicture={() => void pictureFor(selected.id)}
       onUseTake={(take, kind) => film.act([{ op: 'use_take', shot: selected.id, take, kind }], kind === 'clip' ? 'Use a clip' : 'Use a picture')}
