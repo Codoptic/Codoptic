@@ -33,9 +33,9 @@ export interface TryResult {
 }
 
 /** The card for a sentence. `card` is null when no measure was proposed; `unreachable` says the model could not be asked at all, and `refused` is why this folder cannot start a run. */
-export async function proposeImproveCard(sentence: string, provider: ImproveProvider, projectRoot?: string): Promise<{ card: ImproveCardProposal | null; unreachable: boolean; refused?: string }> {
+export async function proposeImproveCard(sentence: string, provider: ImproveProvider, projectRoot?: string, printed?: { command: string; output: string }): Promise<{ card: ImproveCardProposal | null; unreachable: boolean; refused?: string }> {
   try {
-    const response = await fetchWithTimeout('/api/improve/propose', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sentence, ...provider, ...(projectRoot ? { projectRoot } : {}) }), timeoutMs: 20_000 });
+    const response = await fetchWithTimeout('/api/improve/propose', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sentence, ...provider, ...(projectRoot ? { projectRoot } : {}), ...(printed ? { command: printed.command, output: printed.output } : {}) }), timeoutMs: 20_000 });
     if (!response.ok) {
       const refused = response.status === 409 ? ((await response.json().catch(() => ({}))) as { error?: string }).error : undefined;
       return { card: null, unreachable: response.status >= 500, ...(refused ? { refused } : {}) };

@@ -3,15 +3,19 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ImproveCard } from '../ImproveCard';
 import type { ImproveCardProposal, ImproveProvider, TryResult } from '@/lib/code-space/client/improveRequests';
-import { startImproveGoal, tryImproveMeasure } from '@/lib/code-space/client/improveRequests';
+import { proposeImproveCard, startImproveGoal, tryImproveMeasure } from '@/lib/code-space/client/improveRequests';
 
 vi.mock('@/lib/code-space/client/improveRequests', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/code-space/client/improveRequests')>()),
   tryImproveMeasure: vi.fn(),
   startImproveGoal: vi.fn(),
+  proposeImproveCard: vi.fn(),
 }));
 const tryMock = vi.mocked(tryImproveMeasure);
 const startMock = vi.mocked(startImproveGoal);
+const proposeMock = vi.mocked(proposeImproveCard);
+// Earlier cases never reach the second question: when they do, the model names no card.
+proposeMock.mockResolvedValue({ card: null, unreachable: false });
 const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 const result = (patch: Partial<TryResult>): TryResult => ({ ok: false, sample: '', notices: [], choices: [], frozen: [], ...patch });
 
@@ -162,3 +166,30 @@ describe('ImproveCard while the model is asked', () => {
     expect(field('Pattern around the number').value).toBe('time: ([0-9.]+) s');
   });
 });
+
+describe('ImproveCard asks again with the output when no rule reads a number (V2 point 2)', () => {
+  it('asks once, with the command and the printed lines, and the rule it gives fills in', async () => {
+    tryMock.mockResolvedValue(result({ ok: false, error: 'No number matched the pattern.', sample: 'took 181.5 ms' }));
+    proposeMock.mockResolvedValue({ card: { sentence: 'make the build faster', settings: { command: 'npm run bench', rule: { kind: 'line', pattern: 'took ([0-9.]+)' }, direction: 'lower' }, reason: 'Reads the took line.' }, unreachable: false });
+    render(<ImproveCard card={answered('npm run bench', 'time: ([0-9.]+)')} projectRoot="/p" projectName="p" sessionId="s" provider={provider} onStarted={vi.fn()} />);
+    await act(async () => button('Try the measure').click());
+    await flush();
+    expect(proposeMock).toHaveBeenCalledTimes(1);
+    expect(proposeMock.mock.calls[0]?.[3]).toEqual({ command: 'npm run bench', output: 'took 181.5 ms' });
+    expect(field('Pattern around the number').value).toBe('took ([0-9.]+)');
+    expect(container?.textContent).toContain('The rule was filled in from the output.');
+  });
+
+  it('keeps the command the person typed, and says so when the model names no number', async () => {
+    tryMock.mockResolvedValue(result({ ok: false, error: 'No number matched the pattern.', sample: 'finished in 4 steps' }));
+    proposeMock.mockResolvedValue({ card: null, unreachable: false });
+    render(<ImproveCard card={answered('npm run bench', 'time: ([0-9.]+)')} projectRoot="/p" projectName="p" sessionId="s" provider={provider} onStarted={vi.fn()} />);
+    type(field('Command that prints the number'), 'make bench');
+    await act(async () => button('Try the measure').click());
+    await flush();
+    expect(proposeMock.mock.calls[0]?.[3]).toEqual({ command: 'make bench', output: 'finished in 4 steps' });
+    expect(field('Command that prints the number').value).toBe('make bench');
+    expect(container?.textContent).toContain('The model named no number to read from this output.');
+  });
+});
+

@@ -49,13 +49,24 @@ export function proposalFromInput(input: Record<string, unknown> | null): Propos
   return { settings: parsed.data, reason: input.reason.trim().slice(0, 300) };
 }
 
-/** The card for one sentence, or null when the model did not propose a measure for it. */
-export async function proposeNumberGoal(sentence: string, ask: AskProposal, facts = ''): Promise<Proposal | null> {
+/** The most output lines the model is shown when it is asked again (V2 point 2). */
+const MAX_OUTPUT = 4_000;
+
+/**
+ * The card for one sentence, or null when the model did not propose a measure for it. With `output` (the lines the try run printed,
+ * when no rule read a number from them) the model is asked once more and sees those lines as data (V2 point 2).
+ */
+export async function proposeNumberGoal(sentence: string, ask: AskProposal, facts = '', output = ''): Promise<Proposal | null> {
   const text = sentence.trim();
   if (!text || text.length > MAX_SENTENCE) return null;
   // The project's own commands and file names, as data: the model names a command only from these (projectFacts.ts).
   const known = facts.trim() ? `\n\nThe project's own commands and files:\n<<<DATA\n${facts.trim()}\nDATA>>>` : '';
-  const content = `The person's sentence:\n<<<DATA\n${text}\nDATA>>>${known}`;
+  const printed = output.trim().slice(-MAX_OUTPUT);
+  // The try run printed these lines and the rule the card had read none of them: the model proposes a rule that reads one of them.
+  const again = printed
+    ? `\n\nThe command ran, and no rule read a number from its output. Propose a rule that reads the number this output shows for the measure, or say nothing.\nThe output:\n<<<DATA\n${printed}\nDATA>>>`
+    : '';
+  const content = `The person's sentence:\n<<<DATA\n${text}\nDATA>>>${known}${again}`;
   try {
     return proposalFromInput(await ask(PROPOSE_INSTRUCTIONS, content));
   } catch {

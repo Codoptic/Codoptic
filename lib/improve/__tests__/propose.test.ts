@@ -66,3 +66,30 @@ describe('sentence to measure card (scripted model)', () => {
     expect(await proposeNumberGoal('x'.repeat(2_001), scripted())).toBeNull();
   });
 });
+
+describe('ask again with the real output (V2 point 2)', () => {
+  it('gives the model the output lines and the command as data, after the sentence', async () => {
+    const seen: string[] = [];
+    const ask: AskProposal = async (_system, content) => {
+      seen.push(content);
+      return { command: 'npm run bench', ruleKind: 'line', pattern: 'took ([0-9.]+)', direction: 'lower', reason: 'Make the bench faster.' };
+    };
+    const card = await proposeNumberGoal('make the bench faster', ask, '', 'took 181.5 milliseconds\ndone');
+    expect(card).not.toBeNull();
+    expect(seen).toHaveLength(1);
+    // The sentence stays the first data block; the output follows it as data too.
+    expect(seen[0]).toMatch(/^The person's sentence:\n<<<DATA\nmake the bench faster\nDATA>>>/);
+    expect(seen[0]).toContain('took 181.5 milliseconds');
+    expect(seen[0]).toMatch(/no rule read a number/i);
+  });
+
+  it('sends nothing extra when there is no output, so the first question is unchanged', async () => {
+    const seen: string[] = [];
+    const ask: AskProposal = async (_system, content) => {
+      seen.push(content);
+      return null;
+    };
+    await proposeNumberGoal('make the bench faster', ask);
+    expect(seen[0]).not.toMatch(/no rule read a number/i);
+  });
+});

@@ -3,7 +3,7 @@
 import { Play, Target } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Field, Segmented, ErrorLine, field } from '@/components/ui';
-import { startImproveGoal, tryImproveMeasure, type ImproveCardProposal, type ImproveProvider, type TryResult } from '@/lib/code-space/client/improveRequests';
+import { proposeImproveCard, startImproveGoal, tryImproveMeasure, type ImproveCardProposal, type ImproveProvider, type TryResult } from '@/lib/code-space/client/improveRequests';
 import type { ImproveSettings } from '@/lib/code-space/runtime/goalStore';
 
 /** The card's fields as the person sees them. Every one can be changed before Start. */
@@ -17,6 +17,9 @@ interface Draft {
   target: string;
   maxHours: string;
 }
+
+/** The try's words when no rule read a number from the output: the card then asks the model once more with that output (V2 point 2). */
+const NO_NUMBER_READ = /no number|not json/i;
 
 /** Reads nothing: used only to run the command once before a rule is chosen. */
 const NO_RULE_YET = { kind: 'line' as const, pattern: '(?!)(x)' };
@@ -89,6 +92,12 @@ export function ImproveCard({
   /** Closes the card. The sentence it came from is the caller's to put back. */
   onClose?: () => void;
 }) {
+  // The answer to the card's second question, asked with the try's output. It replaces the card's proposal; typed fields stay (V2 point 2).
+  const [again, setAgain] = useState<ImproveCardProposal | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [askNote, setAskNote] = useState<string | null>(null);
+  const asked = useRef('');
+  const shown = again ?? card;
   const [draft, setDraft] = useState<Draft>(() => draftFrom(card));
   const [tried, setTried] = useState<TryResult | null>(null);
   const [chosen, setChosen] = useState<number | null>(null);
@@ -103,9 +112,9 @@ export function ImproveCard({
     setTried(null);
   };
   // Keyed on the values, not the object: the timeline passes a new object on every render.
-  const answerKey = JSON.stringify([card.settings, card.reason, pending]);
+  const answerKey = JSON.stringify([shown.settings, shown.reason, pending]);
   useEffect(() => {
-    const fresh = draftFrom(card);
+    const fresh = draftFrom(shown);
     setDraft((current) => {
       const merged = { ...fresh } as Record<keyof Draft, string>;
       for (const key of typed.current) merged[key] = current[key];
@@ -114,6 +123,22 @@ export function ImproveCard({
     if (!pending) setTried(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [answerKey]);
+
+  // A try that read no number: the model is asked once more, with the lines the command printed. Once per output.
+  useEffect(() => {
+    if (!tried || tried.ok || trying || !tried.sample.trim() || !NO_NUMBER_READ.test(tried.error ?? '')) return;
+    if (asked.current === tried.sample) return;
+    asked.current = tried.sample;
+    setAsking(true);
+    setAskNote(null);
+    const printed = { command: draft.command.trim(), output: tried.sample };
+    void proposeImproveCard(shown.sentence, provider, projectRoot, printed).then(({ card: next, unreachable }) => {
+      setAsking(false);
+      if (next) { setAgain(next); setAskNote('The rule was filled in from the output. Try the measure to check it.'); }
+      else setAskNote(unreachable ? 'The model could not be asked again. Set the rule by pressing a number, or type it.' : 'The model named no number to read from this output.');
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tried]);
 
   /** One run of the measure with the rule as it stands. Returns the result, which the card keeps for its words and choices. */
   const tryMeasure = async (): Promise<TryResult> => {
@@ -224,6 +249,8 @@ export function ImproveCard({
           </div>
         ) : null}
         {tried && !tried.ok && !trying ? (tried.choices.length === 0 ? <p role="alert" className="mt-2 text-warn">{tried.error}</p> : <p className="mt-2 text-ink-300">{tried.error}</p>) : null}
+        {asking ? <p role="status" className="mt-2 text-ink-300">Asking again with the output the command printed.</p> : null}
+        {askNote && !asking ? <p role="status" className="mt-2 text-ink-300">{askNote}</p> : null}
         {tried && !trying && tried.choices.length > 0 ? (
           <div className="mt-3">
             <p className="text-ink-300">Press the number to measure. The card reads it the same way next time.</p>

@@ -15,6 +15,9 @@ const Body = z.object({
   apiKey: z.string().max(500).default(''),
   /** The project the card is for: its own commands and file names are given to the model (V2_J point 1a). */
   projectRoot: z.string().min(1).max(1_000).optional(),
+  /** Asked again after a try that read no number: the lines the command printed, and the command (V2 point 2). */
+  output: z.string().max(4_000).optional(),
+  command: z.string().max(500).optional(),
 });
 
 /**
@@ -27,7 +30,8 @@ export async function POST(req: Request) {
   if (!read.ok) return read.response;
   const parsed = Body.safeParse(read.value);
   if (!parsed.success) return Response.json({ card: null }, { status: 400 });
-  const { sentence, providerId, model, apiKey, projectRoot } = parsed.data;
+  const { sentence, providerId, model, apiKey, projectRoot, output, command } = parsed.data;
+  const printed = output ? `${command ? `$ ${command}\n` : ''}${output}` : '';
   // The folder is checked the way a measure's try checks it: a folder that cannot start a run gets no card.
   if (projectRoot) {
     try {
@@ -46,6 +50,6 @@ export async function POST(req: Request) {
       unreachable = true;
       throw error;
     }
-  }, projectRoot ? projectFacts(projectRoot) : '');
+  }, projectRoot ? projectFacts(projectRoot) : '', printed);
   return Response.json({ card, ...(unreachable ? { unreachable: true } : {}) });
 }
