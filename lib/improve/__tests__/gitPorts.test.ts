@@ -111,6 +111,7 @@ describe('the loop on a real git project', () => {
         await fs.writeFile(path.join(folder, 'src', 'speed.ts'), 'export const DELAY = 150;\n');
         return { idea: 'lower the delay' };
       },
+      runChecks: async () => ({ ok: true, detail: '' }),
       measure: (folder, opts) => runMeasure({ command: COMMAND, cwd: folder, rule: settings.rule, timeoutMs: 20_000, signal: opts.signal }),
     }, { signal: new AbortController().signal, persist: async () => undefined });
     const kept = result.rounds[0]!;
