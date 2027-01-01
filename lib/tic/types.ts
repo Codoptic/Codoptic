@@ -59,7 +59,8 @@ export interface AppViewRef {
   tool: string;
   uri: string;
   text?: string;
-  keep?: { key?: string; htmlHash?: string; resultId?: string };
+  /** The run that kept the page and answer (lib/mcpApps/owners.ts). They go when this chat's record goes. */
+  keep?: { key?: string; htmlHash?: string; resultId?: string; run?: string };
 }
 
 export interface Entry {

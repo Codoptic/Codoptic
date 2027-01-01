@@ -10,6 +10,7 @@ import path from 'node:path';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import type { Checkpoint, Choices, Entry, Feedback, TicProfile, TicState } from './types';
 import { changed } from './live';
+import { digestOf as runDigestOf, forgetKeptCards } from '@/lib/mcpApps/owners';
 import { dropEndedPrivate } from './conversations';
 import { shared } from './shared';
 
@@ -103,6 +104,8 @@ export function removeTic(id: string): Promise<void> {
     const tics = await listTics();
     if (tics.length <= 1) throw new Error('Keep at least one Tic.');
     await writeJson(profilesFile(), tics.filter((tic) => tic.id !== id));
+    // The app-card pages and answers kept for this Tic go with it (lib/mcpApps/owners.ts).
+    await forgetKeptCards(id).catch(() => undefined);
     await rm(ticFolder(id), { recursive: true, force: true });
     changed();
   });
@@ -298,6 +301,9 @@ export function purgeEndedPrivate(id: string): Promise<void> {
     const { kept, dropped } = dropEndedPrivate(await readThread(id));
     if (!dropped.length) return;
     await writeFileAtomic(file, kept.map((entry) => `${JSON.stringify(entry)}\n`).join(''), 0o600);
+    // The app-card pages and answers of the dropped chat go with it (lib/mcpApps/owners.ts).
+    const runs = dropped.flatMap((entry) => (entry.appView?.keep?.run ? [runDigestOf(entry.appView.keep.run)] : []));
+    if (runs.length) await forgetKeptCards(id, runs).catch(() => undefined);
     const notes = await readCheckpoint(id).catch(() => null);
     if (notes && dropped.some((entry) => entry.id === notes.from)) await rm(checkpointFile(id), { force: true });
     changed(id);
