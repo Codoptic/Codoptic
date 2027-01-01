@@ -85,3 +85,66 @@ describe('E3: the examples panel says what happened and can add an example', () 
     expect(container!.textContent).toContain('Saved as an example.');
   });
 });
+
+describe('V1-E5 point 2: an example with two or more checks keeps every check when it is edited', () => {
+  const twoChecks = { id: 'a409372324b7282f465e', input: 'Find every deprecated symbol', expected: 'Lists each hit', checks: [{ kind: 'contains', text: 'search_text' }, { kind: 'pattern', pattern: 'hit' }] };
+  const checkInputs = () => [...container!.querySelectorAll('input')].map((item) => item.value).filter((value) => value !== '');
+
+  it('the edit form shows every check, and saving sends every check back', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { do: string };
+      if (body.do === 'list') return json({ cases: [twoChecks] });
+      if (body.do === 'edit') return json({ ok: true });
+      if (body.do === 'unsaved') return json({ tracked: [], untracked: [] });
+      return json({ text: 'Be brief.' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await act(async () => root!.render(<CodeSpaceEvals projectRoot="/p" item="skill:search" copy="project" model={model} />));
+    await flush();
+    await act(async () => button('Edit')!.click());
+    expect(checkInputs()).toEqual(['search_text', 'hit']);
+    await act(async () => button('Save example')!.click());
+    await flush();
+    expect(bodiesOf(fetchMock).find((body) => body.do === 'edit')).toMatchObject({ id: 'a409372324b7282f465e', checks: [{ kind: 'contains', text: 'search_text' }, { kind: 'pattern', pattern: 'hit' }] });
+  });
+
+  it('a check can be removed and another added while editing, and the save keeps the rest', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { do: string };
+      if (body.do === 'list') return json({ cases: [twoChecks] });
+      if (body.do === 'edit') return json({ ok: true });
+      if (body.do === 'unsaved') return json({ tracked: [], untracked: [] });
+      return json({ text: 'Be brief.' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await act(async () => root!.render(<CodeSpaceEvals projectRoot="/p" item="skill:search" copy="project" model={model} />));
+    await flush();
+    await act(async () => button('Edit')!.click());
+    await act(async () => (container!.querySelector('[aria-label="Remove check 1"]') as HTMLButtonElement).click());
+    expect(checkInputs()).toEqual(['hit']);
+    await act(async () => button('Add a check')!.click());
+    const added = container!.querySelectorAll('select')[1] as HTMLSelectElement;
+    await act(async () => { added.value = 'toolUsed'; added.dispatchEvent(new Event('change', { bubbles: true })); });
+    const values = container!.querySelectorAll('input');
+    await act(async () => setValue(values[values.length - 1]!, 'search_text'));
+    await act(async () => button('Save example')!.click());
+    await flush();
+    expect(bodiesOf(fetchMock).find((body) => body.do === 'edit')).toMatchObject({ checks: [{ kind: 'pattern', pattern: 'hit' }, { kind: 'toolUsed', tool: 'search_text' }] });
+  });
+});
+
+describe('V1-E5 point 3: the panel says that both versions run on one model', () => {
+  it('names the model both versions run on, and says two models cannot be compared yet', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { do: string };
+      if (body.do === 'list') return json({ cases: [{ id: 'c1', input: 'Say hi', expected: 'Hi', checks: [] }] });
+      if (body.do === 'unsaved') return json({ tracked: [], untracked: [] });
+      return json({ text: 'Be brief.' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await act(async () => root!.render(<CodeSpaceEvals projectRoot="/p" item="skill:hello" copy="project" model={model} />));
+    await flush();
+    expect(container!.textContent).toContain('Both versions run on the model you chose here: free-model.');
+    expect(container!.textContent).toContain('Comparing two models is not available yet.');
+  });
+});

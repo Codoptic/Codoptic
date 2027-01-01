@@ -285,6 +285,8 @@ export interface CodeRunOptions {
   resumedFrom?: string;
   /** Called at the start of every turn. */
   onTurn?: () => void;
+  /** A comparison run: nobody answers, so nothing that needs an answer is parked (see CodeAgentContext.nobodyAnswers). */
+  nobodyAnswers?: boolean;
   /** A saved workflow to run instead of the model loop (set on the server by agentRuntime, from the person's message). */
   workflow?: WorkflowRunCall;
 }
@@ -441,6 +443,7 @@ async function runCode(
   const ctx: CodeAgentContext = {
     runStartedAt: Date.now(),
     goesOnByItself: Boolean(options.resumed || request.wakes),
+    ...(options.nobodyAnswers ? { nobodyAnswers: true } : {}),
     diskSkills,
     liveSkills: true,
     mcp: runMcp.manager,

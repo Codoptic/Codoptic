@@ -176,9 +176,13 @@ export function compareExamples(examples: ExampleRuns[], fingerprints?: { baseli
   const fewest = Math.min(...examples.flatMap((example) => [example.baseline.length, example.candidate.length]));
   if (fewest < PROVEN_MIN_RUNS) reasons.push(`fewer than ${PROVEN_MIN_RUNS} runs on one side`);
   if (examples.some((example) => example.judged)) reasons.push('a judge model scored some results');
-  const runsEach = Math.max(...examples.flatMap((example) => [example.baseline.length, example.candidate.length]));
+  // The counts are said as they are: "each" only when both sides ran the same most times.
+  const mostBefore = Math.max(...examples.map((example) => example.baseline.length));
+  const mostAfter = Math.max(...examples.map((example) => example.candidate.length));
+  const runWord = (count: number) => `${count} ${count === 1 ? 'run' : 'runs'}`;
+  const countWords = mostBefore === mostAfter ? `${runWord(mostAfter)} each at most` : `${runWord(mostBefore)} before and ${runWord(mostAfter)} after at most`;
   const notProven = overall === "can't tell" || reasons.length
-    ? `Not proven: ${runsEach} ${runsEach === 1 ? 'run' : 'runs'} each at most${reasons.length ? `; ${reasons.join('; ')}` : ''}. A gap this size can be chance.`
+    ? `Not proven: ${countWords}${reasons.length ? `; ${reasons.join('; ')}` : ''}. A gap this size can be chance.`
     : null;
   return { overall, headline, examples: rows, counts, p: whole.p, alpha, coverage: coverageWords(examples.length), notProven, canExtend: canExtend && overall === "can't tell" };
 }
