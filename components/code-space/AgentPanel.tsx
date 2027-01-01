@@ -679,7 +679,11 @@ export function AgentPanel({
   useEffect(() => {
     const root = panelRoot.current;
     if (!root) return;
-    const onDraft = chatDraftListener(() => promptNow.current, setPrompt);
+    // Kept at once, not at the next draw: two cards that answer together must not replace each other's text.
+    const onDraft = chatDraftListener(() => promptNow.current, (next) => {
+      promptNow.current = next;
+      setPrompt(next);
+    });
     root.addEventListener(DRAFT_EVENT, onDraft);
     return () => root.removeEventListener(DRAFT_EVENT, onDraft);
   }, []);

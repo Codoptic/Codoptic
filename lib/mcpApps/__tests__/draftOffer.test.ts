@@ -25,3 +25,12 @@ it('the undo leaves the box alone when the person has typed since', () => {
   expect(undo?.()).toBe(false);
   expect(chat.box()).toBe('Plan: 3 tasks and more');
 });
+
+it('never cuts what the person already wrote, and caps what one card adds', () => {
+  const long = 'x'.repeat(9_000);
+  const chat = chatWith(long);
+  const undo = offerDraft(chat.chat, 'y'.repeat(9_000));
+  expect(chat.box()).toBe(`${long}\n${'y'.repeat(4_000)}`);
+  expect(undo?.()).toBe(true);
+  expect(chat.box()).toBe(long);
+});

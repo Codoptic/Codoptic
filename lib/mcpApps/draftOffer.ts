@@ -6,10 +6,12 @@ export type DraftUndo = () => boolean;
 export type DraftOffer = { text: string; undo?: DraftUndo };
 
 export const DRAFT_EVENT = 'codoptic:draft';
+/** The most text one card may add. What the person already has in the box is never cut. */
 const LIMIT = 4000;
 
 export function addDraftLine(box: string, text: string): string {
-  return (box.trim() ? `${box}\n${text}` : text).slice(0, LIMIT);
+  const added = text.slice(0, LIMIT);
+  return box.trim() ? `${box}\n${added}` : added;
 }
 
 /** Sent by a card from its own element, so the event reaches the chat that holds the card and no other. */
