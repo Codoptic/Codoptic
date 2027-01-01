@@ -10,6 +10,7 @@ import { groupForAdd, linkedApp, needsFirst, searchApps } from '@/lib/plugins/vi
 import { AddByAddress } from './AddByAddress';
 import { ConnectSheet } from './ConnectSheet';
 import { GoogleCard } from './GoogleCard';
+import { MicrosoftCard } from './MicrosoftCard';
 import { PluginCard } from './PluginCard';
 import { PluginDetail } from './PluginDetail';
 import { trapTab } from './focusTrap';
@@ -19,6 +20,8 @@ type Sheet = { kind: 'connect'; app: CatalogueApp } | { kind: 'detail'; id: stri
 
 const SKELETON = [0, 1, 2, 3, 4, 5];
 const GOOGLE_WORDS = /google|gmail|mail|calendar|drive|docs?|sheets?|slides?|files?/i;
+/** The search words that bring up the Microsoft 365 card. */
+const MICROSOFT_WORDS = /microsoft|outlook|teams|onedrive|sharepoint|office/i;
 const GRID = 'grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3';
 
 /** Up and down move one card at a time through a grid of cards, and Tab still moves to the next control. */
@@ -51,6 +54,7 @@ export function PluginsScreen() {
   const [sheet, setSheet] = useState<Sheet>(null);
   const [news, setNews] = useState('');
   const [googleOpen, setGoogleOpen] = useState(false);
+  const [microsoftOpen, setMicrosoftOpen] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   // The control that opened the sheet, so closing it puts the person back where they were.
   const opener = useRef<HTMLElement | null>(null);
@@ -100,6 +104,8 @@ export function PluginsScreen() {
   const grouped = useMemo(() => groupForAdd(found), [found]);
   // The one Google card is listed when nothing is filtered, or when the search is about Google's apps.
   const showGoogle = category === null && (query.trim() === '' || GOOGLE_WORDS.test(query));
+  // The one Microsoft 365 card sits beside Google's, and is listed the same way.
+  const showMicrosoft = category === null && (query.trim() === '' || MICROSOFT_WORDS.test(query));
   const categories = useMemo(() => Array.from(new Set(catalogue.map((app) => app.category))), [catalogue]);
   const detailApp = sheet?.kind === 'detail' ? connected.find((app) => app.id === sheet.id) : undefined;
 
@@ -195,6 +201,16 @@ export function PluginsScreen() {
               </h2>
               <div className={GRID}>
                 <GoogleCard open={googleOpen} onOpen={() => setGoogleOpen(true)} onClose={() => setGoogleOpen(false)} />
+              </div>
+            </section>
+          )}
+          {showMicrosoft && (
+            <section aria-labelledby="plugins-microsoft" className="flex flex-col gap-2">
+              <h2 id="plugins-microsoft" className="text-[13px] font-semibold uppercase tracking-wide text-ink-300">
+                Microsoft 365
+              </h2>
+              <div className={GRID}>
+                <MicrosoftCard open={microsoftOpen} onOpen={() => setMicrosoftOpen(true)} onClose={() => setMicrosoftOpen(false)} />
               </div>
             </section>
           )}

@@ -1,0 +1,14 @@
+stop in flight run 1: stopped after 1048938 bytes; bytes received after Stop 0; total 1048938 of about 20971520; socket closed 1 ms after Stop
+stop in flight run 2: stopped after 1048938 bytes; bytes received after Stop 0; total 1048938 of about 20971520; socket closed 1 ms after Stop
+stop in flight run 3: stopped after 1048938 bytes; bytes received after Stop 0; total 1048938 of about 20971520; socket closed 0 ms after Stop
+comment after Stop run 1: reply HTTP/1.1 404 Not Found; folder back false; comment kept on disk false
+comment after Stop run 2: reply HTTP/1.1 404 Not Found; folder back false; comment kept on disk false
+comment after Stop run 3: reply HTTP/1.1 404 Not Found; folder back false; comment kept on disk false
+trash during create run 1: link open in the list after trash hook true; served while trashed false; served after restore true
+trash during create run 2: link open in the list after trash hook true; served while trashed false; served after restore true
+trash during create run 3: link open in the list after trash hook true; served while trashed false; served after restore true
+answers: 404, 404, 404, 404; identical for wrong id, wrong key, short key: true; key in any body or page false; key in any logged error false
+clock: 7-day link at day 8 served false; with the clock set back to day 1 served false
+restart: stopped link served after a re-read: false
+torn line: comments read back ["good one"]
+timing (microseconds, median of 300): missing id 33; wrong key 33
