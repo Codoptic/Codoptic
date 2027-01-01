@@ -268,6 +268,14 @@ const PRE_DISPATCH_GATED = new Set(['git_commit', 'exit_plan_mode', 'reverse_ope
 const declinedActs = new WeakMap<CodeAgentContext, Set<string>>();
 
 /**
+ * How often each question lapsed in a run that waits only so long (a goal with nobody there). Nobody answered is not a refusal, so the same
+ * question may come once more, but briefly; after that it is declined at once. It is known by its tool and reason, because a model asks again
+ * with other words around the same act (`npm install | tail -20`, then `npm install`), and each cost 10 minutes (2 January 2027).
+ */
+const lapsedAsks = new WeakMap<CodeAgentContext, Map<string, number>>();
+const REPEATED_ASK_MS = 60_000;
+
+/**
  * The person wrote while the run works. Their words count like the ones that began it ("don't run anything" holds from here on), and they
  * may have changed their mind, so what they refused before may be put to them once more.
  */
@@ -275,6 +283,7 @@ export function personWrote(ctx: CodeAgentContext, texts: readonly string[]): vo
   if (!texts.length) return;
   ctx.personSaid = [...(ctx.personSaid ?? []), ...texts];
   declinedActs.delete(ctx);
+  lapsedAsks.delete(ctx);
 }
 
 /**
@@ -819,6 +828,9 @@ export class ToolExecutor implements ToolHost {
       return { refused: 'rejected', content: 'The person already said no to exactly this in this run, so they were not asked again and nothing was done. Go on without it, or finish and say what is left for them to decide.', isError: true, recoverable: true };
     }
     if (!options.everyTime && !options.yours && isApprovedForSession(asked)) return null;
+    const question = `${name}\n${reason}`;
+    const lapsed = ctx.approvalTimeoutMs ? lapsedAsks.get(ctx)?.get(question) ?? 0 : 0;
+    if (lapsed > 1) return { refused: 'unanswered', content: `${name} did not run, and was not asked about again: nobody answered the same question twice in this run (${reason}). Reach the result another way, or go on with work that does not need it; the user is shown a list of what was declined.`, isError: true, recoverable: true };
     // PermissionRequest can deny. An allow from a hook does not skip the person's own answer.
     if (ctx.userHooks?.hooks?.PermissionRequest?.length) {
       const hooked = await runPermissionRequestHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: name, toolInput: input });
@@ -834,7 +846,8 @@ export class ToolExecutor implements ToolHost {
     // "Always allow" is offered only where an allow rule would lift this very approval: a shell policy question,
     // a protected file or a sandbox escalation is not something a saved rule answers.
     const suggestedRule = !options.everyTime && !options.yours && isRuleOfferable(name) && this.decide(name, ctx.autonomy).permission === 'approval_required' ? suggestRuleFor(name, input, ctx.root) : undefined;
-    const timeoutMs = ctx.approvalTimeoutMs ?? approvalTimeoutMs();
+    const allowed = ctx.approvalTimeoutMs ?? approvalTimeoutMs();
+    const timeoutMs = lapsed ? Math.min(allowed, REPEATED_ASK_MS) : allowed;
     const expiresAt = timeoutMs > 0 ? Date.now() + timeoutMs : undefined;
     // Park first so a decision arriving during the emits below is buffered, not lost.
     if (!parkToolCall({ toolCallId: call.id, runId: ctx.runId, name, input, createdAt: Date.now(), expiresAt, suggestedRule, grant: options.grant, everyTime: options.everyTime, setup: options.setup, yours: options.yours })) {
@@ -879,6 +892,7 @@ export class ToolExecutor implements ToolHost {
       }
     }
     if (verdict === 'timeout') {
+      lapsedAsks.set(ctx, (lapsedAsks.get(ctx) ?? new Map<string, number>()).set(question, lapsed + 1));
       await ctx.emitRuntime('tool.approval.timeout', { toolCallId: call.id, tool: name });
       await runPermissionDeniedHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: name, reason: 'nobody answered' }).catch(() => undefined);
       return {

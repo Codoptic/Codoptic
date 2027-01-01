@@ -108,4 +108,23 @@ describe('a refused request is not put to the person again in the same run', () 
     expect((await second).refused).toBe('rejected');
     expect(existsSync(outside)).toBe(false);
   }, 20_000);
+
+  it('declines a question at once when nobody answered it twice, also in other words, and asks it again once the person has written', async () => {
+    const ctx = context(`q8-lapse-${tag}`, 200);
+    const executor = new ToolExecutor();
+    const ask = (id: string, command: string) => executor.execute({ id, name: 'run_command', input: { command } }, ctx);
+    expect((await ask('tw-1', 'npm install 2>&1 | tail -20')).content).toContain('nobody answered within');
+    expect((await ask('tw-2', 'npm install 2>&1')).content).toContain('nobody answered within');
+    const third = await ask('tw-3', 'npm install');
+    expect(third).toMatchObject({ refused: 'unanswered', isError: true });
+    expect(third.content).toContain('not asked about again');
+    expect(takeParkedToolCall('tw-3')).toBeUndefined();
+    // Another question is still asked.
+    expect((await ask('tw-4', line)).content).toContain('nobody answered within');
+    personWrote(ctx, ['I am back.']);
+    const back = ask('tw-5', 'npm install');
+    expect(await parkedCall('tw-5')).toBe(true);
+    resolveApproval('tw-5', 'rejected');
+    expect((await back).refused).toBe('rejected');
+  }, 20_000);
 });
