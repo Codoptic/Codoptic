@@ -49,7 +49,7 @@ import { MODEL_CALL_REQUESTS, RetryBudget } from '@/lib/agent/providers/requestB
 import { contextWindowForModel } from './contextWindowManager';
 import { readOutputCap, rankedRepositoryMap } from './tools/readTools';
 import { allocateContextBudget, ContextOverflowError, isContextLimitError, learnContextWindow, formatEvidenceBody, hasLearnedContextWindow, isReduciblePromptError, noteContextFit, skeletonizeFileContent, estimateTokens } from './contextWindowManager';
-import { formatMemoryContext, isMemoryBlock, recallNote, type MemoryContext } from './memoryManager';
+import { formatMemoryContext, formatRecalledMemories, isMemoryBlock, MemoryManager, memoryPathsInThread, recallNote, type MemoryContext } from './memoryManager';
 import { RecallTriggers } from './memoryTriggers';
 import { EVIDENCE_END } from './contextAssembler';
 import { formatDelegationReport, type DelegationReport } from './delegationPlanner';
@@ -297,9 +297,20 @@ export class CodeAgentLoop {
   readonly messages: ChatMessage[] = [];
   /** The project memory text this run works from; re-placed after every compaction. */
   private memoryBlock?: string;
+  /** Adds memory found in the background to the note for the next turn. A memory already queued or in the thread is left out. */
+  private queueMemory(entries: Awaited<ReturnType<MemoryManager['recallNew']>>): void {
+    const fresh = entries.filter((entry) => !this.memoryQueued.has(entry.path));
+    if (!fresh.length) return;
+    for (const entry of fresh) this.memoryQueued.add(entry.path);
+    const note = formatRecalledMemories(fresh);
+    if (note) this.pendingMemoryNote = [this.pendingMemoryNote, note].filter(Boolean).join('\n\n');
+  }
+
   /** Memory found in the background for a repeated error or a new folder, added at the start of the next turn. Never blocks a step. */
   private readonly recallTriggers = new RecallTriggers();
   private pendingMemoryNote?: string;
+  /** Memory paths already queued or sent by a recall, so one memory is never added twice. */
+  private readonly memoryQueued = new Set<string>();
   /** Prompt size the provider reported for the last request; a floor for the thread's measured size (audit H4). */
   private reportedPromptTokens?: number;
   /** A PreCompact hook has held one automatic compaction; the next one goes ahead whatever the hook says. */
@@ -2322,7 +2333,10 @@ export class CodeAgentLoop {
     for (const call of turn.toolCalls) {
       const result = toolResults.find((item) => item.toolCallId === call.id);
       const asking = result ? this.recallTriggers.observe(call, result.content, Boolean(result.isError)) : null;
-      if (asking !== null) void recallNote(ctx.root, asking, this.messages).then((note) => (this.pendingMemoryNote = note ?? this.pendingMemoryNote)).catch(() => undefined);
+      if (asking !== null) {
+        const known = new Set([...memoryPathsInThread(this.messages), ...this.memoryQueued]);
+        void new MemoryManager().recallNew(ctx.root, asking, known).then((entries) => this.queueMemory(entries)).catch(() => undefined);
+      }
     }
     for (const call of turn.toolCalls) {
       const back = call.name === 'attempt_completion' ? toolResults.find((item) => item.toolCallId === call.id && item.isError) : undefined;
