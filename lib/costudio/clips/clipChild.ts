@@ -94,20 +94,30 @@ export async function runClipChild(run: ClipRun, deps: ClipChildDeps, ctx: ClipR
     else failed = parsed.words;
   };
   const child = deps.spawn(deps.python, [deps.script, ...clipArgs(run)], onLine);
+  const waitMs = deps.stopWaitMs ?? STOP_WAIT_MS;
   let forced: ReturnType<typeof setTimeout> | null = null;
+  let giveUp: ReturnType<typeof setTimeout> | null = null;
+  // After a Stop the child gets the polite signal, then the forced one. If it still has not ended (for example it is stuck in
+  // disk wait), the run stops waiting for it too, so the heavy lock is freed and the next job is not held up for good.
+  let resolveGaveUp!: (value: null) => void;
+  const gaveUp = new Promise<null>((resolve) => (resolveGaveUp = resolve));
   const onAbort = () => {
     child.kill('SIGTERM');
-    forced = setTimeout(() => child.kill('SIGKILL'), deps.stopWaitMs ?? STOP_WAIT_MS);
+    forced = setTimeout(() => child.kill('SIGKILL'), waitMs);
     forced.unref();
+    giveUp = setTimeout(() => resolveGaveUp(null), waitMs * 2);
+    giveUp.unref();
   };
   ctx.signal.addEventListener('abort', onAbort, { once: true });
-  const end = await child.exited;
+  const end = await Promise.race<{ code: number | null; couldNotStart: boolean } | null>([child.exited, gaveUp]);
   ctx.signal.removeEventListener('abort', onAbort);
   if (forced) clearTimeout(forced);
+  if (giveUp) clearTimeout(giveUp);
   const finished = done as { file: string; framesKept: number } | null;
   // The file is the one this run asked for, never a path the program printed.
   if (finished) return { ok: true, out: run.out, framesKept: finished.framesKept };
-  if (ctx.signal.aborted) return { ok: false, says: 'Stopped.', stopped: true };
+  if (ctx.signal.aborted) return { ok: false, says: end === null ? 'Stopped. The clip program did not end, so it was left behind.' : 'Stopped.', stopped: true };
+  if (end === null) return { ok: false, says: GENERIC };
   if (end.couldNotStart) return { ok: false, says: MISSING };
   return { ok: false, says: (failed as string | null) ?? GENERIC };
 }
