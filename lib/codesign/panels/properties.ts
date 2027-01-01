@@ -20,7 +20,7 @@ export function fieldValue(elements: DesignElement[], prop: string): FieldValue 
   return { state: 'mixed' };
 }
 
-const NUMBER = /^(-?\d*\.?\d+)\s*(px|%|em|rem|vw|vh)?$/i;
+const NUMBER = /^(-?\d*\.?\d+)\s*(px|%|em|rem|vw|vh|deg)?$/i;
 
 /** A plain length or number, such as 12px, 1.5 or 50%. Words and token references give nothing. */
 export function parseNumber(value: string): { n: number; unit: string } | null {

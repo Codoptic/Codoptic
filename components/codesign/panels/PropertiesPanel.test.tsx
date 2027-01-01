@@ -200,6 +200,37 @@ describe('PropertiesPanel', () => {
     expect(apply).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('Choose the screen to go to.');
   });
+
+  it('turns an element by a rotation field, as one style change', () => {
+    const { design, board, children } = landing();
+    const target = children[0]!;
+    const apply = renderPanel(design, { board, ids: [target.id] });
+    typeInto(host.querySelector('#prop-rotate') as HTMLInputElement, '45deg');
+    key(host.querySelector('#prop-rotate')!, 'Enter');
+    const [ops] = apply.mock.calls[0] as unknown as [DesignOp[]];
+    expect(ops).toEqual([{ op: 'style', board, id: target.id, set: { rotate: '45deg' } }]);
+  });
+
+  it('puts a selected screen at a preset size, the screen and its paper together', () => {
+    const { design, board } = landing();
+    const root = design.boards[0]!.root;
+    const apply = renderPanel(design, { board, ids: [root.id] });
+    choose(host.querySelector('#prop-board-size') as HTMLSelectElement, 'phone');
+    const [ops] = apply.mock.calls[0] as unknown as [DesignOp[]];
+    expect(ops[0]).toEqual({ op: 'board.set', board, set: { w: 390, h: 844, kind: 'screen' } });
+    expect(ops[1]).toEqual({ op: 'style', board, id: root.id, set: { width: '390px', height: '844px' } });
+  });
+
+  it('shows the contrast of a text colour beside its field, and says nothing when the background is unknown', () => {
+    const { design, board, children } = landing();
+    const words = children.find((c) => c.children.some((x) => 'text' in x)) ?? children.flatMap((c) => c.children).find((c): c is DesignElement => 'tag' in c && c.children.some((x) => 'text' in x))!;
+    words.style.color = '#999999';
+    const measured = { [board]: { [words.id]: { x: 0, y: 0, w: 100, h: 20, scrollW: 0, scrollH: 0, behind: '#ffffff' } } };
+    act(() => root.render(<PropertiesPanel design={design} designId="abcdef0123456789" selection={{ board, ids: [words.id] }} measured={measured} apply={vi.fn()} />));
+    expect(host.querySelector('[data-contrast]')?.textContent).toBe('Contrast 2.8:1 on its background. Too low to read; small text needs 4.5:1.');
+    act(() => root.render(<PropertiesPanel design={design} designId="abcdef0123456789" selection={{ board, ids: [words.id] }} apply={vi.fn()} />));
+    expect(host.querySelector('[data-contrast]')).toBeNull();
+  });
 });
 
 function choose(select: HTMLSelectElement, value: string) {

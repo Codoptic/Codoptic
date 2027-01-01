@@ -10,7 +10,10 @@ import type { BoxReport } from '@/lib/codesign/preview';
 import type { Board, Design, DesignElement, DesignOp, Token } from '@/lib/codesign/types';
 import { findElement } from '@/components/codesign/editor/elements';
 import { layerName } from '@/lib/codesign/panels/layers';
+import { contrastNote } from '@/lib/codesign/panels/contrastNote';
+import { presetOf, sizeOps } from '@/lib/codesign/panels/boardSize';
 import { drawnValue, fieldValue, kindOf, offsetForDrawn, parseNumber, positionOf, positionOps, styleOps, tokensFor, type FieldValue } from '@/lib/codesign/panels/properties';
+import { BLANK_SIZES } from '@/components/codesign/home/homeModel';
 import { ChoiceField, ColourField, NumberField, TextField, CONTROL } from './fields';
 import { LinksGroup } from './LinksGroup';
 
@@ -103,6 +106,9 @@ export function PropertiesPanel({ design, designId, selection, measured, apply }
   const title = elements.length === 1 ? titleOf(first) : `${elements.length} elements`;
   const colourTokens = tokens.filter((t) => t.kind === 'colour');
   const drawn = (prop: string) => (elements.length === 1 ? drawnValue(box, prop) : undefined);
+  // The text colour's contrast against the colour behind the words, shown beside the field. Nothing is shown when either is unknown.
+  const colourNow = elements.length === 1 ? readField(elements, 'color') : undefined;
+  const textContrast = colourNow?.state === 'same' ? contrastNote(colourNow.value, box?.behind, colourTokens) : null;
 
   /** Writes one property to every selected element. */
   const write = (prop: string, css: string, merge?: string) => {
@@ -154,13 +160,32 @@ export function PropertiesPanel({ design, designId, selection, measured, apply }
           <NumberField id="prop-w" label="Width" {...numberOf('width', { min: 0 })} />
           <NumberField id="prop-h" label="Height" {...numberOf('height', { min: 0 })} />
         </div>
+        <NumberField id="prop-rotate" label="Rotation" {...numberOf('rotate', { min: -360, max: 360, unit: 'deg' })} />
       </Group>
+
+      {elements.length === 1 && first.id === board.root.id ? (
+        <Group title="Screen size">
+          <ChoiceField
+            id="prop-board-size"
+            label="Size"
+            value={presetOf(board, BLANK_SIZES) ? { state: 'same', value: presetOf(board, BLANK_SIZES)!.id } : { state: 'unset' }}
+            disabled={locked || board.locked === true}
+            onChange={(v) => {
+              const preset = BLANK_SIZES.find((p) => p.id === v);
+              if (preset) apply(sizeOps(board, preset), 'Changed the screen size');
+            }}
+            options={BLANK_SIZES.map((p) => ({ value: p.id, label: `${p.label}, ${p.w} × ${p.h}` }))}
+          />
+          <p className="text-xs text-ink-400">Content is not moved to fit. Check the board after a change.</p>
+        </Group>
+      ) : null}
 
       {kind.words ? (
         <Group title="Text">
           <TextField id="prop-font" label="Font" {...field('font-family')} onChange={(v) => write('font-family', v)} placeholder="Font name" tokens={tokensFor(tokens, 'font')} />
           <NumberField id="prop-size" label="Size" {...numberOf('font-size', { min: 1, tokens: tokensFor(tokens, 'size') })} />
           <ColourField id="prop-text-colour" label="Text colour" {...field('color')} tokens={colourTokens} onChange={(v) => write('color', v)} />
+          {textContrast ? <p className="text-xs text-ink-300" data-contrast>{textContrast}</p> : null}
         </Group>
       ) : (
         <Group title="Fill">
