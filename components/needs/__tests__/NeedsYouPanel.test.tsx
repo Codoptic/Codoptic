@@ -33,6 +33,28 @@ describe('Needs you on the Mac', () => {
     vi.unstubAllGlobals();
   });
 
+  it('shows a question about a folder in full and takes the answer there, with no link to a page that cannot', async () => {
+    const calls: string[] = [];
+    const card = { toolCallId: 'trust:abc', tool: 'trust_workspace', reason: 'This folder has instruction files.', target: 'Trust the instruction files in /p', details: [{ label: 'new: AGENTS.md', text: 'Use tabs.' }], hiddenCharacters: 0, requestedAt: 1 };
+    const row = { id: 'approval:trust:abc', group: 'waiting', kind: 'approval', who: 'Code agent in p', what: 'Trust these instruction files?', since: Date.now(), at: 1, href: '/runs', risky: true, decide: { toolCallId: 'trust:abc' }, card, dismissable: false };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      calls.push(url);
+      return new Response(JSON.stringify(url.endsWith('/approve') ? { trusted: true } : { groups: { waiting: [row], ready: [], wrong: [] }, count: 1, unreadable: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }));
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => root!.render(<NeedsYouPanel onClose={() => undefined} />));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(host.textContent).toContain('Use tabs.');
+    expect(host.querySelector('a[href="/runs"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="Allow for longer"]')).toBeNull();
+    const trust = [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Trust');
+    await act(async () => trust!.click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(calls).toContain('/api/code-space/tool-calls/trust%3Aabc/approve');
+  });
+
   it('approves in place, then the row leaves with a short confirmation', async () => {
     const calls: string[] = [];
     let answered = false;

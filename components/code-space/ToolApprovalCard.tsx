@@ -5,6 +5,7 @@ import { Check, CheckCheck, ChevronDown, Hand, MonitorPlay, Settings2, ShieldAle
 import { Button, IconButton, Menu } from '@/components/ui';
 import { ServerQuestionForm } from './ServerQuestionForm';
 import { MacSetupDialog } from '@/components/settings/MacSetupDialog';
+import { folderQuestion } from '@/lib/code-space/approvalKinds';
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import { fetchWithTimeout, isAbortError } from '@/lib/code-space/client/fetchWithTimeout';
 
@@ -158,7 +159,7 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
               <p className="flex items-start gap-2">
                 {item.yours ? <Hand size={16} aria-hidden className="mt-0.5 shrink-0 text-accent-warm" /> : <ShieldAlert size={16} aria-hidden className="mt-0.5 shrink-0 text-warn" />}
                 <span className="min-w-0">
-                  <span id={titleId} className="block font-semibold text-ink-100">{item.question ? `“${item.question.server}” asks you something` : item.yours ? 'Your turn on the live screen' : item.setup ? (item.setup === 'screen' ? 'Let the agent see app windows?' : 'Let the agent use apps on this Mac?') : QUESTION[item.tool] ?? `Let the agent use ${item.tool.replace(/_/g, ' ')}?`}</span>
+                  <span id={titleId} className="block font-semibold text-ink-100">{item.question ? `“${item.question.server}” asks you something` : item.yours ? 'Your turn on the live screen' : item.setup ? (item.setup === 'screen' ? 'Let the agent see app windows?' : 'Let the agent use apps on this Mac?') : folderQuestion(item.tool)?.title ?? QUESTION[item.tool] ?? `Let the agent use ${item.tool.replace(/_/g, ' ')}?`}</span>
                   <span className="block text-ink-400">{item.reason}</span>
                 </span>
               </p>
@@ -216,8 +217,8 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                   {item.yours && <IconButton icon={MonitorPlay} label="Open the screen" tip="Open the screen" tone="go" onClick={showScreen} />}
                   {item.setup
                     ? <Button icon={Settings2} tone="go" filled busy={busy === item.toolCallId} disabled={disabled} onClick={() => setSettingUp(item.toolCallId)}>Set up</Button>
-                    : <Button icon={Check} tone="good" filled={!item.yours} busy={busy === item.toolCallId} disabled={disabled} onClick={() => void decide(item.toolCallId, 'once')}>{item.yours ? 'Mark done' : 'Allow once'}</Button>}
-                  {!item.yours && (!item.everyTime || item.site) && <Menu
+                    : <Button icon={Check} tone="good" filled={!item.yours} busy={busy === item.toolCallId} disabled={disabled} onClick={() => void decide(item.toolCallId, 'once')}>{item.yours ? 'Mark done' : folderQuestion(item.tool)?.go ?? 'Allow once'}</Button>}
+                  {!item.yours && !folderQuestion(item.tool) && (!item.everyTime || item.site) && <Menu
                     label="Allow for longer"
                     side="top"
                     align="start"

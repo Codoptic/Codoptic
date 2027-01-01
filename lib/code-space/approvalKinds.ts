@@ -23,6 +23,14 @@ export const MCP_APPROVAL_TOOL = 'approve_mcp_server';
  */
 export const DECLINED_REASON = 'This is a headless run (codoptic exec), and nobody is here to approve it. Do not retry this step. Find another way to do the job, or say in your final reply what was not done.';
 
+/** The questions about a folder, in words: what the card asks, and what its button says. Null for a step of a run. */
+export function folderQuestion(name: string): { title: string; go: string } | null {
+  if (name === TRUST_TOOL) return { title: 'Trust these instruction files?', go: 'Trust' };
+  if (name === HOOK_TRUST_TOOL) return { title: 'Trust these command hooks?', go: 'Trust' };
+  if (name === MCP_APPROVAL_TOOL) return { title: 'Use this tool server?', go: 'Allow' };
+  return null;
+}
+
 /** What a skipped, untrusted repository item is called in a headless run's output. */
 export function untrustedKind(tool: string): 'instructions' | 'hooks' | 'mcp_server' | null {
   if (tool === TRUST_TOOL) return 'instructions';

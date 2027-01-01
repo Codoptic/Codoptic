@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { ToolApprovalCard } from '@/components/code-space/ToolApprovalCard';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Check, X } from 'lucide-react';
 import { Button, Dialog, IconButton } from '@/components/ui';
@@ -154,6 +155,7 @@ export function NeedsYouBody({ onOpen }: { onOpen?: () => void }) {
                   <p className="text-[13px] leading-5 text-ink-400">{item.who}</p>
                   <p className="break-words text-[15px] leading-6 text-ink-100">{item.what}</p>
                   <p className="text-[13px] leading-5 text-ink-400">{sinceLine(group, item.since, now)}</p>
+                  {item.card && <div className="mt-2"><ToolApprovalCard approvals={[item.card]} onResolved={() => leave(item, 'Answered.')} /></div>}
                   <div className="mt-2 flex items-center gap-1">
                     {item.answers?.choices.map((choice) => (
                       <Button key={choice} tone="go" filled={choice !== 'draft'} onClick={() => void chooseDelivery(item, choice)}>
@@ -165,13 +167,13 @@ export function NeedsYouBody({ onOpen }: { onOpen?: () => void }) {
                         {item.resume.approve ? 'Approve and run' : 'Resume'}
                       </Button>
                     )}
-                    {item.decide && !item.risky && <>
+                    {item.decide && !item.risky && !item.card && <>
                       <IconButton icon={Check} label="Approve once" tip="Approve once" tone="go" filled onClick={() => void answer(item, 'approve')} />
                       <IconButton icon={X} label="Decline" tip="Decline" onClick={() => void answer(item, 'decline')} />
                     </>}
-                    <Link href={item.href} onClick={onOpen} className="inline-flex h-11 items-center gap-1 rounded-lg px-3 text-[15px] font-medium text-accent hover:bg-ink-800">
+                    {!item.card && <Link href={item.href} onClick={onOpen} className="inline-flex h-11 items-center gap-1 rounded-lg px-3 text-[15px] font-medium text-accent hover:bg-ink-800">
                       Open<ArrowUpRight size={18} aria-hidden />
-                    </Link>
+                    </Link>}
                     {item.dismissable && <IconButton icon={X} label={`Dismiss: ${item.what}`} tip="Dismiss" className="ml-auto" onClick={() => void dismissItem(item)} />}
                   </div>
                 </li>

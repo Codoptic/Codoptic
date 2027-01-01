@@ -102,6 +102,8 @@ export function describeTarget(tool: string, input: Record<string, unknown> | un
       details: [{ label: 'commands run before each tool call', text: commands.join('\n') || '(none)' }],
     };
   }
+  // The fingerprint says nothing to a person: what the server would run is in the card that comes with the question.
+  if (tool === 'approve_mcp_server') return { target: `Use the tool server “${stringField(input.server)}” in ${stringField(input.root) || 'this folder'}`, details: [] };
   const command = stringField(input.command);
   const args = Array.isArray(input.args) ? input.args.filter((arg): arg is string => typeof arg === 'string') : [];
   if (command) {
@@ -145,7 +147,8 @@ export function reduceToolApprovals(state: PendingToolApproval[], event: Approva
       if (state.some((item) => item.toolCallId === payload.toolCallId)) return state;
       const described = describeTarget(payload.tool ?? 'tool', payload.input);
       const target = visible(described.target);
-      const details = described.details.map((detail) => {
+      const card = stringField((payload as { card?: unknown }).card);
+      const details = [...described.details, ...(card ? [{ label: 'what you would allow', text: card }] : [])].map((detail) => {
         const label = visible(detail.label);
         const text = visible(detail.text);
         return { label: label.text, text: text.text, hidden: label.count + text.count };
