@@ -16,6 +16,7 @@ import {
   ExternalHyperlink,
   LevelFormat,
   ImageRun,
+  PageOrientation,
   PageNumber,
   Packer,
   Paragraph,
@@ -27,7 +28,7 @@ import {
   TextRun,
   WidthType,
 } from 'docx';
-import type { Align, Block, DocumentModel, Run } from './model';
+import type { Align, Block, DocumentModel, Page, Run } from './model';
 import { themeFor, type Theme } from './themes';
 import { fitInside, type PictureInfo } from './image';
 import { wordTable, isFigure, shareTwips } from './wordTable';
@@ -39,7 +40,10 @@ export const hex = (c: string): string => c.replace('#', '');
 const TWIPS_PER_INCH = 1440;
 /** A4 width in inches, and the text width between the theme's margins. Nothing is drawn wider than this. */
 const PAGE_WIDTH_IN = 11906 / TWIPS_PER_INCH;
-export const textWidthIn = (theme: Theme): number => PAGE_WIDTH_IN - 2 * theme.margin;
+export const textWidthIn = (theme: Theme): number => (theme.paper ? theme.paper.width / TWIPS_PER_INCH : PAGE_WIDTH_IN) - 2 * theme.margin;
+
+/** The same theme on a landscape page: A4 turned on its side. Its text width is the page's, so pictures and tables are scaled to it. */
+export const landscapeOf = (theme: Theme): Theme => ({ ...theme, paper: { width: 16838, height: 11906 } });
 
 export function para(text: string, theme: Theme, opts: { size?: number; bold?: boolean; italic?: boolean; color?: string; keepNext?: boolean; before?: number; after?: number; align?: Align; fill?: string } = {}): Paragraph {
   return new Paragraph({
@@ -90,7 +94,8 @@ export function blockParagraphs(block: Block, theme: Theme, pictures: Map<string
   switch (block.type) {
     case 'heading': {
       const level = block.level ?? 2;
-      return [new Paragraph({ heading: level === 1 ? HeadingLevel.HEADING_1 : level === 3 ? HeadingLevel.HEADING_3 : HeadingLevel.HEADING_2, ...(block.align ? { alignment: alignmentOf(block.align) } : {}), children: [new TextRun({ text: block.text, ...(block.size ? { size: Math.round(block.size * 2) } : {}), ...(block.color ? { color: hex(block.color) } : {}) })] })];
+      // A heading inside a cell of a row starts at the top of the cell, with no space above it.
+      return [new Paragraph({ heading: level === 1 ? HeadingLevel.HEADING_1 : level === 3 ? HeadingLevel.HEADING_3 : HeadingLevel.HEADING_2, ...(width !== undefined ? { spacing: { before: 0, after: 60 } } : {}), ...(block.align ? { alignment: alignmentOf(block.align) } : {}), children: [new TextRun({ text: block.text, ...(block.size ? { size: Math.round(block.size * 2) } : {}), ...(block.color ? { color: hex(block.color) } : {}) })] })];
     }
     case 'text':
       // Links, bold, slant and code stay as Word text, in the order they were written.
@@ -175,12 +180,17 @@ export function runParts(runs: Run[], theme: Theme, size: number, color: string,
     // A shaded word (a button) has a space each side inside its shading, as the drawn button does.
     const pad = run.fill !== undefined;
     const words = pad ? `${i === 0 ? '\u00a0' : ''}${run.text}${i === runs.length - 1 ? '\u00a0' : ''}` : run.text;
-    const look = { text: words, font: run.code ? theme.fonts.mono : theme.fonts.body, size, bold: run.bold || bold, italics: run.italic, color: hex(run.href && !onFill ? theme.colors.accent : color), ...(run.fill ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill: run.fill.replace('#', '') } } : {}) };
+    const look = { text: words, font: run.code ? theme.fonts.mono : theme.fonts.body, size, bold: run.bold || bold, italics: run.italic, color: hex(run.href && !onFill ? theme.colors.accent : color), ...(run.fill ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill: run.fill.replace('#', '') } } : {}), ...(run.outline ? { border: { style: BorderStyle.SINGLE, size: 6, color: hex(run.outline), space: 1 } } : {}) };
     if (run.href && /^(https?:\/\/|mailto:|tel:)/i.test(run.href)) {
       return new ExternalHyperlink({ link: run.href, children: [new TextRun({ ...look, underline: {} })] });
     }
     return new TextRun(look);
   });
+}
+
+/** Whether a list with Word's own numbering is written anywhere in the blocks, including inside a grid or a band. */
+function hasNativeList(blocks: Block[]): boolean {
+  return blocks.some((b) => (b.type === 'bullets' && b.native !== undefined) || (b.type === 'columns' && [...b.cells, ...(b.rows ?? []).flat()].some((cell) => hasNativeList(cell))));
 }
 
 /** A report can have a contents list only with three headings. Whether it has one depends on the drawn pages (index.ts). */
@@ -229,7 +239,6 @@ const NATIVE_NUMBERING = {
 
 export async function writeReport(doc: DocumentModel, pictures: Map<string, PictureInfo>, contentsPages?: (number | undefined)[]): Promise<Buffer> {
   const theme = wordTheme(doc.customTheme ?? themeFor(doc.theme));
-  const margin = Math.round(theme.margin * TWIPS_PER_INCH);
   const pages = doc.pages ?? [];
   const children: (Paragraph | Table)[] = [];
   const headings = pages.filter((p) => p.title).map((p) => p.title as string);
@@ -255,14 +264,40 @@ export async function writeReport(doc: DocumentModel, pictures: Map<string, Pict
       }));
     });
   }
+  // A run of pages on one orientation is one section. A mixed file (landscape and portrait pages) starts a section for each board.
+  const mixed = pages.some((p) => p.landscape) && pages.some((p) => !p.landscape);
+  const runs: { landscape: boolean; pages: Page[]; first: number }[] = [];
   pages.forEach((page, i) => {
-    // Each page starts on a new sheet through the heading, not through an empty paragraph with a break in it.
-    // The first section follows the contents on the same page; each later page starts a new one.
-    // A page starts a new sheet only when it asks for one; otherwise the section runs on from the one before.
-    const newPage = page.newPage === true && i > 0;
-    if (page.title) children.push(new Paragraph({ heading: HeadingLevel.HEADING_1, ...(newPage ? { pageBreakBefore: true } : {}), children: [new TextRun({ text: page.title })] }));
-    else if (newPage) children.push(new Paragraph({ pageBreakBefore: true, children: [] }));
-    page.blocks.forEach((block, b) => children.push(...blockParagraphs(block, theme, pictures, page.blocks[b + 1])));
+    const last = runs[runs.length - 1];
+    if (!last || last.landscape !== (page.landscape === true) || (mixed && page.newPage)) runs.push({ landscape: page.landscape === true, pages: [page], first: i });
+    else last.pages.push(page);
+  });
+  const margin = Math.round(theme.margin * TWIPS_PER_INCH);
+  const sectionList = runs.map((run, r) => {
+    // A landscape section is written with its own text width, so its pictures and tables are scaled to that page.
+    const sectionTheme = run.landscape ? landscapeOf(theme) : theme;
+    const out: (Paragraph | Table)[] = r === 0 ? children : [];
+    run.pages.forEach((page, k) => {
+      // Each page starts on a new sheet through the heading, not through an empty paragraph with a break in it.
+      // The first page of a section already starts a sheet; a page inside a section starts one only when it asks for one.
+      const newPage = page.newPage === true && k > 0;
+      if (page.title) out.push(new Paragraph({ heading: HeadingLevel.HEADING_1, ...(newPage ? { pageBreakBefore: true } : {}), children: [new TextRun({ text: page.title })] }));
+      else if (newPage) out.push(new Paragraph({ pageBreakBefore: true, children: [] }));
+      page.blocks.forEach((block, b) => out.push(...blockParagraphs(block, sectionTheme, pictures, page.blocks[b + 1])));
+    });
+    const footers = doc.footer ? designFooter(doc.footer, sectionTheme) : pageFooter(sectionTheme);
+    const pageSize = run.landscape ? { width: 11906, height: 16838, orientation: PageOrientation.LANDSCAPE } : { width: 11906, height: 16838 };
+    return {
+      properties: { ...(r === 0 ? { titlePage: true } : {}), page: { size: pageSize, margin: { top: margin, bottom: margin, left: margin, right: margin } } },
+      // Page 1 carries the title already, so its header is left empty. The page number sits in the footer on every page.
+      headers: {
+        default: new Header({ children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: doc.pageHeader === false ? [] : [new TextRun({ text: doc.title, size: theme.scale.caption * 2, color: hex(theme.colors.muted), font: theme.fonts.body })] })] }),
+        ...(r === 0 ? { first: new Header({ children: [new Paragraph({ children: [] })] }) } : {}),
+      },
+      // A design's own footer (with its page number as a field) replaces the centred number; otherwise the number is centred.
+      footers: r === 0 && doc.footer ? { default: designFooter(doc.footer, sectionTheme), first: designFooter(doc.footer, sectionTheme) } : { default: footers, ...(r === 0 ? { first: footers } : {}) },
+      children: out,
+    };
   });
 
   const document = new Document({
@@ -270,7 +305,7 @@ export async function writeReport(doc: DocumentModel, pictures: Map<string, Pict
     title: doc.title,
     // A design's own page colour is the page colour, so light text on a dark design stays readable in Word.
     ...(doc.customTheme ? { background: { color: hex(theme.colors.page) } } : {}),
-    ...(pages.some((p) => p.blocks.some((b) => b.type === 'bullets' && b.native)) ? { numbering: NATIVE_NUMBERING } : {}),
+    ...(pages.some((p) => hasNativeList(p.blocks)) ? { numbering: NATIVE_NUMBERING } : {}),
     styles: {
       default: { document: { run: { font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) } } },
       paragraphStyles: [
@@ -280,19 +315,7 @@ export async function writeReport(doc: DocumentModel, pictures: Map<string, Pict
         { id: 'Title', name: 'Title', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { font: theme.fonts.heading, size: theme.scale.display * 2, bold: true, color: hex(theme.colors.ink) }, paragraph: { spacing: { after: 240 } } },
       ],
     },
-    sections: [
-      {
-        properties: { titlePage: true, page: { size: { width: 11906, height: 16838 }, margin: { top: margin, bottom: margin, left: margin, right: margin } } },
-        // Page 1 carries the title already, so its header is left empty. The page number sits in the footer on every page.
-        headers: {
-          default: new Header({ children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: doc.pageHeader === false ? [] : [new TextRun({ text: doc.title, size: theme.scale.caption * 2, color: hex(theme.colors.muted), font: theme.fonts.body })] })] }),
-          first: new Header({ children: [new Paragraph({ children: [] })] }),
-        },
-        // A design's own footer (with its page number as a field) replaces the centred number; otherwise the number is centred.
-        footers: doc.footer ? { default: designFooter(doc.footer, theme), first: designFooter(doc.footer, theme) } : { default: pageFooter(theme), first: pageFooter(theme) },
-        children,
-      },
-    ],
+    sections: sectionList,
   });
   return Buffer.from(await Packer.toBuffer(document));
 }

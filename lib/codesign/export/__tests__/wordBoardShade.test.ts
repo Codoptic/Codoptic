@@ -42,4 +42,14 @@ describe('a board in its own colour is a shaded block, and headings keep the des
     const blocks = wordPlan(d, d.boards.map((b) => b.id), {}).doc.pages![1]!.blocks;
     expect(blocks.find((b) => b.type === 'heading')).toMatchObject({ type: 'heading', text: 'Plan for the year', color: '#1B2A4A' });
   });
+
+  it('a dark slide drawn as a box that covers the board is shaded in Word, as a board with a dark root is', () => {
+    const d = twoBoards(
+      [el('cover', 'div', [], { position: 'absolute', left: '0px', top: '0px', width: '1200px', height: '700px', 'background-color': '#1B1B1B' }), el('h', 'h2', [{ text: 'The decision' }], { 'font-size': '30px', color: '#F7F4EE' })],
+      { 'background-color': '#F7F4EE', color: '#F7F4EE' },
+    );
+    d.boards[1]!.h = 700;
+    const pages = wordPlan(d, d.boards.map((b) => b.id), {}).doc.pages!;
+    expect(pages[1]!.blocks[0]).toMatchObject({ type: 'columns', fill: '#1B1B1B' });
+  });
 });

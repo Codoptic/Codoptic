@@ -17,6 +17,8 @@ export interface Theme {
   scale: { display: number; title: number; heading: number; body: number; caption: number; min: number; sub?: number };
   /** Inches. */
   margin: number;
+  /** The page's paper in twips, when it is not A4 portrait (a landscape page). Undefined is A4 portrait. */
+  paper?: { width: number; height: number };
   /** How a table header and a card are drawn: filled, ruled, or plain. */
   surface: 'filled' | 'ruled' | 'plain';
   /** The cover: a coloured panel on the left, a band across the top, a rule, or nothing. */

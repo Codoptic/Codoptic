@@ -62,6 +62,8 @@ export interface Run {
   href?: string;
   /** Word: the words' own shading (a button's fill), #RRGGBB. */
   fill?: string;
+  /** Word: a thin border round the words (an outlined button), #RRGGBB. No fill. */
+  outline?: string;
 }
 
 export type SlideLayout =
@@ -77,6 +79,8 @@ export interface Page {
   source?: string;
   /** Starts a new Word page. Word sections otherwise run on. */
   newPage?: boolean;
+  /** Word: the page is landscape (a board wider than high). Pages that differ in this start a new section. */
+  landscape?: boolean;
   /** A brief's side column: the ask. Other formats leave it out. */
   aside?: Block[];
 }

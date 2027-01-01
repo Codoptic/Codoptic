@@ -40,7 +40,7 @@ describe('a poster from a design is one page of its words', () => {
 
   it('a band with its own background is a shaded block across the width, with its words not shaded again', () => {
     const d = design([
-      el('bar', 'div', [el('bart', 'p', [text('tidewater.example/order')], { color: '#FFFFFF', 'font-weight': '700' })], { position: 'absolute', left: '0px', top: '1580px', width: '1200px', height: '120px', 'background-color': '#111111' }),
+      el('bar', 'div', [el('bart', 'p', [text('tidewater.example/order')], { color: '#FFFFFF', 'font-weight': '700' }), el('barb', 'p', [text('Sign in to order')], { color: '#FFFFFF' })], { position: 'absolute', left: '0px', top: '1580px', width: '1200px', height: '120px', 'background-color': '#111111' }),
       el('body', 'p', [text('Ordinary words of the board for the size check.')], { 'font-size': '14px' }),
     ]);
     const blocks = plan(d).doc.pages![0]!.blocks;

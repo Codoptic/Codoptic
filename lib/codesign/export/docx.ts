@@ -12,7 +12,7 @@ import { readingOrder } from '@/lib/codesign/order';
 import type { Board, Design, DesignElement, DesignNode } from '@/lib/codesign/types';
 import { contrastOf, designWordLook, resolveColour } from './docxLook';
 import { themeFor } from '@/lib/documents/themes';
-import { textWidthIn } from '@/lib/documents/docx';
+import { landscapeOf, textWidthIn } from '@/lib/documents/docx';
 import type { Align } from '@/lib/documents/model';
 
 /** Elements that sit inside a line of text: a container with only these is text, and its size can make it a heading. */
@@ -39,6 +39,8 @@ interface WalkContext {
   inherited: Inherited;
   /** Elements left out of the body because the page footer takes them (a design's own footer with its page number). */
   skip?: Set<DesignElement>;
+  /** The board's root: a colour only the root sets is the board's ink, not a colour of the design's own. */
+  rootEl?: DesignElement;
   /** The board's ordinary text size and how many lines sit at each size: a large line is judged against them (V10 point 1). */
   profile?: BoardProfile;
 }
@@ -103,6 +105,8 @@ interface Inherited {
   bold?: boolean;
   /** The nearest background behind the element (a band, or a button's own fill), #RRGGBB. */
   fill?: string;
+  /** Whether a colour was set on the element or on an ancestor other than the board's root (a heading keeps such a colour). */
+  tinted?: boolean;
   /** Whether that background belongs to a button (or a block no wider than half its row), so it shades its words only. */
   button?: boolean;
 }
@@ -113,8 +117,8 @@ const PICTURE_PX_PER_INCH = 96;
 export interface WordNotes {
   charts: number;
   drawings: number;
-  /** Shapes with a background and no words (a colour block, a dot): Word keeps words and pictures only. */
-  shapes: number;
+  /** Shapes with a background and no words (a colour block, a dot): Word keeps words and pictures only. Set when there are any. */
+  shapes?: number;
   missingPictures: number;
   unsupportedPictures: number;
 }
@@ -158,10 +162,15 @@ function styleSizes(pages: Page[]): DocumentModel['headingSizes'] | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
+/** Whether a heading is written in the blocks, including one inside a row or a band (a design's title beside its figure). */
+function hasHeading(blocks: Block[]): boolean {
+  return blocks.some((b) => b.type === 'heading' || (b.type === 'columns' && [...b.cells, ...(b.rows ?? []).flat()].some((cell) => hasHeading(cell))));
+}
+
 /** The design's words and pictures as a report, one page per board. Pure: nothing is written here. */
 export function wordPlan(design: Design, boardIds: string[], assets: Record<string, string>): WordPlan {
   const pictures = new Map<string, PictureInfo>();
-  const left: WordNotes = { charts: 0, drawings: 0, shapes: 0, missingPictures: 0, unsupportedPictures: 0 };
+  const left: WordNotes = { charts: 0, drawings: 0, missingPictures: 0, unsupportedPictures: 0 };
   const pages: Page[] = [];
   const boards = boardIds.map((id) => design.boards.find((b) => b.id === id)).filter((b): b is Board => b !== undefined);
   const ctx: WalkContext = { lists: 0, boardWidth: 0, tokens: design.tokens, inherited: {} };
@@ -169,15 +178,18 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
   let footer: DocumentModel['footer'];
   const ownHeading: boolean[] = [];
   const baseTheme = nearestTheme(boards[0]);
-  const textPt = textWidthIn(themeFor(baseTheme)) * 72;
+  // A board wider than high is a landscape page: its words are scaled to that page's text width.
+  const textPtFor = (landscape: boolean) => textWidthIn(landscape ? landscapeOf(themeFor(baseTheme)) : themeFor(baseTheme)) * 72;
   ctx.bodyPt = themeFor(baseTheme).scale.body;
   boards.forEach((board, index) => {
     const blocks: Block[] = [];
     const used = new Set<string>();
     ctx.boardWidth = board.w;
+    ctx.rootEl = board.root;
     ctx.profile = boardProfile(board);
-    ctx.rootFill = resolveColour(board.root.style['background-color'] ?? board.root.style.background, design.tokens);
-    ctx.ptPerPx = board.w > 0 ? textPt / board.w : undefined;
+    ctx.rootFill = boardFill(board, design.tokens);
+    const landscape = board.w > board.h;
+    ctx.ptPerPx = board.w > 0 ? textPtFor(landscape) / board.w : undefined;
     ctx.rootColor = resolveColour(board.root.style.color, design.tokens);
     const foundFooter = footerOf(board.root, design.tokens);
     if (foundFooter && (footer === undefined || (footer.left === foundFooter.footer.left && footer.page === foundFooter.footer.page))) {
@@ -189,9 +201,9 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
     collect(board.root, blocks, left, assets, pictures, used, ctx);
     // A board with a heading of its own is titled by that heading: the design's title and the board's name are left out.
     // A board without one is titled by its name; the design's title is written once, above the first board, only when that board has no heading.
-    const own = blocks.some((b) => b.type === 'heading');
+    const own = hasHeading(blocks);
     ownHeading.push(own);
-    pages.push({ ...(own ? {} : { title: board.name || `Board ${index + 1}` }), blocks, newPage: index > 0 });
+    pages.push({ ...(own ? {} : { title: board.name || `Board ${index + 1}` }), blocks, newPage: index > 0, ...(landscape ? { landscape: true } : {}) });
   });
   const theme = baseTheme;
   const look = designWordLook(design, boards, theme);
@@ -199,7 +211,7 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
   // its own words' colours (V10 point 5), so the words stay readable on the colour the design gave them.
   const filePage = normalise(look?.theme.colors.page ?? themeFor(theme).colors.page);
   boards.forEach((board, index) => {
-    const fill = resolveColour(board.root.style['background-color'] ?? board.root.style.background, design.tokens);
+    const fill = boardFill(board, design.tokens);
     const page = pages[index];
     if (!page || !fill || normalise(fill) === filePage) return;
     const ink = resolveColour(board.root.style.color, design.tokens);
@@ -216,8 +228,9 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
 /** A heading's colour and alignment as the design sets them. */
 function headingLook(ctx: WalkContext): { color?: string; align?: Align } {
   const { inherited } = ctx;
-  // A heading takes the design's colour whenever it has one, even the board's own text colour: Word's heading styles have colours of their own.
-  return { ...(inherited.color ? { color: inherited.color } : {}), ...(inherited.align && inherited.align !== 'left' ? { align: inherited.align } : {}) };
+  // A heading takes the colour the design gives it (its own, or one it inherits from a box other than the board's root), even the
+  // board's text colour: Word's heading styles have colours of their own. A colour only the root sets is the theme's ink.
+  return { ...(inherited.color && inherited.tinted ? { color: inherited.color } : {}), ...(inherited.align && inherited.align !== 'left' ? { align: inherited.align } : {}) };
 }
 
 /** The colour a block is written in, when the design sets one that differs from the board's own text colour. */
@@ -242,6 +255,24 @@ function readableOnPage(doc: DocumentModel): void {
       const own = b.type === 'text' ? (b.fill ?? b.runs?.find((r) => r.fill)?.fill) : undefined;
       b.color = fix(b.color, own ? normalise(own) : page);
     }
+}
+
+/**
+ * The colour a board is drawn on: its root's background, or the background of a box that covers the whole board (a dark slide
+ * drawn as a band over a light root). Undefined when neither sets one.
+ */
+export function boardFill(board: Board, tokens: Design['tokens']): string | undefined {
+  const root = resolveColour(board.root.style['background-color'] ?? board.root.style.background, tokens);
+  const cover = board.root.children.filter(isElement).find((c) => {
+    if (c.hidden || !(resolveColour(c.style['background-color'] ?? c.style.background, tokens))) return false;
+    const at = (key: 'left' | 'top' | 'width' | 'height') => /^(-?\d+(?:\.\d+)?)px$/.exec(c.style[key] ?? '')?.[1];
+    const left = at('left') ?? '0';
+    const top = at('top') ?? '0';
+    const width = at('width');
+    const height = at('height');
+    return Number(left) <= 0 && Number(top) <= 0 && width !== undefined && height !== undefined && Number(width) >= board.w * 0.95 && Number(height) >= board.h * 0.95;
+  });
+  return cover ? resolveColour(cover.style['background-color'] ?? cover.style.background, tokens) : root;
 }
 
 /**
@@ -307,7 +338,7 @@ const CLOSES_PARAGRAPH = new Set(['address', 'article', 'aside', 'blockquote', '
 /** Visits an element in reading order. What it inherits (colour, alignment, weight) is set for its own words and its children. */
 function collect(el: DesignElement, out: Block[], left: WordNotes, assets: Record<string, string>, pictures: Map<string, PictureInfo>, used: Set<string>, ctx: WalkContext): void {
   const saved = ctx.inherited;
-  ctx.inherited = inheritedLook(saved, el, ctx.tokens, ctx.boardWidth);
+  ctx.inherited = inheritedLook(saved, el, ctx.tokens, ctx.boardWidth, el === ctx.rootEl);
   try {
     const fill = bandFill(el, ctx);
     if (fill) {
@@ -325,7 +356,7 @@ function collect(el: DesignElement, out: Block[], left: WordNotes, assets: Recor
 }
 
 /** The look an element passes on: its own colour, alignment or weight where it sets one, otherwise what it inherited. */
-function inheritedLook(parent: Inherited, el: DesignElement, tokens: Design['tokens'], boardWidth = 0): Inherited {
+function inheritedLook(parent: Inherited, el: DesignElement, tokens: Design['tokens'], boardWidth = 0, isRoot = false): Inherited {
   const color = resolveColour(el.style.color, tokens) ?? parent.color;
   const align = el.style['text-align'];
   const weight = el.style['font-weight'];
@@ -337,7 +368,21 @@ function inheritedLook(parent: Inherited, el: DesignElement, tokens: Design['tok
   // A transparent element shows what is behind it, so it keeps the nearest background above it.
   const ownFill = resolveColour(el.style['background-color'] ?? el.style.background, tokens);
   const button = ownFill ? isButtonLike(el, boardWidth, tokens) : parent.button;
-  return { color, align: left ?? parent.align, bold, fill: ownFill ?? parent.fill, button };
+  const tinted = parent.tinted === true || (!isRoot && el.style.color !== undefined);
+  // The board's own background is the page's, never a shading that its words inherit.
+  return { color, align: left ?? parent.align, bold, fill: isRoot ? undefined : ownFill ?? parent.fill, button, tinted };
+}
+
+/**
+/** Whether a box spans half the board or more, from its width or from its left and right edges. */
+function isWide(el: DesignElement, boardWidth: number): boolean {
+  if (boardWidth <= 0) return false;
+  const px = (key: string) => /^(\d+(?:\.\d+)?)px$/.exec(el.style[key] ?? '');
+  const width = px('width');
+  if (width) return Number(width[1]) >= boardWidth / 2;
+  const left = px('left');
+  const right = px('right');
+  return left !== null && right !== null && boardWidth - Number(left[1]) - Number(right[1]) >= boardWidth / 2;
 }
 
 /**
@@ -347,6 +392,8 @@ function inheritedLook(parent: Inherited, el: DesignElement, tokens: Design['tok
  */
 function isButtonLike(el: DesignElement, boardWidth: number, tokens: Design['tokens']): boolean {
   if (!resolveColour(el.style['background-color'] ?? el.style.background, tokens)) return false;
+  // A block that spans half the board or more is a band, not a button, whatever its tag (a full-width call to action).
+  if (isWide(el, boardWidth)) return false;
   if (el.tag === 'button' || (el.tag === 'a' && el.attrs?.href) || /inline/.test(el.style.display ?? '')) return true;
   const px = /^(\d+(?:\.\d+)?)px$/.exec(el.style.width ?? '');
   return px !== null && boardWidth > 0 && Number(px[1]) < boardWidth / 2;
@@ -363,9 +410,11 @@ function hasRule(el: DesignElement): boolean {
  * and a block of words alone keep the shading they had.
  */
 function bandFill(el: DesignElement, ctx: WalkContext): string | undefined {
-  if (el.hidden || ctx.skip?.has(el) || HEADING_LEVEL[el.tag] || INLINE.has(el.tag)) return undefined;
+  // The board's own root is the page, not a band (its colour is the board's fill, written once around the board).
+  if (el === ctx.rootEl || el.hidden || ctx.skip?.has(el) || HEADING_LEVEL[el.tag] || INLINE.has(el.tag)) return undefined;
   if (['table', 'ul', 'ol', 'img', 'svg', 'button', 'a', 'li', 'tr', 'td', 'th', 'label', 'blockquote', 'pre', 'code'].includes(el.tag)) return undefined;
-  if (!el.children.some((c) => isElement(c) && !c.hidden && !INLINE.has(c.tag))) return undefined;
+  // A block with one line of words keeps its shading as a paragraph, which already spans the width; two or more parts make a band.
+  if (el.children.filter((c) => isElement(c) && !c.hidden && !INLINE.has(c.tag) && textOf(c).trim() !== '').length < 2) return undefined;
   const fill = resolveColour(el.style['background-color'] ?? el.style.background, ctx.tokens);
   if (!fill || fill === ctx.rootFill || isButtonLike(el, ctx.boardWidth, ctx.tokens)) return undefined;
   return fill;
@@ -498,6 +547,12 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
       out.push({ type: 'text', text, runs: linked, ...rest, ...textSizeOf(el, ctx) });
       return;
     }
+    // An outlined button or link (a border, no fill) keeps its line round its words, as Word's run border.
+    const outline = outlineOf(el, ctx);
+    if (outline && text) {
+      out.push({ type: 'text', text, runs: (runs ?? [{ text }]).map((r) => ({ ...r, outline })), ...look, ...textSizeOf(el, ctx) });
+      return;
+    }
     if (text) out.push({ type: 'text', text, ...(runs ? { runs } : {}), ...look, ...textSizeOf(el, ctx) });
     return;
   }
@@ -509,7 +564,7 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
     if (hasRule(el) && height && Number(height[1]) >= 20) {
       const lines = Math.min(20, Math.max(1, Math.round(Number(height[1]) / 24)));
       for (let i = 0; i < lines; i++) out.push({ type: 'text', text: '\u00a0' });
-    } else if (resolveColour(el.style['background-color'] ?? el.style.background, ctx.tokens)) left.shapes += 1;
+    } else if (resolveColour(el.style['background-color'] ?? el.style.background, ctx.tokens)) left.shapes = (left.shapes ?? 0) + 1;
     return;
   }
   // A container: its own words first, then its children in order. A container with boxes placed by hand reads them by place.
@@ -622,7 +677,7 @@ function isRuledRow(el: DesignElement, ctx: WalkContext): boolean {
   if (!/(?:^|\s)(?:inline-)?flex$/.test(el.style.display ?? '') || /column/.test(el.style['flex-direction'] ?? '')) return false;
   if (!(el.style['border-bottom'] ?? el.style['border-top'] ?? el.style.border)) return false;
   const parts = partsOf(el);
-  return parts.length >= 2 && parts.length <= 6 && parts.every((p) => isText(p) && !p.hidden);
+  return parts.length >= 2 && parts.length <= 6 && parts.every((p) => !p.hidden && isBlockPart(p, 0));
 }
 
 /**
@@ -805,6 +860,16 @@ function headingBySize(el: DesignElement, ctx: WalkContext, tagged = false): 1 |
   return 3;
 }
 
+/** The colour of a line round an outlined button or link: a border and no background (V10 point 8), or undefined. */
+function outlineOf(el: DesignElement, ctx: WalkContext): string | undefined {
+  if (!(el.tag === 'button' || el.tag === 'a' || el.tag === 'span' || /inline/.test(el.style.display ?? ''))) return undefined;
+  if (resolveColour(el.style['background-color'] ?? el.style.background, ctx.tokens)) return undefined;
+  if (!hasRule(el)) return undefined;
+  const border = el.style.border ?? el.style['border-top'] ?? el.style['border-bottom'] ?? el.style['border-left'] ?? el.style['border-right'] ?? '';
+  const rule = /(var\([^)]*\)|#[0-9a-fA-F]{3,8}|rgba?\([^)]*\))/.exec(border);
+  return rule ? resolveColour(rule[1], ctx.tokens) : undefined;
+}
+
 /** The size a text line keeps in Word when the design sets it clearly larger than the board's ordinary text (scaled as a heading is). */
 function textSizeOf(el: DesignElement, ctx: WalkContext): { size?: number } {
   const px = ownPx(el);
@@ -823,7 +888,7 @@ function sideBySide(el: DesignElement, ctx: WalkContext): SideRow | undefined {
   const grid = /(?:^|\s)(?:inline-)?grid$/.test(display) && /\s/.test((el.style['grid-template-columns'] ?? '').trim());
   if (!flex && !grid) return undefined;
   const parts = partsOf(el);
-  if (parts.length < 2 || parts.length > 3) return undefined;
+  if (parts.length < 2 || parts.length > 6) return undefined;
   if (!parts.every((p) => isBlockPart(p, 0))) return undefined;
   const px = parts.map((p) => /^(\d+(?:\.\d+)?)px$/.exec(p.style.width ?? ''));
   const pct = parts.map((p) => /^(\d+(?:\.\d+)?)%$/.exec(p.style.width ?? ''));
@@ -834,7 +899,16 @@ function sideBySide(el: DesignElement, ctx: WalkContext): SideRow | undefined {
   else if (pct.every((m) => m)) shares = pct.map((m) => Number(m![1]));
   else if (grid && fr.length === parts.length && fr.every((m) => m)) shares = fr.map((m) => Number(m![1]));
   else if (flex && grow.every((m) => m)) shares = grow.map((m) => Number(m![1]));
+  else if (px.some((m) => m) && ctx.boardWidth > 0) {
+    // Some parts have a width in pixels and the rest grow: the rest take what is left of the board's width.
+    const fixed = px.reduce((sum, m) => sum + (m ? Number(m[1]) : 0), 0);
+    shares = px.map((m) => (m ? Number(m[1]) : Math.max(8, ctx.boardWidth - fixed) / Math.max(1, px.filter((x) => !x).length)));
+  }
   const sized = shares !== undefined;
+  // More than three parts stand side by side only when the design gives every part a width (a bottom menu's tabs, a table's columns),
+  // and four are short words at most when they have none: an unsized row of four keeps reading order.
+  if (parts.length > 3 && !sized) return undefined;
+  if (parts.length === 4 && !sized) return undefined;
   // A row the design gives no widths to is shared by what each part holds, as a row of content-sized parts is drawn.
   if (!shares) shares = parts.map((p) => Math.max(8, textOf(p).length));
   // A line of long text in a part narrower than about 25 characters would break every line, so such a row keeps reading order.
