@@ -12,6 +12,8 @@ import {
   Footer,
   Header,
   HeadingLevel,
+  ExternalHyperlink,
+  LevelFormat,
   ImageRun,
   PageNumber,
   Packer,
@@ -19,7 +21,7 @@ import {
   Table,
   TextRun,
 } from 'docx';
-import type { Block, DocumentModel } from './model';
+import type { Align, Block, DocumentModel, Run } from './model';
 import { themeFor, type Theme } from './themes';
 import { fitInside, type PictureInfo } from './image';
 import { wordTable, isFigure } from './wordTable';
@@ -33,9 +35,10 @@ const TWIPS_PER_INCH = 1440;
 const PAGE_WIDTH_IN = 11906 / TWIPS_PER_INCH;
 export const textWidthIn = (theme: Theme): number => PAGE_WIDTH_IN - 2 * theme.margin;
 
-export function para(text: string, theme: Theme, opts: { size?: number; bold?: boolean; italic?: boolean; color?: string; keepNext?: boolean; before?: number; after?: number } = {}): Paragraph {
+export function para(text: string, theme: Theme, opts: { size?: number; bold?: boolean; italic?: boolean; color?: string; keepNext?: boolean; before?: number; after?: number; align?: Align } = {}): Paragraph {
   return new Paragraph({
     ...(opts.keepNext ? { keepNext: true } : {}),
+    ...(opts.align ? { alignment: alignmentOf(opts.align) } : {}),
     spacing: { before: opts.before ?? 0, after: opts.after ?? 140 },
     children: [new TextRun({ text, font: theme.fonts.body, size: (opts.size ?? theme.scale.body) * 2, bold: opts.bold, italics: opts.italic, color: hex(opts.color ?? theme.colors.ink) })],
   });
@@ -48,15 +51,41 @@ export function blockParagraphs(block: Block, theme: Theme, pictures: Map<string
   switch (block.type) {
     case 'heading': {
       const level = block.level ?? 2;
-      return [new Paragraph({ heading: level === 1 ? HeadingLevel.HEADING_1 : level === 3 ? HeadingLevel.HEADING_3 : HeadingLevel.HEADING_2, children: [new TextRun({ text: block.text })] })];
+      return [new Paragraph({ heading: level === 1 ? HeadingLevel.HEADING_1 : level === 3 ? HeadingLevel.HEADING_3 : HeadingLevel.HEADING_2, ...(block.align ? { alignment: alignmentOf(block.align) } : {}), children: [new TextRun({ text: block.text, ...(block.color ? { color: hex(block.color) } : {}) })] })];
     }
     case 'text':
-      return [para(block.text, theme, { keepNext: introduces, after: introduces ? 100 : 140 })];
+      // Links, bold, slant and code stay as Word text, in the order they were written.
+      if (block.runs?.length) {
+        return [new Paragraph({ ...(introduces ? { keepNext: true } : {}), ...(block.align ? { alignment: alignmentOf(block.align) } : {}), spacing: { before: 0, after: introduces ? 100 : 140 }, children: runParts(block.runs, theme, theme.scale.body * 2, block.color ?? theme.colors.ink, block.bold) })];
+      }
+      return [para(block.text, theme, { keepNext: introduces, after: introduces ? 100 : 140, ...(block.color ? { color: block.color } : {}), ...(block.bold ? { bold: true } : {}), ...(block.align ? { align: block.align } : {}) })];
     case 'quote':
       // Room above and below, the quote with its speaker on the next line, and both kept together.
       return [new Paragraph({ keepNext: true, indent: { left: 720 }, spacing: { before: 280, after: 80 }, children: [new TextRun({ text: `\u201C${block.text}\u201D`, italics: true, font: theme.fonts.heading, size: (theme.scale.heading) * 2, color: hex(theme.colors.accent) })] }),
         ...(block.by ? [new Paragraph({ indent: { left: 720 }, spacing: { after: 240 }, children: [new TextRun({ text: `\u2014 ${block.by}`, font: theme.fonts.body, size: theme.scale.caption * 2, color: hex(theme.colors.muted) })] })] : [])];
     case 'bullets':
+      // A list with Word's own numbering: each item takes its kind from its own list, and a new instance starts at 1.
+      if (block.native) {
+        return block.items.map((t, i) => new Paragraph({
+          numbering: { reference: block.native!.orderedItems[i] ? ORDERED_LIST : BULLET_LIST, level: Math.min(8, Math.max(0, block.levels?.[i] ?? 0)), instance: block.native!.instance },
+          ...(i < block.items.length - 1 ? { keepNext: true } : {}),
+          spacing: { before: i === 0 ? 60 : 0, after: 80 },
+          children: [new TextRun({ text: t, font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) })],
+        }));
+      }
+      // Numbered and nested lists are written with their numbers and indents; a plain list is unchanged.
+      if (block.ordered || block.levels) {
+        return block.items.map((t, i) => {
+          const level = Math.min(8, Math.max(0, block.levels?.[i] ?? 0));
+          const number = block.ordered ? `${i + 1}. ` : '\u2022 ';
+          return new Paragraph({
+            ...(i < block.items.length - 1 ? { keepNext: true } : {}),
+            indent: { left: 360 + level * 360, hanging: 360 },
+            spacing: { before: i === 0 ? 60 : 0, after: 80 },
+            children: [new TextRun({ text: `${number}${t}`, font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) })],
+          });
+        });
+      }
       // Items stay together, and the list keeps with what follows; the last item closes the run.
       return block.items.map((t, i) => new Paragraph({ bullet: { level: 0 }, ...(i < block.items.length - 1 ? { keepNext: true } : {}), spacing: { before: i === 0 ? 60 : 0, after: 80 }, children: [new TextRun({ text: t, font: theme.fonts.body, size: theme.scale.body * 2 })] }));
     case 'stat':
@@ -84,7 +113,8 @@ export function blockParagraphs(block: Block, theme: Theme, pictures: Map<string
     case 'image': {
       const pic = pictures.get(block.path);
       if (!pic) return [];
-      const width = Math.min(6.2, block.width ?? 5, textWidthIn(theme));
+      // A picture with a share takes that part of the text width, never more than its own size (width) or the text width.
+      const width = block.share !== undefined ? Math.min(block.share * textWidthIn(theme), block.width ?? Infinity, textWidthIn(theme)) : Math.min(6.2, block.width ?? 5, textWidthIn(theme));
       const fit = fitInside(pic.width, pic.height, width, 6.5);
       return [
         new Paragraph({
@@ -95,6 +125,19 @@ export function blockParagraphs(block: Block, theme: Theme, pictures: Map<string
   }
 }
 
+const alignmentOf = (align: Align): (typeof AlignmentType)[keyof typeof AlignmentType] => (align === 'center' ? AlignmentType.CENTER : align === 'right' ? AlignmentType.RIGHT : AlignmentType.LEFT);
+
+/** The runs of one paragraph as Word text. A link is a real link for a web, mail or phone address; any other address is plain text. */
+export function runParts(runs: Run[], theme: Theme, size: number, color: string, bold?: boolean): (TextRun | ExternalHyperlink)[] {
+  return runs.map((run) => {
+    const look = { text: run.text, font: run.code ? theme.fonts.mono : theme.fonts.body, size, bold: run.bold || bold, italics: run.italic, color: hex(run.href ? theme.colors.accent : color) };
+    if (run.href && /^(https?:\/\/|mailto:|tel:)/i.test(run.href)) {
+      return new ExternalHyperlink({ link: run.href, children: [new TextRun({ ...look, underline: {} })] });
+    }
+    return new TextRun(look);
+  });
+}
+
 /** A report can have a contents list only with three headings. Whether it has one depends on the drawn pages (index.ts). */
 export const wantsContents = (doc: DocumentModel): boolean => !doc.form && (doc.pages ?? []).filter((p) => p.title).length >= 3;
 
@@ -103,14 +146,34 @@ export function pageFooter(theme: Theme): Footer {
   return new Footer({ children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ children: [PageNumber.CURRENT], size: theme.scale.caption * 2, color: hex(theme.colors.muted), font: theme.fonts.body })] })] });
 }
 
+/** Word's own list definitions: a numbered list (1., a., i.) and a bulleted list, nine levels each. Used by lists with `native`. */
+export const ORDERED_LIST = 'ordered-list';
+export const BULLET_LIST = 'bullet-list';
+const LETTERS = [LevelFormat.DECIMAL, LevelFormat.LOWER_LETTER, LevelFormat.LOWER_ROMAN];
+const BULLETS = ['\u2022', '\u25E6', '\u25AA'];
+const LIST_INDENT = 360;
+const NATIVE_NUMBERING = {
+  config: [
+    {
+      reference: ORDERED_LIST,
+      levels: Array.from({ length: 9 }, (_, level) => ({ level, format: LETTERS[level % 3]!, text: `%${level + 1}.`, alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: LIST_INDENT * (level + 1), hanging: LIST_INDENT } } } })),
+    },
+    {
+      reference: BULLET_LIST,
+      levels: Array.from({ length: 9 }, (_, level) => ({ level, format: LevelFormat.BULLET, text: BULLETS[level % 3]!, alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: LIST_INDENT * (level + 1), hanging: LIST_INDENT } } } })),
+    },
+  ],
+};
+
 export async function writeReport(doc: DocumentModel, pictures: Map<string, PictureInfo>, contentsPages?: (number | undefined)[]): Promise<Buffer> {
-  const theme = wordTheme(themeFor(doc.theme));
+  const theme = wordTheme(doc.customTheme ?? themeFor(doc.theme));
   const margin = Math.round(theme.margin * TWIPS_PER_INCH);
   const pages = doc.pages ?? [];
   const children: (Paragraph | Table)[] = [];
   const headings = pages.filter((p) => p.title).map((p) => p.title as string);
 
-  children.push(new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun({ text: doc.title })] }));
+  // A caller with its own headings can leave the title line out; the file's title property is always kept.
+  if (doc.titleLine !== false) children.push(new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun({ text: doc.title })] }));
   // A quiet line under the title: the owner of a plan, or the audience of a report.
   if (doc.subtitle) children.push(para(doc.subtitle, theme, { size: theme.scale.body, color: theme.colors.muted, after: 240 }));
   // The contents list comes only when the caller has the drawn page numbers (contentsPages), so it is decided by the render.
@@ -143,10 +206,13 @@ export async function writeReport(doc: DocumentModel, pictures: Map<string, Pict
   const document = new Document({
     creator: doc.author ?? 'Codoptic',
     title: doc.title,
+    // A design's own page colour is the page colour, so light text on a dark design stays readable in Word.
+    ...(doc.customTheme ? { background: { color: hex(theme.colors.page) } } : {}),
+    ...(pages.some((p) => p.blocks.some((b) => b.type === 'bullets' && b.native)) ? { numbering: NATIVE_NUMBERING } : {}),
     styles: {
       default: { document: { run: { font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) } } },
       paragraphStyles: [
-        { id: 'Heading1', name: 'Heading 1', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { font: theme.fonts.heading, size: theme.scale.heading * 2, bold: true, color: hex(theme.colors.ink) }, paragraph: { spacing: { before: 360, after: 120 }, keepNext: true } },
+        { id: 'Heading1', name: 'Heading 1', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { font: theme.fonts.heading, size: theme.scale.heading * 2, bold: true, color: hex(theme.colors.heading ?? theme.colors.ink) }, paragraph: { spacing: { before: 360, after: 120 }, keepNext: true } },
         { id: 'Heading2', name: 'Heading 2', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { font: theme.fonts.heading, size: (theme.scale.sub ?? theme.scale.heading) * 2, bold: true, color: hex(theme.colors.accent) }, paragraph: { spacing: { before: 260, after: 100 }, keepNext: true } },
         { id: 'Heading3', name: 'Heading 3', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { font: theme.fonts.heading, size: theme.scale.body * 2, bold: true, color: hex(theme.colors.ink) }, paragraph: { spacing: { before: 160, after: 80 }, keepNext: true } },
         { id: 'Title', name: 'Title', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { font: theme.fonts.heading, size: theme.scale.display * 2, bold: true, color: hex(theme.colors.ink) }, paragraph: { spacing: { after: 240 } } },
@@ -157,7 +223,7 @@ export async function writeReport(doc: DocumentModel, pictures: Map<string, Pict
         properties: { titlePage: true, page: { size: { width: 11906, height: 16838 }, margin: { top: margin, bottom: margin, left: margin, right: margin } } },
         // Page 1 carries the title already, so its header is left empty. The page number sits in the footer on every page.
         headers: {
-          default: new Header({ children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: doc.title, size: theme.scale.caption * 2, color: hex(theme.colors.muted), font: theme.fonts.body })] })] }),
+          default: new Header({ children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: doc.pageHeader === false ? [] : [new TextRun({ text: doc.title, size: theme.scale.caption * 2, color: hex(theme.colors.muted), font: theme.fonts.body })] })] }),
           first: new Header({ children: [new Paragraph({ children: [] })] }),
         },
         footers: { default: pageFooter(theme), first: pageFooter(theme) },

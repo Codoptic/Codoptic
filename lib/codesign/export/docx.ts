@@ -4,15 +4,43 @@
  * Word's built-in themes, not the design's own fonts and colours: PDF is the exact look.
  */
 import { encode } from '@/lib/documents';
-import type { Block, DocumentModel, Page } from '@/lib/documents/model';
+import type { Block, DocumentModel, Page, Run } from '@/lib/documents/model';
 import type { ThemeName } from '@/lib/documents/themes';
 import { pictureSize, type PictureInfo } from '@/lib/documents/image';
 import { TEXT_TAGS, isElement, textOf, directTextOf } from '@/lib/codesign/checks/context';
+import { readingOrder } from '@/lib/codesign/order';
 import type { Board, Design, DesignElement, DesignNode } from '@/lib/codesign/types';
+import { contrastOf, designWordLook, resolveColour } from './docxLook';
+import { themeFor } from '@/lib/documents/themes';
+import type { Align } from '@/lib/documents/model';
+
+/** Elements that sit inside a line of text: a container with only these is text, and its size can make it a heading. */
+const INLINE = new Set(['a', 'strong', 'em', 'u', 's', 'small', 'sup', 'sub', 'span', 'code', 'mark', 'br']);
 
 const HEADING_LEVEL: Record<string, 1 | 2 | 3> = { h1: 1, h2: 2, h3: 3, h4: 3, h5: 3, h6: 3 };
 const ASSET_SRC = /^asset:([A-Za-z0-9_-]{1,64})$/;
 const PICTURE_DATA = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/;
+
+/** What a walk shares: the lists written so far (each list is its own instance in Word) and the board's width in CSS pixels. */
+interface WalkContext {
+  lists: number;
+  boardWidth: number;
+  tokens: Design['tokens'];
+  /** The board's own text colour: a block in it takes the theme's ink, so only a colour that differs from it is written. */
+  rootColor?: string;
+  /** The colour, alignment and weight the element inherits from its ancestors, as the browser sets them. */
+  inherited: Inherited;
+}
+
+/** The look a text block takes from the design: its colour (#RRGGBB), how it is aligned, and whether it is bold. */
+interface Inherited {
+  color?: string;
+  align?: Align;
+  bold?: boolean;
+}
+
+/** A design's pixels are 96 to the inch, as Word's own picture sizes are. */
+const PICTURE_PX_PER_INCH = 96;
 
 export interface WordNotes {
   charts: number;
@@ -25,11 +53,13 @@ export interface WordPlan {
   doc: DocumentModel;
   pictures: Map<string, PictureInfo>;
   left: WordNotes;
+  /** Whether the design's own fonts and colours are used, and the fonts Word does not have. */
+  look: { applied: boolean; substituted: string[] };
 }
 
 /** The nearest built-in Word theme: a dark board reads as `night`, anything else as `plain`. */
 export function nearestTheme(board: Board | undefined): ThemeName {
-  const bg = board?.root.style['background-color'];
+  const bg = board?.root.style['background-color'] ?? board?.root.style.background;
   const m = bg ? /rgba?\(\s*(\d+)[ ,]+(\d+)[ ,]+(\d+)/.exec(bg) : null;
   if (!m) return 'plain';
   const [r, g, b] = [Number(m[1]), Number(m[2]), Number(m[3])];
@@ -42,41 +72,172 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
   const left: WordNotes = { charts: 0, drawings: 0, missingPictures: 0, unsupportedPictures: 0 };
   const pages: Page[] = [];
   const boards = boardIds.map((id) => design.boards.find((b) => b.id === id)).filter((b): b is Board => b !== undefined);
+  const ctx: WalkContext = { lists: 0, boardWidth: 0, tokens: design.tokens, inherited: {} };
+  const ownHeading: boolean[] = [];
   boards.forEach((board, index) => {
     const blocks: Block[] = [];
     const used = new Set<string>();
-    collect(board.root, blocks, left, assets, pictures, used);
-    pages.push({ title: board.name || `Board ${index + 1}`, blocks, newPage: index > 0 });
+    ctx.boardWidth = board.w;
+    ctx.rootColor = resolveColour(board.root.style.color, design.tokens);
+    collect(board.root, blocks, left, assets, pictures, used, ctx);
+    // A board with a heading of its own is titled by that heading: the design's title and the board's name are left out.
+    // A board without one is titled by its name; the design's title is written once, above the first board, only when that board has no heading.
+    const own = blocks.some((b) => b.type === 'heading');
+    ownHeading.push(own);
+    pages.push({ ...(own ? {} : { title: board.name || `Board ${index + 1}` }), blocks, newPage: index > 0 });
   });
   const theme = nearestTheme(boards[0]);
-  const doc: DocumentModel = { kind: 'report', title: design.title || 'Codesign', theme, pages };
-  return { doc, pictures, left };
+  const look = designWordLook(design, boards, theme);
+  const titleLine = ownHeading[0] !== true;
+  const doc: DocumentModel = { kind: 'report', title: design.title || 'Codesign', theme, pages, titleLine, pageHeader: false, ...(look ? { customTheme: look.theme } : {}) };
+  readableOnPage(doc);
+  return { doc, pictures, left, look: { applied: look !== null, substituted: look?.substituted ?? [] } };
+}
+
+/** A heading's colour and alignment as the design sets them. */
+function headingLook(ctx: WalkContext): { color?: string; align?: Align } {
+  const { inherited } = ctx;
+  return { ...(colourOf(inherited, ctx) ? { color: colourOf(inherited, ctx) } : {}), ...(inherited.align && inherited.align !== 'left' ? { align: inherited.align } : {}) };
+}
+
+/** The colour a block is written in, when the design sets one that differs from the board's own text colour. */
+function colourOf(inherited: Inherited, ctx: WalkContext): string | undefined {
+  return inherited.color && inherited.color !== ctx.rootColor ? inherited.color : undefined;
+}
+
+/**
+ * Word does not draw a design's background shapes, so a colour chosen for a shape's page can be unreadable on the page that
+ * remains. A text colour that does not read on the page is replaced by the page's own ink, which is what a reader sees.
+ */
+function readableOnPage(doc: DocumentModel): void {
+  const base = themeFor(doc.theme);
+  const page = normalise(doc.customTheme?.colors.page ?? base.colors.page);
+  const ink = doc.customTheme?.colors.ink ?? base.colors.ink;
+  // The design's ink first; if that does not read either, the plainest of black and white that does.
+  const fallback = [normalise(ink), '#FFFFFF', '#000000'].reduce((best, c) => (contrastOf(c, page) > contrastOf(best, page) ? c : best));
+  const fix = (color: string | undefined): string | undefined => (color && contrastOf(normalise(color), page) < 4.5 ? fallback : color);
+  for (const p of doc.pages ?? [])
+    for (const b of p.blocks) if ((b.type === 'text' || b.type === 'heading') && b.color) b.color = fix(b.color);
+}
+
+/** A #RRGGBB value from the writer's own colour, with the short form expanded. */
+function normalise(color: string): string {
+  const h = color.replace('#', '');
+  return '#' + (h.length === 3 ? h.split('').map((c) => c + c).join('') : h.slice(0, 6)).toUpperCase();
+}
+
+/**
+ * A hidden paragraph hides its words up to the first block inside it. From that block on, the browser has moved the content out
+ * of the paragraph, so it shows unless its own mark hides it. Words run together in one paragraph, as the drawn page sets them.
+ */
+function afterHiddenParagraph(el: DesignElement, out: Block[], left: WordNotes, assets: Record<string, string>, pictures: Map<string, PictureInfo>, used: Set<string>, ctx: WalkContext): void {
+  const at = el.children.findIndex((c) => isElement(c) && CLOSES_PARAGRAPH.has(c.tag));
+  if (at < 0) return;
+  let run: DesignNode[] = [];
+  const flush = () => {
+    if (!run.length) return;
+    const runEls = run.filter(isElement);
+    // Words and inline parts form one paragraph; a picture or a block in the run is written on its own.
+    if (runEls.every((c) => INLINE.has(c.tag))) collect({ ...el, id: `${el.id}-after`, hidden: false, children: run }, out, left, assets, pictures, used, ctx);
+    else for (const node of run) if (isElement(node)) collect(node, out, left, assets, pictures, used, ctx);
+    run = [];
+  };
+  for (const node of el.children.slice(at) as DesignNode[]) {
+    if (isElement(node) && CLOSES_PARAGRAPH.has(node.tag)) {
+      flush();
+      collect(node, out, left, assets, pictures, used, ctx);
+    } else run.push(node);
+  }
+  flush();
 }
 
 function isText(el: DesignElement): boolean {
   return TEXT_TAGS.has(el.tag);
 }
 
-/** Visits an element in reading order, turning it into blocks. Hidden elements are left out, as in the drawn board. */
-function collect(el: DesignElement, out: Block[], left: WordNotes, assets: Record<string, string>, pictures: Map<string, PictureInfo>, used: Set<string>): void {
-  if (el.hidden) return;
+/**
+ * Tags whose start tag closes an open paragraph, as the browser's HTML parser does. The drawn board is parsed by the browser, so a
+ * block written inside a paragraph is moved out of it, and a hidden paragraph does not hide the block that the parser moves out.
+ */
+const CLOSES_PARAGRAPH = new Set(['address', 'article', 'aside', 'blockquote', 'dd', 'details', 'dialog', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'summary', 'table', 'ul']);
+
+/** Visits an element in reading order. What it inherits (colour, alignment, weight) is set for its own words and its children. */
+function collect(el: DesignElement, out: Block[], left: WordNotes, assets: Record<string, string>, pictures: Map<string, PictureInfo>, used: Set<string>, ctx: WalkContext): void {
+  const saved = ctx.inherited;
+  ctx.inherited = inheritedLook(saved, el, ctx.tokens);
+  try {
+    visit(el, out, left, assets, pictures, used, ctx);
+  } finally {
+    ctx.inherited = saved;
+  }
+}
+
+/** The look an element passes on: its own colour, alignment or weight where it sets one, otherwise what it inherited. */
+function inheritedLook(parent: Inherited, el: DesignElement, tokens: Design['tokens']): Inherited {
+  const color = resolveColour(el.style.color, tokens) ?? parent.color;
+  const align = el.style['text-align'];
+  const weight = el.style['font-weight'];
+  const numeric = weight && /^\d+$/.test(weight) ? Number(weight) : undefined;
+  const bold = weight === 'bold' || weight === 'bolder' || (numeric !== undefined && numeric >= 600) ? true : weight === 'normal' || (numeric !== undefined && numeric < 600) ? false : parent.bold;
+  const left: Align | undefined = align === 'center' ? 'center' : align === 'right' || align === 'end' ? 'right' : align === 'left' || align === 'start' ? 'left' : undefined;
+  return { color, align: left ?? parent.align, bold };
+}
+
+/** The colour, alignment and weight a text block carries, left out where the design sets none. */
+function lookOf(ctx: WalkContext): { color?: string; align?: Align; bold?: boolean } {
+  const { inherited } = ctx;
+  return { ...(colourOf(inherited, ctx) ? { color: colourOf(inherited, ctx) } : {}), ...(inherited.align && inherited.align !== 'left' ? { align: inherited.align } : {}), ...(inherited.bold ? { bold: true } : {}) };
+}
+
+function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<string, string>, pictures: Map<string, PictureInfo>, used: Set<string>, ctx: WalkContext): void {
+  if (el.hidden) {
+    if (el.tag === 'p') afterHiddenParagraph(el, out, left, assets, pictures, used, ctx);
+    return;
+  }
   if (el.chart) {
     left.charts += 1;
     return;
   }
   const heading = HEADING_LEVEL[el.tag];
   if (heading) {
-    const text = textOf(el);
-    if (text) out.push({ type: 'heading', text, level: heading });
+    const text = inlineText(el).text;
+    // A heading set at a size of its own takes the level that size stands for; otherwise its tag decides.
+    const level = headingBySize(el) ?? heading;
+    if (text) out.push({ type: 'heading', text, level, ...headingLook(ctx) });
     return;
   }
   if (el.tag === 'ul' || el.tag === 'ol') {
-    const items = el.children.filter(isElement).filter((c) => c.tag === 'li').map((c) => textOf(c)).filter(Boolean);
-    if (items.length) out.push({ type: 'bullets', items });
+    // A nested list is written one level further in, with its own numbers or bullets. An item's own words come before its list.
+    const items: string[] = [];
+    const levels: number[] = [];
+    const orderedItems: boolean[] = [];
+    const walkList = (list: DesignElement, level: number) => {
+      for (const li of list.children.filter(isElement).filter((c) => c.tag === 'li' && !c.hidden)) {
+        const own = textOf({ ...li, children: li.children.filter((c) => !isElement(c) || (c.tag !== 'ul' && c.tag !== 'ol')) });
+        if (own) {
+          items.push(own);
+          levels.push(level);
+          orderedItems.push(list.tag === 'ol');
+        }
+        for (const nested of li.children.filter(isElement).filter((c) => (c.tag === 'ul' || c.tag === 'ol') && !c.hidden)) walkList(nested, level + 1);
+      }
+    };
+    // Words written straight inside a list, outside any item, are kept as a paragraph before the list.
+    const loose = directTextOf(el);
+    if (loose) out.push({ type: 'text', text: loose });
+    walkList(el, 0);
+    // Each list is its own instance of Word's numbering, so a list after a list starts again at 1.
+    ctx.lists += 1;
+    if (items.length) out.push({ type: 'bullets', items, ...(levels.some((l) => l > 0) ? { levels } : {}), native: { instance: ctx.lists, orderedItems } });
     return;
   }
   if (el.tag === 'table') {
-    const rows = el.children.filter(isElement).filter((c) => c.tag === 'tr').map((tr) => tr.children.filter(isElement).map((cell) => textOf(cell)));
+    // A table keeps its rows whether they are written directly or inside a head, body or foot section.
+    const sections = el.children.filter(isElement).filter((c) => !c.hidden).flatMap((c) => (c.tag === 'thead' || c.tag === 'tbody' ? c.children.filter(isElement) : [c]));
+    const rows = sections.filter((c) => c.tag === 'tr' && !c.hidden).map((tr) => tr.children.filter(isElement).filter((cell) => !cell.hidden).map((cell) => textOf(cell)));
+    // Words written straight inside a table, outside its rows, are kept as a paragraph before the table.
+    const loose = directTextOf(el);
+    if (loose) out.push({ type: 'text', text: loose });
     const [header = [], ...body] = rows;
     if (header.length) out.push({ type: 'table', header, rows: body });
     return;
@@ -105,27 +266,118 @@ function collect(el: DesignElement, out: Block[], left: WordNotes, assets: Recor
       pictures.set(id, { type: size.type === 'jpg' ? 'jpg' : 'png', width: size.width, height: size.height, data });
       used.add(id);
     }
-    out.push({ type: 'image', path: id, alt: el.attrs?.alt || el.name || 'Picture' });
+    // The picture takes the share of the board's width that it takes on the board, and never more than its own size in the design.
+    const box = pictureBox(el, ctx.boardWidth);
+    out.push({ type: 'image', path: id, alt: el.attrs?.alt || el.name || 'Picture', ...box });
     return;
   }
   if (el.tag === 'svg') {
     left.drawings += 1;
     return;
   }
-  if (isText(el)) {
-    const text = textOf(el);
-    if (text) out.push({ type: 'text', text });
+  // Text that is set large and has nothing but words inside it is a heading, as a heading tag would be.
+  const level = headingBySize(el);
+  // A long line set large is a lead paragraph, not a heading: only a short line (60 characters or fewer) of large words is taken as one.
+  if (level && inlineText(el).text && inlineText(el).text.length <= 60) {
+    out.push({ type: 'heading', text: inlineText(el).text, level, ...headingLook(ctx) });
     return;
   }
-  // A container: its own words first, then its children in order.
+  if (isText(el)) {
+    const { text, runs } = inlineText(el);
+    if (text) out.push({ type: 'text', text, ...(runs ? { runs } : {}), ...lookOf(ctx) });
+    return;
+  }
+  // An empty box with a height is a space to write in (a form's field, a notes box): Word keeps that room as blank lines.
+  const height = /^(\d+(?:\.\d+)?)px$/.exec(el.style.height ?? '');
+  if (!el.children.length && height && Number(height[1]) >= 20) {
+    const lines = Math.min(20, Math.max(1, Math.round(Number(height[1]) / 24)));
+    for (let i = 0; i < lines; i++) out.push({ type: 'text', text: '\u00a0' });
+    return;
+  }
+  // A container: its own words first, then its children in order. A container with boxes placed by hand reads them by place.
   const own = directTextOf(el);
-  if (own) out.push({ type: 'text', text: own });
-  for (const child of el.children as DesignNode[]) if (isElement(child)) collect(child, out, left, assets, pictures, used);
+  if (own) out.push({ type: 'text', text: own, ...lookOf(ctx) });
+  for (const child of inPlaceOrder(el.children as DesignNode[])) if (isElement(child)) collect(child, out, left, assets, pictures, used, ctx);
+}
+
+/**
+ * A picture's share of the text width, from its width on the board (CSS pixels), and its own width in the design in inches
+ * (96 pixels to the inch). A picture without a width in pixels gets its own size only.
+ */
+export function pictureBox(el: DesignElement, boardWidth: number): { share?: number; width?: number } {
+  const px = /^(\d+(?:\.\d+)?)px$/.exec(el.style.width ?? '');
+  const pct = /^(\d+(?:\.\d+)?)%$/.exec(el.style.width ?? '');
+  if (px) {
+    const designPx = Number(px[1]);
+    return boardWidth > 0 ? { share: Math.min(1, designPx / boardWidth), width: designPx / PICTURE_PX_PER_INCH } : { width: designPx / PICTURE_PX_PER_INCH };
+  }
+  if (pct) return { share: Math.min(1, Number(pct[1]) / 100) };
+  return {};
+}
+
+/** The heading level a large line of text stands for, or undefined. Only a container with inline words only is judged. */
+function headingBySize(el: DesignElement): 1 | 2 | 3 | undefined {
+  if (el.children.some((c) => isElement(c) && !INLINE.has(c.tag))) return undefined;
+  // A quotation, code or a link set large is not a heading, whatever its size.
+  if (['blockquote', 'pre', 'code', 'a', 'label', 'button'].includes(el.tag)) return undefined;
+  const size = /^(\d+(?:\.\d+)?)px$/.exec(el.style['font-size'] ?? '');
+  if (!size) return undefined;
+  const px = Number(size[1]);
+  if (px >= 36) return 1;
+  if (px >= 26) return 2;
+  if (px >= 20) return 3;
+  return undefined;
+}
+
+/**
+ * The words of a paragraph, joined as they are written (no space is added where a bold or linked word sits in the middle of one),
+ * with their looks (bold, slant, code, link). `runs` is undefined when the paragraph has no look at all.
+ */
+export function inlineText(el: DesignElement): { text: string; runs?: Run[] } {
+  const runs: Run[] = [];
+  const walk = (node: DesignNode, look: Omit<Run, 'text'>) => {
+    if (!isElement(node)) {
+      runs.push({ text: node.text, ...look });
+      return;
+    }
+    if (node.hidden) return;
+    const next: Omit<Run, 'text'> = { ...look };
+    if (node.tag === 'strong') next.bold = true;
+    if (node.tag === 'em') next.italic = true;
+    if (node.tag === 'code') next.code = true;
+    if (node.tag === 'a' && node.attrs?.href) next.href = node.attrs.href;
+    for (const child of node.children as DesignNode[]) walk(child, next);
+  };
+  for (const child of el.children as DesignNode[]) walk(child, {});
+  // Spaces are collapsed as the drawn page collapses them; empty pieces go; the words join up with the looks kept.
+  const cleaned = runs.map((r) => ({ ...r, text: r.text.replace(/\s+/g, ' ') })).filter((r) => r.text !== '');
+  if (cleaned.length) {
+    cleaned[0]!.text = cleaned[0]!.text.replace(/^ /, '');
+    cleaned[cleaned.length - 1]!.text = cleaned[cleaned.length - 1]!.text.replace(/ $/, '');
+  }
+  const kept = cleaned.filter((r) => r.text !== '');
+  const text = kept.map((r) => r.text).join('');
+  const looked = kept.some((r) => r.bold || r.italic || r.code || r.href);
+  return looked ? { text, runs: kept } : { text };
+}
+
+/** Children in reading order by place, when every child is placed by hand. Otherwise the order they were written in. */
+function inPlaceOrder(children: DesignNode[]): DesignNode[] {
+  const els = children.filter(isElement);
+  const px = (e: DesignElement, key: 'left' | 'top' | 'height') => {
+    const m = /^(-?\d+(?:\.\d+)?)px$/.exec(e.style[key] ?? '');
+    return m ? Number(m[1]) : undefined;
+  };
+  const placed = els.filter((e) => px(e, 'left') !== undefined && px(e, 'top') !== undefined);
+  if (els.length < 2 || placed.length !== els.length) return children;
+  const boxes = placed.map((e) => ({ id: e.id, x: px(e, 'left')!, y: px(e, 'top')!, h: px(e, 'height') ?? 24, el: e }));
+  return readingOrder(boxes).map((b) => b.el);
 }
 
 /** Plain sentences for what Word could not keep. Empty when all was kept. */
-export function wordNotes(left: WordNotes): string[] {
-  const notes = ['Word keeps the words and the pictures, in reading order. Fonts and colours are Word\u2019s nearest look; PDF keeps the exact look.'];
+export function wordNotes(left: WordNotes, look?: { applied: boolean; substituted: string[] }): string[] {
+  const notes = ['Word keeps the words and the pictures, in reading order. Fonts and colours are the design\u2019s where Word has them, otherwise Word\u2019s nearest look; PDF keeps the exact look.'];
+  for (const sub of look?.substituted ?? []) notes.push(`${sub.charAt(0).toUpperCase()}${sub.slice(1)}.`);
   const parts: string[] = [];
   if (left.charts) parts.push(`${left.charts} ${left.charts === 1 ? 'chart' : 'charts'}`);
   if (left.drawings) parts.push(`${left.drawings} ${left.drawings === 1 ? 'drawing' : 'drawings'}`);
@@ -140,5 +392,5 @@ export async function exportWord(design: Design, boardIds: string[], assets: Rec
   const plan = wordPlan(design, boardIds, assets);
   const result = await encode(plan.doc, plan.pictures);
   if (result.kind !== 'docx') throw new Error('Word could not be written for this design.');
-  return { bytes: result.bytes, notes: wordNotes(plan.left) };
+  return { bytes: result.bytes, notes: wordNotes(plan.left, plan.look) };
 }

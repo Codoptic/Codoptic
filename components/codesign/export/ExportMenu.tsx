@@ -2,7 +2,7 @@
 
 import { Download, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { EXPORT_FORMATS, HTML_PRESS_NOTE, countWord, sizeGroups, sizeSplitNote, type ExportFormatId } from './formats';
+import { EXPORT_FORMATS, HTML_PRESS_NOTE, WORD_NOTE, countWord, sizeGroups, sizeSplitNote, type ExportFormatId } from './formats';
 import { requestExport } from './exportClient';
 
 export interface ExportBoard {
@@ -162,8 +162,9 @@ export function ExportMenu({ designId, boards, open: openProp, onOpenChange }: E
               </div>
             ) : (
               <>
-                {/* The first thing said: presses do not play in the HTML file, so nobody is surprised by it afterwards. */}
-                <p className="text-sm text-ink-300">{HTML_PRESS_NOTE}</p>
+                {/* The note is about the chosen format only: presses do not play in the web page, and Word keeps the words and pictures. */}
+                {format === 'html' ? <p className="text-sm text-ink-300">{HTML_PRESS_NOTE}</p> : null}
+                {format === 'docx' ? <p className="text-sm text-ink-300">{WORD_NOTE}</p> : null}
                 <fieldset className="grid gap-2">
                   <legend className="mb-1 text-sm text-ink-300">What format?</legend>
                   {EXPORT_FORMATS.map((f) => (
