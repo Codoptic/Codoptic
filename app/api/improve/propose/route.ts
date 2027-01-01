@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { proposeNumberGoal, sessionProposer } from '@/lib/improve/propose';
+import { projectFacts } from '@/lib/improve/projectFacts';
+import { startPoint } from '@/lib/improve/gitPorts';
 import { ProviderIdSchema } from '@/lib/agent/providers/schema';
 import type { ProviderId } from '@/lib/agent/providers';
 
@@ -11,6 +13,8 @@ const Body = z.object({
   providerId: ProviderIdSchema.default('freerouter'),
   model: z.string().max(200).default(''),
   apiKey: z.string().max(500).default(''),
+  /** The project the card is for: its own commands and file names are given to the model (V2_J point 1a). */
+  projectRoot: z.string().min(1).max(1_000).optional(),
 });
 
 /**
@@ -23,7 +27,15 @@ export async function POST(req: Request) {
   if (!read.ok) return read.response;
   const parsed = Body.safeParse(read.value);
   if (!parsed.success) return Response.json({ card: null }, { status: 400 });
-  const { sentence, providerId, model, apiKey } = parsed.data;
+  const { sentence, providerId, model, apiKey, projectRoot } = parsed.data;
+  // The folder is checked the way a measure's try checks it: a folder that cannot start a run gets no card.
+  if (projectRoot) {
+    try {
+      startPoint(projectRoot);
+    } catch (error) {
+      return Response.json({ card: null, error: (error as Error).message }, { status: 400 });
+    }
+  }
   const session = { id: providerId as ProviderId, model, apiKey };
   const ask = sessionProposer(session, req.signal);
   let unreachable = false;
@@ -34,6 +46,6 @@ export async function POST(req: Request) {
       unreachable = true;
       throw error;
     }
-  });
+  }, projectRoot ? projectFacts(projectRoot) : '');
   return Response.json({ card, ...(unreachable ? { unreachable: true } : {}) });
 }

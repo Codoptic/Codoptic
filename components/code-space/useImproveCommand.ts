@@ -65,7 +65,7 @@ export function useImproveCommand({
     box.empty();
     if (!sentence) return open(blank('', 'Say which number to improve, or fill in the card.'), false);
     open(blank(sentence, 'Working out the measure...'), true);
-    void proposeImproveCard(sentence, providerInfo).then(({ card, unreachable }) => {
+    void proposeImproveCard(sentence, providerInfo, root).then(({ card, unreachable }) => {
       // A card closed, or replaced by a newer /improve, takes no answer.
       setImproveCard((current) => {
         if (!current || current.requestId !== requestId) return current;

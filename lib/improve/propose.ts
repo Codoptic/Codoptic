@@ -50,10 +50,12 @@ export function proposalFromInput(input: Record<string, unknown> | null): Propos
 }
 
 /** The card for one sentence, or null when the model did not propose a measure for it. */
-export async function proposeNumberGoal(sentence: string, ask: AskProposal): Promise<Proposal | null> {
+export async function proposeNumberGoal(sentence: string, ask: AskProposal, facts = ''): Promise<Proposal | null> {
   const text = sentence.trim();
   if (!text || text.length > MAX_SENTENCE) return null;
-  const content = `The person's sentence:\n<<<DATA\n${text}\nDATA>>>`;
+  // The project's own commands and file names, as data: the model names a command only from these (projectFacts.ts).
+  const known = facts.trim() ? `\n\nThe project's own commands and files:\n<<<DATA\n${facts.trim()}\nDATA>>>` : '';
+  const content = `The person's sentence:\n<<<DATA\n${text}\nDATA>>>${known}`;
   try {
     return proposalFromInput(await ask(PROPOSE_INSTRUCTIONS, content));
   } catch {

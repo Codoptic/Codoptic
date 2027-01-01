@@ -33,9 +33,9 @@ export interface TryResult {
 }
 
 /** The card for a sentence. `card` is null when no measure was proposed; `unreachable` says the model could not be asked at all. */
-export async function proposeImproveCard(sentence: string, provider: ImproveProvider): Promise<{ card: ImproveCardProposal | null; unreachable: boolean }> {
+export async function proposeImproveCard(sentence: string, provider: ImproveProvider, projectRoot?: string): Promise<{ card: ImproveCardProposal | null; unreachable: boolean }> {
   try {
-    const response = await fetchWithTimeout('/api/improve/propose', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sentence, ...provider }), timeoutMs: 20_000 });
+    const response = await fetchWithTimeout('/api/improve/propose', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sentence, ...provider, ...(projectRoot ? { projectRoot } : {}) }), timeoutMs: 20_000 });
     if (!response.ok) return { card: null, unreachable: response.status >= 500 };
     const body = (await response.json()) as { card: { settings: ImproveSettings; reason: string } | null; unreachable?: boolean };
     return { card: body.card ? { sentence, settings: body.card.settings, reason: body.card.reason } : null, unreachable: body.unreachable === true };
