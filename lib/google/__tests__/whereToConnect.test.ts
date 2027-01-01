@@ -17,7 +17,7 @@ describe('where a person is told to connect Google', () => {
 
   it('says the client id and secret are on the Plugins page when they are missing', async () => {
     const error = await clientPair({ secrets: fakeSecrets() } as never).catch((e: Error) => e);
-    expect(String(error.message)).toContain('Plugins page');
-    expect(String(error.message)).not.toContain('Tic');
+    expect(String((error as Error).message)).toContain('Plugins page');
+    expect(String((error as Error).message)).not.toContain('Tic');
   });
 });
