@@ -1,7 +1,7 @@
 import { exportedByFile } from '../exportedByFile';
 import { isTestPath } from '../completionEvidence';
 import { noteWork, notYetTold, othersNote, takenOutMessage, takesOut } from '../othersWork';
-import { readEdits } from './editShapes';
+import { readEdits, withEditNames } from './editShapes';
 import { unifiedDiff } from '@/lib/code-space/lineDiff';
 import { runInDependencyOrder } from '../writerSchedule';
 import { isDeniedWritePath, isProtectedWritePath, liveSkillWriteRefusal } from '../protectedPaths';
@@ -320,9 +320,10 @@ export async function editFile(
   const scratchLike: string[] = [];
   const topPath = str(call.input.path) || str(call.input.file_path);
   const listed = readEdits(call.input.edits);
+  const flatInput = withEditNames(call.input) as Record<string, unknown>;
   const flat =
-    !listed && typeof call.input.search === 'string' && typeof call.input.replace === 'string'
-      ? [{ path: topPath, search: call.input.search, replace: call.input.replace, reason: call.input.reason, replaceAll: call.input.replaceAll ?? call.input.replace_all }]
+    !listed && typeof flatInput.search === 'string' && typeof flatInput.replace === 'string'
+      ? [{ path: topPath, search: flatInput.search, replace: flatInput.replace, reason: flatInput.reason, replaceAll: flatInput.replaceAll ?? flatInput.replace_all }]
       : [];
   const rawEdits = (listed ?? flat).map((edit) =>
     topPath && edit && typeof edit === 'object' && !str((edit as Record<string, unknown>).path)
