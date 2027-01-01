@@ -27,6 +27,13 @@ afterEach(async () => {
 const result = (text: string) => ({ content: [{ type: 'text' as const, text }], isError: false });
 
 describe('kept card files go with their conversation (owners.ts)', () => {
+  it('ten cards kept at the same moment are all recorded, and all go with the conversation', async () => {
+    const ids = await Promise.all(Array.from({ length: 10 }, async (_, i) => (await store.storeCardResult(result(`answer ${i}`))) as string));
+    await Promise.all(ids.map((id) => owners.recordKeptCard('s1', 'r1', [{ kind: 'results', id }])));
+    await owners.forgetKeptCards('s1');
+    expect(await Promise.all(ids.map((id) => store.loadCardResult(id)))).toEqual(ids.map(() => null));
+  });
+
   it('removing a conversation removes its page and answer, and a file another conversation keeps stays', async () => {
     const shared = (await store.storeCardHtml('<p>shared</p>')) as string;
     const only = (await store.storeCardResult(result('only in s1'))) as string;

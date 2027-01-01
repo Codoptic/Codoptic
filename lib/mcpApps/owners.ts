@@ -35,9 +35,20 @@ async function writeIndex(sessionId: string, index: Index): Promise<void> {
   await fs.rename(temp, file);
 }
 
+/** Changes to the record run one after the other, so two cards kept at the same moment never drop each other's line. */
+let chain: Promise<unknown> = Promise.resolve();
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const next = chain.then(work, work);
+  chain = next.catch(() => undefined);
+  return next;
+}
+
 /** Records that a run of a conversation keeps these files. */
-export async function recordKeptCard(sessionId: string, runId: string, refs: KeptRef[]): Promise<void> {
-  if (refs.length === 0) return;
+export function recordKeptCard(sessionId: string, runId: string, refs: KeptRef[]): Promise<void> {
+  return refs.length === 0 ? Promise.resolve() : inTurn(() => recordNow(sessionId, runId, refs));
+}
+
+async function recordNow(sessionId: string, runId: string, refs: KeptRef[]): Promise<void> {
   const index = await readIndex(sessionId);
   const key = digestOf(runId);
   const merged = new Map([...(index.runs[key] ?? []), ...refs].map((ref) => [`${ref.kind}:${ref.id}`, ref]));
@@ -74,7 +85,11 @@ async function dropUnused(refs: KeptRef[]): Promise<void> {
  * Lets go the files of a conversation's runs: all of them when `runDigests` is omitted (the conversation is removed), else only the
  * runs named by their digest (a record pruned by retention). A file another run still refers to stays.
  */
-export async function forgetKeptCards(sessionId: string, runDigests?: readonly string[]): Promise<void> {
+export function forgetKeptCards(sessionId: string, runDigests?: readonly string[]): Promise<void> {
+  return inTurn(() => forgetNow(sessionId, runDigests));
+}
+
+async function forgetNow(sessionId: string, runDigests?: readonly string[]): Promise<void> {
   const index = await readIndex(sessionId);
   const gone = runDigests ? Object.keys(index.runs).filter((key) => runDigests.includes(key)) : Object.keys(index.runs);
   if (gone.length === 0 && !runDigests) await fs.rm(indexFile(sessionId), { force: true }).catch(() => undefined);
