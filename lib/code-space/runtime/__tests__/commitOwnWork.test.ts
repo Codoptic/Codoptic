@@ -1,0 +1,280 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { ToolCall } from '@/lib/agent/providers';
+import { ToolExecutor, type CodeAgentContext } from '../toolExecutor';
+import { createDefaultToolRegistry } from '../toolRegistry';
+import { PermissionManager } from '../permissionManager';
+import { TerminalRunner } from '../terminalRunner';
+import { forgetConversationRecords } from '../conversationRecord';
+
+// git_commit takes only what this conversation changed. Every case uses real git in a temp folder and the real write tools
+// (edit_file, run_command), so the ledger and the record are filled the way a run fills them.
+
+let root: string;
+let other: string;
+let stateDir: string;
+
+const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
+const headFiles = (cwd = root) => git(cwd, 'show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean).sort();
+const headSubject = (cwd = root) => git(cwd, 'log', '-1', '--format=%s').trim();
+const status = (cwd = root) => git(cwd, 'status', '--porcelain', '--untracked-files=all');
+const commitCount = (cwd = root) => Number(git(cwd, 'rev-list', '--count', 'HEAD').trim());
+
+function contextFor(dir: string, sessionId: string, runId: string, extra: Partial<CodeAgentContext> = {}): CodeAgentContext {
+  return {
+    root: dir,
+    runId,
+    projectId: 'proj-own-work',
+    sessionId,
+    autonomy: 'full_access_local',
+    emit: () => {},
+    emitRuntime: async () => {},
+    ledger: new Map(),
+    proposedFiles: new Set(),
+    proposedLedger: new Map(),
+    editFailures: new Map(),
+    readFiles: new Set(['kept.js', 'gone.js', 'old.js', 'person.js', 'mine.js']),
+    artifacts: new Map(),
+    checkpoints: [],
+    registry: createDefaultToolRegistry(),
+    permission: new PermissionManager(),
+    terminal: new TerminalRunner(),
+    userRequest: 'Fix the module.',
+    scratchFiles: new Set(),
+    ...extra,
+  } as unknown as CodeAgentContext;
+}
+
+const run = (command: string): ToolCall => ({ id: 'cmd', name: 'run_command', input: { command } });
+const commit = (message: string, input: Record<string, unknown> = {}): ToolCall => ({ id: 'commit', name: 'git_commit', input: { message, ...input } });
+const edit = (file: string, search: string, replace: string): ToolCall => ({ id: 'edit', name: 'edit_file', input: { edits: [{ path: file, search, replace, reason: 'test' }] } });
+
+beforeEach(async () => {
+  stateDir = await mkdtemp(path.join(os.tmpdir(), 'own-work-state-'));
+  process.env.CODOPTIC_STATE_DIR = stateDir;
+  // Under the working folder: the edit tool refuses /var, where the system temp folder is.
+  root = await mkdtemp(path.join(process.cwd(), '.tmp-own-work-'));
+  git(root, 'init', '-q', '-b', 'main');
+  for (const [file, text] of [['kept.js', 'module.exports = 1;\n'], ['old.js', 'old\n'], ['gone.js', 'gone\n'], ['person.js', 'person base\n'], ['mine.js', 'mine base\n']] as const) {
+    await writeFile(path.join(root, file), text, 'utf8');
+  }
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'base');
+  other = await mkdtemp(path.join(process.cwd(), '.tmp-own-work-extra-'));
+  git(other, 'init', '-q', '-b', 'main');
+  await writeFile(path.join(other, 'lib.js'), 'lib 1\n', 'utf8');
+  git(other, 'add', '-A');
+  git(other, 'commit', '-q', '-m', 'lib base');
+});
+
+afterEach(async () => {
+  forgetConversationRecords();
+  await rm(root, { recursive: true, force: true });
+  await rm(other, { recursive: true, force: true });
+  await rm(stateDir, { recursive: true, force: true });
+  delete process.env.CODOPTIC_STATE_DIR;
+});
+
+describe('git_commit takes the conversation\'s own changes', () => {
+  it('two conversations in one folder: each commits only its own files, and names the other\'s', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const b = contextFor(root, 'conv-b', 'run-b');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
+    await executor.execute(run("printf 'other\\n' > other.js"), b);
+
+    const fromA = await executor.execute(commit('conversation a'), a);
+    expect(fromA.isError).toBeFalsy();
+    expect(headFiles()).toEqual(['kept.js']);
+    expect(fromA.content).toMatch(/Left out.*other\.js/);
+    expect(status()).toContain('other.js');
+
+    const fromB = await executor.execute(commit('conversation b'), b);
+    expect(fromB.isError).toBeFalsy();
+    expect(headFiles()).toEqual(['other.js']);
+  });
+
+  it('never takes a file the person had changed before the conversation edited it', async () => {
+    await writeFile(path.join(root, 'person.js'), 'person draft, not saved yet\n', 'utf8');
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('person.js', 'person draft, not saved yet', 'agent change'), a);
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
+
+    const result = await executor.execute(commit('ordinary commit'), a);
+    expect(result.isError).toBeFalsy();
+    expect(headFiles()).toEqual(['kept.js']);
+    expect(result.content).toMatch(/Left out.*person\.js/);
+    expect(status()).toContain('person.js');
+  });
+
+  it('commits an ordinary change made by edit_file', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 3;'), a);
+    const result = await executor.execute(commit('bump the constant'), a);
+    expect(result.isError).toBeFalsy();
+    expect(headSubject()).toBe('bump the constant');
+    expect(await readFile(path.join(root, 'kept.js'), 'utf8')).toBe('module.exports = 3;\n');
+    expect(git(root, 'show', 'HEAD:kept.js')).toBe('module.exports = 3;\n');
+    expect(status()).toBe('');
+  });
+
+  it('commits a file a shell command rewrote (a formatter or generator)', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(run("printf 'module.exports = 9;\\n' > kept.js"), a);
+    const result = await executor.execute(commit('regenerate'), a);
+    expect(result.isError).toBeFalsy();
+    expect(headFiles()).toEqual(['kept.js']);
+    expect(status()).toBe('');
+  });
+
+  it('commits a file a shell command created and one it deleted', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(run("printf 'new\\n' > made.js && rm gone.js"), a);
+    const result = await executor.execute(commit('add made, drop gone'), a);
+    expect(result.isError).toBeFalsy();
+    const tree = git(root, 'ls-tree', '--name-only', 'HEAD').split('\n');
+    expect(tree).toContain('made.js');
+    expect(tree).not.toContain('gone.js');
+    expect(status()).toBe('');
+  });
+
+  it('commits a rename made by a shell command, both its old and new name', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(run('mv old.js renamed.js'), a);
+    const result = await executor.execute(commit('rename old to renamed'), a);
+    expect(result.isError).toBeFalsy();
+    expect(headFiles()).toContain('renamed.js');
+    expect(headFiles()).not.toContain('old.js');
+    expect(status()).toBe('');
+  });
+
+  it('a second run in the same conversation still commits the first run\'s files', async () => {
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 4;'), contextFor(root, 'conv-a', 'run-1'));
+    const second = contextFor(root, 'conv-a', 'run-2');
+    const result = await executor.execute(commit('from the second run'), second);
+    expect(result.isError).toBeFalsy();
+    expect(headFiles()).toEqual(['kept.js']);
+  });
+
+  it('after a restart, the conversation still commits its own files', async () => {
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 5;'), contextFor(root, 'conv-a', 'run-1'));
+    forgetConversationRecords();
+    const result = await executor.execute(commit('after restart'), contextFor(root, 'conv-a', 'run-2'));
+    expect(result.isError).toBeFalsy();
+    expect(headFiles()).toEqual(['kept.js']);
+  });
+
+  it('a second commit takes the later edits to a file committed earlier', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
+    expect((await executor.execute(commit('first'), a)).isError).toBeFalsy();
+    await executor.execute(edit('kept.js', 'module.exports = 2;', 'module.exports = 3;'), a);
+    const second = await executor.execute(commit('second'), a);
+    expect(second.isError).toBeFalsy();
+    expect(headSubject()).toBe('second');
+    expect(git(root, 'show', 'HEAD:kept.js')).toBe('module.exports = 3;\n');
+  });
+
+  it('during a merge, takes every changed file, as a merge is finished whole', async () => {
+    await writeFile(path.join(root, 'person.js'), 'person unsaved\n', 'utf8');
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 6;'), a);
+    writeFileSync(path.join(root, '.git', 'MERGE_HEAD'), `${git(root, 'rev-parse', 'HEAD').trim()}\n`, 'utf8');
+    const result = await executor.execute(commit('finish merge'), a);
+    expect(result.isError).toBeFalsy();
+    expect(headFiles()).toContain('person.js');
+    expect(headFiles()).toContain('kept.js');
+  });
+
+  it('commits everything when the person asked for everything, and not otherwise', async () => {
+    await writeFile(path.join(root, 'person.js'), 'person unsaved\n', 'utf8');
+    const executor = new ToolExecutor();
+    const asked = contextFor(root, 'conv-a', 'run-a', { userRequest: 'Commit everything in the folder.' });
+    const result = await executor.execute(commit('everything', { all: true }), asked);
+    expect(result.isError).toBeFalsy();
+    expect(headFiles()).toContain('person.js');
+    expect(status()).toBe('');
+  });
+
+  it('keeps the person\'s own change when "all" is set without the person asking for it', async () => {
+    await writeFile(path.join(root, 'person.js'), 'person unsaved\n', 'utf8');
+    const a = contextFor(root, 'conv-a', 'run-a', { userRequest: 'Commit this.' });
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 7;'), a);
+    const result = await executor.execute(commit('this only', { all: true }), a);
+    expect(result.isError).toBeFalsy();
+    expect(headFiles()).toEqual(['kept.js']);
+    expect(status()).toContain('person.js');
+  });
+
+  it('an explicit list is committed as given', async () => {
+    await writeFile(path.join(root, 'person.js'), 'person unsaved\n', 'utf8');
+    const executor = new ToolExecutor();
+    const result = await executor.execute(commit('person file', { files: ['person.js'] }), contextFor(root, 'conv-a', 'run-a'));
+    expect(result.isError).toBeFalsy();
+    expect(headFiles()).toEqual(['person.js']);
+  });
+
+  it('with nothing of its own changed, says so and names what it left out', async () => {
+    await writeFile(path.join(root, 'person.js'), 'person unsaved\n', 'utf8');
+    const before = commitCount();
+    const result = await new ToolExecutor().execute(commit('nothing of mine'), contextFor(root, 'conv-a', 'run-a'));
+    expect(result.isError).toBe(true);
+    expect(result.content).toMatch(/No change of this conversation is left to commit/);
+    expect(result.content).toMatch(/person\.js/);
+    expect(commitCount()).toBe(before);
+  });
+
+  it('an added folder that is its own repository: commits there, and names the project folder left alone', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a', { extraDirs: [other] });
+    const executor = new ToolExecutor();
+    // Written to the added repository as an edit would record it. (edit_file with an absolute path into an added folder
+    // fails in this harness before any commit; see the report. The commit path is what this test checks.)
+    await writeFile(path.join(other, 'lib.js'), 'lib 2\n', 'utf8');
+    a.ledger.set(path.join(other, 'lib.js'), { beforeContent: 'lib 1\n', afterContent: 'lib 2\n', deleted: false, existedBefore: true });
+    await writeFile(path.join(root, 'person.js'), 'person unsaved\n', 'utf8');
+    const result = await executor.execute(commit('lib change'), a);
+    expect(result.isError).toBeFalsy();
+    expect(headSubject(other)).toBe('lib change');
+    expect(git(other, 'show', 'HEAD:lib.js')).toBe('lib 2\n');
+    expect(status(other)).toBe('');
+    expect(result.content).toMatch(/Left out.*person\.js/);
+  });
+
+  it('an added folder the conversation did not change is named, not committed', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a', { extraDirs: [other] });
+    const executor = new ToolExecutor();
+    await writeFile(path.join(other, 'lib.js'), 'lib someone else\n', 'utf8');
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 8;'), a);
+    const before = commitCount(other);
+    const result = await executor.execute(commit('root only'), a);
+    expect(result.isError).toBeFalsy();
+    expect(headFiles()).toEqual(['kept.js']);
+    expect(commitCount(other)).toBe(before);
+    expect(result.content).toMatch(/Left out.*lib\.js/);
+  });
+
+  it('a file changed again after the conversation wrote it is left out and named', async () => {
+    const a = contextFor(root, 'conv-a', 'run-a');
+    const executor = new ToolExecutor();
+    await executor.execute(edit('kept.js', 'module.exports = 1;', 'module.exports = 2;'), a);
+    await writeFile(path.join(root, 'kept.js'), 'module.exports = 2;\nsomeone added this\n', 'utf8');
+    const result = await executor.execute(commit('after outside edit'), a);
+    expect(result.isError).toBe(true);
+    expect(result.content).toMatch(/kept\.js/);
+    expect(commitCount()).toBe(1);
+  });
+});

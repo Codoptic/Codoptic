@@ -8,6 +8,7 @@ import { activeProjectRoots } from '../worktreeCleanup';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 import { addWorktree, dependencyLinks, handOffWorktree, ignoredLeftBehind, ignoredNote, isHeldWorktree, removeWorktree, worktreePath } from '../worktreeManager';
 import { describeExcluded, planCommit } from '../commitSafety';
+import { canonical, noteCommitted, noteConversationChanges, planRecordedCommit, repositoryOf } from '../conversationRecord';
 import { clipHeadTail } from '../outputClip';
 import { abortMerge, continueMerge, mergeBranch, mergeStatus, mergeTouchedPaths, type ConflictFile, type MergeOutcome } from '../branchMerge';
 import { asExternalData, failedRunLog, FAILING_CONCLUSIONS, parsePullRequestUrl, pullRequestUrlFrom, readSnapshot, replyToThread, runIdFromUrl, type PullRequestSnapshot } from '../pullRequests/github';
@@ -66,6 +67,10 @@ export async function gitCommit(
   if (style) return { content: style, isError: true, recoverable: true };
   const named = namedFiles(call.input.files);
   if (named?.some((file) => file.startsWith('-'))) return { content: 'git_commit: a file name cannot start with "-".', isError: true };
+  // The record is brought up to date first, so files this conversation changed a moment ago are in it.
+  noteConversationChanges(ctx.root, ctx.sessionId || ctx.runId, ctx.ledger);
+  // Without names, an ordinary commit takes only what this conversation changed. A merge, or the person's "commit everything", takes all.
+  if (!named && !mergeInProgress(ctx.root) && !(call.input.all === true && /\b(everything|all)\b/i.test(ctx.userRequest ?? ''))) return commitOwnWork(host, ctx, message);
   // Files the caller names are committed as given; otherwise secret-looking files are left out and named back.
   const plan = planCommit(ctx.root, named ? { explicit: named } : {});
   if (plan.error) return { content: `Could not read the changes: ${plan.error}`, isError: true, recoverable: true };
@@ -74,9 +79,60 @@ export async function gitCommit(
   const staged = await git(host, ['add', '-A', '--', ...plan.files], ctx, { requireRepo: true });
   if (staged.isError) return staged;
   // During a merge, git refuses a partial commit, so the merge is finished by committing what is staged.
-  const merging = spawnSync('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd: ctx.root }).status === 0;
+  const merging = mergeInProgress(ctx.root);
   const committed = await git(host, merging ? ['commit', '-m', message] : ['commit', '-m', message, '--only', '--', ...plan.files], ctx, { requireRepo: true });
   return note ? { ...committed, content: `${committed.content}\n${note}` } : committed;
+}
+
+function mergeInProgress(root: string): boolean {
+  return spawnSync('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd: root }).status === 0;
+}
+
+/**
+ * The ordinary commit: the files this conversation changed, in each folder that holds them. Anything else changed is left out
+ * and named, so the person sees it. Nothing asks.
+ */
+async function commitOwnWork(host: ToolHost, ctx: CodeAgentContext, message: string): Promise<ToolExecutionResult> {
+  const sessionId = ctx.sessionId || ctx.runId;
+  const plan = planRecordedCommit(ctx.root, sessionId, [ctx.root, ...(ctx.extraDirs ?? [])]);
+  if (plan.error) return { content: `Could not read the changes: ${plan.error}`, isError: true, recoverable: true };
+  const notes = [describeLeftOut(plan.leftOut, ctx.root), describeExcluded(plan.excluded)].filter(Boolean).join('\n');
+  if (!plan.groups.length) {
+    return { content: notes ? `No change of this conversation is left to commit.\n${notes}` : 'Nothing to commit: no file has changed.', isError: true, recoverable: true };
+  }
+  const rootRepo = repositoryOf(ctx.root);
+  const outputs: string[] = [];
+  for (const group of plan.groups) {
+    let step: ToolExecutionResult;
+    if (group.repo === rootRepo) {
+      // The project's own folder: paths relative to it, and the same git helper (and transcript) as every other commit.
+      const rel = group.files.map((file) => path.relative(canonical(ctx.root), path.join(group.repo, file)));
+      const staged = await git(host, ['add', '-A', '--', ...rel], ctx, { requireRepo: true });
+      if (staged.isError) return staged;
+      step = await git(host, ['commit', '-m', message, '--only', '--', ...rel], ctx, { requireRepo: true });
+    } else {
+      // An added folder that is its own repository: committed there, with the same message.
+      const staged = spawnSync('git', ['add', '-A', '--', ...group.files], { cwd: group.repo, encoding: 'utf8' });
+      if (staged.status !== 0) return { content: `Could not stage in ${group.repo}: ${(staged.stderr || '').split('\n')[0]}`, isError: true, recoverable: true };
+      const committed = spawnSync('git', ['commit', '-m', message, '--only', '--', ...group.files], { cwd: group.repo, encoding: 'utf8' });
+      step = { content: `${committed.stdout || ''}${committed.stderr || ''}`.trim() || '(no output)', isError: committed.status !== 0 };
+      if (step.isError) step.content = `Commit in ${group.repo} failed: ${step.content}`;
+    }
+    if (step.isError) return { ...step, content: notes ? `${step.content}\n${notes}` : step.content };
+    noteCommitted(ctx.root, sessionId, group.repo, group.files);
+    outputs.push(step.content);
+  }
+  return { content: notes ? `${outputs.join('\n')}\n${notes}` : outputs.join('\n') };
+}
+
+/** The paths left out, shown relative to the project; a file in an added folder keeps its full path, which names the folder. */
+function describeLeftOut(paths: readonly string[], root: string): string {
+  if (!paths.length) return '';
+  const shown = paths.map((abs) => {
+    const relative = path.relative(canonical(root), abs);
+    return relative.startsWith('..') ? abs : relative;
+  });
+  return `Left out, because this conversation did not change them, or they changed after it did: ${shown.join(', ')}. To commit one on purpose, name it in files.`;
 }
 
 const CONVENTIONAL = /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^)]+\))?!?: /;

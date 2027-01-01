@@ -29,6 +29,7 @@ import {
 } from './autonomyPolicy';
 import { writeAgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { CodeAgentContext, ToolExecutionResult } from './tools/context';
+import { noteConversationChanges } from './conversationRecord';
 import { mergeExtraDirs } from './extraDirs';
 import { loadExtraDirs } from './sessionExtraDirs';
 import { str } from './tools/shared';
@@ -331,6 +332,8 @@ export class ToolExecutor implements ToolHost {
     } finally {
       // Anything that is not a pure read may have created or removed files (edits, commands, terminals, git).
       if (!READ_ONLY_TOOLS.has(call.name)) invalidateRepositoryFileCache(ctx.root);
+      // What this call changed joins the conversation's record, so a commit later (in any run or helper) knows its own files.
+      try { noteConversationChanges(ctx.root, ctx.sessionId || ctx.runId, ctx.ledger); } catch { /* the record is a guide to commits, never a reason to fail a tool */ }
     }
   }
 

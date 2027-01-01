@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ToolCall } from '@/lib/agent/providers';
 import { ToolExecutor, type CodeAgentContext } from '../toolExecutor';
+import { claimAsRun } from './conversationFixtures';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
@@ -78,10 +79,9 @@ const porcelain = () => git(tmpDir, 'status', '--porcelain');
 describe('vcsTools.gitCommit (dispatched through ToolExecutor)', () => {
   it('commits an untracked file and leaves the tree clean', async () => {
     await writeFile(path.join(tmpDir, 'new.txt'), 'hello\n', 'utf8');
-    const result = await new ToolExecutor().execute(
-      call('git_commit', { message: 'add new file' }),
-      makeContext(tmpDir, 'full_access_local'),
-    );
+    const ctx = makeContext(tmpDir, 'full_access_local');
+    claimAsRun(ctx, tmpDir, ['new.txt']);
+    const result = await new ToolExecutor().execute(call('git_commit', { message: 'add new file' }), ctx);
 
     expect(result.isError).toBeFalsy();
     expect(await headSubject()).toBe('add new file');
@@ -91,10 +91,9 @@ describe('vcsTools.gitCommit (dispatched through ToolExecutor)', () => {
 
   it('commits a modified tracked file', async () => {
     await writeFile(path.join(tmpDir, 'tracked.txt'), 'two\n', 'utf8');
-    const result = await new ToolExecutor().execute(
-      call('git_commit', { message: 'update tracked' }),
-      makeContext(tmpDir, 'full_access_local'),
-    );
+    const ctx = makeContext(tmpDir, 'full_access_local');
+    claimAsRun(ctx, tmpDir, ['tracked.txt']);
+    const result = await new ToolExecutor().execute(call('git_commit', { message: 'update tracked' }), ctx);
 
     expect(result.isError).toBeFalsy();
     expect(await headSubject()).toBe('update tracked');
@@ -122,13 +121,15 @@ describe('vcsTools.gitCommit (dispatched through ToolExecutor)', () => {
     await writeFile(path.join(tmpDir, 'tracked.txt'), 'four\n', 'utf8');
     await git(tmpDir, 'commit', '-q', '-am', 'feat: third');
     await writeFile(path.join(tmpDir, 'new.txt'), 'hello\n', 'utf8');
+    const ctx = makeContext(tmpDir, 'full_access_local');
+    claimAsRun(ctx, tmpDir, ['new.txt']);
     const before = await commitCount();
-    const refused = await new ToolExecutor().execute(call('git_commit', { message: 'add new file' }), makeContext(tmpDir, 'full_access_local'));
+    const refused = await new ToolExecutor().execute(call('git_commit', { message: 'add new file' }), ctx);
     expect(refused.isError).toBe(true);
     expect(refused.content).toMatch(/Conventional Commits/);
     expect(await commitCount()).toBe(before);
     expect(await porcelain()).toContain('new.txt');
-    const kept = await new ToolExecutor().execute(call('git_commit', { message: 'feat: add new file' }), makeContext(tmpDir, 'full_access_local'));
+    const kept = await new ToolExecutor().execute(call('git_commit', { message: 'feat: add new file' }), ctx);
     expect(kept.isError).toBeFalsy();
     expect(await headSubject()).toBe('feat: add new file');
   });
