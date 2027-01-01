@@ -21,7 +21,7 @@ export async function commandLinePrograms(input: { root: string; changed: string
   const found = new Set<string>();
   const known = new Set(input.projectFiles);
   const read = (file: string) => readFile(path.join(input.root, file), 'utf8').catch(() => '');
-  const bin = await readFile(path.join(input.root, 'package.json'), 'utf8').then((text) => (JSON.parse(text) as { bin?: unknown }).bin, () => undefined);
+  const bin = await readFile(path.join(input.root, 'package.json'), 'utf8').then((text) => (JSON.parse(text) as { bin?: unknown } | null)?.bin).catch(() => undefined);
   const bins = typeof bin === 'string' ? [bin] : bin && typeof bin === 'object' ? Object.values(bin as Record<string, unknown>) : [];
   for (const item of bins) if (typeof item === 'string') found.add(path.posix.normalize(item));
   const named = (file: string) => input.request.includes(file) || input.request.includes(path.posix.basename(file));

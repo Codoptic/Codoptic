@@ -19,8 +19,12 @@ export class CheckAhead {
 
   constructor(private readonly ctx: Ctx, private readonly input: Ask & { prompt: string; prepare?: typeof prepareCheck }) {}
 
-  /** After each turn of the author: begins once the changed files offer the same names for a while. */
+  /** After each turn of the author: begins once the changed files offer the same names for a while. It only saves time, so it never fails the run. */
   async look(): Promise<void> {
+    await this.begin().catch(() => undefined);
+  }
+
+  private async begin(): Promise<void> {
     const { ctx, input } = this;
     // A goal has agreed its points already, and a later round has its own.
     if (ctx.agreedPoints?.length || ctx.independent || input.signal?.aborted) return;

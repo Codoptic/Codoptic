@@ -21,6 +21,14 @@ describe('CheckAhead', () => {
   });
   afterEach(() => fs.rm(root, { recursive: true, force: true }));
 
+  it('never fails the run it helps, whatever the project holds', async () => {
+    await write('todo.mjs', "#!/usr/bin/env node\nexport const add = (a, b) => a + b;\nconsole.log(process.argv[2]);\n");
+    await write('package.json', '{ "type": "module" },');
+    expect(await namesOffered(root, ['todo.mjs'])).toContain('add');
+    const ahead = new CheckAhead({ root, ledger: { keys: () => { throw new Error('broken'); } } } as never, { session: {} as never, prompt: 'Build it.' });
+    await expect(ahead.look()).resolves.toBeUndefined();
+  });
+
   it('begins once the names stay the same, and hands over what it made for those names', async () => {
     const prepare = vi.fn(async () => list('double'));
     const ahead = make(prepare);

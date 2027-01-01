@@ -203,6 +203,22 @@ describe('a run with a goal', () => {
     expect(await readFile(path.join(root, 'a.txt'), 'utf8')).toBe('a\n');
   }, 40_000);
 
+  // 2 January 2027: two of nine real runs ended here, once from the check prepared ahead and once from the look for programs.
+  it('goes on when the agent writes a package.json that does not parse, and puts it right', async () => {
+    const program = "#!/usr/bin/env node\nexport function add(a, b) {\n  return a + b;\n}\nconsole.log(process.argv.slice(2).join(' '));\n";
+    script([
+      declare(),
+      call('create_files', { files: [{ path: 'todo.mjs', content: program, reason: 'x' }, { path: 'package.json', content: '{\n  "type": "module"\n},', reason: 'x' }] }),
+      write('a.txt', 'a\n'), write('b.txt', 'b\n'), write('c.txt', 'c\n'),
+      call('create_files', { files: [{ path: 'package.json', content: '{\n  "type": "module"\n}\n', overwrite: true, reason: 'x' }] }),
+      done('Written.'), done('Written.'), done('Written.'),
+    ], []);
+    const events: AgentSSEEvent[] = [];
+    await new AgentRuntime().run(request('write todo.mjs'), (event) => void events.push(event));
+    expect(JSON.stringify(events)).not.toContain('"phase":"failed"');
+    expect(await readFile(path.join(root, 'c.txt'), 'utf8')).toBe('c\n');
+  }, 40_000);
+
   it('turns long research with no file changes into a mission and keeps going until the check says it is met', async () => {
     const seen = script(
       [...(await longReads()), done('The README is read.'), done('The README is still the same.')],
