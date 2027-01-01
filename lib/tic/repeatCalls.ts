@@ -7,18 +7,28 @@
 /** Three identical calls in a row is a loop. Two is not: a check can legitimately be asked twice. */
 export const REPEAT_LIMIT = 3;
 
+/**
+ * A call is stopped only when it is the same call AND each of the last three runs of it got the same result: a scroll, a key
+ * press, a wait or a job that reports a change is never stopped, because its result moves on.
+ */
 export class RepeatCalls {
-  private last: string | undefined;
-  private count = 0;
+  private readonly runs: Array<{ key: string; result: string }> = [];
 
-  /** Notes one call. True when it is the third identical call in a row, so it must not run. */
-  next(name: string, input: unknown): boolean {
-    const key = `${name} ${stableJson(input)}`;
-    this.count = key === this.last ? this.count + 1 : 1;
-    this.last = key;
-    return this.count >= REPEAT_LIMIT;
+  /** True when the next identical call must not run: the last three runs were this call, each with the same result. */
+  blocked(name: string, input: unknown): boolean {
+    const key = callKey(name, input);
+    const last = this.runs.slice(-REPEAT_LIMIT);
+    return last.length === REPEAT_LIMIT && last.every((run) => run.key === key && run.result === last[0]!.result);
+  }
+
+  /** Records a call that ran, with the text it got back. */
+  note(name: string, input: unknown, result: string): void {
+    this.runs.push({ key: callKey(name, input), result });
+    if (this.runs.length > REPEAT_LIMIT) this.runs.shift();
   }
 }
+
+const callKey = (name: string, input: unknown): string => `${name} ${stableJson(input)}`;
 
 /** The text the model gets for a call that is stopped as a repeat. Plain words, and a way forward. */
 export const REPEAT_STOPPED = `Not run: this is the same call for the third time in a row, with the same input. Try a different way, or say what is missing. Do not repeat it.`;

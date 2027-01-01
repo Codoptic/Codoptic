@@ -414,7 +414,7 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
       if (call.partialArguments !== undefined) { ledger.failed = true; await reply({ text: 'Not run: the request was cut off before it was complete. Ask again in shorter parts.', failed: true, shown: didNotRun('a request the reply cut off') }); continue; }
       const atOnce = call.name === 'file_read' ? READS_PER_STEP : CALLS_PER_STEP;
       if (index >= atOnce) { await reply({ text: `Not run: only ${atOnce} steps at a time. Ask for the rest next.`, failed: true }); continue; }
-      if (repeats.next(call.name, call.input)) { await reply({ text: REPEAT_STOPPED, failed: true }); continue; }
+      if (repeats.blocked(call.name, call.input)) { await reply({ text: REPEAT_STOPPED, failed: true }); continue; }
       // An app tool that is not loaded yet is loaded now; the model calls it again on its next step.
       if (!tool && deps.tools.some((item) => item.deferred && item.spec.name === call.name)) { await reply(loadedOnCall(call.name)); continue; }
       if (!tool) { await reply({ text: twice.has(call.name) ? `Two tools are called ${call.name}, so neither is used.` : unknownToolText(call.name, offered.map((item) => item.spec.name)), failed: true }); continue; }
@@ -451,6 +451,7 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
         const askedBy = verdict.by === 'asked';
         const changesBefore = askedBy ? new Set((await readChanges(ticId)).map((change) => change.id)) : undefined;
         const ran = await perform(ticId, tool, call.input, action, askedBy ? 'asked' : byRule || action.kind === 'share' ? 'rule' : 'free', via, signal, undefined, deps.handoff, verdict.by === 'grant', asked?.ok ? asked.words : undefined, deps.quietModel ?? deps.model);
+        repeats.note(call.name, call.input, ran.text);
         // A yes the person never gave is said plainly, with the way back: Tic names what it did and offers Undo.
         // "Say Undo" is said only when the change was written to the undo record (undo/changes.ts), so it is never a false promise.
         const undoable = changesBefore ? (await readChanges(ticId)).some((change) => change.state === 'open' && !changesBefore.has(change.id)) : false;
