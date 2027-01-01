@@ -26,19 +26,49 @@ export const SHEET_ROW_LIMIT = 1000;
 
 // ---------- Docs: reading order ----------
 
-interface Run { textRun?: { content?: string } }
+interface Run {
+  textRun?: { content?: string };
+  person?: { personProperties?: { name?: string; email?: string } };
+  richLink?: { richLinkProperties?: { title?: string } };
+  dateElement?: { dateElementProperties?: { displayText?: string } };
+  inlineObjectElement?: unknown;
+}
+interface Story { content?: Element[] }
+/** A document tab's own stories: its headers, footers and footnotes (read from each tab with includeTabsContent). */
+interface DocumentTab { body?: DocBody; headers?: Record<string, Story>; footers?: Record<string, Story>; footnotes?: Record<string, Story> }
 interface Paragraph { elements?: Run[]; bullet?: unknown }
 interface Cell { content?: Element[] }
 interface Element { paragraph?: Paragraph; table?: { tableRows?: Array<{ tableCells?: Cell[] }> } }
 interface DocBody { content?: Element[] }
-interface Tab { tabProperties?: { title?: string }; childTabs?: Tab[]; documentTab?: { body?: DocBody } }
+interface Tab { tabProperties?: { title?: string }; childTabs?: Tab[]; documentTab?: DocumentTab }
+
+/** One run of a paragraph as words. */
+function runText(run: Run): string {
+  if (run.textRun) return run.textRun.content ?? '';
+  if (run.person) return run.person.personProperties?.name || run.person.personProperties?.email || 'a person';
+  if (run.richLink) return run.richLink.richLinkProperties?.title || 'a link';
+  if (run.dateElement) return run.dateElement.dateElementProperties?.displayText || 'a date';
+  if (run.inlineObjectElement) return '[picture not read]';
+  return '';
+}
+
+/** Headers, footers and footnotes of one set of stories, each labelled. */
+function storiesText(stories: Record<string, Story> | undefined, label: string): string {
+  let out = '';
+  for (const story of Object.values(stories ?? {})) {
+    const text = bodyText(story.content).trim();
+    if (text) out += `${label}: ${text}\n`;
+  }
+  return out;
+}
 
 /** The text of a body in reading order: paragraphs top to bottom, bullets marked, tables row by row with cells joined by a bar. */
 export function bodyText(content: Element[] | undefined): string {
   let out = '';
   for (const part of content ?? []) {
     if (part.paragraph) {
-      const text = (part.paragraph.elements ?? []).map((run) => run.textRun?.content ?? '').join('');
+      // Text, people, links to files and dates are carried; a picture is named, so it is never silently left out (A6).
+      const text = (part.paragraph.elements ?? []).map(runText).join('');
       if (text.trim() !== '') out += part.paragraph.bullet ? `- ${text.replace(/\n$/, '')}\n` : text;
     } else if (part.table) {
       for (const row of part.table.tableRows ?? []) {
@@ -54,7 +84,8 @@ export function bodyText(content: Element[] | undefined): string {
 function tabsInOrder(tabs: Tab[] | undefined, depth = 0): string {
   let out = '';
   for (const tab of tabs ?? []) {
-    out += `${'#'.repeat(Math.min(depth + 2, 4))} ${tab.tabProperties?.title ?? 'Tab'}\n${bodyText(tab.documentTab?.body?.content)}`;
+    const own = tab.documentTab;
+    out += `${'#'.repeat(Math.min(depth + 2, 4))} ${tab.tabProperties?.title ?? 'Tab'}\n${bodyText(own?.body?.content)}${storiesText(own?.headers, 'Header')}${storiesText(own?.footers, 'Footer')}${storiesText(own?.footnotes, 'Footnote')}`;
     out += tabsInOrder(tab.childTabs, depth + 1);
   }
   return out;
@@ -63,10 +94,10 @@ function tabsInOrder(tabs: Tab[] | undefined, depth = 0): string {
 export async function readDoc(r: Resolved, s: Session, id: string): Promise<{ title: string; text: string }> {
   const doc = await apiJson(r, s, 'GET', `${DOCS}/${encodeURIComponent(id)}?includeTabsContent=true`);
   const tabs = Array.isArray(doc.tabs) ? (doc.tabs as Tab[]) : undefined;
-  const headers = doc.headers && typeof doc.headers === 'object' ? Object.values(doc.headers as Record<string, { content?: Element[] }>) : [];
-  const headerText = headers.map((h) => bodyText(h.content)).filter((t) => t.trim() !== '').map((t) => `Header: ${t}`).join('');
+  // Each tab carries its own stories when there are tabs; the document's own are read as before (A6).
+  const outside = `${storiesText(doc.headers as Record<string, Story>, 'Header')}${storiesText(doc.footers as Record<string, Story>, 'Footer')}${storiesText(doc.footnotes as Record<string, Story>, 'Footnote')}`;
   const body = tabs?.length ? tabsInOrder(tabs) : bodyText((doc.body as DocBody | undefined)?.content);
-  return { title: String(doc.title ?? ''), text: `${headerText}${body}` };
+  return { title: String(doc.title ?? ''), text: `${outside}${body}` };
 }
 
 // ---------- Docs: writes ----------
