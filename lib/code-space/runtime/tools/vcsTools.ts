@@ -6,7 +6,7 @@ import { writeAgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { formatAutonomyBlockedToolMessage } from '../autonomyPolicy';
 import { activeProjectRoots } from '../worktreeCleanup';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
-import { addWorktree, dependencyLinks, handOffWorktree, ignoredLeftBehind, ignoredNote, isHeldWorktree, removeWorktree, worktreePath } from '../worktreeManager';
+import { addWorktree, dependencyLinks, handOffWorktree, ignoredLeftBehind, ignoredNote, isHeldWorktree, removeWorktree, unsavedCommits, worktreePath } from '../worktreeManager';
 import { describeExcluded, planCommit } from '../commitSafety';
 import { canonical, noteCommitted, noteConversationChanges, planRecordedCommit, repositoryOf } from '../conversationRecord';
 import { clipHeadTail } from '../outputClip';
@@ -576,6 +576,10 @@ export async function worktreeRemove(host: ToolHost, call: ToolCall, ctx: CodeAg
   const dirty = spawnSync('git', ['status', '--porcelain'], { cwd: dest, encoding: 'utf8' });
   if (dirty.status === 0 && dirty.stdout.trim() && call.input.force !== true) {
     return { content: `Worktree ${id} has uncommitted changes. Pass force true to remove it anyway.`, isError: true, recoverable: true };
+  }
+  const commits = unsavedCommits(dest);
+  if (commits && call.input.force !== true) {
+    return { content: `Worktree ${id} holds ${commits} ${commits === 1 ? 'commit' : 'commits'} that no branch keeps. Make a branch there first (git branch <name>), or pass force true to remove it anyway.`, isError: true, recoverable: true };
   }
   // Ignored output the run made is not in git, so removing the folder would lose it. Force does not override this.
   const kept = ignoredLeftBehind(repo, dest, dependencyLinks(dest));

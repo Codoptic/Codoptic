@@ -123,4 +123,15 @@ describe('useSessionStore', () => {
     });
     expect(store.sessionsRef.current.map((s) => s.id)).toEqual([b.id]);
   });
+
+  it('keeps a tool call’s app card, picture and undo when a later update only changes its status', () => {
+    const session = createSession('p1');
+    act(() => store.updateSession(session));
+    const card = { uri: 'ui://codoptic-lab/chart', server: 'chart-lab', tool: 'show_chart', key: 'k1', htmlHash: 'h1', resultId: 'r1' };
+    act(() => store.upsertSessionToolCall(session.id, { id: 'call-1', name: 'mcp__chart-lab__show_chart', status: 'running', summary: 'Running' }));
+    act(() => store.upsertSessionToolCall(session.id, { id: 'call-1', name: 'mcp__chart-lab__show_chart', status: 'success', summary: 'Done', media: { card } }));
+    act(() => store.upsertSessionToolCall(session.id, { id: 'call-1', name: 'mcp__chart-lab__show_chart', status: 'success', summary: 'Done again' }));
+    const call = store.sessionsRef.current.find((s) => s.id === session.id)!.toolCalls.find((c) => c.id === 'call-1')!;
+    expect(call.media?.card).toEqual(card);
+  });
 });
