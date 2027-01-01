@@ -31,6 +31,8 @@ import { readChanges } from './undo/changes';
 import { readSettings } from './settings';
 import { refreshEarlier } from './checkpoint';
 import { REPEAT_STOPPED, RepeatCalls, unknownToolText } from './repeatCalls';
+/** The repeat record of each Tic's current turn, so a call approved later (outside the turn's loop) is counted too. */
+const turnRepeats = new Map<string, RepeatCalls>();
 import type { SkillRef } from './skillFacts';
 
 /** Offered after a declined public search: the same research run privately, on this Mac, with the folders the person names. */
@@ -337,6 +339,7 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
   const failures = new FailureStreak();
   /** The same call again and again in a row, over this turn (repeatCalls.ts). */
   const repeats = new RepeatCalls();
+  turnRepeats.set(ticId, repeats);
   // The one question asked.ts may put to a model: the same model as Tic's, private when the conversation is.
   const askJudge: AskJudge = (question, facts) => (deps.quietModel ?? deps.model)([{ role: 'user', content: question }], [], facts).then((reply) => reply.text);
   const most = via === 'goal' ? GOAL_STEPS : MAX_STEPS;
@@ -600,6 +603,8 @@ export function answerApproval(ticId: string, approvalId: string, yes: boolean, 
     // Written first: if Codoptic stops half way, the next turn knows the result is not known.
     if (matches) await appendEntry(ticId, { role: 'note', approvalId, shown: '', text: `The person approved: ${approval.preview}\nDoing it now. If no result follows, Codoptic stopped before it finished, so check before doing it again.` });
     const outcome = matches ? await perform(ticId, tool, approval.input, { kind: approval.kind, target: approval.target, seen: approval.seen }, 'approval', opts.via, signal, approval.id, deps.handoff, false, undefined, deps.quietModel ?? deps.model) : { text: 'It could not run: the request no longer matches what was shown.', failed: true };
+    // A call approved later is a run too: it breaks a row of repeats in this turn's record.
+    if (matches) turnRepeats.get(ticId)?.note(approval.tool, approval.input, outcome.text);
     await updateState(ticId, (state) => {
       const found = state.approvals.find((item) => item.id === approvalId);
       if (found) found.status = outcome.failed ? 'failed' : 'done';

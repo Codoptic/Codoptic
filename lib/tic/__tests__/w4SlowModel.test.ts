@@ -3,10 +3,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ticModel, SLOW_WORDS, StalledModel, LOCAL_FIRST_WORD_MS } from '../model';
 import type { ProviderSession } from '@/lib/agent/providers';
 
-const script = vi.hoisted(() => ({ run: null as null | ((signal: AbortSignal) => AsyncGenerator<unknown>) }));
+const script = vi.hoisted(() => ({ run: null as null | ((signal: AbortSignal) => AsyncGenerator<unknown>), signal: null as AbortSignal | null }));
 vi.mock('@/lib/agent/providers', async (original) => ({
   ...(await original<typeof import('@/lib/agent/providers')>()),
-  chatTurnWithToolsStream: (_session: unknown, _messages: unknown, _tools: unknown, options: { signal: AbortSignal }) => script.run!(options.signal),
+  chatTurnWithToolsStream: (_session: unknown, _messages: unknown, _tools: unknown, options: { signal: AbortSignal }) => {
+    script.signal = options.signal;
+    return script.run!(options.signal);
+  },
 }));
 
 const session: ProviderSession = { id: 'local', model: 'local-model', endpoint: 'http://127.0.0.1:9/v1', apiKey: '', thinking: false };
@@ -16,8 +19,18 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
 });
 
-/** Resolves after `ms` on the fake clock; the test moves the clock. */
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+/**
+ * Resolves after `ms` on the fake clock; the test moves the clock. Like a real stream, it rejects when the caller aborts, so a
+ * turn that gives up on a model is not carried on by a fake that ignores the signal.
+ */
+const wait = (ms: number) =>
+  new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    script.signal?.addEventListener('abort', () => {
+      clearTimeout(timer);
+      reject(new Error('aborted'));
+    }, { once: true });
+  });
 
 async function* hung(signal: AbortSignal): AsyncGenerator<unknown> {
   await new Promise<void>((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))));

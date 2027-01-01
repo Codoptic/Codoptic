@@ -65,9 +65,9 @@ import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './w
 import { watchingView, type WatchingView } from './watching';
 import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandOut, type ReplyTo, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
 import type { WatchNotice } from './watches';
-import { pushToPhones, type AlertKind } from '@/lib/remote/push';
-import { holdForMorning, sendMorning, type MorningDelivery } from './morning';
-import { setOutageAlert, type OutageChannel } from './channels/outage';
+import { phoneState, pushToPhones, type AlertKind } from '@/lib/remote/push';
+import { GENERIC_APPROVAL, GENERIC_LAPSED, holdForMorning, sendMorning, type MorningDelivery } from './morning';
+import { outageOpen, setOutageAlert, type OutageChannel } from './channels/outage';
 import { readRemote } from '@/lib/remote/store';
 import { localDay, usageReport, usageTokensByTag } from '@/lib/analytics/ledger';
 import { exportFileName, exportMarkdown } from './exportMarkdown';
@@ -216,14 +216,50 @@ export function phoneKind(notice: Notice, alert?: AlertKind): AlertKind | undefi
 export async function notify(ticId: string, title: string, body: string, notice: Notice = 'routine', extra: NotifyExtra = {}): Promise<void> {
   const settings = await readSettings(ticId).catch(() => null);
   if (!settings || !allowedBy(settings, notice)) return;
+  const important = notice === 'approval' || Boolean(extra.channel || extra.hold || extra.approvalId);
   if (notice !== 'reminder' && inQuietHours(settings.quiet)) {
-    if (notice === 'approval' || extra.channel || extra.hold) await holdForMorning(ticId, { title, body: body.slice(0, 160), ...(extra.approvalId ? { approvalId: extra.approvalId } : {}), ...(extra.channel ? { channel: extra.channel } : {}), ...(extra.alertKind ? { alertKind: extra.alertKind } : {}), ...(extra.routineChannel ? { routineChannel: extra.routineChannel } : {}) }).catch(() => undefined);
+    if (important) await holdForMorning(ticId, { title, body: body.slice(0, 160), ...(extra.approvalId ? { approvalId: extra.approvalId } : {}), ...(extra.channel ? { channel: extra.channel } : {}), ...(extra.alertKind ? { alertKind: extra.alertKind } : {}), ...(extra.routineChannel ? { routineChannel: extra.routineChannel } : {}) }).catch(() => undefined);
     return;
   }
   // The phone's own switches: an approval is a "needs" push, and anything else Tic says unprompted is a "done" push.
   const kind = phoneKind(notice, extra.alertKind);
   const tag = extra.approvalId ? `tic-approval-${extra.approvalId}` : extra.channel ? `tic-${ticId}-channel-${extra.channel}` : `tic-${ticId}-${notice}`;
+  if (important) {
+    await reachNow(ticId, { title, body: body.slice(0, 160), kind, tag, ...(extra.approvalId ? { approvalId: extra.approvalId } : {}), ...(extra.channel ? { channel: extra.channel } : {}), ...(extra.routineChannel ? { routineChannel: extra.routineChannel } : {}) }, notice);
+    return;
+  }
   await pushToPhones({ title, body: body.slice(0, 160), path: '/phone?tab=tic', tag }, kind).catch(() => 0);
+}
+
+/**
+ * The same route at any hour for what must not be missed (an approval, a missed routine, a broken channel): the note in the Tic chat
+ * is written first, then the routine's own channel if it has one, else the paired phones, else a chat channel that is not broken.
+ * With phones paired but this kind switched off, the chat note is all it gets. An approval's words never go to a chat channel.
+ */
+async function reachNow(ticId: string, line: { title: string; body: string; kind?: AlertKind; tag: string; path?: string; approvalId?: string; channel?: OutageChannel; routineChannel?: RoutineChannel }, notice: Notice): Promise<void> {
+  try {
+    await appendEntry(ticId, { role: 'note', text: `${line.title}: ${line.body}` });
+  } catch {
+    // The note did not land: the item is kept for the next pass, which writes it before any push.
+    await holdForMorning(ticId, { title: line.title, body: line.body, ...(line.approvalId ? { approvalId: line.approvalId } : {}), ...(line.channel ? { channel: line.channel } : {}), ...(line.kind ? { alertKind: line.kind } : {}), ...(line.routineChannel ? { routineChannel: line.routineChannel } : {}) }).catch(() => undefined);
+    return;
+  }
+  if (line.routineChannel && line.routineChannel !== 'all' && (await deliver(ticId, line.title, line.body, notice, line.routineChannel)) === undefined) return;
+  const state = await phoneState(line.kind);
+  if (state === 'off') return;
+  if (state === 'on' && (await pushToPhones({ title: line.title, body: line.body, path: '/phone?tab=tic', tag: line.tag }, line.kind).catch(() => 0)) > 0) return;
+  const approval = Boolean(line.approvalId);
+  const words = approval ? (line.title.startsWith('No yes') ? GENERIC_LAPSED : GENERIC_APPROVAL) : `${line.title}: ${line.body}`;
+  await sendToChatChannels(ticId, words, line.channel ? [line.channel] : []);
+}
+
+/** Sends to the first chat channel that is set up and not broken, skipping `exclude`. Returns true when one took it. */
+async function sendToChatChannels(ticId: string, text: string, exclude: OutageChannel[]): Promise<boolean> {
+  for (const channel of ['telegram', 'slack', 'whatsapp', 'email'] as const) {
+    if (exclude.includes(channel) || (await outageOpen(ticId, channel))) continue;
+    if (await sendOwnerOf(ticId, channel, text).catch(() => false)) return true;
+  }
+  return false;
 }
 
 const COULD_NOT_ANSWER = 'Tic could not answer just now. Try again in a moment.';
@@ -1260,6 +1296,7 @@ async function morningTick(ticId: string, now: number): Promise<void> {
 function morningDelivery(ticId: string): MorningDelivery {
   return {
     routine: (line) => deliver(ticId, line.title, line.body, 'routine', line.routineChannel).then((note) => note === undefined, () => false),
+    phoneState: (line) => phoneState(line.kind),
     phone: (line, text) => pushToPhones({ title: line.title, body: text.slice(0, 600), path: '/phone?tab=tic', tag: line.tag }, line.kind).then((sent) => sent > 0, () => false),
     channels: async (_line, text, exclude) => {
       for (const channel of ['telegram', 'slack', 'whatsapp', 'email'] as const) {
@@ -1281,10 +1318,10 @@ setRoutineHooks({
     if (!first) return Promise.resolve();
     const routineChannel = items.length === 1 ? first.channel : undefined;
     const title = items.length === 1 ? `${first.title} did not run` : `${items.length} routines did not run`;
-    const list = items.map((item) => `${item.title} (due ${clockOf(item.due)})`).join(', ');
+    // Each item carries its own real reason (asleep, or skipped for the token limit), so the words are never the wrong ones.
     const body = items.length === 1
-      ? `It was due ${clockOf(first.due)} and the Mac was asleep or off. Run it now from Routines.`
-      : `${list}. The Mac was asleep or off. Run them now from Routines.`;
+      ? `It was due ${clockOf(first.due)}. ${first.note}`
+      : items.map((item) => `${item.title} (due ${clockOf(item.due)}): ${item.note}`).join(' ');
     return notify(ticId, title, body, 'routine', { hold: true, alertKind: 'done', ...(routineChannel ? { routineChannel } : {}) });
   },
   // Today's token limit is reached, so a routine waits for the count to reset, as it does for quiet hours.

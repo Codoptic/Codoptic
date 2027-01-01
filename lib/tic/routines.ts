@@ -39,7 +39,7 @@ export function setStreakAlert(alert: StreakAlert | null): void {
  */
 export interface RoutineHooks {
   tick: (ticId: string, now: number) => Promise<void>;
-  missed: (ticId: string, items: Array<{ title: string; due: number; channel?: RoutineChannel }>) => Promise<void>;
+  missed: (ticId: string, items: Array<{ title: string; due: number; channel?: RoutineChannel; note: string }>) => Promise<void>;
   limited: (ticId: string) => Promise<boolean>;
 }
 const hooks = shared('routines.hooks', () => ({ current: null as Partial<RoutineHooks> | null }));
@@ -209,6 +209,16 @@ function checkinInstruction(watches: string[]): string {
 }
 
 /** Whether a day's calendar date is the same as another's, on this Mac. */
+/** What a routine that did not run because the Mac was asleep or off says, and what a skipped one says about its next run. */
+const ASLEEP_NOTE = 'The Mac was asleep or off. Run it now from Routines.';
+const HALF_DAY_MS = 12 * 60 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
+/** A run time as the person reads it, for example "Mon 4 Jan, 09:00", or "no later run". */
+function whenText(at: number | null): string {
+  if (at === null) return 'no later run';
+  return new Intl.DateTimeFormat('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(at));
+}
+
 function sameDay(a: number, b: number): boolean {
   const x = new Date(a);
   const y = new Date(b);
@@ -523,12 +533,12 @@ export function clearBriefPreferences(ticId: string, id?: string): Promise<void>
  * Finds the slots that are due, applies the rules that stop a run (paused, late, outside check-in hours, quiet hours),
  * and claims the ones that will run by saving their next time first. Returns those routines and the next wake time.
  */
-async function claimDue(ticId: string, now: number, paused: boolean, settings: TicSettings, limited = false): Promise<{ launch: Routine[]; wake: number | null; missed: Array<{ title: string; due: number; channel?: RoutineChannel }> }> {
+async function claimDue(ticId: string, now: number, paused: boolean, settings: TicSettings, limited = false): Promise<{ launch: Routine[]; wake: number | null; missed: Array<{ title: string; due: number; channel?: RoutineChannel; note: string }> }> {
   return inTurn(routinesFile(ticId), async () => {
     const records = await readRecords(ticId);
     const launch: Routine[] = [];
     const rows: RoutineRun[] = [];
-    const missed: Array<{ title: string; due: number; channel?: RoutineChannel }> = [];
+    const missed: Array<{ title: string; due: number; channel?: RoutineChannel; note: string }> = [];
     let changed = false;
     for (const record of records) {
       if (!record.enabled || record.nextAt === null || record.nextAt > now) continue;
@@ -558,14 +568,20 @@ async function claimDue(ticId: string, now: number, paused: boolean, settings: T
           log('missed', 'Replaced by a newer run of this routine.');
           continue;
         }
+        // A daily slot whose day has passed is skipped, with its next run named. A weekly or monthly slot has time to spare, so it runs.
         if (record.timing.kind !== 'once' && !sameDay(due, now)) {
-          log('missed', 'Held by the token limit, and its day has passed.');
-          missed.push({ title: record.title, due, ...(record.channel ? { channel: record.channel } : {}) });
-          advance();
-          continue;
+          const next = nextOccurrence(record.timing, now, record.createdAt);
+          if (next === null || next - now <= HALF_DAY_MS) {
+            const when = sameDay(due, now - DAY_MS) ? "yesterday's" : "an earlier day's";
+            const note = `Skipped: ${when} token limit was reached. Next run: ${whenText(next)}.`;
+            log('skipped', note);
+            missed.push({ title: record.title, due, note, ...(record.channel ? { channel: record.channel } : {}) });
+            advance();
+            continue;
+          }
         }
       }
-      if (!resumed && !catchUpAllowed(record.kind, due, now)) { log('missed', 'The Mac was off or asleep at the time.'); missed.push({ title: record.title, due, ...(record.channel ? { channel: record.channel } : {}) }); advance(); continue; }
+      if (!resumed && !catchUpAllowed(record.kind, due, now)) { log('missed', 'The Mac was off or asleep at the time.'); missed.push({ title: record.title, due, note: ASLEEP_NOTE, ...(record.channel ? { channel: record.channel } : {}) }); advance(); continue; }
       // Check-ins only look inside their hours; outside them the slot passes without a row.
       const inHours = record.kind !== 'checkin' || (settings.checkin !== null && inSpan(minuteOf(now), settings.checkin.from, settings.checkin.to));
       if (!inHours) { advance(); continue; }

@@ -6,6 +6,8 @@
 
 /** Three identical calls in a row is a loop. Two is not: a check can legitimately be asked twice. */
 export const REPEAT_LIMIT = 3;
+/** Tools that wait, report progress, press a key or scroll: asking them again is how they move on, so they are never stopped. */
+const MOVES_ON = /(^|_)(wait|scroll|key|status|progress)(_|$)/;
 
 /**
  * A call is stopped only when it is the same call AND each of the last three runs of it got the same result: a scroll, a key
@@ -16,12 +18,13 @@ export class RepeatCalls {
 
   /** True when the next identical call must not run: the last three runs were this call, each with the same result. */
   blocked(name: string, input: unknown): boolean {
+    if (MOVES_ON.test(name)) return false;
     const key = callKey(name, input);
     const last = this.runs.slice(-REPEAT_LIMIT);
     return last.length === REPEAT_LIMIT && last.every((run) => run.key === key && run.result === last[0]!.result);
   }
 
-  /** Records a call that ran, with the text it got back. */
+  /** Records a call that ran, with the text it got back. Any call that ran in between, such as an approved one, breaks the row. */
   note(name: string, input: unknown, result: string): void {
     this.runs.push({ key: callKey(name, input), result });
     if (this.runs.length > REPEAT_LIMIT) this.runs.shift();
@@ -31,7 +34,7 @@ export class RepeatCalls {
 const callKey = (name: string, input: unknown): string => `${name} ${stableJson(input)}`;
 
 /** The text the model gets for a call that is stopped as a repeat. Plain words, and a way forward. */
-export const REPEAT_STOPPED = `Not run: this is the same call for the third time in a row, with the same input. Try a different way, or say what is missing. Do not repeat it.`;
+export const REPEAT_STOPPED = `Not run: this same call has given the same result three times in a row. Try a different way, or say what is missing. Do not repeat it.`;
 
 /** The real tool name closest to a name that is not one, or undefined when none is close enough to be a likely slip. */
 export function nearestName(name: string, names: readonly string[]): string | undefined {

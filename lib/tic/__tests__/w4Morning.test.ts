@@ -10,6 +10,7 @@ const app: string[] = [];
 const sentToChannels: string[] = [];
 const delivery: MorningDelivery = {
   routine: async () => false,
+  phoneState: async () => 'on',
   phone: async (line, text) => (await pushToPhones({ title: line.title, body: text, path: '/phone?tab=tic', tag: line.tag }, line.kind)) > 0,
   channels: async (_line, text, exclude) => {
     if (exclude.length >= 4) return false;
@@ -26,6 +27,7 @@ import { useStateDir } from './adversary-harness';
 
 const pushed = vi.hoisted(() => [] as Array<{ title: string; body: string; tag: string; kind?: string }>);
 vi.mock('@/lib/remote/push', () => ({
+  phoneState: vi.fn(async () => 'on'),
   pushToPhones: vi.fn(async (note: { title: string; body: string; tag: string }, kind?: string) => {
     pushed.push({ title: note.title, body: note.body, tag: note.tag, kind });
     return 1;

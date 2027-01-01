@@ -7,6 +7,7 @@
  * owner address that wrote, in the same thread, and at most 20 an hour. The password lives in the macOS Keychain, never in a file.
  */
 import { noteTicMail } from '../watches';
+import { noteChannelState } from './outage';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -526,14 +527,18 @@ async function checkOnce(ticId: string, deps: EmailDeps): Promise<void> {
     }
     runtime.failures = 0;
     runtime.readProblem = null;
+    void noteChannelState(ticId, 'email', 'running');
   } catch (error) {
     runtime.failures += 1;
     clients.get(ticId)?.close();
     clients.delete(ticId);
     // The server's own words can hold the account name, so only the kind of failure is kept.
-    runtime.readProblem = (error as { authenticationFailed?: boolean }).authenticationFailed
+    const refused = (error as { authenticationFailed?: boolean }).authenticationFailed === true;
+    runtime.readProblem = refused
       ? 'The mailbox refused the sign-in, so mail is not being read.'
       : 'The mailbox could not be reached, so mail is not being read. Trying again.';
+    // A refused sign-in stays refused until the person fixes it, so it is told; a dropped connection is retried, not told.
+    if (refused) void noteChannelState(ticId, 'email', 'bad_token', runtime.readProblem);
   }
 }
 

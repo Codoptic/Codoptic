@@ -11,6 +11,7 @@ import { useStateDir } from './adversary-harness';
 
 const pushed = vi.hoisted(() => [] as Array<{ title: string; body: string; tag: string; kind?: string }>);
 vi.mock('@/lib/remote/push', () => ({
+  phoneState: vi.fn(async () => 'on'),
   pushToPhones: vi.fn(async (note: { title: string; body: string; tag: string }, kind?: string) => {
     pushed.push({ title: note.title, body: note.body, tag: note.tag, kind });
     return 1;
@@ -137,7 +138,7 @@ describe('a message that waits behind a slow reply', () => {
 });
 
 describe('a slot held by the token limit, once the count resets', () => {
-  it('is told as missed when its day has passed, and is not run by itself the next day', async () => {
+  it('is skipped, with its next run named, when its day has passed, and is not run by itself the next day', async () => {
     let limited = true;
     setRoutineHooks({ tick: async () => undefined, missed: notifyMissed, limited: async () => limited });
     await saveSettings(ticId, { briefAt: '09:00', quiet: null });
@@ -151,7 +152,7 @@ describe('a slot held by the token limit, once the count resets', () => {
     vi.setSystemTime(at(2026, 6, 10, 7, 30));
     await advance(MINUTE);
     expect(spy).not.toHaveBeenCalled();
-    expect((await readRoutineHistory(ticId))[0]!.outcome).toBe('missed');
+    expect((await readRoutineHistory(ticId))[0]!.outcome).toBe('skipped');
     expect(pushed.at(-1)?.title).toBe('Morning brief did not run');
   });
 

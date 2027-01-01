@@ -59,6 +59,17 @@ export const wantsAlert = (phone: Pick<Phone, 'alerts'>, kind?: AlertKind): bool
 
 export interface PushNote { title: string; body: string; path: string; tag: string; urgent?: boolean; /** Answer buttons for one approval. Each token is single-use. */ actions?: NotificationAction[] }
 
+/**
+ * What the paired phones say about one kind of notice: 'none' when no phone is paired (so a chat channel may take it), 'off' when
+ * phones are paired but none asked for this kind (so it goes to the chat note only), and 'on' when at least one wants it.
+ */
+export async function phoneState(kind?: AlertKind): Promise<'none' | 'off' | 'on'> {
+  const remote = await readRemote();
+  const paired = remote.enabled ? remote.phones.filter((phone) => phone.push) : [];
+  if (!paired.length) return 'none';
+  return paired.some((phone) => wantsAlert(phone, kind)) ? 'on' : 'off';
+}
+
 /** Sends to every phone that asked for it. A phone whose subscription has ended is taken off the list. */
 export async function pushToPhones(note: PushNote, kind?: AlertKind): Promise<number> {
   const remote = await readRemote();
