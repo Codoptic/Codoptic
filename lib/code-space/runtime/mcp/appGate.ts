@@ -26,6 +26,8 @@ export interface AppToolRule {
 export type AppGateAction = 'today' | 'run' | 'ask' | 'ask_every_time' | 'refuse';
 
 export interface AppGate {
+  /** Asks at full access too (mail sent in the person's name). */
+  always?: boolean;
   action: AppGateAction;
   reason: string;
   message?: string;
@@ -103,7 +105,7 @@ export interface BuiltinAction {
  */
 export function gateBuiltinTool(name: string, action: BuiltinAction | undefined, autonomy: AutonomyLevel, readOnlyMode = false): AppGate {
   // A tool the server does not know is not run without a question.
-  if (!action) return { action: 'ask_every_time', reason: 'This tool is not in Codoptic’s Google set, so it asks first.' };
+  if (!action) return { action: 'ask_every_time', always: true, reason: 'This tool is not in Codoptic’s Google set, so it asks first.' };
   if (action.kind === 'read') return { action: 'run', reason: 'Reading what you switched on does not ask.' };
   if (readOnlyMode) {
     return {
@@ -116,7 +118,7 @@ export function gateBuiltinTool(name: string, action: BuiltinAction | undefined,
   }
   if (action.kind === 'send' || action.kind === 'delete' || action.kind === 'buy') {
     const reason = action.preview ?? 'This sends, deletes or buys something, so it asks each time.';
-    return { action: 'ask_every_time', reason };
+    return { action: 'ask_every_time', always: true, reason };
   }
   if (autonomy === 'suggest_only') return { action: 'ask', reason: action.preview ?? 'You review each change, so this asks first.' };
   return { action: 'run', reason: 'Making or changing a file you asked for does not ask.' };
