@@ -139,6 +139,8 @@ export function Editor({ id }: { id: string }) {
     if (film.act([{ op: 'add_shot', shot: { id: shotId, name: 'New shot' } }], 'Add a shot')) {
       setSelectedId(shotId);
       setNewShotId(shotId);
+      // On a phone the shot's details are in a sheet: the new shot opens it, so its words box can take the keyboard.
+      if (phone) setSheet(true);
     }
   };
 

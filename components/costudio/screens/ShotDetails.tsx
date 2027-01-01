@@ -83,8 +83,11 @@ export function ShotDetails(props: ShotDetailsProps) {
   const picker = useRef<HTMLInputElement>(null);
   const lineBox = useRef<HTMLDivElement>(null);
   // A shot that was just added takes the keyboard in its spoken-line box, so its words can be written at once.
+  // The focus waits a turn: a dialog that holds this panel (a phone's sheet) moves the keyboard to its own button when it opens.
   useEffect(() => {
-    if (props.focusLine) lineBox.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus();
+    if (!props.focusLine) return;
+    const timer = setTimeout(() => lineBox.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus(), 0);
+    return () => clearTimeout(timer);
   }, [props.focusLine, shot.id]);
   const moveName = useId();
   const cutName = useId();

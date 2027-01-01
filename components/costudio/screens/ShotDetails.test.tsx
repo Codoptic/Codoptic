@@ -239,7 +239,7 @@ it('a shot just added takes the keyboard in its spoken-line box', async () => {
   const root = createRoot(box);
   await act(async () => root.render(<ShotDetails {...props(shot({ line: '' }))} focusLine />));
   const words = box.querySelector<HTMLTextAreaElement>('[aria-label="Spoken line"] textarea');
-  expect(document.activeElement).toBe(words);
+  await vi.waitFor(() => expect(document.activeElement).toBe(words));
   root.unmount();
 });
 
