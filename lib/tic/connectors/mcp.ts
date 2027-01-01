@@ -16,6 +16,7 @@ import { expandServerSpec, readMcpConfigFile, type McpServerSpec } from '@/lib/c
 import { USER_MCP_FILE } from '@/lib/code-space/runtime/mcp/userServers';
 import { MAX_CALL_MS, McpSession, type CallOutcome, type DiscoveredTool } from '@/lib/code-space/runtime/mcp/session';
 import type { McpToolAnnotations } from '@/lib/code-space/runtime/mcp/annotations';
+import type { QuestionOutcome } from '../serverQuestions';
 import { pinAccepts } from '@/lib/code-space/runtime/mcp/manager';
 import { MCP_SERVER_NAME_PATTERN, mcpServerFingerprint } from '@/lib/code-space/runtime/mcpApproval';
 import { getMcpToolPins, isMcpServerApproved, trustStorePath } from '@/lib/code-space/runtime/workspaceTrust';
@@ -29,7 +30,8 @@ import type { TicTool, ToolAction, ToolContext, ToolOutcome } from '../tool';
 import { findServerToolsTool } from './serverFind';
 import { stepNote } from '../live';
 import { WAIT_NOTE_MS, waitingWords } from '@/lib/code-space/runtime/mcp/waiting';
-import { askServerQuestion, fieldsOf, type QuestionDeps } from '@/lib/code-space/runtime/mcp/serverQuestion';
+import { fieldsOf } from '@/lib/code-space/runtime/mcp/serverQuestion';
+import { askInChat, type Channel } from '../serverQuestions';
 
 /** Tools Tic holds from the person's servers in all (Code Space keeps 200 per server; Tic keeps this many in all, and says so). */
 export const MCP_TOOL_LIMIT = 400;
@@ -70,7 +72,8 @@ export interface McpDeps {
    * Parks a server's question as a waiting call in this run, so the person can answer it in Tic. Without it, a question is declined
    * and the tool's result says so; a password, token or key question is always refused and named.
    */
-  question?: QuestionDeps & { runId: string };
+  /** Where a server's question is asked for this Tic, resolved at each call (a cached list is shared by every Tic). Without it, a question is declined. */
+  questionFor?: (ticId: string) => { channel: () => Channel | null; send: (channel: Channel, text: string) => Promise<boolean> } | undefined;
   /** Workspace folders whose approvals count. Without it, every workspace in the trust store is used. */
   approvedRoots?: () => Promise<string[]>;
   isApproved?: (root: string, name: string, fingerprint: string, scope?: 'project' | 'user' | 'plugin') => Promise<boolean>;
@@ -330,18 +333,23 @@ async function withWaitNote<T>(ticId: string, step: string, server: string, work
  * A server's question during a call. With no way to park it, it is declined; a password, token or key is refused. Either way the
  * note goes into the tool's result, so the person sees it in Tic.
  */
-function questionHandler(spec: McpServerSpec, context: ToolContext, deps: McpDeps, notes: string[]): (request: { message: string; requestedSchema: unknown }) => ReturnType<typeof askServerQuestion> {
+function questionHandler(spec: McpServerSpec, deps: McpDeps, ticId: string, notes: string[], ended: AbortSignal): (request: { message: string; requestedSchema: unknown }) => Promise<QuestionOutcome> {
   return async (request) => {
     const fields = fieldsOf(request.requestedSchema);
     if ('refused' in fields) {
       notes.push(`The "${spec.name}" server asked for a password, token or key in a form. That is refused: enter it in the tool server settings instead.`);
       return { action: 'decline' };
     }
-    if (!deps.question) {
-      notes.push(`The "${spec.name}" server asked a question that Tic cannot answer yet, so it was declined.`);
+    const where = deps.questionFor?.(ticId);
+    const channel = where?.channel() ?? null;
+    if (!where || !channel) {
+      notes.push(`The "${spec.name}" server asked a question, but no chat is open to ask it in, so it was declined.`);
       return { action: 'decline' };
     }
-    return askServerQuestion({ server: spec.name, message: request.message, schema: request.requestedSchema, runId: deps.question.runId, toolCallId: undefined, signal: context.signal }, deps.question);
+    const outcome = await askInChat({ ticId, channel, server: spec.name, message: request.message, fields: fields.fields, signal: ended }, (text) => where.send(channel, text));
+    if (outcome.action === 'decline') notes.push(`The person skipped the question from "${spec.name}".`);
+    if (outcome.action === 'cancel') notes.push(`The question from "${spec.name}" ended before it was answered.`);
+    return outcome;
   };
 }
 
@@ -352,6 +360,9 @@ function questionHandler(spec: McpServerSpec, context: ToolContext, deps: McpDep
 async function runServerTool(spec: McpServerSpec, toolName: string, root: string, input: Record<string, unknown>, context: ToolContext, deps: McpDeps, stepName: string): Promise<ToolOutcome> {
   const label = `${toolName} on the "${spec.name}" server`;
   const notes: string[] = [];
+  // A question is open only while its call runs: when the call ends, however it ends, the question ends with it.
+  const ended = new AbortController();
+  context.signal?.addEventListener('abort', () => ended.abort(), { once: true });
   try {
     if (!(await approvingRoot(spec, [root], deps))) return failed(`The "${spec.name}" server is no longer approved in Codoptic, so ${label} did not run.`);
     const listMs = deps.listTimeoutMs ?? LIST_TIMEOUT_MS;
@@ -362,7 +373,7 @@ async function runServerTool(spec: McpServerSpec, toolName: string, root: string
       const pins = (await (deps.pinsOf ?? getMcpToolPins)(root, spec.name, spec.scope, mcpServerFingerprint(spec))) ?? {};
       const current = tools.find((tool) => tool.name === toolName);
       if (!current || !acceptedBy(current, pins)) return null;
-      return within(session.callTool(toolName, input, { signal: context.signal, onQuestion: questionHandler(spec, context, deps, notes) }), callMs);
+      return within(session.callTool(toolName, input, { signal: context.signal, onQuestion: questionHandler(spec, deps, context.ticId, notes, ended.signal) }), callMs);
     }));
     if (!outcome) return failed(`${label} has changed since you approved it, so it did not run. Approve the change in Codoptic first.`);
     const files = await keepPictures(outcome.images ?? [], context.ticId, deps.folder).catch(() => []);
@@ -376,6 +387,8 @@ async function runServerTool(spec: McpServerSpec, toolName: string, root: string
     };
   } catch (error) {
     return failed(`${label} could not run: ${message(error)}`);
+  } finally {
+    ended.abort();
   }
 }
 

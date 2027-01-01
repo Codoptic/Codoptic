@@ -107,10 +107,10 @@ describe('a server question during a call', () => {
     expect(result.text).toContain('server got decline');
     expect(result.text).toContain('asked for a password, token or key in a form. That is refused');
   });
-  it('declines a plain question, and says that Tic cannot answer it yet, when nothing can park it', async () => {
+  it('declines a plain question, and says that no chat is open to ask it in, when none can take it', async () => {
     const list = await mcpTools(depsFor({ maps: [tool('route')] }, {}, askingSession({})));
     const result = await list.find((item) => item.spec.name === 'mcp__maps__route')!.run({}, ctx);
     expect(result.text).toContain('server got decline');
-    expect(result.text).toContain('asked a question that Tic cannot answer yet, so it was declined.');
+    expect(result.text).toContain('asked a question, but no chat is open to ask it in, so it was declined.');
   });
 });

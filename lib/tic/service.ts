@@ -6,6 +6,7 @@ import { attachedFacts, TIC_MESSAGE_CHARS } from './attachments';
 import { appleTools } from './connectors/apple';
 import { googleTools } from './connectors/google';
 import { appTools, offerFrom, serverCatalogue, type ServerCatalogue } from './connectors/mcp';
+import { replyInChat, type Channel } from './serverQuestions';
 import { ticAppsPort } from './connectors/appsPort';
 import { pluginsVersion } from '@/lib/plugins/changes';
 import type { HandRequest, TicTool, ToolOutcome } from './tool';
@@ -97,10 +98,18 @@ let servers: ({ at: number; version: number } & ServerSource) | null = null;
 function serverSource(): ServerSource {
   const stale = !servers || Date.now() - servers.at > 5 * 60_000 || servers.version !== pluginsVersion();
   if (stale) {
-    const deps = { apps: { port: ticAppsPort() } };
+    const deps = { apps: { port: ticAppsPort() }, questionFor: questionsOf };
     servers = { at: Date.now(), version: pluginsVersion(), catalogue: serverCatalogue(deps).catch(() => ({ built: [], failed: 0, remote: 0, waiting: 0, details: [] })), apps: appTools(deps).catch(() => []) };
   }
   return servers!;
+}
+
+/** Where a server's question is asked for one Tic: in the chat its latest turn came from, or nowhere (declined) when that is not a chat. */
+function questionsOf(ticId: string) {
+  return {
+    channel: (): Channel | null => chatOf(turnChannel.get(ticId) ?? 'mac'),
+    send: (channel: Channel, text: string) => sendOwnerOf(ticId, channel, text).catch(() => false),
+  };
 }
 
 /** The names of the MCP tools this Tic has used in its own conversation, from the entries it keeps. Read only. */
@@ -334,7 +343,14 @@ async function stoppedNote(ticId: string, since: number, redirected: boolean): P
 }
 
 /** One turn: the live state, the stop button and the error note. Only ever run inside inSlot. */
+/** The chat channel the latest turn of each Tic came from: a server's question is asked there. */
+const turnChannel = new Map<string, Via>();
+function chatOf(via: Via): Channel | null {
+  return CHANNEL_VIA.has(via) ? (via as Channel) : null;
+}
+
 async function turn<T>(ticId: string, via: Via, work: (signal: AbortSignal) => Promise<T>, report?: { outcome?: RunOutcome }, external?: AbortSignal): Promise<T | null> {
+  turnChannel.set(ticId, via);
   const live: LiveTurn = startTurn(ticId, via);
   // A job that owns this turn (a goal, say) can stop it: the turn's own stop does the rest.
   if (external) {
@@ -764,6 +780,12 @@ const opening = shared('service.opening', () => new Map<string, { text: string; 
  */
 export async function channelMessage(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { sayFailure?: boolean; replyTo?: ReplyTo; openKey?: string; about?: string } = {}, askNow: typeof ask = ask): Promise<{ text?: string; reply?: Promise<Entry | null> }> {
   const words = message.trim().slice(0, TIC_MESSAGE_CHARS);
+  // A server's question waiting in this chat takes the reply first; a stop still stops, as it always has.
+  const chat = chatOf(via);
+  if (chat) {
+    const reply = replyInChat(ticId, chat, message);
+    if (reply.kind === 'answered') return { text: reply.reply };
+  }
   // A goal waiting for the person's answer takes this message as the answer, unless it is a stop.
   if (!isStopWords(message) && answerGoal(ticId, words)) return { text: 'Thanks. Carrying on with the same goal.' };
   // Questions about jobs and stopping one by name are answered here, from the list, with no model turn.
