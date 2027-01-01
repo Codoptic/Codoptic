@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it, vi, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
 import { ACCOUNT, MicrosoftError, type MicrosoftDeps } from '../client';
 import { htmlToText, decodeEntities } from '../html';
 import { isoIn, offsetMinutes } from '../time';
@@ -155,6 +155,13 @@ describe('Outlook mail', () => {
 });
 
 describe('Outlook calendar', () => {
+  const zone = process.env.TZ;
+  beforeAll(() => void (process.env.TZ = 'Australia/Sydney'));
+  afterAll(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
+
   it('events are shown in the Mac’s zone, recurring occurrences each appear, and an all-day event shows its date only', async () => {
     const { net, tool } = setup({ calendar: true });
     route(net, graph('/me/calendarView'), () => ({

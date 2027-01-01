@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -8,6 +8,14 @@ import { ffmpegPath } from '../exec';
 import { posterFile, startPicture } from '../poster';
 import type { Take } from '../types';
 import { project, shot } from './fixtures';
+
+const haveFfmpeg = (() => {
+  try {
+    return existsSync(ffmpegPath());
+  } catch {
+    return false;
+  }
+})();
 
 const run = promisify(execFile);
 const clipTake: Take = { id: 'c1', kind: 'clip', asset: 'e'.repeat(64), mime: 'video/mp4', width: 320, height: 240, seconds: 4, by: 'upload', prompt: 'x', costCents: 0, at: 1 };
@@ -30,7 +38,7 @@ describe('start picture', () => {
   });
 });
 
-describe('a frame of a clip', () => {
+describe.skipIf(!haveFfmpeg)('a frame of a clip', () => {
   it('is made once, is cached, and a trimmed start counts from the clip itself', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'poster-'));
     try {

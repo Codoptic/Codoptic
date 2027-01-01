@@ -9,7 +9,7 @@ import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 import type { CodeAgentContext, LedgerEntry } from '../toolExecutor';
 import { alreadyRead } from './alreadyRead';
-import { resetSandboxProbes } from '../sandboxRuntime';
+import { readOnlyShellAvailable, resetSandboxProbes } from '../sandboxRuntime';
 
 vi.mock('@/lib/agent/providers', () => {
   const chatTurnWithTools = vi.fn();
@@ -107,7 +107,8 @@ function runnerFor(runId: string): SubagentRunner {
   return runner;
 }
 
-describe("a helper's real npm test in a folder another helper is writing in", () => {
+// Only there does a helper that owns files get a shell for its checks; the sandbox is off under the test runner, so it is asked as if on.
+describe.runIf(readOnlyShellAvailable({ ...process.env, CODE_SPACE_SANDBOX: 'on' }))("a helper's real npm test in a folder another helper is writing in", () => {
   it("is not sent back for another helper's failing node --test file, and its footer names that file's owner", async () => {
     const release = gate();
     let aFirstSummaryRefused = false;

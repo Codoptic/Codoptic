@@ -17,9 +17,9 @@ import type { ToolHost } from '../tools/host';
 import { listRunsTool, manageScheduleTool, messageRunTool, readRunTool, startRunTool } from '../tools/runsTools';
 import { waitFor } from '../tools/waitTool';
 
-vi.mock('@/lib/agent/providers', () => {
+vi.mock('@/lib/agent/providers', async (original) => {
   const chatTurnWithTools = vi.fn();
-  return { chatTurnWithTools, chatTurnWithToolsStream: async function* (...args: unknown[]) { yield { type: 'final', turn: await chatTurnWithTools(...args) }; } };
+  return { ...(await original<object>()), chatTurnWithTools, chatTurnWithToolsStream: async function* (...args: unknown[]) { yield { type: 'final', turn: await chatTurnWithTools(...args) }; } };
 });
 vi.mock('../fullAccess', async (original) => ({ ...(await original<object>()), neverAsks: () => full }));
 let full = true;

@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import { readOnlyShellAvailable } from '../../sandboxRuntime';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -80,7 +82,10 @@ async function run(addGo: string, probe: string, prompt = 'Add returns the sum o
   return { state, saw };
 }
 
-describe('the Go bench with the real go tool', () => {
+const hasGo = spawnSync('go', ['version']).status === 0;
+
+// A probe runs only in a sandbox that can turn the network off.
+describe.skipIf(!hasGo || !readOnlyShellAvailable({ ...process.env, CODE_SPACE_SANDBOX: 'on' }))('the Go bench with the real go tool', () => {
   it('passes a right change, with the probe run by go test', async () => {
     const { state, saw } = await run(ADD('a + b'), PROBE);
     expect(saw).toContain('8');
@@ -120,7 +125,7 @@ describe('the Go bench with the real go tool', () => {
   }, 180_000);
 });
 
-describe('a Go check leaves only its own files in the package', () => {
+describe.skipIf(!hasGo)('a Go check leaves only its own files in the package', () => {
   it('removes a stale marked probe or helper when a check starts, and keeps the person\'s own files', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'w8-stale-'));
     dirs.push(root);

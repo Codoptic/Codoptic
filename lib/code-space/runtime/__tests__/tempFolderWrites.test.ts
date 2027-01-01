@@ -19,6 +19,8 @@ const project = path.join(process.cwd(), `.tmp-q8-project-${tag}`);
 const runFolder = mkdtempSync(path.join(os.tmpdir(), 'q8-run-'));
 const tmpLink = `/tmp/q8-home-link-${tag}`;
 const runLink = path.join(runFolder, 'home-link');
+/** Out of every temporary folder, however deep this machine keeps them: two levels up is still /tmp on Linux. */
+const UP = Array.from({ length: runFolder.split('/').length }, () => '..').join('/');
 const exec = `q8-exec-${tag}`;
 const execRunId = `q8-exec-run-${tag}`;
 
@@ -49,7 +51,7 @@ describe('temporary folders: going there', () => {
   for (const [what, line] of [
     ['a link in /tmp that points at the home folder', `cd ${tmpLink} && echo hi > out.txt`],
     ['only reading through that link', `cd ${tmpLink} && ls`],
-    ['.. out of the run folder', 'cd $TMPDIR/../.. && echo hi > out.txt'],
+    ['.. out of the run folder', `cd $TMPDIR/${UP} && echo hi > out.txt`],
     ['going on to the home folder', `cd /tmp && cd ${os.homedir()} && ls`],
     ['a write up and out of the folder', 'cd /tmp/q8-check && echo hi > ../../Users/q8/out.txt'],
     ['a git hook, when the cd fails', 'cd /tmp/q8-missing; echo x > .git/hooks/pre-commit'],
@@ -84,7 +86,7 @@ describe('temporary folders: the command path (run temp folder set)', () => {
     ['a link in /tmp that points at the home folder', `echo hi > ${tmpLink}/out.txt`],
     ['a link in the run folder that points at the home folder', `echo hi > $TMPDIR/home-link/out.txt`],
     ['.. out of /tmp to the home folder', 'echo hi > /tmp/../Users/q8/out.txt'],
-    ['.. out of $TMPDIR, past its parent', 'echo hi > $TMPDIR/../../escape.txt'],
+    ['.. out of $TMPDIR, past its parent', `echo hi > $TMPDIR/${UP}/escape.txt`],
     ['the run folder itself, deleted', 'rm -rf $TMPDIR'],
     ['the run folder, braces, deleted', 'rm -rf ${TMPDIR}/'],
     ['$TMPDIR set by the command itself to the home folder', 'export TMPDIR=$HOME; echo hi > $TMPDIR/out.txt'],

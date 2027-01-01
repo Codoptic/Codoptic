@@ -4,7 +4,7 @@
  * test pattern. Nothing calls a model.
  */
 import { execFile } from 'node:child_process';
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -12,6 +12,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ffmpegPath, run } from '../exec';
 import { pieceArgs, type PieceSpec } from '../film';
 import { clipCameraOf, clipTailOf, tailWordsOf } from '../clipCamera';
+
+const haveFfmpeg = (() => {
+  try {
+    return existsSync(ffmpegPath());
+  } catch {
+    return false;
+  }
+})();
 
 const exec = promisify(execFile);
 const FPS = 24;
@@ -83,6 +91,7 @@ const base: PieceSpec = {
 };
 
 beforeAll(async () => {
+  if (!haveFfmpeg) return;
   dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codoptic-clipmotion-'));
   still = path.join(dir, 'frozen.mp4');
   moving = path.join(dir, 'moving.mp4');
@@ -95,7 +104,7 @@ afterAll(async () => {
 });
 
 // Timing: these renders take a few seconds each on a busy Mac, so the limit is generous. Nothing waits on a fixed pause.
-describe('movement in a rendered shot', () => {
+describe.skipIf(!haveFfmpeg)('movement in a rendered shot', () => {
   it('the chosen push in moves a clip that is itself still', async () => {
     const steps = stepsOf(await render({ ...base, source: { ...base.source, file: still, seconds: 4 }, move: 'push_in', seconds: 4 }));
     expect(steps.filter((s) => s > 0.05).length).toBeGreaterThan(steps.length * 0.8);

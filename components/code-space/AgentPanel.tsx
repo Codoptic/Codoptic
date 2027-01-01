@@ -2,7 +2,7 @@
 
 import { readableAnswers } from '@/lib/code-space/clarificationAnswers';
 import { CheckLine } from './CheckLine';
-import React, { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from 'react';
 import { conversationFileName, conversationJson, conversationMarkdown } from '@/lib/code-space/transcript';
 import { downloadTextFile } from '@/lib/export/download';
 import { ArrowDown, ArrowUp, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp, Columns2, Copy, Cpu, Download, Ellipsis, ExternalLink, FileDiff, FileSearch, FilePen, FoldVertical, Folder, FolderInput, GitBranch, Layers, Loader2, Mic, Minimize2, PanelLeftOpen, PanelRightOpen, Pencil, Plug, RefreshCw, Share2, ShieldCheck, Square, Undo2, Workflow } from 'lucide-react';
@@ -684,7 +684,9 @@ export function AgentPanel({
   const [prompt, setPrompt] = useState(() => composerDrafts.get(session?.id ?? '')?.text ?? '');
   // What the box holds now, for a card's Undo (a card can answer after the box has changed).
   const promptNow = useRef(prompt);
-  promptNow.current = prompt;
+  useLayoutEffect(() => {
+    promptNow.current = prompt;
+  }, [prompt]);
   // An app card's text is added to this chat's message box on a new line; it is never sent from here. The card's event
   // bubbles up to this panel only, so a second chat open at the same time does not receive it (components/chat/AppCard.tsx).
   const panelRoot = useRef<HTMLDivElement>(null);

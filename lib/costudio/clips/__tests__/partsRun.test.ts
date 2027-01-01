@@ -5,7 +5,7 @@
  * repeated frame at a seam. The clip program is a stand-in: ffmpeg draws each part from its picture, as the program does.
  */
 import { execFile } from 'node:child_process';
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -16,6 +16,14 @@ import type { Project } from '../../types';
 import { makeClip, type ClipEnv, type ClipProgram } from '../job';
 import type { StoredJob } from '../../jobs';
 import { framesForParts, planParts } from '../parts';
+
+const haveFfmpeg = (() => {
+  try {
+    return existsSync(ffmpegPath());
+  } catch {
+    return false;
+  }
+})();
 
 const exec = promisify(execFile);
 const W = 160;
@@ -134,7 +142,7 @@ const change = (a: Uint8Array, b: Uint8Array) => {
   return s / a.length;
 };
 
-describe('a shot made in parts', () => {
+describe.skipIf(!haveFfmpeg)('a shot made in parts', () => {
   it('makes each part from the last good frame of the one before, and joins them into one take', async () => {
     const { project, shotId } = await filmWithShot();
     const calls: Call[] = [];

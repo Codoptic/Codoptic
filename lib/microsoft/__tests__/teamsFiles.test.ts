@@ -125,7 +125,8 @@ describe('OneDrive and SharePoint', () => {
     expect(net.seen.some((s) => s.url.endsWith('/content'))).toBe(false);
   });
 
-  it('a PDF is read through the same reader as Google’s part', async () => {
+  // The text of a PDF is read by macOS itself.
+  it.runIf(process.platform === 'darwin')('a PDF is read through the same reader as Google’s part', async () => {
     const { net, tool } = setup({ files: true });
     const pdf = makePdf(['Invoice total 42']);
     route(net, (url) => url.endsWith('/items/p1?$select=id,name,size,eTag,file,parentReference'), () => ({ id: 'p1', name: 'invoice.pdf', size: pdf.length, eTag: '"p"' }));

@@ -1,3 +1,4 @@
+import http from 'node:http';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { ACCOUNT, type MicrosoftDeps } from '../client';
 import { microsoftTools } from '../../tic/connectors/microsoft';
@@ -188,7 +189,6 @@ describe('an approval names the chat or file, from what was listed or read', () 
 });
 
 describe('a failed sign-in is kept and shown, and the browser is not told it worked', () => {
-  const http = require('node:http') as typeof import('node:http');
   /** Plays the browser: sends the reply to the loopback listener, and returns its status and words. */
   function browserReply(url: string): Promise<{ status: number; body: string }> {
     const authorize = new URL(url);

@@ -17,7 +17,7 @@ process.env.HOME = `${tmp}-home`;
 process.env.CODOPTIC_STATE_DIR = tmp;
 const shots = process.argv[2] ?? tmp;
 
-let outsideHits: string[] = [];
+const outsideHits: string[] = [];
 const outside = http.createServer((req, res) => {
   outsideHits.push(`${req.method} ${req.url}`);
   res.setHeader('access-control-allow-origin', '*');

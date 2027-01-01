@@ -5,7 +5,7 @@
  * the heavy lock goes between two parts. The clip program is a stand-in, as in partsRun.test.ts.
  */
 import { execFile } from 'node:child_process';
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -17,6 +17,14 @@ import type { StoredJob } from '../../jobs';
 import { makeClip, type ClipEnv, type ClipProgram } from '../job';
 import { lastFrame } from '../partFiles';
 import { withHeavyLock } from '../heavy';
+
+const haveFfmpeg = (() => {
+  try {
+    return existsSync(ffmpegPath());
+  } catch {
+    return false;
+  }
+})();
 
 vi.mock('../partFiles', async (importOriginal) => {
   const real = await importOriginal<typeof import('../partFiles')>();
@@ -129,7 +137,7 @@ async function partsDir(project: Project, shotId: string): Promise<string> {
   return path.join(process.env.CODOPTIC_STATE_DIR!, 'work', project.id, 'clip-parts', shotId);
 }
 
-describe('a stopped shot is joined again only when it is unchanged', () => {
+describe.skipIf(!haveFfmpeg)('a stopped shot is joined again only when it is unchanged', () => {
   it('resumes when nothing changed (a guard: the finished part is kept)', async () => {
     const { project, shotId } = await filmWithShot();
     await stopAfterFirstPart(project, shotId);
@@ -178,7 +186,7 @@ describe('a stopped shot is joined again only when it is unchanged', () => {
   }, 120_000);
 });
 
-describe('progress across a shot', () => {
+describe.skipIf(!haveFfmpeg)('progress across a shot', () => {
   it('never goes back from one part to the next', async () => {
     const { project, shotId } = await filmWithShot(12);
     const seen: number[] = [];
@@ -189,7 +197,7 @@ describe('progress across a shot', () => {
   }, 120_000);
 });
 
-describe('a frame that cannot be read', () => {
+describe.skipIf(!haveFfmpeg)('a frame that cannot be read', () => {
   it('is a later part that failed: the finished parts are used and the rest is a slow move', async () => {
     const { project, shotId } = await filmWithShot();
     vi.mocked(lastFrame).mockRejectedValueOnce(new Error('The last frame could not be read.'));
@@ -200,7 +208,7 @@ describe('a frame that cannot be read', () => {
   }, 120_000);
 });
 
-describe('a picture or clip waiting for the heavy lock', () => {
+describe.skipIf(!haveFfmpeg)('a picture or clip waiting for the heavy lock', () => {
   it('goes between two parts of a shot', async () => {
     const { project, shotId } = await filmWithShot();
     const order: string[] = [];

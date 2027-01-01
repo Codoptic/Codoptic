@@ -88,7 +88,7 @@ describe('a package script runs quietly without passing the flag to the script (
     expect(scriptArgs('yarn', 'lint', '/x', '/x')).toEqual(['--silent', 'run', 'lint']);
   });
 
-  it('the real pnpm does not pass --silent to the script', async () => {
+  it.skipIf(spawnSync('pnpm', ['--version']).status !== 0)('the real pnpm does not pass --silent to the script', async () => {
     const root = await project({ 'package.json': JSON.stringify({ scripts: { typecheck: `node -e "process.exit(process.argv.includes('--silent') ? 3 : 0)"` } }), 'pnpm-lock.yaml': 'lockfileVersion: 9\n' });
     const [check] = checksFor(root);
     const ran = spawnSync(check!.command, check!.args, { cwd: root, encoding: 'utf8' });

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { gateBuiltinTool } from '@/lib/code-space/runtime/mcp/appGate';
 import { answerApproval, runTic } from '../../tic/loop';
 import { firstTic, readState } from '../../tic/store';
-import { call, clock, scripted, turn, useStateDir } from '../../tic/__tests__/adversary-harness';
+import { call, clock, scripted, turn, useStateDir as stateDirForEach } from '../../tic/__tests__/adversary-harness';
 import { microsoftTools } from '../../tic/connectors/microsoft';
 import { ACCOUNT, type MicrosoftDeps } from '../client';
 import { MicrosoftNames } from '../names';
@@ -15,7 +15,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { STAND_IN_CLIENT_ID, fakeSecrets, microsoftStandIn } from './standIn';
 
-useStateDir();
+stateDirForEach();
 
 const CHAT = '19:a@thread.v2';
 const SEND = 'mcp__codoptic-microsoft__teams_send_chat';
