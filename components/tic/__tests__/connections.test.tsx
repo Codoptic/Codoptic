@@ -146,12 +146,12 @@ describe('Connections on the Mac', () => {
     expect(opened).toHaveBeenCalledWith('https://accounts.google.com/o/oauth2/v2/auth?state=abc', '_blank', 'noopener');
   });
 
-  it('lists the Google steps, including the three APIs and the 7-day sign-out', async () => {
+  it('lists the Google steps, including the six APIs and the 7-day sign-out', async () => {
     await render();
     expect(textOf()).toContain('console.cloud.google.com');
-    expect(textOf()).toContain('Gmail API, Google Calendar API and Google Drive API');
+    expect(textOf()).toContain('Gmail, Google Calendar, Google Drive, Google Docs, Google Sheets and Google Slides APIs');
     expect(textOf()).toContain('add your own address as a test user');
-    expect(textOf()).toContain('signs out every 7 days');
+    expect(textOf()).toContain('Google ends the sign-in every 7 days');
   });
 
   it('sends the email set-up with the password in the body and clears it', async () => {
