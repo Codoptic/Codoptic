@@ -18,8 +18,9 @@ export const DOCTOR_HELP = `Usage: codoptic doctor [--json] [--no-models]
 Checks that Codoptic can run here: Node.js, the run store, Git, the shell sandbox, disk space, the API token,
 that a Codoptic server answers, and the model providers.
 
-By default each model provider that has a key gets one short request, so that provider is charged a few tokens.
---no-models leaves those requests out; the report then says the model checks were skipped.
+With a running server, the check reads which providers it has keys for (no request is sent from the terminal). With no
+server answering, each provider that has a key in this shell gets one short request, so it is charged a few tokens.
+--no-models leaves the model checks out; the report then says so.
 
 Options:
   --json        Print the report as JSON
@@ -30,8 +31,6 @@ Exit codes: 0 when no check failed (warnings are allowed), 1 when a check failed
 
 const MARK: Record<HealthStatus, string> = { ok: 'ok     ', warning: 'warning', failed: 'FAILED ' };
 const SERVER_WAIT_MS = 5_000;
-// A provider answer can take as long as its own probe (20 seconds each), so the server gets more time for this one request.
-const SERVER_PROVIDERS_WAIT_MS = 90_000;
 
 export type DoctorArgs = { ok: true; json: boolean; models: boolean } | { ok: false; help: true } | { ok: false; error: string };
 
@@ -117,23 +116,30 @@ export async function checkServer(baseUrl: string, token: string, fetcher: typeo
 }
 
 /**
- * The provider results of the running server (its POST /api/health: one short request to each provider that has a key there).
- * Null when the server gives no such report, so the check falls back to this shell and says where it looked.
+ * Which model providers the running server has a key for. The server is asked by a read (GET), which names the providers
+ * and sends them no request: a test request needs the browser, as the health route does. Null when the server does not
+ * answer that way, so the check falls back to this shell and says where it looked.
  */
 export async function askServerForProviders(baseUrl: string, token: string, fetcher: typeof fetch): Promise<HealthResult[] | null> {
   try {
-    const response = await fetcher(`${baseUrl}/api/health`, {
-      method: 'POST',
+    const response = await fetcher(`${baseUrl}/api/health/providers`, {
       headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(SERVER_PROVIDERS_WAIT_MS),
+      signal: AbortSignal.timeout(SERVER_WAIT_MS),
     });
     if (!response.ok) return null;
-    const json = (await response.json().catch(() => null)) as { results?: unknown } | null;
-    if (!json || !Array.isArray(json.results)) return null;
-    const results = json.results.filter((item): item is HealthResult => Boolean(item) && typeof item === 'object' && typeof (item as HealthResult).id === 'string' && (item as HealthResult).id.startsWith('provider'));
-    // The server's "no key" line is its own environment's answer: it is kept as a provider result, named as the server's.
-    const noKey = json.results.filter((item): item is HealthResult => Boolean(item) && typeof item === 'object' && (item as HealthResult).id === 'providers');
-    return [...results, ...noKey];
+    const json = (await response.json().catch(() => null)) as { providers?: unknown } | null;
+    if (!json || !Array.isArray(json.providers)) return null;
+    const configured = json.providers.filter((item): item is { id: string; label?: string } => Boolean(item) && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string');
+    if (configured.length === 0) {
+      return [{ id: 'providers', name: 'Model providers', status: 'warning', found: "No model provider has a key set in the running server's environment, so runs cannot reach a model.", fix: 'Add a key for at least one provider to the .env.local of the checkout, then restart Codoptic.' }];
+    }
+    return configured.map((item) => ({
+      id: `provider:${item.id}`,
+      name: `${item.label ?? item.id} model`,
+      status: 'ok' as const,
+      found: 'A key is set in the running server. This terminal check does not send it a test request; the browser check does.',
+      fix: null,
+    }));
   } catch {
     return null;
   }

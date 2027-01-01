@@ -116,6 +116,12 @@ function safe(text: string, deps: ProviderDeps): string {
   return withoutAddresses(redactSecretText(text, deps.env as NodeJS.ProcessEnv)).slice(0, 200);
 }
 
+/** The providers that have a key in this environment (never the keys). A read of set-up state only: no request is sent to a provider. */
+export function configuredProviderIds(env: Record<string, string | undefined> = process.env): ProviderId[] {
+  const deps = defaultProviderDeps(env);
+  return PROVIDER_IDS.filter((id) => isConfigured(id, deps));
+}
+
 /** One result per set-up provider. Providers without a key are not checked, and the check says so only when none are set up. */
 export async function checkProviders(deps: ProviderDeps = defaultProviderDeps()): Promise<HealthResult[]> {
   const configured = PROVIDER_IDS.filter((id) => isConfigured(id, deps));

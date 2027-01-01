@@ -105,14 +105,12 @@ describe('server check', () => {
 });
 
 describe('runDoctor: the model providers are asked of the running server', () => {
-  /** A server that accepts the token, answers the health route with one provider that has its key, and records each request. */
+  /** A server that accepts the token, says one provider has its key there, and records each request. */
   function serverWithProvider(seen: string[]): typeof fetch {
     return (async (url: string | URL | Request, init?: RequestInit) => {
       const pathname = new URL(String(url)).pathname;
       seen.push(`${init?.method ?? 'GET'} ${pathname}`);
-      if (pathname === '/api/health') {
-        return new Response(JSON.stringify({ results: [{ id: 'provider:freerouter', name: 'FreeRouter model', status: 'ok', found: 'The model answered.', fix: null }], overall: 'ok' }), { status: 200 });
-      }
+      if (pathname === '/api/health/providers') return new Response(JSON.stringify({ providers: [{ id: 'freerouter', label: 'FreeRouter' }] }), { status: 200 });
       return new Response(JSON.stringify({ runs: [] }), { status: 200 });
     }) as unknown as typeof fetch;
   }
@@ -125,7 +123,7 @@ describe('runDoctor: the model providers are asked of the running server', () =>
     const report = JSON.parse(run.out.join('')) as HealthReport;
     expect(report.results.map((result) => result.id)).toContain('provider:freerouter');
     expect(report.results.map((result) => result.id)).not.toContain('providers');
-    expect(seen).toContain('POST /api/health');
+    expect(seen).toContain('GET /api/health/providers');
   });
 
   it('asks no model anything with --no-models, server or not', async () => {
@@ -133,6 +131,7 @@ describe('runDoctor: the model providers are asked of the running server', () =>
     const run = deps({ env: { CODOPTIC_API_TOKEN: PLANTED_TOKEN }, fetch: serverWithProvider(seen), runChecks: async () => noKeyHere() });
     await runDoctor(['--no-models'], run);
     expect(seen.some((line) => line.startsWith('POST'))).toBe(false);
+    expect(seen.some((line) => line.includes('/api/health/providers'))).toBe(false);
   });
 });
 
