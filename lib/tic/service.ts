@@ -1236,7 +1236,17 @@ async function morningTick(ticId: string, now: number): Promise<void> {
 setRoutineHooks({
   tick: morningTick,
   // A slot the Mac slept through is said once, with its due time and how to run it now.
-  missed: (ticId, title, due) => notify(ticId, `${title} did not run`, `It was due ${clockOf(due)} and the Mac was asleep or off. Run it now from Routines.`, 'routine', { hold: true, alertKind: 'done' }),
+  // Several slots missed in one pass are one push, so the person is not woken once per routine.
+  missed: (ticId, items) => {
+    const [first] = items;
+    if (!first) return Promise.resolve();
+    const title = items.length === 1 ? `${first.title} did not run` : `${items.length} routines did not run`;
+    const list = items.map((item) => `${item.title} (due ${clockOf(item.due)})`).join(', ');
+    const body = items.length === 1
+      ? `It was due ${clockOf(first.due)} and the Mac was asleep or off. Run it now from Routines.`
+      : `${list}. The Mac was asleep or off. Run them now from Routines.`;
+    return notify(ticId, title, body, 'routine', { hold: true, alertKind: 'done' });
+  },
   // Today's token limit is reached, so a routine waits for the count to reset, as it does for quiet hours.
   limited: async (ticId) => {
     const { dailyTokens } = await readSettings(ticId);

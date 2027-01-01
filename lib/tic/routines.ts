@@ -39,7 +39,7 @@ export function setStreakAlert(alert: StreakAlert | null): void {
  */
 export interface RoutineHooks {
   tick: (ticId: string, now: number) => Promise<void>;
-  missed: (ticId: string, title: string, due: number) => Promise<void>;
+  missed: (ticId: string, items: Array<{ title: string; due: number }>) => Promise<void>;
   limited: (ticId: string) => Promise<boolean>;
 }
 const hooks = shared('routines.hooks', () => ({ current: null as Partial<RoutineHooks> | null }));
@@ -603,7 +603,7 @@ async function pass(state: SchedulerState): Promise<number | null> {
       await hooks.current?.tick?.(tic.id, now)?.catch(() => undefined);
       const limited = (await hooks.current?.limited?.(tic.id).catch(() => false)) ?? false;
       const claimed = await claimDue(tic.id, now, paused || Boolean(settings.paused), settings, limited);
-      for (const item of claimed.missed) await hooks.current?.missed?.(tic.id, item.title, item.due)?.catch(() => undefined);
+      if (claimed.missed.length) await hooks.current?.missed?.(tic.id, claimed.missed)?.catch(() => undefined);
       for (const routine of claimed.launch) track(state, executeRun(tic.id, routine, state.run, true).then(() => undefined));
       if (claimed.wake !== null) wake = wake === null ? claimed.wake : Math.min(wake, claimed.wake);
     } catch (error) {
