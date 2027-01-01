@@ -213,10 +213,10 @@ describe('what the morning reaches the person by', () => {
     ...overrides,
   });
 
-  it('with no paired phone, a chat channel gets the generic words for an approval, never its preview', async () => {
+  it('with no paired phone, a chat channel gets the generic words for a background approval, never its preview', async () => {
     const { id } = await firstTic();
     await addApproval(id, 'ap_9', 'waiting', SEVEN_AM.getTime() + 30 * 60_000, 'Pay Sam $20 for the bill');
-    await notify(id, 'Waiting for your yes', 'Pay Sam $20 for the bill', 'approval', { approvalId: 'ap_9' });
+    await notify(id, 'Waiting for your yes', 'Pay Sam $20 for the bill', 'approval', { approvalId: 'ap_9', background: true });
     vi.setSystemTime(SEVEN_AM);
     written.length = 0;
     expect(await sendMorning(id, SEVEN_AM.getTime(), false, viaChannels())).toBe(1);

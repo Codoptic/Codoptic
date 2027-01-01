@@ -170,12 +170,20 @@ async function deps(ticId: string): Promise<TicDeps> {
     // The same model for Tic's own questions: nothing of them is shown, and loading is shown only for the turn.
     quietModel: modelFor(settings),
     handoff: handoffFor(ticId, [ticId]),
-    onWaiting: (id, approval) => {
-      void notify(id, 'Waiting for your yes', approval.preview, 'approval', { approvalId: approval.id });
-      scheduleLapse(id, approval.expiresAt);
+    onWaiting: (id, approval, via) => {
+      void approvalWaiting(id, approval, via);
     },
     onLapsed: pushLapsed,
   };
+}
+
+/** Turns that nobody in a chat is watching: a routine, a goal, a check-in, or a handed-over task. */
+const BACKGROUND_VIAS = new Set<Via>(['routine', 'goal', 'checkin', 'tic']);
+
+/** A request that waits for a yes: the phone hears of it as before, and a chat channel only when the request came from a background turn. */
+export async function approvalWaiting(ticId: string, approval: Approval, via: Via): Promise<void> {
+  await notify(ticId, 'Waiting for your yes', approval.preview, 'approval', { approvalId: approval.id, background: BACKGROUND_VIAS.has(via) }).catch(() => undefined);
+  scheduleLapse(ticId, approval.expiresAt);
 }
 
 /** What Tic says unprompted, for the person's switches in notify. A routine that is none of these is always sent. */
@@ -201,7 +209,7 @@ export function inQuietHours(span: TicSettings['quiet'], now = new Date()): bool
 }
 
 /** Extra facts about one line: its approval (its own tag, and checked again in the morning), or a channel that stopped. */
-export interface NotifyExtra { approvalId?: string; channel?: OutageChannel; alertKind?: AlertKind; /** Kept for the morning in quiet hours (a missed slot). */ hold?: boolean; /** The routine's own channel, used first in the morning. */ routineChannel?: RoutineChannel }
+export interface NotifyExtra { approvalId?: string; /** The approval was asked for by a background turn (routine, goal, check-in), so no one was in the chat to see its card. */ background?: boolean; channel?: OutageChannel; alertKind?: AlertKind; /** Kept for the morning in quiet hours (a missed slot). */ hold?: boolean; /** The routine's own channel, used first in the morning. */ routineChannel?: RoutineChannel }
 
 /** The phone switch a line answers to. A reminder is one the person asked for, so it ignores every switch. */
 export function phoneKind(notice: Notice, alert?: AlertKind): AlertKind | undefined {
@@ -218,7 +226,14 @@ export async function notify(ticId: string, title: string, body: string, notice:
   if (!settings || !allowedBy(settings, notice)) return;
   const important = notice === 'approval' || Boolean(extra.channel || extra.hold || extra.approvalId);
   if (notice !== 'reminder' && inQuietHours(settings.quiet)) {
-    if (important) await holdForMorning(ticId, { title, body: body.slice(0, 160), ...(extra.approvalId ? { approvalId: extra.approvalId } : {}), ...(extra.channel ? { channel: extra.channel } : {}), ...(extra.alertKind ? { alertKind: extra.alertKind } : {}), ...(extra.routineChannel ? { routineChannel: extra.routineChannel } : {}) }).catch(() => undefined);
+    if (important) await holdForMorning(ticId, { title, body: body.slice(0, 160), ...(extra.approvalId ? { approvalId: extra.approvalId } : {}), ...(extra.background ? { background: true } : {}), ...(extra.channel ? { channel: extra.channel } : {}), ...(extra.alertKind ? { alertKind: extra.alertKind } : {}), ...(extra.routineChannel ? { routineChannel: extra.routineChannel } : {}) }).catch(() => undefined);
+    return;
+  }
+  if (extra.approvalId) {
+    // The card and its one note are already in the chat where the request was made, so nothing is written here. The phone hears as before;
+    // a chat channel hears only when nobody was there to see the card.
+    await pushToPhones({ title, body: body.slice(0, 160), path: '/phone?tab=tic', tag: `tic-approval-${extra.approvalId}` }, phoneKind(notice, extra.alertKind)).catch(() => 0);
+    if (extra.background) await sendToChatChannels(ticId, GENERIC_APPROVAL, []);
     return;
   }
   // The phone's own switches: an approval is a "needs" push, and anything else Tic says unprompted is a "done" push.
@@ -1286,7 +1301,7 @@ const clockOf = (at: number): string => {
 };
 
 /** Each scheduler pass: what was held for the morning goes out once quiet hours end. */
-async function morningTick(ticId: string, now: number): Promise<void> {
+export async function morningTick(ticId: string, now: number): Promise<void> {
   const settings = await readSettings(ticId).catch(() => null);
   if (!settings) return;
   await sendMorning(ticId, now, inQuietHours(settings.quiet, new Date(now)), morningDelivery(ticId));

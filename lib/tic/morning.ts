@@ -28,6 +28,8 @@ export interface Held {
   alertKind?: AlertKind;
   /** The channel a missed routine was set to use. */
   routineChannel?: RoutineChannel;
+  /** An approval asked for by a routine, goal or other background turn: nobody was in the chat to see its card. */
+  background?: boolean;
 }
 
 /** One line as it will be sent now. */
@@ -39,6 +41,7 @@ export interface MorningLine {
   approval: boolean;
   channel?: OutageChannel;
   routineChannel?: RoutineChannel;
+  background?: boolean;
 }
 
 /** How a line reaches the person. Each returns true when that way took it. */
@@ -91,9 +94,9 @@ async function lineFor(ticId: string, item: Held, now: number): Promise<MorningL
     if (!approval) return null;
     const words = brief(approval.preview, 90);
     const tag = `tic-approval-${approval.id}`;
-    if (approval.status === 'waiting' && approval.expiresAt > now) return { title: 'Waiting for your yes', body: words, kind: 'needs', tag, approval: true };
+    if (approval.status === 'waiting' && approval.expiresAt > now) return { title: 'Waiting for your yes', body: words, kind: 'needs', tag, approval: true, background: item.background === true };
     // Waiting past its time, or already lapsed: nothing was done, and it is said so.
-    if (approval.status === 'lapsed' || approval.status === 'waiting') return { title: 'No yes came in time', body: `Nothing was done for: ${words}`, kind: 'needs', tag, approval: true };
+    if (approval.status === 'lapsed' || approval.status === 'waiting') return { title: 'No yes came in time', body: `Nothing was done for: ${words}`, kind: 'needs', tag, approval: true, background: item.background === true };
     // Answered since: the person already dealt with it.
     return null;
   }
@@ -155,8 +158,10 @@ export function sendMorning(ticId: string, now: number, quietNow: boolean, deliv
       await takeOut(ticId, held);
       return 0;
     }
+    // An approval's card is already in the chat where it was asked for, so it gets no note of its own here.
+    const noted = lines.filter((line) => !line.approval);
     try {
-      await deliver.inApp(lines, lines.map((line) => `${line.title}: ${line.body}`).join('\n'));
+      if (noted.length) await deliver.inApp(noted, noted.map((line) => `${line.title}: ${line.body}`).join('\n'));
     } catch {
       // The note in the app did not land: nothing is pushed, and the items wait for the next pass.
       return 0;
@@ -167,20 +172,25 @@ export function sendMorning(ticId: string, now: number, quietNow: boolean, deliv
       // One message for several things, so the person is not woken once per item.
       const needs = lines.some((line) => line.kind === 'needs');
       const whole: MorningLine = { title: `${lines.length} things from overnight`, body: lines.map((line) => `• ${line.title}: ${line.body}`).join('\n').slice(0, 500), kind: needs ? 'needs' : 'done', tag: `tic-${ticId}-morning`, approval: lines.some((line) => line.approval) };
-      const words = lines.map((line) => `• ${channelWords(line)}`).join('\n');
+      // A chat channel hears of an approval only when nobody was there to see its card (a background turn).
+      const heard = lines.filter((line) => !line.approval || line.background);
+      const words = heard.map((line) => `• ${channelWords(line)}`).join('\n');
       const exclude = [...new Set((await Promise.all(lines.map((line) => brokenChannels(ticId, line)))).flat())];
       const state = await deliver.phoneState(whole);
-      if (state === 'on' && (await deliver.phone(whole, whole.body))) reached += 1;
-      else if (state !== 'off' && (await deliver.channels(whole, words, exclude))) reached += 1;
+      const phoned = state === 'on' && (await deliver.phone(whole, whole.body));
+      if (phoned) reached += 1;
+      const channelled = heard.some((line) => line.approval) || (!phoned && state !== 'off');
+      if (heard.length && channelled && (await deliver.channels(whole, words, exclude))) reached += 1;
     } else {
       for (const line of lines) {
         const text = line.approval ? line.body : `${line.title}: ${line.body}`;
         let done = line.routineChannel && line.routineChannel !== 'all' ? await deliver.routine(line) : false;
-        if (!done) {
-          const state = await deliver.phoneState(line);
-          if (state === 'on') done = await deliver.phone(line, text);
-          // A phone switched off for this kind gets the chat note only; no chat channel is used for it.
-          if (!done && state !== 'off') done = await deliver.channels(line, channelWords(line), await brokenChannels(ticId, line));
+        const state = done ? 'off' : await deliver.phoneState(line);
+        if (!done && state === 'on') done = await deliver.phone(line, text);
+        // An approval from a background turn also reaches a chat channel, once, beside the phone (nobody saw its card). Any other line
+        // uses a chat channel only when the phone did not take it, and never when the phone's switch is off.
+        if (line.approval ? line.background : !done && state !== 'off') {
+          if (await deliver.channels(line, channelWords(line), await brokenChannels(ticId, line))) done = true;
         }
         if (done) reached += 1;
       }

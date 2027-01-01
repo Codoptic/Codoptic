@@ -31,9 +31,10 @@ import { readChanges } from './undo/changes';
 import { readSettings } from './settings';
 import { refreshEarlier } from './checkpoint';
 import { REPEAT_STOPPED, RepeatCalls, unknownToolText } from './repeatCalls';
+import type { SkillRef } from './skillFacts';
+
 /** The repeat record of each Tic's current turn, so a call approved later (outside the turn's loop) is counted too. */
 const turnRepeats = new Map<string, RepeatCalls>();
-import type { SkillRef } from './skillFacts';
 
 /** Offered after a declined public search: the same research run privately, on this Mac, with the folders the person names. */
 const PRIVATE_RUN_OFFER = 'I did not search the web. I can still research it on this Mac: the local model reads only the folders or files you name, with no web search, and nothing leaves this Mac. Say “keep it private” and name them, or ask me again for the public search.';
@@ -67,7 +68,7 @@ export interface TicDeps {
   quietModel?: TicModel;
   now?: () => number;
   /** Told when something is waiting for the person, so it can reach their phone. */
-  onWaiting?: (ticId: string, approval: Approval) => void;
+  onWaiting?: (ticId: string, approval: Approval, via: Via) => void;
   /** The chat channel this turn's message came from, if any: a request made here lapses with a line sent back to it. */
   replyTo?: ReplyTo;
   /** Told once when requests lapse, so the person can be pushed once for a batch. */
@@ -230,7 +231,7 @@ async function request(ticId: string, tool: TicTool, call: ToolCall, action: Too
   if (!added) return;
   // The model is told not to repeat the request; the person sees only the plain sentence, beside the card.
   await appendEntry(ticId, { role: 'note', text: `Waiting for the person’s yes: ${approval.preview}\nThe card shows it. Do not call the tool again for it.`, shown: WAITING, approvalId: approval.id });
-  deps.onWaiting?.(ticId, approval);
+  deps.onWaiting?.(ticId, approval, via);
 }
 
 async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal, approvalId?: string, handoff?: TicDeps['handoff'], lifted = false, words?: string[], model?: TicModel): Promise<ToolOutcome> {

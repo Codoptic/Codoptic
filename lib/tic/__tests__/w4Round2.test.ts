@@ -21,6 +21,8 @@ const pushed = vi.hoisted(() => [] as Array<{ title: string; body: string; tag: 
 vi.mock('@/lib/remote/push', () => ({
   phoneState: vi.fn(async () => phone.state),
   pushToPhones: vi.fn(async (note: { title: string; body: string; tag: string }, kind?: string) => {
+    // As the real push: a phone whose switch for this kind is off gets nothing.
+    if (phone.state === 'off') return 0;
     pushed.push({ title: note.title, body: note.body, tag: note.tag, kind });
     return phone.sent;
   }),
@@ -73,19 +75,19 @@ describe('what must not be missed reaches the person at any hour', () => {
     expect(pushed).toHaveLength(0);
   });
 
-  it('an approval in the day goes to the phone and is also written in the chat', async () => {
+  it('an approval in the day goes to the phone, with no second note beside its card', async () => {
     phone.state = 'on';
     await notify(ticId, 'Waiting for your yes', 'Send to Sam: Thanks', 'approval', { approvalId: 'appr_1' });
     expect(pushed).toEqual([expect.objectContaining({ title: 'Waiting for your yes', kind: 'needs' })]);
-    expect(await texts()).toContain('Waiting for your yes: Send to Sam: Thanks');
+    expect((await texts()).filter((text) => text.includes('Waiting for your yes'))).toHaveLength(0);
   });
 
-  it('a paired phone whose switch is off gets the chat note only, never Telegram', async () => {
+  it('a paired phone whose switch is off gets nothing for an approval, and never Telegram', async () => {
     phone.state = 'off';
     await notify(ticId, 'Waiting for your yes', 'Send to Sam: Thanks', 'approval', { approvalId: 'appr_2' });
     expect(pushed).toHaveLength(0);
     expect(telegram).toHaveLength(0);
-    expect(await texts()).toContain('Waiting for your yes: Send to Sam: Thanks');
+    expect((await texts()).filter((text) => text.includes('Waiting for your yes'))).toHaveLength(0);
   });
 });
 
@@ -232,3 +234,33 @@ describe('a queued note that came from a chat channel', () => {
   });
 });
 
+describe('a held slot judged by its routine’s rhythm', () => {
+  const recordFile = () => path.join(ticFolder(ticId), 'routines.json');
+  const TUESDAY = at(2026, 6, 9, 9, 0);
+  const cases: Array<[string, Record<string, unknown>, number, number, 'skip' | 'run']> = [
+    ['daily at 09:00', { kind: 'daily', time: '09:00' }, at(2026, 6, 9, 9, 0), at(2026, 6, 10, 7, 30), 'skip'],
+    ['daily at 13:00, run after midnight', { kind: 'daily', time: '13:00' }, at(2026, 6, 9, 13, 0), at(2026, 6, 10, 0, 2), 'skip'],
+    ['daily at 18:00, run after midnight', { kind: 'daily', time: '18:00' }, at(2026, 6, 9, 18, 0), at(2026, 6, 10, 0, 2), 'skip'],
+    ['daily at 23:30, run after midnight', { kind: 'daily', time: '23:30' }, at(2026, 6, 9, 23, 30), at(2026, 6, 10, 0, 2), 'skip'],
+    ['weekdays, held on a Tuesday', { kind: 'weekdays', time: '09:00' }, TUESDAY, at(2026, 6, 10, 7, 30), 'skip'],
+    ['weekdays, held on a Friday', { kind: 'weekdays', time: '09:00' }, at(2026, 6, 12, 9, 0), at(2026, 6, 13, 7, 30), 'run'],
+    ['weekly on a Tuesday', { kind: 'weekly', day: new Date(TUESDAY).getDay(), time: '09:00' }, TUESDAY, at(2026, 6, 10, 7, 30), 'run'],
+    ['every 7 days', { kind: 'every', minutes: 7 * 24 * 60 }, TUESDAY, at(2026, 6, 10, 7, 30), 'run'],
+  ];
+  it.each(cases)('%s: %s', async (_name, timing, due, now, expected) => {
+    mkdirSync(ticFolder(ticId), { recursive: true });
+    writeFileSync(recordFile(), JSON.stringify([{ id: 'r_rhythm', kind: 'routine', title: 'Check', instruction: 'Check it', timing, enabled: true, createdAt: at(2026, 6, 1, 9, 0), nextAt: due, failures: 0, heldFor: due, heldLimit: true }]));
+    setRoutineHooks({ tick: async () => undefined, missed: async () => undefined, limited: async () => false });
+    vi.setSystemTime(now);
+    const spy = vi.fn<RunRoutine>(async () => ({ outcome: 'ran' }));
+    const stop = await startTicScheduler(spy);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    await settleRoutineRuns();
+    stop();
+    if (expected === 'run') expect(spy).toHaveBeenCalledTimes(1);
+    else {
+      expect(spy).not.toHaveBeenCalled();
+      expect((await readRoutineHistory(ticId)).map((row) => row.outcome)).toContain('skipped');
+    }
+  });
+});

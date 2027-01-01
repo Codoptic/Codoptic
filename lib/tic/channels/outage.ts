@@ -1,8 +1,7 @@
 /**
  * Tells the person when a chat channel stops working for good (a bad token, a removed device, a conflict), through the phone
- * and not through the channel that broke. A break is told once it has lasted ten minutes. After the channel has worked again,
- * a new break for the same reason within ten minutes of coming back is not told at once: it is told if it is still down ten
- * minutes later. A different reason is told at once. What is told is kept in the Tic's folder (channel-told.json), so a restart
+ * and not through the channel that broke. A new break is told at once. The one exception is a flap: a break for the same reason
+ * within ten minutes of the channel coming back. That one is told only once it has lasted ten minutes. A different reason is told at once. What is told is kept in the Tic's folder (channel-told.json), so a restart
  * does not tell it again. Writes happen only on a change, and a failed write never reaches the caller.
  */
 import path from 'node:path';
@@ -17,7 +16,7 @@ export type OutageChannel = 'telegram' | 'slack' | 'whatsapp' | 'email';
 const BROKEN = new Set(['bad_token', 'conflict', 'relink', 'problem']);
 /** The states that mean the channel is working. */
 const WORKING = new Set(['running']);
-/** A break this soon after the channel came back, for the same reason, is not told until it has lasted this long. */
+/** A break this soon after the channel came back, for the same reason, is a flap: told only once it has lasted this long. */
 export const QUIET_AFTER_UP_MS = 10 * 60_000;
 
 const NAMES: Record<OutageChannel, string> = { telegram: 'Telegram', slack: 'Slack', whatsapp: 'WhatsApp', email: 'Email' };
@@ -49,7 +48,7 @@ export async function outageOpen(ticId: string, channel: OutageChannel): Promise
   return (await readBook(ticId))[channel]?.open === true;
 }
 
-/** A break that has lasted ten minutes is told once, whatever the reason for the flap rule. Returns the reason to tell, or null. */
+/** A break that has lasted ten minutes and is not yet told is told now. Returns the reason to tell, or null. */
 function tellIfDownLongEnough(row: Row, now: number): string | null {
   if (!row.open || row.told || row.downAt === undefined || now - row.downAt < QUIET_AFTER_UP_MS) return null;
   row.told = true;
@@ -88,8 +87,8 @@ async function announce(ticId: string, channel: OutageChannel, reason: string): 
 }
 
 /**
- * Called on each state change of a channel. A break is told once it has lasted ten minutes (at once when it is a new reason, or
- * the channel was down for a while before). A working state closes the break and starts the ten-minute count for the next one.
+ * Called on each state change of a channel. A new break is told at once, except a flap (same reason, back less than ten minutes),
+ * which is told once it has lasted ten minutes. A working state closes the break and starts the ten-minute count for the next one.
  * Never rejects: a failed write is retried on the next change.
  */
 export async function noteChannelState(ticId: string, channel: OutageChannel, state: string | undefined, lastError?: string, now = Date.now()): Promise<void> {

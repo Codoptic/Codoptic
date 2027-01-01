@@ -211,7 +211,8 @@ function checkinInstruction(watches: string[]): string {
 /** Whether a day's calendar date is the same as another's, on this Mac. */
 /** What a routine that did not run because the Mac was asleep or off says, and what a skipped one says about its next run. */
 const ASLEEP_NOTE = 'The Mac was asleep or off. Run it now from Routines.';
-const HALF_DAY_MS = 12 * 60 * 60_000;
+/** A routine whose next slot comes within this long of the missed one has had its day; a longer rhythm (weekly, Friday to Monday) has not. */
+const RHYTHM_SHORT_MS = 36 * 60 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 /** A run time as the person reads it, for example "Mon 4 Jan, 09:00", or "no later run". */
 function whenText(at: number | null): string {
@@ -568,10 +569,12 @@ async function claimDue(ticId: string, now: number, paused: boolean, settings: T
           log('missed', 'Replaced by a newer run of this routine.');
           continue;
         }
-        // A daily slot whose day has passed is skipped, with its next run named. A weekly or monthly slot has time to spare, so it runs.
+        // A slot whose routine comes round again within a day or so is skipped, with its next run named. A longer rhythm runs after the reset.
         if (record.timing.kind !== 'once' && !sameDay(due, now)) {
+          // Judged by the routine's own rhythm: the gap from the missed slot to the one after it, not by the clock.
+          const following = nextOccurrence(record.timing, due, record.createdAt);
           const next = nextOccurrence(record.timing, now, record.createdAt);
-          if (next === null || next - now <= HALF_DAY_MS) {
+          if (following === null || following - due <= RHYTHM_SHORT_MS) {
             const when = sameDay(due, now - DAY_MS) ? "yesterday's" : "an earlier day's";
             const note = `Skipped: ${when} token limit was reached. Next run: ${whenText(next)}.`;
             log('skipped', note);
