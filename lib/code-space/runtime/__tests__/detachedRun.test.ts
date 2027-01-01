@@ -43,6 +43,29 @@ describe('startDetachedRun', () => {
     finish!();
   });
 
+  // 2 January 2027: with only an NVIDIA key, every run another program started ended with "freerouter is not configured".
+  it('uses the provider this Mac has set up when none is named, and FreeRouter for one of its own models', async () => {
+    script = 'created';
+    for (const name of Object.keys(process.env)) if (/_API_KEY|^FREE_ROUTER_|^NVIDIA_NIM_|^CODOPTIC_DEFAULT_PROVIDER$/.test(name)) vi.stubEnv(name, '');
+    const start = async (more = {}) => {
+      await startDetachedRun({ projectRoot: '/tmp/project', projectName: 'project', prompt: 'Add a test', mode: 'code', ...more });
+      finish!();
+      return calls.at(-1)!.request.providerId;
+    };
+    try {
+      expect(await start()).toBe('freerouter');
+      vi.stubEnv('NVIDIA_NIM_API_KEY', 'nvapi-test');
+      expect(await start()).toBe('nvidia');
+      expect(await start({ model: 'fr-code' })).toBe('freerouter');
+      vi.stubEnv('FREE_ROUTER_API_KEY', 'fr-test');
+      expect(await start()).toBe('freerouter');
+      vi.stubEnv('CODOPTIC_DEFAULT_PROVIDER', 'nvidia');
+      expect(await start()).toBe('nvidia');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('reviews each change when the phone asked for that', async () => {
     script = 'created';
     await startDetachedRun({ projectRoot: '/tmp/project', projectName: 'project', prompt: 'Add a test', mode: 'code', autonomy: 'suggest_only' });

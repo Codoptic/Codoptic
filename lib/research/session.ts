@@ -1,3 +1,4 @@
+import { unnamedProvider } from '@/lib/health/unnamedProvider';
 import { z } from 'zod';
 import type { ProviderSession } from '@/lib/agent/providers';
 import { ProviderIdSchema } from '@/lib/agent/providers/schema';
@@ -31,7 +32,7 @@ const NO_MODEL_WORDS: Record<SessionCaller, string> = {
 export type SessionFailure = { ok: false; error: string; code?: 'no_model' };
 
 export async function sessionFromBody(body: SessionInput, caller: SessionCaller = 'other'): Promise<{ ok: true; session: ProviderSession } | SessionFailure> {
-  const providerId = body.providerId ?? 'freerouter';
+  const providerId = body.providerId ?? unnamedProvider();
   let credentials: { apiKey: string; endpoint?: string };
   try {
     credentials = await resolveProviderCredentials(process.cwd(), { providerId, apiKey: body.apiKey ?? '', endpoint: body.endpoint });

@@ -1,9 +1,10 @@
+import { unnamedProvider } from '@/lib/health/unnamedProvider';
 import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { getDefaultProvider, makeProvider } from '@/lib/agent/providers';
+import { makeProvider } from '@/lib/agent/providers';
 import { resolveProviderApiKey } from '@/lib/agent/providers/credentials';
 import { getProviderDefaultModel, getProviderFastModel } from '@/lib/agent/utils/provider-models';
 import { holdsCredential } from '@/lib/code-space/runtime/commitSafety';
@@ -558,7 +559,7 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 
 /** The Mac's default provider writes a short line; no key or no answer returns null, and the caller falls back. */
 async function modelDraft(prompt: string): Promise<string | null> {
-  const providerId = getDefaultProvider();
+  const providerId = unnamedProvider();
   const provider = makeProvider(providerId, { apiKey: resolveProviderApiKey(providerId, '') });
   const model = getProviderFastModel(providerId, getProviderDefaultModel(providerId));
   const answer = await withTimeout(provider.chat({ messages: [{ role: 'user', content: prompt }], model, maxTokens: 300 }), 25_000);

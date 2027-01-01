@@ -1,3 +1,4 @@
+import { unnamedProvider } from '@/lib/health/unnamedProvider';
 import { z } from 'zod';
 import { createSchedule, deleteSchedule, parseScheduleInput, updateSchedule } from '@/lib/code-space/runtime/schedules/save';
 import { listAllSchedules, ScheduleInputSchema, type ScheduleInput } from '@/lib/code-space/runtime/schedules/store';
@@ -36,7 +37,7 @@ export async function createFromPhone(input: z.infer<typeof PhoneScheduleInput>)
   const project = await projectOf(input.project);
   if (!project) return { ok: false, code: 'gone', said: 'That project is no longer on this Mac.' };
   const { project: _chosen, ...fields } = input;
-  const full = { ...fields, projectRoot: project.root, projectName: project.name, autonomy: 'auto_safe_tools', providerId: 'freerouter', model: '', catchUp: false };
+  const full = { ...fields, projectRoot: project.root, projectName: project.name, autonomy: 'auto_safe_tools', providerId: unnamedProvider(), model: '', catchUp: false };
   const parsed = parseScheduleInput(full);
   if (!parsed.ok) return { ok: false, code: 'bad_request', said: parsed.error };
   const made = await createSchedule(parsed.value as ScheduleInput);

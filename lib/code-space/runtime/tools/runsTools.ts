@@ -1,3 +1,4 @@
+import { unnamedProvider } from '@/lib/health/unnamedProvider';
 import { asOutsideAgent } from '@/lib/agents/outside/types';
 import path from 'node:path';
 import type { ToolCall } from '@/lib/agent/providers';
@@ -132,7 +133,7 @@ export async function manageScheduleTool(host: ToolHost, call: ToolCall, ctx: Co
   if (action !== 'create') return refuse('action is list, create or delete.');
   const parsed = ScheduleInputSchema.safeParse({
     projectRoot: ctx.root, projectName: ctx.projectId || path.basename(ctx.root), name: str(call.input.name) || str(call.input.prompt).split('\n')[0]?.slice(0, 80), prompt: call.input.prompt,
-    mode: call.input.mode ?? 'code', timing: call.input.timing, onlyWhenChanged: call.input.onlyWhenChanged === true, catchUp: true, autonomy: ctx.autonomy === 'suggest_only' ? 'suggest_only' : 'auto_safe_tools',
+    mode: call.input.mode ?? 'code', timing: call.input.timing, onlyWhenChanged: call.input.onlyWhenChanged === true, catchUp: true, providerId: unnamedProvider(), autonomy: ctx.autonomy === 'suggest_only' ? 'suggest_only' : 'auto_safe_tools',
   });
   if (!parsed.success) return refuse(`That schedule is not complete: ${parsed.error.issues.map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`).slice(0, 3).join('; ')}`);
   const now = Date.now();

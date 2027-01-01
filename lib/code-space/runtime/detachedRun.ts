@@ -54,12 +54,13 @@ export function startDetachedRun(input: DetachedRunInput): Promise<DetachedStart
       resolve(result);
     };
     (async () => {
-      const [{ AgentRuntime }, { AgentRuntimeRequestSchema }, { trackRun, untrackRun }, { clampAutonomy }, { runTimeMs }] = await Promise.all([
+      const [{ AgentRuntime }, { AgentRuntimeRequestSchema }, { trackRun, untrackRun }, { clampAutonomy }, { runTimeMs }, { unnamedProvider }] = await Promise.all([
         import('@/lib/code-space/runtime/agentRuntime'),
         import('@/lib/code-space/runtime/run/schemas'),
         import('@/lib/code-space/runtime/runClients'),
         import('@/lib/code-space/runtime/autonomyCeiling'),
         import('@/lib/code-space/runtime/runTimeLimit'),
+        import('@/lib/health/unnamedProvider'),
       ]);
       // Full access is never taken from the caller. Review or safe may be set by the phone's own stored choice.
       const request = AgentRuntimeRequestSchema.parse({
@@ -77,7 +78,7 @@ export function startDetachedRun(input: DetachedRunInput): Promise<DetachedStart
         ...(input.agent ? { agent: input.agent } : {}),
         ...(input.images?.length ? { images: input.images } : {}),
         // A model is one of FreeRouter's, so the provider is named with it.
-        ...(input.model ? { model: input.model, providerId: 'freerouter' as const } : {}),
+        ...(input.model ? { model: input.model, providerId: 'freerouter' as const } : { providerId: unnamedProvider() }),
         ...(input.effort ? { effort: input.effort } : {}),
         ...(input.thinking ? { thinking: true } : {}),
       });

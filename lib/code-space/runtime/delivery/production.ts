@@ -1,3 +1,4 @@
+import { unnamedProvider } from '@/lib/health/unnamedProvider';
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
@@ -40,7 +41,7 @@ export async function startRealAgent(input: { projectRoot: string; projectName: 
     projectName: input.projectName,
     messages: [{ role: 'user', content: input.prompt }],
     model: '',
-    providerId: 'freerouter',
+    providerId: unnamedProvider(),
     apiKey: '',
     mode: 'code',
     autonomy: clampAutonomy('auto_safe_tools').value,
