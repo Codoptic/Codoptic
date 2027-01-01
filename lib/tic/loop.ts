@@ -30,6 +30,7 @@ import { sendToChannel } from './channelReplies';
 import { readChanges } from './undo/changes';
 import { readSettings } from './settings';
 import { refreshEarlier } from './checkpoint';
+import { REPEAT_STOPPED, RepeatCalls, unknownToolText } from './repeatCalls';
 import type { SkillRef } from './skillFacts';
 
 /** Offered after a declined public search: the same research run privately, on this Mac, with the folders the person names. */
@@ -334,6 +335,8 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
   let held: Choices | undefined;
   /** The same tool failure in a row, counted over this turn. */
   const failures = new FailureStreak();
+  /** The same call again and again in a row, over this turn (repeatCalls.ts). */
+  const repeats = new RepeatCalls();
   // The one question asked.ts may put to a model: the same model as Tic's, private when the conversation is.
   const askJudge: AskJudge = (question, facts) => (deps.quietModel ?? deps.model)([{ role: 'user', content: question }], [], facts).then((reply) => reply.text);
   const most = via === 'goal' ? GOAL_STEPS : MAX_STEPS;
@@ -411,9 +414,10 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
       if (call.partialArguments !== undefined) { ledger.failed = true; await reply({ text: 'Not run: the request was cut off before it was complete. Ask again in shorter parts.', failed: true, shown: didNotRun('a request the reply cut off') }); continue; }
       const atOnce = call.name === 'file_read' ? READS_PER_STEP : CALLS_PER_STEP;
       if (index >= atOnce) { await reply({ text: `Not run: only ${atOnce} steps at a time. Ask for the rest next.`, failed: true }); continue; }
+      if (repeats.next(call.name, call.input)) { await reply({ text: REPEAT_STOPPED, failed: true }); continue; }
       // An app tool that is not loaded yet is loaded now; the model calls it again on its next step.
       if (!tool && deps.tools.some((item) => item.deferred && item.spec.name === call.name)) { await reply(loadedOnCall(call.name)); continue; }
-      if (!tool) { await reply({ text: twice.has(call.name) ? `Two tools are called ${call.name}, so neither is used.` : `There is no tool called ${call.name}.`, failed: true }); continue; }
+      if (!tool) { await reply({ text: twice.has(call.name) ? `Two tools are called ${call.name}, so neither is used.` : unknownToolText(call.name, offered.map((item) => item.spec.name)), failed: true }); continue; }
       // A tool that cannot say what it would do is treated as the most careful kind.
       const nowFacts = factsOf(segment(await readThread(ticId)));
       const goal = via === 'goal' ? goalOf(segment(await readThread(ticId))) : undefined;
