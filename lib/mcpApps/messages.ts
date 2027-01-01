@@ -16,9 +16,10 @@ export type FrameRequest =
   | { kind: 'message'; id: number | string; text: string }
   | { kind: 'context'; id: number | string; text: string }
   | { kind: 'link'; id: number | string; url: string }
-  | { kind: 'size'; width: number; height: number }
+  | { kind: 'size'; height: number; width?: number }
   | { kind: 'ping'; id: number | string }
   | { kind: 'displayMode'; id: number | string }
+  | { kind: 'response'; id: number | string; ok: boolean }
   | { kind: 'unsupported'; id: number | string | null; method: string };
 
 export type Parsed = { ok: true; request: FrameRequest } | { ok: false; reason: 'format' | 'size' | 'params' };
@@ -41,7 +42,12 @@ function textOf(content: unknown): string | null {
 export function readFrameMessage(data: unknown): Parsed {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return { ok: false, reason: 'format' };
   const m = data as Record<string, unknown>;
-  if (m.jsonrpc !== '2.0' || typeof m.method !== 'string' || m.method.length > 64) return { ok: false, reason: 'format' };
+  if (m.jsonrpc !== '2.0') return { ok: false, reason: 'format' };
+  // An answer to a request the host made (ui/resource-teardown): an id, and a result or an error, and no method.
+  if (m.method === undefined && (typeof m.id === 'number' || typeof m.id === 'string') && String(m.id).length <= 64 && ('result' in m || 'error' in m)) {
+    return { ok: true, request: { kind: 'response', id: m.id, ok: 'result' in m } };
+  }
+  if (typeof m.method !== 'string' || m.method.length > 64) return { ok: false, reason: 'format' };
   let size: number;
   try {
     size = new TextEncoder().encode(JSON.stringify(m)).length;
@@ -57,10 +63,11 @@ export function readFrameMessage(data: unknown): Parsed {
 
   if (method === 'ui/notifications/initialized') return { ok: true, request: { kind: 'initialized' } };
   if (method === 'ui/notifications/size-changed') {
-    const width = Number(params.width);
+    // The specification: width and height are pixels; a view may leave one out (null), so only the height is needed to size the frame.
     const height = Number(params.height);
-    if (!Number.isFinite(width) || !Number.isFinite(height)) return { ok: false, reason: 'params' };
-    return { ok: true, request: { kind: 'size', width, height } };
+    if (!Number.isFinite(height)) return { ok: false, reason: 'params' };
+    const width = params.width === undefined || params.width === null ? Number.NaN : Number(params.width);
+    return { ok: true, request: { kind: 'size', height, ...(Number.isFinite(width) ? { width } : {}) } };
   }
   if (id === null) return { ok: true, request: { kind: 'unsupported', id: null, method } };
   if (method === 'ui/initialize') return { ok: true, request: { kind: 'initialize', id } };
@@ -109,6 +116,35 @@ export function createRateLimiter(perSecond: number) {
       return dropped;
     },
   };
+}
+
+/**
+ * The answer to ui/initialize, as the specification writes it: this host's capabilities (openLinks, and tool calls through the host)
+ * and its context. Nothing is claimed that the host does not do: no logs, no resource reads, no sandbox permissions, no network.
+ */
+export function initializeResult(env: { dark: boolean; locale: string; timeZone?: string; touch: boolean; hover: boolean; maxHeight: number }) {
+  return {
+    protocolVersion: PROTOCOL_VERSION,
+    hostInfo: { name: 'Codoptic', version: '1' },
+    hostCapabilities: { openLinks: {}, serverTools: {} },
+    hostContext: {
+      theme: env.dark ? ('dark' as const) : ('light' as const),
+      displayMode: 'inline' as const,
+      availableDisplayModes: ['inline'],
+      containerDimensions: { maxHeight: env.maxHeight },
+      locale: env.locale,
+      ...(env.timeZone ? { timeZone: env.timeZone } : {}),
+      userAgent: 'Codoptic',
+      platform: 'web' as const,
+      deviceCapabilities: { touch: env.touch, hover: env.hover },
+    },
+  };
+}
+
+/** A height a view reports, kept between the least and the most a card may be. A value that is not a number is not a height. */
+export function clampCardHeight(height: number, min: number, max: number): number {
+  if (!Number.isFinite(height)) return min;
+  return Math.round(Math.min(max, Math.max(min, height)));
 }
 
 export function okAnswer(id: number | string, result: unknown = {}) {

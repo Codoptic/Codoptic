@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { CARD_MAX_HEIGHT_PX, MAX_DRAFT_CHARS, MAX_MESSAGES_PER_SECOND } from '@/lib/mcpApps/constants';
+import { CARD_MAX_HEIGHT_PX, CARD_MIN_HEIGHT_PX, CARD_START_HEIGHT_PX, MAX_DRAFT_CHARS, MAX_MESSAGES_PER_SECOND, TEARDOWN_WAIT_MS } from '@/lib/mcpApps/constants';
 import { cardDocument } from '@/lib/mcpApps/document';
-import { createRateLimiter, errorAnswer, okAnswer, PROTOCOL_VERSION, readFrameMessage, type FrameRequest } from '@/lib/mcpApps/messages';
+import { clampCardHeight, createRateLimiter, errorAnswer, initializeResult, okAnswer, readFrameMessage, type FrameRequest } from '@/lib/mcpApps/messages';
 import { claimLive, releaseLive, subscribeLive } from '@/lib/mcpApps/liveCards';
 
 /**
@@ -40,8 +40,12 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep }: AppCar
   const [note, setNote] = useState('');
   // A line the view gave the model (ui/update-model-context). It is shown, and the person can leave it out.
   const [modelLine, setModelLine] = useState<string | null>(null);
+  // The frame's height follows the view's own size report, up to the fixed limit (ui/notifications/size-changed).
+  const [height, setHeight] = useState(CARD_START_HEIGHT_PX);
   const frame = useRef<HTMLIFrameElement>(null);
   const ready = useRef(false);
+  // The teardown request the host has sent and the view has not answered yet.
+  const tearing = useRef<{ id: string; done: () => void } | null>(null);
   // The whole answer of the run, as the server kept it. The view gets it on start; without it, the text result stands.
   const kept = useRef<Record<string, unknown> | null>(null);
   const loads = useRef(0);
@@ -93,8 +97,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep }: AppCar
     const off = subscribeLive((event) => {
       if (event.id !== id) return;
       stopPending();
-      teardown();
-      setStatus(event.type === 'evicted' ? 'parked' : 'stopped');
+      void teardown(event.type === 'evicted' ? 'parked' : 'stopped');
     });
     return () => {
       off();
@@ -123,25 +126,49 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep }: AppCar
     pending.current.clear();
   }
 
-  /** Best effort: the specification's teardown request is sent, then the frame is taken away. */
-  function teardown() {
+  /**
+   * The specification's ui/resource-teardown request is sent, and the frame is taken away when the view answers it or after
+   * TEARDOWN_WAIT_MS, whichever is first. The status changes then, so the frame stays up while the view cleans up.
+   */
+  function teardown(next: Status, wait = true): Promise<void> {
     ready.current = false;
-    if (frame.current?.contentWindow) send({ id: `teardown-${Date.now()}`, method: 'ui/resource-teardown', params: { reason: 'The card was closed.' } });
-    setSrcDoc(null);
-    setAsks([]);
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (tearing.current?.done === finish) tearing.current = null;
+        setSrcDoc(null);
+        setAsks([]);
+        setStatus(next);
+        resolve();
+      };
+      const timer = setTimeout(finish, wait ? TEARDOWN_WAIT_MS : 0);
+      if (!wait || !frame.current?.contentWindow) return finish();
+      const id = `teardown-${randomHex().slice(0, 12)}`;
+      tearing.current = { id, done: finish };
+      send({ id, method: 'ui/resource-teardown', params: { reason: next === 'parked' ? 'The card was moved out of the way.' : 'The card was closed.' } });
+    });
   }
 
   function handle(request: FrameRequest) {
     const { text: currentText, args: currentArgs, draft: put } = latest.current;
     if (request.kind === 'initialize') {
       const dark = typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+      const hover = typeof window !== 'undefined' && window.matchMedia?.('(hover: hover)').matches === true;
       return reply(
-        okAnswer(request.id, {
-          protocolVersion: PROTOCOL_VERSION,
-          hostInfo: { name: 'Codoptic', version: '1' },
-          hostCapabilities: { message: { text: {} }, updateModelContext: { text: {} }, openLinks: {} },
-          hostContext: { theme: dark ? 'dark' : 'light', displayMode: 'inline', containerDimensions: { maxHeight: CARD_MAX_HEIGHT_PX }, locale: navigator.language || 'en' },
-        }),
+        okAnswer(
+          request.id,
+          initializeResult({
+            dark,
+            locale: navigator.language || 'en',
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            touch: navigator.maxTouchPoints > 0,
+            hover,
+            maxHeight: CARD_MAX_HEIGHT_PX,
+          }),
+        ),
       );
     }
     if (request.kind === 'initialized') {
@@ -153,7 +180,16 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep }: AppCar
       send({ method: 'ui/notifications/tool-result', params: kept.current ?? { content: [{ type: 'text', text: currentText ?? '' }], isError: false } });
       return;
     }
-    if (request.kind === 'size') return; // The height is fixed; a size report changes nothing.
+    if (request.kind === 'response') {
+      // The answer to the teardown request, if it is the one this host sent: the frame can go now.
+      if (tearing.current && String(request.id) === tearing.current.id) tearing.current.done();
+      return;
+    }
+    if (request.kind === 'size') {
+      // The view's own height, kept between the start height and the fixed limit.
+      setHeight(clampCardHeight(request.height, CARD_MIN_HEIGHT_PX, CARD_MAX_HEIGHT_PX));
+      return;
+    }
     if (request.kind === 'ping') return reply(okAnswer(request.id, {}));
     if (request.kind === 'displayMode') return reply(okAnswer(request.id, { mode: 'inline' }));
     if (request.kind === 'unsupported') {
@@ -222,8 +258,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep }: AppCar
   function close() {
     releaseLive(id);
     stopPending();
-    teardown();
-    setStatus('closed');
+    void teardown('closed');
   }
 
   function openAgain() {
@@ -256,12 +291,9 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep }: AppCar
           onLoad={() => {
             // A frame that loads again has navigated away. Its window is the same, so the host treats the view as gone.
             loads.current += 1;
-            if (loads.current > 1) {
-              teardown();
-              setStatus('gone');
-            }
+            if (loads.current > 1) void teardown('gone', false);
           }}
-          style={{ width: '100%', height: CARD_MAX_HEIGHT_PX, maxHeight: CARD_MAX_HEIGHT_PX, border: 0, display: 'block' }}
+          style={{ width: '100%', height, maxHeight: CARD_MAX_HEIGHT_PX, border: 0, display: 'block' }}
         />
       ) : null}
       {status === 'live' ? (
