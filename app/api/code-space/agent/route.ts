@@ -146,6 +146,8 @@ export async function POST(req: NextRequest) {
       if (clampNote) {
         writer.write(encodeSseEvent({ type: 'agent_status', status: { id: 'autonomy-clamped', title: 'Autonomy limited by server', detail: clampNote, status: 'warning', createdAt: Date.now() } }));
       }
+      // The limit is cancelled when the run ends, so its timer does not go on after the run (W1 review).
+      const limit = goalTimeSignal(runRequest.sessionId, await runTimeMs(runRequest));
       try {
         // The run's lifetime is NOT the HTTP request's: a dropped connection (network blip, reload,
         // laptop sleep) must not cancel the agent mid-edit. The client reattaches through
@@ -155,7 +157,7 @@ export async function POST(req: NextRequest) {
           { ...runRequest, projectRoot: guarded.resolved },
           send,
           // A goal has its own time allowance, set by the person; the server's limit is for a run without one.
-          goalTimeSignal(runRequest.sessionId, await runTimeMs(runRequest)).signal,
+          limit.signal,
         );
       } catch (error) {
         const message = toPublicError(error, 'The agent request failed.').message;
@@ -164,6 +166,7 @@ export async function POST(req: NextRequest) {
           writer.write(encodeSseEvent({ type: 'agent_error', message: redactSecretText(message), recoverable: true }));
         }
       } finally {
+        limit.cancel();
         clearInterval(keepAlive);
         watch.detach?.();
         if (watch.runId) untrackRun(watch.runId);

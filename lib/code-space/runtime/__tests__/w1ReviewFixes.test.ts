@@ -82,8 +82,8 @@ describe('fix 3: what the agent hears between turns', () => {
     const runId = `notes-${Date.now()}`;
     const text = checkNote({ failed: [], passed: ['npm run test'], unchecked: [], openRequirements: 0 });
     expect(text).toContain('you can finish now');
-    expect(offerAgentNote(runId, text!)).toBe(true);
-    expect(offerAgentNote(runId, text!)).toBe(false);
+    expect(offerAgentNote(runId, text!, 'check')).toBe(true);
+    expect(offerAgentNote(runId, text!, 'check')).toBe(false);
     expect(takeAgentNotes(runId)).toEqual([text]);
     expect(takeAgentNotes(runId)).toEqual([]);
   });
@@ -175,5 +175,111 @@ describe('fix 5 (care): a check waits while the agent runs its own command', () 
     expect(commandRunning(runId)).toBe(true);
     commandEnded(runId);
     expect(commandRunning(runId)).toBe(false);
+  });
+});
+
+describe('second review 1: only an active goal clock is followed; any other state keeps the plain deadline', () => {
+  it.each(['met', 'stopped', 'out_of_time', 'waiting', 'asleep', 'failed', 'stalled'])('a chat whose goal is %s still ends at its deadline', async (status) => {
+    vi.useFakeTimers();
+    let clock = 0;
+    const now = () => clock;
+    const read = async () => ({ kind: 'goal', status, maxMs: 60 * MIN, usedMs: 0, runStartedAt: null }) as unknown as GoalRecord;
+    const limit = goalTimeSignal('plain-deadline', 10 * MIN, read, now);
+    let endedAt: number | undefined;
+    limit.signal.addEventListener('abort', () => { endedAt = clock; });
+    for (let minute = 1; minute <= 20 && endedAt === undefined; minute += 1) {
+      clock = minute * MIN;
+      await vi.advanceTimersByTimeAsync(MIN);
+    }
+    expect(endedAt).toBe(10 * MIN);
+    limit.cancel();
+  });
+
+  it('a goal that waits and then comes back active is followed again', async () => {
+    vi.useFakeTimers();
+    let clock = 0;
+    const now = () => clock;
+    // Waiting for the first five minutes, then active with five minutes of work already used by the goal's clock.
+    const read = async () => {
+      const active = clock >= 5 * MIN;
+      return { kind: 'goal', status: active ? 'active' : 'waiting', maxMs: 30 * MIN, usedMs: active ? clock - 5 * MIN : 0, runStartedAt: null } as unknown as GoalRecord;
+    };
+    const limit = goalTimeSignal('waiting-then-active', 10 * MIN, read, now);
+    let endedAt: number | undefined;
+    limit.signal.addEventListener('abort', () => { endedAt = clock; });
+    for (let minute = 1; minute <= 60 && endedAt === undefined; minute += 1) {
+      clock = minute * MIN;
+      await vi.advanceTimersByTimeAsync(MIN);
+    }
+    // Active from 5 min, 30 min allowed: the run ends at 35 min, not at the 10 min deadline.
+    expect(endedAt).toBe(35 * MIN);
+    limit.cancel();
+  });
+});
+
+describe('second review 2: a failure is caused by the copy only when a missing path under a left-out folder is named', () => {
+  async function watchWithOutput(output: string) {
+    const sessionId = `copy-output-${Math.random().toString(36).slice(2)}`;
+    const runId = `run-${sessionId}`;
+    const request = requestFor(sessionId);
+    await createGoal({ condition: 'the tests pass', maxMs: 3_600_000, root, request });
+    await updateGoal(sessionId, (record) => { record.runId = runId; record.checklist = ['R1: the tests pass']; });
+    const goal = (await loadGoal(sessionId))!;
+    const runner = {
+      detectValidationCommands: async () => [{ kind: 'test', command: 'npm', args: ['run', 'test'], cwd: root }],
+      runValidationCommands: async () => [{ kind: 'test', command: 'npm run test', status: 'failed', output, durationMs: 1 }],
+    };
+    const ctx = { root, runId, ledger: new Map(), emit: async () => undefined, emitRuntime: async () => undefined };
+    const mission = await Mission.open(ctx as never, goal, { session: {} as never, prompt: 'the tests pass', runner: runner as never });
+    return mission.watchCheck();
+  }
+
+  it('an ordinary failure with "not found" and a stack line in a dependency is a real failure', async () => {
+    const found = await watchWithOutput('FAIL user not found\n    at node_modules/vitest/dist/index.js:10:3\n');
+    expect(found.failed).toEqual(['npm run test']);
+    expect(found.unchecked).toEqual([]);
+  });
+
+  it('a pytest "item not found" on a line with "build started" is a real failure', async () => {
+    const found = await watchWithOutput('E   item not found\nbuild started\n');
+    expect(found.failed).toEqual(['npm run test']);
+    expect(found.unchecked).toEqual([]);
+  });
+
+  it('a real missing dist file is reported as not checked beside the work', async () => {
+    const found = await watchWithOutput("Error: ENOENT: no such file or directory, open '/work/project/dist/index.js'");
+    expect(found.unchecked).toEqual(['npm run test']);
+    expect(found.failed).toEqual([]);
+  });
+});
+
+describe('second review 3: an outage is counted per allowance', () => {
+  it('a goal set again starts with no outage time, and the earlier outage is kept as history', async () => {
+    const sessionId = `outage-again-${Date.now()}`;
+    const request = requestFor(sessionId);
+    await createGoal({ condition: 'the tests pass', maxMs: 4 * 60 * MIN, root, request });
+    await updateGoal(sessionId, (record) => { record.status = 'out_of_time'; record.usedMs = 60 * MIN; record.outageMs = 6 * 60 * MIN; });
+    await createGoal({ condition: 'the tests pass', maxMs: 4 * 60 * MIN, root, request });
+    const stored = (await loadGoal(sessionId))!;
+    expect(stored.outageMs ?? 0).toBe(0);
+    expect(stored.historyOutageMs).toBe(6 * 60 * MIN);
+  });
+});
+
+describe('second review 4: "only when changed" is kept for each kind of note', () => {
+  it('a check note, a time note and the same check note again: the last check note is not sent twice', () => {
+    const runId = `kinds-${Date.now()}`;
+    expect(offerAgentNote(runId, 'check A', 'check')).toBe(true);
+    expect(offerAgentNote(runId, 'time B', 'time')).toBe(true);
+    expect(offerAgentNote(runId, 'check A', 'check')).toBe(false);
+  });
+});
+
+describe('second review 5: the phone feed carries the outage time', () => {
+  it('a goal update with outageMs keeps it for the screens', async () => {
+    const { RunFeed } = await import('@/lib/remote/feed');
+    const feed = new RunFeed();
+    feed.add({ type: 'goal.updated', createdAt: 1, payload: { condition: 'the app builds', status: 'active', maxMs: 3_600_000, usedMs: 0, checkCount: 0, outageMs: 2_400_000 } } as never);
+    expect(feed.take().goal?.outageMs).toBe(2_400_000);
   });
 });

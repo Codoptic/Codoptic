@@ -14,7 +14,7 @@ import type { TerminalCommand } from '../terminalPolicy';
 import type { CodeAgentContext } from '../tools/context';
 import { markPreExistingFailures } from '../validationBaseline';
 import { projectStatePath } from '../../projectStateDir';
-import { copiesInUse, copySourcesForCheck } from './checkCopy';
+import { copiesInUse, copySourcesForCheck, failureFromLeftOut } from './checkCopy';
 import { ValidationRunner, type ValidationRunResult } from '../validationRunner';
 import { MISSION_DIR, missionFileName, readMission, renderMission, type GoalMission, type MissionCheck, type MissionItem } from './document';
 
@@ -40,10 +40,6 @@ export interface CheckOutcome {
 
 type Goal = Pick<GoalRecord, 'sessionId' | 'runId'>;
 type Runner = Pick<ValidationRunner, 'detectValidationCommands' | 'runValidationCommands'>;
-
-/** Paths the copy leaves out, and the words of a failure that says a file was not found (a check failing only because of the copy). */
-const LEFT_OUT = /(?:^|[\s'"(/])(\.env|\.git|dist|build|\.next|coverage|target|\.venv|__pycache__)(?=[\s'"):/]|$)/m;
-const MISSING = /ENOENT|Cannot find|not found|No such file|Module not found/i;
 
 const shell = (root: string, command: string): TerminalCommand => ({ kind: 'script', command: 'bash', args: ['-c', command], cwd: root, reason: 'A check of the mission.', timeoutMs: CHECK_LIMIT_MS, maxTimeoutMs: CHECK_LIMIT_MS });
 const digest = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -420,7 +416,7 @@ export class Mission {
           results.set(check.command, { at, result: 'not run' });
         } else if (result.status === 'failed' || testsFailedInOutput(output)) {
           // The copy leaves out .env, .git and build folders. A failure that names one of them says nothing about the work.
-          if (LEFT_OUT.test(output) && MISSING.test(output)) {
+          if (failureFromLeftOut(output)) {
             unchecked.push(check.command);
             results.set(check.command, { at, result: 'not run', unchecked: true });
           } else {

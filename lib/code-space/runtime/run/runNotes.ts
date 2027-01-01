@@ -3,12 +3,14 @@
  * they reach the conversation as a note, not through personWrote. Each run keeps a few until the loop takes them.
  */
 const pending = new Map<string, string[]>();
+/** The last text sent for each kind of note in a run, so alternating kinds do not repeat each other (W1 review). */
 const lastSent = new Map<string, string>();
 
-/** Queues a note for the agent of this run, unless it is the same text as the last one for it. Returns whether it was queued. */
-export function offerAgentNote(runId: string, text: string): boolean {
-  if (lastSent.get(runId) === text) return false;
-  lastSent.set(runId, text);
+/** Queues a note of one kind for the agent of this run, unless it is the same text as the last note of that kind. Returns whether it was queued. */
+export function offerAgentNote(runId: string, text: string, kind: 'check' | 'time' | 'stuck'): boolean {
+  const key = `${runId}:${kind}`;
+  if (lastSent.get(key) === text) return false;
+  lastSent.set(key, text);
   pending.set(runId, [...(pending.get(runId) ?? []), text].slice(-5));
   return true;
 }

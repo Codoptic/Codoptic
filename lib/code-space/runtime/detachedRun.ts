@@ -91,11 +91,13 @@ export function startDetachedRun(input: DetachedRunInput): Promise<DetachedStart
           settle({ ok: false, error: redactSecretText(event.message).slice(0, MESSAGE_CHARS), ...(event.refusal ? { refusal: event.refusal } : {}), ...(event.offerOwnCopy ? { offerOwnCopy: true } : {}) });
         }
       };
+      const limit = goalTimeSignal(request.sessionId, await runTimeMs(request));
       try {
-        await new AgentRuntime().run(request, emit, goalTimeSignal(request.sessionId, await runTimeMs(request)).signal);
+        await new AgentRuntime().run(request, emit, limit.signal);
       } catch (error) {
         settle({ ok: false, error: redactSecretText(error instanceof Error ? error.message : 'The run stopped with an error.').slice(0, MESSAGE_CHARS) });
       } finally {
+        limit.cancel();
         if (runId) untrackRun(runId);
         settle({ ok: false, error: 'The run ended before it started.' });
       }

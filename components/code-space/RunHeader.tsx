@@ -170,6 +170,7 @@ export function RunHeader({ info, running, onOpenFile }: { info: RunInfo; runnin
           <p className="text-ink-400">
             {GOAL_STATUS_TEXT[info.goal.status]}
             {info.goal.checkCount ? ` · checked ${info.goal.checkCount} time${info.goal.checkCount === 1 ? '' : 's'}` : ' · never checked'}
+            {(info.goal.outageMs ?? 0) > 60_000 ? ` · waited ${Math.round((info.goal.outageMs ?? 0) / 60_000)} min for the model, not counted` : ''}
             {info.goal.status === 'active' && isLimited(info.goal.maxMs) ? ` · up to ${formatDuration(info.goal.maxMs)}` : ''}
           </p>
           {/* The mission's own line says what it does now. */}

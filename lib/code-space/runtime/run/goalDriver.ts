@@ -385,7 +385,7 @@ export async function driveToGoal(input: {
         await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:time`, title, phase: 'goal_check', status: 'warning', createdAt: now } });
         // The agent hears it too, between two turns, as a note from Codoptic (not the person's words).
         const note = checkNote({ failed: [], passed: [], unchecked: [], openRequirements: 1, timeLine: title });
-        if (note) offerAgentNote(ctx.runId, note);
+        if (note) offerAgentNote(ctx.runId, note, 'time');
       }
     }
   };
@@ -414,13 +414,13 @@ export async function driveToGoal(input: {
       const look = await lookAtRun();
       const open = openRequirementCount(await loadGoal(goal.sessionId).catch(() => null));
       const note = checkNote({ failed: found.failed, passed: found.passed, unchecked: found.unchecked, openRequirements: open });
-      if (note) offerAgentNote(ctx.runId, note);
+      if (note) offerAgentNote(ctx.runId, note, 'check');
       // Stuck: the same checks fail at two looks in a row, and nothing new was shown in between (the agent did work, or the checks would not run).
       const stuck = nextStuck(stuckState, found.failed, look.shape);
       stuckState = stuck.state;
       if (stuck.stuck) {
         await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:stuck`, title: `${found.failed.join(', ')} failed at the last two checks, and nothing new has been shown since. The agent is told, and goes on.`, phase: 'goal_check', status: 'warning', createdAt: Date.now() } });
-        offerAgentNote(ctx.runId, stuckNote(found.failed));
+        offerAgentNote(ctx.runId, stuckNote(found.failed), 'stuck');
       }
     },
   });

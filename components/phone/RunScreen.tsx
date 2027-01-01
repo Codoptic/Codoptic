@@ -578,14 +578,14 @@ function Progress({ goal, live, plan, now, usage, all, onAll }: { usage: React.R
 const GOAL_WORDS: Record<string, string> = { active: 'Working towards the goal', waiting: 'Waiting for you', asleep: 'Asleep, wakes by itself', met: 'The goal is met', stopped: 'Stopped before the goal', out_of_time: 'Out of time', stalled: 'Stuck before the goal', failed: 'Ended before the goal' };
 
 /** The finish line the person set: how it stands, what the last check found, and how much of its time is used. */
-function Goal({ goal, live }: { goal: GoalProgress; live: boolean }) {
+function Goal({ goal, live }: { goal: GoalProgress & { outageMs?: number }; live: boolean }) {
   const now = useNow(30_000);
   // The Mac counts at each check; the minutes since then are added here.
   const used = Math.min(goal.maxMs, goal.usedMs + (live && goal.status === 'active' ? Math.max(0, now - goal.at) : 0));
   const tone = goal.status === 'met' ? 'text-accent-cool' : goal.status === 'active' ? 'text-accent' : 'text-warn';
   return (
     <section aria-label="Goal" className="space-y-1.5 border-b border-ink-700 py-2 text-sm leading-5">
-      <p className="flex items-start gap-2"><Target size={16} aria-hidden className={`mt-0.5 shrink-0 ${tone}`} /><span><span className={`font-medium ${tone}`}>{GOAL_WORDS[goal.status] ?? 'Goal'}. </span><span className="text-ink-400">{isLimited(goal.maxMs) ? `${lasted(used)} of ${lasted(goal.maxMs)} used` : `${lasted(used)} of work`}, {goal.checks === 0 ? 'never checked' : goal.checks === 1 ? 'checked once' : `checked ${goal.checks} times`}.</span></span></p>
+      <p className="flex items-start gap-2"><Target size={16} aria-hidden className={`mt-0.5 shrink-0 ${tone}`} /><span><span className={`font-medium ${tone}`}>{GOAL_WORDS[goal.status] ?? 'Goal'}. </span><span className="text-ink-400">{isLimited(goal.maxMs) ? `${lasted(used)} of ${lasted(goal.maxMs)} used` : `${lasted(used)} of work`}, {goal.checks === 0 ? 'never checked' : goal.checks === 1 ? 'checked once' : `checked ${goal.checks} times`}{(goal.outageMs ?? 0) > 60_000 ? `, waited ${Math.round((goal.outageMs ?? 0) / 60_000)} min for the model, not counted` : ''}.</span></span></p>
       <p className="line-clamp-4 break-words pl-6 text-ink-200">{goal.condition}</p>
       {goal.status !== 'met' && (goal.note ?? goal.lastReason) && <p className="line-clamp-4 break-words pl-6 text-ink-400">{goal.note ?? `Last check: ${goal.lastReason}`}</p>}
       {goal.mission && <GoalMission mission={goal.mission} worked={lasted(used)} doing={goal.note ?? GOAL_WORDS[goal.status] ?? 'The goal'} />}

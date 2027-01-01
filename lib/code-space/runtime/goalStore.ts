@@ -61,6 +61,8 @@ export interface GoalRecord {
   outageMs?: number;
   /** Working time of the earlier allowances of this same goal, kept as history: a goal set again gets a new `maxMs` and starts `usedMs` at 0. */
   historyMs?: number;
+  /** Outage waiting of the earlier allowances, kept as history (the cap applies to the current allowance's `outageMs` only). */
+  historyOutageMs?: number;
   runId?: string;
   checks: GoalCheck[];
   checkCount: number;
@@ -111,6 +113,7 @@ const RecordSchema = z.object({
   outage: z.object({ from: z.number() }).optional(),
   outageMs: z.number().optional(),
   historyMs: z.number().optional(),
+  historyOutageMs: z.number().optional(),
   runId: z.string().optional(),
   checks: z.array(z.object({ at: z.number(), met: z.boolean(), reason: z.string() })),
   checkCount: z.number(),
@@ -239,8 +242,10 @@ export async function createGoal(input: { condition: string; maxMs: number; root
   return write({
     version: 1, kind: 'goal', sessionId: request.sessionId, projectRoot: input.root, condition: input.condition, status: 'active', createdAt: kept?.createdAt ?? now, updatedAt: now,
     maxMs: input.maxMs, usedMs: 0, checks: kept?.checks ?? [], checkCount: kept?.checkCount ?? 0,
-    ...(kept ? { checklist: kept.checklist, points: kept.points, mission: kept.mission, outageMs: kept.outageMs } : {}),
+    ...(kept ? { checklist: kept.checklist, points: kept.points, mission: kept.mission } : {}),
     ...(history ? { historyMs: history } : {}),
+    // The outage cap (6 h) is per allowance: the earlier outage time is kept as history, and the new allowance starts at 0.
+    ...(kept && (kept.outageMs ?? 0) + (kept.historyOutageMs ?? 0) > 0 ? { historyOutageMs: (kept.historyOutageMs ?? 0) + (kept.outageMs ?? 0) } : {}),
     restartsWithoutProgress: 0, request, keyTyped: Boolean(input.request.apiKey),
   });
 }

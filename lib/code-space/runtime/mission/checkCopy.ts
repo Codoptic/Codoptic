@@ -80,3 +80,16 @@ export async function removeStaleCopies(root: string, now = Date.now()): Promise
   }
   return removed;
 }
+
+const MISSING_FILE = /ENOENT|No such file or directory|Cannot find (?:module|package)|FileNotFoundError/;
+const LEFT_OUT_PATH = /(?:^|[\s'"`(=/\\])(\.env(?:\.[\w.-]+)?|\.git|dist|build|\.next|coverage|target|\.venv|__pycache__)(?=[\s'"`):,/\\]|$)/;
+/** A line of the test tool's own stack, or of a dependency, is never a sign of what the copy left out. */
+const STACK_OR_TOOL = /node_modules|\bat\s+\S+\s+\(|\.(?:js|ts|mjs|cjs|py):\d+/;
+
+/**
+ * Whether a failure is caused by the copy: one line names a missing file under a folder the copy leaves out (W1 review). A line that
+ * only says "not found" about an item, or that is in a dependency or a stack, does not count.
+ */
+export function failureFromLeftOut(output: string): boolean {
+  return output.split('\n').some((line) => MISSING_FILE.test(line) && LEFT_OUT_PATH.test(line) && !STACK_OR_TOOL.test(line));
+}

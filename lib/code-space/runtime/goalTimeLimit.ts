@@ -31,19 +31,15 @@ export function goalTimeSignal(
     if (done) return;
     const goal = await read(sessionId).catch(() => null);
     if (done) return;
-    if (goal?.kind === 'goal') {
-      // Not running now (waiting, asleep, met): the run is ending, so there is no limit left to follow.
-      if (goal.status !== 'active') {
-        done = true;
-        return;
-      }
+    // Only an active goal's clock is followed. Any other state (met, stopped, waiting, or a chat with no goal) keeps the plain
+    // deadline, and is looked at again next minute, so a goal that waits and comes back active is followed again.
+    if (goal?.kind === 'goal' && goal.status === 'active') {
       const left = goalTimeLeft(goal, now());
       if (left > 0) return arm(Math.min(left, GOAL_LIMIT_LOOK_MS));
       return end('The time you allowed is used up.');
     }
-    // No goal: the plain deadline, read once.
     const left = deadline - now();
-    if (left > 0) return arm(left);
+    if (left > 0) return arm(Math.min(left, GOAL_LIMIT_LOOK_MS));
     return end('The time limit was reached.');
   };
   arm(Math.min(Math.max(0, initialMs), GOAL_LIMIT_LOOK_MS));
