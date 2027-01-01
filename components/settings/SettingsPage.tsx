@@ -6,6 +6,7 @@ import { AlertSettingsPage } from '@/components/alerts/AlertSettingsPage';
 import { HealthPanel } from '@/components/health/HealthPanel';
 import { AgentsSettings } from './AgentsSettings';
 import { KeepAwakeSettings } from './KeepAwakeSettings';
+import { AlwaysOnSettings } from './AlwaysOnSettings';
 import { BrowsersSettings } from './BrowsersSettings';
 import { BudgetSettings } from './BudgetSettings';
 import { MacControlSettings } from './MacControlSettings';
@@ -128,6 +129,7 @@ export function SettingsPage() {
             {section === 'mac' && <MacControlSettings />}
             {section === 'mac' && <AskKeySettings />}
             {section === 'awake' && <KeepAwakeSettings />}
+            {section === 'awake' && <AlwaysOnSettings />}
             {section === 'agents' && <AgentsSettings />}
             {section === 'phone' && <PhoneSettings />}
             {section === 'alerts' && <AlertsSection />}
