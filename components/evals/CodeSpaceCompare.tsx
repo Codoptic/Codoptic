@@ -243,6 +243,8 @@ export function CodeSpaceCompare({
       )}
       {message && <p role="status" className="text-[14px] text-ink-200">{message}</p>}
       {job?.state === 'failed' && <p role="status" className="text-[14px] text-ink-200">{job.error ?? 'The comparison failed.'}</p>}
+      {/* A run the server stopped (a restart) has no summary; its error says what happened and that the runs that finished are kept. */}
+      {job?.state === 'stopped' && !job.result && job.error && <p role="status" className="text-[14px] text-ink-200">{job.error}</p>}
       {job && job.state !== 'running' && job.result && (
         <div role="status" className="space-y-2 text-[14px] leading-6 text-ink-200">
           <p className="font-medium text-ink-100">{job.result.verdict.headline}</p>

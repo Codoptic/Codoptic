@@ -75,4 +75,24 @@ describe('V1-E6 point 3: keyboard focus is never lost to the page', () => {
     expect(container!.querySelector('button[title^="Keeps the runs"]')).toBeNull();
     expect(document.activeElement).toBe(compareButton());
   });
+
+  it('a comparison the server stopped on a restart says so, and says the finished runs are kept', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('compareId=')) {
+        return json({ compareId: 'run12345', item: 'skill:answer-fix', state: 'stopped', runsFinished: 3, runsPlanned: 30, startedAt: 1, updatedAt: 2, error: 'The server stopped before this comparison finished. The runs that finished are kept.' });
+      }
+      const body = JSON.parse(String(init?.body ?? '{}')) as { do: string };
+      if (body.do === 'list') return json({ cases: [] });
+      if (body.do === 'estimate') return json({ free: true });
+      if (body.do === 'unsaved') return json({ tracked: [], untracked: [] });
+      return json({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    window.localStorage.setItem('codoptic.compare:/p:skill:answer-fix', 'run12345');
+    await act(async () => root!.render(<CodeSpaceCompare projectRoot="/p" item="skill:answer-fix" copy="project" baseline={{ label: 'Saved version', text: 'Saved' }} model={model} />));
+    await flush();
+    await flush();
+    expect(container!.textContent).toContain('The server stopped before this comparison finished. The runs that finished are kept.');
+    expect(container!.querySelector('button[title^="Keeps the runs"]')).toBeNull();
+  });
 });
