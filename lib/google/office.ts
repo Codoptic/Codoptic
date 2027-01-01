@@ -16,6 +16,7 @@
  * Every document's words were written by others: untrusted. Text that is cut says so.
  */
 import { apiJson, type Resolved, type Session } from './client';
+import { deckModel, makeFromEngine, reportModel, sheetModel } from './engineFiles';
 
 export const DOCS = 'https://docs.googleapis.com/v1/documents';
 export const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets';
@@ -70,13 +71,9 @@ export async function readDoc(r: Resolved, s: Session, id: string): Promise<{ ti
 
 // ---------- Docs: writes ----------
 
-/** Makes a document with a title and paragraphs. Returns its id. The person asked for it, so the tool does not ask in Tic. */
-export async function makeDoc(r: Resolved, s: Session, title: string, paragraphs: string[]): Promise<string> {
-  const created = await apiJson(r, s, 'POST', DOCS, { title });
-  const id = String(created.documentId ?? '');
-  const text = paragraphs.join('\n') + '\n';
-  if (paragraphs.length) await apiJson(r, s, 'POST', `${DOCS}/${encodeURIComponent(id)}:batchUpdate`, { requests: [{ insertText: { location: { index: 1 }, text } }] });
-  return id;
+/** Makes a Word document from paragraphs, built by the document engine and converted by Drive (A4). */
+export async function makeDoc(r: Resolved, s: Session, title: string, paragraphs: string[]): Promise<{ id: string; link: string }> {
+  return makeFromEngine(r, s, title, reportModel(title, paragraphs));
 }
 
 /** Adds text at the end of a document Codoptic made. The end is read first, so the text goes after what is there. */
@@ -120,13 +117,9 @@ export async function readSheet(r: Resolved, s: Session, id: string, sheetName?:
   return { title, tabs: names, sheet: chosen, rows, rowCount, missing: false, fromRow: start };
 }
 
-/** Makes a spreadsheet with one tab of rows. Returns its id. */
-export async function makeSheet(r: Resolved, s: Session, title: string, rows: string[][]): Promise<string> {
-  const created = await apiJson(r, s, 'POST', SHEETS, { properties: { title }, sheets: [{ properties: { title: 'Sheet1' } }] });
-  const id = String(created.spreadsheetId ?? '');
-  const tab = ((created.sheets as Array<{ properties?: { title?: string } }> | undefined)?.[0]?.properties?.title) ?? 'Sheet1';
-  if (rows.length) await writeCells(r, s, id, `'${tab.replace(/'/g, "''")}'!A1`, rows);
-  return id;
+/** Makes a spreadsheet from rows (the first row is the header), built by the engine and converted by Drive. Numbers stay numbers (A4). */
+export async function makeSheet(r: Resolved, s: Session, title: string, rows: string[][]): Promise<{ id: string; link: string }> {
+  return makeFromEngine(r, s, title, sheetModel(title, rows));
 }
 
 /** Writes rows of values starting at a range. RAW, so a cell that starts with "=" is stored as text and never as a formula. */
@@ -170,21 +163,8 @@ export async function readSlides(r: Resolved, s: Session, id: string): Promise<{
   };
 }
 
-/** Makes a presentation with one text slide per entry. Returns its id. Each slide is a blank slide with one text box. */
-export async function makeSlides(r: Resolved, s: Session, title: string, slides: string[]): Promise<string> {
-  const created = await apiJson(r, s, 'POST', SLIDES, { title });
-  const id = String(created.presentationId ?? '');
-  const defaultSlide = (created.slides as Array<{ objectId?: string }> | undefined)?.[0]?.objectId;
-  const requests: Array<Record<string, unknown>> = [];
-  slides.forEach((text, i) => {
-    // Ids are 5 to 50 characters (Google's rule): "box0" was four, and every slide was refused (A3).
-    const page = `codoptic-page-${i}`;
-    const box = `codoptic-box-${i}`;
-    requests.push({ createSlide: { objectId: page, slideLayoutReference: { predefinedLayout: 'BLANK' } } });
-    requests.push({ createShape: { objectId: box, shapeType: 'TEXT_BOX', elementProperties: { pageObjectId: page, size: { width: { magnitude: 600, unit: 'PT' }, height: { magnitude: 300, unit: 'PT' } }, transform: { scaleX: 1, scaleY: 1, translateX: 50, translateY: 50, unit: 'PT' } } } });
-    requests.push({ insertText: { objectId: box, insertionIndex: 0, text } });
-  });
-  if (defaultSlide) requests.push({ deleteObject: { objectId: defaultSlide } });
-  if (requests.length) await apiJson(r, s, 'POST', `${SLIDES}/${encodeURIComponent(id)}:batchUpdate`, { requests });
-  return id;
+/** Makes a presentation with one slide per entry, built by the document engine and converted by Drive (A3, A4). */
+export async function makeSlides(r: Resolved, s: Session, title: string, slides: string[]): Promise<{ id: string; link: string }> {
+  return makeFromEngine(r, s, title, deckModel(title, slides));
 }
+

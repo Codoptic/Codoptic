@@ -183,6 +183,11 @@ export function standIn(start = 1_800_000_000_000): StandIn {
       const rows = Array.from({ length: 1000 }, (_, i) => [`row ${i + 1}`, `${i + 1}`, '03/01/2027']);
       return json(200, { values: rows });
     }
+    if (u.host === 'www.googleapis.com' && path === '/upload/drive/v3/files' && method === 'POST') {
+      // A converted upload (A4): the file is a Google type, made by Codoptic, and the answer carries its link.
+      state.writes.push({ kind: 'upload', body });
+      return json(200, { id: 'uploaded-1', webViewLink: 'https://docs.google.com/document/d/uploaded-1/edit' });
+    }
     if (u.host === 'slides.googleapis.com' && path === '/v1/presentations' && method === 'POST') return json(200, { presentationId: 'new-deck', title: 'Deck', slides: [{ objectId: 'default' }] });
     if (u.host === 'slides.googleapis.com' && path === '/v1/presentations/new-deck:batchUpdate') {
       // Refuses what Google refuses (C1): a new object's id must be 5 to 50 characters, and text goes into a new box at index 0 only.
@@ -209,7 +214,7 @@ export function standIn(start = 1_800_000_000_000): StandIn {
     const url = String(input);
     const method = init?.method ?? 'GET';
     const headers = (init?.headers ?? {}) as Record<string, string>;
-    const body = typeof init?.body === 'string' ? init.body : '';
+    const body = typeof init?.body === 'string' ? init.body : init?.body instanceof Uint8Array ? Buffer.from(init.body).toString('latin1') : '';
     state.seen.push({ url, method, body, auth: headers.authorization, at: clock });
     const signal = init?.signal ?? undefined;
     const fault = take(url, method);

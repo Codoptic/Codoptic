@@ -16,17 +16,19 @@ function setup() {
   return { net, r, session };
 }
 
-describe('Slides can be made', () => {
-  it('a deck with two slides is made, and its requests carry ids of 5 to 50 characters', async () => {
+describe('Slides are made from the document engine and converted by Drive (A3, A4)', () => {
+  it('a deck with two slides is uploaded as a presentation, as a real PowerPoint file, and the answer gives its link', async () => {
     const { net, r, session } = setup();
-    const id = await makeSlides(r, session, 'Pitch', ['First slide words', 'Second slide words']);
-    expect(id).toBe('new-deck');
-    const batch = net.seen.filter((s) => s.url === `${SLIDES}/new-deck:batchUpdate`);
-    expect(batch).toHaveLength(1);
-    const requests = (JSON.parse(batch[0].body ?? '{}') as { requests: Array<Record<string, { objectId?: string }>> }).requests;
-    const ids = requests.flatMap((request) => Object.values(request).map((value) => value.objectId).filter((value): value is string => Boolean(value)));
-    expect(ids.length).toBeGreaterThan(0);
-    for (const id of ids) expect(id.length).toBeGreaterThanOrEqual(5);
+    const made = await makeSlides(r, session, 'Pitch', ['First slide words', 'Second slide words']);
+    expect(made.link).toContain('docs.google.com');
+    const upload = net.seen.filter((s) => s.url.includes('/upload/drive/v3/files'));
+    expect(upload).toHaveLength(1);
+    expect(upload[0].body).toContain('application/vnd.google-apps.presentation');
+    expect(upload[0].body).toContain('First slide words');
+    expect(upload[0].body.startsWith('--')).toBe(true);
+    // The file part is a zip (PPTX): it starts with the local file header "PK\x03\x04".
+    expect(upload[0].body.includes('PK\u0003\u0004')).toBe(true);
+    expect(net.seen.filter((s) => s.url.endsWith(':batchUpdate'))).toHaveLength(0);
   });
 });
 

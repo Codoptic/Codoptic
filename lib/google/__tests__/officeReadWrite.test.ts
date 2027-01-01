@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { googleTools } from '../../tic/connectors/google';
 import type { TicTool, ToolContext } from '../../tic/tool';
 import { readSlides } from '../office';
+import { sheetModel } from '../engineFiles';
 import { fakeSecrets, standIn, TODAYS_STORED_FORM } from './standIn';
 
 const ctx: ToolContext = { ticId: 'test', via: 'mac' };
@@ -74,10 +75,12 @@ describe('writing to files', () => {
     expect(tool('make_doc').describe({ title: 'Plan', paragraphs: ['Hi'] }).kind).toBe('change');
     expect(tool('make_sheet').describe({ title: 'T', rows: [] }).kind).toBe('change');
     expect(tool('make_slides').describe({ title: 'T', slides: [] }).kind).toBe('change');
+    // A4: the document is a real Word file from the engine, uploaded and converted to a Google Doc; the answer gives its link.
     const made = await tool('make_doc').run({ title: 'Plan', paragraphs: ['First', 'Second'] }, ctx);
-    expect(made.text).toContain('new-doc');
-    const write = net.writes.find((w) => w.kind === 'docs')!;
-    expect(write.body).toContain('First\\nSecond\\n');
+    expect(made.text).toContain('https://docs.google.com/document/d/uploaded-1/edit');
+    const write = net.writes.find((w) => w.kind === 'upload')!;
+    expect(write.body).toContain('application/vnd.google-apps.document');
+    expect(write.body).toContain('PK\u0003\u0004');
   });
 
   it('append puts the text after what is there, and replace reports the count Google gives', async () => {
@@ -87,12 +90,16 @@ describe('writing to files', () => {
     expect(await tool('replace_doc_text').run({ id: 'new-doc', find: 'old', replace: 'new' }, ctx)).toMatchObject({ text: 'Replaced 2 matches.' });
   });
 
-  it('a cell that starts with = is written RAW, so it is text and never a formula', async () => {
+  it('a cell that starts with = stays text; a number written as text becomes a number (A4, model level)', () => {
+    const model = sheetModel('Totals', [['Item', 'Cost'], ['=SUM(B2:B3)', '1200']]) as { sheets: Array<{ rows: unknown[][] }> };
+    expect(model.sheets[0].rows[0]).toEqual(['=SUM(B2:B3)', 1200]);
+  });
+
+  it('a sheet is uploaded as a Google Sheet, converted from a real workbook', async () => {
     const { tool, net } = setup();
-    await tool('make_sheet').run({ title: 'Totals', rows: [['Item', 'Cost'], ['=SUM(B2:B3)', '5']] }, ctx);
-    const write = net.writes.find((w) => w.kind === 'sheets')!;
-    expect(write.url).toContain('valueInputOption=RAW');
-    expect(write.body).toContain('=SUM(B2:B3)');
+    await tool('make_sheet').run({ title: 'Totals', rows: [['Item', 'Cost'], ['Paper', '1200']] }, ctx);
+    const write = net.writes.find((w) => w.kind === 'upload')!;
+    expect(write.body).toContain('application/vnd.google-apps.spreadsheet');
   });
 
   it('a range with characters outside A1 notation is refused without a call to Google', async () => {
@@ -102,13 +109,13 @@ describe('writing to files', () => {
     expect(net.writes.filter((w) => w.kind === 'sheets')).toHaveLength(0);
   });
 
-  it('a new deck is built with one text box per slide and the default slide removed', async () => {
+  it('a new deck is uploaded as a real presentation and converted; the slides come from the engine (A3, A4)', async () => {
     const { tool, net } = setup();
-    await tool('make_slides').run({ title: 'Deck', slides: ['One', 'Two'] }, ctx);
-    const body = net.writes.find((w) => w.kind === 'slides')!.body;
-    expect(body.match(/createSlide/g)).toHaveLength(2);
-    expect(body.match(/createShape/g)).toHaveLength(2);
-    expect(body).toContain('deleteObject');
+    const out = await tool('make_slides').run({ title: 'Deck', slides: ['One', 'Two'] }, ctx);
+    expect(out.text).toContain('https://docs.google.com/document/d/uploaded-1/edit');
+    const body = net.writes.find((w) => w.kind === 'upload')!.body;
+    expect(body).toContain('application/vnd.google-apps.presentation');
+    expect(net.writes.filter((w) => w.kind === 'slides')).toHaveLength(0);
   });
 
   it('the writing switch is off by default and is the only way the writing tools are offered', () => {

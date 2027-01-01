@@ -344,8 +344,8 @@ export function googleTools(settingsOn: boolean, deps: GoogleDeps = {}, switches
       schema: schemas.makeDoc,
       describe: () => ({ kind: 'change' }),
       async run(data, { r, session }) {
-        const id = await office.makeDoc(r, session, data.title, data.paragraphs);
-        return { text: `Made the document “${data.title}” (id ${id}).`, private: true };
+        const made = await office.makeDoc(r, session, data.title, data.paragraphs);
+        return { text: `Made the document “${data.title}”. Open it: ${made.link}`, private: true };
       },
     }, env),
 
@@ -380,8 +380,8 @@ export function googleTools(settingsOn: boolean, deps: GoogleDeps = {}, switches
       schema: schemas.makeSheet,
       describe: () => ({ kind: 'change' }),
       async run(data, { r, session }) {
-        const id = await office.makeSheet(r, session, data.title, data.rows);
-        return { text: `Made the sheet “${data.title}” (id ${id}).`, private: true };
+        const made = await office.makeSheet(r, session, data.title, data.rows);
+        return { text: `Made the sheet “${data.title}”. Open it: ${made.link}`, private: true };
       },
     }, env),
 
@@ -404,8 +404,8 @@ export function googleTools(settingsOn: boolean, deps: GoogleDeps = {}, switches
       schema: schemas.makeSlides,
       describe: () => ({ kind: 'change' }),
       async run(data, { r, session }) {
-        const id = await office.makeSlides(r, session, data.title, data.slides);
-        return { text: `Made the presentation “${data.title}” (id ${id}).`, private: true };
+        const made = await office.makeSlides(r, session, data.title, data.slides);
+        return { text: `Made the presentation “${data.title}”. Open it: ${made.link}`, private: true };
       },
     }, env),
   ];
