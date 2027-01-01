@@ -7,7 +7,8 @@ import { Code2, Download, Play, MessageSquare, AlignCenterHorizontal, AlignCente
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from '@/components/ui';
 import type { Board, DesignElement, DesignOp } from '@/lib/codesign/types';
-import { readClip, writeClip } from '@/lib/codesign/boardClip';
+import { readClip, writeClip, type WriteResult } from '@/lib/codesign/boardClip';
+import { copyFailure, pasteReport, picturesInTrees, picturesUsedBy, planPaste } from '@/lib/codesign/boardPaste';
 import { useDesign, type Sync } from '../client/useDesign';
 import { newRequestId } from '../client/planChange';
 import { boardScreenRect, pageBounds } from '../canvas/visible';
@@ -70,7 +71,7 @@ const PHONE_TOOLBAR = new Set(['chat', 'fit', 'present']);
 
 export function CodesignEditor({ id }: { id: string }) {
   const router = useRouter();
-  const { design, sync, notice, clearNotice, act: actDesign, undo: undoDesign, redo: redoDesign, hold, canUndo, canRedo } = useDesign(id);
+  const { design, sync, notice, clearNotice, say, act: actDesign, undo: undoDesign, redo: redoDesign, hold, canUndo, canRedo } = useDesign(id);
   /** The last change or step, said in words for a screen reader and written in the footer's live line. */
   const [said, setSaid] = useState('');
   const act = (ops: DesignOp[], label: string, merge?: string) => {
@@ -293,16 +294,67 @@ export function CodesignEditor({ id }: { id: string }) {
     else if (slot === 'delete') deleteSelected();
   };
 
-  // The copy is kept in this browser, so a paste works in another design and after a reload. An empty selection keeps the last copy.
+  // The last copy (boards or elements) is kept in this browser, so a paste works in another design and after a reload.
+  // Pictures are copied from the design they came from when pasted. What could not be brought is said, not dropped.
   const copySelected = () => {
-    if (chosen.length) writeClip(chosen);
+    if (!design) return;
+    const picturesIn = (ids: string[]) => Object.fromEntries(ids.filter((a) => design.assets[a]).map((a) => [a, { name: design.assets[a]!.name, mime: design.assets[a]!.mime }]));
+    if (elementsChosen) {
+      const board = design.boards.find((b) => b.id === elementsChosen.board);
+      const elements = board ? elementsChosen.ids.map((eid) => findElement(board.root, eid)).filter((e): e is DesignElement => Boolean(e)) : [];
+      if (!elements.length) return;
+      const assets = picturesIn(picturesInTrees(elements));
+      const result = writeClip({ fromDesign: design.id, fromBoard: elementsChosen.board, boards: [], elements, assets });
+      if (!result.ok) say(copyFailure(result.why));
+      return;
+    }
+    if (!chosen.length) return;
+    const result = writeClip({ fromDesign: design.id, fromBoard: chosen[0]!.id, boards: chosen, elements: [], assets: picturesIn(picturesInTrees(chosen.map((b) => b.root))) });
+    if (!result.ok) say(copyFailure(result.why));
   };
 
-  const pasteBoards = () => {
+  const pasteBoards = async () => {
     const copied = readClip();
-    if (!copied.length) return;
+    if (!copied || !design) return;
     pasteCount.current += 1;
-    copyBoards(copied, 'Pasted', 40 * pasteCount.current);
+    const pictures: Record<string, string> = {};
+    const missing: string[] = [];
+    for (const assetId of picturesUsedBy(copied)) {
+      if (copied.fromDesign === design.id) {
+        pictures[assetId] = assetId;
+        continue;
+      }
+      const brought = await copyPicture(copied.fromDesign, design.id, assetId, copied.assets[assetId]);
+      if (brought) pictures[assetId] = brought;
+      else missing.push(copied.assets[assetId]?.name ?? assetId);
+    }
+    const into = copied.elements.length ? (elementsChosen ? { board: elementsChosen.board, parent: design.boards.find((b) => b.id === elementsChosen.board)?.root.id ?? '' } : pasteTarget()) : undefined;
+    if (copied.elements.length && !into) return say('Choose a screen to paste the elements into.');
+    const plan = planPaste({ target: design, clip: copied, nextId: () => newRequestId().slice(0, 12), offset: { dx: 40 * pasteCount.current, dy: 40 * pasteCount.current }, into, pictures });
+    if (!plan.ops.length) return say(pasteReport(0, plan.removedLinks, missing) ?? 'Nothing could be pasted.');
+    act(plan.ops, 'Pasted');
+    if (plan.boardIds.length) setSelected(plan.boardIds);
+    const report = pasteReport(plan.boardIds.length + plan.elementIds.length, plan.removedLinks, missing);
+    if (report) say(report);
+  };
+
+  // A paste into a design copies each picture the copy uses: the files are read from the design they came from.
+  const copyPicture = async (fromDesign: string, toDesign: string, assetId: string, meta: { name: string } | undefined): Promise<string | null> => {
+    try {
+      const got = await fetch(`/api/codesign/${fromDesign}/assets/${assetId}`);
+      if (!got.ok) return null;
+      const bytes = await got.blob();
+      const res = await fetch(`/api/codesign/${toDesign}/assets`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'x-file-name': (meta?.name ?? 'picture').replace(/[^\x20-\x7e]/g, '_').slice(0, 120) }, body: bytes });
+      const body = (await res.json().catch(() => ({}))) as { assetId?: string };
+      return res.ok && body.assetId ? body.assetId : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const pasteTarget = (): { board: string; parent: string } | undefined => {
+    const board = design?.boards.find((b) => b.id === selected[0]) ?? design?.boards[0];
+    return board ? { board: board.id, parent: board.root.id } : undefined;
   };
 
   const alignSelected = (mode: AlignMode) => act(alignOps(chosen, mode), `Aligned ${chosen.length} boards`);

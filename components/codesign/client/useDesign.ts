@@ -218,6 +218,8 @@ export function useDesign(id: string) {
     design,
     sync,
     notice,
+    /** Shows a short note to the person, as a sync or a conflict does. */
+    say: (text: string) => setNotice(text),
     clearNotice: () => setNotice(null),
     act,
     undo: () => step('undo'),
