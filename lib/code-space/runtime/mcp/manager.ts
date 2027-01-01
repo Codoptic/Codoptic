@@ -176,6 +176,8 @@ export class McpManager {
       }
       const session = this.sessions.get(spec.name);
       if (session?.state === 'ready') continue;
+      // A crash while nothing was asked of it is counted before the decision, as in a call; counted after it, one restart too many went through.
+      if (session?.state === 'error' && !this.signInPending.has(spec.name)) this.noteCrash(spec.name);
       if (!this.mayRestart(spec.name)) {
         this.recordPause(spec.name);
         continue;

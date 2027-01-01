@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseMcpConfig, readMcpConfigFile, type StdioServerSpec } from '../mcp/configFile';
 import { McpManager } from '../mcp/manager';
 import { McpSession } from '../mcp/session';
@@ -313,13 +313,24 @@ describe('the manager: approval gate and catalogue (F1, F3, F9, F15, F18, F21, F
     expect(first).not.toBe(second);
   });
 
-  it('restarts a crashing server at most three times in five minutes (F6)', async () => {
+  it('starts a crashing server three times at once, and then only after its pause (F6)', async () => {
     const spec = stdio('fx', 'crash-init');
     await trustAndApprove('fx', spec);
-    const manager = new McpManager({ root, workspaceTrusted: true, servers: [spec] });
-    for (let attempt = 0; attempt < 6; attempt += 1) await manager.prepare();
-    const spawns = (await calls()).filter((entry) => entry.event === 'spawn');
-    expect(spawns.length).toBeLessThanOrEqual(3);
+    // A clock that stands still: after the third crash the server may start again in 30 seconds, and on a busy machine six tries took longer.
+    let clock = 1_000_000;
+    const manager = new McpManager({ root, workspaceTrusted: true, servers: [spec], now: () => clock });
+    const spawned = async () => (await calls()).filter((entry) => entry.event === 'spawn').length;
+    // The server ends a moment after it has started, so each try waits for that: on a fast machine six tries were over before the first crash.
+    const sessions = (manager as unknown as { sessions: Map<string, { state: string }> }).sessions;
+    const tryAgain = async () => {
+      await manager.prepare();
+      await vi.waitFor(() => expect(sessions.get('fx')?.state).not.toBe('ready'), { timeout: 10_000, interval: 5 });
+    };
+    for (let attempt = 0; attempt < 6; attempt += 1) await tryAgain();
+    expect(await spawned()).toBe(3);
+    clock += 30_000;
+    for (let attempt = 0; attempt < 3; attempt += 1) await tryAgain();
+    expect(await spawned()).toBe(4);
     await manager.close();
   });
 });
