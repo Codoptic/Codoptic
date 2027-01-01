@@ -21,6 +21,7 @@ import { drainSteerQueue, onMessageArrival, takeUrgentSteer, type SteerMessage }
 import { noteShownText } from '../streamedText';
 import type { CodeAgentContext, ToolExecutionResult } from '../tools/context';
 import { personWrote, ToolExecutor } from '../toolExecutor';
+import { personsWords } from '@/lib/code-space/clarificationAnswers';
 
 /**
  * A run whose work is done by another agent on this Mac. It stands where Codoptic's own model loop does and nothing else changes: the
@@ -159,7 +160,7 @@ export class OutsideLoop extends CodeAgentLoop {
     for (;;) {
       if (opts.signal?.aborted) return this.stopped('aborted', 'Run stopped.');
       const steered = drainSteerQueue(ctx.runId);
-      personWrote(ctx, steered.map((item) => item.text));
+      personWrote(ctx, personsWords(steered.map((item) => item.text)));
       if (steered.length) await this.hear(ctx, steered);
       if (!this.outbox.length) {
         if (takeFinishRequest(ctx.runId)) return this.stopped('user_finish', last || 'Stopped after its step, as you asked.');
@@ -326,7 +327,7 @@ export class OutsideLoop extends CodeAgentLoop {
     const stopListening = onMessageArrival(ctx.runId, () => {
       const urgent = takeUrgentSteer(ctx.runId);
       if (!urgent.length) return;
-      personWrote(ctx, urgent.map((item) => item.text));
+      personWrote(ctx, personsWords(urgent.map((item) => item.text)));
       later(async () => {
         await ctx.emitRuntime('user.steering', { messages: urgent });
         for (const item of urgent) {

@@ -65,7 +65,7 @@ import {
 } from '../codeAgentLoop';
 import { keepSessionRecords } from '../sessionRecords';
 import { clipGoal, updateMission, type MissionRecord } from '../missionStore';
-import { RESTART_HEADING } from '@/lib/code-space/clarificationAnswers';
+import { RESTART_HEADING, saidByPerson } from '@/lib/code-space/clarificationAnswers';
 import { stopRunJobs } from '../tools/terminalTools';
 import { isFallingAsleep } from '../tools/waitTool';
 import { formatConstitution } from '../contextAssembler';
@@ -472,8 +472,8 @@ async function runCode(
     permissionMode: 'code',
     frozenTestRoots: [`.agent/tests/${runFolderName(runId)}/`],
     userRequest: prompt,
-    personSaid: request.messages.filter((message) => message.role === 'user').map((message) => message.content),
-    given: () => givenOfMessages(holder.loop?.exportThread() ?? [], request.messages.filter((message) => message.role === 'user').map((message) => message.content)),
+    personSaid: saidByPerson(request.messages),
+    given: () => givenOfMessages(holder.loop?.exportThread() ?? [], saidByPerson(request.messages)),
     scratchFiles: new Set<string>(),
     spendMeter: createRunSpendMeter(request.providerId),
     userHooks: await loadUserHooks(root),

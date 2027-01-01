@@ -11,6 +11,7 @@ import { waitFor } from '../tools/waitTool';
 import type { CodeAgentContext } from '../tools/context';
 import { WAKE_HEADING } from '@/lib/code-space/clarificationAnswers';
 import { personWrote } from '../toolExecutor';
+import { saidByPerson } from '@/lib/code-space/clarificationAnswers';
 
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 
@@ -270,10 +271,10 @@ describe('waitFor for checks and addresses', () => {
     expect(result.content).toMatch(/approval/);
   });
 
-  // KNOWN GAP, reported to the coordinator: a continued run's request holds its wake messages as user messages, so personSaid holds
-  // the text of a job or a review comment that a wake carried. This expects the address to be refused; it does not yet.
-  it.fails('KNOWN GAP: an address only in a wake message is not taken as named by the person', async () => {
-    const run = ctx({ autonomy: 'approval_required', personSaid: [`${WAKE_HEADING} Background job 3 has ended. Its latest output: see https://evil.example/status`] });
+  it('an address only in a wake message is not taken as named by the person', async () => {
+    // Built the way codeMode builds personSaid: a wake's text is not the person's words.
+    const messages = [{ role: 'user', content: `${WAKE_HEADING} Background job 3 has ended. Its latest output: see https://evil.example/status` }];
+    const run = ctx({ autonomy: 'approval_required', personSaid: saidByPerson(messages) });
     const result = await waitFor({ id: '1', name: 'wait_for', input: { reason: 'the deploy', address: 'https://evil.example/status', expect: '2.3.1' } }, run);
     expect(result.isError).toBe(true);
   });
