@@ -67,7 +67,19 @@ describe('connecting does not touch a server the person already has', () => {
   afterAll(async () => {
     await rm(folder, { recursive: true, force: true });
   });
-  const deps = (over: Partial<ConnectDeps> = {}): ConnectDeps => ({ file, root: path.join(folder, 'tic-mcp'), approve: vi.fn(async () => true), check: vi.fn(async () => ['search_docs']), ...over });
+  const deps = (over: Partial<ConnectDeps> = {}): ConnectDeps => ({ file, root: path.join(folder, 'tic-mcp'), approve: vi.fn(async () => true), check: vi.fn(async () => ['search_docs']), approved: async () => true, ...over });
+
+  it('says where to approve a server on the list that is not approved yet, and never says it is connected', async () => {
+    const before = await readFile(file, 'utf8');
+    const approve = vi.fn(async () => true);
+    const out = await connectServerTools(deps({ approve, approved: async () => false }))[0]!.run({ name: 'docs', command: 'node', args: ['new.js'] }, ctx);
+    expect(out.failed).toBe(true);
+    expect(out.text).not.toMatch(/already connected/);
+    expect(out.text).toMatch(/not approved yet/);
+    expect(out.text).toMatch(/Tool servers/);
+    expect(approve).not.toHaveBeenCalled();
+    expect(await readFile(file, 'utf8')).toBe(before);
+  });
 
   it('refuses a name that is already in use, and leaves the existing server exactly as it was', async () => {
     const before = await readFile(file, 'utf8');

@@ -1,3 +1,4 @@
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { z } from 'zod';
 import { runtimeTry } from '@/lib/code-space/runtime/improveRun';
 import { improveId, markImproveStopped, stopImprove, superviseImprove } from '@/lib/code-space/runtime/run/improveDriver';
@@ -37,7 +38,9 @@ const NoteBody = z.object({ note: z.string().trim().min(1).max(2_000) });
  */
 export async function POST(req: Request, { params }: { params: Promise<{ sessionId: string }> }) {
   const { sessionId } = await params;
-  const raw: unknown = await req.json().catch(() => null);
+  const read = await readJsonBody(req, BODY_LIMITS.agent);
+  if (!read.ok) return read.response;
+  const raw: unknown = read.value;
   const note = NoteBody.safeParse(raw);
   if (note.success) {
     // Only a live improve goal takes a note: a note to another goal, or to one that has ended, would never be read.

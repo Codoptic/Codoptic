@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FilmJobError, renderFilm } from '../film';
-import { FILM_NEEDS_BYTES, LOW_SPACE_WORDS, freeBytesAt, lowSpaceWordsFor } from '../freeSpace';
+import { FILM_NEEDS_BYTES, LOW_SPACE_WORDS, freeBytesAt, lowSpaceWordsFor, setFreeBytesForTests } from '../freeSpace';
 
 const GB = 1024 * 1024 * 1024;
 
@@ -15,6 +15,8 @@ describe('room on the disk before a film or a clip', () => {
   });
 
   it('reads the free room of the nearest folder that exists', async () => {
+    // The one test of the real disk: the set-up gives every other test a fixed amount.
+    setFreeBytesForTests(null);
     const free = await freeBytesAt(path.join(os.tmpdir(), 'codoptic-not-there', 'a', 'b'));
     expect(free).not.toBeNull();
     expect(free!).toBeGreaterThan(0);

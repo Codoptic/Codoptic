@@ -44,7 +44,8 @@ async function flush() {
 
 async function render(responses: AgentView[][]) {
   const fetchMock = vi.fn(async (_url: string) => json({ agents: responses.shift() ?? [] }));
-  vi.stubGlobal('fetch', fetchMock);
+  // The Terminal switch on the same page asks for its own state: it gets its own answer, not the one meant for the agents.
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => (url.startsWith('/api/agents') ? (init ? (fetchMock as (...args: unknown[]) => Promise<Response>)(url, init) : fetchMock(url)) : json({ on: false })));
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
