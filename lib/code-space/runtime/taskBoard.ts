@@ -5,7 +5,10 @@ import { helpersForRun, helperViewsFromEvents, type HelperNote, type HelperState
 import { todoBoardOfRun } from './todoBoard';
 import { helperWorkOf, readHelperWork, savedHelperWorkOf, stopHelperWork, type HelperStep } from './helperWork';
 import { abortRun, getRunAbortSignal } from './runAbortRegistry';
-import { listRunRecords, type RunIndexRecord } from './runIndex';
+import { folderOfRun, listRunRecords, readRunRecord, type RunIndexRecord } from './runIndex';
+import { helperHome } from './helperRetain';
+import { loadTeam, type MailState } from './team/teamStore';
+import { teamCardOf, type TeamCard } from './team/teamCard';
 
 /**
  * Everything one conversation has going beside its own reply, in one list: helpers, commands left running, and runs it started in
@@ -37,6 +40,8 @@ export interface TaskDetail {
   text?: string;
   steps?: HelperStep[];
   report?: string;
+  /** A helper's messages with the team, sent to it or by it. Each is whole: nothing is clipped. */
+  mail?: Array<{ from: string; to: string; text: string; state: MailState; sentAt: number }>;
 }
 
 const HELPER: Record<HelperState, { state: TaskState; note?: string }> = {
@@ -160,13 +165,28 @@ async function runsOf(sessionId: string, runId?: string) {
   return { own: [...new Set([...(runId && isLive(runId) && !records.some((run) => run.runId === runId && run.sessionId !== sessionId) ? [runId] : []), ...own])], started: records.filter((run) => run.startedBy === sessionId) };
 }
 
-export async function listTasks(sessionId: string, runId?: string): Promise<{ running: TaskRow[]; finished: TaskRow[] }> {
+/** The team card of the run's team, when the run's plan is a team of two or more members. The team file is read from the run's folder. */
+async function teamCardFor(sessionId: string, runId: string): Promise<TeamCard | undefined> {
+  const run = await readRunRecord(runId, isLive);
+  if (!run) return undefined;
+  const file = loadTeam(folderOfRun(run), helperHome(runId, sessionId));
+  if (!file.team) return undefined;
+  const controls = helpersForRun(runId);
+  await controls?.ready?.();
+  const helpers = controls ? controls.views() : await pastHelpers(runId);
+  const board = todoBoardOfRun(runId);
+  return teamCardOf({ runId, team: file.team, mail: file.mail, helpers, boardItems: board?.list() ?? [], live: isLive(runId) });
+}
+
+export async function listTasks(sessionId: string, runId?: string): Promise<{ running: TaskRow[]; finished: TaskRow[]; team?: TeamCard }> {
   const { own, started } = await runsOf(sessionId, runId);
   const helpers = (await Promise.all(own.slice(0, PAST_RUNS).map(helperRows))).flat();
   const rows = [...helpers, ...own.flatMap(commandRows), ...own.flatMap(itemRows), ...started.map(startedRow)];
+  const team = runId ? await teamCardFor(sessionId, runId) : undefined;
   return {
     running: rows.filter((row) => row.state === 'running' || row.state === 'waiting').sort((a, b) => a.startedAt - b.startedAt),
     finished: rows.filter((row) => row.state !== 'running' && row.state !== 'waiting').sort((a, b) => (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt)).slice(0, FINISHED_SHOWN),
+    ...(team ? { team } : {}),
   };
 }
 
@@ -182,6 +202,15 @@ const helperParts = (id: string) => {
 };
 
 const MAX_COMMAND_SHOWN = 4_000;
+
+/** The team's messages to or from one helper, whole. Read from the conversation's team file, in the run's folder. */
+async function helperMail(runId: string, sessionId: string, helperId: string): Promise<NonNullable<TaskDetail['mail']>> {
+  const run = await readRunRecord(runId, isLive);
+  if (!run) return [];
+  return loadTeam(folderOfRun(run), helperHome(runId, sessionId)).mail
+    .filter((mail) => mail.to === helperId || mail.from === helperId)
+    .map((mail) => ({ from: mail.from, to: mail.to, text: redactSecretText(mail.text), state: mail.state, sentAt: mail.sentAt }));
+}
 
 export async function readTask(sessionId: string, runId: string | undefined, id: string): Promise<TaskDetail | null> {
   const row = await find(sessionId, runId, id);
@@ -199,7 +228,8 @@ export async function readTask(sessionId: string, runId: string | undefined, id:
   const seen = readHelperWork(helper.runId, helper.helperId);
   const controls = helpersForRun(helper.runId);
   const report = controls?.report(helper.helperId) ?? seen?.report ?? (seen ? undefined : (await pastHelpers(helper.runId)).find((view) => view.id === helper.helperId)?.report);
-  return { text: seen ? redactSecretText(seen.task) : undefined, steps: seen?.steps ?? [], report: report && redactSecretText(report) };
+  const mail = await helperMail(helper.runId, sessionId, helper.helperId);
+  return { text: seen ? redactSecretText(seen.task) : undefined, steps: seen?.steps ?? [], report: report && redactSecretText(report), ...(mail.length ? { mail } : {}) };
 }
 
 /** Stops one task, or with no id every one that can be. Returns how many were told to stop. */
