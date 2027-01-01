@@ -1,3 +1,4 @@
+import os from 'node:os';
 import { existsSync } from 'node:fs';
 import { promises as fs } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -6,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadState, saveState, type LoopState } from '@/lib/improve/state';
 import { POST } from '@/app/api/code-space/goals/[sessionId]/route';
 import { resumeGoals } from '../goalResume';
+import { driveImprove } from '../run/improveDriver';
 import { createGoal, createImproveGoal, loadGoal, updateGoal, type GoalRecord, type ImproveSettings } from '../goalStore';
 import { improveId } from '../run/improveDriver';
 import { git, makeImproveProject } from './improveProject';
@@ -373,4 +375,48 @@ describe('point 8: a target the starting version already meets', () => {
     expect(tries).toBe(0);
     expect(state.note).toMatch(/already reached at the start/);
   }, 120_000);
+});
+
+describe('point 9: the person\'s unsaved changes, and a folder that is not a whole git project', () => {
+  const down = async () => 'The model could not be reached.';
+
+  it('the first note says how many files with changes are left out of the run', async () => {
+    await fs.writeFile(path.join(project, 'src', 'speed.ts'), 'export const DELAY = 150;\n');
+    await fs.writeFile(path.join(project, 'notes.txt'), 'not saved yet\n');
+    const goal = await improveGoal('p9-dirty');
+    await driveImprove({ goal, runTry: down, session: null, folderBase: path.join(base, 'folders'), waitUnitMs: 5 });
+    expect((await loadGoal('p9-dirty'))?.note).toMatch(/2 files with changes in your folder are not in this run/);
+  }, 120_000);
+
+  it('a folder that is not a git project is refused with words', async () => {
+    const plain = await mkdtemp(path.join(os.tmpdir(), 'codoptic-plain-'));
+    try {
+      await fs.mkdir(path.join(plain, 'scripts'), { recursive: true });
+      await fs.writeFile(path.join(plain, 'scripts', 'bench.mjs'), "console.log('time: 1 ms');\n");
+      const goal = await createImproveGoal({ settings: SETTINGS, root: plain, sessionId: 'p9-plain', request: request('p9-plain'), maxMs: 3_600_000 });
+      await expect(driveImprove({ goal, runTry: down, session: null, folderBase: path.join(base, 'folders') })).rejects.toThrow(/not a git project/);
+      expect((await loadGoal('p9-plain'))?.status).toBe('failed');
+    } finally {
+      await rm(plain, { recursive: true, force: true });
+    }
+  });
+
+  it('a git project with no commit yet is refused with words', async () => {
+    const fresh = path.join(base, 'fresh');
+    await fs.mkdir(fresh, { recursive: true });
+    git(fresh, ['init', '-q', '-b', 'main']);
+    const goal = await createImproveGoal({ settings: SETTINGS, root: fresh, sessionId: 'p9-fresh', request: request('p9-fresh'), maxMs: 3_600_000 });
+    await expect(driveImprove({ goal, runTry: down, session: null, folderBase: path.join(base, 'folders') })).rejects.toThrow(/no commit yet/);
+  });
+
+  it('a folder inside a bigger git project is refused with words, not measured in the wrong place', async () => {
+    const outer = path.join(base, 'outer');
+    await fs.mkdir(path.join(outer, 'sub', 'scripts'), { recursive: true });
+    await fs.writeFile(path.join(outer, 'sub', 'scripts', 'bench.mjs'), "console.log('time: 1 ms');\n");
+    git(outer, ['init', '-q', '-b', 'main']);
+    git(outer, ['add', '-A']);
+    git(outer, ['commit', '-q', '-m', 'outer']);
+    const goal = await createImproveGoal({ settings: SETTINGS, root: path.join(outer, 'sub'), sessionId: 'p9-sub', request: request('p9-sub'), maxMs: 3_600_000 });
+    await expect(driveImprove({ goal, runTry: down, session: null, folderBase: path.join(base, 'folders') })).rejects.toThrow(/top folder of the git project/);
+  });
 });

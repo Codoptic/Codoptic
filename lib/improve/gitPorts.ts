@@ -6,7 +6,7 @@
  * Commits use a fixed, non-personal identity, so no name or address of the person's machine enters the history.
  */
 import { execFile, spawnSync } from 'node:child_process';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -39,6 +39,26 @@ export function copyDependencyFolders(projectRoot: string, folder: string): stri
     if (spawnSync('cp', args).status === 0) copied.push(name);
   }
   return copied;
+}
+
+/**
+ * Checks that a run can start from the project's last commit: a git project, the top of its own repository, with a commit.
+ * Throws with words the person can act on. Returns how many files have changes that the run will not include.
+ */
+export function startPoint(projectRoot: string): { uncommitted: number } {
+  const sh = (args: string[]) => spawnSync('git', args, { cwd: projectRoot, encoding: 'utf8' });
+  if (sh(['rev-parse', '--is-inside-work-tree']).stdout?.trim() !== 'true') {
+    throw new Error('This folder is not a git project, so an improve run cannot start from a commit. Make it a git project with a first commit, then start again.');
+  }
+  const top = sh(['rev-parse', '--show-toplevel']).stdout?.trim() ?? '';
+  if (!top || realpathSync(top) !== realpathSync(projectRoot)) {
+    throw new Error('This folder is inside a bigger git project. An improve run works on a whole project: start it from the top folder of the git project.');
+  }
+  if (sh(['rev-parse', '--verify', '-q', 'HEAD']).status !== 0) {
+    throw new Error('The project has no commit yet, so there is nothing to start from. Commit the project once, then start again.');
+  }
+  const changed = (sh(['status', '--porcelain', '--untracked-files=all']).stdout ?? '').split('\n').filter(Boolean).length;
+  return { uncommitted: changed };
 }
 
 /** The folder ports. The loop's agent, measure, checks and checker are supplied by the caller. */

@@ -14,7 +14,7 @@ import path from 'node:path';
 import type { ProviderSession } from '@/lib/agent/providers';
 import { sessionChecker } from '@/lib/improve/checker';
 import { freezeMeasure, proposeMeasureSpecs, type FrozenManifest } from '@/lib/improve/frozen';
-import { gitFolderPorts } from '@/lib/improve/gitPorts';
+import { gitFolderPorts, startPoint } from '@/lib/improve/gitPorts';
 import { runImprove, type AgentContext, type LoopPorts } from '@/lib/improve/loop';
 import { runMeasure, stopGroup, type MeasureRun } from '@/lib/improve/measure';
 import { ownedElsewhere, loadState, recoverAfterRestart, saveState, stateRoot, TERMINAL, type LoopSettings, type LoopState, type LoopStatus, type RoundRecord } from '@/lib/improve/state';
@@ -289,14 +289,15 @@ async function runLoopOnce(input: ImproveDriveInput, id: string, controller: Abo
 
   // The measure's and the checks' process id, recorded in the state file while it runs, so a restart can stop it by that id.
   const live = { pid: undefined as number | undefined, state: null as LoopState | null };
-  const notices = settingsNotices(goal).join(' ');
+  // Notes the goal carries before the loop's own note: settings, and the person's changes the run leaves out.
+  let extraNotices: string[] = [];
   const persist = async (next: LoopState): Promise<void> => {
     if (next.running) next.running = { ...next.running, measurePid: live.pid };
     live.state = next;
     await saveState(next, now());
     await updateGoal(goal.sessionId, (record) => {
       record.status = goalStatusFor(next.status);
-      record.note = [notices, next.note].filter(Boolean).join(' ');
+      record.note = [...settingsNotices(goal), ...extraNotices, next.note].filter(Boolean).join(' ');
       record.usedMs = next.usedMs;
     }).catch(() => undefined);
   };
@@ -306,6 +307,12 @@ async function runLoopOnce(input: ImproveDriveInput, id: string, controller: Abo
   };
 
   try {
+    // The run starts from the last commit. Unsaved changes are not in it, and the goal says how many files they are.
+    const start = startPoint(settings.projectRoot);
+    if (start.uncommitted > 0) {
+      const n = start.uncommitted;
+      extraNotices = [`${n} ${n === 1 ? 'file' : 'files'} with changes in your folder ${n === 1 ? 'is' : 'are'} not in this run: it starts from the last commit.`];
+    }
     const folderRoot = path.join(folderBase, 'tries');
     const git = gitFolderPorts({ projectRoot: settings.projectRoot, folderRoot, now });
     const frozenFolder = path.join(stateRoot(), 'frozen', id);
