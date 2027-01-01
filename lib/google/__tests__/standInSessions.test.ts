@@ -193,7 +193,9 @@ describe('what Google can refuse or keep waiting on', () => {
     net.faults.push({ match: (u) => u.endsWith('/messages/send'), kind: 'slow' });
     const out = await tool('gmail_send').run({ to: ['ann@example.com'], subject: 'Hi', body: 'x' }, ctx);
     expect(out.failed).toBe(true);
-    expect(out.text).toContain('could not reach Google');
+    // A send that may have gone through is not said to be tried again (A2): the person looks in Sent first.
+    expect(out.text).toContain('It is not known whether Google did this');
+    expect(out.text).not.toContain('try again');
     expect(net.seen.filter((s) => s.url.endsWith('/messages/send'))).toHaveLength(1);
   });
 

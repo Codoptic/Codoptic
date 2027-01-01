@@ -70,11 +70,28 @@ export const resolve = (deps: GoogleDeps): Resolved => ({
   timeoutMs: deps.timeoutMs ?? CALL_TIMEOUT_MS,
 });
 
+/** Where the person looks to learn whether a change went through, by the address it was sent to. */
+function placeToCheck(url: string): string {
+  if (url.includes('gmail.googleapis.com')) return 'Gmail’s Sent';
+  if (url.includes('calendar.googleapis.com') || url.includes('/calendar/')) return 'the calendar';
+  return 'Drive';
+}
+
+/**
+ * A change (POST, PUT, DELETE) that timed out, was cut off or came back 5xx may have been done: the person is told to look before they
+ * ask again, and the tool result tells the model not to repeat it (a second mail or event is worse than a missing one).
+ */
+export function unknownOutcome(url: string): GoogleError {
+  return new GoogleError('unknown', `It is not known whether Google did this. Look in ${placeToCheck(url)} before you ask again. Do not send it again in this run.`);
+}
+
 export async function send(r: Resolved, url: string, init: RequestInit): Promise<{ status: number; text: string }> {
   let res: Response;
+  const method = (init.method ?? 'GET').toUpperCase();
   try {
     res = await r.fetch(url, { ...init, signal: AbortSignal.timeout(r.timeoutMs) });
   } catch {
+    if (method !== 'GET') throw unknownOutcome(url);
     throw new GoogleError('network', 'Codoptic could not reach Google. Check the connection and try again.');
   }
   return { status: res.status, text: await res.text().catch(() => '') };
@@ -145,6 +162,7 @@ export async function api(r: Resolved, session: Session, method: 'GET' | 'POST' 
   });
   if (status === 401 && !retried) return api(r, session, method, url, json, true);
   if (status >= 200 && status < 300) return text;
+  if (status >= 500 && method !== 'GET') throw unknownOutcome(url);
   throw new GoogleError('google', apiMessage(status));
 }
 
