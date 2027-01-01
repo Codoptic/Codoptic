@@ -8,11 +8,14 @@ import { APPS, appsOn } from '@/lib/google/scopes';
 import { firstTic } from '@/lib/tic/store';
 import { plainWords } from '@/lib/tic/plainWords';
 
-/** Turns Google on or off for Tic. The per-app switches are kept: saving the settings replaces the whole google object. */
+/**
+ * Turns Google on or off for Tic. Saving replaces the whole google object, so every other part of it is carried over: the per-app
+ * switches and Code's switch (A9). Only the part that was asked for changes.
+ */
 const turn = async (on: boolean) => {
   const id = (await firstTic()).id;
   const current = await readSettings(id);
-  return saveSettings(id, { google: { on, ...(current.google?.apps ? { apps: current.google.apps } : {}) } });
+  return saveSettings(id, { google: { ...current.google, on } });
 };
 
 export const runtime = 'nodejs';
@@ -65,7 +68,7 @@ export async function POST(req: Request) {
     if (parsed.data.do === 'apps') {
       const id = (await firstTic()).id;
       const current = await readSettings(id);
-      await saveSettings(id, { google: { on: current.google?.on === true, apps: parsed.data.apps } });
+      await saveSettings(id, { google: { ...current.google, on: current.google?.on === true, apps: parsed.data.apps } });
       return Response.json({ ok: true });
     }
     const { revoked } = await disconnectGoogle();
