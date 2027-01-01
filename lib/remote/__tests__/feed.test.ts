@@ -123,4 +123,15 @@ describe('isCritical', () => {
     for (const name of ['git_commit', 'create_pull_request', 'computer', 'generate_image', 'something_new', 'mcp__mail__send']) expect([name, isCritical({ name, input: {} }, root)]).toEqual([name, true]);
     expect(isCritical({ name: 'user_browser', input: {}, everyTime: true }, root)).toBe(true);
   });
+
+  it('shows a shortened conversation as one quiet line, and at most one shortened-output line in ten minutes', () => {
+    const feed = new RunFeed();
+    const minute = 60_000;
+    feed.add({ type: 'context.trimmed', payload: { message: 'Older tool output was shortened to make room.' }, createdAt: 0 } as never);
+    feed.add({ type: 'context.trimmed', payload: { message: 'Older tool output was shortened to make room.' }, createdAt: 5 * minute } as never);
+    feed.add({ type: 'context.trimmed', payload: { message: 'Older tool output was shortened to make room.' }, createdAt: 11 * minute } as never);
+    feed.add({ type: 'context.compacted', payload: { message: 'Earlier conversation was summarised to make room.' }, createdAt: 12 * minute } as never);
+    const lines = feed.items.filter((item) => item.kind === 'note').map((item) => item.text);
+    expect(lines).toEqual(['Older tool output was shortened to make room.', 'Older tool output was shortened to make room.', 'Earlier conversation was summarised to make room.']);
+  });
 });

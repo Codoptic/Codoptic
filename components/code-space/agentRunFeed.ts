@@ -2,6 +2,9 @@ import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import type { AgentRunFeedEntry, PatchHistoryEntry } from '@/lib/code-space/core';
 import { conciseValidationOutput, sanitizeAgentDetailText, sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { evidenceFromRuntimeEvent } from '@/lib/code-space/agent/runEvidence';
+import { contextNoticeLine, trimLineDue } from '@/lib/code-space/contextNotice';
+
+const TRIM_FEED_PREFIX = 'feed:context:trimmed:';
 
 const MAX_FEED_ENTRIES = 220;
 /** The run has something on screen: the work panel opens its live view for it. */
@@ -10,6 +13,17 @@ export const SCREEN_ENTRY = 'feed:screen:';
 export const MAX_PATCH_HISTORY_ENTRIES = 220;
 
 export function appendRunFeedEvent(feed: AgentRunFeedEntry[] = [], event: AgentSSEEvent, now = Date.now()): AgentRunFeedEntry[] {
+  // A shortened conversation: one quiet line, and at most one shortened-output line each ten minutes (contextNotice.ts).
+  if (event.type === 'structured_event' && (event.event.type === 'context.trimmed' || event.event.type === 'context.compacted')) {
+    const line = contextNoticeLine(event.event.type, event.event.payload as Record<string, unknown> | undefined);
+    if (!line) return feed;
+    if (event.event.type === 'context.trimmed') {
+      const last = [...feed].reverse().find((item) => item.id.startsWith(TRIM_FEED_PREFIX));
+      if (last && !trimLineDue(last.createdAt, now)) return feed;
+    }
+    const entry: AgentRunFeedEntry = { id: `${event.event.type === 'context.trimmed' ? TRIM_FEED_PREFIX : 'feed:context:compacted:'}${event.event.id}`, kind: 'progress', title: line, status: 'success', createdAt: now };
+    return [...feed, entry].slice(Math.max(0, feed.length + 1 - MAX_FEED_ENTRIES));
+  }
   const entry = runFeedEntryFromEvent(event, now);
   if (!entry) return feed;
   const existingIndex = feed.findIndex((item) => item.id === entry.id);

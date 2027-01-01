@@ -1,3 +1,4 @@
+import { contextNoticeLine, trimLineDue } from '@/lib/code-space/contextNotice';
 import type { MissionView } from '@/lib/code-space/runtime/goalStore';
 import { sanitiseFollowUps } from '@/lib/code-space/followUps';
 import { describeToolCall, INTERNAL_STEPS, SHOWN_ELSEWHERE } from '@/components/code-space/agentTimeline';
@@ -102,6 +103,9 @@ export class RunFeed {
     return { items, ...(plan ? { plan } : {}), ...(goal ? { goal } : {}) };
   }
 
+  /** When the last shortened-output line was shown: one such line at most each ten minutes. */
+  private trimmedAt?: number;
+
   add(event: Event): void {
     if (event.sequence !== undefined) {
       if (event.sequence <= this.last) return;
@@ -133,6 +137,17 @@ export class RunFeed {
         this.followUpsOf(payload.followUps);
         return this.end(payload, at);
       case 'reply.feedback': return this.markLast(payload);
+      case 'context.trimmed':
+      case 'context.compacted': {
+        // The quiet line for a shortened conversation, at most one shortened-output line each ten minutes (contextNotice.ts).
+        const line = contextNoticeLine(event.type, payload);
+        if (!line) return;
+        if (event.type === 'context.trimmed') {
+          if (!trimLineDue(this.trimmedAt, at)) return;
+          this.trimmedAt = at;
+        }
+        return void this.push({ kind: 'note', text: line, at });
+      }
       case 'run.failed': return void this.push({ kind: 'end', tone: 'bad', text: 'The work failed.', detail: clip(words(payload.message)), at });
       case 'run.cancelled': return void this.push({ kind: 'end', text: 'The work was stopped.', at });
       case 'browser.screenshot.created': {
