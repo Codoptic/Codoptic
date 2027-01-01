@@ -31,6 +31,12 @@ function setup(switches: Partial<Record<'mail' | 'calendar' | 'teams' | 'channel
 const route = (net: MicrosoftStandIn, match: (url: string, method: string) => boolean, handle: (req: Req) => unknown) =>
   net.routes.unshift({ match, handle: (req) => ({ json: handle(req) }) });
 const sent = (net: MicrosoftStandIn, method: string, part: string) => net.seen.filter((s) => s.method === method && s.url.includes(part));
+/** Reads f1 first, as a run does, so its name and folder are known before an overwrite is described or sent. */
+async function readFirst(net: MicrosoftStandIn, tool: (name: string) => TicTool) {
+  route(net, (url) => url.endsWith('/items/f1?$select=id,name,size,eTag,file,parentReference'), () => ({ id: 'f1', name: 'plan.txt', size: 4, eTag: '"v7"', parentReference: { path: '/drive/root:/Work' } }));
+  net.routes.unshift({ match: (url) => url.endsWith('/items/f1/content'), handle: () => ({ status: 200, text: 'plan' }) });
+  await tool('files_read').run({ id: 'f1' }, ctx);
+}
 
 describe('Teams chats', () => {
   it('chat messages are read as text, hidden text is left out, and the answer is untrusted', async () => {
@@ -52,8 +58,12 @@ describe('Teams chats', () => {
 
   it('a Teams message to a chat asks, and goes once; a timeout is not repeated', async () => {
     const { net, tool } = setup({ teams: true }, { timeoutMs: 100 });
+    // The chat is named from the list, as a run does before it sends.
+    route(net, (url, method) => method === 'GET' && url.includes('/me/chats?'), () => ({ value: [{ id: CHAT, topic: 'Team room', chatType: 'group', members: [] }] }));
+    await tool('teams_chats').run({}, ctx);
     const action = tool('teams_send_chat').describe({ chat_id: CHAT, text: 'Meeting at 3' });
     expect(action.kind).toBe('send');
+    expect(action.preview).toContain('Team room');
     expect(action.preview).toContain('Meeting at 3');
     net.faults.push({ match: (url, method) => method === 'POST' && url.includes('/messages'), kind: 'hang' });
     const out = await tool('teams_send_chat').run({ chat_id: CHAT, text: 'Meeting at 3' }, ctx);
@@ -99,7 +109,7 @@ describe('OneDrive and SharePoint', () => {
   it('a Word file is read as text, and its version tag is given', async () => {
     const { net, tool } = setup({ files: true });
     const docx = await makeDocx(['Quarterly plan', 'Ship by March']);
-    route(net, (url) => url.endsWith('/items/f1?$select=id,name,size,eTag,file'), () => ({ id: 'f1', name: 'plan.docx', size: docx.length, eTag: '"v7"' }));
+    route(net, (url) => url.endsWith('/items/f1?$select=id,name,size,eTag,file,parentReference'), () => ({ id: 'f1', name: 'plan.docx', size: docx.length, eTag: '"v7"' }));
     net.routes.unshift({ match: (url) => url.endsWith('/items/f1/content'), handle: () => ({ bytes: new Uint8Array(docx) }) });
     const out = await tool('files_read').run({ id: 'f1' }, ctx);
     expect(out.text).toContain('Quarterly plan');
@@ -109,7 +119,7 @@ describe('OneDrive and SharePoint', () => {
 
   it('a file over the size limit is refused before its content is downloaded', async () => {
     const { net, tool } = setup({ files: true });
-    route(net, (url) => url.endsWith('/items/big?$select=id,name,size,eTag,file'), () => ({ id: 'big', name: 'movie.mp4', size: 50 * 1024 * 1024, eTag: '"x"' }));
+    route(net, (url) => url.endsWith('/items/big?$select=id,name,size,eTag,file,parentReference'), () => ({ id: 'big', name: 'movie.mp4', size: 50 * 1024 * 1024, eTag: '"x"' }));
     const out = await tool('files_read').run({ id: 'big' }, ctx);
     expect(out.text).toMatch(/larger than 20 MB/);
     expect(net.seen.some((s) => s.url.endsWith('/content'))).toBe(false);
@@ -118,7 +128,7 @@ describe('OneDrive and SharePoint', () => {
   it('a PDF is read through the same reader as Google’s part', async () => {
     const { net, tool } = setup({ files: true });
     const pdf = makePdf(['Invoice total 42']);
-    route(net, (url) => url.endsWith('/items/p1?$select=id,name,size,eTag,file'), () => ({ id: 'p1', name: 'invoice.pdf', size: pdf.length, eTag: '"p"' }));
+    route(net, (url) => url.endsWith('/items/p1?$select=id,name,size,eTag,file,parentReference'), () => ({ id: 'p1', name: 'invoice.pdf', size: pdf.length, eTag: '"p"' }));
     net.routes.unshift({ match: (url) => url.endsWith('/items/p1/content'), handle: () => ({ bytes: new Uint8Array(pdf) }) });
     const out = await tool('files_read').run({ id: 'p1' }, ctx);
     expect(out.text).toContain('Invoice total 42');
@@ -143,6 +153,7 @@ describe('OneDrive and SharePoint', () => {
 
   it('an overwrite asks, and sends the version tag the person read', async () => {
     const { net, tool } = setup({ files: true });
+    await readFirst(net, tool);
     const action = tool('files_overwrite').describe({ id: 'f1', etag: '"v7"', text: 'new words' });
     expect(action.kind).toBe('delete');
     expect(action.preview).toContain('new words');
@@ -153,6 +164,7 @@ describe('OneDrive and SharePoint', () => {
 
   it('a file changed since it was read is not overwritten (412), and it is not retried', async () => {
     const { net, tool } = setup({ files: true });
+    await readFirst(net, tool);
     net.faults.push({ match: (url, method) => method === 'PUT' && url.endsWith('/items/f1/content'), status: 412 });
     const out = await tool('files_overwrite').run({ id: 'f1', etag: '"old"', text: 'x' }, ctx);
     expect(out.text).toMatch(/changed since you last looked/);
@@ -177,7 +189,7 @@ describe('OneDrive and SharePoint', () => {
 describe('a throttled read waits within reason, then says so', () => {
   it('a content download with a short Retry-After waits, then succeeds', async () => {
     const { net, tool, wait } = setup({ files: true });
-    net.routes.unshift({ match: (url) => url.endsWith('/items/t1?$select=id,name,size,eTag,file'), handle: () => ({ json: { id: 't1', name: 'a.txt', size: 2, eTag: '"t"' } }) });
+    net.routes.unshift({ match: (url) => url.endsWith('/items/t1?$select=id,name,size,eTag,file,parentReference'), handle: () => ({ json: { id: 't1', name: 'a.txt', size: 2, eTag: '"t"' } }) });
     net.routes.unshift({ match: (url) => url.endsWith('/items/t1/content'), handle: () => ({ status: 200, text: 'hi' }) });
     net.faults.push({ match: (url) => url.endsWith('/items/t1/content'), status: 429, headers: { 'retry-after': '3' }, times: 1 });
     const out = await tool('files_read').run({ id: 't1' }, ctx);

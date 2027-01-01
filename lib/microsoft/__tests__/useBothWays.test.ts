@@ -15,6 +15,7 @@ import { firstTic, readState } from '../../tic/store';
 import { call, clock, scripted, standardTools, turn, useStateDir } from '../../tic/__tests__/adversary-harness';
 import type { ToolSpec } from '@/lib/agent/providers/types';
 import { STAND_IN_CLIENT_ID, fakeSecrets, microsoftStandIn, type MicrosoftStandIn } from './standIn';
+import { codeNames } from '../names';
 
 const realFetch = globalThis.fetch;
 beforeEach(() => {
@@ -35,7 +36,7 @@ function stand(): MicrosoftStandIn {
     { match: (url, method) => method === 'POST' && url.endsWith('/me/events'), handle: () => ({ json: { id: 'e1' } }) },
     { match: (url) => url.includes('/chats/') && url.includes('/messages'), handle: () => ({ json: { value: [{ messageType: 'message', from: { user: { displayName: 'Bo' } }, body: { contentType: 'text', content: 'Standup moved' } }] } }) },
     { match: (url) => url.includes('/search(q='), handle: () => ({ json: { value: [{ id: 'f1', name: 'Plan.txt', size: 4, lastModifiedDateTime: '2027-01-01' }] } }) },
-    { match: (url) => url.endsWith('/items/f1?$select=id,name,size,eTag,file'), handle: () => ({ json: { id: 'f1', name: 'Plan.txt', size: 4, eTag: '"v1"' } }) },
+    { match: (url) => url.endsWith('/items/f1?$select=id,name,size,eTag,file,parentReference'), handle: () => ({ json: { id: 'f1', name: 'Plan.txt', size: 4, eTag: '"v1"' } }) },
     { match: (url) => url.endsWith('/items/f1/content'), handle: () => ({ text: 'plan' }) },
   );
   return net;
@@ -61,6 +62,8 @@ describe('the coding agent: the built-in server and its gate', () => {
   const name = (tool: string) => `mcp__${MICROSOFT_BUILTIN_NAME}__${tool}`;
 
   it('a send asks every time, a read runs, and an overwrite asks', () => {
+    // An overwrite asks only for a file the run has read or listed: the name is shown from that.
+    codeNames.rememberFile('f1', 'Plan.txt', 'Work');
     expect(run.gateFor(name('outlook_send'), 'full_access_local', false, { to: ['ann@example.com'], subject: 'Hi', body: 'x' }).action).toBe('ask_every_time');
     expect(run.gateFor(name('outlook_search'), 'full_access_local', false, { query: 'x' }).action).toBe('run');
     expect(run.gateFor(name('files_overwrite'), 'full_access_local', false, { id: 'f1', etag: '"v"', text: 'x' }).action).toBe('ask_every_time');

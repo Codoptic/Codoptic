@@ -12,6 +12,7 @@ import { hintsFor } from '../google/server';
 import type { MicrosoftDeps } from './client';
 import { APPS, type MicrosoftAppId } from './scopes';
 import { MICROSOFT_BUILTIN_NAME } from './codeSpec';
+import { codeNames } from './names';
 
 export const MICROSOFT_SERVER_NAME = MICROSOFT_BUILTIN_NAME;
 export const MICROSOFT_SERVER_VERSION = '1.0.0';
@@ -19,7 +20,8 @@ export const MICROSOFT_SERVER_VERSION = '1.0.0';
 /** The Microsoft server for one run. `apps` names the switched-on apps; a tool of any other app is not listed. */
 export function createMicrosoftServer(deps: MicrosoftDeps = {}, apps?: readonly MicrosoftAppId[]): Server {
   const switches = apps ? (Object.fromEntries(APPS.map((app) => [app, apps.includes(app)])) as Partial<Record<MicrosoftAppId, boolean>>) : undefined;
-  const tools = microsoftTools(true, deps, switches);
+  // The names learned here are the ones the gate (describeMicrosoftCall) shows for the same chats and files.
+  const tools = microsoftTools(true, deps, switches, codeNames);
   const server = new Server({ name: MICROSOFT_SERVER_NAME, version: MICROSOFT_SERVER_VERSION }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: tools.map((tool) => ({ name: tool.spec.name, description: tool.spec.description, inputSchema: tool.spec.inputSchema as { type: 'object'; properties?: Record<string, object> }, annotations: hintsFor(tool) })),
@@ -42,7 +44,7 @@ export function describeMicrosoftCall(toolName: string, input: unknown): { kind:
   if (!toolName.startsWith(prefix)) return undefined;
   const short = toolName.slice(prefix.length);
   const all = Object.fromEntries(APPS.map((app) => [app, true])) as Partial<Record<MicrosoftAppId, boolean>>;
-  const tool = microsoftTools(true, {}, all).find((item) => item.spec.name === short);
+  const tool = microsoftTools(true, {}, all, codeNames).find((item) => item.spec.name === short);
   if (!tool) return undefined;
   const { kind, preview } = tool.describe((input ?? {}) as Record<string, unknown>);
   return { kind: kind as 'read' | 'change' | 'send' | 'delete' | 'buy', preview };

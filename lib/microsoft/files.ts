@@ -16,6 +16,13 @@ const TEXT_EXT = /\.(txt|md|csv|json|log)$/i;
 
 export interface FileHit { id: string; name: string; size: number; modified: string; site?: string }
 
+/** The folder an item sits in, in words: the part of Graph's path after the drive's root. The top of the drive is named so. */
+export function folderOf(item: Record<string, unknown>): string {
+  const path = String((item.parentReference as { path?: unknown } | undefined)?.path ?? '');
+  const inside = path.includes('root:') ? path.slice(path.indexOf('root:') + 5) : '';
+  return inside && inside !== '/' ? inside.replace(/^\//, '') : 'the top folder';
+}
+
 /** The drive a call works in: a SharePoint site's drive when a site id is given, otherwise the person's OneDrive. */
 export function driveBase(site?: string): string {
   return site ? `${GRAPH}/sites/${safeId(site, 'site id')}/drive` : `${GRAPH}/me/drive`;
@@ -29,8 +36,8 @@ export function checkName(name: string): string {
 
 export async function searchFiles(r: Resolved, s: Session, base: string, words: string): Promise<FileHit[]> {
   const q = encodeURIComponent(words.replace(/'/g, "''"));
-  const { items } = await pages(r, s, `${base}/root/search(q='${q}')?$top=10&$select=id,name,size,lastModifiedDateTime`, {}, 1);
-  return items.map((i) => ({ id: String(i.id ?? ''), name: String(i.name ?? ''), size: Number(i.size ?? 0), modified: String(i.lastModifiedDateTime ?? '') }));
+  const { items } = await pages(r, s, `${base}/root/search(q='${q}')?$top=10&$select=id,name,size,lastModifiedDateTime,parentReference`, {}, 1);
+  return items.map((i) => ({ id: String(i.id ?? ''), name: String(i.name ?? ''), size: Number(i.size ?? 0), modified: String(i.lastModifiedDateTime ?? ''), folder: folderOf(i) }));
 }
 
 export async function searchSites(r: Resolved, s: Session, words: string): Promise<Array<{ id: string; name: string; url: string }>> {
@@ -38,20 +45,21 @@ export async function searchSites(r: Resolved, s: Session, words: string): Promi
   return items.map((i) => ({ id: String(i.id ?? ''), name: String(i.displayName ?? i.name ?? ''), url: String(i.webUrl ?? '') }));
 }
 
-export interface FileText { name: string; etag: string; text: string; notes: string[] }
+export interface FileText { name: string; etag: string; text: string; notes: string[]; folder: string }
 
 /** The text of one file, with its version tag. Refused above the byte limit before any download. */
 export async function readFile(r: Resolved, s: Session, base: string, id: string): Promise<FileText | { refused: string }> {
-  const meta = await callJson(r, s, `${base}/items/${safeId(id, 'file id')}?$select=id,name,size,eTag,file`);
+  const meta = await callJson(r, s, `${base}/items/${safeId(id, 'file id')}?$select=id,name,size,eTag,file,parentReference`);
   const name = String(meta.name ?? '');
   const size = Number(meta.size ?? 0);
   const etag = String(meta['@odata.etag'] ?? meta.eTag ?? '');
   if (size > READ_BYTES_LIMIT) return { refused: `the file is larger than ${READ_BYTES_LIMIT >> 20} MB.` };
   const bytes = await download(r, s, `${base}/items/${safeId(id, 'file id')}/content`);
-  if (TEXT_EXT.test(name)) return { name, etag, text: bytes.toString('utf8'), notes: [] };
+  const folder = folderOf(meta);
+  if (TEXT_EXT.test(name)) return { name, etag, text: bytes.toString('utf8'), notes: [], folder };
   const read = await readDocumentBytes(bytes, name);
   if (!read.ok) return { refused: read.reason };
-  return { name, etag, text: read.text, notes: read.notes };
+  return { name, etag, text: read.text, notes: read.notes, folder };
 }
 
 /** Creates a new text file in the drive root, only if the name is free. Returns the new item's id. */

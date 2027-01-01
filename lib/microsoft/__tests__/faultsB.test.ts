@@ -120,3 +120,73 @@ describe('a refused refresh drops the sign-in only when the token has ended', ()
     expect(out.text).toContain('no longer accepts');
   });
 });
+
+describe('an approval names the chat or file, from what was listed or read', () => {
+  const chats = [
+    { id: '19:a@thread.v2', topic: 'Project Falcon', chatType: 'group', members: [{ displayName: 'Ann' }] },
+    { id: '19:b@unq.gbl.spaces', topic: null, chatType: 'oneOnOne', members: [{ displayName: 'Ann' }, { displayName: 'Bo Lee' }] },
+  ];
+  function allSetup() {
+    const net = microsoftStandIn(Date.parse('2027-01-01T00:00:00Z'));
+    const secrets = fakeSecrets({ [ACCOUNT.clientId]: STAND_IN_CLIENT_ID, [ACCOUNT.refresh]: 'rt-0' });
+    const deps: MicrosoftDeps = { fetch: net.fetch, secrets, wait: async () => undefined, maxWaitMs: 10_000, timeoutMs: 2_000 };
+    const tools = microsoftTools(true, deps, { teams: true, files: true });
+    const tool = (name: string): TicTool => {
+      const found = tools.find((t) => t.spec.name === name);
+      if (!found) throw new Error(`no tool ${name}`);
+      return found;
+    };
+    return { net, tool };
+  }
+
+  it('a Teams send names a listed chat by its topic', async () => {
+    const { net, tool } = allSetup();
+    net.routes.unshift({ match: (url, method) => method === 'GET' && url.includes('/me/chats?'), handle: () => ({ json: { value: chats } }) });
+    await tool('teams_chats').run({}, ctx);
+    const action = tool('teams_send_chat').describe({ chat_id: '19:a@thread.v2', text: 'Ready?' });
+    expect(action.kind).toBe('send');
+    expect(action.preview).toContain('Project Falcon');
+    expect(action.preview).toContain('Ready?');
+    expect(action.preview).not.toContain('19:a@thread.v2');
+  });
+
+  it('a one-to-one chat with no topic is named by the people in it', async () => {
+    const { net, tool } = allSetup();
+    net.routes.unshift({ match: (url, method) => method === 'GET' && url.includes('/me/chats?'), handle: () => ({ json: { value: chats } }) });
+    await tool('teams_chats').run({}, ctx);
+    expect(tool('teams_send_chat').describe({ chat_id: '19:b@unq.gbl.spaces', text: 'Hi' }).preview).toContain('Bo Lee');
+  });
+
+  it('a chat nobody listed is not asked about: it is refused before any send', async () => {
+    const { net, tool } = allSetup();
+    const action = tool('teams_send_chat').describe({ chat_id: '19:zz@thread.v2', text: 'Hi' });
+    expect(action.kind).toBe('read');
+    expect(action.preview).toBeUndefined();
+    const out = await tool('teams_send_chat').run({ chat_id: '19:zz@thread.v2', text: 'Hi' }, ctx);
+    expect(out.failed).toBe(true);
+    expect(out.text).toContain('List the Teams chats first');
+    expect(net.seen.filter((s) => s.method === 'POST').length).toBe(0);
+  });
+
+  it('an overwrite names the file and its folder, not the id, from the search that listed it', async () => {
+    const { net, tool } = allSetup();
+    net.routes.unshift({
+      match: (url, method) => method === 'GET' && url.includes('/root/search('),
+      handle: () => ({ json: { value: [{ id: 'f1', name: 'Notes.txt', size: 5, lastModifiedDateTime: '2027-01-01T00:00:00Z', parentReference: { path: '/drive/root:/Work/2027' } }] } }),
+    });
+    await tool('files_search').run({ query: 'notes' }, ctx);
+    const action = tool('files_overwrite').describe({ id: 'f1', etag: 'e1', text: 'new words' });
+    expect(action.kind).toBe('delete');
+    expect(action.preview).toContain('Notes.txt');
+    expect(action.preview).toContain('Work/2027');
+    expect(action.preview).not.toContain('(id f1)');
+  });
+
+  it('an overwrite of a file nobody read or listed is refused before any write', async () => {
+    const { net, tool } = allSetup();
+    const out = await tool('files_overwrite').run({ id: 'f9', etag: 'e1', text: 'x' }, ctx);
+    expect(out.failed).toBe(true);
+    expect(out.text).toContain('files_read');
+    expect(net.seen.filter((s) => s.method === 'PUT').length).toBe(0);
+  });
+});

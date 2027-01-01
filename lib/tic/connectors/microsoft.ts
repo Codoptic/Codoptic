@@ -16,6 +16,7 @@ import * as calendar from '../../microsoft/calendar';
 import * as teams from '../../microsoft/teams';
 import * as files from '../../microsoft/files';
 import { macZone } from '../../microsoft/time';
+import { MicrosoftNames } from '../../microsoft/names';
 import { clip } from './google';
 
 /** How many mail or events one answer may list. The cut is said, with the way on, by clip(). */
@@ -60,7 +61,7 @@ const schemas = {
   }).strict().refine((v) => Date.parse(v.end) > Date.parse(v.start), { message: 'The end must be after the start.', path: ['end'] }),
 };
 
-interface Env { r: Resolved; session: Session; zone: string }
+interface Env { r: Resolved; session: Session; zone: string; names: MicrosoftNames }
 interface Def<S extends z.ZodType> {
   name: string;
   description: string;
@@ -98,11 +99,15 @@ function define<S extends z.ZodType>(def: Def<S>, env: Env): TicTool {
 const targetOf = (list: string[]) => [...list].sort().join(', ');
 const ID = (description: string) => ({ type: 'string', maxLength: 500, description });
 
-/** Tic's Microsoft 365 tools for the apps that are on. `settingsOn` is the Microsoft switch in Tic's settings; `switches` the per-app ones. */
-export function microsoftTools(settingsOn: boolean, deps: MicrosoftDeps = {}, switches?: Partial<Record<MicrosoftAppId, boolean>>): TicTool[] {
+/**
+ * Tic's Microsoft 365 tools for the apps that are on. `settingsOn` is the Microsoft switch in Tic's settings; `switches` the per-app ones.
+ * `names` holds the chat and file names learned in this run (lib/microsoft/names.ts): a send or an overwrite is named from it, never
+ * from what the model wrote, and it is refused when the id was never listed or read.
+ */
+export function microsoftTools(settingsOn: boolean, deps: MicrosoftDeps = {}, switches?: Partial<Record<MicrosoftAppId, boolean>>, names = new MicrosoftNames()): TicTool[] {
   if (!settingsOn) return [];
   const on = new Set(appsOn(switches));
-  const env: Env = { r: resolve(deps), session: {}, zone: macZone() };
+  const env: Env = { r: resolve(deps), session: {}, zone: macZone(), names };
   const all: Array<TicTool & { app: MicrosoftAppId }> = [
     Object.assign(define({
       name: 'outlook_search',
@@ -216,10 +221,11 @@ export function microsoftTools(settingsOn: boolean, deps: MicrosoftDeps = {}, sw
       inputSchema: object({}),
       schema: z.object({}).strict(),
       describe: () => ({ kind: 'read' }),
-      async run(_data, { r, session }) {
+      async run(_data, { r, session, names: known }) {
         const chats = await teams.listChats(r, session);
         if (!chats.length) return { text: 'No Teams chats found.', private: true };
-        return { text: chats.map((c) => `- ${c.topic || '(no topic)'} · ${c.type} (chat id ${c.id})`).join('\n'), private: true, untrusted: true };
+        for (const c of chats) known.rememberChat(c.id, c.topic, c.members);
+        return { text: chats.map((c) => `- ${c.topic || `(no topic) with ${c.members.join(', ') || 'no names given'}`} · ${c.type} (chat id ${c.id})`).join('\n'), private: true, untrusted: true };
       },
     }, env), { app: 'teams' as const }),
 
@@ -242,8 +248,15 @@ export function microsoftTools(settingsOn: boolean, deps: MicrosoftDeps = {}, sw
       description: 'Send a message to a Teams chat as the person. Always asks first; the preview shows the chat and the whole text.',
       inputSchema: object({ chat_id: ID('Chat id'), text: { type: 'string', maxLength: 4000 } }, ['chat_id', 'text']),
       schema: schemas.chatSend,
-      describe: (data) => (data ? { kind: 'send', target: data.chat_id, toOwner: false, preview: `Send a Teams message\n\n${data.text}` } : { kind: 'send' }),
-      async run(data, { r, session }) {
+      // A chat nobody listed has no name to show, so nothing is asked: run refuses it before any request is sent.
+      describe: (data) => {
+        const name = data ? names.chatName(data.chat_id) : undefined;
+        if (!data || !name) return { kind: 'read' };
+        return { kind: 'send', target: data.chat_id, toOwner: false, preview: `Send a Teams message to ${name}\n\n${data.text}` };
+      },
+      async run(data, { r, session, names: known }) {
+        const name = known.chatName(data.chat_id);
+        if (!name) return { text: 'Codoptic does not know which chat that is. List the Teams chats first, then send again. Nothing was sent.', failed: true, notSent: true, private: true };
         await teams.sendChat(r, session, data.chat_id, data.text);
         return { text: 'Sent the Teams message.', private: true };
       },
@@ -280,8 +293,9 @@ export function microsoftTools(settingsOn: boolean, deps: MicrosoftDeps = {}, sw
       inputSchema: object({ query: { type: 'string', maxLength: 200 }, site: ID('SharePoint site id, from sites_search; leave out for OneDrive') }, ['query']),
       schema: schemas.filesSearch,
       describe: () => ({ kind: 'read' }),
-      async run(data, { r, session }) {
+      async run(data, { r, session, names: known }) {
         const hits = await files.searchFiles(r, session, files.driveBase(data.site), data.query);
+        for (const f of hits) known.rememberFile(f.id, f.name, f.folder);
         return hits.length
           ? { text: hits.map((f) => `- ${f.name} · ${f.size} bytes · ${f.modified} (id ${f.id})`).join('\n'), private: true, untrusted: true }
           : { text: 'No files match that.', private: true };
@@ -306,9 +320,10 @@ export function microsoftTools(settingsOn: boolean, deps: MicrosoftDeps = {}, sw
       inputSchema: object({ id: ID('File id'), site: ID('SharePoint site id; leave out for OneDrive') }, ['id']),
       schema: schemas.filesRead,
       describe: () => ({ kind: 'read' }),
-      async run(data, { r, session }) {
+      async run(data, { r, session, names: known }) {
         const read = await files.readFile(r, session, files.driveBase(data.site), data.id);
         if ('refused' in read) return { text: `Codoptic cannot read this file: ${read.refused}`, failed: true, private: true };
+        known.rememberFile(data.id, read.name, read.folder);
         const notes = read.notes.length ? `\n[${read.notes.join(' ')}]` : '';
         return { text: `${read.name} (version ${read.etag})${notes}\n\n${read.text}`, private: true, untrusted: true };
       },
@@ -331,8 +346,15 @@ export function microsoftTools(settingsOn: boolean, deps: MicrosoftDeps = {}, sw
       description: 'Overwrite an existing file with new text. Always asks first. Needs the version tag from files_read; a file changed since is not overwritten.',
       inputSchema: object({ id: ID('File id'), etag: { type: 'string', maxLength: 500, description: 'The version tag from files_read' }, text: { type: 'string', maxLength: files.WRITE_LIMIT }, site: ID('SharePoint site id; leave out for OneDrive') }, ['id', 'etag', 'text']),
       schema: schemas.filesOverwrite,
-      describe: (data) => (data ? { kind: 'delete', preview: `Overwrite the file (id ${data.id}) with this text:\n\n${data.text}` } : { kind: 'delete' }),
-      async run(data, { r, session }) {
+      // A file nobody read or listed has no name or folder to show, so nothing is asked: run refuses it before any request is sent.
+      describe: (data) => {
+        const file = data ? names.fileName(data.id) : undefined;
+        if (!data || !file) return { kind: 'read' };
+        return { kind: 'delete', preview: `Overwrite ${file.name} in ${file.folder} with this text:\n\n${data.text}` };
+      },
+      async run(data, { r, session, names: known }) {
+        const file = known.fileName(data.id);
+        if (!file) return { text: 'Codoptic does not know which file that is. Read the file first (files_read), then overwrite it. Nothing was changed.', failed: true, notSent: true, private: true };
         await files.overwrite(r, session, files.driveBase(data.site), data.id, data.etag, data.text);
         return { text: 'Overwrote the file.', private: true };
       },

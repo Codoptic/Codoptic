@@ -6,7 +6,7 @@
 import { GRAPH, call, pages, safeId, type Resolved, type Session } from './client';
 import { htmlToText } from './html';
 
-export interface ChatSummary { id: string; topic: string; type: string; updated: string }
+export interface ChatSummary { id: string; topic: string; type: string; updated: string; members: string[] }
 export interface TeamMessage { from: string; date: string; text: string; hiddenLeftOut: number }
 
 const who = (m: Record<string, unknown>): string => {
@@ -15,8 +15,15 @@ const who = (m: Record<string, unknown>): string => {
 };
 
 export async function listChats(r: Resolved, s: Session): Promise<ChatSummary[]> {
-  const { items } = await pages(r, s, `${GRAPH}/me/chats?$top=20&$select=id,topic,chatType,lastUpdatedDateTime`, {}, 1);
-  return items.map((c) => ({ id: String(c.id ?? ''), topic: String(c.topic ?? ''), type: String(c.chatType ?? ''), updated: String(c.lastUpdatedDateTime ?? '') }));
+  // Members are expanded so a chat with no topic can be named by the people in it.
+  const { items } = await pages(r, s, `${GRAPH}/me/chats?$top=20&$expand=members&$select=id,topic,chatType,lastUpdatedDateTime`, {}, 1);
+  return items.map((c) => ({
+    id: String(c.id ?? ''),
+    topic: String(c.topic ?? ''),
+    type: String(c.chatType ?? ''),
+    updated: String(c.lastUpdatedDateTime ?? ''),
+    members: Array.isArray(c.members) ? (c.members as Array<{ displayName?: unknown }>).map((m) => String(m.displayName ?? '')).filter(Boolean) : [],
+  }));
 }
 
 /** The latest messages of one chat, as text. System messages (members joined) are not listed. */
