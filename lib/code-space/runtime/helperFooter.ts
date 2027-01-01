@@ -29,6 +29,7 @@ const CHECK_WORDS: Record<HelperCheckStatus, string> = {
   no_tests: 'ran no tests',
   unfinished: 'did not finish here',
   not_run: 'did not run',
+  other_helper: "failed in another helper's files",
 };
 
 function shortCommand(command: string): string {
@@ -56,6 +57,7 @@ export function helperFooter(input: HelperFooterInput): string {
     const last = input.lastRan ?? input.checks[input.checks.length - 1]?.status;
     const anyPassed = input.checks.some((check) => check.status === 'passed');
     if (last === 'failed') lines.push('Not verified: its last check failed.');
+    else if (last === 'other_helper') lines.push("Not verified: its last check failed in files another helper is writing.");
     else if (input.changed.length && !anyPassed) lines.push('Not verified: it changed files and no check passed.');
   }
   lines.push(`Not done: ${input.state === 'done' ? 'nothing it reported as left out' : `it ${input.state.replace('_', ' ')}, so the work may be partial`}.`);

@@ -255,6 +255,8 @@ export interface CodeAgentContext {
   helpers?: HelperControls;
   /** The file is being written by a background helper, so the main agent's edit must wait; the reason is what to say. */
   heldByHelper?: (file: string) => string | undefined;
+  /** A helper only: the files other live helpers hold in this folder, so a failure in their files is not counted against this one. */
+  otherHelperFiles?: () => Array<{ file: string; label: string }>;
   /**
    * Notes for this context's next turn: the main agent gets the reports of helpers that ended, a helper gets the messages the
    * main agent sent it. Each note is handed over once.

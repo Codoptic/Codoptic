@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { redactSecretText } from '@/lib/security/secrets';
 import { backgroundJobsOfRun, getBackgroundJob, jobControllers, STOPPED_BY_PERSON } from './backgroundJobs';
 import { getEventStore } from './eventStore';
-import { helpersForRun, helperViewsFromEvents, type HelperNote, type HelperState } from './helperBoard';
+import { helpersForRun, helperViewsFromEvents, type HelperNote, type HelperState, type HelperView } from './helperBoard';
 import { todoBoardOfRun, todoFile } from './todoBoard';
 import { helperWorkOf, readHelperWork, savedHelperWorkOf, stopHelperWork, type HelperStep } from './helperWork';
 import { abortRun, getRunAbortSignal } from './runAbortRegistry';
@@ -70,6 +70,16 @@ const firstLine = (text: string, limit: number) => {
   return line.length > limit ? `${line.slice(0, limit)}…` : line;
 };
 
+/** A reviewer's task is its whole brief, which opens by telling the model what it is. The row says what it does for the person. */
+export function helperTitle(task: string): string {
+  if (task.startsWith('You are a clean-context critic.')) return 'Review the change';
+  if (task.startsWith('You are a fact-checker.')) {
+    const file = /(?:the text of|You check) (\S+?)(?: below|, below)/.exec(task)?.[1];
+    return file ? `Check the facts in ${redactSecretText(file)}` : 'Check the facts';
+  }
+  return firstLine(task, 240);
+}
+
 /** Helpers of runs that have ended, read once from their log: it does not change any more and the list is asked for every few seconds. */
 type PastHelper = ReturnType<typeof helperViewsFromEvents>[number];
 const past = new Map<string, PastHelper[]>();
@@ -96,7 +106,7 @@ async function helperRows(runId: string): Promise<TaskRow[]> {
   return [...tracked, ...others].map((helper) => ({
     id: `helper:${runId}/${helper.id}`,
     kind: 'helper' as const,
-    title: firstLine(helper.task, 240),
+    title: helperTitle(helper.task),
     by: helper.role,
     ...HELPER[helper.state],
     ...(helperNoteText(helper) ? { note: helperNoteText(helper) } : {}),
@@ -176,6 +186,37 @@ function savedItems(root: string, sessionId: string): Array<{ id: string; text: 
   }
 }
 
+/**
+ * The helpers a team card reads, one view per helper, the first list that names it winning: the background helpers this process
+ * holds, the foreground helpers still working, the run's log (which has how each one ended), then the foreground helpers that ended.
+ * A foreground helper is not among the background ones, so without these it read as failed, "Did not start", while it worked.
+ */
+export function mergeHelperViews(...lists: ReadonlyArray<readonly HelperView[]>): HelperView[] {
+  const seen = new Set<string>();
+  const out: HelperView[] = [];
+  for (const list of lists) for (const view of list) if (!seen.has(view.id)) {
+    seen.add(view.id);
+    out.push(view);
+  }
+  return out;
+}
+
+/** The helpers of a run that this process holds in memory: those still working, or those that ended. */
+function workViews(runId: string, working: boolean): HelperView[] {
+  return helperWorkOf(runId)
+    .filter((entry) => (entry.state === 'running') === working)
+    .map((entry): HelperView => ({
+      id: entry.id,
+      role: entry.role,
+      task: firstLine(entry.task, 300),
+      state: entry.state,
+      startedAt: entry.startedAt,
+      endedAt: entry.endedAt,
+      files: entry.files,
+      reported: false,
+    }));
+}
+
 /** The team card of the run's team, when the run's plan is a team of two or more members. The team file is read from the run's folder. */
 async function teamCardFor(sessionId: string, runId: string): Promise<TeamCard | undefined> {
   const run = await readRunRecord(runId, isLive);
@@ -184,7 +225,7 @@ async function teamCardFor(sessionId: string, runId: string): Promise<TeamCard |
   if (!file.team) return undefined;
   const controls = helpersForRun(runId);
   await controls?.ready?.();
-  const helpers = controls ? controls.views() : await pastHelpers(runId);
+  const helpers = mergeHelperViews(controls?.views() ?? [], workViews(runId, true), await pastHelpers(runId), workViews(runId, false));
   // Owners come from the live board only. The saved list gives the words of an item a restart or an ended run still names.
   const live = todoBoardOfRun(runId)?.list() ?? [];
   const known = new Set(live.map((item) => item.id));
