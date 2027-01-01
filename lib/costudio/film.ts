@@ -14,6 +14,7 @@ import { ffmpegPath, run } from './exec';
 import { place, type Plan, type Spoken } from './timeline';
 import { FPS, type Format, type Move, type Project, type Shot } from './types';
 import { PAN_ZOOM, ZOOM_RANGE, focusOf } from './camera';
+import { TAIL_MOVE, clipTailOf } from './clipCamera';
 import { captionCues, captionOptions, frameSize, titleLines, titleWrap } from './overlayRules';
 import { drawOverlays, type OverlayJob } from './words';
 import { speakLine, voiceFor, type SpokenFile } from './voice';
@@ -30,7 +31,8 @@ export interface PieceOverlay {
 }
 export interface PieceSpec {
   key: string;
-  source: { kind: 'still' | 'clip'; file: string; key: string };
+  /** For a clip: its real length in seconds (the frames it kept). A shot longer than that is filled with a slow move. */
+  source: { kind: 'still' | 'clip'; file: string; key: string; seconds?: number };
   move: Move;
   seconds: number;
   width: number;
@@ -75,7 +77,7 @@ function ease(n: number): string {
  * The renderer's version. It is part of every piece's key, so a change to how a move or a caption is drawn makes new pieces rather
  * than reusing old ones.
  */
-export const PIECE_VERSION = 3;
+export const PIECE_VERSION = 4;
 const ZOOM_TOP = 1 + ZOOM_RANGE;
 
 /** The zoom and pan expressions for one move. None uses a comma, which ffmpeg's filter syntax would read as a new option. */
@@ -111,14 +113,14 @@ export function pieceArgs(spec: PieceSpec, out: string): string[] {
   const inputs: string[] = [];
   const parts: string[] = [];
   const isZoom = spec.source.kind === 'still' && spec.move !== 'hold';
+  // A zoom is worked out on a frame four times the size, so it moves in quarter pixels of the frame and does not shiver.
+  const UW = W * 4;
+  const UH = H * 4;
 
   if (spec.source.kind === 'still' && !isZoom) {
     inputs.push('-loop', '1', '-framerate', String(FPS), '-t', sec, '-i', spec.source.file);
     parts.push(`[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}:(in_w-${W})*${fx}:(in_h-${H})*${fy},setsar=1,format=yuv420p[base]`);
   } else if (isZoom) {
-    // A still is scaled to four times the frame first, so the zoom moves in quarter pixels of the frame and does not shiver.
-    const UW = W * 4;
-    const UH = H * 4;
     const m = moveExpressions(spec.move, n, fx, fy);
     inputs.push('-i', spec.source.file);
     parts.push(
@@ -126,12 +128,33 @@ export function pieceArgs(spec: PieceSpec, out: string): string[] {
         `,zoompan=z='${m.z}':x='${m.x}':y='${m.y}':d=${n}:s=${W}x${H}:fps=${FPS},setsar=1,format=yuv420p[base]`,
     );
   } else {
-    // A clip is cropped to the frame, then trimmed or held on its last frame to the length of the shot.
+    // A clip is cropped to the frame. A move the person chose runs over the whole shot, as a still's does. A shot longer than its
+    // clip is filled: with that move, or, for "Fixed camera", the clip plays as made and its last frame pushes in slowly for the rest.
     inputs.push('-i', spec.source.file);
-    parts.push(
-      `[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}:(in_w-${W})*${fx}:(in_h-${H})*${fy},fps=${FPS}` +
-        `,tpad=stop_mode=clone:stop_duration=${sec},trim=duration=${sec},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[base]`,
-    );
+    const clipBase = `[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}:(in_w-${W})*${fx}:(in_h-${H})*${fy},fps=${FPS}`;
+    const clipSeconds = spec.source.seconds;
+    const tail = clipSeconds === undefined ? 0 : clipTailOf(clipSeconds, spec.seconds);
+    if (clipSeconds !== undefined && tail > 0 && spec.move === 'hold') {
+      const cs = fmt(clipSeconds);
+      const ts = fmt(tail);
+      const m = moveExpressions(TAIL_MOVE, Math.round(tail * FPS), fx, fy);
+      parts.push(`${clipBase},split=2[clipMain][clipTail]`);
+      parts.push(`[clipMain]trim=duration=${cs},setpts=PTS-STARTPTS[mainClip]`);
+      parts.push(
+        `[clipTail]tpad=stop_mode=clone:stop_duration=${ts},trim=start=${cs}:duration=${ts},setpts=PTS-STARTPTS,scale=${UW}:${UH}:flags=lanczos` +
+          `,zoompan=z='${m.z}':x='${m.x}':y='${m.y}':d=1:s=${W}x${H}:fps=${FPS}[tailClip]`,
+      );
+      parts.push('[mainClip][tailClip]concat=n=2:v=1:a=0,setsar=1,format=yuv420p[base]');
+    } else if (spec.move !== 'hold') {
+      const m = moveExpressions(spec.move, n, fx, fy);
+      parts.push(
+        `${clipBase},tpad=stop_mode=clone:stop_duration=${sec},trim=duration=${sec},setpts=PTS-STARTPTS,scale=${UW}:${UH}:flags=lanczos` +
+          `,zoompan=z='${m.z}':x='${m.x}':y='${m.y}':d=1:s=${W}x${H}:fps=${FPS},setsar=1,format=yuv420p[base]`,
+      );
+    } else {
+      // Trimmed, or held on its last frame, to the length of the shot.
+      parts.push(`${clipBase},tpad=stop_mode=clone:stop_duration=${sec},trim=duration=${sec},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[base]`);
+    }
   }
 
   let last = 'base';
@@ -172,6 +195,7 @@ export function pieceKey(spec: PieceSpec): string {
   const shape = {
     v: PIECE_VERSION,
     source: spec.source.key,
+    clip: spec.source.seconds ?? null,
     move: spec.move,
     seconds: spec.seconds,
     size: [spec.width, spec.height],
@@ -404,7 +428,7 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
     const spec: PieceSpec = {
       key: '',
       source,
-      move: source.kind === 'clip' ? 'hold' : shot.move,
+      move: shot.move,
       seconds: p.seconds,
       width: W,
       height: H,
@@ -470,7 +494,7 @@ function pictureOf(shot: Shot, assetPath: (id: string) => string | null): PieceS
   if (!take) return null;
   const file = assetPath(take.asset);
   if (!file) return null;
-  return { kind: take.kind, file, key: take.asset };
+  return take.kind === 'clip' ? { kind: 'clip', file, key: take.asset, seconds: take.seconds } : { kind: take.kind, file, key: take.asset };
 }
 
 function fileExistsSync(file: string): boolean {
