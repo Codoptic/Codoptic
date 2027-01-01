@@ -15,6 +15,7 @@ import { runClipChild, type ClipSpawn } from './clipChild';
 import { availableMemoryGb, CLIP_WANTS_GB, MEMORY_LOW } from './freeMemory';
 import { withHeavyLock } from './heavy';
 import { CLIP_FPS, clipRequestFor } from './request';
+import { CLIP_NEEDS_BYTES, freeBytesAt, lowSpaceWordsFor } from '../freeSpace';
 import { CLIP_MODEL } from './plan';
 import { CLIP_NOT_SET_UP } from './view';
 
@@ -39,6 +40,8 @@ export interface ClipEnv {
   stopPictures(): Promise<void>;
   /** The memory available now, in GB, or null when unknown. Read after the picture program has stopped. */
   memoryGb?(): Promise<number | null>;
+  /** The free bytes where the clip is made. Read from the disk when absent. */
+  freeBytes?(dir: string): Promise<number | null>;
 }
 
 /** The words a take keeps: the shot's own picture and action, so a later change of the shot shows the take is older. */
@@ -63,6 +66,8 @@ export function makeClip(env: ClipEnv): Runner {
     if (!picture) return { ok: false, says: 'The picture for this shot is missing. Make it again.' };
     const program = await env.program();
     if (!program) return { ok: false, says: CLIP_NOT_SET_UP };
+    const low = lowSpaceWordsFor(await (env.freeBytes ?? freeBytesAt)(env.workDirOf(project.id)), CLIP_NEEDS_BYTES);
+    if (low) return { ok: false, says: low };
 
     const made = await withHeavyLock(async (): Promise<RunOutcome> => {
       if (ctx.signal.aborted) return { ok: false, says: 'Stopped.' };

@@ -15,6 +15,7 @@ import { place, type Plan, type Spoken } from './timeline';
 import { FPS, type Format, type Move, type Project, type Shot } from './types';
 import { PAN_ZOOM, ZOOM_RANGE, focusOf } from './camera';
 import { TAIL_MOVE, clipTailOf } from './clipCamera';
+import { FILM_NEEDS_BYTES, freeBytesAt, lowSpaceWordsFor } from './freeSpace';
 import { captionCues, captionOptions, frameSize, titleLines, titleWrap } from './overlayRules';
 import { drawOverlays, type OverlayJob } from './words';
 import { speakLine, voiceFor, type SpokenFile } from './voice';
@@ -344,6 +345,8 @@ export interface FilmResult {
 export interface RenderOptions extends Omit<JobOptions, 'totalSeconds'> {
   /** Called with the job's name and its fraction, from 0 to 1. */
   onStep?: (says: string, fraction: number | null) => void;
+  /** The free bytes where the film is made. Read from the disk when absent. */
+  freeBytes?: (dir: string) => Promise<number | null>;
 }
 
 /** Makes one film for one format, from the project as it is now. */
@@ -351,6 +354,9 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
   const t0 = Date.now();
   const { project, format, draft, workDir } = input;
   const { width: W, height: H } = frameSize(format, draft);
+  // Room is checked before anything is written, so a full disk refuses the film in words and keeps the last one.
+  const low = lowSpaceWordsFor(await (opts.freeBytes ?? freeBytesAt)(workDir), FILM_NEEDS_BYTES);
+  if (low) throw new FilmJobError(low, 'failed');
   await fs.mkdir(path.join(workDir, 'pieces'), { recursive: true });
   await fs.mkdir(path.join(workDir, 'overlays'), { recursive: true });
   await fs.mkdir(path.join(workDir, 'films'), { recursive: true });

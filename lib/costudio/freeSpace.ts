@@ -1,0 +1,33 @@
+/**
+ * Checks that the disk has room before a film or a clip is made, so a full disk is said in plain words at the start, not as a
+ * half-written file or a failed ffmpeg line in the middle. Pure apart from the one disk read, which a test can replace.
+ */
+import { statfs } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+
+const GB = 1024 * 1024 * 1024;
+/** A film's pieces, joined film and music come to a few gigabytes for a long film at final quality. */
+export const FILM_NEEDS_BYTES = 3 * GB;
+/** A clip is at most about 250 MB, plus its work file. */
+export const CLIP_NEEDS_BYTES = 2 * GB;
+
+export const LOW_SPACE_WORDS = 'This Mac is low on disk space. Free some space, then try again. Nothing was changed.';
+
+/** Free bytes on the disk that holds `dir`, or null when it cannot be read. The nearest folder that exists is asked. */
+export async function freeBytesAt(dir: string): Promise<number | null> {
+  let here = dir;
+  while (!existsSync(here) && path.dirname(here) !== here) here = path.dirname(here);
+  try {
+    const info = await statfs(here);
+    return Number(info.bavail) * Number(info.bsize);
+  } catch {
+    return null;
+  }
+}
+
+/** The plain words that refuse the start, or null when there is room. Unknown room is not refused: the job still runs. */
+export function lowSpaceWordsFor(freeBytes: number | null, needBytes: number): string | null {
+  if (freeBytes === null) return null;
+  return freeBytes < needBytes ? LOW_SPACE_WORDS : null;
+}
