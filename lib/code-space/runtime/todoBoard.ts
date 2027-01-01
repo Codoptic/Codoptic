@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 import { processShared } from '@/lib/processShared';
+import { dependencyLoops } from './team/dependencyLoops';
 
 export interface LiveTodo {
   id: string;
@@ -13,7 +14,19 @@ export interface LiveTodo {
   owner?: string;
   /** Items that must be done before this one can be claimed. */
   dependsOn?: string[];
+  /** Files the item changes. Two open items that name one file cannot be claimed together: the claim takes both or neither. */
+  files?: string[];
   updatedAt: number;
+}
+
+/** One item as written to the list. */
+export interface WriteTodo {
+  id?: string;
+  text: string;
+  done?: boolean;
+  requirementId?: string;
+  dependsOn?: string[];
+  files?: string[];
 }
 
 /** The task list of each live run, so the task panel can show who holds each item. */
@@ -83,18 +96,28 @@ export class TodoBoard {
     return this.list().some((item) => !item.done);
   }
 
-  write(todos: Array<{ id?: string; text: string; done?: boolean; requirementId?: string; dependsOn?: string[] }>): LiveTodo[] {
+  /** Writes the list, or refuses it whole when its dependencies form a loop. Links to items not on the list are kept, with a note. */
+  writeChecked(todos: WriteTodo[]): { ok: true; items: LiveTodo[]; notes: string[] } | { ok: false; reason: string } {
     const now = Date.now();
-    const written: LiveTodo[] = [];
     // todo_write is documented as "create or replace": a rewritten list must not leave the old items
     // behind (they were never cleared, so finished and stale tasks piled up and blocked nothing).
     const incoming = todos.filter((todo) => typeof todo.text === 'string' && todo.text.trim());
+    const ids = incoming.map((todo, index) => todo.id?.trim() || `todo:${this.runId}:${index + 1}`);
+    const waits = new Map(incoming.map((todo, index) => [ids[index]!, (todo.dependsOn ?? []).map((dep) => dep.trim()).filter(Boolean)] as const));
+    const loops = dependencyLoops(waits);
+    if (loops.length) return { ok: false, reason: `The task list was not written: ${loops.join('; ')} wait for each other in a loop. Take one dependency out of each loop and write the list again.` };
+    const notes: string[] = [];
+    for (const [id, deps] of waits) {
+      for (const dep of deps) if (!waits.has(dep)) notes.push(`${id} needs ${dep}, which is not on the list. It counts as not ready until ${dep} is added and done.`);
+    }
     // A rewrite keeps a claim on an item that is still there, so a helper's work is not handed on by a re-plan.
     const claimed = new Map([...this.items].filter(([, item]) => item.owner).map(([id, item]) => [id, item.owner!]));
     if (incoming.length) this.items.clear();
+    const written: LiveTodo[] = [];
     for (const [index, todo] of incoming.entries()) {
-      const id = todo.id?.trim() || `todo:${this.runId}:${index + 1}`;
-      const dependsOn = (todo.dependsOn ?? []).map((dep) => dep.trim()).filter(Boolean);
+      const id = ids[index]!;
+      const dependsOn = waits.get(id) ?? [];
+      const files = (todo.files ?? []).map((file) => file.trim()).filter(Boolean);
       const item: LiveTodo = {
         id,
         text: todo.text.trim(),
@@ -102,13 +125,19 @@ export class TodoBoard {
         ...(todo.requirementId?.trim() ? { requirementId: todo.requirementId.trim() } : {}),
         ...(claimed.get(id) ? { owner: claimed.get(id) } : {}),
         ...(dependsOn.length ? { dependsOn } : {}),
+        ...(files.length ? { files } : {}),
         updatedAt: now,
       };
       this.items.set(id, item);
       written.push(item);
     }
     this.save();
-    return written;
+    return { ok: true, items: written, notes };
+  }
+
+  write(todos: WriteTodo[]): LiveTodo[] {
+    const result = this.writeChecked(todos);
+    return result.ok ? result.items : [];
   }
 
   update(id: string, patch: Partial<Pick<LiveTodo, 'text' | 'done'>>): LiveTodo | null {
@@ -132,19 +161,34 @@ export class TodoBoard {
 
   /**
    * Gives an open item to a helper. Synchronous, so two helpers that ask at once cannot both get it: the second is refused
-   * with who holds it. An item that waits on another open item is refused with what it waits for.
+   * with who holds it. An item that names files is claimed with all of them or none: a file another open item holds refuses it.
+   * A refusal says what is free now, so the helper can take that instead.
    */
   claim(id: string, owner: string): { ok: true; item: LiveTodo } | { ok: false; reason: string } {
     const current = this.items.get(id);
-    if (!current) return { ok: false, reason: `No item ${id} on the task list.` };
-    if (current.done) return { ok: false, reason: `${id} is already done.` };
-    if (current.owner && current.owner !== owner) return { ok: false, reason: `${id} is claimed by ${current.owner}.` };
+    if (!current) return { ok: false, reason: `No item ${id} on the task list.${this.freeNote(id)}` };
+    if (current.done) return { ok: false, reason: `${id} is already done.${this.freeNote(id)}` };
+    if (current.owner && current.owner !== owner) return { ok: false, reason: `${id} is claimed by ${current.owner}.${this.freeNote(id)}` };
     const waiting = this.waitingOn(current);
-    if (waiting.length) return { ok: false, reason: `${id} waits for ${waiting.join(', ')}, which ${waiting.length === 1 ? 'is' : 'are'} not done yet.` };
+    if (waiting.length) return { ok: false, reason: `${id} waits for ${waiting.join(', ')}, which ${waiting.length === 1 ? 'is' : 'are'} not done yet.${this.freeNote(id)}` };
+    for (const file of current.files ?? []) {
+      const holder = this.list().find((other) => other.id !== id && !other.done && other.owner && other.owner !== owner && other.files?.includes(file));
+      if (holder) return { ok: false, reason: `${id} names ${file}, which is held by ${holder.owner} on ${holder.id}.${this.freeNote(id)}` };
+    }
     const next: LiveTodo = { ...current, owner, updatedAt: Date.now() };
     this.items.set(id, next);
     this.save();
     return { ok: true, item: next };
+  }
+
+  /** The items a helper could take now: open, unclaimed, and not waiting on anything. */
+  freeItems(except?: string): string[] {
+    return this.list().filter((item) => item.id !== except && !item.done && !item.owner && this.waitingOn(item).length === 0).map((item) => item.id);
+  }
+
+  private freeNote(except: string): string {
+    const free = this.freeItems(except);
+    return free.length ? ` Free now: ${free.join(', ')}.` : ' Nothing else is free now.';
   }
 
   /** The open items this one waits for. An item that names an unknown item waits for it too, so a typo does not look free. */

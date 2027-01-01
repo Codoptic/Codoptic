@@ -303,27 +303,31 @@ export async function todoWrite(
     if (hooked.notice) await ctx.emitRuntime('hook.notice', { event: 'TaskCreated', message: hooked.notice });
     if (hooked.block) return { content: `The task list was not written: ${hooked.reason ?? 'a TaskCreated hook refused it.'}`, isError: true, recoverable: true };
   }
-  const written =
-    ctx.todoBoard?.write(
-      todos
-        .filter((item): item is { text: string; id?: string; done?: boolean; requirementId?: string; dependsOn?: unknown } =>
-          Boolean(item && typeof item === 'object' && 'text' in item),
-        )
-        .map((item) => ({
-          id: typeof item.id === 'string' ? item.id : undefined,
-          text: String(item.text),
-          done: Boolean(item.done),
-          requirementId: typeof item.requirementId === 'string' ? item.requirementId : undefined,
-          dependsOn: Array.isArray(item.dependsOn) ? item.dependsOn.filter((dep): dep is string => typeof dep === 'string') : undefined,
-        })),
-    ) ?? [];
+  const result = ctx.todoBoard?.writeChecked(
+    todos
+      .filter((item): item is { text: string; id?: string; done?: boolean; requirementId?: string; dependsOn?: unknown; files?: unknown } =>
+        Boolean(item && typeof item === 'object' && 'text' in item),
+      )
+      .map((item) => ({
+        id: typeof item.id === 'string' ? item.id : undefined,
+        text: String(item.text),
+        done: Boolean(item.done),
+        requirementId: typeof item.requirementId === 'string' ? item.requirementId : undefined,
+        dependsOn: Array.isArray(item.dependsOn) ? item.dependsOn.filter((dep): dep is string => typeof dep === 'string') : undefined,
+        files: Array.isArray(item.files) ? item.files.filter((file): file is string => typeof file === 'string') : undefined,
+      })),
+  );
+  // A list with a loop in it is refused whole, and the list stays as it was.
+  if (result && !result.ok) return { content: result.reason, isError: true, recoverable: true };
+  const written = result?.items ?? [];
   for (const todo of written) {
     void ctx.emit({
       type: 'todo_created',
       todo: { id: todo.id, text: todo.text, done: todo.done },
     });
   }
-  return { content: ctx.todoBoard?.format() || 'todo_write requires a live todo board.' };
+  const notes = result?.notes ?? [];
+  return { content: [ctx.todoBoard?.format() || 'todo_write requires a live todo board.', ...notes.map((note) => `Note: ${note}`)].join('\n') };
 }
 
 export function todoUpdate(

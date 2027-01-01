@@ -979,6 +979,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
               done: { type: 'boolean' },
               requirementId: { type: 'string', description: 'The requirement this item works towards, e.g. R2.' },
               dependsOn: { type: 'array', items: { type: 'string' }, description: 'Ids of items that must be done before this one can be claimed.' },
+              files: { type: 'array', items: { type: 'string' }, description: 'Files this item changes. Two items that name one file are claimed one after the other.' },
             },
             required: ['text'],
           },
