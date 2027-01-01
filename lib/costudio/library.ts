@@ -15,6 +15,10 @@ import { changeProject, costudioRoot, readProject, storeAsset, type ChangeOutcom
 import { LIMITS, type Reference } from './types';
 
 export const LIBRARY_KINDS = ['person', 'place', 'look'] as const;
+/** Most entries one library keeps. A save past it is refused, so the file and its lookups stay small. */
+export const MAX_LIBRARY_ENTRIES = 200;
+/** Largest picture a library entry keeps (decoded bytes). */
+export const MAX_LIBRARY_PICTURE = 8 * 1024 * 1024;
 export type LibraryKind = (typeof LIBRARY_KINDS)[number];
 
 export interface LibraryEntry {
@@ -108,7 +112,11 @@ export async function saveToLibrary(input: {
   }
   const id = (input.newId ?? defaultId)();
   const entry: LibraryEntry = { id, kind, name, look, asset, at: Date.now() };
-  await changeIndex(async (entries) => ({ entries: [...entries, entry], result: undefined }));
+  const full = await changeIndex(async (entries) => {
+    if (entries.length >= MAX_LIBRARY_ENTRIES) return { entries, result: true };
+    return { entries: [...entries, entry], result: false };
+  });
+  if (full) return { ok: false, error: `The library holds ${MAX_LIBRARY_ENTRIES} entries. Remove one before saving another.` };
   return { ok: true, entry };
 }
 
