@@ -3,7 +3,7 @@
  * boxes, so this step measures the rest itself: the box, the scroll size, the lines, the type size and colour, and the
  * family that was actually drawn. It reads the preview document the core writes and changes nothing in it.
  */
-import { chromium, type Browser, type Page } from 'playwright';
+import { chromium, type Browser, type Page, type PageScreenshotOptions } from 'playwright';
 import type { BoardBoxes, Design } from '../types';
 import { previewDocument, type PreviewOptions } from '../preview';
 import { loadDesignPictures, missingPicturesOf } from './pictures-of';
@@ -49,6 +49,23 @@ export async function closeBrowser(browser: Browser | undefined): Promise<void> 
   await browser?.close();
 }
 
+const PICTURE_TRIES = 3;
+
+/**
+ * A picture of an open page or of one element on it. On a busy machine the browser at times answers "Unable to capture screenshot" for a
+ * page that is fine, and the next try works, so that one fault is tried again. Any other fault is passed on at once.
+ */
+export async function takePicture(target: { screenshot(options: PageScreenshotOptions): Promise<Buffer> }, options: PageScreenshotOptions, pauseMs = 250): Promise<Buffer> {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return await target.screenshot(options);
+    } catch (error) {
+      if (tries >= PICTURE_TRIES || !/Unable to capture screenshot/i.test(String(error))) throw error;
+      await new Promise((resolve) => setTimeout(resolve, pauseMs * tries));
+    }
+  }
+}
+
 /** Waits until the fonts and pictures of the open page have loaded, so measuring and drawing see the final layout. */
 export async function settlePage(page: Page): Promise<void> {
   await page.evaluate(async () => {
@@ -81,7 +98,7 @@ export async function drawBoard(design: Design, boardId: string, options: DrawOp
       const height = await page.evaluate(() => Math.ceil(document.querySelector('main')?.getBoundingClientRect().height ?? 0));
       const cut = board.fluid ? Math.max(1, Math.min(height, FLUID_VIEWPORT_H)) : Math.round(board.h);
       const covers = (await page.evaluate(COVER_IN_PAGE)) as Record<string, string[]>;
-      const png = options.picture ? await page.screenshot({ type: 'png', clip: { x: 0, y: 0, width: Math.round(board.w), height: cut } }) : undefined;
+      const png = options.picture ? await takePicture(page, { type: 'png', clip: { x: 0, y: 0, width: Math.round(board.w), height: cut } }) : undefined;
       return { boxes, png, height, covers, missingPictures };
     } finally {
       await page.close();

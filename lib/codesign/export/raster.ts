@@ -1,6 +1,6 @@
 /** One board as a PNG or JPEG at 1, 2 or 3 times its size, drawn in the headless browser from the offline document. */
 import type { Browser } from 'playwright';
-import { FLUID_VIEWPORT_H, openBrowser, closeBrowser, settlePage } from '../look/draw';
+import { FLUID_VIEWPORT_H, openBrowser, closeBrowser, settlePage, takePicture } from '../look/draw';
 import type { Design } from '../types';
 import { designHtml } from './html';
 import { loadDesignPictures } from '../look/pictures-of';
@@ -32,8 +32,8 @@ export async function exportBoardImage(design: Design, boardId: string, options:
         ? Math.max(1, Math.min(FLUID_VIEWPORT_H, await page.evaluate(() => Math.ceil(document.querySelector('section')?.getBoundingClientRect().height ?? 0))))
         : Math.round(board.h);
       const clip = { x: 0, y: 0, width: Math.round(board.w), height };
-      if (options.format === 'jpeg') return await page.screenshot({ type: 'jpeg', quality: 92, clip });
-      return await page.screenshot({ type: 'png', clip, omitBackground: options.transparent === true });
+      if (options.format === 'jpeg') return await takePicture(page, { type: 'jpeg', quality: 92, clip });
+      return await takePicture(page, { type: 'png', clip, omitBackground: options.transparent === true });
     } finally {
       await page.close();
     }

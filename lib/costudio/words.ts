@@ -105,7 +105,7 @@ export function overlayHtml(job: OverlayJob, opts: OverlayOptions, fontCss: stri
  */
 export async function drawOverlays(jobs: OverlayJob[], opts: OverlayOptions): Promise<string[]> {
   if (jobs.length === 0) return [];
-  const { openBrowser, closeBrowser } = await import('../codesign/look/draw');
+  const { openBrowser, closeBrowser, takePicture } = await import('../codesign/look/draw');
   const css = await fontFaceCss(opts.brand.font);
   const browser = await openBrowser();
   try {
@@ -125,7 +125,7 @@ export async function drawOverlays(jobs: OverlayJob[], opts: OverlayOptions): Pr
           }
         });
       }
-      await page.screenshot({ path: job.file, omitBackground: true, type: 'png', clip: { x: 0, y: 0, width: opts.width, height: opts.height } });
+      await takePicture(page, { path: job.file, omitBackground: true, type: 'png', clip: { x: 0, y: 0, width: opts.width, height: opts.height } });
     }
     await page.close();
   } finally {

@@ -5,7 +5,7 @@
  */
 import PptxGenJS from 'pptxgenjs';
 import type { Browser, Page } from 'playwright';
-import { closeBrowser, MEASURE_IN_PAGE, openBrowser, settlePage } from '../look/draw';
+import { closeBrowser, MEASURE_IN_PAGE, openBrowser, settlePage, takePicture } from '../look/draw';
 import type { BoardBoxes, Design, DesignElement } from '../types';
 import { directTextOf, isElement, walkVisible, type Visit } from '../checks/context';
 import { parseColour, resolveColour, toHex } from '../checks/colour';
@@ -342,7 +342,7 @@ async function pictureOf(a: PlaceArgs, reason: string, hideWords = false): Promi
       });
     }, cid);
   }
-  const png = await target.screenshot({ type: 'png' });
+  const png = await takePicture(target, { type: 'png' });
   if (hideWords) await a.page.evaluate((id) => document.querySelectorAll<HTMLElement>(`[data-cid="${id}"] *`).forEach((n) => (n.style.visibility = '')), cid);
   const b = a.box;
   a.slide.addImage({ data: `data:image/png;base64,${Buffer.from(png).toString('base64')}`, x: b.x / PX_PER_INCH, y: b.y / PX_PER_INCH, w: b.w / PX_PER_INCH, h: b.h / PX_PER_INCH });
