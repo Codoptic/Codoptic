@@ -58,8 +58,13 @@ export interface ImproveView {
   retryAt?: number;
   usedMs: number;
   maxMs: number;
+  /** Whether the person set a time limit. Without one the page says only how long it has run (no "of" figure). */
+  limitSet: boolean;
   noGainRounds: number;
 }
+
+/** A failure's words, not an idea: what a run says when it could not work. Such text is never shown as an idea. */
+const ERROR_WORDS = /\b(not configured|no api key|could not be reached|could not|cannot (run|answer|start)|failed|error)\b/i;
 
 const LABELS: Record<ImproveViewState, string> = {
   first_measure: 'Measuring the number at the start',
@@ -126,7 +131,7 @@ export function viewStateOf(state: LoopState | null, goalStatus: string): Improv
   }
 }
 
-export function improveViewOf(state: LoopState | null, goal: { status: string; maxMs: number; usedMs: number; note?: string; improveRetryAt?: number }): ImproveView {
+export function improveViewOf(state: LoopState | null, goal: { status: string; maxMs: number; usedMs: number; note?: string; improveRetryAt?: number; limitSet?: boolean }): ImproveView {
   const direction: Direction = state?.settings.direction ?? 'lower';
   const view = viewStateOf(state, goal.status);
   const startNumber = state?.start?.median;
@@ -148,12 +153,13 @@ export function improveViewOf(state: LoopState | null, goal: { status: string; m
     keptCount: keptRounds.length,
     rounds: rounds.slice(-12).map((round) => ({
       n: round.n,
-      idea: round.idea,
+      // The Idea column is what was tried. A failure's words go under Result instead.
+      idea: ERROR_WORDS.test(round.idea) ? 'No idea named' : round.idea,
       ...(round.trialMedian !== undefined ? { number: round.trialMedian } : {}),
       ...(round.bestMedian !== undefined && round.trialMedian !== undefined && pct(round.bestMedian, round.trialMedian, direction) !== undefined ? { gainPct: pct(round.bestMedian, round.trialMedian, direction) } : {}),
       kept: round.status === 'kept',
       outcome: outcomeOf(round),
-      reason: round.reason,
+      reason: ERROR_WORDS.test(round.idea) ? `${round.idea}${round.reason ? ` ${round.reason}` : ''}` : round.reason,
       ...(round.runId ? { runId: round.runId } : {}),
     })),
     kept: keptRounds.map((round) => ({
@@ -167,6 +173,7 @@ export function improveViewOf(state: LoopState | null, goal: { status: string; m
     ...(view === 'waiting' && goal.improveRetryAt ? { retryAt: goal.improveRetryAt } : {}),
     usedMs: goal.usedMs,
     maxMs: goal.maxMs,
+    limitSet: goal.limitSet === true,
     noGainRounds: state?.settings.noGainRounds ?? 8,
   };
 }

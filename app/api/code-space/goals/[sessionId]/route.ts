@@ -19,7 +19,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ session
   if (!goal) return Response.json({ goal: null });
   if (goal.goalKind !== 'improve') return Response.json({ goal: goalView(goal) });
   const state = await loadState(improveId(goal)).catch(() => null);
-  return Response.json({ goal: goalView(goal), improve: improveViewOf(state, { ...goal, usedMs: goalView(goal).usedMs }) });
+  return Response.json({ goal: goalView(goal), improve: improveViewOf(state, { ...goal, usedMs: goalView(goal).usedMs, limitSet: goal.improve?.maxHours !== undefined }) });
 }
 
 const StartBody = z.object({

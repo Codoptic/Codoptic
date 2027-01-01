@@ -109,7 +109,7 @@ export function ImproveGoal({ sessionId }: { sessionId: string }) {
           {runningRound ? <span className="text-ink-300"> · {runningRound}{view.running?.idea ? `: ${view.running.idea}` : ''}</span> : null}
           {view.state === 'waiting' && view.retryAt ? <span className="text-ink-300"> · Trying again at {clock(view.retryAt)}</span> : null}
         </p>
-        <p className="mr-auto tabular-nums text-ink-300 sm:mr-0">Used {formatDuration(data.usedMs)} of {formatDuration(data.maxMs)}</p>
+        <p className="mr-auto tabular-nums text-ink-300 sm:mr-0">{data.view.limitSet ? `Used ${formatDuration(data.usedMs)} of ${formatDuration(data.maxMs)}` : `Used ${formatDuration(data.usedMs)}`}</p>
         {live ? <Button tone="stop" icon={Square} busy={stopping} onClick={stop}>Stop</Button> : null}
       </div>
       <p className="mt-1 text-ink-300 break-words">{data.condition}</p>
