@@ -30,6 +30,8 @@ export interface RepeatOptions {
   caseIds: string[];
   versions: [string, string];
   runs: number;
+  /** The first run number, so a later look continues the count instead of repeating it. */
+  startRun?: number;
   run: (caseId: string, version: string, run: number, signal: AbortSignal) => Promise<RunResult>;
   signal?: AbortSignal;
   /** Called after each record, so a restart finds what finished. */
@@ -54,10 +56,10 @@ export const MAX_RUNS = 10;
 export const DEFAULT_RUNS = 5;
 
 /** The planned order: for each case, run i on both versions, alternating which one goes first. */
-export function plan(caseIds: string[], versions: [string, string], runs: number): Array<{ caseId: string; version: string; run: number }> {
+export function plan(caseIds: string[], versions: [string, string], runs: number, startRun = 0): Array<{ caseId: string; version: string; run: number }> {
   const order: Array<{ caseId: string; version: string; run: number }> = [];
   for (const caseId of caseIds) {
-    for (let run = 0; run < runs; run += 1) {
+    for (let run = startRun; run < startRun + runs; run += 1) {
       const pair = run % 2 === 0 ? versions : [versions[1], versions[0]];
       for (const version of pair) order.push({ caseId, version, run });
     }
@@ -67,7 +69,7 @@ export function plan(caseIds: string[], versions: [string, string], runs: number
 
 export async function runRepeats(options: RepeatOptions): Promise<RepeatOutcome> {
   const runs = Math.min(MAX_RUNS, Math.max(1, Math.floor(options.runs)));
-  const queue = plan(options.caseIds, options.versions, runs);
+  const queue = plan(options.caseIds, options.versions, runs, options.startRun ?? 0);
   const records: RepeatRecord[] = [];
   const retries = options.outageRetries ?? 2;
   const waitMs = options.outageWaitMs ?? 2_000;

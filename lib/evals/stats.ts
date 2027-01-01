@@ -26,7 +26,7 @@ function logFactorial(n: number): number {
   while (logFactorials.length <= n) logFactorials.push(logFactorials[logFactorials.length - 1]! + Math.log(logFactorials.length));
   return logFactorials[n]!;
 }
-function logChoose(n: number, k: number): number {
+export function logChoose(n: number, k: number): number {
   return logFactorial(n) - logFactorial(k) - logFactorial(n - k);
 }
 
@@ -116,4 +116,45 @@ export function wilsonInterval(k: number, n: number, z = 1.959964): [number, num
   const centre = (p + z2 / (2 * n)) / denom;
   const half = (z * Math.sqrt((p * (1 - p)) / n + z2 / (4 * n * n))) / denom;
   return [Math.max(0, centre - half), Math.min(1, centre + half)];
+}
+
+/**
+ * The exact distribution of the candidate's passes in one example, given the example's total passes (k of N), with n candidate
+ * runs drawn. Hypergeometric: under "the two versions are the same", the candidate's passes are a random draw from the pooled runs.
+ * Returns the probability of each count 0..min(k, n).
+ */
+export function hypergeometricPmf(N: number, k: number, n: number): number[] {
+  const out: number[] = [];
+  for (let x = 0; x <= Math.min(k, n); x += 1) {
+    if (n - x > N - k || n - x < 0) out.push(0);
+    else out.push(Math.exp(logChoose(k, x) + logChoose(N - k, n - x) - logChoose(N, n)));
+  }
+  return out;
+}
+
+/**
+ * One exact test over the whole set, stratified by example: each example's pooled passes are fixed, and the candidate's total
+ * passes are the sum of independent hypergeometric draws. Two-sided: the probability of every total at least as unlikely as the
+ * observed one. Nothing is pooled across examples before the test, so one hard example cannot hide a change or fake one.
+ */
+export function stratifiedTwoSided(strata: Array<{ baselinePass: number; baselineRuns: number; candidatePass: number; candidateRuns: number }>): { p: number; observed: number; expected: number } {
+  let dist = [1];
+  let expected = 0;
+  let observed = 0;
+  for (const s of strata) {
+    const N = s.baselineRuns + s.candidateRuns;
+    const k = s.baselinePass + s.candidatePass;
+    if (N === 0 || s.candidateRuns === 0 || s.baselineRuns === 0) continue;
+    const pmf = hypergeometricPmf(N, k, s.candidateRuns);
+    const next = new Array<number>(dist.length + pmf.length - 1).fill(0);
+    dist.forEach((a, i) => pmf.forEach((b, j) => { next[i + j] = (next[i + j] ?? 0) + a * b; }));
+    dist = next;
+    expected += (s.candidateRuns * k) / N;
+    observed += s.candidatePass;
+  }
+  if (observed === 0 && expected === 0 && dist.length <= 1) return { p: 1, observed, expected };
+  const pObserved = dist[observed] ?? 0;
+  let p = 0;
+  for (const q of dist) if (q <= pObserved * (1 + 1e-9)) p += q;
+  return { p: Math.min(1, p), observed, expected };
 }

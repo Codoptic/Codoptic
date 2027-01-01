@@ -1,14 +1,22 @@
 /**
  * The verdict on two versions, and every sentence the person reads about it. One place for words.
  *
- * Each example is compared on its own: the runs of one example on the two versions, never pooled with another example, so one
- * hard example cannot hide a change or fake one. Each example gets a two-sided Fisher exact p-value, and the p-values are
- * adjusted across the examples with Holm's step-down rule, so many examples do not raise the chance of a false "better".
- * Overall: "better" only when some example is proven better and none is proven worse; "worse" the reverse; otherwise "can't tell".
+ * The decision is ONE exact test over the whole set, stratified by example (stats.ts: stratifiedTwoSided). Each example's
+ * pooled passes are held fixed and the candidate's total is tested against its exact distribution. Nothing is pooled across
+ * examples before the test, so one hard example cannot hide a change or fake one.
+ *
+ * Each example is also reported on its own, with a Fisher p-value adjusted across examples (Holm). That is information: which
+ * examples changed most is shown first, and a clearly worse example is named even when the whole set is better.
+ *
+ * Looks: a comparison can be extended once more ("Run 5 more"). Each look uses ALPHA_PER_LOOK, so looking twice does not double
+ * the chance of a false "better". Overall: "better" when the whole set is proven better; "worse" the reverse; else "can't tell".
  */
-import { compareOutcomes, wilsonInterval } from './stats';
+import { compareOutcomes, stratifiedTwoSided, wilsonInterval } from './stats';
 
 export const ALPHA = 0.05;
+/** Alpha at each look, for up to two looks. Two looks at 0.03 keep the chance of a false "better" near 5% overall (see the simulation test). */
+export const ALPHA_PER_LOOK = 0.03;
+export const MAX_LOOKS = 2;
 /** Fewest runs on each side for a result to count as proven. */
 export const PROVEN_MIN_RUNS = 4;
 
@@ -36,8 +44,10 @@ export interface ExampleVerdict {
   candidateRate: number | null;
   baselineInterval: [number, number] | null;
   candidateInterval: [number, number] | null;
-  /** The Holm-adjusted p-value for this example, or 1 when it cannot be compared. */
+  /** Holm-adjusted p-value for this example alone, used only for the per-example label. */
   p: number;
+  /** The change in this example, candidate rate minus baseline rate; null when it cannot be measured. */
+  change: number | null;
   judged: boolean;
 }
 
@@ -48,8 +58,15 @@ export interface Verdict {
   headline: string;
   examples: ExampleVerdict[];
   counts: { better: number; worse: number; same: number; notEnough: number };
+  /** The whole-set p-value (two-sided, stratified exact), or 1 when it cannot be computed. */
+  p: number;
+  alpha: number;
+  /** The plain-words line about what this set of examples can show, or null when it is enough. */
+  coverage: string | null;
   /** The "Not proven" line, or null when the result is proven. */
   notProven: string | null;
+  /** Whether another look is allowed: a "can't tell" can be extended once more. */
+  canExtend: boolean;
 }
 
 /** Holm's step-down adjustment: the smallest family-wise level at which each p-value would be called. */
@@ -74,28 +91,42 @@ export function rateLine(pass: number, runs: number): string {
   return `${pass} of ${runs} passed, ${pct(pass / runs)}${range}`;
 }
 
-export function compareExamples(examples: ExampleRuns[], fingerprints?: { baseline: string; candidate: string }): Verdict {
+/** What a set can show, in plain words, before a run starts. Below three examples only a very large change can be seen. */
+export function coverageWords(examples: number): string | null {
+  if (examples >= 3) return null;
+  return `Add examples: with ${examples}, only a very large change can be seen.`;
+}
+
+export function compareExamples(examples: ExampleRuns[], fingerprints?: { baseline: string; candidate: string }, alpha = ALPHA_PER_LOOK, looks = 1): Verdict {
   const counted = examples.reduce((sum, example) => sum + example.baseline.length + example.candidate.length, 0);
+  const canExtend = looks < MAX_LOOKS;
   if (fingerprints && fingerprints.baseline === fingerprints.candidate) {
-    return { overall: 'same text', headline: 'Same text: the two versions are identical, so there is nothing to compare.', examples: [], counts: { better: 0, worse: 0, same: 0, notEnough: 0 }, notProven: null };
+    return { overall: 'same text', headline: 'Same text: the two versions are identical, so there is nothing to compare.', examples: [], counts: { better: 0, worse: 0, same: 0, notEnough: 0 }, p: 1, alpha, coverage: null, notProven: null, canExtend: false };
   }
   if (!counted) {
-    return { overall: 'not run', headline: 'Not run: no model answered, so nothing was counted.', examples: [], counts: { better: 0, worse: 0, same: 0, notEnough: examples.length }, notProven: null };
+    return { overall: 'not run', headline: 'Not run: no model answered, so nothing was counted.', examples: [], counts: { better: 0, worse: 0, same: 0, notEnough: examples.length }, p: 1, alpha, coverage: null, notProven: null, canExtend: false };
   }
-  const compared = examples.map((example) => ({ example, result: example.baseline.length && example.candidate.length ? compareOutcomes(example.baseline, example.candidate, ALPHA) : null }));
-  const withResult = compared.filter((item) => item.result !== null);
-  const adjusted = holm(withResult.map((item) => item.result!.p));
-  const adjustedFor = new Map(withResult.map((item, index) => [item.example.id, adjusted[index]!]));
 
-  const rows: ExampleVerdict[] = compared.map(({ example, result }) => {
+  // Each example on its own, with Holm across examples: information for the person, not the decision.
+  const perExample = examples.map((example) => (example.baseline.length && example.candidate.length ? compareOutcomes(example.baseline, example.candidate, alpha) : null));
+  const withResult = perExample.filter((result) => result !== null);
+  const adjusted = holm(withResult.map((result) => result!.p));
+  const adjustedFor = new Map<number, number>();
+  let cursor = 0;
+  perExample.forEach((result, index) => { if (result) adjustedFor.set(index, adjusted[cursor++]!); });
+
+  const rows: ExampleVerdict[] = examples.map((example, index) => {
+    const result = perExample[index];
     const baselinePass = example.baseline.filter(Boolean).length;
     const candidatePass = example.candidate.filter(Boolean).length;
-    const p = result ? adjustedFor.get(example.id) ?? 1 : 1;
+    const p = result ? adjustedFor.get(index) ?? 1 : 1;
     let status: ExampleStatus = 'not enough runs';
     if (result) {
-      if (result.candidateRate === result.baselineRate || p > ALPHA) status = 'same';
+      if (result.candidateRate === result.baselineRate || p > alpha) status = 'same';
       else status = (result.candidateRate ?? 0) > (result.baselineRate ?? 0) ? 'better' : 'worse';
     }
+    const baselineRate = example.baseline.length ? baselinePass / example.baseline.length : null;
+    const candidateRate = example.candidate.length ? candidatePass / example.candidate.length : null;
     return {
       id: example.id,
       label: example.label,
@@ -104,14 +135,22 @@ export function compareExamples(examples: ExampleRuns[], fingerprints?: { baseli
       baselineRuns: example.baseline.length,
       candidatePass,
       candidateRuns: example.candidate.length,
-      baselineRate: example.baseline.length ? baselinePass / example.baseline.length : null,
-      candidateRate: example.candidate.length ? candidatePass / example.candidate.length : null,
+      baselineRate,
+      candidateRate,
       baselineInterval: wilsonInterval(baselinePass, example.baseline.length),
       candidateInterval: wilsonInterval(candidatePass, example.candidate.length),
       p,
+      change: baselineRate !== null && candidateRate !== null ? candidateRate - baselineRate : null,
       judged: example.judged,
     };
   });
+
+  // The decision: one stratified exact test over the whole set.
+  const strata = examples.map((example) => ({ baselinePass: example.baseline.filter(Boolean).length, baselineRuns: example.baseline.length, candidatePass: example.candidate.filter(Boolean).length, candidateRuns: example.candidate.length }));
+  const whole = stratifiedTwoSided(strata);
+  const wholeSignificant = whole.p <= alpha && whole.observed !== whole.expected;
+  const direction = whole.observed > whole.expected ? 'better' : 'worse';
+  const overall: Overall = wholeSignificant ? direction : "can't tell";
 
   const counts = {
     better: rows.filter((row) => row.status === 'better').length,
@@ -119,14 +158,13 @@ export function compareExamples(examples: ExampleRuns[], fingerprints?: { baseli
     same: rows.filter((row) => row.status === 'same').length,
     notEnough: rows.filter((row) => row.status === 'not enough runs').length,
   };
-  const overall: Overall = counts.better > 0 && counts.worse === 0 ? 'better' : counts.worse > 0 && counts.better === 0 ? 'worse' : "can't tell";
-  const headline = overall === 'better'
-    ? `Better on ${counts.better} ${counts.better === 1 ? 'example' : 'examples'}, worse on none.`
-    : overall === 'worse'
-      ? `Worse on ${counts.worse} ${counts.worse === 1 ? 'example' : 'examples'}, better on none.`
-      : counts.better && counts.worse
-        ? "Can't tell: it got better on some examples and worse on others."
-        : "Can't tell: no example changed by a difference that is proven.";
+  const clearlyWorse = rows.filter((row) => row.status === 'worse').map((row) => row.label);
+  let headline: string;
+  if (overall === 'better') headline = `Better overall: ${counts.better} of ${rows.length} examples improved.`;
+  else if (overall === 'worse') headline = `Worse overall: ${counts.worse} of ${rows.length} examples got worse.`;
+  else if (counts.better && counts.worse) headline = "Can't tell: it got better on some examples and worse on others.";
+  else headline = "Can't tell: the whole set shows no difference that is proven.";
+  if (overall === 'better' && clearlyWorse.length) headline += ` But ${clearlyWorse.length === 1 ? 'one example is' : `${clearlyWorse.length} examples are`} clearly worse: ${clearlyWorse.join('; ')}.`;
 
   const reasons: string[] = [];
   const fewest = Math.min(...examples.flatMap((example) => [example.baseline.length, example.candidate.length]));
@@ -136,5 +174,10 @@ export function compareExamples(examples: ExampleRuns[], fingerprints?: { baseli
   const notProven = overall === "can't tell" || reasons.length
     ? `Not proven: ${runsEach} ${runsEach === 1 ? 'run' : 'runs'} each at most${reasons.length ? `; ${reasons.join('; ')}` : ''}. A gap this size can be chance.`
     : null;
-  return { overall, headline, examples: rows, counts, notProven };
+  return { overall, headline, examples: rows, counts, p: whole.p, alpha, coverage: coverageWords(examples.length), notProven, canExtend: canExtend && overall === "can't tell" };
+}
+
+/** The rows in the order a person should read them: the biggest change first, either way. */
+export function changedFirst(rows: ExampleVerdict[]): ExampleVerdict[] {
+  return [...rows].sort((a, b) => Math.abs(b.change ?? 0) - Math.abs(a.change ?? 0));
 }

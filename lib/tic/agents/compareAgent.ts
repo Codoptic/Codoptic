@@ -1,16 +1,25 @@
 /**
- * Compares two versions of a Tic agent on its examples: several runs of each example on each version, alternating, with the
- * results kept in the shared evals store. The judge is asked blind: it gets the expected result and the answer, never the version
- * name. An unclear judgement is "not judged", which is neither a pass nor a fail. Nothing is sent or changed: the runs use the
- * rehearsal's calls.
+ * Compares two versions of a Tic agent on its examples. A version is its whole definition (instructions, tools, servers, skills,
+ * model, limits, schedule words), fingerprinted as one text; each side runs with its own tools. Several runs of each example on
+ * each side, alternating, kept in the shared evals store, so "Run 5 more" adds to the runs already done.
+ *
+ * Checks come first: identical versions say so without a model run. The judge is blind (only the expected result and the answer).
+ * An unclear judgement is "not judged" (dropped). A run that errors with no outage counts as a fail, with its reason kept.
+ * An outage, from the agent or from the judge, is retried like any outage and never a fail.
  */
 import { fingerprintOf } from '../../evals/fingerprint';
 import { runRepeats, DEFAULT_RUNS, MAX_RUNS, type RepeatRecord, type RunResult } from '../../evals/repeats';
-import { changeStore, keepVersion } from '../../evals/store';
-import { compareExamples, type ExampleRuns, type Verdict } from '../../evals/verdict';
+import { changeStore, keepVersion, loadStore } from '../../evals/store';
+import { compareExamples, MAX_LOOKS, ALPHA_PER_LOOK, type ExampleRuns, type Verdict } from '../../evals/verdict';
 import { isOutage } from '../../code-space/runtime/goalJudge';
 
-export interface CompareSide { label: string; instructions: string }
+export interface CompareSide {
+  label: string;
+  /** The whole version as text (canonical JSON of the definition). Its fingerprint identifies the side. */
+  text: string;
+  /** Runs the agent on one example with this version's own tools. Throws on a provider outage (see isOutage). */
+  runExample: (input: string, signal: AbortSignal) => Promise<string>;
+}
 
 export interface CompareOptions {
   /** The item in the evals store, such as `tic:<id>:<agent name>`. */
@@ -19,9 +28,9 @@ export interface CompareOptions {
   baseline: CompareSide;
   candidate: CompareSide;
   runs?: number;
-  /** Runs the agent on one example with these instructions. Throws on a provider outage (see isOutage). */
-  runExample: (instructions: string, input: string, signal: AbortSignal) => Promise<string>;
-  /** True when the answer meets the expected result, false when it does not, null when unclear. */
+  /** True for "Run N more": adds to the runs already kept for these two fingerprints, up to MAX_LOOKS looks. */
+  more?: boolean;
+  /** True when a judge model scores the answers. */
   judge: (expected: string, output: string, signal: AbortSignal) => Promise<boolean | null>;
   signal?: AbortSignal;
   now?: () => number;
@@ -35,21 +44,44 @@ export interface CompareOutcome {
   stopped: boolean;
   stoppedEarly?: string;
   runs: number;
+  looks: number;
+  /** A look is refused when the set has had the most looks allowed. */
+  refused?: string;
 }
+
+const keyOf = (baseline: string, candidate: string) => `${baseline}:${candidate}`;
 
 export async function compareAgent(options: CompareOptions): Promise<CompareOutcome> {
   const runs = Math.min(MAX_RUNS, Math.max(1, Math.floor(options.runs ?? DEFAULT_RUNS)));
-  const fingerprints = { baseline: fingerprintOf(options.baseline.instructions), candidate: fingerprintOf(options.candidate.instructions) };
+  const fingerprints = { baseline: fingerprintOf(options.baseline.text), candidate: fingerprintOf(options.candidate.text) };
   const now = options.now ?? Date.now;
-  await keepVersion(options.itemId, { fingerprint: fingerprints.baseline, text: options.baseline.instructions, label: options.baseline.label }, now());
-  await keepVersion(options.itemId, { fingerprint: fingerprints.candidate, text: options.candidate.instructions, label: options.candidate.label }, now());
+  const key = keyOf(fingerprints.baseline, fingerprints.candidate);
+  const none = (verdict: Verdict, looks: number, refused?: string): CompareOutcome => ({ verdict, fingerprints, runsFinished: 0, runsPlanned: 0, stopped: false, runs, looks, ...(refused ? { refused } : {}) });
+
+  // Identical versions: said at once, with no model run.
+  if (fingerprints.baseline === fingerprints.candidate) return none(compareExamples([], fingerprints), 0);
+
+  const before = await loadStore(options.itemId);
+  const looksSoFar = before.looks?.[key] ?? 0;
+  if (options.more && looksSoFar >= MAX_LOOKS) {
+    return none(compareExamples([], fingerprints), looksSoFar, `This comparison has had its ${MAX_LOOKS} looks. Change the agent or its examples to compare again.`);
+  }
+  if (!options.more && looksSoFar > 0) {
+    // A comparison already has runs for these two versions: its verdict is read again from them, without new runs.
+    return finish(options, fingerprints, key, looksSoFar, runs);
+  }
+
+  await keepVersion(options.itemId, { fingerprint: fingerprints.baseline, text: options.baseline.text, label: options.baseline.label }, now());
+  await keepVersion(options.itemId, { fingerprint: fingerprints.candidate, text: options.candidate.text, label: options.candidate.label }, now());
   const caseIds = options.examples.map((_, index) => String(index));
-  const instructionsOf = (version: string) => (version === fingerprints.baseline ? options.baseline.instructions : options.candidate.instructions);
+  const startRun = (before.records.filter((record) => record.version === fingerprints.baseline || record.version === fingerprints.candidate).reduce((max, record) => Math.max(max, record.run + 1), 0));
+  const sides = { [fingerprints.baseline]: options.baseline, [fingerprints.candidate]: options.candidate };
 
   const outcome = await runRepeats({
     caseIds,
     versions: [fingerprints.baseline, fingerprints.candidate],
     runs,
+    startRun,
     signal: options.signal,
     now,
     sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
@@ -57,12 +89,19 @@ export async function compareAgent(options: CompareOptions): Promise<CompareOutc
       const example = options.examples[Number(caseId)]!;
       let output: string;
       try {
-        output = await options.runExample(instructionsOf(version), example.input, signal);
+        output = await sides[version]!.runExample(example.input, signal);
       } catch (error) {
         if (isOutage(error)) return { outcome: 'outage', judged: false, note: 'The model did not answer.' };
         return { outcome: 'error', judged: false, note: error instanceof Error ? error.message.slice(0, 200) : 'The run failed.' };
       }
-      const passed = await options.judge(example.expected, output, signal).catch(() => null);
+      let passed: boolean | null;
+      try {
+        passed = await options.judge(example.expected, output, signal);
+      } catch (error) {
+        // A judge outage is retried like the agent's: the whole run is tried again.
+        if (isOutage(error)) return { outcome: 'outage', judged: true, note: 'The judge did not answer.' };
+        passed = null;
+      }
       if (passed === null) return { outcome: 'unjudged', judged: true, note: 'The judge gave no clear answer.' };
       return { outcome: passed ? 'pass' : 'fail', judged: true };
     },
@@ -71,25 +110,34 @@ export async function compareAgent(options: CompareOptions): Promise<CompareOutc
     },
   });
 
+  const looks = looksSoFar + 1;
+  await changeStore(options.itemId, (store) => { store.looks = { ...(store.looks ?? {}), [key]: looks }; });
+  const result = await finish(options, fingerprints, key, looks, runs, outcome.stopped, outcome.stoppedEarly);
+  return result;
+}
+
+/** Reads the verdict from every kept run of these two fingerprints. Errors count as fails, with their reason kept. */
+async function finish(options: CompareOptions, fingerprints: { baseline: string; candidate: string }, key: string, looks: number, runs: number, stopped = false, stoppedEarly?: string): Promise<CompareOutcome> {
+  const store = await loadStore(options.itemId);
+  const mine = store.records.filter((record) => record.version === fingerprints.baseline || record.version === fingerprints.candidate);
   const examples: ExampleRuns[] = options.examples.map((example, index) => {
-    const mine = outcome.records.filter((record) => record.caseId === String(index) && (record.outcome === 'pass' || record.outcome === 'fail'));
-    return {
-      id: String(index),
-      label: example.input,
-      baseline: mine.filter((record) => record.version === fingerprints.baseline).map((record) => record.outcome === 'pass'),
-      candidate: mine.filter((record) => record.version === fingerprints.candidate).map((record) => record.outcome === 'pass'),
-      judged: outcome.records.some((record) => record.caseId === String(index) && record.judged),
-    };
+    const rows = mine.filter((record) => record.caseId === String(index));
+    const counted = (version: string) => rows.filter((record) => record.version === version && (record.outcome === 'pass' || record.outcome === 'fail' || record.outcome === 'error'))
+      .map((record) => record.outcome === 'pass');
+    return { id: String(index), label: example.input, baseline: counted(fingerprints.baseline), candidate: counted(fingerprints.candidate), judged: rows.some((record) => record.judged) };
   });
-  const verdict = compareExamples(examples, fingerprints);
-  const finished = outcome.records.filter((record) => record.outcome !== 'stopped').length;
+  const verdict = compareExamples(examples, fingerprints, ALPHA_PER_LOOK, looks);
+  const planned = options.examples.length * 2 * runs * looks;
+  const finished = mine.filter((record) => record.outcome !== 'stopped' && record.outcome !== 'outage').length;
+  void key;
   return {
     verdict,
     fingerprints,
     runsFinished: finished,
-    runsPlanned: caseIds.length * 2 * runs,
-    stopped: outcome.stopped,
-    ...(outcome.stoppedEarly ? { stoppedEarly: outcome.stoppedEarly } : {}),
+    runsPlanned: planned,
+    stopped,
+    ...(stoppedEarly ? { stoppedEarly } : {}),
     runs,
+    looks,
   };
 }

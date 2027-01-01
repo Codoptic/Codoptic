@@ -134,10 +134,31 @@ async function runOneExample(deps: AgentToolDeps, agent: AgentFile, instructions
   return deps.runExample(`Follow these instructions for one example. Answer only with the result.\n\nInstructions:\n${instructions}\n\nInput: ${input}`, wrapped, context.private === true);
 }
 
+/** The whole definition of a version as text: everything that changes what the agent does, and not its name, number, schedule state or examples. */
+export function versionText(agent: AgentFile): string {
+  return JSON.stringify({
+    instructions: agent.instructions,
+    purpose: agent.purpose,
+    model: agent.model,
+    privateOnMac: agent.privateOnMac,
+    tools: [...agent.tools].sort(),
+    servers: [...agent.servers].sort(),
+    skills: [...agent.skills].sort(),
+    starts: agent.starts,
+    reports: agent.reports,
+    sendsTo: [...agent.sendsTo].sort(),
+    limits: agent.limits,
+    ends: agent.ends,
+  });
+}
+
 /** The judge for a comparison: it is told only the expected result and the answer, never which version wrote the answer. Unclear is null. */
 function blindJudge(ask: AgentToolDeps['ask'], isPrivate: boolean): (expected: string, output: string) => Promise<boolean | null> {
   return async (expected, output) => {
-    const reply = await ask(`Does the result meet the expected result? Answer only with JSON: {"passed": true or false}.\n\nExpected: ${expected}\nResult: ${output}`, { private: isPrivate }).catch(() => '');
+    const reply = await ask(`Does the result meet the expected result? Answer only with JSON: {"passed": true or false}.\n\nExpected: ${expected}\nResult: ${output}`, { private: isPrivate }).catch((error: unknown) => {
+      if (isOutage(error)) throw error;
+      return '';
+    });
     const match = /\{[\s\S]*\}/.exec(reply);
     try {
       const parsed = JSON.parse(match?.[0] ?? '') as { passed?: unknown };
@@ -228,7 +249,7 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
   };
 
   const compare: TicTool = {
-    spec: { name: 'compare_agent', description: 'Compare an agent with its earlier version on its examples, several runs of each, to see whether the change helped. Nothing is sent or changed. Optional: runs (1 to 10, default 5). The name is optional in the agent’s own chat.', inputSchema: object({ name: { type: 'string', maxLength: 80 }, runs: { type: 'number', minimum: 1, maximum: 10 } }, []) },
+    spec: { name: 'compare_agent', description: 'Compare an agent with its earlier version on its examples, several runs of each, to see whether the change helped. Nothing is sent or changed. Optional: runs (1 to 10, default 5); more: true adds runs to an earlier comparison of the same two versions. The name is optional in the agent’s own chat.', inputSchema: object({ name: { type: 'string', maxLength: 80 }, runs: { type: 'number', minimum: 1, maximum: 10 }, more: { type: 'boolean' } }, []) },
     describe: () => ({ kind: 'read', preview: 'Compare an agent with its earlier version on its examples. Nothing is sent or changed.' }),
     async run(input, context) {
       const found = await agentFor(input, context);
@@ -240,27 +261,37 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
       if (!earlier) return fail('There is no earlier version to compare with yet. Change the agent first, then compare.');
       const runs = typeof input.runs === 'number' ? Math.min(10, Math.max(1, Math.floor(input.runs))) : 5;
       const private_ = context.private === true;
+      const more = input.more === true;
+      const side = (label: string, agent: AgentFile) => ({
+        label,
+        text: versionText(agent),
+        runExample: (exampleInput: string, signal: AbortSignal) => { void signal; return runOneExample(deps, agent, agent.instructions, exampleInput, undefined, context); },
+      });
       const outcome = await compareAgent({
         itemId: `tic:${found.tic.id}:${found.agent.name}`,
         examples: found.agent.examples,
-        baseline: { label: `version ${latest}`, instructions: earlier.instructions },
-        candidate: { label: 'now', instructions: found.agent.instructions },
+        baseline: side(`version ${latest}`, earlier),
+        candidate: side('now', found.agent),
         runs,
+        more,
         signal: context.signal,
-        runExample: (instructions, exampleInput) => runOneExample(deps, found.agent, instructions, exampleInput, undefined, context),
         judge: (expected, output) => blindJudge(deps.ask, private_)(expected, output),
       });
+      if (outcome.refused) return fail(outcome.refused);
       const v = outcome.verdict;
+      if (v.overall === 'same text') return { text: `${found.agent.name}: ${v.headline} Nothing was sent or changed.`, private: private_ };
       const ordered = [...v.examples].sort((a, b) => Number(b.status === 'better' || b.status === 'worse') - Number(a.status === 'better' || a.status === 'worse'));
       const rows = ordered.map((row) => `${row.label}: ${row.status === 'better' ? 'better' : row.status === 'worse' ? 'worse' : row.status === 'same' ? 'same or unclear' : 'not enough runs'}. Earlier ${rateLine(row.baselinePass, row.baselineRuns)}; now ${rateLine(row.candidatePass, row.candidateRuns)}.`);
       const stopped = outcome.stopped ? `Stopped: ${outcome.runsFinished} of ${outcome.runsPlanned} runs finished, and the rest were not run.` : '';
       const early = outcome.stoppedEarly ? `Stopped early: ${outcome.stoppedEarly}` : '';
       const text = [
-        `${found.agent.name}: earlier version against now, ${outcome.runs} runs each on ${found.agent.examples.length} ${found.agent.examples.length === 1 ? 'example' : 'examples'}. Nothing was sent or changed.`,
+        `${found.agent.name}: earlier version against now, ${outcome.runs * outcome.looks} runs each on ${found.agent.examples.length} ${found.agent.examples.length === 1 ? 'example' : 'examples'} (look ${outcome.looks}). Nothing was sent or changed.`,
+        v.coverage ?? '',
         v.headline,
         `Versions: earlier ${outcome.fingerprints.baseline.slice(0, 12)}, now ${outcome.fingerprints.candidate.slice(0, 12)}.`,
         ...rows,
         v.notProven ?? '',
+        v.canExtend ? 'Run 5 more to add to these runs. Looking again is allowed once.' : '',
         stopped,
         early,
       ].filter(Boolean).join('\n');

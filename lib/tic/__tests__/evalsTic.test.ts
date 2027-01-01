@@ -93,7 +93,7 @@ describe('Compare runs two versions of an agent', () => {
     });
     const outcome = await named(tools, 'compare_agent').run({ runs: 5 }, ctx(tic.id));
     expect(outcome.failed).toBeUndefined();
-    expect(outcome.text).toMatch(/Better on 1 example, worse on none/);
+    expect(outcome.text).toMatch(/Better overall: 1 of 1 examples improved/);
     expect(outcome.text).toMatch(/Versions: earlier [0-9a-f]{12}, now [0-9a-f]{12}/);
     expect(outcome.text).toMatch(/Nothing was sent or changed/);
     // The judge is asked blind: its prompt carries the expected result and the answer, never a version name.
@@ -137,5 +137,42 @@ describe('Compare runs two versions of an agent', () => {
     const tools = agentTools({ ask: async () => '{"passed": true}', connected: () => [], runExample: async () => 'x' });
     const outcome = await named(tools, 'compare_agent').run({ runs: 2 }, ctx(tic.id, { signal: controller.signal }));
     expect(outcome.text).toMatch(/Stopped: 0 of 8 runs finished/);
+  });
+
+  it('identical versions make no model run', async () => {
+    const tic = await twoVersions('Tools', 'SAME', 'SAME');
+    let calls = 0;
+    const tools = agentTools({ ask: async () => '{"passed": true}', connected: () => [], runExample: async () => { calls += 1; return 'x'; } });
+    const outcome = await named(tools, 'compare_agent').run({ runs: 5 }, ctx(tic.id));
+    expect(outcome.text).toMatch(/Same text/);
+    expect(calls).toBe(0);
+  });
+
+  it('a third look is refused, and "more" adds to the runs already kept', async () => {
+    const tic = await twoVersions('Looks', 'OLD', 'NEW');
+    const tools = agentTools({ ask: async (p) => (p.includes('Result: Numbers') ? '{"passed": true}' : '{"passed": false}'), connected: () => [], runExample: async (i) => (i.includes('NEW') ? 'Numbers' : 'nothing') });
+    const first = await named(tools, 'compare_agent').run({ runs: 3 }, ctx(tic.id));
+    expect(first.text).toMatch(/look 1/);
+    const second = await named(tools, 'compare_agent').run({ more: true, runs: 3 }, ctx(tic.id));
+    expect(second.text).toMatch(/look 2/);
+    const third = await named(tools, 'compare_agent').run({ more: true, runs: 3 }, ctx(tic.id));
+    expect(third.failed).toBe(true);
+    expect(third.text).toMatch(/2 looks/);
+  });
+
+  it('a judge outage is retried, not dropped: no unjudged result is kept for it', async () => {
+    const tic = await twoVersions('JudgeDown', 'OLD', 'NEW');
+    const down = Object.assign(new Error('Service unavailable'), { status: 503 });
+    const tools = agentTools({ ask: async () => { throw down; }, connected: () => [], runExample: async () => 'Numbers' });
+    const outcome = await named(tools, 'compare_agent').run({ runs: 2 }, ctx(tic.id));
+    expect(outcome.text).toMatch(/Not run: no model answered/);
+  });
+
+  it('a run that errors with no outage counts as a fail, with its reason', async () => {
+    const tic = await twoVersions('Errors', 'OLD', 'NEW');
+    const tools = agentTools({ ask: async () => '{"passed": true}', connected: () => [], runExample: async (instruction) => { if (instruction.includes('NEW')) throw new Error('copy could not be made'); return 'Numbers'; } });
+    const outcome = await named(tools, 'compare_agent').run({ runs: 5 }, ctx(tic.id));
+    expect(outcome.failed).toBeUndefined();
+    expect(outcome.text).toMatch(/Worse overall/);
   });
 });

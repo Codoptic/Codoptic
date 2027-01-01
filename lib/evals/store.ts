@@ -25,6 +25,8 @@ export interface EvalStore {
   itemId: string;
   versions: Record<string, StoredVersion>;
   records: RepeatRecord[];
+  /** How many looks (a first run, then each "Run 5 more") a comparison of two fingerprints has had. Keyed `baseline:candidate`. */
+  looks?: Record<string, number>;
 }
 
 const root = () => path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic'), 'evals');
