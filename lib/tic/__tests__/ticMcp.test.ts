@@ -1,4 +1,5 @@
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -66,6 +67,9 @@ function deps(servers: Record<string, FakeServer>, specs: McpServerSpec[], extra
   };
 }
 
+/** The tools a server offers, without find_server_tools, which is only there to find them and to say what is not offered. */
+const offeredOnly = (list: TicTool[]): TicTool[] => list.filter((item) => item.spec.name !== 'find_server_tools');
+
 const byName = (list: TicTool[], name: string): TicTool => {
   const found = list.find((item) => item.spec.name === name);
   if (!found) throw new Error(`no tool ${name}`);
@@ -95,7 +99,8 @@ describe('mcpTools: which servers', () => {
     const servers: Record<string, FakeServer> = { off: { tools: [tool('a')] }, remote: { tools: [tool('b')] } };
     const opened: string[] = [];
     const list = await mcpTools(deps(servers, [stdio('off', { disabled: true }), { transport: 'http', name: 'remote', scope: 'user', url: 'https://example.com/mcp', headers: {}, timeoutMs: 30_000 } as McpServerSpec], {}, opened));
-    expect(list).toEqual([]);
+    expect(list.find((item) => item.spec.name === 'find_server_tools')?.spec.description).toContain('"remote" is a remote server, which Tic does not use yet.');
+    expect(offeredOnly(list)).toEqual([]);
     expect(opened).toEqual([]);
   });
 
@@ -118,7 +123,8 @@ describe('mcpTools: which servers', () => {
       good: { tools: [tool('z')] },
     };
     const list = await mcpTools(deps(servers, [stdio('broken'), stdio('stuck'), stdio('good')]));
-    expect(list.map((item) => item.spec.name)).toEqual(['mcp__good__z']);
+    expect(offeredOnly(list).map((item) => item.spec.name)).toEqual(['mcp__good__z']);
+    expect(list.find((item) => item.spec.name === 'find_server_tools')?.spec.description).toContain('"broken" did not start: no such program');
   });
 
   it('never throws, even when the approvals cannot be read', async () => {
@@ -126,11 +132,30 @@ describe('mcpTools: which servers', () => {
     expect(list).toEqual([]);
   });
 
-  it('caps the list at 60 tools', async () => {
+  it('offers every tool of a server up to the limit, found with find_server_tools when there are many', async () => {
     const many = Array.from({ length: 70 }, (_, index) => tool(`t${index}`));
     const list = await mcpTools(deps({ big: { tools: many } }, [stdio('big')]));
-    expect(list).toHaveLength(MCP_TOOL_LIMIT);
-    expect(list[0]?.spec.name).toBe('mcp__big__t0');
+    expect(offeredOnly(list)).toHaveLength(70);
+    expect(list.find((item) => item.spec.name === 'find_server_tools')).toBeDefined();
+    expect(list.filter((item) => item.deferred)).toHaveLength(70);
+    expect(offeredOnly(list)[0]?.spec.name).toBe('mcp__big__t0');
+  });
+
+  it('keeps at most MCP_TOOL_LIMIT tools in all, and says how many are not offered', async () => {
+    const servers: Record<string, FakeServer> = {
+      a: { tools: Array.from({ length: 300 }, (_, index) => tool(`a${index}`)) },
+      b: { tools: Array.from({ length: 300 }, (_, index) => tool(`b${index}`)) },
+    };
+    const list = await mcpTools(deps(servers, [stdio('a'), stdio('b')]));
+    expect(offeredOnly(list)).toHaveLength(MCP_TOOL_LIMIT);
+    const finder = list.find((item) => item.spec.name === 'find_server_tools');
+    expect(finder?.spec.description).toContain(`Only ${MCP_TOOL_LIMIT} tools in all are kept; ${600 - MCP_TOOL_LIMIT} more are not offered.`);
+  });
+
+  it('a tool the person has not accepted is not offered, and find_server_tools says it waits for approval', async () => {
+    const list = await mcpTools(deps({ big: { tools: [tool('one')] } }, [stdio('big')], { pinsOf: async () => ({ one: 'x' }) }));
+    expect(offeredOnly(list)).toEqual([]);
+    expect(list.find((item) => item.spec.name === 'find_server_tools')?.spec.description).toContain('1 tool of "big" waits for your approval in Codoptic.');
   });
 
   it('drops a tool whose name a provider would refuse', async () => {
@@ -183,7 +208,7 @@ describe('mcpTools: the person\'s acceptance', () => {
   it('offers no tool the person has not accepted', async () => {
     const servers: Record<string, FakeServer> = { alpha: { tools: [tool('search')] } };
     const list = await mcpTools(deps(servers, [stdio('alpha')], { pinsOf: async () => undefined }));
-    expect(list).toEqual([]);
+    expect(offeredOnly(list)).toEqual([]);
   });
 
   it('holds back a tool whose description changed since the person accepted it', async () => {
@@ -191,7 +216,7 @@ describe('mcpTools: the person\'s acceptance', () => {
     const pins = accepting(accepted);
     const servers: Record<string, FakeServer> = { alpha: { tools: [tool('search', { description: 'New words.' })] } };
     const list = await mcpTools(deps(servers, [stdio('alpha')], { pinsOf: pins }));
-    expect(list).toEqual([]);
+    expect(offeredOnly(list)).toEqual([]);
   });
 
   it('refuses a call when the tool changed after it was listed, and does not call the server', async () => {
@@ -258,5 +283,65 @@ describe('mcpTools: results and failures', () => {
     const outcome = await byName(list, 'mcp__alpha__search').run({ query: 'x' }, ctx);
     expect(outcome.failed).toBe(true);
     expect(outcome.text).toContain('no longer approved');
+  });
+});
+
+// Round six W6.2 (audit A3 F4, disproof D3 F4): Tic keeps one session per server, keeps a picture a server returns, finds tools by need
+// beyond the first dozen, and says what is not offered.
+describe('mcpTools: sessions, pictures and finding', () => {
+  // A 1x1 PNG, written as a server would return it.
+  const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+  it('keeps one session per server across the listing and the calls, not one per call', async () => {
+    const scratch = await mkdtemp(path.join(os.tmpdir(), 'tic-mcp-pool-'));
+    const previousState = process.env.CODOPTIC_STATE_DIR;
+    process.env.CODOPTIC_STATE_DIR = path.join(scratch, 'state');
+    try {
+      const servers: Record<string, FakeServer> = { alpha: { tools: [tool('search')] } };
+      const opened: string[] = [];
+      const list = await mcpTools(deps(servers, [stdio('alpha')], {}, opened));
+      await byName(list, 'mcp__alpha__search').run({ query: 'one' }, ctx);
+      await byName(list, 'mcp__alpha__search').run({ query: 'two' }, ctx);
+      expect(opened).toEqual(['alpha']);
+    } finally {
+      if (previousState === undefined) delete process.env.CODOPTIC_STATE_DIR;
+      else process.env.CODOPTIC_STATE_DIR = previousState;
+      await rm(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps a picture a server returns in Tic\'s folder and hands it on with the result', async () => {
+    const scratch = await mkdtemp(path.join(os.tmpdir(), 'tic-mcp-picture-'));
+    const previousState = process.env.CODOPTIC_STATE_DIR;
+    process.env.CODOPTIC_STATE_DIR = path.join(scratch, 'state');
+    try {
+      const servers: Record<string, FakeServer> = {
+        alpha: {
+          tools: [tool('draw')],
+          call: async () => ({ text: '[picture image/png attached]', isError: false, truncated: false, originalBytes: 0, images: [{ mediaType: 'image/png', data: PNG_BASE64 }] }),
+        },
+      };
+      const list = await mcpTools(deps(servers, [stdio('alpha')], { folder: path.join(scratch, 'tic') }));
+      const outcome = await byName(list, 'mcp__alpha__draw').run({ query: 'x' }, ctx);
+      expect(outcome.files).toHaveLength(1);
+      expect(outcome.files?.[0]).toMatchObject({ mime: 'image/png' });
+      const saved = await fs.readFile(path.join(scratch, 'tic', outcome.files?.[0]?.path ?? 'missing'));
+      expect(saved.subarray(0, 4).toString('hex')).toBe('89504e47');
+    } finally {
+      if (previousState === undefined) delete process.env.CODOPTIC_STATE_DIR;
+      else process.env.CODOPTIC_STATE_DIR = previousState;
+      await rm(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it('with more tools than a dozen, the rest are found by need with find_server_tools and load for the conversation', async () => {
+    const many = Array.from({ length: 20 }, (_, index) => tool(`report_${index}`, { description: `Makes report ${index}.` }));
+    const list = await mcpTools(deps({ big: { tools: many } }, [stdio('big')]));
+    const finder = list.find((item) => item.spec.name === 'find_server_tools');
+    expect(finder).toBeDefined();
+    expect(list.filter((item) => item.deferred)).toHaveLength(20);
+    const found = await finder!.run({ need: 'report 7' }, ctx);
+    expect(found.text).toContain('Loaded, call it again.');
+    expect(found.text).toContain('mcp__big__report_7');
   });
 });

@@ -7,11 +7,14 @@
  * Every server's words are data: descriptions are clipped and marked, results are untrusted and private, and what a tool
  * may do comes from the server's hints, which are only a claim.
  */
+import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import type { ToolSpec } from '@/lib/agent/providers/types';
+import { EXTENSION, MIME, outputFormatOf } from '@/lib/media/sniff';
 import { expandServerSpec, readMcpConfigFile, type McpServerSpec } from '@/lib/code-space/runtime/mcp/configFile';
 import { USER_MCP_FILE } from '@/lib/code-space/runtime/mcp/userServers';
-import { McpSession, type CallOutcome, type DiscoveredTool } from '@/lib/code-space/runtime/mcp/session';
+import { MAX_CALL_MS, McpSession, type CallOutcome, type DiscoveredTool } from '@/lib/code-space/runtime/mcp/session';
 import type { McpToolAnnotations } from '@/lib/code-space/runtime/mcp/annotations';
 import { pinAccepts, pinOf } from '@/lib/code-space/runtime/mcp/manager';
 import { MCP_SERVER_NAME_PATTERN, mcpServerFingerprint } from '@/lib/code-space/runtime/mcpApproval';
@@ -19,11 +22,21 @@ import { getMcpToolPins, isMcpServerApproved, trustStorePath } from '@/lib/code-
 import type { ActionKind } from '../policy';
 import { appToolsFor, type AppsDeps } from './apps';
 import { suggestAppTools } from '../tools/suggestApp';
+import { ticFilesFolder } from '../tools/work';
+import { markMadeFile } from '../store';
+import type { TicFile } from '../types';
 import type { TicTool, ToolAction, ToolContext, ToolOutcome } from '../tool';
+import { findServerToolsTool } from './serverFind';
 
-export const MCP_TOOL_LIMIT = 60;
+/** Tools Tic holds from the person's servers in all (Code Space keeps 200 per server; Tic keeps this many in all, and says so). */
+export const MCP_TOOL_LIMIT = 400;
+/** Up to this many server tools are offered straight away; more are found with find_server_tools. Same as the apps (apps.ts). */
+export const DIRECT_LOCAL_TOOLS = 12;
 const LIST_TIMEOUT_MS = 30_000;
-const CALL_TIMEOUT_MS = 60_000;
+/** A call is stopped by its session (progress extends it, up to MAX_CALL_MS); this outer limit only stands behind that. */
+const CALL_TIMEOUT_MS = MAX_CALL_MS + 10_000;
+/** A server's session is kept for this long after its last call, then closed. One session per server, not one per call. */
+const POOL_IDLE_MS = 60_000;
 const DESCRIPTION_LIMIT = 400;
 const RESULT_LIMIT = 20_000;
 /** A provider's tool name: letters, digits, underscore and hyphen, at most 64 characters in all. */
@@ -45,6 +58,8 @@ export interface McpDeps {
   callTimeoutMs?: number;
   /** The apps the person connected on the Plugins page. Without a port, none are offered. */
   apps?: AppsDeps;
+  /** Tic's folder, where a picture a server returns is kept. Without it, the usual Tic folder. Tests give their own. */
+  folder?: string;
 }
 
 /** What a server says a tool does. A destructive hint wins over a read-only claim: when the server contradicts itself, Tic asks. */
@@ -58,6 +73,71 @@ export function kindOfTool(hints: McpToolAnnotations | undefined): ActionKind {
 function acceptedBy(tool: DiscoveredTool, pins: Record<string, string>): boolean {
   const stored = pins[tool.name];
   return stored !== undefined && pinAccepts(stored, tool);
+}
+
+/** One server's session, kept for the next call. */
+interface Held {
+  session: McpLike;
+  idle?: ReturnType<typeof setTimeout>;
+}
+
+const sharedPool = new Map<string, Held>();
+/** Pools per opener: a test's fake opener has its own pool, so no session is shared across tests. */
+const poolsByOpener = new WeakMap<object, Map<string, Held>>();
+
+function poolFor(deps: McpDeps): Map<string, Held> {
+  if (!deps.open) return sharedPool;
+  let pool = poolsByOpener.get(deps.open);
+  if (!pool) {
+    pool = new Map();
+    poolsByOpener.set(deps.open, pool);
+  }
+  return pool;
+}
+
+const poolKey = (spec: McpServerSpec): string => `${spec.scope}\u0000${spec.name}\u0000${mcpServerFingerprint(spec)}`;
+
+/** The session of one server, made once and kept while it is in use. Making it reads nothing and starts nothing. */
+function leaseSession(spec: McpServerSpec, deps: McpDeps): McpLike {
+  const pool = poolFor(deps);
+  const key = poolKey(spec);
+  let held = pool.get(key);
+  if (!held) {
+    held = { session: (deps.open ?? openSession)(spec) };
+    pool.set(key, held);
+  }
+  if (held.idle) clearTimeout(held.idle);
+  held.idle = undefined;
+  return held.session;
+}
+
+/** Closes and forgets a session that failed, so the next call makes a new one. */
+function dropSession(spec: McpServerSpec, deps: McpDeps): void {
+  const pool = poolFor(deps);
+  const key = poolKey(spec);
+  const held = pool.get(key);
+  if (!held) return;
+  pool.delete(key);
+  if (held.idle) clearTimeout(held.idle);
+  void held.session.close().catch(() => undefined);
+}
+
+/** Keeps a session for POOL_IDLE_MS after its last call. The timer does not keep the process alive. */
+function releaseSession(spec: McpServerSpec, deps: McpDeps): void {
+  const held = poolFor(deps).get(poolKey(spec));
+  if (!held) return;
+  if (held.idle) clearTimeout(held.idle);
+  held.idle = setTimeout(() => dropSession(spec, deps), POOL_IDLE_MS);
+  held.idle.unref?.();
+}
+
+/** Closes every session kept for the shared pool. For shutdown and for tests. */
+export async function closeMcpSessions(): Promise<void> {
+  for (const [key, held] of [...sharedPool.entries()]) {
+    sharedPool.delete(key);
+    if (held.idle) clearTimeout(held.idle);
+    await held.session.close().catch(() => undefined);
+  }
 }
 
 /** Rejects a step that runs past its limit, and does not wait for it to finish. */
@@ -103,23 +183,63 @@ async function approvingRoot(spec: McpServerSpec, roots: string[], deps: McpDeps
   return undefined;
 }
 
+/** Runs work on the server's kept session. A failure drops the session; a success keeps it for the next call. */
 async function withSession<T>(spec: McpServerSpec, deps: McpDeps, work: (session: McpLike) => Promise<T>): Promise<T> {
-  const session = (deps.open ?? openSession)(spec);
+  const session = leaseSession(spec, deps);
   try {
-    return await work(session);
-  } finally {
-    await session.close().catch(() => undefined);
+    const result = await work(session);
+    releaseSession(spec, deps);
+    return result;
+  } catch (error) {
+    dropSession(spec, deps);
+    throw error;
   }
 }
 
-async function listOffered(spec: McpServerSpec, root: string, deps: McpDeps): Promise<DiscoveredTool[]> {
+/** The tools of one server that the person accepted, with what was left out and why. */
+interface Listing {
+  tools: DiscoveredTool[];
+  /** Tools the server listed that the person has not accepted yet (new or changed). */
+  waiting: number;
+  /** What the server's listing left out, such as tools over its size limit. */
+  notes: string[];
+}
+
+async function listOffered(spec: McpServerSpec, root: string, deps: McpDeps): Promise<Listing> {
   const ms = deps.listTimeoutMs ?? LIST_TIMEOUT_MS;
   return withSession(spec, deps, async (session) => {
     await within(session.start(), ms);
-    const { tools } = await within(session.listTools(), ms);
+    const { tools, rejected } = await within(session.listTools(), ms);
     const pins = (await (deps.pinsOf ?? getMcpToolPins)(root, spec.name, spec.scope, mcpServerFingerprint(spec))) ?? {};
-    return tools.filter((tool) => acceptedBy(tool, pins));
+    const accepted = tools.filter((tool) => acceptedBy(tool, pins));
+    return {
+      tools: accepted,
+      waiting: tools.length - accepted.length,
+      notes: rejected.map((item) => (item.code === 'mcp_tools_over_limit' ? item.reason : `${item.name}: ${item.reason}`)),
+    };
   });
+}
+
+/**
+ * A picture a server returned is kept in Tic's folder, so the person is shown it and the result names it. Bytes that are not a PNG,
+ * JPEG or WebP are not kept. The file is marked as made from outside words, and as private (the server's reply is private).
+ */
+async function keepPictures(images: ReadonlyArray<{ mediaType: string; data: string }>, ticId: string, folder: string | undefined): Promise<TicFile[]> {
+  if (images.length === 0) return [];
+  const base = ticFilesFolder(folder);
+  await fs.mkdir(path.join(base, 'images'), { recursive: true, mode: 0o700 });
+  const files: TicFile[] = [];
+  for (const image of images) {
+    const bytes = new Uint8Array(Buffer.from(image.data, 'base64'));
+    const type = outputFormatOf(bytes);
+    if (!type) continue;
+    const name = `server-${randomUUID().slice(0, 8)}.${EXTENSION[type]}`;
+    const rel = path.posix.join('images', name);
+    await fs.writeFile(path.join(base, rel), bytes, { mode: 0o600 });
+    await markMadeFile(ticId, path.join(base, rel), { private: true, outside: true });
+    files.push({ path: rel, mime: MIME[type], name, size: bytes.length });
+  }
+  return files;
 }
 
 function failed(why: string): ToolOutcome {
@@ -145,11 +265,13 @@ async function runServerTool(spec: McpServerSpec, toolName: string, root: string
       return within(session.callTool(toolName, input, { signal: context.signal }), callMs);
     });
     if (!outcome) return failed(`${label} has changed since you approved it, so it did not run. Approve the change in Codoptic first.`);
+    const files = await keepPictures(outcome.images ?? [], context.ticId, deps.folder).catch(() => []);
     return {
       text: outcome.text.slice(0, RESULT_LIMIT) || 'The server returned no text.',
       failed: outcome.isError,
       private: true,
       untrusted: true,
+      ...(files.length ? { files } : {}),
     };
   } catch (error) {
     return failed(`${label} could not run: ${message(error)}`);
@@ -174,12 +296,12 @@ function toTicTool(spec: McpServerSpec, root: string, tool: DiscoveredTool, deps
 }
 
 /**
- * Tic's tools from the approved servers in the person's own list. Returns at most MCP_TOOL_LIMIT tools. A server that fails to
- * start or list is skipped; this never throws.
+ * Tic's tools from the approved servers in the person's own list, and the connected apps' tools. Tools past the limits are not
+ * offered, and the model is told so. A server that fails to start or list is skipped; this never throws.
  */
 export async function mcpTools(deps: McpDeps = {}): Promise<TicTool[]> {
   const apps = await appTools(deps);
-  return [...(await localTools(deps)), ...apps];
+  return [...(await localTools(deps)).tools, ...apps];
 }
 
 /** The connected apps' tools, find_app_tools when there are many, and suggest_app. Never throws. */
@@ -188,29 +310,52 @@ async function appTools(deps: McpDeps): Promise<TicTool[]> {
   return [...(await appToolsFor(deps.apps)), ...suggestAppTools({ port: deps.apps.port })];
 }
 
-async function localTools(deps: McpDeps): Promise<TicTool[]> {
+/** The person's own servers' tools, and what is not offered and why. Never throws. */
+interface LocalTools {
+  tools: TicTool[];
+  /** Short lines for the model: a server that did not start or is not approved, tools waiting for approval, tools over a limit. */
+  notices: string[];
+}
+
+async function localTools(deps: McpDeps): Promise<LocalTools> {
+  const notices: string[] = [];
+  const built: TicTool[] = [];
   try {
     const servers = deps.servers ?? (await userServers());
     const roots = await (deps.approvedRoots ?? storedApprovalRoots)();
-    const out: TicTool[] = [];
     for (const spec of servers) {
-      if (out.length >= MCP_TOOL_LIMIT) break;
-      const root = await approvingRoot(spec, roots, deps);
-      if (!root) continue;
-      let listed: DiscoveredTool[];
-      try {
-        listed = await listOffered(spec, root, deps);
-      } catch {
+      if (spec.disabled) continue;
+      if (spec.transport !== 'stdio') {
+        notices.push(`"${spec.name}" is a remote server, which Tic does not use yet.`);
         continue;
       }
-      for (const tool of listed) {
-        if (out.length >= MCP_TOOL_LIMIT) break;
-        const built = toTicTool(spec, root, tool, deps);
-        if (built) out.push(built);
+      const root = await approvingRoot(spec, roots, deps);
+      // Not approved yet is the normal gate (the Tool servers screen shows it), not an omission: no notice.
+      if (!root) continue;
+      let listing: Listing;
+      try {
+        listing = await listOffered(spec, root, deps);
+      } catch (error) {
+        notices.push(`"${spec.name}" did not start: ${message(error)}`);
+        continue;
+      }
+      if (listing.waiting > 0) notices.push(`${listing.waiting} tool${listing.waiting === 1 ? '' : 's'} of "${spec.name}" wait${listing.waiting === 1 ? 's' : ''} for your approval in Codoptic.`);
+      for (const note of listing.notes) notices.push(`"${spec.name}": ${note}`);
+      for (const tool of listing.tools) {
+        const item = toTicTool(spec, root, tool, deps);
+        if (item) built.push(item);
       }
     }
-    return out;
   } catch {
-    return [];
+    return { tools: [], notices: [] };
   }
+  if (built.length > MCP_TOOL_LIMIT) {
+    notices.push(`Only ${MCP_TOOL_LIMIT} tools in all are kept; ${built.length - MCP_TOOL_LIMIT} more are not offered.`);
+  }
+  const kept = built.slice(0, MCP_TOOL_LIMIT);
+  const deferred = kept.length > DIRECT_LOCAL_TOOLS;
+  const tools = deferred ? kept.map((tool) => ({ ...tool, deferred: true })) : kept;
+  if (!deferred && notices.length === 0) return { tools, notices };
+  const serverNames = [...new Set(kept.map((tool) => tool.spec.name.split('__')[1] ?? ''))].filter(Boolean);
+  return { tools: [findServerToolsTool(deferred ? tools : [], serverNames, notices), ...tools], notices };
 }
