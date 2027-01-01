@@ -11,6 +11,7 @@ import { randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import type http from 'node:http';
 import { pageCsp, pageHtml } from './page';
+import { visitorAddress } from './visitor';
 import { checkComment, COMMENTS_PER_MINUTE_ADDRESS, COMMENTS_PER_MINUTE_LINK, type Comment } from './comments';
 import { storeComment, hasCommentRef, LINK_ID, openLink, readComments, recordView, trackReader } from './store';
 import { ByteBudget, SHARE_CONNECTIONS_MAX, SHARE_REQUESTS_PER_MINUTE, Slots, Window } from './limits';
@@ -86,7 +87,7 @@ function keyOf(req: http.IncomingMessage): string {
 }
 
 function addressOf(req: http.IncomingMessage): string {
-  return String(req.headers['cf-connecting-ip'] ?? 'unknown');
+  return visitorAddress(req);
 }
 
 /** The copy budget of one link: bytes actually sent in the last minute, over all its readers. */

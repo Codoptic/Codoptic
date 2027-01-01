@@ -11,6 +11,7 @@ import { CONFIRMED_HEADER, GATE_HEADER, gateValue, PHONE_HEADER } from './gate';
 import { LOCK_CSS, LOCK_JS, lockPage, MANIFEST, SERVICE_WORKER } from './lockPage';
 import { serveShare } from '@/lib/share/serve';
 import { limitConnections } from './connections';
+import { visitorAddress } from '@/lib/share/visitor';
 
 /**
  * The only thing the tunnel can reach. It listens on this Mac's loopback, lets in a paired phone with a live session, and
@@ -258,7 +259,7 @@ async function auth(req: http.IncomingMessage, res: http.ServerResponse, site: S
     if (pathname === '/auth/me') return send(res, 200, { unlocked: Boolean(readSession(token)) });
     return send(res, 404, { error: { code: 'not_here', message: 'That is not available on the phone.' } });
   }
-  const from = String(req.headers['cf-connecting-ip'] ?? 'unknown');
+  const from = visitorAddress(req);
   // A code or passkey cannot be guessed at any rate, so the shared limit only spares this Mac. Low, it would let a stranger keep the owner out.
   if (!takeAttempt(`auth:${from}`, 20) || !takeAttempt('auth:everyone', 600)) return send(res, 429, { error: { code: 'slow_down', message: 'Too many tries. Wait a minute, then try again.' } }, { 'retry-after': '60' });
   // Nobody signs in over a dozen connections. Held open and slow, they would keep others out.
