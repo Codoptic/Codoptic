@@ -68,6 +68,7 @@ import { clip } from './tools/shared';
 import { runPromptHooks, runTeammateIdleHooks } from './userHooks';
 import { registerTodoBoard, unregisterTodoBoard } from './todoBoard';
 import { TEAM_MAIL_MAX_CHARS, TEAM_MAIL_PING_PONG_LIMIT, TEAM_MAIL_REPEAT_LIMIT, TeamMailbox, sendMail, takeMail, timesSent, undeliverMail } from './team/teamMail';
+import { recordTeamMember } from './team/teamStore';
 import { claimFiles, claimedElsewhere, releaseFiles, waitingFor } from './fileClaims';
 
 /** The provider's fast model, or undefined when it has none (so the main model is kept). */
@@ -755,6 +756,8 @@ export class SubagentRunner implements HelperControls {
     this.helperSeq += 1;
     const id = `h${this.helperSeq}`;
     const record = this.track(id, { role: request.role, task: request.task, files: owned?.length ? owned : undefined, callId: request.callId, timeoutMs });
+    // When the lead decided on a team, the helper is a member of it: the team record is kept on disk with the conversation.
+    recordTeamMember(this.parentCtx.root, helperHome(this.parentCtx.runId, this.parentCtx.sessionId), { helperId: id, role: request.role, items: [], files: owned ?? [] });
     if (request.callId) this.byCall.set(request.callId, id);
     // Announced before any wait for its files, so a restart knows the id is taken (a queued helper was invisible until it started).
     void this.parentCtx.emitRuntime('subagent.queued', { helperId: id, role: request.role, task: request.task.slice(0, 300), ...(owned?.length ? { files: owned } : {}), ...(request.callId ? { callId: request.callId } : {}) }).catch(() => undefined);
@@ -976,10 +979,10 @@ export class SubagentRunner implements HelperControls {
   /** A message the main agent sent this helper, read at its next turn. */
   private takeInbox(id: string): string {
     const record = this.tracked.get(id);
-    if (!record) return '';
-    const fromLead = record.inbox.length ? `A message from the main agent, sent while you worked. Take it into account:\n${record.inbox.splice(0).join('\n\n')}` : '';
-    // Mail from another helper is read once, at the recipient's next step, and only while the recipient is running (a continued helper reads what it missed).
-    const fromHelpers = record.state === 'running' ? this.mailbox.change((data) => takeMail(data, id, Date.now(), (from) => this.tracked.get(from)?.role)) : '';
+    const fromLead = record?.inbox.length ? `A message from the main agent, sent while you worked. Take it into account:\n${record.inbox.splice(0).join('\n\n')}` : '';
+    // Mail from another helper is read once, at the helper's next step. This runs only inside the helper's own loop, so a helper
+    // that ended reads nothing until it is continued, and then reads what was held for it.
+    const fromHelpers = this.mailbox.change((data) => takeMail(data, id, Date.now(), (from) => this.tracked.get(from)?.role));
     return [fromLead, fromHelpers].filter(Boolean).join('\n\n');
   }
 

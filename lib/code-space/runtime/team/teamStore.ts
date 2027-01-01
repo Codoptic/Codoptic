@@ -72,6 +72,16 @@ export function recordTeamDecision(root: string, key: string, decision: { team: 
   });
 }
 
+/** Adds a helper to the team of a conversation, when the lead decided on a team. Nothing is added to a plan that is one agent. */
+export function recordTeamMember(root: string, key: string, member: TeamMember): void {
+  if (!teamStoreOn()) return;
+  updateTeam(root, key, (data) => {
+    if (!data.team || data.team.mode !== 'team' || data.team.members.some((existing) => existing.helperId === member.helperId)) return;
+    data.team.members.push(member);
+    data.team.updatedAt = Date.now();
+  });
+}
+
 /** The file of one conversation in one project folder. `key` is the conversation's key (its session, or its run when it has none). */
 export function teamFileOf(root: string, key: string): string {
   const digest = createHash('sha256').update(key).digest('hex').slice(0, 32);
