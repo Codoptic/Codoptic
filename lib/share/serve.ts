@@ -123,8 +123,10 @@ export async function serveShare(req: http.IncomingMessage, res: http.ServerResp
     const boards = (JSON.parse(readSnapshotFile(link.snapshotFile)) as ShareSnapshot).boards.map((board) => board.id);
     const checked = checkComment(input, boards);
     if (!checked.ok) return json(res, 400, { error: { code: 'bad_comment', message: checked.message } }, cors);
+    // A retry of the same comment (same reference) is answered as stored, and stored once.
+    if (checked.ref && readComments(id).some((c) => c.ref === checked.ref)) return json(res, 200, { ok: true, duplicate: true }, cors);
     // The oldest comment makes way once the cap is reached (appendComment keeps the last COMMENT_MAX_COMMENTS).
-    const comment: Comment = { id: randomBytes(8).toString('hex'), board: checked.board, text: checked.text, name: checked.name, at: now };
+    const comment: Comment = { id: randomBytes(8).toString('hex'), board: checked.board, text: checked.text, name: checked.name, at: now, ref: checked.ref };
     appendComment(id, comment);
     return json(res, 200, { ok: true }, cors);
   }

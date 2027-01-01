@@ -21,7 +21,7 @@ let port = 0;
 
 function request(method: string, url: string, headers: Record<string, string> = {}, body?: string): Promise<Reply> {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, method, path: url, headers: { 'x-forwarded-host': HOST, ...headers } }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path: url, agent: false, headers: { 'x-forwarded-host': HOST, ...headers } }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c: Buffer) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
@@ -150,8 +150,22 @@ describe('shared links at the gateway', () => {
     const list = JSON.parse((await request('GET', `/d/${live.record.id}/comments`, { 'x-share-key': live.key, origin: 'null' })).body).comments;
     expect(list[0].text).toContain('<script>');
     const big = JSON.stringify({ text: 'a'.repeat(1024 * 1024) });
-    const tooBig = await request('POST', `/d/${live.record.id}/comments`, { ...headers, 'cf-connecting-ip': '10.0.0.2' }, big);
+    // The server answers 413 and closes; a client still sending may see the close first. Either way nothing is stored.
+    const tooBig = await request('POST', `/d/${live.record.id}/comments`, { ...headers, 'cf-connecting-ip': '10.0.0.2' }, big).catch((error: NodeJS.ErrnoException) => ({ status: error.code === 'ECONNRESET' || error.code === 'EPIPE' ? 413 : 0, headers: {}, body: String(error.code) }));
     expect(tooBig.status).toBe(413);
+    const after = JSON.parse((await request('GET', `/d/${live.record.id}/comments`, { 'x-share-key': live.key, origin: 'null' })).body).comments;
+    expect(after.some((c: { text: string }) => c.text.length > 1000)).toBe(false);
+  });
+
+  it('stores a comment once when the same comment is sent again with its reference', async () => {
+    const live = createLink({ designId: DESIGN, snapshot: snap(), expiry: 'never', now: Date.now() });
+    const headers = { origin: 'null', 'content-type': 'application/json', 'x-share-key': live.key, 'cf-connecting-ip': '10.0.3.1' };
+    const body = JSON.stringify({ text: 'retry me', ref: 'abcdefgh12345678' });
+    expect((await request('POST', `/d/${live.record.id}/comments`, headers, body)).status).toBe(200);
+    expect((await request('POST', `/d/${live.record.id}/comments`, { ...headers, 'cf-connecting-ip': '10.0.3.2' }, body)).status).toBe(200);
+    const list = JSON.parse((await request('GET', `/d/${live.record.id}/comments`, { 'x-share-key': live.key, origin: 'null' })).body).comments;
+    expect(list.filter((c: { text: string }) => c.text === 'retry me')).toHaveLength(1);
+    expect(list[0].ref).toBeUndefined();
   });
 
   it('service worker leaves /d/ alone: it has no fetch handler', () => {

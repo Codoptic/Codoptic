@@ -32,7 +32,7 @@ h2{font-size:1.05rem;margin:24px 0 8px}
 #form label{display:block;margin:0 0 10px;font-size:.9rem}
 input,textarea{display:block;width:100%;margin-top:4px;font:inherit;padding:8px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--ink)}
 textarea{min-height:96px;resize:vertical}
-#form button{font:inherit;min-height:44px;padding:0 18px;border:0;border-radius:8px;background:var(--accent);color:#fff;cursor:pointer}
+#form button{font:inherit;min-height:44px;padding:0 18px;border:0;border-radius:8px;background:var(--accent);color:var(--paper);cursor:pointer}
 form button:disabled{opacity:.5}
 #list{list-style:none;padding:0;margin:12px 0 0}
 #list li{border-top:1px solid var(--line);padding:10px 0}
@@ -71,7 +71,7 @@ export const PAGE_SCRIPT = [
   "var id=parts[2]||'';",
   "var key=(location.hash||'').slice(1);",
   "var base='/d/'+id;",
-  "var boards=[],current=0,shared=null;",
+  "var boards=[],current=0,shared=null,pendingRef=null;",
   "var $=function(s){return document.querySelector(s);};",
   "var frame=$('#frame'),stage=$('#stage'),pos=$('#pos'),prev=$('#prev'),next=$('#next'),msg=$('#msg');",
   "function say(text,bad){msg.textContent=text||'';msg.className=bad?'bad':'';}",
@@ -112,11 +112,12 @@ export const PAGE_SCRIPT = [
   "window.addEventListener('resize',fit);",
   "$('#send').addEventListener('click',function(e){",
   "  e.preventDefault();var send=$('#send');var text=$('#text').value;",
+  "  if(!pendingRef){var bytes=new Uint8Array(12);crypto.getRandomValues(bytes);pendingRef=Array.prototype.map.call(bytes,function(b){return ('0'+b.toString(16)).slice(-2);}).join('');}",
   "  send.disabled=true;say('Sending…');",
   "  fetch(base+'/comments',{method:'POST',credentials:'omit',cache:'no-store',headers:headers({'content-type':'application/json'}),",
-  "    body:JSON.stringify({text:text,name:$('#name').value,board:boards[current]?boards[current].id:undefined})})",
+  "    body:JSON.stringify({text:text,name:$('#name').value,board:boards[current]?boards[current].id:undefined,ref:pendingRef})})",
   "  .then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j};});})",
-  "  .then(function(x){if(x.ok){$('#text').value='';say('Thanks. Your comment was sent.');return loadComments();}say((x.j&&x.j.error&&x.j.error.message)||'That did not send. Try again.',true);})",
+  "  .then(function(x){if(x.ok){pendingRef=null;$('#text').value='';say('Thanks. Your comment was sent.');return loadComments();}say((x.j&&x.j.error&&x.j.error.message)||'That did not send. Try again.',true);})",
   "  .catch(function(){say('That did not send. Check the connection and try again.',true);})",
   "  .then(function(){send.disabled=false;});",
   "});",

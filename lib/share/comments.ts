@@ -17,9 +17,13 @@ export interface Comment {
   text: string;
   name: string;
   at: number;
+  /** The visitor page's own reference for this comment, so a retry of the same comment is stored once. Never shown. */
+  ref?: string;
 }
 
-export type CommentCheck = { ok: true; text: string; name: string; board?: string } | { ok: false; message: string };
+export type CommentCheck = { ok: true; text: string; name: string; board?: string; ref?: string } | { ok: false; message: string };
+
+const REF = /^[A-Za-z0-9_-]{8,64}$/;
 
 /** Removes control characters, keeping line breaks. Nothing else is changed. */
 export function plainText(value: string): string {
@@ -39,5 +43,6 @@ export function checkComment(input: unknown, boards: readonly string[]): Comment
   const nameRaw = typeof raw.name === 'string' ? plainText(raw.name) : '';
   if (nameRaw.length > COMMENT_NAME_MAX) return { ok: false, message: `Keep a name to ${COMMENT_NAME_MAX} characters.` };
   const board = typeof raw.board === 'string' && boards.includes(raw.board) ? raw.board : undefined;
-  return { ok: true, text, name: nameRaw || 'Visitor', board };
+  const ref = typeof raw.ref === 'string' && REF.test(raw.ref) ? raw.ref : undefined;
+  return { ok: true, text, name: nameRaw || 'Visitor', board, ref };
 }
