@@ -158,3 +158,73 @@ export function stratifiedTwoSided(strata: Array<{ baselinePass: number; baselin
   for (const q of dist) if (q <= pObserved * (1 + 1e-9)) p += q;
   return { p: Math.min(1, p), observed, expected };
 }
+
+// Exact null distribution of the Mann-Whitney U for sample sizes (i, j): counts[u] = arrangements with U = u.
+const countsCache = new Map<string, number[]>();
+function uCounts(i: number, j: number): number[] {
+  if (i === 0 || j === 0) return [1];
+  const key = `${i},${j}`;
+  const cached = countsCache.get(key);
+  if (cached) return cached;
+  const a = uCounts(i - 1, j);
+  const b = uCounts(i, j - 1);
+  const out = new Array<number>(i * j + 1).fill(0);
+  for (let u = 0; u <= i * j; u += 1) {
+    // The largest value overall is either from the first sample (it beats all j of the second) or from the second (beats none).
+    const fromFirst = u - j >= 0 && u - j < a.length ? a[u - j]! : 0;
+    const fromSecond = u < b.length ? b[u]! : 0;
+    out[u] = fromFirst + fromSecond;
+  }
+  countsCache.set(key, out);
+  return out;
+}
+
+/** Standard normal upper-tail probability (Abramowitz and Stegun 7.1.26 erf approximation). */
+function upperNormal(z: number): number {
+  const x = Math.abs(z) / Math.SQRT2;
+  const t = 1 / (1 + 0.3275911 * x);
+  const erf = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+  const cdf = 0.5 * (1 + Math.sign(z) * erf);
+  return 1 - cdf;
+}
+
+/**
+ * One-sided p-value that `first` is smaller than `second` (lower is better already applied by the caller).
+ * Exact when the values have no ties and the samples are small; normal approximation with a tie correction otherwise.
+ */
+/**
+ * One-sided p-value that `first` is smaller than `second`: the Mann-Whitney rank test (exact for small samples without ties).
+ * Moved here from lib/improve/keepRule.ts so the evals and the improve loop share one rank test.
+ */
+export function mannWhitneySmaller(first: number[], second: number[]): number {
+  const n1 = first.length;
+  const n2 = second.length;
+  // U = pairs where the first value is smaller (ties count half). Large U means the first is better.
+  let u = 0;
+  for (const x of first) for (const y of second) u += x < y ? 1 : x === y ? 0.5 : 0;
+  const pooled = [...first, ...second].sort((a, b) => a - b);
+  let hasTies = false;
+  for (let k = 1; k < pooled.length; k += 1) if (pooled[k] === pooled[k - 1]) hasTies = true;
+  if (!hasTies && n1 <= 20 && n2 <= 20) {
+    const counts = uCounts(n1, n2);
+    let total = 0;
+    for (const c of counts) total += c;
+    let tail = 0;
+    for (let k = 0; k < counts.length; k += 1) if (k >= u) tail += counts[k]!;
+    return tail / total;
+  }
+  const N = n1 + n2;
+  let tieTerm = 0;
+  let k = 0;
+  while (k < pooled.length) {
+    let m = k;
+    while (m + 1 < pooled.length && pooled[m + 1] === pooled[k]) m += 1;
+    const t = m - k + 1;
+    tieTerm += t * t * t - t;
+    k = m + 1;
+  }
+  const mean = (n1 * n2) / 2;
+  const variance = ((n1 * n2) / 12) * (N + 1 - tieTerm / (N * (N - 1)));
+  if (variance <= 0) return 1;
+  return upperNormal((u - mean - 0.5) / Math.sqrt(variance));
+}
