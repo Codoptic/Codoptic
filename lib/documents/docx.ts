@@ -164,8 +164,11 @@ const alignmentOf = (align: Align): (typeof AlignmentType)[keyof typeof Alignmen
 /** The runs of one paragraph as Word text. A link is a real link for a web, mail or phone address; any other address is plain text. */
 // A link takes the accent colour, except on a band or button, where it keeps the words' own ink (the accent could not be read there).
 export function runParts(runs: Run[], theme: Theme, size: number, color: string, bold?: boolean, onFill = false): (TextRun | ExternalHyperlink)[] {
-  return runs.map((run) => {
-    const look = { text: run.text, font: run.code ? theme.fonts.mono : theme.fonts.body, size, bold: run.bold || bold, italics: run.italic, color: hex(run.href && !onFill ? theme.colors.accent : color), ...(run.fill ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill: run.fill.replace('#', '') } } : {}) };
+  return runs.map((run, i) => {
+    // A shaded word (a button) has a space each side inside its shading, as the drawn button does.
+    const pad = run.fill !== undefined;
+    const words = pad ? `${i === 0 ? '\u00a0' : ''}${run.text}${i === runs.length - 1 ? '\u00a0' : ''}` : run.text;
+    const look = { text: words, font: run.code ? theme.fonts.mono : theme.fonts.body, size, bold: run.bold || bold, italics: run.italic, color: hex(run.href && !onFill ? theme.colors.accent : color), ...(run.fill ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill: run.fill.replace('#', '') } } : {}) };
     if (run.href && /^(https?:\/\/|mailto:|tel:)/i.test(run.href)) {
       return new ExternalHyperlink({ link: run.href, children: [new TextRun({ ...look, underline: {} })] });
     }

@@ -46,6 +46,8 @@ interface Inherited {
   bold?: boolean;
   /** The nearest background behind the element (a band, or a button's own fill), #RRGGBB. */
   fill?: string;
+  /** Whether that background belongs to a button (or a block no wider than half its row), so it shades its words only. */
+  button?: boolean;
 }
 
 /** A design's pixels are 96 to the inch, as Word's own picture sizes are. */
@@ -206,7 +208,7 @@ const CLOSES_PARAGRAPH = new Set(['address', 'article', 'aside', 'blockquote', '
 /** Visits an element in reading order. What it inherits (colour, alignment, weight) is set for its own words and its children. */
 function collect(el: DesignElement, out: Block[], left: WordNotes, assets: Record<string, string>, pictures: Map<string, PictureInfo>, used: Set<string>, ctx: WalkContext): void {
   const saved = ctx.inherited;
-  ctx.inherited = inheritedLook(saved, el, ctx.tokens);
+  ctx.inherited = inheritedLook(saved, el, ctx.tokens, ctx.boardWidth);
   try {
     visit(el, out, left, assets, pictures, used, ctx);
   } finally {
@@ -215,16 +217,31 @@ function collect(el: DesignElement, out: Block[], left: WordNotes, assets: Recor
 }
 
 /** The look an element passes on: its own colour, alignment or weight where it sets one, otherwise what it inherited. */
-function inheritedLook(parent: Inherited, el: DesignElement, tokens: Design['tokens']): Inherited {
+function inheritedLook(parent: Inherited, el: DesignElement, tokens: Design['tokens'], boardWidth = 0): Inherited {
   const color = resolveColour(el.style.color, tokens) ?? parent.color;
   const align = el.style['text-align'];
   const weight = el.style['font-weight'];
   const numeric = weight && /^\d+$/.test(weight) ? Number(weight) : undefined;
   const bold = weight === 'bold' || weight === 'bolder' || (numeric !== undefined && numeric >= 600) ? true : weight === 'normal' || (numeric !== undefined && numeric < 600) ? false : parent.bold;
-  const left: Align | undefined = align === 'center' ? 'center' : align === 'right' || align === 'end' ? 'right' : align === 'left' || align === 'start' ? 'left' : undefined;
+  // A flex row centred along its main axis centres the words it holds (the drawn page centres them, as a button's label is).
+  const centred = /(?:^|\s)(?:inline-)?flex$/.test(el.style.display ?? '') && el.style['justify-content'] === 'center';
+  const left: Align | undefined = align === 'center' || centred ? 'center' : align === 'right' || align === 'end' ? 'right' : align === 'left' || align === 'start' ? 'left' : undefined;
   // A transparent element shows what is behind it, so it keeps the nearest background above it.
-  const fill = resolveColour(el.style['background-color'] ?? el.style.background, tokens) ?? parent.fill;
-  return { color, align: left ?? parent.align, bold, fill };
+  const ownFill = resolveColour(el.style['background-color'] ?? el.style.background, tokens);
+  const button = ownFill ? isButtonLike(el, boardWidth, tokens) : parent.button;
+  return { color, align: left ?? parent.align, bold, fill: ownFill ?? parent.fill, button };
+}
+
+/**
+ * A button, or a block with its own background that is inline (inline-block, inline-flex) or no wider than half the board. Its fill
+ * is the shading of its words only, as a button is in the drawn page. A link with a background is a button, whatever its width.
+ * Any other block that fills its row keeps its shading as a paragraph.
+ */
+function isButtonLike(el: DesignElement, boardWidth: number, tokens: Design['tokens']): boolean {
+  if (!resolveColour(el.style['background-color'] ?? el.style.background, tokens)) return false;
+  if (el.tag === 'button' || (el.tag === 'a' && el.attrs?.href) || /inline/.test(el.style.display ?? '')) return true;
+  const px = /^(\d+(?:\.\d+)?)px$/.exec(el.style.width ?? '');
+  return px !== null && boardWidth > 0 && Number(px[1]) < boardWidth / 2;
 }
 
 /** The colour, alignment and weight a text block carries, left out where the design sets none. */
@@ -343,12 +360,13 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
   if (isText(el)) {
     const { text, runs } = inlineText(el);
     // A button is a word with its link: its address goes on every run, so the word stays a link in Word.
-    const href = el.tag === 'button' ? el.attrs?.href : undefined;
+    const buttonish = ctx.inherited.button === true && ctx.inherited.fill !== undefined;
+    const href = el.tag === 'button' || buttonish ? el.attrs?.href : undefined;
     const look = lookOf(ctx);
-    if (href && text) {
-      // The button's fill shades its words only, not the whole line, and the link keeps its ink on that fill.
+    if (buttonish && text) {
+      // The button's fill shades its words only, not the whole line, and a link keeps its ink on that fill.
       const { fill, ...rest } = look;
-      const linked = (runs ?? [{ text }]).map((r) => ({ ...r, href, ...(fill ? { fill } : {}) }));
+      const linked = (runs ?? [{ text }]).map((r) => ({ ...r, ...(href ? { href } : {}), ...(fill ? { fill } : {}) }));
       out.push({ type: 'text', text, runs: linked, ...rest });
       return;
     }
