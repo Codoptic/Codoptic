@@ -10,10 +10,6 @@ import { createHash } from 'node:crypto';
 export const IDLE_TELL_TURNS = 6;
 /** Turns after that telling, still with nothing new, before the helper is ended. */
 export const IDLE_END_TURNS = 6;
-/** With the clock passed in: a helper with nothing new for this long (and two idle turns) is told to finish. */
-export const NO_PROGRESS_TELL_MS = 150_000;
-/** With the clock passed in: a helper told to finish that has had nothing new for this long is ended, however few turns it took. */
-export const NO_PROGRESS_END_MS = 300_000;
 
 export interface ProgressInput {
   ledger: ReadonlyMap<string, { afterContent: string; deleted: boolean }>;
@@ -95,8 +91,6 @@ export interface ProgressTracker {
   seen: Set<string>;
   /** Every state of its files and reads it has been in. Going back to one of them is not progress. */
   states: Set<string>;
-  /** When it last made progress, on the clock the caller passes in. */
-  progressAt?: number;
 }
 
 export function newProgressTracker(): ProgressTracker {
@@ -105,12 +99,8 @@ export function newProgressTracker(): ProgressTracker {
 
 export type ProgressVerdict = 'progress' | 'idle' | 'tell' | 'end' | 'waiting';
 
-/**
- * One turn's verdict. `now` is optional: without it only the turn counts apply, as before. With it, a helper with nothing new
- * for NO_PROGRESS_END_MS after being told is ended, and a helper with nothing new for NO_PROGRESS_TELL_MS is told. Progress
- * always restarts both clocks, so the clock never ends a helper that is moving.
- */
-export function observeProgress(tracker: ProgressTracker, fingerprint: string, outcomes: ToolOutcome[] = [], now?: number): ProgressVerdict {
+/** One turn's verdict, by turn counts only: a helper is never ended by the clock (a slow model's turns are long). */
+export function observeProgress(tracker: ProgressTracker, fingerprint: string, outcomes: ToolOutcome[] = []): ProgressVerdict {
   // A command still running or a wait for approval is not the helper going round in place.
   if (outcomes.some((outcome) => WAITING.has(outcome.name) && !outcome.isError)) return 'waiting';
   let newResult = false;
@@ -126,16 +116,13 @@ export function observeProgress(tracker: ProgressTracker, fingerprint: string, o
     tracker.last = fingerprint;
     tracker.idle = 0;
     tracker.told = false;
-    tracker.progressAt = now;
     return 'progress';
   }
   tracker.idle += 1;
-  if (tracker.progressAt === undefined) tracker.progressAt = now;
-  const quietFor = now !== undefined && tracker.progressAt !== undefined ? now - tracker.progressAt : 0;
-  if (!tracker.told && (tracker.idle >= IDLE_TELL_TURNS || (tracker.idle >= 2 && quietFor >= NO_PROGRESS_TELL_MS))) {
+  if (!tracker.told && tracker.idle >= IDLE_TELL_TURNS) {
     tracker.told = true;
     return 'tell';
   }
-  if (tracker.told && (tracker.idle >= IDLE_TELL_TURNS + IDLE_END_TURNS || quietFor >= NO_PROGRESS_END_MS)) return 'end';
+  if (tracker.told && tracker.idle >= IDLE_TELL_TURNS + IDLE_END_TURNS) return 'end';
   return 'idle';
 }

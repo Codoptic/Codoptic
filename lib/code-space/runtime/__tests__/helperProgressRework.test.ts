@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   IDLE_END_TURNS,
   IDLE_TELL_TURNS,
-  NO_PROGRESS_END_MS,
   commandShape,
   newProgressTracker,
   observeProgress,
@@ -62,41 +61,6 @@ describe('reworded runs of one hanging command', () => {
     for (let turn = 0; turn < 40; turn += 1) verdicts.push(observeProgress(tracker, states[turn % 2]!, [{ name: 'edit_file', input: { path: 'x.ts' }, output: "edited x.ts" }]));
     expect(verdicts.indexOf('tell')).toBeGreaterThan(-1);
     expect(verdicts.indexOf('end')).toBeGreaterThan(-1);
-  });
-});
-
-describe('the clock: no progress for five minutes ends a helper, progress never does', () => {
-  it('ends a helper five minutes after its last progress, once it has been told', () => {
-    const tracker = newProgressTracker();
-    let now = 0;
-    const verdicts: ProgressVerdict[] = [];
-    verdicts.push(observeProgress(tracker, same, [run('npm test', 'fail 1')], now));
-    // Turns take about twenty seconds each, with nothing new: the helper is told, then ended at five minutes.
-    for (let turn = 0; turn < 60; turn += 1) {
-      now += 20_000;
-      verdicts.push(observeProgress(tracker, same, [run(rewordedRuns(turn + 1)[turn]!, 'fail 1'), job()], now));
-      if (verdicts[verdicts.length - 1] === 'end') break;
-    }
-    expect(verdicts).toContain('tell');
-    expect(verdicts.at(-1)).toBe('end');
-    expect(now).toBeLessThanOrEqual(NO_PROGRESS_END_MS + 20_000);
-  });
-
-  it('never ends a helper that makes progress every minute for an hour', () => {
-    const tracker = newProgressTracker();
-    let now = 0;
-    const verdicts: ProgressVerdict[] = [];
-    for (let minute = 0; minute < 60; minute += 1) {
-      now += 60_000;
-      verdicts.push(observeProgress(tracker, progressFingerprint({ ledger: ledger({ 'x.ts': `v${minute}` }), readCount: 1 }), [], now));
-    }
-    expect(verdicts.filter((verdict) => verdict === 'tell' || verdict === 'end')).toEqual([]);
-  });
-
-  it('does not end on the clock alone when no turn has passed since the last progress', () => {
-    const tracker = newProgressTracker();
-    observeProgress(tracker, same, [], 0);
-    expect(observeProgress(tracker, same, [], 10 * 60_000)).toBe('idle');
   });
 });
 

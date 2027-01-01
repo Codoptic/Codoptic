@@ -2319,7 +2319,7 @@ export class CodeAgentLoop {
         const result = toolResults.find((item) => item.toolCallId === call.id);
         return { name: call.name, input: call.input, output: result?.content ?? '', isError: result?.isError === true };
       });
-      const verdict = observeProgress(this.progress, progressFingerprint({ ledger: ctx.ledger, readCount: this.okReads.size }), outcomes, Date.now());
+      const verdict = observeProgress(this.progress, progressFingerprint({ ledger: ctx.ledger, readCount: this.okReads.size }), outcomes);
       if (verdict === 'tell') {
         this.messages.push({ role: 'user', harness: 'note', content: 'Your files and reads have not changed for several turns, so the work is not moving. Finish now: call attempt_completion with what you have, the checks you ran and their results, and say what is not verified.' });
       } else if (verdict === 'end') {
