@@ -1,4 +1,5 @@
 import { redactSecretText } from '@/lib/security/secrets';
+import { cardUriOf } from '@/lib/mcpApps/uri';
 
 /**
  * What a tool call returns to the model: no terminal colour codes, secrets redacted, and at most a fixed number of
@@ -42,13 +43,15 @@ export interface RenderedContent {
   links: Array<{ uri: string; name: string }>;
   truncated: boolean;
   originalBytes: number;
+  /** The app view the tool declares, as a pointer only: the card reads the view itself, never from this text. */
+  card?: { uri: string };
 }
 
 /**
  * The server's answer as the model sees it. Text is kept; pictures of a type a model reads are passed on, within limits; a resource
  * link is named by its address and never fetched; structured content is added as JSON. Every part the server wrote is data.
  */
-export function renderCallContent(parts: unknown[], structured?: unknown): RenderedContent {
+export function renderCallContent(parts: unknown[], structured?: unknown, cardUri?: string): RenderedContent {
   const lines: string[] = [];
   const images: Array<{ mediaType: string; data: string }> = [];
   const links: Array<{ uri: string; name: string }> = [];
@@ -81,5 +84,6 @@ export function renderCallContent(parts: unknown[], structured?: unknown): Rende
     if (json !== undefined) lines.push(`Structured result: ${json}`);
   }
   const capped = capOutput(lines.join('\n'));
-  return { text: capped.text, images, links, truncated: capped.truncated, originalBytes: capped.originalBytes };
+  const card = cardUriOf({ ui: { resourceUri: cardUri } });
+  return { text: capped.text, images, links, truncated: capped.truncated, originalBytes: capped.originalBytes, ...(card ? { card: { uri: card } } : {}) };
 }

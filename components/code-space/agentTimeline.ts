@@ -70,6 +70,8 @@ export interface AgentToolLine {
   pictures?: string[];
   /** Links a tool server returned that the person may open: http and https only. */
   links?: Array<{ uri: string; name: string }>;
+  /** The app view this call's tool declares: shown as a card in the chat (components/chat/AppCard.tsx). */
+  card?: { uri: string; server: string; tool: string };
   /** An Undo for this call's change (a memory saved), shown on the line until it lapses. */
   undo?: CodeSpaceUndo;
 }
@@ -375,6 +377,7 @@ export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number
   const picturePath = PICTURE_TOOLS.has(call.name) ? call.saved?.find(isPictureFile) : undefined;
   const report = call.name === 'deep_research' || call.name === 'research_followup' ? raw.match(/^Report: (\/research\/[a-f0-9]{12})$/m)?.[1] : undefined;
   const pictures = call.media?.pictures ?? [];
+  const card = call.media?.card;
   const links = (call.media?.links ?? []).flatMap((link) => {
     const href = safeHttpLink(link.uri);
     return href ? [{ uri: href, name: link.name || href }] : [];
@@ -388,6 +391,7 @@ export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number
     ...(report ? { reportHref: report } : {}),
     ...(pictures.length ? { pictures } : {}),
     ...(links.length ? { links } : {}),
+    ...(card ? { card } : {}),
     ...(call.undo ? { undo: call.undo } : {}),
     filePath: call.name === 'read_file' && path ? path : undefined,
     ...(picturePath ? { picturePath } : {}),

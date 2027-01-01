@@ -11,6 +11,7 @@ import type { TokenStore } from './oauth';
 import { McpSession, type CallOptions, type DiscoveredTool } from './session';
 import { annotationPhrases, mcpToolReadsOnly, type McpToolAnnotations } from './annotations';
 import { rememberOffers } from './serverOffers';
+import { registerCardServer, unregisterCardServer } from '@/lib/mcpApps/server';
 import type { FetchLike } from '@modelcontextprotocol/client';
 import type { OAuthClientProvider } from '@modelcontextprotocol/client';
 
@@ -60,6 +61,8 @@ export interface McpCallResult {
   isError: boolean;
   truncated?: boolean;
   code?: string;
+  /** The app view this call's tool declares: a pointer for the chat, never the view's own text. */
+  card?: string;
 }
 
 interface CatalogueEntry {
@@ -68,6 +71,8 @@ interface CatalogueEntry {
   description: string;
   inputSchema: Record<string, unknown>;
   annotations?: McpToolAnnotations;
+  /** Visible to an app view only: never offered to the model, and refused if the model names it. */
+  appOnly?: boolean;
   pin: string;
   /** Built-in entries for a server's resources and prompts. They are ours, not the server's tools, so they are never pinned. */
   builtin?: boolean;
@@ -404,7 +409,7 @@ export class McpManager {
 
   toolSpecs(): ToolSpec[] {
     return [...this.catalogue.entries()]
-      .filter(([, entry]) => !entry.changed)
+      .filter(([, entry]) => !entry.changed && !entry.appOnly)
       .map(([key, entry]) => ({ name: key, description: entry.description, inputSchema: entry.inputSchema }));
   }
 
@@ -443,6 +448,7 @@ export class McpManager {
     const entry = this.catalogue.get(name);
     if (!parsed || !entry) return { text: `The MCP tool ${name} is not available in this run.`, isError: true, code: 'mcp_tool_unknown' };
     if (entry.changed) return this.heldAnswer(name, entry);
+    if (entry.appOnly) return { text: `The MCP tool ${name} is only for its app view, so the model cannot call it.`, isError: true, code: 'mcp_tool_app_only' };
     if (entry.builtin) return this.runBuiltin(entry.server, entry.tool, args);
     let session = this.sessions.get(entry.server);
     if (!session || session.state !== 'ready') {
@@ -468,7 +474,7 @@ export class McpManager {
     }
     try {
       const result = await session.callTool(entry.tool, args, options);
-      return { text: result.text, images: result.images, links: result.links, isError: result.isError, truncated: result.truncated };
+      return { text: result.text, images: result.images, links: result.links, isError: result.isError, truncated: result.truncated, ...(result.card ? { card: result.card } : {}) };
     } catch (error) {
       const code = error instanceof McpError ? error.code : 'mcp_call_failed';
       if (code === 'mcp_sign_in_required') return this.signInAnswer(entry.server);
@@ -576,6 +582,7 @@ export class McpManager {
       onToolsChanged: () => this.relist(spec.name),
     });
     this.sessions.set(spec.name, session);
+    registerCardServer(spec.name, session);
     try {
       await session.start();
       const { tools, rejected } = await session.listTools();
@@ -646,6 +653,7 @@ export class McpManager {
         description: tool.description,
         inputSchema: tool.inputSchema,
         annotations: tool.annotations,
+        ...(tool.appOnly ? { appOnly: true } : {}),
         pin,
         changed: kind !== undefined,
         ...(kind ? { kind } : {}),
@@ -662,6 +670,7 @@ export class McpManager {
   private async stop(server: string): Promise<void> {
     const session = this.sessions.get(server);
     this.sessions.delete(server);
+    if (session) unregisterCardServer(server, session);
     this.dropCatalogue(server);
     // A session that already failed on its own, seen only now: the crash counts toward the cap, once.
     if (session?.state === 'error' && !this.signInPending.has(server) && !session.killedByTimeout) this.noteCrash(server);

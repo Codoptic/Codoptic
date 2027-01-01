@@ -41,6 +41,7 @@ import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { needsStopAsk } from '@/components/shared/stopRule';
 import { formatDuration } from '@/lib/code-space/runInfo';
 import { touchKeyboard, FileMentionInput, type MessageBox } from './FileMentionInput';
+import { AppCard } from '@/components/chat/AppCard';
 import { PictureButton, PictureTray } from './pictures/PictureTray';
 import { PointingButton, PointingTray, usePointingDraft } from './pointing/PointingComposer';
 import { AttachedFiles } from '@/components/shared/AttachedFiles';
@@ -481,6 +482,7 @@ export function ToolGroup({
           </div>
         ) : null,
       )}
+      {item.calls.map((call) => (call.card ? <AppCard key={`card:${call.id}`} server={call.card.server} tool={call.card.tool} uri={call.card.uri} text={call.detail} /> : null))}
       {/* On the collapsed line too: a memory just saved must be undoable without opening the group. */}
       {onUndo ? item.calls.map((call) => (call.undo ? <UndoLine key={`undo:${call.undo.token}`} undo={call.undo} onUndo={onUndo} /> : null)) : null}
       {open ? (
@@ -662,6 +664,12 @@ export function AgentPanel({
   const [agentsWanted, setAgentsWanted] = useState(false);
   const agents = useAgentViews(agentsWanted || Boolean(agent));
   const [prompt, setPrompt] = useState(() => composerDrafts.get(session?.id ?? '')?.text ?? '');
+  // An app card's text goes to the message box only; it is never sent from here (components/chat/AppCard.tsx).
+  useEffect(() => {
+    const onDraft = (event: Event) => setPrompt(String((event as CustomEvent<string>).detail ?? '').slice(0, 4000));
+    window.addEventListener('codoptic:draft', onDraft);
+    return () => window.removeEventListener('codoptic:draft', onDraft);
+  }, []);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [toolServersOpen, setToolServersOpen] = useState(false);
   const [stopAsked, setStopAsked] = useState(false);
