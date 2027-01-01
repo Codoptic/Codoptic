@@ -5,7 +5,7 @@
  *   token). Refused at every autonomy level, including full access.
  * - ask: anything the argv rules in terminalPolicy.ts treat as risky (installs, publishes, history
  *   rewrites, privilege changes, network uploads, inline interpreters), writes redirected outside the
- *   project, `cd` out of the project, and anything the analyser cannot read with certainty.
+ *   project, `cd` out of the project and its temporary folders, and anything the analyser cannot read with certainty.
  *   Full access runs these; lower levels park them for approval.
  * - allow: everything else.
  *
@@ -68,6 +68,9 @@ const TEMP_ROOTS = ['/tmp', '/private/tmp'];
 /** Set when a line changes TMPDIR or runs code in this shell, so `$TMPDIR` in it is not the run's folder. */
 const CHANGES_TMPDIR = /\bTMPDIR\s*[:+]?=|\b(?:export|declare|typeset|local|readonly|read|unset|printf\s+-v)\b[^;&|\n]*\bTMPDIR\b|\b(?:source|eval)\b|(?:^|[;&|(\n])\s*\.\s/;
 
+/** `$TMPDIR` at the start of a path. */
+const RUN_TEMP = /^(\$TMPDIR|\$\{TMPDIR\})(?=\/|$)/;
+
 /** The folder in $TMPDIR, resolved, or null when it would hold the home folder or the whole disk. */
 function osTempRoot(): string | null {
   const real = resolveReal(process.env.TMPDIR || os.tmpdir());
@@ -90,6 +93,11 @@ function inFreeTempPlace(real: string, tempDir?: string): boolean {
   return roots.some((root) => strictlyUnder(real, root));
 }
 
+/** A temporary folder a command may go to without asking: one of the places above, or a folder inside one. */
+function isTempFolder(real: string, tempDir: string): boolean {
+  return inFreeTempPlace(real, tempDir) || [...TEMP_ROOTS, tempDir].some((root) => resolveReal(root) === real);
+}
+
 /** What is wrong with writing to one path, or null. `deny` is for Codoptic's own token and trust state. */
 interface WriteIssue {
   level: 'deny' | 'ask';
@@ -103,7 +111,7 @@ interface WriteIssue {
  */
 function judgeWritePath(target: string, root: string, cwd: string, verb: string, tempDir?: string, changesTmpdir = false): WriteIssue | null {
   // The run's own temp folder is where TMPDIR points, so `$TMPDIR/x` is a path this policy can read (QA pass 3 X7). Not when the line itself changes TMPDIR.
-  if (tempDir && !changesTmpdir) target = target.replace(/^(\$TMPDIR|\$\{TMPDIR\})(?=\/|$)/, tempDir);
+  if (tempDir && !changesTmpdir) target = target.replace(RUN_TEMP, tempDir);
   if (referencesTokenLocation(target)) return { level: 'deny', text: `writes to the API token location (${target})` };
   if (/\$|`/.test(target) || /^~[^/]/.test(target)) return { level: 'ask', text: `${verb} a path built from a variable (${target})` };
   const expanded = target.startsWith('~') ? path.join(process.env.HOME ?? '/nonexistent', target.slice(1)) : target;
@@ -297,6 +305,10 @@ interface Judgement {
   tempDir?: string;
   /** The line itself changes TMPDIR or runs code in this shell, so `$TMPDIR` is not read as the run's folder. */
   changesTmpdir?: boolean;
+  /** Set when the line goes to a temporary folder: the line is then judged a second time, from there. */
+  goesToTemp?: boolean;
+  /** The second reading: a `cd` to a temporary folder moves the folder the rest of the line is judged from. */
+  followTemp?: boolean;
 }
 
 /**
@@ -457,12 +469,20 @@ function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, 
   }
   if (name === 'cd' || name === 'pushd') {
     // "cd -P ~/.ssh" is still a directory change: skip the option flags before reading the target.
-    const dest = argv.slice(1).find((arg) => !/^-[LPe]+$/.test(arg) && arg !== '--');
+    const typed = argv.slice(1).find((arg) => !/^-[LPe]+$/.test(arg) && arg !== '--');
+    const dest = reasons.tempDir && !reasons.changesTmpdir ? typed?.replace(RUN_TEMP, reasons.tempDir) : typed;
     if (!dest || dest === '~' || dest.startsWith('~/') || dest.startsWith('$')) {
       reasons.ask.push(`changes directory out of the project (${display})`);
       return;
     }
     const next = path.resolve(cwd.value, dest);
+    if (reasons.tempDir && !hasPattern(dest) && !isInside(root, next) && isTempFolder(resolveReal(next), reasons.tempDir)) {
+      // Writing there does not ask (owner's decision, 31 Dec 2026), so going there does not either. The `cd` may fail, or run in a shell of
+      // its own, so the rest of the line must be fine from both folders: this reading stays here, the second one goes there.
+      reasons.goesToTemp = true;
+      if (reasons.followTemp) cwd.value = next;
+      return;
+    }
     if (!isInside(root, next)) reasons.ask.push(`changes directory out of the project (${display})`);
     else cwd.value = next;
     return;
@@ -539,6 +559,10 @@ export function decideShellCommand(line: string, opts: { root: string; cwd?: str
   // since the rest of this policy measures what it writes against the project root (QA C-4).
   if (opts.cwd && !isInside(opts.root, opts.cwd)) reasons.ask.push(`runs in a folder outside the project (${opts.cwd.slice(0, 80)})`);
   analyse(line, opts.root, { value: opts.cwd ?? opts.root }, reasons, commands, 0);
+  if (reasons.goesToTemp) {
+    reasons.followTemp = true;
+    analyse(line, opts.root, { value: opts.cwd ?? opts.root }, reasons, [], 0);
+  }
   if (reasons.unjudged.length) {
     // With a sandbox running, an unjudged command runs inside it: its writes stay in the project. A launcher starts a program
     // outside that boundary, so it still asks. With no sandbox nothing contains it, so it asks.

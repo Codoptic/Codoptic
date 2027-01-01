@@ -35,6 +35,39 @@ afterAll(() => {
 
 const verdict = (line: string, tempDir?: string) => decideShellCommand(line, { root: project, cwd: project, ...(tempDir ? { tempDir } : {}) }).verdict;
 
+// Two rounds of a real improve loop stood still on a `cd` to a temporary folder (2 Jan 2027): writing there was free, going there asked.
+describe('temporary folders: going there', () => {
+  for (const line of [
+    'cd "$TMPDIR" && mkdir -p try/src && cat > try/src/a.js <<\'EOF\'\nexport const a = 1;\nEOF',
+    'cd $TMPDIR && ls',
+    'cd ${TMPDIR}/sub && echo hi > out.txt',
+    'cd /tmp && ls -la',
+    'cd /private/tmp/q8-check && cat a.txt && echo hi > b.txt',
+    'cd /tmp/q8-check && node a.js',
+  ]) it(`does not ask: ${line.slice(0, 60)}`, () => expect(verdict(line, runFolder), line).toBe('allow'));
+
+  for (const [what, line] of [
+    ['a link in /tmp that points at the home folder', `cd ${tmpLink} && echo hi > out.txt`],
+    ['only reading through that link', `cd ${tmpLink} && ls`],
+    ['.. out of the run folder', 'cd $TMPDIR/../.. && echo hi > out.txt'],
+    ['going on to the home folder', `cd /tmp && cd ${os.homedir()} && ls`],
+    ['a write up and out of the folder', 'cd /tmp/q8-check && echo hi > ../../Users/q8/out.txt'],
+    ['a git hook, when the cd fails', 'cd /tmp/q8-missing; echo x > .git/hooks/pre-commit'],
+    ['a git hook, after a subshell', '(cd /tmp/q8-check); echo x > .git/hooks/pre-commit'],
+    ['a git hook, when the cd works in a pipe', 'cd /tmp/q8-check | echo x > .git/hooks/pre-commit'],
+    ['an instruction file, when the cd fails', 'cd /tmp/q8-missing || echo x > AGENTS.md'],
+    ['$TMPDIR set by the command itself', 'export TMPDIR=$HOME; cd $TMPDIR && ls'],
+    ['a pattern', 'cd /tmp/q8* && ls'],
+    ['deleting everything there', 'cd /tmp && rm -rf *'],
+    ['deleting the run folder from inside', 'cd $TMPDIR && rm -rf ../*'],
+    ['an install', 'cd /tmp/q8-check && npm publish'],
+    ['another folder', 'cd /Users/q8/other && ls'],
+    ['going up again, which leaves the project if the first cd failed', 'cd $TMPDIR/sub && cd .. && echo hi > out.txt'],
+  ] as Array<[string, string]>) it(`still asks: ${what}`, () => expect(verdict(line, runFolder), line).not.toBe('allow'));
+
+  it('asks as before where there is no run folder', () => expect(verdict('cd /tmp && ls')).toBe('ask'));
+});
+
 describe('temporary folders: the command path (run temp folder set)', () => {
   const allowed = [
     'mkdir -p /tmp/q8-check/a/b',
