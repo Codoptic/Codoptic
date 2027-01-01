@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readWhere } from '../mcp/configFile';
+import { readWhere } from '@/lib/plugins/readWhere';
 import { addAction, addProblem } from '../../../../components/plugins/AddByAddress';
 
 // Round six W6.4 (audit A3 F2, disproof D3 F2). A host pasted without https:// was sent down the command path and answered "a path must

@@ -5,7 +5,7 @@ import { Button, Dialog, ErrorLine } from '@/components/ui';
 import { field } from '@/components/ui/Field';
 import { PLUGIN_NAME_MAX, PLUGIN_WHERE_MAX } from '@/lib/plugins/actionSchema';
 import type { PluginAction, PluginAnswer } from '@/lib/plugins/types';
-import { readWhere } from '@/lib/code-space/runtime/mcp/configFile';
+import { readWhere } from '@/lib/plugins/readWhere';
 
 type Run = (key: string, action: PluginAction) => Promise<PluginAnswer | null>;
 
