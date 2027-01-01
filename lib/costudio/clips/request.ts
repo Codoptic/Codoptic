@@ -5,7 +5,7 @@
  * shows is named: the still is the first frame of the clip.
  */
 import { screenPrompt } from '@/lib/media/safety';
-import { namesOf, referencesFor } from '../prompt';
+import { namesOf, referencesFor } from '../references';
 import type { Format, Project, Reference, Shot } from '../types';
 
 /** The clip program's frame rate, and the frames it drops at the start because they are the still itself. */

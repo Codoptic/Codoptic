@@ -1,20 +1,23 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowLeft, ChevronDown, Download, Info, Redo2, Undo2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, ChevronDown, Download, ImagePlus, Info, Redo2, Scissors, Undo2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Format, Job, Op, Shot, Take } from '@/lib/costudio/types';
 import { IconButton } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui';
 import { assetUrl, environment, exportFilm, makePicture, revealFile, stopJob, uploadAsset } from '../api';
 import { exportFileName } from '../model/fileName';
-import { useSpokenPlan } from '../client/plan';
+import { lineNeedFor, useSpokenState } from '../client/plan';
 import { useFilm, type Sync } from '../client/useFilm';
 import { useClipSetup } from '../client/useClipSetup';
 import { useFocusReturn } from '../client/focusReturn';
-import { markServerWork } from '../client/ownRequests';
+import { markOwnRequest, markServerWork } from '../client/ownRequests';
+import { useLibrary } from '../client/useLibrary';
+import type { LibraryItem } from '../api';
 import { Player } from '../player/Player';
 import { shortcutFor } from '../model/shortcuts';
+import { momentAtPlayhead, splitAtPlayhead } from '../model/split';
 import { CommitText } from './Commit';
 import { Chat } from './Chat';
 import { Export } from './Export';
@@ -22,6 +25,12 @@ import { FilmSettings } from './FilmSettings';
 import { ShotDetails } from './ShotDetails';
 import { Storyboard } from './Storyboard';
 import { Timeline } from './Timeline';
+
+/** How often a picture that could not be asked for is asked again. */
+const PICTURE_RETRY_MS = 3000;
+
+/** Rounds to a tenth of a second, as the engine's seconds are. */
+const round1 = (n: number) => Math.round(n * 10) / 10;
 
 const SYNC_LINE: Record<Sync, string> = {
   loading: 'Loading…',
@@ -52,7 +61,8 @@ export function Editor({ id }: { id: string }) {
   const clip = useClipSetup(id);
   // Bumped when a spoken line's real length is known, so the plan (and the shots' places in it) use the real length.
   const [spokenRev, setSpokenRev] = useState(0);
-  const plan = useSpokenPlan(id, project, spokenRev);
+  const [newShotId, setNewShotId] = useState<string | null>(null);
+  const { plan, spoken } = useSpokenState(id, project, spokenRev);
   const phone = usePhone();
   const [pickedId, setSelectedId] = useState<string | null>(null);
   const [format, setFormat] = useState<Format | null>(null);
@@ -66,6 +76,7 @@ export function Editor({ id }: { id: string }) {
   const [ffmpeg, setFfmpeg] = useState<{ ok: boolean; command: string; finder: boolean }>({ ok: true, command: 'brew install ffmpeg', finder: true });
   const [playhead, setPlayhead] = useState(0);
   const [note, setNote] = useState<string | null>(null);
+  const library = useLibrary();
 
   useEffect(() => {
     document.title = `${project?.title ?? 'Film'} · Costudio · Codoptic`;
@@ -85,33 +96,99 @@ export function Editor({ id }: { id: string }) {
     if (shot) setSelectedId(shot.id);
   }, [shots]);
 
-  // Take back and put back are the same keys everywhere on the screen, even while a box has the focus.
+  // The split at the playhead: the button and S. When it cannot split, it says why, and does nothing.
+  const split = splitAtPlayhead(shots, plan, playhead);
+  const moment = momentAtPlayhead(shots, plan, playhead);
+  const splitHere = useCallback(() => {
+    if (!split.ok) return setNote(split.reason);
+    film.act([{ op: 'split_shot', id: split.shotId, at: split.at }], 'Split a shot');
+  }, [split, film]);
+
+  // Take back, put back and split are the same keys everywhere on the screen, even while a box has the focus.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const action = shortcutFor({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, targetTag: (e.target as HTMLElement | null)?.tagName ?? '' });
+      const action = shortcutFor({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, targetTag: (e.target as HTMLElement | null)?.tagName ?? '', editable: (e.target as HTMLElement | null)?.isContentEditable });
       if (action === 'undo') {
         e.preventDefault();
         film.undo();
       } else if (action === 'redo') {
         e.preventDefault();
         film.redo();
+      } else if (action === 'split') {
+        e.preventDefault();
+        splitHere();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [film]);
+  }, [film, splitHere]);
+
+  /** A trim of a shot's start or end: the engine checks the change, so a line is never cut and a clip never runs past its end. */
+  const trimShot = (shotId: string, change: { from: number; seconds: number }) => {
+    film.act([{ op: 'trim_shot', id: shotId, from: change.from, to: round1(change.from + change.seconds) }], 'Trim a shot');
+  };
+
+  /** Uses a library entry in the selected shot: the entry's picture is copied into the film, and the shot uses it, as one change. */
+  const placeLibraryInShot = (item: LibraryItem) => {
+    if (selected) film.place(item.id, selected.id);
+  };
+
+  /** A new shot has only a name. It is chosen at once, so its words can be written beside it. */
+  const addShot = () => {
+    const shotId = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    if (film.act([{ op: 'add_shot', shot: { id: shotId, name: 'New shot' } }], 'Add a shot')) {
+      setSelectedId(shotId);
+      setNewShotId(shotId);
+      // On a phone the shot's details are in a sheet: the new shot opens it, so its words box can take the keyboard.
+      if (phone) setSheet(true);
+    }
+  };
+
+
 
   const setShot = (fields: Partial<Shot>, label = 'Change shot') => {
     if (!selected) return;
     film.act([{ op: 'set_shot', id: selected.id, fields }], label);
   };
 
+  /** Shots whose picture could not be asked for because the app did not answer. They are asked again when the page is seen or the app answers. */
+  const pictureWaiting = useRef(new Set<string>());
   const pictureFor = async (shotId: string) => {
     const requestId = `picture-${Date.now().toString(36)}`;
     markServerWork(requestId);
-    const r = await makePicture(id, shotId, requestId);
+    let r: { ok: boolean; detail?: string };
+    try {
+      r = await makePicture(id, shotId, requestId);
+    } catch {
+      pictureWaiting.current.add(shotId);
+      setNote('The app did not answer, so the picture was not started. It is asked for again when the app answers.');
+      return;
+    }
+    pictureWaiting.current.delete(shotId);
     if (!r.ok) setNote(r.detail ?? 'Could not start the picture.');
   };
+  const pictureAgain = useRef<(shotId: string) => Promise<void>>(async () => {});
+  useEffect(() => {
+    pictureAgain.current = pictureFor;
+  });
+  useEffect(() => {
+    const again = () => {
+      for (const shotId of [...pictureWaiting.current]) void pictureAgain.current(shotId);
+    };
+    const timer = setInterval(() => {
+      if (pictureWaiting.current.size > 0) again();
+    }, PICTURE_RETRY_MS);
+    const seen = () => {
+      if (document.visibilityState === 'visible') again();
+    };
+    window.addEventListener('online', again);
+    document.addEventListener('visibilitychange', seen);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('online', again);
+      document.removeEventListener('visibilitychange', seen);
+    };
+  }, []);
 
   const uploadPicture = async (file: File) => {
     if (!selected) return;
@@ -192,6 +269,8 @@ export function Editor({ id }: { id: string }) {
       <span role="status" aria-live="polite" className={`hidden shrink-0 text-xs sm:inline ${film.sync === 'offline' ? 'text-accent-warm' : 'text-ink-400'}`}>
         {SYNC_LINE[film.sync]}
       </span>
+      <IconButton icon={ImagePlus} label="Use this moment as the start picture" tip={moment.ok ? 'Use this moment as the start picture' : moment.reason} size="sm" disabled={!moment.ok} onClick={() => moment.ok && film.act([{ op: 'set_poster', shot: moment.shotId, at: moment.at }], 'Start picture')} />
+      <IconButton icon={Scissors} label="Split at playhead" tip={split.ok ? 'Split at playhead' : split.reason} shortcut="S" size="sm" disabled={!split.ok} onClick={splitHere} />
       <IconButton icon={Undo2} label="Take back" tip="Take back (⌘Z)" size="sm" disabled={!film.canUndo} onClick={film.undo} />
       <IconButton icon={Redo2} label="Put back" tip="Put back (⇧⌘Z)" size="sm" disabled={!film.canRedo} onClick={film.redo} />
       {runningExports > 0 ? <span role="status" className="text-xs text-ink-300">Exporting {runningExports === 1 ? 'a film' : `${runningExports} films`}…</span> : null}
@@ -224,12 +303,20 @@ export function Editor({ id }: { id: string }) {
       plan={plan}
       jobs={film.jobs}
       onSet={(fields) => setShot(fields)}
+      onTrim={(change) => selected && trimShot(selected.id, change)}
+      focusLine={selected ? newShotId === selected.id : false}
+      onFocusedLine={() => setNewShotId(null)}
+      trimNeed={selected ? lineNeedFor(project, spoken, selected) : null}
       onMakePicture={() => void pictureFor(selected.id)}
       onUseTake={(take, kind) => film.act([{ op: 'use_take', shot: selected.id, take, kind }], kind === 'clip' ? 'Use a clip' : 'Use a picture')}
       onUseStill={(stillId) => film.act([{ op: 'use_take', shot: selected.id, take: stillId, kind: 'still' }, { op: 'use_take', shot: selected.id, take: null, kind: 'clip' }], 'Use the still')}
       onUpload={(file) => void uploadPicture(file)}
       clip={clip}
       onStopJob={(jobId) => void stopJob(id, jobId)}
+      library={library}
+      onUseLibrary={placeLibraryInShot}
+      saving={film.sync === 'saving'}
+      references={project.references}
     />
   ) : (
     <p className="text-sm text-ink-400">Choose a shot to see its words, picture and camera.</p>
@@ -247,7 +334,7 @@ export function Editor({ id }: { id: string }) {
       onMakePicture={(shotId) => void pictureFor(shotId)}
       onRemove={(shotId) => film.act([{ op: 'remove_shot', id: shotId }], 'Remove a shot')}
       onDuplicate={(shotId) => film.act([{ op: 'duplicate_shot', id: shotId }], 'Duplicate a shot')}
-      onAdd={() => film.act([{ op: 'add_shot', shot: {} } as Op], 'Add a shot')}
+      onAdd={addShot}
       onStopJob={(jobId) => void stopJob(id, jobId)}
     />
   );
@@ -256,11 +343,12 @@ export function Editor({ id }: { id: string }) {
     <Player project={project} plan={plan} format={currentFormat} onFormat={setFormat} selectedIndex={selectedIndex} onSelectIndex={onSelectIndex} onTime={setPlayhead} onVoiceReady={() => setSpokenRev((n) => n + 1)} phone={phone} />
   );
 
+  // The length each line needs: the real spoken length once the voice has made it, the estimate before that. The ends stop there.
   const timeline = (
-    <Timeline shots={shots} selectedId={selectedId} music={project.music.asset ? project.music.title || 'Music' : null} voiceOn={project.voice.on} playhead={playhead} onSelect={setSelectedId} onSeconds={(shotId, seconds) => film.act([{ op: 'set_shot', id: shotId, fields: { seconds } }], 'Change a length')} />
+    <Timeline shots={shots} selectedId={selectedId} music={project.music.asset ? project.music.title || 'Music' : null} voiceOn={project.voice.on} playhead={playhead} onSelect={setSelectedId} onTrim={trimShot} needFor={(shot) => lineNeedFor(project, spoken, shot)} />
   );
 
-  const settings = <FilmSettings filmId={id} project={project} onAct={(ops, label) => film.act(ops, label)} onUpload={async (f) => (await uploadAsset(id, f)).asset} />;
+  const settings = <FilmSettings filmId={id} project={project} onAct={(ops, label) => film.act(ops, label)} onUpload={async (f) => (await uploadAsset(id, f)).asset} library={library} />;
 
   const dialogs = (
     <>

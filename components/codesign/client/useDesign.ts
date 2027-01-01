@@ -16,6 +16,9 @@ export type Sync = 'loading' | 'ready' | 'saving' | 'offline' | 'missing';
 
 interface Queued { run: () => Promise<boolean>; }
 
+/** How often unsent changes are tried again while the app does not answer. */
+export const RETRY_MS = 3000;
+
 export function useDesign(id: string) {
   const [design, setDesign] = useState<Design | null>(null);
   const [sync, setSync] = useState<Sync>('loading');
@@ -31,6 +34,9 @@ export function useDesign(id: string) {
   /** True while the person is mid-gesture (a drag, a text edit). Other people's changes wait until it ends. */
   const holding = useRef(false);
   const waiting = useRef(false);
+  /** The next try of unsent changes, when the app did not answer. */
+  const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const drainAgain = useRef<() => Promise<void>>(async () => {});
 
   const show = useCallback((next: Design) => {
     latest.current = next;
@@ -64,17 +70,26 @@ export function useDesign(id: string) {
         try {
           ok = await queue.current[0]!.run();
         } catch {
+          // The app did not answer: the changes wait here, and are tried again in a few seconds (and when the connection returns).
           setSync('offline');
+          if (retry.current) clearTimeout(retry.current);
+          retry.current = setTimeout(() => void drainAgain.current(), RETRY_MS);
           return;
         }
         if (!ok) return;
         queue.current.shift();
       }
+      if (retry.current) clearTimeout(retry.current);
+      retry.current = null;
       setSync('ready');
     } finally {
       draining.current = false;
     }
   }, []);
+
+  useEffect(() => {
+    drainAgain.current = drain;
+  }, [drain]);
 
   useEffect(() => {
     let cancelled = false;
@@ -89,6 +104,7 @@ export function useDesign(id: string) {
     window.addEventListener('online', online);
     return () => {
       cancelled = true;
+      if (retry.current) clearTimeout(retry.current);
       window.removeEventListener('online', online);
     };
   }, [id, adopt, drain]);

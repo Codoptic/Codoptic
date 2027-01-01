@@ -5,17 +5,21 @@ import { Play, Trash2, Plus, Upload } from 'lucide-react';
 import { useId, useState } from 'react';
 import type { MusicMood, Op, Project, Reference } from '@/lib/costudio/types';
 import { assetUrl, listenVoice, setMusic } from '../api';
+import { VOICES } from '../model/voices';
 import { CommitText } from './Commit';
+import { LibrarySection } from './Library';
+import type { LibraryView } from '../client/useLibrary';
 
 export interface FilmSettingsProps {
   filmId: string;
   project: Project;
   onAct: (ops: Op[], label?: string) => void;
   onUpload: (file: File) => Promise<string>;
+  /** The library, shown at the foot of the film's settings. */
+  library?: LibraryView;
 }
 
 const FONTS = ['Inter', 'Source Serif 4', 'JetBrains Mono'] as const;
-const VOICES = ['Samantha', 'Alex', 'Daniel'];
 const KINDS: Reference['kind'][] = ['person', 'product', 'place', 'style'];
 const SECTION = 'grid gap-2 border-t border-ink-800 pt-4';
 const LABEL = 'text-xs font-medium uppercase tracking-wide text-ink-400';
@@ -31,7 +35,7 @@ const MOODS: Array<{ id: MusicMood; label: string }> = [
 const FIELD = 'h-11 w-full min-w-0 rounded-lg border border-ink-700 bg-ink-950 px-3 text-sm text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:h-9';
 
 /** The film's settings: the look, the people and products, the voice, the music, the captions, and the colours and font. */
-export function FilmSettings({ filmId, project, onAct, onUpload }: FilmSettingsProps) {
+export function FilmSettings({ filmId, project, onAct, onUpload, library }: FilmSettingsProps) {
   const [name, setName] = useState('');
   const [kind, setKind] = useState<Reference['kind']>('person');
   const [look, setLook] = useState('');
@@ -144,6 +148,20 @@ export function FilmSettings({ filmId, project, onAct, onUpload }: FilmSettingsP
         </label>
       </section>
 
+      <section aria-label="Levels" className={SECTION}>
+        <p className={LABEL}>Levels</p>
+        <p className="text-xs text-ink-400">The middle is the sound the film has always had. Double click a slider to set it back.</p>
+        {([
+          { key: 'voice', label: 'Voice', value: project.voice.level ?? 1, set: (level: number) => ({ voice: { ...project.voice, level } }) },
+          { key: 'under', label: 'Music under voice', value: project.music.under ?? 1, set: (under: number) => ({ music: { ...project.music, under } }) },
+        ] as const).map((l) => (
+          <label key={l.key} className="grid gap-1 text-xs text-ink-300" onDoubleClick={() => onAct([{ op: 'set', fields: l.set(1) }], 'Levels')}>
+            <span>{l.label}: {Math.round(l.value * 100)}%</span>
+            <input type="range" min={0} max={200} step={5} aria-label={`${l.label} level`} value={Math.round(l.value * 100)} onChange={(e) => onAct([{ op: 'set', fields: l.set(Number(e.target.value) / 100) }], 'Levels')} className="h-11 accent-accent md:h-6" />
+          </label>
+        ))}
+      </section>
+
       <section aria-label="Captions" className={SECTION}>
         <p className={LABEL}>Captions</p>
         <label className={CHECK}><input type="checkbox" name="captions-on" checked={project.captions.on} onChange={(e) => onAct([{ op: 'set', fields: { captions: { ...project.captions, on: e.target.checked } } }], 'Captions')} className="h-4 w-4 accent-accent" />Show captions</label>
@@ -168,6 +186,7 @@ export function FilmSettings({ filmId, project, onAct, onUpload }: FilmSettingsP
           {FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
         </select>
       </section>
+      {library ? <LibrarySection library={library} /> : null}
     </div>
   );
 }

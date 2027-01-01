@@ -184,3 +184,73 @@ it('has an optional "What moves" box above the clip button, saved to the shot\'s
   expect(p.onSet).toHaveBeenCalledWith({ action: 'The cat turns its head' });
   root.unmount();
 });
+
+const person = { id: 'lib-1', name: 'Dough', kind: 'person' as const, look: 'Short grey hair', asset: null };
+const library = (kind: 'person' | 'place' = 'person') => ({
+  entries: [{ id: '1', kind, name: kind === 'person' ? 'Dough' : 'Cafe', look: 'Warm', asset: null, at: 1 }], limit: 200, loaded: true, notice: null, pending: null,
+  save: vi.fn(async () => true), rename: vi.fn(async () => undefined), remove: vi.fn(), undoRemove: vi.fn(), clearNotice: vi.fn(), reload: vi.fn(async () => undefined),
+});
+
+it('lists the people and places in this shot, and takes one out in one step', async () => {
+  const p = { ...props(shot({ references: ['lib-1'] })), references: [person] };
+  const root = createRoot(box);
+  await act(async () => root.render(<ShotDetails {...p} />));
+  const list = box.querySelector('[aria-label="In this shot"]');
+  expect(list?.textContent).toContain('Dough (person or character)');
+  await act(async () => box.querySelector<HTMLButtonElement>('[aria-label="Remove Dough from this shot"]')!.click());
+  expect(p.onSet).toHaveBeenCalledWith({ references: [] });
+  root.unmount();
+});
+
+it('after a pick from the library, says that the next picture will follow a person', async () => {
+  const p = { ...props(shot()), references: [], library: library('person'), onUseLibrary: vi.fn() };
+  const root = createRoot(box);
+  await act(async () => root.render(<ShotDetails {...p} />));
+  await act(async () => [...box.querySelectorAll('button')].find((b) => b.textContent?.includes('From the library'))!.click());
+  await act(async () => box.querySelector<HTMLButtonElement>('[aria-label="Library entries"] button')!.click());
+  expect(p.onUseLibrary).toHaveBeenCalled();
+  expect(box.textContent).toContain('The next picture will follow Dough');
+  root.unmount();
+});
+
+it('after a pick of a place the picture does not name, says what to write so the next picture follows it', async () => {
+  const p = { ...props(shot()), references: [], library: library('place'), onUseLibrary: vi.fn() };
+  const root = createRoot(box);
+  await act(async () => root.render(<ShotDetails {...p} />));
+  await act(async () => [...box.querySelectorAll('button')].find((b) => b.textContent?.includes('From the library'))!.click());
+  await act(async () => box.querySelector<HTMLButtonElement>('[aria-label="Library entries"] button')!.click());
+  expect(box.textContent).toContain('Say Cafe in the picture words so the next picture follows them');
+  expect(box.textContent).not.toContain('The next picture will follow Cafe');
+  root.unmount();
+});
+
+it('shows the title places (Middle, Lower third, Top) only when the shot has a title', async () => {
+  const root = createRoot(box);
+  await act(async () => root.render(<ShotDetails {...props(shot({ title: null }))} />));
+  expect(box.querySelector('[role="radiogroup"]')).toBeNull();
+  expect(box.textContent).not.toContain('Lower third');
+  await act(async () => root.render(<ShotDetails {...props(shot({ title: { text: 'Rain', place: 'lower' } }))} />));
+  expect(box.querySelector('[role="radiogroup"]')).not.toBeNull();
+  expect(box.textContent).toContain('Lower third');
+  root.unmount();
+});
+
+it('a shot just added takes the keyboard in its spoken-line box', async () => {
+  const root = createRoot(box);
+  const onFocusedLine = vi.fn();
+  await act(async () => root.render(<ShotDetails {...props(shot({ line: '' }))} focusLine onFocusedLine={onFocusedLine} />));
+  const words = box.querySelector<HTMLTextAreaElement>('[aria-label="Spoken line"] textarea');
+  await vi.waitFor(() => expect(document.activeElement).toBe(words));
+  expect(onFocusedLine).toHaveBeenCalledTimes(1);
+  root.unmount();
+});
+
+it('does not take the keyboard for a shot that was not just added', async () => {
+  const root = createRoot(box);
+  const outside = document.body.appendChild(document.createElement('button'));
+  outside.focus();
+  await act(async () => root.render(<ShotDetails {...props(shot({ line: '' }))} />));
+  expect(document.activeElement).toBe(outside);
+  outside.remove();
+  root.unmount();
+});

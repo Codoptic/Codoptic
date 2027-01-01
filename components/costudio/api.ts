@@ -249,8 +249,8 @@ export async function listenVoice(id: string, text: string): Promise<{ ok: boole
 }
 
 /** Says one line in the film's voice, with the sound's real length, for the player. Null when the sound cannot be made. */
-export async function listenLine(id: string, text: string): Promise<{ asset: string; seconds: number } | null> {
-  const { status, body } = await send<{ asset?: string; seconds?: number }>(`/${id}/listen`, { method: 'POST', body: JSON.stringify({ text }) });
+export async function listenLine(id: string, text: string, voice?: string | null): Promise<{ asset: string; seconds: number } | null> {
+  const { status, body } = await send<{ asset?: string; seconds?: number }>(`/${id}/listen`, { method: 'POST', body: JSON.stringify(voice ? { text, voice } : { text }) });
   return status === 201 && body.asset && typeof body.seconds === 'number' ? { asset: body.asset, seconds: body.seconds } : null;
 }
 
@@ -270,9 +270,10 @@ export function subscribe(id: string, onEvent: (e: FilmEvent) => void): () => vo
 }
 
 /** The real spoken length of each line that has been spoken on this Mac. A line not yet spoken has no entry. */
-export async function timings(id: string): Promise<{ spoken: Record<string, { seconds: number; words: { text: string; start: number; end: number }[] }> }> {
+/** The real spoken lengths of the film's lines. `ok` is false when the app could not say: the screen tries again. */
+export async function timings(id: string): Promise<{ ok: boolean; spoken: Record<string, { seconds: number; words: { text: string; start: number; end: number }[] }> }> {
   const { status, body } = await send<{ spoken?: Record<string, { seconds: number; words: { text: string; start: number; end: number }[] }> }>(`/${id}/timing`);
-  return status === 200 && body.spoken ? { spoken: body.spoken } : { spoken: {} };
+  return status === 200 && body.spoken ? { ok: true, spoken: body.spoken } : { ok: false, spoken: {} };
 }
 
 /** Where a file of the film can be shown from. */
@@ -303,3 +304,47 @@ export async function makeClip(id: string, shot: string, parts = 1): Promise<{ o
   const { status, body } = await send<{ error?: string }>(`/${id}/jobs`, { method: 'POST', body: JSON.stringify({ kind: 'clip', shot, ...(parts > 1 ? { parts } : {}) }) });
   return status === 202 ? { ok: true } : { ok: false, detail: body.error ?? 'The clip could not be made.' };
 }
+
+/** One library entry: a person, place or look, with its words and its picture when it has one. */
+export interface LibraryItem { id: string; kind: 'person' | 'place' | 'look'; name: string; look: string; asset: { hash: string; ext: string; mime: string } | null; at: number }
+
+/** The library, with the most entries it keeps. */
+export async function listLibrary(): Promise<{ entries: LibraryItem[]; limit: number }> {
+  const { status, body } = await send<{ entries?: LibraryItem[]; limit?: number }>('/library');
+  return status === 200 ? { entries: body.entries ?? [], limit: body.limit ?? 200 } : { entries: [], limit: 200 };
+}
+
+/** Saves a shot's person, place or look to the library. The refusal words are the ones a shot gets. */
+export async function saveShotToLibrary(filmId: string, shot: string, kind: LibraryItem['kind'], name: string): Promise<{ ok: true; entry: LibraryItem } | { ok: false; detail: string }> {
+  const { status, body } = await send<{ ok?: boolean; entry?: LibraryItem; error?: string }>(`/${filmId}/library`, { method: 'POST', body: JSON.stringify({ action: 'save', shot, kind, name }) });
+  return status === 201 && body.entry ? { ok: true, entry: body.entry } : { ok: false, detail: body.error ?? 'The entry could not be saved.' };
+}
+
+/** Uses a library entry in a film, and in a shot when one is named: one change, so one Undo takes it back. */
+export async function placeLibraryEntry(filmId: string, req: { entry: string; shot?: string; rev: number; requestId: string }): Promise<ChangeResult> {
+  try {
+    const { status, body } = await send<{ ok?: boolean; why?: string; error?: string; rev?: number; project?: Project }>(`/${filmId}/library`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'use', ...req }),
+    });
+    if (status === 200 && body.project && typeof body.rev === 'number') return { ok: true, rev: body.rev, project: body.project };
+    return changeFrom(status, body);
+  } catch (err) {
+    return offline(err instanceof Error ? err.message : 'The entry could not be used.');
+  }
+}
+
+/** Renames an entry. A name the rule refuses comes back with its words. */
+export async function renameLibraryEntry(id: string, name: string): Promise<{ ok: true } | { ok: false; detail: string }> {
+  const { status, body } = await send<{ ok?: boolean; error?: string }>('/library', { method: 'PATCH', body: JSON.stringify({ id, name }) });
+  return status === 200 ? { ok: true } : { ok: false, detail: body.error ?? 'The name could not be changed.' };
+}
+
+/** Removes an entry from the library. A film that used it keeps its own copy. */
+export async function removeLibraryEntry(id: string): Promise<boolean> {
+  const { status } = await send<unknown>(`/library?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+  return status === 200;
+}
+
+/** A library entry's picture, by its hash (served only while an entry holds it). */
+export const libraryPictureUrl = (hash: string): string => `${BASE}/library/pictures/${hash}`;

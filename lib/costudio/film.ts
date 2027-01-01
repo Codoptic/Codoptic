@@ -18,7 +18,7 @@ import { TAIL_MOVE, clipTailOf, filmMoveFor } from './clipCamera';
 import { FILM_NEEDS_BYTES, freeBytesAt, lowSpaceWordsFor } from './freeSpace';
 import { captionCues, captionOptions, frameSize, titleLines, titleWrap } from './overlayRules';
 import { drawOverlays, type OverlayJob } from './words';
-import { speakLine, voiceFor, type SpokenFile } from './voice';
+import { DEFAULT_VOICE, speakLine, voiceFor, voiceOnThisMac, type SpokenFile } from './voice';
 
 export interface PieceOverlay {
   key: string;
@@ -33,7 +33,9 @@ export interface PieceOverlay {
 export interface PieceSpec {
   key: string;
   /** For a clip: its real length in seconds (the frames it kept), and whether its words ask for a steady camera (then the film adds the move). */
-  source: { kind: 'still' | 'clip'; file: string; key: string; seconds?: number; steady?: boolean };
+  source: { kind: 'still' | 'clip'; file: string; key: string; seconds?: number; steady?: boolean; from?: number };
+  /** The piece's place in its shot's camera move (a split shot's second half runs the rest of the move). Absent: the whole shot. */
+  part?: { offset: number; of: number };
   move: Move;
   seconds: number;
   width: number;
@@ -47,9 +49,17 @@ export interface PieceSpec {
 }
 
 export interface JoinPiece { file: string; seconds: number; start: number; overlap: number; transition?: 'fade' | 'fadeblack' }
+/** One shot's spoken line, placed on the film's clock. The voices are mixed in the join, so a line can run on past its shot. */
+export interface JoinVoice { file: string; start: number }
 export interface JoinInput {
   pieces: JoinPiece[];
-  music: { file: string; level: number } | null;
+  /** The spoken lines, each at its start on the film's clock. */
+  voices?: JoinVoice[];
+  /** The voice's level: 1 is the level the voice was made at. Absent: 1. */
+  voiceLevel?: number;
+  music: { file: string; level: number; under?: number } | null;
+  /** False only when a measurement needs the mix before loudness normalisation (a single-pass loudnorm changes its gain over time). Absent: true. */
+  normalise?: boolean;
   total: number;
   out: string;
   width: number;
@@ -78,12 +88,12 @@ function ease(n: number): string {
  * The renderer's version. It is part of every piece's key, so a change to how a move or a caption is drawn makes new pieces rather
  * than reusing old ones.
  */
-export const PIECE_VERSION = 4;
+export const PIECE_VERSION = 6;
 const ZOOM_TOP = 1 + ZOOM_RANGE;
 
 /** The zoom and pan expressions for one move. None uses a comma, which ffmpeg's filter syntax would read as a new option. */
-function moveExpressions(move: Move, n: number, fx: number, fy: number): { z: string; x: string; y: string } {
-  const e = ease(n);
+function moveExpressions(move: Move, n: number, fx: number, fy: number, part?: { offset: number; of: number }): { z: string; x: string; y: string } {
+  const e = moveEase(n, part);
   const panX = `(iw-iw/zoom)*${fx}`;
   const panY = `(ih-ih/zoom)*${fy}`;
   switch (move) {
@@ -101,6 +111,14 @@ function moveExpressions(move: Move, n: number, fx: number, fy: number): { z: st
     default:
       return { z: `1+${ZOOM_RANGE}*${e}`, x: panX, y: panY };
   }
+}
+
+/** The ease of a move over a piece. A piece that is part of a longer shot eases over the whole shot, from where it starts. */
+function moveEase(n: number, part?: { offset: number; of: number }): string {
+  if (!part) return ease(n);
+  const off = Math.round(part.offset * FPS);
+  const total = Math.max(n, Math.round(part.of * FPS));
+  return `(1-cos(PI*min(1,(${off}+on)/(${total}-1))))/2`;
 }
 
 /** The ffmpeg arguments for one shot's piece. Pure: no file is read or written here. */
@@ -122,7 +140,7 @@ export function pieceArgs(spec: PieceSpec, out: string): string[] {
     inputs.push('-loop', '1', '-framerate', String(FPS), '-t', sec, '-i', spec.source.file);
     parts.push(`[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}:(in_w-${W})*${fx}:(in_h-${H})*${fy},setsar=1,format=yuv420p[base]`);
   } else if (isZoom) {
-    const m = moveExpressions(spec.move, n, fx, fy);
+    const m = moveExpressions(spec.move, n, fx, fy, spec.part);
     inputs.push('-i', spec.source.file);
     parts.push(
       `[0:v]scale=${UW}:${UH}:force_original_aspect_ratio=increase,crop=${UW}:${UH}:(in_w-${UW})*${fx}:(in_h-${UH})*${fy}` +
@@ -132,8 +150,12 @@ export function pieceArgs(spec: PieceSpec, out: string): string[] {
     // A clip is cropped to the frame. A move the person chose runs over the whole shot, as a still's does. A shot longer than its
     // clip is filled: with that move, or, for "Fixed camera", the clip plays as made and its last frame pushes in slowly for the rest.
     inputs.push('-i', spec.source.file);
-    const clipBase = `[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}:(in_w-${W})*${fx}:(in_h-${H})*${fy},fps=${FPS}`;
-    const clipSeconds = spec.source.seconds;
+    // The clip plays from its in-point: a trimmed start or a split's second half begins there, not at the clip's first frame.
+    const from = spec.source.from ?? 0;
+    const seek = from > 0 ? `trim=start=${fmt(from)},setpts=PTS-STARTPTS,` : '';
+    const clipBase = `[0:v]${seek}scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}:(in_w-${W})*${fx}:(in_h-${H})*${fy},fps=${FPS}`;
+    const available = spec.source.seconds === undefined ? undefined : Math.max(0, spec.source.seconds - from);
+    const clipSeconds = available;
     const tail = clipSeconds === undefined ? 0 : clipTailOf(clipSeconds, spec.seconds);
     if (clipSeconds !== undefined && tail > 0 && spec.move === 'hold') {
       const cs = fmt(clipSeconds);
@@ -147,7 +169,7 @@ export function pieceArgs(spec: PieceSpec, out: string): string[] {
       );
       parts.push('[mainClip][tailClip]concat=n=2:v=1:a=0,setsar=1,format=yuv420p[base]');
     } else if (spec.move !== 'hold') {
-      const m = moveExpressions(spec.move, n, fx, fy);
+      const m = moveExpressions(spec.move, n, fx, fy, spec.part);
       parts.push(
         `${clipBase},tpad=stop_mode=clone:stop_duration=${sec},trim=duration=${sec},setpts=PTS-STARTPTS,scale=${UW}:${UH}:flags=lanczos` +
           `,zoompan=z='${m.z}':x='${m.x}':y='${m.y}':d=1:s=${W}x${H}:fps=${FPS},setsar=1,format=yuv420p[base]`,
@@ -198,6 +220,8 @@ export function pieceKey(spec: PieceSpec): string {
     source: spec.source.key,
     clip: spec.source.seconds ?? null,
     steady: spec.source.steady ?? null,
+    from: spec.source.from ?? null,
+    part: spec.part ? [fmt(spec.part.offset), fmt(spec.part.of)] : null,
     move: spec.move,
     seconds: spec.seconds,
     size: [spec.width, spec.height],
@@ -221,6 +245,7 @@ export function duckingFilter(): string {
 /** The ffmpeg arguments that join the pieces with their cuts and crossfades, and mix the music under the voice. */
 export function joinArgs(input: JoinInput): string[] {
   const { pieces, music, total } = input;
+  const voices = input.voices ?? [];
   const inputs: string[] = pieces.flatMap((p) => ['-i', p.file]);
   const parts: string[] = [];
   let acc = '0:v';
@@ -244,17 +269,61 @@ export function joinArgs(input: JoinInput): string[] {
   parts.push(`[${acc}]format=yuv420p,fps=${FPS}[vout]`);
   parts.push(`[${accA}]aformat=sample_fmts=fltp:channel_layouts=stereo[va]`);
   const lengthSec = fmt(total);
+  const loudness = input.normalise === false ? 'anull' : 'loudnorm=I=-14:TP=-1.5:LRA=11';
+  // The spoken lines: each is delayed to its start and mixed over the silent picture track. A line may run past its shot.
+  // Two mixes are made from the same lines: the music ducks under the voice at its own level, and the voice is mixed at the
+  // voice level. So the voice level changes the voice against the music, and does not also change how far the music ducks.
+  let speech = 'va';
+  let key = 'va';
+  if (voices.length > 0) {
+    const level = input.voiceLevel ?? 1;
+    // Without music there is nothing to duck under, so the lines are mixed once.
+    const twice = music !== null;
+    const keyIns: string[] = twice ? ['[vkA]'] : [];
+    const outIns: string[] = [twice ? '[voA]' : '[va]'];
+    if (twice) parts.push('[va]asplit=2[vkA][voA]');
+    voices.forEach((v, k) => {
+      const index = pieces.length + k;
+      inputs.push('-i', v.file);
+      const ms = Math.max(0, Math.round(v.start * 1000));
+      const from = `[${index}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo`;
+      if (twice) {
+        parts.push(`${from},asplit=2[vk${k}s][vo${k}s]`);
+        parts.push(`[vk${k}s]adelay=${ms}:all=1[vk${k}]`);
+        parts.push(`[vo${k}s]volume=${fmt(level)},adelay=${ms}:all=1[vo${k}]`);
+        keyIns.push(`[vk${k}]`);
+        outIns.push(`[vo${k}]`);
+      } else {
+        parts.push(`${from},volume=${fmt(level)},adelay=${ms}:all=1[vo${k}]`);
+        outIns.push(`[vo${k}]`);
+      }
+    });
+    if (twice) {
+      parts.push(`${keyIns.join('')}amix=inputs=${voices.length + 1}:duration=first:dropout_transition=0:normalize=0[speechKey]`);
+      key = 'speechKey';
+    }
+    parts.push(`${outIns.join('')}amix=inputs=${voices.length + 1}:duration=first:dropout_transition=0:normalize=0[speechOut]`);
+    speech = 'speechOut';
+  }
   if (music) {
-    // The music loops and is cut to the film, so its input follows the pieces and has the next index.
+    // The music loops and is cut to the film, so its input follows the voices and has the next index.
     inputs.push('-stream_loop', '-1', '-i', music.file);
-    const mi = pieces.length;
+    const mi = pieces.length + voices.length;
     parts.push(`[${mi}:a]atrim=0:${lengthSec},asetpts=N/SR/TB,afade=t=in:st=0:d=1,afade=t=out:st=${fmt(Math.max(0, total - 2))}:d=2,volume=${fmt(music.level * 0.6)}[mu]`);
-    parts.push('[va]asplit=2[va1][va2]');
-    parts.push(`[mu][va1]${duckingFilter()}[duck]`);
-    parts.push('[va2][duck]amix=inputs=2:duration=first:normalize=0[mix]');
-    parts.push('[mix]loudnorm=I=-14:TP=-1.5:LRA=11[aout]');
+    // The key and the mixed voice are one stream when there are no lines: split it so each is used once.
+    const split = key === speech;
+    if (split) parts.push(`[${key}]asplit=2[va1][va2]`);
+    parts.push(`[mu][${split ? 'va1' : key}]${duckingFilter()}[duck]`);
+    let under = 'duck';
+    if (music.under !== undefined && music.under !== 1) {
+      parts.push(`[duck]volume=${fmt(music.under)}[duckU]`);
+      under = 'duckU';
+    }
+    parts.push(`[${split ? 'va2' : speech}][${under}]amix=inputs=2:duration=first:normalize=0[mix]`);
+    parts.push(`[mix]${loudness}[aout]`);
   } else {
-    parts.push('[va]loudnorm=I=-14:TP=-1.5:LRA=11[aout]');
+    // A film with no voice and no music is digital silence, and loudnorm turns silence into NaN (the encoder then fails on short films).
+    parts.push(`[${speech}]${voices.length === 0 ? 'anull' : loudness}[aout]`);
   }
   const enc = input.draft ? ENCODE_DRAFT : ENCODE_FINAL;
   return [
@@ -344,6 +413,8 @@ export interface FilmResult {
 }
 
 export interface RenderOptions extends Omit<JobOptions, 'totalSeconds'> {
+  /** For a measurement only: the film's mix before loudness normalisation, in a file of its own. The product never sets it. */
+  normalise?: boolean;
   /** Called with the job's name and its fraction, from 0 to 1. */
   onStep?: (says: string, fraction: number | null) => void;
   /** The free bytes where the film is made. Read from the disk when absent. */
@@ -372,7 +443,11 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
       const line = shot.line.trim();
       if (!line) continue;
       opts.onStep?.(`Speaking shot "${shot.name}"`, null);
-      const made = await speakLine(line, { voice: voiceFor(project.voice.name), rate: project.voice.rate, cacheDir: workDir, signal: opts.signal });
+      // A film from another Mac may name a voice this Mac does not have: that line uses the default voice, and the person is told.
+      const wanted = voiceFor(shot.voice ?? project.voice.name);
+      const usable = (await voiceOnThisMac(wanted)) ? wanted : DEFAULT_VOICE;
+      if (usable !== wanted) opts.onStep?.(`The voice ${wanted} is not on this Mac, so ${DEFAULT_VOICE} speaks "${shot.name}".`, null);
+      const made = await speakLine(line, { voice: usable, rate: project.voice.rate, cacheDir: workDir, signal: opts.signal });
       voiceFiles[shot.id] = made;
       spoken[shot.id] = { seconds: made.seconds, words: made.words };
     }
@@ -383,6 +458,7 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
   // 2. Titles and captions, drawn once for the whole film.
   const tOverlays = Date.now();
   const overlays = new Map<string, { file: string; start: number; end: number; key: string; fadeIn?: boolean; fadeOut?: boolean }[]>();
+  const allWords = plan.placed.flatMap((p) => p.words);
   const jobs: OverlayJob[] = [];
   const titleOverlaySize = { format, width: W, height: H, brand: project.brand };
   for (const p of plan.placed) {
@@ -398,8 +474,10 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
       list.push({ file: job.file, start, end: Math.max(start + 0.5, p.seconds - 0.4), key });
       jobs.push(job);
     }
-    if (project.captions.on && p.words.length > 0) {
-      const rel = p.words.map((w) => ({ text: w.text, start: w.start - p.start, end: w.end - p.start }));
+    if (project.captions.on && allWords.length > 0) {
+      // The words that fall in this shot, whichever shot their line began in: a line that runs on is captioned where it is heard.
+      const heard = allWords.filter((w) => w.start >= p.start - 1e-6 && w.start < p.start + p.seconds - 1e-6);
+      const rel = heard.map((w) => ({ text: w.text, start: w.start - p.start, end: w.end - p.start }));
       const cues = captionCues(rel, captionOptions(format, project.captions.style));
       cues.forEach((cue, i) => {
         const job: OverlayJob = { file: '', kind: 'caption', caption: { cue, style: project.captions.style } };
@@ -438,11 +516,13 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
       // A clip made with a steady camera gets the chosen move here; an older clip already has its move in its words (filmMoveFor).
       move: filmMoveFor(shot.move, source.kind === 'clip' ? { steady: source.steady === true } : null),
       seconds: p.seconds,
+      part: shot.part,
       width: W,
       height: H,
       focus,
       overlays: (overlays.get(p.shot) ?? []).map((o) => ({ key: o.key, file: o.file, start: o.start, end: o.end, fadeIn: o.fadeIn, fadeOut: o.fadeOut })),
-      voice: voiceFiles[shot.id]?.file ?? null,
+      // The voice is mixed in the join (see joinArgs), so a line can run on past its shot.
+      voice: null,
       draft,
     };
     spec.key = pieceKey(spec);
@@ -460,12 +540,16 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
   // 4. Join the pieces and mix in the music.
   const tJoin = Date.now();
   const musicFile = input.bed ? await input.bed(plan.total) : project.music.asset ? input.assetPath(project.music.asset) : null;
-  const film = path.join(workDir, 'films', `${project.id}-${format.replace(':', 'x')}-${draft ? 'draft' : 'final'}.mp4`);
+  const raw = opts.normalise === false ? '-raw' : '';
+  const film = path.join(workDir, 'films', `${project.id}-${format.replace(':', 'x')}-${draft ? 'draft' : 'final'}${raw}.mp4`);
   opts.onStep?.(draft ? 'Joining the draft' : 'Joining the film', 0);
   await runFfmpegJob(
     joinArgs({
       pieces: joinPieces,
-      music: musicFile ? { file: musicFile, level: project.music.level } : null,
+      voices: plan.placed.flatMap((p) => (p.speech !== undefined && voiceFiles[p.shot] ? [{ file: voiceFiles[p.shot]!.file, start: p.speech }] : [])),
+      voiceLevel: project.voice.level ?? 1,
+      music: musicFile ? { file: musicFile, level: project.music.level, under: project.music.under ?? 1 } : null,
+      normalise: opts.normalise !== false,
       total: plan.total,
       out: film,
       width: W,
@@ -502,7 +586,7 @@ export function pictureOf(shot: Shot, assetPath: (id: string) => string | null):
   if (!take) return null;
   const file = assetPath(take.asset);
   if (!file) return null;
-  return take.kind === 'clip' ? { kind: 'clip', file, key: take.asset, seconds: take.seconds, steady: take.camera === 'steady' } : { kind: take.kind, file, key: take.asset };
+  return take.kind === 'clip' ? { kind: 'clip', file, key: take.asset, seconds: take.seconds, steady: take.camera === 'steady', from: take.trimFrom ?? 0 } : { kind: take.kind, file, key: take.asset };
 }
 
 function fileExistsSync(file: string): boolean {
