@@ -84,6 +84,8 @@ async function continueConversation(request: { sessionId: string; projectRoot: s
   const code = await runExec(options, {
     fetch,
     onRun: (info) => void (finishedRun = info.runId),
+    // Remembered when the run starts: the server may hold the conversation even if this connection breaks.
+    onStart: ({ sessionId }) => rememberSession(sessionsFilePath(), options.cwd, sessionId, Date.now(), options.prompt),
     now: Date.now,
     stdout: (text) => void process.stdout.write(text),
     stderr: (text) => void process.stderr.write(text),
@@ -225,6 +227,8 @@ async function main(argv: string[]): Promise<number> {
     // --no-server answers the same routes in this process; the token is for a server, so none is sent.
     fetch: options.noServer ? createInProcessFetch() : fetch,
     onRun: (info) => void (finishedRun = info.runId),
+    // Remembered when the run starts, so a run whose connection broke can still be continued with --continue.
+    onStart: ({ sessionId }) => rememberSession(sessionsFile, options.cwd, sessionId, Date.now(), options.prompt),
     now: Date.now,
     stdout: (text) => void process.stdout.write(text),
     stderr: (text) => void process.stderr.write(text),
