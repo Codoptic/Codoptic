@@ -170,6 +170,7 @@ describe('listening to a line, and showing a file', () => {
         return { file: wav, seconds: 1, words: [], voice: o.voice, rate: 170, method: 'syllables-over-voiced-span', key: 'k' };
       },
       workDir: () => dir,
+      voiceToSpeak: async (wanted: string) => wanted,
     };
     await listenTo(p.id, 'Every morning.', deps, 'Alex');
     await listenTo(p.id, 'Every morning.', deps);

@@ -15,7 +15,7 @@ import { stateDir } from '@/lib/speech/paths';
 import { apply, parseOps } from './ops';
 import { checkAsset, type AssetKind } from './assets';
 import { posterFile, startPicture } from './poster';
-import { cachedSpoken, voiceFor, voiceOnThisMac } from './voice';
+import { cachedSpoken, lineVoiceOf, voiceOnThisMac, voiceToSpeak } from './voice';
 import type { Spoken } from './timeline';
 import { LIMITS, type Format, type Op, type Project } from './types';
 
@@ -425,7 +425,7 @@ async function spokenOf(id: string, project: Project): Promise<Spoken> {
   for (const shot of project.shots) {
     const line = shot.line.trim();
     if (!line) continue;
-    const made = await cachedSpoken(line, { voice: voiceFor(shot.voice ?? project.voice.name), rate: project.voice.rate, cacheDir: workDir }).catch(() => null);
+    const made = await cachedSpoken(line, { voice: await voiceToSpeak(lineVoiceOf(shot, project.voice.name)), rate: project.voice.rate, cacheDir: workDir }).catch(() => null);
     if (made) out[shot.id] = { seconds: made.seconds, words: made.words };
   }
   return out;

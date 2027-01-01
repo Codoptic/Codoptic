@@ -5,14 +5,19 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { costudioRoot, readProject, storeAsset } from './store';
-import { speakLine, voiceFor } from './voice';
+import { lineVoiceOf, speakLine, voiceToSpeak } from './voice';
 import { ToolMissingError } from './exec';
+import { SMALL_FILE_NEEDS_BYTES, freeBytesAt, lowSpaceWordsFor } from './freeSpace';
 
 export interface ListenDeps {
   readProject: typeof readProject;
   storeAsset: typeof storeAsset;
   speak: typeof speakLine;
   workDir: (id: string) => string;
+  /** Free bytes on the disk at a folder. Absent: the real disk is read. A test can replace it. */
+  freeBytes?: (dir: string) => Promise<number | null>;
+  /** The voice that really speaks for a chosen one. Absent: this Mac's own list decides. A test can replace it. */
+  voiceToSpeak?: (wanted: string) => Promise<string>;
 }
 
 export const realListenDeps: ListenDeps = {
@@ -27,14 +32,19 @@ export type ListenResult =
   | { ok: false; why: 'gone' | 'failed'; error: string };
 
 /**
- * Speaks one line and keeps it as a sound of the film. The same line in the same voice is made once. `voice` is a shot's own voice
- * (from this Mac's list, checked by the route); without it the film's voice is used.
+ * Speaks one line and keeps it as a sound of the film. The same line in the same voice is made once. `voice` is a shot's own voice;
+ * without it the film's voice is used. A voice this Mac does not have is spoken in the default voice, as the export does.
  */
 export async function listenTo(id: string, text: string, deps: ListenDeps = realListenDeps, voice?: string): Promise<ListenResult> {
   const film = await deps.readProject(id);
   if (!film) return { ok: false, why: 'gone', error: 'There is no such film.' };
+  // A full disk is said in words before the line is made; the film is not touched.
+  const low = lowSpaceWordsFor(await (deps.freeBytes ?? freeBytesAt)(deps.workDir(id)), SMALL_FILE_NEEDS_BYTES);
+  if (low) return { ok: false, why: 'failed', error: low };
   try {
-    const made = await deps.speak(text.trim(), { voice: voiceFor(voice ?? film.voice.name), rate: film.voice.rate, cacheDir: deps.workDir(id) });
+    // The shot's voice, as the export says it: the player hears the same sound the film will have.
+    const chosen = lineVoiceOf({ voice: voice ?? null }, film.voice.name);
+    const made = await deps.speak(text.trim(), { voice: await (deps.voiceToSpeak ?? voiceToSpeak)(chosen), rate: film.voice.rate, cacheDir: deps.workDir(id) });
     const bytes = new Uint8Array(await fs.readFile(made.file));
     const saved = await deps.storeAsset(id, 'sound', bytes);
     if (!saved.ok) return { ok: false, why: 'failed', error: saved.reason };

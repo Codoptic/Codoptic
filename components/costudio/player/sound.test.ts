@@ -33,13 +33,13 @@ describe('the music follows the film clock', () => {
     const { sound, made } = setup();
     sound.setMusic('music.m4a', 1);
     const music = made[0]!;
-    sound.sync({ t: 12, playing: true, shot: null, local: 0, seek: true });
+    sound.sync({ t: 12, playing: true, line: null, seek: true });
     expect(music.currentTime).toBe(12);
     expect(music.paused).toBe(false);
-    sound.sync({ t: 12.5, playing: false, shot: null, local: 0, seek: false });
+    sound.sync({ t: 12.5, playing: false, line: null, seek: false });
     expect(music.paused).toBe(true);
     // Play again: the music is where the film is, within the drift allowed, not back at its start.
-    sound.sync({ t: 12.5, playing: true, shot: null, local: 0, seek: false });
+    sound.sync({ t: 12.5, playing: true, line: null, seek: false });
     expect(Math.abs(music.currentTime - 12.5)).toBeLessThanOrEqual(DRIFT_SECONDS);
     expect(made).toHaveLength(1);
   });
@@ -48,11 +48,11 @@ describe('the music follows the film clock', () => {
     const { sound, made } = setup();
     sound.setMusic('music.m4a', 1);
     const music = made[0]!;
-    sound.sync({ t: 5, playing: true, shot: null, local: 0, seek: false });
-    sound.sync({ t: 30, playing: true, shot: null, local: 0, seek: true });
+    sound.sync({ t: 5, playing: true, line: null, seek: false });
+    sound.sync({ t: 30, playing: true, line: null, seek: true });
     expect(music.currentTime).toBe(30);
     music.currentTime = 30.9; // the browser drifted by more than allowed
-    sound.sync({ t: 31, playing: true, shot: null, local: 0, seek: false });
+    sound.sync({ t: 31, playing: true, line: null, seek: false });
     expect(Math.abs(music.currentTime - 31)).toBeLessThanOrEqual(DRIFT_SECONDS);
   });
 
@@ -61,9 +61,9 @@ describe('the music follows the film clock', () => {
     sound.setMusic('music.m4a', 0.5);
     sound.setLine('s1', 'line.wav', 3);
     const music = made[0]!;
-    sound.sync({ t: 0.5, playing: true, shot: 's1', local: 0.5, seek: true });
+    sound.sync({ t: 0.5, playing: true, line: { shot: 's1', local: 0.5 }, seek: true });
     expect(music.volume).toBeCloseTo(0.5 * MUSIC_GAIN * DUCK_GAIN, 6);
-    sound.sync({ t: 4, playing: true, shot: null, local: 0, seek: false });
+    sound.sync({ t: 4, playing: true, line: null, seek: false });
     expect(music.volume).toBeCloseTo(0.5 * MUSIC_GAIN, 6);
   });
 });
@@ -73,13 +73,13 @@ describe('each spoken line is its own sound, kept to the film clock', () => {
     const { sound, made } = setup();
     sound.setLine('s1', 'a.wav', 4);
     sound.setLine('s2', 'b.wav', 4);
-    sound.sync({ t: 10, playing: true, shot: 's1', local: 1, seek: true });
+    sound.sync({ t: 10, playing: true, line: { shot: 's1', local: 1 }, seek: true });
     const a = made[0]!;
     const b = made[1]!;
     expect(a.paused).toBe(false);
     expect(a.currentTime).toBe(1);
     expect(b.paused).toBe(true);
-    sound.sync({ t: 12, playing: true, shot: 's2', local: 0, seek: false });
+    sound.sync({ t: 12, playing: true, line: { shot: 's2', local: 0 }, seek: false });
     expect(a.paused).toBe(true);
     expect(b.paused).toBe(false);
     expect(b.currentTime).toBe(0);
@@ -88,10 +88,10 @@ describe('each spoken line is its own sound, kept to the film clock', () => {
   it('seeks inside the line when the person moves the slider, and stops when the line has been said', () => {
     const { sound, made } = setup();
     sound.setLine('s1', 'a.wav', 4);
-    sound.sync({ t: 0, playing: true, shot: 's1', local: 0, seek: true });
-    sound.sync({ t: 2.5, playing: true, shot: 's1', local: 2.5, seek: true });
+    sound.sync({ t: 0, playing: true, line: { shot: 's1', local: 0 }, seek: true });
+    sound.sync({ t: 2.5, playing: true, line: { shot: 's1', local: 2.5 }, seek: true });
     expect(made[0]!.currentTime).toBe(2.5);
-    sound.sync({ t: 4.2, playing: true, shot: 's1', local: 4.2, seek: false });
+    sound.sync({ t: 4.2, playing: true, line: { shot: 's1', local: 4.2 }, seek: false });
     expect(made[0]!.paused).toBe(true);
   });
 
@@ -99,8 +99,8 @@ describe('each spoken line is its own sound, kept to the film clock', () => {
     const { sound, made } = setup();
     sound.setMusic('music.m4a', 1);
     sound.setLine('s1', 'a.wav', 4);
-    sound.sync({ t: 0, playing: false, shot: 's1', local: 0, seek: false });
-    sound.sync({ t: 7, playing: false, shot: 's1', local: 1.5, seek: true });
+    sound.sync({ t: 0, playing: false, line: { shot: 's1', local: 0 }, seek: false });
+    sound.sync({ t: 7, playing: false, line: { shot: 's1', local: 1.5 }, seek: true });
     expect(made[0]!.currentTime).toBe(7);
     expect(made[1]!.currentTime).toBe(1.5);
     expect(made[0]!.paused).toBe(true);
@@ -110,10 +110,10 @@ describe('each spoken line is its own sound, kept to the film clock', () => {
   it('pauses every sound when the film is paused, and plays again from the same place', () => {
     const { sound, made } = setup();
     sound.setLine('s1', 'a.wav', 4);
-    sound.sync({ t: 1, playing: true, shot: 's1', local: 1, seek: true });
-    sound.sync({ t: 1.2, playing: false, shot: 's1', local: 1.2, seek: false });
+    sound.sync({ t: 1, playing: true, line: { shot: 's1', local: 1 }, seek: true });
+    sound.sync({ t: 1.2, playing: false, line: { shot: 's1', local: 1.2 }, seek: false });
     expect(made[0]!.paused).toBe(true);
-    sound.sync({ t: 1.2, playing: true, shot: 's1', local: 1.2, seek: false });
+    sound.sync({ t: 1.2, playing: true, line: { shot: 's1', local: 1.2 }, seek: false });
     expect(made[0]!.paused).toBe(false);
     expect(Math.abs(made[0]!.currentTime - 1.2)).toBeLessThanOrEqual(DRIFT_SECONDS);
   });
@@ -148,11 +148,11 @@ describe('each spoken line is its own sound, kept to the film clock', () => {
       return a;
     });
     sound.setLine('s1', 'a.wav', 4);
-    sound.sync({ t: 0, playing: true, shot: 's1', local: 0, seek: true });
+    sound.sync({ t: 0, playing: true, line: { shot: 's1', local: 0 }, seek: true });
     await Promise.resolve();
     await Promise.resolve();
-    sound.sync({ t: 0.1, playing: true, shot: 's1', local: 0.1, seek: false });
-    sound.sync({ t: 0.2, playing: true, shot: 's1', local: 0.2, seek: false });
+    sound.sync({ t: 0.1, playing: true, line: { shot: 's1', local: 0.1 }, seek: false });
+    sound.sync({ t: 0.2, playing: true, line: { shot: 's1', local: 0.2 }, seek: false });
     expect(made[0]!.plays).toBe(1);
   });
 });

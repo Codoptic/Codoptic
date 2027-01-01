@@ -18,7 +18,8 @@ import { TAIL_MOVE, clipTailOf, filmMoveFor } from './clipCamera';
 import { FILM_NEEDS_BYTES, freeBytesAt, lowSpaceWordsFor } from './freeSpace';
 import { captionCues, captionOptions, frameSize, titleLines, titleWrap } from './overlayRules';
 import { drawOverlays, type OverlayJob } from './words';
-import { DEFAULT_VOICE, speakLine, voiceFor, voiceOnThisMac, type SpokenFile } from './voice';
+import { DEFAULT_VOICE, lineVoiceOf, speakLine, voiceToSpeak, type SpokenFile } from './voice';
+import { duckingFilter, musicLevelGain, voiceGainOf } from './mix';
 
 export interface PieceOverlay {
   key: string;
@@ -233,14 +234,7 @@ export function pieceKey(spec: PieceSpec): string {
   return createHash('sha256').update(JSON.stringify(shape)).digest('hex').slice(0, 32);
 }
 
-/**
- * How the music goes down under the voice. The voice is the key: its level above -34 dBFS lowers the music by six to one. Measured
- * on real speech (macOS say, 100 ms windows) the music is 8 dB or more lower in every window with speech, and unchanged in a gap.
- */
-export const DUCKING = { threshold: 0.02, ratio: 6, attackMs: 20, releaseMs: 400 } as const;
-export function duckingFilter(): string {
-  return `sidechaincompress=threshold=${DUCKING.threshold}:ratio=${DUCKING.ratio}:attack=${DUCKING.attackMs}:release=${DUCKING.releaseMs}`;
-}
+export { DUCKING, duckingFilter } from './mix';
 
 /** The ffmpeg arguments that join the pieces with their cuts and crossfades, and mix the music under the voice. */
 export function joinArgs(input: JoinInput): string[] {
@@ -276,7 +270,7 @@ export function joinArgs(input: JoinInput): string[] {
   let speech = 'va';
   let key = 'va';
   if (voices.length > 0) {
-    const level = input.voiceLevel ?? 1;
+    const level = voiceGainOf(input.voiceLevel);
     // Without music there is nothing to duck under, so the lines are mixed once.
     const twice = music !== null;
     const keyIns: string[] = twice ? ['[vkA]'] : [];
@@ -309,7 +303,7 @@ export function joinArgs(input: JoinInput): string[] {
     // The music loops and is cut to the film, so its input follows the voices and has the next index.
     inputs.push('-stream_loop', '-1', '-i', music.file);
     const mi = pieces.length + voices.length;
-    parts.push(`[${mi}:a]atrim=0:${lengthSec},asetpts=N/SR/TB,afade=t=in:st=0:d=1,afade=t=out:st=${fmt(Math.max(0, total - 2))}:d=2,volume=${fmt(music.level * 0.6)}[mu]`);
+    parts.push(`[${mi}:a]atrim=0:${lengthSec},asetpts=N/SR/TB,afade=t=in:st=0:d=1,afade=t=out:st=${fmt(Math.max(0, total - 2))}:d=2,volume=${fmt(musicLevelGain(music.level))}[mu]`);
     // The key and the mixed voice are one stream when there are no lines: split it so each is used once.
     const split = key === speech;
     if (split) parts.push(`[${key}]asplit=2[va1][va2]`);
@@ -444,8 +438,8 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
       if (!line) continue;
       opts.onStep?.(`Speaking shot "${shot.name}"`, null);
       // A film from another Mac may name a voice this Mac does not have: that line uses the default voice, and the person is told.
-      const wanted = voiceFor(shot.voice ?? project.voice.name);
-      const usable = (await voiceOnThisMac(wanted)) ? wanted : DEFAULT_VOICE;
+      const wanted = lineVoiceOf(shot, project.voice.name);
+      const usable = await voiceToSpeak(wanted);
       if (usable !== wanted) opts.onStep?.(`The voice ${wanted} is not on this Mac, so ${DEFAULT_VOICE} speaks "${shot.name}".`, null);
       const made = await speakLine(line, { voice: usable, rate: project.voice.rate, cacheDir: workDir, signal: opts.signal });
       voiceFiles[shot.id] = made;
@@ -547,7 +541,7 @@ export async function renderFilm(input: FilmInput, opts: RenderOptions = {}): Pr
     joinArgs({
       pieces: joinPieces,
       voices: plan.placed.flatMap((p) => (p.speech !== undefined && voiceFiles[p.shot] ? [{ file: voiceFiles[p.shot]!.file, start: p.speech }] : [])),
-      voiceLevel: project.voice.level ?? 1,
+      voiceLevel: voiceGainOf(project.voice.level),
       music: musicFile ? { file: musicFile, level: project.music.level, under: project.music.under ?? 1 } : null,
       normalise: opts.normalise !== false,
       total: plan.total,

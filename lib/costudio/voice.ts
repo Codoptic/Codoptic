@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { ffmpegPath, ffprobePath, run } from './exec';
+import { DEFAULT_VOICE } from './lineVoice';
 
 export interface VoiceInfo { name: string; lang: string }
 export interface WordTime { text: string; start: number; end: number }
@@ -101,13 +102,7 @@ export function voiceCacheKey(input: { text: string; voice: string; rate: number
   return createHash('sha256').update(JSON.stringify(['v1', input.text, input.voice, input.rate])).digest('hex').slice(0, 24);
 }
 
-/** The voice a film uses when the person has not chosen one. Every route and the film job read the same name, so a cached line is found again. */
-export const DEFAULT_VOICE = 'Samantha';
-
-/** The voice to speak with: the person's choice, or the default. */
-export function voiceFor(chosen: string): string {
-  return chosen.trim() || DEFAULT_VOICE;
-}
+export { DEFAULT_VOICE, lineVoiceOf, voiceFor } from './lineVoice';
 
 let voiceNames: { at: number; names: Set<string> } | null = null;
 /** Whether this Mac has a voice of that name (from say). The list is read once every ten minutes. */
@@ -117,6 +112,11 @@ export async function voiceOnThisMac(name: string): Promise<boolean> {
     voiceNames = { at: Date.now(), names: new Set(list.map((v) => v.name)) };
   }
   return voiceNames.names.has(name);
+}
+
+/** The voice that really speaks: the chosen one when this Mac has it, otherwise the default. A film from another Mac may name a voice this one lacks. */
+export async function voiceToSpeak(wanted: string): Promise<string> {
+  return (await voiceOnThisMac(wanted)) ? wanted : DEFAULT_VOICE;
 }
 
 /** The voices this Mac has in English, from say. */

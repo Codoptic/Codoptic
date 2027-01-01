@@ -9,6 +9,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { ffmpegPath } from './exec';
+import { SMALL_FILE_NEEDS_BYTES, freeBytesAt, lowSpaceWordsFor } from './freeSpace';
 import type { Project, Shot, Take } from './types';
 
 const execFileAsync = promisify(execFile);
@@ -45,7 +46,12 @@ export function posterKey(asset: string, clipSeconds: number): string {
  * The file to show for the start picture: a still's own file, or a frame of a clip made once and kept in `workDir/posters`.
  * Null when there is no picture or its file is missing.
  */
-export async function posterFile(project: Project, assetPath: (id: string) => string | null, workDir: string): Promise<string | null> {
+export async function posterFile(
+  project: Project,
+  assetPath: (id: string) => string | null,
+  workDir: string,
+  opts: { make?: boolean; freeBytes?: (dir: string) => Promise<number | null> } = {},
+): Promise<string | null> {
   const start = startPicture(project);
   if (!start) return null;
   const source = assetPath(start.take.asset);
@@ -57,6 +63,11 @@ export async function posterFile(project: Project, assetPath: (id: string) => st
   const out = path.join(workDir, 'posters', `${posterKey(start.take.asset, clipTime)}.png`);
   const existing = await fs.stat(out).then(() => true, () => false);
   if (existing) return out;
+  // Only asked for when the picture is made: the start list reads what exists and makes the rest after it is shown.
+  if (opts.make === false) return null;
+  // A full disk is said in words, and no frame is written.
+  const low = lowSpaceWordsFor(await (opts.freeBytes ?? freeBytesAt)(workDir), SMALL_FILE_NEEDS_BYTES);
+  if (low) throw new Error(low);
   await fs.mkdir(path.dirname(out), { recursive: true });
   const tmp = `${out}.${process.pid}.tmp.png`;
   try {

@@ -11,6 +11,8 @@ const GB = 1024 * 1024 * 1024;
 export const FILM_NEEDS_BYTES = 3 * GB;
 /** A clip is at most about 250 MB, plus its work file. */
 export const CLIP_NEEDS_BYTES = 2 * GB;
+/** A spoken line is a few hundred kilobytes; a start picture is a frame of a clip, a few megabytes. Room for a few of them is asked. */
+export const SMALL_FILE_NEEDS_BYTES = 64 * 1024 * 1024;
 
 export const LOW_SPACE_WORDS = 'This Mac is low on disk space. Free some space, then try again. Nothing was changed.';
 
