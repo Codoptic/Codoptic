@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 // Paths shared by the macOS profile and the Linux sandbox, so the two cannot drift apart.
@@ -61,6 +61,8 @@ export function writableFolders(root: string, home: string, tmp: string[], exist
 export interface LinkedGit {
   writable: string[];
   closed: string[];
+  /** The worktree's own config, when the repository reads one (`extensions.worktreeConfig`) and it isn't there yet. */
+  missingConfig?: string;
 }
 
 /**
@@ -80,7 +82,10 @@ export function linkedGit(root: string): LinkedGit | null {
     if (path.basename(path.dirname(own)) !== 'worktrees') return null;
     if (realpathSync(path.resolve(own, readFileSync(path.join(own, 'commondir'), 'utf8').trim())) !== common) return null;
     if (realpathSync(path.resolve(own, readFileSync(path.join(own, 'gitdir'), 'utf8').trim())) !== pointer) return null;
+    const ownConfig = path.join(own, 'config.worktree');
+    const readsOwn = /^\s*worktreeconfig\s*=\s*(true|yes|on|1)\b/im.test(readFileSync(path.join(common, 'config'), 'utf8'));
     return {
+      ...(readsOwn && !existsSync(ownConfig) ? { missingConfig: ownConfig } : {}),
       writable: [own, path.join(common, 'objects'), path.join(common, 'refs'), path.join(common, 'logs')],
       closed: [pointer, ...['config.worktree', 'commondir', 'gitdir', 'hooks'].map((name) => path.join(own, name)), path.join(common, 'hooks'), path.join(common, 'config')],
     };

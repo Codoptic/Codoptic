@@ -80,4 +80,10 @@ describe.each(['the default state folder', 'CODOPTIC_STATE_DIR'])('a run in its 
     expect(at('--bind', own)).toBeGreaterThan(at('--ro-bind', state));
     expect(at('--ro-bind', agents)).toBeGreaterThan(at('--bind', own));
   });
+
+  it('on Linux a read-only run mounts its copy read-only last', () => {
+    const args = buildBwrapArgs({ root: own, network: true, home, tmp: [], protectProject: true, readOnlyProject: true, stateDirs: which === 'CODOPTIC_STATE_DIR' ? [projects] : [] }, '/bin/true', []);
+    const at = (kind: string) => args.findLastIndex((arg, index) => arg === kind && args[index + 1] === own);
+    expect(at('--ro-bind')).toBeGreaterThan(at('--bind'));
+  });
 });
