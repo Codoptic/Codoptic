@@ -12,6 +12,7 @@ import { findElement } from '@/components/codesign/editor/elements';
 import { layerName } from '@/lib/codesign/panels/layers';
 import { drawnValue, fieldValue, kindOf, offsetForDrawn, parseNumber, positionOf, positionOps, styleOps, tokensFor, type FieldValue } from '@/lib/codesign/panels/properties';
 import { ChoiceField, ColourField, NumberField, TextField, CONTROL } from './fields';
+import { LinksGroup } from './LinksGroup';
 
 export interface Selection {
   board: string;
@@ -191,6 +192,8 @@ export function PropertiesPanel({ design, designId, selection, measured, apply }
           <LinkAddress id="prop-link" value={readAttr(elements, 'href')} disabled={locked} onChange={(v) => attr('href', v, 'link address')} />
         </Group>
       ) : null}
+
+      {elements.length === 1 ? <LinksGroup design={design} board={board} element={first} disabled={locked} apply={apply} /> : null}
 
       <details className="space-y-4 border-t border-ink-800 pt-3">
         <summary className="min-h-11 cursor-pointer select-none rounded-md px-1 text-xs font-semibold uppercase tracking-wide text-ink-400 hover:text-ink-100 focus-visible:outline-2 focus-visible:outline-accent md:min-h-9">More</summary>

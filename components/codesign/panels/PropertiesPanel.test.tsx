@@ -5,6 +5,7 @@ import type { Design, DesignElement, DesignOp } from '@/lib/codesign/types';
 import { buildSample } from '@/lib/codesign/samples/build';
 import { SAMPLES } from '@/lib/codesign/samples';
 import { applyOps } from '@/lib/codesign/ops';
+import { blankBoard } from '@/lib/codesign/template';
 import { PropertiesPanel, type Selection } from './PropertiesPanel';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -176,4 +177,39 @@ describe('PropertiesPanel', () => {
     expect(ops[0]!.op).toBe('style');
     expect((ops[0] as { set: Record<string, string> }).set.transform).toContain('translate(30px');
   });
+
+  it('makes a press to a screen by hand as one change to the element, the same shape the agent writes', () => {
+    const { design, board, children } = landing();
+    const target = children[0]!;
+    const next = blankBoard({ label: 'Phone', w: 390, h: 844 }, 'page-1');
+    design.boards.push({ ...next, id: 'board-prices', name: 'Prices' });
+    const apply = renderPanel(design, { board, ids: [target.id] });
+    choose(host.querySelector('select[aria-label="When pressed"]') as HTMLSelectElement, 'go');
+    choose(host.querySelector('select[aria-label="Screen"]') as HTMLSelectElement, 'board-prices');
+    addPress();
+    const [ops] = apply.mock.calls[0] as unknown as [DesignOp[]];
+    expect(ops).toEqual([{ op: 'props', board, id: target.id, set: { interactions: [{ on: 'press', do: 'go', board: 'board-prices' }] } }]);
+    expect(host.textContent).toContain('When pressed: Go to Prices');
+  });
+
+  it('says why a press cannot be added yet, and adds nothing', () => {
+    const { design, board, children } = landing();
+    const apply = renderPanel(design, { board, ids: [children[0]!.id] });
+    choose(host.querySelector('select[aria-label="When pressed"]') as HTMLSelectElement, 'go');
+    addPress();
+    expect(apply).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Choose the screen to go to.');
+  });
 });
+
+function choose(select: HTMLSelectElement, value: string) {
+  act(() => {
+    select.value = value;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
+function addPress() {
+  const button = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Add press') as HTMLButtonElement;
+  act(() => button.click());
+}
