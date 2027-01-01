@@ -48,7 +48,7 @@ function ctxWith(root: string, terminal: TerminalRunner, runScript?: CodeAgentCo
 }
 
 function fakeTerminal() {
-  const run = vi.fn(async () => ({ status: 'passed', command: 'python3 validate.py', exitCode: 0, output: 'all checks passed', durationMs: 1 }));
+  const run = vi.fn(async (_command: unknown, _root: unknown, _signal?: unknown, _options?: { offline?: boolean }) => ({ status: 'passed', command: 'python3 validate.py', exitCode: 0, output: 'all checks passed', durationMs: 1 }));
   return { terminal: { run } as unknown as TerminalRunner, run };
 }
 
