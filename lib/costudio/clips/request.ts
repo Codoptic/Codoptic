@@ -11,7 +11,7 @@ import type { Format, Project, Reference, Shot } from '../types';
 /** The clip program's frame rate, and the frames it drops at the start because they are the still itself. */
 export const CLIP_FPS = 24;
 export const DROP_FRAMES = 4;
-const MAX_FRAMES = 121;
+export const MAX_FRAMES = 121;
 
 /** The camera words for the model. The film adds the chosen move itself (lib/costudio/film.ts), so the words never name one. */
 export const STEADY_CAMERA = 'The camera stays steady.';
