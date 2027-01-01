@@ -109,6 +109,24 @@ describe('a point the independent check could not settle', () => {
     expect((await alone(answers))?.met).toBe(false);
   });
 
+  it('is settled by the files that are on disk, when it is about them', async () => {
+    const listed = 'test/a.test.js (9 lines)\ntest/b.test.js (4 lines)';
+    const verdict = async (filesOnDisk: string | undefined, shows: boolean) => {
+      mocked.mockReset();
+      mocked.mockImplementation(async (...args: unknown[]) => {
+        const tool = (args[2] as Array<{ name: string }>)[0]!.name;
+        if (tool === 'goal_verdict') return call('goal_verdict', { unmet: [1], reason: 'Nothing shows R1.', shown: [] });
+        // In a long record the model looks past the list and quotes a bare count.
+        if (tool === 'point_shown') return call('point_shown', { line: 'Total: 230', holds: true });
+        return call('line_shows_it', { shows_it: shows && JSON.stringify(args[1]).includes('b.test.js') });
+      });
+      return (await judgeGoal(session, { ...input, checklist: ['tests exist for a and b'], unsettled: ['tests exist for a and b'], printed, filesOnDisk, proves: (line: string) => (line === listed ? { command: 'list', output: listed } : printed(line) ? { command: 'node report.mjs', output: 'Total: 230' } : null) }))?.met;
+    };
+    expect(await verdict(listed, true)).toBe(true);
+    expect(await verdict(undefined, true)).toBe(false);
+    expect(await verdict(listed, false)).toBe(false);
+  });
+
   it('asks for no quote when nothing was left open', async () => {
     mocked.mockReset();
     mocked.mockResolvedValue(call('goal_verdict', { unmet: [], reason: 'Shown.' }));

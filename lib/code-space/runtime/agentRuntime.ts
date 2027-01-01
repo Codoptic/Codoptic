@@ -247,7 +247,7 @@ export class AgentRuntime implements RuntimeHost {
     request: AgentRuntimeRequest,
     emit: AgentRuntimeEmit,
     signal?: AbortSignal,
-    options: { resumeGoal?: boolean; /** The run a stopped server left, when this one starts it again. */ resumedFrom?: string; comparisonId?: string; /** Told the run's id as soon as it exists, so a caller can stop the run's background jobs. */ onRunId?: (runId: string) => void } = {},
+    options: { resumeGoal?: boolean; /** The run a stopped server left, when this one starts it again. */ resumedFrom?: string; comparisonId?: string; /** The improve goal this run is one round of (improveDriver.ts). */ improveGoal?: string; /** Told the run's id as soon as it exists, so a caller can stop the run's background jobs. */ onRunId?: (runId: string) => void } = {},
   ): Promise<void> {
     // The API accepts a run with no model named; it gets the provider's default.
     if (!request.model.trim()) request = { ...request, model: getProviderDefaultModel(request.providerId) };
@@ -493,7 +493,7 @@ export class AgentRuntime implements RuntimeHost {
     // The ordinary run's own record, when it is kept (see openRun). Closed when the run ends.
     let runRecord: GoalRecord | null = null;
     let heartbeat: (() => void) | undefined;
-    const recorder = new RunRecorder({ runId, sessionId: request.sessionId, projectRoot: root, projectName: request.projectName, mode, request: askedFor(request.messages), said: answersSaid(request.messages), comparisonId: options.comparisonId, startedBy: request.startedBy, ownCopy: sessionCopy !== undefined, homeRoot: sessionCopy?.mainRoot, ...(request.agent && mode === 'code' ? { agent: request.agent.id } : {}) });
+    const recorder = new RunRecorder({ runId, sessionId: request.sessionId, projectRoot: root, projectName: request.projectName, mode, request: askedFor(request.messages), said: answersSaid(request.messages), comparisonId: options.comparisonId, improveGoal: options.improveGoal, startedBy: request.startedBy, ownCopy: sessionCopy !== undefined, homeRoot: sessionCopy?.mainRoot, ...(request.agent && mode === 'code' ? { agent: request.agent.id } : {}) });
     const emitRuntime = reportUndeliveredSteerBeforeEnd(runId, async (type: AgentEventType, payload: unknown): Promise<void> => {
       // The goal's outcome comes before the run's last event: a page stops reading there.
       if (goal && RUN_END_EVENTS.has(type)) {
@@ -775,7 +775,7 @@ export class AgentRuntime implements RuntimeHost {
         sufficiency,
         memoryContext,
         combinedSignal,
-        { goal: goal ?? undefined, adoptGoal, resumed: options.resumeGoal === true, resumedFrom: options.resumedFrom, onTurn: () => heartbeat?.(), ...(comparing ? { nobodyAnswers: true } : {}), ...(workflowFlow?.kind === 'run' ? { workflow: workflowFlow.call } : {}) },
+        { goal: goal ?? undefined, adoptGoal, resumed: options.resumeGoal === true, resumedFrom: options.resumedFrom, onTurn: () => heartbeat?.(), ...(options.improveGoal !== undefined ? { improveRound: true } : {}), ...(comparing ? { nobodyAnswers: true } : {}), ...(workflowFlow?.kind === 'run' ? { workflow: workflowFlow.call } : {}) },
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

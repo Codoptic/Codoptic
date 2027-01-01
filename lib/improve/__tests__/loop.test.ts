@@ -82,8 +82,9 @@ describe('the loop keeps only real gains', () => {
     expect(kept.reason).toMatch(/150/);
     expect(done.best!.median).toBe(150);
     expect(h.ports.branches.get(kept.branch!)).toBe(kept.commit);
-    // The second round had no change: discarded, with the numbers.
-    expect(done.rounds[1]).toMatchObject({ status: 'discarded', bestMedian: 150, trialMedian: 150 });
+    // The second round had no change: "No change was made", and nothing was measured (the number cannot have moved).
+    expect(done.rounds[1]).toMatchObject({ status: 'no_change' });
+    expect(done.rounds[1]!.bestRuns).toBeUndefined();
     expect(await tree(h.project)).toEqual(projectBefore);
   });
 
@@ -318,8 +319,8 @@ describe('stop, restart and targets', () => {
       persist: h.persist,
     });
     expect(resumed.status).toBe('out_of_rounds');
-    // The lost try's change (150) was not kept: round 2 had no change and is discarded at the starting number.
-    expect(resumed.rounds.map((r) => r.status)).toEqual(['lost', 'discarded']);
+    // The lost try's change (150) was not kept: round 2 had no change, so it is "No change was made", not measured.
+    expect(resumed.rounds.map((r) => r.status)).toEqual(['lost', 'no_change']);
     expect(resumed.best!.median).toBe(200);
   });
 

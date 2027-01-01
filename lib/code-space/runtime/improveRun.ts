@@ -7,10 +7,13 @@ import { AgentRuntime } from './agentRuntime';
 import type { RunTry } from './run/improveDriver';
 import type { AgentRuntimeRequest } from './run/schemas';
 
+/** The answer Code mode gives when the provider has no key (codeMode.ts). */
+const NO_KEY_ANSWER = /\(no API key found\)/;
+
 export type TryBase = Pick<AgentRuntimeRequest, 'projectName' | 'model' | 'providerId' | 'apiKey'> & Partial<Pick<AgentRuntimeRequest, 'autonomy' | 'thinking' | 'effort'>>;
 
 export function runtimeTry(base: TryBase): RunTry {
-  return async ({ sessionId, folder, prompt, signal, onText }) => {
+  return async ({ sessionId, folder, prompt, signal, onText, improveGoal, onRunId }) => {
     let failure: string | null = null;
     await new AgentRuntime().run(
       {
@@ -26,8 +29,11 @@ export function runtimeTry(base: TryBase): RunTry {
       (event) => {
         if (event.type === 'text_delta') onText(event.delta, event.newMessage === true);
         if (event.type === 'agent_error' && failure === null) failure = event.message;
+        // Code mode answers a run with no key in its reply, not as an error: that answer is the failure.
+        if (event.type === 'agent_done' && failure === null && NO_KEY_ANSWER.test(event.summary)) failure = event.summary;
       },
       signal,
+      { improveGoal, onRunId },
     );
     return failure;
   };

@@ -46,7 +46,7 @@ function RunRow({ run, now, busy, act }: RowProps) {
   ].filter(Boolean);
   const href = `/code?session=${encodeURIComponent(run.sessionId)}`;
   return (
-    <li className="border-t border-ink-700 py-3">
+    <li id={`run-${run.runId}`} className="scroll-mt-24 border-t border-ink-700 py-3">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           {/* The name and the state share one row: the state always sits in the same place, whatever the length of the name. */}

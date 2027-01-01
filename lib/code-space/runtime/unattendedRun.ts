@@ -16,3 +16,11 @@ export function unattendedWaitCeilingMs(input: { goal: GoalRecord | undefined; u
   if (!runIsUnattended({ goal: input.goal !== undefined, unattended: input.unattended })) return undefined;
   return input.goal ? Math.max(0, goalTimeLeft(input.goal, now)) : DEFAULT_GOAL_HOURS * 60 * 60_000;
 }
+
+/**
+ * A question nobody answers is declined after the goal limit (pendingToolApproval.ts) when the run is unattended, or when it is one
+ * round of an improve goal: a round has no goal record of its own, but nobody answers it either.
+ */
+export function approvalIsLimited(input: { goal: boolean; unattended?: boolean; improveRound?: boolean }): boolean {
+  return runIsUnattended(input) || input.improveRound === true;
+}

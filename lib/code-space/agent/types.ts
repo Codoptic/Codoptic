@@ -16,6 +16,8 @@ export interface AgentStatusEvent {
   createdAt: number;
   /** One button for the person, such as Sign in again. The href is an app page of this app, never a link from a tool result. */
   action?: { label: string; href: string };
+  /** A measure card the person can start (propose_number_goal): the proposal only, nothing is started by it. */
+  improve?: { settings: import('@/lib/code-space/runtime/goalStore').ImproveSettings; reason: string };
 }
 
 /** Why a run was not started although nothing is wrong with it: the caller can wait and send it again. */

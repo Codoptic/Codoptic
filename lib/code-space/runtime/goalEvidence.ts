@@ -31,6 +31,10 @@ const WHOLE_CHARS = 120_000;
 /** Records held; past this the oldest reads go first, then the oldest of the rest. */
 const RECORDS_KEPT = 4_000;
 const CHANGES_NAMED = 12;
+/** Files named in the listing of what is on disk; a longer list would push what the commands printed out of the check. */
+const FILES_LISTED = 200;
+const FILE_READ_BYTES = 1_000_000;
+const FROM_DISK = 'Codoptic, from the disk';
 /** Calls that run something: their output is proof. The others show what a file or page says. */
 const RUNS = new Set(['run_command', 'run_validation_matrix', 'run_script', 'job_output', 'terminal_read', 'terminal_wait', 'browser_preview_check', 'browser_open', 'browser_click', 'browser_type', 'browser_eval', 'browser_console', 'user_browser', 'computer', 'spawn_subagent', 'wait_subagents', 'compile_diagram', 'check_logs', 'pull_request_status']);
 
@@ -120,6 +124,32 @@ export class GoalEvidence {
       await fs.appendFile(this.file, `${JSON.stringify(record)}\n`, { mode: 0o600 });
     }).catch((error) => console.warn('[goal] evidence was not saved:', error instanceof Error ? error.message : error));
     this.trimWhenFull();
+  }
+
+  /**
+   * Which files of this goal are on disk now, looked up by Codoptic and not reported by the agent. "Tests exist for the store, the
+   * report and the command line" was sent back four times with the three files in plain sight, because no command had printed their
+   * names since the last change (2 January 2027). It says that a file is there and how long it is, and nothing about what it does.
+   */
+  async noteFiles(root: string, files: Files): Promise<void> {
+    const names = [...new Set([...this.records.flatMap((record) => record.changed), ...files.keys()])].sort();
+    const lines = await Promise.all(names.slice(0, FILES_LISTED).map(async (name) => {
+      const info = await fs.stat(path.join(root, name)).catch(() => null);
+      if (!info?.isFile()) return '';
+      if (info.size > FILE_READ_BYTES) return `${name} (${info.size.toLocaleString('en-AU')} bytes)`;
+      const text = await fs.readFile(path.join(root, name), 'utf8').catch(() => '');
+      const count = text.trim() ? text.replace(/\n$/, '').split('\n').length : 0;
+      return `${name} (${count === 0 ? 'empty' : `${count} ${count === 1 ? 'line' : 'lines'}`})`;
+    }));
+    const there = lines.filter(Boolean);
+    if (!there.length) return;
+    const more = names.length - FILES_LISTED;
+    this.note({ name: 'run_command', input: { command: 'list the files this goal made or changed that are on disk now', by: FROM_DISK } }, { content: [...there, ...(more > 0 ? [`and ${more} more, not listed`] : [])].join('\n') }, files);
+  }
+
+  /** What noteFiles last found, for a point that is about files being there. */
+  filesOnDisk(): string | undefined {
+    return this.records.findLast((record) => record.input.includes(FROM_DISK))?.result;
   }
 
   private trimWhenFull(): void {

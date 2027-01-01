@@ -86,7 +86,7 @@ function reply(tool: string, content: string): AssistantTurn {
   }
   if (tool === 'write') return turn({ text: "```js\nimport { show } from './codoptic-show.mjs';\nimport { it } from 'node:test';\nimport { double } from '../double.mjs';\nit('probe', async () => { await show(() => ({ result: double(4) })); });\n```", stopReason: 'end_turn' });
   const good = /"result": 8/.test(content);
-  return call(tool, { correct: '8', correct_kind: 'number', found: '', verdict: good ? 'right' : 'wrong', wrong_part: '', missing_part: '', why: '', stands: true, working: '', input_valid: true, evidence_exact: true, claim_holds: !good });
+  return call(tool, { correct: '8', correct_kind: 'number', found: '', verdict: good ? 'right' : 'wrong', wrong_part: '', missing_part: '', why: '', taken_back: false, working: '', input_valid: true, evidence_exact: true, claim_holds: !good });
 }
 
 beforeEach(() => {

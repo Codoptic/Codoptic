@@ -7,6 +7,7 @@ import { POST as compare } from '@/app/api/code-space/comparisons/route';
 import { GET as tryDiff, POST as actOnComparison } from '@/app/api/code-space/comparisons/[id]/route';
 import { POST as review } from '@/app/api/code-space/reviews/route';
 import { DELETE as stopReview } from '@/app/api/code-space/reviews/[id]/route';
+import { RunRecorder } from '@/lib/code-space/runtime/runIndex';
 
 const made: string[] = [];
 let root = '';
@@ -75,5 +76,13 @@ describe('the run board routes', () => {
     expect((await tryDiff(new Request('http://127.0.0.1/api?try=0'), params('nope'))).status).toBe(404);
     expect((await actOnComparison(post({ action: 'discard' }), params('../../etc'))).status).toBe(404);
     expect((await stopReview(new Request('http://127.0.0.1/api', { method: 'DELETE' }), params('nope'))).status).toBe(404);
+  });
+  it('lists an improve round under its goal, with its round number and a run id the Runs page opens', async () => {
+    await new RunRecorder({ runId: 'run:round-two', sessionId: 'goal-one-try-2', projectRoot: root, projectName: 'p', mode: 'code', request: '[improve round 2]\nMake the count faster.', improveGoal: 'goal-one' }).close(true);
+    const body = (await (await board()).json()) as { runs: Array<{ runId: string; name: string; round?: number; improveGoal?: string }> };
+    const row = body.runs.find((run) => run.runId === 'run:round-two');
+    expect(row?.name).toBe('Round 2 · improve goal');
+    expect(row?.round).toBe(2);
+    expect(row?.improveGoal).toBe('goal-one');
   });
 });

@@ -132,7 +132,7 @@ export async function openProof(ctx: CodeAgentContext, task: string): Promise<Pr
 /** Tools that end or pause the run, start helpers, or change what is offered: the model calls these itself, never a script. */
 /** Starts the answer to a question that was turned back before the person saw it. */
 const NOT_ASKED = 'Not asked yet.';
-const NOT_IN_SCRIPTS = new Set(['wait_for', 'message_run', 'start_run', 'manage_schedule', 'run_script', 'attempt_completion', 'ask_clarifying_questions', 'write_plan_artifact', 'exit_plan_mode', 'spawn_subagent', 'wait_subagents', 'message_subagent', 'stop_subagent', 'load_tools', 'tool_search', 'record_verdict', 'report_findings', 'rule_on_findings']);
+const NOT_IN_SCRIPTS = new Set(['wait_for', 'message_run', 'start_run', 'manage_schedule', 'run_script', 'attempt_completion', 'ask_clarifying_questions', 'write_plan_artifact', 'exit_plan_mode', 'spawn_subagent', 'wait_subagents', 'message_subagent', 'stop_subagent', 'load_tools', 'tool_search', 'record_verdict', 'report_findings', 'rule_on_findings', 'propose_number_goal']);
 const scriptTools = (offered: Set<string>): string[] => [...offered].filter((name) => !NOT_IN_SCRIPTS.has(name));
 const COMMANDS_THAT_WRITE = new Set(['run_command', 'run_script', 'job_output', 'terminal_wait']);
 const PAUSE_TOOLS: Record<string, CodeAgentLoopResult['stopReason']> = {

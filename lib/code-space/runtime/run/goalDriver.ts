@@ -1,4 +1,4 @@
-import { OUTAGE_WAITS_MIN } from '../outageWaits';
+import { LONG_OUTAGE_MIN, LONG_OUTAGE_WAIT_MIN, OUTAGE_WAITS_MIN } from '../outageWaits';
 import type { ProviderSession } from '@/lib/agent/providers';
 import { abortableSleep, shortFailure, type CodeAgentLoop, type CodeAgentLoopOptions, type CodeAgentLoopResult } from '../codeAgentLoop';
 import type { AgentEventType } from '../events';
@@ -52,8 +52,6 @@ async function clearWait(sessionId: string, runId: string): Promise<void> {
 }
 
 /** Minutes of one outage after which the person is told once. The run never gives up on its own: it then tries once an hour. */
-const LONG_OUTAGE_MIN = 360;
-const LONG_OUTAGE_WAIT_MIN = 60;
 /**
  * The longest of those waits when no key has the model just now (a 404). Being refused costs nothing and such a model comes and goes
  * within minutes, so half an hour between tries loses work: one run lost 93 of its 105 minutes that way (31 Dec 2026). It is as long
@@ -476,12 +474,13 @@ export async function driveToGoal(input: {
     if (signal?.aborted) return { ...result, stopReason: 'aborted' };
     const news = ctx.mission?.takeNews();
     checklist = (ctx.mission && (await loadGoal(goal.sessionId))?.checklist) ?? checklist;
+    await ctx.goalEvidence?.noteFiles(ctx.root, ctx.ledger);
     await ctx.goalEvidence?.saved();
     try {
       // Read afresh each time: the judge takes "every module" apart into the files that are there now.
       const projectFiles = await listRepositoryFiles(ctx.root).catch(() => []);
       const unsettled = unsettledNow?.points;
-      const check = () => judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread(), projectFiles, checklist, evidence: ctx.goalEvidence?.text(), unsettled, printed: ctx.goalEvidence && ((line: string) => ctx.goalEvidence!.printed(line)), proves: ctx.goalEvidence && ((line: string) => ctx.goalEvidence!.proves(line)) }, signal);
+      const check = () => judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread(), projectFiles, checklist, evidence: ctx.goalEvidence?.text(), unsettled, printed: ctx.goalEvidence && ((line: string) => ctx.goalEvidence!.printed(line)), proves: ctx.goalEvidence && ((line: string) => ctx.goalEvidence!.proves(line)), filesOnDisk: ctx.goalEvidence?.filesOnDisk() }, signal);
       // An agent that says itself it has not finished needs no judge: it goes on with what it named. The first check still runs, since
       // it takes the condition apart into the checklist.
       verdict = checks?.problem
