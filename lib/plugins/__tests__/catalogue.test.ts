@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { remoteUrlProblem } from '@/lib/code-space/runtime/mcp/configFile';
-import { CATALOGUE } from '../catalogue';
+import { CATALOGUE, catalogueApp } from '../catalogue';
 import { CATEGORIES } from '../types';
 
 describe('the app catalogue', () => {
@@ -29,5 +29,29 @@ describe('the app catalogue', () => {
       expect(app.docs, app.id).toMatch(/^https:\/\//);
     }
     expect(CATALOGUE.filter((app) => app.popular).length).toBeGreaterThan(8);
+  });
+});
+
+describe('the apps checked on 1 January 2027', () => {
+  const expected: Record<string, string> = {
+    elevenlabs: 'browser', mapbox: 'browser', 'mapbox-docs': 'none', 'tomtom-maps': 'browser', 'tomorrow-io': 'browser', buffer: 'browser',
+    'discord-docs': 'none', perplexity: 'browser', mailchimp: 'browser', smartsheet: 'browser', greenhouse: 'own_client', booking: 'key', vidiq: 'browser',
+    filesystem: 'none', 'chrome-devtools': 'none', playwright: 'none',
+  };
+  it('lists each checked app with the sign-in it really asks for', () => {
+    for (const [id, signIn] of Object.entries(expected)) expect(catalogueApp(id)?.signIn, id).toBe(signIn);
+  });
+  it('leaves out the apps that did not answer as expected, and the templates', () => {
+    for (const id of ['zoom', 'adobe-creativity', 'shopify-customer', 'databricks-managed', 'elastic-agent-builder', 'figma-desktop', 'docker-mcp-gateway']) {
+      expect(catalogueApp(id), id).toBeUndefined();
+    }
+  });
+  it('has no address with a part still to fill in', () => {
+    for (const app of CATALOGUE) expect(app.url ?? '', app.id).not.toMatch(/[{}<>]/);
+  });
+  it('pins each local program to the version on the npm registry on 1 January 2027', () => {
+    expect(catalogueApp('filesystem')?.command?.args.join(' ')).toContain('@modelcontextprotocol/server-filesystem@2.6.0');
+    expect(catalogueApp('chrome-devtools')?.command?.args.join(' ')).toContain('chrome-devtools-mcp@1.17.0');
+    expect(catalogueApp('playwright')?.command?.args.join(' ')).toContain('@playwright/mcp@0.0.88');
   });
 });
