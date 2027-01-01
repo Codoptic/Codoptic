@@ -580,7 +580,7 @@ async function drain(ticId: string): Promise<void> {
     const prepared = await deps(ticId);
     // A queued message with files keeps their flags: it was written with them, and the queue does not hold them.
     const report: { outcome?: RunOutcome } = {};
-    const reply = await turn(ticId, next.via, (signal) => runTic(ticId, { text: next.text, via: next.via, ...attachedFacts(next.text), ...(next.skill ? { skill: next.skill } : {}), ...(next.interrupted ? { interrupted: next.interrupted } : {}), ...(next.clientId ? { clientId: next.clientId } : {}) }, { ...prepared, ...(next.replyTo ? { replyTo: next.replyTo } : {}) }, signal), report);
+    const reply = await turn(ticId, next.via, (signal) => runTic(ticId, { text: next.text, via: next.via, ...attachedFacts(next.text), ...(next.skill ? { skill: next.skill } : {}), ...(next.interrupted ? { interrupted: next.interrupted } : {}), ...(next.clientId ? { clientId: next.clientId } : {}), ...(next.card ? { card: next.card } : {}) }, { ...prepared, ...(next.replyTo ? { replyTo: next.replyTo } : {}) }, signal), report);
     // A chat channel waiting for this message gets its reply; a stop gives nothing, and a failure gives the usual line.
     const entry = reply ?? (report.outcome === 'failed' ? { id: newId('e'), at: Date.now(), role: 'tic' as const, text: COULD_NOT_ANSWER, failed: true } : null);
     const waiting = next.waitId ? settleReply(next.waitId, entry) : false;
@@ -628,7 +628,7 @@ export function scheduleSlowQueueNote(ticId: string, queueId: string): void {
 }
 
 /** Takes a message. Sent while Tic is busy, it waits in the queue and runs when the turn ends. */
-export async function say(ticId: string, message: string, via: Via, skillId?: string, interrupted?: string, clientId?: string): Promise<{ queued: boolean }> {
+export async function say(ticId: string, message: string, via: Via, skillId?: string, interrupted?: string, clientId?: string, card?: string): Promise<{ queued: boolean }> {
   // A chosen how-to is read now, so a message waiting in the queue carries the steps it was sent with.
   const chosen = skillId ? await skillRef(ticId, skillId) : undefined;
   const typed = message.trim().slice(0, TIC_MESSAGE_CHARS);
@@ -652,7 +652,7 @@ export async function say(ticId: string, message: string, via: Via, skillId?: st
     await updateState(ticId, (state) => {
       const queue = state.queue ?? [];
       if (queue.length >= QUEUE_MAX) throw new Error(`Tic already has ${QUEUE_MAX} messages waiting. Let them run first.`);
-      const item = { id: newId('q'), text: words, at: Date.now(), via, ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}), ...(clientId ? { clientId } : {}) };
+      const item = { id: newId('q'), text: words, at: Date.now(), via, ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}), ...(clientId ? { clientId } : {}), ...(card ? { card } : {}) };
       queuedId = item.id;
       state.queue = [...queue, item];
     });
@@ -663,7 +663,7 @@ export async function say(ticId: string, message: string, via: Via, skillId?: st
     return { queued: true };
   }
   void inSlot(ticId, async () => {
-    await turn(ticId, via, async (signal) => runTic(ticId, { text: words, via, ...attachedFacts(words), ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}), ...(clientId ? { clientId } : {}) }, await deps(ticId, words), signal));
+    await turn(ticId, via, async (signal) => runTic(ticId, { text: words, via, ...attachedFacts(words), ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}), ...(clientId ? { clientId } : {}), ...(card ? { card } : {}) }, await deps(ticId, words), signal));
     afterTurn(ticId);
     await learnLater(ticId);
   }).catch(() => undefined);
@@ -674,16 +674,16 @@ export async function say(ticId: string, message: string, via: Via, skillId?: st
  * Change direction: stops the run that is going and makes this message the next to run, ahead of anything queued. Stop
  * stays as it was. With nothing running, the message simply runs now.
  */
-export async function redirect(ticId: string, message: string, via: Via, skillId?: string, clientId?: string): Promise<{ queued: boolean }> {
+export async function redirect(ticId: string, message: string, via: Via, skillId?: string, clientId?: string, card?: string): Promise<{ queued: boolean }> {
   const chosen = skillId ? await skillRef(ticId, skillId) : undefined;
   const words = message.trim().slice(0, TIC_MESSAGE_CHARS) || (chosen ? `Use “${chosen.name}”.` : '');
   if (!words) throw new Error('Say something first.');
   if ((await readSettings(ticId)).paused) throw new Error(PAUSED_ANSWER);
-  if (!busy(ticId)) return say(ticId, words, via, skillId, undefined, clientId);
+  if (!busy(ticId)) return say(ticId, words, via, skillId, undefined, clientId, card);
   await updateState(ticId, (state) => {
     const queue = state.queue ?? [];
     if (queue.length >= QUEUE_MAX) throw new Error(`Tic already has ${QUEUE_MAX} messages waiting. Let them run first.`);
-    state.queue = [{ id: newId('q'), text: words, at: Date.now(), via, redirect: true, ...(chosen ? { skill: chosen } : {}), ...(clientId ? { clientId } : {}) }, ...queue];
+    state.queue = [{ id: newId('q'), text: words, at: Date.now(), via, redirect: true, ...(chosen ? { skill: chosen } : {}), ...(clientId ? { clientId } : {}), ...(card ? { card } : {}) }, ...queue];
   });
   stopTurn(ticId, { redirect: true });
   // The turn may have ended while this was being saved, with nothing left to run it.

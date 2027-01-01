@@ -16,6 +16,7 @@ import { RecordDialog } from './RecordDialog';
 import { RecordingBanner } from './RecordingBanner';
 import { UndoNotice } from '@/components/ui/UndoNotice';
 import { useAttachDraft, type Stage } from './attachDraft';
+import { cardLineOf, setCardLine, takeCardBlock } from '@/lib/mcpApps/cardContext';
 import type { RichInputHandle } from '@/components/composer/RichInput';
 import { DropCover, useFileDrop } from '@/components/composer/useFileDrop';
 import { attachedLabel } from './attachFormat';
@@ -282,13 +283,16 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
     // A how-to is chosen only from the box; it goes with this message and is cleared once the message is taken.
     const chosen = fromBox ? skill : null;
     if (!text && !refs.length && !chosen) return;
+    // A line an app card left goes with a message from the box, framed as the card's text; it is kept out of the person's bubble.
+    const waitingCard = fromBox ? cardLineOf(tic.id) : null;
+    const cardBlock = fromBox ? takeCardBlock(tic.id) : null;
     const id = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     setUnsent(null);
     setNotice(null);
     inFlight.current.add(id);
     setSending((now) => [...now, { id, text: text || (chosen ? `Using ${chosen.name}` : 'Sending files'), typed: text, at: Date.now() }]);
     if (fromBox) setDraft('');
-    const reply = await act({ do: mode, tic: tic.id, text, ...(refs.length ? { attachments: refs } : {}), ...(chosen ? { skill: chosen.id } : {}), clientId: id });
+    const reply = await act({ do: mode, tic: tic.id, text, ...(refs.length ? { attachments: refs } : {}), ...(chosen ? { skill: chosen.id } : {}), clientId: id, ...(cardBlock ? { card: cardBlock } : {}) });
     inFlight.current.delete(id);
     if (reply.ok) {
       // Still shown as sending until the view holds it: only then does the saved message take its place.
@@ -298,6 +302,8 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
       return;
     }
     setSending((now) => now.filter((item) => item.id !== id));
+    // The card's line was not taken by Tic: it waits again for the next message.
+    if (waitingCard && cardBlock) setCardLine(tic.id, waitingCard.card, waitingCard.text);
     const restored = fromBox && draftNow.current.trim() === '';
     if (restored) setDraft(text);
     setUnsent({ text, error: reply.error, restored, files: refs.length > 0 });

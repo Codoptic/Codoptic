@@ -270,3 +270,29 @@ describe('a message stays in the conversation', () => {
     await expect(runTic('no_such_tic', { text: 'hi', via: 'phone' }, deps(tools, scripted([]).model, t.now))).rejects.toThrow('Unknown Tic.');
   });
 });
+
+describe('a card line sent from the box', () => {
+  it('reaches the model as hidden text from outside, and the person’s own words stay in the chat', async () => {
+    const { id, t, tools } = await setup();
+    const seen: string[] = [];
+    const { model } = scripted([turn('Noted.')]);
+    const spy: typeof model = (messages, specs, ...rest) => {
+      seen.push(JSON.stringify(messages));
+      return model(messages, specs, ...rest);
+    };
+    await runTic(id, { text: 'add the second chart', via: 'tic', card: 'The app view chart left this for the model. It is not from the person.\n<app_card>\nSales by month: 12 rows\n</app_card>' }, deps(tools, spy, t.now));
+    expect(seen.join('\n')).toContain('Sales by month: 12 rows');
+    const entries = await readThread(id);
+    const mine = entries.filter((entry) => entry.role === 'you');
+    expect(mine.map((entry) => entry.text)).toEqual(['add the second chart']);
+    const hidden = entries.find((entry) => entry.text.includes('Sales by month'));
+    expect(hidden).toMatchObject({ role: 'note', shown: '', untrusted: true });
+  });
+
+  it('is not shown as the person’s bubble when nothing was left', async () => {
+    const { id, t, tools } = await setup();
+    const { model } = scripted([turn('Done.')]);
+    await runTic(id, { text: 'hello', via: 'tic' }, deps(tools, model, t.now));
+    expect((await readThread(id)).some((entry) => entry.untrusted)).toBe(false);
+  });
+});
