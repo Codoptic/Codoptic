@@ -97,7 +97,9 @@ async function run(s: Scenario): Promise<{ requests: number; retries: number[]; 
     requests += 1;
     keysUsed.push(String((init?.headers as Record<string, string> | undefined)?.Authorization ?? '').replace(/^Bearer sk-(ds|fr|nv)-/, '$1'));
     if (firstRequestAt < 0) firstRequestAt = Date.now() - t0;
-    const elapsed = Date.now() - t0;
+    // Counted from the first request. The pretend clock also runs while the loop reads its files before it, which took 300 pretend
+    // seconds on a busy machine: an outage counted from the start was over before anything was asked.
+    const elapsed = Date.now() - t0 - firstRequestAt;
     requestTimes.push(Math.round(elapsed / 1000));
     const outageOver = s.outageEndMs !== undefined && elapsed >= s.outageEndMs;
     if (outageOver) {
