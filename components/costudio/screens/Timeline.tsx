@@ -88,7 +88,7 @@ export function Timeline({ shots, selectedId, music, voiceOn, playhead, onSelect
                 aria-label={`Shot ${i + 1}, ${shown} seconds: ${shot.name}`}
                 aria-current={shot.id === selectedId ? 'true' : undefined}
                 onClick={() => onSelect(shot.id)}
-                className={`h-full w-full truncate rounded-sm px-1 text-left text-[11px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${shot.id === selectedId ? 'bg-accent/30' : 'bg-ink-700 hover:bg-ink-600'}`}
+                className={`h-full w-full truncate rounded-sm px-4 text-left md:px-3 text-[11px] text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${shot.id === selectedId ? 'bg-accent/30' : 'bg-ink-700 hover:bg-ink-600'}`}
                 title={`${shot.name} · ${shown} s`}
               >
                 {shares[i] !== undefined && shares[i]! > 6 ? firstWords(shot.name, 3) : ''}
