@@ -55,6 +55,9 @@ function fileOf(goal: { sessionId: string; createdAt: number }): string {
   return path.join(goalDir(), 'evidence', `${digest(`${goal.sessionId}:${goal.createdAt}`)}.jsonl`);
 }
 
+/** A run, as the command sent and what it printed. */
+export interface RunOutput { command: string; output: string }
+
 export class GoalEvidence {
   private records: EvidenceRecord[] = [];
   private seen = new Map<string, string>();
@@ -192,10 +195,10 @@ export class GoalEvidence {
     return this.printers(line).length > 0;
   }
 
-  /** The command of the newest run that printed this line; null when none did, or a file changed since and the line may no longer be true. */
-  proves(line: string): string | null {
+  /** The newest run that printed this line; null when none did, or a file changed since and the line may no longer be true. */
+  proves(line: string): RunOutput | null {
     const newest = this.printers(line).at(-1);
-    return newest && !this.records.some((record) => record.n > newest.n && record.changed.length) ? newest.input : null;
+    return newest && !this.records.some((record) => record.n > newest.n && record.changed.length) ? { command: newest.input, output: outputOf(newest.result) } : null;
   }
 
   private printers(line: string): EvidenceRecord[] {

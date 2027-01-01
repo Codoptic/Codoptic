@@ -93,7 +93,7 @@ describe('a line quoted as run output', () => {
   it('proves nothing any more once a file changed after the run that printed it', async () => {
     const evidence = await GoalEvidence.open({ sessionId: 'quote-stale', createdAt: 5 }, files);
     evidence.note(run('npm test'), { content: 'Exit code 0\n$ npm test\npass 9' }, files);
-    expect(evidence.proves('pass 9')).toContain('npm test');
+    expect(evidence.proves('pass 9')).toEqual({ command: JSON.stringify({ command: 'npm test' }), output: 'pass 9' });
     expect(evidence.proves('pass 8')).toBeNull();
     evidence.note({ name: 'edit_file', input: { path: 'late.ts' } }, { content: 'Edited.' }, new Map([...files, ['late.ts', { afterContent: 'x' }]]) as never);
     expect(evidence.printed('pass 9')).toBe(true);
