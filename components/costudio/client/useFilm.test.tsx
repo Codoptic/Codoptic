@@ -305,3 +305,18 @@ it('asks before the page is left only while an edit is waiting to be sent', asyn
   expect(leave()).toBe(true);
   root.unmount();
 });
+
+it('reads the film again when a change is refused without the film, so the screen does not keep the refused change', async () => {
+  api.change.mockResolvedValue({ ok: false, why: 'invalid', detail: 'Give the new shot a picture or a line to say.' });
+  const root = createRoot(box);
+  await act(async () => root.render(<Probe onView={capture} />));
+  await flush();
+  api.readFilm.mockClear();
+  api.readFilm.mockResolvedValue({ project: project(1, 'Server title'), jobs: [] });
+  await act(async () => seen.current!.act([{ op: 'set', fields: { title: 'Refused' } }], 'Rename'));
+  await flush();
+  expect(api.readFilm).toHaveBeenCalled();
+  expect(seen.current!.project?.title).toBe('Server title');
+  expect(seen.current!.notice).toBe('Give the new shot a picture or a line to say.');
+  root.unmount();
+});

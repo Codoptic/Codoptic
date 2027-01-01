@@ -126,6 +126,9 @@ export function useFilm(id: string): FilmView {
         if (r.project) adopt(r.project);
         if (r.why === 'missing') setSync('missing');
         setNotice(r.why === 'stale' ? STALE : r.detail);
+        // A refusal that does not carry the film (the change does not fit it) leaves the copy on the screen with the refused change in it:
+        // the film is read again, so the screen shows what the app holds.
+        if (!r.project && r.why !== 'missing') void reload();
         refreshHistory();
         return 'stale';
       }
@@ -155,7 +158,7 @@ export function useFilm(id: string): FilmView {
     } catch {
       return 'offline';
     }
-  }, [id, adopt, adoptKeepingQueue, refreshHistory]);
+  }, [id, adopt, adoptKeepingQueue, refreshHistory, reload]);
 
   const drain = useCallback(async () => {
     if (draining.current) return;
