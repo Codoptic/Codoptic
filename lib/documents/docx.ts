@@ -56,25 +56,29 @@ export function para(text: string, theme: Theme, opts: { size?: number; bold?: b
 function columnsTable(block: Extract<Block, { type: 'columns' }>, theme: Theme, pictures: Map<string, PictureInfo>, width?: number): Table {
   // A row inside a cell of another row takes that cell's width, not the page's.
   const total = width ?? Math.round(textWidthIn(theme) * TWIPS_PER_INCH);
-  const shares = block.shares?.length === block.cells.length && block.shares.every((s) => s > 0) ? block.shares : block.cells.map(() => 1);
+  const grid = block.rows?.length ? block.rows : [block.cells];
+  const columns = grid[0]!.length;
+  const shares = block.shares?.length === columns && block.shares.every((s) => s > 0) ? block.shares : grid[0]!.map(() => 1);
   const widths = shareTwips(shares, total);
   const none = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
+  const rule = block.rule ? { style: BorderStyle.SINGLE, size: 4, color: hex(block.rule) } : none;
+  // The design's gap after each part (CSS pixels, 15 twips to the pixel); a part without one keeps the usual 200 twips.
+  const gap = block.gap !== undefined ? Math.max(0, Math.round(block.gap * 15)) : 200;
+  const pad = block.rowPad !== undefined ? Math.max(0, Math.round(block.rowPad * 15)) : 0;
   return new Table({
     width: { size: total, type: WidthType.DXA },
     layout: TableLayoutType.FIXED,
     columnWidths: widths,
     borders: { top: none, bottom: none, left: none, right: none, insideHorizontal: none, insideVertical: none },
-    rows: [
-      new TableRow({
-        cantSplit: true,
-        children: block.cells.map((cell, i) => {
-          const paragraphs = cell.flatMap((b, k) => blockParagraphs(b, theme, pictures, cell[k + 1], widths[i]! - 200));
-          // A table cell ends in a paragraph, so an empty part still has one.
-          const content = paragraphs.length && paragraphs[paragraphs.length - 1] instanceof Paragraph ? paragraphs : [...paragraphs, new Paragraph({ children: [] })];
-          return new TableCell({ width: { size: widths[i]!, type: WidthType.DXA }, margins: { left: 0, right: 200, top: 0, bottom: 0 }, children: content });
-        }),
+    rows: grid.map((cells) => new TableRow({
+      cantSplit: true,
+      children: cells.map((cell, i) => {
+        const paragraphs = cell.flatMap((b, k) => blockParagraphs(b, theme, pictures, cell[k + 1], widths[i]! - gap));
+        // A table cell ends in a paragraph, so an empty part still has one.
+        const content = paragraphs.length && paragraphs[paragraphs.length - 1] instanceof Paragraph ? paragraphs : [...paragraphs, new Paragraph({ children: [] })];
+        return new TableCell({ width: { size: widths[i]!, type: WidthType.DXA }, margins: { left: 0, right: gap, top: pad, bottom: pad }, ...(block.rule ? { borders: { top: none, bottom: rule, left: none, right: none } } : {}), children: content });
       }),
-    ],
+    })),
   });
 }
 

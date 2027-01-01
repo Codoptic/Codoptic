@@ -16,7 +16,12 @@ export type Block =
   | { type: 'image'; path: string; alt: string; width?: number; share?: number }
   | { type: 'quote'; text: string; by?: string }
   /** Two or three parts side by side with no lines (Word: a table of one row). `shares` are the parts' widths. */
-  | { type: 'columns'; cells: Block[][]; shares?: number[] }
+  /**
+   * Parts side by side with no lines. `rows`, when given, is the whole grid (each row's cells) and `cells` is its first row: rows
+   * that follow each other share one set of column widths. `rule` draws a line under each row; `rowPad` is the space above and
+   * below each row, in CSS pixels; `gap` is the space after each part, in CSS pixels (the design's own gap).
+   */
+  | { type: 'columns'; cells: Block[][]; shares?: number[]; rows?: Block[][][]; rule?: string; rowPad?: number; gap?: number }
   | { type: 'stat'; value: string; label: string };
 
 /** How a line is set across the page. Only set by a writer that has it (a design); the rest are set by the theme. */

@@ -415,7 +415,7 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
       collect(part, sub, left, assets, pictures, used, ctx);
       return sub;
     });
-    out.push({ type: 'columns', cells, ...(row.shares ? { shares: row.shares } : {}) });
+    out.push({ type: 'columns', cells, ...(row.shares ? { shares: row.shares } : {}), ...(row.gap !== undefined ? { gap: row.gap } : {}) });
     return;
   }
   // Text that is set large and has nothing but words inside it is a heading, as a heading tag would be.
@@ -458,8 +458,15 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
     // Rows that each have a rule under them (a design's own table, built from rows) are written as one table.
     const rows = ruledRowsAt(kids, i, ctx);
     if (rows) {
-      out.push(rowTable(rows, ctx.tokens));
+      out.push(rowTable(rows, { left, assets, pictures, used, ctx }));
       i += rows.length - 1;
+      continue;
+    }
+    // Side-by-side rows that follow each other are one grid, with one set of column widths.
+    const grid = sideRowsAt(kids, i, ctx);
+    if (grid) {
+      out.push(sideGrid(grid.rows, grid.infos, { left, assets, pictures, used, ctx }));
+      i += grid.rows.length - 1;
       continue;
     }
     collect(child, out, left, assets, pictures, used, ctx);
@@ -525,16 +532,34 @@ function padOf(el: DesignElement): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
+/** Whether the first row is a header: it is set apart from the rows below by its weight, colour, size or background. */
+function headerIsApart(head: DesignElement, body: DesignElement[], headParts: DesignElement[], bodyParts: DesignElement[]): boolean {
+  const key = (e: DesignElement) => [e.style['font-weight'], e.style.color, e.style['background-color'] ?? e.style.background, e.style['font-size'], e.style['font-family']].map((v) => (v ?? '').trim()).join('|');
+  if (!bodyParts.length) return false;
+  if (key(head) !== key(body[0]!)) return true;
+  return headParts.some((p, i) => bodyParts[i] !== undefined && key(p) !== key(bodyParts[i]!));
+}
+
 /**
- * One table from rows of the design: the first row is its header, the others its body. Each column keeps the design's own
- * alignment, and the widths the design gives (pixels, or the flex share of each part). The rule and padding are the design's.
+ * Rows with a rule under each (a design's own table, built from rows). When the first row is set apart it is the header of one
+ * table. Otherwise it is a list of facts: one grid with a rule under each row and no header, each cell keeping its own look
+ * (V10 point 3).
  */
-function rowTable(rows: DesignElement[], tokens: Design['tokens']): Block {
+function rowTable(rows: DesignElement[], walk: Walk): Block {
+  const tokens = walk.ctx.tokens;
   const [head, ...body] = rows.map(partsOf);
-  const look: TableLook = { rowRules: true };
   const rule = ruleOf(rows[0]!, tokens);
-  if (rule) look.rule = rule;
   const pad = padOf(rows[0]!);
+  if (!headerIsApart(rows[0]!, rows.slice(1), head!, body[0] ?? [])) {
+    const infos: SideRow[] = rows.map((r) => ({ parts: partsOf(r), sized: rowShares(r) !== undefined, shares: rowShares(r), between: lastPartRight(r) }));
+    const cells = rows.map((r, k) => walkRowCells(r, infos[k]!.parts, walk));
+    if (infos[0]!.between) for (const r of cells) {
+      for (const b of r[r.length - 1] ?? []) if (b.type === 'text' && !b.align) b.align = 'right';
+    }
+    return { type: 'columns', cells: cells[0]!, rows: cells, shares: gridShares(infos), ...(rule ? { rule } : {}), rowPad: pad ?? 0 };
+  }
+  const look: TableLook = { rowRules: true };
+  if (rule) look.rule = rule;
   if (pad !== undefined) look.rowPad = pad;
   const px = head!.map((p) => /^(\d+(?:\.\d+)?)px$/.exec(p.style.width ?? ''));
   const grow = head!.map((p) => /^(\d+(?:\.\d+)?)/.exec(p.style.flex ?? ''));
@@ -546,6 +571,34 @@ function rowTable(rows: DesignElement[], tokens: Design['tokens']): Block {
   });
   if (align.some((a) => a)) look.align = align.map((a) => (a ?? 'left') as Align);
   return { type: 'table', header: head!.map((p) => inlineText(p).text), rows: body.map((r) => r.map((p) => inlineText(p).text)), look };
+}
+
+/** The widths a row's parts ask for in the design, or undefined when it asks for none. */
+function rowShares(row: DesignElement): number[] | undefined {
+  const parts = partsOf(row);
+  const px = parts.map((p) => /^(\d+(?:\.\d+)?)px$/.exec(p.style.width ?? ''));
+  if (px.every((m) => m) && parts.length > 1) return px.map((m) => Number(m![1]));
+  const grow = parts.map((p) => /^(\d+(?:\.\d+)?)/.exec(p.style.flex ?? ''));
+  if (grow.every((m) => m) && parts.length > 1) return grow.map((m) => Number(m![1]));
+  return undefined;
+}
+
+/** Whether the last part of a row sits at the right edge (its row spreads its parts apart). */
+function lastPartRight(row: DesignElement): boolean {
+  return /space-between/.test(row.style['justify-content'] ?? '');
+}
+
+/** A grid of side-by-side rows: one table with the widths the rows share, and the design's gap and alignment. */
+function sideGrid(rows: DesignElement[], infos: SideRow[], walk: Walk): Block {
+  const shares = gridShares(infos);
+  const cells = rows.map((r, k) => walkRowCells(r, infos[k]!.parts, walk));
+  const between = infos[0]!.between === true;
+  if (between) for (const r of cells) {
+    const last = r[r.length - 1];
+    for (const b of last ?? []) if (b.type === 'text' && !b.align) b.align = 'right';
+  }
+  const gap = infos[0]!.gap;
+  return { type: 'columns', cells: cells[0]!, rows: cells, shares, ...(gap !== undefined ? { gap } : {}) };
 }
 
 /** A design's own footer with its page number ("Page 1 of 1", or "1 / 5") and its other words, or undefined. */
@@ -637,7 +690,7 @@ function textSizeOf(el: DesignElement, ctx: WalkContext): { size?: number } {
  * A row whose parts sit side by side: a flex row (not a column) or a grid with columns, of two or three visible parts that are each
  * words or a picture. The parts' widths, where the design sets them, are the shares. Undefined for any other element.
  */
-function sideBySide(el: DesignElement, ctx: WalkContext): { parts: DesignElement[]; shares?: number[] } | undefined {
+function sideBySide(el: DesignElement, ctx: WalkContext): SideRow | undefined {
   const display = el.style.display ?? '';
   const flex = /(?:^|\s)(?:inline-)?flex$/.test(display) && !/column/.test(el.style['flex-direction'] ?? '');
   const grid = /(?:^|\s)(?:inline-)?grid$/.test(display) && /\s/.test((el.style['grid-template-columns'] ?? '').trim());
@@ -654,12 +707,91 @@ function sideBySide(el: DesignElement, ctx: WalkContext): { parts: DesignElement
   else if (pct.every((m) => m)) shares = pct.map((m) => Number(m![1]));
   else if (grid && fr.length === parts.length && fr.every((m) => m)) shares = fr.map((m) => Number(m![1]));
   else if (flex && grow.every((m) => m)) shares = grow.map((m) => Number(m![1]));
+  const sized = shares !== undefined;
   // A row the design gives no widths to is shared by what each part holds, as a row of content-sized parts is drawn.
   if (!shares) shares = parts.map((p) => Math.max(8, textOf(p).length));
   // A line of long text in a part narrower than about 25 characters would break every line, so such a row keeps reading order.
   const total = shares.reduce((a, b) => a + b, 0);
   if (ctx.boardWidth > 0 && total > 0 && parts.some((p, i) => Math.max(0, ...linesOf(p)) > 25 && (shares[i]! / total) * ctx.boardWidth < MIN_PART_PX)) return undefined;
-  return { parts, shares };
+  const gapPx = /^(\d+(?:\.\d+)?)px$/.exec((el.style.gap ?? el.style['column-gap'] ?? '').trim());
+  const between = /space-between/.test(el.style['justify-content'] ?? '');
+  return { parts, shares, sized, ...(gapPx ? { gap: Number(gapPx[1]) } : {}), ...(between ? { between } : {}) };
+}
+
+/** A row whose parts sit side by side: its visible parts, the widths to share them by, and whether the design set those widths. */
+interface SideRow {
+  parts: DesignElement[];
+  shares?: number[];
+  /** True when the design gives the parts widths (pixels, percentages, fractions or flex shares). */
+  sized?: boolean;
+  /** The design's gap after each part, in CSS pixels. */
+  gap?: number;
+  /** The parts are spread across the row (space-between): the last part sits at the right edge. */
+  between?: boolean;
+}
+
+/** The widths of rows one above another: the design's own widths, else the widest content of each column across the rows. */
+function gridShares(rows: SideRow[]): number[] {
+  const first = rows[0]!;
+  if (first.sized && first.shares) return first.shares;
+  return first.parts.map((_, i) => Math.max(8, ...rows.map((r) => textOf(r.parts[i]!).length)));
+}
+
+/**
+ * Rows that follow each other, each a side-by-side row of the same number of parts with the same widths (or, where the design
+ * gives none, the same kind of content), are one grid: one table with one set of column widths (V10 point 2). Undefined when fewer
+ * than two rows join.
+ */
+function sideRowsAt(kids: DesignNode[], at: number, ctx: WalkContext): { rows: DesignElement[]; infos: SideRow[] } | undefined {
+  const first = kids[at];
+  if (!first || !isElement(first) || first.hidden || ctx.skip?.has(first) || isRuledRow(first, ctx)) return undefined;
+  const info = sideBySide(first, ctx);
+  if (!info) return undefined;
+  const rows = [first];
+  const infos = [info];
+  for (let j = at + 1; j < kids.length; j++) {
+    const next = kids[j]!;
+    if (!isElement(next)) {
+      if (next.text.trim() === '') continue;
+      break;
+    }
+    if (next.hidden || ctx.skip?.has(next) || isRuledRow(next, ctx)) break;
+    const ni = sideBySide(next, ctx);
+    if (!ni || ni.parts.length !== info.parts.length || ni.between !== info.between) break;
+    // Rows with widths of the design must have the same proportions; rows with none join by their content.
+    if (info.sized && ni.sized && info.shares && ni.shares) {
+      const a = info.shares.reduce((x, y) => x + y, 0);
+      const b = ni.shares.reduce((x, y) => x + y, 0);
+      if (ni.shares.some((v, k) => Math.abs(v / b - info.shares![k]! / a) > 0.1)) break;
+    } else if (info.sized !== ni.sized) break;
+    rows.push(next);
+    infos.push(ni);
+  }
+  return rows.length >= 2 ? { rows, infos } : undefined;
+}
+
+/** The cells of one side-by-side row, each part walked with the row's own look (colour, alignment, weight). */
+function walkRowCells(row: DesignElement, parts: DesignElement[], walk: Walk): Block[][] {
+  const saved = walk.ctx.inherited;
+  walk.ctx.inherited = inheritedLook(saved, row, walk.ctx.tokens, walk.ctx.boardWidth);
+  try {
+    return parts.map((part) => {
+      const sub: Block[] = [];
+      collect(part, sub, walk.left, walk.assets, walk.pictures, walk.used, walk.ctx);
+      return sub;
+    });
+  } finally {
+    walk.ctx.inherited = saved;
+  }
+}
+
+/** The walk's shared state, passed to the row helpers. */
+interface Walk {
+  left: WordNotes;
+  assets: Record<string, string>;
+  pictures: Map<string, PictureInfo>;
+  used: Set<string>;
+  ctx: WalkContext;
 }
 
 /**
