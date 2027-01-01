@@ -136,7 +136,9 @@ async function serveEditor(rest: string[]): Promise<number> {
     fetch,
     headers: () => authHeaders(),
     creds: async () => {
-      const creds = resolveEvalCreds(REPO_ROOT, process.env.CODOPTIC_PROVIDER ?? 'freerouter');
+      // The same rule as `codoptic exec`: this shell's CODOPTIC_PROVIDER, else the running server's own default.
+      const serverDefault = await askServerDefaultProvider(baseUrl, authHeaders(), fetch);
+      const creds = resolveEvalCreds(REPO_ROOT, chooseProvider(undefined, process.env.CODOPTIC_PROVIDER, serverDefault));
       return { model: creds.model, providerId: creds.providerId, apiKey: creds.apiKey, ...(creds.endpoint ? { endpoint: creds.endpoint } : {}) };
     },
     redact: (value) => redactSecretText(value, process.env),
