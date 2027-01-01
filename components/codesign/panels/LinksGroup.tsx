@@ -42,7 +42,7 @@ export function LinksGroup({ design, board, element, disabled, apply }: LinksGro
     const made = whenFrom(whenState, whenIs);
     if (!made.ok) return setProblem(made.reason);
     setProblem(null);
-    apply([{ op: 'props', board: board.id, id: element.id, set: { when: made.when ?? undefined } }], made.when ? 'Changed when it shows' : 'Removed the state it shows under');
+    apply([{ op: 'props', board: board.id, id: element.id, set: { when: made.when ?? null } }], made.when ? 'Changed when it shows' : 'Removed the state it shows under');
   };
   const setAction = (action: ActionChoice) => {
     setProblem(null);

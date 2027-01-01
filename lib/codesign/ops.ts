@@ -565,10 +565,16 @@ class Draft {
     const { found } = this.locate(op.board, op.id);
     const before = found.el;
     this.touchTree(before);
-    const next = { ...before, ...(op.set as Partial<DesignElement>) };
+    // A null takes the property away; only `interactions` and `when` may be removed that way.
+    const next: Record<string, unknown> = { ...before };
+    for (const [key, value] of Object.entries(op.set as Record<string, unknown>)) {
+      need(value !== null || key === 'when' || key === 'interactions', `"${key}" cannot be removed.`);
+      if (value === null) delete next[key];
+      else next[key] = value;
+    }
     checkElement(next, found.path.length + 1);
-    this.edit(op.board, op.id, () => next);
-    this.touchTree(next);
+    this.edit(op.board, op.id, () => next as unknown as DesignElement);
+    this.touchTree(next as unknown as DesignElement);
     return { op, inverse: [{ op: 'replace', board: op.board, id: op.id, element: before }] };
   }
 

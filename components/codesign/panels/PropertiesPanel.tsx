@@ -218,7 +218,10 @@ export function PropertiesPanel({ design, designId, selection, measured, apply }
         </Group>
       ) : null}
 
-      {elements.length === 1 ? <LinksGroup design={design} board={board} element={first} disabled={locked} apply={apply} /> : null}
+      {elements.length === 1 ? (
+        // Keyed by the element and by what it holds, so a draft or a typed rule never outlives the element it was typed for, and an undo or an agent change shows at once.
+        <LinksGroup key={`${board.id}:${first.id}:${JSON.stringify([first.when ?? null, first.interactions ?? []])}`} design={design} board={board} element={first} disabled={locked} apply={apply} />
+      ) : null}
 
       <details className="space-y-4 border-t border-ink-800 pt-3">
         <summary className="min-h-11 cursor-pointer select-none rounded-md px-1 text-xs font-semibold uppercase tracking-wide text-ink-400 hover:text-ink-100 focus-visible:outline-2 focus-visible:outline-accent md:min-h-9">More</summary>

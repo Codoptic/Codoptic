@@ -231,6 +231,17 @@ describe('PropertiesPanel', () => {
     act(() => root.render(<PropertiesPanel design={design} designId="abcdef0123456789" selection={{ board, ids: [words.id] }} apply={vi.fn()} />));
     expect(host.querySelector('[data-contrast]')).toBeNull();
   });
+  it('does not keep one element\'s show-only-when rule on another element selected after it', () => {
+    const { design, board, children } = landing();
+    const first = children[0]!;
+    const second = children[1]!;
+    first.when = { state: 'tab', is: 'prices' };
+    const apply = vi.fn();
+    act(() => root.render(<PropertiesPanel design={design} designId="abcdef0123456789" selection={{ board, ids: [first.id] }} apply={apply} />));
+    expect((host.querySelector('input[aria-label="Shows when state"]') as HTMLInputElement).value).toBe('tab');
+    act(() => root.render(<PropertiesPanel design={design} designId="abcdef0123456789" selection={{ board, ids: [second.id] }} apply={apply} />));
+    expect((host.querySelector('input[aria-label="Shows when state"]') as HTMLInputElement).value).toBe('');
+  });
 });
 
 function choose(select: HTMLSelectElement, value: string) {
