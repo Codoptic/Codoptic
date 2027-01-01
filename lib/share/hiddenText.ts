@@ -420,7 +420,9 @@ const PAGE_LIB = String.raw`(function () {
     Array.prototype.slice.call(main.querySelectorAll('input')).forEach(function (el) {
       if (!/^(hidden|checkbox|radio|password|file)$/i.test(el.type)) return;
       var word = (el.getAttribute('value') || '').trim();
-      el.removeAttribute('value');
+      // A password box shows dots, so the copy shows dots too: always eight, as the real number is the owner's.
+      if (word && /^password$/i.test(el.type)) el.setAttribute('value', '********');
+      else el.removeAttribute('value');
       if (word) out.push(word);
     });
     return out;

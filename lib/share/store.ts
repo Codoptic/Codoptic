@@ -102,16 +102,24 @@ function readRecords(): Record<string, LinkRecord> {
 }
 
 function readRawRecords(): Record<string, LinkRecord> {
-  if (!existsSync(linksFile())) return {};
+  return knownRecords() ?? {};
+}
+
+/** The records, or undefined when the file is missing or cannot be read: then nothing is known, which is not the same as no links. */
+function knownRecords(): Record<string, LinkRecord> | undefined {
   try {
     const value: unknown = JSON.parse(readFileSync(linksFile(), 'utf8'));
-    return value && typeof value === 'object' ? (value as Record<string, LinkRecord>) : {};
+    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, LinkRecord>) : undefined;
   } catch {
-    return {};
+    return undefined;
   }
 }
 
-const writeRecords = (records: Record<string, LinkRecord>) => writePrivate(linksFile(), JSON.stringify(records));
+function writeRecords(records: Record<string, LinkRecord>): void {
+  // A damaged list is set aside, never written over: it may still hold the keys of links people have.
+  if (existsSync(linksFile()) && !knownRecords()) renameSync(linksFile(), `${linksFile()}.damaged-${Date.now()}`);
+  writePrivate(linksFile(), JSON.stringify(records));
+}
 
 /** One queue per link: an Update or a Keep it on a link runs after the one before it, so none reads a list another is changing. */
 const linkQueues = new Map<string, Promise<unknown>>();
@@ -145,7 +153,8 @@ export function sweepOrphanLinks(now = Date.now()): number {
   } catch {
     return 0;
   }
-  const records = readRawRecords();
+  // With no readable list every folder looks like an orphan, so none is removed.
+  const records = knownRecords();
   let removed = 0;
   for (const name of names) {
     const target = path.join(root(), name);
@@ -159,7 +168,7 @@ export function sweepOrphanLinks(now = Date.now()): number {
     if (info.isFile() && TEMP_FILE_NAME.test(name)) {
       rmSync(target, { force: true });
       removed += 1;
-    } else if (info.isDirectory() && LINK_FOLDER_NAME.test(name) && !Object.prototype.hasOwnProperty.call(records, name)) {
+    } else if (info.isDirectory() && records && LINK_FOLDER_NAME.test(name) && !Object.prototype.hasOwnProperty.call(records, name)) {
       rmSync(target, { recursive: true, force: true });
       removed += 1;
     }

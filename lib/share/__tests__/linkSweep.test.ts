@@ -3,7 +3,7 @@
  * V11 point 7: a link folder with no record, and a links.json.<digits>.tmp file, are removed on the first read after the server
  * starts, only when they are older than 10 minutes and only names this code makes. A symbolic link is never followed.
  */
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -68,6 +68,27 @@ describe('the first read sweeps what a crash left behind', () => {
     expect(existsSync(path.join(root(), 'links.json.abc.tmp'))).toBe(true);
     expect(existsSync(linkFolder(record.id))).toBe(true);
     expect(JSON.parse(readFileSync(path.join(root(), 'links.json'), 'utf8'))[record.id]).toBeDefined();
+  });
+
+  it('removes no folder when the list of links cannot be read or is gone: every folder would look like one with no record', () => {
+    const { record } = createLink({ designId: DESIGN, snapshot: snap, expiry: 'never' });
+    old(linkFolder(record.id));
+    writeFileSync(path.join(root(), 'links.json'), '{"half');
+    expect(sweepOrphanLinks()).toBe(0);
+    expect(existsSync(linkFolder(record.id))).toBe(true);
+    rmSync(path.join(root(), 'links.json'));
+    expect(sweepOrphanLinks()).toBe(0);
+    expect(existsSync(linkFolder(record.id))).toBe(true);
+  });
+
+  it('keeps a damaged list beside the new one when a link is made, so the old links can be put back', () => {
+    createLink({ designId: DESIGN, snapshot: snap, expiry: 'never' });
+    writeFileSync(path.join(root(), 'links.json'), '{"half');
+    const { record } = createLink({ designId: DESIGN, snapshot: snap, expiry: 'never' });
+    expect(Object.keys(JSON.parse(readFileSync(path.join(root(), 'links.json'), 'utf8')))).toEqual([record.id]);
+    const kept = readdirSync(root()).filter((name) => name.startsWith('links.json.damaged-'));
+    expect(kept).toHaveLength(1);
+    expect(readFileSync(path.join(root(), kept[0]!), 'utf8')).toBe('{"half');
   });
 
   it('never follows a symbolic link: the folder it points to is left as it is', () => {
