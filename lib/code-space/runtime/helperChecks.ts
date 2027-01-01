@@ -89,13 +89,14 @@ export class HelperChecks {
   /** The command event that ends a tool call (`tool.completed` or `tool.failed`), with the command it ran. */
   noteCommand(type: string, payload: unknown): void {
     if (type !== 'tool.completed' && type !== 'tool.failed') return;
-    const data = (payload ?? {}) as { command?: unknown; recoverable?: unknown; toolCallId?: unknown };
+    const data = (payload ?? {}) as { command?: unknown; toolCallId?: unknown };
     const id = typeof data.toolCallId === 'string' ? data.toolCallId : undefined;
     const pending = id ? this.pending.get(id) : undefined;
     if (id) this.pending.delete(id);
     if (typeof data.command !== 'string' || !data.command.trim() || !pending) return;
     const command = data.command.trim();
-    const errored = pending.errored || type === 'tool.failed' || data.recoverable === true;
+    // Not `recoverable`: a command's result carries it whether it passed or not. The result's own error flag says which.
+    const errored = pending.errored || type === 'tool.failed';
     const status = checkStatusOf(command, pending.output, errored);
     if (!status) return;
     // A command that never started does not replace a result already recorded for it.
