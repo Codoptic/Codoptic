@@ -17,6 +17,8 @@ import type { JobView } from '@/lib/media/jobView';
 import type { LearnedFact, TicFile } from '@/lib/tic/types';
 
 export interface ThreadActions {
+  /** The chat's id, for the app cards in it (their Stop is the chat's own). */
+  conversation?: string;
   readOnly?: boolean;
   /** Set while Tic is busy: Try again waits. */
   busy?: boolean;
@@ -64,7 +66,7 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
         return (
           <li key={entry.id} className="space-y-3">
             {newDay && <p className="pt-1 text-center text-[13px] font-medium leading-5 text-ink-400">{dayOf(entry.at, actions.now)}</p>}
-            {entry.role === 'tool' ? <><FileCards files={entry.files ?? []} onUse={actions.onUseFile} onPictureChange={actions.onPictureChange} onPictureUse={actions.onPictureUse} />{entry.cards?.length ? <TicCards cards={entry.cards} /> : null}{entry.appView ? <AppCard server={entry.appView.server} tool={entry.appView.tool} uri={entry.appView.uri} text={entry.appView.text} /> : null}</> : <><Bubble
+            {entry.role === 'tool' ? <><FileCards files={entry.files ?? []} onUse={actions.onUseFile} onPictureChange={actions.onPictureChange} onPictureUse={actions.onPictureUse} />{entry.cards?.length ? <TicCards cards={entry.cards} /> : null}{entry.appView ? <AppCard server={entry.appView.server} tool={entry.appView.tool} uri={entry.appView.uri} text={entry.appView.text} conversation={actions.conversation} /> : null}</> : <><Bubble
               entry={entry}
               outsideFrom={entry.id === marked}
               {...actions}

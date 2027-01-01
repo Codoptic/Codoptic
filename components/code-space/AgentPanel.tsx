@@ -42,7 +42,7 @@ import { needsStopAsk } from '@/components/shared/stopRule';
 import { formatDuration } from '@/lib/code-space/runInfo';
 import { touchKeyboard, FileMentionInput, type MessageBox } from './FileMentionInput';
 import { AppCard } from '@/components/chat/AppCard';
-import { stopAllLive } from '@/lib/mcpApps/liveCards';
+import { stopConversationLive } from '@/lib/mcpApps/liveCards';
 import { NEW_CONVERSATION, takeCardBlock } from '@/lib/mcpApps/cardContext';
 import { PictureButton, PictureTray } from './pictures/PictureTray';
 import { PointingButton, PointingTray, usePointingDraft } from './pointing/PointingComposer';
@@ -706,9 +706,9 @@ export function AgentPanel({
     return () => clearTimeout(timer);
   }, [isRunning, progress]);
   /** Stop sits where Send does. A run that has worked for a while is not ended by a slip of the thumb. */
-  /** Stop ends the run and every app card on the page: their calls stop and their frames are removed (B1). */
+  /** Stop ends the run and the app cards of this conversation only: their calls stop and their frames are removed (B1). */
   const stopRun = () => {
-    stopAllLive();
+    stopConversationLive(session?.id ?? NEW_CONVERSATION);
     onCancelRun();
   };
   const askStop = () => (needsStopAsk(session?.runInfo?.startedAt ?? Date.now()) ? setStopAsked(true) : stopRun());

@@ -8,6 +8,8 @@ export type LiveEvent = { type: 'evicted' | 'stopped'; id: string };
 type Listener = (event: LiveEvent) => void;
 
 const order: string[] = [];
+/** The conversation each live card is in. A card claimed without one is not stopped with a conversation. */
+const owner = new Map<string, string>();
 const listeners = new Set<Listener>();
 
 function emit(event: LiveEvent) {
@@ -15,10 +17,11 @@ function emit(event: LiveEvent) {
 }
 
 /** Make a card live (or keep it live). Returns the card evicted to make room, if any. */
-export function claimLive(id: string, max = MAX_LIVE_CARDS): { evicted?: string } {
+export function claimLive(id: string, max = MAX_LIVE_CARDS, conversation?: string): { evicted?: string } {
   const at = order.indexOf(id);
   if (at >= 0) order.splice(at, 1);
   order.push(id);
+  if (conversation !== undefined) owner.set(id, conversation);
   let evicted: string | undefined;
   while (order.length > max) {
     evicted = order.shift();
@@ -30,6 +33,7 @@ export function claimLive(id: string, max = MAX_LIVE_CARDS): { evicted?: string 
 export function releaseLive(id: string): void {
   const at = order.indexOf(id);
   if (at >= 0) order.splice(at, 1);
+  owner.delete(id);
 }
 
 export function isLive(id: string): boolean {
@@ -40,9 +44,20 @@ export function liveCount(): number {
   return order.length;
 }
 
-/** Stop: every live card is dropped from the store and told so. */
+/** Stop: every live card is dropped from the store and told so. For the app view page only: a chat's Stop uses stopConversationLive. */
 export function stopAllLive(): void {
+  owner.clear();
   for (const id of order.splice(0)) emit({ type: 'stopped', id });
+}
+
+/** Stop in a chat: only the cards of that conversation are dropped and told so. The other conversations' cards stay live. */
+export function stopConversationLive(conversation: string): void {
+  for (const id of [...order]) {
+    if (owner.get(id) !== conversation) continue;
+    order.splice(order.indexOf(id), 1);
+    owner.delete(id);
+    emit({ type: 'stopped', id });
+  }
 }
 
 export function subscribeLive(listener: Listener): () => void {
@@ -53,5 +68,6 @@ export function subscribeLive(listener: Listener): () => void {
 /** For tests: forget everything. */
 export function resetLiveForTests(): void {
   order.splice(0);
+  owner.clear();
   listeners.clear();
 }

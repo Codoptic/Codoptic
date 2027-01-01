@@ -34,7 +34,7 @@ import { draftWithAsk, focusAtEnd, takeAsk } from '@/lib/plugins/draft';
 import { heldByServer, orphaned, ORPHAN_MS, type SendingWords } from './sending';
 import { TicPanel } from './TicPanel';
 import { downloadTicExport } from './exportFile';
-import { stopAllLive } from '@/lib/mcpApps/liveCards';
+import { stopConversationLive } from '@/lib/mcpApps/liveCards';
 import { useTic } from './useTic';
 import { VoiceMode } from './VoiceMode';
 
@@ -315,8 +315,8 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
 
   // Messages that were still waiting come back to the box, to send again or delete.
   const stopTic = async () => {
-    // Stop ends the app cards on the page too: their calls stop and their frames are removed (B1).
-    stopAllLive();
+    // Stop ends the app cards of this chat only: their calls stop and their frames are removed (B1).
+    stopConversationLive(tic.id);
     const reply = await run({ do: 'stop', tic: tic.id });
     if (reply.ok && reply.returned?.length) setDraft([draftNow.current, ...reply.returned].filter(Boolean).join('\n'));
   };
@@ -385,6 +385,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
           </div>
           <RecordingBanner tic={tic.id} recording={view.recording ?? null} act={run} onCheck={() => setRecordOpen(true)} />
           <Conversation
+            conversation={tic.id}
             name={tic.name}
             entries={entries}
             approvals={view.approvals}

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { CARD_MAX_HEIGHT_PX, CARD_MIN_HEIGHT_PX, CARD_START_HEIGHT_PX, MAX_DRAFT_CHARS, MAX_MESSAGES_PER_SECOND, TEARDOWN_WAIT_MS } from '@/lib/mcpApps/constants';
+import { CARD_MAX_HEIGHT_PX, CARD_MIN_HEIGHT_PX, CARD_START_HEIGHT_PX, MAX_DRAFT_CHARS, MAX_LIVE_CARDS, MAX_MESSAGES_PER_SECOND, TEARDOWN_WAIT_MS } from '@/lib/mcpApps/constants';
 import { cardDocument } from '@/lib/mcpApps/document';
 import { clampCardHeight, createRateLimiter, errorAnswer, initializeResult, okAnswer, readFrameMessage, type FrameRequest } from '@/lib/mcpApps/messages';
 import { claimLive, releaseLive, subscribeLive } from '@/lib/mcpApps/liveCards';
@@ -100,7 +100,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
 
   // Mount: take a live place (the oldest card is parked if there are already three), then read the view.
   useEffect(() => {
-    claimLive(id);
+    claimLive(id, MAX_LIVE_CARDS, conversation);
     void buildView();
     // The line this card left goes with the next message: once it has gone, the card stops showing it as waiting.
     const offTaken = subscribeCardTaken((taken, card) => {
@@ -291,7 +291,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
   }
 
   function openAgain() {
-    claimLive(id);
+    claimLive(id, MAX_LIVE_CARDS, conversation);
     setStatus('loading');
     void buildView();
   }
