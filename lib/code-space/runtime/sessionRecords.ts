@@ -43,7 +43,11 @@ export async function keepSessionRecords(root: string, sessionId: string, runId:
   const copies = await fs.readdir(folderOf(sessionId));
   if (copies.length <= KEPT) return;
   const aged = await Promise.all(copies.map(async (name) => ({ file: path.join(folderOf(sessionId), name), at: (await fs.stat(path.join(folderOf(sessionId), name)).catch(() => null))?.mtimeMs ?? 0 })));
-  for (const old of aged.sort((a, b) => b.at - a.at).slice(KEPT)) await fs.rm(old.file, { force: true });
+  const pruned = aged.sort((a, b) => b.at - a.at).slice(KEPT);
+  for (const old of pruned) await fs.rm(old.file, { force: true });
+  // A run whose record is pruned by retention lets go its app-card files too (lib/mcpApps/owners.ts names runs by the same digest).
+  const { forgetKeptCards } = await import('@/lib/mcpApps/owners');
+  await forgetKeptCards(sessionId, pruned.map((old) => path.basename(old.file, '.json'))).catch(() => undefined);
 }
 
 /** Puts them back as they were when that run started. False when no copy was kept (a message from before this existed). */

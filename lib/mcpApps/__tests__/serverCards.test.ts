@@ -151,3 +151,104 @@ describe('the whole answer goes to the card (session outcome, server.ts)', () =>
     expect(answer).toMatchObject({ ok: true, result: { structuredContent: { saved: true, id: 7 }, _meta: { source: 'fake' }, isError: false } });
   });
 });
+
+describe('a card call after the run starts the app again, through its own start and approval (server.ts)', () => {
+  it('a call after the run ended starts the app again and runs the call', async () => {
+    const key = server.cardServerKey({ root: '/p', scope: 'user', name: 'db', fingerprint: 'f1' });
+    const revive = vi.fn(async () => {
+      server.registerCardServer(key, 'db', fakeSession({ readOnly: true }));
+      return null;
+    });
+    server.registerCardServer(key, 'db', { state: 'closed' } as unknown as McpSession, { revive, retire: async () => undefined });
+    server.unregisterCardServer(key);
+    server.setCardChoiceForTests(async () => 'allow');
+    const answer = await server.runCardCall({ key, tool: 'list', args: {} });
+    expect(revive).toHaveBeenCalledTimes(1);
+    expect(answer).toMatchObject({ ok: true, text: 'saved' });
+    server.setCardChoiceForTests(null);
+  });
+
+  it('when the app cannot start, the call says why in words, and the reason is the app\'s own', async () => {
+    const key = server.cardServerKey({ root: '/p', scope: 'user', name: 'db', fingerprint: 'f2' });
+    server.registerCardServer(key, 'db', { state: 'closed' } as unknown as McpSession, {
+      revive: async () => 'the app is not approved to start: approve it on its row in Tool servers',
+      retire: async () => undefined,
+    });
+    server.unregisterCardServer(key);
+    const answer = await server.runCardCall({ key, tool: 'list', args: {} });
+    expect(answer).toMatchObject({ ok: false, code: 'server_not_running' });
+    expect((answer as { reason: string }).reason).toContain('not approved to start');
+  });
+
+  it('an app started for a card stops a minute after its last card call, and each call starts the minute again', async () => {
+    vi.useFakeTimers();
+    try {
+      const key = server.cardServerKey({ root: '/p', scope: 'user', name: 'db', fingerprint: 'f3' });
+      const retire = vi.fn(async () => undefined);
+      server.registerCardServer(key, 'db', { state: 'closed' } as unknown as McpSession, {
+        revive: async () => {
+          server.registerCardServer(key, 'db', fakeSession({ readOnly: true }));
+          return null;
+        },
+        retire,
+      });
+      server.unregisterCardServer(key);
+      server.setCardChoiceForTests(async () => 'allow');
+      await server.runCardCall({ key, tool: 'list', args: {} });
+      await vi.advanceTimersByTimeAsync(server.CARD_KEEP_MS - 1000);
+      await server.runCardCall({ key, tool: 'list', args: {} });
+      await vi.advanceTimersByTimeAsync(server.CARD_KEEP_MS - 1000);
+      expect(retire).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(retire).toHaveBeenCalledTimes(1);
+    } finally {
+      server.setCardChoiceForTests(null);
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("a card's call follows the project's permission rules, as a turn does (server.ts)", () => {
+  it('a deny rule refuses a card call, even a read on Allow', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-apps-root-'));
+    const { saveRules } = await import('@/lib/code-space/runtime/permissionRules');
+    await saveRules(root, { allow: [], ask: [], deny: ['mcp__db__list'] });
+    const key = server.cardServerKey({ root, scope: 'user', name: 'db', fingerprint: 'r1' });
+    server.registerCardServer(key, 'db', fakeSession({ readOnly: true }), undefined, root);
+    server.setCardChoiceForTests(async () => 'allow');
+    try {
+      expect(await server.runCardCall({ key, tool: 'list', args: {} })).toMatchObject({ ok: false, code: 'refused' });
+      expect(calls).toHaveLength(0);
+    } finally {
+      server.setCardChoiceForTests(null);
+    }
+  });
+
+  it('a remembered allow rule lets a card call run that would otherwise ask', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-apps-root-'));
+    const { addAllowRule } = await import('@/lib/code-space/runtime/permissionRules');
+    await addAllowRule(root, 'mcp__db__save');
+    const key = server.cardServerKey({ root, scope: 'user', name: 'db', fingerprint: 'r2' });
+    server.registerCardServer(key, 'db', fakeSession(), undefined, root);
+    server.setCardChoiceForTests(async () => null);
+    try {
+      expect(await server.runCardCall({ key, tool: 'save', args: { id: 3 } })).toMatchObject({ ok: true });
+      expect(calls).toEqual([{ tool: 'save', args: { id: 3 } }]);
+    } finally {
+      server.setCardChoiceForTests(null);
+    }
+  });
+
+  it('without a rule, the same call still asks', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-apps-root-'));
+    const key = server.cardServerKey({ root, scope: 'user', name: 'db', fingerprint: 'r3' });
+    server.registerCardServer(key, 'db', fakeSession(), undefined, root);
+    server.setCardChoiceForTests(async () => null);
+    try {
+      expect(await server.runCardCall({ key, tool: 'save', args: { id: 4 } })).toMatchObject({ ok: false, code: 'needs_confirmation' });
+      expect(calls).toHaveLength(0);
+    } finally {
+      server.setCardChoiceForTests(null);
+    }
+  });
+});

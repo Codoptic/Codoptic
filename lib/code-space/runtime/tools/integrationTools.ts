@@ -157,7 +157,7 @@ export async function invokeMcp(
       await runElicitationResultHooks(hooks, { root: ctx.root, runId: ctx.runId, server: parsed.server, action: outcome.action });
       return outcome;
     },
-  }, { autonomy: ctx.autonomy });
+  }, { autonomy: ctx.autonomy, sessionId: ctx.sessionId, runId: ctx.runId });
   // While the server sends no progress, the call's line says which server it waits for and for how long. The name is the config's.
   const waiting = setInterval(() => {
     if (Date.now() - lastReport < WAIT_NOTE_MS) return;

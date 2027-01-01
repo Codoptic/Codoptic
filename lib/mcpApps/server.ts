@@ -6,6 +6,8 @@ import { planCardCall, type CallPlan, type Permission } from './policy';
 import { planTurnCall } from './turnRule';
 import { CARD_MIME, MAX_CARD_HTML_BYTES } from './constants';
 import { loadCardHtml, loadCardResult, sha256, storeCardHtml, storeCardResult } from './store';
+import { recordKeptCard, type KeptRef } from './owners';
+import { evaluateRules, loadRules } from '@/lib/code-space/runtime/permissionRules';
 
 /**
  * Server side of the app views: reads a card's view, runs a card's tool call, and keeps what a card needs once its tool has run.
@@ -16,14 +18,25 @@ import { loadCardHtml, loadCardResult, sha256, storeCardHtml, storeCardResult } 
 const ASK_TTL_MS = 5 * 60 * 1000;
 const MAX_PENDING_ASKS = 200;
 
-type Registered = { session: McpSession; name: string };
+type Registered = { session: McpSession; name: string; root?: string };
 type AskEntry = { key: string; tool: string; digest: string };
 type PendingAsk = AskEntry & { expires: number };
 /** The access level of each kept run, by its answer's id. A run whose id was kept with two levels forgets both (then its calls ask). */
 const MAX_RUNS = 500;
-type Registry = { servers: Map<string, Registered>; asks: Map<string, PendingAsk>; runs: Map<string, AutonomyLevel | null> };
+/** How a card brings its server back after the run ended: revive (null when running, else the reason in words), and retire. */
+export type CardServerHooks = { revive: () => Promise<string | null>; retire: () => Promise<void> };
+/** The time a server a card started stays up after the card's last call. */
+export const CARD_KEEP_MS = 60 * 1000;
+type Registry = {
+  servers: Map<string, Registered>;
+  asks: Map<string, PendingAsk>;
+  runs: Map<string, AutonomyLevel | null>;
+  hooks: Map<string, CardServerHooks>;
+  kept: Map<string, ReturnType<typeof setTimeout>>;
+};
 
-const registry = (): Registry => processShared<Registry>('mcpApps.registry', () => ({ servers: new Map(), asks: new Map(), runs: new Map() }));
+const registry = (): Registry =>
+  processShared<Registry>('mcpApps.registry', () => ({ servers: new Map(), asks: new Map(), runs: new Map(), hooks: new Map(), kept: new Map() }));
 
 function rememberRun(runId: string, autonomy: AutonomyLevel): void {
   const runs = registry().runs;
@@ -43,8 +56,27 @@ export function cardServerKey(input: { root: string; scope: string; name: string
   return sha256(JSON.stringify([input.root, input.scope, input.name, input.fingerprint])).slice(0, 32);
 }
 
-export function registerCardServer(key: string, name: string, session: McpSession): void {
-  registry().servers.set(key, { session, name });
+/** `root` is the project the server belongs to: its permission rules apply to a card's call as they do to a turn's. */
+export function registerCardServer(key: string, name: string, session: McpSession, hooks?: CardServerHooks, root?: string): void {
+  registry().servers.set(key, { session, name, ...(root ? { root } : {}) });
+  if (hooks) {
+    const all = registry().hooks;
+    all.delete(key);
+    all.set(key, hooks);
+    while (all.size > MAX_RUNS) all.delete(all.keys().next().value as string);
+  }
+}
+
+/** Keeps a server a card started up for CARD_KEEP_MS from now; each card call starts the minute again. */
+function keepFor(key: string): void {
+  const kept = registry().kept;
+  clearTimeout(kept.get(key));
+  const timer = setTimeout(() => {
+    kept.delete(key);
+    void registry().hooks.get(key)?.retire().catch(() => undefined);
+  }, CARD_KEEP_MS);
+  timer.unref?.();
+  kept.set(key, timer);
 }
 
 export function unregisterCardServer(key: string, session?: McpSession): void {
@@ -64,7 +96,7 @@ export interface CardRef {
  * Keeps what a card needs when its tool has run: its page (once for each content hash) and the answer (cut when it is over the
  * limit). The run's access level is kept with the answer, so the card's later calls ask exactly as that run would. Never throws.
  */
-export async function keepCardRun(session: McpSession, key: string, uri: string, result: CardToolResult | undefined, autonomy?: AutonomyLevel): Promise<CardRef> {
+export async function keepCardRun(session: McpSession, key: string, uri: string, result: CardToolResult | undefined, autonomy?: AutonomyLevel, owner?: { sessionId: string; runId: string }): Promise<CardRef> {
   let htmlHash: string | undefined;
   try {
     const view = await session.readCardResource(uri);
@@ -74,6 +106,11 @@ export async function keepCardRun(session: McpSession, key: string, uri: string,
   }
   const resultId = result ? ((await storeCardResult(result).catch(() => null)) ?? undefined) : undefined;
   if (resultId && autonomy) rememberRun(resultId, autonomy);
+  if (owner) {
+    // The files belong to the run they were kept for: they go when its conversation or its record goes (owners.ts). Never throws.
+    const refs: KeptRef[] = [...(htmlHash ? [{ kind: 'html' as const, id: htmlHash }] : []), ...(resultId ? [{ kind: 'results' as const, id: resultId }] : [])];
+    await recordKeptCard(owner.sessionId, owner.runId, refs).catch(() => undefined);
+  }
   return { uri, key, ...(htmlHash ? { htmlHash } : {}), ...(resultId ? { resultId } : {}) };
 }
 
@@ -165,15 +202,30 @@ function spendAsk(id: string | undefined, entry: AskEntry): boolean {
  * card alone is not an approval: it gets a new ask back instead, and nothing runs.
  */
 export async function runCardCall(input: { key: string; tool: string; args: Record<string, unknown>; askId?: string; runId?: string; signal?: AbortSignal }): Promise<CallAnswer> {
-  const entry = registry().servers.get(input.key);
-  if (!entry || entry.session.state !== 'ready') return { ok: false, code: 'server_not_running', reason: 'The app is not running.' };
+  let entry = registry().servers.get(input.key);
+  if (!entry || entry.session.state !== 'ready') {
+    // The run is over, or the server stopped: the server starts again through its normal approval and start, or says why not.
+    const hooks = registry().hooks.get(input.key);
+    const reason = hooks ? await hooks.revive().catch(() => 'the app did not start') : 'the app is not running';
+    entry = registry().servers.get(input.key);
+    if (reason !== null || !entry || entry.session.state !== 'ready') {
+      return { ok: false, code: 'server_not_running', reason: `The app is not running: ${reason ?? 'it did not start'}.` };
+    }
+  }
+  if (registry().hooks.has(input.key)) keepFor(input.key);
   const session = entry.session;
   const info = session.toolInfo(input.tool);
   const permission = await choiceFor(entry.name, input.tool);
   const appVisible = info?.appVisible === true;
-  const decision: CallPlan = permission === null
-    ? planTurnCall({ name: `mcp__${entry.name}__${input.tool}`, appVisible, autonomy: autonomyOf(input.runId) })
+  const toolName = `mcp__${entry.name}__${input.tool}`;
+  let decision: CallPlan = permission === null
+    ? planTurnCall({ name: toolName, appVisible, autonomy: autonomyOf(input.runId) })
     : planCardCall({ sameServer: true, appVisible, permission, readOnly: info?.readOnly === true });
+  // The project's own rules come first, as in a turn: deny refuses; ask asks; allow lifts an ask (not one the person set to ask every time).
+  const verdict = entry.root ? evaluateRules(await loadRules(entry.root), toolName, input.args, entry.root) : null;
+  if (verdict?.effect === 'deny') decision = { plan: 'refuse', why: `your permission rule "${verdict.rule}" denies it` };
+  else if (verdict?.effect === 'ask' && decision.plan === 'run') decision = { plan: 'ask', why: `your permission rule "${verdict.rule}" asks before this runs` };
+  else if (verdict?.effect === 'allow' && decision.plan === 'ask' && permission !== 'ask') decision = { plan: 'run' };
   if (decision.plan === 'refuse') return { ok: false, code: 'refused', reason: decision.why };
   if (decision.plan === 'ask') {
     const call: AskEntry = { key: input.key, tool: input.tool, digest: digestOf(input.args) };
@@ -189,7 +241,10 @@ export async function runCardCall(input: { key: string; tool: string; args: Reco
 
 /** For tests: forget every server and every ask. */
 export function resetCardRegistryForTests(): void {
+  for (const timer of registry().kept.values()) clearTimeout(timer);
+  registry().kept.clear();
   registry().servers.clear();
   registry().asks.clear();
   registry().runs.clear();
+  registry().hooks.clear();
 }
