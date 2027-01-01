@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { CARD_MAX_HEIGHT_PX, CARD_MIN_HEIGHT_PX, CARD_START_HEIGHT_PX, MAX_DRAFT_CHARS, MAX_LIVE_CARDS, MAX_MESSAGES_PER_SECOND, TEARDOWN_WAIT_MS } from '@/lib/mcpApps/constants';
+import { CARD_MAX_HEIGHT_PX, CARD_MIN_HEIGHT_PX, CARD_SIZE_REPORTS_PER_SECOND, CARD_START_HEIGHT_PX, MAX_DRAFT_CHARS, MAX_LIVE_CARDS, MAX_MESSAGES_PER_SECOND, TEARDOWN_WAIT_MS } from '@/lib/mcpApps/constants';
 import { cardDocument } from '@/lib/mcpApps/document';
-import { clampCardHeight, createRateLimiter, errorAnswer, initializeResult, okAnswer, readFrameMessage, type FrameRequest } from '@/lib/mcpApps/messages';
+import { createRateLimiter, errorAnswer, initializeResult, okAnswer, readFrameMessage, settleHeight, themeOfDocument, type FrameRequest } from '@/lib/mcpApps/messages';
 import { claimLive, releaseLive, subscribeLive } from '@/lib/mcpApps/liveCards';
 import { dropCardLine, setCardLine, subscribeCardTaken } from '@/lib/mcpApps/cardContext';
 
@@ -47,6 +47,16 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
   const [modelLine, setModelLine] = useState<string | null>(null);
   // The frame's height follows the view's own size report, up to the fixed limit (ui/notifications/size-changed).
   const [height, setHeight] = useState(CARD_START_HEIGHT_PX);
+  // The height as the latest effect sees it, the size reports this card is allowed (a few a second), and a shrink held while the
+  // pointer is over the card (its frame or its bar): it applies when the pointer leaves.
+  const heightNow = useRef(CARD_START_HEIGHT_PX);
+  const sizeGate = useRef(createRateLimiter(CARD_SIZE_REPORTS_PER_SECOND));
+  const pointerOver = useRef(false);
+  const heldHeight = useRef<number | null>(null);
+  const applyHeight = (next: number) => {
+    heightNow.current = next;
+    setHeight(next);
+  };
   const frame = useRef<HTMLIFrameElement>(null);
   const ready = useRef(false);
   // The teardown request the host has sent and the view has not answered yet.
@@ -102,6 +112,15 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
   useEffect(() => {
     claimLive(id, MAX_LIVE_CARDS, conversation);
     void buildView();
+    // Codoptic's theme changes while the card is open: the view is told the new one (after its handshake, as the specification says).
+    let told = themeOfDocument(document.documentElement.dataset.theme, window.matchMedia?.('(prefers-color-scheme: dark)').matches === true);
+    const themeWatch = new MutationObserver(() => {
+      const next = themeOfDocument(document.documentElement.dataset.theme, window.matchMedia?.('(prefers-color-scheme: dark)').matches === true);
+      if (next === told) return;
+      told = next;
+      if (ready.current && frame.current?.contentWindow) send({ method: 'ui/notifications/host-context-changed', params: { theme: next } });
+    });
+    themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     // The line this card left goes with the next message: once it has gone, the card stops showing it as waiting.
     const offTaken = subscribeCardTaken((taken, card) => {
       if (conversation !== undefined && taken === conversation && card === label) setModelLine(null);
@@ -114,6 +133,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
     return () => {
       off();
       offTaken();
+      themeWatch.disconnect();
       releaseLive(id);
       stopPending();
     };
@@ -168,7 +188,8 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
   function handle(request: FrameRequest) {
     const { text: currentText, args: currentArgs, draft: put } = latest.current;
     if (request.kind === 'initialize') {
-      const dark = typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+      // Codoptic's own theme (the document's data-theme), else the system's: the card is told the one the person sees.
+      const dark = themeOfDocument(document.documentElement.dataset.theme, window.matchMedia?.('(prefers-color-scheme: dark)').matches === true) === 'dark';
       const hover = typeof window !== 'undefined' && window.matchMedia?.('(hover: hover)').matches === true;
       return reply(
         okAnswer(
@@ -200,7 +221,10 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
     }
     if (request.kind === 'size') {
       // The view's own height, kept between the start height and the fixed limit.
-      setHeight(clampCardHeight(request.height, CARD_MIN_HEIGHT_PX, CARD_MAX_HEIGHT_PX));
+      if (!sizeGate.current.take(Date.now())) return;
+      const { apply, hold } = settleHeight(heightNow.current, request.height, { min: CARD_MIN_HEIGHT_PX, max: CARD_MAX_HEIGHT_PX, hovering: pointerOver.current });
+      heldHeight.current = hold;
+      if (apply !== null) applyHeight(apply);
       return;
     }
     if (request.kind === 'ping') return reply(okAnswer(request.id, {}));
@@ -300,7 +324,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
   const showText = status !== 'live' && status !== 'loading';
   const argsText = ask?.kind === 'call' ? readableArgs(ask.args) : '';
   return (
-    <section ref={root} aria-label={`App view from ${server}`} aria-busy={status === 'loading'} className="my-2 max-w-full rounded border border-ink-700 bg-ink-900 font-sans text-[13px] text-ink-200">
+    <section ref={root} onMouseEnter={() => { pointerOver.current = true; }} onMouseLeave={() => { pointerOver.current = false; if (heldHeight.current !== null) { applyHeight(heldHeight.current); heldHeight.current = null; } }} aria-label={`App view from ${server}`} aria-busy={status === 'loading'} className="my-2 max-w-full rounded border border-ink-700 bg-ink-900 font-sans text-[13px] text-ink-200">
       <div className="flex min-w-0 items-center justify-between gap-2 border-b border-ink-700 px-2 py-1">
         <span className="truncate" title={`${server} · ${tool}`}>
           {server} · {tool}

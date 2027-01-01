@@ -11,7 +11,9 @@ export const MAX_LIVE_CARDS = 3;
 export const CARD_MAX_HEIGHT_PX = 420;
 /** The height a card has before it reports its own size (ui/notifications/size-changed), and the least it may be. */
 export const CARD_START_HEIGHT_PX = 240;
-export const CARD_MIN_HEIGHT_PX = 40;
+export const CARD_MIN_HEIGHT_PX = 80;
+/** The most size reports a card may make in one second; faster ones are ignored. */
+export const CARD_SIZE_REPORTS_PER_SECOND = 4;
 /** How long a card has to answer ui/resource-teardown before its frame is taken away anyway. */
 export const TEARDOWN_WAIT_MS = 1000;
 /** Messages a card may send in one second; more are dropped and counted. */

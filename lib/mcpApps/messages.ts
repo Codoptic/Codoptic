@@ -147,6 +147,23 @@ export function clampCardHeight(height: number, min: number, max: number): numbe
   return Math.round(Math.min(max, Math.max(min, height)));
 }
 
+/**
+ * The height a card takes after a size report. A shrink is held while the pointer is over the card (hovering), so a button the
+ * person is about to press does not move under the pointer; a grow applies at once. `apply` is the height now, `hold` the one
+ * waiting for the pointer to leave.
+ */
+export function settleHeight(current: number, reported: number, limits: { min: number; max: number; hovering: boolean }): { apply: number | null; hold: number | null } {
+  const next = clampCardHeight(reported, limits.min, limits.max);
+  if (limits.hovering && next < current) return { apply: null, hold: next };
+  return { apply: next, hold: null };
+}
+
+/** The theme a card is told: Codoptic's own setting (the document's data-theme, set from the person's preference), else the system's. */
+export function themeOfDocument(dataTheme: string | undefined, prefersDark: boolean): 'light' | 'dark' {
+  if (dataTheme === 'light' || dataTheme === 'dark') return dataTheme;
+  return prefersDark ? 'dark' : 'light';
+}
+
 export function okAnswer(id: number | string, result: unknown = {}) {
   return { jsonrpc: '2.0' as const, id, result };
 }
