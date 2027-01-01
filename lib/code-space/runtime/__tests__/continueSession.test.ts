@@ -144,4 +144,15 @@ describe('a terminal or editor conversation that sends one message per request',
     const rewound = seen[seen.length - 1] ?? [];
     expect(rewound.some((message) => message.content.includes('beta') || message.content.includes('delta'))).toBe(false);
   });
+
+  it('an agent question is answered by the next message, which the model sees with the question', async () => {
+    const question = 'Which module do you mean, Falcon or Kestrel?';
+    queue = [...answer(question), ...answer('Falcon it is, then.')];
+    await new AgentRuntime().run(request('rename the module', true), () => {});
+    await new AgentRuntime().run(request('Falcon', true), () => {});
+
+    const second = seen[seen.length - 1] ?? [];
+    expect(second.some((message) => message.role === 'assistant' && message.content === question)).toBe(true);
+    expect(second.at(-1)?.content.startsWith('Falcon')).toBe(true);
+  });
 });
