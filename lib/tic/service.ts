@@ -158,6 +158,18 @@ function agentDepsOf(settings: TicSettings, allTools: () => TicTool[]): AgentToo
   return { ask: askAgentModel(settings), connected: knownToolNames, allTools, runExample: (instruction, exampleTools, isPrivate) => runExampleThroughLoop({ instruction, tools: exampleTools, model: modelFor(settings), private: isPrivate }) };
 }
 
+/**
+ * Compare on an agent's page: the comparison tool runs as a job (Jobs), so this returns at once with its first words. Progress, Stop
+ * and the result are read from the job list.
+ */
+export async function compareAgentNow(ticId: string, runs: number, via: Via): Promise<{ ok: boolean; text: string }> {
+  const { tools } = await deps(ticId);
+  const tool = tools.find((item) => item.spec.name === 'compare_agent');
+  if (!tool) return { ok: false, text: 'Compare is not available here.' };
+  const outcome = await tool.run({ runs }, { ticId, via });
+  return { ok: outcome.failed !== true, text: outcome.text };
+}
+
 async function deps(ticId: string): Promise<TicDeps> {
   const settings = await readSettings(ticId);
   const tools: TicTool[] = [...coreTools(), ...routineTools(), ...withReminderUndo(ticId, withCalendarUndo(ticId, appleTools(settings.apple?.on === true)), { runner: runOsascript }), ...meetingTools({ ticId }), ...googleTools(settings.google?.on === true),
