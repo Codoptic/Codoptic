@@ -41,20 +41,24 @@ const SYNC_LINE: Record<Sync, string> = {
 };
 
 /** Phone width: one shot at a time, the player on top, details as a sheet, chat and film settings as tabs. */
-function usePhone(): boolean {
-  const [phone, setPhone] = useState(false);
+const PHONE = '(max-width: 767px)';
+/** A tablet or a half-width window: three columns leave the film the narrowest one, so the chat is a tab beside the shot and the film. */
+const NARROW = '(max-width: 1023px)';
+
+function useMatches(query: string): boolean {
+  const [matches, setMatches] = useState(false);
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return;
-    const q = window.matchMedia('(max-width: 767px)');
-    const update = () => setPhone(q.matches);
+    const q = window.matchMedia(query);
+    const update = () => setMatches(q.matches);
     update();
     q.addEventListener('change', update);
     return () => q.removeEventListener('change', update);
-  }, []);
-  return phone;
+  }, [query]);
+  return matches;
 }
 
-/** The film editor: chat on the left, the storyboard and player in the middle with the timeline under them, the selected shot and film settings on the right. */
+/** The film editor: chat on the left (a tab on the right in a narrow window), the storyboard and player in the middle with the timeline under them, the selected shot and film settings on the right. */
 export function Editor({ id }: { id: string }) {
   const film = useFilm(id);
   const { project } = film;
@@ -63,10 +67,11 @@ export function Editor({ id }: { id: string }) {
   const [spokenRev, setSpokenRev] = useState(0);
   const [newShotId, setNewShotId] = useState<string | null>(null);
   const { plan, spoken } = useSpokenState(id, project, spokenRev);
-  const phone = usePhone();
+  const phone = useMatches(PHONE);
+  const narrow = useMatches(NARROW);
   const [pickedId, setSelectedId] = useState<string | null>(null);
   const [format, setFormat] = useState<Format | null>(null);
-  const [panel, setPanel] = useState<'shot' | 'film'>('shot');
+  const [panel, setPanel] = useState<'shot' | 'film' | 'chat'>('shot');
   const [phoneTab, setPhoneTab] = useState<'shots' | 'film' | 'chat'>('shots');
   const [sheet, setSheet] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -406,28 +411,32 @@ export function Editor({ id }: { id: string }) {
     );
   }
 
+  // The chat keeps its place in the page at every width, so a window made narrower never loses a message half written. In a narrow
+  // window it lies over the right column, under the tabs (both are 9 units high), and shows when its tab is chosen.
+  const shownPanel = narrow || panel !== 'chat' ? panel : 'shot';
+  const chatPlace = narrow ? `col-start-2 row-start-1 mt-9 border-l ${shownPanel === 'chat' ? '' : 'hidden'}` : 'border-r';
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {header}
       {banner}
-      <div className="grid min-h-0 flex-1 grid-cols-[220px_minmax(0,1fr)_280px] gap-0 xl:grid-cols-[280px_minmax(0,1fr)_340px]">
-        <aside aria-label="Chat" className="flex min-h-0 flex-col gap-3 overflow-hidden border-r border-ink-800 p-3">
+      <div className={`grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-0 ${narrow ? 'grid-cols-[minmax(0,1fr)_280px]' : 'grid-cols-[220px_minmax(0,1fr)_280px] xl:grid-cols-[280px_minmax(0,1fr)_340px]'}`}>
+        <aside aria-label="Chat" className={`flex min-h-0 flex-col gap-3 overflow-hidden border-ink-800 p-3 ${chatPlace}`}>
           <Chat filmId={id} />
         </aside>
-        <section aria-label="Storyboard and player" className="flex min-h-0 flex-col gap-3 overflow-hidden p-3">
+        <section aria-label="Storyboard and player" className={`flex min-h-0 flex-col gap-3 overflow-hidden p-3 ${narrow ? 'col-start-1 row-start-1' : ''}`}>
           {player}
           <div className="min-h-0 flex-1 overflow-y-auto">{storyboard}</div>
           {timeline}
         </section>
-        <aside aria-label="Details and film settings" className="flex min-h-0 flex-col overflow-hidden border-l border-ink-800">
-          <div role="tablist" aria-label="Details or film" className="flex border-b border-ink-800 px-2">
-            {(['shot', 'film'] as const).map((t) => (
-              <button key={t} role="tab" aria-selected={panel === t} type="button" onClick={() => setPanel(t)} className={`min-h-11 px-3 text-sm md:min-h-9 ${panel === t ? 'border-b-2 border-accent text-ink-100' : 'text-ink-400'}`}>
-                {t === 'shot' ? 'Shot' : 'Film'}
+        <aside aria-label="Details and film settings" className={`flex min-h-0 flex-col overflow-hidden border-l border-ink-800 ${narrow ? 'col-start-2 row-start-1' : ''}`}>
+          <div role="tablist" aria-label={narrow ? 'Details, film or chat' : 'Details or film'} className="flex h-9 shrink-0 border-b border-ink-800 px-2">
+            {(narrow ? (['shot', 'film', 'chat'] as const) : (['shot', 'film'] as const)).map((t) => (
+              <button key={t} role="tab" aria-selected={shownPanel === t} type="button" onClick={() => setPanel(t)} className={`h-9 px-3 text-sm ${shownPanel === t ? 'border-b-2 border-accent text-ink-100' : 'text-ink-400'}`}>
+                {t === 'shot' ? 'Shot' : t === 'film' ? 'Film' : 'Chat'}
               </button>
             ))}
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto p-4">{panel === 'shot' ? details : settings}</div>
+          {shownPanel === 'chat' ? null : <div className="min-h-0 flex-1 overflow-y-auto p-4">{shownPanel === 'shot' ? details : settings}</div>}
         </aside>
       </div>
       {dialogs}
