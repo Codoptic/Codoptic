@@ -7,8 +7,7 @@
  * Not verified: whether Google returns a new refresh token for added scopes without the full prompt. When it does not, the
  * existing refresh token is kept and a later call that Google refuses tells the person to sign in again.
  */
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import http from 'node:http';
+import { listenForCallback as sharedListen, newPkce } from '../oauth/loopback';
 import { ACCOUNT, GoogleError, accessToken, apiJson, clientPair, form, resolve, send, tokenRequest, REVOKE_URL, type GoogleDeps, type Session } from './client';
 import { appsOn, ORIGINAL_SCOPES, scopesFor, type AppId } from './scopes';
 
@@ -19,75 +18,14 @@ export const SIGN_IN_TTL_MS = 5 * 60_000;
 /** Sign-in listener for the current attempt. A new Connect or a Disconnect cancels it. */
 let pendingSignIn: { cancel: () => void } | undefined;
 
-/** Waits for the one callback on 127.0.0.1. Wrong state is refused and ends the attempt; the code is never spent without it. */
-function listenForCallback(state: string, ttlMs: number): Promise<{ redirect: string; code: Promise<string>; cancel: () => void }> {
-  return new Promise((resolveListen, rejectListen) => {
-    let resolveCode!: (code: string) => void;
-    let rejectCode!: (error: Error) => void;
-    const code = new Promise<string>((resolve, reject) => {
-      resolveCode = resolve;
-      rejectCode = reject;
-    });
-    code.catch(() => undefined);
-    let closed = false;
-    const server = http.createServer((request, response) => {
-      const url = new URL(request.url ?? '/', 'http://127.0.0.1');
-      if (url.pathname !== '/') {
-        response.writeHead(404).end();
-        return;
-      }
-      // Closes once this response is sent, so the one request gets its answer before the socket goes.
-      response.once('finish', close);
-      const got = url.searchParams.get('state') ?? '';
-      const matches = got.length === state.length && timingSafeEqual(Buffer.from(got), Buffer.from(state));
-      if (!matches) {
-        response.writeHead(400, { 'content-type': 'text/plain' }).end('The sign-in response does not match. Start Connect again in Codoptic.');
-        rejectCode(new GoogleError('state', 'The sign-in response did not match the request. Start Connect again.'));
-        return;
-      }
-      if (url.searchParams.get('error')) {
-        response.writeHead(200, { 'content-type': 'text/plain' }).end('Google did not grant access. You can close this tab.');
-        rejectCode(new GoogleError('denied', 'Google did not grant access.'));
-        return;
-      }
-      const received = url.searchParams.get('code');
-      if (!received) {
-        response.writeHead(400, { 'content-type': 'text/plain' }).end('The sign-in response is incomplete.');
-        rejectCode(new GoogleError('state', 'The sign-in response was incomplete. Start Connect again.'));
-        return;
-      }
-      response.writeHead(200, { 'content-type': 'text/plain' }).end('Connected. You can close this tab and return to Codoptic.');
-      resolveCode(received);
-    });
-    const timer = setTimeout(() => {
-      rejectCode(new GoogleError('timeout', 'Sign-in timed out. Start Connect again.'));
-      close();
-      server.closeAllConnections?.();
-    }, ttlMs);
-    timer.unref();
-    // Stops accepting. The answer already being sent is left to finish.
-    function close() {
-      if (closed) return;
-      closed = true;
-      clearTimeout(timer);
-      server.close();
-    }
-    server.once('error', rejectListen);
-    server.listen(0, '127.0.0.1', () => {
-      const port = (server.address() as { port: number }).port;
-      resolveListen({ redirect: `http://127.0.0.1:${port}/`, code, cancel: () => { rejectCode(new GoogleError('timeout', 'Sign-in was cancelled.')); close(); } });
-    });
-  });
-}
+const listenForCallback = (state: string, ttlMs: number) => sharedListen(state, ttlMs, (code, message) => new GoogleError(code, message));
 
 /** Starts sign-in for the given apps (default: the original three). Returns the consent address; the rest happens when the callback arrives. */
 export async function startGoogleConnect(deps: GoogleDeps = {}, apps: readonly AppId[] = appsOn()): Promise<{ url: string }> {
   const r = resolve(deps);
   const client = await clientPair(r);
   const hadSignIn = Boolean(await r.secrets.get(ACCOUNT.refresh));
-  const verifier = randomBytes(32).toString('base64url');
-  const challenge = createHash('sha256').update(verifier).digest('base64url');
-  const state = randomBytes(24).toString('base64url');
+  const { verifier, challenge, state } = newPkce();
   const listener = await listenForCallback(state, r.ttlMs);
   pendingSignIn?.cancel();
   pendingSignIn = { cancel: listener.cancel };
