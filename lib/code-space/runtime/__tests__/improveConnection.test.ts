@@ -343,3 +343,21 @@ describe('point 6: notes to the agent', () => {
     expect((await note('p6-ended', 'Too late.')).status).toBe(404);
   });
 });
+
+describe('point 7: a measure that can prove a gain, and one that can tell anything', () => {
+  it('fewer than 7 runs a side is raised to 7, and the goal says so', async () => {
+    const { driveImprove } = await import('../run/improveDriver');
+    const goal = await createImproveGoal({ settings: { ...SETTINGS, maxRuns: 3, runsPerMeasure: 3 }, root: project, sessionId: 'p7-runs', request: request('p7-runs'), maxMs: 3_600_000 });
+    const state = await driveImprove({ goal, runTry: async () => 'The model could not be reached.', session: null, folderBase: path.join(base, 'folders'), waitUnitMs: 5 });
+    expect(state.settings.maxRuns).toBe(7);
+    expect((await loadGoal('p7-runs'))?.note).toMatch(/at least 7 runs a side/);
+  }, 120_000);
+
+  it('a measure that gives 0 on every run ends with words that say it is too coarse', async () => {
+    const { driveImprove } = await import('../run/improveDriver');
+    const goal = await createImproveGoal({ settings: { ...SETTINGS, command: `node -e "console.log('time: 0 ms')"` }, root: project, sessionId: 'p7-coarse', request: request('p7-coarse'), maxMs: 3_600_000 });
+    const state = await driveImprove({ goal, runTry: async () => 'The model could not be reached.', session: null, folderBase: path.join(base, 'folders') });
+    expect(state.status).toBe('stuck');
+    expect(state.note).toMatch(/too coarse to tell/);
+  }, 120_000);
+});

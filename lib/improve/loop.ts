@@ -119,6 +119,8 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
       if (!run.ok) return finish('stuck', `The measure fails on the starting version, so there is nothing to compare: ${run.error}`);
       runs.push(run.value!);
     }
+    // A measure that cannot show anything: every run gives 0, so no change can ever be seen in it.
+    if (runs.every((value) => value === 0)) return finish('stuck', 'The measure is too coarse to tell a change: every run gave 0. Make it print a finer number, or measure a longer run.');
     const startMedian = median(runs);
     await save({
       start: { commit, runs, median: startMedian },

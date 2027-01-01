@@ -25,6 +25,8 @@ import { OUTAGE_WAITS_MIN } from '../outageWaits';
 import { abortableSleep } from '../codeAgentLoop';
 
 const HOUR = 60 * 60_000;
+/** Fewer runs a side than this can never prove a gain at the keep rule's level (alpha 0.001): the smallest count is raised to it. */
+export const MIN_RUNS_TO_PROVE_A_GAIN = 7;
 const DEFAULT_MEASURE_TIMEOUT_MS = 10 * 60_000;
 const CHECK_TIMEOUT_MS = 10 * 60_000;
 const CHECK_OUTPUT_CAP = 64 * 1024;
@@ -137,13 +139,20 @@ export function settingsFor(goal: GoalRecord, id: string): LoopSettings {
     ...(improve.target !== undefined ? { target: improve.target } : {}),
     ...(improve.checksCommand ? { checksCommand: improve.checksCommand } : {}),
     runsPerMeasure,
-    maxRuns: Math.max(runsPerMeasure, improve.maxRuns ?? 10),
+    maxRuns: Math.max(MIN_RUNS_TO_PROVE_A_GAIN, runsPerMeasure, improve.maxRuns ?? 10),
     noGainRounds: improve.noGainRounds ?? 8,
     ...(improve.maxRounds !== undefined ? { maxRounds: improve.maxRounds } : {}),
     timeLimitMs: Math.round((improve.maxHours ?? goal.maxMs / HOUR) * HOUR),
     measureTimeoutMs: improve.measureTimeoutMs ?? DEFAULT_MEASURE_TIMEOUT_MS,
     protectProject: true,
   };
+}
+
+/** Notes the goal carries about its settings, before anything else it says (for example a raised run count). */
+export function settingsNotices(goal: GoalRecord): string[] {
+  const maxRuns = goal.improve?.maxRuns;
+  if (maxRuns === undefined || maxRuns >= MIN_RUNS_TO_PROVE_A_GAIN) return [];
+  return [`The measure is set to at least ${MIN_RUNS_TO_PROVE_A_GAIN} runs a side: ${maxRuns} runs cannot prove a gain at the 0.001 level, so the runs were raised to ${MIN_RUNS_TO_PROVE_A_GAIN}.`];
 }
 
 /** The prompt for one round. The best number, the last rounds, what was ruled out and the person's notes are all in it. */
@@ -280,13 +289,14 @@ async function runLoopOnce(input: ImproveDriveInput, id: string, controller: Abo
 
   // The measure's and the checks' process id, recorded in the state file while it runs, so a restart can stop it by that id.
   const live = { pid: undefined as number | undefined, state: null as LoopState | null };
+  const notices = settingsNotices(goal).join(' ');
   const persist = async (next: LoopState): Promise<void> => {
     if (next.running) next.running = { ...next.running, measurePid: live.pid };
     live.state = next;
     await saveState(next, now());
     await updateGoal(goal.sessionId, (record) => {
       record.status = goalStatusFor(next.status);
-      record.note = next.note;
+      record.note = [notices, next.note].filter(Boolean).join(' ');
       record.usedMs = next.usedMs;
     }).catch(() => undefined);
   };
