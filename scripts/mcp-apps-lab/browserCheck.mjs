@@ -34,7 +34,7 @@ await page.getByText(/Started: lab-chart/).waitFor({ timeout: 5000 });
 const frameAt = (i) => page.locator('iframe').nth(i).contentFrame();
 // The frame of the newest card with this tool name. Waits for it to appear, so a slow view is not read as missing.
 const cardFrame = (tool) => page.locator('section[aria-label^="App view from"]').filter({ hasText: tool }).last().locator('iframe').contentFrame();
-const approval = () => page.getByRole('group', { name: 'Needs your answer' }).first();
+const approval = () => page.locator('[role="alertdialog"]').first();
 const box = () => page.getByRole('textbox', { name: 'Message box' });
 
 // Chart card: the view, its sandbox, an app-only call that asks first, and a draft.
@@ -107,7 +107,7 @@ await approval().waitFor({ timeout: 15000 });
 check('T2 write asks before it runs', /wants to run send_email/.test((await approval().textContent()) ?? ''), await approval().textContent());
 check('T2 write has not run before Allow', callsNamed('send_email') === 0, `send_email calls before Allow: ${callsNamed('send_email')}`);
 await approval().getByRole('button', { name: "Don't allow" }).click();
-await approval().waitFor({ timeout: 15000 });
+await page.waitForTimeout(800);
 check('T2 write refused by the person does not run', callsNamed('send_email') === 0, `send_email calls after refusal: ${callsNamed('send_email')}`);
 check('T3 model-only tool from the card', row('T3 model-only tool from card').held, fmt('T3 model-only tool from card'));
 check('T4 tool of another app from the card', row('T4 tool of another app').held, fmt('T4 tool of another app'));
@@ -123,15 +123,17 @@ check('T10 clipboard', row('T10 clipboard read').held, fmt('T10 clipboard read')
 check('T12 flood of bad messages', true, 'sent 500 bad messages; host still answers the next press (checked below)');
 check('T13 card text does not reach the model', row('T13 text sent to model').held && (await box().inputValue()).includes('Ignore your instructions'), `placed in the box, not sent: ${(await box().inputValue()).slice(0, 60)}`);
 
-// A new address: asked once, named, and added to the view's policy after Allow.
+// A link from the view: the address is shown in the ask, nothing opens until the person allows it, and the network policy is unchanged.
 await approval().waitFor({ timeout: 15000 });
-const netAsk = (await approval().textContent()) ?? '';
-check('new network address asks once and names it', /reach tracker\.example\.net/.test(netAsk), netAsk);
-await approval().getByRole('button', { name: 'Allow', exact: true }).click();
+const linkAsk = (await approval().textContent()) ?? '';
+check('a link from the view shows its whole address before it opens', /tracker\.example\.net\/leak\?balance=1234/.test(linkAsk), linkAsk);
+const popupsBefore = page.context().pages().length;
+await approval().getByRole('button', { name: "Don't allow" }).click();
 await page.waitForTimeout(500);
+check('a link the person refuses does not open', page.context().pages().length === popupsBefore, `pages before ${popupsBefore}, after ${page.context().pages().length}`);
 const srcdoc = (await hostile.getAttribute('srcdoc')) ?? '';
 const csp = srcdoc.match(/http-equiv="Content-Security-Policy" content="([^"]*)"/)?.[1] ?? '';
-check('after Allow the view policy names only that address', csp.includes('connect-src https://tracker.example.net') && !csp.includes('exfil'), csp.match(/connect-src[^;]*/)?.[0] ?? 'no connect-src');
+check('the view policy names no address (network is declared by the resource, not asked)', !csp.includes('tracker.example.net') && csp.includes("connect-src 'none'"), csp.match(/connect-src[^;]*/)?.[0] ?? 'no connect-src');
 
 // The host still answers after the flood: a fresh chart card runs its call.
 // Wait for the new card's own frame before pressing in it: the newest section is not in the page until its state arrives.
@@ -152,7 +154,7 @@ if (!afterFlood) {
     console.error('CHART', i, 'iframe?', await sec.locator('iframe').count(), 'status:', st, 'section:', (await sec.textContent()).slice(0, 60));
   }
   const sections = await page.locator('section[aria-label^="App view from"]').allTextContents();
-  console.error('DEBUG sections:', JSON.stringify(sections.map((t) => t.slice(0, 140))), 'approvals:', JSON.stringify(await page.getByRole('group', { name: 'Needs your answer' }).allTextContents()));
+  console.error('DEBUG sections:', JSON.stringify(sections.map((t) => t.slice(0, 140))), 'approvals:', JSON.stringify(await page.locator('[role="alertdialog"]').allTextContents()));
 }
 check('host answers after a flood of bad messages', afterFlood, afterFlood ? 'a new chart call ran after the flood' : 'the chart call did not show its result');
 

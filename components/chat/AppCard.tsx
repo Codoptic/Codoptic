@@ -1,57 +1,65 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { CARD_MAX_HEIGHT_PX, MAX_DRAFT_CHARS, MAX_MESSAGES_PER_SECOND, MAX_NETWORK_HOSTS } from '@/lib/mcpApps/constants';
+import { CARD_MAX_HEIGHT_PX, MAX_DRAFT_CHARS, MAX_MESSAGES_PER_SECOND } from '@/lib/mcpApps/constants';
 import { cardDocument } from '@/lib/mcpApps/document';
-import { createRateLimiter, errorAnswer, okAnswer, readFrameMessage, type FrameRequest } from '@/lib/mcpApps/messages';
+import { createRateLimiter, errorAnswer, okAnswer, PROTOCOL_VERSION, readFrameMessage, type FrameRequest } from '@/lib/mcpApps/messages';
 import { claimLive, releaseLive, subscribeLive } from '@/lib/mcpApps/liveCards';
 
 /**
- * An app's view in the chat: a sandboxed frame with no shared origin and no credentials (sandbox="allow-scripts" only).
- * The frame talks to this component only by messages that carry the card's nonce, and each one is checked before use.
- * Anything that needs the person's word (a call that may change something, a new network address) is asked here, outside
- * the frame. Text for the chat goes to the message box through onDraft and is never sent.
+ * An app's view in the chat, in the MCP Apps wire format. The frame is sandboxed with allow-scripts only (an opaque origin, no
+ * credentials). The host trusts the frame's own window (event.source) and checks the shape, size and rate of each message.
+ * Nothing is sent to the view before it says it is initialized. Anything that needs the person's word (a call that may change
+ * something, a link) is asked here, outside the frame. Text for the chat is added to the message box and never sent.
  */
 export interface AppCardProps {
   /** The server that declared the view, the tool that opened it, and the view's ui:// address. */
   server: string;
   tool: string;
   uri: string;
-  /** The tool's text result, passed to the view as data. */
+  /** The tool's text result, and the arguments the tool ran with. Both go to the view as data. */
   text?: string;
-  /** Sets the message box's text. Never sends it. */
+  args?: Record<string, unknown>;
+  /** Adds text to the message box on a new line. Never sends it. */
   onDraft?: (text: string) => void;
 }
 
 type Status = 'loading' | 'live' | 'parked' | 'stopped' | 'gone' | 'closed' | 'error';
-type Ask = { kind: 'call'; name: string; args: Record<string, unknown>; request: number | string } | { kind: 'network'; host: string; request: number | string };
+type Ask = { kind: 'call'; name: string; args: Record<string, unknown>; request: number | string } | { kind: 'link'; url: string; request: number | string };
 
-export function AppCard({ server, tool, uri, text, onDraft }: AppCardProps) {
+export function AppCard({ server, tool, uri, text, args, onDraft }: AppCardProps) {
   const [id] = useState(() => `${server}|${uri}|${randomHex()}`);
   const [status, setStatus] = useState<Status>('loading');
   const [srcDoc, setSrcDoc] = useState<string | null>(null);
-  const [hosts, setHosts] = useState<string[]>([]);
   // Asks wait in order: a second ask never replaces the first, so no call is left hanging unanswered.
   const [asks, setAsks] = useState<Ask[]>([]);
   const ask = asks[0] ?? null;
   const queueAsk = (next: Ask) => setAsks((items) => [...items, next]);
   const [note, setNote] = useState('');
+  // A line the view gave the model (ui/update-model-context). It is shown, and the person can leave it out.
+  const [modelLine, setModelLine] = useState<string | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
-  const nonce = useRef('');
+  const ready = useRef(false);
+  const loads = useRef(0);
   const pending = useRef(new Map<string, AbortController>());
   const limiter = useRef(createRateLimiter(MAX_MESSAGES_PER_SECOND));
-  // The latest values for the message handler, which is bound once per mount.
-  const draft = onDraft ?? ((value: string) => window.dispatchEvent(new CustomEvent('codoptic:draft', { detail: value })));
-  const latest = useRef({ hosts, tool, text, draft });
-  latest.current = { hosts, tool, text, draft };
+  const root = useRef<HTMLElement>(null);
+  // Without an onDraft, the text is offered to the nearest chat: the event bubbles from this card to its panel only.
+  const draft = onDraft ?? ((value: string) => root.current?.dispatchEvent(new CustomEvent('codoptic:draft', { detail: value, bubbles: true })));
+  const latest = useRef({ tool, text, args, draft });
+  latest.current = { tool, text, args, draft };
 
+  /** The frame's origin is opaque, so a message can only be addressed with '*'. Nothing secret is in it: the view gets its own result. */
+  function send(message: Record<string, unknown>) {
+    frame.current?.contentWindow?.postMessage({ jsonrpc: '2.0', ...message }, '*');
+  }
   function reply(answer: Record<string, unknown>) {
-    // The bridge only accepts messages with this card's nonce. The target is '*' because the frame has no origin to name.
-    frame.current?.contentWindow?.postMessage({ ...answer, jsonrpc: '2.0', nonce: nonce.current }, '*');
+    send(answer);
   }
 
-  async function buildView(allowedHosts: string[]) {
-    nonce.current = randomHex();
+  async function buildView() {
+    loads.current = 0;
+    ready.current = false;
     const res = await fetch('/api/mcp-apps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'view', server, uri }) }).catch(() => null);
     const body = (await res?.json().catch(() => null)) as { ok?: boolean; html?: string; reason?: string } | null;
     if (!body?.ok || typeof body.html !== 'string') {
@@ -61,7 +69,8 @@ export function AppCard({ server, tool, uri, text, onDraft }: AppCardProps) {
       setStatus('error');
       return;
     }
-    const built = cardDocument(body.html, allowedHosts, nonce.current);
+    // No network address is allowed here: the specification declares them in the resource (_meta.ui.csp), not at run time.
+    const built = cardDocument(body.html, []);
     if (!built.ok) {
       releaseLive(id);
       setNote(built.reason);
@@ -75,12 +84,11 @@ export function AppCard({ server, tool, uri, text, onDraft }: AppCardProps) {
   // Mount: take a live place (the oldest card is parked if there are already three), then read the view.
   useEffect(() => {
     claimLive(id);
-    void buildView([]);
+    void buildView();
     const off = subscribeLive((event) => {
       if (event.id !== id) return;
       stopPending();
-      setSrcDoc(null);
-      setAsks([]);
+      teardown();
       setStatus(event.type === 'evicted' ? 'parked' : 'stopped');
     });
     return () => {
@@ -92,11 +100,11 @@ export function AppCard({ server, tool, uri, text, onDraft }: AppCardProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  // Messages from the frame: source, nonce, shape, size and rate are all checked before anything is done.
+  // Messages from the frame: source, shape, size and rate are checked before anything is done.
   useEffect(() => {
     function onMessage(event: MessageEvent) {
       if (!frame.current || event.source !== frame.current.contentWindow) return;
-      const parsed = readFrameMessage(event.data, nonce.current);
+      const parsed = readFrameMessage(event.data);
       if (!parsed.ok) return;
       if (!limiter.current.take(Date.now())) return;
       handle(parsed.request);
@@ -110,42 +118,77 @@ export function AppCard({ server, tool, uri, text, onDraft }: AppCardProps) {
     pending.current.clear();
   }
 
-  function handle(request: FrameRequest) {
-    const { hosts: allowed, tool: currentTool, text: currentText, draft: put } = latest.current;
-    if (request.kind === 'initialized') {
-      reply({ method: 'ui/notifications/tool-result', params: { name: currentTool, text: currentText ?? '' } });
-      return;
-    }
-    if (request.kind === 'gone') {
-      // The frame left its view (it navigated away, so its nonce went with it). The frame is dropped; the text stays.
-      setSrcDoc(null);
-      setStatus('gone');
-      return;
-    }
-    if (request.kind === 'text') {
-      put(request.text.slice(0, MAX_DRAFT_CHARS));
-      setNote('Put in the message box. Not sent.');
-      return reply(okAnswer(request.id, { placed: true }));
-    }
-    if (request.kind === 'network') {
-      if (allowed.includes(request.host)) return reply(okAnswer(request.id, { allowed: true }));
-      if (allowed.length >= MAX_NETWORK_HOSTS) return reply(errorAnswer(request.id, 'Too many addresses for this view.'));
-      queueAsk({ kind: 'network', host: request.host, request: request.id });
-      return;
-    }
-    if (request.kind === 'unsupported') return reply(errorAnswer(request.id, `The view cannot use ${request.method} here.`, -32601));
-    if (request.kind === 'call') void runCall(request.id, request.name, request.args, false);
+  /** Best effort: the specification's teardown request is sent, then the frame is taken away. */
+  function teardown() {
+    ready.current = false;
+    if (frame.current?.contentWindow) send({ id: `teardown-${Date.now()}`, method: 'ui/resource-teardown', params: { reason: 'The card was closed.' } });
+    setSrcDoc(null);
+    setAsks([]);
   }
 
-  async function runCall(request: number | string, name: string, args: Record<string, unknown>, confirmed: boolean) {
+  function handle(request: FrameRequest) {
+    const { text: currentText, args: currentArgs, draft: put } = latest.current;
+    if (request.kind === 'initialize') {
+      const dark = typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+      return reply(
+        okAnswer(request.id, {
+          protocolVersion: PROTOCOL_VERSION,
+          hostInfo: { name: 'Codoptic', version: '1' },
+          hostCapabilities: { message: { text: {} }, updateModelContext: { text: {} }, openLinks: {} },
+          hostContext: { theme: dark ? 'dark' : 'light', displayMode: 'inline', containerDimensions: { maxHeight: CARD_MAX_HEIGHT_PX }, locale: navigator.language || 'en' },
+        }),
+      );
+    }
+    if (request.kind === 'initialized') {
+      if (ready.current) return;
+      ready.current = true;
+      // The specification's order: the arguments first, then the whole result.
+      send({ method: 'ui/notifications/tool-input', params: { arguments: currentArgs ?? {} } });
+      send({ method: 'ui/notifications/tool-result', params: { content: [{ type: 'text', text: currentText ?? '' }], isError: false } });
+      return;
+    }
+    if (request.kind === 'size') return; // The height is fixed; a size report changes nothing.
+    if (request.kind === 'ping') return reply(okAnswer(request.id, {}));
+    if (request.kind === 'unsupported') {
+      if (request.id !== null) reply(errorAnswer(request.id, `This host does not support ${request.method}.`, -32601));
+      return;
+    }
+    // Every request below needs the handshake first. Nothing is done for a view that has not initialized.
+    if (!ready.current) {
+      if (request.id !== undefined) reply(errorAnswer(request.id, 'The view has not initialized yet.'));
+      return;
+    }
+    if (request.kind === 'call') return void runCall(request.id, request.name, request.args, false);
+    if (request.kind === 'message') {
+      put(request.text.slice(0, MAX_DRAFT_CHARS));
+      setNote('Added to the message box on a new line. Not sent.');
+      return reply(okAnswer(request.id, {}));
+    }
+    if (request.kind === 'context') {
+      setModelLine(request.text.slice(0, MAX_DRAFT_CHARS));
+      return reply(okAnswer(request.id, {}));
+    }
+    if (request.kind === 'link') {
+      let url: URL | null = null;
+      try {
+        url = new URL(request.url);
+      } catch {
+        url = null;
+      }
+      if (!url || url.protocol !== 'https:') return reply(errorAnswer(request.id, 'Only secure (https) links can be opened.'));
+      queueAsk({ kind: 'link', url: url.href, request: request.id });
+    }
+  }
+
+  async function runCall(request: number | string, name: string, callArgs: Record<string, unknown>, confirmed: boolean) {
     const controller = new AbortController();
     const key = String(request);
     pending.current.set(key, controller);
     try {
-      const res = await fetch('/api/mcp-apps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'call', server, tool: name, args, confirmed }), signal: controller.signal });
+      const res = await fetch('/api/mcp-apps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'call', server, tool: name, args: callArgs, confirmed }), signal: controller.signal });
       const body = (await res.json().catch(() => null)) as { ok?: boolean; code?: string; reason?: string; text?: string; isError?: boolean } | null;
       if (body?.ok) reply(okAnswer(request, { content: [{ type: 'text', text: body.text ?? '' }], isError: body.isError === true }));
-      else if (body?.code === 'needs_confirmation') queueAsk({ kind: 'call', name, args, request });
+      else if (body?.code === 'needs_confirmation') queueAsk({ kind: 'call', name, args: callArgs, request });
       else reply(errorAnswer(request, body?.reason ?? 'The call was refused.'));
     } catch {
       if (!controller.signal.aborted) reply(errorAnswer(request, 'The call failed.'));
@@ -160,36 +203,33 @@ export function AppCard({ server, tool, uri, text, onDraft }: AppCardProps) {
     setAsks((items) => items.slice(1));
     if (current.kind === 'call') {
       if (!allow) return reply(errorAnswer(current.request, 'The person did not allow this call.'));
+      // The call that runs is the exact one shown in the ask: the same name and the same arguments.
       void runCall(current.request, current.name, current.args, true);
       return;
     }
-    if (!allow) return reply(errorAnswer(current.request, 'The person did not allow that address.'));
-    // A new address is added once: the view is built again with it in its policy. The view reloads, so its state starts again.
-    const next = [...hosts, current.host];
-    setHosts(next);
-    setNote(`Now allowed to reach ${current.host}. The view reloaded.`);
-    setStatus('loading');
-    void buildView(next);
+    if (!allow) return reply(errorAnswer(current.request, 'The person did not open that link.'));
+    window.open(current.url, '_blank', 'noopener,noreferrer');
+    reply(okAnswer(current.request, {}));
   }
 
   function close() {
     releaseLive(id);
     stopPending();
-    setSrcDoc(null);
-    setAsks([]);
+    teardown();
     setStatus('closed');
   }
 
   function openAgain() {
     claimLive(id);
     setStatus('loading');
-    void buildView(hosts);
+    void buildView();
   }
 
   const showFrame = (status === 'live' || status === 'loading') && srcDoc !== null;
   const showText = status !== 'live' && status !== 'loading';
+  const argsText = ask?.kind === 'call' ? readableArgs(ask.args) : '';
   return (
-    <section aria-label={`App view from ${server}`} className="my-2 max-w-full rounded border border-ink-700 bg-ink-900 font-sans text-[13px] text-ink-200">
+    <section ref={root} aria-label={`App view from ${server}`} aria-busy={status === 'loading'} className="my-2 max-w-full rounded border border-ink-700 bg-ink-900 font-sans text-[13px] text-ink-200">
       <div className="flex min-w-0 items-center justify-between gap-2 border-b border-ink-700 px-2 py-1">
         <span className="truncate" title={`${server} · ${tool}`}>
           {server} · {tool}
@@ -203,25 +243,45 @@ export function AppCard({ server, tool, uri, text, onDraft }: AppCardProps) {
       {showFrame ? (
         <iframe
           ref={frame}
-          title={`App view from ${server}`}
+          title={`App view from ${server}: ${tool}`}
           sandbox="allow-scripts"
           srcDoc={srcDoc}
+          onLoad={() => {
+            // A frame that loads again has navigated away. Its window is the same, so the host treats the view as gone.
+            loads.current += 1;
+            if (loads.current > 1) {
+              teardown();
+              setStatus('gone');
+            }
+          }}
           style={{ width: '100%', height: CARD_MAX_HEIGHT_PX, maxHeight: CARD_MAX_HEIGHT_PX, border: 0, display: 'block' }}
         />
       ) : null}
+      {status === 'live' ? (
+        <p className="px-2 pt-1 text-[12px] text-warn">Never type a password here. Codoptic cannot see inside this view.</p>
+      ) : null}
+      {modelLine ? (
+        <div className="flex items-center justify-between gap-2 border-t border-ink-700 px-2 py-1" role="status">
+          <span className="min-w-0 truncate">The card adds: {modelLine}</span>
+          <button type="button" onClick={() => setModelLine(null)} className="ui-target shrink-0 rounded px-2 hover:bg-ink-850">
+            Leave it out
+          </button>
+        </div>
+      ) : null}
       {ask ? (
-        <div role="group" aria-label="Needs your answer" className="border-t border-ink-700 px-2 py-2">
-          <p>
+        <div role="alertdialog" aria-labelledby={`ask-${id}`} className="border-t border-ink-700 px-2 py-2">
+          <p id={`ask-${id}`}>
             {ask.kind === 'call' ? (
               <>
                 <strong>{server}</strong> wants to run <code>{ask.name}</code>. It may change something.
               </>
             ) : (
               <>
-                This view wants to reach <strong>{ask.host}</strong>.
+                This view wants to open <strong className="break-all">{ask.url}</strong> in a new window.
               </>
             )}
           </p>
+          {ask.kind === 'call' ? <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-ink-850 p-2 text-[12px]">{argsText}</pre> : null}
           <div className="mt-1 flex gap-2">
             <button type="button" onClick={() => decide(true)} className="ui-target rounded border border-ink-600 px-2 hover:bg-ink-850">
               Allow
@@ -234,9 +294,9 @@ export function AppCard({ server, tool, uri, text, onDraft }: AppCardProps) {
       ) : null}
       {showText ? (
         <div className="px-2 py-1 text-ink-400">
-          {status === 'parked' ? 'Closed to make room for newer app views. ' : status === 'stopped' ? 'Stopped. ' : status === 'gone' ? 'The view moved away and was closed. ' : status === 'error' ? '' : ''}
+          {status === 'parked' ? 'Closed to make room for newer app views. ' : status === 'stopped' ? 'Stopped. ' : status === 'gone' ? 'The view moved to another address and was closed. ' : ''}
           {text ? <span className="whitespace-pre-wrap break-words">{text.slice(0, 600)}</span> : null}
-          {status === 'parked' || status === 'closed' ? (
+          {status === 'parked' || status === 'closed' || status === 'error' || status === 'gone' ? (
             <button type="button" onClick={openAgain} className="ui-target ml-2 rounded px-2 text-accent hover:underline">
               Open again
             </button>
@@ -244,12 +304,20 @@ export function AppCard({ server, tool, uri, text, onDraft }: AppCardProps) {
         </div>
       ) : null}
       {note ? (
-        <p role="status" className="px-2 pb-1 text-ink-400">
+        <p role="status" aria-live="polite" className="px-2 pb-1 text-ink-400">
           {note}
         </p>
       ) : null}
     </section>
   );
+}
+
+/** The arguments as readable lines, cut short if long. The call that runs is the one these lines describe. */
+export function readableArgs(args: Record<string, unknown>): string {
+  const lines = Object.entries(args).map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`);
+  if (lines.length === 0) return 'No arguments.';
+  const whole = lines.join('\n');
+  return whole.length > 600 ? `${whole.slice(0, 600)}… (cut short)` : whole;
 }
 
 function randomHex(): string {

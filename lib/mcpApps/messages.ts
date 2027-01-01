@@ -1,27 +1,46 @@
 import { MAX_DRAFT_CHARS, MAX_MESSAGE_BYTES } from './constants';
-import { safeHost } from './csp';
 
 /**
- * What a card may send the host, checked before anything is done. Everything else is dropped or refused with an error answer.
- * A message must carry the card's nonce, and the host checks it came from the card's own window (see AppCard.tsx).
+ * The messages a view may send the host, in the MCP Apps wire format (apps.mdx, protocolVersion 2026-01-26). A card written
+ * to the specification sends these with no nonce, so the host trusts the frame's own window (event.source) instead, and it
+ * checks the shape, size and rate of every message. Anything else is refused with a JSON-RPC error answer.
+ *
+ * The specification says the host sends nothing to the view before it receives ui/notifications/initialized.
  */
-export type FrameRequest =
-  | { kind: 'initialized' }
-  | { kind: 'gone' }
-  | { kind: 'call'; id: number | string; name: string; args: Record<string, unknown> }
-  | { kind: 'text'; id: number | string; text: string }
-  | { kind: 'network'; id: number | string; host: string }
-  | { kind: 'unsupported'; id: number | string; method: string };
+export const PROTOCOL_VERSION = '2026-01-26';
 
-export type Parsed = { ok: true; request: FrameRequest } | { ok: false; reason: 'format' | 'size' | 'nonce' | 'params' };
+export type FrameRequest =
+  | { kind: 'initialize'; id: number | string }
+  | { kind: 'initialized' }
+  | { kind: 'call'; id: number | string; name: string; args: Record<string, unknown> }
+  | { kind: 'message'; id: number | string; text: string }
+  | { kind: 'context'; id: number | string; text: string }
+  | { kind: 'link'; id: number | string; url: string }
+  | { kind: 'size'; width: number; height: number }
+  | { kind: 'ping'; id: number | string }
+  | { kind: 'unsupported'; id: number | string | null; method: string };
+
+export type Parsed = { ok: true; request: FrameRequest } | { ok: false; reason: 'format' | 'size' | 'params' };
 
 const TOOL_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
 
-export function readFrameMessage(data: unknown, nonce: string): Parsed {
+/** Plain text from a ui/message or ui/update-model-context content block (a single object or a list, as the specification allows). */
+function textOf(content: unknown): string | null {
+  const blocks = Array.isArray(content) ? content : [content];
+  const parts: string[] = [];
+  for (const block of blocks) {
+    if (!block || typeof block !== 'object') return null;
+    const b = block as Record<string, unknown>;
+    if (b.type !== 'text' || typeof b.text !== 'string') return null;
+    parts.push(b.text);
+  }
+  return parts.join('\n');
+}
+
+export function readFrameMessage(data: unknown): Parsed {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return { ok: false, reason: 'format' };
   const m = data as Record<string, unknown>;
   if (m.jsonrpc !== '2.0' || typeof m.method !== 'string' || m.method.length > 64) return { ok: false, reason: 'format' };
-  if (m.nonce !== nonce) return { ok: false, reason: 'nonce' };
   let size: number;
   try {
     size = new TextEncoder().encode(JSON.stringify(m)).length;
@@ -30,14 +49,21 @@ export function readFrameMessage(data: unknown, nonce: string): Parsed {
   }
   if (size > MAX_MESSAGE_BYTES) return { ok: false, reason: 'size' };
   const params = m.params && typeof m.params === 'object' && !Array.isArray(m.params) ? (m.params as Record<string, unknown>) : {};
+  const hasId = m.id !== undefined && m.id !== null;
+  const id = (typeof m.id === 'number' || typeof m.id === 'string') && String(m.id).length <= 64 ? m.id : null;
+  if (hasId && id === null) return { ok: false, reason: 'format' };
   const method = m.method;
+
   if (method === 'ui/notifications/initialized') return { ok: true, request: { kind: 'initialized' } };
-  if (method === 'ui/notifications/gone') return { ok: true, request: { kind: 'gone' } };
-  if (m.id === undefined || m.id === null || (typeof m.id !== 'number' && typeof m.id !== 'string') || String(m.id).length > 64) {
-    // A notification the host does not use: ignored.
-    return { ok: false, reason: 'format' };
+  if (method === 'ui/notifications/size-changed') {
+    const width = Number(params.width);
+    const height = Number(params.height);
+    if (!Number.isFinite(width) || !Number.isFinite(height)) return { ok: false, reason: 'params' };
+    return { ok: true, request: { kind: 'size', width, height } };
   }
-  const id = m.id;
+  if (id === null) return { ok: true, request: { kind: 'unsupported', id: null, method } };
+  if (method === 'ui/initialize') return { ok: true, request: { kind: 'initialize', id } };
+  if (method === 'ping') return { ok: true, request: { kind: 'ping', id } };
   if (method === 'tools/call') {
     const name = params.name;
     const args = params.arguments ?? {};
@@ -46,14 +72,18 @@ export function readFrameMessage(data: unknown, nonce: string): Parsed {
     return { ok: true, request: { kind: 'call', id, name, args: args as Record<string, unknown> } };
   }
   if (method === 'ui/message') {
-    const text = params.text;
-    if (typeof text !== 'string' || text.length > MAX_DRAFT_CHARS) return { ok: false, reason: 'params' };
-    return { ok: true, request: { kind: 'text', id, text } };
+    const text = textOf(params.content);
+    if (text === null || text.length > MAX_DRAFT_CHARS) return { ok: false, reason: 'params' };
+    return { ok: true, request: { kind: 'message', id, text } };
   }
-  if (method === 'ui/request-network') {
-    const host = typeof params.host === 'string' ? safeHost(params.host) : null;
-    if (!host) return { ok: false, reason: 'params' };
-    return { ok: true, request: { kind: 'network', id, host } };
+  if (method === 'ui/update-model-context') {
+    const text = params.content === undefined ? '' : textOf(params.content);
+    if (text === null || text.length > MAX_DRAFT_CHARS) return { ok: false, reason: 'params' };
+    return { ok: true, request: { kind: 'context', id, text } };
+  }
+  if (method === 'ui/open-link') {
+    if (typeof params.url !== 'string' || params.url.length > 2000) return { ok: false, reason: 'params' };
+    return { ok: true, request: { kind: 'link', id, url: params.url } };
   }
   return { ok: true, request: { kind: 'unsupported', id, method } };
 }
@@ -82,6 +112,7 @@ export function okAnswer(id: number | string, result: unknown = {}) {
   return { jsonrpc: '2.0' as const, id, result };
 }
 
+/** -32601 is "method not found" in JSON-RPC 2.0; the specification's own errors use -32000 (implementation-defined). */
 export function errorAnswer(id: number | string, message: string, code = -32000) {
   return { jsonrpc: '2.0' as const, id, error: { code, message } };
 }

@@ -664,11 +664,18 @@ export function AgentPanel({
   const [agentsWanted, setAgentsWanted] = useState(false);
   const agents = useAgentViews(agentsWanted || Boolean(agent));
   const [prompt, setPrompt] = useState(() => composerDrafts.get(session?.id ?? '')?.text ?? '');
-  // An app card's text goes to the message box only; it is never sent from here (components/chat/AppCard.tsx).
+  // An app card's text is added to this chat's message box on a new line; it is never sent from here. The card's event
+  // bubbles up to this panel only, so a second chat open at the same time does not receive it (components/chat/AppCard.tsx).
+  const panelRoot = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const onDraft = (event: Event) => setPrompt(String((event as CustomEvent<string>).detail ?? '').slice(0, 4000));
-    window.addEventListener('codoptic:draft', onDraft);
-    return () => window.removeEventListener('codoptic:draft', onDraft);
+    const root = panelRoot.current;
+    if (!root) return;
+    const onDraft = (event: Event) => {
+      const text = String((event as CustomEvent<string>).detail ?? '').slice(0, 4000);
+      setPrompt((prev) => (prev.trim() ? `${prev}\n${text}` : text).slice(0, 4000));
+    };
+    root.addEventListener('codoptic:draft', onDraft);
+    return () => root.removeEventListener('codoptic:draft', onDraft);
   }, []);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [toolServersOpen, setToolServersOpen] = useState(false);
@@ -1513,7 +1520,7 @@ export function AgentPanel({
   const spendFollowUps = () => setSpentFollowUps(followUpsId);
 
   return (
-    <div {...drop.handlers} data-agent-panel className="relative flex h-full min-w-0 flex-col bg-ink-950 text-sm text-ink-100">
+    <div {...drop.handlers} ref={panelRoot} data-agent-panel className="relative flex h-full min-w-0 flex-col bg-ink-950 text-sm text-ink-100">
       <DropCover over={drop.over} label="Drop files or pictures to attach" />
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-ink-700 bg-ink-900 px-1.5">
         {onShowSessions && <IconButton icon={PanelLeftOpen} label="Show conversations" shortcut="⌘B" side="bottom" onClick={onShowSessions} />}

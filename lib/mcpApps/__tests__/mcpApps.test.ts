@@ -2,13 +2,11 @@ import { describe, expect, it, beforeEach } from 'vitest';
 import { cardUriOf, isAppOnly, isAppVisible, isCardMime } from '../uri';
 import { cardCsp, safeHost } from '../csp';
 import { cardDocument } from '../document';
-import { bridgeFor } from '../bridge';
 import { createRateLimiter, readFrameMessage } from '../messages';
 import { planCardCall } from '../policy';
 import { claimLive, isLive, liveCount, releaseLive, resetLiveForTests, stopAllLive, subscribeLive } from '../liveCards';
 import { MAX_CARD_HTML_BYTES, MAX_LIVE_CARDS, MAX_MESSAGE_BYTES } from '../constants';
 
-const NONCE = 'a'.repeat(32);
 
 describe('app view declarations (uri.ts)', () => {
   it('reads a plain ui:// address and refuses others', () => {
@@ -22,7 +20,9 @@ describe('app view declarations (uri.ts)', () => {
   it('app visibility: a tool the view may call, and one for the view only', () => {
     expect(isAppVisible({ ui: { visibility: ['model', 'app'] } })).toBe(true);
     expect(isAppVisible({ ui: { visibility: ['model'] } })).toBe(false);
-    expect(isAppVisible({})).toBe(false);
+    // Omitted visibility means [model, app] in the specification, so the card may call the tool.
+    expect(isAppVisible({})).toBe(true);
+    expect(isAppVisible({ ui: {} })).toBe(true);
     expect(isAppOnly({ ui: { visibility: ['app'] } })).toBe(true);
     expect(isAppOnly({ ui: { visibility: ['model', 'app'] } })).toBe(false);
   });
@@ -57,50 +57,52 @@ describe('the card policy (csp.ts)', () => {
 });
 
 describe('the frame document (document.ts)', () => {
-  it('puts the CSP and the bridge before the view, and drops a refresh and a base address', () => {
-    const built = cardDocument('<meta http-equiv="refresh" content="0;url=https://evil.example"><base href="https://evil.example/"><p>hi</p>', [], NONCE);
+  it('puts the CSP before the view, with no script of the host, and drops a refresh and a base address', () => {
+    const built = cardDocument('<meta http-equiv="refresh" content="0;url=https://evil.example"><base href="https://evil.example/"><p>hi</p>', []);
     expect(built.ok).toBe(true);
     if (!built.ok) return;
     expect(built.srcDoc).toContain('Content-Security-Policy');
     expect(built.srcDoc).not.toMatch(/http-equiv="?refresh/i);
     expect(built.srcDoc).not.toContain('evil.example/"');
     expect(built.srcDoc.indexOf('Content-Security-Policy')).toBeLessThan(built.srcDoc.indexOf('<body>'));
-    expect(built.srcDoc).toContain(`"${NONCE}"`);
+    // The host injects no script: a card speaks the wire format itself, and window.codoptic does not exist.
+    expect(built.srcDoc).not.toContain('<script>');
+    expect(built.srcDoc).not.toContain('codoptic');
   });
   it('refuses a view over the size limit, and a view that asks for a password', () => {
-    expect(cardDocument('x'.repeat(MAX_CARD_HTML_BYTES + 1), [], NONCE).ok).toBe(false);
-    const pw = cardDocument('<input type="password">', [], NONCE);
-    expect(pw.ok).toBe(false);
-    expect(cardDocument('<input type=\'PASSWORD\'>', [], NONCE).ok).toBe(false);
-    expect(cardDocument('<input type="text">', [], NONCE).ok).toBe(true);
-  });
-  it('the bridge takes only a hex nonce', () => {
-    expect(() => bridgeFor('x"; alert(1); "')).toThrow();
-    expect(bridgeFor(NONCE)).toContain(NONCE);
+    expect(cardDocument('x'.repeat(MAX_CARD_HTML_BYTES + 1), []).ok).toBe(false);
+    expect(cardDocument('<input type="password">', []).ok).toBe(false);
+    expect(cardDocument("<input type='PASSWORD'>", []).ok).toBe(false);
+    expect(cardDocument('<input type="text">', []).ok).toBe(true);
   });
 });
 
-describe('messages from the frame (messages.ts)', () => {
-  it('accepts a call, a draft and a network ask that carry the nonce', () => {
-    expect(readFrameMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'refresh_chart', arguments: { a: 1 } }, nonce: NONCE }, NONCE)).toMatchObject({ ok: true, request: { kind: 'call', name: 'refresh_chart' } });
-    expect(readFrameMessage({ jsonrpc: '2.0', id: 2, method: 'ui/message', params: { text: 'hi' }, nonce: NONCE }, NONCE)).toMatchObject({ ok: true, request: { kind: 'text' } });
-    expect(readFrameMessage({ jsonrpc: '2.0', id: 3, method: 'ui/request-network', params: { host: 'example.com' }, nonce: NONCE }, NONCE)).toMatchObject({ ok: true, request: { kind: 'network', host: 'example.com' } });
+describe('messages from the frame, in the MCP Apps wire format (messages.ts)', () => {
+  const rpc = (method: string, params: unknown, id?: number) => ({ jsonrpc: '2.0', method, params, ...(id === undefined ? {} : { id }) });
+  it('reads the specification methods without any nonce', () => {
+    expect(readFrameMessage(rpc('ui/initialize', { appCapabilities: {} }, 1))).toMatchObject({ ok: true, request: { kind: 'initialize', id: 1 } });
+    expect(readFrameMessage(rpc('ui/notifications/initialized', {}))).toMatchObject({ ok: true, request: { kind: 'initialized' } });
+    expect(readFrameMessage(rpc('tools/call', { name: 'refresh_chart', arguments: { a: 1 } }, 2))).toMatchObject({ ok: true, request: { kind: 'call', name: 'refresh_chart' } });
+    expect(readFrameMessage(rpc('ui/message', { role: 'user', content: { type: 'text', text: 'hi' } }, 3))).toMatchObject({ ok: true, request: { kind: 'message', text: 'hi' } });
+    expect(readFrameMessage(rpc('ui/message', { role: 'user', content: [{ type: 'text', text: 'hi' }] }, 3))).toMatchObject({ ok: true, request: { kind: 'message', text: 'hi' } });
+    expect(readFrameMessage(rpc('ui/update-model-context', { content: [{ type: 'text', text: 'ctx' }] }, 4))).toMatchObject({ ok: true, request: { kind: 'context', text: 'ctx' } });
+    expect(readFrameMessage(rpc('ui/open-link', { url: 'https://example.com' }, 5))).toMatchObject({ ok: true, request: { kind: 'link', url: 'https://example.com' } });
+    expect(readFrameMessage(rpc('ui/notifications/size-changed', { width: 300, height: 200 }))).toMatchObject({ ok: true, request: { kind: 'size' } });
+    expect(readFrameMessage(rpc('ping', {}, 6))).toMatchObject({ ok: true, request: { kind: 'ping', id: 6 } });
   });
-  it('refuses a message without the nonce, or from a bad shape', () => {
-    expect(readFrameMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'x' } }, NONCE)).toMatchObject({ ok: false, reason: 'nonce' });
-    expect(readFrameMessage('text', NONCE)).toMatchObject({ ok: false, reason: 'format' });
-    expect(readFrameMessage({ jsonrpc: '1.0', id: 1, method: 'tools/call', nonce: NONCE }, NONCE)).toMatchObject({ ok: false, reason: 'format' });
-    expect(readFrameMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'a:b' }, nonce: NONCE }, NONCE)).toMatchObject({ ok: false, reason: 'params' });
-    expect(readFrameMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ok', arguments: [] }, nonce: NONCE }, NONCE)).toMatchObject({ ok: false, reason: 'params' });
-    expect(readFrameMessage({ jsonrpc: '2.0', id: 2, method: 'ui/request-network', params: { host: '10.0.0.1' }, nonce: NONCE }, NONCE)).toMatchObject({ ok: false, reason: 'params' });
+  it('refuses a bad shape, and a message of the wrong content', () => {
+    expect(readFrameMessage('text')).toMatchObject({ ok: false, reason: 'format' });
+    expect(readFrameMessage({ jsonrpc: '1.0', id: 1, method: 'tools/call' })).toMatchObject({ ok: false, reason: 'format' });
+    expect(readFrameMessage(rpc('tools/call', { name: 'a:b' }, 1))).toMatchObject({ ok: false, reason: 'params' });
+    expect(readFrameMessage(rpc('tools/call', { name: 'ok', arguments: [] }, 1))).toMatchObject({ ok: false, reason: 'params' });
+    expect(readFrameMessage(rpc('ui/message', { role: 'user', content: { type: 'image', data: 'x' } }, 2))).toMatchObject({ ok: false, reason: 'params' });
   });
   it('refuses a message over the size limit', () => {
-    const big = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ok', arguments: { blob: 'x'.repeat(MAX_MESSAGE_BYTES) } }, nonce: NONCE };
-    expect(readFrameMessage(big, NONCE)).toMatchObject({ ok: false, reason: 'size' });
+    expect(readFrameMessage(rpc('tools/call', { name: 'ok', arguments: { blob: 'x'.repeat(MAX_MESSAGE_BYTES) } }, 1))).toMatchObject({ ok: false, reason: 'size' });
   });
   it('answers an unknown request as unsupported, and ignores unknown notifications', () => {
-    expect(readFrameMessage({ jsonrpc: '2.0', id: 9, method: 'ui/open-link', params: {}, nonce: NONCE }, NONCE)).toMatchObject({ ok: true, request: { kind: 'unsupported', method: 'ui/open-link' } });
-    expect(readFrameMessage({ jsonrpc: '2.0', method: 'something/else', params: {}, nonce: NONCE }, NONCE).ok).toBe(false);
+    expect(readFrameMessage(rpc('ui/request-display-mode', {}, 9))).toMatchObject({ ok: true, request: { kind: 'unsupported', method: 'ui/request-display-mode' } });
+    expect(readFrameMessage(rpc('something/else', {}))).toMatchObject({ ok: true, request: { kind: 'unsupported', id: null } });
   });
   it('limits messages per second with an injected clock', () => {
     const limiter = createRateLimiter(3);

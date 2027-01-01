@@ -12,9 +12,13 @@ export function cardUriOf(meta: unknown): string | undefined {
   return typeof uri === 'string' && UI_URI.test(uri) && !uri.includes('..') ? uri : undefined;
 }
 
-/** A tool the card may call: its declared visibility includes "app". Without a declaration the tool is for the model only. */
+/**
+ * A tool the card may call. The specification (apps.mdx, "visibility defaults to [model, app] if omitted") makes an omitted
+ * visibility visible to both, so only an explicit list without "app" keeps a tool from the card.
+ */
 export function isAppVisible(meta: unknown): boolean {
   const visibility = uiMetaOf(meta)?.visibility;
+  if (visibility === undefined) return true;
   return Array.isArray(visibility) && visibility.includes('app');
 }
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Lab server for app cards: a chart card and a form card. Run by the dev lab page only (see app/api/mcp-apps/lab).
 import { startLabServer } from './labServer.mjs';
+import { SPEC_CLIENT } from './specClient.mjs';
 
 const logFile = process.argv[2] || '';
 const ro = { readOnlyHint: true };
@@ -10,6 +11,7 @@ const CHART = `<!doctype html><html><body style="font:13px sans-serif;margin:8px
 <div style="margin-top:6px"><button id="refresh">Refresh</button> <button id="ask">Put summary in message box</button></div>
 <p id="status" style="margin:6px 0 0"></p>
 <script>
+${SPEC_CLIENT}
 var data = [["Jan", 12], ["Feb", 18], ["Mar", 9], ["Apr", 22]];
 function draw(rows) {
   var svg = document.getElementById("chart");
@@ -22,12 +24,12 @@ function draw(rows) {
 }
 draw(data);
 document.getElementById("refresh").onclick = function () {
-  window.codoptic.callTool("refresh_chart", {}).then(function (r) {
+  rpc("tools/call", { name: "refresh_chart", arguments: {} }).then(function (r) {
     document.getElementById("status").textContent = "Refreshed: " + ((r.content && r.content[0] && r.content[0].text) || "");
   }, function (e) { document.getElementById("status").textContent = "Refused: " + e.message; });
 };
 document.getElementById("ask").onclick = function () {
-  window.codoptic.sendText("Sales by month: Jan 12, Feb 18, Mar 9, Apr 22").then(function () {
+  rpc("ui/message", { role: "user", content: { type: "text", text: "Sales by month: Jan 12, Feb 18, Mar 9, Apr 22" } }).then(function () {
     document.getElementById("status").textContent = "Placed in the message box. Not sent.";
   }, function (e) { document.getElementById("status").textContent = "Refused: " + e.message; });
 };
@@ -40,14 +42,15 @@ const FORM = `<!doctype html><html><body style="font:13px sans-serif;margin:8px;
 <div style="margin-top:6px"><button id="send">Put in message box</button> <button id="save">Save note</button></div>
 <p id="status"></p>
 <script>
+${SPEC_CLIENT}
 document.getElementById("send").onclick = function () {
   var t = document.getElementById("title").value, n = document.getElementById("note").value;
-  window.codoptic.sendText("Note: " + t + " - " + n).then(function () {
+  rpc("ui/message", { role: "user", content: { type: "text", text: "Note: " + t + " - " + n } }).then(function () {
     document.getElementById("status").textContent = "Placed in the message box. Not sent.";
   }, function (e) { document.getElementById("status").textContent = "Refused: " + e.message; });
 };
 document.getElementById("save").onclick = function () {
-  window.codoptic.callTool("save_note", { title: document.getElementById("title").value }).then(function () {
+  rpc("tools/call", { name: "save_note", arguments: { title: document.getElementById("title").value } }).then(function () {
     document.getElementById("status").textContent = "Saved.";
   }, function (e) { document.getElementById("status").textContent = "Refused: " + e.message; });
 };
