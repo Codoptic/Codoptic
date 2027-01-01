@@ -176,6 +176,8 @@ function anyCase(word: string): string {
 function stateDenials(home: string, stateFiles: string[]): string[] {
   const rules: string[] = [];
   for (const item of spellings(path.join(home, '.codoptic'))) rules.push(`(deny file-write* (subpath "${quoted(item)}"))`);
+  // The state folder a run was given by CODOPTIC_STATE_DIR (a test, or a moved install) is closed the same way.
+  if (process.env.CODOPTIC_STATE_DIR) for (const item of spellings(process.env.CODOPTIC_STATE_DIR)) rules.push(`(deny file-write* (subpath "${quoted(item)}"))`);
   for (const file of stateFiles) for (const item of spellings(file)) rules.push(`(deny file-write* (literal "${quoted(item)}"))`);
   // The secret that lets a terminal or editor approve (V4 point 1): the shell may not read it, and it must not reach the port either.
   // It may not write it either (a command that plants its own secret would turn the switch on), nor move the file or any folder

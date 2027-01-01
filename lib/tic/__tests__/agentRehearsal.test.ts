@@ -61,9 +61,33 @@ describe('try it: a rehearsal', () => {
   });
 
   it('counts a run that throws as a failed example, not a crash', async () => {
-    const report = await rehearse(agent(), [], async () => { throw new Error('model offline'); }, keyword);
+    const report = await rehearse(agent(), [], async () => { throw new Error('bad instructions'); }, keyword);
     expect(report.passed).toBe(0);
-    expect(report.results[0]?.why).toMatch(/model offline/);
+    expect(report.notRun).toBe(0);
+    expect(report.results[0]?.why).toMatch(/bad instructions/);
+  });
+
+  it('a provider outage is not run, not a fail, and is left out of the count', async () => {
+    const outage = Object.assign(new Error('Service unavailable'), { status: 503 });
+    const report = await rehearse(agent(), [], async (example) => {
+      if (example.input === 'Two unpaid invoices') throw outage;
+      return 'No reminders needed';
+    }, keyword);
+    expect(report.results[0]).toMatchObject({ notRun: true, passed: false });
+    expect(report.results[0]?.why).toMatch(/Not run/);
+    expect(report.results[1]).toMatchObject({ passed: true });
+    expect(report.notRun).toBe(1);
+    expect(report.total).toBe(1);
+    expect(report.passed).toBe(1);
+    expect(report.suggestion).toBeUndefined();
+  });
+
+  it('when no example got an answer, none is called a fail', async () => {
+    const report = await rehearse(agent(), [], async () => { throw Object.assign(new Error('Connection refused'), { status: 503 }); }, keyword);
+    expect(report.total).toBe(0);
+    expect(report.notRun).toBe(2);
+    expect(report.passed).toBe(0);
+    expect(report.results.every((result) => result.notRun)).toBe(true);
   });
 });
 

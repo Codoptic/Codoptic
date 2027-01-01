@@ -10,7 +10,7 @@ import { startExample } from './agents/gallery';
 import { defaultConnectDeps } from './tools/connectServer';
 import { defaultTokenStore } from '@/lib/code-space/runtime/mcp/oauth';
 import { clearBriefPreferences, createRoutine, removeRoutine, runRoutineNow, setRoutineChannel, setRoutineEnabled } from './routines';
-import { addPolicy, answer, changeSettings, confirmMemory, draftHowTo, draftRecordedHowTo, editMemory, finishTask, forgetMemory, rateTic, redirect, restoreMemory, removePolicy, removeRule, removeTask, runRoutine, say, startFresh, stop, ticConversation, ticExport, ticView, unqueue } from './service';
+import { addPolicy, answer, changeSettings, confirmMemory, draftHowTo, draftRecordedHowTo, editMemory, finishTask, forgetMemory, rateTic, redirect, restoreMemory, removePolicy, removeRule, removeTask, runRoutine, say, startFresh, stop, ticConversation, ticExport, ticView, unqueue, compareAgentNow } from './service';
 import { RULE_KINDS } from './policy';
 import { TicSettingsSchema } from './settings';
 import { AttachmentRefSchema, composeMessage, discardStaged } from './attachments';
@@ -82,6 +82,7 @@ export const TicActionSchema = z.discriminatedUnion('do', [
   z.object({ do: z.literal('routine.remove'), tic: id, id }).strict(),
   z.object({ do: z.literal('routine.run'), tic: id, id }).strict(),
   z.object({ do: z.literal('agent.pause'), tic: id, paused: z.boolean() }).strict(),
+  z.object({ do: z.literal('agent.compare'), tic: id, runs: z.number().int().min(1).max(10).optional() }).strict(),
   z.object({ do: z.literal('agent.takeBack'), tic: id }).strict(),
   z.object({ do: z.literal('agent.import'), tic: id, text: z.string().min(1).max(64_000), acknowledged: z.boolean() }).strict(),
   z.object({ do: z.literal('agent.remove'), tic: id }).strict(),
@@ -192,6 +193,7 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
       case 'routine.remove': await removeRoutine(action.tic, action.id); return { ok: true };
       case 'routine.run': void runRoutineNow(action.tic, action.id, runRoutine).catch(() => undefined); return { ok: true };
       case 'agent.pause': await setAgentPaused(action.tic, action.paused); return { ok: true };
+      case 'agent.compare': return compareAgentNow(action.tic, action.runs ?? 5, via);
       case 'agent.takeBack': await takeBackAgreement(action.tic); return { ok: true };
       case 'agent.import': {
         const imported = await importAgentFile(action.text, action.acknowledged);

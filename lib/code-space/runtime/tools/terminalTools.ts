@@ -3,6 +3,7 @@ import { commandEnded, commandStarted } from '../run/commandBusy';
 import { ensureRunTempDir } from '../runTempDir';
 import { recordShellChanges, snapshotBeforeShell } from '../shellChanges';
 import { formatSandboxDenied, readOnlyShellAvailable, sandboxDeniedOutput, sandboxEnabled } from '../sandboxRuntime';
+import { holdingWrites } from '../evalHold';
 import { LiveOutput } from '../liveOutput';
 import { type ToolCall } from '@/lib/agent/providers';
 import { existsSync, promises as fs } from 'node:fs';
@@ -444,8 +445,10 @@ async function runCommandNow(
   // Code on the line runs unasked, in the sandbox and with no network, unless the agent asks to leave it (QA B: runs waited for a person over `node -e`).
   // Code on the line runs with no network unless the agent asks to leave. A background command gets the same network rule as the
   // foreground one, but still asks in the same cases, so it is not offline in the approval check.
-  const offlineRun = Boolean(shellDecision.offlineInstead) && ctx.autonomy !== 'full_access_local' && call.input.escalateSandbox !== true && readOnlyShellAvailable();
-  const offline = offlineRun && !background;
+  // A comparison run (B9) always runs in the sandbox with no network, background commands too, and never escalates (evalHold.ts).
+  const held = holdingWrites();
+  const offlineRun = held || (Boolean(shellDecision.offlineInstead) && ctx.autonomy !== 'full_access_local' && call.input.escalateSandbox !== true && readOnlyShellAvailable());
+  const offline = held || (offlineRun && !background);
   const needsApproval =
     decision.permission === 'approval_required' ||
     (shellDecision.verdict === 'ask' && ctx.autonomy !== 'full_access_local' && !offline) ||
@@ -473,7 +476,7 @@ async function runCommandNow(
   }
   // Running outside the sandbox is the agent's request after a SANDBOX_DENIED. Full access grants it at once; below
   // that the person approves it, and the card says what is being asked.
-  const escalate = (call.input.escalateSandbox === true || approvedOutsideSandbox) && sandboxEnabled();
+  const escalate = (call.input.escalateSandbox === true || approvedOutsideSandbox) && sandboxEnabled() && !held;
   if (escalate && ctx.autonomy !== 'full_access_local' && !approvedOutsideSandbox) {
     const parked = await host.parkApproval(call, ctx, 'run_command', 'Run this command outside the shell sandbox, which can write anywhere your user can');
     if (parked) return parked;

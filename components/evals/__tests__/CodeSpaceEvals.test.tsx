@@ -1,0 +1,87 @@
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CodeSpaceEvals } from '../CodeSpaceEvals';
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as typeof globalThis & { React: typeof React }).React = React;
+
+let root: Root | null = null;
+let container: HTMLDivElement | null = null;
+beforeEach(() => {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+afterEach(() => {
+  act(() => root?.unmount());
+  container?.remove();
+  vi.unstubAllGlobals();
+});
+
+const model = { providerId: 'freerouter', model: 'free-model' };
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const button = (name: string) => [...container!.querySelectorAll('button')].find((item) => item.textContent?.trim() === name) as HTMLButtonElement | undefined;
+const setValue = (element: HTMLTextAreaElement | HTMLInputElement, value: string) => {
+  const proto = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(element, value);
+  element.dispatchEvent(new Event('input', { bubbles: true }));
+};
+const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+const bodiesOf = (fetchMock: ReturnType<typeof vi.fn>) => fetchMock.mock.calls.map(([, init]) => JSON.parse(String((init as RequestInit).body)) as Record<string, unknown>);
+
+describe('E3: the examples panel says what happened and can add an example', () => {
+  it('a failed list says so, and does not stay on "Loading examples…"', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { do: string };
+      if (body.do === 'list') return json({ error: 'That item has no valid name.' }, 409);
+      return json({ error: 'nope' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await act(async () => root!.render(<CodeSpaceEvals projectRoot="/p" item="skill:Bad_Name" copy="project" model={model} />));
+    await flush();
+    expect(container!.textContent).not.toContain('Loading examples');
+    expect(container!.querySelector('[role="alert"]')?.textContent).toContain('no valid name');
+  });
+
+  it('an example is typed by hand and added with its check', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { do: string };
+      if (body.do === 'add') return json({ id: 'abc' }, 201);
+      if (body.do === 'list') return json({ cases: [] });
+      return json({ text: 'Be brief.' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await act(async () => root!.render(<CodeSpaceEvals projectRoot="/p" item="agent:notes" copy="project" model={model} />));
+    await flush();
+    await act(async () => button('Add an example')!.click());
+    const input = container!.querySelector('textarea') as HTMLTextAreaElement;
+    await act(async () => setValue(input, 'List the notes'));
+    const check = container!.querySelector('select') as HTMLSelectElement;
+    await act(async () => { check.value = 'contains'; check.dispatchEvent(new Event('change', { bubbles: true })); });
+    const text = container!.querySelector('input') as HTMLInputElement;
+    await act(async () => setValue(text, 'notes'));
+    await act(async () => button('Add example')!.click());
+    await flush();
+    const added = bodiesOf(fetchMock).find((body) => body.do === 'add');
+    expect(added).toMatchObject({ item: 'agent:notes', input: 'List the notes', checks: [{ kind: 'contains', text: 'notes' }] });
+    expect(container!.textContent).toContain('Example added.');
+  });
+
+  it('the last finished run can be saved as an example, and the panel says which run it is', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { do: string };
+      if (body.do === 'save') return json({ id: 'abc' });
+      if (body.do === 'list') return json({ cases: [] });
+      return json({ text: 'Be brief.' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await act(async () => root!.render(<CodeSpaceEvals projectRoot="/p" item="skill:tidy" copy="project" model={model} lastRunId="run-12345" lastRunRequest="Tidy my note" />));
+    await flush();
+    expect(container!.textContent).toContain('Last run: Tidy my note');
+    await act(async () => button('Save the last run as an example')!.click());
+    await flush();
+    expect(bodiesOf(fetchMock).find((body) => body.do === 'save')).toMatchObject({ runId: 'run-12345', item: 'skill:tidy' });
+    expect(container!.textContent).toContain('Saved as an example.');
+  });
+});
