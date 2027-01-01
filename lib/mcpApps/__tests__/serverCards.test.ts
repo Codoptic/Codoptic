@@ -252,3 +252,37 @@ describe("a card's call follows the project's permission rules, as a turn does (
     }
   });
 });
+
+describe('a card opened after a restart starts its app again, or says in words why not (server.ts)', () => {
+  it('the view starts the app through its own start and shows the page', async () => {
+    const key = server.cardServerKey({ root: '/p', scope: 'user', name: 'db', fingerprint: 'v1' });
+    const revive = vi.fn(async () => {
+      server.registerCardServer(key, 'db', fakeSession({ html: '<p>back after restart</p>' }));
+      return null;
+    });
+    server.registerCardServer(key, 'db', { state: 'closed' } as unknown as McpSession, { revive, retire: async () => undefined });
+    server.unregisterCardServer(key);
+    const view = await server.readView({ key, uri: 'ui://db/chart' });
+    expect(revive).toHaveBeenCalledTimes(1);
+    expect(view).toMatchObject({ ok: true, html: '<p>back after restart</p>' });
+  });
+
+  it('when the app will not start, the view says why in the app\'s own words', async () => {
+    const key = server.cardServerKey({ root: '/p', scope: 'user', name: 'db', fingerprint: 'v2' });
+    server.registerCardServer(key, 'db', { state: 'closed' } as unknown as McpSession, {
+      revive: async () => 'the app is turned off on the Plugins page',
+      retire: async () => undefined,
+    });
+    server.unregisterCardServer(key);
+    const view = await server.readView({ key, uri: 'ui://db/chart' });
+    expect(view).toMatchObject({ ok: false, code: 'server_not_running' });
+    expect((view as { reason: string }).reason).toBe('The app is not running: the app is turned off on the Plugins page.');
+  });
+
+  it('with no record of the app, the view says what to do', async () => {
+    const key = server.cardServerKey({ root: '/p', scope: 'user', name: 'db', fingerprint: 'v3' });
+    const view = await server.readView({ key, uri: 'ui://db/chart' });
+    expect(view).toMatchObject({ ok: false, code: 'server_not_running' });
+    expect((view as { reason: string }).reason).toContain('send the request again in this chat');
+  });
+});
