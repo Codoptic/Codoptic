@@ -25,7 +25,7 @@ beforeEach(async () => {
   store = new TokenStore(path.join(scratch, 'home', 'mcp-tokens.json'));
   process.env.CODOPTIC_TRUST_FILE = path.join(scratch, 'home', 'trust.json');
   await grantWorkspaceTrust(root, instructionHash([]));
-  await grantMcpServerApproval(root, 'docs', mcpServerFingerprint(spec), 'user');
+  await grantMcpServerApproval(root, 'docs', mcpServerFingerprint(spec));
 });
 
 afterEach(async () => {

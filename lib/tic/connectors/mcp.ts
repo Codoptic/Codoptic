@@ -16,7 +16,7 @@ import { expandServerSpec, readMcpConfigFile, type McpServerSpec } from '@/lib/c
 import { USER_MCP_FILE } from '@/lib/code-space/runtime/mcp/userServers';
 import { MAX_CALL_MS, McpSession, type CallOutcome, type DiscoveredTool } from '@/lib/code-space/runtime/mcp/session';
 import type { McpToolAnnotations } from '@/lib/code-space/runtime/mcp/annotations';
-import { pinAccepts, pinOf } from '@/lib/code-space/runtime/mcp/manager';
+import { pinAccepts } from '@/lib/code-space/runtime/mcp/manager';
 import { MCP_SERVER_NAME_PATTERN, mcpServerFingerprint } from '@/lib/code-space/runtime/mcpApproval';
 import { getMcpToolPins, isMcpServerApproved, trustStorePath } from '@/lib/code-space/runtime/workspaceTrust';
 import type { ActionKind } from '../policy';
