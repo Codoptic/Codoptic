@@ -1,3 +1,4 @@
+import { appendFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
@@ -38,6 +39,8 @@ export async function POST(req: Request): Promise<Response> {
       await session.start();
       await session.listTools();
       started.set(name, session);
+      // The child's pid is written to the state folder, so the person or a test can stop exactly these programs.
+      if (session.pid !== undefined) appendFileSync(path.join(stateDir, 'mcp-apps-lab.pids'), `${session.pid}\n`);
       registerCardServer(name, session);
     }
     return NextResponse.json({ ok: true, servers: [...started.keys()] });
