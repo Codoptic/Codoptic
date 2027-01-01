@@ -105,4 +105,20 @@ describe('claims', () => {
     board.write([{ id: 't1', text: 'change x, reworded', files: ['x.ts'] }]);
     expect(board.list()[0]).toMatchObject({ owner: 'h1', files: ['x.ts'] });
   });
+
+  it('does not offer an item as free while another helper holds one of its files', () => {
+    const board = new TodoBoard('run-board');
+    board.write([
+      { id: 'A', text: 'first', files: ['src/a.ts'] },
+      { id: 'B', text: 'same file', files: ['src/a.ts'] },
+      { id: 'C', text: 'same file too', files: ['src/a.ts', 'src/c.ts'] },
+      { id: 'D', text: 'its own file', files: ['src/d.ts'] },
+    ]);
+    expect(claim(board, 'A', 'h1').isError).toBeFalsy();
+    const refused = claim(board, 'B', 'h2');
+    expect(refused.isError).toBe(true);
+    expect(refused.content).toContain('held by');
+    expect(refused.content).toContain('Free now: D.');
+    expect(refused.content).not.toMatch(/Free now: .*C/);
+  });
 });

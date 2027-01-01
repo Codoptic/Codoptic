@@ -9,9 +9,9 @@ import { SubagentRunner } from '../subagentRunner';
 import { TerminalRunner } from '../terminalRunner';
 import type { CodeAgentContext, LedgerEntry } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
-import { loadTeam, teamFileOf } from '../team/teamStore';
+import { loadTeam, saveTeam, teamFileOf } from '../team/teamStore';
 import { alreadyRead } from './alreadyRead';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 
 // team_message through the REAL runner: helpers A and B of one run, each answered by a scripted model. The mail is read from
 // the conversation's team file, so what is checked is what is on disk and what the model was sent.
@@ -220,5 +220,41 @@ describe('team_message through the real runner', () => {
     const lead = ctx.helpers!.takeNotes();
     expect(lead.match(/Helpers have sent 20 messages between them/g)).toHaveLength(1);
     openB();
+  }, 30_000);
+
+  it('never hands a held message to a new helper that would have the old one\'s name', async () => {
+    // An earlier run in this conversation: h1 ended with a message nobody read, and was not kept.
+    saveTeam(tmpDir, `session:${SESSION}`, { mail: [{ id: 'm1', from: 'h2', to: 'h1', text: 'Delete the old table.', state: 'undelivered', sentAt: 1 }] });
+    mockedTurn.mockImplementation(async () => finish('A new helper worked.'));
+    const { ctx, spawn } = startPair();
+    await spawn('You are helper A. Do something else.');
+    await until(() => ctx.helpers!.views().some((view) => view.state === 'done'));
+    expect(ctx.helpers!.views().map((view) => view.id)).toEqual(['h3']);
+    expect(promptsOf('A').join()).not.toContain('Delete the old table.');
+    expect(loadTeam(tmpDir, `session:${SESSION}`).mail[0]!.state).toBe('undelivered');
+  }, 30_000);
+
+  it('goes on with the messages in memory when the team file cannot be written', async () => {
+    let openB: () => void = () => undefined;
+    const gateB = new Promise<void>((resolve) => { openB = resolve; });
+    release.push(() => openB());
+    mockedTurn.mockImplementation(async (...args: unknown[]) => {
+      const who = whoIs(args);
+      const calls = promptsOf(who).length;
+      if (who === 'A' && calls === 1) return send('a1', 'h2', 'The signature is X.');
+      if (who === 'A') return finish('A sent the signature.');
+      if (who === 'B' && calls === 1) { await gateB; return turn({ toolCalls: [{ id: 'b-read', name: 'read_file', input: { path: 'missing.txt' } }] }); }
+      return finish('B used the signature.');
+    });
+    // A folder stands where the file has to go, as good as a full disk: every write fails.
+    mkdirSync(teamFileOf(tmpDir, `session:${SESSION}`), { recursive: true });
+    const { ctx, spawn } = startPair();
+    await spawn('You are helper A. Tell helper B the signature.');
+    await spawn('You are helper B. Wait for helper A.');
+    await until(() => stateOf(ctx, 'h1') !== 'running');
+    openB();
+    await until(() => stateOf(ctx, 'h2') !== 'running');
+    expect([stateOf(ctx, 'h1'), stateOf(ctx, 'h2')]).toEqual(['done', 'done']);
+    expect((promptsOf('B').at(-1) ?? '').split('The signature is X.').length - 1).toBe(1);
   }, 30_000);
 });

@@ -59,7 +59,7 @@ export const teamStoreOn = (): boolean => !(process.env.VITEST && !process.env.C
  */
 export function recordTeamDecision(root: string, key: string, decision: { team: boolean; reason: string; title: string }): void {
   if (!teamStoreOn()) return;
-  updateTeam(root, key, (data) => {
+  tryUpdate(root, key, (data) => {
     const now = Date.now();
     data.team = {
       title: decision.title,
@@ -72,10 +72,19 @@ export function recordTeamDecision(root: string, key: string, decision: { team: 
   });
 }
 
+/** A record that cannot be written (a full disk) is left as it was: the plan and the helpers go on without it. */
+function tryUpdate(root: string, key: string, change: (data: TeamFile) => void): void {
+  try {
+    updateTeam(root, key, change);
+  } catch {
+    // Nothing to do: the file holds the last copy that was saved.
+  }
+}
+
 /** Adds a helper to the team of a conversation, when the lead decided on a team. Nothing is added to a plan that is one agent. */
 export function recordTeamMember(root: string, key: string, member: TeamMember): void {
   if (!teamStoreOn()) return;
-  updateTeam(root, key, (data) => {
+  tryUpdate(root, key, (data) => {
     if (!data.team || data.team.mode !== 'team' || data.team.members.some((existing) => existing.helperId === member.helperId)) return;
     data.team.members.push(member);
     data.team.updatedAt = Date.now();

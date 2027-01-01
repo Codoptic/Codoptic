@@ -17,7 +17,7 @@ export const TEAM_MAIL_PING_PONG_LIMIT = 20;
 export class TeamMailbox {
   private memory: TeamFile = { mail: [] };
 
-  constructor(private readonly root: string, private readonly key: string, private readonly persist: boolean = teamStoreOn()) {}
+  constructor(private readonly root: string, private readonly key: string, private persist: boolean = teamStoreOn()) {}
 
   /** Reads the latest copy, applies `change`, and saves only when something changed. */
   change<T>(change: (data: TeamFile) => T): T {
@@ -25,8 +25,15 @@ export class TeamMailbox {
     const before = JSON.stringify(data);
     const out = change(data);
     if (JSON.stringify(data) !== before) {
-      if (this.persist) saveTeam(this.root, this.key, data);
-      else this.memory = data;
+      this.memory = data;
+      if (this.persist) {
+        try {
+          saveTeam(this.root, this.key, data);
+        } catch {
+          // A full disk must not end a helper: this run goes on with the copy in memory, and a restart finds the last one saved.
+          this.persist = false;
+        }
+      }
     }
     return out;
   }
@@ -35,6 +42,15 @@ export class TeamMailbox {
   read(): TeamFile {
     return this.persist ? loadTeam(this.root, this.key) : this.memory;
   }
+}
+
+/**
+ * The highest helper number the conversation's team file names. New helpers count on from it: a helper that failed is not kept
+ * anywhere else, and a new one with its name would be handed the messages held for it.
+ */
+export function highestHelperNumber(data: TeamFile): number {
+  const ids = [...data.mail.flatMap((mail) => [mail.from, mail.to]), ...(data.team?.members ?? []).map((member) => member.helperId)];
+  return ids.reduce((most, id) => Math.max(most, Number(/^h(\d+)$/.exec(id)?.[1] ?? 0)), 0);
 }
 
 export function sendMail(data: TeamFile, from: string, to: string, text: string, now: number, state: MailState): TeamMail {

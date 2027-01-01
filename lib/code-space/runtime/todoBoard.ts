@@ -166,28 +166,35 @@ export class TodoBoard {
    */
   claim(id: string, owner: string): { ok: true; item: LiveTodo } | { ok: false; reason: string } {
     const current = this.items.get(id);
-    if (!current) return { ok: false, reason: `No item ${id} on the task list.${this.freeNote(id)}` };
-    if (current.done) return { ok: false, reason: `${id} is already done.${this.freeNote(id)}` };
-    if (current.owner && current.owner !== owner) return { ok: false, reason: `${id} is claimed by ${current.owner}.${this.freeNote(id)}` };
+    if (!current) return { ok: false, reason: `No item ${id} on the task list.${this.freeNote(id, owner)}` };
+    if (current.done) return { ok: false, reason: `${id} is already done.${this.freeNote(id, owner)}` };
+    if (current.owner && current.owner !== owner) return { ok: false, reason: `${id} is claimed by ${current.owner}.${this.freeNote(id, owner)}` };
     const waiting = this.waitingOn(current);
-    if (waiting.length) return { ok: false, reason: `${id} waits for ${waiting.join(', ')}, which ${waiting.length === 1 ? 'is' : 'are'} not done yet.${this.freeNote(id)}` };
-    for (const file of current.files ?? []) {
-      const holder = this.list().find((other) => other.id !== id && !other.done && other.owner && other.owner !== owner && other.files?.includes(file));
-      if (holder) return { ok: false, reason: `${id} names ${file}, which is held by ${holder.owner} on ${holder.id}.${this.freeNote(id)}` };
-    }
+    if (waiting.length) return { ok: false, reason: `${id} waits for ${waiting.join(', ')}, which ${waiting.length === 1 ? 'is' : 'are'} not done yet.${this.freeNote(id, owner)}` };
+    const held = this.heldFile(current, owner);
+    if (held) return { ok: false, reason: `${id} names ${held.file}, which is held by ${held.holder.owner} on ${held.holder.id}.${this.freeNote(id, owner)}` };
     const next: LiveTodo = { ...current, owner, updatedAt: Date.now() };
     this.items.set(id, next);
     this.save();
     return { ok: true, item: next };
   }
 
-  /** The items a helper could take now: open, unclaimed, and not waiting on anything. */
-  freeItems(except?: string): string[] {
-    return this.list().filter((item) => item.id !== except && !item.done && !item.owner && this.waitingOn(item).length === 0).map((item) => item.id);
+  /** The first file of an item that another owner's open item holds, and that item. */
+  private heldFile(item: LiveTodo, owner?: string): { file: string; holder: LiveTodo } | undefined {
+    for (const file of item.files ?? []) {
+      const holder = this.list().find((other) => other.id !== item.id && !other.done && other.owner && other.owner !== owner && other.files?.includes(file));
+      if (holder) return { file, holder };
+    }
+    return undefined;
   }
 
-  private freeNote(except: string): string {
-    const free = this.freeItems(except);
+  /** The items a helper could take now: open, unclaimed, not waiting on anything, and with no file another owner holds. */
+  freeItems(except?: string, owner?: string): string[] {
+    return this.list().filter((item) => item.id !== except && !item.done && !item.owner && this.waitingOn(item).length === 0 && !this.heldFile(item, owner)).map((item) => item.id);
+  }
+
+  private freeNote(except: string, owner?: string): string {
+    const free = this.freeItems(except, owner);
     return free.length ? ` Free now: ${free.join(', ')}.` : ' Nothing else is free now.';
   }
 

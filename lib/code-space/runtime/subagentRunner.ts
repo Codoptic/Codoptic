@@ -67,7 +67,7 @@ import { SameFileWatch, pathsWritten, sameFileNoteText } from './helperWatch';
 import { clip } from './tools/shared';
 import { runPromptHooks, runTeammateIdleHooks } from './userHooks';
 import { registerTodoBoard, unregisterTodoBoard } from './todoBoard';
-import { TEAM_MAIL_MAX_CHARS, TEAM_MAIL_PING_PONG_LIMIT, TEAM_MAIL_REPEAT_LIMIT, TeamMailbox, sendMail, takeMail, timesSent, undeliverMail } from './team/teamMail';
+import { TEAM_MAIL_MAX_CHARS, TEAM_MAIL_PING_PONG_LIMIT, TEAM_MAIL_REPEAT_LIMIT, TeamMailbox, highestHelperNumber, sendMail, takeMail, timesSent, undeliverMail } from './team/teamMail';
 import { recordTeamMember } from './team/teamStore';
 import { claimFiles, claimedElsewhere, releaseFiles, waitingFor } from './fileClaims';
 
@@ -540,6 +540,7 @@ export class SubagentRunner implements HelperControls {
     if (parentCtx.todoBoard) registerTodoBoard(parentCtx.runId, parentCtx.todoBoard);
     const prior = options.loadEvents ? this.syncPriorRuns() : Promise.resolve();
     this.restoreRetained();
+    this.helperSeq = Math.max(this.helperSeq, highestHelperNumber(this.mailbox.read()));
     // Helpers a restart or crash cut off are carried on from their last saved turn, once the earlier events are read.
     void prior.then(() => this.resumeInterrupted()).catch(() => undefined);
   }
