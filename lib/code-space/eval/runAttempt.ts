@@ -74,6 +74,8 @@ export function runtimeAttempt(model: EvalModel, target: EvalTarget): Attempt {
         }
       },
       signal,
+      // B10: a comparison run is the app's own kind of hidden run: no alert, Needs you, inbox or recent-run entry (see alerts/service.ts).
+      { comparisonId: request.sessionId },
     ));
     if (failure) throw failure;
     return { answer: answers.at(-1) ?? '', toolsUsed: [...toolsUsed] };
