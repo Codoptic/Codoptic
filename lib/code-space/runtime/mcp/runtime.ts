@@ -103,7 +103,7 @@ export async function startRunMcp(
 }
 
 /** Codoptic's own servers the person's settings allow. Read from Tic's settings; none when Tic has not been set up. */
-async function defaultBuiltins(): Promise<RunServerSpec[]> {
+export async function defaultBuiltins(): Promise<RunServerSpec[]> {
   const { firstTic } = await import('../../../tic/store');
   const { readSettings } = await import('../../../tic/settings');
   const tic = await firstTic().catch(() => undefined);

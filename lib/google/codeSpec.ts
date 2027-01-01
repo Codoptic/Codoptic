@@ -7,6 +7,8 @@ import { appsOn } from './scopes';
 import type { BuiltinServerSpec } from '../code-space/runtime/mcp/configFile';
 
 export const GOOGLE_BUILTIN_NAME = 'codoptic-google';
+/** The line a person sees where Tool servers are listed, when Google is on for Code but the folder is not trusted yet (B3). */
+export const GOOGLE_UNTRUSTED_REASON = 'Not used here: this folder is not trusted yet. Trust the folder, and Code can use Google in it.';
 const TIMEOUT_MS = 60_000;
 
 export interface GoogleSwitches {
