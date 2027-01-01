@@ -4,7 +4,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { checkVerdict, independentRound, uncheckedBeside, unverifiedLanguages } from '../independentTests/round';
 import { rerunFor } from '../flakyTests';
-import { checksFor } from '../tryEvidence';
+import { checksFor, runWithTerminal, scriptArgs } from '../tryEvidence';
+import { spawnSync } from 'node:child_process';
 import type { TerminalCommand } from '../terminalPolicy';
 
 // Round six, D6 F8, F10 and F13: the independent check names the languages it cannot call, flaky re-runs follow Go, Cargo and
@@ -79,6 +80,22 @@ describe('flaky tests are re-run for Go, Cargo and Playwright (F10)', () => {
   });
 });
 
+describe('a package script runs quietly without passing the flag to the script (point 3)', () => {
+  it('puts --silent before run for pnpm, npm and yarn 1, and leaves it out for bun and yarn 2', () => {
+    expect(scriptArgs('pnpm', 'typecheck', '/x', '/x')).toEqual(['--silent', 'run', 'typecheck']);
+    expect(scriptArgs('npm', 'test', '/x', '/x')).toEqual(['--silent', 'run', 'test']);
+    expect(scriptArgs('bun', 'test', '/x', '/x')).toEqual(['run', 'test']);
+    expect(scriptArgs('yarn', 'lint', '/x', '/x')).toEqual(['--silent', 'run', 'lint']);
+  });
+
+  it('the real pnpm does not pass --silent to the script', async () => {
+    const root = await project({ 'package.json': JSON.stringify({ scripts: { typecheck: `node -e "process.exit(process.argv.includes('--silent') ? 3 : 0)"` } }), 'pnpm-lock.yaml': 'lockfileVersion: 9\n' });
+    const [check] = checksFor(root);
+    const ran = spawnSync(check!.command, check!.args, { cwd: root, encoding: 'utf8' });
+    expect(ran.status).toBe(0);
+  });
+});
+
 describe('the fast checks are found in more kinds of project (F13)', () => {
   it('runs pytest in a Python-only project', async () => {
     const root = await project({ 'pyproject.toml': '[project]\nname = "x"\n', 'tests/test_a.py': 'def test_a():\n    assert True\n' });
@@ -87,7 +104,7 @@ describe('the fast checks are found in more kinds of project (F13)', () => {
 
   it('uses pnpm when the project has a pnpm lock file', async () => {
     const root = await project({ 'package.json': JSON.stringify({ scripts: { test: 'vitest run' } }), 'pnpm-lock.yaml': 'lockfileVersion: 9\n' });
-    expect(checksFor(root)[0]).toMatchObject({ command: 'pnpm', args: ['run', 'test', '--silent'] });
+    expect(checksFor(root)[0]).toMatchObject({ command: 'pnpm', args: ['--silent', 'run', 'test'] });
   });
 
   it('uses yarn and bun from their lock files', async () => {
@@ -115,5 +132,27 @@ describe('a mixed change names the part that was not checked (point 2)', () => {
   });
   it('an ordinary TypeScript change is left as it was', () => {
     expect(uncheckedBeside(passed, ['src/a.ts'], ['src/a.ts', 'README.md'])).toBeNull();
+  });
+});
+
+describe('checks of several packages, and a check that cannot run (point 5)', () => {
+  it('uses every package a change touches, not the first one with checks', async () => {
+    const root = await project({
+      'web/package.json': JSON.stringify({ scripts: { test: 'vitest run' } }),
+      'api/package.json': JSON.stringify({ scripts: { test: 'jest' } }),
+      'web/a.ts': '',
+      'api/b.ts': '',
+    });
+    const found = checksFor(root, ['web/a.ts', 'api/b.ts']);
+    expect(found.map((check) => check.cwd).sort()).toEqual(['api', 'web']);
+  });
+
+  it('finds a Go module below the root', async () => {
+    const root = await project({ 'svc/go.mod': 'module example.com/svc\n', 'svc/main.go': 'package main\n' });
+    expect(checksFor(root, ['svc/main.go'])).toEqual([expect.objectContaining({ command: 'go', args: ['test', './...'], cwd: 'svc' })]);
+  });
+
+  it('a check whose tool is not installed is not a failure of the try', async () => {
+    expect(await runWithTerminal({ command: 'no-such-tool-codoptic', args: ['test'], name: 'tests' }, os.tmpdir(), new AbortController().signal)).toBeNull();
   });
 });

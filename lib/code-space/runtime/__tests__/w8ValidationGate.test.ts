@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { RELATED_TESTS_REASON, ValidationRunner } from '../validationRunner';
+import { RELATED_TESTS_NOT_YET, RELATED_TESTS_REASON, ValidationRunner, hasTool, rememberSuiteDuration } from '../validationRunner';
 import { TerminalRunner } from '../terminalRunner';
 import type { TerminalCommand } from '../terminalPolicy';
 
@@ -36,12 +36,13 @@ async function project(files: Record<string, string>): Promise<string> {
 const node = (script: string, extra: Partial<TerminalCommand> = {}): TerminalCommand => ({ kind: 'test', command: 'node', args: ['-e', script], reason: 'a test', timeoutMs: 1_000, ...extra });
 
 describe('related tests run first, then the whole suite once (F11)', () => {
-  it('puts a related-tests run before the full suite for a changed source file', async () => {
+  it('puts a related-tests run before the full suite when the whole suite was slow here', async () => {
     const root = await project({
       'package.json': JSON.stringify({ scripts: { test: 'vitest run' }, devDependencies: { vitest: '^2.0.0' } }),
       'node_modules/.bin/vitest': '',
       'src/a.ts': 'export const a = 1;\n',
     });
+    rememberSuiteDuration(root, 'npm', ['run', 'test'], 45_000);
     const commands = await new ValidationRunner().detectValidationCommands(root, ['src/a.ts']);
     const tests = commands.filter((command) => command.kind === 'test');
     expect(tests).toHaveLength(2);
@@ -50,11 +51,24 @@ describe('related tests run first, then the whole suite once (F11)', () => {
     expect(tests[1]?.args).toEqual(['run', 'test']);
   });
 
-  it('runs the whole suite even when the related run fails', async () => {
+  it('stops at a failed related run and says the whole suite was not run yet', async () => {
     const related = node('process.exit(1)', { reason: RELATED_TESTS_REASON });
-    const whole = node('console.log("all passed")', { reason: 'Automated tests are available.' });
+    const whole = node('console.log("WHOLE RAN")', { reason: 'Automated tests are available.' });
     const results = await new ValidationRunner().runValidationCommands(os.tmpdir(), 'run-gate', [related, whole]);
-    expect(results.map((result) => result.status)).toEqual(['failed', 'passed']);
+    expect(results.map((result) => result.status)).toEqual(['failed']);
+    expect(results[0]?.output).toContain(RELATED_TESTS_NOT_YET);
+    expect(results.some((result) => result.output.includes('WHOLE RAN'))).toBe(false);
+  });
+
+  it('adds no related run while the whole suite is fast', async () => {
+    const root = await project({
+      'package.json': JSON.stringify({ scripts: { test: 'vitest run' }, devDependencies: { vitest: '^2.0.0' } }),
+      'node_modules/.bin/vitest': '',
+      'src/a.ts': 'export const a = 1;\n',
+    });
+    rememberSuiteDuration(root, 'npm', ['run', 'test'], 4_000);
+    const commands = await new ValidationRunner().detectValidationCommands(root, ['src/a.ts']);
+    expect(commands.filter((command) => command.kind === 'test').map((command) => command.reason)).toEqual(['Automated tests are available.']);
   });
 
   it('adds no related run when the changes are only tests or prose', async () => {
@@ -76,6 +90,14 @@ describe('a slow suite that still prints is not called hung (F12)', () => {
     expect(result?.status).toBe('passed');
     expect(result?.output).not.toMatch(/Stopped at the time limit|Hung/);
     expect(result?.output).toContain('12 passed');
+  });
+
+  it('names the test the output names when a suite hangs', async () => {
+    const runner = new ValidationRunner(new TerminalRunner(), { silenceMs: 1_500, ceilingMs: 60_000 });
+    const hanging = `console.log("● Checkout › takes payment"); console.log("Test timed out in 5000ms."); setTimeout(() => {}, 60000)`;
+    const [result] = await runner.runValidationCommands(os.tmpdir(), 'run-named', [node(hanging)]);
+    expect(result?.output).toContain('Checkout › takes payment');
+    expect(result?.output).toMatch(/Hung: printed nothing for/);
   });
 
   it('stops a suite that goes silent, and says it hung', async () => {
@@ -105,5 +127,26 @@ describe('checks are found in nested Python folders and a missing toolchain is n
     } finally {
       process.env.PATH = saved;
     }
+  });
+});
+
+describe('every package a change touches is checked (point 5)', () => {
+  it('checks each package the change touches, and not the root when the change is inside packages', async () => {
+    const root = await project({
+      'package.json': JSON.stringify({ scripts: { test: 'exit 1' } }),
+      'web/package.json': JSON.stringify({ scripts: { test: 'vitest run' } }),
+      'api/package.json': JSON.stringify({ scripts: { test: 'jest' } }),
+      'web/a.ts': 'export const a = 1;\n',
+      'api/b.ts': 'export const b = 2;\n',
+    });
+    const tests = (await new ValidationRunner().detectValidationCommands(root, ['web/a.ts', 'api/b.ts'])).filter((command) => command.kind === 'test');
+    expect(tests.map((command) => command.cwd).sort()).toEqual([path.join(root, 'api'), path.join(root, 'web')]);
+  });
+
+  it('checks a Go module below the root, in its own folder', async () => {
+    const root = await project({ 'services/api/go.mod': 'module example.com/api\n\ngo 1.21\n', 'services/api/main.go': 'package main\n' });
+    const commands = await new ValidationRunner().detectValidationCommands(root, ['services/api/main.go']);
+    if (!hasTool('go')) return expect(commands).toEqual([]);
+    expect(commands).toEqual([expect.objectContaining({ kind: 'test', command: 'go', args: ['test', './...'], cwd: path.join(root, 'services', 'api') })]);
   });
 });

@@ -5,6 +5,7 @@ import { chatTurnWithTools, type ProviderSession, type ToolSpec } from '@/lib/ag
 import { clip } from './goalEvidence';
 import type { TerminalCommand } from './terminalPolicy';
 import { TerminalRunner } from './terminalRunner';
+import { hasTool } from './validationRunner';
 import { addWorktree, removeWorktree } from './worktreeManager';
 import type { CheckOutcome, JudgeFn, NewTest, TryEvidence, Verdict } from './tryChooser';
 
@@ -106,6 +107,17 @@ export function packageManagerFor(dir: string, root: string): 'npm' | 'pnpm' | '
   return 'npm';
 }
 
+/**
+ * The arguments that run a package script quietly. A flag must come before `run`: pnpm and the others pass what follows the script
+ * name to the script itself, so `--silent` there reaches tsc and fails it (measured with pnpm 10). Yarn 2 and later and bun have no
+ * such flag here, so it is left out.
+ */
+export function scriptArgs(manager: string, script: string, dir: string, root: string): string[] {
+  const modernYarn = manager === 'yarn' && (existsSync(path.join(dir, '.yarnrc.yml')) || existsSync(path.join(root, '.yarnrc.yml')));
+  if (manager === 'bun' || modernYarn) return ['run', script];
+  return ['--silent', 'run', script];
+}
+
 /** The checks one folder has: its package's test, typecheck and lint scripts run by the folder's package manager, and pytest for Python. */
 function checksIn(root: string, home: string): Runnable[] {
   const dir = path.join(root, home);
@@ -121,17 +133,46 @@ function checksIn(root: string, home: string): Runnable[] {
     }
     const manager = packageManagerFor(dir, root);
     // A manager's own word for "test" is not always the script: `bun test` runs bun's runner, so the script is always named.
-    const script = (name: string): Runnable => ({ name: name === 'test' ? 'tests' : name, command: manager, args: ['run', name, '--silent'], ...(cwd ? { cwd } : {}) });
+    const script = (name: string): Runnable => ({ name: name === 'test' ? 'tests' : name, command: manager, args: scriptArgs(manager, name, dir, root), ...(cwd ? { cwd } : {}) });
     if (scripts.test && !/no test specified/.test(scripts.test)) found.push(script('test'));
     if (scripts.typecheck) found.push(script('typecheck'));
     if (scripts.lint) found.push(script('lint'));
   }
   if (isPythonProject(dir)) found.push({ name: 'tests', command: 'python3', args: ['-m', 'pytest', '-q'], ...(cwd ? { cwd } : {}) });
+  if (existsSync(path.join(dir, 'go.mod'))) found.push({ name: 'tests', command: 'go', args: ['test', './...'], ...(cwd ? { cwd } : {}) });
+  if (existsSync(path.join(dir, 'Cargo.toml'))) found.push({ name: 'tests', command: 'cargo', args: ['test'], ...(cwd ? { cwd } : {}) });
+  if (existsSync(path.join(dir, 'Package.swift'))) found.push({ name: 'tests', command: 'swift', args: ['test'], ...(cwd ? { cwd } : {}) });
   return found;
 }
 
+const MARKERS = ['package.json', 'pyproject.toml', 'pytest.ini', 'setup.py', 'go.mod', 'Cargo.toml', 'Package.swift'];
+
+/** The folders a change is in that hold a project marker, nearest first and unique, at most four. */
+function touchedHomes(root: string, changed: string[]): string[] {
+  const homes: string[] = [];
+  for (const raw of changed) {
+    const file = raw.replace(/\\/g, '/');
+    if (path.posix.isAbsolute(file) || file.split('/').includes('..')) continue;
+    let folder = path.posix.dirname(file);
+    for (;;) {
+      if (folder === '.' || folder === '/') folder = '';
+      if (MARKERS.some((marker) => existsSync(path.join(root, folder, marker))) && !homes.includes(folder)) {
+        homes.push(folder);
+        break;
+      }
+      if (!folder) break;
+      folder = path.posix.dirname(folder);
+    }
+    if (homes.length >= 4) break;
+  }
+  return homes;
+}
+
 /** The checks the project already has: its test, typecheck and lint scripts, run the way the project runs them. A monorepo's package, or a Python project, one folder down counts. */
-export function checksFor(root: string): Runnable[] {
+export function checksFor(root: string, changed: string[] = []): Runnable[] {
+  // A change names its own packages: every one it touches is checked, not only the first one that has checks.
+  const touched = changed.length ? touchedHomes(root, changed) : [];
+  if (touched.length) return touched.flatMap((home) => checksIn(root, home));
   for (const home of ['', ...childFolders(root)]) {
     const found = checksIn(root, home);
     if (found.length) return found;
@@ -153,8 +194,13 @@ export function testCommandFor(root: string): ((file: string) => Runnable) | nul
 
 /** The real runner: the terminal's own runner, with the project's folder as the working folder. Null when it was skipped. */
 export const runWithTerminal: RunCommand = async (cmd, cwd, signal) => {
+  // A tool that is not installed cannot run the check at all: that is not a failure of the try (null, as for a skipped run).
+  const installed = path.isAbsolute(cmd.command) ? existsSync(cmd.command) : hasTool(cmd.command);
+  if (!installed) return null;
   const command: TerminalCommand = { kind: 'test', command: cmd.command, args: cmd.args, reason: 'Compares the tries of a comparison', timeoutMs: 300_000, ...(cmd.cwd ? { cwd: cmd.cwd } : {}) };
   const result = await new TerminalRunner().run(command, cwd, signal);
+  // Pytest not installed in the project's Python is the same: the check could not run.
+  if (/No module named pytest|command not found/.test(result.output)) return null;
   return result.status === 'skipped' ? null : result.status === 'passed';
 };
 
