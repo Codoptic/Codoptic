@@ -1000,7 +1000,7 @@ export async function git(
   host: ToolHost,
   args: string[],
   ctx: CodeAgentContext,
-  options: { allowRisky?: boolean; requireRepo?: boolean; clipOutput?: boolean } = {},
+  options: { allowRisky?: boolean; requireRepo?: boolean; clipOutput?: boolean; timeoutMs?: number } = {},
 ): Promise<ToolExecutionResult> {
   const probe: TerminalCommand = {
     kind: 'explore',
@@ -1023,7 +1023,7 @@ export async function git(
     args,
     cwd: ctx.root,
     reason: 'Read git state for the agent.',
-    timeoutMs: 30_000,
+    timeoutMs: options.timeoutMs ?? 30_000,
   };
   const result = await ctx.terminal.runStreaming(
     command,
