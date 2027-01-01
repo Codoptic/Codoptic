@@ -79,6 +79,28 @@ describe("a goal's own record of what its tools returned", () => {
 });
 
 describe('a line quoted as run output', () => {
+  it('takes several lines of one run as a quote, never lines of two runs, and a short part only as a whole line', async () => {
+    const evidence = await GoalEvidence.open({ sessionId: 'quote-lines', createdAt: 4 }, files);
+    evidence.note(run('npm test'), { content: 'Exit code 0\n$ npm test\ntests 9\nsuites 0\npass 9\nfail 0\nok' }, files);
+    evidence.note(run('node list.mjs'), { content: 'Exit code 0\n$ node list.mjs\nFirst item' }, files);
+    expect(evidence.printed('tests 9\npass 9\nfail 0')).toBe(true);
+    expect(evidence.printed('tests 9\nFirst item')).toBe(false);
+    expect(evidence.printed('tests 9\nok')).toBe(true);
+    expect(evidence.printed('tests 9\nas')).toBe(false);
+    await evidence.saved();
+  });
+
+  it('proves nothing any more once a file changed after the run that printed it', async () => {
+    const evidence = await GoalEvidence.open({ sessionId: 'quote-stale', createdAt: 5 }, files);
+    evidence.note(run('npm test'), { content: 'Exit code 0\n$ npm test\npass 9' }, files);
+    expect(evidence.proves('pass 9')).toContain('npm test');
+    expect(evidence.proves('pass 8')).toBeNull();
+    evidence.note({ name: 'edit_file', input: { path: 'late.ts' } }, { content: 'Edited.' }, new Map([...files, ['late.ts', { afterContent: 'x' }]]) as never);
+    expect(evidence.printed('pass 9')).toBe(true);
+    expect(evidence.proves('pass 9')).toBeNull();
+    await evidence.saved();
+  });
+
   it('counts only when a run printed it, not when it was sent, echoed, read or reported by a helper', async () => {
     const evidence = await GoalEvidence.open({ sessionId: 'quote', createdAt: 2 }, files);
     evidence.note(run('node report.mjs --format json'), { content: 'Exit code 0 · 12ms\n$ node report.mjs --format json\nTotal:   230\n  north: 150' }, files);

@@ -80,6 +80,31 @@ describe('a point the independent check could not settle', () => {
     expect(JSON.stringify(tools)).toContain('shown');
   });
 
+  // The judge quoted real output for a point and still listed it as not shown, in 6 of 8 answers on the same evidence.
+  const alone = async (answers: { line?: string; holds?: boolean; shows?: boolean; unmet?: number[] }) => {
+    mocked.mockReset();
+    mocked.mockImplementation(async (...args: unknown[]) => {
+      const tool = (args[2] as Array<{ name: string }>)[0]!.name;
+      if (tool === 'goal_verdict') return call('goal_verdict', { unmet: answers.unmet ?? [1], reason: 'R1 is shown by Total: 230.', shown: [{ item: 1, line: 'Total: 230' }] });
+      if (tool === 'point_shown') return call('point_shown', { line: answers.line ?? 'Total: 230', holds: answers.holds ?? true });
+      return call('line_shows_it', { shows_it: answers.shows ?? true });
+    });
+    return judgeGoal(session, { ...input, printed, proves: (line: string) => (printed(line) ? 'node report.mjs' : null) });
+  };
+
+  it('is looked at on its own when only such points are left, and met when a run shows it', async () => {
+    expect(await alone({})).toEqual({ met: true, unmet: [], reason: 'Shown by what was run: prints JSON.' });
+  });
+
+  it.each([
+    ['the line was never printed', { line: '{"total":230}' }],
+    ['it does not hold', { holds: false }],
+    ['the line is about something else', { shows: false }],
+    ['another item is missing too', { unmet: [1, 2] }],
+  ])('stays unmet when %s', async (_why, answers) => {
+    expect((await alone(answers))?.met).toBe(false);
+  });
+
   it('asks for no quote when nothing was left open', async () => {
     mocked.mockReset();
     mocked.mockResolvedValue(call('goal_verdict', { unmet: [], reason: 'Shown.' }));
