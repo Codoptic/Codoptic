@@ -1,3 +1,4 @@
+import { DISK_SEARCH_HELD, leftTheProject, outsideNote, searchesWholeDisk } from './lostHelper';
 import { takenOutMessage } from '../othersWork';
 import { commandEnded, commandStarted } from '../run/commandBusy';
 import { ensureRunTempDir } from '../runTempDir';
@@ -380,6 +381,20 @@ export async function runCommand(
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
   const background = call.input.background === true || call.input.run_in_background === true;
+  const asked = str(call.input.command);
+  if (ctx.isSubagent && !toldAboutSearch.has(ctx) && searchesWholeDisk(asked)) {
+    toldAboutSearch.add(ctx);
+    return { content: DISK_SEARCH_HELD, isError: true, recoverable: true };
+  }
+  const left = ctx.isSubagent ? leftTheProject(asked, ctx.root, [ctx.root, ...(ctx.extraDirs ?? [])]) : null;
+  const result = await runAsked(host, call, ctx, background);
+  return left ? { ...result, content: `${outsideNote(left)}\n${result.content}` } : result;
+}
+
+/** Helpers whose search of the whole disk was held once. */
+const toldAboutSearch = new WeakSet<CodeAgentContext>();
+
+async function runAsked(host: ToolHost, call: ToolCall, ctx: CodeAgentContext, background: boolean): Promise<ToolExecutionResult> {
   // A foreground command marks its run busy while it runs, so a check beside the work waits for it (W1 review 5).
   if (background) return runCommandNow(host, call, ctx);
   commandStarted(ctx.runId);

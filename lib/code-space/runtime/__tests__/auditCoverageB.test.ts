@@ -137,10 +137,13 @@ describe('GM-7: whitespace-only completion summary is treated as empty', () => {
   // Pins: a completion whose summary is only spaces gets the default text, not the spaces.
   // Bug: the raw "   " was kept as the summary, so the user saw a blank answer.
   it('GM-7: a whitespace-only completion summary is treated as empty', async () => {
-    mockedTurn.mockResolvedValueOnce(turn({
-      stopReason: 'end_turn',
-      toolCalls: [{ id: 't1', name: 'attempt_completion', input: { success: false, summary: '   \n\t ' } }],
-    }));
+    // The first is sent back for a reason; a second one without a reason ends the run with the fallback words.
+    for (const id of ['t1', 't2']) {
+      mockedTurn.mockResolvedValueOnce(turn({
+        stopReason: 'end_turn',
+        toolCalls: [{ id, name: 'attempt_completion', input: { success: false, summary: '   \n\t ' } }],
+      }));
+    }
     const events: AgentSSEEvent[] = [];
     const loop = new CodeAgentLoop();
     loop.seed('system', 'Do something');
