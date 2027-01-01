@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fieldsOf, type QuestionField } from '@/lib/code-space/runtime/mcp/serverQuestion';
-import { SAME_MINUTE_MS, askInChat, endQuestions, headOf, openQuestions, promptFor, QUESTION_CHARS, replyInChat, screenQuestions, answerOnScreen, type ApprovalAsked, type QuestionOutcome } from '../serverQuestions';
+import { SAME_MINUTE_MS, askInChat, asksForSecret, endQuestions, headOf, openQuestions, promptFor, QUESTION_CHARS, replyInChat, screenQuestions, answerOnScreen, type ApprovalAsked, type QuestionOutcome } from '../serverQuestions';
 
 const fieldsFor = (schema: unknown): QuestionField[] => {
   const result = fieldsOf(schema);
@@ -53,13 +53,31 @@ describe('free text: only a reply to the question, or "answer", is an answer', (
     }
   });
 
-  it('a message that starts with "answer" is the answer, with the colon or the words after it', async () => {
+  it('a message that starts with "answer:" is the answer', async () => {
     const one = ask('ans1', text);
     expect(replyInChat('ans1', 'telegram', 'answer: the north site')).toMatchObject({ kind: 'answered' });
     expect(await one.outcome).toEqual({ action: 'accept', content: { city: 'the north site' } });
-    const two2 = ask('ans2', text);
-    expect(replyInChat('ans2', 'telegram', 'Answer Bondi')).toMatchObject({ kind: 'answered' });
-    expect(await two2.outcome).toEqual({ action: 'accept', content: { city: 'Bondi' } });
+  });
+
+  it('a job for Tic that starts with the word answer never goes to the app', async () => {
+    const one = ask('ans2', text);
+    for (const job of ['answer the email from Sam', 'Answer my mum and say I am late', 'Answer Bondi', 'answer?']) {
+      expect(replyInChat('ans2', 'telegram', job), job).toEqual({ kind: 'ordinary' });
+      expect(openQuestions('ans2', 'telegram'), job).toBe(1);
+    }
+    endQuestions('ans2', 'test reset');
+    expect(await one.outcome).toEqual({ action: 'cancel' });
+  });
+
+  it('a full stop after yes or a choice does not matter', async () => {
+    const one = ask('dot1', yesno);
+    expect(replyInChat('dot1', 'telegram', 'Yes.')).toMatchObject({ kind: 'answered' });
+    expect(Object.values(((await one.outcome) as { content: object }).content)).toEqual([true]);
+  });
+
+  it('only Telegram and WhatsApp are told to reply to the message', () => {
+    for (const channel of ['telegram', 'whatsapp'] as const) expect(promptFor('maps', 'Which city?', fieldsFor(text), channel)).toContain('reply to this message');
+    for (const channel of ['slack', 'email'] as const) expect(promptFor('maps', 'Which city?', fieldsFor(text), channel)).not.toContain('reply to this message');
   });
 
   it('a reply that quotes the question is its answer, even without "answer"', async () => {
@@ -104,7 +122,7 @@ describe('approvals and questions: the last one asked takes a bare answer', () =
     const one = ask('ap3', yesno);
     const approvals: ApprovalAsked[] = [{ id: 'a_same', preview: 'send the file', at: Date.now() }];
     const reply = replyInChat('ap3', 'telegram', 'yes', { approvals });
-    expect(reply).toEqual({ kind: 'answered', reply: 'Which one do you mean: maps\'s question, or the approval waiting for your yes? Reply to the one you mean.' });
+    expect(reply).toEqual({ kind: 'answered', reply: 'Which one do you mean: maps\'s question, or the approval waiting for your yes? For the question, start with "answer:". For the approval, use its own words or button.' });
     expect(openQuestions('ap3', 'telegram')).toBe(1);
     endQuestions('ap3', 'test reset');
     expect(await one.outcome).toEqual({ action: 'cancel' });
@@ -137,6 +155,13 @@ describe('what reaches the chat', () => {
       expect(result.sent[0]).toContain('asked for a password, code, token, card or bank number');
       expect(openQuestions(`sec${index}`, 'telegram')).toBe(0);
     }
+  });
+
+  it('a code that was sent is a secret; design tokens, a pin on a map and a promo code are not', () => {
+    for (const secret of ['Type the 6-digit code we sent you', 'We texted you a code. What is it?', 'Bitte Passwort eingeben', 'Log in with your passwd', 'Paste your API key', 'Paste your access token', 'What is your PIN?', 'Enter the recovery phrase', 'Enter your token', 'What is the client secret?', 'Enter the code from your authenticator app'])
+      expect(asksForSecret(secret), secret).toBe(true);
+    for (const plain of ['Which token budget should I use?', 'How many design tokens do you want?', 'Which pin on the map?', 'What is the secret to your recipe called?', 'What is the postcode?', 'Which promo code should the page show?', 'Which Trello card should I move?', 'Which code file should I open?', 'Which bank holiday do you mean?', 'Which account should I post to?'])
+      expect(asksForSecret(plain), plain).toBe(false);
   });
 });
 

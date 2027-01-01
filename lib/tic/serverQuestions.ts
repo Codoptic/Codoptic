@@ -9,7 +9,7 @@ import { checkAnswer, fieldsOf, type QuestionField } from '@/lib/code-space/runt
  *   there and do not hold up the chat.
  *
  * Answering in a chat: a number, a choice or yes/no may be sent directly. Free text takes a message only when the message replies to the
- * question (it quotes it) or starts with "answer". A bare yes or no goes to the question asked last; when an approval and a question were
+ * question (it quotes it) or starts with "answer:". A bare yes or no goes to the question asked last; when an approval and a question were
  * asked within the same minute, Tic asks which one and does neither. An approval is never given by a yes that could mean a question.
  * "skip" declines, "stop" cancels. The server's words reach the chat as plain text, under the app's own prefix, at most 600 characters,
  * and a question that asks for a password, code, token, card or bank number is refused. Nothing here calls a model.
@@ -26,7 +26,18 @@ export interface ChatContext { quoted?: string; approvals?: ApprovalAsked[] }
 export const QUESTION_CHARS = 600;
 /** Two things asked within this many milliseconds are "the same minute": a bare answer then could mean either. */
 export const SAME_MINUTE_MS = 60_000;
-const SECRET_ASK = /\b(passwords?|passcodes?|passphrases?|pins?|secrets?|tokens?|api[ -]?keys?|access[ -]?keys?|verification codes?|one[- ]time codes?|security codes?|2fa codes?|card numbers?|credit cards?|debit cards?|cvv|bank accounts?|account numbers?|routing numbers?|sort codes?|iban|bsb|social security|ssn)\b/i;
+/** Words that always name a secret, and words that name one only in some company ("token" in "design tokens" is not a secret). */
+const SECRET_ASK = [
+  /\b(passwords?|passwd|passcodes?|passphrases?|passwort|kennwort|mot de passe|contrase(?:ñ|n)a|cvv|cvc|iban|bsb|ssn)(?![a-z])/i,
+  /\b(api|access|secret|private|recovery|licen[cs]e|encryption)[ -]?(keys?|phrases?)\b/i,
+  /\b(access|auth|authentication|api|bearer|bot|refresh|session|login|personal|security)[ -]?tokens?\b/i,
+  /\b(client|app|shared|api|oauth)[ -]secrets?\b/i,
+  /\b(enter|paste|type|provide|send|give|share|confirm|what(?:'s| is)|need)\b[^.?!]{0,20}\b(your|the|a|my)\s+(tokens?|secrets?|pins?|otp)\b(?!\s+(to|of|on|for)\b)/i,
+  /\b(your|card|bank|account)\s+pins?\b/i,
+  /\b(verification|one[- ]time|security|2fa|mfa|two[- ]factor|authenticator|log-?in|sign-?in|confirmation|sms|backup|recovery|\d[- ]?digit)[ -]?(pass)?codes?\b/i,
+  /\bcodes?\b[^.?!]{0,30}\b(sent|texted|e?mailed|sms|authenticator)\b|\b(sent|texted|e?mailed)\b[^.?!]{0,30}\bcodes?\b/i,
+  /\b(credit|debit|bank|payment)[ -]cards?\b|\bcard (numbers?|details)\b|\bbank (accounts?|details)\b|\b(account|routing|social security|tax file) numbers?\b|\bsort codes?\b|\bsocial security\b/i,
+];
 
 interface Open {
   id: number;
@@ -49,7 +60,7 @@ const keyOf = (ticId: string, channel: Channel): string => `${ticId}\u0000${chan
 
 /** Whether the words ask for a secret: refused, and never put to the person. */
 export function asksForSecret(text: string): boolean {
-  return SECRET_ASK.test(text);
+  return SECRET_ASK.some((rule) => rule.test(text));
 }
 
 /** The server's words as plain text: control characters removed, at most QUESTION_CHARS long. */
@@ -64,7 +75,7 @@ export function headOf(server: string, message: string): string {
 }
 
 /** The question's text for the chat: the server's words as plain text, the choices numbered, and what to reply. */
-export function promptFor(server: string, message: string, fields: QuestionField[]): string {
+export function promptFor(server: string, message: string, fields: QuestionField[], channel: Channel = 'telegram'): string {
   const head = headOf(server, message);
   if (fields.length === 0) return `${head}\nReply skip or stop.`;
   if (fields.length > 1) return `${head}\nThis question has ${fields.length} fields. Answer it in Tic on this Mac.`;
@@ -73,7 +84,9 @@ export function promptFor(server: string, message: string, fields: QuestionField
   if (field.kind === 'choice') return `${head}\n${field.options.map((option, index) => `${index + 1}. ${option}`).join('\n')}\nReply with the number or the name, or skip.`;
   if (field.kind === 'yesno') return `${head}\nReply yes or no, or skip.`;
   if (field.kind === 'number') return `${head}\nReply with a number, or skip.`;
-  return `${head}\nTo answer in words, reply to this message or start with "answer:". Or skip.`;
+  // Only Telegram and WhatsApp hand over the message a reply quotes.
+  const how = channel === 'telegram' || channel === 'whatsapp' ? 'reply to this message or start with "answer:"' : 'start with "answer:"';
+  return `${head}\nTo answer in words, ${how}. Or skip.`;
 }
 
 function announce(chat: Open[]): void {
@@ -114,7 +127,7 @@ export function askInChat(request: { ticId: string; channel: Channel | null; ser
     }
     const toChat = request.channel !== null && request.fields.length <= 1;
     const key = toChat ? keyOf(request.ticId, request.channel as Channel) : request.ticId;
-    const prompt = promptFor(request.server, request.message, request.fields);
+    const prompt = promptFor(request.server, request.message, request.fields, request.channel ?? undefined);
     const open: Open = { id: nextId++, key, server: request.server, message: request.message, fields: request.fields, prompt, askedAt: Date.now(), send: toChat ? send : async () => false, resolve, settled: false };
     const map = toChat ? queues : screens;
     const chat = map.get(key) ?? [];
@@ -142,7 +155,7 @@ export type ChatReply =
   | { kind: 'stopped' };
 
 const BARE_ANSWER = /^(yes|y|no|n|skip)$/i;
-/** A message that answers the question directly, with no reply link or "answer": skip, a number, a choice, or yes or no for a yes/no field. Free text never does. */
+/** A message that answers the question directly, with no reply link or "answer:": skip, a number, a choice, or yes or no for a yes/no field. Free text never does. */
 function isBare(open: Open, word: string): boolean {
   if (/^skip$/i.test(word)) return true;
   const [field] = open.fields;
@@ -150,7 +163,8 @@ function isBare(open: Open, word: string): boolean {
   if (open.fields.length !== 1 || !field || field.kind === 'text') return false;
   return valueOf(field, word) !== undefined;
 }
-const ANSWER_PREFIX = /^answer\b\s*:?\s*/i;
+/** The colon is needed: "answer the email from Sam" is a job for Tic, and its words must not go to an app. */
+const ANSWER_PREFIX = /^answer\s*:\s*/i;
 
 /** The question a reply is about, from the text it quotes: the question's own prompt line must be in the quote. */
 function quoted(chat: Open[], text: string | undefined): Open | undefined {
@@ -160,12 +174,14 @@ function quoted(chat: Open[], text: string | undefined): Open | undefined {
 
 /**
  * The person's message in this chat, checked against the question it answers. A reply that quotes a question goes to that question;
- * otherwise the question shown first takes a bare answer or an "answer" message. Stop always cancels the question shown first.
+ * otherwise the question shown first takes a bare answer or an "answer:" message. Stop always cancels the question shown first.
  */
 export function replyInChat(ticId: string, channel: Channel, text: string, context: ChatContext = {}): ChatReply {
   const chat = queues.get(keyOf(ticId, channel)) ?? [];
   const head = chat[0];
   const word = text.trim();
+  // "Yes." and "Work!" are as plain as "yes" and "Work".
+  const bare = word.replace(/[.!]+$/, '');
   if (/^stop$/i.test(word) && head) {
     settle(head, { action: 'cancel' });
     return { kind: 'stopped' };
@@ -187,9 +203,10 @@ export function replyInChat(ticId: string, channel: Channel, text: string, conte
   } else if (ANSWER_PREFIX.test(word)) {
     target = head;
     rest = word.replace(ANSWER_PREFIX, '').trim();
-  } else if (isBare(head, word)) {
+  } else if (isBare(head, bare)) {
+    rest = bare;
     if (lastApproval && Math.abs(lastApproval.at - head.askedAt) < SAME_MINUTE_MS) {
-      return { kind: 'answered', reply: `Which one do you mean: ${head.server}'s question, or the approval waiting for your yes? Reply to the one you mean.` };
+      return { kind: 'answered', reply: `Which one do you mean: ${head.server}'s question, or the approval waiting for your yes? For the question, start with "answer:". For the approval, use its own words or button.` };
     }
     // An approval asked after the question is the last thing asked: a bare yes or no does not give it, and does not answer the question.
     if (lastApproval && lastApproval.at > head.askedAt) return { kind: 'ordinary' };
