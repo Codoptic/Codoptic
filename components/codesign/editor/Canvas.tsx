@@ -7,7 +7,7 @@ import { boardSrcdoc } from '../canvas/boardSrcdoc';
 import { assetDataUrls } from '../present/presentAssets';
 import { bundledFacesFor } from '@/lib/codesign/fonts';
 import { boardScreenRect, pageBounds, visibleBoards } from '../canvas/visible';
-import { snapAll, type Gap, type Guide } from '../canvas/snap';
+import { gapCentre, snapAll, type Gap, type Guide } from '../canvas/snap';
 import { panBy, worldToScreen, wheelToView, type View } from '../canvas/viewport';
 import { insertionLine, type InsertLine } from '../canvas/insertion';
 import { dropTarget, type Container, type Drop } from '../canvas/drop';
@@ -88,7 +88,7 @@ type Drag =
 
 /** A resize in progress: each element's new box, the group's, and the style each one is saved with. */
 interface ResizeLive { rects: Record<string, Rect>; group: Rect; styles: Record<string, Record<string, string>> }
-interface Live { dx: number; dy: number; dw: number; dh: number; guides: Guide[]; gaps: Gap[]; insert: InsertLine | null; resize?: ResizeLive }
+interface Live { dx: number; dy: number; dw: number; dh: number; guides: Guide[]; gaps: Gap[]; /** The moved box after snapping, in board pixels: each gap label sits in its own gap. */ box?: Rect; insert: InsertLine | null; resize?: ResizeLive }
 const NO_LIVE: Live = { dx: 0, dy: 0, dw: 0, dh: 0, guides: [], gaps: [], insert: null };
 
 /** The smallest rectangle that holds every box. */
@@ -480,7 +480,7 @@ export function Canvas(props: Props) {
       if (!group) return;
       const raw = { x: group.x + dx, y: group.y + dy, w: group.w, h: group.h };
       const snapped = snapAll(raw, others, SNAP_PX / d.zoom);
-      const next: Live = { dx: dx + snapped.dx, dy: dy + snapped.dy, dw: 0, dh: 0, guides: snapped.guides, gaps: snapped.gaps ?? [], insert: null };
+      const next: Live = { dx: dx + snapped.dx, dy: dy + snapped.dy, dw: 0, dh: 0, guides: snapped.guides, gaps: snapped.gaps ?? [], box: { x: raw.x + snapped.dx, y: raw.y + snapped.dy, w: raw.w, h: raw.h }, insert: null };
       liveRef.current = next;
       setLive(next);
       return;
@@ -511,7 +511,7 @@ export function Canvas(props: Props) {
         insert = target?.line ?? null;
       }
     }
-    const next: Live = { dx: ox, dy: oy, dw: 0, dh: 0, guides: snapped.guides, gaps: snapped.gaps ?? [], insert };
+    const next: Live = { dx: ox, dy: oy, dw: 0, dh: 0, guides: snapped.guides, gaps: snapped.gaps ?? [], box: { x: group.x + snapped.dx, y: group.y + snapped.dy, w: group.w, h: group.h }, insert };
     liveRef.current = next;
     setLive(next);
     if (!d.layout) {
@@ -700,7 +700,7 @@ export function Canvas(props: Props) {
         <div data-marquee className="pointer-events-none absolute border border-accent" style={{ left: Math.min(marquee.x0, marquee.x1), top: Math.min(marquee.y0, marquee.y1), width: Math.abs(marquee.x1 - marquee.x0), height: Math.abs(marquee.y1 - marquee.y0), background: 'color-mix(in srgb, var(--accent) 12%, transparent)' }} />
       ) : null}
       {live?.guides.map((g, i) => <GuideLine key={`${g.axis}-${i}`} guide={g} view={view} />)}
-      {live?.gaps.map((g, i) => <GapLabel key={g.side} gap={g} index={i} />)}
+      {live?.box ? live.gaps.map((g) => <GapLabel key={g.side} gap={g} box={live.box!} view={view} />) : null}
       {editingEl && editingBoard && editing && boxes[editingBoard.id]?.[editing.id] ? (
         <TextEditor
           key={`${editing.board}-${editing.id}`}
@@ -757,9 +757,11 @@ function GuideLine({ guide, view }: { guide: Guide; view: View }) {
 
 const GAP_WORDS: Record<Gap['side'], string> = { left: 'to the left', right: 'to the right', above: 'above', below: 'below' };
 
-function GapLabel({ gap, index }: { gap: Gap; index: number }) {
+/** A distance label, centred in the gap it measures (board pixels to screen pixels through the view). */
+function GapLabel({ gap, box, view }: { gap: Gap; box: Rect; view: View }) {
+  const at = worldToScreen(view, gapCentre(box, gap));
   return (
-    <div aria-hidden className="pointer-events-none absolute rounded bg-accent px-1 text-[11px] leading-4 text-ink-950" style={{ left: 8, top: 8 + index * 22 }}>
+    <div aria-hidden className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-accent px-1 text-[11px] leading-4 text-ink-950" style={{ left: at.x, top: at.y }}>
       {Math.round(gap.px)} px {GAP_WORDS[gap.side]}
     </div>
   );

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gapsTo, snapAll, snapMove, snapSpacing, snapToGrid, type Snapped } from './snap';
+import { gapCentre, gapsTo, snapAll, snapMove, snapSpacing, snapToGrid, type Snapped } from './snap';
 
 describe('snapToGrid', () => {
   it('rounds to the nearest grid step, including below zero', () => {
@@ -105,5 +105,27 @@ describe('snapAll', () => {
     const result = snapAll({ x: 120, y: 0, w: 50, h: 50 }, row, 6);
     expect(result.dx).toBe(5);
     expect(result.gaps.map((g) => g.side)).toEqual(['left', 'right']);
+  });
+});
+
+describe('snapAll keeps an exact edge alignment', () => {
+  it('does not pull a box off an edge it is already on to meet an equal gap', () => {
+    // A and B are 10 px apart, so a box 10 px right of B (-3) is an equal-gap spot. The moving box is exactly on E's left edge.
+    const a = { x: -43, y: 0, w: 10, h: 50 };
+    const b = { x: -23, y: 0, w: 10, h: 50 };
+    const e = { x: 0, y: 100, w: 10, h: 50 };
+    const result = snapAll({ x: 0, y: 0, w: 10, h: 50 }, [a, b, e], 6);
+    expect(result.dx).toBe(0);
+    expect(result.guides.some((g) => g.axis === 'x')).toBe(true);
+  });
+});
+
+describe('gapCentre', () => {
+  it('puts a label in the middle of the gap it measures', () => {
+    const box = { x: 100, y: 100, w: 50, h: 40 };
+    expect(gapCentre(box, { side: 'right', px: 20 })).toEqual({ x: 160, y: 120 });
+    expect(gapCentre(box, { side: 'left', px: 20 })).toEqual({ x: 90, y: 120 });
+    expect(gapCentre(box, { side: 'above', px: 40 })).toEqual({ x: 125, y: 80 });
+    expect(gapCentre(box, { side: 'below', px: 10 })).toEqual({ x: 125, y: 145 });
   });
 });
