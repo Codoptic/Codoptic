@@ -12,6 +12,11 @@ describe('the add-by-address box', () => {
     ['mcp.example.com', 'address', 'https://mcp.example.com'],
     ['http://localhost:3000/mcp', 'address', 'http://localhost:3000/mcp'],
     ['localhost:3000/mcp', 'address', 'http://localhost:3000/mcp'],
+    ['127.0.0.1:3000/mcp', 'address', 'http://127.0.0.1:3000/mcp'],
+    ['192.168.1.5:8000/mcp', 'address', 'http://192.168.1.5:8000/mcp'],
+    ['[::1]:3000', 'address', 'http://[::1]:3000'],
+    ['8.8.8.8/mcp', 'address', 'https://8.8.8.8/mcp'],
+    ['[2001:db8::1]/mcp', 'address', 'https://[2001:db8::1]/mcp'],
   ])('reads %s as an address', (text, kind, url) => {
     expect(readWhere(text)).toEqual({ kind, url });
     expect(addAction('Notion', text, '')).toMatchObject({ do: 'add', url });
