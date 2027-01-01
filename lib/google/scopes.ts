@@ -101,3 +101,31 @@ export function appsOn(switches?: Partial<Record<AppId, boolean>>): AppId[] {
 
 /** The scopes of today's Tic sign-in, in the order they were first asked for. */
 export const ORIGINAL_SCOPES = scopesFor(['gmail', 'calendar', 'drive']);
+
+/**
+ * The switched-on apps whose scopes are not all in the sign-in Google gave. Only these ask for a new sign-in: an app already granted
+ * keeps working, and a switched-off app is not asked for at all.
+ */
+export function appsNeedingSignIn(granted: readonly string[], apps: readonly AppId[]): AppId[] {
+  const have = new Set(granted);
+  return apps.filter((app) => GOOGLE_APPS[app].scopes.some((scope) => !have.has(scope)));
+}
+
+/** The app a Google address belongs to, so a refusal can name the switch. Uploads are the Make and edit files app. */
+export function appForUrl(url: string): AppId | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return undefined;
+  }
+  const host = parsed.hostname;
+  if (host === 'gmail.googleapis.com') return 'gmail';
+  if (host === 'calendar.googleapis.com' || parsed.pathname.startsWith('/calendar/')) return 'calendar';
+  if (host === 'docs.googleapis.com') return 'docs';
+  if (host === 'sheets.googleapis.com') return 'sheets';
+  if (host === 'slides.googleapis.com') return 'slides';
+  if (parsed.pathname.startsWith('/upload/drive/')) return 'files';
+  if (parsed.pathname.startsWith('/drive/')) return 'drive';
+  return undefined;
+}

@@ -5,7 +5,8 @@ import { loadMcpServers, type McpServerSpec } from './configFile';
 import { defaultTokenStore, TokenStore } from './oauth';
 import { signInKeyFor } from './signInKey';
 import { serverConfigCard } from './manager';
-import { mcpWorkspaceTrusted, startRunMcp } from './runtime';
+import { defaultBuiltins, mcpWorkspaceTrusted, startRunMcp } from './runtime';
+import { GOOGLE_UNTRUSTED_REASON } from '../../../google/codeSpec';
 import { redactSecretText } from '@/lib/security/secrets';
 import type { FetchLike } from '@modelcontextprotocol/client';
 
@@ -69,6 +70,12 @@ export async function serverStatuses(root: string, options: ServerStatusOptions 
   try {
     const failures = new Map((run?.manager.startFailures() ?? []).map((failure) => [failure.server, failure]));
     const rows: ServerStatus[] = [];
+    // Codoptic's own Google server is not in the list above, so an untrusted folder would hide it. One row says why it is off (B3).
+    if (!trusted) {
+      for (const builtin of await defaultBuiltins()) {
+        rows.push({ name: builtin.name, scope: 'user', transport: 'stdio', target: 'Codoptic', disabled: false, state: 'untrusted_folder', tools: [], reason: GOOGLE_UNTRUSTED_REASON });
+      }
+    }
     for (const spec of servers) {
       const base = { name: spec.name, scope: spec.scope, transport: spec.transport, target: displayTarget(spec), disabled: spec.disabled === true, tools: [] as string[] };
       const entry = spec.transport === 'http' ? await store.read(await signInKeyFor(store, root, spec)) : undefined;

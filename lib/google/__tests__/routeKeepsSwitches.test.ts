@@ -38,9 +38,22 @@ describe('one switch changes only what was asked', () => {
     expect(state.google).toEqual({ on: true, code: true, apps: { gmail: true, calendar: false, drive: false, docs: false, sheets: false, slides: false, files: false } });
   });
 
-  it('turning Google off keeps Code’s switch and the app switches', async () => {
-    const res = await post({ do: 'disconnect' });
+  it('changing only Tic’s switch keeps Code’s switch and the app switches', async () => {
+    const res = await post({ do: 'use', tic: false });
     expect(res.status).toBe(200);
     expect(state.google).toEqual({ on: false, code: true, apps: { gmail: true, calendar: true, drive: false } });
+  });
+
+  it('changing only Code’s switch keeps Tic’s switch and the app switches', async () => {
+    const res = await post({ do: 'use', code: false });
+    expect(res.status).toBe(200);
+    expect(state.google).toEqual({ on: true, code: false, apps: { gmail: true, calendar: true, drive: false } });
+  });
+
+  // Coordinator's decision B2: Disconnect turns Google off for both Tic and Code, and keeps the app switches.
+  it('disconnecting turns Google off for both Tic and Code and keeps the app switches', async () => {
+    const res = await post({ do: 'disconnect' });
+    expect(res.status).toBe(200);
+    expect(state.google).toEqual({ on: false, code: false, apps: { gmail: true, calendar: true, drive: false } });
   });
 });
