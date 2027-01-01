@@ -423,8 +423,7 @@ export function Canvas(props: Props) {
       if (!el || !b || el.locked) continue;
       start[id] = b;
       styles[id] = el.style;
-      const parent = parentOf(boardObj.root, id);
-      free[id] = !(parent && /flex|grid/.test(parent.style.display ?? ''));
+      free[id] = !inFlow(parentOf(boardObj.root, id), el);
     }
     const boxesNow = Object.values(start);
     if (!boxesNow.length) return;
@@ -762,7 +761,7 @@ function GapLabel({ gap, box, view }: { gap: Gap; box: Rect; view: View }) {
   const centre = worldToScreen(view, gapCentre(box, gap));
   const at = gapLabelAt(centre, gap.side, gap.px, view.zoom);
   return (
-    <div aria-label={`${Math.round(gap.px)} px ${GAP_WORDS[gap.side]}`} className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-accent px-1 text-[11px] leading-4 text-ink-950" style={{ left: at.x, top: at.y }}>
+    <div role="note" aria-label={`${Math.round(gap.px)} px ${GAP_WORDS[gap.side]}`} className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-accent px-1 text-[11px] leading-4 text-ink-950" style={{ left: at.x, top: at.y }}>
       {Math.round(gap.px)}
     </div>
   );

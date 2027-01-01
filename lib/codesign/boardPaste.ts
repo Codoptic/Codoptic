@@ -40,12 +40,13 @@ function assetIdsIn(el: DesignElement, out: Set<string>): void {
   for (const child of el.children) if ('tag' in child) assetIdsIn(child, out);
 }
 
-/** The picture ids a copy uses, so the paste can copy them first. */
+/** The ids of an element and of everything in it, added to `out`. */
 function collectIds(el: DesignElement, out: Set<string>): void {
   out.add(el.id);
   for (const child of el.children) if ('tag' in child) collectIds(child, out);
 }
 
+/** The picture ids a copy uses, so the paste can copy them first. */
 export function picturesUsedBy(clip: Clip): string[] {
   const out = new Set<string>();
   for (const b of clip.boards) assetIdsIn(b.root, out);

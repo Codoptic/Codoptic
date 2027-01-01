@@ -149,4 +149,31 @@ describe('offsetPasted', () => {
     const [kept] = offsetPasted([el({ width: '40px' })], 16, parent);
     expect(kept!.style.transform).toBeUndefined();
   });
+
+  it('steps an absolute element in a flex column root, which is not in the flow of that root', () => {
+    const screen = { id: 'screen', tag: 'div', style: { display: 'flex', 'flex-direction': 'column' }, children: [] } as DesignElement;
+    const [once] = offsetPasted([el({ position: 'absolute', left: '430px', top: '104px' })], 16, screen);
+    expect(once!.style.transform).toBe('translate(16px, 16px)');
+  });
+
+});
+
+describe('duplicateElementOps and a flex parent', () => {
+  it('moves the copy of an absolute element in a flex column, so it is not drawn on the original', () => {
+    const board = {
+      id: 'b', name: 'B', x: 0, y: 0, w: 800, h: 600, kind: 'screen', page: 'p', root: {
+        id: 'root', tag: 'div', style: { display: 'flex', 'flex-direction': 'column' }, children: [
+          { id: 'abs', tag: 'div', style: { position: 'absolute', left: '430px', top: '104px', width: '120px', height: '80px' }, children: [] },
+          { id: 'flow', tag: 'div', style: { width: '120px', height: '80px' }, children: [] },
+        ],
+      },
+    } as unknown as Board;
+    let n = 0;
+    const ops = duplicateElementOps(board, ['abs', 'flow'], () => `c${++n}`);
+    const copies = ops.map((o) => (o as { element: DesignElement }).element);
+    const abs = copies.find((c) => c.style.left === '430px')!;
+    const flow = copies.find((c) => c.style.left === undefined)!;
+    expect(abs.style.transform).toBe('translate(16px, 16px)');
+    expect(flow.style.transform).toBeUndefined();
+  });
 });
