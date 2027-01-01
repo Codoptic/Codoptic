@@ -90,7 +90,7 @@ interface GoogleStatus {
   apps?: Record<GoogleAppKey, boolean>;
 }
 
-type GoogleAppKey = 'gmail' | 'calendar' | 'drive' | 'docs' | 'sheets' | 'slides';
+type GoogleAppKey = 'gmail' | 'calendar' | 'drive' | 'docs' | 'sheets' | 'slides' | 'files';
 /** Short labels for the switches. Gmail, Calendar and Drive start on; the others are off until switched on. */
 const GOOGLE_APP_LABELS: Array<[GoogleAppKey, string]> = [
   ['gmail', 'Gmail'],
@@ -99,6 +99,7 @@ const GOOGLE_APP_LABELS: Array<[GoogleAppKey, string]> = [
   ['docs', 'Docs'],
   ['sheets', 'Sheets'],
   ['slides', 'Slides'],
+  ['files', 'Make and edit files'],
 ];
 
 const clock = (at: number) => new Date(at).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' });

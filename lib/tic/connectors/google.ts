@@ -23,6 +23,11 @@ export { SIGN_IN_TTL_MS, adoptEnvGoogleClient, disconnectGoogle, googleStatus, s
 export { ORIGINAL_SCOPES as GOOGLE_SCOPES } from '../../google/scopes';
 
 const TEXT_OUT_LIMIT = 20_000;
+/** Text longer than the limit is cut, and the answer says so: the person and the model must know it is not all there. */
+export function clip(text: string): string {
+  if (text.length <= TEXT_OUT_LIMIT) return text;
+  return `${text.slice(0, TEXT_OUT_LIMIT)}\n\n[Cut: showing the first ${TEXT_OUT_LIMIT.toLocaleString('en-AU')} of ${text.length.toLocaleString('en-AU')} characters.]`;
+}
 const DAY_MS = 86_400_000;
 
 /** Google errors raised before any request is sent: a bad header, no sign-in, or a refused token refresh. */
@@ -53,6 +58,12 @@ const schemas = {
   driveSearch: z.object({ query: line(200) }).strict(),
   driveRead: z.object({ id: z.string().regex(SAFE_ID) }).strict(),
   docsRead: z.object({ id: z.string().regex(SAFE_ID) }).strict(),
+  makeDoc: z.object({ title: line(200), paragraphs: z.array(z.string().max(2000)).max(300) }).strict(),
+  appendDoc: z.object({ id: z.string().regex(SAFE_ID), text: z.string().min(1).max(20_000) }).strict(),
+  replaceDoc: z.object({ id: z.string().regex(SAFE_ID), find: line(200), replace: z.string().max(2000) }).strict(),
+  makeSheet: z.object({ title: line(200), rows: z.array(z.array(z.string().max(500)).max(50)).max(1000) }).strict(),
+  writeCells: z.object({ id: z.string().regex(SAFE_ID), range: z.string().regex(/^[A-Za-z0-9 _'!:$.]{1,80}$/), rows: z.array(z.array(z.string().max(500)).max(50)).max(1000) }).strict(),
+  makeSlides: z.object({ title: line(200), slides: z.array(z.string().max(2000)).max(100) }).strict(),
   sheetsRead: z.object({ id: z.string().regex(SAFE_ID), sheet: line(100).optional() }).strict(),
   slidesRead: z.object({ id: z.string().regex(SAFE_ID) }).strict(),
 };
@@ -97,7 +108,7 @@ function define<S extends z.ZodType>(def: Def<S>, env: Env): TicTool {
       if (!parsed.success) return { text: parsed.error.issues[0]?.message ?? 'Check the details and try again.', failed: true, notSent: true, private: true };
       try {
         const outcome = await def.run(parsed.data as z.output<S>, env);
-        return { ...outcome, text: outcome.text.slice(0, TEXT_OUT_LIMIT) };
+        return { ...outcome, text: clip(outcome.text) };
       } catch (error) {
         // Only errors raised before any request leaves are certain: the count is then given back.
         const outcome = failure(error);
@@ -284,7 +295,10 @@ export function googleTools(settingsOn: boolean, deps: GoogleDeps = {}, switches
       async run(data, { r, session }) {
         const sheet = await office.readSheet(r, session, data.id, data.sheet);
         const table = sheet.rows.map((row) => row.join('\t')).join('\n');
-        return { text: `${sheet.title} · ${sheet.sheet}\n\n${table}`.slice(0, TEXT_OUT_LIMIT), private: true, untrusted: true };
+        // The row count is in the heading, so a long table that the character limit cuts still says it was cut.
+        const cut = sheet.rowCount > sheet.rows.length ? ` · [Cut: showing ${sheet.rows.length} of ${sheet.rowCount} rows]` : '';
+        const tabs = sheet.tabs.length > 1 ? ` · tabs: ${sheet.tabs.join(', ')}` : '';
+        return { text: `${sheet.title} · ${sheet.sheet}${tabs}${cut}\n\n${table}`, private: true, untrusted: true };
       },
     }, env),
 
@@ -297,15 +311,94 @@ export function googleTools(settingsOn: boolean, deps: GoogleDeps = {}, switches
       async run(data, { r, session }) {
         const deck = await office.readSlides(r, session, data.id);
         const text = deck.slides.map((s, i) => `Slide ${i + 1}: ${s}`).join('\n');
-        return { text: `${deck.title}\n\n${text}`.slice(0, TEXT_OUT_LIMIT), private: true, untrusted: true };
+        return { text: `${deck.title}\n\n${text}`, private: true, untrusted: true };
+      },
+    }, env),
+
+    // Writes to files Codoptic made (drive.file). Making a file the person asked for does not ask in Tic; sharing and deleting are not offered.
+    define({
+      name: 'make_doc',
+      description: 'Make a new Google Doc with a title and paragraphs, as the person asked. Only files Codoptic makes can be changed later.',
+      inputSchema: object({ title: { type: 'string', maxLength: 200 }, paragraphs: { type: 'array', items: { type: 'string', maxLength: 2000 }, maxItems: 300 } }, ['title', 'paragraphs']),
+      schema: schemas.makeDoc,
+      describe: () => ({ kind: 'change' }),
+      async run(data, { r, session }) {
+        const id = await office.makeDoc(r, session, data.title, data.paragraphs);
+        return { text: `Made the document “${data.title}” (id ${id}).`, private: true };
+      },
+    }, env),
+
+    define({
+      name: 'append_doc',
+      description: 'Add text at the end of a Google Doc that Codoptic made.',
+      inputSchema: object({ id: ID('Google Doc id'), text: { type: 'string', maxLength: 20000 } }, ['id', 'text']),
+      schema: schemas.appendDoc,
+      describe: () => ({ kind: 'change' }),
+      async run(data, { r, session }) {
+        await office.appendDoc(r, session, data.id, data.text);
+        return { text: 'Added the text to the end of the document.', private: true };
+      },
+    }, env),
+
+    define({
+      name: 'replace_doc_text',
+      description: 'Replace every match of a phrase in a Google Doc that Codoptic made.',
+      inputSchema: object({ id: ID('Google Doc id'), find: { type: 'string', maxLength: 200 }, replace: { type: 'string', maxLength: 2000 } }, ['id', 'find', 'replace']),
+      schema: schemas.replaceDoc,
+      describe: () => ({ kind: 'change' }),
+      async run(data, { r, session }) {
+        const count = await office.replaceDocText(r, session, data.id, data.find, data.replace);
+        return { text: `Replaced ${count} match${count === 1 ? '' : 'es'}.`, private: true };
+      },
+    }, env),
+
+    define({
+      name: 'make_sheet',
+      description: 'Make a new Google Sheet with a title and rows of values, as the person asked. Values are stored as typed; a cell that starts with = is text.',
+      inputSchema: object({ title: { type: 'string', maxLength: 200 }, rows: { type: 'array', items: { type: 'array', items: { type: 'string', maxLength: 500 }, maxItems: 50 }, maxItems: 1000 } }, ['title', 'rows']),
+      schema: schemas.makeSheet,
+      describe: () => ({ kind: 'change' }),
+      async run(data, { r, session }) {
+        const id = await office.makeSheet(r, session, data.title, data.rows);
+        return { text: `Made the sheet “${data.title}” (id ${id}).`, private: true };
+      },
+    }, env),
+
+    define({
+      name: 'write_sheet_cells',
+      description: 'Write rows of values into a Google Sheet that Codoptic made, starting at a range such as Sheet1!A1. Stored as typed.',
+      inputSchema: object({ id: ID('Spreadsheet id'), range: { type: 'string', maxLength: 80 }, rows: { type: 'array', items: { type: 'array', items: { type: 'string', maxLength: 500 }, maxItems: 50 }, maxItems: 1000 } }, ['id', 'range', 'rows']),
+      schema: schemas.writeCells,
+      describe: () => ({ kind: 'change' }),
+      async run(data, { r, session }) {
+        await office.writeCells(r, session, data.id, data.range, data.rows);
+        return { text: `Wrote ${data.rows.length} row${data.rows.length === 1 ? '' : 's'}.`, private: true };
+      },
+    }, env),
+
+    define({
+      name: 'make_slides',
+      description: 'Make a new Google Slides presentation with one text slide for each entry, as the person asked.',
+      inputSchema: object({ title: { type: 'string', maxLength: 200 }, slides: { type: 'array', items: { type: 'string', maxLength: 2000 }, maxItems: 100 } }, ['title', 'slides']),
+      schema: schemas.makeSlides,
+      describe: () => ({ kind: 'change' }),
+      async run(data, { r, session }) {
+        const id = await office.makeSlides(r, session, data.title, data.slides);
+        return { text: `Made the presentation “${data.title}” (id ${id}).`, private: true };
       },
     }, env),
   ];
   return all.filter((tool) => on.has(toolApp(tool.spec.name)));
 }
 
-/** The app a Google tool belongs to, by its name prefix. */
-const APP_PREFIX: Record<AppId, string> = { gmail: 'gmail_', calendar: 'gcal_', drive: 'drive_', docs: 'docs_', sheets: 'sheets_', slides: 'slides_' };
+/** The app each Google tool belongs to. A tool of an app that is off is not offered. */
+const APP_OF: Record<string, AppId> = {
+  gmail_search: 'gmail', gmail_read: 'gmail', gmail_draft: 'gmail', gmail_send: 'gmail',
+  gcal_events: 'calendar', gcal_add: 'calendar', gcal_delete: 'calendar',
+  drive_search: 'drive', drive_read: 'drive',
+  docs_read: 'docs', sheets_read: 'sheets', slides_read: 'slides',
+  make_doc: 'files', append_doc: 'files', replace_doc_text: 'files', make_sheet: 'files', write_sheet_cells: 'files', make_slides: 'files',
+};
 function toolApp(name: string): AppId {
-  return APPS.find((app) => name.startsWith(APP_PREFIX[app])) ?? 'gmail';
+  return APP_OF[name] ?? 'gmail';
 }

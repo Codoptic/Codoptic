@@ -35,6 +35,8 @@ export interface StandIn {
   sends: number;
   /** Large text served for every Drive text file, Doc and Slides deck. */
   bigText: string;
+  /** Each write request, as sent. */
+  writes: Array<{ kind: string; url?: string; body: string }>;
   setNow(at: number): void;
 }
 
@@ -50,6 +52,7 @@ export function standIn(start = 1_800_000_000_000): StandIn {
     issuedAt: start,
     sends: 0,
     bigText: 'word '.repeat(400_000),
+    writes: [],
     setNow(at: number) { clock = at; },
   };
 
@@ -121,6 +124,57 @@ export function standIn(start = 1_800_000_000_000): StandIn {
     if (u.host === 'sheets.googleapis.com' && path.startsWith('/v4/spreadsheets/s1/values/')) return json(200, { values: [['Item', 'Cost'], ['Rent', 1200]] });
     if (u.host === 'slides.googleapis.com' && path === '/v1/presentations/p1') {
       return json(200, { title: 'Pitch', slides: [{ pageElements: [{ shape: { text: { textElements: [{ textRun: { content: 'Opening' } }] } } }] }, { pageElements: [] }] });
+    }
+    // Writes (recorded in state.writes), and fixtures for the reading-order checks.
+    if (u.host === 'docs.googleapis.com' && path === '/v1/documents' && method === 'POST') return json(200, { documentId: 'new-doc', title: (JSON.parse(body || '{}') as { title?: string }).title });
+    if (u.host === 'docs.googleapis.com' && path === '/v1/documents/new-doc:batchUpdate' && method === 'POST') {
+      state.writes.push({ kind: 'docs', body });
+      const requests = (JSON.parse(body || '{}') as { requests?: Array<Record<string, unknown>> }).requests ?? [];
+      return json(200, { replies: requests.filter((r) => 'replaceAllText' in r).map(() => ({ replaceAllText: { occurrencesChanged: 2 } })) });
+    }
+    if (u.host === 'docs.googleapis.com' && path === '/v1/documents/new-doc' && method === 'GET') return json(200, { title: 'Made', body: { content: [{ endIndex: 1 }, { endIndex: 12 }] } });
+    if (u.host === 'docs.googleapis.com' && path === '/v1/documents/d2') {
+      return json(200, {
+        title: 'Report',
+        headers: { h1: { content: [{ paragraph: { elements: [{ textRun: { content: 'Company Confidential\n' } }] } }] } },
+        body: { content: [{ paragraph: { elements: [{ textRun: { content: 'Intro line\n' } }] } }] },
+        tabs: [
+          { tabProperties: { title: 'Summary' }, documentTab: { body: { content: [
+            { paragraph: { elements: [{ textRun: { content: 'Overview\n' } }] } },
+            { paragraph: { bullet: {}, elements: [{ textRun: { content: 'First point\n' } }] } },
+            { table: { tableRows: [{ tableCells: [{ content: [{ paragraph: { elements: [{ textRun: { content: 'Item\n' } }] } }] }, { content: [{ paragraph: { elements: [{ textRun: { content: 'Cost\n' } }] } }] }] }, { tableCells: [{ content: [{ paragraph: { elements: [{ textRun: { content: 'Rent\n' } }] } }] }, { content: [{ paragraph: { elements: [{ textRun: { content: '1200\n' } }] } }] }] }] } },
+          ] } }, childTabs: [{ tabProperties: { title: 'Detail' }, documentTab: { body: { content: [{ paragraph: { elements: [{ textRun: { content: 'Deep note\n' } }] } }] } } }] },
+          { tabProperties: { title: 'Appendix' }, documentTab: { body: { content: [{ paragraph: { elements: [{ textRun: { content: 'Last tab\n' } }] } }] } } },
+        ],
+      });
+    }
+    if (u.host === 'sheets.googleapis.com' && path === '/v4/spreadsheets' && method === 'POST') return json(200, { spreadsheetId: 'new-sheet', sheets: [{ properties: { title: 'Sheet1' } }] });
+    if (u.host === 'sheets.googleapis.com' && path.startsWith('/v4/spreadsheets/new-sheet/values/') && method === 'PUT') {
+      state.writes.push({ kind: 'sheets', url, body });
+      return json(200, { updatedCells: 4 });
+    }
+    if (u.host === 'sheets.googleapis.com' && path === '/v4/spreadsheets/s2') {
+      return json(200, { properties: { title: 'Long' }, sheets: [{ properties: { title: 'Ledger', gridProperties: { rowCount: 20000 } } }, { properties: { title: 'Dates', gridProperties: { rowCount: 10 } } }] });
+    }
+    if (u.host === 'sheets.googleapis.com' && path.startsWith('/v4/spreadsheets/s2/values/')) {
+      const rows = Array.from({ length: 1000 }, (_, i) => [`row ${i + 1}`, `${i + 1}`, '03/01/2027']);
+      return json(200, { values: rows });
+    }
+    if (u.host === 'slides.googleapis.com' && path === '/v1/presentations' && method === 'POST') return json(200, { presentationId: 'new-deck', title: 'Deck', slides: [{ objectId: 'default' }] });
+    if (u.host === 'slides.googleapis.com' && path === '/v1/presentations/new-deck:batchUpdate') {
+      state.writes.push({ kind: 'slides', body });
+      return json(200, {});
+    }
+    if (u.host === 'slides.googleapis.com' && path === '/v1/presentations/p2') {
+      // Out of order on purpose: the box lower down is listed first; a group holds a text box and a table.
+      return json(200, { title: 'Pitch 2', slides: [{ pageElements: [
+        { transform: { translateX: 50, translateY: 300 }, shape: { text: { textElements: [{ textRun: { content: 'Footer words' } }] } } },
+        { transform: { translateX: 50, translateY: 40 }, shape: { text: { textElements: [{ textRun: { content: 'Title words' } }] } } },
+        { transform: { translateX: 50, translateY: 150 }, elementGroup: { children: [
+          { transform: { translateX: 0, translateY: 0 }, shape: { text: { textElements: [{ textRun: { content: 'Grouped note' } }] } } },
+          { transform: { translateX: 0, translateY: 60 }, table: { tableRows: [{ tableCells: [{ text: { textElements: [{ textRun: { content: 'A' } }] } }, { text: { textElements: [{ textRun: { content: 'B' } }] } }] }] } },
+        ] } },
+      ] }] });
     }
     return json(404, {});
   };

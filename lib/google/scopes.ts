@@ -17,7 +17,7 @@
  * without asking again; their own narrower scopes are asked for when the switch is turned on.
  */
 
-export const APPS = ['gmail', 'calendar', 'drive', 'docs', 'sheets', 'slides'] as const;
+export const APPS = ['gmail', 'calendar', 'drive', 'docs', 'sheets', 'slides', 'files'] as const;
 export type AppId = (typeof APPS)[number];
 
 export interface AppScopes {
@@ -69,6 +69,16 @@ export const GOOGLE_APPS: Record<AppId, AppScopes> = {
     onByDefault: false,
     googleLabel: 'not verified',
     source: 'developers.google.com/identity/protocols/oauth2/scopes (Sheets API section); spreadsheets.values.get, checked 1 January 2027',
+  },
+  files: {
+    label: 'Make and edit files',
+    // drive.file: only files Codoptic made, or the person picked. Google accepts it for every create and write call below
+    // (documents.create and batchUpdate, spreadsheets.create and values.update, presentations.create and batchUpdate;
+    // the create and update pages list drive.file, checked 1 January 2027).
+    scopes: [`${G}drive.file`],
+    onByDefault: false,
+    googleLabel: 'not verified',
+    source: 'developers.google.com/identity/protocols/oauth2/scopes (drive.file); documents.create, spreadsheets.create, presentations.create, values.update, batchUpdate pages, checked 1 January 2027',
   },
   slides: {
     label: 'Slides',

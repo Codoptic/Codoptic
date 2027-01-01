@@ -18,7 +18,7 @@ export interface GoogleSwitches {
 /** The built-in spec for Code, or nothing when Code may not use Google. */
 export function googleCodeSpec(google: GoogleSwitches | undefined): BuiltinServerSpec | undefined {
   if (google?.on !== true || google.code !== true) return undefined;
-  const apps = appsOn(google.apps as Partial<Record<'gmail' | 'calendar' | 'drive' | 'docs' | 'sheets' | 'slides', boolean>>);
+  const apps = appsOn(google.apps);
   if (apps.length === 0) return undefined;
   return { transport: 'builtin', builtin: 'google', apps, name: GOOGLE_BUILTIN_NAME, scope: 'user', timeoutMs: TIMEOUT_MS, timeoutDefaulted: true };
 }

@@ -209,10 +209,12 @@ describe('what Google can refuse or keep waiting on', () => {
     const { net, tool } = setup();
     expect(net.bigText.length).toBeGreaterThan(1_000_000);
     const fromDrive = await tool('drive_read').run({ id: 'big' }, ctx);
-    expect(fromDrive.text.length).toBeLessThanOrEqual(20_000);
+    expect(fromDrive.text).toContain('[Cut: showing the first 20,000 of');
+    expect(fromDrive.text.length).toBeLessThan(20_200);
     expect(fromDrive.failed).toBeUndefined();
     const fromDocs = await setup({}, { docs: true }).tool('docs_read').run({ id: 'big' }, ctx);
-    expect(fromDocs.text.length).toBeLessThanOrEqual(20_000);
+    expect(fromDocs.text).toContain('[Cut:');
+    expect(fromDocs.text.length).toBeLessThan(20_200);
   });
 
   it('a file Codoptic cannot read as text is refused without a download', async () => {

@@ -136,7 +136,7 @@ export function apiMessage(status: number): string {
 }
 
 /** One call to a Google API with the access token. A 401 refreshes the token once; the body is returned as text. */
-export async function api(r: Resolved, session: Session, method: 'GET' | 'POST' | 'DELETE', url: string, json?: unknown, retried = false): Promise<string> {
+export async function api(r: Resolved, session: Session, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, json?: unknown, retried = false): Promise<string> {
   const token = await accessToken(r, session, retried);
   const { status, text } = await send(r, url, {
     method,
@@ -148,4 +148,4 @@ export async function api(r: Resolved, session: Session, method: 'GET' | 'POST' 
   throw new GoogleError('google', apiMessage(status));
 }
 
-export const apiJson = async (r: Resolved, session: Session, method: 'GET' | 'POST' | 'DELETE', url: string, json?: unknown) => parse(await api(r, session, method, url, json));
+export const apiJson = async (r: Resolved, session: Session, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, json?: unknown) => parse(await api(r, session, method, url, json));
