@@ -5,7 +5,7 @@ import path from 'node:path';
 import { buildBwrapArgs, buildLandlockInvocation, linuxSandboxKind, resetLinuxSandboxProbe, type LinuxSandboxKind } from './sandboxLinux';
 import { ownPorts } from '@/lib/security/ownServer';
 import { terminalApprovalFile } from '@/lib/security/terminalApproval';
-import { quoted, spellings, TOOL_BIN_DENY, writableFolders } from './sandboxPaths';
+import { quoted, spellings, TOOL_BIN_DENY, writableFolders, linkedGit } from './sandboxPaths';
 import { configuredStateDirs, ownCopyOf } from './stateFolders';
 
 /**
@@ -247,12 +247,19 @@ export function buildSeatbeltProfile(input: ProfileInput): string {
     rules.push(`(deny file-write* (subpath "${quoted(path.join(rootSpelling, '.git', 'hooks'))}"))`);
     if (existsSync(path.join(rootSpelling, '.git'))) rules.push(`(deny file-write* (literal "${quoted(path.join(rootSpelling, '.git', 'config'))}"))`);
   }
+  // In a worktree the same places are in the main repository. `packed-refs` is replaced when a branch is deleted.
+  const linked = linkedGit(input.root);
+  if (linked) {
+    const common = path.dirname(linked.closed.at(-1)!);
+    for (const item of spellings(common)) for (const name of ['packed-refs', 'packed-refs.lock', 'packed-refs.new']) rules.push(`(allow file-write* (literal "${quoted(path.join(item, name))}"))`);
+    for (const file of linked.closed) for (const item of spellings(file)) rules.push(`(deny file-write* (subpath "${quoted(item)}"))`);
+  }
   // A repository inside the project (a clone, a submodule, a template) keeps its hooks read-only too, whatever --template
   // says (QA3-08). Its config is left alone: `git clone` has to write it.
   if (input.protectProject) rules.push(`(deny file-write* (regex #"${projectRegex(roots, '(.*/)?\\.git/hooks(/|$)')}"))`);
   // Last, so no allowance above (node_modules, a temporary folder the project sits in) reopens it.
   if (input.readOnlyProject) {
-    for (const rootSpelling of roots) rules.push(`(deny file-write* (subpath "${quoted(rootSpelling)}"))`);
+    for (const closed of [...roots, ...(linked?.writable ?? []).flatMap((dir) => spellings(dir))]) rules.push(`(deny file-write* (subpath "${quoted(closed)}"))`);
     // A check has to be able to run: without these, vitest and tsc die before the first test (see SCRATCH_WRITES).
     for (const tail of SCRATCH_WRITES) rules.push(`(allow file-write* (regex #"${projectRegex(roots, tail)}"))`);
   }

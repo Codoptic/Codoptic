@@ -1,4 +1,4 @@
-import { realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 // Paths shared by the macOS profile and the Linux sandbox, so the two cannot drift apart.
@@ -49,10 +49,42 @@ export function spellings(dir: string): string[] {
 /** The folders the sandbox lets a command write: the project, temporary folders, `/dev` and the tool caches that exist. */
 export function writableFolders(root: string, home: string, tmp: string[], exists: (file: string) => boolean): string[] {
   const writable = new Set<string>();
-  for (const dir of [root, ...tmp, '/dev']) for (const item of spellings(dir)) writable.add(item);
+  for (const dir of [root, ...tmp, '/dev', ...(linkedGit(root)?.writable ?? [])]) for (const item of spellings(dir)) writable.add(item);
   for (const cache of TOOL_CACHES) {
     const full = path.join(home, cache);
     if (exists(full)) for (const item of spellings(full)) writable.add(item);
   }
   return [...writable];
+}
+
+/** What git needs of the main repository when the run works in one of its worktrees, and what must stay closed there. */
+export interface LinkedGit {
+  writable: string[];
+  closed: string[];
+}
+
+/**
+ * In a worktree `.git` is a file that names a folder in the main repository, and `git add` and `git commit` write there. Those places
+ * are opened: this worktree's own folder, and the objects, branches and logs. Hooks and config stay closed, in the main repository and
+ * in the worktree's folder, and so does the `.git` file: pointed elsewhere, later git calls would read a config a command wrote.
+ * The `.git` file is not believed by itself (a command could have written it): the main repository has to name this worktree back.
+ */
+export function linkedGit(root: string): LinkedGit | null {
+  try {
+    const pointer = path.join(realpathSync(root), '.git');
+    if (!lstatSync(pointer).isFile()) return null;
+    const named = /^gitdir: (.+)$/m.exec(readFileSync(pointer, 'utf8'))?.[1]?.trim();
+    if (!named) return null;
+    const own = realpathSync(path.resolve(path.dirname(pointer), named));
+    const common = path.dirname(path.dirname(own));
+    if (path.basename(path.dirname(own)) !== 'worktrees') return null;
+    if (realpathSync(path.resolve(own, readFileSync(path.join(own, 'commondir'), 'utf8').trim())) !== common) return null;
+    if (realpathSync(path.resolve(own, readFileSync(path.join(own, 'gitdir'), 'utf8').trim())) !== pointer) return null;
+    return {
+      writable: [own, path.join(common, 'objects'), path.join(common, 'refs'), path.join(common, 'logs')],
+      closed: [pointer, ...['config.worktree', 'commondir', 'gitdir', 'hooks'].map((name) => path.join(own, name)), path.join(common, 'hooks'), path.join(common, 'config')],
+    };
+  } catch {
+    return null;
+  }
 }

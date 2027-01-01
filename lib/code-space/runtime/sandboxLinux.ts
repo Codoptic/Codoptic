@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { TOOL_BIN_DENY, spellings, writableFolders } from './sandboxPaths';
+import { TOOL_BIN_DENY, linkedGit, spellings, writableFolders } from './sandboxPaths';
 import { terminalApprovalFile } from '../../security/terminalApproval';
 
 /**
@@ -87,7 +87,9 @@ export function linuxPolicyPaths(input: LinuxPolicyInput): { writable: string[];
       hold(path.join(rootSpelling, '.git', 'config'));
     }
     if (input.protectProject) for (const file of steeringPaths(input.root)) hold(file);
-    if (input.readOnlyProject) hold(input.root);
+    const linked = linkedGit(input.root);
+    for (const file of linked?.closed ?? []) hold(file);
+    if (input.readOnlyProject) for (const dir of [input.root, ...(linked?.writable ?? [])]) hold(dir);
   }
   return { writable, readOnly: [...readOnly] };
 }
