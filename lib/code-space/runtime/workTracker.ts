@@ -34,6 +34,22 @@ const isAction = (name: string) => ACTION_TOOLS.has(name) || name.startsWith('mc
 export const MAX_COMPLETION_HOLDS = 2;
 const DECLARE_FIRST =
   'Call declare_work with kind and requirements: each separate thing the request asks for, one checkable line each, including anything you will not be able to do. For a bug fix also give reproduce, a command that exits non-zero while the bug is there (a test or an assertion, not a print), run it and let it fail before you edit, or say notReproducedBecause.';
+/**
+ * A small change the person named: the only code file edited is the one their message names, by its path or its name.
+ * Such an edit is not held for a declaration; larger work, several files, or a file the message does not name still is.
+ * Unsure means held.
+ */
+function isNamedSingleEdit(editedPaths: string[], message: string): boolean {
+  const code = editedPaths.filter((file) => !isTestPath(file) && !isNonCode(file));
+  // A long request is larger work even when it names a file, so only a short message can name a small change.
+  if (code.length !== 1 || !message.trim() || message.length > 400) return false;
+  const file = code[0]!;
+  const name = file.split('/').pop() ?? file;
+  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const edge = '(^|[\\s`\'"(,])';
+  const end = '($|[\\s`\'")\\],.:;!?])';
+  return new RegExp(`${edge}${escape(file)}${end}`).test(message) || (name.includes('.') && new RegExp(`${edge}${escape(name)}${end}`).test(message));
+}
 const COMMANDS_KEPT = 200;
 const BROWSER_RUNS_KEPT = 50;
 /** A saved ledger older than this belongs to earlier work and is not picked up again. */
@@ -430,7 +446,7 @@ export class WorkTracker {
     const s = this.state;
     // Changing code that exists is where the kind of work matters: a bug has to be seen failing before it is fixed. New files are
     // not held, because their text would have to be sent again; their requirements are asked for at completion.
-    if (EDIT_TOOLS.has(name) && name !== 'create_files' && !this.declared() && !s.declarationAsked && editedPaths.some((file) => !isTestPath(file) && !isNonCode(file))) {
+    if (EDIT_TOOLS.has(name) && name !== 'create_files' && !this.declared() && !s.declarationAsked && editedPaths.some((file) => !isTestPath(file) && !isNonCode(file)) && !isNamedSingleEdit(editedPaths, message)) {
       s.declarationAsked = true;
       this.save();
       // A run may have been given a question or a greeting. Before the first change is the moment to look at the words again.
