@@ -75,9 +75,16 @@ function acceptedBy(tool: DiscoveredTool, pins: Record<string, string>): boolean
   return stored !== undefined && pinAccepts(stored, tool);
 }
 
-/** One server's session, kept for the next call. */
+/**
+ * One server's session, kept for the next call. `active` counts the calls running on it now: the idle timer starts only when it is zero,
+ * and a session that failed is taken out of the pool at once but closed only after its last running call has ended.
+ */
 interface Held {
   session: McpLike;
+  key: string;
+  pool: Map<string, Held>;
+  active: number;
+  dead: boolean;
   idle?: ReturnType<typeof setTimeout>;
 }
 
@@ -97,47 +104,49 @@ function poolFor(deps: McpDeps): Map<string, Held> {
 
 const poolKey = (spec: McpServerSpec): string => `${spec.scope}\u0000${spec.name}\u0000${mcpServerFingerprint(spec)}`;
 
-/** The session of one server, made once and kept while it is in use. Making it reads nothing and starts nothing. */
-function leaseSession(spec: McpServerSpec, deps: McpDeps): McpLike {
+/** The session of one server, made once and kept while calls use it. Making it reads nothing and starts nothing. */
+function leaseSession(spec: McpServerSpec, deps: McpDeps): Held {
   const pool = poolFor(deps);
   const key = poolKey(spec);
   let held = pool.get(key);
   if (!held) {
-    held = { session: (deps.open ?? openSession)(spec) };
+    held = { session: (deps.open ?? openSession)(spec), key, pool, active: 0, dead: false };
     pool.set(key, held);
   }
   if (held.idle) clearTimeout(held.idle);
   held.idle = undefined;
-  return held.session;
+  held.active += 1;
+  return held;
 }
 
-/** Closes and forgets a session that failed, so the next call makes a new one. */
-function dropSession(spec: McpServerSpec, deps: McpDeps): void {
-  const pool = poolFor(deps);
-  const key = poolKey(spec);
-  const held = pool.get(key);
-  if (!held) return;
-  pool.delete(key);
+/** Closes a session nobody is using any more, and takes it out of the pool if it is still there. */
+function closeHeld(held: Held): void {
+  if (held.pool.get(held.key) === held) held.pool.delete(held.key);
   if (held.idle) clearTimeout(held.idle);
+  held.idle = undefined;
   void held.session.close().catch(() => undefined);
 }
 
-/** Keeps a session for POOL_IDLE_MS after its last call. The timer does not keep the process alive. */
-function releaseSession(spec: McpServerSpec, deps: McpDeps): void {
-  const held = poolFor(deps).get(poolKey(spec));
-  if (!held) return;
+/** A call on a session has ended. Failed sessions close after the last call; a healthy one is kept, idle for POOL_IDLE_MS from now. */
+function finishCall(held: Held, failed: boolean): void {
+  held.active -= 1;
+  if (failed) held.dead = true;
+  if (held.dead) {
+    if (held.pool.get(held.key) === held) held.pool.delete(held.key);
+    if (held.active === 0) closeHeld(held);
+    return;
+  }
+  if (held.active > 0) return;
   if (held.idle) clearTimeout(held.idle);
-  held.idle = setTimeout(() => dropSession(spec, deps), POOL_IDLE_MS);
+  held.idle = setTimeout(() => {
+    if (held.active === 0) closeHeld(held);
+  }, POOL_IDLE_MS);
   held.idle.unref?.();
 }
 
 /** Closes every session kept for the shared pool. For shutdown and for tests. */
 export async function closeMcpSessions(): Promise<void> {
-  for (const [key, held] of [...sharedPool.entries()]) {
-    sharedPool.delete(key);
-    if (held.idle) clearTimeout(held.idle);
-    await held.session.close().catch(() => undefined);
-  }
+  for (const held of [...sharedPool.values()]) closeHeld(held);
 }
 
 /** Rejects a step that runs past its limit, and does not wait for it to finish. */
@@ -183,16 +192,17 @@ async function approvingRoot(spec: McpServerSpec, roots: string[], deps: McpDeps
   return undefined;
 }
 
-/** Runs work on the server's kept session. A failure drops the session; a success keeps it for the next call. */
+/** Runs work on the server's kept session. A failure ends the session for new calls; a success keeps it for the next call. */
 async function withSession<T>(spec: McpServerSpec, deps: McpDeps, work: (session: McpLike) => Promise<T>): Promise<T> {
-  const session = leaseSession(spec, deps);
+  const held = leaseSession(spec, deps);
+  let failed = false;
   try {
-    const result = await work(session);
-    releaseSession(spec, deps);
-    return result;
+    return await work(held.session);
   } catch (error) {
-    dropSession(spec, deps);
+    failed = true;
     throw error;
+  } finally {
+    finishCall(held, failed);
   }
 }
 
