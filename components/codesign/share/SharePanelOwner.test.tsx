@@ -152,3 +152,15 @@ describe('panel helpers', () => {
     expect(groups[1]!.items.map((c) => c.id)).toEqual(['2', '3']);
   });
 });
+
+describe('Share panel: an expired link', () => {
+  it('shows no Update link and no Keep it on a text', async () => {
+    const left = { removed: [{ key: 'k1', boardName: 'Menu', text: 'Secret plan' }], notChecked: [], notOnShow: [] };
+    route(state({ links: [link({ revision: 1, expiresAt: Date.now() - 60_000, canCopy: false, left })] }));
+    await act(async () => root.render(<SharePanel designId="d" boardId="b1" />));
+    await settle();
+    expect(button('Update link')).toBeUndefined();
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Keep it')).toBe(false);
+    expect(host.textContent).not.toContain('Secret plan');
+  });
+});

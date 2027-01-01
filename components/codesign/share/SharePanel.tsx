@@ -253,6 +253,8 @@ export function SharePanel({ designId, boardId, onClose, onSendToChat }: { desig
           <ul className="grid gap-2">
             {state.links.map((link) => {
               const older = isOlder(link, state.design.revision);
+              // An expired link is not open: no Update and no Keep it on a text, as the copy is gone and the server refuses both.
+              const open = link.endedAt === null && (link.expiresAt === null || Date.now() < link.expiresAt);
               const status = link.endedAt !== null ? 'Stopped' : !state.remote.on ? 'Paused: remote access is off' : older ? 'Open · the design has changed since this link was made' : 'Open';
               const comments = state.comments?.[link.id] ?? [];
               return (
@@ -267,7 +269,7 @@ export function SharePanel({ designId, boardId, onClose, onSendToChat }: { desig
                           Copy link
                         </button>
                       )}
-                      {older && (
+                      {older && open && (
                         <button type="button" onClick={() => change({ action: 'update', linkId: link.id }, (data) => { if (data.pending) setPendingUpdate({ linkId: link.id, newlyLeftOut: data.newlyLeftOut as ListedLine[] }); })} disabled={busy} className={BTN} title="Copy the design as it is now. The link stays the same.">
                           Update link
                         </button>
@@ -286,7 +288,7 @@ export function SharePanel({ designId, boardId, onClose, onSendToChat }: { desig
                     </div>
                   )}
                   {link.endedAt === null && link.commentsOff && <p className="text-ink-400">Comments are closed on this link.</p>}
-                  {pendingUpdate?.linkId === link.id && (
+                  {open && pendingUpdate?.linkId === link.id && (
                     <div role="group" aria-label="Update a link" tabIndex={-1} ref={focusOnce} className="grid gap-2 rounded-lg border border-ink-700 p-3 outline-none">
                       <p className="text-ink-200">{pendingUpdate.newlyLeftOut.length === 1 ? 'Update will leave out 1 more text, because it cannot be seen on the board:' : `Update will leave out ${pendingUpdate.newlyLeftOut.length} more texts, because they cannot be seen on the board:`}</p>
                       <ul className="grid list-disc gap-1 pl-5 text-ink-300">
@@ -298,7 +300,7 @@ export function SharePanel({ designId, boardId, onClose, onSendToChat }: { desig
                       </div>
                     </div>
                   )}
-                  {link.endedAt === null && link.id !== made?.linkId && (
+                  {open && link.id !== made?.linkId && (
                     <LeftOutLists lists={link.left ?? NO_LEFT_OUT} busy={busy} onKeep={(key) => void change({ action: 'keepText', linkId: link.id, textKey: key })} />
                   )}
                   {comments.length > 0 && (

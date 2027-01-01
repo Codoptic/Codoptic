@@ -10,7 +10,7 @@ import { buildSnapshot, SNAPSHOT_MAX_BYTES, type AssetBytes, type ShareSnapshot 
 import { cleanPicture, toAssetBytes } from './clean';
 import { bundledFacesFor, faceCss } from '@/lib/codesign/fonts';
 import { readBundledFace } from '@/lib/codesign/fonts-read';
-import { createLinkForLiveDesign, DesignGone, endLink, listLinks, NO_LEFT_OUT, updateLink, type ExpiryChoice, type LeftOut, type LinkView } from './store';
+import { createLinkForLiveDesign, DesignGone, endLink, isOpen, listLinks, NO_LEFT_OUT, updateLink, type ExpiryChoice, type LeftOut, type LinkView } from './store';
 import { removeHiddenText, UNCHECKED_MESSAGE, type ListedText } from './hiddenText';
 import { descriptionsToReview } from './descriptions';
 
@@ -123,6 +123,9 @@ export type RefreshOutcome =
   | { ok: true; pending: true; newlyLeftOut: ListedText[] }
   | { ok: false; status: number; message: string };
 
+/** Refusal for Update and Keep it on a link whose time has run out. Nothing is written. */
+const EXPIRED: { ok: false; status: number; message: string } = { ok: false, status: 410, message: 'This link has expired. Make a new one.' };
+
 /**
  * Replaces a link's copy with the design as it is now. The link itself stays the same. A Keep it (`keep`) puts one left-out text
  * back; Update without `confirm` stops first when the copy would leave out a text it did not leave out last time.
@@ -130,6 +133,7 @@ export type RefreshOutcome =
 export async function refreshLink(designId: string, linkId: string, options: { keep?: string; confirm?: boolean } = {}): Promise<RefreshOutcome> {
   const existing = listLinks(designId).find((link) => link.id === linkId && link.endedAt === null);
   if (!existing) return { ok: false, status: 404, message: 'That link is not open.' };
+  if (!isOpen(existing, Date.now())) return EXPIRED;
   const before = existing.left ?? NO_LEFT_OUT;
   if (options.keep !== undefined && !before.removed.some((text) => text.key === options.keep)) {
     return { ok: false, status: 404, message: 'That text is no longer left out of this copy.' };
@@ -138,10 +142,16 @@ export async function refreshLink(designId: string, linkId: string, options: { k
   const keep = [...(existing.kept ?? []), ...(options.keep !== undefined ? [options.keep] : [])];
   const made = await snapshotOf(designId, existing.chosen, keep);
   if (!made.ok) return made;
+  // The link may have expired or ended while its copy was made. Checked again here, with nothing awaited before the write.
+  const now = Date.now();
+  const still = listLinks(designId).find((link) => link.id === linkId);
+  if (!still || still.endedAt !== null) return { ok: false, status: 404, message: 'That link is not open.' };
+  if (!isOpen(still, now)) return EXPIRED;
   const newlyLeftOut = made.removedTexts.filter((text) => !before.removed.some((old) => old.key === text.key));
   if (options.keep === undefined && !options.confirm && newlyLeftOut.length > 0) return { ok: true, pending: true, newlyLeftOut };
-  const link = updateLink(linkId, made.snapshot, Date.now(), { kept: made.kept.map((text) => text.key), left: leftOutOf(made) });
-  return link ? { ok: true, link } : { ok: false, status: 404, message: 'That link is not open.' };
+  const link = updateLink(linkId, made.snapshot, now, { kept: made.kept.map((text) => text.key), left: leftOutOf(made) });
+  if (link) return { ok: true, link };
+  return { ok: false, status: 404, message: 'That link is not open.' };
 }
 
 /** Stops a link at once, for a design it belongs to. */

@@ -162,7 +162,8 @@ export function updateLink(id: string, snapshot: ShareSnapshot, now = Date.now()
   flushViews();
   const records = readRecords();
   const record = records[id];
-  if (!record || record.endedAt !== null || !LINK_ID.test(id)) return null;
+  // An expired or ended link writes nothing: the check is made here, at the write, so a link that ended during the copy is refused.
+  if (!record || !isOpen(record, now) || !LINK_ID.test(id)) return null;
   writeSnapshot(id, snapshot);
   records[id] = { ...record, revision: snapshot.revision, snapshotAt: now, title: snapshot.title, boards: snapshot.boards.length, boardIds: snapshot.boards.map((board) => board.id), kept: [...check.kept], left: check.left };
   writeRecords(records);
@@ -236,7 +237,8 @@ export function endAllLinks(now = Date.now()): number {
     .filter(Boolean).length;
 }
 
-const isOpen = (record: LinkRecord, now: number) => record.endedAt === null && (record.expiresAt === null || now < record.expiresAt);
+/** The one rule for whether a link is open: not ended, and not past its expiry. Every path that reads or writes a copy uses it. */
+export const isOpen = (record: Pick<LinkRecord, 'endedAt' | 'expiresAt'>, now: number) => record.endedAt === null && (record.expiresAt === null || now < record.expiresAt);
 
 function publicView(record: LinkRecord): LinkView {
   const { keyHash: _hidden, key, ...rest } = record;
