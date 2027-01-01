@@ -10,12 +10,21 @@ export const DOCUMENT_KINDS: DocumentKind[] = ['deck', 'report', 'sheet', 'poste
 export type Block =
   | { type: 'heading'; text: string; level?: 1 | 2 | 3 }
   | { type: 'text'; text: string; runs?: Run[] }
-  | { type: 'bullets'; items: string[]; ordered?: boolean; levels?: number[] }
+  | { type: 'bullets'; items: string[]; ordered?: boolean; levels?: number[]; native?: NativeList }
   | { type: 'table'; header: string[]; rows: (string | number)[][]; caption?: string; plain?: boolean; summaryRows?: number }
   | { type: 'chart'; kind: 'bar' | 'line' | 'pie'; title?: string; categories: string[]; series: { name: string; values: number[] }[] }
-  | { type: 'image'; path: string; alt: string; width?: number }
+  | { type: 'image'; path: string; alt: string; width?: number; share?: number }
   | { type: 'quote'; text: string; by?: string }
   | { type: 'stat'; value: string; label: string };
+
+/**
+ * A list written with Word's own numbering: each item is numbered or bulleted by its own kind, nested items go one level in,
+ * and a new `instance` starts a list again at 1. A person who adds a line in Word gets the next number.
+ */
+export interface NativeList {
+  instance: number;
+  orderedItems: boolean[];
+}
 
 /** A piece of a paragraph with its own look: bold, slant, code, or a link. Plain text is a run with no look at all. */
 export interface Run {
@@ -127,6 +136,10 @@ export interface DocumentModel {
   sheets?: Sheet[];
   /** A theme made from a design (fonts and colours). Used in place of `theme` where a writer takes one. */
   customTheme?: Theme;
+  /** Word only: false writes no title line (the caller has its own headings). Default true. */
+  titleLine?: boolean;
+  /** Word only: false leaves the page header empty. Default true, which repeats the title on each page after the first. */
+  pageHeader?: boolean;
 }
 
 export type ValidResult = { ok: true; document: DocumentModel } | { ok: false; errors: string[] };

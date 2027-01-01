@@ -31,7 +31,7 @@ describe('the Word plan from a design', () => {
     const blocks = plan.doc.pages![0]!.blocks;
     expect(blocks.map((b) => b.type)).toEqual(['heading', 'text', 'bullets', 'table', 'image']);
     expect(blocks[0]).toEqual({ type: 'heading', text: 'Quarterly plan', level: 1 });
-    expect(blocks[2]).toEqual({ type: 'bullets', items: ['One', 'Two'] });
+    expect(blocks[2]).toEqual({ type: 'bullets', items: ['One', 'Two'], native: { instance: 1, orderedItems: [false, false] } });
     expect(blocks[3]).toEqual({ type: 'table', header: ['Item', 'Cost'], rows: [['Desk', '40']] });
     expect(plan.pictures.get('hero')?.type).toBe('png');
     expect(plan.pictures.get('hero')?.width).toBe(1);

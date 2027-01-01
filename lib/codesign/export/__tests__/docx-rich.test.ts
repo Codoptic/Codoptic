@@ -36,12 +36,13 @@ describe('lists keep their numbers and their nesting', () => {
       el('li2', 'li', [{ text: 'Second' }, el('ul1', 'ul', [el('n1', 'li', [{ text: 'Detail' }])])]),
     ]);
     const blocks = plainBlocks(sample([list]));
-    expect(blocks).toEqual([{ type: 'bullets', items: ['First', 'Second', 'Detail'], ordered: true, levels: [0, 0, 1] }]);
+    // Word's own numbering: one list. The two numbered items count on; the nested bullet is a level in and stays a bullet.
+    expect(blocks).toEqual([{ type: 'bullets', items: ['First', 'Second', 'Detail'], levels: [0, 0, 1], native: { instance: 1, orderedItems: [true, true, false] } }]);
   });
 
   it('keeps a plain bulleted list exactly as before', () => {
     const list = el('ul', 'ul', [el('x', 'li', [{ text: 'One' }]), el('y', 'li', [{ text: 'Two' }])]);
-    expect(plainBlocks(sample([list]))).toEqual([{ type: 'bullets', items: ['One', 'Two'] }]);
+    expect(plainBlocks(sample([list]))).toEqual([{ type: 'bullets', items: ['One', 'Two'], native: { instance: 1, orderedItems: [false, false] } }]);
   });
 });
 

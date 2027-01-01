@@ -19,6 +19,15 @@ const HEADING_LEVEL: Record<string, 1 | 2 | 3> = { h1: 1, h2: 2, h3: 3, h4: 3, h
 const ASSET_SRC = /^asset:([A-Za-z0-9_-]{1,64})$/;
 const PICTURE_DATA = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/;
 
+/** What a walk shares: the lists written so far (each list is its own instance in Word) and the board's width in CSS pixels. */
+interface WalkContext {
+  lists: number;
+  boardWidth: number;
+}
+
+/** A design's pixels are 96 to the inch, as Word's own picture sizes are. */
+const PICTURE_PX_PER_INCH = 96;
+
 export interface WordNotes {
   charts: number;
   drawings: number;
@@ -49,15 +58,23 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
   const left: WordNotes = { charts: 0, drawings: 0, missingPictures: 0, unsupportedPictures: 0 };
   const pages: Page[] = [];
   const boards = boardIds.map((id) => design.boards.find((b) => b.id === id)).filter((b): b is Board => b !== undefined);
+  const ctx: WalkContext = { lists: 0, boardWidth: 0 };
+  const ownHeading: boolean[] = [];
   boards.forEach((board, index) => {
     const blocks: Block[] = [];
     const used = new Set<string>();
-    collect(board.root, blocks, left, assets, pictures, used);
-    pages.push({ title: board.name || `Board ${index + 1}`, blocks, newPage: index > 0 });
+    ctx.boardWidth = board.w;
+    collect(board.root, blocks, left, assets, pictures, used, ctx);
+    // A board with a heading of its own is titled by that heading: the design's title and the board's name are left out.
+    // A board without one is titled by its name; the design's title is written once, above the first board, only when that board has no heading.
+    const own = blocks.some((b) => b.type === 'heading');
+    ownHeading.push(own);
+    pages.push({ ...(own ? {} : { title: board.name || `Board ${index + 1}` }), blocks, newPage: index > 0 });
   });
   const theme = nearestTheme(boards[0]);
   const look = designWordLook(design, boards, theme);
-  const doc: DocumentModel = { kind: 'report', title: design.title || 'Codesign', theme, pages, ...(look ? { customTheme: look.theme } : {}) };
+  const titleLine = ownHeading[0] !== true;
+  const doc: DocumentModel = { kind: 'report', title: design.title || 'Codesign', theme, pages, titleLine, pageHeader: false, ...(look ? { customTheme: look.theme } : {}) };
   return { doc, pictures, left, look: { applied: look !== null, substituted: look?.substituted ?? [] } };
 }
 
@@ -66,7 +83,7 @@ function isText(el: DesignElement): boolean {
 }
 
 /** Visits an element in reading order, turning it into blocks. Hidden elements are left out, as in the drawn board. */
-function collect(el: DesignElement, out: Block[], left: WordNotes, assets: Record<string, string>, pictures: Map<string, PictureInfo>, used: Set<string>): void {
+function collect(el: DesignElement, out: Block[], left: WordNotes, assets: Record<string, string>, pictures: Map<string, PictureInfo>, used: Set<string>, ctx: WalkContext): void {
   if (el.hidden) return;
   if (el.chart) {
     left.charts += 1;
@@ -82,12 +99,14 @@ function collect(el: DesignElement, out: Block[], left: WordNotes, assets: Recor
     // A nested list is written one level further in, with its own numbers or bullets. An item's own words come before its list.
     const items: string[] = [];
     const levels: number[] = [];
+    const orderedItems: boolean[] = [];
     const walkList = (list: DesignElement, level: number) => {
       for (const li of list.children.filter(isElement).filter((c) => c.tag === 'li' && !c.hidden)) {
         const own = textOf({ ...li, children: li.children.filter((c) => !isElement(c) || (c.tag !== 'ul' && c.tag !== 'ol')) });
         if (own) {
           items.push(own);
           levels.push(level);
+          orderedItems.push(list.tag === 'ol');
         }
         for (const nested of li.children.filter(isElement).filter((c) => (c.tag === 'ul' || c.tag === 'ol') && !c.hidden)) walkList(nested, level + 1);
       }
@@ -96,7 +115,9 @@ function collect(el: DesignElement, out: Block[], left: WordNotes, assets: Recor
     const loose = directTextOf(el);
     if (loose) out.push({ type: 'text', text: loose });
     walkList(el, 0);
-    if (items.length) out.push({ type: 'bullets', items, ...(el.tag === 'ol' ? { ordered: true } : {}), ...(levels.some((l) => l > 0) ? { levels } : {}) });
+    // Each list is its own instance of Word's numbering, so a list after a list starts again at 1.
+    ctx.lists += 1;
+    if (items.length) out.push({ type: 'bullets', items, ...(levels.some((l) => l > 0) ? { levels } : {}), native: { instance: ctx.lists, orderedItems } });
     return;
   }
   if (el.tag === 'table') {
@@ -134,7 +155,9 @@ function collect(el: DesignElement, out: Block[], left: WordNotes, assets: Recor
       pictures.set(id, { type: size.type === 'jpg' ? 'jpg' : 'png', width: size.width, height: size.height, data });
       used.add(id);
     }
-    out.push({ type: 'image', path: id, alt: el.attrs?.alt || el.name || 'Picture' });
+    // The picture takes the share of the board's width that it takes on the board, and never more than its own size in the design.
+    const box = pictureBox(el, ctx.boardWidth);
+    out.push({ type: 'image', path: id, alt: el.attrs?.alt || el.name || 'Picture', ...box });
     return;
   }
   if (el.tag === 'svg') {
@@ -155,7 +178,22 @@ function collect(el: DesignElement, out: Block[], left: WordNotes, assets: Recor
   // A container: its own words first, then its children in order. A container with boxes placed by hand reads them by place.
   const own = directTextOf(el);
   if (own) out.push({ type: 'text', text: own });
-  for (const child of inPlaceOrder(el.children as DesignNode[])) if (isElement(child)) collect(child, out, left, assets, pictures, used);
+  for (const child of inPlaceOrder(el.children as DesignNode[])) if (isElement(child)) collect(child, out, left, assets, pictures, used, ctx);
+}
+
+/**
+ * A picture's share of the text width, from its width on the board (CSS pixels), and its own width in the design in inches
+ * (96 pixels to the inch). A picture without a width in pixels gets its own size only.
+ */
+export function pictureBox(el: DesignElement, boardWidth: number): { share?: number; width?: number } {
+  const px = /^(\d+(?:\.\d+)?)px$/.exec(el.style.width ?? '');
+  const pct = /^(\d+(?:\.\d+)?)%$/.exec(el.style.width ?? '');
+  if (px) {
+    const designPx = Number(px[1]);
+    return boardWidth > 0 ? { share: Math.min(1, designPx / boardWidth), width: designPx / PICTURE_PX_PER_INCH } : { width: designPx / PICTURE_PX_PER_INCH };
+  }
+  if (pct) return { share: Math.min(1, Number(pct[1]) / 100) };
+  return {};
 }
 
 /** The heading level a large line of text stands for, or undefined. Only a container with inline words only is judged. */
