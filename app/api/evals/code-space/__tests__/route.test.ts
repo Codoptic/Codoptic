@@ -75,3 +75,28 @@ describe('C12: the compare route judges examples without a code check', () => {
     expect(missing.status).toBe(404);
   });
 });
+
+describe('E3: an example is added by hand, and its words are kept', () => {
+  const call = async (body: Record<string, unknown>) => {
+    const { POST } = await import('../route');
+    return POST(new Request('http://127.0.0.1/api/evals/code-space', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }));
+  };
+
+  it('adds an example with a check, refuses the same input twice, and refuses an empty input', async () => {
+    const { caseDir } = await import('@/lib/code-space/eval/caseStore');
+    const { readdirSync, readFileSync } = await import('node:fs');
+    const added = await call({ do: 'add', projectRoot: root, item: 'agent:typed-by-hand', input: 'List the notes', expected: 'Bullet points', checks: [{ kind: 'contains', text: 'notes' }] });
+    expect(added.status).toBe(201);
+    const again = await call({ do: 'add', projectRoot: root, item: 'agent:typed-by-hand', input: 'List the notes', expected: 'Other words' });
+    expect(again.status).toBe(409);
+    expect((await again.json()).error).toContain('already saved');
+    const empty = await call({ do: 'add', projectRoot: root, item: 'agent:typed-by-hand', input: '   ', expected: 'x' });
+    expect(empty.status).toBe(409);
+    expect((await empty.json()).error).toContain('no input');
+    const files = readdirSync(caseDir(root, 'agent:typed-by-hand')!).filter((name) => name.endsWith('.json'));
+    expect(files).toHaveLength(1);
+    const saved = JSON.parse(readFileSync(path.join(caseDir(root, 'agent:typed-by-hand')!, files[0]!), 'utf8'));
+    expect(saved.checks).toEqual([{ kind: 'contains', text: 'notes' }]);
+    expect(saved.expectedFromRun).toBe(false);
+  });
+});

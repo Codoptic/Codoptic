@@ -36,10 +36,12 @@ const CheckSchema = z.discriminatedUnion('kind', [
 ]);
 
 const Body = z.discriminatedUnion('do', [
+  z.object({ do: z.literal('add'), projectRoot: Project, item: Item, input: z.string().min(1).max(8_000), expected: z.string().max(8_000).default(''), checks: z.array(CheckSchema).max(20).default([]) }).strict(),
   z.object({ do: z.literal('edit'), projectRoot: Project, item: Item, id: z.string().max(64), input: z.string().max(8_000).optional(), expected: z.string().max(8_000).optional(), checks: z.array(CheckSchema).max(20).optional() }).strict(),
   z.object({ do: z.literal('delete'), projectRoot: Project, item: Item, id: z.string().max(64) }).strict(),
   z.object({ do: z.literal('text'), projectRoot: Project, item: Item }).strict(),
-  z.object({ do: z.literal('save'), projectRoot: Project, item: Item, runId: Id }).strict(),
+  // A run's id holds colons (run:<time>:<id>), so it is checked with them allowed.
+  z.object({ do: z.literal('save'), projectRoot: Project, item: Item, runId: z.string().regex(/^[A-Za-z0-9_:-]{4,120}$/) }).strict(),
   z.object({ do: z.literal('list'), projectRoot: Project, item: Item }).strict(),
   z.object({
     do: z.literal('compare'),
@@ -86,6 +88,11 @@ export async function POST(req: Request) {
   if (!caseDir(root, body.item)) return bad('That item has no valid name.');
 
   if (body.do === 'list') return Response.json(await listCases(root, body.item));
+  // An example typed by the person. The same input cannot be saved twice; saveCase says so.
+  if (body.do === 'add') {
+    const saved = await saveCase(root, body.item, { input: body.input, expected: body.expected, checks: body.checks, expectedFromRun: false });
+    return saved.ok ? Response.json({ id: saved.id }, { status: 201 }) : Response.json({ error: saved.reason }, { status: 409 });
+  }
   // C13: an example's expected result, input or checks are corrected in place, or the example is deleted.
   if (body.do === 'edit') {
     const result = await updateCase(root, body.item, body.id, { input: body.input, expected: body.expected, checks: body.checks });

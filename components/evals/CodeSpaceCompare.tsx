@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui';
-import type { Verdict } from '@/lib/evals/verdict';
+import { changedFirst, type Verdict } from '@/lib/evals/verdict';
 import { rowWord } from '@/lib/evals/rowWords';
 
 interface CompareResult {
@@ -164,18 +164,18 @@ export function CodeSpaceCompare({
       <h3 id="code-space-compare" className="text-[15px] font-semibold text-ink-100">Compare</h3>
       <label className="block text-[14px] text-ink-200">
         Changed version
-        <textarea className="mt-1 w-full rounded-xl border border-ink-600 p-2 text-[14px]" rows={6} value={candidate} onChange={(event) => setCandidate(event.target.value)} />
+        <textarea className="mt-1 w-full rounded-xl border border-ink-600 bg-ink-950 p-2 text-[14px] text-ink-100 placeholder:text-ink-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" rows={6} value={candidate} onChange={(event) => setCandidate(event.target.value)} />
       </label>
       <label className="block text-[14px] text-ink-200">
         Runs for each version
-        <select className="ml-2 rounded-lg border border-ink-600 p-1" value={runs} onChange={(event) => setRuns(Number(event.target.value))}>
+        <select className="ml-2 min-h-11 rounded-lg border border-ink-600 bg-ink-950 px-2 text-[14px] text-ink-100" value={runs} onChange={(event) => setRuns(Number(event.target.value))}>
           {Array.from({ length: 10 }, (_, index) => index + 1).map((count) => <option key={count} value={count}>{count}</option>)}
         </select>
       </label>
       {planned !== null && !busy && (
         <p className="text-[14px] text-ink-200">
-          {planned} model {planned === 1 ? 'run' : 'runs'}{estimate ? `, ${estimate} from your last comparison` : ''}.{' '}
-          {!free && `Price not known, ${planned} ${planned === 1 ? 'run' : 'runs'}. Nothing starts until you say yes.`}
+          {planned} {planned === 1 ? 'run' : 'runs'} in all: each example runs {runs} {runs === 1 ? 'time' : 'times'} on the saved version and {runs} {runs === 1 ? 'time' : 'times'} on the changed version{estimate ? `. That is ${estimate}, based on your last comparison` : ''}.{' '}
+          {!free && `We do not know this model's price. Nothing starts until you say yes.`}
         </p>
       )}
       {unsavedCount > 0 && (
@@ -206,7 +206,7 @@ export function CodeSpaceCompare({
       )}
       {busy && job && (
         <p role="status" className="text-[14px] text-ink-200">
-          {job.runsFinished} of {job.runsPlanned} runs{job.runsFinished > 0 ? `, ${minutesText(((Date.now() - job.startedAt) / job.runsFinished) * (job.runsPlanned - job.runsFinished))} left` : ''}.
+          Running: {job.runsFinished} of {job.runsPlanned} runs finished{job.runsFinished > 0 ? `, ${minutesText(((Date.now() - job.startedAt) / job.runsFinished) * (job.runsPlanned - job.runsFinished))} left` : ''}.
         </p>
       )}
       {message && <p role="status" className="text-[14px] text-ink-200">{message}</p>}
@@ -218,9 +218,9 @@ export function CodeSpaceCompare({
           {job.result.stoppedEarly && <p>{job.result.stoppedEarly}</p>}
           {job.result.stopped && <p>Stopped: {job.result.runsFinished} of {job.result.runsPlanned} runs finished.</p>}
           <ul className="space-y-1">
-            {job.result.verdict.examples.map((row) => (
+            {changedFirst(job.result.verdict.examples).map((row) => (
               <li key={row.id} className="break-words">
-                <span className="font-medium">{rowWord(row).replace(/^./, (letter) => letter.toUpperCase())}</span>: {row.label} ({row.baselinePass} of {row.baselineRuns} earlier, {row.candidatePass} of {row.candidateRuns} now)
+                <span className="font-medium">{rowWord(row).replace(/^./, (letter) => letter.toUpperCase())}</span>: {row.label} (saved version {row.baselinePass} of {row.baselineRuns} passed, changed version {row.candidatePass} of {row.candidateRuns} passed)
               </li>
             ))}
           </ul>

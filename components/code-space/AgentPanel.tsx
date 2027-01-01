@@ -1512,6 +1512,8 @@ export function AgentPanel({
     apiKey: providerNow.apiKey || getApiKey(providerNow.provider) || undefined,
     endpoint: providerNow.endpoint?.trim() || undefined,
   };
+  // The finished run the examples panels can save as an example: the conversation's last run, once it has ended.
+  const lastFinishedRun = !isRunning && session?.runCursor ? { runId: session.runCursor.runId, request: [...(session.messages ?? [])].reverse().find((message) => message.role === 'user')?.content ?? '' } : null;
   return (
     <div {...drop.handlers} data-agent-panel className="relative flex h-full min-w-0 flex-col bg-ink-950 text-sm text-ink-100">
       <DropCover over={drop.over} label="Drop files or pictures to attach" />
@@ -1873,8 +1875,8 @@ export function AgentPanel({
       )}
       {commandDialog === 'resume' && <ResumeDialog conversations={conversations?.() ?? []} onPick={(id) => { setCommandDialog(null); onOpenConversation?.(id); }} onClose={() => setCommandDialog(null)} />}
       {commandDialog === 'help' && <HelpDialog commands={slashCommands} onPick={(name) => { setCommandDialog(null); setPrompt(`/${name} `); }} onClose={() => setCommandDialog(null)} />}
-      {commandDialog === 'skills' && <SkillsDialog projectRoot={projectRootPath} model={evalModel} skills={slashCommands.filter((command) => command.origin === 'skill')} onChanged={loadCommands} onPick={(name) => { setCommandDialog(null); setPrompt(`/${name} `); }} onClose={() => setCommandDialog(null)} />}
-      {commandDialog === 'agents' && <AgentsDialog projectRoot={projectRootPath} model={evalModel} onClose={() => setCommandDialog(null)} />}
+      {commandDialog === 'skills' && <SkillsDialog projectRoot={projectRootPath} model={evalModel} lastRun={lastFinishedRun} skills={slashCommands.filter((command) => command.origin === 'skill')} onChanged={loadCommands} onPick={(name) => { setCommandDialog(null); setPrompt(`/${name} `); }} onClose={() => setCommandDialog(null)} />}
+      {commandDialog === 'agents' && <AgentsDialog projectRoot={projectRootPath} model={evalModel} lastRun={lastFinishedRun} onClose={() => setCommandDialog(null)} />}
       {commandDialog === 'hooks' && <HooksDialog projectRoot={projectRootPath} onClose={() => setCommandDialog(null)} />}
       {commandDialog === 'effort' && <EffortDialog choices={effortChoices} value={effort} offLabel={effortOffLabel} onPick={(level) => { setCommandDialog(null); onEffortChange(level); }} onClose={() => setCommandDialog(null)} />}
       {commandDialog === 'status' && <StatusDialog projectRoot={projectRootPath} model={providerSummary} effort={effortText} title={session?.title} running={isRunning} onClose={() => setCommandDialog(null)} />}

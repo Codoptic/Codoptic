@@ -235,8 +235,10 @@ export function HelpDialog({ commands, onPick, onClose }: { commands: readonly S
 /** `/skills`: what the agent can use here, and what Claude has on this computer that can be added. */
 /** C17: the model a comparison of an agent or skill uses: the session's own model, as a run uses it. */
 export interface EvalModelView { providerId: string; model: string; apiKey?: string; endpoint?: string }
+/** The conversation's last finished run, which an example can be saved from: its id, and the request it answered. */
+export interface LastRun { runId: string; request: string }
 
-export function SkillsDialog({ skills, onPick, onChanged, onClose, projectRoot, model }: { skills: readonly SlashCommand[]; onPick: (name: string) => void; onChanged: () => void; onClose: () => void; projectRoot?: string; model?: EvalModelView }) {
+export function SkillsDialog({ skills, onPick, onChanged, onClose, projectRoot, model, lastRun }: { skills: readonly SlashCommand[]; onPick: (name: string) => void; onChanged: () => void; onClose: () => void; projectRoot?: string; model?: EvalModelView; lastRun?: LastRun | null }) {
   const [offers, setOffers] = useState<ClaudeSkillOffer[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -273,7 +275,7 @@ export function SkillsDialog({ skills, onPick, onChanged, onClose, projectRoot, 
   };
   return (
     <Dialog title="Skills" description="Instructions the agent reads when a job calls for them. Name one with / to be sure it is used." onClose={onClose} width={680}>
-      {projectRoot && model && <SkillExamples skills={skills} projectRoot={projectRoot} model={model} />}
+      {projectRoot && model && <SkillExamples skills={skills} projectRoot={projectRoot} model={model} lastRun={lastRun} />}
       {problem && <p role="alert" className="mb-3 text-danger">{problem}</p>}
       <input data-autofocus type="search" aria-label="Find a skill" className={`${field} mb-4`} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a skill" />
       <section aria-label="Skills Claude has">
@@ -430,7 +432,7 @@ export function HooksDialog({ projectRoot, projectId, onClose }: { projectRoot?:
 }
 
 /** `/agents`: named helpers this project and this computer can start, and a way to make or edit one. */
-export function AgentsDialog({ projectRoot, projectId, onClose, model }: { projectRoot?: string; projectId?: string; onClose: () => void; model?: EvalModelView }) {
+export function AgentsDialog({ projectRoot, projectId, onClose, model, lastRun }: { projectRoot?: string; projectId?: string; onClose: () => void; model?: EvalModelView; lastRun?: LastRun | null }) {
   const [agents, setAgents] = useState<NamedHelper[] | null>(null);
   const [trusted, setTrusted] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -506,7 +508,7 @@ export function AgentsDialog({ projectRoot, projectId, onClose, model }: { proje
         )}
         {editing !== 'new' && projectRoot && model && editing.origin === 'project' && (
           <div className="mt-4 border-t border-ink-600 pt-4">
-            <CodeSpaceEvals projectRoot={projectRoot} item={`agent:${editing.name}`} copy="project" model={model} />
+            <CodeSpaceEvals projectRoot={projectRoot} item={`agent:${editing.name}`} copy="project" model={model} lastRunId={lastRun?.runId} lastRunRequest={lastRun?.request} />
           </div>
         )}
       </Dialog>
@@ -646,7 +648,7 @@ export function EvalReviewDialog({ projectRoot, projectId, onClose }: { projectR
 }
 
 /** C17: the examples of one skill of this project, with a picker. Skills with no file in the project have no comparison. */
-function SkillExamples({ skills, projectRoot, model }: { skills: readonly SlashCommand[]; projectRoot: string; model: EvalModelView }) {
+function SkillExamples({ skills, projectRoot, model, lastRun }: { skills: readonly SlashCommand[]; projectRoot: string; model: EvalModelView; lastRun?: LastRun | null }) {
   const names = useMemo(() => skills.filter((skill) => skill.origin === 'skill').map((skill) => skill.name), [skills]);
   const [chosen, setChosen] = useState('');
   const pick = chosen || names[0] || '';
@@ -659,7 +661,7 @@ function SkillExamples({ skills, projectRoot, model }: { skills: readonly SlashC
           {names.map((name) => <option key={name} value={name}>{name}</option>)}
         </select>
       </label>
-      {pick && <CodeSpaceEvals key={pick} projectRoot={projectRoot} item={`skill:${pick}`} copy="project" model={model} />}
+      {pick && <CodeSpaceEvals key={pick} projectRoot={projectRoot} item={`skill:${pick}`} copy="project" model={model} lastRunId={lastRun?.runId} lastRunRequest={lastRun?.request} />}
     </section>
   );
 }
