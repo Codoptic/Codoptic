@@ -25,8 +25,12 @@ type AskEntry = { key: string; tool: string; digest: string };
 type PendingAsk = AskEntry & { expires: number };
 /** The access level of each kept run, by its answer's id. A run whose id was kept with two levels forgets both (then its calls ask). */
 const MAX_RUNS = 500;
-/** How a card brings its server back after the run ended: revive (null when running, else the reason in words), and retire. */
-export type CardServerHooks = { revive: () => Promise<string | null>; retire: () => Promise<void> };
+/**
+ * How a card brings its server back after the run ended: revive (null when running, else the reason in words), and retire. `hold`
+ * keeps a server that closes by itself open while a card's call runs; what it returns is called when the call ends. `rulesRoot` is the
+ * project that approved the server, for one that has no run: that project's deny and ask rules hold, and its allow rules lift nothing.
+ */
+export type CardServerHooks = { revive: () => Promise<string | null>; retire: () => Promise<void>; hold?: () => (failed: boolean) => void; rulesRoot?: string };
 /** The time a server a card started stays up after the card's last call. */
 export const CARD_KEEP_MS = 60 * 1000;
 type Registry = {
@@ -61,13 +65,26 @@ export function cardServerKey(input: { root: string; scope: string; name: string
 /** `root` is the project the server belongs to: its permission rules apply to a card's call as they do to a turn's. */
 export function registerCardServer(key: string, name: string, session: McpSession, hooks?: CardServerHooks, root?: string): void {
   registry().servers.set(key, { session, name, ...(root ? { root } : {}) });
-  if (hooks) {
-    const all = registry().hooks;
-    all.delete(key);
-    all.set(key, hooks);
-    while (all.size > MAX_RUNS) all.delete(all.keys().next().value as string);
-  }
+  if (hooks) rememberHooks(key, hooks);
 }
+
+function rememberHooks(key: string, hooks: CardServerHooks): void {
+  const all = registry().hooks;
+  all.delete(key);
+  all.set(key, hooks);
+  while (all.size > MAX_RUNS) all.delete(all.keys().next().value as string);
+}
+
+/** The way back to a card's server. After a restart nothing is registered: one of the person's own servers is found again by its key. */
+async function hooksFor(key: string): Promise<CardServerHooks | undefined> {
+  const known = registry().hooks.get(key);
+  if (known) return known;
+  const found = await import('@/lib/tic/connectors/mcp').then((tic) => tic.cardHooksByKey(key)).catch(() => undefined);
+  if (found) rememberHooks(key, found);
+  return found;
+}
+
+const NOT_FOUND_AGAIN = 'Codoptic has no record of it here, so send the request again in this chat to start it';
 
 /** Keeps a server a card started up for CARD_KEEP_MS from now; each card call starts the minute again. */
 function keepFor(key: string): void {
@@ -150,8 +167,8 @@ export async function readView(ref: ViewRef): Promise<ViewAnswer> {
   // After a restart the app is not running: the card starts it again through its normal approval and start, as a call does, or says why not.
   const key = ref.key;
   if (key && (!registry().servers.get(key) || registry().servers.get(key)!.session.state !== 'ready')) {
-    const hooks = registry().hooks.get(key);
-    const reason = hooks ? await hooks.revive().catch(() => 'the app did not start') : 'Codoptic has no record of it here, so send the request again in this chat to start it';
+    const hooks = await hooksFor(key);
+    const reason = hooks ? await hooks.revive().catch(() => 'the app did not start') : NOT_FOUND_AGAIN;
     if (reason !== null || registry().servers.get(key)?.session.state !== 'ready') return { ok: false, code: 'server_not_running', reason: `The app is not running: ${reason ?? 'it did not start'}.` };
   }
   const entry = key ? registry().servers.get(key) : undefined;
@@ -242,8 +259,8 @@ export async function runCardCall(input: { key: string; tool: string; args: Reco
   let entry = registry().servers.get(input.key);
   if (!entry || entry.session.state !== 'ready') {
     // The run is over, or the server stopped: the server starts again through its normal approval and start, or says why not.
-    const hooks = registry().hooks.get(input.key);
-    const reason = hooks ? await hooks.revive().catch(() => 'the app did not start') : 'the app is not running';
+    const hooks = await hooksFor(input.key);
+    const reason = hooks ? await hooks.revive().catch(() => 'the app did not start') : NOT_FOUND_AGAIN;
     entry = registry().servers.get(input.key);
     if (reason !== null || !entry || entry.session.state !== 'ready') {
       return { ok: false, code: 'server_not_running', reason: `The app is not running: ${reason ?? 'it did not start'}.` };
@@ -259,20 +276,27 @@ export async function runCardCall(input: { key: string; tool: string; args: Reco
     ? planTurnCall({ name: toolName, appVisible, autonomy: autonomyOf(input.runId) })
     : planCardCall({ sameServer: true, appVisible, permission, readOnly: info?.readOnly === true });
   // The project's own rules come first, as in a turn: deny refuses; ask asks; allow lifts an ask (not one the person set to ask every time).
-  const verdict = entry.root ? evaluateRules(await loadRules(entry.root), toolName, input.args, entry.root) : null;
+  const hooks = registry().hooks.get(input.key);
+  const rulesRoot = entry.root ?? hooks?.rulesRoot;
+  const verdict = rulesRoot ? evaluateRules(await loadRules(rulesRoot), toolName, input.args, rulesRoot) : null;
   if (verdict?.effect === 'deny') decision = { plan: 'refuse', why: `your permission rule "${verdict.rule}" denies it` };
   else if (verdict?.effect === 'ask' && decision.plan === 'run') decision = { plan: 'ask', why: `your permission rule "${verdict.rule}" asks before this runs` };
-  else if (verdict?.effect === 'allow' && decision.plan === 'ask' && permission !== 'ask') decision = { plan: 'run' };
+  else if (entry.root && verdict?.effect === 'allow' && decision.plan === 'ask' && permission !== 'ask') decision = { plan: 'run' };
   if (decision.plan === 'refuse') return { ok: false, code: 'refused', reason: decision.why };
   if (decision.plan === 'ask') {
     const call: AskEntry = { key: input.key, tool: input.tool, digest: digestOf(input.args) };
     if (!spendAsk(input.askId, call)) return { ok: false, code: 'needs_confirmation', reason: decision.why, askId: issueAsk(call) };
   }
+  const release = hooks?.hold?.();
+  let failed = false;
   try {
     const outcome = await session.callTool(input.tool, input.args, { signal: input.signal });
     return { ok: true, text: outcome.text, isError: outcome.isError, ...(outcome.card ? { card: outcome.card } : {}), ...(outcome.result ? { result: outcome.result } : {}) };
   } catch (error) {
+    failed = true;
     return { ok: false, code: 'call_failed', reason: error instanceof Error ? error.message.slice(0, 300) : 'The call failed.' };
+  } finally {
+    release?.(failed);
   }
 }
 

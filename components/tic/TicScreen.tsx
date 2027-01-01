@@ -392,7 +392,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
       <div className="sr-only" role="status" aria-live="polite">{announcement}</div>
 
       {historyOpen ? (
-        <History name={tic.name} conversations={view.conversations ?? []} load={(id) => loadConversation(id).then((entries) => { if (entries !== null && entries !== 'gone') forgetCardLines(tic.id); return entries; })} onClose={() => setHistoryOpen(false)} onGone={() => void refresh()} />
+        <History name={tic.name} conversations={view.conversations ?? []} load={loadConversation} onClose={() => setHistoryOpen(false)} onGone={() => void refresh()} />
       ) : (
         <>
           {entries.length === 0 && nextCheckWords(view.routines, Date.now()) && (
