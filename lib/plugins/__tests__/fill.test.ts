@@ -84,3 +84,13 @@ describe('a seeded random mix of values', () => {
     expect(accepted).toBeGreaterThan(0);
   });
 });
+
+describe('the card says what an app needs before it starts', () => {
+  it('marks the three address apps and the folder app', async () => {
+    const { needMark } = await import('../view');
+    expect(needMark(catalogueApp('shopify-customer')!)).toBe('Needs your address');
+    expect(needMark(catalogueApp('databricks-managed')!)).toBe('Needs your address');
+    expect(needMark(catalogueApp('elastic-agent-builder')!)).toBe('Needs your address');
+    expect(needMark(catalogueApp('filesystem')!)).toBe('Needs a folder');
+  });
+});
