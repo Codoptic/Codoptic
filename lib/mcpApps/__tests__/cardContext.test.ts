@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { cardLineOf, dropCardLine, putBackCardLine, resetCardLinesForTests, setCardLine, subscribeCardTaken, takeCardBlock } from '../cardContext';
+import { cardLineOf, dropCardLine, forgetCardLines, putBackCardLine, resetCardLinesForTests, setCardLine, subscribeCardTaken, takeCardBlock } from '../cardContext';
 
 describe('what an app view leaves for the model goes with the next message (cardContext.ts)', () => {
   beforeEach(() => resetCardLinesForTests());
@@ -34,6 +34,26 @@ describe('what an app view leaves for the model goes with the next message (card
     expect(cardLineOf('c1')).not.toBeNull();
     dropCardLine('c1', 'a · x');
     expect(takeCardBlock('c1')).toBeNull();
+  });
+
+  it('leaving a line out tells every card that shows it, so no card still says the line waits', () => {
+    const told: Array<[string, string, string | undefined]> = [];
+    const off = subscribeCardTaken((conversation, card, back) => told.push([conversation, card, back]));
+    setCardLine('c1', 'a · x', 'keep me out');
+    dropCardLine('c1', 'a · x');
+    off();
+    expect(told).toEqual([['c1', 'a · x', undefined]]);
+  });
+
+  it('a new chat takes the waiting line of the old one: it never goes with the first message of the next chat', () => {
+    const told: Array<[string, string, string | undefined]> = [];
+    const off = subscribeCardTaken((conversation, card, back) => told.push([conversation, card, back]));
+    setCardLine('tic-1', 'a · x', 'from the old chat');
+    forgetCardLines('tic-1');
+    off();
+    expect(cardLineOf('tic-1')).toBeNull();
+    expect(takeCardBlock('tic-1')).toBeNull();
+    expect(told).toEqual([['tic-1', 'a · x', undefined]]);
   });
 
   it('text that tries to close its own frame cannot end it early', () => {

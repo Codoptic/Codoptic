@@ -21,9 +21,23 @@ export function setCardLine(conversation: string, card: string, text: string): v
   else waiting.delete(conversation);
 }
 
-/** The person left the card's line out: nothing of it goes with the next message. */
+/**
+ * The person left the card's line out: nothing of it goes with the next message. Every card of the conversation that shows the
+ * line is told, so a second card from the same app does not go on saying the line waits.
+ */
 export function dropCardLine(conversation: string, card: string): void {
-  if (waiting.get(conversation)?.card === card) waiting.delete(conversation);
+  if (waiting.get(conversation)?.card !== card) return;
+  waiting.delete(conversation);
+  for (const listener of [...takenListeners]) listener(conversation, card);
+}
+
+/**
+ * The conversation was left behind (a new chat started, or another one opened): its waiting line goes with it, so it never reaches
+ * the first message of the next chat. The cards that show the line are told, as for a line left out.
+ */
+export function forgetCardLines(conversation: string): void {
+  const line = waiting.get(conversation);
+  if (line) dropCardLine(conversation, line.card);
 }
 
 export function cardLineOf(conversation: string): { card: string; text: string } | null {

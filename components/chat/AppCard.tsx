@@ -278,8 +278,11 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
     if (request.kind === 'context') {
       // Each new line replaces the last one; it waits for the next message and is never sent by the card.
       const line = request.text.slice(0, MAX_DRAFT_CHARS);
-      setModelLine(line || null);
-      if (conversation !== undefined) setCardLine(conversation, label, line);
+      // A card in a past conversation has no message box: its line goes nowhere, so nothing says it waits.
+      if (conversation !== undefined) {
+        setModelLine(line || null);
+        setCardLine(conversation, label, line);
+      }
       return reply(okAnswer(request.id, {}));
     }
     if (request.kind === 'link') {
@@ -305,7 +308,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
       else if (body?.code === 'needs_confirmation' && body.askId) queueAsk({ kind: 'call', name, args: callArgs, request, askId: body.askId });
       else reply(errorAnswer(request, body?.reason ?? 'The call was refused.'));
     } catch {
-      if (!controller.signal.aborted) reply(errorAnswer(request, 'The call failed.'));
+      if (!controller.signal.aborted) reply(errorAnswer(request, 'Codoptic did not answer. Try again in a moment.'));
     } finally {
       pending.current.delete(key);
     }

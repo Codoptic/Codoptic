@@ -16,7 +16,7 @@ import { RecordDialog } from './RecordDialog';
 import { RecordingBanner } from './RecordingBanner';
 import { UndoNotice } from '@/components/ui/UndoNotice';
 import { useAttachDraft, type Stage } from './attachDraft';
-import { cardLineOf, putBackCardLine, takeCardBlock } from '@/lib/mcpApps/cardContext';
+import { cardLineOf, forgetCardLines, putBackCardLine, takeCardBlock } from '@/lib/mcpApps/cardContext';
 import type { RichInputHandle } from '@/components/composer/RichInput';
 import { DropCover, useFileDrop } from '@/components/composer/useFileDrop';
 import { attachedLabel } from './attachFormat';
@@ -508,7 +508,10 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
           onClose={() => setStarting(false)}
           onStart={(privateChat) => {
             setStarting(false);
-            void run({ do: 'fresh', tic: tic.id, ...(privateChat ? { private: true } : {}) });
+            // The chat left behind keeps its waiting card line; the new chat must not send it with its first message.
+            void run({ do: 'fresh', tic: tic.id, ...(privateChat ? { private: true } : {}) }).then((reply) => {
+              if (reply.ok) forgetCardLines(tic.id);
+            });
           }}
         />
       )}

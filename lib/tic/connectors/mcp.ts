@@ -15,7 +15,7 @@ import { EXTENSION, MIME, outputFormatOf } from '@/lib/media/sniff';
 import { expandServerSpec, readMcpConfigFile, type McpServerSpec } from '@/lib/code-space/runtime/mcp/configFile';
 import { USER_MCP_FILE } from '@/lib/code-space/runtime/mcp/userServers';
 import { MAX_CALL_MS, McpSession, type CallOutcome, type DiscoveredTool } from '@/lib/code-space/runtime/mcp/session';
-import { cardServerKey, keepCardRun, registerCardServer, unregisterCardServer, type CardRef } from '@/lib/mcpApps/server';
+import { cardServerKey, keepCardRun, registerCardServer, unregisterCardServer, type CardRef, type CardServerHooks } from '@/lib/mcpApps/server';
 import type { McpToolAnnotations } from '@/lib/code-space/runtime/mcp/annotations';
 import type { QuestionOutcome } from '../serverQuestions';
 import { pinAccepts } from '@/lib/code-space/runtime/mcp/manager';
@@ -178,7 +178,7 @@ function leaseSession(spec: McpServerSpec, deps: McpDeps, root: string): Held {
     const card = cardKeyOf(spec, root);
     held = { session, key, pool, active: 0, dead: false, card };
     // Registered for the card's calls while the session is kept; the cast is safe because a card only reads a real session's views.
-    registerCardServer(card, spec.name, session as McpSession);
+    registerCardServer(card, spec.name, session as McpSession, cardHooks(spec, deps, root));
     pool.set(key, held);
   }
   if (held.idle) clearTimeout(held.idle);
@@ -282,6 +282,54 @@ async function withSession<T>(spec: McpServerSpec, deps: McpDeps, root: string, 
   } finally {
     finishCall(held, failed);
   }
+}
+
+/**
+ * A card's way back to its server. A kept session closes a minute after its last call, so a button pressed later starts the server
+ * again, through the same approval as a tool of Tic's. The list and the approval are read fresh: a server turned off, changed or no
+ * longer approved stays closed. The pool closes it again by itself.
+ */
+function cardHooks(spec: McpServerSpec, deps: McpDeps, root: string): CardServerHooks {
+  const ms = deps.listTimeoutMs ?? LIST_TIMEOUT_MS;
+  return {
+    rulesRoot: root,
+    revive: async () => {
+      const same = (item: McpServerSpec): boolean => item.name === spec.name && item.scope === spec.scope;
+      const current = (deps.servers ?? (await userServers())).find(same);
+      if (!current) return 'it is no longer in your tool servers';
+      if (current.disabled) return 'it is turned off in your tool servers';
+      if (mcpServerFingerprint(current) !== mcpServerFingerprint(spec)) return 'its set-up changed since this card was made, so ask for the card again';
+      if (!(await approvingRoot(current, [root], deps))) return 'it is no longer approved in Codoptic';
+      try {
+        await withSession(current, deps, root, async (session) => {
+          await within(session.start(), ms);
+          await within(session.listTools(), ms);
+        });
+        return null;
+      } catch (error) {
+        return message(error);
+      }
+    },
+    retire: async () => undefined,
+    hold: () => {
+      const held = poolFor(deps).get(poolKey(spec, root));
+      if (!held) return () => undefined;
+      if (held.idle) clearTimeout(held.idle);
+      held.idle = undefined;
+      held.active += 1;
+      return (failed) => finishCall(held, failed);
+    },
+  };
+}
+
+/** After a restart: the person's own server that a card's key belongs to, found by its approving folder, name and configuration. */
+export async function cardHooksByKey(key: string, deps: McpDeps = {}): Promise<CardServerHooks | undefined> {
+  const servers = deps.servers ?? (await userServers());
+  for (const root of await (deps.approvedRoots ?? storedApprovalRoots)()) {
+    const spec = servers.find((item) => item.transport === 'stdio' && cardKeyOf(item, root) === key);
+    if (spec) return cardHooks(spec, deps, root);
+  }
+  return undefined;
 }
 
 /** The tools of one server that the person accepted, with what was left out and why. */
