@@ -16,7 +16,7 @@ import { RecordDialog } from './RecordDialog';
 import { RecordingBanner } from './RecordingBanner';
 import { UndoNotice } from '@/components/ui/UndoNotice';
 import { useAttachDraft, type Stage } from './attachDraft';
-import { cardLineOf, setCardLine, takeCardBlock } from '@/lib/mcpApps/cardContext';
+import { cardLineOf, putBackCardLine, takeCardBlock } from '@/lib/mcpApps/cardContext';
 import type { RichInputHandle } from '@/components/composer/RichInput';
 import { DropCover, useFileDrop } from '@/components/composer/useFileDrop';
 import { attachedLabel } from './attachFormat';
@@ -303,7 +303,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
     }
     setSending((now) => now.filter((item) => item.id !== id));
     // The card's line was not taken by Tic: it waits again for the next message.
-    if (waitingCard && cardBlock) setCardLine(tic.id, waitingCard.card, waitingCard.text);
+    if (waitingCard && cardBlock) putBackCardLine(tic.id, waitingCard);
     const restored = fromBox && draftNow.current.trim() === '';
     if (restored) setDraft(text);
     setUnsent({ text, error: reply.error, restored, files: refs.length > 0 });

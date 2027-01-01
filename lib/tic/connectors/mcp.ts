@@ -376,7 +376,7 @@ async function runServerTool(spec: McpServerSpec, toolName: string, root: string
     if (!(await approvingRoot(spec, [root], deps))) return failed(`The "${spec.name}" server is no longer approved in Codoptic, so ${label} did not run.`);
     const listMs = deps.listTimeoutMs ?? LIST_TIMEOUT_MS;
     const callMs = deps.callTimeoutMs ?? CALL_TIMEOUT_MS;
-    const answer = await withWaitNote(context.ticId, stepName, spec.name, () => withSession(spec, deps, root, async (session): Promise<{ call: CallOutcome; card?: CardRef } | null> => {
+    const answer = await withWaitNote(context.ticId, stepName, spec.name, () => withSession(spec, deps, root, async (session): Promise<{ call: CallOutcome; card?: CardRef; cardRun: string } | null> => {
       await within(session.start(), listMs);
       const { tools } = await within(session.listTools(), listMs);
       const pins = (await (deps.pinsOf ?? getMcpToolPins)(root, spec.name, spec.scope, mcpServerFingerprint(spec))) ?? {};

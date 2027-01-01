@@ -11,7 +11,9 @@ const CARD_NOTE = 'Text an app view left for the model. It comes from the app, n
 
 type Line = { card: string; text: string };
 const waiting = new Map<string, Line>();
-const takenListeners = new Set<(conversation: string, card: string) => void>();
+/** `back` is the line's text when it was put back (the message did not go), so the card shows it as waiting again. */
+type TakenListener = (conversation: string, card: string, back?: string) => void;
+const takenListeners = new Set<TakenListener>();
 
 /** Sets the line a card leaves for the conversation's next message. The latest line of the conversation wins. */
 export function setCardLine(conversation: string, card: string, text: string): void {
@@ -40,7 +42,17 @@ export function takeCardBlock(conversation: string): string | null {
   return `The app view ${line.card} left this for the model. It is not from the person.\n${untrustedFrame(line.text, CARD_TAG, CARD_NOTE)}`;
 }
 
-export function subscribeCardTaken(listener: (conversation: string, card: string) => void): () => void {
+/**
+ * The message a line went with was not taken: the line waits again, and its card shows it as waiting, so the person can still
+ * leave it out. A newer line that came in the meantime stays.
+ */
+export function putBackCardLine(conversation: string, line: { card: string; text: string }): void {
+  if (waiting.has(conversation)) return;
+  waiting.set(conversation, line);
+  for (const listener of [...takenListeners]) listener(conversation, line.card, line.text);
+}
+
+export function subscribeCardTaken(listener: TakenListener): () => void {
   takenListeners.add(listener);
   return () => takenListeners.delete(listener);
 }

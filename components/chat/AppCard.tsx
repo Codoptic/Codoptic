@@ -130,8 +130,8 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
     });
     themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     // The line this card left goes with the next message: once it has gone, the card stops showing it as waiting.
-    const offTaken = subscribeCardTaken((taken, card) => {
-      if (conversation !== undefined && taken === conversation && card === label) setModelLine(null);
+    const offTaken = subscribeCardTaken((taken, card, back) => {
+      if (conversation !== undefined && taken === conversation && card === label) setModelLine(back ?? null);
     });
     const off = subscribeLive((event) => {
       if (event.id !== id) return;
