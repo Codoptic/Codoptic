@@ -578,6 +578,17 @@ export async function editFile(
   });
   const drafted = refusedSyntax.length ? keepSyntaxDrafts(ctx, currentFiles, draftEdits, grouped.previews, refusedSyntax) : [];
   if (refusedSyntax.length) {
+    // One file that does not parse holds back only itself. The rest used to go with it and the answer named only the broken file, so the
+    // agent told the person that six files were proposed when one was (an inventory task, 2 January 2027).
+    const unparsed = new Set(refusedSyntax.map((diagnostic) => keepFileKey(diagnostic.path)));
+    const sound = edits.filter((edit) => !unparsed.has(keepFileKey(edit.path)));
+    const proposed = sound.length ? await editFile(host, { ...call, input: { edits: sound } }, ctx) : undefined;
+    const soundFiles = [...new Set(sound.map((edit) => keepFileKey(edit.path)))];
+    const rest = !proposed
+      ? ''
+      : proposed.isError
+        ? `\n\nThe other files of this call were not proposed either (${soundFiles.join(', ')}):\n${proposed.content}`
+        : `\n\nThe other files of this call are proposed, so do not send them again: ${soundFiles.join(', ')}.`;
     for (const diagnostic of refusedSyntax) {
       recordEditFailures(ctx, diagnostic.path, [
         {
@@ -592,7 +603,7 @@ export async function editFile(
     // read with read_file: the generic message (re-read the file, copy its lines into a smaller SEARCH) described a file
     // that does not exist, and the model resent 22 KB files whole (re-bench sys4).
     if (drafted.length && drafted.length === new Set(refusedSyntax.map((diagnostic) => keepFileKey(diagnostic.path))).size) {
-      return { content: draftRefusal(ctx, refusedSyntax), isError: true, recoverable: true };
+      return { content: draftRefusal(ctx, refusedSyntax) + rest, isError: true, recoverable: true };
     }
     return {
       content: buildEditFailureResponse(
@@ -606,8 +617,8 @@ export async function editFile(
         ),
         edits,
       ) + (drafted.length
-        ? `\n\nNothing was written. The content you sent for ${drafted.join(', ')} is kept as a draft: fix only the lines above with edit_file on the same path (search and replace text from the draft), and the whole file is written once it parses. Do not resend the whole file.`
-        : ''),
+        ? `\n\nThe content you sent for ${drafted.join(', ')} is kept as a draft: fix only the lines above with edit_file on the same path (search and replace text from the draft), and the whole file is written once it parses. Do not resend the whole file.`
+        : '') + rest,
       isError: true,
       recoverable: true,
     };

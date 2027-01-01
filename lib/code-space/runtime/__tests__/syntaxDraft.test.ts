@@ -118,4 +118,19 @@ describe('a whole-file write that does not parse, as a proposal', () => {
     expect(await exists('diagram.js')).toBe(false);
     expect(ctx.syntaxDrafts?.size ?? 0).toBe(0);
   });
+
+  it('holds back only the file that does not parse, and names what it did with the others', async () => {
+    const ctx = { ...makeContext(), autonomy: 'suggest_only' as const };
+    const files = [
+      { path: 'src/items.js', content: 'export const a = 1;\n', reason: 'one' },
+      { path: 'test/items.test.js', content: "test('a', () => {});\n\", \"reason\": \"Tests\n", reason: 'its test' },
+      { path: 'src/move.js', content: 'export const b = 2;\n', reason: 'two' },
+    ];
+    const result = await new ToolExecutor().execute({ id: 'c', name: 'create_files', input: { files } }, ctx);
+    expect(result.isError).toBe(true);
+    expect(result.content).toMatch(/^Not written: test\/items\.test\.js does not parse/);
+    expect(result.content).toContain('The other files of this call are proposed, so do not send them again: src/items.js, src/move.js.');
+    expect([...ctx.proposedLedger.keys()]).toEqual(['src/items.js', 'src/move.js']);
+    expect(ctx.editFailures.has('test/items.test.js')).toBe(true);
+  });
 });

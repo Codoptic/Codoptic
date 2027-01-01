@@ -848,7 +848,7 @@ export async function resumeValidation(
       })),
       sufficiency,
       request.model,
-    ),
+    ) + keptFilesNote(kept.files),
   );
 
   const todos = host.planning.buildTodos('code', context);
@@ -868,6 +868,25 @@ export async function resumeValidation(
     signal,
   });
   await removePendingValidation(runId);
+}
+
+/**
+ * Tells the agent, which starts afresh after Keep, what it did before. It found its own files on disk and took them for the project's: it
+ * left two tests it had written minutes earlier contradicting each other, because it may not change "existing" tests (2 January 2027).
+ */
+export function keptFilesNote(files: ReadonlyArray<{ path: string; existedBefore?: boolean; deleted?: boolean }>): string {
+  const made = files.filter((file) => file.existedBefore === false && !file.deleted).map((file) => file.path);
+  const changed = files.filter((file) => file.existedBefore !== false || file.deleted).map((file) => file.path);
+  const tests = made.filter((file) => isTestPath(file));
+  return [
+    '',
+    '',
+    'You have already worked on this request. The person looked at the changes you proposed and kept them, so they are on disk now:',
+    ...(made.length ? [`- Files you wrote, which were not there before: ${made.join(', ')}`] : []),
+    ...(changed.length ? [`- Files that were there before and that you changed: ${changed.join(', ')}`] : []),
+    ...(tests.length ? [`The tests you wrote (${tests.join(', ')}) are yours, not existing tests: where one expects something the request does not ask for, or contradicts another of them, correct it.`] : []),
+    'What is left is to make the checks pass and finish what the request still lacks.',
+  ].join('\n');
 }
 
 /** Restore every file captured in a pending-validation record to its pre-run content. */
