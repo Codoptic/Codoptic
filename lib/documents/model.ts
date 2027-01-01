@@ -32,6 +32,10 @@ export interface TableLook {
   rule?: string;
   widths?: number[];
   align?: Align[];
+  /** The design's padding above and below each row, in CSS pixels. Undefined keeps the writer's own padding. */
+  rowPad?: number;
+  /** True when the design draws a rule under each row (and none above the table). */
+  rowRules?: boolean;
 }
 
 /**
@@ -161,6 +165,11 @@ export interface DocumentModel {
   pageHeader?: boolean;
   /** Word only: the size in points of each heading level's style, where a design sets one size for all headings of a level. */
   headingSizes?: { 1?: number; 2?: number; 3?: number };
+  /**
+   * Word only: a design's own footer, written once as the footer of every page. `left` is its words; `page` is how its page
+   * number reads ("Page 1 of 1", or "1 / 5"), written as Word's own page fields. `rule` is the footer's top rule colour.
+   */
+  footer?: { left: string; page: 'page-of' | 'slash'; rule?: string };
 }
 
 export type ValidResult = { ok: true; document: DocumentModel } | { ok: false; errors: string[] };

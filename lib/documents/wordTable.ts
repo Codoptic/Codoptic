@@ -100,6 +100,8 @@ export function wordTable(block: TableBlock, theme: Theme, totalTwips: number): 
   const headInk = own ? own.headInk ?? theme.colors.ink : theme.colors.onAccent;
   const rule = { style: BorderStyle.SINGLE, size: 4, color: hexOf(own?.rule ?? theme.colors.rule) };
   const none = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
+  // A design's row padding (CSS pixels, 15 twips each) replaces the writer's own top and bottom cell padding.
+  const rowPadTwips = own?.rowPad !== undefined ? Math.round(own.rowPad * 15) : undefined;
   const strong = { style: BorderStyle.SINGLE, size: 8, color: hexOf(theme.colors.ink) };
   // A heading sits right only over a column of figures, so a date column keeps its heading and values on the left.
   const figureColumn = block.header.map((_, i) => {
@@ -117,7 +119,7 @@ export function wordTable(block: TableBlock, theme: Theme, totalTwips: number): 
       width: { size: widths[column]!, type: WidthType.DXA },
       shading: header && !plain && headFill ? { type: ShadingType.CLEAR, color: 'auto', fill: hexOf(headFill) } : undefined,
       borders: opts.total ? { top: strong, bottom: none, left: none, right: none } : undefined,
-      margins: { top: plain ? 40 : 80, bottom: plain ? 40 : 80, left: plain ? 0 : 140, right: plain ? 200 : fixed[column] ? 220 : 140 },
+      margins: { top: rowPadTwips ?? (plain ? 40 : 80), bottom: rowPadTwips ?? (plain ? 40 : 80), left: plain ? 0 : 140, right: plain ? 200 : fixed[column] ? 220 : 140 },
       children: cellParagraphs(text, theme, {
         bold: header || opts.total === true,
         color: header && !plain ? headInk : opts.quiet ? theme.colors.muted : theme.colors.ink,
@@ -146,7 +148,10 @@ export function wordTable(block: TableBlock, theme: Theme, totalTwips: number): 
     columnWidths: widths,
     borders: plain
       ? { top: none, bottom: none, left: none, right: none, insideHorizontal: none, insideVertical: none }
-      : { top: rule, bottom: rule, left: none, right: none, insideHorizontal: rule, insideVertical: none },
+      : own?.rowRules
+        // The design draws a rule under each row, and none above the table.
+        ? { top: none, bottom: rule, left: none, right: none, insideHorizontal: rule, insideVertical: none }
+        : { top: rule, bottom: rule, left: none, right: none, insideHorizontal: rule, insideVertical: none },
     rows: [headerRow, ...bodyRows],
   });
 }

@@ -53,8 +53,9 @@ export function para(text: string, theme: Theme, opts: { size?: number; bold?: b
 
 
 /** Parts side by side: one row of a table with no lines, each part's own paragraphs in its cell. */
-function columnsTable(block: Extract<Block, { type: 'columns' }>, theme: Theme, pictures: Map<string, PictureInfo>): Table {
-  const total = Math.round(textWidthIn(theme) * TWIPS_PER_INCH);
+function columnsTable(block: Extract<Block, { type: 'columns' }>, theme: Theme, pictures: Map<string, PictureInfo>, width?: number): Table {
+  // A row inside a cell of another row takes that cell's width, not the page's.
+  const total = width ?? Math.round(textWidthIn(theme) * TWIPS_PER_INCH);
   const shares = block.shares?.length === block.cells.length && block.shares.every((s) => s > 0) ? block.shares : block.cells.map(() => 1);
   const widths = shareTwips(shares, total);
   const none = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
@@ -67,7 +68,7 @@ function columnsTable(block: Extract<Block, { type: 'columns' }>, theme: Theme, 
       new TableRow({
         cantSplit: true,
         children: block.cells.map((cell, i) => {
-          const paragraphs = cell.flatMap((b, k) => blockParagraphs(b, theme, pictures, cell[k + 1]));
+          const paragraphs = cell.flatMap((b, k) => blockParagraphs(b, theme, pictures, cell[k + 1], widths[i]! - 200));
           // A table cell ends in a paragraph, so an empty part still has one.
           const content = paragraphs.length && paragraphs[paragraphs.length - 1] instanceof Paragraph ? paragraphs : [...paragraphs, new Paragraph({ children: [] })];
           return new TableCell({ width: { size: widths[i]!, type: WidthType.DXA }, margins: { left: 0, right: 200, top: 0, bottom: 0 }, children: content });
@@ -77,7 +78,7 @@ function columnsTable(block: Extract<Block, { type: 'columns' }>, theme: Theme, 
   });
 }
 
-export function blockParagraphs(block: Block, theme: Theme, pictures: Map<string, PictureInfo>, next?: Block): (Paragraph | Table)[] {
+export function blockParagraphs(block: Block, theme: Theme, pictures: Map<string, PictureInfo>, next?: Block, width?: number): (Paragraph | Table)[] {
   // A line that introduces a list, a table, a figure or a quote stays on the page with what follows it.
   const introduces = next !== undefined && next.type !== 'text' && next.type !== 'heading';
   switch (block.type) {
@@ -126,7 +127,7 @@ export function blockParagraphs(block: Block, theme: Theme, pictures: Map<string
         para(block.label, theme, { color: theme.colors.muted }),
       ];
     case 'columns':
-      return [columnsTable(block, theme, pictures), new Paragraph({ children: [], spacing: { after: 120 } })];
+      return [columnsTable(block, theme, pictures, width), new Paragraph({ children: [], spacing: { after: 120 } })];
     case 'table':
       // Room above the table as well as below it: a small spacer, then the table, then the gap after.
       return [...(block.caption ? [para(block.caption, theme, { size: theme.scale.caption, italic: true, color: theme.colors.muted, keepNext: true, before: 160, after: 80 })] : [new Paragraph({ keepNext: true, spacing: { before: 0, after: 120 }, children: [new TextRun({ text: '', size: 8 })] })]), wordTable(block, theme, Math.round(textWidthIn(theme) * TWIPS_PER_INCH)), new Paragraph({ children: [], spacing: { after: 200 } })];
@@ -178,6 +179,23 @@ export function runParts(runs: Run[], theme: Theme, size: number, color: string,
 
 /** A report can have a contents list only with three headings. Whether it has one depends on the drawn pages (index.ts). */
 export const wantsContents = (doc: DocumentModel): boolean => !doc.form && (doc.pages ?? []).filter((p) => p.title).length >= 3;
+
+/**
+ * A design's own footer: its words at the left, and its page number at the right edge as Word's page fields (so "Page 1 of 1"
+ * counts the real pages). Its top rule is the design's, when it draws one.
+ */
+export function designFooter(footer: NonNullable<DocumentModel['footer']>, theme: Theme): Footer {
+  const style = { size: theme.scale.caption * 2, color: hex(theme.colors.muted), font: theme.fonts.body };
+  const number = footer.page === 'slash' ? [PageNumber.CURRENT, ' / ', PageNumber.TOTAL_PAGES] : ['Page ', PageNumber.CURRENT, ' of ', PageNumber.TOTAL_PAGES];
+  return new Footer({ children: [new Paragraph({
+    tabStops: [{ type: TabStopType.RIGHT, position: Math.round(textWidthIn(theme) * TWIPS_PER_INCH) }],
+    ...(footer.rule ? { border: { top: { style: BorderStyle.SINGLE, size: 6, color: hex(footer.rule), space: 6 } } } : {}),
+    children: [
+      new TextRun({ text: footer.left, ...style }),
+      new TextRun({ children: [new Tab(), ...number], ...style }),
+    ],
+  })] });
+}
 
 /** The page number, centred, in the footer. Every page of every recipe has it here and nowhere else. */
 export function pageFooter(theme: Theme): Footer {
@@ -264,7 +282,8 @@ export async function writeReport(doc: DocumentModel, pictures: Map<string, Pict
           default: new Header({ children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: doc.pageHeader === false ? [] : [new TextRun({ text: doc.title, size: theme.scale.caption * 2, color: hex(theme.colors.muted), font: theme.fonts.body })] })] }),
           first: new Header({ children: [new Paragraph({ children: [] })] }),
         },
-        footers: { default: pageFooter(theme), first: pageFooter(theme) },
+        // A design's own footer (with its page number as a field) replaces the centred number; otherwise the number is centred.
+        footers: doc.footer ? { default: designFooter(doc.footer, theme), first: designFooter(doc.footer, theme) } : { default: pageFooter(theme), first: pageFooter(theme) },
         children,
       },
     ],

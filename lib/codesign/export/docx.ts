@@ -37,6 +37,8 @@ interface WalkContext {
   rootFill?: string;
   /** The colour, alignment and weight the element inherits from its ancestors, as the browser sets them. */
   inherited: Inherited;
+  /** Elements left out of the body because the page footer takes them (a design's own footer with its page number). */
+  skip?: Set<DesignElement>;
 }
 
 /** The look a text block takes from the design: its colour (#RRGGBB), how it is aligned, and whether it is bold. */
@@ -106,6 +108,8 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
   const pages: Page[] = [];
   const boards = boardIds.map((id) => design.boards.find((b) => b.id === id)).filter((b): b is Board => b !== undefined);
   const ctx: WalkContext = { lists: 0, boardWidth: 0, tokens: design.tokens, inherited: {} };
+  // A design's own footer with its page number becomes the page footer, once. A board whose footer says something else keeps its own.
+  let footer: DocumentModel['footer'];
   const ownHeading: boolean[] = [];
   const baseTheme = nearestTheme(boards[0]);
   const textPt = textWidthIn(themeFor(baseTheme)) * 72;
@@ -117,6 +121,13 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
     ctx.rootFill = resolveColour(board.root.style['background-color'] ?? board.root.style.background, design.tokens);
     ctx.ptPerPx = board.w > 0 ? textPt / board.w : undefined;
     ctx.rootColor = resolveColour(board.root.style.color, design.tokens);
+    const foundFooter = footerOf(board.root, design.tokens);
+    if (foundFooter && (footer === undefined || (footer.left === foundFooter.footer.left && footer.page === foundFooter.footer.page))) {
+      footer = foundFooter.footer;
+      ctx.skip = new Set([foundFooter.el]);
+    } else {
+      ctx.skip = undefined;
+    }
     collect(board.root, blocks, left, assets, pictures, used, ctx);
     // A board with a heading of its own is titled by that heading: the design's title and the board's name are left out.
     // A board without one is titled by its name; the design's title is written once, above the first board, only when that board has no heading.
@@ -127,7 +138,7 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
   const theme = baseTheme;
   const look = designWordLook(design, boards, theme);
   const titleLine = ownHeading[0] !== true;
-  const doc: DocumentModel = { kind: 'report', title: design.title || 'Codesign', theme, pages, titleLine, pageHeader: false, ...(look ? { customTheme: look.theme } : {}) };
+  const doc: DocumentModel = { kind: 'report', title: design.title || 'Codesign', theme, pages, titleLine, pageHeader: false, ...(look ? { customTheme: look.theme } : {}), ...(footer ? { footer } : {}) };
   const headingSizes = styleSizes(pages);
   if (headingSizes) doc.headingSizes = headingSizes;
   readableOnPage(doc);
@@ -252,6 +263,7 @@ function lookOf(ctx: WalkContext): { color?: string; align?: Align; bold?: boole
 }
 
 function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<string, string>, pictures: Map<string, PictureInfo>, used: Set<string>, ctx: WalkContext): void {
+  if (ctx.skip?.has(el)) return;
   if (el.hidden) {
     if (el.tag === 'p') afterHiddenParagraph(el, out, left, assets, pictures, used, ctx);
     return;
@@ -340,7 +352,7 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
   }
   // Two or three parts side by side (a flex or grid row of words or pictures) are one row of a table with no lines. Anything more
   // goes in reading order, as before. The check runs before any part is walked, so no note is counted twice.
-  const row = sideBySide(el);
+  const row = sideBySide(el, ctx);
   if (row) {
     const cells = row.parts.map((part) => {
       const sub: Block[] = [];
@@ -383,7 +395,144 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
   // A container: its own words first, then its children in order. A container with boxes placed by hand reads them by place.
   const own = directTextOf(el);
   if (own) out.push({ type: 'text', text: own, ...lookOf(ctx) });
-  for (const child of inPlaceOrder(el.children as DesignNode[])) if (isElement(child)) collect(child, out, left, assets, pictures, used, ctx);
+  const kids = inPlaceOrder(drawnChildren(el));
+  for (let i = 0; i < kids.length; i++) {
+    const child = kids[i]!;
+    if (!isElement(child)) continue;
+    // Rows that each have a rule under them (a design's own table, built from rows) are written as one table.
+    const rows = ruledRowsAt(kids, i, ctx);
+    if (rows) {
+      out.push(rowTable(rows, ctx.tokens));
+      i += rows.length - 1;
+      continue;
+    }
+    collect(child, out, left, assets, pictures, used, ctx);
+  }
+}
+
+/**
+ * A container's children in the order they are drawn: a flex row's by `order`, reversed for a reversed row or column. Hidden
+ * children keep their place (a hidden paragraph still gives up the blocks the browser moves out of it).
+ */
+function drawnChildren(el: DesignElement): DesignNode[] {
+  const els = el.children.filter(isElement);
+  if (!/(?:^|\s)(?:inline-)?flex$/.test(el.style.display ?? '')) return el.children as DesignNode[];
+  const ordered = els.map((c, i) => ({ c, i, o: Number(c.style.order ?? 0) || 0 })).sort((a, b) => a.o - b.o || a.i - b.i).map((x) => x.c);
+  return /reverse/.test(el.style['flex-direction'] ?? '') ? ordered.reverse() : ordered;
+}
+
+/** The visible parts of a row (or of a container), in the order they are drawn. */
+function partsOf(el: DesignElement): DesignElement[] {
+  return drawnChildren(el).filter(isElement).filter((c) => !c.hidden);
+}
+
+/** A flex row (not a column) with a rule under it, of two to six parts that are words. */
+function isRuledRow(el: DesignElement, ctx: WalkContext): boolean {
+  if (el.hidden || ctx.skip?.has(el)) return false;
+  if (!/(?:^|\s)(?:inline-)?flex$/.test(el.style.display ?? '') || /column/.test(el.style['flex-direction'] ?? '')) return false;
+  if (!(el.style['border-bottom'] ?? el.style['border-top'] ?? el.style.border)) return false;
+  const parts = partsOf(el);
+  return parts.length >= 2 && parts.length <= 6 && parts.every((p) => isText(p) && !p.hidden);
+}
+
+/**
+ * The rows of one table starting at `at`: two or more consecutive ruled rows with the same number of parts. Undefined when
+ * the element at `at` is not such a row or stands alone. Whitespace between rows is skipped.
+ */
+function ruledRowsAt(kids: DesignNode[], at: number, ctx: WalkContext): DesignElement[] | undefined {
+  const first = kids[at];
+  if (!first || !isElement(first) || !isRuledRow(first, ctx)) return undefined;
+  const count = partsOf(first).length;
+  const rows: DesignElement[] = [first];
+  for (let j = at + 1; j < kids.length; j++) {
+    const next = kids[j]!;
+    if (!isElement(next)) {
+      if (next.text.trim() === '') continue;
+      break;
+    }
+    if (!isRuledRow(next, ctx) || partsOf(next).length !== count) break;
+    rows.push(next);
+  }
+  return rows.length >= 2 ? rows : undefined;
+}
+
+/** The rule colour a row (or a footer) draws, from its bottom, top or whole border. */
+function ruleOf(el: DesignElement, tokens: Design['tokens']): string | undefined {
+  const border = el.style['border-bottom'] ?? el.style['border-top'] ?? el.style.border;
+  const rule = border ? /(var\([^)]*\)|#[0-9a-fA-F]{3,8}|rgba?\([^)]*\))/.exec(border) : null;
+  return rule ? resolveColour(rule[1], tokens) : undefined;
+}
+
+/** A row's padding above and below, in CSS pixels, when the design sets it in pixels. */
+function padOf(el: DesignElement): number | undefined {
+  const m = /^(\d+(?:\.\d+)?)px/.exec((el.style['padding-top'] ?? el.style.padding ?? '').trim());
+  return m ? Number(m[1]) : undefined;
+}
+
+/**
+ * One table from rows of the design: the first row is its header, the others its body. Each column keeps the design's own
+ * alignment, and the widths the design gives (pixels, or the flex share of each part). The rule and padding are the design's.
+ */
+function rowTable(rows: DesignElement[], tokens: Design['tokens']): Block {
+  const [head, ...body] = rows.map(partsOf);
+  const look: TableLook = { rowRules: true };
+  const rule = ruleOf(rows[0]!, tokens);
+  if (rule) look.rule = rule;
+  const pad = padOf(rows[0]!);
+  if (pad !== undefined) look.rowPad = pad;
+  const px = head!.map((p) => /^(\d+(?:\.\d+)?)px$/.exec(p.style.width ?? ''));
+  const grow = head!.map((p) => /^(\d+(?:\.\d+)?)/.exec(p.style.flex ?? ''));
+  if (head!.length > 1 && px.every((m) => m)) look.widths = px.map((m) => Number(m![1]));
+  else if (head!.length > 1 && grow.every((m) => m)) look.widths = grow.map((m) => Number(m![1]));
+  const align = head!.map((p, i) => {
+    const a = (p.style['text-align'] ?? body[0]?.[i]?.style['text-align'] ?? '').trim();
+    return a === 'center' || a === 'right' || a === 'left' ? a : undefined;
+  });
+  if (align.some((a) => a)) look.align = align.map((a) => (a ?? 'left') as Align);
+  return { type: 'table', header: head!.map((p) => inlineText(p).text), rows: body.map((r) => r.map((p) => inlineText(p).text)), look };
+}
+
+/** A design's own footer with its page number ("Page 1 of 1", or "1 / 5") and its other words, or undefined. */
+function footerOf(root: DesignElement, tokens: Design['tokens']): { el: DesignElement; footer: NonNullable<DocumentModel['footer']> } | undefined {
+  let found: { el: DesignElement; footer: NonNullable<DocumentModel['footer']> } | undefined;
+  const walk = (el: DesignElement) => {
+    for (const child of el.children) {
+      if (!isElement(child) || child.hidden) continue;
+      const parts = partsOf(child).filter((p) => !p.hidden);
+      if (parts.length >= 2 && parts.every(isText)) {
+        const texts = parts.map((p) => inlineText(p).text.trim());
+        const numbered = texts.findIndex((t) => /^Page \d+( of \d+)?$/.test(t) || /^\d+ \/ \d+$/.test(t));
+        const rest = texts.filter((_, i) => i !== numbered).filter(Boolean);
+        if (numbered >= 0 && rest.length) {
+          const left = rest.join(' ');
+          const rule = ruleOf(child, tokens);
+          found = { el: child, footer: { left, page: /\//.test(texts[numbered]!) ? 'slash' : 'page-of', ...(rule ? { rule } : {}) } };
+        }
+      }
+      walk(child);
+    }
+  };
+  walk(root);
+  return found;
+}
+
+/** The narrowest a side-by-side part may be, in CSS pixels: about 25 characters of body text. */
+const MIN_PART_PX = 200;
+
+/** The length in characters of each line of words in a part: each text element is one line. */
+function linesOf(el: DesignElement): number[] {
+  if (isText(el)) return [textOf(el).length];
+  return partsOf(el).flatMap((c) => linesOf(c));
+}
+
+/** Whether a part of a side-by-side row is a short block: words, a picture, or a few blocks of words with no art in them. */
+function isBlockPart(p: DesignElement, depth: number): boolean {
+  if (p.hidden) return true;
+  if (isText(p)) return true;
+  if (p.tag === 'img') return ASSET_SRC.test(p.attrs?.src ?? '');
+  if (!['div', 'section', 'article', 'header', 'footer', 'nav', 'aside', 'figure', 'main', 'ul', 'ol'].includes(p.tag) || depth >= 3) return false;
+  if (textOf(p).split(/\s+/).filter(Boolean).length > 60) return false;
+  return partsOf(p).every((c) => isBlockPart(c, depth + 1));
 }
 
 /**
@@ -419,21 +568,29 @@ function headingBySize(el: DesignElement): 1 | 2 | 3 | undefined {
  * A row whose parts sit side by side: a flex row (not a column) or a grid with columns, of two or three visible parts that are each
  * words or a picture. The parts' widths, where the design sets them, are the shares. Undefined for any other element.
  */
-function sideBySide(el: DesignElement): { parts: DesignElement[]; shares?: number[] } | undefined {
+function sideBySide(el: DesignElement, ctx: WalkContext): { parts: DesignElement[]; shares?: number[] } | undefined {
   const display = el.style.display ?? '';
   const flex = /(?:^|\s)(?:inline-)?flex$/.test(display) && !/column/.test(el.style['flex-direction'] ?? '');
   const grid = /(?:^|\s)(?:inline-)?grid$/.test(display) && /\s/.test((el.style['grid-template-columns'] ?? '').trim());
   if (!flex && !grid) return undefined;
-  const parts = el.children.filter(isElement).filter((c) => !c.hidden);
+  const parts = partsOf(el);
   if (parts.length < 2 || parts.length > 3) return undefined;
-  if (!parts.every((p) => isText(p) || (p.tag === 'img' && ASSET_SRC.test(p.attrs?.src ?? '')))) return undefined;
+  if (!parts.every((p) => isBlockPart(p, 0))) return undefined;
   const px = parts.map((p) => /^(\d+(?:\.\d+)?)px$/.exec(p.style.width ?? ''));
   const pct = parts.map((p) => /^(\d+(?:\.\d+)?)%$/.exec(p.style.width ?? ''));
-  if (px.every((m) => m)) return { parts, shares: px.map((m) => Number(m![1])) };
-  if (pct.every((m) => m)) return { parts, shares: pct.map((m) => Number(m![1])) };
   const fr = (el.style['grid-template-columns'] ?? '').trim().split(/\s+/).map((t) => /^(\d+(?:\.\d+)?)fr$/.exec(t));
-  if (grid && fr.length === parts.length && fr.every((m) => m)) return { parts, shares: fr.map((m) => Number(m![1])) };
-  return { parts };
+  const grow = parts.map((p) => /^(\d+(?:\.\d+)?)/.exec(p.style.flex ?? ''));
+  let shares: number[] | undefined;
+  if (px.every((m) => m)) shares = px.map((m) => Number(m![1]));
+  else if (pct.every((m) => m)) shares = pct.map((m) => Number(m![1]));
+  else if (grid && fr.length === parts.length && fr.every((m) => m)) shares = fr.map((m) => Number(m![1]));
+  else if (flex && grow.every((m) => m)) shares = grow.map((m) => Number(m![1]));
+  // A row the design gives no widths to is shared by what each part holds, as a row of content-sized parts is drawn.
+  if (!shares) shares = parts.map((p) => Math.max(8, textOf(p).length));
+  // A line of long text in a part narrower than about 25 characters would break every line, so such a row keeps reading order.
+  const total = shares.reduce((a, b) => a + b, 0);
+  if (ctx.boardWidth > 0 && total > 0 && parts.some((p, i) => Math.max(0, ...linesOf(p)) > 25 && (shares[i]! / total) * ctx.boardWidth < MIN_PART_PX)) return undefined;
+  return { parts, shares };
 }
 
 /**
