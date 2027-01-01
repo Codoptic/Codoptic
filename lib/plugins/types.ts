@@ -32,6 +32,22 @@ export interface CatalogueApp {
   money?: boolean;
   /** Shown first when nothing is searched for. */
   popular?: boolean;
+  /**
+   * What the person fills in before the app can start: a folder for a program, or their own address for a template such as
+   * https://{shopDomain}/customer/api/mcp. Each value is checked in words before anything starts (fill.ts).
+   */
+  asks?: AppAsk[];
+  /** The address or program needs the person's own address, which Codoptic cannot check before it is typed. */
+  yourAddress?: boolean;
+}
+
+export type AskKind = 'folder' | 'host' | 'text';
+/** One thing to fill in. `key` is the placeholder name: {key} in the address, or in the program's arguments. */
+export interface AppAsk {
+  key: string;
+  label: string;
+  example: string;
+  kind: AskKind;
 }
 
 /** What a tool may do without asking. 'ask' and 'allow' never lift a block, and an always-ask tool ignores 'allow'. */
@@ -76,7 +92,7 @@ export interface PluginsView { connected: ConnectedApp[]; catalogue: CatalogueAp
 
 /** POST /api/plugins. Every answer is { ok: true, view, open? } or { ok: false, says }. `open` is a sign-in page for the browser. */
 export type PluginAction =
-  | { do: 'connect'; id: string; defaults?: ConnectedApp['defaults']; key?: string; clientId?: string }
+  | { do: 'connect'; id: string; defaults?: ConnectedApp['defaults']; key?: string; clientId?: string; values?: Record<string, string> }
   | { do: 'add'; name: string; url?: string; command?: string; key?: string }
   | { do: 'reconnect' | 'check' | 'disconnect' | 'remove'; id: string }
   | { do: 'turn'; id: string; on: boolean }

@@ -1,6 +1,7 @@
 import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { CHECK_PROBE_MARK } from '../commitSafety';
 import { isTestPath } from '../completionEvidence';
 import type { TerminalCommand } from '../terminalPolicy';
 import { TerminalRunner } from '../terminalRunner';
@@ -39,7 +40,7 @@ export interface ProbeRun {
 }
 
 /** The first line of every file a Go check writes into the person's package. Only files that start with it are ever removed. */
-export const GO_MARK = '// codoptic-independent-probe: written by Codoptic for one check and removed after it. Safe to delete.';
+export const GO_MARK = `${CHECK_PROBE_MARK}: written by Codoptic for one check and removed after it. Safe to delete.`;
 
 const NAME = 'codoptic-independent';
 const TEST_LIMIT_MS = 120_000;

@@ -1093,10 +1093,14 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'git_commit',
     description:
-      'Create a git commit from the current diff using a HEREDOC-style message. Match the style of recent commits (git_log). Never skip hooks or force-push.',
+      'Commit this conversation\'s own changes, with a message that matches recent commits (git_log). Files it did not change are left out and named back. Pass files to commit named files. Never skip hooks or force-push.',
     inputSchema: {
       type: 'object',
-      properties: { message: { type: 'string' } },
+      properties: {
+        message: { type: 'string' },
+        files: { type: 'array', items: { type: 'string' }, description: 'Optional. Files to commit, by path. Leave out to commit only this conversation\'s own changes.' },
+        all: { type: 'boolean', description: 'Only when the person asks to commit everything in the folder: takes every changed file.' },
+      },
       required: ['message'],
     },
   },

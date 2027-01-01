@@ -385,6 +385,8 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
             name={tic.name}
             entries={entries}
             approvals={view.approvals}
+            questions={view.serverQuestions}
+            onQuestion={(question, outcome, values) => void run({ do: 'question', tic: tic.id, question: question.id, outcome, ...(values ? { values: values as Record<string, string | number | boolean> } : {}) })}
             pending={pending}
             queued={queued.map((item) => ({ ...item, text: attachedLabel(item.text) }))}
             live={live}

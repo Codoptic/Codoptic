@@ -4,7 +4,8 @@ import { Words } from '@/components/phone/parts';
 import { ArrowDown, Check, LoaderCircle, Square, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
-import type { Approval } from '@/lib/tic/types';
+import type { Approval, ScreenQuestion } from '@/lib/tic/types';
+import { ServerQuestionForm } from '@/components/code-space/ServerQuestionForm';
 import { Face, type FaceLook, type FaceState } from './Face';
 import { approvalWords, clockOf } from './labels';
 import { LiveReply } from './LiveReply';
@@ -42,6 +43,9 @@ export interface ConversationProps {
   face: { state: FaceState; colour: string; look: FaceLook };
   /** `only` is set for a request with several recipients: the ones still ticked. */
   onAnswer: (approval: Approval, yes: boolean, remember: boolean, only?: string[]) => void;
+  /** A tool server's questions waiting on the screen, and how the person answered one: its values, skip, or stop. */
+  questions?: ScreenQuestion[];
+  onQuestion?: (question: ScreenQuestion, outcome: 'accept' | 'skip' | 'stop', values?: Record<string, unknown>) => void;
   onSuggest: (text: string) => void;
   onChoose: (text: string) => void;
   onOwnAnswer: () => void;
@@ -133,7 +137,7 @@ export function Conversation(props: ConversationProps) {
   };
 
   // The note that a new conversation began is not something to read: the greeting shows until there are words.
-  const empty = entries.every((entry) => 'fresh' in entry && entry.fresh === true) && approvals.length === 0 && pending.length === 0 && !live && queued.length === 0;
+  const empty = entries.every((entry) => 'fresh' in entry && entry.fresh === true) && approvals.length === 0 && pending.length === 0 && !live && queued.length === 0 && (props.questions ?? []).length === 0;
   const thread = { readOnly: props.readOnly, busy, now, name, onEdit: props.onEdit, onRetry: props.onRetry, onChoose: props.onChoose, onOwnAnswer: props.onOwnAnswer, onRate: props.onRate, onStartRecording: props.onStartRecording, onSaveSkill: props.onSaveSkill, savingSkill: props.savingSkill, onKeepFact: props.onKeepFact, onForgetFact: props.onForgetFact, onUseFile: props.onUseFile, onPictureChange: props.onPictureChange, onPictureUse: props.onPictureUse };
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
@@ -155,6 +159,11 @@ export function Conversation(props: ConversationProps) {
             {approvals.map((approval) => (
               <li key={approval.id}>
                 <ApprovalCard approval={approval} now={now} busy={answering === approval.id} disabled={answering !== null && answering !== approval.id} onAnswer={props.onAnswer} />
+              </li>
+            ))}
+            {(props.questions ?? []).map((question) => (
+              <li key={`question-${question.id}`}>
+                <ScreenQuestionCard question={question} onQuestion={props.onQuestion} />
               </li>
             ))}
             {pending.map((item) => (
@@ -211,6 +220,21 @@ export function Conversation(props: ConversationProps) {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/** A tool server's question, as a card: the app's words, the fields it needs, Send and Skip. Several fields do not block other questions. */
+function ScreenQuestionCard({ question, onQuestion }: { question: ScreenQuestion; onQuestion?: ConversationProps['onQuestion'] }) {
+  return (
+    <div className="rounded-2xl border border-ink-600 bg-ink-900 p-4">
+      <ServerQuestionForm
+        question={{ server: question.server, message: question.prompt, fields: question.fields }}
+        disabled={!onQuestion}
+        labels={{ send: 'Send', decline: 'Skip' }}
+        onSend={(values) => onQuestion?.(question, 'accept', values)}
+        onDecline={() => onQuestion?.(question, 'skip')}
+      />
     </div>
   );
 }

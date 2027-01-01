@@ -15,7 +15,7 @@ export const PLUGIN_WHERE_MAX = 2048;
 export const PLUGIN_KEY_MAX = 4096;
 
 export const PluginActionSchema = z.discriminatedUnion('do', [
-  z.strictObject({ do: z.literal('connect'), id: appId, defaults: defaults.optional(), key: text(4096).optional(), clientId: text(256).optional() }),
+  z.strictObject({ do: z.literal('connect'), id: appId, defaults: defaults.optional(), key: text(4096).optional(), clientId: text(256).optional(), values: z.record(z.string().max(32), text(1024)).optional() }),
   z.strictObject({ do: z.literal('add'), name: text(PLUGIN_NAME_MAX), url: text(PLUGIN_WHERE_MAX).optional(), command: text(512).optional(), key: text(PLUGIN_KEY_MAX).optional() }),
   z.strictObject({ do: z.literal('reconnect'), id: appId }),
   z.strictObject({ do: z.literal('check'), id: appId }),

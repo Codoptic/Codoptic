@@ -486,3 +486,13 @@ async function grantApproval(id: string, fingerprint: string): Promise<void> {
   const { grantMcpServerApproval } = await import('../../code-space/runtime/workspaceTrust');
   await grantMcpServerApproval(EVERY_PROJECT, id, fingerprint);
 }
+
+describe('asks for a folder or an address', () => {
+  it('refuses a program with no folder, and a template with a host that is not one address, before anything is saved', async () => {
+    expect(await act({ do: 'connect', id: 'filesystem' })).toMatchObject({ ok: false, says: 'Type folder the app may use first.' });
+    expect(await listedApp('filesystem', ctx.paths.userFile)).toBeFalsy();
+    const shop = await act({ do: 'connect', id: 'shopify-customer', values: { shopDomain: 'shop.example/@other.example' } });
+    expect(shop).toMatchObject({ ok: false });
+    expect(await listedApp('shopify-customer', ctx.paths.userFile)).toBeFalsy();
+  });
+});

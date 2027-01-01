@@ -229,18 +229,28 @@ export async function readFile(
   ctx.readFiles.add(normalized);
   await ctx.emitRuntime('file.read', { path: target });
   const lines = content.split('\n');
+  // A final newline ends the last line; it does not start another one, so it is not a line of its own.
+  const total = content === '' ? 0 : content.endsWith('\n') ? lines.length - 1 : lines.length;
   ctx.contextLedger?.add({
     kind: 'file_read',
     path: normalized,
-    summary: `Read ${normalized} (${lines.length} lines)`,
+    summary: `Read ${normalized} (${total} lines)`,
     status: 'completed',
   });
+  if (total === 0) return { content: `${target} is empty (0 lines).` };
   const start =
     typeof call.input.startLine === 'number' ? Math.max(1, Math.floor(call.input.startLine)) : 1;
-  const defaultEnd = Math.min(lines.length, start + READ_DEFAULT_LINES - 1);
+  if (start > total) {
+    return {
+      content: `${target} has ${total} line${total === 1 ? '' : 's'}, so startLine ${start} is past the end. Read from line 1 to ${total}.`,
+      isError: true,
+      recoverable: true,
+    };
+  }
+  const defaultEnd = Math.min(total, start + READ_DEFAULT_LINES - 1);
   let end =
     typeof call.input.endLine === 'number'
-      ? Math.min(lines.length, Math.max(start, Math.floor(call.input.endLine)))
+      ? Math.min(total, Math.max(start, Math.floor(call.input.endLine)))
       : defaultEnd;
   ctx.readHashes ??= new Map();
   ctx.readHashes.set(normalized, hashContent(content));
@@ -262,12 +272,12 @@ export async function readFile(
     used += entry.length + 1;
   }
   const more =
-    end < lines.length
-      ? `\n[${lines.length - end} more lines; continue with startLine=${end + 1}]`
+    end < total
+      ? `\n[${total - end} more lines; continue with startLine=${end + 1}]`
       : '';
   const header = proposed
-    ? `${target} [pending proposed content — not yet written to disk] (lines ${start}-${end} of ${lines.length}):`
-    : `${target} (lines ${start}-${end} of ${lines.length}):`;
+    ? `${target} [pending proposed content — not yet written to disk] (lines ${start}-${end} of ${total}):`
+    : `${target} (lines ${start}-${end} of ${total}):`;
   const rules = await nestedRulesFor(ctx, normalized);
   return { content: `${header}\n${rendered.join('\n')}${more}${rules}${await importersNote(ctx, normalized)}${othersNote(ctx, normalized)}` };
 }
@@ -684,7 +694,7 @@ export async function searchText(
   const typeNote = fileType
     ? `\n[fileType "${fileType}" is ignored by the in-process fallback, which searches every file type]`
     : '';
-  const files = await listRepositoryFiles(ctx.root);
+  const files = await listAllProjectFiles(ctx.root);
   // The same order as `rg --sort path` (folder by folder), so a page taken from one path and the next from the other neither overlap nor skip (QA pass 1 L5).
   const candidates = (glob ? files.filter((file) => matchesGlob(file, glob)) : files)
     .filter((file) => !isSecretFilePath(file) && (!searchPath || file === searchPath || file.startsWith(`${searchPath}/`)))
