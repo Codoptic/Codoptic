@@ -42,6 +42,7 @@ import { needsStopAsk } from '@/components/shared/stopRule';
 import { formatDuration } from '@/lib/code-space/runInfo';
 import { touchKeyboard, FileMentionInput, type MessageBox } from './FileMentionInput';
 import { AppCard } from '@/components/chat/AppCard';
+import { stopAllLive } from '@/lib/mcpApps/liveCards';
 import { PictureButton, PictureTray } from './pictures/PictureTray';
 import { PointingButton, PointingTray, usePointingDraft } from './pointing/PointingComposer';
 import { AttachedFiles } from '@/components/shared/AttachedFiles';
@@ -701,7 +702,12 @@ export function AgentPanel({
     return () => clearTimeout(timer);
   }, [isRunning, progress]);
   /** Stop sits where Send does. A run that has worked for a while is not ended by a slip of the thumb. */
-  const askStop = () => (needsStopAsk(session?.runInfo?.startedAt ?? Date.now()) ? setStopAsked(true) : onCancelRun());
+  /** Stop ends the run and every app card on the page: their calls stop and their frames are removed (B1). */
+  const stopRun = () => {
+    stopAllLive();
+    onCancelRun();
+  };
+  const askStop = () => (needsStopAsk(session?.runInfo?.startedAt ?? Date.now()) ? setStopAsked(true) : stopRun());
   // Kept under the request's size limit with a full set of pictures beside them.
   const documents = useFileDraft(7 * 1024 * 1024);
   /** Dropped or pasted files: pictures are shrunk and previewed, the rest go as they are. */
@@ -1867,7 +1873,7 @@ export function AgentPanel({
         onCancel={() => setStopAsked(false)}
         onConfirm={() => {
           setStopAsked(false);
-          onCancelRun();
+          stopRun();
         }}
       />
       {commandDialog === 'usage' && (
