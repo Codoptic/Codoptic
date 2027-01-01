@@ -156,6 +156,8 @@ describe('codoptic acp over stdio', () => {
     expect(report.readAsked).toBe(true);
     expect(report.stop).toBe('end_turn');
     expect(report.text).toContain('UNSAVED LINE 42');
+    // The disk copy differs from the editor's unsaved text, so the chat says so in one line.
+    expect(report.text).toContain('has unsaved text in the editor that differs from the disk copy');
   }, 120_000);
 
   it('says the server is not running, names how to start it, and does so within 5 seconds', async () => {

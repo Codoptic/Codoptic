@@ -118,6 +118,8 @@ export class AcpServer {
   private readonly sessions = new Map<string, Session>();
   /** Per session: the answer's text that is still held back for redaction (see streamRedact.ts). */
   private readonly streams = new Map<string, StreamRedactor>();
+  /** Per session: files whose unsaved editor text differs from disk, named to the agent at the next prompt. */
+  private readonly unsaved = new Map<string, Set<string>>();
   private readonly turns = new Set<Turn>();
   private readonly calls = new Map<number, EditorCall>();
   /** Requests still being answered, and stops still on their way: the editor's input ending waits for them. */
@@ -249,6 +251,10 @@ export class AcpServer {
       else throw new RpcError(`This agent does not take ${text(block.type) || 'that'} content. Send text, or link a file.`, ERR.invalidParams);
     }
     for (const file of attached) parts.push(await this.attachment(session, file));
+    // Files that had unsaved editor text during the last run are named to the agent, once, so it does not overwrite them.
+    const noted = [...(this.unsaved.get(session.id) ?? [])];
+    this.unsaved.delete(session.id);
+    if (noted.length) parts.unshift(`Note: these files have unsaved text in the editor that differs from the disk copy. Work from the editor's text, and do not overwrite it: ${noted.join(', ')}.`);
     const content = parts.join('\n').trim();
     if (!content) throw new RpcError('The prompt is empty.', ERR.invalidParams);
     const turn: Turn = { session, controller: new AbortController(), cancelled: false, runId: '', setup: new Map(), cwds: new Map(), asked: new Set() };
@@ -324,6 +330,7 @@ export class AcpServer {
     const rel = this.options.redact(path.relative(session.cwd, abs));
     let body: string | null = await this.readThroughEditor(session, abs);
     let source = 'as it is in the editor, unsaved text included';
+    if (body !== null) await this.noteIfUnsaved(session, abs, rel, body);
     if (body === null) {
       body = await fs.readFile(abs, 'utf8').catch(() => null);
       source = 'from disk';
@@ -331,6 +338,27 @@ export class AcpServer {
     if (body === null) return `[Linked file: ${rel} could not be read.]`;
     const cut = body.length > ATTACHED_CHARS;
     return `File ${rel} (${source}${cut ? ', cut short' : ''}):\n\`\`\`\n${this.options.redact(body.slice(0, ATTACHED_CHARS))}\n\`\`\``;
+  }
+
+  /** Notes a file whose unsaved editor text differs from the disk copy: one line in the chat, and the next prompt names it. */
+  private async noteIfUnsaved(session: Session, abs: string, rel: string, editorText: string): Promise<void> {
+    const disk = await fs.readFile(abs, 'utf8').catch(() => null);
+    if (disk === null || disk === editorText) return;
+    const set = this.unsaved.get(session.id) ?? new Set<string>();
+    set.add(rel);
+    this.unsaved.set(session.id, set);
+    this.say(session.id, `${rel} has unsaved text in the editor that differs from the disk copy. Save or discard it before the agent edits that file, or the two will clash.`);
+  }
+
+  /** Before an edit is shown: the files it names are compared with the editor's text, when the editor can read them. */
+  private async checkEditTargets(session: Session, tool: string, input: unknown): Promise<void> {
+    if (!this.canReadFiles || (tool !== 'edit_file' && tool !== 'create_files')) return;
+    for (const location of toolLocations(tool, input, session.cwd).slice(0, 20)) {
+      const abs = location.path;
+      if (abs !== session.cwd && !abs.startsWith(`${session.cwd}${path.sep}`)) continue;
+      const editorText = await this.readThroughEditor(session, abs);
+      if (editorText !== null) await this.noteIfUnsaved(session, abs, this.options.redact(path.relative(session.cwd, abs)), editorText);
+    }
   }
 
   /** Asks the editor for a file's text. Null when the editor cannot, or refuses. */
@@ -438,6 +466,8 @@ export class AcpServer {
         const tool = text(line.tool) || 'tool';
         const id = text(line.id) || `tool-${this.nextToolNumber++}`;
         const cwd = this.sessionCwd(sessionId);
+        const session = this.sessions.get(sessionId);
+        if (session) this.checkEditTargets(session, tool, line.input).catch(() => undefined);
         const diffs = toolDiffs(tool, line.input, cwd, this.options.redact);
         this.notify(sessionId, {
           sessionUpdate: 'tool_call',
