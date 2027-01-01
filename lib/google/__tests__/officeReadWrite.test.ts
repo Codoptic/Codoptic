@@ -38,7 +38,7 @@ describe('reading order: Docs', () => {
     const { tool, net } = setup();
     expect(net.bigText.length).toBeGreaterThan(1_000_000);
     const out = await tool('docs_read').run({ id: 'big' }, ctx);
-    expect(out.text).toContain('[Cut: showing the first 20,000 of');
+    expect(out.text).toContain('[Cut: showing characters 1 to 20,000 of');
     expect(out.text.length).toBeLessThan(21_000);
   });
 });
