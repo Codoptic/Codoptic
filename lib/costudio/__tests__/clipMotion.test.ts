@@ -53,9 +53,11 @@ async function framesOf(file: string): Promise<Uint8Array[]> {
 function stepsOf(frames: Uint8Array[]): number[] {
   const steps: number[] = [];
   for (let i = 1; i < frames.length; i++) {
+    const now = frames[i]!;
+    const before = frames[i - 1]!;
     let sum = 0;
-    for (let p = 0; p < frames[i].length; p++) sum += Math.abs(frames[i][p] - frames[i - 1][p]);
-    steps.push(sum / frames[i].length);
+    for (let p = 0; p < now.length; p++) sum += Math.abs(now[p]! - before[p]!);
+    steps.push(sum / now.length);
   }
   return steps;
 }
