@@ -156,7 +156,10 @@ function readableOnPage(doc: DocumentModel): void {
   // A band or button is read against its own fill, with the same rule: the design's ink, else black or white.
   const fallbackOn = (backdrop: string) => [normalise(ink), '#FFFFFF', '#000000'].reduce((best, c) => (contrastOf(c, backdrop) > contrastOf(best, backdrop) ? c : best));
   for (const p of doc.pages ?? [])
-    for (const b of p.blocks) if ((b.type === 'text' || b.type === 'heading') && b.color) b.color = fix(b.color, b.type === 'text' && b.fill ? normalise(b.fill) : page);
+    for (const b of p.blocks) if ((b.type === 'text' || b.type === 'heading') && b.color) {
+      const own = b.type === 'text' ? (b.fill ?? b.runs?.find((r) => r.fill)?.fill) : undefined;
+      b.color = fix(b.color, own ? normalise(own) : page);
+    }
 }
 
 /** A #RRGGBB value from the writer's own colour, with the short form expanded. */
@@ -341,8 +344,15 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
     const { text, runs } = inlineText(el);
     // A button is a word with its link: its address goes on every run, so the word stays a link in Word.
     const href = el.tag === 'button' ? el.attrs?.href : undefined;
-    const linked = href && text ? (runs ?? [{ text }]).map((r) => ({ ...r, href })) : runs;
-    if (text) out.push({ type: 'text', text, ...(linked ? { runs: linked } : {}), ...lookOf(ctx) });
+    const look = lookOf(ctx);
+    if (href && text) {
+      // The button's fill shades its words only, not the whole line, and the link keeps its ink on that fill.
+      const { fill, ...rest } = look;
+      const linked = (runs ?? [{ text }]).map((r) => ({ ...r, href, ...(fill ? { fill } : {}) }));
+      out.push({ type: 'text', text, runs: linked, ...rest });
+      return;
+    }
+    if (text) out.push({ type: 'text', text, ...(runs ? { runs } : {}), ...look });
     return;
   }
   // An empty box with a height is a space to write in (a form's field, a notes box): Word keeps that room as blank lines.

@@ -88,7 +88,7 @@ export function blockParagraphs(block: Block, theme: Theme, pictures: Map<string
     case 'text':
       // Links, bold, slant and code stay as Word text, in the order they were written.
       if (block.runs?.length) {
-        return [new Paragraph({ ...(introduces ? { keepNext: true } : {}), ...(block.fill ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill: block.fill.replace('#', '') } } : {}), ...(block.align ? { alignment: alignmentOf(block.align) } : {}), spacing: { before: 0, after: introduces ? 100 : 140 }, children: runParts(block.runs, theme, theme.scale.body * 2, block.color ?? theme.colors.ink, block.bold) })];
+        return [new Paragraph({ ...(introduces ? { keepNext: true } : {}), ...(block.fill ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill: block.fill.replace('#', '') } } : {}), ...(block.align ? { alignment: alignmentOf(block.align) } : {}), spacing: { before: 0, after: introduces ? 100 : 140 }, children: runParts(block.runs, theme, theme.scale.body * 2, block.color ?? theme.colors.ink, block.bold, block.fill !== undefined || block.runs.some((r) => r.fill !== undefined)) })];
       }
       return [para(block.text, theme, { keepNext: introduces, after: introduces ? 100 : 140, ...(block.color ? { color: block.color } : {}), ...(block.bold ? { bold: true } : {}), ...(block.align ? { align: block.align } : {}), ...(block.fill ? { fill: block.fill } : {}) })];
     case 'quote':
@@ -162,9 +162,10 @@ export function blockParagraphs(block: Block, theme: Theme, pictures: Map<string
 const alignmentOf = (align: Align): (typeof AlignmentType)[keyof typeof AlignmentType] => (align === 'center' ? AlignmentType.CENTER : align === 'right' ? AlignmentType.RIGHT : AlignmentType.LEFT);
 
 /** The runs of one paragraph as Word text. A link is a real link for a web, mail or phone address; any other address is plain text. */
-export function runParts(runs: Run[], theme: Theme, size: number, color: string, bold?: boolean): (TextRun | ExternalHyperlink)[] {
+// A link takes the accent colour, except on a band or button, where it keeps the words' own ink (the accent could not be read there).
+export function runParts(runs: Run[], theme: Theme, size: number, color: string, bold?: boolean, onFill = false): (TextRun | ExternalHyperlink)[] {
   return runs.map((run) => {
-    const look = { text: run.text, font: run.code ? theme.fonts.mono : theme.fonts.body, size, bold: run.bold || bold, italics: run.italic, color: hex(run.href ? theme.colors.accent : color) };
+    const look = { text: run.text, font: run.code ? theme.fonts.mono : theme.fonts.body, size, bold: run.bold || bold, italics: run.italic, color: hex(run.href && !onFill ? theme.colors.accent : color), ...(run.fill ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill: run.fill.replace('#', '') } } : {}) };
     if (run.href && /^(https?:\/\/|mailto:|tel:)/i.test(run.href)) {
       return new ExternalHyperlink({ link: run.href, children: [new TextRun({ ...look, underline: {} })] });
     }

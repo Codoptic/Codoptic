@@ -51,6 +51,8 @@ export interface Run {
   code?: boolean;
   /** A web, mail or phone address. Anything else is written as plain text. */
   href?: string;
+  /** Word: the words' own shading (a button's fill), #RRGGBB. */
+  fill?: string;
 }
 
 export type SlideLayout =

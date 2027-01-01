@@ -53,7 +53,22 @@ describe('a button is a shaded word with its link', () => {
   it('keeps the link on the word and the button background as its shading', () => {
     const button = el('b', 'button', [{ text: 'Book now' }], { 'background-color': '#0B3D91', color: '#FFFFFF' }, { href: 'https://example.com/book' });
     const [t] = textBlocks(design([button]));
-    expect(t).toMatchObject({ text: 'Book now', fill: '#0B3D91', color: '#FFFFFF' });
-    expect(t!.runs?.[0]?.href).toBe('https://example.com/book');
+    expect(t).toMatchObject({ text: 'Book now', color: '#FFFFFF' });
+    expect(t!.fill).toBeUndefined();
+    expect(t!.runs?.[0]).toMatchObject({ href: 'https://example.com/book', fill: '#0B3D91' });
+  });
+});
+
+describe('a button keeps its ink in Word, not the link colour', () => {
+  it('writes the linked words in the button ink, on the button fill', async () => {
+    const button = el('b', 'button', [{ text: 'Book now' }], { 'background-color': '#0B3D91', color: '#FFFFFF' }, { href: 'https://example.com/book' });
+    const d = design([button]);
+    const { bytes } = await exportWord(d, [d.boards[0]!.id], {});
+    const xml = readZip(bytes).find((f) => f.name === 'word/document.xml')?.bytes.toString('utf8') ?? '';
+    const link = xml.slice(xml.indexOf('<w:hyperlink'), xml.indexOf('</w:hyperlink>'));
+    expect(link).toContain('Book now');
+    expect(link).toContain('w:val="FFFFFF"');
+    expect(link).toContain('w:fill="0B3D91"');
+    expect(link).not.toContain('w:val="0563C1"');
   });
 });
