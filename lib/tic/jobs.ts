@@ -62,7 +62,12 @@ export interface JobRun {
   record(recordId: string): Promise<void>;
 }
 
-export interface JobOutcome { state: 'done' | 'failed'; summary: string }
+export interface JobOutcome {
+  state: 'done' | 'failed';
+  summary: string;
+  /** What is said when the job is stopped part way: the work that finished is kept, and its words say so. Default: "Stopped.". */
+  stopped?: string;
+}
 
 /** A job as the job page shows it: its steps are the last few, and Continue is offered only when it can run again safely. */
 export interface TicJobView extends Job {
@@ -274,7 +279,7 @@ async function execute(ticId: string, jobId: string, spec: JobSpec): Promise<voi
       trail: (step) => appendTrail(ticId, jobId, step),
       record: (recordId) => patch(ticId, jobId, { recordId }),
     });
-    outcome = controller.signal.aborted ? { state: 'stopped', summary: 'Stopped.' } : result;
+    outcome = controller.signal.aborted ? { state: 'stopped', summary: result.stopped ?? 'Stopped.' } : result;
   } catch (error) {
     outcome = controller.signal.aborted
       ? { state: 'stopped', summary: 'Stopped.' }

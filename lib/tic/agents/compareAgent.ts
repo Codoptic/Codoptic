@@ -53,6 +53,18 @@ export interface CompareOutcome {
 
 const keyOf = (baseline: string, candidate: string) => `${baseline}:${candidate}`;
 
+/**
+ * Said at once, before any job starts, when a "more" comparison has had every look allowed. Undefined when it may go on.
+ * Kept in step with compareAgent's own refusal, which still guards the run itself.
+ */
+export async function lookRefusal(itemId: string, baselineText: string, candidateText: string, more: boolean): Promise<string | undefined> {
+  if (!more) return undefined;
+  const fingerprints = { baseline: fingerprintOf(baselineText), candidate: fingerprintOf(candidateText) };
+  if (fingerprints.baseline === fingerprints.candidate) return undefined;
+  const looks = (await loadStore(itemId)).looks?.[keyOf(fingerprints.baseline, fingerprints.candidate)] ?? 0;
+  return looks >= MAX_LOOKS ? `This comparison has had its ${MAX_LOOKS} looks. Change the agent or its examples to compare again.` : undefined;
+}
+
 export async function compareAgent(options: CompareOptions): Promise<CompareOutcome> {
   const runs = Math.min(MAX_RUNS, Math.max(1, Math.floor(options.runs ?? DEFAULT_RUNS)));
   const fingerprints = { baseline: fingerprintOf(options.baseline.text), candidate: fingerprintOf(options.candidate.text) };

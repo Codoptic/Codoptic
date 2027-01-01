@@ -238,7 +238,7 @@ async function request(ticId: string, tool: TicTool, call: ToolCall, action: Too
   deps.onWaiting?.(ticId, approval, via);
 }
 
-async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal, approvalId?: string, handoff?: TicDeps['handoff'], lifted = false, words?: string[], model?: TicModel): Promise<ToolOutcome> {
+async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal, approvalId?: string, handoff?: TicDeps['handoff'], lifted = false, words?: string[], model?: TicModel, replyTo?: ReplyTo): Promise<ToolOutcome> {
   let outcome: ToolOutcome;
   const thread = await readThread(ticId);
   const talk = segment(thread);
@@ -252,7 +252,7 @@ async function perform(ticId: string, tool: TicTool, input: Record<string, unkno
     await writeAudit(ticId, { at: Date.now(), tool: tool.spec.name, kind: action.kind, target: action.target, by, digest: actionDigest(tool.spec.name, input), ok: false, pending: true, ...(by === 'approval' && approvalId ? { approvalId } : {}) });
   }
   try {
-    outcome = await runCountingSend(ticId, { tool: tool.spec.name, kind: action.kind, toOwner: action.toOwner, once: action.once }, input, facts, via, () => tool.run(input, { ticId, via, signal, private: facts.private, untrusted: facts.untrusted, incognito: facts.incognito, seen: action.seen, goal, listed, given: () => givenOfEntries(thread), ...(model ? { ask: askFrom(model, facts.private === true) } : {}), ...(handoff ? { handoff } : {}) }), lifted);
+    outcome = await runCountingSend(ticId, { tool: tool.spec.name, kind: action.kind, toOwner: action.toOwner, once: action.once }, input, facts, via, () => tool.run(input, { ticId, via, signal, ...(replyTo ? { replyTo } : {}), private: facts.private, untrusted: facts.untrusted, incognito: facts.incognito, seen: action.seen, goal, listed, given: () => givenOfEntries(thread), ...(model ? { ask: askFrom(model, facts.private === true) } : {}), ...(handoff ? { handoff } : {}) }), lifted);
   } catch (error) {
     if (signal?.aborted) throw error;
     outcome = { text: error instanceof Error ? error.message : 'The tool failed.', failed: true };
@@ -458,7 +458,7 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
         const byRule = action.kind === 'send' && !action.toOwner;
         const askedBy = verdict.by === 'asked';
         const changesBefore = askedBy ? new Set((await readChanges(ticId)).map((change) => change.id)) : undefined;
-        const ran = await perform(ticId, tool, call.input, action, askedBy ? 'asked' : byRule || action.kind === 'share' ? 'rule' : 'free', via, signal, undefined, deps.handoff, verdict.by === 'grant', asked?.ok ? asked.words : undefined, deps.quietModel ?? deps.model);
+        const ran = await perform(ticId, tool, call.input, action, askedBy ? 'asked' : byRule || action.kind === 'share' ? 'rule' : 'free', via, signal, undefined, deps.handoff, verdict.by === 'grant', asked?.ok ? asked.words : undefined, deps.quietModel ?? deps.model, deps.replyTo);
         repeats.note(call.name, call.input, ran.text);
         // A yes the person never gave is said plainly, with the way back: Tic names what it did and offers Undo.
         // "Say Undo" is said only when the change was written to the undo record (undo/changes.ts), so it is never a false promise.
@@ -607,7 +607,7 @@ export function answerApproval(ticId: string, approvalId: string, yes: boolean, 
     const matches = tool && actionDigest(approval.tool, approval.input) === approval.digest;
     // Written first: if Codoptic stops half way, the next turn knows the result is not known.
     if (matches) await appendEntry(ticId, { role: 'note', approvalId, shown: '', text: `The person approved: ${approval.preview}\nDoing it now. If no result follows, Codoptic stopped before it finished, so check before doing it again.` });
-    const outcome = matches ? await perform(ticId, tool, approval.input, { kind: approval.kind, target: approval.target, seen: approval.seen }, 'approval', opts.via, signal, approval.id, deps.handoff, false, undefined, deps.quietModel ?? deps.model) : { text: 'It could not run: the request no longer matches what was shown.', failed: true };
+    const outcome = matches ? await perform(ticId, tool, approval.input, { kind: approval.kind, target: approval.target, seen: approval.seen }, 'approval', opts.via, signal, approval.id, deps.handoff, false, undefined, deps.quietModel ?? deps.model, deps.replyTo) : { text: 'It could not run: the request no longer matches what was shown.', failed: true };
     // A call approved later is a run too: it breaks a row of repeats in this turn's record.
     if (matches) turnRepeats.get(ticId)?.note(approval.tool, approval.input, outcome.text);
     await updateState(ticId, (state) => {

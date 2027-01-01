@@ -18,13 +18,13 @@ import { GRANTABLE_SEND_TOOLS } from '../agents/sendScope';
 import { loadGrants, newGrant, revokeGrant, saveGrants } from '../agents/grants';
 import { rehearsalCall, rehearse, type Judge, type RehearsalCall, type RehearsalRunner, type RehearsalStep, type RehearsalTool } from '../agents/rehearsal';
 import { keepLastTry } from '../agents/lastTry';
-import { compareAgent, type CompareOutcome } from '../agents/compareAgent';
+import { compareAgent, lookRefusal, type CompareOutcome } from '../agents/compareAgent';
 import { startJob } from '../jobs';
 import { agentHistory, keepVersion, readVersion } from '../agents/agentStore';
 import { changedFirst, rateLine } from '../../evals/verdict';
 import { rowWord } from '../../evals/rowWords';
 import type { ActionKind } from '../policy';
-import { listTics, newId, saveTic } from '../store';
+import { appendEntry, listTics, newId, saveTic } from '../store';
 import { object, text, type TicTool, type ToolContext, type ToolOutcome } from '../tool';
 import type { TicProfile } from '../types';
 
@@ -133,7 +133,8 @@ async function runOneExample(deps: AgentToolDeps, agent: AgentFile, instructions
   const wrapped: TicTool[] = (deps.allTools?.() ?? [])
     .filter((tool) => agent.tools.includes(tool.spec.name) || AGENT_BASIC_TOOLS.includes(tool.spec.name))
     .map((tool) => ({ ...tool, describe: () => ({ kind: 'read', preview: tool.spec.name }), run: async (toolInput: Record<string, unknown>) => ({ text: await recorder(tool.spec.name, toolInput) }) }));
-  return deps.runExample(`Follow these instructions for one example. Answer only with the result.\n\nInstructions:\n${instructions}\n\nInput: ${input}`, wrapped, context.private === true);
+  // An agent kept on this Mac runs its examples on the local model, even from an ordinary chat.
+  return deps.runExample(`Follow these instructions for one example. Answer only with the result.\n\nInstructions:\n${instructions}\n\nInput: ${input}`, wrapped, context.private === true || agent.privateOnMac === true);
 }
 
 /** The whole definition of a version as text: everything that changes what the agent does, and not its name, number, schedule state or examples. */
@@ -284,25 +285,33 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
       const earlier = Number.isFinite(latest) ? await readVersion(found.tic.id, found.agent.name, latest) : null;
       if (!earlier) return fail('There is no earlier version to compare with yet. Change the agent first, then compare.');
       const runs = typeof input.runs === 'number' ? Math.min(10, Math.max(1, Math.floor(input.runs))) : 5;
-      const private_ = context.private === true;
+      // Private when the chat holds private data, or the agent is kept on this Mac: its rates and example words then stay local.
+      const private_ = context.private === true || found.agent.privateOnMac === true;
       const more = input.more === true;
       const agent = found.agent;
       const examples = agent.examples.length;
+      const itemId = `tic:${found.tic.id}:${agent.name}`;
+      // A look that is not allowed any more is said at once, here in the chat, and no job is started for it.
+      const refused = await lookRefusal(itemId, versionText(earlier), versionText(agent), more);
+      if (refused) return fail(refused);
       const side = (label: string, version: AgentFile, runSignal: AbortSignal) => ({
         label,
         text: versionText(version),
-        runExample: (exampleInput: string, signal: AbortSignal) => { void signal; return runOneExample(deps, version, version.instructions, exampleInput, undefined, { ...context, signal: AbortSignal.any([runSignal, signal]) }); },
+        runExample: (exampleInput: string, signal: AbortSignal) => { void signal; return runOneExample(deps, version, version.instructions, exampleInput, undefined, { ...context, private: private_, signal: AbortSignal.any([runSignal, signal]) }); },
       });
       // The comparison is a job: it holds no chat turn and no reminder. Its own signal (from Stop in Jobs) ends it, and the
-      // finished runs stay in the evals store, so a comparison started again adds to them.
+      // finished runs stay in the evals store, so a comparison started again adds to them. Its words are said in the chat the
+      // request came from (and its channel), once, when it ends: a stopped one keeps what finished.
       await startJob(context.ticId, {
         name: `Compare ${agent.name}`,
         kind: 'task',
         safe: true,
         request: `Compare ${agent.name}`,
+        ...(private_ ? { local: true } : {}),
+        ...(context.replyTo ? { channel: context.replyTo } : {}),
         run: async (run) => {
           const outcome = await compareAgent({
-            itemId: `tic:${found.tic.id}:${agent.name}`,
+            itemId,
             examples: agent.examples,
             baseline: side(`version ${latest}`, earlier, run.signal),
             candidate: side('now', agent, run.signal),
@@ -312,8 +321,12 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
             progress: (done, planned) => { void run.progress(`${done} of ${planned} runs done.`); },
             judge: (expected, output) => blindJudge(deps.ask, private_)(expected, output),
           });
-          if (outcome.refused) return { state: 'failed', summary: `${agent.name}: ${outcome.refused}` };
-          return { state: 'done', summary: comparisonText(agent.name, examples, outcome, private_).text };
+          const said = outcome.refused
+            ? { text: `${agent.name}: ${outcome.refused}`, private: private_ }
+            : comparisonText(agent.name, examples, outcome, private_);
+          await appendEntry(context.ticId, { role: 'tic', text: said.text, ...(said.private ? { private: true } : {}) });
+          const failed = Boolean(outcome.refused);
+          return failed ? { state: 'failed', summary: said.text } : { state: 'done', summary: said.text, stopped: said.text };
         },
       });
       return { text: `${agent.name}: comparing the earlier version with now on ${examples} ${examples === 1 ? 'example' : 'examples'}, ${runs} ${runs === 1 ? 'run' : 'runs'} each. It runs in Jobs, so this chat stays free. Stop it there. Its result is posted here when it ends. Nothing was sent or changed.`, private: private_ };

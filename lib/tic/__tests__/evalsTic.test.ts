@@ -185,10 +185,12 @@ describe('Compare runs two versions of an agent', () => {
     await named(tools, 'compare_agent').run({ more: true, runs: 3 }, ctx(tic.id));
     const second = await comparison(tic.id);
     expect(second.summary).toMatch(/look 2/);
-    await named(tools, 'compare_agent').run({ more: true, runs: 3 }, ctx(tic.id));
-    const third = await comparison(tic.id);
-    expect(third.state).toBe('failed');
-    expect(third.summary).toMatch(/2 looks/);
+    // A third look is refused at once, in the chat, with no job started (coordinator's decision, 1 January 2027).
+    const jobsBefore = (await listJobs(tic.id)).length;
+    const third = await named(tools, 'compare_agent').run({ more: true, runs: 3 }, ctx(tic.id));
+    expect(third.failed).toBe(true);
+    expect(third.text).toMatch(/2 looks/);
+    expect((await listJobs(tic.id)).length).toBe(jobsBefore);
   });
 
   it('a judge outage is retried, not dropped: no unjudged result is kept for it', async () => {
