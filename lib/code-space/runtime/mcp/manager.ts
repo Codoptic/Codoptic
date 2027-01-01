@@ -41,6 +41,9 @@ export async function inParallel<T>(items: readonly T[], limit: number, work: (i
   await Promise.all(lanes);
 }
 
+/** A sign-in that ends within this long, and cannot be renewed, is said before a run starts. */
+export const SIGN_IN_WARNING_MS = 10 * 60_000;
+
 export const MAX_RESTARTS = 3;
 export const RESTART_BASE_PAUSE_MS = 30_000;
 export const MAX_RESTART_PAUSE_MS = 10 * 60_000;
@@ -174,6 +177,8 @@ export class McpManager {
   private readonly crashes = new Map<string, number[]>();
   /** Servers that need the person to sign in again. Their failures are not crashes, so they never count toward a pause. */
   private readonly signInPending = new Set<string>();
+  /** Sign-ins about to end, with no way to renew them without the person: said before the run, so it does not fail in the middle. */
+  private readonly signInEnding = new Map<string, string>();
   private readonly specs: Map<string, McpServerSpec>;
   private readonly now: () => number;
 
@@ -188,6 +193,18 @@ export class McpManager {
    */
   async prepare(): Promise<void> {
     await inParallel([...this.specs.values()], START_CONCURRENCY, (spec) => this.prepareOne(spec));
+    await inParallel([...this.specs.values()], START_CONCURRENCY, (spec) => this.checkSignIn(spec));
+  }
+
+  /** A remote server whose stored sign-in ends within SIGN_IN_WARNING_MS, and cannot be renewed, is named before the run (audit F9). */
+  private async checkSignIn(spec: McpServerSpec): Promise<void> {
+    this.signInEnding.delete(spec.name);
+    if (spec.transport !== 'http' || spec.disabled || !this.options.workspaceTrusted) return;
+    const provider = this.options.remote?.authProvider?.(spec) as (OAuthClientProvider & { signInEnds?: () => Promise<{ at: number; renewable: boolean } | undefined> }) | undefined;
+    const ends = await provider?.signInEnds?.().catch(() => undefined);
+    if (!ends || ends.renewable || ends.at - this.now() > SIGN_IN_WARNING_MS) return;
+    const when = new Date(ends.at).toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit' });
+    this.signInEnding.set(spec.name, `Sign-in for "${spec.name}" ends at ${when}, and cannot be renewed by itself. Sign in again on its row in Tool servers before then.`);
   }
 
   private async prepareOne(spec: McpServerSpec): Promise<void> {
@@ -366,7 +383,7 @@ export class McpManager {
 
   /** Only the sign-in lines: they are written by the app, so they can go in the run's own instructions. A failure reason is a server's words, and stays in framed output. */
   signInNotices(): string[] {
-    return this.startFailures().filter((failure) => failure.code === 'mcp_sign_in_required').map((failure) => signInNotice(failure.server));
+    return [...this.startFailures().filter((failure) => failure.code === 'mcp_sign_in_required').map((failure) => signInNotice(failure.server)), ...this.signInEnding.values()];
   }
 
   /** The tools held back because they changed since the person accepted them, or are new, in the order the servers listed them. */
