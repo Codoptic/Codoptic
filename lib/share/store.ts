@@ -93,6 +93,21 @@ function readRecords(): Record<string, LinkRecord> {
 
 const writeRecords = (records: Record<string, LinkRecord>) => writePrivate(linksFile(), JSON.stringify(records));
 
+/** One queue per link: an Update or a Keep it on a link runs after the one before it, so none reads a list another is changing. */
+const linkQueues = new Map<string, Promise<unknown>>();
+
+/** Runs `fn` when the link's earlier work is done. Another link is not held up. */
+export function withLinkLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  const previous = linkQueues.get(id) ?? Promise.resolve();
+  const run = previous.then(fn, fn);
+  const tail = run.catch(() => undefined);
+  linkQueues.set(id, tail);
+  void tail.then(() => {
+    if (linkQueues.get(id) === tail) linkQueues.delete(id);
+  });
+  return run;
+}
+
 /** A design's own file is the proof it still exists. A design moved to the trash has none here, so its links stop. */
 export function designExists(designId: string): boolean {
   return DESIGN_ID.test(designId) && existsSync(path.join(designsRoot(), designId, 'design.json'));

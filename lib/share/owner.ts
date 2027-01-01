@@ -10,7 +10,7 @@ import { buildSnapshot, SNAPSHOT_MAX_BYTES, type AssetBytes, type ShareSnapshot 
 import { cleanPicture, toAssetBytes } from './clean';
 import { bundledFacesFor, faceCss } from '@/lib/codesign/fonts';
 import { readBundledFace } from '@/lib/codesign/fonts-read';
-import { createLinkForLiveDesign, DesignGone, endLink, isOpen, listLinks, NO_LEFT_OUT, updateLink, type ExpiryChoice, type LeftOut, type LinkView } from './store';
+import { createLinkForLiveDesign, DesignGone, endLink, isOpen, listLinks, NO_LEFT_OUT, updateLink, withLinkLock, type ExpiryChoice, type LeftOut, type LinkView } from './store';
 import { removeHiddenText, UNCHECKED_MESSAGE, type ListedText } from './hiddenText';
 import { descriptionsToReview } from './descriptions';
 
@@ -130,7 +130,12 @@ const EXPIRED: { ok: false; status: number; message: string } = { ok: false, sta
  * Replaces a link's copy with the design as it is now. The link itself stays the same. A Keep it (`keep`) puts one left-out text
  * back; Update without `confirm` stops first when the copy would leave out a text it did not leave out last time.
  */
-export async function refreshLink(designId: string, linkId: string, options: { keep?: string; confirm?: boolean } = {}): Promise<RefreshOutcome> {
+export function refreshLink(designId: string, linkId: string, options: { keep?: string; confirm?: boolean } = {}): Promise<RefreshOutcome> {
+  // One at a time per link: the kept list is read and written inside the lock, so two Keep its at once both stay.
+  return withLinkLock(linkId, () => refreshLinkNow(designId, linkId, options));
+}
+
+async function refreshLinkNow(designId: string, linkId: string, options: { keep?: string; confirm?: boolean }): Promise<RefreshOutcome> {
   const existing = listLinks(designId).find((link) => link.id === linkId && link.endedAt === null);
   if (!existing) return { ok: false, status: 404, message: 'That link is not open.' };
   if (!isOpen(existing, Date.now())) return EXPIRED;
