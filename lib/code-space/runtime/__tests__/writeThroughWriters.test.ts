@@ -147,3 +147,74 @@ describe('writers that finish in time give the same reply as before', () => {
     expect(b.isError).toBe(false);
   });
 });
+
+describe('a slow writer does not hold the main agent', () => {
+  it('returns at five minutes with the finished writers and names the one still working', async () => {
+    const run = writeThroughWriters(files('a.ts', 's.ts'), makeCtx({ 'a.ts': { at: MIN }, 's.ts': {} }, { helpers: true }));
+    let settled = false;
+    void run.then(() => (settled = true));
+    await tick(5 * MIN - 1000);
+    expect(settled).toBe(false);
+    await tick(1000);
+    const reply = await run;
+    expect(settled).toBe(true);
+    expect(reply.content).toContain('- a.ts: written');
+    expect(reply.content).toContain('s.ts: still being written by h2');
+    expect(reply.content).toContain('Do not write it yourself');
+    expect(reply.content).not.toContain('- s.ts: written');
+    expect(delivered).toEqual(['h1']);
+  });
+
+  it('does not stop the writer, and its late report is not given twice', async () => {
+    const run = writeThroughWriters(files('s.ts'), makeCtx({ 's.ts': {} }, { helpers: true }));
+    await tick(5 * MIN);
+    const reply = await run;
+    expect(reply.content).toContain('still being written by h1');
+    finish('s.ts', { summary: 'Done late.' });
+    await tick(MIN);
+    expect(delivered).toEqual([]);
+    expect(spawns.map((spawn) => spawn.background)).toEqual([true]);
+  });
+
+  it('returns at once when the person sends a note during the wait', async () => {
+    const run = writeThroughWriters(files('s.ts'), makeCtx({ 's.ts': {} }, { helpers: true }));
+    await tick(2 * MIN);
+    steerers.forEach((wake) => wake());
+    const reply = await run;
+    expect(reply.content).toContain('still being written by h1');
+  });
+
+  it('starts a file that waits for another only after that file is written, in the background', async () => {
+    const run = writeThroughWriters([{ path: 'a.ts', reason: 'a' }, { path: 'b.ts', reason: 'b', uses: ['a.ts'] }], makeCtx({ 'a.ts': { at: 10 * MIN }, 'b.ts': { at: MIN } }, { helpers: true }));
+    const reply = await (async () => {
+      await tick(5 * MIN);
+      return run;
+    })();
+    expect(spawns.map((spawn) => spawn.file)).toEqual(['a.ts']);
+    expect(reply.content).toContain('b.ts: to come');
+    await tick(6 * MIN);
+    expect(spawns.map((spawn) => [spawn.file, spawn.background])).toEqual([['a.ts', true], ['b.ts', true]]);
+  });
+
+  it('starts nothing after the run is stopped', async () => {
+    const stop = new AbortController();
+    const run = writeThroughWriters([{ path: 'a.ts', reason: 'a' }, { path: 'b.ts', reason: 'b', uses: ['a.ts'] }], makeCtx({ 'a.ts': {} }, { helpers: true, signal: stop }));
+    await tick(MIN);
+    stop.abort();
+    finish('a.ts', { success: false, summary: 'Stopped.', writes: false });
+    await run;
+    await tick(5 * MIN);
+    expect(spawns.map((spawn) => spawn.file)).toEqual(['a.ts']);
+  });
+
+  it('keeps a writer that fails after the wait out of the reply, and does not throw', async () => {
+    const run = writeThroughWriters(files('s.ts'), makeCtx({ 's.ts': { at: 7 * MIN, success: false, summary: 'The provider gave out.', writes: false } }, { helpers: true }));
+    const reply = await (async () => {
+      await tick(5 * MIN);
+      return run;
+    })();
+    expect(reply.isError).toBe(false);
+    await tick(3 * MIN);
+    expect(delivered).toEqual([]);
+  });
+});
