@@ -100,13 +100,15 @@ export async function compareCodeSpaceItem(options: CodeSpaceCompareOptions): Pr
       }
       // The run's own tokens. The judge's tokens are not counted: they are a check, not the example's run.
       const tokens = scored.tokens;
+      // The start of the answer is kept, so a person can see what each version said.
+      const answer = scored.answer.trim().slice(0, 300);
       if (scored.checks) {
-        if (scored.checks.passed) return { outcome: 'pass', judged: false, tokens };
-        return { outcome: 'fail', judged: false, note: `Failed: ${scored.checks.failed.join('; ')}`.slice(0, 200), tokens };
+        if (scored.checks.passed) return { outcome: 'pass', judged: false, tokens, answer };
+        return { outcome: 'fail', judged: false, note: `Failed: ${scored.checks.failed.join('; ')}`.slice(0, 200), tokens, answer };
       }
       const passed = await options.judge(item.expected, scored.answer, signal).catch(() => null);
-      if (passed === null) return { outcome: 'unjudged', judged: true, note: 'The judge gave no clear answer.', tokens };
-      return { outcome: passed ? 'pass' : 'fail', judged: true, tokens };
+      if (passed === null) return { outcome: 'unjudged', judged: true, note: 'The judge gave no clear answer.', tokens, answer };
+      return { outcome: passed ? 'pass' : 'fail', judged: true, tokens, answer };
     },
     onRecord: async (record: RepeatRecord) => {
       await changeStore(options.itemId, (store) => { store.records.push(record); });

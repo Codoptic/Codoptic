@@ -73,7 +73,7 @@ describe('the price estimate', () => {
 
   it('has no figure before any run is kept', async () => {
     setPrice('openai', 'cost-model', { input: 1, output: 2 });
-    expect(await compareEstimate('agent:cost', 'openai', 'cost-model')).toEqual({ keptRuns: 0 });
+    expect(await compareEstimate('agent:cost', 'openai', 'cost-model')).toEqual({ free: false, keptRuns: 0 });
   });
 
   it('has no figure when the model has no price, even with kept runs', async () => {
@@ -85,11 +85,14 @@ describe('the price estimate', () => {
     expect(estimate.usdPerRun).toBeUndefined();
   });
 
-  it('has no price for a free or local model', async () => {
+  it('has no price and is free for a plan or a local model, whatever a price says', async () => {
     setPrice('local', 'cost-local', { input: 1, output: 2 });
     await changeStore('code-space:agent:cost', (store) => {
       store.records.push({ caseId: 'a', version: 'v1', run: 0, outcome: 'pass', judged: false, seconds: 1, tokens: { input: 10, output: 10 } });
     });
-    expect((await compareEstimate('agent:cost', 'local', 'cost-local')).usdPerRun).toBeUndefined();
+    const local = await compareEstimate('agent:cost', 'local', 'cost-local');
+    expect(local).toMatchObject({ free: true });
+    expect(local.usdPerRun).toBeUndefined();
+    expect(await compareEstimate('agent:cost', 'nvidia', 'nvidia/any')).toMatchObject({ free: true });
   });
 });

@@ -19,6 +19,8 @@ export interface RepeatRecord {
   note?: string;
   /** The model's input and output tokens for this run, when the runtime reported them (E1 point 2: the price estimate). */
   tokens?: RunTokens;
+  /** The start of the answer, so a person can see what each version said (E1 point 5). Kept short. */
+  answer?: string;
 }
 
 export interface RunTokens {
@@ -32,6 +34,7 @@ export interface RunResult {
   judged: boolean;
   note?: string;
   tokens?: RunTokens;
+  answer?: string;
 }
 
 export interface RepeatOptions {
@@ -118,7 +121,7 @@ export async function runRepeats(options: RepeatOptions): Promise<RepeatOutcome>
         record = { caseId: item.caseId, version: item.version, run: item.run, outcome: 'stopped', judged: false, seconds };
         break;
       }
-      record = { caseId: item.caseId, version: item.version, run: item.run, outcome: result.outcome, judged: result.judged, seconds, ...(result.note ? { note: result.note } : {}), ...(result.tokens ? { tokens: result.tokens } : {}) };
+      record = { caseId: item.caseId, version: item.version, run: item.run, outcome: result.outcome, judged: result.judged, seconds, ...(result.note ? { note: result.note } : {}), ...(result.tokens ? { tokens: result.tokens } : {}), ...(result.answer ? { answer: result.answer } : {}) };
       if (result.outcome !== 'outage') break;
       if (attempt >= retries) break;
       await sleep(waitMs * 2 ** attempt);

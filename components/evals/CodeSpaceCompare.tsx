@@ -71,8 +71,9 @@ export function CodeSpaceCompare({
   const [withUnsaved, setWithUnsaved] = useState(false);
   // C16: the time one run took last time, read after the page is drawn (the server draws the page without a browser store).
   const [perRun, setPerRun] = useState(0);
-  // E1 point 2: the dollars for one run, from the kept runs' tokens at the person's own price. Null: not known yet.
-  const [usdPerRun, setUsdPerRun] = useState<number | null>(null);
+  // E1 point 2: the dollars for one run, from the kept runs' tokens at the person's own price. Null: not known yet. The server says
+  // whether the app prices the model at all (a plan or a local model does not), which overrides the list below.
+  const [priced, setPriced] = useState<{ free: boolean; usdPerRun: number | null } | null>(null);
 
   useEffect(() => {
     setPerRun(Number(window.localStorage.getItem(speedKey(model.providerId))) || 0);
@@ -95,16 +96,14 @@ export function CodeSpaceCompare({
     return () => { current = false; };
   }, [projectRoot, item]);
 
-  // E1 point 2: read again when a comparison ends, since its kept runs are the estimate's basis. A free or local model has no price.
+  // E1 point 2: read again when a comparison ends, since its kept runs are the estimate's basis.
   useEffect(() => {
-    if (FREE_PROVIDERS.has(model.providerId)) {
-      setUsdPerRun(null);
-      return;
-    }
     let current = true;
     void post({ do: 'estimate', item, model: { providerId: model.providerId, model: model.model } })
       .then((response) => (response?.ok ? response.json() : null))
-      .then((body: { usdPerRun?: number } | null) => { if (current) setUsdPerRun(typeof body?.usdPerRun === 'number' ? body.usdPerRun : null); })
+      .then((body: { free?: boolean; usdPerRun?: number } | null) => {
+        if (current && body) setPriced({ free: body.free === true, usdPerRun: typeof body.usdPerRun === 'number' ? body.usdPerRun : null });
+      })
       .catch(() => undefined);
     return () => { current = false; };
   }, [item, model.providerId, model.model, job?.state]);
@@ -145,7 +144,8 @@ export function CodeSpaceCompare({
   }, [job, model.providerId]);
 
   const planned = caseCount === null ? null : caseCount * 2 * runs;
-  const free = FREE_PROVIDERS.has(model.providerId);
+  const free = priced ? priced.free : FREE_PROVIDERS.has(model.providerId);
+  const usdPerRun = priced?.usdPerRun ?? null;
   const estimate = planned !== null && perRun > 0 ? minutesText(planned * perRun) : null;
   const runWord = planned === 1 ? 'run' : 'runs';
   // E1 point 2: "about $0.40 for 30 runs" once a price is known; otherwise "Price not known yet: 30 runs". A free model gets no price line.
