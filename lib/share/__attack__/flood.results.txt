@@ -1,0 +1,5 @@
+idle flood run 1: during 200 idle sockets: 200 4ms | 200 1ms || after they close: 200 1ms
+idle flood run 2: during 200 idle sockets: 200 1ms | 200 1ms || after they close: 200 0ms
+idle flood run 3: during 200 idle sockets: 200 0ms | 200 1ms || after they close: 200 0ms
+share slots: 61st share request -> HTTP/1.1 200 OK; gateway page while 60 stalled -> 200 1ms
+stalled readers closed by 34 s: 0 of 60 (times ms: min Infinity, max -Infinity)
