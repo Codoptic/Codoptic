@@ -69,7 +69,7 @@ export interface HarnessOptions {
   checks?: (folder: string) => Promise<{ ok: boolean; detail: string; outage?: boolean }>;
   judge?: LoopPorts['judge'];
   /** Optional wrapper around the real measure, for tests that need to act while a measure runs. */
-  measure?: (folder: string, options: { signal: AbortSignal }) => Promise<MeasureRun>;
+  measure?: (folder: string, options: { signal: AbortSignal; sandbox: { protectProject: boolean } }) => Promise<MeasureRun>;
 }
 
 export async function buildHarness(options: HarnessOptions): Promise<Harness> {

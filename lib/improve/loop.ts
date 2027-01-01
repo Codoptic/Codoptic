@@ -43,7 +43,7 @@ export interface LoopPorts {
   /** The agent's change in a folder. Throwing means the agent stopped: an outage, not a result. */
   agent(folder: string, context: AgentContext): Promise<{ idea: string }>;
   /** One measure run in a folder. */
-  measure(folder: string, options: { signal: AbortSignal }): Promise<MeasureRun>;
+  measure(folder: string, options: { signal: AbortSignal; sandbox: { protectProject: boolean } }): Promise<MeasureRun>;
   /**
    * The checker reads a kept change once and says whether it makes the program better or only the number. Null when no checker
    * is set up: the round then says it was not read.
@@ -74,6 +74,8 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
   const frozen = state.frozen;
   if (!frozen) return finish('failed', 'No measure files are frozen, so nothing can be judged. Start the loop again.');
   const { settings } = state;
+  // The measure runs at the same access level as the run's own commands: sandboxed, with the project's steering files held.
+  const measureSandbox = { protectProject: settings.protectProject ?? true };
   let measureErrorsInARow = 0;
 
   async function save(patch: Partial<LoopState> = {}): Promise<void> {
@@ -108,7 +110,7 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
     for (let i = 0; i < settings.runsPerMeasure; i += 1) {
       const problems = await guard(bestDir());
       if (problems.length) return finish('tampered', `A measure file changed before the first measure: ${problems.map((p) => p.rel).join(', ')}.`);
-      const run = await ports.measure(bestDir(), { signal });
+      const run = await ports.measure(bestDir(), { signal, sandbox: measureSandbox });
       if (run.stopped) return finish('stopped', 'Stopped during the first measure.');
       if (!run.ok) return finish('stuck', `The measure fails on the starting version, so there is nothing to compare: ${run.error}`);
       runs.push(run.value!);
@@ -199,7 +201,7 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
         flags.tampered = problems;
         return false;
       }
-      const run = await ports.measure(dir, { signal });
+      const run = await ports.measure(dir, { signal, sandbox: measureSandbox });
       if (run.stopped) {
         flags.stopped = true;
         return false;
@@ -302,7 +304,7 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
       if (reached) {
         const confirm: number[] = [];
         for (let i = 0; i < settings.runsPerMeasure && !signal.aborted; i += 1) {
-          const run = await ports.measure(bestDir(), { signal });
+          const run = await ports.measure(bestDir(), { signal, sandbox: measureSandbox });
           if (run.ok) confirm.push(run.value!);
         }
         const confirmedMedian = confirm.length ? median(confirm) : null;

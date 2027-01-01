@@ -91,6 +91,8 @@ export interface LoopSettings {
   timeLimitMs: number;
   /** A measure that runs longer than this is an error. */
   measureTimeoutMs: number;
+  /** The run's access level for the measure: true below full access (the default). Matches the agent's own commands. */
+  protectProject?: boolean;
 }
 
 export interface LoopState {

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { spawn, type ChildProcess } from 'node:child_process';
 import os from 'node:os';
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { OUTPUT_CAP_BYTES, readNumber, runMeasure } from '../measure';
 
 const node = (code: string) => `"${process.execPath}" -e ${JSON.stringify(code)}`;
@@ -113,3 +113,50 @@ describe('runMeasure', () => {
   });
 });
 
+
+// The measure runs in the same sandbox as the agent's commands when the run is sandboxed (brief point 5). A measure that tries
+// to write outside the project must be refused by the sandbox, not by a promise in the loop.
+import { mkdtemp, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { seatbeltWorks } from '../../code-space/runtime/sandboxRuntime';
+
+const canSandbox = process.platform === 'darwin' && seatbeltWorks();
+
+describe.runIf(canSandbox)('a measure runs in the sandbox of the run (brief point 5)', () => {
+  const saved = process.env.CODE_SPACE_SANDBOX;
+  let project: string;
+  let outside: string;
+
+  beforeAll(async () => {
+    process.env.CODE_SPACE_SANDBOX = 'on';
+    project = await mkdtemp(path.join(os.tmpdir(), 'measure-project-'));
+    outside = path.join(os.homedir(), `.codoptic-measure-probe-${Math.random().toString(36).slice(2, 10)}`);
+  });
+
+  afterAll(async () => {
+    if (saved === undefined) delete process.env.CODE_SPACE_SANDBOX;
+    else process.env.CODE_SPACE_SANDBOX = saved;
+    await rm(project, { recursive: true, force: true });
+    await rm(outside, { force: true });
+  });
+
+  it('refuses a write outside the project, and reports that it was sandboxed', async () => {
+    const code = `require('fs').writeFileSync(${JSON.stringify(outside)}, 'escaped'); console.log('time: 1 ms');`;
+    const run = await runMeasure({ command: node(code), cwd: project, rule: timeRule, timeoutMs: 20_000, sandbox: { protectProject: true } });
+    expect(run.ok).toBe(false);
+    expect(existsSync(outside)).toBe(false);
+  });
+
+  it('still lets the measure write inside the project, and says it ran sandboxed', async () => {
+    const code = `require('fs').writeFileSync('inside.txt', 'ok'); console.log('time: 7 ms');`;
+    const run = await runMeasure({ command: node(code), cwd: project, rule: timeRule, timeoutMs: 20_000, sandbox: { protectProject: true } });
+    expect(run).toMatchObject({ ok: true, value: 7, sandboxed: true });
+    expect(existsSync(path.join(project, 'inside.txt'))).toBe(true);
+  });
+
+  it('without a sandbox request the run says it was not sandboxed (watched, not locked)', async () => {
+    const run = await runMeasure({ command: node("console.log('time: 3 ms')"), cwd: project, rule: timeRule, timeoutMs: 20_000 });
+    expect(run).toMatchObject({ ok: true, value: 3, sandboxed: false });
+  });
+});

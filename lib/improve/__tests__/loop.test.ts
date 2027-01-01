@@ -45,6 +45,27 @@ const alive = (pid: number) => {
   }
 };
 
+describe('the measure runs at the access level of the run (brief point 5)', () => {
+  it('asks for the sandbox with the steering files held by default, and for no sandbox when the setting turns it off', async () => {
+    for (const [settings, expected] of [[{ maxRounds: 1 }, true], [{ maxRounds: 1, protectProject: false }, false]] as const) {
+      const seen: Array<{ protectProject: boolean }> = [];
+      const h = await buildHarness({
+        base: await fs.mkdtemp(path.join(base, 'sb-')),
+        agent: scripted([], []),
+        settings,
+        measure: async (_folder, opts) => {
+          seen.push(opts.sandbox);
+          return { ok: true, value: 100, durationMs: 0, sandboxed: false };
+        },
+      });
+      made.push(h);
+      await runImprove(h.state, h.ports, { signal: new AbortController().signal, persist: h.persist });
+      expect(seen.length).toBeGreaterThan(0);
+      for (const sandbox of seen) expect(sandbox.protectProject).toBe(expected);
+    }
+  });
+});
+
 describe('the loop keeps only real gains', () => {
   it('keeps a change that lowers the number, names it, and never writes the project', async () => {
     const h = await buildHarness({

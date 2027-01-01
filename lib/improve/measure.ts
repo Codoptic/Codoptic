@@ -6,6 +6,7 @@
  * never a keep. The loop decides what an error means: an error on a change counts against the change; an outage does not.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
+import { wrapSandboxedCommand } from '../code-space/runtime/sandboxRuntime';
 
 export const OUTPUT_CAP_BYTES = 1024 * 1024;
 
@@ -53,6 +54,8 @@ export interface MeasureRun {
   error?: string;
   /** True when the run ended because Stop was pressed. Not a result about the change. */
   stopped?: boolean;
+  /** True when the command ran inside the shell sandbox. False means it was only watched, not locked (brief point 5). */
+  sandboxed?: boolean;
   exitCode?: number | null;
   durationMs: number;
 }
@@ -63,6 +66,11 @@ export interface MeasureOptions {
   rule: NumberRule;
   timeoutMs: number;
   signal?: AbortSignal;
+  /**
+   * Runs the command in the same sandbox as the run's own commands, at the same access level: `protectProject` is true below full
+   * access. Without it the command runs with the person's own permissions and the result says so.
+   */
+  sandbox?: { protectProject: boolean };
   /** Called with the process-group id as soon as the command starts, so the caller can record it. */
   onStart?: (pid: number) => void;
   env?: NodeJS.ProcessEnv;
@@ -93,8 +101,11 @@ export function runMeasure(options: MeasureOptions): Promise<MeasureRun> {
       return;
     }
     let child: ChildProcess;
+    const plain = { command: '/bin/sh', args: ['-c', options.command] };
+    const launch = options.sandbox ? wrapSandboxedCommand(plain.command, plain.args, options.cwd, { protectProject: options.sandbox.protectProject }) : plain;
+    const sandboxed = launch.command !== plain.command;
     try {
-      child = spawn('/bin/sh', ['-c', options.command], { cwd: options.cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: options.env ?? process.env });
+      child = spawn(launch.command, launch.args, { cwd: options.cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: options.env ?? process.env });
     } catch (error) {
       resolve({ ok: false, error: `The measure could not start: ${(error as Error).message}`, durationMs: Date.now() - started });
       return;
@@ -137,15 +148,15 @@ export function runMeasure(options: MeasureOptions): Promise<MeasureRun> {
     };
     child.stdout?.on('data', collect);
     child.stderr?.on('data', collect);
-    child.on('error', (error) => finish({ ok: false, error: `The measure failed to run: ${error.message}` }));
+    child.on('error', (error) => finish({ ok: false, error: `The measure failed to run: ${error.message}`, sandboxed }));
     child.on('close', (code) => {
-      if (stopped) return finish({ ok: false, stopped: true, error: 'Stopped during the measure.', exitCode: code });
-      if (timedOut) return finish({ ok: false, error: `The measure took longer than ${Math.round(options.timeoutMs / 1000)} s.`, exitCode: code });
-      if (overflow) return finish({ ok: false, error: 'The output is larger than 1 MB, so the measure was stopped.', exitCode: code });
-      if (code !== 0) return finish({ ok: false, error: `The measure exited with code ${code}.`, exitCode: code });
+      if (stopped) return finish({ ok: false, stopped: true, error: 'Stopped during the measure.', exitCode: code, sandboxed });
+      if (timedOut) return finish({ ok: false, error: `The measure took longer than ${Math.round(options.timeoutMs / 1000)} s.`, exitCode: code, sandboxed });
+      if (overflow) return finish({ ok: false, error: 'The output is larger than 1 MB, so the measure was stopped.', exitCode: code, sandboxed });
+      if (code !== 0) return finish({ ok: false, error: `The measure exited with code ${code}.`, exitCode: code, sandboxed });
       const parsed = readNumber(output, options.rule);
-      if (!parsed.ok) return finish({ ok: false, error: parsed.error, exitCode: code });
-      finish({ ok: true, value: parsed.value, exitCode: code });
+      if (!parsed.ok) return finish({ ok: false, error: parsed.error, exitCode: code, sandboxed });
+      finish({ ok: true, value: parsed.value, exitCode: code, sandboxed });
     });
   });
 }
