@@ -20,7 +20,7 @@ import { FORWARD_SOURCE, frameCsp, playerSource } from './player';
 import type { PlayEntry, ShareBoard, ShareSnapshot } from './snapshot';
 
 /** The one sentence a person sees when the check cannot run. The panel shows it with Try again. */
-export const UNCHECKED_MESSAGE = 'Codoptic could not check this design for hidden text';
+export const UNCHECKED_MESSAGE = 'Codoptic could not check this design for hidden text, so nothing was shared or changed. Try again. If it keeps happening, restart Codoptic.';
 
 export class HiddenTextUnchecked extends Error {
   constructor() {

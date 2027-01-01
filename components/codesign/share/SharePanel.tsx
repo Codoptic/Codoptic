@@ -87,6 +87,9 @@ async function call<T>(designId: string, body?: unknown): Promise<{ ok: true; da
 
 const BTN = 'min-h-11 rounded-lg px-3 text-ink-100 hover:bg-ink-800 disabled:opacity-50';
 
+/** Moves the focus to a question when it appears, so a keyboard and a screen reader land on it. */
+const focusOnce = (el: HTMLElement | null) => el?.focus();
+
 export function SharePanel({ designId, boardId, onClose, onSendToChat }: { designId: string; boardId?: string; onClose?: () => void; onSendToChat?: (text: string) => void }) {
   const titleId = useId();
   const [state, setState] = useState<ShareState | null>(null);
@@ -194,7 +197,7 @@ export function SharePanel({ designId, boardId, onClose, onSendToChat }: { desig
       </fieldset>
 
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" onClick={create} disabled={busy || chosen.length === 0 || !state?.remote.on} className="min-h-11 rounded-lg bg-accent px-4 text-sm font-medium text-white disabled:opacity-50" title="Make a link to the chosen boards">
+        <button type="button" onClick={create} disabled={busy || chosen.length === 0 || !state?.remote.on} className="min-h-11 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent disabled:opacity-50" title="Make a link to the chosen boards">
           Create link
         </button>
         {onClose && (
@@ -243,7 +246,7 @@ export function SharePanel({ designId, boardId, onClose, onSendToChat }: { desig
                 <button type="button" onClick={() => setEndingAll(false)} className="min-h-11 rounded-lg px-3 text-ink-200 hover:bg-ink-800">Keep them</button>
               </span>
             ) : (
-              <button type="button" onClick={() => setEndingAll(true)} className="min-h-11 rounded-lg px-3 text-ink-200 hover:bg-ink-800" title="Ends every open link to this design">End all links</button>
+              <button type="button" onClick={() => setEndingAll(true)} className="min-h-11 rounded-lg px-3 text-sm text-ink-200 hover:bg-ink-800" title="Ends every open link to this design">End all links</button>
             ))}
           </div>
           {state.links.length === 0 && <p className="text-sm text-ink-400">No links yet.</p>}
@@ -283,12 +286,9 @@ export function SharePanel({ designId, boardId, onClose, onSendToChat }: { desig
                     </div>
                   )}
                   {link.endedAt === null && link.commentsOff && <p className="text-ink-400">Comments are closed on this link.</p>}
-                  {link.endedAt === null && (
-                    <LeftOutLists lists={link.left ?? NO_LEFT_OUT} busy={busy} onKeep={(key) => void change({ action: 'keepText', linkId: link.id, textKey: key })} />
-                  )}
                   {pendingUpdate?.linkId === link.id && (
-                    <div role="group" aria-label="Update a link" className="grid gap-2 rounded-lg border border-ink-700 p-3">
-                      <p className="text-ink-200">Update will leave out {pendingUpdate.newlyLeftOut.length === 1 ? '1 more text' : `${pendingUpdate.newlyLeftOut.length} more texts`}. They cannot be seen on the board, so they will not be in the copy:</p>
+                    <div role="group" aria-label="Update a link" tabIndex={-1} ref={focusOnce} className="grid gap-2 rounded-lg border border-ink-700 p-3 outline-none">
+                      <p className="text-ink-200">{pendingUpdate.newlyLeftOut.length === 1 ? 'Update will leave out 1 more text, because it cannot be seen on the board:' : `Update will leave out ${pendingUpdate.newlyLeftOut.length} more texts, because they cannot be seen on the board:`}</p>
                       <ul className="grid list-disc gap-1 pl-5 text-ink-300">
                         {pendingUpdate.newlyLeftOut.map((line) => <li key={line.key} className="break-words">{line.boardName || 'Untitled board'}: “{line.text}”</li>)}
                       </ul>
@@ -297,6 +297,9 @@ export function SharePanel({ designId, boardId, onClose, onSendToChat }: { desig
                         <button type="button" onClick={() => setPendingUpdate(null)} className={BTN}>Keep the copy as it is</button>
                       </div>
                     </div>
+                  )}
+                  {link.endedAt === null && link.id !== made?.linkId && (
+                    <LeftOutLists lists={link.left ?? NO_LEFT_OUT} busy={busy} onKeep={(key) => void change({ action: 'keepText', linkId: link.id, textKey: key })} />
                   )}
                   {comments.length > 0 && (
                     <div className="grid gap-3 pt-2">
