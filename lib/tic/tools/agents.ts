@@ -18,7 +18,8 @@ import { GRANTABLE_SEND_TOOLS } from '../agents/sendScope';
 import { loadGrants, newGrant, revokeGrant, saveGrants } from '../agents/grants';
 import { rehearsalCall, rehearse, type Judge, type RehearsalCall, type RehearsalRunner, type RehearsalStep, type RehearsalTool } from '../agents/rehearsal';
 import { keepLastTry } from '../agents/lastTry';
-import { compareAgent } from '../agents/compareAgent';
+import { compareAgent, type CompareOutcome } from '../agents/compareAgent';
+import { startJob } from '../jobs';
 import { agentHistory, keepVersion, readVersion } from '../agents/agentStore';
 import { changedFirst, rateLine } from '../../evals/verdict';
 import type { ActionKind } from '../policy';
@@ -153,6 +154,28 @@ export function versionText(agent: AgentFile): string {
 }
 
 /** The judge for a comparison: it is told only the expected result and the answer, never which version wrote the answer. Unclear is null. */
+/** The words a person reads for a finished comparison: the changed examples first, with a word for each change. */
+function comparisonText(name: string, exampleCount: number, outcome: CompareOutcome, private_: boolean): { text: string; private: boolean } {
+  const v = outcome.verdict;
+  if (v.overall === 'same text') return { text: `${name}: ${v.headline} Nothing was sent or changed.`, private: private_ };
+  const ordered = changedFirst(v.examples);
+  const rows = ordered.map((row) => `${row.label}: ${row.status === 'better' ? 'better' : row.status === 'worse' ? 'worse' : row.status === 'same' ? 'same or unclear' : 'not enough runs'}. Earlier ${rateLine(row.baselinePass, row.baselineRuns)}; now ${rateLine(row.candidatePass, row.candidateRuns)}.`);
+  const stopped = outcome.stopped ? `Stopped: ${outcome.runsFinished} of ${outcome.runsPlanned} runs finished, and the rest were not run.` : '';
+  const early = outcome.stoppedEarly ? `Stopped early: ${outcome.stoppedEarly}` : '';
+  const text = [
+    `${name}: earlier version against now, ${outcome.runs * outcome.looks} runs each on ${exampleCount} ${exampleCount === 1 ? 'example' : 'examples'} (look ${outcome.looks}). Nothing was sent or changed.`,
+    v.coverage ?? '',
+    v.headline,
+    `Versions: earlier ${outcome.fingerprints.baseline.slice(0, 12)}, now ${outcome.fingerprints.candidate.slice(0, 12)}.`,
+    ...rows,
+    v.notProven ?? '',
+    v.canExtend ? 'Run 5 more to add to these runs. Looking again is allowed once.' : '',
+    stopped,
+    early,
+  ].filter(Boolean).join('\n');
+  return { text, private: private_ };
+}
+
 function blindJudge(ask: AgentToolDeps['ask'], isPrivate: boolean): (expected: string, output: string) => Promise<boolean | null> {
   return async (expected, output) => {
     const reply = await ask(`Does the result meet the expected result? Answer only with JSON: {"passed": true or false}.\n\nExpected: ${expected}\nResult: ${output}`, { private: isPrivate }).catch((error: unknown) => {
@@ -249,7 +272,7 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
   };
 
   const compare: TicTool = {
-    spec: { name: 'compare_agent', description: 'Compare an agent with its earlier version on its examples, several runs of each, to see whether the change helped. Nothing is sent or changed. Optional: runs (1 to 10, default 5); more: true adds runs to an earlier comparison of the same two versions. The name is optional in the agent’s own chat.', inputSchema: object({ name: { type: 'string', maxLength: 80 }, runs: { type: 'number', minimum: 1, maximum: 10 }, more: { type: 'boolean' } }, []) },
+    spec: { name: 'compare_agent', description: 'Compare an agent with its earlier version on its examples, several runs of each, to see whether the change helped. Nothing is sent or changed. It runs in Jobs beside the chat, so the chat stays free; its result is posted here when it ends. Optional: runs (1 to 10, default 5); more: true adds runs to an earlier comparison of the same two versions. The name is optional in the agent’s own chat.', inputSchema: object({ name: { type: 'string', maxLength: 80 }, runs: { type: 'number', minimum: 1, maximum: 10 }, more: { type: 'boolean' } }, []) },
     describe: () => ({ kind: 'read', preview: 'Compare an agent with its earlier version on its examples. Nothing is sent or changed.' }),
     async run(input, context) {
       const found = await agentFor(input, context);
@@ -262,40 +285,37 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
       const runs = typeof input.runs === 'number' ? Math.min(10, Math.max(1, Math.floor(input.runs))) : 5;
       const private_ = context.private === true;
       const more = input.more === true;
-      const side = (label: string, agent: AgentFile) => ({
+      const agent = found.agent;
+      const examples = agent.examples.length;
+      const side = (label: string, version: AgentFile, runSignal: AbortSignal) => ({
         label,
-        text: versionText(agent),
-        runExample: (exampleInput: string, signal: AbortSignal) => { void signal; return runOneExample(deps, agent, agent.instructions, exampleInput, undefined, context); },
+        text: versionText(version),
+        runExample: (exampleInput: string, signal: AbortSignal) => { void signal; return runOneExample(deps, version, version.instructions, exampleInput, undefined, { ...context, signal: AbortSignal.any([runSignal, signal]) }); },
       });
-      const outcome = await compareAgent({
-        itemId: `tic:${found.tic.id}:${found.agent.name}`,
-        examples: found.agent.examples,
-        baseline: side(`version ${latest}`, earlier),
-        candidate: side('now', found.agent),
-        runs,
-        more,
-        signal: context.signal,
-        judge: (expected, output) => blindJudge(deps.ask, private_)(expected, output),
+      // The comparison is a job: it holds no chat turn and no reminder. Its own signal (from Stop in Jobs) ends it, and the
+      // finished runs stay in the evals store, so a comparison started again adds to them.
+      await startJob(context.ticId, {
+        name: `Compare ${agent.name}`,
+        kind: 'task',
+        safe: true,
+        request: `Compare ${agent.name}`,
+        run: async (run) => {
+          const outcome = await compareAgent({
+            itemId: `tic:${found.tic.id}:${agent.name}`,
+            examples: agent.examples,
+            baseline: side(`version ${latest}`, earlier, run.signal),
+            candidate: side('now', agent, run.signal),
+            runs,
+            more,
+            signal: run.signal,
+            progress: (done, planned) => { void run.progress(`${done} of ${planned} runs done.`); },
+            judge: (expected, output) => blindJudge(deps.ask, private_)(expected, output),
+          });
+          if (outcome.refused) return { state: 'failed', summary: `${agent.name}: ${outcome.refused}` };
+          return { state: 'done', summary: comparisonText(agent.name, examples, outcome, private_).text };
+        },
       });
-      if (outcome.refused) return fail(outcome.refused);
-      const v = outcome.verdict;
-      if (v.overall === 'same text') return { text: `${found.agent.name}: ${v.headline} Nothing was sent or changed.`, private: private_ };
-      const ordered = changedFirst(v.examples);
-      const rows = ordered.map((row) => `${row.label}: ${row.status === 'better' ? 'better' : row.status === 'worse' ? 'worse' : row.status === 'same' ? 'same or unclear' : 'not enough runs'}. Earlier ${rateLine(row.baselinePass, row.baselineRuns)}; now ${rateLine(row.candidatePass, row.candidateRuns)}.`);
-      const stopped = outcome.stopped ? `Stopped: ${outcome.runsFinished} of ${outcome.runsPlanned} runs finished, and the rest were not run.` : '';
-      const early = outcome.stoppedEarly ? `Stopped early: ${outcome.stoppedEarly}` : '';
-      const text = [
-        `${found.agent.name}: earlier version against now, ${outcome.runs * outcome.looks} runs each on ${found.agent.examples.length} ${found.agent.examples.length === 1 ? 'example' : 'examples'} (look ${outcome.looks}). Nothing was sent or changed.`,
-        v.coverage ?? '',
-        v.headline,
-        `Versions: earlier ${outcome.fingerprints.baseline.slice(0, 12)}, now ${outcome.fingerprints.candidate.slice(0, 12)}.`,
-        ...rows,
-        v.notProven ?? '',
-        v.canExtend ? 'Run 5 more to add to these runs. Looking again is allowed once.' : '',
-        stopped,
-        early,
-      ].filter(Boolean).join('\n');
-      return { text, private: private_ };
+      return { text: `${agent.name}: comparing the earlier version with now on ${examples} ${examples === 1 ? 'example' : 'examples'}, ${runs} ${runs === 1 ? 'run' : 'runs'} each. It runs in Jobs, so this chat stays free. Stop it there. Its result is posted here when it ends. Nothing was sent or changed.`, private: private_ };
     },
   };
 

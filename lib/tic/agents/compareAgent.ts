@@ -34,6 +34,8 @@ export interface CompareOptions {
   judge: (expected: string, output: string, signal: AbortSignal) => Promise<boolean | null>;
   signal?: AbortSignal;
   now?: () => number;
+  /** Told after each run is kept: the runs done so far and the runs planned for this look. Shown in Jobs. */
+  progress?: (done: number, planned: number) => void;
 }
 
 export interface CompareOutcome {
@@ -77,6 +79,8 @@ export async function compareAgent(options: CompareOptions): Promise<CompareOutc
   const startRun = (before.records.filter((record) => record.version === fingerprints.baseline || record.version === fingerprints.candidate).reduce((max, record) => Math.max(max, record.run + 1), 0));
   const sides = { [fingerprints.baseline]: options.baseline, [fingerprints.candidate]: options.candidate };
 
+  const planned = options.examples.length * 2 * runs;
+  let done = 0;
   const outcome = await runRepeats({
     caseIds,
     versions: [fingerprints.baseline, fingerprints.candidate],
@@ -107,6 +111,8 @@ export async function compareAgent(options: CompareOptions): Promise<CompareOutc
     },
     onRecord: async (record: RepeatRecord) => {
       await changeStore(options.itemId, (store) => { store.records.push(record); });
+      done += 1;
+      options.progress?.(done, planned);
     },
   });
 
