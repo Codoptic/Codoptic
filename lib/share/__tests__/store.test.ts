@@ -38,8 +38,10 @@ describe('share store', () => {
     expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(record.id).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const records = readFileSync(path.join(state, 'share', 'links.json'), 'utf8');
-    expect(records).not.toContain(key);
+    // The key is kept beside its hash, in the owner-only store, so Copy link works again. It is in no other file.
+    expect(records).toContain(key);
     expect(records).not.toContain(record.id + '#');
+    expect(readFileSync(path.join(linkFolder(record.id), 'snapshot.json'), 'utf8')).not.toContain(key);
     expect(mode(path.join(state, 'share', 'links.json'))).toBe(0o600);
     expect(mode(path.join(state, 'share'))).toBe(0o700);
     expect(mode(linkFolder(record.id))).toBe(0o700);
@@ -67,7 +69,9 @@ describe('share store', () => {
       openLink(live.record.id, live.key, 7 * DAY + 1),
     ];
     expect(answers).toEqual([null, null, null, null]);
-    expect(openLink(live.record.id, live.key, 1)).not.toBeNull();
+    // The live link's copy went at its expiry (D17), so a fresh one shows the open case still works.
+    const fresh = createLink({ designId: DESIGN, snapshot: snap(), expiry: '7d', now: 0 });
+    expect(openLink(fresh.record.id, fresh.key, 1)).not.toBeNull();
   });
 
   it('expires at the chosen time: 7 days and 30 days, or never', () => {

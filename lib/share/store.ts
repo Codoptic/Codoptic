@@ -36,13 +36,15 @@ export interface LinkRecord {
   /** The shared ids of the boards in the copy (b1, b2 ...), so a comment is checked without reading the copy. */
   boardIds: string[];
   keyHash: string;
+  /** The key itself, kept only in this 0600 store so the owner can copy the link again. Never in a list answer or a log. */
+  key: string | null;
   endedAt: number | null;
   lastViewAt: number | null;
   views: number;
 }
 
 /** What the panel may show: the record without the key hash. */
-export type LinkView = Omit<LinkRecord, 'keyHash'>;
+export type LinkView = Omit<LinkRecord, 'keyHash' | 'key'> & { canCopy: boolean };
 
 const root = () => path.join(stateDir(), 'share');
 const folderOf = (id: string) => path.join(root(), id);
@@ -103,6 +105,7 @@ export function createLink(input: { designId: string; snapshot: ShareSnapshot; e
     chosen: [...(input.chosen ?? [])],
     boardIds: input.snapshot.boards.map((board) => board.id),
     keyHash: sha(key).toString('hex'),
+    key,
     endedAt: null,
     lastViewAt: null,
     views: 0,
@@ -160,13 +163,35 @@ export function endAllLinks(now = Date.now()): number {
 const isOpen = (record: LinkRecord, now: number) => record.endedAt === null && (record.expiresAt === null || now < record.expiresAt);
 
 function publicView(record: LinkRecord): LinkView {
-  const { keyHash: _hidden, ...rest } = record;
+  const { keyHash: _hidden, key, ...rest } = record;
   void _hidden;
-  return rest;
+  return { ...rest, canCopy: Boolean(key) && isOpen(record, Date.now()) };
+}
+
+/** The key of an open link, for "Copy link". Only the owner's approved request reaches this (route POST). */
+export function revealKey(designId: string, id: string, now = Date.now()): string | null {
+  const record = LINK_ID.test(id) ? readRecords()[id] : undefined;
+  if (!record || record.designId !== designId || !record.key || !isOpen(record, now)) return null;
+  return record.key;
+}
+
+/** An expired link's copy is removed at the end of its time. Its comments stay until the person deletes the link. */
+export function removeExpiredCopies(now = Date.now()): number {
+  let removed = 0;
+  for (const record of Object.values(readRecords())) {
+    if (record.endedAt !== null || record.expiresAt === null || now < record.expiresAt) continue;
+    const file = path.join(folderOf(record.id), 'snapshot.json');
+    if (existsSync(file)) {
+      rmSync(file, { force: true });
+      removed += 1;
+    }
+  }
+  return removed;
 }
 
 /** The links of one design, newest first, without their keys. */
 export function listLinks(designId: string): LinkView[] {
+  removeExpiredCopies();
   return Object.values(readRecords())
     .filter((record) => record.designId === designId)
     .sort((a, b) => b.createdAt - a.createdAt)
@@ -181,6 +206,7 @@ export function openLink(id: string, key: string, now = Date.now()): { snapshotF
   const known = LINK_ID.test(id) && KEY.test(key);
   const records = readRecords();
   const record = known ? records[id] : undefined;
+  if (record && record.endedAt === null && record.expiresAt !== null && now >= record.expiresAt) removeExpiredCopies(now);
   // Compared even when there is no such link, so a missing id takes the same time as a wrong key.
   const expected = record && /^[0-9a-f]{64}$/.test(record.keyHash) ? Buffer.from(record.keyHash, 'hex') : Buffer.alloc(32);
   const given = sha(known ? key : '');

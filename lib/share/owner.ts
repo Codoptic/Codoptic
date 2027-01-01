@@ -65,8 +65,8 @@ export async function shareDesign(designId: string, chosen: string[], expiry: Ex
   const made = await snapshotOf(designId, chosen);
   if (!made.ok) return made;
   const { record, key } = createLink({ designId, snapshot: made.snapshot, expiry, chosen: made.chosen });
-  const { keyHash: _hidden, ...link } = record;
-  void _hidden;
+  const link = listLinks(designId).find((view) => view.id === record.id);
+  if (!link) return { ok: false, status: 500, message: 'The link could not be read back.' };
   return { ok: true, snapshot: made.snapshot, chosen: made.chosen, key, link };
 }
 
