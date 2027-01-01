@@ -51,7 +51,7 @@ export function PhoneSettings() {
 
   if (!view && unreachable) return <NoAnswer onRetry={() => void load()} />;
   if (!view) return <p className="text-sm text-ink-400">Checking…</p>;
-  if (!view.configured) return <p className="text-sm leading-6 text-ink-300">Set a Cloudflare token and account ID in <code>.env.local</code>, then run <code>node scripts/remote/setup-cloudflare.mjs</code>.</p>;
+  if (!view.configured) return <p className="text-sm leading-6 text-ink-300">Phone access is not set up on this Mac yet. It needs a Cloudflare account, which is set up once by whoever runs this copy of Codoptic.</p>;
   const state = !view.enabled ? null : view.problem ? { words: view.problem, look: 'text-danger' } : view.connected ? { words: 'Connected. Your phone can reach this Mac.', look: 'text-accent-cool' } : { words: 'Connecting to Cloudflare…', look: 'text-ink-400' };
   return (
     <div className="space-y-6">

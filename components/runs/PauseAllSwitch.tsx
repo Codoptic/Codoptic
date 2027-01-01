@@ -47,7 +47,7 @@ export function PauseAllSwitch() {
   return (
     <div className="flex max-w-md flex-col items-start gap-1 text-[13px] sm:items-end sm:text-right">
       <Button icon={paused ? Play : Pause} tone={paused ? 'go' : 'change'} filled={paused === true} busy={busy} disabled={paused === null} onClick={() => void change(!paused)}>
-        {paused ? 'Carry on' : 'Pause all'}
+        {paused ? 'Carry on' : 'Pause runs and schedules'}
       </Button>
       {paused ? <p role="status" className="text-warn">Everything is paused. Commands already running will finish; nothing new starts.</p> : null}
       {problem ? (

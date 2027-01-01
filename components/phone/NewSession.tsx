@@ -206,7 +206,7 @@ export function NewSession({ live, full, policy = 'auto', line, heardAt, onRetry
     <div style={visibleStyle(view)} className="flex h-dvh flex-col bg-ink-950 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
       <header className="flex shrink-0 items-center gap-1 border-b border-ink-700 pb-2 pl-1 pr-4 pt-[max(6px,env(safe-area-inset-top))]">
         <button type="button" aria-label="Back" onClick={onBack} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-ink-300 active:bg-ink-800"><ChevronLeft size={24} aria-hidden /></button>
-        <h1 className="min-w-0 flex-1 truncate text-base font-semibold text-ink-100">New session</h1>
+        <h1 className="min-w-0 flex-1 truncate text-base font-semibold text-ink-100">New chat</h1>
         <LineState line={line} heardAt={heardAt} onRetry={onRetry} />
       </header>
 
