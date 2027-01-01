@@ -108,3 +108,60 @@ export async function listCases(projectRoot: string, item: string): Promise<{ ca
   }
   return { cases: cases.sort((a, b) => a.savedAt - b.savedAt || a.id.localeCompare(b.id)), skipped };
 }
+
+/**
+ * C13: an edit changes what an example says, or its checks. The file keeps its name (the id is the hash of the first input), so a
+ * saved example does not move when its input is corrected.
+ */
+export const CASE_ID = /^[a-f0-9]{20}$/;
+
+export async function updateCase(
+  projectRoot: string,
+  item: string,
+  id: string,
+  patch: { input?: string; expected?: string; checks?: EvalCheck[] },
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const dir = caseDir(projectRoot, item);
+  if (!dir || !CASE_ID.test(id)) return { ok: false, reason: 'That example was not found.' };
+  const file = path.join(dir, `${id}.json`);
+  return withFileLock(path.join(dir, 'cases'), async () => {
+    let current: EvalCase;
+    try {
+      current = JSON.parse(await fs.readFile(file, 'utf8')) as EvalCase;
+    } catch {
+      return { ok: false as const, reason: 'That example was not found.' };
+    }
+    const input = patch.input !== undefined ? redactSecretText(patch.input.trim()) : current.input;
+    if (!input) return { ok: false as const, reason: 'The example has no input.' };
+    const checks = patch.checks ?? current.checks;
+    if (checks.length > MAX_CHECKS) return { ok: false as const, reason: `An example can have at most ${MAX_CHECKS} checks.` };
+    for (const check of checks) {
+      const problem = checkProblem(check);
+      if (problem) return { ok: false as const, reason: problem };
+    }
+    const next: EvalCase = {
+      ...current,
+      input,
+      expected: patch.expected !== undefined ? redactSecretText(patch.expected.trim()) : current.expected,
+      checks,
+      expectedFromRun: patch.expected !== undefined ? false : current.expectedFromRun,
+    };
+    const body = JSON.stringify(next);
+    if (Buffer.byteLength(body, 'utf8') > EVAL_CASE_BYTES) return { ok: false as const, reason: 'This example is over 64 KB, so it was not saved.' };
+    await writeFileAtomic(file, body, 0o600);
+    return { ok: true as const };
+  });
+}
+
+export async function deleteCase(projectRoot: string, item: string, id: string): Promise<boolean> {
+  const dir = caseDir(projectRoot, item);
+  if (!dir || !CASE_ID.test(id)) return false;
+  return withFileLock(path.join(dir, 'cases'), async () => {
+    try {
+      await fs.unlink(path.join(dir, `${id}.json`));
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}

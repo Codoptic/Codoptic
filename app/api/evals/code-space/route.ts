@@ -1,7 +1,7 @@
 /** Code Space saved examples: save a finished run as an example, list an item's examples, and compare two versions of it. */
 import { z } from 'zod';
 import { compareCodeSpaceItem } from '@/lib/code-space/eval/compareItem';
-import { caseDir, listCases, saveCase } from '@/lib/code-space/eval/caseStore';
+import { caseDir, deleteCase, listCases, saveCase, updateCase } from '@/lib/code-space/eval/caseStore';
 import { draftFromRun } from '@/lib/code-space/eval/saveRun';
 import { runtimeAttempt } from '@/lib/code-space/eval/runAttempt';
 import { unsavedChanges } from '@/lib/code-space/eval/unsaved';
@@ -26,7 +26,16 @@ const Model = z.object({
   endpoint: z.string().max(500).optional(),
 }).strict();
 
+const CheckSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('contains'), text: z.string().min(1).max(500) }).strict(),
+  z.object({ kind: z.literal('pattern'), pattern: z.string().min(1).max(500) }).strict(),
+  z.object({ kind: z.literal('fileExists'), path: z.string().min(1).max(500) }).strict(),
+  z.object({ kind: z.literal('toolUsed'), tool: z.string().min(1).max(200) }).strict(),
+]);
+
 const Body = z.discriminatedUnion('do', [
+  z.object({ do: z.literal('edit'), projectRoot: Project, item: Item, id: z.string().max(64), input: z.string().max(8_000).optional(), expected: z.string().max(8_000).optional(), checks: z.array(CheckSchema).max(20).optional() }).strict(),
+  z.object({ do: z.literal('delete'), projectRoot: Project, item: Item, id: z.string().max(64) }).strict(),
   z.object({ do: z.literal('save'), projectRoot: Project, item: Item, runId: Id }).strict(),
   z.object({ do: z.literal('list'), projectRoot: Project, item: Item }).strict(),
   z.object({
@@ -74,6 +83,12 @@ export async function POST(req: Request) {
   if (!caseDir(root, body.item)) return bad('That item has no valid name.');
 
   if (body.do === 'list') return Response.json(await listCases(root, body.item));
+  // C13: an example's expected result, input or checks are corrected in place, or the example is deleted.
+  if (body.do === 'edit') {
+    const result = await updateCase(root, body.item, body.id, { input: body.input, expected: body.expected, checks: body.checks });
+    return result.ok ? Response.json({ ok: true }) : Response.json({ error: result.reason }, { status: 409 });
+  }
+  if (body.do === 'delete') return Response.json({ deleted: await deleteCase(root, body.item, body.id) });
 
   if (body.do === 'save') {
     const draft = await draftFromRun(body.runId);

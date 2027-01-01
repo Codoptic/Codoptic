@@ -46,4 +46,20 @@ describe('C12: the compare route judges examples without a code check', () => {
     const missing = await GET(new Request('http://127.0.0.1/api/evals/code-space?compareId=nosuchjob'));
     expect(missing.status).toBe(404);
   });
+
+  it('an example is edited and deleted through the route (C13)', async () => {
+    const { saveCase, caseDir } = await import('@/lib/code-space/eval/caseStore');
+    const { readFileSync } = await import('node:fs');
+    const { POST } = await import('../route');
+    const saved = await saveCase(root, 'skill:hello', { input: 'Say hi to Sam', expected: 'Hi' }, 5);
+    if (!saved.ok) throw new Error(saved.reason);
+    const call = (body: Record<string, unknown>) => POST(new Request('http://127.0.0.1/api/evals/code-space', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }));
+    const edited = await call({ do: 'edit', projectRoot: root, item: 'skill:hello', id: saved.id, expected: 'Hi Sam' });
+    expect(edited.status).toBe(200);
+    expect(JSON.parse(readFileSync(path.join(caseDir(root, 'skill:hello')!, `${saved.id}.json`), 'utf8')).expected).toBe('Hi Sam');
+    const refused = await call({ do: 'edit', projectRoot: root, item: 'skill:hello', id: saved.id, checks: [{ kind: 'fileExists', path: '../x' }] });
+    expect(refused.status).toBe(409);
+    const removed = await call({ do: 'delete', projectRoot: root, item: 'skill:hello', id: saved.id });
+    expect((await removed.json()).deleted).toBe(true);
+  });
 });
