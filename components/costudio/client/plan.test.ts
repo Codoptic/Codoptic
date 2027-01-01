@@ -31,3 +31,20 @@ describe('the screen plan', () => {
     expect(e.a?.words[2]?.end).toBeCloseTo(e.a!.seconds, 5);
   });
 });
+
+describe('a spoken line that is still the shot\'s line', () => {
+  it('is not used for a line that has been changed since it was spoken', () => {
+    const p = project([shot('a', { seconds: 2, line: 'Hello there now.' })]);
+    const oldWords = { a: { seconds: 6, words: [{ text: 'Hello', start: 0, end: 3 }, { text: 'there.', start: 3, end: 6 }] } };
+    const plan = planFor(p, oldWords);
+    // The old line's length is not shown: the new line's estimate is, until its voice is made again.
+    expect(plan.placed[0]?.seconds).toBeLessThan(6);
+    expect(plan.placed[0]?.words.map((w) => w.text)).toEqual(['Hello', 'there', 'now.']);
+  });
+
+  it('is used for the line it was made from, with the same words spaced as the line has them', () => {
+    const p = project([shot('a', { seconds: 2, line: '  Hello   there.  ' })]);
+    const plan = planFor(p, { a: { seconds: 6, words: [{ text: 'Hello', start: 0, end: 3 }, { text: 'there.', start: 3, end: 6 }] } });
+    expect(plan.placed[0]?.seconds).toBe(6.4);
+  });
+});

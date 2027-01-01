@@ -270,9 +270,10 @@ export function subscribe(id: string, onEvent: (e: FilmEvent) => void): () => vo
 }
 
 /** The real spoken length of each line that has been spoken on this Mac. A line not yet spoken has no entry. */
-export async function timings(id: string): Promise<{ spoken: Record<string, { seconds: number; words: { text: string; start: number; end: number }[] }> }> {
+/** The real spoken lengths of the film's lines. `ok` is false when the app could not say: the screen tries again. */
+export async function timings(id: string): Promise<{ ok: boolean; spoken: Record<string, { seconds: number; words: { text: string; start: number; end: number }[] }> }> {
   const { status, body } = await send<{ spoken?: Record<string, { seconds: number; words: { text: string; start: number; end: number }[] }> }>(`/${id}/timing`);
-  return status === 200 && body.spoken ? { spoken: body.spoken } : { spoken: {} };
+  return status === 200 && body.spoken ? { ok: true, spoken: body.spoken } : { ok: false, spoken: {} };
 }
 
 /** Where a file of the film can be shown from. */
