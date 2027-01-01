@@ -504,7 +504,7 @@ function probeShape(bench: TestBench): string {
   return `${showImport(bench)}\n${bench.kind === 'jest' ? '' : `import { it } from '${FRAMEWORK[bench.kind]}';\n`}\nit('probe', async () => {\n  await show(() => ...);\n});`;
 }
 
-async function writeProbe({ session, signal, clock }: Ask, input: { request: string; interfaces: string; bench: TestBench; point: Point; /** A probe of the same point by someone else: this one shows it another way. */ other?: string; /** The author says this probe calls the code the wrong way: only how it is called may be taken from that. */ objection?: { probe: string; answer: string }; /** Conditions of the point that nobody has shown to hold for this probe's input: the file shows them instead of the point. */ conditions?: { probe: string; words: string[] }; /** What the probe passes to point at a thing, when that may be wrong: first a file that shows what the code gives back, then the probe again with it. */ pointing?: { probe: string; written: string; gave?: string }; broken?: { code: string; output: string; reached?: boolean; misuse?: boolean } }): Promise<string> {
+async function writeProbe({ session, signal, clock }: Ask, input: { request: string; interfaces: string; bench: TestBench; point: Point; /** A probe of the same point by someone else: this one shows it another way. */ other?: string; /** The author says this probe calls the code the wrong way: only how it is called may be taken from that. */ objection?: { probe: string; answer: string }; /** Conditions of the point that nobody has shown to hold for this probe's input: the file shows them instead of the point. */ conditions?: { probe: string; words: string[] }; /** What the probe passes to point at a thing, when that may be wrong: first a file that shows what the code gives back, then the probe again with it. */ pointing?: { probe: string; written: string; gave?: string }; broken?: { code: string; output: string; reached?: boolean; misuse?: boolean; unclear?: string } }): Promise<string> {
   const { bench, broken, point } = input;
   const content = [
     `The request, for context:\n${input.request}`,
@@ -519,7 +519,7 @@ async function writeProbe({ session, signal, clock }: Ask, input: { request: str
     `Write ${probeFile(bench, point.id)} with ${FRAMEWORK[bench.kind]}, in this shape:\n${probeShape(bench)}`,
   ].filter(Boolean).join('\n\n');
   const again = broken
-    ? [{ role: 'assistant' as const, content: broken.code }, { role: 'user' as const, content: broken.misuse ? `That file calls the code in a way its types do not allow, so what it shows would say nothing about the code:\n${broken.output}\n\nGive every required field, typed as the interface says, with no cast. Send the whole file again, corrected.` : broken.reached === false ? `The error came from your own file, before any of the project's code ran:\n${broken.output}\n\nLook at how you load the module and at the names you use. A CommonJS module (module.exports) is loaded with createRequire(import.meta.url)(path), or its names are on the default export. Send the whole file again, corrected. ` : `That file could not run, so it showed nothing:\n${broken.output}\n\nSend the whole file again, corrected.` }]
+    ? [{ role: 'assistant' as const, content: broken.code }, { role: 'user' as const, content: broken.unclear !== undefined ? `That file ran, and this is what it showed:\n${broken.output}\n\nSomeone who read it could not tell from that whether the point holds: ${broken.unclear || 'it does not show what the point is about'}\n\nWrite the file again so that what it shows settles the point: show the values the point is about, each under a name that says what it is, as they were before and after the call. Copy a value before the next call, because the code may change the same object. Send the whole file.` : broken.misuse ? `That file calls the code in a way its types do not allow, so what it shows would say nothing about the code:\n${broken.output}\n\nGive every required field, typed as the interface says, with no cast. Send the whole file again, corrected.` : broken.reached === false ? `The error came from your own file, before any of the project's code ran:\n${broken.output}\n\nLook at how you load the module and at the names you use. A CommonJS module (module.exports) is loaded with createRequire(import.meta.url)(path), or its names are on the default export. Send the whole file again, corrected. ` : `That file could not run, so it showed nothing:\n${broken.output}\n\nSend the whole file again, corrected.` }]
     : [];
   const turn = await counted(clock, 'probing', () => soonest((either) => chatTurnWithTools(session, [{ role: 'system', content: probeSystem(input.interfaces) }, { role: 'user', content }, ...again], [], { signal: either, maxTokens: 6_000, usage: { kind: 'check', agent: 'codoptic' } }), SLOW_MS, signal));
   return mended(bench, unfenced(turn.text));
@@ -612,6 +612,18 @@ const OWN_PROCESS = '\n\nA fact about this probe: each run of a program starts a
 function whatHappened({ request, interfaces, point, probe, shown }: Shown): string {
   const seen = shown.length <= READ_CHARS ? shown : `${shown.slice(0, READ_CHARS)}\n[${shown.length - READ_CHARS} more characters are not shown]`;
   return `The request:\n${request}\n\nThe public interface:\n${interfaces}\n\nThe point:\n${forReader(point)}\n\nThe probe:\n${probe}\n\nWhat the code gave back:\n${seen}${probe.match(RUNS_A_PROGRAM) ? OWN_PROCESS : ''}`;
+}
+
+/**
+ * Why what came out cannot prove a fault yet, or null. Told in words, a model still called both of these wrong on right work (7 of 14
+ * false complaints, 2 January 2027): a refusal made with an error, where the request only says that it is refused, and a function that
+ * changes the thing it is given and gives nothing back, where the request does not say that it gives something back.
+ */
+export function provesNothingYet(shown: string, request: string): string | null {
+  const thrown = /^"?It threw an error: (\w+)/.exec(shown.trim())?.[1];
+  if (thrown && !/^(?:Type|Reference|Syntax|Range|Assertion)Error$/.test(thrown) && /\b(?:refus\w*|reject\w*|not\s+allow\w*|disallow\w*|prevent\w*|(?:never|not|cannot|can't)\s+(?:\w+\s+){0,2}below)\b/i.test(request)) return 'The error is a refusal, which the request allows. It does not show what the values are afterwards: catch the error and show it with them.';
+  if (/^"?undefined"?$/.test(shown.trim()) && !/\b(?:returns?|returning|gives?\s+back)\b/i.test(request)) return 'The function gives nothing back, and the request does not say that it gives something back. Show the thing it was called with, before and after the call.';
+  return null;
 }
 
 async function readResult(asked: Ask, input: Shown): Promise<Reading | null> {
@@ -1053,6 +1065,23 @@ export async function testIndependently(input: TesterInput): Promise<Independent
       outputs[point.id] = shown;
       what = { request, interfaces, point, probe, shown };
       reading = await readResult(within, what);
+    }
+    const early = reading?.verdict === 'wrong' ? provesNothingYet(shown, request) : null;
+    if (reading && early) reading = { verdict: 'cannot_tell', evidence: '', why: early };
+    // Nothing was wrong with the code or the file, only with what the file showed: 7 of 11 open points on right work (2 January 2027).
+    if (reading?.verdict === 'cannot_tell') {
+      const clearer = await newProbe(point, { broken: { code: probe, output: shown.slice(0, 2_000), unclear: reading.why } });
+      const ran = clearer.sound && clearer.probe.trim() !== probe.trim() ? await runProbe(root, bench, point.id, clearer.probe, within.signal, input.terminal) : null;
+      if (ran && ran.shown !== null && !failedInProbe(ran.shown, bench, point.id)) {
+        ({ probe, sound } = clearer);
+        shown = ran.shown;
+        probes[point.id] = probe;
+        outputs[point.id] = shown;
+        what = { request, interfaces, point, probe, shown };
+        reading = await readResult(within, what);
+        // Shown no better than before: still no proof.
+        if (reading?.verdict === 'wrong' && provesNothingYet(shown, request)) reading = { verdict: 'cannot_tell', evidence: '', why: '' };
+      }
     }
     if (reading?.verdict === 'right') held.push(point.id);
     // A probe that does not show its point is written anew next time.

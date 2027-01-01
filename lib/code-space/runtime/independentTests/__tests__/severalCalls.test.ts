@@ -30,6 +30,10 @@ describe('a probe that shows several calls', () => {
     expect(await shownBy('await show(() => half(6.74));')).toBe('6.5');
   }, 20_000);
 
+  it('shows an exported function by name, so it is not taken for missing', async () => {
+    expect(await shownBy('await show(() => ({ half }));')).toContain('[function half]');
+  }, 20_000);
+
   it('still says when one of the calls failed in the probe itself', async () => {
     const shown = await shownBy('await show(() => half(1));\nawait show(() => nowhere.at.all);');
     expect(failedInProbe(shown!, bench, 'P1')).toBe(true);

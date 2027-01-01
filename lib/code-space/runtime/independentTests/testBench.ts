@@ -213,10 +213,11 @@ export const showImport = (bench: TestBench) => (bench.kind === 'go' ? '' : benc
 // An error from the code under test is a result like any other. One in the probe itself fails before show is called.
 // Every call shown is kept, under the call as it was written. Only the last one was: a probe of 6.74 and 6.76 left "7", which was
 // read as the answer for 6.74, and a rebuild that was right was sent back for it (28 Dec 2026).
+// JSON leaves a function out, so a probe that showed the exports of a module gave {} and they were called missing (2 January 2027).
 const SHOW_SCRIPT = `import { constants, cpSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import * as path from 'node:path';
-const text = (value) => typeof value === 'string' ? value : value instanceof Uint8Array ? 'bytes: ' + Array.from(value).join(' ') : JSON.stringify(value, (_key, item) => item instanceof Map ? { map: [...item] } : item instanceof Set ? { set: [...item] } : typeof item === 'bigint' ? String(item) + 'n' : typeof item === 'number' && !Number.isFinite(item) ? String(item) : item === undefined ? 'undefined' : item, 1) ?? String(value);
+const text = (value) => typeof value === 'string' ? value : value instanceof Uint8Array ? 'bytes: ' + Array.from(value).join(' ') : JSON.stringify(value, (_key, item) => item instanceof Map ? { map: [...item] } : item instanceof Set ? { set: [...item] } : typeof item === 'bigint' ? String(item) + 'n' : typeof item === 'number' && !Number.isFinite(item) ? String(item) : item === undefined ? 'undefined' : typeof item === 'function' ? '[function ' + (item.name || 'without a name') + ']' : item, 1) ?? String(value);
 // A command-line program is run, never imported: it reads its arguments and may exit. It runs in a copy of the project that is thrown
 // away, since it may write, change or delete files where it stands. Every call of one probe uses the same copy: "add", then "list".
 const PROGRAM_LIMIT_MS = 20000;
