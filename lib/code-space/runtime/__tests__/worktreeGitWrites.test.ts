@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { buildBwrapArgs } from '../sandboxLinux';
 import { linkedGit } from '../sandboxPaths';
 import { buildSeatbeltProfile } from '../sandboxRuntime';
 
@@ -72,6 +73,14 @@ describe('which repository a worktree opens', () => {
     expect(linkedGit(other)).toBeNull();
     writeFileSync(path.join(other, '.git'), 'nothing');
     expect(linkedGit(other)).toBeNull();
+  });
+
+  it('on Linux a missing worktree config is covered when the repository reads one, and left alone when it does not', () => {
+    const file = path.join(repo, '.git', 'worktrees', 'one', 'config.worktree');
+    const covers = () => buildBwrapArgs({ root: copy, network: true, home: path.join(base, 'home'), tmp: [], protectProject: true }, '/bin/true', []).some((arg, index, all) => arg === '/dev/null' && all[index + 1] === file);
+    expect(covers()).toBe(false);
+    git(repo, 'config', 'extensions.worktreeConfig', 'true');
+    expect(covers()).toBe(true);
   });
 
   it('an ordinary repository and a plain folder have none', () => {

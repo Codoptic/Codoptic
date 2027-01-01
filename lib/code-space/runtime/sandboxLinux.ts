@@ -103,10 +103,13 @@ export function buildBwrapArgs(input: LinuxPolicyInput, command: string, args: s
   // Read-only mounts come after the writable ones, so a protected file inside the project stays protected.
   // A run with its own copy works inside the closed state folder: the copy is mounted for writing again, before what stays closed in it.
   const copy = ownCopyOf(input.root);
-  const around = copy ? readOnly.filter((file) => spellings(copy).some((own) => own === file || own.startsWith(`${file}${path.sep}`))) : [];
+  const around = copy ? readOnly.filter((file) => spellings(copy).some((own) => own.startsWith(`${file}${path.sep}`))) : [];
   for (const file of around) out.push('--ro-bind', file, file);
   if (copy) for (const own of spellings(input.root)) if (existsSync(own)) out.push('--bind', own, own);
   for (const file of readOnly) if (!around.includes(file)) out.push('--ro-bind', file, file);
+  // A file that isn't there can't be mounted read-only. This one is read by git only when the repository turns it on, and could then name a program to run.
+  const linked = input.minimal ? null : linkedGit(input.root);
+  if (linked?.missingConfig && !input.readOnlyProject) out.push('--ro-bind', '/dev/null', linked.missingConfig);
   // The terminal approval secret (V4 point 1) is masked with an empty file: the shell reads nothing there. Landlock cannot mask a read.
   for (const item of spellings(terminalApprovalFile())) if (existsSync(item)) out.push('--ro-bind', '/dev/null', item);
   if (!input.network) out.push('--unshare-net');
