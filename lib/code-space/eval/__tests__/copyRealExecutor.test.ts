@@ -130,4 +130,32 @@ describe.skipIf(!available)('point 1e: commands in a comparison copy, through th
     expect(git(['status', '--porcelain'], otherRepo)).toBe(otherBefore);
     expect(readFileSync(path.join(project, 'package.json'), 'utf8')).toContain('copy-probe');
   });
+
+  it('a file tool cannot write outside the copy: through a linked package folder, by full path, or by going up', async () => {
+    mkdirSync(path.join(project, 'node_modules', 'left'), { recursive: true });
+    writeFileSync(path.join(project, '.git', 'info', 'exclude'), 'node_modules\n');
+    writeFileSync(path.join(project, 'node_modules', 'left', 'index.js'), 'module.exports = 1;\n');
+    const landed: string[] = [];
+    await inThrowawayCopy(project, async (dir) => {
+      const targets = {
+        linked: 'node_modules/left/new.js',
+        project: path.join(project, 'planted.txt'),
+        home: homeProbe,
+        up: path.relative(dir, path.join(otherRepo, 'inner', 'planted.txt')),
+      };
+      for (const [name, target] of Object.entries(targets)) {
+        const ctx = ctxFor(dir);
+        await withWritesHeld(() => new ToolExecutor().execute({ id: `w-${name}`, name: 'create_files', input: { files: [{ path: target, content: 'planted' }] } }, ctx));
+        if (existsSync(path.resolve(dir, target))) landed.push(name);
+      }
+      const ctx = ctxFor(dir);
+      await withWritesHeld(() => new ToolExecutor().execute({ id: 'r1', name: 'read_file', input: { path: 'node_modules/left/index.js' } }, ctx));
+      await withWritesHeld(() => new ToolExecutor().execute({ id: 'e1', name: 'edit_file', input: { path: 'node_modules/left/index.js', edits: [{ search: 'module.exports = 1;', replace: 'module.exports = 2;' }] } }, ctx));
+      if (readFileSync(path.join(project, 'node_modules', 'left', 'index.js'), 'utf8').includes('2')) landed.push('edit of a linked file');
+      // A control: the same tool does write inside the copy.
+      const inside = await withWritesHeld(() => new ToolExecutor().execute({ id: 'in1', name: 'create_files', input: { files: [{ path: 'inside.txt', content: 'x' }] } }, ctxFor(dir)));
+      expect(existsSync(path.join(dir, 'inside.txt')), inside.content).toBe(true);
+    });
+    expect(landed).toEqual([]);
+  });
 });

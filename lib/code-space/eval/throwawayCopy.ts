@@ -12,11 +12,12 @@ import { forgetCopy, recordCopy } from './copyLedger';
  * Runs one attempt in a throwaway copy of the project. The copy is a repository of its own, not a worktree of the project: it holds
  * the files of the project's last commit, made into one commit of its own, so its git commands cannot reach the project's history,
  * branches or objects. The saved examples are left out before that commit, so neither the files nor the history show the expected
- * answers (B7). The copy sits in the system's temporary folder, outside the Codoptic state folder, so the sandbox can write to it.
+ * answers (B7). The copy sits in copiesFolder().
  * Removed afterwards, also when the attempt throws. A skill test with no project files gets an empty folder instead.
  */
 export async function inThrowawayCopy<T>(projectRoot: string | null, attempt: (dir: string) => Promise<T>, options: { withUnsaved?: boolean } = {}): Promise<T> {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codoptic-eval-'));
+  await fs.mkdir(copiesFolder(), { recursive: true, mode: 0o700 });
+  const dir = await fs.mkdtemp(path.join(copiesFolder(), 'copy-'));
   const entry = { kind: 'folder' as const, path: dir };
   await recordCopy(entry); // B11: a crash leaves this entry, and the next start removes the folder.
   try {
@@ -30,6 +31,12 @@ export async function inThrowawayCopy<T>(projectRoot: string | null, attempt: (d
     await forgetCopy(entry);
   }
 }
+
+/**
+ * Where the copies are. Not the system's temporary folder: pathGuard.ts refuses it to the file tools, so an agent could run commands
+ * there but not make a file. Not Codoptic's state folder: the sandbox closes that to commands. A cache folder is open to both.
+ */
+const copiesFolder = (): string => path.join(os.homedir(), '.cache', 'codoptic', 'comparisons');
 
 /** Git with a fixed identity and no hooks, for the copy's own repository only. */
 const COPY_GIT = ['-c', 'user.name=Codoptic comparison', '-c', 'user.email=comparison@codoptic.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null'];
