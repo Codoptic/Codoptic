@@ -17,6 +17,12 @@ export function isTrustPrompt(name: string): boolean {
 /** The question for a repository's MCP server. Raised before any start, and the run goes on without that server. */
 export const MCP_APPROVAL_TOOL = 'approve_mcp_server';
 
+/**
+ * Sent as the refusal of an approval in a headless run (codoptic exec). It says why, and what to do instead. The harness knows these
+ * words, so the agent is not told that the person said no: its final reply blamed "the user" for a step nobody had seen.
+ */
+export const DECLINED_REASON = 'This is a headless run (codoptic exec), and nobody is here to approve it. Do not retry this step. Find another way to do the job, or say in your final reply what was not done.';
+
 /** What a skipped, untrusted repository item is called in a headless run's output. */
 export function untrustedKind(tool: string): 'instructions' | 'hooks' | 'mcp_server' | null {
   if (tool === TRUST_TOOL) return 'instructions';
