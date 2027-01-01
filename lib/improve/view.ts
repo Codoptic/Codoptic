@@ -33,6 +33,8 @@ export interface ImproveRoundView {
   reason: string;
   /** The round's run, opened from the goal's table. */
   runId?: string;
+  /** The keep rule's own sentence with its figures, for a tooltip, when the reason was put in plain words. */
+  figures?: string;
 }
 
 export interface ImproveView {
@@ -92,6 +94,21 @@ const pct = (from: number, to: number, direction: Direction): number | undefined
   const gain = direction === 'lower' ? from - to : to - from;
   return Math.round((gain / Math.abs(from)) * 1000) / 10;
 };
+
+/**
+ * A "Not proven better" reason in plain words: the two medians, and why no gain was shown. The keep rule's own sentence (with its
+ * figures) stays on the round for a tooltip. Null for any other reason, which is shown as it is.
+ */
+export function plainReason(reason: string): string | null {
+  const match = /^Not proven better: median ([\d.]+) against ([\d.]+), .*spread ([\d.]+)/.exec(reason);
+  if (!match) return null;
+  const [, now, before, spread] = match;
+  const gap = Math.abs(Number(now) - Number(before));
+  const why = gap <= Number(spread) ? 'and the runs vary by more than that.' : 'and there were too few runs to be sure.';
+  return `Too close to tell: ${now} against ${before}, ${why}`;
+}
+
+const plainReasonOf = (reason: string): string => plainReason(reason) ?? reason;
 
 /** The reason without the outcome's own words at its start: "No change was made. Not measured…" reads once under "No change was made". */
 function withoutOutcome(outcome: string, reason: string): string {
@@ -175,7 +192,8 @@ export function improveViewOf(state: LoopState | null, goal: { status: string; m
       ...(round.bestMedian !== undefined && round.trialMedian !== undefined && pct(round.bestMedian, round.trialMedian, direction) !== undefined ? { gainPct: pct(round.bestMedian, round.trialMedian, direction) } : {}),
       kept: round.status === 'kept',
       outcome: outcomeOf(round),
-      reason: withoutOutcome(outcomeOf(round), ERROR_WORDS.test(round.idea) ? `${round.idea}${round.reason ? ` ${round.reason}` : ''}` : round.reason),
+      reason: plainReasonOf(withoutOutcome(outcomeOf(round), ERROR_WORDS.test(round.idea) ? `${round.idea}${round.reason ? ` ${round.reason}` : ''}` : round.reason)),
+      ...(plainReason(round.reason) ? { figures: round.reason } : {}),
       ...(round.runId ? { runId: round.runId } : {}),
     })),
     kept: keptRounds.map((round) => ({

@@ -194,7 +194,7 @@ function RoundTable({ rounds }: { rounds: ImproveRoundView[] }) {
               <td className="py-1 pr-2 break-words">{round.idea || 'an idea'}</td>
               <td className="py-1 pr-2 text-right tabular-nums">{numberText(round.number)}</td>
               <td className="whitespace-nowrap py-1 pr-2 text-right tabular-nums">{round.gainPct === undefined ? '–' : `${round.gainPct} %`}</td>
-              <td className={`py-1 ${round.kept ? 'text-accent-cool' : 'text-ink-300'}`}>{round.outcome}{round.reason && !round.kept ? <span className="block text-ink-400">{round.reason}</span> : null}</td>
+              <td className={`py-1 ${round.kept ? 'text-accent-cool' : 'text-ink-300'}`}>{round.outcome}{round.reason && !round.kept ? <span className="block text-ink-400" title={round.figures}>{round.reason}</span> : null}</td>
             </tr>
           ))}
         </tbody>
