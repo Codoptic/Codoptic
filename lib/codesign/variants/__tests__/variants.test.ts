@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { applyChange, createDesign, createVersion, duplicateDesign, listVersions, readDesign, trashDesign, undoStep } from '../../store';
+import { applyChange, createDesign, duplicateDesign, listVersions, readDesign, trashDesign, undoStep } from '../../store';
 import type { Design, DesignOp } from '../../types';
 import { parseCount, DIRECTIONS } from '../directions';
 import { readJob, writeJob, type VersionsJob } from '../job';
@@ -61,7 +61,6 @@ function depsFor(calls: { n: number; copies: string[] }, onSave?: (job: Versions
 const keepDeps: KeepDeps = {
   read: (id) => readDesign(id),
   applyChange: (id, req) => applyChange(id, req),
-  createVersion: (id, name, by) => createVersion(id, name, by),
   copyAssets: async () => undefined,
   discard: (copyId) => trashDesign(copyId),
 };

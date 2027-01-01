@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { DESIGN_ID, designsRoot } from '../store';
+import { processAlive } from '../../code-space/runtime/fileLock';
 
 /** `same`: the turn finished but changed nothing, so the version is not a version. */
 export type VersionStatus = 'waiting' | 'running' | 'done' | 'stopped' | 'failed' | 'same';
@@ -38,6 +39,10 @@ export interface VersionsJob {
   versions: Version[];
   /** The version kept, once one is kept. */
   keptN?: number;
+  /** The process that is making the versions, while it runs. Another window's job is not taken over while that process lives. */
+  pid?: number;
+  /** Words for the person when the job paused: a full disk, or a model that did not answer. */
+  note?: string;
 }
 
 const JOB_FILE = 'versions.job.json';
@@ -64,11 +69,16 @@ export async function readJob(designId: string, live = false): Promise<VersionsJ
   if (!isJob(parsed)) return null;
   const job = parsed as VersionsJob;
   // A run in progress when the process stopped is not running any more. A run that is live in this process is left as it is.
-  if (!live) {
+  if (!live && !ownedElsewhere(job)) {
     for (const v of job.versions) if (v.status === 'running') v.status = 'stopped';
     if (job.state === 'running') job.state = 'stopped';
   }
   return job;
+}
+
+/** A job another live process of this Mac is making. It is read as running, and not taken over. */
+export function ownedElsewhere(job: VersionsJob): boolean {
+  return job.state === 'running' && typeof job.pid === 'number' && job.pid !== process.pid && processAlive(job.pid);
 }
 
 export async function writeJob(job: VersionsJob): Promise<void> {

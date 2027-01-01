@@ -24,6 +24,8 @@ export async function register(): Promise<void> {
   // Another agent's program left working by a Codoptic that crashed is stopped before anything starts.
   const { stopLeftoverPrograms } = await import('@/lib/agents/outside/leftovers');
   await stopLeftoverPrograms().catch((error: unknown) => console.error('[outside] leftover check failed', error));
+  // Codesign versions older than 30 days are removed at start-up (never while a job runs).
+  await (await import('@/lib/codesign/variants/retention')).sweepOldVersions().catch((error: unknown) => console.error('[codesign] old versions were not removed', error));
   restoreParkedApprovals();
   restoreBackgroundJobs();
   // The person's browsers connect here, if they set any up.

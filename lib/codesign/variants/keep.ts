@@ -10,7 +10,6 @@ import type { VersionsJob } from './job';
 export interface KeepDeps {
   read(designId: string): Promise<Design | null>;
   applyChange(designId: string, req: ChangeRequest): Promise<ChangeResult>;
-  createVersion(designId: string, name: string, by: 'person'): Promise<unknown>;
   /** Copies the picture files of the listed assets from a copy into the design. */
   copyAssets(fromId: string, toId: string, assetIds: string[]): Promise<void>;
   /** Removes a version's copy. */
@@ -100,6 +99,28 @@ function screenLookOps(design: Design, copy: Design, versionName: string) {
   return { ops, tokens, states, components };
 }
 
+/**
+ * Keep both: a finished version becomes a design of its own, with its own history, and the design is left as it was. The
+ * other copies are deleted and the job ends. The copy's title says which version it is.
+ */
+export async function keepBothVersion(job: VersionsJob, n: number, deps: Pick<KeepDeps, 'read' | 'discard'> & { retitle(copyId: string, title: string): Promise<boolean>; unmark(copyId: string): Promise<void> }): Promise<KeepOutcome> {
+  const version = job.versions.find((v) => v.n === n);
+  if (!version || version.status !== 'done' || !version.copyId) return { ok: false, why: 'not-done', detail: 'That version is not finished, so it cannot be kept.' };
+  const design = await deps.read(job.designId);
+  if (!design) return { ok: false, why: 'missing', detail: 'There is no such design.' };
+  const copy = await deps.read(version.copyId);
+  if (!copy) return { ok: false, why: 'missing', detail: 'That version is no longer there.' };
+  await deps.retitle(version.copyId, `${design.title}: ${version.name}`.slice(0, 200));
+  await deps.unmark(version.copyId);
+  job.state = 'kept';
+  job.keptN = n;
+  for (const v of job.versions) {
+    if (v.copyId && v.copyId !== version.copyId) await deps.discard(v.copyId).catch(() => undefined);
+    v.copyId = undefined;
+  }
+  return { ok: true, revision: copy.revision, job };
+}
+
 export async function keepVersion(job: VersionsJob, n: number, deps: KeepDeps, requestId: string): Promise<KeepOutcome> {
   const version = job.versions.find((v) => v.n === n);
   if (!version || version.status !== 'done' || !version.copyId) return { ok: false, why: 'not-done', detail: 'That version is not finished, so it cannot be kept.' };
@@ -120,8 +141,9 @@ export async function keepVersion(job: VersionsJob, n: number, deps: KeepDeps, r
     ops.push({ op: 'board.remove', board: job.boardId });
     ops.push({ op: 'board.add', board, index });
   } else {
-    ops.push(...wholeLookOps(design, copy));
+    // The design's screens go first: a token the version removed is still in use on them until they are gone.
     for (const board of design.boards) ops.push({ op: 'board.remove', board: board.id });
+    ops.push(...wholeLookOps(design, copy));
     copy.boards.forEach((board, index) => ops.push({ op: 'board.add', board, index }));
   }
 
@@ -129,11 +151,10 @@ export async function keepVersion(job: VersionsJob, n: number, deps: KeepDeps, r
   const newAssets = Object.keys(copy.assets).filter((id) => !(id in design.assets));
   for (const id of newAssets) ops.push({ op: 'asset.put', id, asset: copy.assets[id]! });
 
-  // The present state is saved first, so the named version is the design as it was. The change then checks the base revision.
-  // Known gap: a change that lands between the check above and the save leaves this named version behind when the Keep is refused.
+  // The present state is saved as a named version inside the change itself (versionBefore), so it is named only when the change
+  // goes in: a Keep refused for a change made meanwhile leaves no version behind.
   if (newAssets.length) await deps.copyAssets(version.copyId, job.designId, newAssets);
-  await deps.createVersion(job.designId, `Before keeping "${version.name}"`, 'person');
-  const result = await deps.applyChange(job.designId, { base: job.baseRevision, by: 'person', ops, label: `Kept "${version.name}"`, requestId });
+  const result = await deps.applyChange(job.designId, { base: job.baseRevision, by: 'person', ops, label: `Kept "${version.name}"`, requestId, versionBefore: `Before keeping "${version.name}"` });
   if (!result.ok) {
     return { ok: false, why: result.why === 'stale' ? 'changed' : 'failed', detail: result.why === 'stale' ? CHANGED_DETAIL : result.detail };
   }

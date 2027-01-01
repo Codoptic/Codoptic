@@ -68,21 +68,55 @@ describe('the versions panel', () => {
     stubFetch({});
     const { root } = await mount();
     expect(host.textContent).toContain('3 versions, Stop any time');
-    await act(async () => button('Make 3 versions')!.click());
+    await act(async () => button('Choose directions')!.click());
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('Say what to make, then try again.');
     await act(async () => root.unmount());
   });
 
-  it('starts three versions for this screen, with the words the person typed', async () => {
+  it('names the directions first, lets the person change one, and starts three versions for this screen with the names', async () => {
     const calls = stubFetch({
-      post: () => json({ job: job('running', [{ n: 1, name: 'Calm and wide', status: 'running' }]), running: true }, 202),
+      post: (body) =>
+        body.action === 'directions'
+          ? json({ names: ['Calm and wide', 'Bold type', 'Picture first'], source: 'model' })
+          : json({ job: job('running', [{ n: 1, name: 'Soft paper', status: 'running' }]), running: true }, 202),
     });
     const { root } = await mount();
     await typeRequest('A page');
+    await act(async () => button('Choose directions')!.click());
+    expect(calls.find((c) => c.method === 'POST')?.body).toMatchObject({ action: 'directions', message: 'A page', count: 3, boardId: 'b1' });
+    const first = host.querySelector('[aria-label="Directions"] input') as HTMLInputElement;
+    expect(first.value).toBe('Calm and wide');
+    await act(async () => {
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setValue.call(first, 'Soft paper');
+      first.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     await act(async () => button('Make 3 versions')!.click());
-    const post = calls.find((c) => c.method === 'POST')!;
-    expect(post.body).toMatchObject({ action: 'start', message: 'A page', count: 3, boardId: 'b1' });
-    expect(host.textContent).toContain('Calm and wide');
+    const post = calls.filter((c) => c.method === 'POST')[1]!;
+    expect(post.body).toMatchObject({ action: 'start', message: 'A page', count: 3, boardId: 'b1', names: ['Soft paper', 'Bold type', 'Picture first'] });
+    expect(host.textContent).toContain('Soft paper');
+    await act(async () => root.unmount());
+  });
+
+  it('a paid model asks first, and starts only when the person says yes', async () => {
+    const calls = stubFetch({
+      post: (body) => {
+        if (body.action === 'directions') return json({ names: ['Calm and wide', 'Bold type', 'Picture first'], source: 'fixed' });
+        if (body.paidYes) return json({ job: job('running', [{ n: 1, name: 'Calm and wide', status: 'running' }]), running: true }, 202);
+        return json({ error: 'Make them?', needsYes: true, count: 3 }, 409);
+      },
+    });
+    const { root } = await mount();
+    await typeRequest('A page');
+    await act(async () => button('Choose directions')!.click());
+    await act(async () => button('Make 3 versions')!.click());
+    expect(host.textContent).toContain('This uses a paid model');
+    expect(calls.filter((c) => c.method === 'POST' && c.body?.action === 'start')).toHaveLength(1);
+    expect(calls.filter((c) => c.method === 'POST' && c.body?.action === 'start').every((c) => !c.body?.paidYes)).toBe(true);
+    await act(async () => button('Yes, make 3 versions')!.click());
+    const starts = calls.filter((c) => c.method === 'POST' && c.body?.action === 'start');
+    expect(starts).toHaveLength(2);
+    expect(starts[1]!.body?.paidYes).toBe(true);
     await act(async () => root.unmount());
   });
 
@@ -90,7 +124,7 @@ describe('the versions panel', () => {
     stubFetch({ post: () => json({ error: 'Choose 2 to 6 versions.' }, 400) });
     const { root } = await mount();
     await typeRequest('A page');
-    await act(async () => button('Make 3 versions')!.click());
+    await act(async () => button('Choose directions')!.click());
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('Choose 2 to 6 versions.');
     await act(async () => root.unmount());
   });
@@ -197,6 +231,42 @@ describe('the versions panel', () => {
     expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ action: 'stop' });
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
     expect(onClose).toHaveBeenCalled();
+    await act(async () => root.unmount());
+  });
+
+  it('side by side for the whole design: the person steps through the screens with the buttons and the arrow keys, all columns together', async () => {
+    const versions = [{ n: 1, name: 'Bold type', status: 'done' as const }, { n: 2, name: 'Calm', status: 'done' as const }];
+    stubFetch({ get: () => json({ job: job('done', versions), running: false }) });
+    const { root } = await mount({ currentBoardId: undefined });
+    await act(async () => {});
+    await act(async () => button('Compare')!.click());
+    const frames = () => [...host.querySelectorAll('iframe')].map((f) => f.getAttribute('src'));
+    expect(frames()).toHaveLength(3);
+    expect(frames().every((src) => src?.includes('board=b1'))).toBe(true);
+    expect(host.textContent).toContain('Home (1 of 2)');
+    await act(async () => (host.querySelector('[aria-label="Next screen"]') as HTMLButtonElement).click());
+    expect(host.textContent).toContain('Login (2 of 2)');
+    expect(frames().every((src) => src?.includes('board=b2'))).toBe(true);
+    expect(frames()).toHaveLength(3);
+    const region = host.querySelector('[aria-label="Side by side"]')!.parentElement!;
+    await act(async () => region.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
+    expect(host.textContent).toContain('Home (1 of 2)');
+    await act(async () => region.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
+    expect(host.textContent).toContain('Login (2 of 2)');
+    await act(async () => root.unmount());
+  });
+
+  it('Discard these and Make more ask the server to discard; Make more fills the request back in', async () => {
+    const calls = stubFetch({
+      get: () => json({ job: job('done', [{ n: 1, name: 'Bold type', status: 'failed' }]), running: false }),
+      post: () => json({ discarded: 1 }),
+    });
+    const { root } = await mount();
+    await act(async () => {});
+    await act(async () => button('Make more')!.click());
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ action: 'discard' });
+    const area = host.querySelector('textarea') as HTMLTextAreaElement;
+    expect(area.value).toBe('A page');
     await act(async () => root.unmount());
   });
 });

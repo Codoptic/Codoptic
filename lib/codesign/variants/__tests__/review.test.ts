@@ -44,7 +44,6 @@ async function finishedJob(design: Design, ops: DesignOp[], boardId?: string): P
 const keepDeps = (over: Partial<KeepDeps> = {}): KeepDeps => ({
   read: (id) => readDesign(id),
   applyChange: (id, req) => applyChange(id, req),
-  createVersion: async () => undefined,
   copyAssets: async () => undefined,
   discard: (id) => trashDesign(id),
   ...over,

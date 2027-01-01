@@ -77,3 +77,43 @@ describe('the versions route: refusals in plain words', () => {
     expect(await res.json()).toEqual({ stopped: false });
   });
 });
+
+describe('the versions route: the way out, the paid question and names', () => {
+  it('a paid model is asked first: nothing starts without a yes (a free model is not asked: see directions.test)', async () => {
+    const made = await sample();
+    const paid = await post(made.id, { action: 'start', message: 'A page', count: 2, providerId: 'openai', model: 'x', apiKey: 'k' });
+    expect(paid.status).toBe(409);
+    expect(((await paid.json()) as { needsYes?: boolean }).needsYes).toBe(true);
+    expect(await readJob(made.id)).toBeNull();
+  });
+
+  it('a direction the person types that goes against a calm request is refused in words, and nothing starts', async () => {
+    const made = await sample();
+    const res = await post(made.id, { action: 'start', message: 'a calm page', count: 2, names: ['High contrast'], providerId: 'freerouter' });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toMatch(/calm/);
+  });
+
+  it('directions are named from the request, and a model that is not set up gives the fixed list', async () => {
+    const made = await sample();
+    const res = await post(made.id, { action: 'directions', message: 'a calm page', count: 3 });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { names: string[]; source: string };
+    expect(body.names).toHaveLength(3);
+    expect(body.names).not.toContain('High contrast');
+  });
+
+  it('discard leaves no job, and the design is as it was', async () => {
+    const made = await sample();
+    const before = JSON.stringify(await readDesign(made.id));
+    const job = newJob({ designId: made.id, baseRevision: made.revision, request: 'A page', count: 2 });
+    await writeJob(job);
+    const res = await post(made.id, { action: 'discard' });
+    expect(res.status).toBe(200);
+    expect(await readJob(made.id)).toBeNull();
+    expect(JSON.stringify(await readDesign(made.id))).toBe(before);
+    const state = (await (await get(made.id)).json()) as { job: unknown };
+    expect(state.job).toBeNull();
+  });
+});
+

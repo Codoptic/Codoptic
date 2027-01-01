@@ -220,6 +220,8 @@ export interface ChangeRequest {
   merge?: string;
   /** Names what a retry must not apply twice. */
   requestId: string;
+  /** Saves the design as it was before this change, as a named version, in the same step: only when the change goes in. */
+  versionBefore?: string;
 }
 
 export type ChangeResult =
