@@ -6,6 +6,7 @@ import { cardDocument } from '@/lib/mcpApps/document';
 import { createRateLimiter, errorAnswer, initializeResult, okAnswer, readFrameMessage, settleHeight, themeOfDocument, type FrameRequest } from '@/lib/mcpApps/messages';
 import { claimLive, releaseLive, subscribeLive } from '@/lib/mcpApps/liveCards';
 import { readableResult, unframedResult } from '@/lib/mcpApps/cardWords';
+import { offerDraft, type DraftUndo } from '@/lib/mcpApps/draftOffer';
 import { dropCardLine, setCardLine, subscribeCardTaken } from '@/lib/mcpApps/cardContext';
 
 /**
@@ -15,7 +16,7 @@ import { dropCardLine, setCardLine, subscribeCardTaken } from '@/lib/mcpApps/car
  * something, a link) is asked here, outside the frame. Text for the chat is added to the message box and never sent.
  */
 /** Takes back the text a card added to the message box. False when the box has changed since, so nothing is taken out. */
-export type DraftUndo = () => boolean;
+export type { DraftUndo } from '@/lib/mcpApps/draftOffer';
 
 export interface AppCardProps {
   /** The server that declared the view, the tool that opened it, and the view's ui:// address. */
@@ -75,10 +76,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
   const root = useRef<HTMLElement>(null);
   // Without an onDraft, the text is offered to the nearest chat: the event bubbles from this card to its panel only.
   const label = `${server} · ${tool}`;
-  const draft = onDraft ?? ((value: string) => {
-    root.current?.dispatchEvent(new CustomEvent('codoptic:draft', { detail: value, bubbles: true }));
-    return undefined;
-  });
+  const draft = onDraft ?? ((value: string) => offerDraft(root.current, value));
   const latest = useRef({ tool, text, args, draft });
   latest.current = { tool, text, args, draft };
 

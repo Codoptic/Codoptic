@@ -42,6 +42,7 @@ import { needsStopAsk } from '@/components/shared/stopRule';
 import { formatDuration } from '@/lib/code-space/runInfo';
 import { touchKeyboard, FileMentionInput, type MessageBox } from './FileMentionInput';
 import { AppCard } from '@/components/chat/AppCard';
+import { chatDraftListener, DRAFT_EVENT } from '@/lib/mcpApps/draftOffer';
 import { stopConversationLive } from '@/lib/mcpApps/liveCards';
 import { NEW_CONVERSATION, takeCardBlock } from '@/lib/mcpApps/cardContext';
 import { PictureButton, PictureTray } from './pictures/PictureTray';
@@ -669,18 +670,18 @@ export function AgentPanel({
   const [agentsWanted, setAgentsWanted] = useState(false);
   const agents = useAgentViews(agentsWanted || Boolean(agent));
   const [prompt, setPrompt] = useState(() => composerDrafts.get(session?.id ?? '')?.text ?? '');
+  // What the box holds now, for a card's Undo (a card can answer after the box has changed).
+  const promptNow = useRef(prompt);
+  promptNow.current = prompt;
   // An app card's text is added to this chat's message box on a new line; it is never sent from here. The card's event
   // bubbles up to this panel only, so a second chat open at the same time does not receive it (components/chat/AppCard.tsx).
   const panelRoot = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const root = panelRoot.current;
     if (!root) return;
-    const onDraft = (event: Event) => {
-      const text = String((event as CustomEvent<string>).detail ?? '').slice(0, 4000);
-      setPrompt((prev) => (prev.trim() ? `${prev}\n${text}` : text).slice(0, 4000));
-    };
-    root.addEventListener('codoptic:draft', onDraft);
-    return () => root.removeEventListener('codoptic:draft', onDraft);
+    const onDraft = chatDraftListener(() => promptNow.current, setPrompt);
+    root.addEventListener(DRAFT_EVENT, onDraft);
+    return () => root.removeEventListener(DRAFT_EVENT, onDraft);
   }, []);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [toolServersOpen, setToolServersOpen] = useState(false);
