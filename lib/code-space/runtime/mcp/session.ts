@@ -11,7 +11,9 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { UnauthorizedError, type OAuthClientProvider } from '@modelcontextprotocol/client';
 import type { Transport } from '@modelcontextprotocol/client';
 import { answerElicitation } from './elicitation';
-import { readAnnotations, type McpToolAnnotations } from './annotations';
+import { readAnnotations, mcpToolReadsOnly, type McpToolAnnotations } from './annotations';
+import { cardUriOf, isAppOnly, isAppVisible, isCardMime } from '@/lib/mcpApps/uri';
+import { MAX_CARD_HTML_BYTES } from '@/lib/mcpApps/constants';
 
 /**
  * One running MCP server, speaking the protocol through the official SDK client (MCP audit section 5, F4, F6, F7, F16).
@@ -26,6 +28,12 @@ export interface DiscoveredTool {
   description: string;
   inputSchema: Record<string, unknown>;
   annotations?: McpToolAnnotations;
+  /** The app view this tool opens (`_meta.ui.resourceUri`), when it declares one. Read at listing, never trusted further. */
+  cardUri?: string;
+  /** The app view may call this tool (visibility includes "app"). */
+  appVisible?: boolean;
+  /** Visible to the app view only: hidden from the model. */
+  appOnly?: boolean;
 }
 
 export interface RejectedTool {
@@ -82,6 +90,20 @@ export interface CallOutcome {
   isError: boolean;
   truncated: boolean;
   originalBytes: number;
+  /** The app view this call's tool declares, as a pointer for the chat; the view itself is read separately. */
+  card?: string;
+  /** The whole answer as the server wrote it, for the app view only: content, structured content, _meta and the error flag. */
+  result?: CardToolResult;
+}
+
+/** The whole answer of a tool call, as the server wrote it. Its parts are the server's words: data, never instructions. */
+export interface CardToolResult {
+  content: unknown[];
+  structuredContent?: unknown;
+  _meta?: unknown;
+  isError: boolean;
+  /** Set when the kept answer was cut to fit the size limit: what was left out, in words the card can show. */
+  note?: string;
 }
 
 const TOOL_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -193,12 +215,43 @@ export class McpSession {
         rejected.push({ name, code: 'mcp_tool_schema_invalid', reason: problem });
         continue;
       }
-      tools.push({ name, description, inputSchema: schema, annotations: readAnnotations(raw.annotations) });
+      const meta = (raw as { _meta?: unknown })._meta;
+      const cardUri = cardUriOf(meta);
+      const appVisible = isAppVisible(meta);
+      const appOnly = isAppOnly(meta);
+      this.toolMeta.set(name, { cardUri, appVisible, appOnly, readOnly: mcpToolReadsOnly(readAnnotations(raw.annotations)) });
+      tools.push({ name, description, inputSchema: schema, annotations: readAnnotations(raw.annotations), ...(cardUri ? { cardUri } : {}), ...(appVisible ? { appVisible } : {}), ...(appOnly ? { appOnly } : {}) });
     }
     if (overflow > 0) {
       rejected.push({ name: '', code: 'mcp_tools_over_limit', reason: `${overflow} more tools were not offered: one server may offer at most ${MAX_TOOLS_PER_SERVER}` });
     }
     return { tools, rejected };
+  }
+
+  /** What listing learned about each tool, for the app view's checks. Replaced at each listing. */
+  private readonly toolMeta = new Map<string, { cardUri?: string; appVisible: boolean; appOnly: boolean; readOnly: boolean }>();
+
+  /** The listing's facts about one tool, or undefined when the tool was not listed. */
+  toolInfo(name: string): { cardUri?: string; appVisible: boolean; appOnly: boolean; readOnly: boolean } | undefined {
+    return this.toolMeta.get(name);
+  }
+
+  /**
+   * The text of an app view (a ui:// resource), read for a card. Only the app MIME type with HTML is returned, and only up to the
+   * card size limit. Anything else is refused by name.
+   */
+  async readCardResource(uri: string): Promise<{ html: string; mimeType: string; csp?: unknown }> {
+    const client = this.requireReady();
+    const response = await this.guard(client.readResource({ uri }), quickLimitMs(this.spec.timeoutMs), 'mcp_call_timeout').catch((error) => {
+      throw this.asCallError(error);
+    });
+    const part = response.contents[0] as { text?: unknown; mimeType?: unknown } | undefined;
+    if (!part || response.contents.length !== 1 || typeof part.text !== 'string') throw new McpError('mcp_card_not_html', 'the app view is not one HTML page');
+    if (!isCardMime(part.mimeType)) throw new McpError('mcp_card_not_html', 'the app view is not of the app view type');
+    if (Buffer.byteLength(part.text, 'utf8') > MAX_CARD_HTML_BYTES) throw new McpError('mcp_card_too_large', 'the app view is too large');
+    // The addresses the view declares (_meta.ui.csp): read here, and only approved by the person (lib/mcpApps/network.ts).
+    const meta = (part as { _meta?: { ui?: { csp?: unknown } } })._meta;
+    return { html: part.text, mimeType: String(part.mimeType), ...(meta?.ui?.csp !== undefined ? { csp: meta.ui.csp } : {}) };
   }
 
   /** The question handlers of the calls running now, newest last. A question names no call, so it goes to the newest one. */
@@ -276,8 +329,11 @@ export class McpSession {
       options.signal?.removeEventListener('abort', stopWithCaller);
     }
     const parts = Array.isArray(response.content) ? response.content : [];
-    const rendered = renderCallContent(parts, response.structuredContent);
-    return { text: rendered.text, images: rendered.images, links: rendered.links, isError: response.isError === true, truncated: rendered.truncated, originalBytes: rendered.originalBytes };
+    const card = this.toolMeta.get(name)?.cardUri;
+    const rendered = renderCallContent(parts, response.structuredContent, card);
+    const whole = response as { structuredContent?: unknown; _meta?: unknown };
+    const result: CardToolResult = { content: parts, isError: response.isError === true, ...(whole.structuredContent !== undefined ? { structuredContent: whole.structuredContent } : {}), ...(whole._meta !== undefined ? { _meta: whole._meta } : {}) };
+    return { text: rendered.text, images: rendered.images, links: rendered.links, isError: response.isError === true, truncated: rendered.truncated, originalBytes: rendered.originalBytes, ...(rendered.card ? { card: rendered.card.uri, result } : {}) };
   }
 
   /** The resources a server offers, capped. Their text is a server's words: callers frame it as data. */

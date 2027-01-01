@@ -41,6 +41,9 @@ import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { needsStopAsk } from '@/components/shared/stopRule';
 import { formatDuration } from '@/lib/code-space/runInfo';
 import { touchKeyboard, FileMentionInput, type MessageBox } from './FileMentionInput';
+import { AppCard } from '@/components/chat/AppCard';
+import { stopConversationLive } from '@/lib/mcpApps/liveCards';
+import { NEW_CONVERSATION, takeCardBlock } from '@/lib/mcpApps/cardContext';
 import { PictureButton, PictureTray } from './pictures/PictureTray';
 import { PointingButton, PointingTray, usePointingDraft } from './pointing/PointingComposer';
 import { AttachedFiles } from '@/components/shared/AttachedFiles';
@@ -426,6 +429,7 @@ function ToolPicture({ picture, label }: { picture: string; label: string }) {
 /** Consecutive tool calls as one line ("Read 3 files, ran 1 command"); expands to each call and its output. */
 export function ToolGroup({
   item,
+  conversation,
   onOpenFile,
   onUndo,
   rootPath,
@@ -434,6 +438,8 @@ export function ToolGroup({
 }: {
   item: Extract<AgentTimelineItem, { kind: 'tool_group' }>;
   rootPath?: string;
+  /** The conversation the group is in: an app view's line for the model waits there (lib/mcpApps/cardContext.ts). */
+  conversation?: string;
   onOpenFile?: (filePath: string) => void;
   onUndo?: (token: string) => Promise<string | null>;
   onPictureChange?: (job: JobView, file: File) => void;
@@ -481,6 +487,7 @@ export function ToolGroup({
           </div>
         ) : null,
       )}
+      {item.calls.map((call) => (call.card ? <AppCard key={`card:${call.id}`} server={call.card.server} tool={call.card.tool} uri={call.card.uri} text={call.detail} conversation={conversation} keep={{ key: call.card.key, htmlHash: call.card.htmlHash, resultId: call.card.resultId }} /> : null))}
       {/* On the collapsed line too: a memory just saved must be undoable without opening the group. */}
       {onUndo ? item.calls.map((call) => (call.undo ? <UndoLine key={`undo:${call.undo.token}`} undo={call.undo} onUndo={onUndo} /> : null)) : null}
       {open ? (
@@ -662,6 +669,19 @@ export function AgentPanel({
   const [agentsWanted, setAgentsWanted] = useState(false);
   const agents = useAgentViews(agentsWanted || Boolean(agent));
   const [prompt, setPrompt] = useState(() => composerDrafts.get(session?.id ?? '')?.text ?? '');
+  // An app card's text is added to this chat's message box on a new line; it is never sent from here. The card's event
+  // bubbles up to this panel only, so a second chat open at the same time does not receive it (components/chat/AppCard.tsx).
+  const panelRoot = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const root = panelRoot.current;
+    if (!root) return;
+    const onDraft = (event: Event) => {
+      const text = String((event as CustomEvent<string>).detail ?? '').slice(0, 4000);
+      setPrompt((prev) => (prev.trim() ? `${prev}\n${text}` : text).slice(0, 4000));
+    };
+    root.addEventListener('codoptic:draft', onDraft);
+    return () => root.removeEventListener('codoptic:draft', onDraft);
+  }, []);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [toolServersOpen, setToolServersOpen] = useState(false);
   const [stopAsked, setStopAsked] = useState(false);
@@ -686,7 +706,12 @@ export function AgentPanel({
     return () => clearTimeout(timer);
   }, [isRunning, progress]);
   /** Stop sits where Send does. A run that has worked for a while is not ended by a slip of the thumb. */
-  const askStop = () => (needsStopAsk(session?.runInfo?.startedAt ?? Date.now()) ? setStopAsked(true) : onCancelRun());
+  /** Stop ends the run and the app cards of this conversation only: their calls stop and their frames are removed (B1). */
+  const stopRun = () => {
+    stopConversationLive(session?.id ?? NEW_CONVERSATION);
+    onCancelRun();
+  };
+  const askStop = () => (needsStopAsk(session?.runInfo?.startedAt ?? Date.now()) ? setStopAsked(true) : stopRun());
   // Kept under the request's size limit with a full set of pictures beside them.
   const documents = useFileDraft(7 * 1024 * 1024);
   /** Dropped or pasted files: pictures are shrunk and previewed, the rest go as they are. */
@@ -1234,7 +1259,10 @@ export function AgentPanel({
     if (isRunning) return;
     // With no folder open there is nothing to run in. Keep the text in the box; the line above the box says what to do.
     if (!projectRootPath) return;
-    onSubmitPrompt(pointing.text(withLineNotes(value)), mentions, { images: [...pictures.toRequest(), ...pointing.images(pictures.items.length)], files: documents.toRequest(), ownCopy: projectBar?.ownCopy?.on, ...(projectBar?.ownCopy?.on && projectBar.ownCopy.from ? { copyFrom: projectBar.ownCopy.from } : {}) });
+    // A line an app view left for the model goes with this message, framed as the card's text; the person's own words stay as typed.
+    const promptText = pointing.text(withLineNotes(value));
+    const cardBlock = takeCardBlock(session?.id ?? NEW_CONVERSATION);
+    onSubmitPrompt(promptText, mentions, { ...(cardBlock ? { agentPrompt: `${cardBlock}\n\n${promptText}` } : {}), images: [...pictures.toRequest(), ...pointing.images(pictures.items.length)], files: documents.toRequest(), ownCopy: projectBar?.ownCopy?.on, ...(projectBar?.ownCopy?.on && projectBar.ownCopy.from ? { copyFrom: projectBar.ownCopy.from } : {}) });
     pictures.clear();
     pointing.clear();
     documents.clear();
@@ -1380,7 +1408,7 @@ export function AgentPanel({
     }
 
     if (item.kind === 'tool_group') {
-      return <ToolGroup key={item.id} item={item} rootPath={projectRootPath} onOpenFile={onOpenDiffFile} onUndo={(token) => undoProjectMemoryChange(projectRootPath ?? '', token)} onPictureChange={changeWithPicture} onPictureUse={usePicture} />;
+      return <ToolGroup key={item.id} item={item} rootPath={projectRootPath} conversation={session?.id ?? NEW_CONVERSATION} onOpenFile={onOpenDiffFile} onUndo={(token) => undoProjectMemoryChange(projectRootPath ?? '', token)} onPictureChange={changeWithPicture} onPictureUse={usePicture} />;
     }
 
     if (item.kind === 'app_action') {
@@ -1505,7 +1533,7 @@ export function AgentPanel({
   const spendFollowUps = () => setSpentFollowUps(followUpsId);
 
   return (
-    <div {...drop.handlers} data-agent-panel className="relative flex h-full min-w-0 flex-col bg-ink-950 text-sm text-ink-100">
+    <div {...drop.handlers} ref={panelRoot} data-agent-panel className="relative flex h-full min-w-0 flex-col bg-ink-950 text-sm text-ink-100">
       <DropCover over={drop.over} label="Drop files or pictures to attach" />
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-ink-700 bg-ink-900 px-1.5">
         {onShowSessions && <IconButton icon={PanelLeftOpen} label="Show conversations" shortcut="⌘B" side="bottom" onClick={onShowSessions} />}
@@ -1852,7 +1880,7 @@ export function AgentPanel({
         onCancel={() => setStopAsked(false)}
         onConfirm={() => {
           setStopAsked(false);
-          onCancelRun();
+          stopRun();
         }}
       />
       {commandDialog === 'usage' && (

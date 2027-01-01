@@ -8,9 +8,11 @@ import { parseMcpToolName } from '../mcpRuntime';
 import { expandServerSpec, fileSpec, type HttpServerSpec, type McpServerSpec, type RunServerSpec } from './configFile';
 import { resolveSecretHeaders } from './secretRefs';
 import type { TokenStore } from './oauth';
+import type { AutonomyLevel } from '@/lib/code-space/domain';
 import { McpSession, type CallOptions, type DiscoveredTool } from './session';
 import { annotationPhrases, mcpToolReadsOnly, type McpToolAnnotations } from './annotations';
 import { rememberOffers } from './serverOffers';
+import { cardServerKey, keepCardRun, registerCardServer, unregisterCardServer, type CardRef } from '@/lib/mcpApps/server';
 import type { FetchLike } from '@modelcontextprotocol/client';
 import type { OAuthClientProvider } from '@modelcontextprotocol/client';
 
@@ -60,6 +62,8 @@ export interface McpCallResult {
   isError: boolean;
   truncated?: boolean;
   code?: string;
+  /** The app view this call's tool declares: a pointer for the chat, and what was kept for it, never the view's own text. */
+  card?: CardRef;
 }
 
 interface CatalogueEntry {
@@ -68,6 +72,8 @@ interface CatalogueEntry {
   description: string;
   inputSchema: Record<string, unknown>;
   annotations?: McpToolAnnotations;
+  /** Visible to an app view only: never offered to the model, and refused if the model names it. */
+  appOnly?: boolean;
   pin: string;
   /** Built-in entries for a server's resources and prompts. They are ours, not the server's tools, so they are never pinned. */
   builtin?: boolean;
@@ -166,6 +172,8 @@ function signInNotice(server: string): string {
 
 export class McpManager {
   private readonly sessions = new Map<string, McpSession>();
+  /** Each running server's key for app views: its project, scope, name and configuration (lib/mcpApps/server.ts). */
+  private readonly cardKeys = new Map<string, string>();
   private readonly catalogue = new Map<string, CatalogueEntry>();
   private readonly serverNotes = new Map<string, string[]>();
   private readonly startFailureReasons = new Map<string, { code: string; reason: string }>();
@@ -182,6 +190,10 @@ export class McpManager {
   private readonly signInEnding = new Map<string, string>();
   private readonly specs: Map<string, RunServerSpec>;
   private readonly now: () => number;
+  /** Set when the run is over. A server a card started after that is stopped again once the card has let it go (retireForCard). */
+  private closed = false;
+  /** Servers a card started after the run ended, so the card's own start is the only one to stop. */
+  private readonly cardStarted = new Set<string>();
 
   constructor(private readonly options: McpManagerOptions) {
     this.specs = new Map(options.servers.map((server) => [server.name, server]));
@@ -406,7 +418,7 @@ export class McpManager {
 
   toolSpecs(): ToolSpec[] {
     return [...this.catalogue.entries()]
-      .filter(([, entry]) => !entry.changed)
+      .filter(([, entry]) => !entry.changed && !entry.appOnly)
       .map(([key, entry]) => ({ name: key, description: entry.description, inputSchema: entry.inputSchema }));
   }
 
@@ -440,11 +452,13 @@ export class McpManager {
     return lines.join('\n');
   }
 
-  async invoke(name: string, args: Record<string, unknown>, options: CallOptions = {}): Promise<McpCallResult> {
+  /** `run` is the access level of the turn that made the call: a card's later calls ask as that turn would. */
+  async invoke(name: string, args: Record<string, unknown>, options: CallOptions = {}, run?: { autonomy: AutonomyLevel; sessionId?: string; runId?: string }): Promise<McpCallResult> {
     const parsed = parseMcpToolName(name);
     const entry = this.catalogue.get(name);
     if (!parsed || !entry) return { text: `The MCP tool ${name} is not available in this run.`, isError: true, code: 'mcp_tool_unknown' };
     if (entry.changed) return this.heldAnswer(name, entry);
+    if (entry.appOnly) return { text: `The MCP tool ${name} is only for its app view, so the model cannot call it.`, isError: true, code: 'mcp_tool_app_only' };
     if (entry.builtin) return this.runBuiltin(entry.server, entry.tool, args);
     let session = this.sessions.get(entry.server);
     if (!session || session.state !== 'ready') {
@@ -470,7 +484,10 @@ export class McpManager {
     }
     try {
       const result = await session.callTool(entry.tool, args, options);
-      return { text: result.text, images: result.images, links: result.links, isError: result.isError, truncated: result.truncated };
+      const cardKey = this.cardKeys.get(entry.server);
+      const owner = run?.sessionId && run.runId ? { sessionId: run.sessionId, runId: run.runId } : undefined;
+      const card = result.card && cardKey ? await keepCardRun(session, cardKey, result.card, result.result, run?.autonomy, owner) : undefined;
+      return { text: result.text, images: result.images, links: result.links, isError: result.isError, truncated: result.truncated, ...(card ? { card } : {}) };
     } catch (error) {
       const code = error instanceof McpError ? error.code : 'mcp_call_failed';
       if (code === 'mcp_sign_in_required') return this.signInAnswer(entry.server);
@@ -495,7 +512,33 @@ export class McpManager {
   }
 
   async close(): Promise<void> {
+    this.closed = true;
     for (const name of [...this.sessions.keys()]) await this.stop(name);
+  }
+
+  /**
+   * A card's call after the run ended: the server starts again through the same approval and start as a run's own start. The answer
+   * is null when it is running, else the reason in words, which the card shows. A server started here is stopped by retireForCard.
+   */
+  async reviveForCard(name: string): Promise<string | null> {
+    const spec = this.specs.get(name);
+    if (!spec) return 'the app is no longer part of this project';
+    if (spec.disabled) return 'the app is turned off on the Plugins page';
+    if (this.sessions.get(name)?.state === 'ready') return null;
+    if (!(await this.isApproved(spec))) return 'the app is not approved to start: approve it on its row in Tool servers';
+    await this.prepareOne(spec);
+    if (this.sessions.get(name)?.state === 'ready') {
+      this.cardStarted.add(name);
+      return null;
+    }
+    if (this.signInPending.has(name)) return signInNotice(name);
+    return this.startFailureReasons.get(name)?.reason ?? 'the app did not start';
+  }
+
+  /** Stops a server a card started, once the run is over. While the run is still going, the run keeps its server. */
+  async retireForCard(name: string): Promise<void> {
+    if (!this.closed || !this.cardStarted.delete(name)) return;
+    await this.stop(name);
   }
 
   private key(server: string, tool: string): string {
@@ -580,6 +623,9 @@ export class McpManager {
       onToolsChanged: () => this.relist(spec.name),
     });
     this.sessions.set(spec.name, session);
+    const cardKey = cardServerKey({ root: this.options.root, scope: spec.scope, name: spec.name, fingerprint: mcpServerFingerprint(spec) });
+    this.cardKeys.set(spec.name, cardKey);
+    registerCardServer(cardKey, spec.name, session, { revive: () => this.reviveForCard(spec.name), retire: () => this.retireForCard(spec.name) }, this.options.root);
     try {
       await session.start();
       const { tools, rejected } = await session.listTools();
@@ -652,6 +698,7 @@ export class McpManager {
         description: tool.description,
         inputSchema: tool.inputSchema,
         annotations: tool.annotations,
+        ...(tool.appOnly ? { appOnly: true } : {}),
         pin,
         changed: kind !== undefined,
         ...(kind ? { kind } : {}),
@@ -668,6 +715,9 @@ export class McpManager {
   private async stop(server: string): Promise<void> {
     const session = this.sessions.get(server);
     this.sessions.delete(server);
+    const cardKey = this.cardKeys.get(server);
+    this.cardKeys.delete(server);
+    if (session && cardKey) unregisterCardServer(cardKey, session);
     this.dropCatalogue(server);
     // A session that already failed on its own, seen only now: the crash counts toward the cap, once.
     if (session?.state === 'error' && !this.signInPending.has(server) && !session.killedByTimeout) this.noteCrash(server);

@@ -38,7 +38,7 @@ export function visibleEntries(entries: readonly Entry[]): Entry[] {
     // A tool result that made files keeps its file cards: the picture or document is in the chat where it was made. So does one with a
     // card to press (connect an app, sign in again): Tic said "a Connect card is shown", and none was (1 January 2027).
     if (entry.role === 'tool') {
-      if (entry.files?.length || entry.cards?.length) out.push(entry);
+      if (entry.files?.length || entry.cards?.length || entry.appView) out.push(entry);
       // A failed action says so in the chat, in its own short words.
       if (!entry.files?.length && entry.failed && entry.shown) out.push({ ...entry, role: 'note', text: entry.shown });
       continue;

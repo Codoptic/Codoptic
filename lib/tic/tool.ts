@@ -49,6 +49,8 @@ export interface ToolOutcome {
   choices?: Choices;
   /** Cards to show under the reply: see TicCard. */
   cards?: TicCard[];
+  /** An app's view this result opens in the chat (components/chat/AppCard.tsx). The view is read by the card, never from this text. */
+  appView?: { server: string; tool: string; uri: string; text?: string };
   /** The figures a made document holds that the person never gave (none, once put right): the final answer says so once. */
   unsourced?: OpenFigures;
 }

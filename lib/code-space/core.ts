@@ -88,7 +88,7 @@ export interface CodeSpaceToolCall {
   error?: string;
   durationMs?: number;
   /** Pictures and links a tool server returned, shown on the tool line. */
-  media?: { pictures?: string[]; links?: Array<{ uri: string; name: string }> };
+  media?: { pictures?: string[]; links?: Array<{ uri: string; name: string }>; card?: { uri: string; server: string; tool: string } };
   /** An Undo for this call's change, shown on its tool line until it lapses. */
   undo?: CodeSpaceUndo;
   /** Project files this call saved as pictures. */

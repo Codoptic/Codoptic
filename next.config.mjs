@@ -20,8 +20,10 @@ const nextConfig = {
     '/api/tic/**': ['./node_modules/@fontsource/inter/files/*.woff2', './node_modules/@fontsource-variable/source-serif-4/files/*.woff2', './node_modules/@fontsource-variable/jetbrains-mono/files/*.woff2'],
   },
   // No other site may show Codoptic inside its own page: approvals are given here, and a hidden frame could catch a click.
+  // frame-src limits what the page itself may frame to its own origin and blob: files (the PDF preview, the graph view); a card's
+  // view cannot use this, it has its own policy, but a navigation inside a card must not reach another address either.
   async headers() {
-    return [{ source: '/:path*', headers: [{ key: 'Content-Security-Policy', value: "frame-ancestors 'self'" }, { key: 'X-Frame-Options', value: 'SAMEORIGIN' }] }];
+    return [{ source: '/:path*', headers: [{ key: 'Content-Security-Policy', value: "frame-ancestors 'self'; frame-src 'self' blob:" }, { key: 'X-Frame-Options', value: 'SAMEORIGIN' }] }];
   },
   turbopack: {
     rules: {
