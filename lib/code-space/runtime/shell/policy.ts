@@ -17,6 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { analyzeShellCommand, type SimpleCommand } from './parse';
 import { decodeAnsiCQuotes, hasAnsiCQuoting } from './ansiC';
+import { withoutFileText } from './fileText';
 import { programName, runnerPayload, runsThroughXargs, shellPayload, stripWrappers } from './argv';
 import { extraWriteTargets, sedScriptTargets, serverChoosesFileName } from './extraWriters';
 import { globReach, hasPattern } from './globReach';
@@ -510,9 +511,10 @@ function analyse(line: string, root: string, cwd: { value: string }, reasons: Ju
   }
   if (depth > 0) {
     // A line inside `bash -c` or a substitution is read like the top one.
-    if (hasAnsiCQuoting(line)) reasons.unjudged.push("uses $'...' or $\"...\" quoting");
+    const own = withoutFileText(line);
+    if (hasAnsiCQuoting(own)) reasons.unjudged.push("uses $'...' or $\"...\" quoting");
     line = decodeAnsiCQuotes(line);
-    if (FUNCTION_DEFINITION.test(line)) reasons.unjudged.push('defines a shell function');
+    if (FUNCTION_DEFINITION.test(decodeAnsiCQuotes(own))) reasons.unjudged.push('defines a shell function');
   }
   const analysis = analyzeShellCommand(line);
   if (!analysis.ok) reasons.ask.push(`cannot be analysed safely: ${analysis.reason}`);
@@ -544,17 +546,21 @@ export function writesProtectedFile(line: string): boolean {
 }
 
 export function decideShellCommand(line: string, opts: { root: string; cwd?: string; deletableUnder?: string[]; createdPaths?: Set<string>; sandboxActive?: boolean; tempDir?: string }): ShellDecision {
-  const original = line;
+  // The line's own words: the text of a file it writes (`cat > a.js <<'EOF'`) is not shell. JavaScript functions in such a text were taken
+  // for shell functions, and an unattended run waited 10 minutes for an answer each time (2 January 2027).
+  const own = withoutFileText(line);
+  const words = decodeAnsiCQuotes(own);
   // `$'cp'` is `cp`. Judge the line as the shell will read it (QA3-01).
   line = decodeAnsiCQuotes(line);
   const reasons: Judgement = { deny: [], ask: [], unjudged: [], inline: [], ...(opts.deletableUnder?.length ? { deletable: opts.deletableUnder } : {}), ...(opts.tempDir ? { tempDir: opts.tempDir } : {}), ...(opts.createdPaths ? { created: opts.createdPaths } : {}), ...(CHANGES_TMPDIR.test(line) ? { changesTmpdir: true } : {}) };
   const commands: string[] = [];
-  if (FORK_BOMB.test(line)) reasons.deny.push('fork bomb');
-  if (hasAnsiCQuoting(original)) reasons.unjudged.push("uses $'...' or $\"...\" quoting");
-  if (FUNCTION_DEFINITION.test(line)) reasons.unjudged.push('defines a shell function');
+  if (FORK_BOMB.test(words)) reasons.deny.push('fork bomb');
+  if (hasAnsiCQuoting(own)) reasons.unjudged.push("uses $'...' or $\"...\" quoting");
+  if (FUNCTION_DEFINITION.test(words)) reasons.unjudged.push('defines a shell function');
   if (!line.trim()) return { verdict: 'deny', reasons: ['empty command'], commands };
   if (writesTrustState(line)) reasons.deny.push("writes Codoptic's trust or token state");
-  if (writesProtectedFile(line)) reasons.ask.push('changes an instruction, hook or MCP config file');
+  // With a sandbox the system itself keeps these files closed, so a text that only mentions one need not ask.
+  if (writesProtectedFile(opts.sandboxActive ? words : line)) reasons.ask.push('changes an instruction, hook or MCP config file');
   // A command that starts outside the project (a helper's cwd pointing at its parent tree, say) is judged by the person,
   // since the rest of this policy measures what it writes against the project root (QA C-4).
   if (opts.cwd && !isInside(opts.root, opts.cwd)) reasons.ask.push(`runs in a folder outside the project (${opts.cwd.slice(0, 80)})`);
@@ -567,7 +573,7 @@ export function decideShellCommand(line: string, opts: { root: string; cwd?: str
     // With a sandbox running, an unjudged command runs inside it: its writes stay in the project. A launcher starts a program
     // outside that boundary, so it still asks. With no sandbox nothing contains it, so it asks.
     if (!opts.sandboxActive) reasons.ask.push(...reasons.unjudged.map((reason) => `cannot be judged from its words (${reason})`));
-    else if (LAUNCHERS.test(line)) reasons.ask.push(`starts a program outside the shell (${reasons.unjudged[0]})`);
+    else if (LAUNCHERS.test(words)) reasons.ask.push(`starts a program outside the shell (${reasons.unjudged[0]})`);
   }
   const offlineInstead = reasons.inline.length > 0 && !reasons.ask.length && !reasons.secrets?.size && !LAUNCHERS.test(line);
   reasons.ask.push(...reasons.inline);
