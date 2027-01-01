@@ -63,12 +63,18 @@ export function VersionsPanel({ designId, boards, currentBoardId, onClose, onKep
 
   useEffect(() => {
     void load();
-    // While versions are being made the panel reads their state every two seconds; it stops when they stop.
+  }, [designId]);
+
+  // While versions are being made the panel reads their state every two seconds; it does not poll when nothing is running.
+  const running = state.running;
+  useEffect(() => {
+    if (!running) return;
     const timer = setInterval(() => {
       void load();
     }, 2000);
     return () => clearInterval(timer);
-  }, [designId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load reads the design id only
+  }, [designId, running]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

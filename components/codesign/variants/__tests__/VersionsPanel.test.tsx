@@ -95,6 +95,29 @@ describe('the versions panel', () => {
     await act(async () => root.unmount());
   });
 
+  it('reads the job again every two seconds only while versions are being made', async () => {
+    vi.useFakeTimers();
+    try {
+      const idle = stubFetch({ get: () => json({ job: job('done', [{ n: 1, name: 'Bold type', status: 'done' }]), running: false }) });
+      const { root } = await mount();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(idle.filter((c) => c.method === 'GET')).toHaveLength(1);
+      await act(async () => root.unmount());
+
+      const live = stubFetch({ get: () => json({ job: job('running', [{ n: 1, name: 'Bold type', status: 'running' }]), running: true }) });
+      const again = await mount();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(live.filter((c) => c.method === 'GET').length).toBeGreaterThanOrEqual(4);
+      await act(async () => again.root.unmount());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('Keep sends the version number, and tells the editor to read the design again', async () => {
     const calls = stubFetch({
       get: () => json({ job: job('done', [{ n: 1, name: 'Bold type', status: 'done' }]), running: false }),
