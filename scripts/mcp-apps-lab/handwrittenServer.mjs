@@ -34,8 +34,11 @@ function show(data) {
     list.appendChild(item);
   });
   document.getElementById("count").textContent = (data.rows || []).length + " tasks";
-  // The whole page, margins and the row of buttons included: the body's own box ends above the buttons.
-  send({ method: "ui/notifications/size-changed", params: { height: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight) } });
+  // The lowest element's bottom edge plus the body margin: the body's own box ends above the row of buttons, and the page's
+  // height is never less than the frame it is shown in, so neither of those is used.
+  var bottom = 0;
+  document.querySelectorAll("body *").forEach(function (el) { bottom = Math.max(bottom, el.getBoundingClientRect().bottom); });
+  send({ method: "ui/notifications/size-changed", params: { height: Math.ceil(bottom) + 8 } });
 }
 window.addEventListener("message", function (event) {
   var m = event.data;
