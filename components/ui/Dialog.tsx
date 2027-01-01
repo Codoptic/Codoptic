@@ -22,7 +22,14 @@ export function Dialog({ title, description, onClose, actions, children, width =
     // The browser gives focus to the first control, the close button. React focuses `autoFocus` before the dialog is open and leaves no
     // attribute, so a field that is to be typed in at once is marked with data-autofocus.
     dialog?.querySelector<HTMLElement>('[data-autofocus]')?.focus();
-    return () => dialog?.close();
+    return () => {
+      dialog?.close();
+      // When the dialog goes with focus inside it, the browser gives focus to nothing, so a keyboard user is left on the page. Give it to
+      // the control marked data-dialog-return (the one that opened the surface), if there is one.
+      if (!document.activeElement || document.activeElement === document.body) {
+        document.querySelector<HTMLElement>('[data-dialog-return]')?.focus();
+      }
+    };
   }, []);
   return (
     <dialog
