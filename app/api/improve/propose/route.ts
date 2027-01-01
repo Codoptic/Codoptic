@@ -21,6 +21,15 @@ export async function POST(req: Request) {
   if (!parsed.success) return Response.json({ card: null }, { status: 400 });
   const { sentence, providerId, model, apiKey } = parsed.data;
   const session = { id: providerId as ProviderId, model, apiKey };
-  const card = await proposeNumberGoal(sentence, sessionProposer(session, req.signal));
-  return Response.json({ card });
+  const ask = sessionProposer(session, req.signal);
+  let unreachable = false;
+  const card = await proposeNumberGoal(sentence, async (system, content) => {
+    try {
+      return await ask(system, content);
+    } catch (error) {
+      unreachable = true;
+      throw error;
+    }
+  });
+  return Response.json({ card, ...(unreachable ? { unreachable: true } : {}) });
 }

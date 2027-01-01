@@ -866,6 +866,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
   const entries: Array<Pick<RuntimeToolDefinition, 'name' | 'description' | 'riskLevel' | 'permission'> & Partial<RuntimeToolDefinition>> = [
     { name: 'attempt_completion', description: 'Finish the run with a summary. Handled by the agent loop.', riskLevel: 'safe', permission: 'auto' },
     { name: 'tool_search', description: 'Search the tool catalogue for tools that are not loaded yet. Lists names only, twenty MCP tools at a time: pass offset to see the next page.', riskLevel: 'safe', permission: 'auto' },
+    { name: 'propose_number_goal', description: 'Show a measure card for a number a command prints. Changes nothing; the person presses Start on it.', riskLevel: 'safe', permission: 'auto' },
     { name: 'suggest_app', description: 'Suggest that the person connect an app they have not connected yet. Shows a card; connects nothing.', riskLevel: 'safe', permission: 'auto' },
     { name: 'write_plan_artifact', description: 'Write the plan artifact for this run and pause for the user.', riskLevel: 'safe', permission: 'auto' },
     { name: 'record_verdict', description: 'Record the critic verdict as a structured result. Only the critic role is offered it.', riskLevel: 'safe', permission: 'auto' },

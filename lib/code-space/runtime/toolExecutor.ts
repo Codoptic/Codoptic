@@ -112,6 +112,7 @@ import { suggestApp } from './mcp/suggestApp';
 import type { ToolHost } from './tools/host';
 import { invalidateRepositoryFileCache } from './repoMap';
 import { blockedByMode } from './tools/modePolicy';
+import { proposeNumberGoalTool } from '@/lib/improve/cardTool';
 
 export {
   type CheckpointSink,
@@ -694,6 +695,8 @@ export class ToolExecutor implements ToolHost {
           };
         case 'tool_search':
           return toolSearch(this, call, ctx);
+        case 'propose_number_goal':
+          return await proposeNumberGoalTool(ctx, call);
         case 'suggest_app':
           return await suggestApp(ctx, typeof call.input.need === 'string' ? call.input.need : '');
         default:

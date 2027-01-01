@@ -79,7 +79,8 @@ export function ImproveCard({
   sessionId: string;
   provider: ImproveProvider;
   onStarted: (goal: unknown) => void;
-  onSendNormal: () => void;
+  /** Absent on a card from the conversation: the message was already sent as an ordinary one. */
+  onSendNormal?: () => void;
 }) {
   const [draft, setDraft] = useState<Draft>(() => draftFrom(card));
   const [tried, setTried] = useState<TryResult | null>(null);
@@ -164,7 +165,7 @@ export function ImproveCard({
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button tone="go" filled icon={Play} busy={starting} onClick={start}>Start</Button>
-        <Button tone="plain" filled onClick={onSendNormal}>Send as a normal message</Button>
+        {onSendNormal ? <Button tone="plain" filled onClick={onSendNormal}>Send as a normal message</Button> : null}
         <span className="min-w-0 text-ink-300">Runs on a copy of {projectName}. Nothing is merged.</span>
       </div>
     </section>

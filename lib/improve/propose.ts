@@ -6,26 +6,10 @@
  */
 import { chatTurnWithTools, type ProviderSession, type ToolSpec } from '@/lib/agent/providers';
 import { ImproveSettingsSchema, type ImproveSettings } from '@/lib/code-space/runtime/goalStore';
+import { PROPOSE_NUMBER_GOAL_SPEC } from '@/lib/code-space/runtime/tools/specs';
 
-export const PROPOSE_TOOL: ToolSpec = {
-  name: 'propose_number_goal',
-  description: 'Propose a measure card: a command that prints a number, and the way to read and judge it. Call it only when the person asks to improve a number that a command prints.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      command: { type: 'string', description: 'The shell command that prints the number, for example "npm run bench".' },
-      ruleKind: { type: 'string', enum: ['line', 'json'], description: '"line" reads the number with a pattern with one capture group; "json" reads it from a field path.' },
-      pattern: { type: 'string', description: 'For "line": a regular expression with one capture group around the number.' },
-      jsonPath: { type: 'array', items: { type: 'string' }, description: 'For "json": the keys from the top of the JSON to the number.' },
-      direction: { type: 'string', enum: ['lower', 'higher'], description: 'Which way is better for the number.' },
-      target: { type: 'number', description: 'Optional target in the number\'s unit, only when the person named one.' },
-      checksCommand: { type: 'string', description: 'Optional: the project\'s own checks, only when the person or the project names them.' },
-      maxHours: { type: 'number', description: 'Optional working time in hours, only when the person named a time limit.' },
-      reason: { type: 'string', description: 'One short sentence in plain words for the person: what will be improved and how it is read.' },
-    },
-    required: ['command', 'ruleKind', 'direction', 'reason'],
-  },
-};
+/** The same tool the coding agent calls (specs.ts), so the card's schema has one source. */
+export const PROPOSE_TOOL: ToolSpec = PROPOSE_NUMBER_GOAL_SPEC;
 
 export const PROPOSE_INSTRUCTIONS = [
   'You turn one sentence from a person into a measure card for an improve-by-number run, or you say nothing.',

@@ -104,6 +104,7 @@ import { getApiKey } from './workspace/helpers';
 import { ImproveCard } from '@/components/improve/ImproveCard';
 import { ImproveGoal } from '@/components/improve/ImproveGoal';
 import { proposeImproveCard, type ImproveCardProposal, type ImproveProvider } from '@/lib/code-space/client/improveRequests';
+import { parseImproveCommand } from '@/lib/code-space/client/improveCommand';
 import { planBranch } from './workspace/branchConversation';
 import { useRegisterPaletteCommands } from '@/components/command-palette/CommandPaletteProvider';
 import { BranchBanner } from './BranchBanner';
@@ -116,7 +117,8 @@ const GOAL_COMMAND: SlashCommand = { name: 'goal', description: 'Keep working un
 
 const REVIEW_COMMAND: SlashCommand = { name: 'review', description: 'Reviewers check a change, then a checker rules on each finding', argumentHint: '[branch or #PR] [--base parent]', origin: 'app', aliases: ['code-review', 'security-review'] };
 const BEST_COMMAND: SlashCommand = { name: 'best', description: 'Several tries at the task; the evidence picks the best one', argumentHint: '[2-4] <task>', origin: 'app' };
-const BUILT_IN: SlashCommand[] = [GOAL_COMMAND, REVIEW_COMMAND, BEST_COMMAND, ...APP_COMMANDS];
+const IMPROVE_COMMAND: SlashCommand = { name: 'improve', description: 'Make a number a command prints better, measured on a copy', argumentHint: '<what to improve>', origin: 'app' };
+const BUILT_IN: SlashCommand[] = [GOAL_COMMAND, REVIEW_COMMAND, BEST_COMMAND, IMPROVE_COMMAND, ...APP_COMMANDS];
 
 
 interface AgentPanelProps {
@@ -873,7 +875,7 @@ export function AgentPanel({
   const alone = !/\s/.test(prompt.trim());
   const goalTaken = /^\s*(?:\/\S+\s+)*\/goal\s/.test(prompt);
   const offeredCommands = useMemo(
-    () => slashCommands.filter((command) => (command === REVIEW_COMMAND || command === BEST_COMMAND ? slash?.leading && alone : command === GOAL_COMMAND ? slash?.leading && !goalTaken : command.origin === 'app' ? slash?.leading && alone : true)),
+    () => slashCommands.filter((command) => (command === REVIEW_COMMAND || command === BEST_COMMAND ? slash?.leading && alone : command === GOAL_COMMAND ? slash?.leading && !goalTaken : command === IMPROVE_COMMAND ? slash?.leading : command.origin === 'app' ? slash?.leading && alone : true)),
     [slash?.leading, alone, goalTaken, slashCommands],
   );
   const showSlashPicker = slash !== null && !slashDismissed && slashLoaded && (filterCommands(offeredCommands, slash.query, slash.leading).length > 0 || (slash.query === '' && slash.leading));
@@ -886,11 +888,11 @@ export function AgentPanel({
     slashRootRequested.current = projectRootPath;
     void fetchCommands(projectRootPath).then((outcome) => {
       // The app's own commands work also when the project's could not be read.
-      const theirs = outcome.ok ? outcome.commands.filter((command) => command.name !== GOAL_COMMAND.name && command.name !== REVIEW_COMMAND.name && command.name !== BEST_COMMAND.name) : [];
+      const theirs = outcome.ok ? outcome.commands.filter((command) => command.name !== GOAL_COMMAND.name && command.name !== REVIEW_COMMAND.name && command.name !== BEST_COMMAND.name && command.name !== IMPROVE_COMMAND.name) : [];
       const taken = new Set(theirs.filter((command) => command.origin !== 'skill').map((command) => command.name));
       const own = APP_COMMANDS.filter((command) => !taken.has(command.name));
       const names = new Set<string>(own.map((command) => command.name));
-      setSlashCatalog({ rootPath: projectRootPath, commands: [GOAL_COMMAND, REVIEW_COMMAND, BEST_COMMAND, ...own, ...theirs.filter((command) => !names.has(command.name))] });
+      setSlashCatalog({ rootPath: projectRootPath, commands: [GOAL_COMMAND, REVIEW_COMMAND, BEST_COMMAND, IMPROVE_COMMAND, ...own, ...theirs.filter((command) => !names.has(command.name))] });
     });
   }, [projectRootPath]);
   useEffect(() => {
@@ -1226,30 +1228,32 @@ export function AgentPanel({
   const ownCommandNames = slashCommands.filter((command) => command.origin === 'project' || command.origin === 'user').map((command) => command.name);
 
   /** The one way out of the message box, for Enter and for the button. */
-  /**
-   * A plain message in Code mode may be a number goal in one sentence (V2). The model decides (lib/improve/propose.ts): when it
-   * proposes a card, the card waits in front of the composer and nothing is sent; otherwise the message goes on exactly as before.
-   * A conversation with a goal that is still going is never asked, so its messages and steers are unchanged.
-   */
+  /** The model, as a number goal's proposal asks for it. */
+  const improveProviderInfo = (): ImproveProvider => {
+    const { provider } = useDiagramStore.getState();
+    return { providerId: provider.provider, model: provider.customModel?.trim() || provider.model || getProviderDefaultModel(provider.provider), apiKey: provider.apiKey || getApiKey(provider.provider) || '' };
+  };
+  /** /improve <sentence>: the card at once, from the propose route. An empty card when the sentence is missing or no card came back. */
+  const runImproveCommand = (sentence: string) => {
+    if (!projectRootPath || !session?.id) return setReviewNotice({ text: 'Open a folder to improve a number.' });
+    const root = projectRootPath;
+    const name = root.split('/').filter(Boolean).pop() ?? root;
+    const sessionId = session.id;
+    const providerInfo = improveProviderInfo();
+    const show = (card: ImproveCardProposal) => setImproveCard({ card, root, name, sessionId, provider: providerInfo });
+    const blank = (text: string, reason: string): ImproveCardProposal => ({ sentence: text, settings: { command: '', rule: { kind: 'line', pattern: '' }, direction: 'lower' }, reason });
+    if (!sentence) return show(blank('', 'Say which number to improve, or fill in the card.'));
+    void proposeImproveCard(sentence, providerInfo).then(({ card, unreachable }) => {
+      if (card) return show(card);
+      show(blank(sentence, unreachable ? 'The model cannot be reached, so no card was made. Fill in the card, or send the sentence as a message.' : 'No number to improve was found in that sentence. Fill in the card, or send the sentence as a message.'));
+    });
+  };
+
   const send = (text: string, mentions: SelectedMention[], now = false) => {
     const value = text.trim();
-    const goalLive = Boolean(session?.runInfo?.goal && ['active', 'waiting', 'asleep'].includes(session.runInfo.goal.status));
-    if (value && !value.startsWith('/') && !pointing.items.length && !mentions.length && !isRunning && !goalLive && agentMode === 'code' && projectRootPath && session?.id) {
-      const { provider } = useDiagramStore.getState();
-      const providerInfo = { providerId: provider.provider, model: provider.customModel?.trim() || provider.model || getProviderDefaultModel(provider.provider), apiKey: provider.apiKey || getApiKey(provider.provider) || '' };
-      void proposeImproveCard(value, providerInfo).then((card) => {
-        if (card) setImproveCard({ card, root: projectRootPath, name: projectRootPath.split('/').filter(Boolean).pop() ?? projectRootPath, sessionId: session.id, provider: providerInfo });
-        else sendPlainRef.current(text, mentions, now);
-      });
-      return;
-    }
-    sendPlainRef.current(text, mentions, now);
-  };
-  const sendPlainRef = useRef<(text: string, mentions: SelectedMention[], now?: boolean) => void>(() => undefined);
-
-  const sendPlain = (text: string, mentions: SelectedMention[], now = false) => {
-    const value = text.trim();
     if (!value && !pointing.items.length) return;
+    const improve = parseImproveCommand(value);
+    if (improve) return runImproveCommand(improve.sentence);
     const app = parseAppCommand(value, ownCommandNames);
     if (app) return runAppCommand(app.name, app.rest);
     const audit = parseAuditCommand(value);
@@ -1295,8 +1299,6 @@ export function AgentPanel({
     setPrompt('');
     setPromptMentions([]);
   };
-
-  sendPlainRef.current = sendPlain;
 
   const handleOpenPlanFile = (filePath: string) => {
     if (onOpenPlanFile) {
@@ -1441,6 +1443,23 @@ export function AgentPanel({
 
     if (item.kind === 'app_action') {
       return <AppActionCard key={item.id} title={item.title} detail={item.detail} action={item.action} status={item.status} />;
+    }
+
+    if (item.kind === 'improve_card') {
+      if (!projectRootPath || !session?.id) return null;
+      const root = projectRootPath;
+      return (
+        <div key={item.id} className="my-3">
+          <ImproveCard
+            card={{ sentence: '', settings: item.settings, reason: item.reason }}
+            projectRoot={root}
+            projectName={root.split('/').filter(Boolean).pop() ?? root}
+            sessionId={session.id}
+            provider={improveProviderInfo()}
+            onStarted={() => setImproveTick((tick) => tick + 1)}
+          />
+        </div>
+      );
     }
 
     if (item.kind === 'run_details') {
@@ -1641,7 +1660,7 @@ export function AgentPanel({
             onSendNormal={() => {
               const sentence = improveCard.card.sentence;
               setImproveCard(null);
-              sendPlainRef.current(sentence, []);
+              send(sentence, []);
             }}
           />
         </div>

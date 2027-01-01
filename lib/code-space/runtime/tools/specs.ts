@@ -21,9 +21,36 @@ export const RUN_SCRIPT_SPEC: ToolSpec = {
   },
 };
 
+/**
+ * A measure card for one sentence that asks to make a number a command prints better (V2). It changes nothing and needs no
+ * approval: the card waits, and the person presses Start. Not offered in Ask or Plan mode, to helpers, or while a goal runs
+ * (lib/improve/cardTool.ts decides that when it is called).
+ */
+export const PROPOSE_NUMBER_GOAL_SPEC: ToolSpec = {
+  name: 'propose_number_goal',
+  description:
+    'Show a measure card for a sentence that asks to make a number a command prints better (faster, smaller, higher). Call it only when the person asks for that; it changes nothing, and the person presses Start. Then reply in one sentence.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      command: { type: 'string', description: 'The shell command that prints the number, for example "npm run bench".' },
+      ruleKind: { type: 'string', enum: ['line', 'json'], description: '"line" reads the number with a pattern with one capture group; "json" reads it from a field path.' },
+      pattern: { type: 'string', description: 'For "line": a regular expression with one capture group around the number.' },
+      jsonPath: { type: 'array', items: { type: 'string' }, description: 'For "json": the keys from the top of the JSON to the number.' },
+      direction: { type: 'string', enum: ['lower', 'higher'], description: 'Which way is better for the number.' },
+      target: { type: 'number', description: 'Optional target in the number\'s unit, only when the person named one.' },
+      checksCommand: { type: 'string', description: 'Optional: the project\'s own checks, only when the person or the project names them.' },
+      maxHours: { type: 'number', description: 'Optional working time in hours, only when the person named a time limit.' },
+      reason: { type: 'string', description: 'One short sentence in plain words for the person: what will be improved and how it is read.' },
+    },
+    required: ['command', 'ruleKind', 'direction', 'reason'],
+  },
+};
+
 /** Tool specs advertised to the model for Code mode. */
 export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   RUN_SCRIPT_SPEC,
+  PROPOSE_NUMBER_GOAL_SPEC,
   {
     name: 'read_file',
     description:
