@@ -175,7 +175,7 @@ describe('what Google can refuse or keep waiting on', () => {
     const { net, tool } = setup();
     net.faults.push({ match: (u) => u.includes('/gmail/v1/users/me/messages?'), kind: 'status', status: 403 });
     const out = await tool('gmail_search').run({ query: 'x' }, ctx);
-    expect(out.text).toContain('turn the app on');
+    expect(out.text).toContain('Turn Gmail on in the Google card');
     expect(net.seen.filter((s) => s.url.includes('/messages?'))).toHaveLength(1);
   });
 

@@ -19,7 +19,7 @@ import * as office from '../../google/office';
 
 export { GoogleError, type GoogleDeps, type GoogleSecrets } from '../../google/client';
 export { buildRawMessage } from '../../google/gmail';
-export { SIGN_IN_TTL_MS, adoptEnvGoogleClient, disconnectGoogle, googleStatus, saveGoogleClient, startGoogleConnect, type GoogleStatus } from '../../google/signIn';
+export { SIGN_IN_TTL_MS, adoptEnvGoogleClient, checkGoogle, disconnectGoogle, googleStatus, saveGoogleClient, startGoogleConnect, type GoogleStatus } from '../../google/signIn';
 export { ORIGINAL_SCOPES as GOOGLE_SCOPES } from '../../google/scopes';
 
 const TEXT_OUT_LIMIT = 20_000;

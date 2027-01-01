@@ -9,8 +9,8 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
-import { ACCOUNT, GoogleError, apiJson, clientPair, form, resolve, send, tokenRequest, REVOKE_URL, type GoogleDeps, type Session } from './client';
-import { appsOn, scopesFor, type AppId } from './scopes';
+import { ACCOUNT, GoogleError, accessToken, apiJson, clientPair, form, resolve, send, tokenRequest, REVOKE_URL, type GoogleDeps, type Session } from './client';
+import { appsOn, ORIGINAL_SCOPES, scopesFor, type AppId } from './scopes';
 
 const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GMAIL_PROFILE = 'https://gmail.googleapis.com/gmail/v1/users/me/profile';
@@ -121,6 +121,11 @@ export async function startGoogleConnect(deps: GoogleDeps = {}, apps: readonly A
       if (!refresh) throw new GoogleError('token', 'Google did not give a long-lived sign-in. Remove Codoptic from your Google account permissions, then connect again.');
       await r.secrets.set(ACCOUNT.refresh, refresh);
       await r.secrets.set(ACCOUNT.signedIn, String(r.now()));
+      // Google lists every scope it granted, including those from before this sign-in. Without a list, the record is what was asked for.
+      const before = (await r.secrets.get(ACCOUNT.granted))?.split(' ').filter(Boolean) ?? (hadSignIn ? [...ORIGINAL_SCOPES] : []);
+      const granted = typeof exchanged.body.scope === 'string' ? exchanged.body.scope.split(' ').filter(Boolean) : [...new Set([...before, ...scopesFor(apps)])];
+      await r.secrets.set(ACCOUNT.granted, granted.join(' '));
+      await r.secrets.remove(ACCOUNT.ended);
       const session: Session = { token: { value: exchanged.body.access_token, expiresAt: r.now() + 60_000 } };
       const profile = await apiJson(r, session, 'GET', GMAIL_PROFILE);
       if (typeof profile.emailAddress === 'string') await r.secrets.set(ACCOUNT.email, profile.emailAddress);
@@ -142,6 +147,7 @@ export async function saveGoogleClient(input: { clientId: string; clientSecret: 
   await r.secrets.remove(ACCOUNT.refresh);
   await r.secrets.remove(ACCOUNT.email);
   await r.secrets.remove(ACCOUNT.signedIn);
+  await r.secrets.remove(ACCOUNT.granted);
   await r.secrets.set(ACCOUNT.clientId, id);
   await r.secrets.set(ACCOUNT.clientSecret, secret);
 }
@@ -159,6 +165,10 @@ export interface GoogleStatus {
   configured: boolean;
   connected: boolean;
   email?: string;
+  /** The scopes Google granted in this sign-in (the original three when the record was not kept). */
+  grantedScopes?: string[];
+  /** True when Google ended or revoked the last sign-in, and the person has not connected again since. */
+  ended?: boolean;
   /** When the sign-in was made, if it was recorded (today's sign-ins were not dated). */
   signedInAt?: number;
   /** True when the sign-in is seven days old or more: Google ends a sign-in in Testing status after seven days. */
@@ -169,12 +179,14 @@ export async function googleStatus(deps: GoogleDeps = {}): Promise<GoogleStatus>
   const r = resolve(deps);
   const configured = Boolean((await r.secrets.get(ACCOUNT.clientId)) && (await r.secrets.get(ACCOUNT.clientSecret)));
   const connected = Boolean(await r.secrets.get(ACCOUNT.refresh));
-  if (!connected) return { configured, connected };
+  if (!connected) return { configured, connected, ended: (await r.secrets.get(ACCOUNT.ended)) !== null };
+  const recorded = await r.secrets.get(ACCOUNT.granted);
+  const grantedScopes = recorded ? recorded.split(' ').filter(Boolean) : [...ORIGINAL_SCOPES];
   const email = (await r.secrets.get(ACCOUNT.email)) ?? undefined;
   const at = Number(await r.secrets.get(ACCOUNT.signedIn));
   const signedInAt = Number.isFinite(at) && at > 0 ? at : undefined;
   const mayEnd = signedInAt !== undefined ? r.now() - signedInAt >= 7 * 86_400_000 : undefined;
-  return { configured, connected, ...(email ? { email } : {}), ...(signedInAt !== undefined ? { signedInAt, mayEnd } : {}) };
+  return { configured, connected, grantedScopes, ...(email ? { email } : {}), ...(signedInAt !== undefined ? { signedInAt, mayEnd } : {}) };
 }
 
 /** Revokes the sign-in at Google, then deletes it here either way. `revoked` is false when Google did not confirm. */
@@ -195,6 +207,23 @@ export async function disconnectGoogle(deps: GoogleDeps = {}): Promise<{ revoked
   await r.secrets.remove(ACCOUNT.refresh);
   await r.secrets.remove(ACCOUNT.email);
   await r.secrets.remove(ACCOUNT.signedIn);
+  await r.secrets.remove(ACCOUNT.granted);
+  await r.secrets.remove(ACCOUNT.ended);
   return { revoked };
 }
 
+
+/**
+ * Asks Google whether the sign-in still works, by refreshing its token. Nothing is changed at Google. `reachable` is false when the
+ * connection failed or timed out; `ended` is true when Google has ended or revoked the sign-in.
+ */
+export async function checkGoogle(deps: GoogleDeps = {}): Promise<{ reachable: boolean; ended: boolean }> {
+  const r = resolve(deps);
+  try {
+    await accessToken(r, {}, true);
+    return { reachable: true, ended: false };
+  } catch (error) {
+    if (error instanceof GoogleError && (error.code === 'revoked' || error.code === 'not_connected')) return { reachable: true, ended: true };
+    return { reachable: false, ended: false };
+  }
+}

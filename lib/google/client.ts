@@ -6,6 +6,7 @@
  * Every call has a time limit. A call that fails after Google may have acted is never repeated, so a send is never sent twice.
  */
 import { SecretKeychain } from '../code-space/runtime/mcp/keychain';
+import { appForUrl, GOOGLE_APPS } from './scopes';
 
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 export const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
@@ -23,6 +24,10 @@ export const ACCOUNT = {
   email: 'tic-google:email',
   /** When the sign-in was made (ms since epoch). Added after today's code; a sign-in without it is simply not dated. */
   signedIn: 'tic-google:signed-in-at',
+  /** The scopes Google granted in the current sign-in, space-separated. Without it, the three original scopes are taken as granted. */
+  granted: 'tic-google:granted-scopes',
+  /** Set when Google ended or revoked the sign-in, until the person connects again or disconnects. */
+  ended: 'tic-google:ended-by-google',
 } as const;
 
 export class GoogleError extends Error {
@@ -136,6 +141,7 @@ export async function accessToken(r: Resolved, session: Session, force = false):
   if (body.error === 'invalid_grant') {
     session.token = undefined;
     await r.secrets.remove(ACCOUNT.refresh);
+    await r.secrets.set(ACCOUNT.ended, String(r.now()));
     throw new GoogleError('revoked', REVOKED);
   }
   if (body.error === 'invalid_client') throw new GoogleError('token', 'Google did not accept the client id or secret. Check them in Tic’s settings.');
@@ -145,8 +151,13 @@ export async function accessToken(r: Resolved, session: Session, force = false):
 export const NOT_CONNECTED = 'Google is not connected. Connect it in Tic’s settings.';
 export const REVOKED = 'Google no longer accepts Codoptic’s sign-in. Reconnect Google in Tic’s settings.';
 
-export function apiMessage(status: number): string {
-  if (status === 403) return 'Google refused that. The connection may lack this permission: turn the app on in Tic’s settings, then sign in again.';
+/** A refusal names the app whose switch covers the address, so the person knows what to turn on and then sign in again for. */
+export function apiMessage(status: number, url?: string): string {
+  if (status === 403) {
+    const app = url ? appForUrl(url) : undefined;
+    if (app) return `Google refused ${GOOGLE_APPS[app].label}. Turn ${GOOGLE_APPS[app].label} on in the Google card, then sign in again.`;
+    return 'Google refused that. The connection may lack this permission: turn the app on in the Google card, then sign in again.';
+  }
   if (status === 404) return 'Google could not find that item.';
   if (status === 429) return 'Google is busy. Try again in a minute.';
   return `Google could not do that (HTTP ${status}).`;
@@ -163,7 +174,7 @@ export async function api(r: Resolved, session: Session, method: 'GET' | 'POST' 
   if (status === 401 && !retried) return api(r, session, method, url, json, true);
   if (status >= 200 && status < 300) return text;
   if (status >= 500 && method !== 'GET') throw unknownOutcome(url);
-  throw new GoogleError('google', apiMessage(status));
+  throw new GoogleError('google', apiMessage(status, url));
 }
 
 export const apiJson = async (r: Resolved, session: Session, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, json?: unknown) => parse(await api(r, session, method, url, json));
