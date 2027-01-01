@@ -31,7 +31,10 @@ export function AppCard({ server, tool, uri, text, onDraft }: AppCardProps) {
   const [status, setStatus] = useState<Status>('loading');
   const [srcDoc, setSrcDoc] = useState<string | null>(null);
   const [hosts, setHosts] = useState<string[]>([]);
-  const [ask, setAsk] = useState<Ask | null>(null);
+  // Asks wait in order: a second ask never replaces the first, so no call is left hanging unanswered.
+  const [asks, setAsks] = useState<Ask[]>([]);
+  const ask = asks[0] ?? null;
+  const queueAsk = (next: Ask) => setAsks((items) => [...items, next]);
   const [note, setNote] = useState('');
   const frame = useRef<HTMLIFrameElement>(null);
   const nonce = useRef('');
@@ -52,12 +55,15 @@ export function AppCard({ server, tool, uri, text, onDraft }: AppCardProps) {
     const res = await fetch('/api/mcp-apps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'view', server, uri }) }).catch(() => null);
     const body = (await res?.json().catch(() => null)) as { ok?: boolean; html?: string; reason?: string } | null;
     if (!body?.ok || typeof body.html !== 'string') {
+      // A view that cannot open gives its live place back at once; opening it again takes a place again.
+      releaseLive(id);
       setNote(body?.reason ?? 'Could not load the app view. The text result is kept.');
       setStatus('error');
       return;
     }
     const built = cardDocument(body.html, allowedHosts, nonce.current);
     if (!built.ok) {
+      releaseLive(id);
       setNote(built.reason);
       setStatus('error');
       return;
@@ -74,7 +80,7 @@ export function AppCard({ server, tool, uri, text, onDraft }: AppCardProps) {
       if (event.id !== id) return;
       stopPending();
       setSrcDoc(null);
-      setAsk(null);
+      setAsks([]);
       setStatus(event.type === 'evicted' ? 'parked' : 'stopped');
     });
     return () => {
@@ -124,7 +130,7 @@ export function AppCard({ server, tool, uri, text, onDraft }: AppCardProps) {
     if (request.kind === 'network') {
       if (allowed.includes(request.host)) return reply(okAnswer(request.id, { allowed: true }));
       if (allowed.length >= MAX_NETWORK_HOSTS) return reply(errorAnswer(request.id, 'Too many addresses for this view.'));
-      setAsk({ kind: 'network', host: request.host, request: request.id });
+      queueAsk({ kind: 'network', host: request.host, request: request.id });
       return;
     }
     if (request.kind === 'unsupported') return reply(errorAnswer(request.id, `The view cannot use ${request.method} here.`, -32601));
@@ -139,7 +145,7 @@ export function AppCard({ server, tool, uri, text, onDraft }: AppCardProps) {
       const res = await fetch('/api/mcp-apps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'call', server, tool: name, args, confirmed }), signal: controller.signal });
       const body = (await res.json().catch(() => null)) as { ok?: boolean; code?: string; reason?: string; text?: string; isError?: boolean } | null;
       if (body?.ok) reply(okAnswer(request, { content: [{ type: 'text', text: body.text ?? '' }], isError: body.isError === true }));
-      else if (body?.code === 'needs_confirmation') setAsk({ kind: 'call', name, args, request });
+      else if (body?.code === 'needs_confirmation') queueAsk({ kind: 'call', name, args, request });
       else reply(errorAnswer(request, body?.reason ?? 'The call was refused.'));
     } catch {
       if (!controller.signal.aborted) reply(errorAnswer(request, 'The call failed.'));
@@ -151,7 +157,7 @@ export function AppCard({ server, tool, uri, text, onDraft }: AppCardProps) {
   function decide(allow: boolean) {
     if (!ask) return;
     const current = ask;
-    setAsk(null);
+    setAsks((items) => items.slice(1));
     if (current.kind === 'call') {
       if (!allow) return reply(errorAnswer(current.request, 'The person did not allow this call.'));
       void runCall(current.request, current.name, current.args, true);
@@ -170,7 +176,7 @@ export function AppCard({ server, tool, uri, text, onDraft }: AppCardProps) {
     releaseLive(id);
     stopPending();
     setSrcDoc(null);
-    setAsk(null);
+    setAsks([]);
     setStatus('closed');
   }
 

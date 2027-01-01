@@ -64,7 +64,7 @@ export function createRateLimiter(perSecond: number) {
   let dropped = 0;
   return {
     take(now: number): boolean {
-      while (times.length && now - times[0] >= 1000) times.shift();
+      while (times.length && now - (times[0] ?? now) >= 1000) times.shift();
       if (times.length >= perSecond) {
         dropped += 1;
         return false;
