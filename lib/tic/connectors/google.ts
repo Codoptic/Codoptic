@@ -398,7 +398,7 @@ export function googleTools(settingsOn: boolean, deps: GoogleDeps = {}, switches
 
     define({
       name: 'make_sheet',
-      description: 'Make a new Google Sheet: rows (the first is the header) and, for more tabs, sheets. Numbers stay numbers. Text is stored as typed, so text that starts with = is text. A formula the person asked for is a cell { "formula": "SUM(B2:B3)" }, written without the equals sign.',
+      description: 'Make a new Google Sheet: rows (the first is the header; the tab is named Sheet1, so a formula elsewhere refers to Sheet1!B2) and, for more tabs, sheets. Numbers stay numbers. Text is stored as typed, so text that starts with = is text. A formula the person asked for is a cell { "formula": "SUM(B2:B3)" }, written without the equals sign.',
       inputSchema: object({ title: { type: 'string', maxLength: 200 }, rows: { type: 'array', items: { type: 'array', items: CELL, maxItems: 50 }, maxItems: 1000 }, ...MAKE_EXTRA }, ['title']),
       schema: schemas.makeSheet,
       describe: () => ({ kind: 'change' }),
