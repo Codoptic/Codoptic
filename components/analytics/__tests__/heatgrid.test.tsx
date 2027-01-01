@@ -75,12 +75,18 @@ describe('HeatGrid', () => {
     expect(cell.className).toContain('before:-inset-[4.5px]');
   });
 
-  it('gives a finger a 44px target on a touch screen, where each square is 21px', () => {
+  it('steps to the previous and next day with 44px buttons', () => {
     const report = buildSampleReport({ days: 30 });
     const el = mount(<HeatGrid days={report.days} selected={null} onSelect={() => {}} />);
-    const cell = cellsOf(el)[0]!;
-    // 21px square + 2 × 11.5px = 44px, only on a coarse pointer, so a mouse keeps the 24px target.
-    expect(cell.className).toContain('[@media(pointer:coarse)]:before:-inset-[11.5px]');
+    act(() => cellsOf(el)[5]!.click());
+    const before = readout(el);
+    const next = el.querySelector<HTMLButtonElement>('button[aria-label="Next day"]')!;
+    expect(next.className).toContain('!h-11');
+    expect(next.className).toContain('!w-11');
+    act(() => next.click());
+    expect(readout(el)).not.toBe(before);
+    act(() => el.querySelector<HTMLButtonElement>('button[aria-label="Previous day"]')!.click());
+    expect(readout(el)).toBe(before);
   });
 
   it('labels an empty day as no use, and keeps it focusable', () => {
