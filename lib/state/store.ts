@@ -297,6 +297,8 @@ interface State {
    * this, a page opened directly (Codesign, Costudio, a research report) ran on the default model, whatever was picked.
    */
   hydrateProvider: () => void;
+  /** The provider to start with when the person has chosen none (firstProvider.ts). */
+  startWithProvider: (id: ProviderId) => void;
   startAgent: (sessionId: string) => void;
   pushAgentLog: (entry: Omit<State['agentLog'][number], 'ts'>) => void;
   setAgentStage: (stage: string | null) => void;
@@ -601,6 +603,11 @@ export const useDiagramStore = create<State>()(
         providerLoaded = true;
         const saved = readUiPreference('provider');
         if (saved) set((state) => ({ provider: { ...state.provider, ...saved, apiKey: state.provider.apiKey } }));
+      },
+      startWithProvider: (id) => {
+        // Only for somebody who has chosen nothing yet, and never saved: a key added later brings the ordinary start back.
+        if (readUiPreference('provider')) return;
+        set((state) => (state.provider === DEFAULT_PROVIDER && id !== DEFAULT_PROVIDER.provider ? { provider: { provider: id, model: getProviderDefaultModel(id), apiKey: '' } } : {}));
       },
       hydrateUiPreferences: () => {
         providerLoaded = true;
