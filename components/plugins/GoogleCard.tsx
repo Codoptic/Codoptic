@@ -5,6 +5,7 @@ import { appLabels, CARD_WORDS, cardLine, cardState } from '@/lib/google/cardSta
 import { APPS } from '@/lib/google/scopes';
 import { MonogramTile } from './PluginCard';
 import { GoogleSetUp } from './GoogleSetUp';
+import { useEffect, useState } from 'react';
 import { useGoogleStatus } from './googleClient';
 
 const TONE: Record<string, string> = { good: 'text-accent-cool', warn: 'text-warn', danger: 'text-danger', quiet: 'text-ink-400', accent: 'text-accent' };
@@ -15,7 +16,19 @@ const TONE: Record<string, string> = { good: 'text-accent-cool', warn: 'text-war
  */
 export function GoogleCard({ open, onOpen, onClose }: { open: boolean; onOpen: () => void; onClose: () => void }) {
   const { status, problem, load } = useGoogleStatus();
-  const input = status ? { ...status, waiting: false, needsSignIn: status.needsSignIn } : { configured: false, connected: false, waiting: false };
+  // What the sheet reports: a sign-in in the browser that is waiting, and a check that could not reach Google.
+  const [extra, setExtra] = useState<{ waiting?: boolean; unreachable?: boolean }>({});
+  const waiting = extra.waiting === true && status?.connected !== true;
+  // A sign-in finishes in the browser, so coming back to this window reads the result.
+  useEffect(() => {
+    if (!waiting) return;
+    const look = () => void load();
+    window.addEventListener('focus', look);
+    return () => window.removeEventListener('focus', look);
+  }, [waiting, load]);
+  const input = status
+    ? { ...status, waiting, unreachable: extra.unreachable === true, needsSignIn: status.needsSignIn }
+    : { configured: false, connected: false, waiting: false };
   const state = cardState(input);
   const tic = status?.use?.tic === true;
   const code = status?.use?.code === true;
@@ -47,7 +60,7 @@ export function GoogleCard({ open, onOpen, onClose }: { open: boolean; onOpen: (
       </button>
       {open && (
         <Dialog title="Google" description="Gmail, Calendar, Drive, Docs, Sheets and Slides. One sign-in for all of them." onClose={() => { void load(); onClose(); }} width={640}>
-          <GoogleSetUp />
+          <GoogleSetUp onState={(patch) => setExtra((previous) => ({ ...previous, ...patch }))} />
         </Dialog>
       )}
     </>

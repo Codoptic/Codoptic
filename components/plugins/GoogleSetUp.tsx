@@ -81,7 +81,7 @@ function SetUpSteps() {
         </ul>
       </li>
       <li>
-        Set up the <Link href={CONSENT}>OAuth consent screen</Link>. Name it <CopyValue value="Codoptic" label="app name" />. Choose Internal if the account belongs to a Google Workspace (no weekly sign-in). Choose Testing for a personal account: Google ends the sign-in every 7 days.
+        Set up the <Link href={CONSENT}>OAuth consent screen</Link>, named <CopyValue value="Codoptic" label="app name" />. Internal suits a Google Workspace account. Testing suits a personal one, where Google ends the sign-in every 7 days.
       </li>
       <li>On a Testing app, add your own address under test users.</li>
       <li>
@@ -95,7 +95,7 @@ function SetUpSteps() {
  * The whole Google set-up for this Mac: the state, the switches for Tic and Code, one switch for each app, the steps, the client, and
  * Connect, Check, and Disconnect. Used by the Google card's sheet on the Plugins page and by Tic's Connections.
  */
-export function GoogleSetUp({ live = true }: { live?: boolean }) {
+export function GoogleSetUp({ live = true, onState }: { live?: boolean; onState?: (patch: { waiting?: boolean; unreachable?: boolean }) => void }) {
   const { status, problem, setProblem, load } = useGoogleStatus();
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
@@ -145,6 +145,7 @@ export function GoogleSetUp({ live = true }: { live?: boolean }) {
     // The address holds no secret: it is Google's sign-in page. Only the apps switched on are asked for.
     window.open(reply.data.url, '_blank', 'noopener');
     setSignIn(reply.data.url);
+    onState?.({ waiting: true });
     setNote('Finish signing in on the Google tab. This updates when you come back.');
   };
 
@@ -155,6 +156,7 @@ export function GoogleSetUp({ live = true }: { live?: boolean }) {
     setBusy(false);
     if (!reply.ok) return setProblem(reply.error);
     setUnreachable(!reply.data.reachable);
+    onState?.({ unreachable: !reply.data.reachable });
     if (!reply.data.reachable) setNote(null);
     await load();
   };
@@ -163,6 +165,7 @@ export function GoogleSetUp({ live = true }: { live?: boolean }) {
     setBusy(true);
     setProblem(null);
     setSignIn(null);
+    onState?.({ waiting: false });
     const reply = await call<{ revoked: boolean }>(GOOGLE_ROUTE, { do: 'disconnect' });
     setBusy(false);
     if (!reply.ok) return setProblem(reply.error);
