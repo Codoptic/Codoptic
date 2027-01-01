@@ -12,7 +12,7 @@ describe('the app catalogue', () => {
   it('gives every app one way to be reached: a secure address, or a program at an exact version', () => {
     for (const app of CATALOGUE) {
       expect(Boolean(app.url) !== Boolean(app.command), app.id).toBe(true);
-      if (app.url) {
+      if (app.url && !app.asks) {
         const url = new URL(app.url);
         expect(url.protocol, app.id).toBe('https:');
         expect(remoteUrlProblem(url, 'user'), app.id).toBeNull();
@@ -42,12 +42,19 @@ describe('the apps checked on 1 January 2027', () => {
     for (const [id, signIn] of Object.entries(expected)) expect(catalogueApp(id)?.signIn, id).toBe(signIn);
   });
   it('leaves out the apps that did not answer as expected, and the templates', () => {
-    for (const id of ['smartsheet', 'pagerduty', 'auth0', 'clerk', 'supabase', 'motherduck', 'dropbox', 'zoom', 'adobe-creativity', 'shopify-customer', 'databricks-managed', 'elastic-agent-builder', 'figma-desktop', 'docker-mcp-gateway']) {
+    for (const id of ['smartsheet', 'pagerduty', 'auth0', 'clerk', 'supabase', 'motherduck', 'dropbox', 'zoom', 'adobe-creativity', 'figma-desktop', 'docker-mcp-gateway']) {
       expect(catalogueApp(id), id).toBeUndefined();
     }
   });
-  it('has no address with a part still to fill in', () => {
-    for (const app of CATALOGUE) expect(app.url ?? '', app.id).not.toMatch(/[{}<>]/);
+  it('has no address with a part still to fill in, except those that ask the person for it', () => {
+    for (const app of CATALOGUE.filter((item) => !item.asks?.length)) expect(app.url ?? '', app.id).not.toMatch(/[{}<>]/);
+  });
+  it('lists the three apps that need the person’s own address, with what to type', () => {
+    for (const id of ['shopify-customer', 'databricks-managed', 'elastic-agent-builder']) {
+      expect(catalogueApp(id)?.yourAddress, id).toBe(true);
+      expect(catalogueApp(id)?.asks?.length, id).toBeGreaterThan(0);
+    }
+    expect(catalogueApp('filesystem')?.asks?.[0]?.kind).toBe('folder');
   });
   it('pins each local program to the version on the npm registry on 1 January 2027', () => {
     expect(catalogueApp('filesystem')?.command?.args.join(' ')).toContain('@modelcontextprotocol/server-filesystem@2.6.0');

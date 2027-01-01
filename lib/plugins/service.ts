@@ -1,4 +1,5 @@
 import { catalogueApp, CATALOGUE } from './catalogue';
+import { fillAsks } from './fill';
 import { notePluginsChanged } from './changes';
 import { type PluginContext, clockOf, defaultContext, storeOf } from './context';
 import { listApp, reasonOf, type ListResult } from './probe';
@@ -6,7 +7,7 @@ import { beginSignIn, cancelSignIn, hasPendingSignIn, type SignInOutcome } from 
 import { catalogueOf, listedApp, listedApps, type ListedApp } from './listing';
 import { agentsOf, DEFAULT_AGENTS, defaultsOf, kindOf, readPermissions, resolvePermission, updatePermissions, type PermissionsFile } from './permissions';
 import { readState, updateState, MAX_CACHED_TOOLS, type CachedApp, type CachedTool, type StateFile } from './state';
-import { type AppState, type AppTool, type ConnectedApp, type PluginAction, type PluginAnswer, type PluginsView, type Permission } from './types';
+import { type AppState, type AppTool, type CatalogueApp, type ConnectedApp, type PluginAction, type PluginAnswer, type PluginsView, type Permission } from './types';
 import { addUserServer, removeUserServer, setUserServerDisabled, setUserServerClientId, type NewServer } from '../code-space/runtime/mcp/userServers';
 import { forgetSecret } from '../code-space/runtime/mcp/secretRefs';
 import { moveFolderSignInsAway, personSignInKey, signInKeyOf } from '../code-space/runtime/mcp/signInKey';
@@ -222,8 +223,12 @@ async function saveEntry(ctx: PluginContext, shape: NewServer): Promise<McpServe
 }
 
 async function connectApp(ctx: PluginContext, action: Extract<PluginAction, { do: 'connect' }>): Promise<PluginAnswer> {
-  const app = catalogueApp(action.id);
-  if (!app) return fail('That app is not in the catalogue.');
+  const listed = catalogueApp(action.id);
+  if (!listed) return fail('That app is not in the catalogue.');
+  // An app with asks is filled from what the person typed, and checked in words before anything is saved or started.
+  const filled = listed.asks?.length ? fillAsks(listed, action.values) : null;
+  if (filled && !filled.ok) return fail(filled.says);
+  const app: CatalogueApp = filled?.ok ? { ...listed, ...(filled.url ? { url: filled.url } : {}), ...(filled.command ? { command: filled.command } : {}) } : listed;
   const current = await listedApp(app.id, ctx.paths.userFile);
   if (current && !current.catalogue) return fail(`An app called ${app.id} is already in your list. Remove it first.`);
   if (action.defaults) await setDefaults(ctx, app.id, action.defaults);
