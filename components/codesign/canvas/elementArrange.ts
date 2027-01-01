@@ -5,6 +5,7 @@
 import type { Board, DesignElement, DesignOp } from '@/lib/codesign/types';
 import { cloneElement, findElement, moveStyle, parentOf } from '../editor/elements';
 import type { AlignMode } from './arrange';
+import { inFlow } from './dragShift';
 import type { Rect } from './resize';
 
 /** An element as the canvas measured it: its box in board pixels and its style. Moving one is a translate, so a row or column keeps its place. */
@@ -155,10 +156,16 @@ export function duplicateElementOps(board: Board, ids: string[], newId: () => st
     const el = findElement(board.root, id);
     if (!el) continue;
     const copy = cloneElement(el, newId);
-    if (!isFlex(place.parent)) copy.style = { ...copy.style, ...moveStyle(el.style, COPY_OFFSET, COPY_OFFSET) };
+    if (!inFlow(place.parent, el)) copy.style = { ...copy.style, ...moveStyle(el.style, COPY_OFFSET, COPY_OFFSET) };
     ops.push({ op: 'insert', board: board.id, at: { parent: place.parent.id, index: place.index + 1 }, element: copy });
   }
   return ops;
+}
+
+/** Pasted elements step away from the ones they were copied from, as duplicates do: `step` times each paste. An element that is in
+ * the flow of a flex or grid parent keeps its place, as the flow places it; one taken out of the flow (absolute, fixed) moves. */
+export function offsetPasted(elements: DesignElement[], step: number, parent: DesignElement | null): DesignElement[] {
+  return elements.map((el) => (inFlow(parent, el) ? el : { ...el, style: { ...el.style, ...moveStyle(el.style, step, step) } }));
 }
 
 /** Locks or unlocks each element. Elements already in that state get no change, so History stays clean. */

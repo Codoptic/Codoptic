@@ -122,3 +122,12 @@ export function fluidDesign(design: Design, boardId: string): Design {
     }),
   };
 }
+
+/** The board a name points at: its id, or the one board whose root has that id. A root id shared by several boards (blank boards
+ * all start with "root") names none, so the press does nothing rather than opening the wrong screen. */
+export function boardNamed(boards: Board[], name: string): string | undefined {
+  const byId = boards.find((b) => b.id === name);
+  if (byId) return byId.id;
+  const byRoot = boards.filter((b) => b.root.id === name);
+  return byRoot.length === 1 ? byRoot[0]!.id : undefined;
+}

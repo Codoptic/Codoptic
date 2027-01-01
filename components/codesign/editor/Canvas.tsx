@@ -7,9 +7,10 @@ import { boardSrcdoc } from '../canvas/boardSrcdoc';
 import { assetDataUrls } from '../present/presentAssets';
 import { bundledFacesFor } from '@/lib/codesign/fonts';
 import { boardScreenRect, pageBounds, visibleBoards } from '../canvas/visible';
-import { gapsTo, snapMove, type Gap, type Guide } from '../canvas/snap';
+import { gapCentre, snapAll, type Gap, type Guide } from '../canvas/snap';
 import { panBy, worldToScreen, wheelToView, type View } from '../canvas/viewport';
 import { insertionLine, type InsertLine } from '../canvas/insertion';
+import { dragShift, gapLabelAt, inFlow } from '../canvas/dragShift';
 import { dropTarget, type Container, type Drop } from '../canvas/drop';
 import { openFrameLink, type FrameLink } from './framePort';
 import { cloneElement, findElement, isTextual, moveStyle, parentOf, resizeStyle, textOf } from './elements';
@@ -88,7 +89,7 @@ type Drag =
 
 /** A resize in progress: each element's new box, the group's, and the style each one is saved with. */
 interface ResizeLive { rects: Record<string, Rect>; group: Rect; styles: Record<string, Record<string, string>> }
-interface Live { dx: number; dy: number; dw: number; dh: number; guides: Guide[]; gaps: Gap[]; insert: InsertLine | null; resize?: ResizeLive }
+interface Live { dx: number; dy: number; dw: number; dh: number; guides: Guide[]; gaps: Gap[]; /** The moved box after snapping, in board pixels: each gap label sits in its own gap. */ box?: Rect; insert: InsertLine | null; resize?: ResizeLive }
 const NO_LIVE: Live = { dx: 0, dy: 0, dw: 0, dh: 0, guides: [], gaps: [], insert: null };
 
 /** The smallest rectangle that holds every box. */
@@ -249,7 +250,7 @@ export function Canvas(props: Props) {
   const elBoard = elSel ? boards.find((b) => b.id === elSel.board) ?? null : null;
   const elRect = elBoard ? boardScreenRect(elBoard, view) : null;
   // The box the handles and the outline sit on: the group of the unlocked selected elements, moving with a drag and set by a resize.
-  const selOffset = live && active?.kind === 'elements' && elBoard && elSel && active.board === elBoard.id ? { x: live.dx, y: live.dy } : { x: 0, y: 0 };
+  const selOffset = elBoard && elSel ? dragShift(active, live, elBoard.id) : { x: 0, y: 0 };
   const handleRect: Rect | null = (() => {
     if (!elBoard || !elSel) return null;
     if (live?.resize) return live.resize.group;
@@ -336,8 +337,8 @@ export function Canvas(props: Props) {
           const b = boxes[board.id]?.[id];
           if (b) start[id] = b;
         }
-        const parent = parentOf(board.root, elSel.ids[0]!);
-        const layout = Boolean(parent && /flex|grid/.test(parent.style.display ?? '')) && !metaKey;
+        const first = elSel.ids[0]!;
+        const layout = inFlow(parentOf(board.root, first), findElement(board.root, first)) && !metaKey;
         drag.current = { kind: 'elements', x: x0, y: y0, zoom, board: board.id, ids: movable, start, layout, copy: altKey };
         setActive(drag.current);
         return;
@@ -402,8 +403,7 @@ export function Canvas(props: Props) {
         const b = boxes[board.id]?.[id];
         if (b) start[id] = b;
       }
-      const parent = parentOf(board.root, element.id);
-      const layout = Boolean(parent && /flex|grid/.test(parent.style.display ?? '')) && !metaKey;
+      const layout = inFlow(parentOf(board.root, element.id), findElement(board.root, element.id)) && !metaKey;
       drag.current = { kind: 'elements', x: x0, y: y0, zoom, board: board.id, ids: movable, start, layout, copy: altKey };
       setActive(drag.current);
     });
@@ -423,8 +423,7 @@ export function Canvas(props: Props) {
       if (!el || !b || el.locked) continue;
       start[id] = b;
       styles[id] = el.style;
-      const parent = parentOf(boardObj.root, id);
-      free[id] = !(parent && /flex|grid/.test(parent.style.display ?? ''));
+      free[id] = !inFlow(parentOf(boardObj.root, id), el);
     }
     const boxesNow = Object.values(start);
     if (!boxesNow.length) return;
@@ -479,8 +478,8 @@ export function Canvas(props: Props) {
       const group = pageBounds(moving);
       if (!group) return;
       const raw = { x: group.x + dx, y: group.y + dy, w: group.w, h: group.h };
-      const snapped = snapMove(raw, others, SNAP_PX / d.zoom);
-      const next: Live = { dx: dx + snapped.dx, dy: dy + snapped.dy, dw: 0, dh: 0, guides: snapped.guides, gaps: gapsTo({ ...raw, x: raw.x + snapped.dx, y: raw.y + snapped.dy }, others), insert: null };
+      const snapped = snapAll(raw, others, SNAP_PX / d.zoom);
+      const next: Live = { dx: dx + snapped.dx, dy: dy + snapped.dy, dw: 0, dh: 0, guides: snapped.guides, gaps: snapped.gaps ?? [], box: { x: raw.x + snapped.dx, y: raw.y + snapped.dy, w: raw.w, h: raw.h }, insert: null };
       liveRef.current = next;
       setLive(next);
       return;
@@ -498,7 +497,7 @@ export function Canvas(props: Props) {
     const others = Object.entries(boxes[d.board] ?? {}).filter(([id]) => !d.ids.includes(id) && id !== boardObj.root.id).map(([, b]) => b);
     // The board's edges, its margin and centre are snap lines too. Ctrl (held) turns snapping off.
     const frame: Rect[] = [{ x: 0, y: 0, w: boardObj.w, h: boardObj.h }, { x: BOARD_MARGIN, y: BOARD_MARGIN, w: boardObj.w - 2 * BOARD_MARGIN, h: boardObj.h - 2 * BOARD_MARGIN }];
-    const snapped = d.layout || e.ctrlKey ? { dx: 0, dy: 0, guides: [] as Guide[] } : snapMove(group, [...others, ...frame], SNAP_PX / d.zoom);
+    const snapped = d.layout || e.ctrlKey ? { dx: 0, dy: 0, guides: [] as Guide[], gaps: [] as Gap[] } : snapAll(group, [...others, ...frame], SNAP_PX / d.zoom);
     const ox = dx + snapped.dx;
     const oy = dy + snapped.dy;
     // In a row or column (without Alt) the element reorders: the outline follows the pointer and a line shows the landing place.
@@ -511,7 +510,7 @@ export function Canvas(props: Props) {
         insert = target?.line ?? null;
       }
     }
-    const next: Live = { dx: ox, dy: oy, dw: 0, dh: 0, guides: snapped.guides, gaps: gapsTo({ ...group, x: group.x + snapped.dx, y: group.y + snapped.dy }, [...others, ...frame]), insert };
+    const next: Live = { dx: ox, dy: oy, dw: 0, dh: 0, guides: snapped.guides, gaps: snapped.gaps ?? [], box: { x: group.x + snapped.dx, y: group.y + snapped.dy, w: group.w, h: group.h }, insert };
     liveRef.current = next;
     setLive(next);
     if (!d.layout) {
@@ -667,7 +666,7 @@ export function Canvas(props: Props) {
             {elSel.ids.map((id) => {
               const b = boxes[elBoard.id]?.[id];
               if (!b) return null;
-              const offset = live && active?.kind === 'elements' && active.board === elBoard.id && elSel.ids.includes(id) ? { x: live.dx, y: live.dy } : { x: 0, y: 0 };
+              const offset = elSel.ids.includes(id) ? dragShift(active, live, elBoard.id) : { x: 0, y: 0 };
               const r = live?.resize?.rects[id] ?? { x: b.x + offset.x, y: b.y + offset.y, w: b.w, h: b.h };
               return <div key={id} data-element={id} className="pointer-events-none absolute outline outline-1 outline-accent" style={{ left: r.x * view.zoom, top: r.y * view.zoom, width: r.w * view.zoom, height: r.h * view.zoom }} />;
             })}
@@ -700,7 +699,7 @@ export function Canvas(props: Props) {
         <div data-marquee className="pointer-events-none absolute border border-accent" style={{ left: Math.min(marquee.x0, marquee.x1), top: Math.min(marquee.y0, marquee.y1), width: Math.abs(marquee.x1 - marquee.x0), height: Math.abs(marquee.y1 - marquee.y0), background: 'color-mix(in srgb, var(--accent) 12%, transparent)' }} />
       ) : null}
       {live?.guides.map((g, i) => <GuideLine key={`${g.axis}-${i}`} guide={g} view={view} />)}
-      {live?.gaps.map((g) => <GapLabel key={g.side} gap={g} />)}
+      {live?.box ? live.gaps.map((g) => <GapLabel key={g.side} gap={g} box={live.box!} view={view} />) : null}
       {editingEl && editingBoard && editing && boxes[editingBoard.id]?.[editing.id] ? (
         <TextEditor
           key={`${editing.board}-${editing.id}`}
@@ -755,10 +754,15 @@ function GuideLine({ guide, view }: { guide: Guide; view: View }) {
   return <div aria-hidden data-guide className="pointer-events-none absolute h-px bg-accent" style={{ left: at.x, top: at.y, width: end.x - at.x }} />;
 }
 
-function GapLabel({ gap }: { gap: Gap }) {
+const GAP_WORDS: Record<Gap['side'], string> = { left: 'to the left', right: 'to the right', above: 'above', below: 'below' };
+
+/** A distance label: the number only, inside the gap it measures when it fits, else just beside the gap. The words are for screen readers. */
+function GapLabel({ gap, box, view }: { gap: Gap; box: Rect; view: View }) {
+  const centre = worldToScreen(view, gapCentre(box, gap));
+  const at = gapLabelAt(centre, gap.side, gap.px, view.zoom);
   return (
-    <div aria-hidden className="pointer-events-none absolute rounded bg-accent px-1 text-[11px] leading-4 text-ink-950" style={{ left: 8, top: 8 }}>
-      {Math.round(gap.px)} px to the {gap.side}
+    <div role="note" aria-label={`${Math.round(gap.px)} px ${GAP_WORDS[gap.side]}`} className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-accent px-1 text-[11px] leading-4 text-ink-950" style={{ left: at.x, top: at.y }}>
+      {Math.round(gap.px)}
     </div>
   );
 }

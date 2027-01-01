@@ -7,6 +7,8 @@ import { Code2, Download, Play, MessageSquare, AlignCenterHorizontal, AlignCente
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from '@/components/ui';
 import type { Board, DesignElement, DesignOp } from '@/lib/codesign/types';
+import { readClip, writeClip, type WriteResult } from '@/lib/codesign/boardClip';
+import { copyFailure, pasteReport, picturesInTrees, picturesUsedBy, planPaste } from '@/lib/codesign/boardPaste';
 import { useDesign, type Sync } from '../client/useDesign';
 import { newRequestId } from '../client/planChange';
 import { boardScreenRect, pageBounds } from '../canvas/visible';
@@ -46,7 +48,7 @@ import { INSERT_LABEL, newElement } from './insertElement';
 import { boardInView, clearSpot, insertSizeFor, placeAt, visibleSpot } from './insertScale';
 import { wordsToKeep, type PendingText } from './pendingText';
 import { alignOps, distributeOps, duplicateBoard, nudgeOps, type AlignMode } from '../canvas/arrange';
-import { alignElementOps, distributeElementOps, duplicateElementOps, groupOps, lockOps, orderOps, ungroupOps, type ArrangeItem } from '../canvas/elementArrange';
+import { offsetPasted, alignElementOps, distributeElementOps, duplicateElementOps, groupOps, lockOps, orderOps, ungroupOps, type ArrangeItem } from '../canvas/elementArrange';
 import type { Rect } from '../canvas/resize';
 import { barSlots, unionRect, type BarSlot, type BarState } from './barLayout';
 
@@ -69,7 +71,7 @@ const PHONE_TOOLBAR = new Set(['chat', 'fit', 'present']);
 
 export function CodesignEditor({ id }: { id: string }) {
   const router = useRouter();
-  const { design, sync, notice, clearNotice, act: actDesign, undo: undoDesign, redo: redoDesign, hold, canUndo, canRedo } = useDesign(id);
+  const { design, sync, notice, clearNotice, say, act: actDesign, undo: undoDesign, redo: redoDesign, hold, canUndo, canRedo } = useDesign(id);
   /** The last change or step, said in words for a screen reader and written in the footer's live line. */
   const [said, setSaid] = useState('');
   const act = (ops: DesignOp[], label: string, merge?: string) => {
@@ -142,7 +144,6 @@ export function CodesignEditor({ id }: { id: string }) {
   const onBoxes = useCallback((board: string, b: Record<string, BoxReport>) => setBoxes((prev) => ({ ...prev, [board]: b })), []);
 
   const page = pageId ?? design?.pages[0]?.id ?? null;
-  const clipboard = useRef<Board[]>([]);
   const pasteCount = useRef(0);
   const chosen: Board[] = design ? design.boards.filter((b) => selected.includes(b.id)) : [];
   // With a sheet open on a phone the canvas is the space above it: fit the selected board into that space, so it stays in view.
@@ -293,14 +294,75 @@ export function CodesignEditor({ id }: { id: string }) {
     else if (slot === 'delete') deleteSelected();
   };
 
+  // The last copy (boards or elements) is kept in this browser, so a paste works in another design and after a reload.
+  // Pictures are copied from the design they came from when pasted. What could not be brought is said, not dropped.
   const copySelected = () => {
-    clipboard.current = chosen;
+    if (!design) return;
+    const picturesIn = (ids: string[]) => Object.fromEntries(ids.filter((a) => design.assets[a]).map((a) => [a, { name: design.assets[a]!.name, mime: design.assets[a]!.mime }]));
+    if (elementsChosen) {
+      const board = design.boards.find((b) => b.id === elementsChosen.board);
+      const elements = board ? elementsChosen.ids.map((eid) => findElement(board.root, eid)).filter((e): e is DesignElement => Boolean(e)) : [];
+      if (!elements.length) return;
+      const assets = picturesIn(picturesInTrees(elements));
+      const result = writeClip({ fromDesign: design.id, fromBoard: elementsChosen.board, boards: [], elements, assets });
+      if (!result.ok) say(copyFailure(result.why));
+      return;
+    }
+    if (!chosen.length) return;
+    const result = writeClip({ fromDesign: design.id, fromBoard: chosen[0]!.id, boards: chosen, elements: [], assets: picturesIn(picturesInTrees(chosen.map((b) => b.root))) });
+    if (!result.ok) say(copyFailure(result.why));
   };
 
-  const pasteBoards = () => {
-    if (!clipboard.current.length) return;
+  const pasteBoards = async () => {
+    const copied = readClip();
+    if (!copied || !design) return;
     pasteCount.current += 1;
-    copyBoards(clipboard.current, 'Pasted', 40 * pasteCount.current);
+    const pictures: Record<string, string> = {};
+    const missing: string[] = [];
+    for (const assetId of picturesUsedBy(copied)) {
+      if (copied.fromDesign === design.id) {
+        pictures[assetId] = assetId;
+        continue;
+      }
+      const brought = await copyPicture(copied.fromDesign, design.id, assetId, copied.assets[assetId]);
+      if (brought) pictures[assetId] = brought;
+      else missing.push(copied.assets[assetId]?.name ?? assetId);
+    }
+    const into = copied.elements.length ? (elementsChosen ? { board: elementsChosen.board, parent: design.boards.find((b) => b.id === elementsChosen.board)?.root.id ?? '' } : pasteTarget()) : undefined;
+    if (copied.elements.length && !into) return say('Choose a screen to paste the elements into.');
+    const plan = planPaste({ target: design, clip: copied, nextId: () => newRequestId().slice(0, 12), offset: { dx: 40 * pasteCount.current, dy: 40 * pasteCount.current }, into, pictures });
+    if (!plan.ops.length) return say(pasteReport(0, plan.removedLinks, missing) ?? 'Nothing could be pasted.');
+    // Pasted elements step away from the originals, each further paste one step more, and the pasted ones are selected so they can be dragged.
+    const pasteBoard = into ? design.boards.find((b) => b.id === into.board) : undefined;
+    const parent = pasteBoard && into ? findElement(pasteBoard.root, into.parent) : null;
+    const ops = plan.ops.map((op) => (op.op === 'insert' && into ? { ...op, element: offsetPasted([op.element], 16 * pasteCount.current, parent ?? null)[0]! } : op));
+    act(ops, 'Pasted');
+    if (into && plan.elementIds.length) {
+      setElSel({ board: into.board, ids: plan.elementIds });
+      setSelected([]);
+    }
+    if (plan.boardIds.length) setSelected(plan.boardIds);
+    const report = pasteReport(plan.boardIds.length + plan.elementIds.length, plan.removedLinks, missing);
+    if (report) say(report);
+  };
+
+  // A paste into a design copies each picture the copy uses: the files are read from the design they came from.
+  const copyPicture = async (fromDesign: string, toDesign: string, assetId: string, meta: { name: string } | undefined): Promise<string | null> => {
+    try {
+      const got = await fetch(`/api/codesign/${fromDesign}/assets/${assetId}`);
+      if (!got.ok) return null;
+      const bytes = await got.blob();
+      const res = await fetch(`/api/codesign/${toDesign}/assets`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'x-file-name': (meta?.name ?? 'picture').replace(/[^\x20-\x7e]/g, '_').slice(0, 120) }, body: bytes });
+      const body = (await res.json().catch(() => ({}))) as { assetId?: string };
+      return res.ok && body.assetId ? body.assetId : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const pasteTarget = (): { board: string; parent: string } | undefined => {
+    const board = design?.boards.find((b) => b.id === selected[0]) ?? design?.boards[0];
+    return board ? { board: board.id, parent: board.root.id } : undefined;
   };
 
   const alignSelected = (mode: AlignMode) => act(alignOps(chosen, mode), `Aligned ${chosen.length} boards`);
@@ -668,9 +730,9 @@ export function CodesignEditor({ id }: { id: string }) {
     ...(design.boards.filter((b) => b.page === page).length > 4 ? [{ id: 'wrap', label: 'Arrange the boards in rows', icon: LayoutGrid, run: wrapBoards, desktopOnly: true }] : []),
     { id: 'keys', label: 'Keys', shortcut: '?', icon: CircleQuestionMark, desktopOnly: true, run: () => setHelp(true) },
     { id: 'chat', label: panel === 'chat' ? 'Hide the chat' : 'Open the chat', icon: MessageSquare, text: 'Chat', alwaysText: true, pressed: panel === 'chat', run: () => setPanel(panel === 'chat' ? null : 'chat') },
-    { id: 'zoom-out', label: 'Zoom out', shortcut: '-', icon: Minus, disabled: view.zoom <= MIN_ZOOM, desktopOnly: true, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 0.8)) },
+    { id: 'zoom-out', label: view.zoom <= MIN_ZOOM ? 'Zoom out: already at the smallest size' : 'Zoom out', shortcut: '-', icon: Minus, disabled: view.zoom <= MIN_ZOOM, desktopOnly: true, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 0.8)) },
     { id: 'zoom', label: 'Zoom', text: `${zoomPercent}%`, readout: true, desktopOnly: true },
-    { id: 'zoom-in', label: 'Zoom in', shortcut: '+', icon: Plus, disabled: view.zoom >= MAX_ZOOM, desktopOnly: true, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1.25)) },
+    { id: 'zoom-in', label: view.zoom >= MAX_ZOOM ? 'Zoom in: already at the largest size' : 'Zoom in', shortcut: '+', icon: Plus, disabled: view.zoom >= MAX_ZOOM, desktopOnly: true, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1.25)) },
     { id: 'fit', label: 'Fit the page', shortcut: '⇧1', icon: Maximize2, text: 'Fit', run: fit },
     { id: 'actual', label: '100 per cent', shortcut: '⇧0', text: '100%', desktopOnly: true, run: () => setView((v) => zoomTo(v, size, 1)) },
     { id: 'export', label: 'Export', icon: Download, text: 'Export', run: () => setExporting(true) },
@@ -823,11 +885,11 @@ export function CodesignEditor({ id }: { id: string }) {
           const at = pageBoards.indexOf(current);
           return (
             <nav aria-label="Boards" className="absolute bottom-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-md border border-ink-800 bg-ink-900 p-1 shadow-lg">
-              <IconButton size="sm" icon={ChevronLeft} label="Previous board" disabled={at <= 0} onClick={() => stepBoard('prev')} />
+              <IconButton size="sm" icon={ChevronLeft} label={at <= 0 ? 'Previous board: this is the first' : 'Previous board'} disabled={at <= 0} onClick={() => stepBoard('prev')} />
               <button type="button" onClick={() => setView(boardView(current, size, true))} className="max-w-40 truncate px-2 text-sm text-ink-100">
                 {current.name} <span className="text-ink-400 tabular-nums">{at + 1} of {pageBoards.length}</span>
               </button>
-              <IconButton size="sm" icon={ChevronRight} label="Next board" disabled={at >= pageBoards.length - 1} onClick={() => stepBoard('next')} />
+              <IconButton size="sm" icon={ChevronRight} label={at >= pageBoards.length - 1 ? 'Next board: this is the last' : 'Next board'} disabled={at >= pageBoards.length - 1} onClick={() => stepBoard('next')} />
             </nav>
           );
         })() : null}

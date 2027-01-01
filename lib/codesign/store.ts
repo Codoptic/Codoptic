@@ -541,3 +541,46 @@ export async function readAsset(id: string, assetId: string): Promise<{ bytes: B
     return null;
   }
 }
+
+/** The conversation with the design's assistant, kept in the design's own folder. It is not part of the design: export, a shared link and Duplicate leave it out. */
+export interface StoredChat {
+  lines: unknown[];
+  history: Array<{ role: 'user' | 'assistant'; content: string }>;
+  /** Goes up by one on every saved change. A chat saved before revisions existed counts as 0. */
+  revision?: number;
+  /** The ids of the most recent accepted saves, oldest first (see SAVE_IDS_KEPT). A chat saved before ids existed has none. */
+  saveIds?: string[];
+}
+
+/** How many accepted save ids are kept. A page that lost the answer to a save finds its save here, by id. */
+export const SAVE_IDS_KEPT = 20;
+
+export async function readChat(id: string): Promise<StoredChat | null> {
+  if (!(await readDesign(id))) return null;
+  const chat = await readJson<StoredChat>(fileOf(id, 'chat.json'));
+  return chat ? { ...chat, revision: chat.revision ?? 0, saveIds: chat.saveIds ?? [] } : null;
+}
+
+export type ChatWrite =
+  | { ok: true; revision: number }
+  /** The chat saved is newer than the one the write was based on: nothing was written, and the newer chat is returned. */
+  | { ok: false; current: StoredChat & { revision: number; saveIds: string[] } }
+  | null;
+
+/** Saves the conversation. A write based on an older revision is refused with the newer chat, so a second browser cannot replace it. Null when the design does not exist. */
+export async function writeChat(id: string, chat: Omit<StoredChat, 'revision' | 'saveIds'>, basedOn: number, saveId: string | null = null): Promise<ChatWrite> {
+  return withDesignLock<ChatWrite>(id, async (): Promise<ChatWrite> => {
+    if (!(await loadDesign(id))) return null;
+    const raw = (await readJson<StoredChat>(fileOf(id, 'chat.json'))) ?? { lines: [], history: [] };
+    const current = { ...raw, revision: raw.revision ?? 0, saveIds: raw.saveIds ?? [] };
+    const saved = current.revision;
+    if (saved > basedOn) return { ok: false, current };
+    const revision = Math.max(saved, basedOn) + 1;
+    const saveIds = saveId ? [...current.saveIds, saveId].slice(-SAVE_IDS_KEPT) : current.saveIds;
+    await writeFileAtomic(fileOf(id, 'chat.json'), JSON.stringify({ ...chat, revision, saveIds }));
+    return { ok: true, revision };
+  }).catch((error: unknown) => {
+    if (error instanceof DesignNotFound) return null;
+    throw error;
+  });
+}

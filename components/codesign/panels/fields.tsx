@@ -34,12 +34,12 @@ type Scrub = {
 
 function LabelRow({ id, label, set, disabled, onReset, scrub }: { id: string; label: string; set: boolean; disabled?: boolean; onReset: () => void; scrub?: Scrub }) {
   return (
-    <div className="flex min-h-9 items-center justify-between gap-2 md:min-h-7">
-      <label htmlFor={id} className={`${LABEL} ${scrub ? 'cursor-ew-resize select-none' : ''}`} {...scrub} onPointerCancel={scrub?.onPointerUp}>
+    <div className="flex min-h-9 min-w-0 items-center justify-between gap-2 md:min-h-7">
+      <label htmlFor={id} className={`${LABEL} min-w-0 truncate ${scrub ? 'cursor-ew-resize select-none' : ''}`} {...scrub} onPointerCancel={scrub?.onPointerUp}>
         {label}
         {set ? <span aria-hidden title="Set by hand" className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-accent align-middle" /> : null}
       </label>
-      {set ? <button type="button" disabled={disabled} onClick={onReset} aria-label={`Reset ${label}`} className={RESET}>Reset</button> : null}
+      {set ? <button type="button" disabled={disabled} onClick={onReset} aria-label={`Reset ${label}`} className={`${RESET} shrink-0`}>Reset</button> : null}
     </div>
   );
 }

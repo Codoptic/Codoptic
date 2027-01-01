@@ -70,14 +70,8 @@ export function CodesignHome() {
         onStarted={(id) => router.push(`/codesign/${id}`)}
       />
 
-      {failed ? <p role="alert" className="text-sm text-red-300">Could not load your designs. Check that Codoptic is running on this Mac.</p> : null}
-      {designs === null && !failed ? <p role="status" className="text-sm text-ink-400">Loading your designs…</p> : null}
-      {designs !== null ? <RecentDesigns designs={designs} onChanged={() => void load(true)} /> : null}
-
-      <ExamplePicks onPick={pick} />
-
       <section aria-label="Blank designs" className="grid gap-3">
-        <div>
+        <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
             aria-expanded={blankOpen}
@@ -87,6 +81,7 @@ export function CodesignHome() {
           >
             Blank
           </button>
+          <p className="text-sm text-ink-400">An empty board of the size you pick. Nothing is sent to a model.</p>
         </div>
         <ul id={blankId} hidden={!blankOpen} className="flex flex-wrap gap-2">
           {BLANK_SIZES.map((s) => (
@@ -100,6 +95,13 @@ export function CodesignHome() {
         </ul>
         {blankError ? <p role="alert" className="text-sm text-red-300">{blankError}</p> : null}
       </section>
+
+      {failed ? <p role="alert" className="text-sm text-red-300">Could not load your designs. Check that Codoptic is running on this Mac.</p> : null}
+      {designs === null && !failed ? <p role="status" className="text-sm text-ink-400">Loading your designs…</p> : null}
+      {designs !== null ? <RecentDesigns designs={designs} onChanged={() => void load(true)} /> : null}
+
+      <ExamplePicks onPick={pick} />
+
     </main>
   );
 }

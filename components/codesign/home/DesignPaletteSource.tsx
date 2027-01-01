@@ -22,7 +22,7 @@ export function DesignPaletteSource() {
       sharedDesignList()
         .then(({ status, body }) => {
           if (live && status === 200 && 'designs' in body) {
-            listRef.current = body.designs.map((d) => ({ id: d.id, title: d.title, boards: d.boards }));
+            listRef.current = body.designs.map((d) => ({ id: d.id, title: d.title, boards: d.boards, updatedAt: d.updatedAt }));
           }
         })
         .catch(() => undefined);

@@ -181,7 +181,8 @@ export type DesignOp =
   /** An empty value removes the property. */
   | { op: 'style'; board: string; id: string; set: Record<string, string> }
   | { op: 'attrs'; board: string; id: string; set: Record<string, string> }
-  | { op: 'props'; board: string; id: string; set: Partial<Pick<DesignElement, 'name' | 'locked' | 'hidden' | 'interactions' | 'when' | 'slot'>> }
+  /** `null` for `interactions` or `when` takes the property away (JSON cannot carry `undefined`). */
+  | { op: 'props'; board: string; id: string; set: Partial<Pick<DesignElement, 'name' | 'locked' | 'hidden' | 'slot'>> & { interactions?: Interaction[] | null; when?: DesignElement['when'] | null } }
   | { op: 'insert'; board: string; at: Place; element: DesignElement }
   | { op: 'move'; board: string; id: string; at: Place }
   | { op: 'remove'; board: string; id: string }

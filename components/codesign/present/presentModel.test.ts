@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Board, Design } from '@/lib/codesign/types';
-import { clickCommand, fitScale, fluidDesign, goBack, keyCommand, presentModeOf, progressText, safeHref, stepIndex, visit } from './presentModel';
+import { boardNamed, clickCommand, fitScale, fluidDesign, goBack, keyCommand, presentModeOf, progressText, safeHref, stepIndex, visit } from './presentModel';
 
 const board = (id: string, kind: Board['kind']): Board => ({ id, name: id, page: 'page-1', kind, x: 0, y: 0, w: 100, h: 100, root: { id: 'root', tag: 'div', style: {}, children: [] } });
 const design = (boards: Board[]) => ({ boards } as unknown as Design);
@@ -73,5 +73,25 @@ describe('presenting', () => {
     expect(fluid.boards[0]!.root.style.width).toBe('100%');
     expect(fluid.boards[0]!.root.style['min-height']).toBe('100px');
     expect(d.boards[0]!.root.style.width).toBeUndefined();
+  });
+});
+
+describe('boardNamed', () => {
+  const board = (id: string, root: string) => ({ id, root: { id: root } }) as unknown as Board;
+
+  it('finds a board by its id', () => {
+    expect(boardNamed([board('home', 'home-root'), board('prices', 'prices-root')], 'prices')).toBe('prices');
+  });
+
+  it('finds a board by its root id when only one board has that root', () => {
+    expect(boardNamed([board('home', 'home-root'), board('prices', 'prices-root')], 'prices-root')).toBe('prices');
+  });
+
+  it('names no board for a root id that several boards share, so "#root" never opens the wrong screen', () => {
+    expect(boardNamed([board('board-1', 'root'), board('board-2', 'root')], 'root')).toBeUndefined();
+  });
+
+  it('prefers a board whose id is the name, even when another board has that name as its root', () => {
+    expect(boardNamed([board('root', 'x'), board('board-2', 'root')], 'root')).toBe('root');
   });
 });

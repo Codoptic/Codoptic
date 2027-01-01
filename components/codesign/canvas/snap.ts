@@ -5,7 +5,7 @@
 import type { Rect } from './viewport';
 
 export interface Guide { axis: 'x' | 'y'; at: number; from: number; to: number }
-export interface Snapped { dx: number; dy: number; guides: Guide[] }
+export interface Snapped { dx: number; dy: number; guides: Guide[]; gaps?: Gap[] }
 export interface Gap { side: 'left' | 'right' | 'above' | 'below'; px: number }
 
 export function snapToGrid(value: number, step: number): number {
@@ -71,5 +71,73 @@ export function gapsTo(moving: Rect, others: Rect[]): Gap[] {
   nearest('right', others.filter(overlapsY), (o) => o.x - (moving.x + moving.w));
   nearest('above', others.filter(overlapsX), (o) => moving.y - (o.y + o.h));
   nearest('below', others.filter(overlapsX), (o) => o.y - (moving.y + moving.h));
-  return gaps.filter((g) => g.side === 'left' || g.side === 'right' || true).slice(0, 4).filter((g) => g.side === 'left' || g.side === 'right');
+  return gaps.slice(0, 4);
+}
+
+/**
+ * Equal spacing: a move that puts the box the same distance from a neighbour as two neighbours are apart snaps to it. Only boxes
+ * in the same row (or column) count. They are sorted and each is compared with the next, so a move costs a sort, not every pair.
+ */
+export function snapSpacing(moving: Rect, others: Rect[], threshold: number): { dx: number; dy: number; gaps: Gap[] } {
+  let bestX: { delta: number } | null = null;
+  let bestY: { delta: number } | null = null;
+  const inRow = others.filter((o) => o.y < moving.y + moving.h && o.y + o.h > moving.y).sort((p, q) => p.x - q.x);
+  const inCol = others.filter((o) => o.x < moving.x + moving.w && o.x + o.w > moving.x).sort((p, q) => p.y - q.y);
+  for (let i = 0; i + 1 < inRow.length; i += 1) {
+    const a = inRow[i]!;
+    const b = inRow[i + 1]!;
+    const d = b.x - (a.x + a.w);
+    if (d <= 0) continue;
+    const between = d > moving.w ? [a.x + a.w + (d - moving.w) / 2] : [];
+    for (const x of [b.x + b.w + d, a.x - d - moving.w, ...between]) {
+      const delta = x - moving.x;
+      if (Math.abs(delta) <= threshold && (!bestX || Math.abs(delta) < Math.abs(bestX.delta))) bestX = { delta };
+    }
+  }
+  for (let i = 0; i + 1 < inCol.length; i += 1) {
+    const a = inCol[i]!;
+    const b = inCol[i + 1]!;
+    const d = b.y - (a.y + a.h);
+    if (d <= 0) continue;
+    const between = d > moving.h ? [a.y + a.h + (d - moving.h) / 2] : [];
+    for (const y of [b.y + b.h + d, a.y - d - moving.h, ...between]) {
+      const delta = y - moving.y;
+      if (Math.abs(delta) <= threshold && (!bestY || Math.abs(delta) < Math.abs(bestY.delta))) bestY = { delta };
+    }
+  }
+  const dx = bestX?.delta ?? 0;
+  const dy = bestY?.delta ?? 0;
+  const placed = { x: moving.x + dx, y: moving.y + dy, w: moving.w, h: moving.h };
+  const gaps = gapsTo(placed, others).filter((g) => (bestX && (g.side === 'left' || g.side === 'right')) || (bestY && (g.side === 'above' || g.side === 'below')));
+  return { dx, dy, gaps };
+}
+
+/**
+ * The centre of the gap a label measures: the middle of the space between the box and its neighbour on that side, and the
+ * middle of the box on the other axis. Used to put each label in its own gap.
+ */
+export function gapCentre(box: Rect, gap: Gap): { x: number; y: number } {
+  const midX = box.x + box.w / 2;
+  const midY = box.y + box.h / 2;
+  switch (gap.side) {
+    case 'left': return { x: box.x - gap.px / 2, y: midY };
+    case 'right': return { x: box.x + box.w + gap.px / 2, y: midY };
+    case 'above': return { x: midX, y: box.y - gap.px / 2 };
+    case 'below': return { x: midX, y: box.y + box.h + gap.px / 2 };
+  }
+}
+
+/**
+ * Edge, centre and equal-spacing snapping together, for one moving box. Equal spacing only fills an axis where no edge or centre
+ * line snapped: an exact edge alignment (a guide on that axis) is kept as it is.
+ */
+export function snapAll(moving: Rect, others: Rect[], threshold: number): Snapped & { gaps: Gap[] } {
+  const edges = snapMove(moving, others, threshold);
+  const snappedX = edges.guides.some((g) => g.axis === 'x');
+  const snappedY = edges.guides.some((g) => g.axis === 'y');
+  const spacing = snapSpacing({ ...moving, x: moving.x + edges.dx, y: moving.y + edges.dy }, others, threshold);
+  const dx = snappedX ? edges.dx : edges.dx + spacing.dx;
+  const dy = snappedY ? edges.dy : edges.dy + spacing.dy;
+  const placed = { x: moving.x + dx, y: moving.y + dy, w: moving.w, h: moving.h };
+  return { dx, dy, guides: edges.guides, gaps: gapsTo(placed, others) };
 }
