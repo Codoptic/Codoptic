@@ -109,3 +109,35 @@ describe('one whole comparison through the real runtime, scripted model', () => 
     expect(spawnSync('git', ['status', '--porcelain'], { cwd: project, encoding: 'utf8' }).stdout).toBe('');
   }, 600_000);
 });
+
+describe('one whole comparison, stopped in the middle', () => {
+  it('Stop keeps the runs that finished, counts no unfinished run, and leaves the project untouched', async () => {
+    const cases = [caseOf('c1', 'Make answer 42 in src.ts.', [{ kind: 'contains', text: '42' }], 'Answer says 42.')];
+    const model = { providerId: 'openai' as const, model: 'scripted', apiKey: 'test-key' };
+    const controller = new AbortController();
+    const real = runtimeAttempt(model, { kind: 'skill', name: 'fix' });
+    let started = 0;
+    const out = await compareCodeSpaceItem({
+      itemId: 'code-space:skill:fix-stop',
+      projectRoot: project,
+      cases,
+      baseline: { label: 'Now', text: BASELINE },
+      candidate: { label: 'Changed', text: CANDIDATE },
+      runs: 5,
+      signal: controller.signal,
+      attempt: async (args) => {
+        started += 1;
+        // The person presses Stop while the third run is going: that run is not counted.
+        if (started === 3) controller.abort();
+        return real(args);
+      },
+      judge: async () => null,
+      sleep: async () => undefined,
+    });
+    expect(out.stopped).toBe(true);
+    expect(out.runsFinished).toBeLessThan(10);
+    expect(out.runsFinished).toBeGreaterThan(0);
+    expect(out.verdict.examples.every((row) => row.baselineRuns + row.candidateRuns <= 10)).toBe(true);
+    expect(readFileSync(path.join(project, 'src.ts'), 'utf8')).toBe('export const answer = 1;\n');
+  }, 600_000);
+});
