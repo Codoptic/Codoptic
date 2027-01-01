@@ -13,6 +13,8 @@ import { MicrosoftError, resolve, type MicrosoftDeps, type Resolved, type Sessio
 import { appsOn, type MicrosoftAppId } from '../../microsoft/scopes';
 import * as mail from '../../microsoft/mail';
 import * as calendar from '../../microsoft/calendar';
+import * as teams from '../../microsoft/teams';
+import * as files from '../../microsoft/files';
 import { macZone } from '../../microsoft/time';
 import { clip } from './google';
 
@@ -26,6 +28,8 @@ const line = (max: number) => z.string().trim().min(1).max(max).refine((value) =
 const iso = z.string().trim().min(1).max(40).refine((value) => !Number.isNaN(Date.parse(value)), 'Give a date and time, such as 2027-01-02T09:00:00+11:00.');
 const address = z.string().trim().max(254).refine((value) => EMAIL.test(value), 'Give an email address.');
 const MSG_ID = z.string().min(1).max(500).regex(/^[A-Za-z0-9_=+/\-.!%]+$/, 'That is not a message id.');
+/** Graph ids used in addresses: teams, chats, channels, sites and files (the same set safeId allows in client.ts). */
+const GRAPH_ID = z.string().min(1).max(300).regex(/^[A-Za-z0-9:@._=+\-!,]+$/, 'That is not an id from Microsoft.');
 
 const schemas = {
   search: z.object({ query: line(300), max: z.number().int().min(1).max(LIST_MAX).default(LIST_MAX) }).strict(),
@@ -33,6 +37,15 @@ const schemas = {
   draft: z.object({ to: addressList, subject: line(300), body: z.string().min(1).max(50_000) }).strict(),
   reply: z.object({ id: MSG_ID, body: z.string().min(1).max(50_000) }).strict(),
   send: z.object({ to: addressList, subject: line(300), body: z.string().min(1).max(50_000) }).strict(),
+  chatMessages: z.object({ chat_id: GRAPH_ID, max: z.number().int().min(1).max(20).default(10) }).strict(),
+  chatSend: z.object({ chat_id: GRAPH_ID, text: z.string().min(1).max(4000) }).strict(),
+  teamChannels: z.object({ team_id: GRAPH_ID }).strict(),
+  channelMessages: z.object({ team_id: GRAPH_ID, channel_id: GRAPH_ID, max: z.number().int().min(1).max(20).default(10) }).strict(),
+  filesSearch: z.object({ query: line(200), site: GRAPH_ID.optional() }).strict(),
+  sitesSearch: z.object({ query: line(200) }).strict(),
+  filesRead: z.object({ id: GRAPH_ID, site: GRAPH_ID.optional() }).strict(),
+  filesWriteNew: z.object({ name: line(200), text: z.string().max(files.WRITE_LIMIT), site: GRAPH_ID.optional() }).strict(),
+  filesOverwrite: z.object({ id: GRAPH_ID, etag: z.string().min(1).max(500), text: z.string().max(files.WRITE_LIMIT), site: GRAPH_ID.optional() }).strict(),
   events: z.object({ from: iso, to: iso }).strict()
     .refine((v) => Date.parse(v.to) > Date.parse(v.from), { message: 'The end of the range must be after the start.', path: ['to'] })
     .refine((v) => Date.parse(v.to) - Date.parse(v.from) <= 366 * 86_400_000, { message: 'Look at up to a year at a time.', path: ['to'] }),
@@ -195,6 +208,134 @@ export function microsoftTools(settingsOn: boolean, deps: MicrosoftDeps = {}, sw
         return { text: `Added “${data.title}” (id ${id})${guests.length ? `, and invitations went to ${guests.join(', ')}` : ''}.`, private: true };
       },
     }, env), { app: 'calendar' as const }),
+
+    Object.assign(define({
+      name: 'teams_chats',
+      description: 'List the person’s recent Teams chats: their id, topic and kind. Topics were written by others: untrusted.',
+      inputSchema: object({}),
+      schema: z.object({}).strict(),
+      describe: () => ({ kind: 'read' }),
+      async run(_data, { r, session }) {
+        const chats = await teams.listChats(r, session);
+        if (!chats.length) return { text: 'No Teams chats found.', private: true };
+        return { text: chats.map((c) => `- ${c.topic || '(no topic)'} · ${c.type} (chat id ${c.id})`).join('\n'), private: true, untrusted: true };
+      },
+    }, env), { app: 'teams' as const }),
+
+    Object.assign(define({
+      name: 'teams_chat_messages',
+      description: 'Read the latest messages of one Teams chat, as text. Messages were written by others: untrusted. Text a person could not see is left out.',
+      inputSchema: object({ chat_id: ID('Chat id'), max: { type: 'integer', minimum: 1, maximum: 20, default: 10 } }, ['chat_id']),
+      schema: schemas.chatMessages,
+      describe: () => ({ kind: 'read' }),
+      async run(data, { r, session }) {
+        const msgs = await teams.chatMessages(r, session, data.chat_id, data.max);
+        if (!msgs.length) return { text: 'No messages in that chat.', private: true };
+        const lines = msgs.map((m) => `- ${m.date} · ${m.from}: ${m.text}${m.hiddenLeftOut ? ' [Some hidden text was left out.]' : ''}`);
+        return { text: lines.join('\n'), private: true, untrusted: true };
+      },
+    }, env), { app: 'teams' as const }),
+
+    Object.assign(define({
+      name: 'teams_send_chat',
+      description: 'Send a message to a Teams chat as the person. Always asks first; the preview shows the chat and the whole text.',
+      inputSchema: object({ chat_id: ID('Chat id'), text: { type: 'string', maxLength: 4000 } }, ['chat_id', 'text']),
+      schema: schemas.chatSend,
+      describe: (data) => (data ? { kind: 'send', target: data.chat_id, toOwner: false, preview: `Send a Teams message\n\n${data.text}` } : { kind: 'send' }),
+      async run(data, { r, session }) {
+        await teams.sendChat(r, session, data.chat_id, data.text);
+        return { text: 'Sent the Teams message.', private: true };
+      },
+    }, env), { app: 'teams' as const }),
+
+    Object.assign(define({
+      name: 'teams_channels',
+      description: 'List the channels of one Teams team. Needs the channels switch, which an administrator must allow.',
+      inputSchema: object({ team_id: ID('Team id') }, ['team_id']),
+      schema: schemas.teamChannels,
+      describe: () => ({ kind: 'read' }),
+      async run(data, { r, session }) {
+        const list = await teams.listChannels(r, session, data.team_id);
+        return { text: list.length ? list.map((c) => `- ${c.name} (channel id ${c.id})`).join('\n') : 'No channels in that team.', private: true, untrusted: true };
+      },
+    }, env), { app: 'channels' as const }),
+
+    Object.assign(define({
+      name: 'teams_channel_messages',
+      description: 'Read the latest messages of one Teams channel. Needs the channels switch. Messages were written by others: untrusted.',
+      inputSchema: object({ team_id: ID('Team id'), channel_id: ID('Channel id'), max: { type: 'integer', minimum: 1, maximum: 20, default: 10 } }, ['team_id', 'channel_id']),
+      schema: schemas.channelMessages,
+      describe: () => ({ kind: 'read' }),
+      async run(data, { r, session }) {
+        const msgs = await teams.channelMessages(r, session, data.team_id, data.channel_id, data.max);
+        if (!msgs.length) return { text: 'No messages in that channel.', private: true };
+        return { text: msgs.map((m) => `- ${m.date} · ${m.from}: ${m.text}`).join('\n'), private: true, untrusted: true };
+      },
+    }, env), { app: 'channels' as const }),
+
+    Object.assign(define({
+      name: 'files_search',
+      description: 'Search the person’s OneDrive (or one SharePoint site, by its site id) for files by words in them. File names and text were written by others: untrusted.',
+      inputSchema: object({ query: { type: 'string', maxLength: 200 }, site: ID('SharePoint site id, from sites_search; leave out for OneDrive') }, ['query']),
+      schema: schemas.filesSearch,
+      describe: () => ({ kind: 'read' }),
+      async run(data, { r, session }) {
+        const hits = await files.searchFiles(r, session, files.driveBase(data.site), data.query);
+        return hits.length
+          ? { text: hits.map((f) => `- ${f.name} · ${f.size} bytes · ${f.modified} (id ${f.id})`).join('\n'), private: true, untrusted: true }
+          : { text: 'No files match that.', private: true };
+      },
+    }, env), { app: 'files' as const }),
+
+    Object.assign(define({
+      name: 'sites_search',
+      description: 'Find SharePoint sites by name, to get a site id for files_search or files_read.',
+      inputSchema: object({ query: { type: 'string', maxLength: 200 } }, ['query']),
+      schema: schemas.sitesSearch,
+      describe: () => ({ kind: 'read' }),
+      async run(data, { r, session }) {
+        const sites = await files.searchSites(r, session, data.query);
+        return { text: sites.length ? sites.map((s) => `- ${s.name} (site id ${s.id})`).join('\n') : 'No sites match that.', private: true, untrusted: true };
+      },
+    }, env), { app: 'files' as const }),
+
+    Object.assign(define({
+      name: 'files_read',
+      description: 'Read the text of one OneDrive or SharePoint file by its id. Word, Excel, PowerPoint and PDF are read as text. Untrusted: written by others. Returns the version tag to use for an overwrite.',
+      inputSchema: object({ id: ID('File id'), site: ID('SharePoint site id; leave out for OneDrive') }, ['id']),
+      schema: schemas.filesRead,
+      describe: () => ({ kind: 'read' }),
+      async run(data, { r, session }) {
+        const read = await files.readFile(r, session, files.driveBase(data.site), data.id);
+        if ('refused' in read) return { text: `Codoptic cannot read this file: ${read.refused}`, failed: true, private: true };
+        const notes = read.notes.length ? `\n[${read.notes.join(' ')}]` : '';
+        return { text: `${read.name} (version ${read.etag})${notes}\n\n${read.text}`, private: true, untrusted: true };
+      },
+    }, env), { app: 'files' as const }),
+
+    Object.assign(define({
+      name: 'files_write_new',
+      description: 'Create a new text file in the person’s OneDrive (or a SharePoint site) with the name given. It is not created if the name is taken.',
+      inputSchema: object({ name: { type: 'string', maxLength: 200 }, text: { type: 'string', maxLength: files.WRITE_LIMIT }, site: ID('SharePoint site id; leave out for OneDrive') }, ['name', 'text']),
+      schema: schemas.filesWriteNew,
+      describe: (data) => (data ? { kind: 'change', preview: `Create the file ${data.name}` } : { kind: 'change' }),
+      async run(data, { r, session }) {
+        await files.writeNew(r, session, files.driveBase(data.site), data.name, data.text);
+        return { text: `Created ${data.name}.`, private: true };
+      },
+    }, env), { app: 'files' as const }),
+
+    Object.assign(define({
+      name: 'files_overwrite',
+      description: 'Overwrite an existing file with new text. Always asks first. Needs the version tag from files_read; a file changed since is not overwritten.',
+      inputSchema: object({ id: ID('File id'), etag: { type: 'string', maxLength: 500, description: 'The version tag from files_read' }, text: { type: 'string', maxLength: files.WRITE_LIMIT }, site: ID('SharePoint site id; leave out for OneDrive') }, ['id', 'etag', 'text']),
+      schema: schemas.filesOverwrite,
+      describe: (data) => (data ? { kind: 'delete', preview: `Overwrite the file (id ${data.id}) with this text:\n\n${data.text}` } : { kind: 'delete' }),
+      async run(data, { r, session }) {
+        await files.overwrite(r, session, files.driveBase(data.site), data.id, data.etag, data.text);
+        return { text: 'Overwrote the file.', private: true };
+      },
+    }, env), { app: 'files' as const }),
   ];
   return all.filter((tool) => on.has(tool.app)).map(({ app: _app, ...tool }) => tool);
 }

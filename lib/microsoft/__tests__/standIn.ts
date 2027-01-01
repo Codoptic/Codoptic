@@ -22,7 +22,7 @@ export interface Fault {
 }
 
 export interface Req { url: string; method: string; headers: Record<string, string>; body: string; json: Record<string, unknown> }
-export interface Reply { status?: number; headers?: Record<string, string>; json?: unknown; text?: string }
+export interface Reply { status?: number; headers?: Record<string, string>; json?: unknown; text?: string; bytes?: Uint8Array }
 export type Route = { match: (url: string, method: string) => boolean; handle: (req: Req) => Reply | Promise<Reply> };
 
 export interface MicrosoftStandIn {
@@ -103,7 +103,8 @@ export function microsoftStandIn(start = 1_800_000_000_000): MicrosoftStandIn {
     if (!route) return new Response(JSON.stringify({ error: { code: 'NotFound' } }), { status: 404, headers: { 'content-type': 'application/json' } });
     const reply = await route.handle({ url, method, headers, body: raw, json });
     if (fault?.kind === 'after') throw new Error('connection lost after the write');
-    return new Response(reply.json !== undefined ? JSON.stringify(reply.json) : (reply.text ?? ''), { status: reply.status ?? 200, headers: { 'content-type': 'application/json', ...(reply.headers ?? {}) } });
+    const payload: BodyInit = reply.bytes ?? (reply.json !== undefined ? JSON.stringify(reply.json) : (reply.text ?? ''));
+    return new Response(payload, { status: reply.status ?? 200, headers: { 'content-type': reply.bytes ? 'application/octet-stream' : 'application/json', ...(reply.headers ?? {}) } });
   }) as typeof fetch;
   return state;
 }

@@ -239,3 +239,31 @@ export async function pages(r: Resolved, session: Session, url: string, headers:
   }
   return { items, more: Boolean(next) };
 }
+
+/** The bytes of one item (a Word, Excel, PowerPoint or PDF file). The token is sent to Graph only; a redirect to a download address carries none. */
+export async function download(r: Resolved, session: Session, url: string, retried = false): Promise<Buffer> {
+  const token = await accessToken(r, session, retried);
+  let res: Response;
+  try {
+    res = await r.fetch(url, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(r.timeoutMs) });
+  } catch {
+    throw new MicrosoftError('network', 'Codoptic could not reach Microsoft. Check the connection and try again.');
+  }
+  if (res.status === 401 && !retried) return download(r, session, url, true);
+  if (res.status === 429) {
+    const wait = retryAfterMs(res.headers.get('retry-after'));
+    if (wait <= r.maxWaitMs && !retried) {
+      await r.wait(wait);
+      return download(r, session, url, true);
+    }
+    throw new MicrosoftError('busy', `Microsoft is busy. Try again in ${Math.ceil(wait / 1000)} seconds.`);
+  }
+  if (!res.ok) throw new MicrosoftError('microsoft', apiMessage(res.status));
+  return Buffer.from(await res.arrayBuffer());
+}
+
+/** A Graph id the app sends in an address: letters, digits and the few marks Microsoft uses (Teams ids contain : and @). */
+export function safeId(value: string, what: string): string {
+  if (!/^[A-Za-z0-9:@._=+\-!,]{1,300}$/.test(value)) throw new MicrosoftError('input', `That is not a ${what}.`);
+  return encodeURIComponent(value);
+}
