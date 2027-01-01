@@ -288,6 +288,21 @@ describe('ActiveRunsNotice variant "always"', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('does not count the panel’s own run once it has ended', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ runs: [ALPHA] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const rendered = await renderNotice('always', true);
+    fetchMock.mockImplementation(async () => jsonResponse({ runs: [] }));
+    await act(async () => root?.render(<ActiveRunsNotice variant="always" ownRunShown={false} />));
+    expect(rendered.textContent).toBe('');
+    await advance(2_500);
+    expect(rendered.textContent).toBe('');
+    // A run started elsewhere is listed as before.
+    fetchMock.mockImplementation(async () => jsonResponse({ runs: [BETA] }));
+    await advance(10_000);
+    expect(rendered.textContent).toContain('Active runs (1)');
+  });
+
   it('waits for a second run when the panel already shows its own', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ runs: [ALPHA] })));
     expect((await renderNotice('always', true)).textContent).toBe('');

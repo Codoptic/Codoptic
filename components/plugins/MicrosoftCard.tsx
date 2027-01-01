@@ -2,7 +2,7 @@
 
 import { Dialog } from '@/components/ui';
 import { APPS } from '@/lib/microsoft/scopes';
-import { NOT_TRIED, appLabels, cardLine, cardState, CARD_WORDS } from '@/lib/microsoft/cardState';
+import { NOT_TRIED_SHORT, appLabels, cardLine, cardState, CARD_WORDS } from '@/lib/microsoft/cardState';
 import { MonogramTile } from './PluginCard';
 import { MicrosoftSetUp } from './MicrosoftSetUp';
 import { useEffect, useState } from 'react';
@@ -51,7 +51,7 @@ export function MicrosoftCard({ open, onOpen, onClose }: { open: boolean; onOpen
         <span className="min-w-0 flex-1">
           <span className="block truncate font-medium text-ink-100">Microsoft 365</span>
           <span className="line-clamp-2 block break-words text-[13px] leading-5 text-ink-400">{purpose}</span>
-          <span className="mt-0.5 block text-[12px] leading-4 text-warn">{NOT_TRIED}</span>
+          <span className="mt-0.5 block text-[12px] leading-4 text-warn">{NOT_TRIED_SHORT}</span>
           <span className={`mt-0.5 flex items-center gap-1.5 text-[13px] font-medium ${TONE[CARD_WORDS[state].tone]}`}>
             <span aria-hidden className="inline-block h-2 w-2 rounded-full bg-current" />
             {status ? cardLine(input) : 'Checking Microsoft 365…'}

@@ -100,7 +100,7 @@ describe('a terminal or editor conversation that sends one message per request',
 
   it('keeps the count in step, so a later rewind in the app still cuts the conversation', async () => {
     queue = [...answer('one'), ...answer('two'), ...answer('three')];
-    const evs: unknown[] = []; await new AgentRuntime().run(request('first', true), (e) => { evs.push(e); }); console.log('DBG', JSON.stringify(evs).slice(-700));
+    await new AgentRuntime().run(request('first', true), () => {});
     await new AgentRuntime().run(request('second', true), () => {});
     // The app then sends the conversation as it shows it, with two messages: a rewind past the third message.
     const thread = await loadSessionThread(SESSION, project);

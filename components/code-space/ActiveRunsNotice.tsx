@@ -10,6 +10,7 @@ import { fetchActiveRuns, sendCancelRequest, type ActiveRunSummary } from '@/lib
 export type ActiveRunsVariant = 'limit' | 'always';
 
 const POLL_INTERVAL_MS = 10_000;
+const OWN_RUN_SETTLE_MS = 2_000;
 
 function minutesSince(startedAt: number, now: number): string {
   const minutes = Math.floor((now - startedAt) / 60_000);
@@ -27,6 +28,10 @@ export function ActiveRunsNotice({ variant = 'limit', ownRunShown = false }: { v
   const [error, setError] = useState<string | null>(null);
   const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
+  // True while the list may still hold this panel's own run. The list is only read every 10 s, so a run that had just ended was counted as
+  // "Active runs (1)" with nothing running. The server lets go of a run a moment after its last event, so the list is read again after that.
+  const [ownListed, setOwnListed] = useState(ownRunShown);
+  if (ownRunShown && !ownListed) setOwnListed(true);
 
   const load = useCallback(async () => {
     try {
@@ -64,6 +69,12 @@ export function ActiveRunsNotice({ variant = 'limit', ownRunShown = false }: { v
       stopPolling();
     };
   }, [variant, load]);
+
+  useEffect(() => {
+    if (variant !== 'always' || ownRunShown || !ownListed) return;
+    const timer = setTimeout(() => void load().then(() => setOwnListed(false)), OWN_RUN_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [variant, ownRunShown, ownListed, load]);
 
   const stop = async (runId: string) => {
     setStoppingRunId(runId);
@@ -124,7 +135,7 @@ export function ActiveRunsNotice({ variant = 'limit', ownRunShown = false }: { v
   ) : null;
 
   if (variant === 'always') {
-    if (count <= (ownRunShown ? 1 : 0) && !error) return null;
+    if (count <= (ownListed ? 1 : 0) && !error) return null;
     return (
       <div role="region" aria-label="Active runs" className="flex flex-col gap-1 border-t border-ink-700 bg-ink-900 px-3 py-1.5 font-sans text-[13px] font-medium leading-5 text-ink-400">
         {count > 0 ? (

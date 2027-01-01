@@ -19,7 +19,9 @@ export interface MicrosoftCardInput {
 }
 
 /** Said on the card and in the sheet until the owner connects a real account. Built and tested against a stand-in only. */
-export const NOT_TRIED = 'Not tried with a real account yet. The tools are built and tested against a stand-in; no work account has been connected.';
+/** The card's own line; the sheet says what that means. */
+export const NOT_TRIED_SHORT = 'Not tried with a real account yet.';
+export const NOT_TRIED = `${NOT_TRIED_SHORT} The tools are built and tested against a stand-in; no work account has been connected.`;
 
 export const CARD_WORDS: Record<MicrosoftCardState, { word: string; tone: 'good' | 'warn' | 'danger' | 'quiet' | 'accent' }> = {
   not_set_up: { word: 'Needs set-up', tone: 'quiet' },
