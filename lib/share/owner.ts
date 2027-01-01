@@ -12,6 +12,7 @@ import { bundledFacesFor, faceCss } from '@/lib/codesign/fonts';
 import { readBundledFace } from '@/lib/codesign/fonts-read';
 import { createLinkForLiveDesign, DesignGone, endLink, listLinks, updateLink, type ExpiryChoice, type LinkView } from './store';
 import { removeHiddenText, UNCHECKED_MESSAGE } from './hiddenText';
+import { descriptionsToReview } from './descriptions';
 
 const SAFE_FILE = /^[A-Za-z0-9._-]{1,200}$/;
 
@@ -81,7 +82,7 @@ export async function snapshotOf(designId: string, chosen: string[]): Promise<Sh
 }
 
 /** Makes a link to the chosen boards. The key is returned once, here, and is never kept in clear. */
-export async function shareDesign(designId: string, chosen: string[], expiry: ExpiryChoice): Promise<(ShareResult & { ok: true; key: string; link: LinkView }) | Exclude<ShareResult, { ok: true }>> {
+export async function shareDesign(designId: string, chosen: string[], expiry: ExpiryChoice): Promise<(ShareResult & { ok: true; key: string; link: LinkView; descriptions: string[] }) | Exclude<ShareResult, { ok: true }>> {
   const made = await snapshotOf(designId, chosen);
   if (!made.ok) return made;
   // Made under the design's lock, the same lock trashing takes. A design trashed while its copy was read gets no link.
@@ -97,7 +98,8 @@ export async function shareDesign(designId: string, chosen: string[], expiry: Ex
   const { record, key } = created;
   const link = listLinks(designId).find((view) => view.id === record.id);
   if (!link) return { ok: false, status: 500, message: 'The link could not be read back.' };
-  return { ok: true, snapshot: made.snapshot, chosen: made.chosen, leftOut: made.leftOut, key, link };
+  // Descriptions the owner should read before the link goes out (a blind visitor hears them; the board does not show them).
+  return { ok: true, snapshot: made.snapshot, chosen: made.chosen, leftOut: made.leftOut, key, link, descriptions: descriptionsToReview(made.snapshot) };
 }
 
 /** Replaces a link's copy with the design as it is now. The link itself stays the same. */

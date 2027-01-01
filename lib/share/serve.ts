@@ -218,6 +218,7 @@ export async function serveShare(req: http.IncomingMessage, res: http.ServerResp
     const stored = storeComment(id, comment);
     // Stopped, expired or trashed while the comment was arriving: the same not-here answer, and nothing was written.
     if (stored === 'ended') return notHere(req, res);
+    if (stored === 'closed') return json(res, 403, { error: { code: 'comments_closed', message: 'Comments are closed on this link.' } }, cors);
     if (stored === 'full') return json(res, 409, { error: { code: 'full', message: 'This link has as many comments as it can hold. Ask the person who shared it to make room.' } }, cors);
     return json(res, 200, { ok: true }, cors);
   }

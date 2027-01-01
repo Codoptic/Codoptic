@@ -49,7 +49,7 @@ export async function POST(req: Request, { params }: Params) {
     if (!made.ok) return Response.json({ error: made.message }, { status: made.status });
     const remote = await remoteStatus();
     // The descriptions that say something the board does not show: listed before sharing (Piece A fills them in).
-    return Response.json({ link: made.link, key: made.key, path: `/d/${made.link.id}#${made.key}`, leftOut: made.leftOut, descriptions: [] as string[], remote: { on: remote.enabled && remote.running, address: remote.address } });
+    return Response.json({ link: made.link, key: made.key, path: `/d/${made.link.id}#${made.key}`, leftOut: made.leftOut, descriptions: made.descriptions, remote: { on: remote.enabled && remote.running, address: remote.address } });
   }
   if (body.action === 'update') {
     const done = await refreshLink(id, body.linkId);

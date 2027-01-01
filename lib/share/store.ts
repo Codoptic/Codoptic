@@ -397,14 +397,14 @@ export function appendComment(id: string, comment: Comment): boolean {
 }
 
 /** Adds one comment and says what happened: stored, at the cap, or the link is no longer open. */
-export function storeComment(id: string, comment: Comment): 'ok' | 'full' | 'ended' {
+export function storeComment(id: string, comment: Comment): 'ok' | 'full' | 'ended' | 'closed' {
   if (!LINK_ID.test(id)) throw new Error('That link id is not valid.');
   // A comment that finishes arriving after Stop, expiry or the design's trash is refused. Nothing is written, and the folder is
   // not made again: a comment must never bring back a link's folder.
   const record = readRecords()[id];
   if (!record || !isOpen(record, Date.now()) || !designExists(record.designId) || !existsSync(folderOf(id))) return 'ended';
   // Comments closed by the owner are refused the same way: nothing is written. (A distinct answer for the visitor is Piece A's serve.ts.)
-  if (record.commentsOff) return 'ended';
+  if (record.commentsOff) return 'closed';
   const known = cacheOf(id);
   if (known.count >= COMMENT_MAX_COMMENTS) return 'full';
   appendFileSync(commentsFile(id), JSON.stringify(comment) + '\n', { mode: 0o600 });

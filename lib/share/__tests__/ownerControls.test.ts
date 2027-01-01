@@ -35,7 +35,7 @@ describe('closing comments on a link', () => {
     expect(setCommentsOff(record.id, true)).toBe(true);
     expect(listLinks(DESIGN)[0]!.commentsOff).toBe(true);
     const before = readFileSync(path.join(linkFolder(record.id), 'comments.jsonl'), 'utf8');
-    expect(storeComment(record.id, comment(2))).toBe('ended');
+    expect(storeComment(record.id, comment(2))).toBe('closed');
     expect(readFileSync(path.join(linkFolder(record.id), 'comments.jsonl'), 'utf8')).toBe(before);
     expect(setCommentsOff(record.id, false)).toBe(true);
     expect(storeComment(record.id, comment(3))).toBe('ok');
