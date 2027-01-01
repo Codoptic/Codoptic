@@ -186,6 +186,10 @@ export function retryAfterMs(value: string | null): number {
   return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : 0;
 }
 
+/** How many times a throttled read is waited for, whatever the server says. */
+export const MAX_WAITS = 3;
+export interface WaitBudget { count: number; ms: number }
+
 export interface CallOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
   json?: unknown;
@@ -200,7 +204,7 @@ export interface CallOptions {
 }
 
 /** One call to Graph with the access token. A 401 refreshes once. A throttled read is waited for within reason, then said. */
-export async function call(r: Resolved, session: Session, url: string, options: CallOptions = {}, retried = false): Promise<{ status: number; headers: Headers; text: string }> {
+export async function call(r: Resolved, session: Session, url: string, options: CallOptions = {}, retried = false, waited: WaitBudget = { count: 0, ms: 0 }): Promise<{ status: number; headers: Headers; text: string }> {
   const method = options.method ?? 'GET';
   const token = await accessToken(r, session, retried);
   // A raw body is text or file bytes; both are valid fetch bodies.
@@ -208,14 +212,17 @@ export async function call(r: Resolved, session: Session, url: string, options: 
   const headers: Record<string, string> = { authorization: `Bearer ${token}`, ...(options.headers ?? {}) };
   if (options.json !== undefined) headers['content-type'] = 'application/json';
   const response = await send(r, url, { method, headers, body });
-  if (response.status === 401 && !retried) return call(r, session, url, options, true);
+  if (response.status === 401 && !retried) return call(r, session, url, options, true, waited);
   if (response.status >= 200 && response.status < 300) return response;
   if (options.allow?.includes(response.status)) return response;
   if (response.status === 429 && method === 'GET') {
     const wait = retryAfterMs(response.headers.get('retry-after'));
-    if (wait <= r.maxWaitMs) {
+    // At most MAX_WAITS waits, and all of them together within maxWaitMs. A server that keeps answering busy gets the busy sentence.
+    if (waited.count < MAX_WAITS && waited.ms + wait <= r.maxWaitMs) {
+      waited.count += 1;
+      waited.ms += wait;
       await r.wait(wait);
-      return call(r, session, url, options, retried);
+      return call(r, session, url, options, retried, waited);
     }
     throw new MicrosoftError('busy', `Microsoft is busy. Try again in ${Math.ceil(wait / 1000)} seconds.`);
   }
