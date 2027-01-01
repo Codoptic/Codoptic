@@ -241,7 +241,7 @@ function BranchButton({ session, messageId, onBranch }: { session: CodeSpaceAgen
       icon={GitBranch}
       size="sm"
       label={reason ? `Branch from here unavailable: ${reason}` : 'Branch from here'}
-      tip={reason ?? 'New conversation from here. Files stay as they are.'}
+      tip={reason ?? 'New chat from here. Files stay as they are.'}
       disabled={!plan.ok}
       onClick={() => onBranch(messageId)}
     />
@@ -1515,7 +1515,7 @@ export function AgentPanel({
             width={280}
             align="start"
             items={[
-              { id: 'new', label: 'New conversation', hint: 'Starts an empty one in this project', onSelect: () => onOpenBeside(null) },
+              { id: 'new', label: 'New chat', hint: 'Starts an empty one in this project', onSelect: () => onOpenBeside(null) },
               ...(conversations?.() ?? []).filter((item) => item.id !== session?.id).slice(0, 5).map((item) => ({ id: item.id, label: item.title || 'Untitled conversation', hint: item.project || undefined, onSelect: () => onOpenBeside(item.id) })),
             ]}
             trigger={(menu) => <IconButton {...menu} icon={Columns2} label="Open a conversation beside this one" side="bottom" />}
@@ -1570,7 +1570,7 @@ export function AgentPanel({
             <p role="status" className="py-10 text-ink-400">Loading the conversation…</p>
           ) : agentTimeline.length === 0 ? (
             <div className="py-10">
-              <p className="text-xl font-semibold text-ink-100">{projectRootPath ? `What should change in ${activeProjectName ?? 'this project'}?` : 'Open a project to start'}</p>
+              <p className="text-xl font-semibold text-ink-100">{projectRootPath ? `What should change in ${activeProjectName ?? 'this project'}?` : 'Open a folder to start'}</p>
               <p className="mt-2 max-w-md leading-6 text-ink-400">{projectRootPath ? 'Describe the result you want. The agent reads the project, makes the change, checks it, and shows you every edit.' : 'The agent works inside one project folder at a time.'}</p>
               {projectRootPath && (
                 <div className="mt-6 space-y-4">
@@ -1784,6 +1784,7 @@ export function AgentPanel({
           <LineNotes />
           <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); if (nextValue.trim()) spendFollowUps(); }} onSubmit={(nextValue, nextMentions, options) => { spendFollowUps(); send(nextValue, nextMentions, options?.now); }} mentionIndex={effectiveIndex} serverResources={serverResources} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? (touchKeyboard() ? 'Message the agent. It reads this after its current step. Send now interrupts the step.' : 'Message the agent. It reads this after its current step. ⌘↵ sends it now.') : 'Describe the change. @ adds a file, / shows commands and skills'} onFiles={attach} />
           {voice.state === 'idle' && voice.problem && <p role="alert" className="px-1 pt-1 text-[13px] leading-[18px] text-danger">{voice.problem}</p>}
+          {!projectRootPath && <p className="px-1 pb-1 text-[13px] leading-5 text-ink-400">Open a folder first. Send opens the folder chooser and keeps your message.</p>}
           <div className="ui-fit -mx-1.5 mt-1 flex items-center">
             {voice.state !== 'idle' ? <VoiceBar voice={voice} /> : <>
             <PictureButton busy={pictures.busy} disabled={isRunning} count={pictures.items.length} onAdd={(files) => void pictures.add(files)} />
@@ -1805,7 +1806,14 @@ export function AgentPanel({
               {voice.state !== 'idle' ? null : isRunning && onSteer && prompt.trim() ? (
                 <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" label="Send now, without waiting for the agent's current step" tip={pointing.waitingPictures ? 'Send now. Points with a picture go with your next message' : 'Send now'} shortcut="⌘↵" onClick={() => sendSteer(pointing.steerText(withLineNotes(prompt.trim())), promptMentions, 'steer', pointing.clearSteered)} />
               ) : isRunning ? null : (
-                <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" type="submit" label="Send" shortcut="↵" disabled={!prompt.trim() && !pointing.items.length} />
+                !projectRootPath ? (
+                  // No folder: the button opens the folder chooser instead of sending. The text stays where it is.
+                  <>
+                    <IconButton icon={FolderInput} filled tone="go" className="rounded-xl" label="Open a folder" tip="Open a folder first. Your message is kept." disabled={!projectBar} onClick={() => projectBar?.onOpenFolder()} />
+                  </>
+                ) : (
+                  <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" type="submit" label="Send" shortcut="↵" disabled={!prompt.trim() && !pointing.items.length} />
+                )
               )}
             </span>
           </div>

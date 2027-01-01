@@ -13,8 +13,18 @@ export const announceNeedsChanged = () => window.dispatchEvent(new Event(NEEDS_C
 
 const EMPTY: NeedsYouView = { groups: { waiting: [], ready: [], wrong: [] }, count: 0, unreadable: [] };
 
-/** The list, grouped. Approve or decline here where the tool call allows it; otherwise open the exact spot. */
+/** The list, grouped, as a dialog from the menu and as the Needs you page. Approve or decline here where the tool call allows it; otherwise open the exact spot. */
 export function NeedsYouPanel({ onClose }: { onClose: () => void }) {
+  return (
+    <Dialog title="Needs you" onClose={onClose} width={640}>
+      <NeedsYouBody onOpen={onClose} />
+      <p className="mt-4 text-[13px] text-ink-400"><Link href="/needs-you" onClick={onClose} className="text-accent underline underline-offset-4">Open as a page</Link></p>
+    </Dialog>
+  );
+}
+
+/** The Needs you list itself. `onOpen` runs when a row's Open link is followed (the dialog closes then). */
+export function NeedsYouBody({ onOpen }: { onOpen?: () => void }) {
   const [view, setView] = useState<NeedsYouView | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [status, setStatus] = useState<string | null>(null);
@@ -127,8 +137,8 @@ export function NeedsYouPanel({ onClose }: { onClose: () => void }) {
   const empty = list.count === 0;
 
   return (
-    <Dialog title="Needs you" description={view && !empty ? `${list.count} waiting for you` : undefined} onClose={onClose} width={640}>
-      <div ref={rootRef} className="space-y-6">
+    <div ref={rootRef} className="space-y-6">
+      {view && !empty && <p className="text-[13px] text-ink-400">{list.count} waiting for you</p>}
         {view && view.unreadable.length > 0 && <p className="rounded-lg border border-warn/40 px-3 py-2 text-[13px] leading-5 text-ink-300">Could not read {view.unreadable.join(', ')} just now. The rest is shown.</p>}
         {status && <p role="status" aria-live="polite" className="rounded-lg bg-ink-800 px-3 py-2 text-[15px] leading-6 text-ink-100">{status}</p>}
         {problem && <p role="alert" className="text-[13px] text-danger">{problem}</p>}
@@ -159,7 +169,7 @@ export function NeedsYouPanel({ onClose }: { onClose: () => void }) {
                       <IconButton icon={Check} label="Approve once" tip="Approve once" tone="go" filled onClick={() => void answer(item, 'approve')} />
                       <IconButton icon={X} label="Decline" tip="Decline" onClick={() => void answer(item, 'decline')} />
                     </>}
-                    <Link href={item.href} onClick={onClose} className="inline-flex h-11 items-center gap-1 rounded-lg px-3 text-[15px] font-medium text-accent hover:bg-ink-800">
+                    <Link href={item.href} onClick={onOpen} className="inline-flex h-11 items-center gap-1 rounded-lg px-3 text-[15px] font-medium text-accent hover:bg-ink-800">
                       Open<ArrowUpRight size={18} aria-hidden />
                     </Link>
                     {item.dismissable && <IconButton icon={X} label={`Dismiss: ${item.what}`} tip="Dismiss" className="ml-auto" onClick={() => void dismissItem(item)} />}
@@ -169,7 +179,6 @@ export function NeedsYouPanel({ onClose }: { onClose: () => void }) {
             </ul>
           </section>
         ))}
-      </div>
-    </Dialog>
+    </div>
   );
 }

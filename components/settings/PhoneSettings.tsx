@@ -51,7 +51,7 @@ export function PhoneSettings() {
 
   if (!view && unreachable) return <NoAnswer onRetry={() => void load()} />;
   if (!view) return <p className="text-sm text-ink-400">Checking…</p>;
-  if (!view.configured) return <p className="text-sm leading-6 text-ink-300">Set a Cloudflare token and account ID in <code>.env.local</code>, then run <code>node scripts/remote/setup-cloudflare.mjs</code>.</p>;
+  if (!view.configured) return <NotSetUp />;
   const state = !view.enabled ? null : view.problem ? { words: view.problem, look: 'text-danger' } : view.connected ? { words: 'Connected. Your phone can reach this Mac.', look: 'text-accent-cool' } : { words: 'Connecting to Cloudflare…', look: 'text-ink-400' };
   return (
     <div className="space-y-6">
@@ -92,6 +92,34 @@ export function PhoneSettings() {
           <div role="img" aria-label="QR code with the pairing link" className="mx-auto w-full max-w-[280px] rounded-lg bg-white p-2 [&_svg]:block [&_svg]:h-auto [&_svg]:w-full" dangerouslySetInnerHTML={{ __html: pairing.qr }} />
         </Dialog>
       )}
+    </div>
+  );
+}
+
+const SETUP_COMMAND = 'node scripts/remote/setup-cloudflare.mjs';
+
+/** Phone access needs a one-time Cloudflare setup. The first sentence says so; the steps are closed until asked for. */
+function NotSetUp() {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    void navigator.clipboard?.writeText(SETUP_COMMAND).then(() => setCopied(true), () => setCopied(false));
+  };
+  return (
+    <div className="space-y-3">
+      <p className="text-sm leading-6 text-ink-300">Phone access is not set up on this Mac yet. It needs a Cloudflare account.</p>
+      <details className="rounded-lg border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-ink-200">
+        <summary className="min-h-11 cursor-pointer py-2 font-medium text-ink-100">How to set it up</summary>
+        <ol className="list-decimal space-y-3 pb-2 pl-5 pt-1 leading-6">
+          <li>Add a Cloudflare API token and your account ID to the file <code>.env.local</code> in the Codoptic folder.</li>
+          <li>
+            Run this command in a terminal in the Codoptic folder:
+            <span className="mt-2 flex flex-wrap items-center gap-2">
+              <code className="break-all rounded bg-ink-800 px-2 py-1">{SETUP_COMMAND}</code>
+              <Button onClick={copy}>{copied ? 'Copied' : 'Copy command'}</Button>
+            </span>
+          </li>
+        </ol>
+      </details>
     </div>
   );
 }

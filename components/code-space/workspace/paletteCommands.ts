@@ -28,10 +28,10 @@ export function codeSpacePaletteCommands(input: CodeSpacePaletteInput): PaletteC
 
   commands.push({
     id: 'code:new-conversation',
-    title: 'New conversation',
+    title: 'New chat',
     group: 'Code Space',
     keywords: ['chat', 'session', 'thread', 'fresh', 'clear'],
-    disabledReason: input.hasProject ? undefined : 'Open a project first',
+    disabledReason: input.hasProject ? undefined : 'Open a folder first',
     run: input.onNewConversation,
   });
 
@@ -83,7 +83,7 @@ export function codeSpacePaletteCommands(input: CodeSpacePaletteInput): PaletteC
     title: 'Compare models on a task',
     group: 'Code Space',
     keywords: ['comparison', 'try', 'race', 'worktree', 'several', 'models'],
-    disabledReason: input.hasProject ? undefined : 'Open a project first',
+    disabledReason: input.hasProject ? undefined : 'Open a folder first',
     run: input.onCompareModels,
   });
 
@@ -92,7 +92,7 @@ export function codeSpacePaletteCommands(input: CodeSpacePaletteInput): PaletteC
     title: 'Import setup from other agents',
     group: 'Code Space',
     keywords: ['import', 'claude', 'codex', 'cursor', 'skills', 'agents', 'commands', 'mcp', 'tool servers'],
-    disabledReason: input.hasProject ? undefined : 'Open a project first',
+    disabledReason: input.hasProject ? undefined : 'Open a folder first',
     run: input.onImportSetup,
   });
 

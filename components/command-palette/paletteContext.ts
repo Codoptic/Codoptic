@@ -14,6 +14,8 @@ export interface PaletteCommand {
   keywords?: readonly string[];
   /** Shown beside the title as a hint, for example the key that does the same thing. */
   shortcut?: string;
+  /** A line under the title that tells similar actions apart, for example "2 boards · edited today". */
+  detail?: string;
   /** When set the action is listed but cannot run now; the reason is shown and says why. */
   disabledReason?: string;
   run: () => void;

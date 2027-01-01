@@ -62,7 +62,7 @@ describe('codeSpacePaletteCommands', () => {
     const onImportSetup = vi.fn();
     byId(codeSpacePaletteCommands(input({ onImportSetup })), 'code:import-setup')?.run();
     expect(onImportSetup).toHaveBeenCalledTimes(1);
-    expect(byId(codeSpacePaletteCommands(input({ hasProject: false })), 'code:import-setup')?.disabledReason).toBe('Open a project first');
+    expect(byId(codeSpacePaletteCommands(input({ hasProject: false })), 'code:import-setup')?.disabledReason).toBe('Open a folder first');
   });
 
   it('lists files only when a project is open, and opens the chosen one', () => {
@@ -74,6 +74,6 @@ describe('codeSpacePaletteCommands', () => {
   });
 
   it('says a new conversation needs a project', () => {
-    expect(byId(codeSpacePaletteCommands(input({ hasProject: false })), 'code:new-conversation')?.disabledReason).toBe('Open a project first');
+    expect(byId(codeSpacePaletteCommands(input({ hasProject: false })), 'code:new-conversation')?.disabledReason).toBe('Open a folder first');
   });
 });

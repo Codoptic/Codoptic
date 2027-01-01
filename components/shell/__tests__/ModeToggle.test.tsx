@@ -12,6 +12,16 @@ vi.mock('@/components/command-palette/CommandPaletteProvider', () => ({ usePalet
 
 beforeEach(() => { document.body.innerHTML = ''; });
 
+it('on the Needs you page, lights Needs you and no place', async () => {
+  at.path = '/needs-you';
+  useDiagramStore.setState({ mode: 'runs' });
+  const box = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(box);
+  await act(async () => root.render(<ModeToggle />));
+  expect([...box.querySelectorAll('[aria-current=page]')].map((item) => item.textContent)).toEqual(['Needs you']);
+  await act(async () => root.unmount());
+});
+
 it.each([['/code', 'Code'], ['/plan', 'Diagrams'], ['/runs', 'Runs'], ['/codesign', 'Codesign'], ['/codesign/abc', 'Codesign']])('lights the place the address %s is in, whatever mode was stored', async (path, label) => {
   at.path = path;
   useDiagramStore.setState({ mode: 'settings' });

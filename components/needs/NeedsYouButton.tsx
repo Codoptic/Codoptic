@@ -7,7 +7,7 @@ import { NEEDS_CHANGED, NeedsYouPanel } from './NeedsYouPanel';
 const REFRESH_MS = 30_000;
 
 /** The main menu's "Needs you" entry, with how many things wait. Reads the count on focus, after a change, and every 30 seconds while the page is visible. */
-export function NeedsYouButton() {
+export function NeedsYouButton({ active = false }: { active?: boolean }) {
   const [count, setCount] = useState(0);
   const [open, setOpen] = useState(false);
 
@@ -38,7 +38,8 @@ export function NeedsYouButton() {
         type="button"
         onClick={() => setOpen(true)}
         aria-label={count ? `Needs you, ${count} waiting` : 'Needs you'}
-        className="flex h-12 w-full min-w-0 flex-1 whitespace-nowrap flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 text-xs leading-[18px] md:text-[13px] text-ink-400 transition-colors duration-150 hover:bg-ink-800 hover:text-ink-100 md:h-[52px] md:flex-none"
+        aria-current={active ? 'page' : undefined}
+        className={`flex h-12 w-full min-w-0 flex-1 whitespace-nowrap flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 text-xs leading-[18px] md:text-[13px] transition-colors duration-150 md:h-[52px] md:flex-none ${active ? 'bg-accent/15 font-semibold text-accent' : 'text-ink-400 hover:bg-ink-800 hover:text-ink-100'}`}
       >
         <span className="relative">
           <Inbox size={20} strokeWidth={1.8} aria-hidden />

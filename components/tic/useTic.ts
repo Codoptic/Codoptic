@@ -31,6 +31,10 @@ export interface TicLive {
   missing: string | null;
 }
 
+const CANT_REACH = "Can't reach Codoptic on your Mac. Trying again.";
+const CHECK_MAC = 'Check that Codoptic is open and the Mac is awake.';
+const UNREACHABLE_HINT_MS = 30_000;
+
 /** Reads a Tic, streams its reply while it is busy, and sends its actions. `endpoint` is the Mac or phone route; the Tic id goes in as `?tic=`. */
 export function useTic(endpoint: string, picked: string | null, onUnauthorised?: () => void, confirm?: (request: string) => Promise<string | null>): TicLive {
   const [view, setView] = useState<TicLiveView | null>(null);
@@ -53,6 +57,10 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
     asks.current = confirm;
   });
 
+  const unreachableSince = useRef<number | null>(null);
+  const unreachableTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => clearTimeout(unreachableTimer.current ?? undefined), []);
+
   const urlFor = useCallback((id: string | null | undefined) => (id ? `${endpoint}?tic=${encodeURIComponent(id)}` : endpoint), [endpoint]);
 
   const commit = useCallback((next: TicLiveView) => {
@@ -74,6 +82,11 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
         setError("This page opens from your phone's own link. On your Mac, open Codoptic, then Settings, then Phone, and scan the code.");
         return null;
       }
+      // The phone gateway refuses any browser that is not the paired phone (403 phone_only): say where Tic lives, not that it is silent.
+      if (response.status === 403 && (body as unknown as { error?: { code?: unknown } } | null)?.error?.code === 'phone_only') {
+        setError('Open this page on your paired phone.');
+        return null;
+      }
       if (!response.ok || !body || !body.tic) { setError('Tic did not answer. Trying again.'); return null; }
       // A newer read has started: this answer is out of date.
       if (mine !== seq.current) return null;
@@ -83,9 +96,19 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
       commit(body);
       setError(null);
       setMissing(null);
+      unreachableSince.current = null;
+      clearTimeout(unreachableTimer.current ?? undefined);
       return body;
     } catch {
-      setError("Can't reach Tic just now. Trying again.");
+      // No answer at all: a dropped signal is common, so the first word is only that it cannot be reached. After about 30 seconds
+      // of no answer, the step to take is added.
+      if (unreachableSince.current === null) {
+        unreachableSince.current = Date.now();
+        clearTimeout(unreachableTimer.current ?? undefined);
+        unreachableTimer.current = setTimeout(() => setError(`${CANT_REACH} ${CHECK_MAC}`), UNREACHABLE_HINT_MS);
+      }
+      // A later failed retry keeps the step once it has been shown; it never drops back to the short words.
+      setError(Date.now() - unreachableSince.current >= UNREACHABLE_HINT_MS ? `${CANT_REACH} ${CHECK_MAC}` : CANT_REACH);
       return null;
     }
   }, [commit, urlFor]);

@@ -34,7 +34,7 @@ export const APP_COMMANDS: readonly AppCommand[] = [
   command('clear', 'Start a new conversation. This one is kept', { aliases: ['new', 'reset'] }),
   command('resume', 'Go back to an earlier conversation', { aliases: ['continue'] }),
   command('rename', 'Name this conversation', { argumentHint: '[name]' }),
-  command('branch', 'New conversation from here. Files stay as they are', { aliases: ['fork'], argumentHint: '[name]' }),
+  command('branch', 'New chat from here. Files stay as they are', { aliases: ['fork'], argumentHint: '[name]' }),
   command('rewind', 'Go back to your last message and edit it', { aliases: ['undo', 'checkpoint'] }),
   command('export', 'Save the conversation as Markdown, or as JSON when the name ends in .json', { argumentHint: '[file name]' }),
   command('copy', 'Copy the last answer, or an earlier one', { argumentHint: '[2 for the one before]' }),

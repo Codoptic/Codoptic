@@ -171,7 +171,7 @@ describe('two conversation panes', () => {
     act(() => trigger!.click());
     const items = Array.from(document.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
     const labels = items.map((item) => item.textContent ?? '');
-    expect(labels.some((label) => label.includes('New conversation'))).toBe(true);
+    expect(labels.some((label) => label.includes('New chat'))).toBe(true);
     expect(labels.some((label) => label.includes('Billing fix'))).toBe(true);
     // The conversation already in view is not offered again.
     expect(labels.some((label) => label.includes('Current'))).toBe(false);

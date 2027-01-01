@@ -91,7 +91,7 @@ export function ModelsSettings() {
   return (
     <div className="space-y-6">
       <section aria-labelledby="provider-list-heading" className="space-y-3">
-        <div className="flex flex-wrap items-end justify-between gap-2">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <h3 id="provider-list-heading" className="text-base font-medium text-ink-100">Provider</h3>
           <input
             type="search"
@@ -99,7 +99,7 @@ export function ModelsSettings() {
             placeholder="Search providers"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            className="w-full max-w-60 rounded-md border border-ink-700 bg-ink-900 px-2.5 py-1.5 text-sm"
+            className="w-full rounded-md border border-ink-700 bg-ink-900 px-2.5 py-1.5 text-sm sm:w-60"
           />
         </div>
         <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">

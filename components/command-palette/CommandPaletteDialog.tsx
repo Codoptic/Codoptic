@@ -112,6 +112,7 @@ export function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
               >
                 <span className="min-w-0">
                   <span className="block truncate">{command.title}</span>
+                  {command.detail && !disabled && <span className="block truncate text-[13px] text-ink-400">{command.detail}</span>}
                   {disabled && <span className="block text-[13px] text-ink-400">{command.disabledReason}</span>}
                 </span>
                 <span className="flex shrink-0 items-center gap-2 text-[13px] text-ink-400">

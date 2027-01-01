@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { IconButton } from '@/components/ui';
 import type { UsageDay } from '@/lib/analytics/types';
 import { estimateOf } from './figures';
 import { formatInt, formatShort, gridLayout, type GridCell } from './grid';
@@ -267,6 +269,13 @@ export function HeatGrid({ days, selected, onSelect }: { days: UsageDay[]; selec
               </>
             ) : null}
           </p>
+          {/* Touch users step a day at a time with 44px buttons, so they never need to hit a 21px square exactly. */}
+          {focused ? (
+            <div className="flex items-center gap-1">
+              <IconButton icon={ChevronLeft} label="Previous day" tip="Previous day" className="!h-11 !w-11" disabled={active <= 0} onClick={() => go(active - 1)} />
+              <IconButton icon={ChevronRight} label="Next day" tip="Next day" className="!h-11 !w-11" disabled={active >= days.length - 1} onClick={() => go(active + 1)} />
+            </div>
+          ) : null}
           <div className="flex items-center gap-[3px] text-xs text-ink-300">
             <span className="mr-1">Less</span>
             {([0, 1, 2, 3, 4] as const).map((level) => (

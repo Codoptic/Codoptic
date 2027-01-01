@@ -145,7 +145,7 @@ export function PluginsScreen() {
         />
       </label>
 
-      <div role="group" aria-label="Categories" onKeyDown={moveChip} className="-mx-1 flex shrink-0 flex-nowrap gap-1.5 overflow-x-auto px-1 pb-1 md:flex-wrap md:overflow-visible">
+      <div role="group" aria-label="Categories" onKeyDown={moveChip} className="-mx-1 flex shrink-0 flex-nowrap gap-1.5 overflow-x-auto px-1 pb-1 [mask-image:linear-gradient(to_right,black_86%,transparent)] md:flex-wrap md:overflow-visible md:[mask-image:none]">
         {[null, ...categories].map((item) => (
           <button
             key={item ?? 'all'}
