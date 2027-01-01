@@ -8,6 +8,9 @@ import type { AlwaysOnView } from '@/lib/power/alwaysOn';
 
 const URL = '/api/settings/always-on';
 
+/** What the switch does, then what it cannot do. Kept here so the words are tested. */
+export const ALWAYS_ON_HINT = 'Codoptic starts when you log in, and this Mac stays awake while a Tic job runs or is due within 10 minutes. It can\u2019t wake a Mac that is already asleep or has its lid closed.';
+
 /** Tic always on: Codoptic starts at login and keeps this Mac awake for Tic jobs. Off until the person turns it on. */
 export function AlwaysOnSettings() {
   const [view, setView] = useState<AlwaysOnView | null>(null);
@@ -52,7 +55,7 @@ export function AlwaysOnSettings() {
     <div className="space-y-3">
       <Switch
         label="Tic always on"
-        hint="Codoptic starts when you log in, and this Mac stays awake while a Tic job runs or is due within 10 minutes. Closing the lid still puts the Mac to sleep."
+        hint={ALWAYS_ON_HINT}
         checked={view.on}
         disabled={busy}
         onChange={(next) => void change(next)}
