@@ -4,7 +4,7 @@
  * Word's built-in themes, not the design's own fonts and colours: PDF is the exact look.
  */
 import { encode } from '@/lib/documents';
-import type { Block, DocumentModel, Page, Run } from '@/lib/documents/model';
+import type { Block, DocumentModel, Page, Run, TableLook } from '@/lib/documents/model';
 import type { ThemeName } from '@/lib/documents/themes';
 import { pictureSize, type PictureInfo } from '@/lib/documents/image';
 import { TEXT_TAGS, isElement, textOf, directTextOf } from '@/lib/codesign/checks/context';
@@ -272,7 +272,8 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
     const loose = directTextOf(el);
     if (loose) out.push({ type: 'text', text: loose });
     const [header = [], ...body] = rows;
-    if (header.length) out.push({ type: 'table', header, rows: body });
+    const look = tableLook(sections.filter((c) => c.tag === 'tr' && !c.hidden), ctx.tokens);
+    if (header.length) out.push({ type: 'table', header, rows: body, ...(look ? { look } : {}) });
     return;
   }
   if (el.tag === 'img') {
@@ -360,6 +361,35 @@ function headingBySize(el: DesignElement): 1 | 2 | 3 | undefined {
   if (px >= 26) return 2;
   if (px >= 20) return 3;
   return undefined;
+}
+
+/**
+ * A table's own look from its first two rows: the header's fill and ink (none when it has none), the rule colour, the column
+ * widths (as shares, when every column has a width) and each column's alignment. Undefined when the design sets none of them.
+ */
+function tableLook(rowEls: DesignElement[], tokens: Design['tokens']): TableLook | undefined {
+  const cellsOf = (tr: DesignElement | undefined) => (tr ? tr.children.filter(isElement).filter((c) => !c.hidden) : []);
+  const headCells = cellsOf(rowEls[0]);
+  const firstBody = cellsOf(rowEls[1]);
+  const styled = [...headCells, ...firstBody];
+  const look: TableLook = {};
+  const fill = resolveColour(headCells.map((c) => c.style['background-color'] ?? c.style.background).find((v) => v) ?? rowEls[0]?.style['background-color'], tokens);
+  if (fill) look.headFill = fill;
+  const ink = resolveColour(headCells.map((c) => c.style.color).find((v) => v), tokens);
+  if (ink) look.headInk = ink;
+  const border = styled.map((c) => c.style['border-bottom'] ?? c.style['border-top'] ?? c.style.border).find((v) => v);
+  const rule = border ? /(var\([^)]*\)|#[0-9a-fA-F]{3,8}|rgba?\([^)]*\))/.exec(border) : null;
+  const ruleColour = rule ? resolveColour(rule[1], tokens) : undefined;
+  if (ruleColour) look.rule = ruleColour;
+  const px = headCells.map((c) => /^(\d+(?:\.\d+)?)px$/.exec(c.style.width ?? ''));
+  if (headCells.length > 1 && px.every((m) => m)) look.widths = px.map((m) => Number(m![1]));
+  const align = headCells.map((c, i) => {
+    const a = (c.style['text-align'] ?? firstBody[i]?.style['text-align'] ?? '').trim();
+    return a === 'center' || a === 'right' || a === 'left' ? a : undefined;
+  });
+  // A column the design does not align is left-aligned, as Word sets it; the look is kept only when some column is aligned.
+  if (align.some((a) => a)) look.align = align.map((a) => (a ?? 'left') as Align);
+  return Object.keys(look).length ? look : undefined;
 }
 
 /**

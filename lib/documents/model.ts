@@ -11,7 +11,7 @@ export type Block =
   | { type: 'heading'; text: string; level?: 1 | 2 | 3; color?: string; align?: Align; /** Word: the run's size in points, when it differs from the level's style. */ size?: number }
   | { type: 'text'; text: string; runs?: Run[]; color?: string; align?: Align; bold?: boolean }
   | { type: 'bullets'; items: string[]; ordered?: boolean; levels?: number[]; native?: NativeList }
-  | { type: 'table'; header: string[]; rows: (string | number)[][]; caption?: string; plain?: boolean; summaryRows?: number }
+  | { type: 'table'; header: string[]; rows: (string | number)[][]; caption?: string; plain?: boolean; summaryRows?: number; look?: TableLook }
   | { type: 'chart'; kind: 'bar' | 'line' | 'pie'; title?: string; categories: string[]; series: { name: string; values: number[] }[] }
   | { type: 'image'; path: string; alt: string; width?: number; share?: number }
   | { type: 'quote'; text: string; by?: string }
@@ -19,6 +19,18 @@ export type Block =
 
 /** How a line is set across the page. Only set by a writer that has it (a design); the rest are set by the theme. */
 export type Align = 'left' | 'center' | 'right';
+
+/**
+ * A table's own look, set by a writer that has one (a design). Only what the design sets is given: a header fill and ink (none
+ * when the design has none), the rule colour, column widths as shares of the width, and each column's alignment.
+ */
+export interface TableLook {
+  headFill?: string;
+  headInk?: string;
+  rule?: string;
+  widths?: number[];
+  align?: Align[];
+}
 
 /**
  * A list written with Word's own numbering: each item is numbered or bulleted by its own kind, nested items go one level in,
