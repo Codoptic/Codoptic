@@ -129,7 +129,8 @@ export async function POST(req: Request) {
   const missingKey = await providerKeyMissing(body.model, root);
   if (missingKey) return bad(missingKey, 409);
   const untrusted = await projectTrustMissing(body.copy === 'project' ? root : null);
-  if (untrusted) return bad(untrusted, 409);
+  // V1-E7 point 2: the refusal says so, so the panel can show the files and the one press that trusts them.
+  if (untrusted) return Response.json({ error: untrusted, trustNeeded: true }, { status: 409 });
   const [kind, name] = body.item.split(':') as ['agent' | 'skill', string];
   if (kind === 'agent' && body.copy === 'empty') return bad('An agent runs in its project, so it cannot use an empty folder.');
   // B11: copies a crashed earlier process left are removed once, before this process makes any.

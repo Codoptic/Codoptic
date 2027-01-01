@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui';
 import { changedFirst, type Verdict } from '@/lib/evals/verdict';
 import { rowWord } from '@/lib/evals/rowWords';
+import { FolderTrust } from './FolderTrust';
 
 interface CompareResult {
   verdict: Verdict;
@@ -64,6 +65,8 @@ export function CodeSpaceCompare({
   const [runs, setRuns] = useState(5);
   const [job, setJob] = useState<Job | null>(null);
   const [message, setMessage] = useState('');
+  // V1-E7 point 2: the refusal names the trust question, which the panel shows with the one press that answers it.
+  const [trustNeeded, setTrustNeeded] = useState(false);
   const [caseCount, setCaseCount] = useState<number | null>(null);
   const [confirming, setConfirming] = useState(false);
   // B8: the copies are the last commit. Unsaved work is named here, and the person may include its tracked part.
@@ -156,14 +159,16 @@ export function CodeSpaceCompare({
   const start = async () => {
     setConfirming(false);
     setMessage('');
+    setTrustNeeded(false);
     const id = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
     const response = await post({ do: 'compare', compareId: id, projectRoot, item, copy, baseline: { label: baseline.label, text: baseline.text }, candidate: { label: 'Changed', text: candidate }, runs, model, withUnsaved: withUnsaved && (unsaved?.tracked.length ?? 0) > 0 });
-    const body = (await response?.json().catch(() => null)) as { compareId?: string; runsPlanned?: number; error?: string } | null;
+    const body = (await response?.json().catch(() => null)) as { compareId?: string; runsPlanned?: number; error?: string; trustNeeded?: boolean } | null;
     if (response?.status === 202 && body?.compareId) {
       window.localStorage.setItem(jobKey(projectRoot, item), body.compareId);
       setJob({ compareId: body.compareId, item, state: 'running', runsFinished: 0, runsPlanned: body.runsPlanned ?? 0, startedAt: Date.now(), updatedAt: Date.now() });
     } else {
       setMessage(body?.error ?? 'Could not compare.');
+      if (body?.trustNeeded) setTrustNeeded(true);
     }
   };
 
@@ -242,6 +247,7 @@ export function CodeSpaceCompare({
         </p>
       )}
       {message && <p role="status" className="text-[14px] text-ink-200">{message}</p>}
+      {trustNeeded && <FolderTrust projectRoot={projectRoot} onTrusted={() => { setTrustNeeded(false); setMessage('Trusted. Press Compare to start.'); }} />}
       {job?.state === 'failed' && <p role="status" className="text-[14px] text-ink-200">{job.error ?? 'The comparison failed.'}</p>}
       {/* A run the server stopped (a restart) has no summary; its error says what happened and that the runs that finished are kept. */}
       {job?.state === 'stopped' && !job.result && job.error && <p role="status" className="text-[14px] text-ink-200">{job.error}</p>}

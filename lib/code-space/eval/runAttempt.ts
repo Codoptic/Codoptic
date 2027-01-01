@@ -74,7 +74,24 @@ export async function projectTrustMissing(root: string | null): Promise<string |
   if (root === null) return null;
   const loaded = await new InstructionLoader().loadProjectInstructions(root);
   if (!loaded.length || loaded.some((item) => item.trusted === true)) return null;
-  return "Codoptic does not use this project's agents, skills and rules until you trust them, so there is nothing to compare yet. Send a message in this project and answer the trust question, then compare again.";
+  return "Codoptic does not use this project's agents, skills and rules until you trust them, so there is nothing to compare yet. Trust the files shown below, or answer the trust question in a chat in this project, then compare again.";
+}
+
+/**
+ * The reply a comparison scores. A run's closing words open with Codoptic's verification lead when the run is not verified, such
+ * as "Not verified: Still open at completion: ..." or "Not verified: The independent check could not settle ...". Those name the
+ * run's process gates, not what the version changed, so they are taken off the reply before the example's checks or judge read it
+ * (V1-E7 point 1: a right change ended with the lead and was scored as a fail). A lead that names a check command which failed is
+ * different: the change did not pass its own check, so that run is an error, which counts as a fail.
+ */
+export function scoredReply(closing: string): { reply: string; failedCheck: string | null } {
+  const lines = closing.split('\n');
+  const lead = lines.findIndex((line) => line.startsWith('Not verified: '));
+  if (lead < 0) return { reply: closing, failedCheck: null };
+  const text = lines[lead] ?? '';
+  const failedCheck = /`[^`]+`.* failed\.$/.test(text) ? text.slice(0, 200) : null;
+  const rest = [...lines.slice(0, lead), ...lines.slice(lead + 1)].join('\n').replace(/^\n+/, '');
+  return { reply: rest, failedCheck };
 }
 
 /** One attempt in a copy. The caller has checked projectTrustMissing: the copy then counts as trusted, for this run only. */
@@ -128,6 +145,8 @@ export function runtimeAttempt(model: EvalModel, target: EvalTarget): Attempt {
       if (runId) stopJobsOf(runId);
     }
     if (failure) throw failure;
-    return { answer: answers.at(-1) ?? '', toolsUsed: [...toolsUsed], ...(tokens ? { tokens } : {}) };
+    const scored = scoredReply(answers.at(-1) ?? '');
+    if (scored.failedCheck) throw new Error(scored.failedCheck);
+    return { answer: scored.reply, toolsUsed: [...toolsUsed], ...(tokens ? { tokens } : {}) };
   };
 }

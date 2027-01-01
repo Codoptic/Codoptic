@@ -25,6 +25,35 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 const compareButton = () => [...container!.querySelectorAll('button')].find((item) => item.textContent?.trim() === 'Compare') as HTMLButtonElement;
 
+describe('V1-E7 point 2: a comparison refused for trust offers the trust question where it is shown', () => {
+  it('shows the instruction files and one press that trusts them, and does not start the comparison', async () => {
+    const view = { trusted: false, instructionHash: 'a'.repeat(64), files: 1, previews: [{ path: '.codoptic/skills/answer-fix/SKILL.md', status: 'new', content: 'Answer in one line.', size: 19, shown: 19 }], unchanged: [], omitted: [] };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith('/api/code-space/folder-trust') && !init?.method) return json(view);
+      if (url.startsWith('/api/code-space/folder-trust')) return json({ trusted: true });
+      const body = JSON.parse(String(init?.body ?? '{}')) as { do: string };
+      if (body.do === 'compare') return json({ error: 'Codoptic does not use this project\'s agents, skills and rules until you trust them, so there is nothing to compare yet.', trustNeeded: true }, 409);
+      if (body.do === 'list') return json({ cases: [{ id: 'c1', input: 'Set it', expected: 'Done', checks: [] }] });
+      if (body.do === 'estimate') return json({ free: true });
+      if (body.do === 'unsaved') return json({ tracked: [], untracked: [] });
+      return json({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await act(async () => root!.render(<CodeSpaceCompare projectRoot="/p" item="skill:answer-fix" copy="project" baseline={{ label: 'Saved version', text: 'Saved' }} model={model} />));
+    await flush();
+    await act(async () => compareButton().click());
+    await flush();
+    const trustButton = [...container!.querySelectorAll('button')].find((item) => item.textContent?.trim() === 'Trust these files') as HTMLButtonElement | undefined;
+    expect(trustButton).toBeDefined();
+    expect(container!.textContent).toContain('Answer in one line.');
+    await act(async () => trustButton!.click());
+    await flush();
+    const pressed = fetchMock.mock.calls.find(([url, init]) => String(url).startsWith('/api/code-space/folder-trust') && init?.method === 'POST');
+    expect(JSON.parse(String(pressed?.[1]?.body))).toEqual({ root: '/p', instructionHash: 'a'.repeat(64) });
+    expect(container!.textContent).toContain('Trusted. Press Compare to start.');
+  });
+});
+
 describe('V1-E6 point 3: keyboard focus is never lost to the page', () => {
   it('pressing Compare keeps focus on Compare while the comparison runs', async () => {
     const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
