@@ -1,0 +1,126 @@
+import { fingerprintOf } from '../../evals/fingerprint';
+import { DEFAULT_RUNS, MAX_RUNS, runRepeats, type RepeatRecord, type RunResult } from '../../evals/repeats';
+import { changeStore, keepVersion } from '../../evals/store';
+import { compareExamples, type ExampleRuns, type Verdict } from '../../evals/verdict';
+import { isOutage } from '../runtime/goalJudge';
+import type { EvalCase } from './caseStore';
+import { runChecks } from './checks';
+import { inThrowawayCopy } from './throwawayCopy';
+
+/**
+ * Compares two versions of a Code Space agent or skill on its saved examples. Every run happens in its own throwaway copy of the
+ * project (or an empty folder for a skill with no project files), and the copy is removed afterwards. A case with code checks is
+ * decided by them; otherwise a judge is asked blind, with the expected result and the answer only. An outage is "not run", never
+ * a fail. Stop keeps the finished runs and records the rest as stopped.
+ */
+export interface AttemptJob {
+  /** The run's own copy. The attempt writes the version's text into it, if the item needs a file there. */
+  dir: string;
+  version: string;
+  input: string;
+  signal: AbortSignal;
+}
+
+export interface AttemptResult {
+  answer: string;
+  toolsUsed?: string[];
+}
+
+/** Runs the item once. Throws on a provider outage (see isOutage in goalJudge.ts). */
+export type Attempt = (job: AttemptJob) => Promise<AttemptResult>;
+
+export interface CodeSpaceCompareOptions {
+  /** The item's key in the shared results store, such as `code-space:agent:<name>`. */
+  itemId: string;
+  /** The project, or null for an item with no project files. */
+  projectRoot: string | null;
+  cases: EvalCase[];
+  baseline: { label: string; text: string };
+  candidate: { label: string; text: string };
+  runs?: number;
+  attempt: Attempt;
+  /** True when the answer meets the expected result, false when it does not, null when unclear. */
+  judge: (expected: string, answer: string, signal: AbortSignal) => Promise<boolean | null>;
+  signal?: AbortSignal;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}
+
+export interface CodeSpaceCompareOutcome {
+  verdict: Verdict;
+  fingerprints: { baseline: string; candidate: string };
+  runsFinished: number;
+  runsPlanned: number;
+  stopped: boolean;
+  stoppedEarly?: string;
+  runs: number;
+}
+
+export async function compareCodeSpaceItem(options: CodeSpaceCompareOptions): Promise<CodeSpaceCompareOutcome> {
+  const runs = Math.min(MAX_RUNS, Math.max(1, Math.floor(options.runs ?? DEFAULT_RUNS)));
+  const now = options.now ?? Date.now;
+  const fingerprints = { baseline: fingerprintOf(options.baseline.text), candidate: fingerprintOf(options.candidate.text) };
+  if (fingerprints.baseline === fingerprints.candidate) {
+    return { verdict: compareExamples([], fingerprints), fingerprints, runsFinished: 0, runsPlanned: 0, stopped: false, runs };
+  }
+  await keepVersion(options.itemId, { fingerprint: fingerprints.baseline, text: options.baseline.text, label: options.baseline.label }, now());
+  await keepVersion(options.itemId, { fingerprint: fingerprints.candidate, text: options.candidate.text, label: options.candidate.label }, now());
+  const textOf = (version: string) => (version === fingerprints.baseline ? options.baseline.text : options.candidate.text);
+  const caseById = new Map(options.cases.map((item) => [item.id, item]));
+  const caseIds = options.cases.map((item) => item.id);
+
+  const outcome = await runRepeats({
+    caseIds,
+    versions: [fingerprints.baseline, fingerprints.candidate],
+    runs,
+    signal: options.signal,
+    now,
+    sleep: options.sleep,
+    run: async (caseId, version, _run, signal): Promise<RunResult> => {
+      const item = caseById.get(caseId)!;
+      let scored;
+      try {
+        scored = await inThrowawayCopy(options.projectRoot, async (dir) => {
+          const attempted = await options.attempt({ dir, version: textOf(version), input: item.input, signal });
+          const answer = attempted.answer;
+          const checks = item.checks.length ? runChecks(item.checks, { answer, toolsUsed: attempted.toolsUsed ?? [], dir }) : null;
+          return { answer, checks };
+        });
+      } catch (error) {
+        if (isOutage(error)) return { outcome: 'outage', judged: false, note: 'The model did not answer.' };
+        return { outcome: 'error', judged: false, note: error instanceof Error ? error.message.slice(0, 200) : 'The run failed.' };
+      }
+      if (scored.checks) {
+        if (scored.checks.passed) return { outcome: 'pass', judged: false };
+        return { outcome: 'fail', judged: false, note: `Failed: ${scored.checks.failed.join('; ')}`.slice(0, 200) };
+      }
+      const passed = await options.judge(item.expected, scored.answer, signal).catch(() => null);
+      if (passed === null) return { outcome: 'unjudged', judged: true, note: 'The judge gave no clear answer.' };
+      return { outcome: passed ? 'pass' : 'fail', judged: true };
+    },
+    onRecord: async (record: RepeatRecord) => {
+      await changeStore(options.itemId, (store) => { store.records.push(record); });
+    },
+  });
+
+  const examples: ExampleRuns[] = options.cases.map((item) => {
+    const mine = outcome.records.filter((record) => record.caseId === item.id && (record.outcome === 'pass' || record.outcome === 'fail'));
+    return {
+      id: item.id,
+      label: item.input,
+      baseline: mine.filter((record) => record.version === fingerprints.baseline).map((record) => record.outcome === 'pass'),
+      candidate: mine.filter((record) => record.version === fingerprints.candidate).map((record) => record.outcome === 'pass'),
+      judged: outcome.records.some((record) => record.caseId === item.id && record.judged),
+    };
+  });
+  const verdict = compareExamples(examples, fingerprints);
+  return {
+    verdict,
+    fingerprints,
+    runsFinished: outcome.records.filter((record) => record.outcome !== 'stopped').length,
+    runsPlanned: caseIds.length * 2 * runs,
+    stopped: outcome.stopped,
+    ...(outcome.stoppedEarly ? { stoppedEarly: outcome.stoppedEarly } : {}),
+    runs,
+  };
+}

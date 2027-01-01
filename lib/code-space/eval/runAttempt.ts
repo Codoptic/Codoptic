@@ -1,0 +1,79 @@
+import { randomBytes } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { AgentRuntime } from '../runtime/agentRuntime';
+import { clampAutonomy } from '../runtime/autonomyCeiling';
+import { AgentRuntimeRequestSchema, type AgentRuntimeRequest } from '../runtime/run/schemas';
+import type { Attempt } from './compareItem';
+
+/**
+ * Runs one Code Space agent or skill once, with the real agent runtime, in the run's own copy. The version's text is written into
+ * the copy where the runtime loads it from, so the copy runs exactly the version being compared. Runs are unattended: an approval
+ * nobody answers is declined. A provider outage is thrown as an outage (see isOutage in goalJudge.ts), so it is never a fail.
+ */
+export interface EvalModel {
+  providerId: AgentRuntimeRequest['providerId'];
+  model: string;
+  apiKey?: string;
+  endpoint?: string;
+}
+
+export interface EvalTarget {
+  kind: 'agent' | 'skill';
+  name: string;
+}
+
+/** Provider failures that clear by waiting: the same set the runtime retries. */
+const OUTAGE_KINDS = new Set(['rate_limit', 'upstream', 'no_first_token', 'gateway_limit']);
+
+export function versionFileFor(dir: string, target: EvalTarget): string {
+  return target.kind === 'agent'
+    ? path.join(dir, '.codoptic', 'agents', `${target.name}.md`)
+    : path.join(dir, '.codoptic', 'skills', target.name, 'SKILL.md');
+}
+
+export function messageFor(target: EvalTarget, input: string): string {
+  return target.kind === 'agent' ? `Use the custom agent "${target.name}" for this task.\n\n${input}` : `/${target.name}\n\n${input}`;
+}
+
+export function runtimeAttempt(model: EvalModel, target: EvalTarget): Attempt {
+  return async ({ dir, version, input, signal }) => {
+    const file = versionFileFor(dir, target);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, version, { encoding: 'utf8', mode: 0o600 });
+    const request = AgentRuntimeRequestSchema.parse({
+      sessionId: `eval-${randomBytes(6).toString('hex')}`,
+      projectRoot: dir,
+      projectName: 'Saved example run',
+      messages: [{ role: 'user', content: messageFor(target, input) }],
+      model: model.model,
+      providerId: model.providerId,
+      apiKey: model.apiKey ?? '',
+      endpoint: model.endpoint,
+      mode: 'code',
+      autonomy: clampAutonomy('auto_safe_tools').value,
+      unattended: true,
+    });
+    const answers: string[] = [];
+    const toolsUsed = new Set<string>();
+    let failure = undefined as Error | undefined;
+    await new AgentRuntime().run(
+      request,
+      (event) => {
+        if (event.type === 'agent_error') failure = new Error(String(event.message ?? 'The run failed.'));
+        if (event.type !== 'structured_event') return;
+        const { type, payload } = event.event;
+        const fields = (payload ?? {}) as Record<string, unknown>;
+        if (type === 'message.assistant.completed' && typeof fields.content === 'string') answers.push(fields.content);
+        if (type === 'tool.started' && typeof fields.tool === 'string') toolsUsed.add(fields.tool);
+        if (type === 'run.failed') {
+          const message = typeof fields.message === 'string' ? fields.message : 'The model did not answer.';
+          failure = OUTAGE_KINDS.has(String(fields.kind)) ? Object.assign(new Error(message), { status: 503 }) : new Error(message);
+        }
+      },
+      signal,
+    );
+    if (failure) throw failure;
+    return { answer: answers.at(-1) ?? '', toolsUsed: [...toolsUsed] };
+  };
+}
