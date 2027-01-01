@@ -174,9 +174,10 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
         return deps.runExample(`Follow these instructions for one example. Answer only with the result.\n\nInstructions:\n${found.agent.instructions}\n\nInput: ${example.input}`, wrapped, context.private === true);
       };
       const report = await rehearse(found.agent, rehearsalReads(found.agent, deps.allTools?.() ?? [], context), runner, modelJudge(deps.ask, context.private === true));
-      const lines = report.results.map((result) => [`${result.passed ? 'Met' : 'Not met'}: ${result.input} (${result.why})`, ...result.steps.map((step) => `    ${step.mode === 'ran' ? 'Ran' : 'Would do'}: ${step.text}`)].join('\n'));
+      const lines = report.results.map((result) => [`${result.notRun ? 'Not run' : result.passed ? 'Met' : 'Not met'}: ${result.input} (${result.why})`, ...result.steps.map((step) => `    ${step.mode === 'ran' ? 'Ran' : 'Would do'}: ${step.text}`)].join('\n'));
       const suggestion = report.suggestion ? `\n\n${report.suggestion}` : '';
-      return { text: `${found.agent.name}: ${report.passed} of ${report.total} examples met. Nothing was sent or changed.\n${lines.join('\n')}${suggestion}`, private: context.private === true };
+      const notRun = report.notRun ? `, ${report.notRun} not run because the model did not answer` : '';
+      return { text: `${found.agent.name}: ${report.passed} of ${report.total} examples met${notRun}. Nothing was sent or changed.\n${lines.join('\n')}${suggestion}`, private: context.private === true };
     },
   };
 

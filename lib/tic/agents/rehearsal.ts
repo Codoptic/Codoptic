@@ -7,6 +7,7 @@
 import { toolWords } from './words';
 import type { ActionKind } from '../policy';
 import type { AgentExample, AgentFile } from './agentFile';
+import { isOutage } from '../../code-space/runtime/goalJudge';
 
 export interface RehearsalTool {
   name: string;
@@ -34,13 +35,18 @@ export interface ExampleResult {
   expected: string;
   output: string;
   passed: boolean;
+  /** The model could not answer (a provider outage). Such an example is not run: it is neither a pass nor a fail. */
+  notRun?: boolean;
   steps: RehearsalStep[];
   why: string;
 }
 
 export interface RehearsalReport {
   passed: number;
+  /** Examples that were run and got an answer. Examples not run because no model answered are left out. */
   total: number;
+  /** Examples the model could not answer for. */
+  notRun: number;
   results: ExampleResult[];
   /** Set when an example failed: what to change first. */
   suggestion?: string;
@@ -84,19 +90,28 @@ export async function rehearse(agent: AgentFile, tools: readonly RehearsalTool[]
     };
     let output = '';
     let verdict: { passed: boolean; why: string };
+    let notRun = false;
     try {
       output = await runner(example, call);
       verdict = await judge(example.expected, output);
     } catch (error) {
-      verdict = { passed: false, why: `The run stopped: ${error instanceof Error ? error.message : 'an error'}.` };
+      // A provider that could not answer says nothing about the agent, so it is not counted as a fail.
+      if (isOutage(error)) {
+        notRun = true;
+        verdict = { passed: false, why: 'Not run: the model did not answer. Try again when it is reachable.' };
+      } else {
+        verdict = { passed: false, why: `The run stopped: ${error instanceof Error ? error.message : 'an error'}.` };
+      }
     }
-    results.push({ input: example.input, expected: example.expected, output, passed: verdict.passed, steps, why: verdict.why });
+    results.push({ input: example.input, expected: example.expected, output, passed: verdict.passed, ...(notRun ? { notRun: true } : {}), steps, why: verdict.why });
   }
-  const passed = results.filter((result) => result.passed).length;
-  const failed = results.find((result) => !result.passed);
+  const ran = results.filter((result) => !result.notRun);
+  const passed = ran.filter((result) => result.passed).length;
+  const failed = ran.find((result) => !result.passed);
   return {
     passed,
-    total: results.length,
+    total: ran.length,
+    notRun: results.length - ran.length,
     results,
     ...(failed ? { suggestion: `The example “${failed.input}” did not give what you expected. Tighten the instructions for that case, or change the expected result.` } : {}),
   };
