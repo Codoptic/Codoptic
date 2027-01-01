@@ -155,7 +155,7 @@ const askAgentModel = (settings: TicSettings) => async (prompt: string, context:
 
 async function deps(ticId: string): Promise<TicDeps> {
   const settings = await readSettings(ticId);
-  const tools: TicTool[] = [...coreTools(), ...routineTools(), ...withReminderUndo(ticId, withCalendarUndo(ticId, appleTools(settings.apple?.on === true)), { runner: runOsascript }), ...meetingTools({ ticId }), ...googleTools(settings.google?.on === true),
+  const tools: TicTool[] = [...coreTools(), ...routineTools(), ...withReminderUndo(ticId, withCalendarUndo(ticId, appleTools(settings.apple?.on === true)), { runner: runOsascript }), ...meetingTools({ ticId }), ...googleTools(settings.google?.on === true, {}, settings.google?.apps),
       ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...designTools(), ...handoffTools(), ...tidyTools(), ...scriptTools(), ...downloadTools(), ...installTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames, allTools: () => tools, runExample: (instruction, exampleTools, isPrivate) => runExampleThroughLoop({ instruction, tools: exampleTools, model: modelFor(settings), private: isPrivate }) }), ...connectServerTools(), ...(await serverTools())];
   return {
     tokensToday: ticTokensToday,
@@ -1093,7 +1093,7 @@ async function backgroundTurn(ticId: string, routine: Pick<Routine, 'id' | 'kind
 /** The brief's facts from the calendars and mail this Tic has connected. Nothing connected: no facts, and the brief is as before. */
 async function gatherBrief(ticId: string, routine: Routine): Promise<BriefFacts | null> {
   const settings = await readSettings(ticId);
-  const tools = [...appleTools(settings.apple?.on === true), ...googleTools(settings.google?.on === true)];
+  const tools = [...appleTools(settings.apple?.on === true), ...googleTools(settings.google?.on === true, {}, settings.google?.apps)];
   return briefFacts(tools, { ticId, via: 'routine', private: routine.private }).catch(() => null);
 }
 

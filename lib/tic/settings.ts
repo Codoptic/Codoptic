@@ -21,7 +21,7 @@ export const TicSettingsSchema = z.object({
   email: z.object({ on: z.boolean(), address: z.string().max(200).optional() }).strict().optional(),
   meetingPrep: z.object({ on: z.boolean(), minutesBefore: z.number().int().min(5).max(120) }).strict().optional(),
   apple: z.object({ on: z.boolean() }).strict().optional(),
-  google: z.object({ on: z.boolean() }).strict().optional(),
+  google: z.object({ on: z.boolean(), apps: z.object({ gmail: z.boolean().optional(), calendar: z.boolean().optional(), drive: z.boolean().optional(), docs: z.boolean().optional(), sheets: z.boolean().optional(), slides: z.boolean().optional() }).strict().optional() }).strict().optional(),
   mac: z.object({ on: z.boolean() }).strict().optional(),
   research: z.object({ topics: z.array(z.string().trim().min(1).max(200)).min(1).max(8), at: clock }).strict().nullable().optional(),
   learn: z.boolean().optional(),

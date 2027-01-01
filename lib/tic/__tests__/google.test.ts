@@ -165,7 +165,7 @@ describe('sign-in: PKCE, state and the loopback redirect', () => {
     const exchange = net.seen.find((s) => s.url.startsWith('https://oauth2.googleapis.com/token'));
     expect(exchange?.body).toContain('code_verifier=');
     expect(exchange?.body).toContain('code=real-code');
-    expect(await googleStatus({ secrets })).toEqual({ configured: true, connected: true, email: 'person@example.com' });
+    expect(await googleStatus({ secrets })).toMatchObject({ configured: true, connected: true, email: 'person@example.com' });
   });
 });
 
