@@ -7,6 +7,7 @@ const STATUS_WORD: Record<VersionStatus, string> = {
   done: 'Ready',
   stopped: 'Stopped',
   failed: 'Did not finish',
+  same: 'Nothing was changed',
 };
 
 export function statusWord(status: VersionStatus): string {

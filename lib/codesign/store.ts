@@ -215,6 +215,8 @@ export async function listDesigns(): Promise<DesignSummary[]> {
   const out: DesignSummary[] = [];
   for (const name of names) {
     if (!DESIGN_ID.test(name)) continue;
+    // A version copy made by Versions has a marker file and is kept off the start page.
+    if (await fs.stat(path.join(designsRoot(), name, 'variant-of.json')).then(() => true, () => false)) continue;
     const design = await readJson<Design>(path.join(designsRoot(), name, 'design.json'));
     if (design) out.push({ id: design.id, title: design.title, revision: design.revision, boards: design.boards.length, updatedAt: design.updatedAt });
   }

@@ -10,6 +10,7 @@ import { SessionBody } from '@/lib/research/session';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { runTurnWithRepair } from '@/lib/codesign/agent/repair';
 import { DESIGN_ID, applyChange, createVersion, designsRoot, duplicateDesign, readDesign, trashDesign } from '@/lib/codesign/store';
+import { differs } from '@/lib/codesign/variants/differs';
 import { parseCount } from '@/lib/codesign/variants/directions';
 import { VERSION_MARKER, readJob, writeJob, type VersionsJob } from '@/lib/codesign/variants/job';
 import { isRunning, newJob, runJob, stopJob, type RunDeps } from '@/lib/codesign/variants/run';
@@ -44,6 +45,12 @@ function liveDeps(session: z.infer<typeof SessionBody>): RunDeps {
       return copy;
     },
     discard: (copyId) => trashDesign(copyId),
+    // A version is the same as the design when its look and its boards are as they were: a turn that changed nothing is not one.
+    changed: async (designId, copyId, boardId) => {
+      const [original, copy] = await Promise.all([readDesign(designId), readDesign(copyId)]);
+      if (!original || !copy) return false;
+      return differs(original, copy, boardId);
+    },
     // Stop reaches the model call through the run's own signal, so a stopped version ends at once.
     turn: async (copyId, prompt, runSignal) => {
       const { turn } = await runTurnWithRepair(copyId, { ...session, message: prompt }, () => undefined, runSignal);
@@ -75,7 +82,7 @@ function keepDeps(): KeepDeps {
 export async function GET(_req: Request, { params }: Params) {
   const { id } = await params;
   if (!DESIGN_ID.test(id)) return plain('There is no such design.', 404);
-  return Response.json({ job: await readJob(id), running: isRunning(id) });
+  return Response.json({ job: await readJob(id, isRunning(id)), running: isRunning(id) });
 }
 
 export async function POST(req: Request, { params }: Params) {
@@ -110,7 +117,7 @@ export async function POST(req: Request, { params }: Params) {
     if (body.boardId && !design.boards.some((b) => b.id === body.boardId)) return plain('There is no such board in this design.', 400);
     job = newJob({ designId: id, baseRevision: design.revision, request: body.message, count: count.count, boardId: body.boardId, names: body.names });
   } else {
-    const saved = await readJob(id);
+    const saved = await readJob(id, isRunning(id));
     if (!saved) return plain('There are no versions to go on with.', 404);
     job = saved;
   }

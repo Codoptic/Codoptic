@@ -14,6 +14,8 @@ export interface RunDeps {
   discard(copyId: string): Promise<unknown>;
   /** One turn of the design model on a copy. `ok` means it finished; `steps` counts its model steps. */
   turn(copyId: string, prompt: string, signal: AbortSignal): Promise<{ ok: boolean; steps: number; text?: string }>;
+  /** Whether the copy differs from the design it was made from. A turn that changed nothing is not a version. */
+  changed?(designId: string, copyId: string, boardId: string | undefined): Promise<boolean>;
   /** Saves the job. Called after every change of state, so a restart sees what finished. */
   save(job: VersionsJob): Promise<void>;
   now?(): number;
@@ -86,8 +88,8 @@ export async function runJob(job: VersionsJob, deps: RunDeps): Promise<VersionsJ
         await deps.save(job);
         const outcome = await deps.turn(copy.id, directionPrompt(version.name, job.request), controller.signal);
         if (outcome.ok) {
-          version.status = 'done';
-          version.steps = outcome.steps;
+          const differs = deps.changed ? await deps.changed(job.designId, copy.id, job.boardId) : true;
+          version.status = differs ? 'done' : 'same';
           version.ms = now() - started;
         } else if (controller.signal.aborted) {
           stoppedHere = true;

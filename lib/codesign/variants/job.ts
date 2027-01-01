@@ -7,7 +7,8 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { DESIGN_ID, designsRoot } from '../store';
 
-export type VersionStatus = 'waiting' | 'running' | 'done' | 'stopped' | 'failed';
+/** `same`: the turn finished but changed nothing, so the version is not a version. */
+export type VersionStatus = 'waiting' | 'running' | 'done' | 'stopped' | 'failed' | 'same';
 export type JobState = 'running' | 'stopped' | 'done' | 'kept';
 
 export interface Version {
@@ -50,7 +51,7 @@ export function jobFile(designId: string): string {
 }
 
 /** Reads the saved job. A job left running by a restart is marked stopped, so it can go on when asked. */
-export async function readJob(designId: string): Promise<VersionsJob | null> {
+export async function readJob(designId: string, live = false): Promise<VersionsJob | null> {
   if (!DESIGN_ID.test(designId)) return null;
   const raw = await fs.readFile(jobFile(designId), 'utf8').catch(() => null);
   if (raw === null) return null;
@@ -62,9 +63,11 @@ export async function readJob(designId: string): Promise<VersionsJob | null> {
   }
   if (!isJob(parsed)) return null;
   const job = parsed as VersionsJob;
-  // A run in progress when the process stopped is not running any more.
-  for (const v of job.versions) if (v.status === 'running') v.status = 'stopped';
-  if (job.state === 'running') job.state = 'stopped';
+  // A run in progress when the process stopped is not running any more. A run that is live in this process is left as it is.
+  if (!live) {
+    for (const v of job.versions) if (v.status === 'running') v.status = 'stopped';
+    if (job.state === 'running') job.state = 'stopped';
+  }
   return job;
 }
 
