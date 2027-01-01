@@ -4,6 +4,7 @@ import path from 'node:path';
 import { AgentRuntime } from '../runtime/agentRuntime';
 import { clampAutonomy } from '../runtime/autonomyCeiling';
 import { withWritesHeld } from '../runtime/evalHold';
+import { InstructionLoader } from '../runtime/instructionLoader';
 import { stopJobsOf } from '../runtime/backgroundJobs';
 import { AgentRuntimeRequestSchema, type AgentRuntimeRequest } from '../runtime/run/schemas';
 import { resolveProviderCredentials } from '../runtime/run/shared';
@@ -65,6 +66,18 @@ export function addTurnTokens(total: { input: number; output: number } | undefin
   return { input: (total?.input ?? 0) + (input ?? 0), output: (total?.output ?? 0) + (output ?? 0) };
 }
 
+/**
+ * Whether the person trusts the project a comparison copies. An agent or skill of a project that isn't trusted is never loaded,
+ * so comparing it would measure nothing: the comparison does not start, and this says why. Null when it may start.
+ */
+export async function projectTrustMissing(root: string | null): Promise<string | null> {
+  if (root === null) return null;
+  const loaded = await new InstructionLoader().loadProjectInstructions(root);
+  if (!loaded.length || loaded.some((item) => item.trusted === true)) return null;
+  return "Codoptic does not use this project's agents, skills and rules until you trust them, so there is nothing to compare yet. Send a message in this project and answer the trust question, then compare again.";
+}
+
+/** One attempt in a copy. The caller has checked projectTrustMissing: the copy then counts as trusted, for this run only. */
 export function runtimeAttempt(model: EvalModel, target: EvalTarget): Attempt {
   return async ({ dir, version, input, signal }) => {
     const file = versionFileFor(dir, target);
@@ -110,7 +123,7 @@ export function runtimeAttempt(model: EvalModel, target: EvalTarget): Attempt {
         signal,
         // B10: a comparison run is the app's own kind of hidden run: no alert, Needs you, inbox or recent-run entry (see alerts/service.ts).
         { comparisonId: request.sessionId, onRunId: (started) => { runId = started; } },
-      ));
+      ), { trustedCopy: dir });
     } finally {
       if (runId) stopJobsOf(runId);
     }

@@ -6,7 +6,7 @@ import { compareCodeSpaceItem } from '@/lib/code-space/eval/compareItem';
 import { compareEstimate } from '@/lib/code-space/eval/estimate';
 import { caseDir, deleteCase, listCases, saveCase, updateCase } from '@/lib/code-space/eval/caseStore';
 import { draftFromRun } from '@/lib/code-space/eval/saveRun';
-import { providerKeyMissing, runtimeAttempt } from '@/lib/code-space/eval/runAttempt';
+import { projectTrustMissing, providerKeyMissing, runtimeAttempt } from '@/lib/code-space/eval/runAttempt';
 import { unsavedChanges } from '@/lib/code-space/eval/unsaved';
 import { sweepLeftCopiesOnce } from '@/lib/code-space/eval/copyLedger';
 import { modelJudge } from '@/lib/code-space/eval/judge';
@@ -121,6 +121,8 @@ export async function POST(req: Request) {
   // Before any run: a model with no key cannot answer, so the comparison does not start and nothing is counted.
   const missingKey = await providerKeyMissing(body.model, root);
   if (missingKey) return bad(missingKey, 409);
+  const untrusted = await projectTrustMissing(body.copy === 'project' ? root : null);
+  if (untrusted) return bad(untrusted, 409);
   const [kind, name] = body.item.split(':') as ['agent' | 'skill', string];
   if (kind === 'agent' && body.copy === 'empty') return bad('An agent runs in its project, so it cannot use an empty folder.');
   // B11: copies a crashed earlier process left are removed once, before this process makes any.
