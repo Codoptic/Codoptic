@@ -40,7 +40,7 @@ function rng(seed: number) {
   return {
     next,
     int: (n: number) => Math.floor(next() * n),
-    pick: <T,>(list: readonly T[]) => list[Math.floor(next() * list.length)],
+    pick: <T,>(list: readonly T[]) => list[Math.floor(next() * list.length)]!,
     between: (lo: number, hi: number) => Math.round((lo + next() * (hi - lo)) * 10) / 10,
   };
 }
