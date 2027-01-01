@@ -11,6 +11,10 @@ import { screenPrompt } from '../media/safety';
 import { withFileLock } from '../code-space/runtime/fileLock';
 import { writeFileAtomic } from '../code-space/runtime/atomicWrite';
 import { checkAsset } from './assets';
+import { freeBytesAt, lowSpaceWordsFor } from './freeSpace';
+
+/** Room kept free after a library picture is written: the index and a copy while it is made. */
+const LIBRARY_SPARE_BYTES = 1024 * 1024;
 import { changeProject, costudioRoot, readProject, storeAsset, type ChangeOutcome } from './store';
 import { LIMITS, type Reference } from './types';
 
@@ -89,6 +93,8 @@ export async function saveToLibrary(input: {
   look: unknown;
   picture?: Uint8Array;
   newId?: () => string;
+  /** Free bytes where the library is kept. A test replaces the disk read. */
+  freeBytes?: (dir: string) => Promise<number | null>;
 }): Promise<LibraryResult<{ entry: LibraryEntry }>> {
   const kind = String(input.kind) as LibraryKind;
   if (!(LIBRARY_KINDS as readonly string[]).includes(kind)) return { ok: false, error: 'A library entry is a person, a place or a look.' };
@@ -104,6 +110,9 @@ export async function saveToLibrary(input: {
     const checked = checkAsset('picture', input.picture);
     if (!checked.ok) return { ok: false, error: checked.reason };
     const hash = createHash('sha256').update(input.picture).digest('hex');
+    // The room is checked before anything is written: a full disk leaves the library as it was.
+    const low = lowSpaceWordsFor(await (input.freeBytes ?? freeBytesAt)(libraryRoot()), input.picture.length * 2 + LIBRARY_SPARE_BYTES);
+    if (low) return { ok: false, error: low };
     await fs.mkdir(path.join(libraryRoot(), 'assets'), { recursive: true });
     const target = assetFile(hash, checked.ext);
     const exists = await fs.stat(target).then(() => true, () => false);

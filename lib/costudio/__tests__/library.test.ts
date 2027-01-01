@@ -123,4 +123,11 @@ describe('library', () => {
     expect((await saveToLibrary({ kind: 'place', name: 'Shop', look: 'bright' })).ok).toBe(true);
     expect((await listLibrary()).map((e) => e.name)).toEqual(['Shop']);
   });
+
+  it('a full disk refuses a picture in plain words and leaves the library as it was', async () => {
+    const saved = await saveToLibrary({ kind: 'place', name: 'The corner shop', look: 'a shop front', picture: png, freeBytes: async () => 1024 });
+    expect(saved.ok).toBe(false);
+    if (!saved.ok) expect(saved.error).toMatch(/low on disk space/);
+    expect(await listLibrary()).toEqual([]);
+  });
 });

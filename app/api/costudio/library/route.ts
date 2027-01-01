@@ -43,5 +43,6 @@ export async function DELETE(req: Request) {
   const id = new URL(req.url).searchParams.get('id') ?? '';
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return Response.json({ error: 'A library entry id is letters, digits, - or _.' }, { status: 400 });
   const result = await removeFromLibrary(id);
-  return Response.json(result);
+  // A refused id (not an entry's form) is not found; an id that is well formed but absent is removed: false, not an error.
+  return Response.json(result, { status: result.ok ? 200 : 404 });
 }
