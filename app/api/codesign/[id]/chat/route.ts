@@ -10,6 +10,7 @@ type Params = { params: Promise<{ id: string }> };
 const KEPT_LINES = 80;
 const KEPT_HISTORY = 40;
 const TEXT_MAX = 20_000;
+const SAVE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const KINDS = new Set(['user', 'assistant', 'tool', 'notice']);
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -50,7 +51,12 @@ export async function PUT(req: Request, { params }: Params) {
   const chat = validChat(body.chat);
   if (!chat) return Response.json({ error: 'The conversation is not in a form this design can keep.' }, { status: 400 });
   const basedOn = typeof body.basedOn === 'number' && Number.isInteger(body.basedOn) && body.basedOn >= 0 ? body.basedOn : 0;
-  const result = await writeChat(id, chat, basedOn);
+  // The page's id for this save, so a page that lost the answer can find its save. Optional; a string of 1 to 64 safe characters.
+  if (body.saveId !== undefined && body.saveId !== null && (typeof body.saveId !== 'string' || !SAVE_ID.test(body.saveId))) {
+    return Response.json({ error: 'The save id is not in a form this design keeps.' }, { status: 400 });
+  }
+  const saveId = typeof body.saveId === 'string' ? body.saveId : null;
+  const result = await writeChat(id, chat, basedOn, saveId);
   if (!result) return notFound();
   if (!result.ok) return Response.json({ error: 'A newer conversation is saved.', chat: result.current }, { status: 409 });
   return Response.json({ ok: true, revision: result.revision });

@@ -11,6 +11,7 @@ import { useDiagramStore } from '@/lib/state/store';
 let host: HTMLDivElement;
 let root: Root;
 let design = 0;
+let keptChat: { lines: unknown[]; history: unknown[] } = { lines: [], history: [] };
 let id = '';
 const asked: Array<{ message: string; history: unknown[] }> = [];
 /** Finishes the turn in hand with these events. */
@@ -21,9 +22,17 @@ beforeEach(() => {
   id = String(++design).padStart(16, '0');
   sessionStorage.clear();
   asked.length = 0;
+  keptChat = { lines: [], history: [] };
   vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit) => {
     // The conversation's own saves and loads go to the chat route: they are not asks of the agent.
-    if (String(url).includes('/chat')) return Promise.resolve(Response.json({ ok: true, chat: { lines: [], history: [] } }));
+    // The chat route keeps what it accepts, so a reload reads back what a save sent.
+    if (String(url).includes('/chat')) {
+      if (init.method === 'PUT') {
+        keptChat = JSON.parse(String(init.body)).chat;
+        return Promise.resolve(Response.json({ ok: true, revision: 1 }));
+      }
+      return Promise.resolve(Response.json({ chat: { ...keptChat, revision: 1 } }));
+    }
     asked.push(JSON.parse(String(init.body)));
     return new Promise<Response>((ok) => {
       answer = (...events) => act(async () => {

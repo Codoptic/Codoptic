@@ -9,32 +9,44 @@ type Message = { role: string; content: string };
 
 const texts = (lines: Line[]) => lines.map((l) => ('text' in l ? l.text : ''));
 
-/** The server: the last 80 lines and 40 messages, and a revision that goes up on each accepted save. */
-function standIn(start: { lines?: Line[]; history?: Message[]; revision?: number }, latency: number) {
-  const server = { lines: start.lines ?? [], history: start.history ?? [], revision: start.revision ?? 0 };
-  const puts: Array<{ texts: string[]; basedOn: number }> = [];
-  let lose = 0;
+/** The server: the last 80 lines and 40 messages, the ids of the last 20 accepted saves, and a revision that goes up on each accepted
+ * save. A read is answered with the chat as it was when the read arrived. */
+function standIn(start: { lines?: Line[]; history?: Message[]; revision?: number }, latency: number, readLatency = latency) {
+  const server = { lines: start.lines ?? [], history: start.history ?? [], revision: start.revision ?? 0, saveIds: [] as string[] };
+  const puts: Array<{ texts: string[]; basedOn: number; saveId?: string }> = [];
+  let neverArrive = 0;
+  let answerLost = 0;
+  let others = 0;
   const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  const snapshot = () => ({ lines: server.lines, history: server.history, revision: server.revision, saveIds: server.saveIds });
   const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
     if (init?.method !== 'PUT') {
-      await wait(latency);
-      return Response.json({ chat: { lines: server.lines, history: server.history, revision: server.revision } });
+      const chat = snapshot();
+      await wait(readLatency);
+      return Response.json({ chat });
     }
-    const sent = JSON.parse(String(init.body)) as { chat: { lines: Line[]; history: Message[] }; basedOn: number };
-    puts.push({ texts: texts(sent.chat.lines), basedOn: sent.basedOn });
-    if (lose > 0) {
+    const sent = JSON.parse(String(init.body)) as { chat: { lines: Line[]; history: Message[] }; basedOn: number; saveId?: string };
+    puts.push({ texts: texts(sent.chat.lines), basedOn: sent.basedOn, saveId: sent.saveId });
+    if (neverArrive > 0) {
       // A save that never arrives: nothing is kept and no answer comes.
-      lose -= 1;
+      neverArrive -= 1;
       return new Promise<Response>(() => undefined);
     }
     if (server.revision > sent.basedOn) {
-      const chat = { lines: server.lines, history: server.history, revision: server.revision };
+      const chat = snapshot();
       await wait(latency);
       return Response.json({ error: 'A newer conversation is saved.', chat }, { status: 409 });
     }
     server.lines = sent.chat.lines.slice(-80);
     server.history = sent.chat.history.slice(-40);
     server.revision = Math.max(server.revision, sent.basedOn) + 1;
+    if (sent.saveId) server.saveIds = [...server.saveIds, sent.saveId].slice(-20);
+    if (answerLost > 0) {
+      // The save is kept, but its answer never reaches the page.
+      answerLost -= 1;
+      await wait(latency);
+      throw new TypeError('Failed to fetch');
+    }
     await wait(latency);
     return Response.json({ ok: true, revision: server.revision });
   });
@@ -42,11 +54,15 @@ function standIn(start: { lines?: Line[]; history?: Message[]; revision?: number
     server,
     puts,
     fetch,
-    loseNext: (n: number) => { lose = n; },
-    /** Another browser saves these lines: the server moves to a newer revision. */
+    loseNext: (n: number) => { neverArrive = n; },
+    /** The next saves are kept by the server, but the page gets no answer to them. */
+    loseAnswers: (n: number) => { answerLost = n; },
+    /** Another browser saves these lines: the server moves to a newer revision and remembers that save. */
     otherBrowserSaves: (lines: Line[]) => {
+      others += 1;
       server.lines = lines.slice(-80);
       server.revision += 1;
+      server.saveIds = [...server.saveIds, `other-${others}`].slice(-20);
     },
   };
 }
@@ -190,5 +206,86 @@ describe('the chat with the server', () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(texts(s.server.lines)).toEqual(['X', 'hi', 'hi']);
     expect(texts(store.readChat(id).lines)).toEqual(['X', 'hi', 'hi']);
+  });
+
+  it('E: a first answer that comes late, after a save was accepted, does not put back an older list', async () => {
+    const s = standIn({}, 10, 400);
+    vi.stubGlobal('fetch', s.fetch);
+    const store = await import('./chatStore');
+    store.readChat(id);
+    await vi.advanceTimersByTimeAsync(20);
+    store.changeChat(id, () => ({ lines: [{ kind: 'user', text: 'typed early' }] }));
+    // The save reaches the server before the first read is answered (revision 1 before the read's list).
+    await vi.advanceTimersByTimeAsync(100);
+    expect(s.server.revision).toBe(1);
+    // The first read (revision 0, no lines) is answered after the save was accepted (revision 1).
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(texts(store.readChat(id).lines)).toEqual(['typed early']);
+    expect(texts(s.server.lines)).toEqual(['typed early']);
+  });
+
+  it('F: a save accepted whose answer never arrives is not taken for another browser\'s: the next change leaves one copy of it', async () => {
+    const s = standIn({}, 10);
+    vi.stubGlobal('fetch', s.fetch);
+    const store = await import('./chatStore');
+    store.readChat(id);
+    await vi.advanceTimersByTimeAsync(50);
+    s.loseAnswers(1);
+    store.changeChat(id, () => ({ lines: [{ kind: 'user', text: 'make it blue' }] }));
+    await vi.advanceTimersByTimeAsync(100);
+    store.changeChat(id, (now) => ({ lines: [...now.lines, { kind: 'user', text: 'done' }] }));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(texts(store.readChat(id).lines)).toEqual(['make it blue', 'done']);
+    expect(texts(s.server.lines)).toEqual(['make it blue', 'done']);
+  });
+
+  it('F, with another browser writing in between: its line stays once, and this page\'s save is not counted twice', async () => {
+    const s = standIn({}, 10);
+    vi.stubGlobal('fetch', s.fetch);
+    const store = await import('./chatStore');
+    store.readChat(id);
+    await vi.advanceTimersByTimeAsync(50);
+    s.loseAnswers(1);
+    store.changeChat(id, () => ({ lines: [{ kind: 'user', text: 'make it blue' }] }));
+    await vi.advanceTimersByTimeAsync(100);
+    s.otherBrowserSaves([{ kind: 'user', text: 'make it blue' }, { kind: 'user', text: 'X' }]);
+    store.changeChat(id, (now) => ({ lines: [...now.lines, { kind: 'user', text: 'done' }] }));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(texts(store.readChat(id).lines)).toEqual(['make it blue', 'X', 'done']);
+    expect(texts(s.server.lines)).toEqual(['make it blue', 'X', 'done']);
+  });
+
+  it('G: a page reloaded before the answer does not show its own save twice', async () => {
+    const s = standIn({}, 200, 10);
+    vi.stubGlobal('fetch', s.fetch);
+    let store = await import('./chatStore');
+    store.readChat(id);
+    await vi.advanceTimersByTimeAsync(50);
+    store.changeChat(id, () => ({ lines: [{ kind: 'user', text: 'make it blue' }] }));
+    await vi.advanceTimersByTimeAsync(100);
+    // The page is reloaded while the answer is still on its way.
+    vi.resetModules();
+    store = await import('./chatStore');
+    store.readChat(id);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(texts(store.readChat(id).lines)).toEqual(['make it blue']);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(texts(store.readChat(id).lines)).toEqual(['make it blue']);
+    expect(texts(s.server.lines)).toEqual(['make it blue']);
+  });
+
+  it('the same message sent on purpose twice around a lost answer stays twice', async () => {
+    const s = standIn({}, 10);
+    vi.stubGlobal('fetch', s.fetch);
+    const store = await import('./chatStore');
+    store.readChat(id);
+    await vi.advanceTimersByTimeAsync(50);
+    s.loseAnswers(1);
+    store.changeChat(id, () => ({ lines: [{ kind: 'user', text: 'hi' }] }));
+    await vi.advanceTimersByTimeAsync(100);
+    store.changeChat(id, (now) => ({ lines: [...now.lines, { kind: 'user', text: 'hi' }] }));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(texts(store.readChat(id).lines)).toEqual(['hi', 'hi']);
+    expect(texts(s.server.lines)).toEqual(['hi', 'hi']);
   });
 });

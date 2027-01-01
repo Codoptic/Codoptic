@@ -39,7 +39,13 @@ const EMPTY: ChatState = { lines: [], draft: '', files: [], since: null, history
 const KEY = (id: string) => `codesign.chat.${id}`;
 
 interface Agreed { lines: Line[]; history: Message[] }
-interface Sync { agreed: Agreed; flight: boolean; dirty: boolean; refused: boolean; last: number; timer: ReturnType<typeof setTimeout> | null }
+/** A save on its way, or one whose answer was lost. It is kept until the server shows it (by its id) or a later save is accepted. */
+interface Pending extends Agreed { id: string }
+interface Sync { agreed: Agreed; pending: Pending[]; flight: boolean; dirty: boolean; refused: boolean; refusals: number; needFetch: boolean; last: number; timer: ReturnType<typeof setTimeout> | null }
+/** How many refusals in a row are merged and sent again at once; after that the save waits for the gap. */
+const MAX_QUICK_RESENDS = 3;
+/** How many saves whose answers were lost are kept. */
+const PENDING_KEPT = 20;
 
 const chats = new Map<string, ChatState>();
 const syncs = new Map<string, Sync>();
@@ -49,7 +55,7 @@ const running = new Map<string, AbortController>();
 function syncOf(id: string): Sync {
   let s = syncs.get(id);
   if (!s) {
-    s = { agreed: { lines: [], history: [] }, flight: false, dirty: false, refused: false, last: 0, timer: null };
+    s = { agreed: { lines: [], history: [] }, pending: [], flight: false, dirty: false, refused: false, refusals: 0, needFetch: false, last: 0, timer: null };
     syncs.set(id, s);
   }
   return s;
@@ -59,14 +65,16 @@ function saved(id: string): ChatState {
   try {
     // A chat saved by an earlier build of this tab is read once, then moved to local storage on the next write.
     const raw = JSON.parse(localStorage.getItem(KEY(id)) ?? sessionStorage.getItem(KEY(id)) ?? 'null') as {
-      lines?: unknown; history?: unknown; revision?: unknown; agreed?: { lines?: unknown; history?: unknown };
+      lines?: unknown; history?: unknown; revision?: unknown; agreed?: { lines?: unknown; history?: unknown }; pending?: unknown;
     } | null;
     if (raw && Array.isArray(raw.lines) && Array.isArray(raw.history)) {
       // A chat saved before the agreed list existed: what it held is taken as agreed.
       const agreed = raw.agreed && Array.isArray(raw.agreed.lines) && Array.isArray(raw.agreed.history)
         ? { lines: raw.agreed.lines as Line[], history: raw.agreed.history as Message[] }
         : { lines: raw.lines as Line[], history: raw.history as Message[] };
-      syncOf(id).agreed = agreed;
+      const sync = syncOf(id);
+      sync.agreed = agreed;
+      sync.pending = Array.isArray(raw.pending) ? raw.pending.filter(isPending) : [];
       return { ...EMPTY, lines: raw.lines as Line[], history: raw.history as Message[], revision: typeof raw.revision === 'number' ? raw.revision : 0 };
     }
   } catch {
@@ -110,7 +118,27 @@ function rebase<T>(server: T[], agreed: T[], current: T[]): T[] {
   return [...base, ...tail];
 }
 
-/** The server's copy is read once per design. Its newer list is shown as it is, with this page's unsaved additions after it. */
+const isPending = (value: unknown): value is Pending => {
+  const p = value as Partial<Pending> | null;
+  return Boolean(p && typeof p.id === 'string' && Array.isArray(p.lines) && Array.isArray(p.history));
+};
+
+/** The save the server shows (by its id among the recent ones) arrived: its list becomes the agreed one, and the saves before it are done. */
+function settle(s: Sync, arrived: string[]): void {
+  for (let i = s.pending.length - 1; i >= 0; i -= 1) {
+    const p = s.pending[i]!;
+    if (arrived.includes(p.id)) {
+      s.agreed = { lines: p.lines, history: p.history };
+      s.pending = s.pending.slice(i + 1);
+      return;
+    }
+  }
+}
+
+const newSaveId = (): string => `${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+
+/** The server's copy is read once per design. Its newer list is shown as it is, with this page's unsaved additions after it.
+ * An answer older than what this page knows, or one that comes while a save is on its way, is not used: that save's answer settles it. */
 const fetched = new Set<string>();
 async function loadFromServer(id: string): Promise<void> {
   if (fetched.has(id) || typeof fetch === 'undefined') return;
@@ -118,13 +146,21 @@ async function loadFromServer(id: string): Promise<void> {
   try {
     const res = await fetch(`/api/codesign/${encodeURIComponent(id)}/chat`);
     if (!res.ok) return;
-    const body = (await res.json()) as { chat?: { lines?: unknown; history?: unknown; revision?: unknown } };
+    const body = (await res.json()) as { chat?: { lines?: unknown; history?: unknown; revision?: unknown; saveIds?: unknown } };
     if (!Array.isArray(body.chat?.lines) || !Array.isArray(body.chat?.history)) return;
     const lines = body.chat.lines as Line[];
     const history = body.chat.history as Message[];
     const revision = typeof body.chat.revision === 'number' ? body.chat.revision : 0;
+    const arrived = Array.isArray(body.chat.saveIds) ? body.chat.saveIds.filter((x): x is string => typeof x === 'string') : [];
     const s = syncOf(id);
     const now = chats.get(id) ?? EMPTY;
+    // A copy that comes while a save is on its way waits for that save; a copy older than this page's revision is out of date.
+    if (s.flight) {
+      s.needFetch = true;
+      return;
+    }
+    if (revision < now.revision) return;
+    settle(s, arrived);
     chats.set(id, { ...now, lines: rebase(lines, s.agreed.lines, now.lines), history: rebase(history, s.agreed.history, now.history), revision });
     s.agreed = { lines, history };
     keepHere(id, chats.get(id)!, s.agreed);
@@ -144,18 +180,20 @@ function keepHere(id: string, state: ChatState, agreed: Agreed): void {
       history: state.history.slice(historyDrop),
       revision: state.revision,
       agreed: { lines: agreed.lines.slice(lineDrop), history: agreed.history.slice(historyDrop) },
+      pending: syncOf(id).pending,
     }));
   } catch {
     // Storage blocked or full: the server copy is still written.
   }
 }
 
-const isChat = (value: unknown): value is { lines: Line[]; history: Message[]; revision: number } => {
+const isChat = (value: unknown): value is { lines: Line[]; history: Message[]; revision: number; saveIds?: string[] } => {
   const c = value as { lines?: unknown; history?: unknown; revision?: unknown } | undefined;
   return Boolean(c && Array.isArray(c.lines) && Array.isArray(c.history) && typeof c.revision === 'number');
 };
 
-/** Sends the conversation. One save is on its way at a time: a call made meanwhile only marks the design as changed. */
+/** Sends the conversation. One save is on its way at a time: a call made meanwhile only marks the design as changed. Each save
+ * carries an id; it is kept here, in storage, before it leaves, so a lost answer can be settled later by the server's list of ids. */
 function write(id: string): void {
   const s = syncOf(id);
   if (s.flight) {
@@ -165,18 +203,22 @@ function write(id: string): void {
   const state = chats.get(id) ?? EMPTY;
   const sent: Agreed = { lines: state.lines, history: state.history };
   const basedOn = state.revision;
+  const saveId = newSaveId();
+  s.pending = [...s.pending, { id: saveId, ...sent }].slice(-PENDING_KEPT);
   s.flight = true;
   s.dirty = false;
   s.refused = false;
   s.last = Date.now();
   keepHere(id, state, s.agreed);
   const chat = { lines: state.lines.slice(-KEPT_LINES), history: state.history.slice(-HISTORY_KEPT) };
-  void fetch(`/api/codesign/${encodeURIComponent(id)}/chat`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat, basedOn }) })
+  void fetch(`/api/codesign/${encodeURIComponent(id)}/chat`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat, basedOn, saveId }) })
     .then(async (res) => {
       const body = (await res.json().catch(() => ({}))) as { revision?: unknown; chat?: unknown };
       if (res.ok) {
         const revision = typeof body.revision === 'number' ? body.revision : basedOn;
         s.agreed = sent;
+        s.pending = [];
+        s.refusals = 0;
         const now = chats.get(id) ?? EMPTY;
         const next = { ...now, revision };
         chats.set(id, next);
@@ -184,21 +226,28 @@ function write(id: string): void {
         return;
       }
       if (res.status === 409 && isChat(body.chat)) {
-        // A newer chat is saved. This page's own earlier list is the agreed one, so its new lines are found; then it sends again.
+        // A newer chat is saved. Any save of this page that the server shows is settled first, so it is not taken for another browser's.
         const newer = body.chat;
+        settle(s, newer.saveIds ?? []);
         const now = chats.get(id) ?? EMPTY;
         const next = { ...now, lines: rebase(newer.lines, s.agreed.lines, now.lines), history: rebase(newer.history, s.agreed.history, now.history), revision: newer.revision };
         s.agreed = { lines: newer.lines, history: newer.history };
         chats.set(id, next);
         keepHere(id, next, s.agreed);
         s.dirty = true;
-        s.refused = true;
+        s.refused = s.refusals < MAX_QUICK_RESENDS;
+        s.refusals += 1;
         for (const tell of listeners.get(id) ?? []) tell();
       }
     })
     .catch(() => undefined)
     .finally(() => {
       s.flight = false;
+      if (s.needFetch) {
+        s.needFetch = false;
+        fetched.delete(id);
+        void loadFromServer(id);
+      }
       // A refused save is merged and sent again at once; a change made meanwhile waits for the gap, as a stream does.
       if (s.dirty && s.refused) write(id);
       else if (s.dirty) schedule(id);

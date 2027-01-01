@@ -5,7 +5,15 @@ beforeEach(() => {
   sessionStorage.clear();
   vi.resetModules();
   // The design's own copy on the server: answered, so the store never goes to the network in tests.
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, chat: { lines: [], history: [] } })));
+  // A stand-in server that keeps what it accepts, so a reload reads back what a save sent.
+  let kept = { lines: [] as unknown[], history: [] as unknown[] };
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'PUT') {
+      kept = JSON.parse(String(init.body)).chat;
+      return Response.json({ ok: true, revision: 1 });
+    }
+    return Response.json({ chat: { ...kept, revision: 1 } });
+  }));
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -70,8 +78,14 @@ describe('chat kept with a design', () => {
 
   it('shows the server copy when it is newer than this browser\'s, and keeps what was typed before the answer came', async () => {
     const server = Array.from({ length: 20 }, (_, i) => ({ kind: 'user', text: `line ${i}` }));
+    // The first save is refused, as a server that is a revision ahead would refuse it; the merged save is accepted.
+    let saves = 0;
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === 'PUT') return Response.json({ ok: true, revision: 6 });
+      if (init?.method === 'PUT') {
+        saves += 1;
+        if (saves === 1) return Response.json({ error: 'A newer conversation is saved.', chat: { lines: server, history: [], revision: 5 } }, { status: 409 });
+        return Response.json({ ok: true, revision: 6 });
+      }
       return Response.json({ chat: { lines: server, history: [], revision: 5 } });
     }));
     const key = 'codesign.chat.design-newer';

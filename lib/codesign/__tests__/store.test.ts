@@ -364,9 +364,26 @@ describe('the conversation kept with a design', () => {
     expect(await writeChat(made.id, { lines: [{ kind: 'user', text: 'one' }], history: [] }, 0)).toEqual({ ok: true, revision: 1 });
     // A second browser that never saw revision 1 writes from revision 0: refused, and the saved lines are returned.
     const stale = await writeChat(made.id, { lines: [{ kind: 'user', text: 'old two' }], history: [] }, 0);
-    expect(stale).toEqual({ ok: false, current: { lines: [{ kind: 'user', text: 'one' }], history: [], revision: 1 } });
+    expect(stale).toEqual({ ok: false, current: { lines: [{ kind: 'user', text: 'one' }], history: [], revision: 1, saveIds: [] } });
     expect((await readChat(made.id))?.lines).toEqual([{ kind: 'user', text: 'one' }]);
     // Based on the revision it saw, the write goes through.
     expect(await writeChat(made.id, { lines: [{ kind: 'user', text: 'one' }, { kind: 'user', text: 'two' }], history: [] }, 1)).toEqual({ ok: true, revision: 2 });
+  });
+
+  it('keeps the id of each accepted save, the most recent ones only, and returns them with the chat', async () => {
+    const made = await createDesign({ title: 'Chat save ids' });
+    const chat = { lines: [{ kind: 'user', text: 'make it blue' }], history: [] };
+    expect(await writeChat(made.id, chat, 0, 'save-1')).toEqual({ ok: true, revision: 1 });
+    expect((await readChat(made.id))?.saveIds).toEqual(['save-1']);
+    // A save without an id keeps the list as it is.
+    expect(await writeChat(made.id, chat, 1)).toEqual({ ok: true, revision: 2 });
+    expect((await readChat(made.id))?.saveIds).toEqual(['save-1']);
+    for (let i = 2; i <= 25; i += 1) await writeChat(made.id, chat, i, `save-${i}`);
+    const ids = (await readChat(made.id))?.saveIds ?? [];
+    expect(ids).toHaveLength(20);
+    expect(ids[ids.length - 1]).toBe('save-25');
+    // A refused save returns the ids too, so the page can settle its own save.
+    const refused = await writeChat(made.id, chat, 0, 'late');
+    expect(refused).toMatchObject({ ok: false, current: { revision: 26, saveIds: ids } });
   });
 });
