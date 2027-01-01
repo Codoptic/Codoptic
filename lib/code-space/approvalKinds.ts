@@ -34,3 +34,11 @@ export function approvalHoldsRun(tool: string, toolCallId?: string): boolean {
   if (untrustedKind(tool)) return false;
   return toolCallId === undefined ? true : toolCallId.length > 0;
 }
+
+/**
+ * True for the approvals that are answered in Codoptic and never from a terminal or editor (V4 point 2): a folder's trust
+ * questions and an MCP server's approval. The server refuses a terminal's approval of them, so a client shows decline only.
+ */
+export function answeredInCodoptic(name: string): boolean {
+  return isTrustPrompt(name) || name === MCP_APPROVAL_TOOL;
+}

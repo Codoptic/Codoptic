@@ -1,10 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeEach, expect, vi } from 'vitest';
+import { setFreeBytesForTests } from './lib/costudio/freeSpace';
+import { endTestFolder, startTestFolder } from './lib/test-support/tempFolders';
 
-// Runtime stores default to <cwd>/.codoptic-cache; keep test runs out of the developer's real cache.
-const cacheRoot = mkdtempSync(path.join(os.tmpdir(), 'codoptic-test-cache-'));
+// This test file's own temporary folder. Runtime stores default to <cwd>/.codoptic-cache; they go in it too, out of the developer's cache.
+const cacheRoot = startTestFolder();
 function useTestFolders() {
   process.env.CODE_SPACE_SERVER_STORE_PATH ||= path.join(cacheRoot, 'server-store.json');
   process.env.CODE_SPACE_PENDING_VALIDATION_PATH ||= path.join(cacheRoot, 'pending-validations.json');
@@ -27,7 +27,10 @@ useTestFolders();
 // ~/.codoptic: hundreds of throwaway projects by 27 Dec 2026.
 beforeEach(useTestFolders);
 afterEach(useTestFolders);
-afterAll(() => rmSync(cacheRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+afterAll(endTestFolder);
+
+// Making a picture, a clip or a film is refused on a full disk. On a Mac with little space left 26 tests of other things failed for that.
+setFreeBytesForTests(100 * 1024 ** 3);
 
 // Document tests write real Office files and have LibreOffice draw them. One takes about 5 s alone and passed 30 s when several test
 // runs shared the Mac (three times on 31 Dec 2026, a different test each time). What they check is not changed by waiting longer.

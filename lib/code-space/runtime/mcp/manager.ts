@@ -416,6 +416,12 @@ export class McpManager {
     return new Set([...this.catalogue.entries()].filter(([, entry]) => !entry.changed).map(([key]) => key));
   }
 
+  /** True when the approved server said this tool only reads. A comparison run may call only such a tool. */
+  readsOnly(name: string): boolean {
+    const entry = this.catalogue.get(name);
+    return Boolean(entry && !entry.changed && !entry.builtin && mcpToolReadsOnly(entry.annotations));
+  }
+
   toolSpecs(): ToolSpec[] {
     return [...this.catalogue.entries()]
       .filter(([, entry]) => !entry.changed && !entry.appOnly)

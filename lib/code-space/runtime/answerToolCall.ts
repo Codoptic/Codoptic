@@ -18,7 +18,7 @@ export interface AnswerResult {
  * Applies a person's answer to one waiting tool call. The page's approve and reject buttons and an answer sent by email
  * (lib/alerts) all come here, so an answer has the same effect and is taken only once, wherever it was given.
  */
-export async function answerToolCall(toolCallId: string, answer: ToolCallAnswer): Promise<AnswerResult> {
+export async function answerToolCall(toolCallId: string, answer: ToolCallAnswer, from: 'person' | 'terminal' = 'person'): Promise<AnswerResult> {
   const store = getCodeSpaceStore();
   const parked = getParkedToolCall(toolCallId);
   const data = await store.read();
@@ -26,6 +26,14 @@ export async function answerToolCall(toolCallId: string, answer: ToolCallAnswer)
   const toolCall = data.toolCalls.find((item) => item.id === toolCallId && (!parked || item.runId === parked.runId));
   // Parked calls live only in memory, so one can be answered even when the store has no record of it.
   if (!toolCall && !parked) return { status: 404, body: { error: 'Tool call not found' } };
+
+  // The terminal and editors approve a step, once or for its run. What lasts longer, or has to be set up, is decided in Codoptic:
+  // their secret is a file on this Mac, so it never grants a rule, trust in a project or a tool server (V4).
+  if (from === 'terminal' && answer.decision === 'approved') {
+    const name = parked?.name ?? '';
+    if (parked?.setup || isTrustPrompt(name) || isMcpApprovalPrompt(name)) return { status: 400, body: { error: 'This has to be answered in Codoptic on your Mac. From here you can only decline it.' } };
+    if (answer.scope === 'always') return { status: 400, body: { error: 'Always allow is set in Codoptic, not from here. Approve it once, or for this run.' } };
+  }
 
   // Claim before any effect: a second answer, or an answer to a call that is no longer waiting, is refused (audit API-5).
   const claim = claimApprovalDecision(toolCallId);

@@ -29,7 +29,7 @@ describe('apply: shots', () => {
     if (!r.ok) throw new Error(r.error);
     expect(r.project.shots.map((s) => s.id)).toEqual(['s1', 'id1', 's2', 's3']);
     expect(r.project.shots[1]!.seconds).toBe(5);
-    const back = apply(r.project, r.inverse);
+    const back = apply(r.project, r.inverse, { internal: true });
     if (!back.ok) throw new Error(back.error);
     expect(back.project.shots.map((s) => s.id)).toEqual(['s1', 's2', 's3']);
   });
@@ -84,7 +84,7 @@ describe('apply: shots', () => {
 
     const removed = apply(p, [{ op: 'remove_shot', id: 's2' }]);
     if (!removed.ok) throw new Error(removed.error);
-    const restored = apply(removed.project, removed.inverse);
+    const restored = apply(removed.project, removed.inverse, { internal: true });
     if (!restored.ok) throw new Error(restored.error);
     expect(restored.project.shots).toEqual(p.shots);
   });
@@ -96,7 +96,7 @@ describe('apply: shots', () => {
       { op: 'set', fields: { title: 'Bakery Film' } },
     ]);
     if (!r.ok) throw new Error(r.error);
-    const back = apply(r.project, r.inverse);
+    const back = apply(r.project, r.inverse, { internal: true });
     if (!back.ok) throw new Error(back.error);
     expect(back.project.shots[0]).toMatchObject({ picture: 'picture of s1', line: '' });
     expect(back.project.title).toBe('Bakery');
@@ -174,7 +174,7 @@ describe('parseOps', () => {
     expect(parseOps([{ op: 'edit', id: 's1', move: 'pan_left' }])).toMatchObject({ ok: true, ops: [{ op: 'set_shot', id: 's1', fields: { move: 'pan_left' } }] });
     expect(parseOps([{ op: 'explode' }])).toEqual({
       ok: false,
-      error: 'I do not know the change "explode". Use add_shot, set_shot, move_shot, remove_shot, duplicate_shot, add_take, use_take, set_reference, remove_reference or set.',
+      error: 'I do not know the change "explode". Use add_shot, set_shot, move_shot, remove_shot, duplicate_shot, add_take, use_take, set_reference, remove_reference, split_shot, trim_shot, set_poster or set.',
     });
   });
 });

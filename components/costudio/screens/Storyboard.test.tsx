@@ -61,6 +61,19 @@ it('shows a plain start when the film has no shots yet', async () => {
   root.unmount();
 });
 
+it('offers Add a shot after the last shot, so a film with shots can grow', async () => {
+  const root = createRoot(box);
+  const onAdd = vi.fn();
+  await act(async () => root.render(<Storyboard {...props([shot('a'), shot('b')])} onAdd={onAdd} />));
+  const add = [...box.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Add a shot');
+  expect(add).toBeTruthy();
+  // The tile is the last item in the list, after the shots.
+  expect(add!.closest('li')).toBe(box.querySelector('ol')!.lastElementChild);
+  await act(async () => add!.click());
+  expect(onAdd).toHaveBeenCalledTimes(1);
+  root.unmount();
+});
+
 it('scrolls the shot on the player into view without moving the keyboard focus', async () => {
   const scrolled: Array<{ id: string | undefined; behavior: unknown }> = [];
   const original = Element.prototype.scrollIntoView;

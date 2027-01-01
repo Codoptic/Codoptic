@@ -147,7 +147,14 @@ export async function readView(ref: ViewRef): Promise<ViewAnswer> {
       return { ok: true, html, mimeType: CARD_MIME, ...(kept ? { result: kept } : {}), network: await networkOf(ref.key, ref.uri, declared) };
     }
   }
-  const entry = ref.key ? registry().servers.get(ref.key) : undefined;
+  // After a restart the app is not running: the card starts it again through its normal approval and start, as a call does, or says why not.
+  const key = ref.key;
+  if (key && (!registry().servers.get(key) || registry().servers.get(key)!.session.state !== 'ready')) {
+    const hooks = registry().hooks.get(key);
+    const reason = hooks ? await hooks.revive().catch(() => 'the app did not start') : 'Codoptic has no record of it here, so send the request again in this chat to start it';
+    if (reason !== null || registry().servers.get(key)?.session.state !== 'ready') return { ok: false, code: 'server_not_running', reason: `The app is not running: ${reason ?? 'it did not start'}.` };
+  }
+  const entry = key ? registry().servers.get(key) : undefined;
   if (!entry || entry.session.state !== 'ready') return { ok: false, code: 'server_not_running', reason: 'The app is not running, so its view cannot open.' };
   try {
     const view = await entry.session.readCardResource(ref.uri);

@@ -376,7 +376,7 @@ async function runServerTool(spec: McpServerSpec, toolName: string, root: string
     if (!(await approvingRoot(spec, [root], deps))) return failed(`The "${spec.name}" server is no longer approved in Codoptic, so ${label} did not run.`);
     const listMs = deps.listTimeoutMs ?? LIST_TIMEOUT_MS;
     const callMs = deps.callTimeoutMs ?? CALL_TIMEOUT_MS;
-    const answer = await withWaitNote(context.ticId, stepName, spec.name, () => withSession(spec, deps, root, async (session): Promise<{ call: CallOutcome; card?: CardRef } | null> => {
+    const answer = await withWaitNote(context.ticId, stepName, spec.name, () => withSession(spec, deps, root, async (session): Promise<{ call: CallOutcome; card?: CardRef; cardRun: string } | null> => {
       await within(session.start(), listMs);
       const { tools } = await within(session.listTools(), listMs);
       const pins = (await (deps.pinsOf ?? getMcpToolPins)(root, spec.name, spec.scope, mcpServerFingerprint(spec))) ?? {};
@@ -384,11 +384,13 @@ async function runServerTool(spec: McpServerSpec, toolName: string, root: string
       if (!current || !acceptedBy(current, pins)) return null;
       const call = await within(session.callTool(toolName, input, { signal: context.signal, onQuestion: questionHandler(spec, deps, context.ticId, context.via, notes, ended.signal) }), callMs);
       // The view's page and the whole answer are kept with the run, so the card still opens after a reload (lib/mcpApps/server.ts).
-      const card = call.card && session.readCardResource ? await keepCardRun(session as McpSession, cardKeyOf(spec, root), call.card, call.result) : undefined;
-      return { call, card };
+      // The kept files belong to this Tic and this run: they go when the chat's record goes (store.ts, owners.ts).
+      const cardRun = randomUUID();
+      const card = call.card && session.readCardResource ? await keepCardRun(session as McpSession, cardKeyOf(spec, root), call.card, call.result, undefined, { sessionId: context.ticId, runId: cardRun }) : undefined;
+      return { call, card, cardRun };
     }));
     if (!answer) return failed(`${label} has changed since you approved it, so it did not run. Approve the change in Codoptic first.`);
-    const { call: outcome, card } = answer;
+    const { call: outcome, card, cardRun } = answer;
     const files = await keepPictures(outcome.images ?? [], context.ticId, deps.folder).catch(() => []);
     const text = [outcome.text.slice(0, RESULT_LIMIT) || 'The server returned no text.', ...notes].join('\n\n');
     return {
@@ -398,7 +400,7 @@ async function runServerTool(spec: McpServerSpec, toolName: string, root: string
       untrusted: true,
       ...(files.length ? { files } : {}),
       // The app view this tool declares, as a pointer: the chat shows it under this reply (components/chat/AppCard.tsx).
-      ...(card ? { appView: { server: spec.name, tool: toolName, uri: card.uri, text: outcome.text.slice(0, 600), keep: { key: card.key, htmlHash: card.htmlHash, resultId: card.resultId } } } : {}),
+      ...(card ? { appView: { server: spec.name, tool: toolName, uri: card.uri, text: outcome.text.slice(0, 600), keep: { key: card.key, htmlHash: card.htmlHash, resultId: card.resultId, run: cardRun } } } : {}),
     };
   } catch (error) {
     return failed(`${label} could not run: ${message(error)}`);

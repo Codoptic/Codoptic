@@ -10,7 +10,7 @@ export type ClipStatus = 'none' | 'waiting' | 'loading' | 'ready' | 'failed';
 
 export interface VoiceClipsOptions {
   /** Makes the sound for a line's text. Null when it cannot be made. */
-  listen: (text: string) => Promise<ClipResult | null>;
+  listen: (text: string, tag?: string) => Promise<ClipResult | null>;
   /** Called when a shot's status changes. */
   onChange?: (shot: string, status: ClipStatus, result: ClipResult | null) => void;
   /** How long the text must stay the same before a sound is made. */
@@ -23,6 +23,8 @@ interface Entry {
   /** The line and the voice it is said in: a change to either makes a new sound. */
   key: string;
   text: string;
+  /** The tag the line was requested with (its voice and speed). */
+  tag: string;
   status: ClipStatus;
   result: ClipResult | null;
   timer: ReturnType<typeof setTimeout> | null;
@@ -49,7 +51,7 @@ export class VoiceClips {
     const key = `${tag}\n${clean}`;
     let e = this.entries.get(shot);
     if (!e) {
-      e = { key: '', text: '', status: 'none', result: null, timer: null };
+      e = { key: '', text: '', tag: '', status: 'none', result: null, timer: null };
       this.entries.set(shot, e);
     }
     if (e.key === key && e.status !== 'none') return;
@@ -57,6 +59,7 @@ export class VoiceClips {
     e.timer = null;
     e.key = key;
     e.text = clean;
+    e.tag = tag;
     e.result = null;
     if (!clean) {
       this.setStatus(shot, e, 'none');
@@ -106,11 +109,12 @@ export class VoiceClips {
       const shot = this.queue.shift()!;
       const e = this.entries.get(shot);
       if (!e || e.status !== 'waiting') continue;
-      const { text, key } = e;
+      const { text, key, tag } = e;
       this.busy += 1;
       this.setStatus(shot, e, 'loading');
       Promise.resolve()
-        .then(() => this.opts.listen(text))
+        // A line with no tag is asked for by its text alone, as before; a tagged line says which voice to use.
+        .then(() => (tag ? this.opts.listen(text, tag) : this.opts.listen(text)))
         .catch(() => null)
         .then((result) => this.finish(shot, key, result))
         .finally(() => {

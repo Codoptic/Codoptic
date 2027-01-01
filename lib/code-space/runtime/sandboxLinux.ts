@@ -1,8 +1,10 @@
+import { ownCopyOf } from './stateFolders';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { TOOL_BIN_DENY, spellings, writableFolders } from './sandboxPaths';
+import { TOOL_BIN_DENY, linkedGit, spellings, writableFolders } from './sandboxPaths';
+import { terminalApprovalFile } from '../../security/terminalApproval';
 
 /**
  * The Linux shell sandbox: bubblewrap when it is installed, Landlock where it is not (decided with the user). The same write
@@ -25,6 +27,8 @@ export interface LinuxPolicyInput {
   /** An escalated command: nothing confined except Codoptic's own state. */
   minimal?: boolean;
   stateFiles?: string[];
+  /** The state folder when CODOPTIC_STATE_DIR moves it: read-only for every command. */
+  stateDirs?: string[];
   /** The whole project is mounted read-only (bubblewrap only; see readOnlyShellAvailable). */
   readOnlyProject?: boolean;
 }
@@ -74,6 +78,7 @@ export function linuxPolicyPaths(input: LinuxPolicyInput): { writable: string[];
   };
   hold(path.join(home, '.codoptic'));
   for (const file of input.stateFiles ?? []) hold(file);
+  for (const dir of input.stateDirs ?? []) hold(dir);
   if (!input.minimal) {
     for (const bin of TOOL_BIN_DENY) hold(path.join(home, bin));
     // The git hooks and the root config are read-only at every level, as on macOS.
@@ -82,7 +87,9 @@ export function linuxPolicyPaths(input: LinuxPolicyInput): { writable: string[];
       hold(path.join(rootSpelling, '.git', 'config'));
     }
     if (input.protectProject) for (const file of steeringPaths(input.root)) hold(file);
-    if (input.readOnlyProject) hold(input.root);
+    const linked = linkedGit(input.root);
+    for (const file of linked?.closed ?? []) hold(file);
+    if (input.readOnlyProject) for (const dir of [input.root, ...(linked?.writable ?? [])]) hold(dir);
   }
   return { writable, readOnly: [...readOnly] };
 }
@@ -94,7 +101,17 @@ export function buildBwrapArgs(input: LinuxPolicyInput, command: string, args: s
   out.push('--dev-bind', '/dev', '/dev');
   for (const dir of writable) if (dir !== '/dev') out.push('--bind', dir, dir);
   // Read-only mounts come after the writable ones, so a protected file inside the project stays protected.
-  for (const file of readOnly) out.push('--ro-bind', file, file);
+  // A run with its own copy works inside the closed state folder: the copy is mounted for writing again, before what stays closed in it.
+  const copy = ownCopyOf(input.root);
+  const around = copy ? readOnly.filter((file) => spellings(copy).some((own) => own.startsWith(`${file}${path.sep}`))) : [];
+  for (const file of around) out.push('--ro-bind', file, file);
+  if (copy) for (const own of spellings(input.root)) if (existsSync(own)) out.push('--bind', own, own);
+  for (const file of readOnly) if (!around.includes(file)) out.push('--ro-bind', file, file);
+  // A file that isn't there can't be mounted read-only. This one is read by git only when the repository turns it on, and could then name a program to run.
+  const linked = input.minimal ? null : linkedGit(input.root);
+  if (linked?.missingConfig && !input.readOnlyProject) out.push('--ro-bind', '/dev/null', linked.missingConfig);
+  // The terminal approval secret (V4 point 1) is masked with an empty file: the shell reads nothing there. Landlock cannot mask a read.
+  for (const item of spellings(terminalApprovalFile())) if (existsSync(item)) out.push('--ro-bind', '/dev/null', item);
   if (!input.network) out.push('--unshare-net');
   out.push('--die-with-parent', '--new-session', '--', command, ...args);
   return out;

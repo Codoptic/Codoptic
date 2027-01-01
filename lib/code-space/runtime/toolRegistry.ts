@@ -863,6 +863,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
   // so each one needs an explicit entry. The input schema lives in tools/specs.ts, which imports this module, so
   // the entry carries only the permission record and a permissive placeholder schema (audit Phase 0).
   const placeholder = objectSchema({});
+  // read_lints runs the project's own lint and types, and a commit or a push runs its hooks: their limits are above the commands' own (vcsTools.ts).
   const entries: Array<Pick<RuntimeToolDefinition, 'name' | 'description' | 'riskLevel' | 'permission'> & Partial<RuntimeToolDefinition>> = [
     { name: 'attempt_completion', description: 'Finish the run with a summary. Handled by the agent loop.', riskLevel: 'safe', permission: 'auto' },
     { name: 'tool_search', description: 'Search the tool catalogue for tools that are not loaded yet. Lists names only, twenty MCP tools at a time: pass offset to see the next page.', riskLevel: 'safe', permission: 'auto' },
@@ -882,8 +883,8 @@ export function createDefaultToolRegistry(): ToolRegistry {
     { name: 'read_skill', description: 'Read the full text of a skill from the skill index.', riskLevel: 'safe', permission: 'auto' },
     { name: 'propose_work_graph', description: 'Propose a work graph for review. Nothing runs from it.', riskLevel: 'safe', permission: 'auto' },
     { name: 'consult_advisor', description: 'Ask a second model for advice. Sends the question out of the workspace.', riskLevel: 'medium', permission: 'auto' },
-    { name: 'read_lints', description: 'Read lint diagnostics for the workspace.', riskLevel: 'safe', permission: 'auto' },
-    { name: 'git_commit', description: "Commit this conversation's own changes, with a message that matches recent commits (git_log). Files it did not change are left out and named back. Pass files to commit named files. Never skip hooks or force-push.", riskLevel: 'high', permission: 'approval_required' },
+    { name: 'read_lints', description: 'Read lint diagnostics for the workspace.', riskLevel: 'safe', permission: 'auto', timeoutMs: 16 * 60_000 },
+    { name: 'git_commit', description: "Commit this conversation's own changes, with a message that matches recent commits (git_log). Files it did not change are left out and named back. Pass files to commit named files. Never skip hooks or force-push.", riskLevel: 'high', permission: 'approval_required', timeoutMs: 11 * 60_000 },
     { name: 'worktree_create', description: 'Make a detached git worktree of this repository.', riskLevel: 'high', permission: 'approval_required' },
     { name: 'worktree_remove', description: 'Remove a git worktree this project made.', riskLevel: 'high', permission: 'approval_required' },
     { name: 'worktree_enter', description: 'Move this run into a worktree it made.', riskLevel: 'high', permission: 'approval_required' },
@@ -891,7 +892,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
     { name: 'session_move', description: 'Move this run into a worktree of this project, or back to the folder it left.', riskLevel: 'high', permission: 'approval_required' },
     { name: 'session_rename', description: 'Name this conversation.', riskLevel: 'safe', permission: 'auto' },
     { name: 'simulator_screenshot', description: 'Take a picture of the booted iOS Simulator.', riskLevel: 'safe', permission: 'auto' },
-    { name: 'create_pull_request', description: 'Open a pull request for the current branch.', riskLevel: 'high', permission: 'approval_required' },
+    { name: 'create_pull_request', description: 'Open a pull request for the current branch.', riskLevel: 'high', permission: 'approval_required', timeoutMs: 13 * 60_000 },
     { name: 'pull_request_status', description: 'Read a pull request: checks, merge conflicts and review threads.', riskLevel: 'safe', permission: 'auto' },
     { name: 'check_logs', description: 'Read the failing steps of a GitHub Actions run.', riskLevel: 'safe', permission: 'auto' },
     { name: 'reply_to_review', description: 'Reply in a pull request review thread on GitHub.', riskLevel: 'high', permission: 'approval_required' },

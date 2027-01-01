@@ -4,6 +4,7 @@ import { noteWork, notYetTold, othersNote, takenOutMessage, takesOut } from '../
 import { readEdits, withEditNames } from './editShapes';
 import { unifiedDiff } from '@/lib/code-space/lineDiff';
 import { runInDependencyOrder } from '../writerSchedule';
+import { WRITER_WAIT_MS, waitForWriters } from '../writerWait';
 import { isDeniedWritePath, isProtectedWritePath, liveSkillWriteRefusal } from '../protectedPaths';
 import { isAgentScratchPath, looksLikeScratchFile, scratchFileMessage } from '../agentScratch';
 import {
@@ -1437,12 +1438,19 @@ function reportText(summary: string, max: number): string {
  * took about 12 minutes a file, so a run ended at its two-hour limit with 10 of 20 modules. The reports go back to the main
  * agent, which reviews and runs the checks.
  */
-async function writeThroughWriters(files: Array<{ path: string; reason: string; uses?: string[]; draft?: boolean }>, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
-  const ended = new Map<string, { path: string; success: boolean; turns: number; summary: string }>();
+export async function writeThroughWriters(files: Array<{ path: string; reason: string; uses?: string[]; draft?: boolean }>, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  const ended = new Map<string, { path: string; success: boolean; turns: number; summary: string; helperId?: string }>();
   const started = new Set<string>();
+  const helperOf = new Map<string, string>();
+  const helpers = ctx.helpers;
   const request = (ctx.userRequest ?? '').trim();
   const reference = await writerReference({ root: ctx.root, request, read: ctx.readFiles });
   const write = async (file: (typeof files)[number]): Promise<void> => {
+    // A run that was stopped starts no writer after this point (audit F1: a stop must not leave new work behind).
+    if (ctx.signal?.aborted) {
+      ended.set(file.path, { path: file.path, success: false, turns: 0, summary: 'The run was stopped before this file was started, so it was not written.' });
+      return;
+    }
     started.add(file.path);
     const state = (item: string) => (item === file.path ? ' (yours)' : ended.has(item) ? ' (written)' : started.has(item) ? ' (being written now)' : ' (to come)');
     const before = files.flatMap((item) => ended.get(item.path) ?? []).map((report) => `- ${report.path}: ${reportText(report.summary, 2_000)}`).join('\n');
@@ -1457,20 +1465,49 @@ async function writeThroughWriters(files: Array<{ path: string; reason: string; 
       'Find the part of the spec, docs or tests that describes your file and follow it exactly.',
     ].filter(Boolean).join('\n\n');
     try {
-      const result = await ctx.spawnSubagent!({ role: 'implementer', task, reference, ownedFiles: [file.path] });
-      ended.set(file.path, { path: file.path, success: result.success, turns: result.toolCalls, summary: String(result.summary ?? '') });
+      // With the run's helper controls a writer starts in the background and its end is awaited here, so the create call can
+      // return while it still works (audit F1). Without them it is a foreground writer, as before.
+      const background = Boolean(helpers?.awaitHelper);
+      const begun = await ctx.spawnSubagent!({ role: 'implementer', task, reference, ownedFiles: [file.path], ...(background ? { background: true } : {}) });
+      let result: { success: boolean; toolCalls: number; summary: string } = begun;
+      if (background && begun.helperId) {
+        helperOf.set(file.path, begun.helperId);
+        result = (await helpers!.awaitHelper!(begun.helperId)) ?? { success: false, toolCalls: 0, summary: 'It did not report.' };
+      }
+      ended.set(file.path, { path: file.path, success: result.success, turns: result.toolCalls, summary: String(result.summary ?? ''), helperId: background ? begun.helperId : undefined });
     } catch (error) {
       // A stopped run stops here; a writer that failed on its own (its provider gave out) does not lose the others' work.
       if (ctx.signal?.aborted) throw error;
       ended.set(file.path, { path: file.path, success: false, turns: 0, summary: `The writer failed: ${error instanceof Error ? error.message : String(error)}` });
     }
   };
-  await runInDependencyOrder(files, write);
-  const reports = files.map((file) => ended.get(file.path)!);
+  const all = runInDependencyOrder(files, write);
+  // A writer that rejects has ended as well: its failure is in its report, not an error of this call.
+  void all.catch(() => undefined);
+  if (helpers?.waitForSteer) {
+    // The reply returns at once on a note from the person, or after five minutes. Writers still working go on; their reports
+    // reach the main agent when they end, once.
+    const cancel = new AbortController();
+    await waitForWriters(all, { limitMs: WRITER_WAIT_MS, steer: helpers.waitForSteer(cancel.signal) });
+    cancel.abort();
+  } else {
+    await all;
+  }
+  // Taken together, before any await: a writer that ends while this reply is made is still named as working, and reports later.
+  const reports = files.filter((file) => ended.has(file.path)).map((file) => ended.get(file.path)!);
+  const waiting = files.filter((file) => !ended.has(file.path));
+  // A report given in this reply is delivered now, so it is not sent again when its writer ends.
+  for (const report of reports) if (report.helperId) helpers?.markDelivered?.(report.helperId);
   // An empty file is not a written one: a writer can create it and end before its text arrives.
   const written = await Promise.all(reports.map(async (report) => ({ ...report, exists: Boolean((await readDisk(ctx, report.path))?.trim()) })));
   const lines = written.map((report) => `- ${report.path}: ${report.exists ? (report.success ? 'written' : 'written, writer stopped early') : 'NOT written'} (${report.turns} turns). ${reportText(report.summary, 4_000)}`);
   const missing = written.filter((report) => !report.exists).length;
+  const waitingLines = waiting.map((file) => {
+    if (!started.has(file.path)) return `- ${file.path}: to come. It starts in the background once the files it uses are written, and its report reaches you when it ends. Check that it exists before you finish: it does not start by itself after a restart.`;
+    const id = helperOf.get(file.path);
+    const status = id ? helpers?.writerStatus?.(id) : undefined;
+    return `- ${file.path}: still being written${id ? ` by ${id}` : ''}, working for ${status?.minutes ?? 0} min${status?.lastStep ? `, last step: ${status.lastStep}` : ''}. Do not write it yourself: its writer holds it. Its report reaches you when it ends, or collect it with wait_subagents; message it or stop it with message_subagent or stop_subagent.`;
+  });
   return {
     content: [
       files.length === 1
@@ -1479,11 +1516,13 @@ async function writeThroughWriters(files: Array<{ path: string; reason: string; 
       '<subagent_output role="writer">',
       ...lines,
       '</subagent_output>',
+      waitingLines.length ? 'These are not finished yet, so they are not in the reports above. Carry on with other work; do not finish the run until they have reported:' : '',
+      ...waitingLines,
       missing ? `${missing} file${missing === 1 ? ' was' : 's were'} not written: write ${missing === 1 ? 'it' : 'them'} yourself or list ${missing === 1 ? 'it' : 'them'} again.` : '',
       files.length > 1 ? 'Files written at the same time could not check their calls into each other: load each one, and check that the names it imports exist.' : '',
       'Review the files against the request and run the project\'s checks before you finish.',
     ].filter(Boolean).join('\n'),
-    isError: missing === files.length,
+    isError: waiting.length === 0 && missing === files.length,
     recoverable: true,
   };
 }

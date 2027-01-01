@@ -1,0 +1,2 @@
+link budget, 60 quick requests: 0 refused with 429; first refusal at request 0
+slots: 60 stalled on two links; fresh reader at 1.5 s -> HTTP/1.1 200 OK; at 40 s -> HTTP/1.1 200 OK

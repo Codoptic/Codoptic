@@ -19,11 +19,17 @@ const api = vi.hoisted(() => ({
   stopFilmTurn: vi.fn(async () => ({ stopped: false })),
   assetUrl: (_id: string, a: string) => a,
   timings: vi.fn(async () => ({ spoken: {} })),
+  duckCurve: vi.fn(async () => null),
   clipSetup: vi.fn(async () => ({ state: 'notSetUp', why: null, downloadBytes: null, freeBytes: null, memoryNeededGb: 32, step: null, stepNumber: 0, steps: 4, says: null, licences: [] })),
   startClipSetup: vi.fn(async () => ({ ok: true })),
   stopClipSetup: vi.fn(async () => ({ ok: true })),
   makeClip: vi.fn(async () => ({ ok: true })),
   stopJob: vi.fn(async () => ({ ok: true })),
+  listLibrary: vi.fn(async () => ({ entries: [], limit: 200 })),
+  saveShotToLibrary: vi.fn(async () => ({ ok: false, detail: 'not in this test' })),
+  renameLibraryEntry: vi.fn(async () => ({ ok: true })),
+  removeLibraryEntry: vi.fn(async () => true),
+  placeLibraryEntry: vi.fn(async () => ({ ok: false, why: 'invalid', detail: 'not in this test' })),
 }));
 vi.mock('../api', () => api);
 vi.mock('next/navigation', () => ({ usePathname: () => '/costudio/f1', useRouter: () => ({ push: vi.fn() }) }));

@@ -55,7 +55,8 @@ describe('approval nonce (audit API-H1)', () => {
 
   it('recognises only approve and reject decisions for a tool call', () => {
     expect(requiresApprovalAuthority('/api/code-space/tool-calls/call-1/approve')).toBe(true);
-    expect(requiresApprovalAuthority('/api/code-space/tool-calls/call-1/reject')).toBe(true);
+    // Declining grants nothing, so the token alone may decline (V4 point 1). It is no longer an approval route.
+    expect(requiresApprovalAuthority('/api/code-space/tool-calls/call-1/reject')).toBe(false);
     expect(requiresApprovalAuthority('/api/code-space/skills/pending/decision')).toBe(true);
     // A lesson approved by the agent's own shell would teach every later run; the decision needs the approval cookie.
     expect(requiresApprovalAuthority('/api/code-space/learning/decision')).toBe(true);
@@ -94,9 +95,9 @@ describe('proxy and the approval routes (audit API-H1)', () => {
     expect(((await res.json()) as { error: { code: string } }).error.code).toBe('approval_refused');
   });
 
-  it('refuses a reject with the approval cookie but no Sec-Fetch-Site (a plain client)', async () => {
-    const res = await proxy(request(REJECT, { authorization: `Bearer ${PINNED}`, cookie: `${APPROVAL_COOKIE}=${getApprovalNonce()}` }));
-    expect(res.status).toBe(403);
+  it('lets a decline through with the API token alone (V4 point 1: declining grants nothing)', async () => {
+    const res = await proxy(request(REJECT, { authorization: `Bearer ${PINNED}` }));
+    expect(res.headers.get('x-middleware-next')).toBe('1');
   });
 
   it('lets an approve through with the token, the approval cookie and a same-origin fetch', async () => {

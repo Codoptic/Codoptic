@@ -318,6 +318,14 @@ describe('approving and declining', () => {
     expect(server.calls.some((call) => call.path.endsWith('/approve'))).toBe(false);
   });
 
+  it('refuses to approve a trust or MCP server question from a terminal: it is answered in Codoptic (V4 point 2)', async () => {
+    const trustRun = run({ runId: RUN, approvals: [{ ...APPROVAL, tool: 'trust_workspace', atMac: false, inCodoptic: true, forRun: 'no' as const }] });
+    const server = fakeServer({ 'GET /api/code-space/board': board([trustRun]), [`GET /api/code-space/runs/${RUN}`]: () => Response.json({ run: { ...trustRun, approvals: undefined }, approvals: trustRun.approvals }) });
+    const { deps: d } = deps(server, { interactive: true, ask: async () => 'y' });
+    await expect(runRunCommand('approve', [RUN, 'call-9', '--yes'], d)).rejects.toMatchObject({ exitCode: EXIT.usage, message: expect.stringContaining('answered in Codoptic') });
+    expect(server.calls.some((call) => call.path.endsWith('/approve'))).toBe(false);
+  });
+
   it('declines with the reason given', async () => {
     const server = fakeServer({ 'GET /api/code-space/board': board([waitingRun]), [`GET /api/code-space/runs/${RUN}`]: singleRun, 'POST /api/code-space/tool-calls/call-9/reject': Response.json({ resumed: true }) });
     const { deps: d, out } = deps(server);

@@ -1,3 +1,5 @@
+import { duckGainAt, musicLevelGain, voiceGainOf } from '@/lib/costudio/mix';
+
 /**
  * The film's sound in the editor. One music element is kept to the film's clock: it starts where the film is, follows every seek and
  * shot change, and drops under a spoken line the way the export does. Each shot's spoken line is its own element, started at the
@@ -19,8 +21,8 @@ export type AudioFactory = (src: string) => AudioLike;
 
 /** A position this far from where the film says it should be is put right. Smaller drift is not heard. */
 export const DRIFT_SECONDS = 0.3;
-/** The music's gain as the export has it: the level times 0.6 (film.ts joinArgs). */
-export const MUSIC_GAIN = 0.6;
+/** The music's gain as the export has it (mix.ts): the level times MUSIC_GAIN. */
+export { MUSIC_GAIN } from '@/lib/costudio/mix';
 /** The music's gain under a spoken line: about -9 dB, close to the export's ducking (film.ts DUCKING). */
 export const DUCK_GAIN = 0.35;
 
@@ -32,14 +34,15 @@ export function musicTimeAt(t: number, duration: number): number {
 }
 
 interface Line { src: string; seconds: number; audio: AudioLike }
+/** The upper end of a gain. The page may make a sound louder than its element allows (see gainAudio.ts). */
+const MAX_GAIN = 4;
 
 export interface SyncInput {
   /** The film's clock, in seconds. */
   t: number;
   playing: boolean;
-  /** The shot the clock is in, and how far into it. */
-  shot: string | null;
-  local: number;
+  /** The line heard at the clock (playback.ts lineAt), or null when no line is heard. It may belong to an earlier shot. */
+  line: { shot: string; local: number } | null;
   /** True right after a seek or a jump, so the sounds are put in place even when already playing. */
   seek: boolean;
 }
@@ -48,6 +51,15 @@ export class FilmSound {
   private music: AudioLike | null = null;
   private musicSrc: string | null = null;
   private level = 0;
+  /** The music's level under the voice (the export's "Music under voice"). */
+  private under = 1;
+  /** The voice's level (the export's voice level). Applied to every line, as the export applies it. */
+  private voiceLevel = 1;
+  /** The music's duck curve from the export (duck.ts), and whether one has been read. Until it is, a line ducks by DUCK_GAIN. */
+  private duck: Float32Array | null = null;
+  private duckKnown = false;
+  /** The film's clock at the last sync: the music's gain follows it. */
+  private clock = 0;
   private lines = new Map<string, Line>();
   private shot: string | null = null;
   private ducked = false;
@@ -57,14 +69,28 @@ export class FilmSound {
   constructor(private readonly makeAudio: AudioFactory) {}
 
   /** The project's music and level. A new file is loaded once; the same file is kept, so play and pause never reload it. */
-  setMusic(src: string | null, level: number): void {
+  setMusic(src: string | null, level: number, under = 1): void {
     this.level = level;
+    this.under = under;
     if (src !== this.musicSrc) {
       this.music?.pause();
       this.musicSrc = src;
       this.music = src ? this.loaded(src) : null;
     }
-    this.applyVolume();
+    this.applyVolume(this.clock, this.ducked);
+  }
+
+  /** The music's duck curve (duck.ts), empty for a film with no voice. The music is ducked by the same gains as the export. */
+  setDuckCurve(curve: Float32Array): void {
+    this.duck = curve;
+    this.duckKnown = true;
+    this.applyVolume(this.clock, this.ducked);
+  }
+
+  /** The voice's level, for every line. */
+  setVoiceLevel(level: number): void {
+    this.voiceLevel = level;
+    this.lines.forEach((l) => this.applyLineVolume(l));
   }
 
   /** A shot's spoken line, as a sound of its own length. A line already loaded for the same file is kept. */
@@ -75,13 +101,20 @@ export class FilmSound {
       return;
     }
     old?.audio.pause();
-    this.lines.set(shot, { src, seconds, audio: this.loaded(src) });
+    const line = { src, seconds, audio: this.loaded(src) };
+    this.applyLineVolume(line);
+    this.lines.set(shot, line);
   }
 
   /** Forgets a shot's line: its text has changed and the sound is being made again, or the shot is gone. */
   dropLine(shot: string): void {
     this.lines.get(shot)?.audio.pause();
     this.lines.delete(shot);
+  }
+
+  /** A line's length once it is made, or undefined while it is not. */
+  secondsOf(shot: string): number | undefined {
+    return this.lines.get(shot)?.seconds;
   }
 
   hasLine(shot: string): boolean {
@@ -94,14 +127,17 @@ export class FilmSound {
   }
 
   /** Puts the sounds where the film's clock says they should be. Called every frame, and at once after a seek or a jump. */
-  sync({ t, playing, shot, local, seek }: SyncInput): void {
+  sync({ t, playing, line: heard, seek }: SyncInput): void {
+    this.clock = t;
     if (seek || !playing) this.refused = new WeakSet<AudioLike>();
-    const shotChanged = shot !== this.shot;
-    if (shotChanged) {
-      this.shot = shot;
-      this.lines.forEach((l) => { if (!l.audio.paused) l.audio.pause(); });
+    const lineChanged = (heard?.shot ?? null) !== this.shot;
+    if (lineChanged) {
+      this.shot = heard?.shot ?? null;
+      // Only a line that is not heard now is paused; a line that runs on into this shot keeps playing.
+      this.lines.forEach((l, id) => { if (id !== this.shot && !l.audio.paused) l.audio.pause(); });
     }
-    const line = shot ? this.lines.get(shot) ?? null : null;
+    const line = heard ? this.lines.get(heard.shot) ?? null : null;
+    const local = heard?.local ?? 0;
     const inside = !!line && local >= 0 && local < line.seconds;
 
     const music = this.music;
@@ -117,15 +153,13 @@ export class FilmSound {
       }
     }
 
-    const ducked = playing && inside;
-    if (ducked !== this.ducked) {
-      this.ducked = ducked;
-      this.applyVolume();
-    }
+    // The music follows the clock every frame: its duck is a curve over the film, not a switch.
+    this.ducked = playing && inside;
+    this.applyVolume(t, this.ducked);
 
-    if (line) {
+    if (line && heard) {
       if (playing && inside) {
-        if (seek || shotChanged || line.audio.paused || Math.abs(line.audio.currentTime - local) > DRIFT_SECONDS) line.audio.currentTime = local;
+        if (seek || lineChanged || line.audio.paused || Math.abs(line.audio.currentTime - local) > DRIFT_SECONDS) line.audio.currentTime = local;
         this.start(line.audio);
       } else {
         if (seek && inside) line.audio.currentTime = local;
@@ -154,10 +188,15 @@ export class FilmSound {
     return audio;
   }
 
-  private applyVolume(): void {
+  private applyVolume(t: number, ducked: boolean): void {
     if (!this.music) return;
-    const gain = MUSIC_GAIN * (this.ducked ? DUCK_GAIN : 1) * this.level;
-    this.music.volume = Math.min(1, Math.max(0, gain));
+    const duck = this.duckKnown ? duckGainAt(this.duck, t) : ducked ? DUCK_GAIN : 1;
+    const gain = musicLevelGain(this.level) * duck * this.under;
+    this.music.volume = Math.min(MAX_GAIN, Math.max(0, gain));
+  }
+
+  private applyLineVolume(line: Line): void {
+    line.audio.volume = Math.min(MAX_GAIN, Math.max(0, voiceGainOf(this.voiceLevel)));
   }
 
   /** Starts an element that is paused. The browser flips `paused` at once, so a play is asked for once, not on every frame. */

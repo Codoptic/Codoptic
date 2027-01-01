@@ -34,7 +34,9 @@ export function GoogleCard({ open, onOpen, onClose }: { open: boolean; onOpen: (
   const code = status?.use?.code === true;
   const on = APPS.filter((app) => status?.apps?.[app] === true);
   const usedBy = [tic && 'Tic', code && 'Code'].filter(Boolean).join(' / ');
-  const purpose = problem ?? (status ? `${on.length ? appLabels(on) : 'No apps on'} · ${usedBy ? `Used by: ${usedBy}` : 'Not used yet'}` : 'Checking Google…');
+  // A sign-in that failed is said on the card until the next try or a success; it is never left as "Not connected" in silence.
+  const failed = status && !status.connected && status.lastFailure ? status.lastFailure : undefined;
+  const purpose = problem ?? (failed ? `The last sign-in did not work. ${failed}` : status ? `${on.length ? appLabels(on) : 'No apps on'} · ${usedBy ? `Used by: ${usedBy}` : 'Not used yet'}` : 'Checking Google…');
 
   return (
     <>

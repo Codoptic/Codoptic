@@ -7,7 +7,8 @@ export type NeedKind =
   | 'review' | 'plan' | 'merge' | 'report_plan' | 'review_ready' | 'delivery_ready' | 'delivery_break'
   | 'failed' | 'cut_off' | 'goal_stopped' | 'report_stopped' | 'review_failed'
   | 'queue_approval' | 'queue_conflict' | 'queue_held'
-  | 'workflow_approval' | 'workflow_limit' | 'workflow_stopped';
+  | 'workflow_approval' | 'workflow_limit' | 'workflow_stopped'
+  | 'share_comments';
 
 export interface NeedItem {
   /** Stable key. A dismissed item is matched by it. */

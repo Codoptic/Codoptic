@@ -6,6 +6,7 @@
 import path from 'node:path';
 import { commandProblem, readMcpConfigFile, remoteUrlProblem, type McpServerSpec } from '@/lib/code-space/runtime/mcp/configFile';
 import { approveShownMcpServer } from '@/lib/code-space/runtime/mcp/approvalPrompt';
+import { isMcpServerApproved } from '@/lib/code-space/runtime/workspaceTrust';
 import { addUserServer, removeUserServer, setUserServerDisabled, USER_MCP_FILE } from '@/lib/code-space/runtime/mcp/userServers';
 import { MCP_SERVER_NAME_PATTERN, mcpServerFingerprint } from '@/lib/code-space/runtime/mcpApproval';
 import { mcpTools } from '../connectors/mcp';
@@ -22,6 +23,15 @@ export interface ConnectDeps {
   approve: (root: string, name: string, fingerprint: string) => Promise<boolean>;
   /** Lists the tools the server now offers, once approved. */
   check: (spec: McpServerSpec, root: string) => Promise<string[]>;
+  /** Whether a server already on the person's list is approved for Tic's workspace. */
+  approved?: (spec: McpServerSpec) => Promise<boolean>;
+}
+
+/** The answer when a name is taken: an approved server is connected; one on the list but not approved says where to approve it. */
+async function nameTaken(deps: ConnectDeps, spec: McpServerSpec): Promise<ToolOutcome> {
+  const approved = deps.approved ? await deps.approved(spec) : false;
+  if (approved) return fail(`A server called “${spec.name}” is already connected. Choose another name, or remove it first.`);
+  return fail(`A server called “${spec.name}” is already on your list, but it is not approved yet, so Tic cannot use it. Approve it on the Tool servers screen in Codoptic, then ask again.`);
 }
 
 export function defaultConnectDeps(): ConnectDeps {
@@ -30,6 +40,7 @@ export function defaultConnectDeps(): ConnectDeps {
     root: path.join(ticRoot(), 'mcp'),
     approve: async (root, name, fingerprint) => (await approveShownMcpServer(root, name, fingerprint)).ok,
     check: async (spec, root) => (await mcpTools({ servers: [spec], approvedRoots: async () => [root] })).map((tool) => tool.spec.name),
+    approved: async (spec) => isMcpServerApproved(path.join(ticRoot(), 'mcp'), spec.name, mcpServerFingerprint(spec), spec.scope),
   };
 }
 
@@ -57,7 +68,8 @@ async function connectRemote(deps: ConnectDeps, name: string, url: string): Prom
   const refused = remoteUrlProblem(parsed, 'user');
   if (refused) return fail(refused.reason);
   const existing = await readMcpConfigFile(deps.file, 'user');
-  if (existing.ok && existing.servers.some((item) => item.name === name)) return fail(`A server called “${name}” is already connected. Choose another name, or remove it first.`);
+  const taken = existing.ok ? existing.servers.find((item) => item.name === name) : undefined;
+  if (taken) return nameTaken(deps, taken);
   const added = await addUserServer(deps.file, { name, url: parsed.href }).then(() => true, (error: unknown) => (error instanceof Error ? error.message : 'could not add it'));
   if (added !== true) return fail(`The server was not added: ${added}`);
   const rollback = () => removeUserServer(deps.file, name).catch(() => undefined);
@@ -118,7 +130,8 @@ export function connectServerTools(deps: ConnectDeps = defaultConnectDeps()): Ti
       if (tooLong(command, args)) return fail(`The command is longer than ${COMMAND_SHOWN_MAX} characters, so it is not connected.`);
       // A server with this name is the person's own. It is never replaced or removed by a connect: a name in use is refused first.
       const existing = await readMcpConfigFile(deps.file, 'user');
-      if (existing.ok && existing.servers.some((item) => item.name === name)) return fail(`A server called “${name}” is already connected. Choose another name, or remove it first.`);
+      const taken = existing.ok ? existing.servers.find((item) => item.name === name) : undefined;
+      if (taken) return nameTaken(deps, taken);
       const added = await addUserServer(deps.file, { name, command, ...(args.length ? { args } : {}) }).then(() => true, (error: unknown) => (error instanceof Error ? error.message : 'could not add it'));
       if (added !== true) return fail(`The server was not added: ${added}`);
       const rollback = () => removeUserServer(deps.file, name).catch(() => undefined);

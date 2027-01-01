@@ -2,7 +2,7 @@
 import type { ToolSpec } from '@/lib/agent/providers/types';
 import type { ActionKind } from './policy';
 import type { AskedFor } from './asked';
-import type { AppViewRef, Choices, TicCard, TicFile, Via } from './types';
+import type { AppViewRef, Choices, ReplyTo, TicCard, TicFile, Via } from './types';
 import type { OpenFigures } from '@/lib/documents/figureGate';
 import type { GivenWords } from '@/lib/documents/givenFigures';
 import type { TurnStream } from '@/lib/codesign/agent/loop';
@@ -68,6 +68,8 @@ export interface ToolContext {
   ticId: string;
   via: Via;
   signal?: AbortSignal;
+  /** The chat app the request came from, when it came from one: a job that ends tells that chat too. */
+  replyTo?: ReplyTo;
   /** The conversation holds private data: whatever is stored from it must be marked so, by code and not by the model. */
   private?: boolean;
   /** The conversation holds words someone else wrote: what is noted from them stays marked as theirs. */

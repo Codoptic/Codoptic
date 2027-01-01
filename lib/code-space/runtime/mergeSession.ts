@@ -17,9 +17,17 @@ const MARKER = /^(<{7}|={7}|>{7})(\s|$)/m;
 
 /** Whether a merge or a rebase is open in the folder. Git's own record of it, per worktree. */
 export function operationIn(root: string): Operation {
-  const at = (name: string) => path.resolve(root, (gitIn(root, ['rev-parse', '--git-path', name]).stdout ?? '').trim());
-  if (existsSync(at('MERGE_HEAD'))) return 'merge';
-  if (existsSync(at('rebase-merge')) || existsSync(at('rebase-apply'))) return 'rebase';
+  // Not a git folder: git prints nothing, and an empty path must not resolve to the folder itself (which always exists).
+  const at = (name: string): string | null => {
+    const printed = (gitIn(root, ['rev-parse', '--git-path', name]).stdout ?? '').trim();
+    return printed ? path.resolve(root, printed) : null;
+  };
+  const present = (name: string) => {
+    const where = at(name);
+    return where !== null && existsSync(where);
+  };
+  if (present('MERGE_HEAD')) return 'merge';
+  if (present('rebase-merge') || present('rebase-apply')) return 'rebase';
   return null;
 }
 

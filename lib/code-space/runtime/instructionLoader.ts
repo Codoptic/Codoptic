@@ -8,6 +8,7 @@ import { scanProjectCommands } from './customCommands';
 import { scanProjectWorkflows } from './workflows/workflowFiles';
 import { scanProjectSkills } from './skillLoader';
 import { instructionHash, isWorkspaceTrusted } from './workspaceTrust';
+import { comparisonTrusts } from './evalHold';
 
 export interface LoadedInstruction {
   path: string;
@@ -67,7 +68,7 @@ export class InstructionLoader {
       if (content) loaded.push(...(await withImports(root, file, 30, content)).map((item) => ({ ...item, kind: 'skill' as const })));
     }
     if (!loaded.length) return loaded;
-    const trusted = await isWorkspaceTrusted(root, instructionHash(loaded));
+    const trusted = comparisonTrusts(root) || (await isWorkspaceTrusted(root, instructionHash(loaded)));
     return loaded.map((item) => ({ ...item, trusted }));
   }
 }

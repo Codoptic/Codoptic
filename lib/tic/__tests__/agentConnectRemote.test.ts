@@ -73,7 +73,8 @@ describe('connecting remote servers and tokens by asking', () => {
 
   it('a name already in use is refused and the server with that name is left as it was', async () => {
     const before = (await readMcpConfigFile(file, 'user'));
-    const outcome = await connect(deps()).run({ name: 'docs', url: 'https://other.example.com/mcp' }, ctx);
+    // The server on the list is approved here, so the answer is "already connected" (an unapproved one says where to approve).
+    const outcome = await connect(deps({ approved: async () => true })).run({ name: 'docs', url: 'https://other.example.com/mcp' }, ctx);
     expect(outcome).toMatchObject({ failed: true, text: expect.stringContaining('already connected') });
     expect(await readMcpConfigFile(file, 'user')).toEqual(before);
   });

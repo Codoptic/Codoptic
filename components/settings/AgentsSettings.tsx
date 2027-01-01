@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Check, Copy, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { AgentMark } from '@/components/agents/AgentMark';
+import { TerminalApprovalSettings } from './TerminalApprovalSettings';
 import { AgeNote, WindowMeter } from '@/components/agents/AllowanceMeter';
 import { useAgentViews } from '@/components/agents/useAgentViews';
 import { Button, IconButton } from '@/components/ui';
@@ -116,6 +117,7 @@ export function AgentsSettings() {
   return (
     <div className="space-y-5">
       <p className="text-[13px] leading-5 text-ink-300">These programs run on your own plans. Codoptic never sees your sign-in. Full Access covers them too.</p>
+      <TerminalApprovalSettings />
       {failed ? (
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-[13px] leading-5 text-danger">Codoptic could not check the programs.</p>

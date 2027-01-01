@@ -1,10 +1,12 @@
 'use client';
 
 import { takeLabel } from '../model/takeLabel';
-import { Film, ImagePlus, RefreshCw } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
-import { CUTS, MOVES, TITLE_PLACES, type Cut, type Job, type Move, type Shot, type ShotFields, type Take } from '@/lib/costudio/types';
+import { Film, ImagePlus, RefreshCw, Volume2 } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { CUTS, MOVES, TITLE_PLACES, type Cut, type Job, type Move, type Reference, type Shot, type ShotFields, type Take } from '@/lib/costudio/types';
+import { followsNext, referenceFromLibrary } from '@/lib/costudio/references';
 import { assetUrl } from '../api';
+import { VOICES } from '../model/voices';
 import type { Plan } from '@/lib/costudio/timeline';
 import { chosenStill, pictureState } from '../model/shotState';
 import { clipIsOlder } from '../model/clipState';
@@ -13,6 +15,12 @@ import { filmMoveFor, tailWordsOf } from '@/lib/costudio/clipCamera';
 import { CommitText } from './Commit';
 import { ClipMaker } from './ClipMaker';
 import type { ClipControl } from '../client/useClipSetup';
+import { TRIM_BUTTON_STEP, needWords, trimChange, type LineNeed } from '../model/trim';
+import { hearLine, stopHearing } from '../client/hear';
+import type { LibraryItem } from '../api';
+import type { LibraryView } from '../client/useLibrary';
+import { LibraryPicker, SaveToLibrary } from './Library';
+import { kindLabel } from '../model/referenceKind';
 
 export interface ShotDetailsProps {
   filmId: string;
@@ -31,6 +39,22 @@ export interface ShotDetailsProps {
   clip?: ClipControl;
   /** Stops one clip job of the film. */
   onStopJob?: (jobId: string) => void;
+  /** Trims the shot's start or end: the engine gets the change (the clip's in-point and the length). */
+  onTrim?: (change: { from: number; seconds: number }) => void;
+  /** The length this shot's line needs, and whether the voice made it. The trim buttons stop there. */
+  trimNeed?: LineNeed | null;
+  /** The shot was just added: its spoken-line box takes the keyboard at once. */
+  focusLine?: boolean;
+  /** Called once the spoken-line box has taken the keyboard, so the request is used up. */
+  onFocusedLine?: () => void;
+  /** The library: save this shot's person, place or look to it, or use an entry in this shot. Without it the shot shows neither. */
+  library?: LibraryView;
+  /** Uses a library entry in this shot: one change in the film. */
+  onUseLibrary?: (item: LibraryItem) => void;
+  /** True while the film is saving: a library entry waits until the film is saved. */
+  saving?: boolean;
+  /** The film's people, places and looks: the shot names them, and the picture follows them. */
+  references?: Reference[];
 }
 
 const MOVE_NAMES: Record<Move, string> = { hold: 'Still', push_in: 'Move in', pull_out: 'Move out', pan_left: 'Pan left', pan_right: 'Pan right', tilt_up: 'Tilt up', tilt_down: 'Tilt down' };
@@ -59,6 +83,19 @@ export function ShotDetails(props: ShotDetailsProps) {
   const note = lengthNote(shot, plan);
   const chosen = chosenStill(shot);
   const picker = useRef<HTMLInputElement>(null);
+  const lineBox = useRef<HTMLDivElement>(null);
+  const { onFocusedLine } = props;
+  // A shot that was just added takes the keyboard in its spoken-line box, so its words can be written at once.
+  // The focus waits a turn: a dialog that holds this panel (a phone's sheet) moves the keyboard to its own button when it opens.
+  useEffect(() => {
+    if (!props.focusLine) return;
+    const timer = setTimeout(() => {
+      // The flag is used up even when no words box is there: otherwise it stays set, and choosing this shot later takes the keyboard.
+      lineBox.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus();
+      onFocusedLine?.();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [props.focusLine, shot.id, onFocusedLine]);
   const moveName = useId();
   const cutName = useId();
   const titleLabel = useId();
@@ -67,6 +104,32 @@ export function ShotDetails(props: ShotDetailsProps) {
   const [reduced] = useState(() => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const videoRef = useRef<HTMLVideoElement>(null);
   const previewTake = shot.takes.find((t) => t.id === previewId && t.kind === 'clip') ?? null;
+  const [trimNote, setTrimNote] = useState<string | null>(null);
+  const [libMode, setLibMode] = useState<'save' | 'use' | null>(null);
+  const [hearing, setHearing] = useState(false);
+  const [hearNote, setHearNote] = useState<string | null>(null);
+  /** The last library entry picked, with whether the next picture will follow it. Kept for the shot it was picked into. */
+  const [picked, setPicked] = useState<{ shot: string; name: string; follows: boolean } | null>(null);
+  const references = props.references ?? [];
+  const inShot = shot.references.map((id) => references.find((r) => r.id === id)).filter((r): r is Reference => Boolean(r));
+  /** Says this shot's line in its own voice and plays it, at most ten seconds, one line at a time. */
+  const hear = async () => {
+    setHearing(true);
+    setHearNote(null);
+    const r = await hearLine(props.filmId, shot.line, shot.voice ?? null, () => setHearing(false));
+    if (!r.ok && !('stale' in r)) {
+      setHearing(false);
+      setHearNote(r.detail);
+    }
+  };
+  // Leaving this shot (or its screen) ends a line that is playing.
+  useEffect(() => () => stopHearing(), []);
+  /** One trim button step on the start or end: a change goes to the engine, a line that stops it is said in words. */
+  const trimStep = (edge: 'start' | 'end', delta: number) => {
+    const { change, note } = trimChange(shot, edge, delta, props.trimNeed ?? null);
+    setTrimNote(note);
+    if (change) props.onTrim?.(change);
+  };
 
   return (
     <div className="grid gap-5">
@@ -84,11 +147,44 @@ export function ShotDetails(props: ShotDetailsProps) {
           <button type="button" onClick={props.onMakePicture} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-ink-600 px-3 text-sm text-ink-100 hover:border-ink-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:min-h-9">
             <RefreshCw size={16} strokeWidth={1.8} aria-hidden />New picture
           </button>
+          {picked && picked.shot === shot.id ? (
+            <p role="status" className="inline-flex min-h-11 items-center text-xs text-ink-300 md:min-h-9">
+              {picked.follows ? `The next picture will follow ${picked.name}` : `Say ${picked.name} in the picture words so the next picture follows them`}
+            </p>
+          ) : null}
           <button type="button" onClick={() => picker.current?.click()} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-ink-600 px-3 text-sm text-ink-100 hover:border-ink-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:min-h-9">
             <ImagePlus size={16} strokeWidth={1.8} aria-hidden />Upload a picture
           </button>
           <input ref={picker} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) props.onUpload(f); e.target.value = ''; }} />
         </div>
+        {inShot.length > 0 ? (
+          <div className="grid gap-1" aria-label="In this shot">
+            <p className={LABEL}>In this shot</p>
+            <ul className="grid gap-1">
+              {inShot.map((r) => (
+                <li key={r.id} className="flex min-w-0 items-center gap-2 text-sm text-ink-100">
+                  <span className="min-w-0 flex-1 truncate">{r.name} <span className="text-xs text-ink-400">({kindLabel(r.kind)})</span></span>
+                  <button type="button" aria-label={`Remove ${r.name} from this shot`} title="Remove from this shot" onClick={() => onSet({ references: shot.references.filter((x) => x !== r.id) })} className="inline-flex min-h-11 shrink-0 items-center rounded-lg px-2 text-xs text-ink-300 hover:text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:min-h-8">Remove</button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {props.library ? (
+          <div className="grid gap-2" aria-label="Library for this shot">
+            <div className="flex flex-wrap gap-2">
+              <button type="button" aria-pressed={libMode === 'save'} onClick={() => setLibMode(libMode === 'save' ? null : 'save')} className={`inline-flex min-h-11 items-center rounded-lg border px-3 text-sm md:min-h-9 ${libMode === 'save' ? 'border-accent text-accent' : 'border-ink-600 text-ink-100 hover:border-ink-400'} focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent`}>Save to library</button>
+              <button type="button" aria-pressed={libMode === 'use'} onClick={() => setLibMode(libMode === 'use' ? null : 'use')} className={`inline-flex min-h-11 items-center rounded-lg border px-3 text-sm md:min-h-9 ${libMode === 'use' ? 'border-accent text-accent' : 'border-ink-600 text-ink-100 hover:border-ink-400'} focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent`}>From the library</button>
+            </div>
+            {libMode === 'save' ? <SaveToLibrary shotName={shot.name} disabled={!!props.saving} onSave={(kind, name) => props.library!.save(props.filmId, shot.id, kind, name)} /> : null}
+            {libMode === 'use' ? <LibraryPicker library={props.library} disabled={!!props.saving} onPick={(item) => {
+              props.onUseLibrary?.(item);
+              const ref = referenceFromLibrary(item);
+              setPicked({ shot: shot.id, name: item.name, follows: followsNext({ references }, shot, ref) });
+            }} /> : null}
+            {props.library.notice && libMode ? <p role="status" className="text-xs text-accent-warm">{props.library.notice}</p> : null}
+          </div>
+        ) : null}
         <p className={`${LABEL} mt-2`}>What moves in a clip</p>
         <CommitText multiline label="What moves" value={shot.action} onCommit={(action) => onSet({ action })} placeholder="The cat turns its head" />
         {props.clip ? <ClipMaker shot={shot} number={number} jobs={jobs} clip={props.clip} onStopJob={props.onStopJob ?? (() => undefined)} /> : null}
@@ -167,30 +263,53 @@ export function ShotDetails(props: ShotDetailsProps) {
 
       <section className={SECTION} aria-label="Spoken line">
         <p className={LABEL}>Spoken line</p>
-        <CommitText multiline label="What is said over this shot" value={shot.line} onCommit={(line) => onSet({ line })} placeholder="The narrator's words, or leave empty." />
-        <p className={`text-xs ${note ? 'text-accent-warm' : 'text-ink-400'}`} role="status">{note ?? `Fits in ${shot.seconds} s`}</p>
+        <div ref={lineBox}>
+          <CommitText multiline label="What is said over this shot" value={shot.line} onCommit={(line) => onSet({ line })} placeholder="The narrator's words, or leave empty." />
+        </div>
+        <label className="grid gap-1 text-xs text-ink-300"><span>Voice for this shot</span>
+          <select aria-label="Voice for this shot" value={shot.voice ?? ''} onChange={(e) => onSet({ voice: e.target.value || null })} className="h-11 w-full min-w-0 rounded-lg border border-ink-700 bg-ink-950 px-3 text-sm text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:h-9">
+            <option value="">As the film</option>
+            {VOICES.map((v) => <option key={v} value={v}>{v}</option>)}
+          </select>
+        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" disabled={!shot.line.trim() || hearing} onClick={() => void hear()} title="Hear this shot's line, at most 10 seconds" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-ink-600 px-3 text-sm text-ink-100 hover:border-ink-400 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:min-h-9">
+            <Volume2 size={16} strokeWidth={1.8} aria-hidden />{hearing ? 'Making the voice…' : 'Hear it'}
+          </button>
+          {hearing ? <button type="button" onClick={stopHearing} className="inline-flex min-h-11 items-center rounded-lg px-3 text-sm text-ink-300 hover:text-ink-100 md:min-h-9">Stop</button> : null}
+        </div>
+        {hearNote ? <p role="status" className="text-xs text-accent-warm">{hearNote}</p> : null}
+        <p className={`text-xs ${note ? 'text-accent-warm' : 'text-ink-400'}`} role="status">{note ?? (props.trimNeed ? `${needWords(props.trimNeed.seconds, props.trimNeed.spoken)}; the shot is ${shot.seconds} s` : `Fits in ${shot.seconds} s`)}</p>
       </section>
 
       <section className={SECTION} aria-label="Title">
         <p className={LABEL} id={titleLabel}>Title</p>
         <CommitText label="Title on this shot" value={shot.title?.text ?? ''} onCommit={(text) => onSet({ title: text.trim() ? { text: text.trim(), place: shot.title?.place ?? 'lower' } : null })} placeholder="No title" />
-        <div role="radiogroup" aria-labelledby={titleLabel} className="flex flex-wrap gap-1">
-          {TITLE_PLACES.map((p) => (
-            <label key={p} className={`inline-flex min-h-11 items-center rounded-md px-2.5 text-xs md:min-h-8 ${shot.title?.place === p ? 'bg-accent/15 text-accent' : 'text-ink-300 hover:bg-ink-800'} focus-within:outline focus-within:outline-2 focus-within:outline-accent`}>
-              <input type="radio" name="place" value={p} checked={shot.title?.place === p} disabled={!shot.title} onChange={() => shot.title && onSet({ title: { ...shot.title, place: p } })} className="sr-only" />
-              {PLACE_NAMES[p]}
-            </label>
-          ))}
-        </div>
+        {shot.title ? (
+          <div role="radiogroup" aria-labelledby={titleLabel} className="flex flex-wrap gap-1">
+            {TITLE_PLACES.map((p) => (
+              <label key={p} className={`inline-flex min-h-11 items-center rounded-md px-2.5 text-xs md:min-h-8 ${shot.title?.place === p ? 'bg-accent/15 text-accent' : 'text-ink-300 hover:bg-ink-800'} focus-within:outline focus-within:outline-2 focus-within:outline-accent`}>
+                <input type="radio" name="place" value={p} checked={shot.title?.place === p} onChange={() => shot.title && onSet({ title: { ...shot.title, place: p } })} className="sr-only" />
+                {PLACE_NAMES[p]}
+              </label>
+            ))}
+          </div>
+        ) : null}
       </section>
 
       <section className={SECTION} aria-label="Length">
-        <p className={LABEL}>Length</p>
-        <div className="flex items-center gap-2">
-          <button type="button" aria-label="Shorter by a second" disabled={shot.seconds <= 1} onClick={() => onSet({ seconds: Math.max(1, shot.seconds - 1) })} className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-ink-700 text-ink-100 disabled:opacity-40 md:h-9 md:w-9">−</button>
-          <span className="w-16 text-center text-sm tabular-nums text-ink-100">{shot.seconds} s</span>
-          <button type="button" aria-label="Longer by a second" disabled={shot.seconds >= 20} onClick={() => onSet({ seconds: Math.min(20, shot.seconds + 1) })} className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-ink-700 text-ink-100 disabled:opacity-40 md:h-9 md:w-9">+</button>
+        <p className={LABEL}>Trim</p>
+        <div className="grid gap-2">
+          {(['start', 'end'] as const).map((edge) => (
+            <div key={edge} role="group" aria-label={edge === 'start' ? 'Start of the shot' : 'End of the shot'} className="flex flex-wrap items-center gap-2">
+              <span className="w-12 text-xs text-ink-300">{edge === 'start' ? 'Start' : 'End'}</span>
+              <button type="button" aria-label={`${edge === 'start' ? 'Start' : 'End'}: shorter`} title="Shorter" onClick={() => trimStep(edge, edge === 'start' ? TRIM_BUTTON_STEP : -TRIM_BUTTON_STEP)} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-ink-700 px-3 text-sm text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:min-h-9">Shorter</button>
+              <button type="button" aria-label={`${edge === 'start' ? 'Start' : 'End'}: longer`} title="Longer" onClick={() => trimStep(edge, edge === 'start' ? -TRIM_BUTTON_STEP : TRIM_BUTTON_STEP)} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-ink-700 px-3 text-sm text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:min-h-9">Longer</button>
+            </div>
+          ))}
         </div>
+        <p className="text-xs tabular-nums text-ink-300">{shot.seconds} s</p>
+        {trimNote ? <p role="status" className="text-xs text-accent-warm">{trimNote}</p> : null}
       </section>
 
       <section className={SECTION} aria-labelledby={moveName}>
@@ -226,6 +345,8 @@ export function ShotDetails(props: ShotDetailsProps) {
 /** The note under a line that is longer than its shot, or null when the shot is long enough for its line. */
 export function lengthNote(shot: Shot, plan: Plan): string | null {
   const placed = plan.placed.find((p) => p.shot === shot.id);
+  // The film was made longer so that this line is not cut: the person is told, and why.
+  if (placed?.grown) return 'Longer, so the voice is not cut';
   const last = placed?.words[placed.words.length - 1];
   if (!placed || !last) return null;
   // The line's own length, from its first word to its last: the shot's length is not the line's.

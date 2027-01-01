@@ -4,7 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { buildBwrapArgs, buildLandlockInvocation, linuxSandboxKind, resetLinuxSandboxProbe, type LinuxSandboxKind } from './sandboxLinux';
 import { ownPorts } from '@/lib/security/ownServer';
-import { quoted, spellings, TOOL_BIN_DENY, writableFolders } from './sandboxPaths';
+import { terminalApprovalFile } from '@/lib/security/terminalApproval';
+import { quoted, spellings, TOOL_BIN_DENY, writableFolders, linkedGit } from './sandboxPaths';
+import { configuredStateDirs, ownCopyOf } from './stateFolders';
 
 /**
  * The shell sandbox (parity audit, Codex and Claude Code; decided with the user).
@@ -138,6 +140,8 @@ export interface ProfileInput {
   minimal?: boolean;
   /** Trust, token and similar files when the environment moves them outside ~/.codoptic. */
   stateFiles?: string[];
+  /** The state folder when CODOPTIC_STATE_DIR moves it. Denied for writes by every command, as ~/.codoptic is. */
+  stateDirs?: string[];
   /**
    * Nothing in the project can be written, whatever the command does: for a reviewer that runs tests and checks without
    * changing the work it reviews. Temporary folders and tool caches stay writable.
@@ -172,10 +176,25 @@ function anyCase(word: string): string {
 }
 
 /** The files and folders that hold Codoptic's own trust, rules, approvals and token, and its own port. No command may change or reach them. */
-function stateDenials(home: string, stateFiles: string[]): string[] {
+function stateDenials(home: string, stateFiles: string[], root: string, stateDirs: string[] = configuredStateDirs()): string[] {
   const rules: string[] = [];
-  for (const item of spellings(path.join(home, '.codoptic'))) rules.push(`(deny file-write* (subpath "${quoted(item)}"))`);
+  // A run with its own copy of the project works inside the state folder: its copy is left out of the denial, so a build or a test can
+  // write there as in any project. What is closed inside a project (steering files, git hooks) stays closed in the copy.
+  const copy = ownCopyOf(root);
+  const closed = (item: string) => (copy
+    ? `(deny file-write* (require-all (subpath "${quoted(item)}") ${spellings(copy).map((own) => `(require-not (subpath "${quoted(own)}"))`).join(' ')}))`
+    : `(deny file-write* (subpath "${quoted(item)}"))`);
+  for (const item of spellings(path.join(home, '.codoptic'))) rules.push(closed(item));
+  // A state folder set elsewhere (CODOPTIC_STATE_DIR) holds the same trust, approvals and improve-loop measures, so it is denied too.
+  for (const dir of stateDirs) for (const item of spellings(dir)) rules.push(closed(item));
   for (const file of stateFiles) for (const item of spellings(file)) rules.push(`(deny file-write* (literal "${quoted(item)}"))`);
+  // The secret that lets a terminal or editor approve (V4 point 1): the shell may not read it, and it must not reach the port either.
+  // It may not write it either (a command that plants its own secret would turn the switch on), nor move the file or any folder
+  // above it: a moved file has another path, which the read rule does not name. Measured with sandbox-exec, 1 Jan 2027.
+  for (const item of spellings(terminalApprovalFile())) {
+    rules.push(`(deny file-read* (literal "${quoted(item)}"))`, `(deny file-write* (literal "${quoted(item)}"))`);
+    for (let dir = path.dirname(item); dir !== path.dirname(dir); dir = path.dirname(dir)) rules.push(`(deny file-write-unlink (literal "${quoted(dir)}"))`);
+  }
   // The per-launch token and the approval cookies live in a .codoptic-cache folder wherever the server runs.
   rules.push('(deny file-write* (regex #"/\\.codoptic-cache(/|$)"))');
   // Codoptic itself: a page load there gives out the approval cookie (ownServer.ts). Other local ports stay open. The port is
@@ -189,11 +208,13 @@ function configuredStateFiles(): string[] {
   return [process.env.CODOPTIC_TRUST_FILE, process.env.CODOPTIC_API_TOKEN_FILE, process.env.CODOPTIC_RULES_FILE].filter((value): value is string => Boolean(value));
 }
 
+
 /** Last matching rule wins in a Seatbelt profile, so the denials of protected paths come after the allowances. */
 export function buildSeatbeltProfile(input: ProfileInput): string {
   const home = input.home ?? os.homedir();
   const stateFiles = input.stateFiles ?? configuredStateFiles();
-  if (input.minimal) return ['(version 1)', '(allow default)', ...(input.network ? [] : ['(deny network*)']), ...stateDenials(home, stateFiles)].join('');
+  const stateDirs = input.stateDirs ?? configuredStateDirs();
+  if (input.minimal) return ['(version 1)', '(allow default)', ...(input.network ? [] : ['(deny network*)']), ...stateDenials(home, stateFiles, input.root, stateDirs)].join('');
   const writable = writableFolders(input.root, home, input.tmp ?? [os.tmpdir(), '/tmp', '/private/tmp', '/var/folders', '/private/var/folders'], existsSync);
   const rules = ['(version 1)', '(allow default)', ...(input.network ? [] : ['(deny network*)']), '(deny file-write*)'];
   for (const dir of writable) rules.push(`(allow file-write* (subpath "${quoted(dir)}"))`);
@@ -226,16 +247,23 @@ export function buildSeatbeltProfile(input: ProfileInput): string {
     rules.push(`(deny file-write* (subpath "${quoted(path.join(rootSpelling, '.git', 'hooks'))}"))`);
     if (existsSync(path.join(rootSpelling, '.git'))) rules.push(`(deny file-write* (literal "${quoted(path.join(rootSpelling, '.git', 'config'))}"))`);
   }
+  // In a worktree the same places are in the main repository. `packed-refs` is replaced when a branch is deleted.
+  const linked = linkedGit(input.root);
+  if (linked) {
+    const common = path.dirname(linked.closed.at(-1)!);
+    for (const item of spellings(common)) for (const name of ['packed-refs', 'packed-refs.lock', 'packed-refs.new']) rules.push(`(allow file-write* (literal "${quoted(path.join(item, name))}"))`);
+    for (const file of linked.closed) for (const item of spellings(file)) rules.push(`(deny file-write* (subpath "${quoted(item)}"))`);
+  }
   // A repository inside the project (a clone, a submodule, a template) keeps its hooks read-only too, whatever --template
   // says (QA3-08). Its config is left alone: `git clone` has to write it.
   if (input.protectProject) rules.push(`(deny file-write* (regex #"${projectRegex(roots, '(.*/)?\\.git/hooks(/|$)')}"))`);
   // Last, so no allowance above (node_modules, a temporary folder the project sits in) reopens it.
   if (input.readOnlyProject) {
-    for (const rootSpelling of roots) rules.push(`(deny file-write* (subpath "${quoted(rootSpelling)}"))`);
+    for (const closed of [...roots, ...(linked?.writable ?? []).flatMap((dir) => spellings(dir))]) rules.push(`(deny file-write* (subpath "${quoted(closed)}"))`);
     // A check has to be able to run: without these, vitest and tsc die before the first test (see SCRATCH_WRITES).
     for (const tail of SCRATCH_WRITES) rules.push(`(allow file-write* (regex #"${projectRegex(roots, tail)}"))`);
   }
-  rules.push(...stateDenials(home, stateFiles));
+  rules.push(...stateDenials(home, stateFiles, input.root, stateDirs));
   return rules.join('');
 }
 
@@ -288,7 +316,7 @@ export function linuxInvocation(
   if (!kind) return { command, args };
   const noRepository = !existsSync(path.join(root, '.git')) || extra.protectProject === true;
   const inner = noRepository && !extra.minimal ? { command: 'env', args: [`GIT_TEMPLATE_DIR=${emptyGitTemplate()}`, command, ...args] } : { command, args };
-  const input = { root, network, ...extra, stateFiles: configuredStateFiles() };
+  const input = { root, network, ...extra, stateFiles: configuredStateFiles(), stateDirs: configuredStateDirs() };
   // Landlock cannot hold a single file read-only, so an escalated command (which must keep the state files read-only) uses bubblewrap
   // or, where there is none, runs unconfined with the approval rules as its only guard.
   if (kind === 'landlock') {

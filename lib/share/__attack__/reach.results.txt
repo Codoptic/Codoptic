@@ -1,0 +1,10 @@
+odd-targets run 1: first lines HTTP/1.1 401 Unauthorized | HTTP/1.1 404 Not Found
+odd-targets run 2: first lines HTTP/1.1 401 Unauthorized | HTTP/1.1 404 Not Found
+odd-targets run 3: first lines HTTP/1.1 401 Unauthorized | HTTP/1.1 404 Not Found
+framing run 1: smuggle HTTP/1.1 400 Bad Request | pipelined HTTP/1.1 200 OK | upgrade /d HTTP/1.1 200 OK | upgrade phone HTTP/1.1 401 Unauthorized
+framing run 2: smuggle HTTP/1.1 400 Bad Request | pipelined HTTP/1.1 200 OK | upgrade /d HTTP/1.1 200 OK | upgrade phone HTTP/1.1 401 Unauthorized
+framing run 3: smuggle HTTP/1.1 400 Bad Request | pipelined HTTP/1.1 200 OK | upgrade /d HTTP/1.1 200 OK | upgrade phone HTTP/1.1 401 Unauthorized
+host headers: missing HTTP/1.1 421 Misdirected Request | wrong HTTP/1.1 421 Misdirected Request | doubled HTTP/1.1 421 Misdirected Request
+flood 200 idle sockets, probe /phone x3: 200 in 2 ms | 200 in 0 ms | 200 in 1 ms
+per-address: one address 1,300 requests -> 100 refused (429); rotating cf-connecting-ip -> 0 refused
+stalled reader: socket closed after -1 ms (-1 = still open at 45 s)

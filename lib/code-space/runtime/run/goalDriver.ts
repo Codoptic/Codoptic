@@ -1,3 +1,4 @@
+import { OUTAGE_WAITS_MIN } from '../outageWaits';
 import type { ProviderSession } from '@/lib/agent/providers';
 import { abortableSleep, shortFailure, type CodeAgentLoop, type CodeAgentLoopOptions, type CodeAgentLoopResult } from '../codeAgentLoop';
 import type { AgentEventType } from '../events';
@@ -48,8 +49,6 @@ async function clearWait(sessionId: string, runId: string): Promise<void> {
   await updateGoal(sessionId, (current) => { if (current.runId === runId) current.wait = undefined; }).catch(() => undefined);
 }
 
-/** Waits between tries while the provider cannot answer, in minutes, up to half an hour; the last one repeats. */
-const OUTAGE_WAITS_MIN = [1, 2, 5, 10, 15, 30];
 /** Minutes of one outage after which the person is told once. The run never gives up on its own: it then tries once an hour. */
 const LONG_OUTAGE_MIN = 360;
 const LONG_OUTAGE_WAIT_MIN = 60;

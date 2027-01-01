@@ -18,7 +18,7 @@ import * as timing from '@/app/api/costudio/[id]/timing/route';
 import * as agent from '@/app/api/costudio/agent/route';
 import { beginTurn } from '../service';
 import { changeProject, createProject, storeAsset } from '../store';
-import { listenTo } from '../listen';
+import { listenTo, type ListenDeps } from '../listen';
 import { revealFilm } from '../reveal';
 
 const SCRATCH = os.tmpdir();
@@ -155,6 +155,26 @@ describe('listening to a line, and showing a file', () => {
     if (!result.ok) return;
     expect(result.seconds).toBe(1.5);
     expect(result.asset).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it("says a shot's own voice when it is given, and the film's voice when it is not", async () => {
+    const p = await createProject({ idea: 'A bakery opens at dawn.' });
+    const wav = path.join(dir, 'voice.wav');
+    await fs.writeFile(wav, Buffer.alloc(44));
+    const said: string[] = [];
+    const deps: ListenDeps = {
+      readProject: async () => p,
+      storeAsset,
+      speak: async (_t: string, o: { voice: string }) => {
+        said.push(o.voice);
+        return { file: wav, seconds: 1, words: [], voice: o.voice, rate: 170, method: 'syllables-over-voiced-span', key: 'k' };
+      },
+      workDir: () => dir,
+      voiceToSpeak: async (wanted: string) => wanted,
+    };
+    await listenTo(p.id, 'Every morning.', deps, 'Alex');
+    await listenTo(p.id, 'Every morning.', deps);
+    expect(said).toEqual(['Alex', p.voice.name || 'Samantha']);
   });
 
   it('refuses to show a file that is not in the film, and refuses off the Mac', async () => {

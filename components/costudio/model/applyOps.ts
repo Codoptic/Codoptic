@@ -1,3 +1,4 @@
+import { apply } from '@/lib/costudio/ops';
 import { LIMITS, type Op, type Project, type Shot, type ShotFields } from '@/lib/costudio/types';
 
 export type ApplyResult = { ok: true; project: Project } | { ok: false; detail: string };
@@ -26,10 +27,22 @@ function findShot(project: Project, id: string): number {
   return project.shots.findIndex((s) => s.id === id);
 }
 
+/** The rules for split, trim, start picture and undo live in one place: the server's apply. The screen asks it the same way. */
+function viaRules(project: Project, op: Op, makeId: () => string): ApplyResult {
+  const result = apply(project, [op], { internal: true, newId: makeId });
+  return result.ok ? { ok: true, project: result.project } : { ok: false, detail: result.error };
+}
+
 function applyOne(project: Project, op: Op, makeId: () => string): ApplyResult {
   switch (op.op) {
+    case 'split_shot':
+    case 'trim_shot':
+    case 'set_poster':
+    case 'put_shot':
+    case 'put_poster':
+      return viaRules(project, op, makeId);
     case 'set':
-      return { ok: true, project: { ...project, ...op.fields } };
+      return viaRules(project, op, makeId);
     case 'add_shot': {
       if (project.shots.length >= LIMITS.shots) return { ok: false, detail: `A film has at most ${LIMITS.shots} shots.` };
       const shot: Shot = { ...BLANK_SHOT, ...stripUndefined(op.shot), id: op.shot.id ?? makeId() } as Shot;

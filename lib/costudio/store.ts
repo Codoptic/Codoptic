@@ -14,6 +14,9 @@ import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { stateDir } from '@/lib/speech/paths';
 import { apply, parseOps } from './ops';
 import { checkAsset, type AssetKind } from './assets';
+import { posterFile, startPicture } from './poster';
+import { cachedSpoken, lineVoiceOf, voiceOnThisMac, voiceToSpeak } from './voice';
+import type { Spoken } from './timeline';
 import { LIMITS, type Format, type Op, type Project } from './types';
 
 export const PROJECT_ID = /^[a-f0-9]{16}$/;
@@ -230,7 +233,12 @@ export async function listProjects(): Promise<ProjectSummary[]> {
   const out: ProjectSummary[] = [];
   for (const name of names) {
     const p = await readProject(name);
-    if (p) out.push(summaryOf(p));
+    if (!p) continue;
+    const summary = summaryOf(p);
+    // A clip's frame is made once, then kept in the film's pictures, so the card shows it like any still.
+    const start = startPicture(p);
+    if (start && start.take.kind === 'clip') summary.poster = await posterPictureOf(p).catch(() => null);
+    out.push(summary);
   }
   return out.sort((a, b) => b.updatedAt - a.updatedAt);
 }
@@ -252,14 +260,19 @@ export async function changeProject(id: string, req: { rev: number; requestId: s
     const parsed = parseOps(req.ops);
     if (!parsed.ok) return { ok: false, why: 'invalid', error: parsed.error } as const;
     const list = parsed.ops;
-    const result = apply(current, list);
+    // A voice is only one the Mac has: the list is the system's, checked when the person or agent sets it.
+    for (const named of voicesNamedIn(list)) {
+      if (!(await voiceOnThisMac(named))) return { ok: false, why: 'invalid', error: `The voice "${named}" is not on this Mac. Pick one from the voice list.` } as const;
+    }
+    const result = apply(current, list, { spoken: await spokenOf(id, current), emptyShots: req.by === 'person' });
     if (!result.ok) return { ok: false, why: 'invalid', error: result.error } as const;
 
     await writeJson(fileOf(id, 'project.json'), result.project);
     await appendHistory(id, { at: Date.now(), by: req.by, rev: result.project.rev, ops: list, changed: result.changed, requestId: req.requestId });
     const stacks = await readStacks(id);
     const side = stacks[req.by];
-    side.undo = [...side.undo, { forward: list, inverse: result.inverse, rev: result.project.rev }].slice(-KEEP_STACK);
+    // Redo replays the change with its new ids written in (resolved), so later changes that name those ids still fit.
+    side.undo = [...side.undo, { forward: result.resolved, inverse: result.inverse, rev: result.project.rev }].slice(-KEEP_STACK);
     side.redo = [];
     await writeJson(fileOf(id, 'stacks.json'), stacks);
     const kept = Object.entries({ ...requests, [req.requestId]: result.project.rev }).slice(-KEEP_REQUESTS);
@@ -282,7 +295,7 @@ async function step(id: string, by: Who, direction: 'undo' | 'redo', requestId?:
       return { ok: false, why: 'invalid', error: direction === 'undo' ? 'There is nothing to undo.' : 'There is nothing to redo.' } as const;
     }
     const ops = direction === 'undo' ? entry.inverse : entry.forward;
-    const result = apply(current, ops, { internal: true });
+    const result = apply(current, ops, { internal: true, spoken: await spokenOf(id, current) });
     if (!result.ok) {
       return { ok: false, why: 'invalid', error: `That change no longer fits the film, so it cannot be ${direction === 'undo' ? 'undone' : 'redone'}: ${result.error}` } as const;
     }
@@ -379,10 +392,49 @@ export async function trashProject(id: string): Promise<void> {
   await fs.rename(dirOf(id), path.join(trashRoot(), id));
 }
 
+/** The start picture of a film as a picture in its own files, for the start card. A clip's frame is made once and then kept. */
+async function posterPictureOf(p: Project): Promise<string | null> {
+  const start = startPicture(p);
+  if (!start || start.take.kind !== 'clip') return null;
+  const source = await readAsset(p.id, start.take.asset);
+  if (!source) return null;
+  const file = await posterFile(p, () => source.path, path.join(costudioRoot(), 'work', p.id));
+  if (!file) return null;
+  const stored = await storeAsset(p.id, 'picture', new Uint8Array(await fs.readFile(file)));
+  return stored.ok ? stored.hash : null;
+}
+
+/** The voice names a list of changes sets, for a shot or for the film. */
+function voicesNamedIn(list: Op[]): string[] {
+  const names: string[] = [];
+  for (const op of list) {
+    if (op.op === 'set_shot' && typeof op.fields.voice === 'string') names.push(op.fields.voice);
+    if (op.op === 'set' && op.fields.voice && typeof op.fields.voice.name === 'string') names.push(op.fields.voice.name);
+  }
+  return names;
+}
+
+/**
+ * The real length of each shot's spoken line, where the voice has made it already (the film's own cache). A change is checked
+ * against these lengths, so "the voice needs X s" is the real need. A line not yet made is estimated from its words.
+ */
+async function spokenOf(id: string, project: Project): Promise<Spoken> {
+  const out: Spoken = {};
+  if (!project.voice.on) return out;
+  const workDir = path.join(costudioRoot(), 'work', id);
+  for (const shot of project.shots) {
+    const line = shot.line.trim();
+    if (!line) continue;
+    const made = await cachedSpoken(line, { voice: await voiceToSpeak(lineVoiceOf(shot, project.voice.name)), rate: project.voice.rate, cacheDir: workDir }).catch(() => null);
+    if (made) out[shot.id] = { seconds: made.seconds, words: made.words };
+  }
+  return out;
+}
+
 /** What the start page shows for a film: its words, its planned length, its shot count and its poster. */
 export function summaryOf(p: Project): ProjectSummary {
-  const posterShot = p.shots.find((s) => s.still);
-  const take = posterShot?.takes.find((t) => t.id === posterShot.still);
+  // The start picture: the chosen frame, else the first still. A clip frame is made on demand (poster.ts) and shows on its own route.
+  const start = startPicture(p);
   return {
     id: p.id,
     title: p.title,
@@ -391,7 +443,7 @@ export function summaryOf(p: Project): ProjectSummary {
     rev: p.rev,
     updatedAt: p.updatedAt,
     seconds: Math.round(p.shots.reduce((total, s) => total + s.seconds, 0) * 10) / 10,
-    poster: take?.asset ?? null,
+    poster: start && start.take.kind === 'still' ? start.take.asset : null,
     formats: p.formats,
   };
 }

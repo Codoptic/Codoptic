@@ -334,6 +334,7 @@ export async function runApproveCommand(argv: string[], deps: RunCommandDeps): P
   const run = await findApprovalRun(deps, query, 'approve');
   const approval = chooseApproval(run, id, 'approve');
   if (approval.atMac) throw usage('This has to be set up on your Mac in Code. From here you can only decline it: codoptic decline <run> <approval-id>');
+  if (approval.inCodoptic) throw usage('This is answered in Codoptic, not from here. From here you can only decline it: codoptic decline <run> <approval-id>');
   if (forRun && approval.forRun === 'no') throw usage('This step cannot be allowed for the whole run. Approve it once instead.');
   const description = describeApproval(run, approval, forRun);
   if (!yes) {

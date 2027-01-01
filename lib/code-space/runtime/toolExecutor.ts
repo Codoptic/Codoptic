@@ -9,7 +9,7 @@ import { runNotificationHooks, runPermissionDeniedHooks, runPermissionRequestHoo
 import { finishRequested } from './finishRequest';
 import { existsSync } from 'node:fs';
 import { lspQuery } from './tools/lspTools';
-import { ToolDeadlineError, withToolDeadline } from './toolDeadline';
+import { ToolDeadlineError, whilePersonDecides, withToolDeadline } from './toolDeadline';
 import { runMakeDocumentCode, runReadDocument } from './tools/documentTools';
 import { evaluateRules, isRuleOfferable, loadRules, ruleScope, suggestRuleFor } from './permissionRules';
 import { CODE_CORE_TOOL_NAMES, CODE_MODE_TOOL_SPECS, isLoadableTool } from './tools/specs';
@@ -107,6 +107,7 @@ import { declareWork, markRequirement } from './tools/workTools';
 import { checkLogs, createPullRequest, gitCommit, mergeBranchTool, mergeStateTool, pullRequestStatus, replyToReview, sessionMove, sessionRename, worktreeCreate, worktreeEnter, worktreeLeave, worktreeRemove } from './tools/vcsTools';
 import { invokeMcp, toolSearch } from './tools/integrationTools';
 import { signInAfterCall } from './mcp/appNotices';
+import { heldByComparison } from './evalHold';
 import { suggestApp } from './mcp/suggestApp';
 import type { ToolHost } from './tools/host';
 import { invalidateRepositoryFileCache } from './repoMap';
@@ -342,6 +343,9 @@ export class ToolExecutor implements ToolHost {
       if (saved.length) ctx.extraDirs = mergeExtraDirs(ctx.extraDirs, saved);
     }
     const call = this.repairToolName(rawCall);
+    // B9: a comparison run holds every write here, before any other check (see evalHold.ts).
+    const held = heldByComparison(call.name, (name) => ctx.mcp?.readsOnly(name) ?? false);
+    if (held) return held;
     // Before a write, when no other call of the conversation runs: a recorded file changed since the conversation last left it is marked.
     if (alone && counted) await noteOutsideChanges(ctx.root, ctx.sessionId).catch(() => {});
     const several = call.name === 'read_file' && Array.isArray(call.input?.paths) ? [...new Set(call.input.paths.filter((path): path is string => typeof path === 'string' && Boolean(path)))] : [];
@@ -852,7 +856,7 @@ export class ToolExecutor implements ToolHost {
     if (gaveUpSlot) releaseRunSlot(ctx.runId);
     let verdict: Awaited<ReturnType<typeof waitForApproval>>;
     try {
-      verdict = await waitForApproval(call.id, ctx.signal, timeoutMs);
+      verdict = await whilePersonDecides(() => waitForApproval(call.id, ctx.signal, timeoutMs));
     } catch (error) {
       // Stopped while waiting: the run's own cleanup releases the slot, which it no longer holds.
       throw error;
@@ -860,7 +864,7 @@ export class ToolExecutor implements ToolHost {
     if (gaveUpSlot) {
       if (!tryReserveRunSlot(ctx.runId).ok) {
         await ctx.emitRuntime('run.waiting_for_slot', { toolCallId: call.id, tool: name, waiting: runsWaitingForSlot() + 1 });
-        if ((await waitForRunSlot(ctx.runId, ctx.signal)) === 'aborted') throw new DOMException('Aborted', 'AbortError');
+        if ((await whilePersonDecides(() => waitForRunSlot(ctx.runId, ctx.signal))) === 'aborted') throw new DOMException('Aborted', 'AbortError');
       }
     }
     if (verdict === 'timeout') {

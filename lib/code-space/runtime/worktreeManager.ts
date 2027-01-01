@@ -45,6 +45,26 @@ export function isHeldWorktree(folder: string): boolean {
   return heldFolders.has(realOrSelf(folder));
 }
 
+const START_REF = 'refs/worktree/codoptic-start';
+
+/**
+ * The files that differ between where a copy started and its last commit: work the run committed itself, which leaves a clean folder.
+ * A copy from before the start was recorded is measured from where it left the project.
+ */
+function workSince(root: string, dest: string): string[] {
+  const run = (args: string[], cwd = dest) => spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const recorded = run(['rev-parse', '-q', '--verify', START_REF]).stdout.trim();
+  const start = recorded || run(['merge-base', 'HEAD', run(['rev-parse', 'HEAD'], root).stdout.trim()]).stdout.trim();
+  if (!start) return [];
+  return run(['diff', '--name-only', '-z', start, 'HEAD']).stdout.split('\0').filter(Boolean);
+}
+
+/** How many of a worktree's commits no branch or tag holds: removing the folder would leave nothing pointing at them. */
+export function unsavedCommits(dest: string): number {
+  const counted = spawnSync('git', ['rev-list', '--count', 'HEAD', '--not', '--branches', '--tags', '--remotes'], { cwd: dest, encoding: 'utf8' });
+  return counted.status === 0 ? Number(counted.stdout.trim()) || 0 : 0;
+}
+
 /** `ref` is what it starts from: the last commit unless said otherwise. No branch is made. */
 export function addWorktree(root: string, packageId: string, ref = 'HEAD'): { ok: boolean; path: string; output: string } {
   const dest = worktreePath(root, packageId);
@@ -54,6 +74,8 @@ export function addWorktree(root: string, packageId: string, ref = 'HEAD'): { ok
   spawnSync('git', ['worktree', 'prune'], { cwd: root });
   const result = spawnSync('git', ['worktree', 'add', '--detach', dest, ref], { cwd: root, encoding: 'utf8' });
   if (result.status === 0) linkDependencies(root, dest);
+  // Where it started, in a ref of the worktree's own that goes with it: what the run commits itself is counted from here (workSince).
+  if (result.status === 0) spawnSync('git', ['update-ref', START_REF, 'HEAD'], { cwd: dest });
   // A helper's folder can be the only copy of its work, and a merge in another run must not sweep it away mid-task.
   if (result.status === 0 && packageId.startsWith(HELPER_FOLDER)) heldFolders.add(realOrSelf(dest));
   return { ok: result.status === 0, path: dest, output: `${result.stdout}${result.stderr}` };
@@ -199,7 +221,8 @@ function saveHelperWork(root: string, packageId: string, branch: string, message
   const run = (args: string[]) => spawnSync('git', args, { cwd: dest, encoding: 'utf8' });
   const plan = planCommit(dest, { leaveOut: dependencyLinks(dest) });
   if (plan.error) return { branch: null, files: [], problem: `git status failed: ${plan.error}` };
-  if (!plan.files.length) {
+  const committed = workSince(root, dest);
+  if (!plan.files.length && !committed.length) {
     const kept = ignoredLeftBehind(root, dest, dependencyLinks(dest));
     if (plan.excluded.length || kept.length) return { branch: null, files: [], excluded: plan.excluded, problem: keptProblem(dest, plan.excluded, kept), ...(plan.excluded.length ? {} : { nothingToSave: true as const }) };
     removeWorktree(root, packageId);
@@ -207,15 +230,17 @@ function saveHelperWork(root: string, packageId: string, branch: string, message
   }
   const steps: Array<{ name: string; args: string[] }> = [
     { name: 'checkout', args: ['checkout', '-q', '-b', branch] },
-    { name: 'add', args: ['add', '-A', '--', ...plan.files] },
-    { name: 'commit', args: [...COMMIT_IDENTITY, 'commit', '-q', '--no-verify', '--only', '-m', message.slice(0, 200), '--', ...plan.files] },
+    // Nothing to commit when the run committed all of it itself: the branch then holds its own commits.
+    ...(plan.files.length ? [
+      { name: 'add', args: ['add', '-A', '--', ...plan.files] },
+      { name: 'commit', args: [...COMMIT_IDENTITY, 'commit', '-q', '--no-verify', '--only', '-m', message.slice(0, 200), '--', ...plan.files] },
+    ] : []),
   ];
   for (const step of steps) {
     const result = run(step.args);
     if (result.status !== 0) return { branch: null, files: [], excluded: plan.excluded, problem: `git ${step.name} failed: ${refusalLine(result)}. The helper's files are still in ${dest}.` };
   }
-  const listed = run(['show', '--name-only', '--format=', 'HEAD']);
-  const files = listed.stdout.split('\n').map((line) => line.trim()).filter(Boolean);
+  const files = workSince(root, dest);
   // Kept back secrets and ignored output stay in the folder, so the folder is kept too.
   const kept = ignoredLeftBehind(root, dest, dependencyLinks(dest));
   if (plan.excluded.length || kept.length) return { branch, files, excluded: plan.excluded, problem: keptProblem(dest, plan.excluded, kept) };

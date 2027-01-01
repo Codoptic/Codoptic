@@ -2,6 +2,7 @@ import { othersNote } from '../othersWork';
 import { isKnowledgeGraphStale, loadKnowledgeGraph } from '../knowledgeGraph';
 import { newTypeErrorsInImporters, formatImporterTypeIssues } from '@/lib/code-space/agent/typeDiagnostics';
 import { type ToolCall } from '@/lib/agent/providers';
+import { holdingWrites } from '../evalHold';
 import {
   normalizeContextPath,
   locateToolFile,
@@ -999,7 +1000,7 @@ export async function git(
   host: ToolHost,
   args: string[],
   ctx: CodeAgentContext,
-  options: { allowRisky?: boolean; requireRepo?: boolean; clipOutput?: boolean } = {},
+  options: { allowRisky?: boolean; requireRepo?: boolean; clipOutput?: boolean; timeoutMs?: number } = {},
 ): Promise<ToolExecutionResult> {
   const probe: TerminalCommand = {
     kind: 'explore',
@@ -1022,7 +1023,7 @@ export async function git(
     args,
     cwd: ctx.root,
     reason: 'Read git state for the agent.',
-    timeoutMs: 30_000,
+    timeoutMs: options.timeoutMs ?? 30_000,
   };
   const result = await ctx.terminal.runStreaming(
     command,
@@ -1209,7 +1210,8 @@ export async function runToolScript(
     );
     if (parked) return parked;
   }
-  const result = await ctx.terminal.run(command, ctx.root, ctx.signal);
+  // A comparison run's check runs in the sandbox with no network, as run_command does (evalHold.ts).
+  const result = await ctx.terminal.run(command, ctx.root, ctx.signal, holdingWrites() ? { offline: true } : {});
   const artifact = await writeAgentArtifact({
     projectRoot: ctx.root,
     runId: ctx.runId,

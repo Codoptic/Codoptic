@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
 import { importAgent } from '@/lib/tic/agents/shareAgent';
 import type { AgentCard } from '@/lib/tic/agents/agentView';
+import { CompareNow } from './CompareNow';
 import { neverSentence } from '@/lib/tic/agents/words';
 import { EmptyNote, Heading, type Act } from './shared';
 import { ConnectionsSection } from './ConnectionsSection';
@@ -12,6 +13,8 @@ import { AgentGallery } from './AgentGallery';
 import { ChooseRecipients } from './ChooseRecipients';
 import { AgentServers } from './AgentServers';
 import type { ConnectionView } from '@/lib/tic/connectors/connections';
+import { LastTryList } from '@/components/evals/LastTry';
+import { AgentExamples } from '@/components/evals/AgentExamples';
 
 export interface AgentsPanelProps {
   /** The Tic whose screen this is, used to route an import. */
@@ -214,6 +217,9 @@ function AgentPage({ agent, live, act, onWrite, onBack, connections }: { agent: 
         <Button icon={Download} filled className="min-h-11" onClick={download}>Export</Button>
         <Button icon={Pencil} filled className="min-h-11" disabled={!live} title="Puts a change in the message box for you to finish. Nothing is sent." onClick={() => onWrite(`Change ${agent.name}: `)}>Change</Button>
       </div>
+      <AgentExamples ticId={agent.ticId} live={live} max={10} />
+      <CompareNow ticId={agent.ticId} comparison={agent.comparison} examples={agent.examples} hasEarlier={agent.hasEarlier} live={live} act={act} />
+      <LastTryList ticId={agent.ticId} live={live} examplesFull={false} />
       {message && <p role="status" className="text-[14px] text-ink-200">{message}</p>}
     </div>
   );

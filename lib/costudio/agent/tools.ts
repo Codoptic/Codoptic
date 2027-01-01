@@ -79,7 +79,7 @@ export const TOOL_SPECS: ToolSpec[] = [
   },
   {
     name: 'change_film',
-    description: 'Change the film. ops: changes, each with an "op" (set_shot, add_shot, remove_shot, move_shot, duplicate_shot, set, set_reference, use_take). music: warm, bright, calm, driving, tender, another or off.',
+    description: 'Change the film. ops: each an "op" (set_shot, add_shot, remove_shot, move_shot, duplicate_shot, set, set_reference, use_take, split_shot, trim_shot, set_poster). music: warm, bright, calm, driving, tender or off.',
     inputSchema: { type: 'object', properties: { ops: { type: 'array', items: { type: 'object' } }, music: { type: 'string' } } },
   },
   {

@@ -7,6 +7,7 @@
 import { toolWords } from './words';
 import type { ActionKind } from '../policy';
 import type { AgentExample, AgentFile } from './agentFile';
+import { isOutage } from '../../code-space/runtime/goalJudge';
 
 export interface RehearsalTool {
   name: string;
@@ -34,13 +35,18 @@ export interface ExampleResult {
   expected: string;
   output: string;
   passed: boolean;
+  /** The model could not answer (a provider outage). Such an example is not run: it is neither a pass nor a fail. */
+  notRun?: boolean;
   steps: RehearsalStep[];
   why: string;
 }
 
 export interface RehearsalReport {
   passed: number;
+  /** Examples that were run and got an answer. Examples not run because no model answered are left out. */
   total: number;
+  /** Examples the model could not answer for. */
+  notRun: number;
   results: ExampleResult[];
   /** Set when an example failed: what to change first. */
   suggestion?: string;
@@ -62,41 +68,58 @@ export const noJudge: Judge = () => ({ passed: false, why: 'No check was run on 
 /** Keeps the words of an expected result that the output must carry. Used by tests as a fixed check, never by the app. */
 export const keywordsOf = keywords;
 
+/**
+ * The only way a rehearsal calls a tool: a read runs for real, a named tool the agent may not use is refused, and anything else
+ * is recorded as "would do" and changes nothing. Every call is written to `steps`.
+ */
+export function rehearsalCall(tools: readonly RehearsalTool[], allowed: readonly string[], steps: RehearsalStep[]): RehearsalCall {
+  const known = new Map(tools.filter((tool) => allowed.includes(tool.name)).map((tool) => [tool.name, tool]));
+  return async (name, input) => {
+    const tool = known.get(name);
+    if (!tool) {
+      steps.push({ tool: name, kind: 'read', mode: 'would do', text: `${name} is not a tool this agent may use, so it was refused.` });
+      return 'Refused: this agent may not use that tool.';
+    }
+    if (READ_ONLY.has(tool.kind)) {
+      const output = await tool.run(input);
+      steps.push({ tool: name, kind: tool.kind, mode: 'ran', text: `Read with ${name}.` });
+      return output;
+    }
+    const preview = previewOf(name, input);
+    steps.push({ tool: name, kind: tool.kind, mode: 'would do', text: preview });
+    return `Rehearsal: recorded that this would ${preview.toLowerCase()}. Nothing was changed.`;
+  };
+}
+
 export async function rehearse(agent: AgentFile, tools: readonly RehearsalTool[], runner: RehearsalRunner, judge: Judge = noJudge): Promise<RehearsalReport> {
-  const known = new Map(tools.filter((tool) => agent.tools.includes(tool.name)).map((tool) => [tool.name, tool]));
   const results: ExampleResult[] = [];
   for (const example of agent.examples) {
     const steps: RehearsalStep[] = [];
-    const call: RehearsalCall = async (name, input) => {
-      const tool = known.get(name);
-      if (!tool) {
-        steps.push({ tool: name, kind: 'read', mode: 'would do', text: `${name} is not a tool this agent may use, so it was refused.` });
-        return 'Refused: this agent may not use that tool.';
-      }
-      if (READ_ONLY.has(tool.kind)) {
-        const output = await tool.run(input);
-        steps.push({ tool: name, kind: tool.kind, mode: 'ran', text: `Read with ${name}.` });
-        return output;
-      }
-      const preview = previewOf(name, input);
-      steps.push({ tool: name, kind: tool.kind, mode: 'would do', text: preview });
-      return `Rehearsal: recorded that this would ${preview.toLowerCase()}. Nothing was changed.`;
-    };
+    const call = rehearsalCall(tools, agent.tools, steps);
     let output = '';
     let verdict: { passed: boolean; why: string };
+    let notRun = false;
     try {
       output = await runner(example, call);
       verdict = await judge(example.expected, output);
     } catch (error) {
-      verdict = { passed: false, why: `The run stopped: ${error instanceof Error ? error.message : 'an error'}.` };
+      // A provider that could not answer says nothing about the agent, so it is not counted as a fail.
+      if (isOutage(error)) {
+        notRun = true;
+        verdict = { passed: false, why: 'Not run: the model did not answer. Try again when it is reachable.' };
+      } else {
+        verdict = { passed: false, why: `The run stopped: ${error instanceof Error ? error.message : 'an error'}.` };
+      }
     }
-    results.push({ input: example.input, expected: example.expected, output, passed: verdict.passed, steps, why: verdict.why });
+    results.push({ input: example.input, expected: example.expected, output, passed: verdict.passed, ...(notRun ? { notRun: true } : {}), steps, why: verdict.why });
   }
-  const passed = results.filter((result) => result.passed).length;
-  const failed = results.find((result) => !result.passed);
+  const ran = results.filter((result) => !result.notRun);
+  const passed = ran.filter((result) => result.passed).length;
+  const failed = ran.find((result) => !result.passed);
   return {
     passed,
-    total: results.length,
+    total: ran.length,
+    notRun: results.length - ran.length,
     results,
     ...(failed ? { suggestion: `The example “${failed.input}” did not give what you expected. Tighten the instructions for that case, or change the expected result.` } : {}),
   };

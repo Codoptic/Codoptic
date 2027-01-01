@@ -5,6 +5,7 @@ import type { ProviderSession } from '@/lib/agent/providers';
 import { attachedFacts, TIC_MESSAGE_CHARS } from './attachments';
 import { appleTools } from './connectors/apple';
 import { googleTools } from './connectors/google';
+import { microsoftTools } from './connectors/microsoft';
 import { appTools, offerFrom, serverCatalogue, type ServerCatalogue } from './connectors/mcp';
 import { replyInChat, screenQuestions, type Channel } from './serverQuestions';
 import { ticAppsPort } from './connectors/appsPort';
@@ -19,7 +20,7 @@ import { imageTools } from './tools/image';
 import { designTools } from './tools/design';
 import { cloudSession, inBackground, localSession, NoLocalModel, SLOW_NOTE_MS, SLOW_WORDS, ticModel } from './model';
 import { answerApproval, BACKGROUND_VIAS, lapseAndTell, lapseApprovals, markInterruptedApprovals, runTic, type TicDeps } from './loop';
-import { agentTools } from './tools/agents';
+import { agentTools, compareRestart, noticeRestartedComparisons, type AgentToolDeps } from './tools/agents';
 import { allAgentCards, type AgentCard } from './agents/agentView';
 import { pauseAgentForFailures } from './agents/failurePause';
 import { withHandled } from './agents/handled';
@@ -134,7 +135,7 @@ export async function turnServerTools(ticId: string, message?: string, source: S
 
 /** Every tool name a person may write a rule for. Built the same way as the tools Tic is given, without the tool servers. */
 export function knownToolNames(): string[] {
-  const all = [...coreTools(), ...routineTools(), ...appleTools(true), ...googleTools(true), ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(true), ...watchTools(), ...imageTools(), ...designTools()];
+  const all = [...coreTools(), ...routineTools(), ...appleTools(true), ...googleTools(true), ...microsoftTools(true), ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(true), ...watchTools(), ...imageTools(), ...designTools()];
   return [...new Set(all.map((tool) => tool.spec.name))].sort();
 }
 
@@ -187,10 +188,27 @@ async function toChannelsLearned(ticId: string, facts: LearnedFact[]): Promise<v
 /** A plain question to the Tic's model, for agent drafting. Private conversations stay on this Mac, as every reply does. */
 const askAgentModel = (settings: TicSettings) => async (prompt: string, context: { private: boolean }) => (await modelFor(settings)([{ role: 'user', content: prompt }], [], { private: context.private })).text;
 
+/** What the agent tools need from the app: the model, the tools, and the real loop for one example. */
+function agentDepsOf(settings: TicSettings, allTools: () => TicTool[]): AgentToolDeps {
+  return { ask: askAgentModel(settings), connected: knownToolNames, allTools, runExample: (instruction, exampleTools, isPrivate) => runExampleThroughLoop({ instruction, tools: exampleTools, model: modelFor(settings), private: isPrivate }) };
+}
+
+/**
+ * Compare on an agent's page: the comparison tool runs as a job (Jobs), so this returns at once with its first words. Progress, Stop
+ * and the result are read from the job list.
+ */
+export async function compareAgentNow(ticId: string, runs: number, via: Via): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+  const { tools } = await deps(ticId);
+  const tool = tools.find((item) => item.spec.name === 'compare_agent');
+  if (!tool) return { ok: false, error: 'Compare is not available here.' };
+  const outcome = await tool.run({ runs }, { ticId, via });
+  return outcome.failed === true ? { ok: false, error: outcome.text } : { ok: true, text: outcome.text };
+}
+
 async function deps(ticId: string, message?: string): Promise<TicDeps> {
   const settings = await readSettings(ticId);
-  const tools: TicTool[] = [...coreTools(), ...routineTools(), ...withReminderUndo(ticId, withCalendarUndo(ticId, appleTools(settings.apple?.on === true)), { runner: runOsascript }), ...meetingTools({ ticId }), ...googleTools(settings.google?.on === true, {}, settings.google?.apps),
-      ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...designTools(), ...handoffTools(), ...tidyTools(), ...scriptTools(), ...downloadTools(), ...installTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames, allTools: () => tools, runExample: (instruction, exampleTools, isPrivate) => runExampleThroughLoop({ instruction, tools: exampleTools, model: modelFor(settings), private: isPrivate }) }), ...connectServerTools(), ...(await turnServerTools(ticId, message))];
+  const tools: TicTool[] = [...coreTools(), ...routineTools(), ...withReminderUndo(ticId, withCalendarUndo(ticId, appleTools(settings.apple?.on === true)), { runner: runOsascript }), ...meetingTools({ ticId }), ...googleTools(settings.google?.on === true, {}, settings.google?.apps), ...microsoftTools(settings.microsoft?.on === true, {}, settings.microsoft?.apps),
+      ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...designTools(), ...handoffTools(), ...tidyTools(), ...scriptTools(), ...downloadTools(), ...installTools(), ...agentTools(agentDepsOf(settings, () => tools)), ...connectServerTools(), ...(await turnServerTools(ticId, message))];
   return {
     tokensToday: ticTokensToday,
     onTokenLimit: (id) => { limitHit.add(id); },
@@ -580,7 +598,7 @@ async function drain(ticId: string): Promise<void> {
     const prepared = await deps(ticId);
     // A queued message with files keeps their flags: it was written with them, and the queue does not hold them.
     const report: { outcome?: RunOutcome } = {};
-    const reply = await turn(ticId, next.via, (signal) => runTic(ticId, { text: next.text, via: next.via, ...attachedFacts(next.text), ...(next.skill ? { skill: next.skill } : {}), ...(next.interrupted ? { interrupted: next.interrupted } : {}), ...(next.clientId ? { clientId: next.clientId } : {}) }, { ...prepared, ...(next.replyTo ? { replyTo: next.replyTo } : {}) }, signal), report);
+    const reply = await turn(ticId, next.via, (signal) => runTic(ticId, { text: next.text, via: next.via, ...attachedFacts(next.text), ...(next.skill ? { skill: next.skill } : {}), ...(next.interrupted ? { interrupted: next.interrupted } : {}), ...(next.clientId ? { clientId: next.clientId } : {}), ...(next.card ? { card: next.card } : {}) }, { ...prepared, ...(next.replyTo ? { replyTo: next.replyTo } : {}) }, signal), report);
     // A chat channel waiting for this message gets its reply; a stop gives nothing, and a failure gives the usual line.
     const entry = reply ?? (report.outcome === 'failed' ? { id: newId('e'), at: Date.now(), role: 'tic' as const, text: COULD_NOT_ANSWER, failed: true } : null);
     const waiting = next.waitId ? settleReply(next.waitId, entry) : false;
@@ -628,7 +646,7 @@ export function scheduleSlowQueueNote(ticId: string, queueId: string): void {
 }
 
 /** Takes a message. Sent while Tic is busy, it waits in the queue and runs when the turn ends. */
-export async function say(ticId: string, message: string, via: Via, skillId?: string, interrupted?: string, clientId?: string): Promise<{ queued: boolean }> {
+export async function say(ticId: string, message: string, via: Via, skillId?: string, interrupted?: string, clientId?: string, card?: string): Promise<{ queued: boolean }> {
   // A chosen how-to is read now, so a message waiting in the queue carries the steps it was sent with.
   const chosen = skillId ? await skillRef(ticId, skillId) : undefined;
   const typed = message.trim().slice(0, TIC_MESSAGE_CHARS);
@@ -652,7 +670,7 @@ export async function say(ticId: string, message: string, via: Via, skillId?: st
     await updateState(ticId, (state) => {
       const queue = state.queue ?? [];
       if (queue.length >= QUEUE_MAX) throw new Error(`Tic already has ${QUEUE_MAX} messages waiting. Let them run first.`);
-      const item = { id: newId('q'), text: words, at: Date.now(), via, ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}), ...(clientId ? { clientId } : {}) };
+      const item = { id: newId('q'), text: words, at: Date.now(), via, ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}), ...(clientId ? { clientId } : {}), ...(card ? { card } : {}) };
       queuedId = item.id;
       state.queue = [...queue, item];
     });
@@ -663,7 +681,7 @@ export async function say(ticId: string, message: string, via: Via, skillId?: st
     return { queued: true };
   }
   void inSlot(ticId, async () => {
-    await turn(ticId, via, async (signal) => runTic(ticId, { text: words, via, ...attachedFacts(words), ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}), ...(clientId ? { clientId } : {}) }, await deps(ticId, words), signal));
+    await turn(ticId, via, async (signal) => runTic(ticId, { text: words, via, ...attachedFacts(words), ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}), ...(clientId ? { clientId } : {}), ...(card ? { card } : {}) }, await deps(ticId, words), signal));
     afterTurn(ticId);
     await learnLater(ticId);
   }).catch(() => undefined);
@@ -674,16 +692,16 @@ export async function say(ticId: string, message: string, via: Via, skillId?: st
  * Change direction: stops the run that is going and makes this message the next to run, ahead of anything queued. Stop
  * stays as it was. With nothing running, the message simply runs now.
  */
-export async function redirect(ticId: string, message: string, via: Via, skillId?: string, clientId?: string): Promise<{ queued: boolean }> {
+export async function redirect(ticId: string, message: string, via: Via, skillId?: string, clientId?: string, card?: string): Promise<{ queued: boolean }> {
   const chosen = skillId ? await skillRef(ticId, skillId) : undefined;
   const words = message.trim().slice(0, TIC_MESSAGE_CHARS) || (chosen ? `Use “${chosen.name}”.` : '');
   if (!words) throw new Error('Say something first.');
   if ((await readSettings(ticId)).paused) throw new Error(PAUSED_ANSWER);
-  if (!busy(ticId)) return say(ticId, words, via, skillId, undefined, clientId);
+  if (!busy(ticId)) return say(ticId, words, via, skillId, undefined, clientId, card);
   await updateState(ticId, (state) => {
     const queue = state.queue ?? [];
     if (queue.length >= QUEUE_MAX) throw new Error(`Tic already has ${QUEUE_MAX} messages waiting. Let them run first.`);
-    state.queue = [{ id: newId('q'), text: words, at: Date.now(), via, redirect: true, ...(chosen ? { skill: chosen } : {}), ...(clientId ? { clientId } : {}) }, ...queue];
+    state.queue = [{ id: newId('q'), text: words, at: Date.now(), via, redirect: true, ...(chosen ? { skill: chosen } : {}), ...(clientId ? { clientId } : {}), ...(card ? { card } : {}) }, ...queue];
   });
   stopTurn(ticId, { redirect: true });
   // The turn may have ended while this was being saved, with nothing left to run it.
@@ -1481,6 +1499,13 @@ export async function startTic(): Promise<void> {
   setGoalStarter((ticId, condition) => startGoal(ticId, condition));
   setGoalExtender((ticId) => extendLatestGoal(ticId));
   await Promise.all((await listTics()).map((item) => recoverJobs(item.id, researchOutcome(researchPort)).catch(() => undefined)));
+  // A comparison cut off by the restart is said once to its chat, with how many runs had finished; Continue runs the rest.
+  registerRestart('compare', async (ticId, job) => {
+    const settings = await readSettings(ticId);
+    const { tools } = await deps(ticId);
+    return compareRestart(agentDepsOf(settings, () => [...tools]))(ticId, job);
+  });
+  for (const item of await listTics()) await noticeRestartedComparisons(item.id).catch(() => undefined);
   // A goal cut off by the restart carries on by itself, from its last finished turn (goal.ts); it is not asked to be started again.
   for (const item of await listTics()) {
     for (const job of (await listJobs(item.id)).filter((candidate) => candidate.kind === 'goal' && candidate.state === 'lost' && candidate.goal && !candidate.goal.ended && candidate.request)) {

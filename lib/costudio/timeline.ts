@@ -28,26 +28,42 @@ export interface Plan {
 export function place(project: Project, spoken: Spoken): Plan {
   const placed: Placed[] = [];
   let previous: { seconds: number } | null = null;
-  project.shots.forEach((shot: Shot) => {
+  // When the last spoken line stops, on the film's clock. A line that starts before then waits for it.
+  let speechEnd = 0;
+  project.shots.forEach((shot: Shot, index: number) => {
+    // A split's first half keeps its line only while its own second half follows it. Otherwise the ordinary rule holds.
+    const carried = shot.carry !== undefined && project.shots[index + 1]?.id === shot.carry;
     const line = spoken[shot.id];
     const lineSeconds = line?.seconds ?? 0;
-    const wanted = line && line.words.length > 0 ? Math.max(shot.seconds, lineSeconds + BREATH_SECONDS) : shot.seconds;
-    const seconds = clamp(wanted, LIMITS.shotSeconds.min, LIMITS.shotSeconds.max);
-    const overlap = previous === null ? 0 : overlapFor(shot.cut, previous.seconds, seconds);
+    const hasLine = !!line && line.words.length > 0;
+    // The overlap does not depend on this shot's length (a shot is at least a second, so half of it is above the cap).
+    const overlap = previous === null ? 0 : overlapFor(shot.cut, previous.seconds);
     const lastStart = placed[placed.length - 1]?.start ?? 0;
     const shotStart = previous === null ? 0 : lastStart + previous.seconds - overlap;
-    const words = (line?.words ?? []).map((w) => ({ text: w.text, start: shotStart + w.start, end: shotStart + w.end }));
-    placed.push({ shot: shot.id, start: round(shotStart), seconds: round(seconds), overlap: round(overlap), words: words.map(roundWord) });
+    // A line starts with its shot, or when the line before it stops. A split shot's first half keeps its whole line (carry): the
+    // shot is not made longer for it, so the line runs on into the next shots and the film keeps its length.
+    const speechStart = hasLine ? Math.max(shotStart, speechEnd) : shotStart;
+    const base = clamp(shot.seconds, LIMITS.shotSeconds.min, LIMITS.shotSeconds.max);
+    const wanted = !hasLine || carried ? base : Math.max(base, speechStart - shotStart + lineSeconds + BREATH_SECONDS);
+    const seconds = clamp(wanted, LIMITS.shotSeconds.min, LIMITS.shotSeconds.max);
+    if (hasLine) speechEnd = speechStart + lineSeconds;
+    const words = (line?.words ?? []).map((w) => ({ text: w.text, start: speechStart + w.start, end: speechStart + w.end }));
+    placed.push({ shot: shot.id, start: round(shotStart), seconds: round(seconds), overlap: round(overlap), words: words.map(roundWord), ...(hasLine ? { speech: round(speechStart) } : {}) });
     previous = { seconds };
   });
+  // A line that still runs when the film ends is never cut: the last shot is made as long as it needs, and says so.
   const last = placed[placed.length - 1];
+  if (last && speechEnd > last.start + last.seconds + 1e-6) {
+    last.seconds = round(speechEnd - last.start);
+    last.grown = true;
+  }
   return { placed, total: last ? round(last.start + last.seconds) : 0 };
 }
 
-/** The overlap a shot's own cut makes with the shot before it. */
-function overlapFor(cut: Shot['cut'], before: number, after: number): number {
+/** The overlap a shot's own cut makes with the shot before it: half of the shot before, at most MAX_OVERLAP. */
+function overlapFor(cut: Shot['cut'], before: number): number {
   if (cut === 'cut') return 0;
-  return Math.min(MAX_OVERLAP, before / 2, after / 2);
+  return Math.min(MAX_OVERLAP, before / 2);
 }
 
 /**

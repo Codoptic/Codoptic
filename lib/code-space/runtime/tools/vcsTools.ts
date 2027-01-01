@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { type ToolCall } from '@/lib/agent/providers';
@@ -6,7 +6,7 @@ import { writeAgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { formatAutonomyBlockedToolMessage } from '../autonomyPolicy';
 import { activeProjectRoots } from '../worktreeCleanup';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
-import { addWorktree, dependencyLinks, handOffWorktree, ignoredLeftBehind, ignoredNote, isHeldWorktree, removeWorktree, worktreePath } from '../worktreeManager';
+import { addWorktree, dependencyLinks, handOffWorktree, ignoredLeftBehind, ignoredNote, isHeldWorktree, removeWorktree, unsavedCommits, worktreePath } from '../worktreeManager';
 import { describeExcluded, planCommit } from '../commitSafety';
 import { canonical, noteCommitted, noteConversationChanges, planRecordedCommit, repositoryOf } from '../conversationRecord';
 import { clipHeadTail } from '../outputClip';
@@ -19,6 +19,12 @@ import { runCwdChangedHooks, runWorktreeCreateHooks, runWorktreeRemoveHooks } fr
 import { renameConversation } from '../conversationList';
 import { str } from './shared';
 import type { ToolHost } from './host';
+
+/**
+ * A commit or a push runs the project's own hooks (lint, types, tests), which take minutes in a real project. At 30 s git was stopped
+ * in the middle of them and the change was never committed (found 1 Jan 2027).
+ */
+const HOOKS_MS = 10 * 60_000;
 
 /**
  * The write gate shared by the git tools: a refusal is returned, an approval is parked, and null means it may run.
@@ -80,7 +86,7 @@ export async function gitCommit(
   if (staged.isError) return staged;
   // During a merge, git refuses a partial commit, so the merge is finished by committing what is staged.
   const merging = mergeInProgress(ctx.root);
-  const committed = await git(host, merging ? ['commit', '-m', message] : ['commit', '-m', message, '--only', '--', ...plan.files], ctx, { requireRepo: true });
+  const committed = await git(host, merging ? ['commit', '-m', message] : ['commit', '-m', message, '--only', '--', ...plan.files], ctx, { requireRepo: true, timeoutMs: HOOKS_MS });
   return note ? { ...committed, content: `${committed.content}\n${note}` } : committed;
 }
 
@@ -120,13 +126,17 @@ async function commitOwnWork(host: ToolHost, ctx: CodeAgentContext, message: str
       const rel = group.files.map((file) => path.relative(canonical(ctx.root), path.join(group.repo, file)));
       const staged = await git(host, ['add', '-A', '--', ...rel], ctx, { requireRepo: true });
       if (staged.isError) return staged;
-      step = await git(host, ['commit', '-m', message, '--only', '--', ...rel], ctx, { requireRepo: true });
+      step = await git(host, ['commit', '-m', message, '--only', '--', ...rel], ctx, { requireRepo: true, timeoutMs: HOOKS_MS });
     } else {
       // An added folder that is its own repository: committed there, with the same message.
       const staged = spawnSync('git', ['add', '-A', '--', ...group.files], { cwd: group.repo, encoding: 'utf8' });
       if (staged.status !== 0) return { content: `Could not stage in ${group.repo}: ${(staged.stderr || '').split('\n')[0]}`, isError: true, recoverable: true };
-      const committed = spawnSync('git', ['commit', '-m', message, '--only', '--', ...group.files], { cwd: group.repo, encoding: 'utf8' });
-      step = { content: `${committed.stdout || ''}${committed.stderr || ''}`.trim() || '(no output)', isError: committed.status !== 0 };
+      // Not the synchronous call: this folder's hooks may take minutes, and the whole app would stand still for them.
+      step = await new Promise((resolve) => {
+        execFile('git', ['commit', '-m', message, '--only', '--', ...group.files], { cwd: group.repo, timeout: HOOKS_MS, maxBuffer: 16 * 1024 * 1024, signal: ctx.signal }, (error, stdout, stderr) => {
+          resolve({ content: `${stdout}${stderr}`.trim() || error?.message || '(no output)', isError: Boolean(error) });
+        });
+      });
       if (step.isError) step.content = `Commit in ${group.repo} failed: ${step.content}`;
     }
     if (step.isError) return { ...step, content: notes ? `${step.content}\n${notes}` : step.content };
@@ -208,7 +218,7 @@ export async function createPullRequest(
       return { content: `Could not make a branch for the pull request, so nothing was pushed: ${(made.stderr || '').split('\n')[0]}`, isError: true, recoverable: true };
     }
   }
-  return git(host, ['push', '-u', 'origin', 'HEAD'], ctx, { allowRisky: true, requireRepo: true }).then(async (push) => {
+  return git(host, ['push', '-u', 'origin', 'HEAD'], ctx, { allowRisky: true, requireRepo: true, timeoutMs: HOOKS_MS }).then(async (push) => {
     if (push.isError) return push;
     const title = str(call.input.title);
     const body = str(call.input.body);
@@ -576,6 +586,10 @@ export async function worktreeRemove(host: ToolHost, call: ToolCall, ctx: CodeAg
   const dirty = spawnSync('git', ['status', '--porcelain'], { cwd: dest, encoding: 'utf8' });
   if (dirty.status === 0 && dirty.stdout.trim() && call.input.force !== true) {
     return { content: `Worktree ${id} has uncommitted changes. Pass force true to remove it anyway.`, isError: true, recoverable: true };
+  }
+  const commits = unsavedCommits(dest);
+  if (commits && call.input.force !== true) {
+    return { content: `Worktree ${id} holds ${commits} ${commits === 1 ? 'commit' : 'commits'} that no branch keeps. Make a branch there first (git branch <name>), or pass force true to remove it anyway.`, isError: true, recoverable: true };
   }
   // Ignored output the run made is not in git, so removing the folder would lose it. Force does not override this.
   const kept = ignoredLeftBehind(repo, dest, dependencyLinks(dest));
