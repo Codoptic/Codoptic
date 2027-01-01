@@ -13,7 +13,7 @@ type Params = { params: Promise<{ id: string }> };
 
 /** Three things only: make a link, refresh its copy, or stop it. Every write here is under the approval check already. */
 const ShareBody = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('create'), boards: z.array(z.string().min(1).max(64)).min(1).max(50), expiry: z.enum(['7d', '30d', 'never']) }).strict(),
+  z.object({ action: z.literal('create'), boards: z.array(z.string().min(1).max(64)).min(1).max(50), expiry: z.enum(['7d', '30d', 'never']), keep: z.array(z.string().min(1).max(200)).max(500).optional() }).strict(),
   z.object({ action: z.literal('update'), linkId: z.string().min(1).max(64) }).strict(),
   z.object({ action: z.literal('stop'), linkId: z.string().min(1).max(64) }).strict(),
   z.object({ action: z.literal('reveal'), linkId: z.string().min(1).max(64) }).strict(),
@@ -45,11 +45,11 @@ export async function POST(req: Request, { params }: Params) {
   const body = parsed.data;
 
   if (body.action === 'create') {
-    const made = await shareDesign(id, body.boards, body.expiry);
+    const made = await shareDesign(id, body.boards, body.expiry, body.keep ?? []);
     if (!made.ok) return Response.json({ error: made.message }, { status: made.status });
     const remote = await remoteStatus();
     // The descriptions that say something the board does not show: listed before sharing (Piece A fills them in).
-    return Response.json({ link: made.link, key: made.key, path: `/d/${made.link.id}#${made.key}`, leftOut: made.leftOut, descriptions: made.descriptions, remote: { on: remote.enabled && remote.running, address: remote.address } });
+    return Response.json({ link: made.link, key: made.key, path: `/d/${made.link.id}#${made.key}`, leftOut: made.leftOut, removedTexts: made.removedTexts, notChecked: made.notChecked, notOnShow: made.notOnShow, descriptions: made.descriptions, remote: { on: remote.enabled && remote.running, address: remote.address } });
   }
   if (body.action === 'update') {
     const done = await refreshLink(id, body.linkId);

@@ -133,6 +133,48 @@ function px(value: string | undefined): number | null {
 }
 
 /**
+ * Hidden in a way that nothing inside it can undo: display none, opacity 0, a filter or scale that makes it nothing, a clip
+ * that cuts it away, or a box placed wholly off the frame outside any scrolling part. Visibility hidden counts only when no
+ * part of it sets visibility back to visible. Everything else (a colour, a font, a fill, a clip that a child may escape) is left to
+ * the browser check, which draws the board and keeps what a visitor can see.
+ */
+export function surelyHidden(el: DesignElement, box: { w: number; h: number }, inScroller: boolean): boolean {
+  const style = el.style;
+  const v = (name: string) => style[name]?.trim().toLowerCase();
+  if (v('display') === 'none') return true;
+  const opacity = v('opacity');
+  if (opacity !== undefined && /^0+(\.0+)?$/.test(opacity)) return true;
+  const filter = v('filter');
+  if (filter !== undefined && /opacity\(\s*0(\.0+)?%?\s*\)/.test(filter)) return true;
+  const transform = v('transform');
+  if (transform !== undefined && /^scale(x|y)?\(\s*0(\s*[,)]|\s*$)/.test(transform)) return true;
+  if (clipsAway(v('clip-path'))) return true;
+  if (v('visibility') === 'hidden' || v('visibility') === 'collapse') return !hasVisibleChild(el);
+  if (!inScroller && (v('position') === 'absolute' || v('position') === 'fixed')) {
+    const left = px(style.left);
+    const width = px(style.width) ?? 0;
+    // Off the frame sideways: the frame scrolls down only, so nothing brings it back. (Down is left to the browser check.)
+    if (left !== null && (left >= box.w || left + width <= 0)) return true;
+  }
+  return false;
+}
+
+function isScrollerStyle(style: Record<string, string>): boolean {
+  const over = [style.overflow, style['overflow-x'], style['overflow-y']].map((x) => x?.trim().toLowerCase());
+  return over.some((x) => x === 'auto' || x === 'scroll');
+}
+
+function hasVisibleChild(el: DesignElement): boolean {
+  for (const child of el.children) {
+    if (!('tag' in child)) continue;
+    const vis = child.style.visibility?.trim().toLowerCase();
+    if (vis === 'visible') return true;
+    if (hasVisibleChild(child)) return true;
+  }
+  return false;
+}
+
+/**
  * True when nothing of the element can be seen: hidden by CSS, made transparent or empty, or placed wholly off the frame.
  * Only the cases a style can state plainly are judged; anything else is kept.
  */
@@ -200,11 +242,12 @@ export function looksLikeFileName(value: string, fileWords: Set<string>): boolea
   return /\.[A-Za-z0-9]{2,5}$/.test(t) && !/\s/.test(t);
 }
 
-function cleanElement(ctx: Context, el: DesignElement): DesignElement | null {
+function cleanElement(ctx: Context, el: DesignElement, inScroller = false): DesignElement | null {
   // A hidden element was the person's choice not to show it. It stays out of the copy.
   if (el.hidden) return null;
-  // What no visitor can see stays out too: hidden by its style, transparent, or off the frame.
-  if (cssHidden(el.style, ctx.box)) return null;
+  // Hidden by its style in a way no picture can bring back (display, visibility, no font). Everything else that cssHidden
+  // judges goes to the browser check, which draws it and keeps the text a visitor can see.
+  if (surelyHidden(el, ctx.box, inScroller)) return null;
   const id = `e${++ctx.nextElement}`;
   ctx.elements.set(el.id, id);
   ctx.pending.push({ id, board: ctx.currentBoard, el });
@@ -227,7 +270,7 @@ function cleanElement(ctx: Context, el: DesignElement): DesignElement | null {
   const children: DesignNode[] = [];
   for (const child of el.children) {
     if ('tag' in child) {
-      const kept = cleanElement(ctx, child);
+      const kept = cleanElement(ctx, child, inScroller || isScrollerStyle(el.style));
       if (kept) children.push(kept);
     } else if (typeof child.text === 'string') {
       children.push({ text: child.text.slice(0, TEXT_MAX) });

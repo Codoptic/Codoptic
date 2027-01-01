@@ -11,7 +11,7 @@ import { cleanPicture, toAssetBytes } from './clean';
 import { bundledFacesFor, faceCss } from '@/lib/codesign/fonts';
 import { readBundledFace } from '@/lib/codesign/fonts-read';
 import { createLinkForLiveDesign, DesignGone, endLink, listLinks, updateLink, type ExpiryChoice, type LinkView } from './store';
-import { removeHiddenText, UNCHECKED_MESSAGE } from './hiddenText';
+import { removeHiddenText, UNCHECKED_MESSAGE, type ListedText } from './hiddenText';
 import { descriptionsToReview } from './descriptions';
 
 const SAFE_FILE = /^[A-Za-z0-9._-]{1,200}$/;
@@ -54,10 +54,17 @@ export async function cleanedAssets(designId: string, design: Design, boards: De
   return { assets: out, leftOut };
 }
 
-export type ShareResult = { ok: true; snapshot: ShareSnapshot; chosen: string[]; leftOut: string[] } | { ok: false; status: number; message: string };
+/** The texts the check listed for the owner: taken out, kept because not checked, and words of forms not on show. */
+export interface TextLists {
+  removedTexts: ListedText[];
+  notChecked: ListedText[];
+  notOnShow: ListedText[];
+}
+
+export type ShareResult = ({ ok: true; snapshot: ShareSnapshot; chosen: string[]; leftOut: string[] } & TextLists) | { ok: false; status: number; message: string };
 
 /** The copy for the chosen boards of a design on this Mac, or why it cannot be made. */
-export async function snapshotOf(designId: string, chosen: string[]): Promise<ShareResult> {
+export async function snapshotOf(designId: string, chosen: string[], keep: string[] = []): Promise<ShareResult> {
   const design = await readDesign(designId);
   if (!design) return { ok: false, status: 404, message: 'There is no such design.' };
   const known = [...new Set(chosen)].filter((id) => design.boards.some((board) => board.id === id));
@@ -72,8 +79,8 @@ export async function snapshotOf(designId: string, chosen: string[]): Promise<Sh
     }));
     const built = buildSnapshot(design, known, (id) => assets.get(id) ?? null, Date.now(), faces.join(' '));
     // Drawn in a browser, every text that cannot be seen is taken out. With no browser nothing is checked, so no copy is made.
-    const checked = await removeHiddenText(built);
-    return { ok: true, snapshot: checked.snapshot, chosen: known, leftOut };
+    const checked = await removeHiddenText(built, { keep });
+    return { ok: true, snapshot: checked.snapshot, chosen: known, leftOut, removedTexts: checked.removedTexts, notChecked: checked.notChecked, notOnShow: checked.notOnShow };
   } catch (error) {
     if (error instanceof Error && error.name === 'ShareTooLarge') return { ok: false, status: 413, message: error.message };
     if (error instanceof Error && error.name === 'HiddenTextUnchecked') return { ok: false, status: 503, message: UNCHECKED_MESSAGE };
@@ -82,8 +89,8 @@ export async function snapshotOf(designId: string, chosen: string[]): Promise<Sh
 }
 
 /** Makes a link to the chosen boards. The key is returned once, here, and is never kept in clear. */
-export async function shareDesign(designId: string, chosen: string[], expiry: ExpiryChoice): Promise<(ShareResult & { ok: true; key: string; link: LinkView; descriptions: string[] }) | Exclude<ShareResult, { ok: true }>> {
-  const made = await snapshotOf(designId, chosen);
+export async function shareDesign(designId: string, chosen: string[], expiry: ExpiryChoice, keep: string[] = []): Promise<(ShareResult & { ok: true; key: string; link: LinkView; descriptions: string[] }) | Exclude<ShareResult, { ok: true }>> {
+  const made = await snapshotOf(designId, chosen, keep);
   if (!made.ok) return made;
   // Made under the design's lock, the same lock trashing takes. A design trashed while its copy was read gets no link.
   const created = await withDesignLock(designId, async () => {
@@ -99,7 +106,7 @@ export async function shareDesign(designId: string, chosen: string[], expiry: Ex
   const link = listLinks(designId).find((view) => view.id === record.id);
   if (!link) return { ok: false, status: 500, message: 'The link could not be read back.' };
   // Descriptions the owner should read before the link goes out (a blind visitor hears them; the board does not show them).
-  return { ok: true, snapshot: made.snapshot, chosen: made.chosen, leftOut: made.leftOut, key, link, descriptions: descriptionsToReview(made.snapshot) };
+  return { ok: true, snapshot: made.snapshot, chosen: made.chosen, leftOut: made.leftOut, removedTexts: made.removedTexts, notChecked: made.notChecked, notOnShow: made.notOnShow, key, link, descriptions: descriptionsToReview(made.snapshot) };
 }
 
 /** Replaces a link's copy with the design as it is now. The link itself stays the same. */
