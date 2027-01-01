@@ -54,7 +54,7 @@ describe('SharePanel', () => {
   });
 
   it('says a link is older only while it is open and the design has changed', () => {
-    const base = { id: 'x', title: 'T', createdAt: 0, expiresAt: null, snapshotAt: 0, boards: 1, lastViewAt: null, views: 0 };
+    const base = { id: 'x', title: 'T', createdAt: 0, expiresAt: null, snapshotAt: 0, boards: 1, lastViewAt: null, views: 0, canCopy: true };
     expect(isOlder({ ...base, revision: 1, endedAt: null }, 2)).toBe(true);
     expect(isOlder({ ...base, revision: 2, endedAt: null }, 2)).toBe(false);
     expect(isOlder({ ...base, revision: 1, endedAt: 5 }, 2)).toBe(false);
