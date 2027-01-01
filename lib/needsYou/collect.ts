@@ -207,6 +207,11 @@ async function ticItems(phone: boolean): Promise<NeedItem[]> {
     for (const approval of view.approvals) {
       out.push({ id: `tic-approval:${approval.id}`, group: 'waiting', kind: 'tic_approval', who, what: `${toolWords(approval.tool)}${approval.target ? `: ${approval.target}` : ''}`, since: approval.createdAt, at: approval.createdAt, href: ticHref(profile.id), ticId: profile.id, dismissable: false });
     }
+    // A tool server's question waiting on the Tic screen (a form with several fields, or a job with no chat).
+    for (const question of view.serverQuestions ?? []) {
+      const line = question.prompt.split('\n').find((part) => part.trim())?.trim() ?? `${question.server} asks a question`;
+      out.push({ id: `tic-server-question:${profile.id}:${question.id}`, group: 'waiting', kind: 'tic_question', who, what: line.slice(0, 160), since: question.at, at: question.at, href: ticHref(profile.id), ticId: profile.id, dismissable: false });
+    }
     for (const entry of open) {
       const line = (entry.shown ?? entry.text).split('\n').find((part) => part.trim())?.trim() ?? 'Tic has a question';
       out.push({ id: `tic-question:${profile.id}:${entry.id}`, group: 'waiting', kind: 'tic_question', who, what: line.slice(0, 160), since: entry.at, at: entry.at, href: ticHref(profile.id), ticId: profile.id, dismissable: false });

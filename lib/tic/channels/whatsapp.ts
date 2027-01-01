@@ -283,6 +283,17 @@ export async function sendToOwn(link: Link, jid: string, content: Obj, messageId
   return sent?.key?.id ?? messageId;
 }
 
+/** The text of the message this one quotes, if it quotes a text message: a reply to a question quotes the question. */
+function quotedTextOf(content: Obj): string | undefined {
+  for (const value of Object.values(content)) {
+    const quoted = asObj(asObj(asObj(value)?.contextInfo)?.quotedMessage);
+    if (!quoted) continue;
+    const text = quoted.conversation ?? asObj(quoted.extendedTextMessage)?.text;
+    if (typeof text === 'string') return text;
+  }
+  return undefined;
+}
+
 /** The id of the message this one quotes, if it quotes one. */
 function quotedIdOf(content: Obj): string | undefined {
   return Object.values(content).map((value) => asObj(asObj(value)?.contextInfo)?.stanzaId).find((id): id is string => typeof id === 'string');
@@ -401,7 +412,8 @@ async function answerMessage(ticId: string, link: Link, message: WAMessage, deps
   // A reply that quotes a picture Tic sent is about that picture: Tic is told which one, beside the person's words.
   const about = await pictureForReply(ticId, 'whatsapp', bare(message.key?.remoteJid ?? ''), quotedIdOf(content));
   // A stop or a change of direction is read now; the reply is sent when it is ready.
-  const handled = await channelMessage(ticId, body.slice(0, 20_000), 'whatsapp', facts, { sayFailure: true, openKey: `wa:${message.key?.id}`, ...(about ? { about: replyContext(about) } : {}) }, deps.ask);
+  const quoted = quotedTextOf(content);
+  const handled = await channelMessage(ticId, body.slice(0, 20_000), 'whatsapp', facts, { sayFailure: true, openKey: `wa:${message.key?.id}`, ...(quoted ? { quoted } : {}), ...(about ? { about: replyContext(about) } : {}) }, deps.ask);
   if (handled.text) await sendText(ticId, link, deps, handled.text);
   if (!handled.reply) return undefined;
   return { delivery: deliverReply(ticId, link, deps, handled.reply, started) };

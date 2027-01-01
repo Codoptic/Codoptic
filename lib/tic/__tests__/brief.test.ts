@@ -29,7 +29,12 @@ vi.mock('../model', async (importOriginal) => {
     },
   };
 });
-vi.mock('../connectors/mcp', () => ({ mcpTools: async () => [] }));
+vi.mock('../connectors/mcp', () => ({
+  mcpTools: async () => [],
+  serverCatalogue: async () => ({ built: [], failed: 0, remote: 0, waiting: 0, details: [] }),
+  offerFrom: () => ({ tools: [], summary: [], details: [] }),
+  appTools: async () => [],
+}));
 vi.mock('../learn', () => ({ scheduleLearning: () => undefined }));
 vi.mock('@/lib/remote/push', () => ({ pushToPhones: async () => 0 }));
 // Google's read tools are faked: the brief only needs them to answer, and what they answer is set per test.

@@ -90,6 +90,8 @@ export const STATE_TONES: Record<AppState, string> = { connecting: 'text-accent'
 
 /** A short mark for an app that needs something before it can connect. Null when it connects with one press. */
 export function needMark(app: CatalogueApp): string | null {
+  if (app.yourAddress) return 'Needs your address';
+  if (app.asks?.length) return 'Needs a folder';
   if (app.signIn === 'key') return 'Needs a key';
   if (app.signIn === 'own_client') return 'Needs set-up';
   if (app.signIn === 'mac') return 'Uses this Mac';

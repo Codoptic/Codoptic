@@ -10,7 +10,12 @@ import { exportFileName, exportMarkdown, memorySource } from '../exportMarkdown'
 import { useStateDir } from './adversary-harness';
 import { TIC_USAGE_PROJECT } from '../types';
 
-vi.mock('../connectors/mcp', () => ({ mcpTools: async () => [] }));
+vi.mock('../connectors/mcp', () => ({
+  mcpTools: async () => [],
+  serverCatalogue: async () => ({ built: [], failed: 0, remote: 0, waiting: 0, details: [] }),
+  offerFrom: () => ({ tools: [], summary: [], details: [] }),
+  appTools: async () => [],
+}));
 vi.mock('@/lib/remote/push', () => ({ pushToPhones: async () => 0 }));
 
 useStateDir();
