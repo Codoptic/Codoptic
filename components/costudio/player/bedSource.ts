@@ -6,12 +6,40 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { composeBedBytes, cutsOf, needsRecompose } from '@/lib/costudio/bedPlan';
-import type { Project } from '@/lib/costudio/types';
+import type { MusicMood, Project } from '@/lib/costudio/types';
 
 /** How long the film's length must stay still before its bed is made again. */
 export const BED_SETTLE_MS = 500;
 
 interface Ready { key: string; url: string }
+
+/** The bed is made in a worker, so the page keeps answering while it is made; without workers it is made on the page. */
+let worker: Worker | null = null;
+let nextId = 1;
+const waiting = new Map<number, { resolve: (bytes: Uint8Array) => void; reject: (error: Error) => void }>();
+
+function pageWorker(): Worker | null {
+  if (worker || typeof Worker === 'undefined') return worker;
+  worker = new Worker(new URL('./bedWorker.worker.ts', import.meta.url), { type: 'module' });
+  worker.onmessage = (event: MessageEvent<{ id: number; bytes?: Uint8Array; error?: string }>) => {
+    const job = waiting.get(event.data.id);
+    if (!job) return;
+    waiting.delete(event.data.id);
+    if (event.data.bytes) job.resolve(event.data.bytes);
+    else job.reject(new Error(event.data.error ?? 'The bed could not be made.'));
+  };
+  return worker;
+}
+
+export function composeOffPage(input: { mood: MusicMood; seed: number; seconds: number; cuts: number[] }): Promise<Uint8Array> {
+  const w = pageWorker();
+  if (!w) return composeBedBytes(input);
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    waiting.set(id, { resolve, reject });
+    w.postMessage({ id, ...input });
+  });
+}
 
 export function useBedSource(project: Pick<Project, 'music' | 'shots'>, total: number, stored: string | null): string | null {
   const made = project.music.made ?? null;
@@ -28,7 +56,7 @@ export function useBedSource(project: Pick<Project, 'music' | 'shots'>, total: n
     let timer: ReturnType<typeof setTimeout> | null = null;
     const cuts = cutsKey ? cutsKey.split(',').map(Number) : [];
     timer = setTimeout(() => {
-      composeBedBytes({ mood: made.mood, seed: made.seed, seconds, cuts })
+      composeOffPage({ mood: made.mood, seed: made.seed, seconds, cuts })
         .then((bytes) => {
           if (cancelled) return;
           const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'audio/wav' }));
