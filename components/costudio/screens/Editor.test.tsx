@@ -145,3 +145,15 @@ it('moves a shot with Alt and an arrow key to the position the film counts from 
   expect(moves).toContain('"op":"move_shot","id":"b","to":1');
   root.unmount();
 });
+
+it('says the shots are being planned only while the agent works on an empty film', async () => {
+  api.readFilm.mockResolvedValue({ project: project([]), jobs: [] });
+  for (const running of [true, false]) {
+    api.chatOf.mockResolvedValue({ lines: [], running, latest: null } as never);
+    const root = createRoot(box);
+    await act(async () => root.render(<Editor id="f1" />));
+    await flush();
+    expect(box.textContent!.includes('Planning the shots'), String(running)).toBe(running);
+    await act(async () => root.unmount());
+  }
+});

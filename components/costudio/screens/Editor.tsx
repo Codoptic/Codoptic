@@ -19,6 +19,7 @@ import { Player } from '../player/Player';
 import { shortcutFor } from '../model/shortcuts';
 import { momentAtPlayhead, splitAtPlayhead } from '../model/split';
 import { CommitText } from './Commit';
+import { useTurn } from '../client/turns';
 import { Chat } from './Chat';
 import { Export } from './Export';
 import { FilmSettings } from './FilmSettings';
@@ -69,6 +70,9 @@ export function Editor({ id }: { id: string }) {
   const { plan, spoken } = useSpokenState(id, project, spokenRev);
   const phone = useMatches(PHONE);
   const narrow = useMatches(NARROW);
+  // A turn of this window, or (told by the chat) one that another window or a reload left running.
+  const turn = useTurn(id);
+  const [agentRunning, setAgentRunning] = useState(false);
   const [pickedId, setSelectedId] = useState<string | null>(null);
   const [format, setFormat] = useState<Format | null>(null);
   const [panel, setPanel] = useState<'shot' | 'film' | 'chat'>('shot');
@@ -249,7 +253,7 @@ export function Editor({ id }: { id: string }) {
   const finishedFilms = film.jobs.filter((j) => j.kind === 'film' && j.state === 'done' && j.result).sort((a, b) => (b.endedAt ?? b.at) - (a.endedAt ?? a.at));
   const latestFilm = finishedFilms[0] ? { job: finishedFilms[0], changed: !!project && project.updatedAt > (finishedFilms[0].endedAt ?? finishedFilms[0].at) } : null;
   const missingPictures = shots.filter((x) => !x.still).map((x) => ({ id: x.id, name: x.name }));
-  const planning = !!project && project.shots.length === 0;
+  const planning = !!project && project.shots.length === 0 && (turn.running || agentRunning);
 
   if (film.sync === 'missing') {
     return (
@@ -404,7 +408,7 @@ export function Editor({ id }: { id: string }) {
             </>
           ) : null}
           {phoneTab === 'film' ? settings : null}
-          {phoneTab === 'chat' ? <div className="flex min-h-[50vh] flex-1"><Chat filmId={id} /></div> : null}
+          {phoneTab === 'chat' ? <div className="flex min-h-[50vh] flex-1"><Chat filmId={id} onRunning={setAgentRunning} /></div> : null}
         </div>
         {dialogs}
       </div>
@@ -421,7 +425,7 @@ export function Editor({ id }: { id: string }) {
       {banner}
       <div className={`grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-0 ${narrow ? 'grid-cols-[minmax(0,1fr)_280px]' : 'grid-cols-[220px_minmax(0,1fr)_280px] xl:grid-cols-[280px_minmax(0,1fr)_340px]'}`}>
         <aside aria-label="Chat" className={`flex min-h-0 flex-col gap-3 overflow-hidden border-ink-800 p-3 ${chatPlace}`}>
-          <Chat filmId={id} />
+          <Chat filmId={id} onRunning={setAgentRunning} />
         </aside>
         <section aria-label="Storyboard and player" className={`flex min-h-0 flex-col gap-3 overflow-hidden p-3 ${narrow ? 'col-start-1 row-start-1' : ''}`}>
           {player}

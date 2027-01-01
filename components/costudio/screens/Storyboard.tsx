@@ -38,7 +38,7 @@ export function Storyboard(props: StoryboardProps) {
   if (shots.length === 0) {
     return (
       <div className="grid place-items-center gap-3 rounded-xl border border-dashed border-ink-700 p-8 text-center">
-        <p className="text-sm text-ink-300">No shots yet. The film is planned from its sentence, shot by shot.</p>
+        <p className="text-sm text-ink-300">No shots yet. Add one, or ask for them in the chat.</p>
         <button type="button" onClick={props.onAdd} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-ink-600 px-4 text-sm text-ink-100 hover:border-ink-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
           <Plus size={16} strokeWidth={1.8} aria-hidden />Add a shot
         </button>

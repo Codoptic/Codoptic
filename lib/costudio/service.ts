@@ -13,7 +13,7 @@ import { checkAsset } from './assets';
 import { addDefaultBed, setBed } from './bed';
 import { JobQueue, type JobEnv } from './jobs';
 import { makeFilm } from './filmJob';
-import { makeStill } from './still';
+import { makeStill, PAID_ONLY_LINE } from './still';
 import { makeClip } from './clips/job';
 import { materialiseClipRunner, spawnClipChild } from './clips/clipChild';
 import { clipPythonPath, clipRoot } from './clips/plan';
@@ -36,6 +36,14 @@ async function pictureSlots(): Promise<number> {
   const { availability } = await picturesDeps();
   const route = chooseRoute({ op: 'generate', count: 1, references: [] }, availability);
   return 'error' in route || route.tier !== 'local' ? 2 : 1;
+}
+
+/** Why no picture can be made now, in words for the person; null when one can. Costudio never makes a still with a paid model. */
+async function whyNoPicture(): Promise<string | null> {
+  const { availability } = await picturesDeps();
+  const route = chooseRoute({ op: 'generate', count: 1, references: [] }, availability);
+  if ('error' in route) return route.error;
+  return route.tier === 'paid' ? PAID_ONLY_LINE : null;
 }
 
 /** The job queue for this process. It starts once and picks up the jobs left from before a restart. */
@@ -116,6 +124,9 @@ export function filmPort(opts: { projectId?: string; words: string; onCreate?: (
       if (!current) return { ok: false, error: 'There is no film yet. Plan it with plan_film.' };
       const now = await readProject(current);
       if (!now) return { ok: false, error: 'There is no such film.' };
+      // Said before anything is queued: otherwise the agent promises pictures whose jobs all fail a moment later.
+      const why = await whyNoPicture();
+      if (why) return { ok: false, error: `No picture was started. ${why}` };
       const wanted = shots ?? now.shots.filter((s) => !s.still).map((s) => s.id);
       const q = await jobQueue();
       const ids: string[] = [];
@@ -141,6 +152,7 @@ export function filmPort(opts: { projectId?: string; words: string; onCreate?: (
       }
       return { ok: true, ids };
     },
+    pictureMaker: async () => (await whyNoPicture()) === null,
     given: () => opts.words,
   };
 }

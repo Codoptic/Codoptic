@@ -51,7 +51,7 @@ export function ShotCard(props: ShotCardProps) {
     <div
       data-shot={shot.id}
       tabIndex={0}
-      aria-label={`Shot ${number}: ${shot.name}. ${shot.seconds} seconds. ${picture.says}. Alt and arrow keys move it.`}
+      aria-label={`Shot ${number}: ${shot.name}. ${shot.seconds} seconds. ${picture.says}. Alt with the left or right arrow key moves it.`}
       aria-current={selected ? 'true' : undefined}
       draggable
       onDragStart={props.onDragStart}
