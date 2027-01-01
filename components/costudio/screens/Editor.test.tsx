@@ -132,3 +132,16 @@ it('puts the chat in a tab in a narrow window, and keeps a message half written 
     window.matchMedia = before;
   }
 });
+
+it('moves a shot with Alt and an arrow key to the position the film counts from one, not from zero', async () => {
+  api.readFilm.mockResolvedValue({ project: project([shot('a', 3), shot('b', 3), shot('c', 3)]), jobs: [] });
+  const root = createRoot(box);
+  await act(async () => root.render(<Editor id="f1" />));
+  await flush();
+  const second = box.querySelectorAll<HTMLElement>('li > [data-shot]')[1]!;
+  await act(async () => second.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true })));
+  await flush();
+  const moves = api.change.mock.calls.flatMap((c) => JSON.stringify(c)).join(' ');
+  expect(moves).toContain('"op":"move_shot","id":"b","to":1');
+  root.unmount();
+});

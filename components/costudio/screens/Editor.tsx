@@ -335,7 +335,7 @@ export function Editor({ id }: { id: string }) {
       selectedId={selectedId}
       phone={phone}
       onSelect={setSelectedId}
-      onMove={(shotId, to) => film.act([{ op: 'move_shot', id: shotId, to }], 'Move a shot')}
+      onMove={(shotId, to) => film.act([{ op: 'move_shot', id: shotId, to: to + 1 }], 'Move a shot')}
       onMakePicture={(shotId) => void pictureFor(shotId)}
       onRemove={(shotId) => film.act([{ op: 'remove_shot', id: shotId }], 'Remove a shot')}
       onDuplicate={(shotId) => film.act([{ op: 'duplicate_shot', id: shotId }], 'Duplicate a shot')}
