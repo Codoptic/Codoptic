@@ -26,7 +26,8 @@ describe('C12: the compare route judges examples without a code check', () => {
     const body = {
       do: 'compare', compareId: 'abcd1234', projectRoot: root, item: 'skill:hello', copy: 'empty',
       baseline: { label: 'Now', text: 'Say hi.' }, candidate: { label: 'Changed', text: 'Say hello.' }, runs: 1,
-      model: { providerId: 'freerouter', model: 'free-model' },
+      // A key is sent with the comparison: without one the route refuses before any run (see providerKeyMissing).
+      model: { providerId: 'freerouter', model: 'free-model', apiKey: 'test-key-not-real' },
     };
     const response = await POST(new Request('http://127.0.0.1/api/evals/code-space', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }));
     if (response.status !== 202) throw new Error(`status ${response.status}: ${await response.text()}`);

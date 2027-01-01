@@ -74,6 +74,7 @@ import { listSkillCatalog } from './skills';
 import { instructionHash } from './workspaceTrust';
 import { disposeRunPtySessions } from './ptySessionManager';
 import type { RuntimeHost } from './run/host';
+import { newRunId } from './runId';
 
 export {
   AgentRuntimeRequestSchema,
@@ -324,7 +325,7 @@ export class AgentRuntime implements RuntimeHost {
       request = { ...request, files: undefined };
     }
 
-    const runId = `run:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+    const runId = newRunId();
     options.onRunId?.(runId);
     const abort = registerRunAbort(runId);
     const combinedSignal = composeAbortSignals(signal, abort.signal);

@@ -6,6 +6,7 @@ import { clampAutonomy } from '../runtime/autonomyCeiling';
 import { withWritesHeld } from '../runtime/evalHold';
 import { stopJobsOf } from '../runtime/backgroundJobs';
 import { AgentRuntimeRequestSchema, type AgentRuntimeRequest } from '../runtime/run/schemas';
+import { resolveProviderCredentials } from '../runtime/run/shared';
 import type { Attempt } from './compareItem';
 
 /**
@@ -27,6 +28,21 @@ export interface EvalTarget {
 
 /** Provider failures that clear by waiting: the same set the runtime retries. */
 const OUTAGE_KINDS = new Set(['rate_limit', 'upstream', 'no_first_token', 'gateway_limit']);
+
+/**
+ * Checked before the first run: a comparison whose model has no key never starts, so nothing is counted. The fact is the one the
+ * runtime checks before a run (resolveProviderCredentials); a local model needs no key. Returns the sentence for the person, or null.
+ */
+export async function providerKeyMissing(model: EvalModel, root: string): Promise<string | null> {
+  if (model.providerId === 'local') return null;
+  try {
+    const { apiKey } = await resolveProviderCredentials(root, { providerId: model.providerId, apiKey: model.apiKey ?? '', endpoint: model.endpoint, model: model.model });
+    if (apiKey) return null;
+  } catch (error) {
+    return error instanceof Error ? `${error.message.slice(0, 200)} Nothing was compared.` : `The "${model.providerId}" provider cannot be used. Nothing was compared.`;
+  }
+  return `The "${model.providerId}" provider has no key set, so nothing was compared. Add its key in Settings, then compare again.`;
+}
 
 export function versionFileFor(dir: string, target: EvalTarget): string {
   return target.kind === 'agent'
