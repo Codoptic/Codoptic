@@ -90,7 +90,7 @@ describe('OneDrive and SharePoint', () => {
     const { net, tool } = setup({ files: true });
     route(net, (url) => url.includes('/search(q='), () => ({ value: [{ id: 'f1', name: 'Plan.docx', size: 10, lastModifiedDateTime: '2027-01-01' }] }));
     const mine = await tool('files_search').run({ query: 'plan' }, ctx);
-    expect(mine.text).toContain('Plan.docx (id f1)');
+    expect(mine.text).toContain('Plan.docx · 10 bytes · 2027-01-01 (id f1)');
     expect(net.seen.at(-1)?.url).toContain('/me/drive/root/search(q=');
     await tool('files_search').run({ query: 'plan', site: 'contoso.sharepoint.com,1,2' }, ctx);
     expect(net.seen.at(-1)?.url).toContain('/sites/' + encodeURIComponent('contoso.sharepoint.com,1,2') + '/drive/root/search');
