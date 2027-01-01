@@ -4,7 +4,7 @@
  * fill or grid and carries a block of details, such as sender and recipient side by side.
  */
 import { AlignmentType, BorderStyle, Paragraph, ShadingType, Table, TableCell, TableLayoutType, TableRow, TextRun, WidthType } from 'docx';
-import type { Block } from './model';
+import type { Block, Align } from './model';
 import type { Theme } from './themes';
 
 type TableBlock = Extract<Block, { type: 'table' }>;
@@ -75,31 +75,54 @@ function cellParagraphs(text: string, theme: Theme, opts: { bold: boolean; color
   }));
 }
 
+const ALIGN: Record<Align, (typeof AlignmentType)[keyof typeof AlignmentType]> = { left: AlignmentType.LEFT, center: AlignmentType.CENTER, right: AlignmentType.RIGHT };
+
+/** Column widths from shares of the width, in twips, adding up to `total`. */
+export function shareTwips(shares: number[], total: number): number[] {
+  const sum = shares.reduce((a, b) => a + b, 0);
+  const out = shares.map((s) => Math.floor((s / sum) * total));
+  out[out.length - 1]! += total - out.reduce((a, b) => a + b, 0);
+  return out;
+}
+
 /** Builds a table for Word, with the widths from `columnTwips`. The page's text width is `totalTwips`. */
 export function wordTable(block: TableBlock, theme: Theme, totalTwips: number): Table {
   const pt = theme.scale.body - 0.5;
   const plain = block.plain === true;
   const summary = Math.max(0, Math.min(block.summaryRows ?? 0, block.rows.length));
-  const { widths, fixed } = columnTwips(block.header, block.rows, totalTwips, pt);
-  const rule = { style: BorderStyle.SINGLE, size: 4, color: hexOf(theme.colors.rule) };
+  const own = block.look;
+  const sharedWidths = own?.widths && own.widths.length === block.header.length && own.widths.every((w) => w > 0) ? own.widths : undefined;
+  const columns = columnTwips(block.header, block.rows, totalTwips, pt);
+  const widths = sharedWidths ? shareTwips(sharedWidths, totalTwips) : columns.widths;
+  const fixed = columns.fixed;
+  // A design's own table: its header fill and ink (no fill when it has none), and its rule colour. Otherwise the theme's.
+  const headFill = own ? own.headFill : theme.colors.accent;
+  const headInk = own ? own.headInk ?? theme.colors.ink : theme.colors.onAccent;
+  const rule = { style: BorderStyle.SINGLE, size: 4, color: hexOf(own?.rule ?? theme.colors.rule) };
   const none = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
+  // A design's row padding (CSS pixels, 15 twips each) replaces the writer's own top and bottom cell padding.
+  const rowPadTwips = own?.rowPad !== undefined ? Math.round(own.rowPad * 15) : undefined;
   const strong = { style: BorderStyle.SINGLE, size: 8, color: hexOf(theme.colors.ink) };
   // A heading sits right only over a column of figures, so a date column keeps its heading and values on the left.
   const figureColumn = block.header.map((_, i) => {
     const values = block.rows.map((r) => String(r[i] ?? '')).filter((v) => v.trim() !== '');
     return fixed[i] === true && values.length > 0 && values.every(isFigure);
   });
-  const alignFor = (i: number, text: string, header: boolean) => (fixed[i] && (header ? figureColumn[i] : isFigure(text)) ? AlignmentType.RIGHT : AlignmentType.LEFT);
+  const alignFor = (i: number, text: string, header: boolean) => {
+    const set = own?.align?.[i];
+    if (set) return ALIGN[set];
+    return fixed[i] && (header ? figureColumn[i] : isFigure(text)) ? AlignmentType.RIGHT : AlignmentType.LEFT;
+  };
   const cell = (text: string, column: number, opts: { header?: boolean; quiet?: boolean; total?: boolean }) => {
     const header = opts.header === true;
     return new TableCell({
       width: { size: widths[column]!, type: WidthType.DXA },
-      shading: header && !plain ? { type: ShadingType.CLEAR, color: 'auto', fill: hexOf(theme.colors.accent) } : undefined,
+      shading: header && !plain && headFill ? { type: ShadingType.CLEAR, color: 'auto', fill: hexOf(headFill) } : undefined,
       borders: opts.total ? { top: strong, bottom: none, left: none, right: none } : undefined,
-      margins: { top: plain ? 40 : 80, bottom: plain ? 40 : 80, left: plain ? 0 : 140, right: plain ? 200 : fixed[column] ? 220 : 140 },
+      margins: { top: rowPadTwips ?? (plain ? 40 : 80), bottom: rowPadTwips ?? (plain ? 40 : 80), left: plain ? 0 : 140, right: plain ? 200 : fixed[column] ? 220 : 140 },
       children: cellParagraphs(text, theme, {
         bold: header || opts.total === true,
-        color: header && !plain ? theme.colors.onAccent : opts.quiet ? theme.colors.muted : theme.colors.ink,
+        color: header && !plain ? headInk : opts.quiet ? theme.colors.muted : theme.colors.ink,
         size: header && plain ? theme.scale.caption : pt,
         align: alignFor(column, text, header),
       }),
@@ -125,7 +148,10 @@ export function wordTable(block: TableBlock, theme: Theme, totalTwips: number): 
     columnWidths: widths,
     borders: plain
       ? { top: none, bottom: none, left: none, right: none, insideHorizontal: none, insideVertical: none }
-      : { top: rule, bottom: rule, left: none, right: none, insideHorizontal: rule, insideVertical: none },
+      : own?.rowRules
+        // The design draws a rule under each row, and none above the table.
+        ? { top: none, bottom: rule, left: none, right: none, insideHorizontal: rule, insideVertical: none }
+        : { top: rule, bottom: rule, left: none, right: none, insideHorizontal: rule, insideVertical: none },
     rows: [headerRow, ...bodyRows],
   });
 }
