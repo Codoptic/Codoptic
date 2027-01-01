@@ -137,6 +137,20 @@ describe('ImproveCard while the model is asked', () => {
     expect(container?.textContent).toContain('Press the number to measure.');
   });
 
+  it('says the goal was not started when Start measures first and reads nothing', async () => {
+    let answer: (value: TryResult) => void = () => undefined;
+    tryMock.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    const onStarted = vi.fn();
+    render(<ImproveCard card={answered('npm run bench', 'time: ([0-9.]+)')} projectRoot="/p" projectName="p" sessionId="s" provider={provider} onStarted={onStarted} />);
+    await act(async () => button('Start').click());
+    expect(button('Measuring').getAttribute('aria-disabled')).toBe('true');
+    await act(async () => answer(result({ ok: false, error: 'No number matched the pattern.', sample: 'time: 12.5 s', choices: [{ value: 12.5, context: 'time: 12.5 s', rule: { kind: 'line', pattern: 'time: ([0-9.]+) s' } }] })));
+    await flush();
+    expect(onStarted).not.toHaveBeenCalled();
+    expect(container?.textContent).toContain('Not started: the rule read no number this time.');
+    expect(button('Start')).toBeTruthy();
+  });
+
   it('runs the command once with no rule yet, so its numbers can be pressed', async () => {
     tryMock.mockResolvedValue(result({ ok: false, error: 'No number matched the pattern.', sample: 'time: 12.5 s', choices: [{ value: 12.5, context: 'time: 12.5 s', rule: { kind: 'line', pattern: 'time: ([0-9.]+) s' } }] }));
     render(<ImproveCard card={answered('npm run bench', '')} projectRoot="/p" projectName="p" sessionId="s" provider={provider} onStarted={vi.fn()} />);

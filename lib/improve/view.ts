@@ -173,7 +173,8 @@ export function improveViewOf(state: LoopState | null, goal: { status: string; m
   const rounds = state?.rounds ?? [];
   const keptRounds = rounds.filter((round) => round.status === 'kept');
   // A round's idea is the round number when the agent named none: the card says the round once, not twice.
-  const running = state?.running ? { round: state.running.round, idea: /^round \d+$/.test(state.running.idea) ? '' : state.running.idea } : undefined;
+  // A goal that has ended keeps its unfinished round on record, and is no longer working on it.
+  const running = state?.running && ['running', 'asking', 'waiting'].includes(view) ? { round: state.running.round, idea: /^round \d+$/.test(state.running.idea) ? '' : state.running.idea } : undefined;
   // The goal's time is saved at a round's end, so the round that runs now is counted as it goes.
   // A goal that was stopped, or that waits, has no round working, whatever its saved state still names.
   const usedMs = goal.usedMs + (state?.running && goal.status === 'active' ? Math.max(0, now - state.running.startedAt) : 0);

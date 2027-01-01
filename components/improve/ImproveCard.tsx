@@ -163,7 +163,8 @@ export function ImproveCard({
     // Start with no try, or after a change: the measure runs first. The goal starts only when it reads a number.
     if (!tried?.ok) {
       const result = await tryMeasure();
-      if (!result.ok) return;
+      // Said beside Start: the measure's own words are further up, and a click that only measured looked like one that did nothing.
+      if (!result.ok) return setError(result.choices.length > 0 ? 'Not started: the rule read no number this time. Press the number above, then Start.' : 'Not started: the measure gave no number. The reason is above.');
     }
     setStarting(true);
     setError(null);
@@ -246,7 +247,7 @@ export function ImproveCard({
       <ErrorLine message={error} className="mt-2" />
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button tone="go" filled icon={Play} busy={starting || pending} onClick={start}>Start</Button>
+        <Button tone="go" filled icon={Play} busy={starting || pending || trying} onClick={start}>{trying ? 'Measuring' : 'Start'}</Button>
         {onSendNormal ? <Button tone="plain" filled onClick={onSendNormal}>Send as a normal message</Button> : null}
         {onClose ? <Button tone="plain" filled onClick={onClose}>Close</Button> : null}
         <span className="min-w-0 text-ink-300">Runs on a copy of {projectName}. Nothing is merged.</span>
