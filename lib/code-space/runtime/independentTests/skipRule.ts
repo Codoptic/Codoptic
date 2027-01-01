@@ -1,4 +1,5 @@
 import { ranNoTests, testsFailedInOutput } from '../checkCommands';
+import { isTestPath } from '../completionEvidence';
 import { isNonCode } from '../validationBaseline';
 import type { ValidationRunResult } from '../validationRunner';
 
@@ -6,7 +7,7 @@ import type { ValidationRunResult } from '../validationRunner';
  * When the second check on an edit can be skipped, and when the person has said not to run anything.
  *
  * The skip is only for a small change (under SMALL_CHANGE_LINES lines added or removed over the whole run) that the project's own tests
- * passed after its last edit, with at least one test really run. Anything else is checked as before. A goal's own ending uses the check,
+ * passed after its last edit, with at least one test really run and no earlier test rewritten in the same run. Anything else is checked as before. A goal's own ending uses the check,
  * so a goal run is never skipped.
  */
 export const SMALL_CHANGE_LINES = 20;
@@ -126,6 +127,23 @@ export function changedLineCount(ledger: LedgerLike): number {
 
 /* ---------- the project's tests ---------- */
 
+const SNAPSHOT = /(?:^|\/)__snapshots__\/|\.snap$/;
+
+/**
+ * True when the run took away or rewrote a line of a test, or a stored snapshot, that was there before it. Its pass then says what the
+ * author made it say: on 26 December 2026 a test was rewritten to suit wrong code, and the green run was believed. A new test, or one
+ * added beside the old ones, leaves every earlier expectation standing and does not count.
+ */
+export function rewroteTests(ledger: LedgerLike): boolean {
+  for (const [file, entry] of ledger) {
+    if (entry.existedBefore === false || !(isTestPath(file) || SNAPSHOT.test(file.replace(/\\/g, '/')))) continue;
+    if (entry.deleted) return true;
+    const now = lineCounts(entry.afterContent);
+    for (const [line, count] of lineCounts(entry.beforeContent ?? '')) if (line.trim() && (now.get(line) ?? 0) < count) return true;
+  }
+  return false;
+}
+
 /** How many tests passed, from the summary line the runner printed. Null when no summary is recognised: then the check is not skipped. */
 function passedCount(output: string): number | null {
   const counts: number[] = [];
@@ -167,6 +185,7 @@ export function skipIndependentCheck(ctx: { ledger: LedgerLike; goalEvidence?: u
   if (ctx.goalEvidence) return null;
   const lines = changedLineCount(ctx.ledger);
   if (lines >= SMALL_CHANGE_LINES) return null;
+  if (rewroteTests(ctx.ledger)) return null;
   if (!testsPassedSince(holder, mark)) return null;
   return `${lines} changed line${lines === 1 ? '' : 's'}, and the project's tests passed after the last edit`;
 }

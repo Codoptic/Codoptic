@@ -202,6 +202,30 @@ describe('skip the second check on a small tested change', () => {
     expect(testsPassedSince(h3, 'M1')).toBe(false);
   });
 
+  // The tests that passed have to be the project's own. Fitted to the code, they pass whatever it does.
+  it.each([
+    ['an expectation was rewritten', { 'price.test.ts': entry('expect(total(2)).toBe(5 - 1);', 'expect(total(2)).toBe(5);') }],
+    ['a test was switched off', { 'src/__tests__/price.ts': entry("it.skip('adds', () => {});\nit('b', () => {});", "it('adds', () => {});\nit('b', () => {});") }],
+    ['a Python test was rewritten', { 'tests/test_price.py': entry('assert total(2) == 4', 'assert total(2) == 5') }],
+    ['a test file was deleted', { 'price.test.ts': entry('', "it('adds', () => {});", { deleted: true }) }],
+    ['a stored snapshot was replaced', { 'src/__snapshots__/price.snap': entry('total: 4', 'total: 5') }],
+  ])('is not skipped when %s in the same run', (_what, tests) => {
+    const ledger = ledgerOf({ 'price.ts': entry('const a = 2;', 'const a = 1;'), ...(tests as Record<string, ReturnType<typeof entry>>) });
+    const h = holder();
+    noteTestRuns(h, 'M1', [run({})]);
+    expect(skipIndependentCheck({ ledger } as never, h, 'M1')).toBeNull();
+  });
+
+  it.each([
+    ['a new test file', { 'price.test.ts': entry("it('adds', () => {});") }],
+    ['a test added to an existing file', { 'price.test.ts': entry("it('a', () => {});\nit('b', () => {});\n", "it('a', () => {});\n") }],
+  ])('is still skipped with %s, since every test that was there still holds', (_what, tests) => {
+    const ledger = ledgerOf({ 'price.ts': entry('const a = 2;', 'const a = 1;'), ...(tests as Record<string, ReturnType<typeof entry>>) });
+    const h = holder();
+    noteTestRuns(h, 'M1', [run({})]);
+    expect(skipIndependentCheck({ ledger } as never, h, 'M1')).toMatch(/the project's tests passed/);
+  });
+
   it('is never skipped in a goal run, whose own ending uses the check', () => {
     const ctx = { ledger: small(), goalEvidence: {} } as never as object;
     noteTestRuns(ctx, 'M1', [run({})]);
