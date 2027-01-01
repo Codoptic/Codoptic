@@ -103,8 +103,8 @@ import { startAudit, startReview } from '@/components/runs/runsApi';
 import { getApiKey } from './workspace/helpers';
 import { ImproveCard } from '@/components/improve/ImproveCard';
 import { ImproveGoal } from '@/components/improve/ImproveGoal';
-import { proposeImproveCard, type ImproveCardProposal, type ImproveProvider } from '@/lib/code-space/client/improveRequests';
 import { parseImproveCommand } from '@/lib/code-space/client/improveCommand';
+import { useImproveCommand } from './useImproveCommand';
 import { planBranch } from './workspace/branchConversation';
 import { useRegisterPaletteCommands } from '@/components/command-palette/CommandPaletteProvider';
 import { BranchBanner } from './BranchBanner';
@@ -674,9 +674,6 @@ export function AgentPanel({
   const [agentsWanted, setAgentsWanted] = useState(false);
   const agents = useAgentViews(agentsWanted || Boolean(agent));
   const [prompt, setPrompt] = useState(() => composerDrafts.get(session?.id ?? '')?.text ?? '');
-  const [improveTick, setImproveTick] = useState(0);
-  const [improveCard, setImproveCard] = useState<{ card: ImproveCardProposal; root: string; name: string; sessionId: string; provider: ImproveProvider; requestId: number; pending: boolean } | null>(null);
-  const improveRequests = useRef(0);
   // An app card's text is added to this chat's message box on a new line; it is never sent from here. The card's event
   // bubbles up to this panel only, so a second chat open at the same time does not receive it (components/chat/AppCard.tsx).
   const panelRoot = useRef<HTMLDivElement>(null);
@@ -1228,50 +1225,28 @@ export function AgentPanel({
   /** A name the project or the person gave a command of their own keeps its meaning. */
   const ownCommandNames = slashCommands.filter((command) => command.origin === 'project' || command.origin === 'user').map((command) => command.name);
 
-  /** The model, as a number goal's proposal asks for it. */
-  const improveProviderInfo = (): ImproveProvider => {
-    const { provider } = useDiagramStore.getState();
-    return { providerId: provider.provider, model: provider.customModel?.trim() || provider.model || getProviderDefaultModel(provider.provider), apiKey: provider.apiKey || getApiKey(provider.provider) || '' };
-  };
-  /**
-   * /improve <sentence>: the card at once, with "Working out the measure...". The answer fills the fields the person has not typed into.
-   * The box is emptied as for any sent command; closing the card puts the sentence back.
-   */
-  const runImproveCommand = (sentence: string) => {
-    if (!projectRootPath || !session?.id) return setReviewNotice({ text: 'Open a folder to improve a number.' });
-    const root = projectRootPath;
-    const name = root.split('/').filter(Boolean).pop() ?? root;
-    const sessionId = session.id;
-    const providerInfo = improveProviderInfo();
-    const requestId = ++improveRequests.current;
-    const blank = (text: string, reason: string): ImproveCardProposal => ({ sentence: text, settings: { command: '', rule: { kind: 'line', pattern: '' }, direction: 'lower' }, reason });
-    const open = (card: ImproveCardProposal, pending: boolean) => setImproveCard({ card, root, name, sessionId, provider: providerInfo, requestId, pending });
-    setPrompt('');
-    setPromptMentions([]);
-    setSlash(null);
-    if (!sentence) return open(blank('', 'Say which number to improve, or fill in the card.'), false);
-    open(blank(sentence, 'Working out the measure...'), true);
-    void proposeImproveCard(sentence, providerInfo).then(({ card, unreachable }) => {
-      // A card closed, or replaced by a newer /improve, takes no answer.
-      setImproveCard((current) => {
-        if (!current || current.requestId !== requestId) return current;
-        const next = card ?? blank(sentence, unreachable ? 'The model cannot be reached, so no card was made. Fill in the card, or send the sentence as a message.' : 'No number to improve was found in that sentence. Fill in the card, or send the sentence as a message.');
-        return { ...current, card: next, pending: false };
-      });
-    });
-  };
-  const closeImproveCard = () => {
-    const sentence = improveCard?.card.sentence ?? '';
-    setImproveCard(null);
-    if (sentence) setPrompt((current) => (current.trim() ? current : sentence));
-  };
+  // The /improve card and its goal view: the card's state, the model's settings and the improve command (useImproveCommand.ts).
+  const improve = useImproveCommand({
+    projectRootPath,
+    sessionId: session?.id,
+    setReviewNotice,
+    box: {
+      empty: () => {
+        setPrompt('');
+        setPromptMentions([]);
+        setSlash(null);
+      },
+      restore: (sentence) => setPrompt((current) => (current.trim() ? current : sentence)),
+    },
+  });
+  const { improveCard, improveTick, improveProviderInfo, runImproveCommand, closeImproveCard, dropImproveCard, bumpImproveTick } = improve;
 
   /** The one way out of the message box, for Enter and for the button. */
   const send = (text: string, mentions: SelectedMention[], now = false) => {
     const value = text.trim();
     if (!value && !pointing.items.length) return;
-    const improve = parseImproveCommand(value);
-    if (improve) return runImproveCommand(improve.sentence);
+    const improveCommand = parseImproveCommand(value);
+    if (improveCommand) return runImproveCommand(improveCommand.sentence);
     const app = parseAppCommand(value, ownCommandNames);
     if (app) return runAppCommand(app.name, app.rest);
     const audit = parseAuditCommand(value);
@@ -1474,7 +1449,7 @@ export function AgentPanel({
             projectName={root.split('/').filter(Boolean).pop() ?? root}
             sessionId={session.id}
             provider={improveProviderInfo()}
-            onStarted={() => setImproveTick((tick) => tick + 1)}
+            onStarted={bumpImproveTick}
           />
         </div>
       );
@@ -1675,12 +1650,12 @@ export function AgentPanel({
             provider={improveCard.provider}
             onClose={closeImproveCard}
             onStarted={() => {
-              setImproveCard(null);
-              setImproveTick((tick) => tick + 1);
+              dropImproveCard();
+              bumpImproveTick();
             }}
             onSendNormal={() => {
               const sentence = improveCard.card.sentence;
-              setImproveCard(null);
+              dropImproveCard();
               send(sentence, []);
             }}
           />
