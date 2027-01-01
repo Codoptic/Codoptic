@@ -3,6 +3,7 @@
  * words the card can show; nothing here decides anything.
  */
 import type { ImproveSettings } from '../runtime/goalStore';
+import type { NumberChoice } from '@/lib/improve/choices';
 import type { ImproveView } from '@/lib/improve/view';
 import { fetchWithTimeout } from './fetchWithTimeout';
 import { describeNetworkError } from './networkError';
@@ -25,6 +26,10 @@ export interface TryResult {
   error?: string;
   sample: string;
   notices: string[];
+  /** The numbers the output holds, each with the rule that reads it: pressed on the card, no pattern is typed. */
+  choices: NumberChoice[];
+  /** The files and scripts the loop freezes for this command: they may not change while it runs. */
+  frozen: string[];
 }
 
 /** The card for a sentence. `card` is null when no measure was proposed; `unreachable` says the model could not be asked at all. */
@@ -44,9 +49,9 @@ export async function tryImproveMeasure(input: Pick<ImproveSettings, 'command' |
   try {
     const response = await fetchWithTimeout('/api/improve/try', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input), timeoutMs: 150_000 });
     const body = (await response.json()) as Partial<TryResult>;
-    return { ok: body.ok === true, value: body.value, error: body.error, sample: body.sample ?? '', notices: body.notices ?? [] };
+    return { ok: body.ok === true, value: body.value, error: body.error, sample: body.sample ?? '', notices: body.notices ?? [], choices: body.choices ?? [], frozen: body.frozen ?? [] };
   } catch (error) {
-    return { ok: false, error: describeNetworkError(error), sample: '', notices: [] };
+    return { ok: false, error: describeNetworkError(error), sample: '', notices: [], choices: [], frozen: [] };
   }
 }
 

@@ -2,7 +2,18 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ImproveCard } from '../ImproveCard';
-import type { ImproveCardProposal, ImproveProvider } from '@/lib/code-space/client/improveRequests';
+import type { ImproveCardProposal, ImproveProvider, TryResult } from '@/lib/code-space/client/improveRequests';
+import { startImproveGoal, tryImproveMeasure } from '@/lib/code-space/client/improveRequests';
+
+vi.mock('@/lib/code-space/client/improveRequests', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/code-space/client/improveRequests')>()),
+  tryImproveMeasure: vi.fn(),
+  startImproveGoal: vi.fn(),
+}));
+const tryMock = vi.mocked(tryImproveMeasure);
+const startMock = vi.mocked(startImproveGoal);
+const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+const result = (patch: Partial<TryResult>): TryResult => ({ ok: false, sample: '', notices: [], choices: [], frozen: [], ...patch });
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root | null = null;
@@ -32,7 +43,7 @@ function type(input: HTMLInputElement, value: string) {
   });
 }
 function button(name: string): HTMLButtonElement {
-  const found = [...(container?.querySelectorAll('button') ?? [])].find((item) => item.textContent?.trim() === name);
+  const found = [...(container?.querySelectorAll('button') ?? [])].find((item) => item.textContent?.trim().startsWith(name));
   if (!found) throw new Error(`no button ${name}`);
   return found;
 }
@@ -76,5 +87,43 @@ describe('ImproveCard while the model is asked', () => {
     render(<ImproveCard card={blank('Say which number to improve, or fill in the card.')} projectRoot="/p" projectName="p" sessionId="s" provider={provider} onStarted={vi.fn()} onClose={onClose} />);
     act(() => button('Close').click());
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('presses a printed number to set the rule, and the card says what it reads', async () => {
+    tryMock.mockResolvedValue(result({ ok: true, value: 12.5, sample: 'time: 12.5 s', choices: [{ value: 12.5, context: 'time: 12.5 s', rule: { kind: 'line', pattern: 'time: ([0-9.]+) s' } }] }));
+    render(<ImproveCard card={answered('npm run bench', 'time: ([0-9.]+)')} projectRoot="/p" projectName="p" sessionId="s" provider={provider} onStarted={vi.fn()} />);
+    await act(async () => button('Try the measure').click());
+    await flush();
+    act(() => button('12.5').click());
+    expect(field('Pattern around the number').value).toBe('time: ([0-9.]+) s');
+    expect(container?.textContent).toContain('It reads 12.5');
+  });
+
+  it('shows the reason in its own words, without "No number was found"', async () => {
+    tryMock.mockResolvedValue(result({ ok: false, error: 'This folder is not a git project, so an improve run cannot start from a commit.' }));
+    render(<ImproveCard card={answered('npm run bench', 'time: ([0-9.]+)')} projectRoot="/p" projectName="p" sessionId="s" provider={provider} onStarted={vi.fn()} />);
+    await act(async () => button('Try the measure').click());
+    await flush();
+    expect(container?.textContent).toContain('This folder is not a git project');
+    expect(container?.textContent).not.toContain('No number was found');
+  });
+
+  it('Start runs the try first, and starts only when it reads a number', async () => {
+    startMock.mockResolvedValue({ ok: true, goal: {} });
+    tryMock.mockResolvedValueOnce(result({ ok: false, error: 'No number matched the pattern.' }));
+    const onStarted = vi.fn();
+    render(<ImproveCard card={answered('npm run bench', 'time: ([0-9.]+)')} projectRoot="/p" projectName="p" sessionId="s" provider={provider} onStarted={onStarted} />);
+    await act(async () => button('Start').click());
+    await flush();
+    expect(tryMock).toHaveBeenCalledTimes(1);
+    expect(startMock).not.toHaveBeenCalled();
+    expect(container?.textContent).toContain('No number matched the pattern.');
+
+    tryMock.mockResolvedValueOnce(result({ ok: true, value: 3, frozen: ['bench.js', 'the "bench" script in package.json'] }));
+    await act(async () => button('Start').click());
+    await flush();
+    expect(startMock).toHaveBeenCalledTimes(1);
+    expect(onStarted).toHaveBeenCalledTimes(1);
+    expect(container?.textContent).toContain('Frozen while the loop runs');
   });
 });

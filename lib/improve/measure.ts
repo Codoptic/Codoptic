@@ -40,7 +40,8 @@ export function readNumber(output: string, rule: NumberRule): ParseResult {
   for (const match of output.matchAll(re)) {
     const captured = match[1];
     if (captured === undefined) return { ok: false, error: 'The number pattern needs one group around the number.' };
-    found.push(Number(captured));
+    // Thousands marks are read as part of the number: "1,234" is 1234. Any other comma is not a number.
+    found.push(Number(/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(captured) ? captured.replace(/,/g, '') : captured));
   }
   if (found.length === 0) return { ok: false, error: 'No number matched the pattern.' };
   if (found.length > 1) return { ok: false, error: `The pattern matched ${found.length} times. Use a pattern that matches one number.` };
@@ -60,6 +61,8 @@ export interface MeasureRun {
   durationMs: number;
   /** The end of the command's output, as the person can read it beside the number (at most 600 characters). */
   sample?: string;
+  /** The whole output, kept in memory for this call only (at most 1 MB). The card reads its numbers from it; nothing stores it. */
+  output?: string;
 }
 
 export interface MeasureOptions {
@@ -125,7 +128,7 @@ export function runMeasure(options: MeasureOptions): Promise<MeasureRun> {
       settled = true;
       clearTimeout(timer);
       options.signal?.removeEventListener('abort', onAbort);
-      resolve({ ...run, durationMs: Date.now() - started, sample: output.slice(-600) });
+      resolve({ ...run, durationMs: Date.now() - started, sample: output.slice(-600), output });
     };
     const kill = () => {
       if (pid !== undefined) stopGroup(pid);

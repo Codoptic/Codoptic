@@ -88,6 +88,7 @@ export function ImproveCard({
 }) {
   const [draft, setDraft] = useState<Draft>(() => draftFrom(card));
   const [tried, setTried] = useState<TryResult | null>(null);
+  const [chosen, setChosen] = useState<number | null>(null);
   const [trying, setTrying] = useState(false);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -111,21 +112,49 @@ export function ImproveCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [answerKey]);
 
-  const tryMeasure = async () => {
-    if (pending) return;
+  /** One run of the measure with the rule as it stands. Returns the result, which the card keeps for its words and choices. */
+  const tryMeasure = async (): Promise<TryResult> => {
     const built = settingsFromDraft(draft);
-    if (!built.ok) return setTried({ ok: false, error: built.error, sample: '', notices: [] });
+    if (!built.ok) {
+      const failed: TryResult = { ok: false, error: built.error, sample: '', notices: [], choices: [], frozen: [] };
+      setTried(failed);
+      return failed;
+    }
     setTrying(true);
     setError(null);
+    setChosen(null);
     const result = await tryImproveMeasure({ projectRoot, command: built.settings.command, rule: built.settings.rule });
     setTrying(false);
     setTried(result);
+    return result;
+  };
+
+  /** Presses a number the try showed: the rule that reads it is set, and the card says what it reads. No pattern is typed. */
+  const choose = (index: number) => {
+    const choice = tried?.choices[index];
+    if (!choice) return;
+    typed.current.add('ruleKind');
+    typed.current.add('pattern');
+    typed.current.add('jsonPath');
+    const { rule } = choice;
+    setDraft((current) => ({
+      ...current,
+      ruleKind: rule.kind,
+      pattern: rule.kind === 'line' ? rule.pattern : current.pattern,
+      jsonPath: rule.kind === 'json' ? rule.path.join('.') : current.jsonPath,
+    }));
+    setChosen(index);
   };
 
   const start = async () => {
     if (pending) return;
     const built = settingsFromDraft(draft);
     if (!built.ok) return setError(built.error);
+    // Start with no try, or after a change: the measure runs first. The goal starts only when it reads a number.
+    if (!tried?.ok) {
+      const result = await tryMeasure();
+      if (!result.ok) return;
+    }
     setStarting(true);
     setError(null);
     const started = await startImproveGoal(sessionId, { projectRoot, projectName, improve: built.settings, ...provider });
@@ -143,16 +172,21 @@ export function ImproveCard({
         <Field label="Command that prints the number" className="sm:col-span-2">
           <input className={field} value={draft.command} onChange={(event) => update('command', event.target.value)} spellCheck={false} />
         </Field>
-        <Segmented label="Where the number is" value={draft.ruleKind} options={RULES} onChange={(value) => update('ruleKind', value)} className="sm:col-span-2" />
-        {line ? (
-          <Field label="Pattern around the number, with one bracket" className="sm:col-span-2">
-            <input className={field} value={draft.pattern} onChange={(event) => update('pattern', event.target.value)} spellCheck={false} placeholder="time: ([0-9.]+)" />
-          </Field>
-        ) : (
-          <Field label="Field that holds the number, keys separated by dots" className="sm:col-span-2">
-            <input className={field} value={draft.jsonPath} onChange={(event) => update('jsonPath', event.target.value)} spellCheck={false} placeholder="bench.time" />
-          </Field>
-        )}
+        <details className="sm:col-span-2 rounded-md border border-ink-600 bg-ink-950 p-2.5">
+          <summary className="cursor-pointer text-ink-100">Edit the rule</summary>
+          <div className="mt-3 grid gap-3">
+            <Segmented label="Where the number is" value={draft.ruleKind} options={RULES} onChange={(value) => update('ruleKind', value)} />
+            {line ? (
+              <Field label="Pattern around the number, with one bracket">
+                <input className={field} value={draft.pattern} onChange={(event) => update('pattern', event.target.value)} spellCheck={false} placeholder="time: ([0-9.]+)" />
+              </Field>
+            ) : (
+              <Field label="Field that holds the number, keys separated by dots">
+                <input className={field} value={draft.jsonPath} onChange={(event) => update('jsonPath', event.target.value)} spellCheck={false} placeholder="bench.time" />
+              </Field>
+            )}
+          </div>
+        </details>
         <Segmented label="Which way is better" value={draft.direction} options={DIRECTIONS} onChange={(value) => update('direction', value)} className="sm:col-span-2" />
         <Field label="Checks that must still pass (optional)">
           <input className={field} value={draft.checksCommand} onChange={(event) => update('checksCommand', event.target.value)} spellCheck={false} placeholder="npm test" />
@@ -169,7 +203,7 @@ export function ImproveCard({
 
       <div className="mt-3 rounded-md border border-ink-600 bg-ink-950 p-2.5" aria-live="polite">
         <div className="flex flex-wrap items-center gap-2">
-          <Button tone="plain" filled onClick={tryMeasure} busy={trying || pending}>Try the measure</Button>
+          <Button tone="plain" filled onClick={() => void tryMeasure()} busy={trying || pending}>Try the measure</Button>
           {!tried && !trying ? <span className="text-ink-300">Not tried yet. The command runs once, and you see the number it reads.</span> : null}
         </div>
         {tried?.ok ? (
@@ -178,8 +212,25 @@ export function ImproveCard({
             {tried.sample ? <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-ink-900 p-2 font-mono text-[12px] text-ink-300">{tried.sample}</pre> : null}
           </div>
         ) : null}
-        {tried && !tried.ok && !trying ? <p role="alert" className="mt-2 text-warn">No number was found: {tried.error}</p> : null}
+        {tried && !tried.ok && !trying ? <p role="alert" className="mt-2 text-warn">{tried.error}</p> : null}
+        {tried && !trying && tried.choices.length > 0 ? (
+          <div className="mt-3">
+            <p className="text-ink-300">Press the number to measure. The card reads it the same way next time.</p>
+            <ul className="mt-1.5 flex flex-col gap-1.5">
+              {tried.choices.map((choice, index) => (
+                <li key={`${index}:${choice.context}`}>
+                  <button type="button" aria-pressed={chosen === index} onClick={() => choose(index)} className={`flex w-full min-w-0 items-baseline gap-2 rounded-md border px-2 py-1 text-left ${chosen === index ? 'border-accent bg-ink-900 text-ink-100' : 'border-ink-600 bg-ink-900 text-ink-100 hover:border-ink-300'}`}>
+                    <span className="shrink-0 font-semibold tabular-nums">{choice.value}</span>
+                    <span className="min-w-0 truncate font-mono text-[12px] text-ink-300">{choice.context}</span>
+                    {chosen === index ? <span className="shrink-0 text-accent">Chosen</span> : null}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         {tried?.notices.map((note) => <p key={note} className="mt-2 text-ink-300">{note}</p>)}
+        {tried && !trying && tried.frozen.length > 0 ? <p className="mt-2 text-ink-300">Frozen while the loop runs, so they cannot change: {tried.frozen.join(', ')}.</p> : null}
       </div>
 
       <ErrorLine message={error} className="mt-2" />

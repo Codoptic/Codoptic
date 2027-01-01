@@ -4,6 +4,8 @@ import { ImproveSettingsSchema } from '@/lib/code-space/runtime/goalStore';
 import { commandBaseEnv } from '@/lib/code-space/runtime/terminalRunner';
 import { startPoint } from '@/lib/improve/gitPorts';
 import { runMeasure } from '@/lib/improve/measure';
+import { numberChoices } from '@/lib/improve/choices';
+import { proposeMeasureSpecs } from '@/lib/improve/frozen';
 
 export const runtime = 'nodejs';
 
@@ -28,6 +30,10 @@ export async function POST(req: Request) {
   }
   const notices = uncommitted > 0 ? [`${uncommitted} ${uncommitted === 1 ? 'file' : 'files'} with unsaved changes ${uncommitted === 1 ? 'is' : 'are'} left out: a run starts from the last commit.`] : [];
   const run = await runMeasure({ command, cwd: projectRoot, rule, timeoutMs: TRY_TIMEOUT_MS, sandbox: { protectProject: true }, env: commandBaseEnv(), signal: req.signal });
-  if (!run.ok) return Response.json({ ok: false, error: run.error ?? 'No number was read.', sample: run.sample ?? '', notices });
-  return Response.json({ ok: true, value: run.value, sample: run.sample ?? '', notices, sandboxed: run.sandboxed === true });
+  // The numbers the output holds, so the person can press the one to measure even when the rule read none or another (V2 piece 3).
+  const choices = numberChoices(run.output ?? '');
+  // The files the loop freezes for this command, so the card can say which ones may not change while it runs.
+  const frozen = await proposeMeasureSpecs(command, projectRoot).then((specs) => specs.map((spec) => (spec.kind === 'file' ? spec.rel : `the "${spec.key}" script in package.json`)), () => []);
+  if (!run.ok) return Response.json({ ok: false, error: run.error ?? 'No number was read.', sample: run.sample ?? '', notices, choices, frozen });
+  return Response.json({ ok: true, value: run.value, sample: run.sample ?? '', notices, choices, frozen, sandboxed: run.sandboxed === true });
 }
