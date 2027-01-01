@@ -24,3 +24,7 @@ export const MAX_MESSAGE_BYTES = 16 * 1024;
 export const MAX_DRAFT_CHARS = 4000;
 /** Network hosts a card may ask for in one session. */
 export const MAX_NETWORK_HOSTS = 8;
+/** Questions of one card that wait for the person at once; a further one is refused. */
+export const MAX_QUESTIONS_WAITING = 5;
+/** After this many refusals in a row the card's questions are answered no, until it is opened again. */
+export const MAX_REFUSALS = 3;

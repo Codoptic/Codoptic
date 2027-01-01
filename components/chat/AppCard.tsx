@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { CARD_MAX_HEIGHT_PX, CARD_MIN_HEIGHT_PX, CARD_SIZE_REPORTS_PER_SECOND, CARD_START_HEIGHT_PX, MAX_DRAFT_CHARS, MAX_LIVE_CARDS, MAX_MESSAGES_PER_SECOND, TEARDOWN_WAIT_MS } from '@/lib/mcpApps/constants';
+import { CARD_MAX_HEIGHT_PX, CARD_MIN_HEIGHT_PX, CARD_SIZE_REPORTS_PER_SECOND, CARD_START_HEIGHT_PX, MAX_DRAFT_CHARS, MAX_LIVE_CARDS, MAX_MESSAGES_PER_SECOND, MAX_QUESTIONS_WAITING, MAX_REFUSALS, TEARDOWN_WAIT_MS } from '@/lib/mcpApps/constants';
 import { cardDocument } from '@/lib/mcpApps/document';
 import { createRateLimiter, errorAnswer, initializeResult, okAnswer, readFrameMessage, settleHeight, themeOfDocument, type FrameRequest } from '@/lib/mcpApps/messages';
 import { claimLive, liveOrParked, releaseLive, subscribeLive } from '@/lib/mcpApps/liveCards';
@@ -44,7 +44,15 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
   // Asks wait in order: a second ask never replaces the first, so no call is left hanging unanswered.
   const [asks, setAsks] = useState<Ask[]>([]);
   const ask = asks[0] ?? null;
-  const queueAsk = (next: Ask) => setAsks((items) => [...items, next]);
+  const waiting = useRef(0);
+  // Times in a row the person said no. After a few, the card's questions are refused for them until they open it again.
+  const refusals = useRef(0);
+  /** Puts a question to the person, or answers no for them when the card keeps asking. */
+  const queueAsk = (next: Ask) => {
+    if (refusals.current >= MAX_REFUSALS || waiting.current >= MAX_QUESTIONS_WAITING) return reply(errorAnswer(next.request, 'The app has asked too many questions.'));
+    waiting.current += 1;
+    setAsks((items) => [...items, next]);
+  };
   const [note, setNote] = useState('');
   // Addresses the view declares that the person has not allowed yet. The view opens without them, and one line asks.
   const [netAsk, setNetAsk] = useState<string[]>([]);
@@ -102,10 +110,14 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
     if (!moved) return;
     ready.current = false;
     stopPending();
+    // A question of the card as it was before the move has nobody left to answer.
+    setAsks([]);
+    waiting.current = 0;
   }
 
   async function buildView() {
     loads.current = 0;
+    refusals.current = 0;
     ready.current = false;
     const res = await fetch('/api/mcp-apps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'view', uri, key: keep?.key, htmlHash: keep?.htmlHash, resultId: keep?.resultId }) }).catch(() => null);
     const body = (await res?.json().catch(() => null)) as { ok?: boolean; html?: string; reason?: string; result?: Record<string, unknown>; network?: { declared: string[]; allowed: string[] } } | null;
@@ -204,6 +216,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
         if (tearing.current?.done === finish) tearing.current = null;
         setSrcDoc(null);
         setAsks([]);
+        waiting.current = 0;
         setStatus(next);
         resolve();
       };
@@ -330,7 +343,16 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
   function decide(allow: boolean) {
     if (!ask) return;
     const current = ask;
+    waiting.current -= 1;
+    refusals.current = allow ? 0 : refusals.current + 1;
     setAsks((items) => items.slice(1));
+    if (refusals.current >= MAX_REFUSALS) {
+      // The ones still waiting get the same answer: the person has said it often enough.
+      for (const left of asks.slice(1)) reply(errorAnswer(left.request, 'The person did not allow this.'));
+      waiting.current = 0;
+      setAsks([]);
+      setNote('This app kept asking, so its questions are refused now. Close it and open it again to let it ask.');
+    }
     if (current.kind === 'call') {
       if (!allow) return reply(errorAnswer(current.request, 'The person did not allow this call.'));
       // The call that runs is the exact one shown in the ask: the same name and the same arguments.

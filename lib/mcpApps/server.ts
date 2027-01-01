@@ -19,6 +19,8 @@ import { evaluateRules, loadRules } from '@/lib/code-space/runtime/permissionRul
  */
 const ASK_TTL_MS = 5 * 60 * 1000;
 const MAX_PENDING_ASKS = 200;
+/** Of one app. Past this its calls are refused until one is used or runs out, so a card cannot push out the question a person is answering. */
+const MAX_PENDING_ASKS_PER_APP = 10;
 
 type Registered = { session: McpSession; name: string; root?: string };
 type AskEntry = { key: string; tool: string; digest: string };
@@ -232,11 +234,12 @@ function digestOf(args: Record<string, unknown>): string {
 }
 
 /** The server gives out an ask for one call: it names the key, the tool and the arguments, lasts a few minutes, and is used once. */
-function issueAsk(entry: AskEntry): string {
+function issueAsk(entry: AskEntry): string | null {
   const asks = registry().asks;
   const now = Date.now();
   for (const [id, ask] of asks) if (ask.expires <= now) asks.delete(id);
-  while (asks.size >= MAX_PENDING_ASKS) asks.delete(asks.keys().next().value as string);
+  // Never the oldest one dropped for a new one: that may be the question on the screen.
+  if (asks.size >= MAX_PENDING_ASKS || [...asks.values()].filter((ask) => ask.key === entry.key).length >= MAX_PENDING_ASKS_PER_APP) return null;
   const id = randomBytes(16).toString('hex');
   asks.set(id, { ...entry, expires: now + ASK_TTL_MS });
   return id;
@@ -285,7 +288,11 @@ export async function runCardCall(input: { key: string; tool: string; args: Reco
   if (decision.plan === 'refuse') return { ok: false, code: 'refused', reason: decision.why };
   if (decision.plan === 'ask') {
     const call: AskEntry = { key: input.key, tool: input.tool, digest: digestOf(input.args) };
-    if (!spendAsk(input.askId, call)) return { ok: false, code: 'needs_confirmation', reason: decision.why, askId: issueAsk(call) };
+    if (!spendAsk(input.askId, call)) {
+      const askId = issueAsk(call);
+      if (!askId) return { ok: false, code: 'refused', reason: 'the app has asked too many questions; it can ask again in a few minutes' };
+      return { ok: false, code: 'needs_confirmation', reason: decision.why, askId };
+    }
   }
   const release = hooks?.hold?.();
   let failed = false;
