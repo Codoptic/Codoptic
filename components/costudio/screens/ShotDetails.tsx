@@ -1,8 +1,8 @@
 'use client';
 
 import { takeLabel } from '../model/takeLabel';
-import { Film, ImagePlus, RefreshCw } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { Film, ImagePlus, RefreshCw, Volume2 } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { CUTS, MOVES, TITLE_PLACES, type Cut, type Job, type Move, type Shot, type ShotFields, type Take } from '@/lib/costudio/types';
 import { assetUrl } from '../api';
 import { VOICES } from '../model/voices';
@@ -15,6 +15,7 @@ import { CommitText } from './Commit';
 import { ClipMaker } from './ClipMaker';
 import type { ClipControl } from '../client/useClipSetup';
 import { TRIM_BUTTON_STEP, needWords, trimChange, type LineNeed } from '../model/trim';
+import { hearLine, stopHearing } from '../client/hear';
 
 export interface ShotDetailsProps {
   filmId: string;
@@ -74,6 +75,20 @@ export function ShotDetails(props: ShotDetailsProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const previewTake = shot.takes.find((t) => t.id === previewId && t.kind === 'clip') ?? null;
   const [trimNote, setTrimNote] = useState<string | null>(null);
+  const [hearing, setHearing] = useState(false);
+  const [hearNote, setHearNote] = useState<string | null>(null);
+  /** Says this shot's line in its own voice and plays it, at most ten seconds, one line at a time. */
+  const hear = async () => {
+    setHearing(true);
+    setHearNote(null);
+    const r = await hearLine(props.filmId, shot.line, shot.voice ?? null, () => setHearing(false));
+    if (!r.ok && !('stale' in r)) {
+      setHearing(false);
+      setHearNote(r.detail);
+    }
+  };
+  // Leaving this shot (or its screen) ends a line that is playing.
+  useEffect(() => () => stopHearing(), []);
   /** One trim button step on the start or end: a change goes to the engine, a line that stops it is said in words. */
   const trimStep = (edge: 'start' | 'end', delta: number) => {
     const { change, note } = trimChange(shot, edge, delta, props.trimNeed ?? null);
@@ -183,10 +198,17 @@ export function ShotDetails(props: ShotDetailsProps) {
         <CommitText multiline label="What is said over this shot" value={shot.line} onCommit={(line) => onSet({ line })} placeholder="The narrator's words, or leave empty." />
         <label className="grid gap-1 text-xs text-ink-300"><span>Voice for this shot</span>
           <select aria-label="Voice for this shot" value={shot.voice ?? ''} onChange={(e) => onSet({ voice: e.target.value || null })} className="h-11 w-full min-w-0 rounded-lg border border-ink-700 bg-ink-950 px-3 text-sm text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:h-9">
-            <option value="">The film&rsquo;s voice</option>
+            <option value="">As the film</option>
             {VOICES.map((v) => <option key={v} value={v}>{v}</option>)}
           </select>
         </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" disabled={!shot.line.trim() || hearing} onClick={() => void hear()} title="Hear this shot's line, at most 10 seconds" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-ink-600 px-3 text-sm text-ink-100 hover:border-ink-400 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:min-h-9">
+            <Volume2 size={16} strokeWidth={1.8} aria-hidden />{hearing ? 'Making the voice…' : 'Hear it'}
+          </button>
+          {hearing ? <button type="button" onClick={stopHearing} className="inline-flex min-h-11 items-center rounded-lg px-3 text-sm text-ink-300 hover:text-ink-100 md:min-h-9">Stop</button> : null}
+        </div>
+        {hearNote ? <p role="status" className="text-xs text-accent-warm">{hearNote}</p> : null}
         <p className={`text-xs ${note ? 'text-accent-warm' : 'text-ink-400'}`} role="status">{note ?? (props.trimNeed ? `${needWords(props.trimNeed.seconds, props.trimNeed.spoken)}; the shot is ${shot.seconds} s` : `Fits in ${shot.seconds} s`)}</p>
       </section>
 

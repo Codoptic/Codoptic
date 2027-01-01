@@ -42,7 +42,7 @@ export const AgentBody = SessionBody.extend({
 export const VersionBody = z.object({ name: z.string().trim().max(60).optional() }).strict();
 export const StepBody = z.object({ requestId: z.string().min(1).max(100).optional() }).strict();
 export const RevealBody = z.object({ hash: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
-export const ListenBody = z.object({ text: z.string().trim().min(1).max(600) }).strict();
+export const ListenBody = z.object({ text: z.string().trim().min(1).max(600), voice: z.string().trim().min(1).max(40).optional() }).strict();
 /** The music: a mood to compose in, a seed for another version, or off. Every field is optional: no body makes another version in the same mood. */
 export const MusicBody = z.object({ mood: z.enum(MUSIC_MOODS).optional(), seed: z.number().int().min(1).max(2147483647).optional(), off: z.boolean().optional(), requestId: z.string().min(1).max(100).optional() }).strict();
 

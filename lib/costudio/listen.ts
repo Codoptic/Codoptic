@@ -26,12 +26,15 @@ export type ListenResult =
   | { ok: true; asset: string; seconds: number }
   | { ok: false; why: 'gone' | 'failed'; error: string };
 
-/** Speaks one line and keeps it as a sound of the film. The same line in the same voice is made once. */
-export async function listenTo(id: string, text: string, deps: ListenDeps = realListenDeps): Promise<ListenResult> {
+/**
+ * Speaks one line and keeps it as a sound of the film. The same line in the same voice is made once. `voice` is a shot's own voice
+ * (from this Mac's list, checked by the route); without it the film's voice is used.
+ */
+export async function listenTo(id: string, text: string, deps: ListenDeps = realListenDeps, voice?: string): Promise<ListenResult> {
   const film = await deps.readProject(id);
   if (!film) return { ok: false, why: 'gone', error: 'There is no such film.' };
   try {
-    const made = await deps.speak(text.trim(), { voice: voiceFor(film.voice.name), rate: film.voice.rate, cacheDir: deps.workDir(id) });
+    const made = await deps.speak(text.trim(), { voice: voiceFor(voice ?? film.voice.name), rate: film.voice.rate, cacheDir: deps.workDir(id) });
     const bytes = new Uint8Array(await fs.readFile(made.file));
     const saved = await deps.storeAsset(id, 'sound', bytes);
     if (!saved.ok) return { ok: false, why: 'failed', error: saved.reason };

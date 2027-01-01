@@ -249,8 +249,8 @@ export async function listenVoice(id: string, text: string): Promise<{ ok: boole
 }
 
 /** Says one line in the film's voice, with the sound's real length, for the player. Null when the sound cannot be made. */
-export async function listenLine(id: string, text: string): Promise<{ asset: string; seconds: number } | null> {
-  const { status, body } = await send<{ asset?: string; seconds?: number }>(`/${id}/listen`, { method: 'POST', body: JSON.stringify({ text }) });
+export async function listenLine(id: string, text: string, voice?: string | null): Promise<{ asset: string; seconds: number } | null> {
+  const { status, body } = await send<{ asset?: string; seconds?: number }>(`/${id}/listen`, { method: 'POST', body: JSON.stringify(voice ? { text, voice } : { text }) });
   return status === 201 && body.asset && typeof body.seconds === 'number' ? { asset: body.asset, seconds: body.seconds } : null;
 }
 
