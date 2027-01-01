@@ -33,6 +33,8 @@ interface WalkContext {
   tokens: Design['tokens'];
   /** The board's own text colour: a block in it takes the theme's ink, so only a colour that differs from it is written. */
   rootColor?: string;
+  /** The background of the board itself: a text block on it takes no shading of its own. */
+  rootFill?: string;
   /** The colour, alignment and weight the element inherits from its ancestors, as the browser sets them. */
   inherited: Inherited;
 }
@@ -42,6 +44,8 @@ interface Inherited {
   color?: string;
   align?: Align;
   bold?: boolean;
+  /** The nearest background behind the element (a band, or a button's own fill), #RRGGBB. */
+  fill?: string;
 }
 
 /** A design's pixels are 96 to the inch, as Word's own picture sizes are. */
@@ -108,6 +112,7 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
     const blocks: Block[] = [];
     const used = new Set<string>();
     ctx.boardWidth = board.w;
+    ctx.rootFill = resolveColour(board.root.style['background-color'] ?? board.root.style.background, design.tokens);
     ctx.ptPerPx = board.w > 0 ? textPt / board.w : undefined;
     ctx.rootColor = resolveColour(board.root.style.color, design.tokens);
     collect(board.root, blocks, left, assets, pictures, used, ctx);
@@ -147,10 +152,11 @@ function readableOnPage(doc: DocumentModel): void {
   const page = normalise(doc.customTheme?.colors.page ?? base.colors.page);
   const ink = doc.customTheme?.colors.ink ?? base.colors.ink;
   // The design's ink first; if that does not read either, the plainest of black and white that does.
-  const fallback = [normalise(ink), '#FFFFFF', '#000000'].reduce((best, c) => (contrastOf(c, page) > contrastOf(best, page) ? c : best));
-  const fix = (color: string | undefined): string | undefined => (color && contrastOf(normalise(color), page) < 4.5 ? fallback : color);
+  const fix = (color: string | undefined, backdrop: string): string | undefined => (color && contrastOf(normalise(color), backdrop) < 4.5 ? fallbackOn(backdrop) : color);
+  // A band or button is read against its own fill, with the same rule: the design's ink, else black or white.
+  const fallbackOn = (backdrop: string) => [normalise(ink), '#FFFFFF', '#000000'].reduce((best, c) => (contrastOf(c, backdrop) > contrastOf(best, backdrop) ? c : best));
   for (const p of doc.pages ?? [])
-    for (const b of p.blocks) if ((b.type === 'text' || b.type === 'heading') && b.color) b.color = fix(b.color);
+    for (const b of p.blocks) if ((b.type === 'text' || b.type === 'heading') && b.color) b.color = fix(b.color, b.type === 'text' && b.fill ? normalise(b.fill) : page);
 }
 
 /** A #RRGGBB value from the writer's own colour, with the short form expanded. */
@@ -213,13 +219,16 @@ function inheritedLook(parent: Inherited, el: DesignElement, tokens: Design['tok
   const numeric = weight && /^\d+$/.test(weight) ? Number(weight) : undefined;
   const bold = weight === 'bold' || weight === 'bolder' || (numeric !== undefined && numeric >= 600) ? true : weight === 'normal' || (numeric !== undefined && numeric < 600) ? false : parent.bold;
   const left: Align | undefined = align === 'center' ? 'center' : align === 'right' || align === 'end' ? 'right' : align === 'left' || align === 'start' ? 'left' : undefined;
-  return { color, align: left ?? parent.align, bold };
+  // A transparent element shows what is behind it, so it keeps the nearest background above it.
+  const fill = resolveColour(el.style['background-color'] ?? el.style.background, tokens) ?? parent.fill;
+  return { color, align: left ?? parent.align, bold, fill };
 }
 
 /** The colour, alignment and weight a text block carries, left out where the design sets none. */
-function lookOf(ctx: WalkContext): { color?: string; align?: Align; bold?: boolean } {
+function lookOf(ctx: WalkContext): { color?: string; align?: Align; bold?: boolean; fill?: string } {
   const { inherited } = ctx;
-  return { ...(colourOf(inherited, ctx) ? { color: colourOf(inherited, ctx) } : {}), ...(inherited.align && inherited.align !== 'left' ? { align: inherited.align } : {}), ...(inherited.bold ? { bold: true } : {}) };
+  const fill = inherited.fill && inherited.fill !== ctx.rootFill ? inherited.fill : undefined;
+  return { ...(colourOf(inherited, ctx) ? { color: colourOf(inherited, ctx) } : {}), ...(inherited.align && inherited.align !== 'left' ? { align: inherited.align } : {}), ...(inherited.bold ? { bold: true } : {}), ...(fill ? { fill } : {}) };
 }
 
 function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<string, string>, pictures: Map<string, PictureInfo>, used: Set<string>, ctx: WalkContext): void {
@@ -330,7 +339,10 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
   }
   if (isText(el)) {
     const { text, runs } = inlineText(el);
-    if (text) out.push({ type: 'text', text, ...(runs ? { runs } : {}), ...lookOf(ctx) });
+    // A button is a word with its link: its address goes on every run, so the word stays a link in Word.
+    const href = el.tag === 'button' ? el.attrs?.href : undefined;
+    const linked = href && text ? (runs ?? [{ text }]).map((r) => ({ ...r, href })) : runs;
+    if (text) out.push({ type: 'text', text, ...(linked ? { runs: linked } : {}), ...lookOf(ctx) });
     return;
   }
   // An empty box with a height is a space to write in (a form's field, a notes box): Word keeps that room as blank lines.

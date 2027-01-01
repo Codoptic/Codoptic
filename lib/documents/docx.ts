@@ -19,6 +19,7 @@ import {
   PageNumber,
   Packer,
   Paragraph,
+  ShadingType,
   Table,
   TableCell,
   TableLayoutType,
@@ -40,8 +41,9 @@ const TWIPS_PER_INCH = 1440;
 const PAGE_WIDTH_IN = 11906 / TWIPS_PER_INCH;
 export const textWidthIn = (theme: Theme): number => PAGE_WIDTH_IN - 2 * theme.margin;
 
-export function para(text: string, theme: Theme, opts: { size?: number; bold?: boolean; italic?: boolean; color?: string; keepNext?: boolean; before?: number; after?: number; align?: Align } = {}): Paragraph {
+export function para(text: string, theme: Theme, opts: { size?: number; bold?: boolean; italic?: boolean; color?: string; keepNext?: boolean; before?: number; after?: number; align?: Align; fill?: string } = {}): Paragraph {
   return new Paragraph({
+    ...(opts.fill ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill: opts.fill.replace('#', '') } } : {}),
     ...(opts.keepNext ? { keepNext: true } : {}),
     ...(opts.align ? { alignment: alignmentOf(opts.align) } : {}),
     spacing: { before: opts.before ?? 0, after: opts.after ?? 140 },
@@ -86,9 +88,9 @@ export function blockParagraphs(block: Block, theme: Theme, pictures: Map<string
     case 'text':
       // Links, bold, slant and code stay as Word text, in the order they were written.
       if (block.runs?.length) {
-        return [new Paragraph({ ...(introduces ? { keepNext: true } : {}), ...(block.align ? { alignment: alignmentOf(block.align) } : {}), spacing: { before: 0, after: introduces ? 100 : 140 }, children: runParts(block.runs, theme, theme.scale.body * 2, block.color ?? theme.colors.ink, block.bold) })];
+        return [new Paragraph({ ...(introduces ? { keepNext: true } : {}), ...(block.fill ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill: block.fill.replace('#', '') } } : {}), ...(block.align ? { alignment: alignmentOf(block.align) } : {}), spacing: { before: 0, after: introduces ? 100 : 140 }, children: runParts(block.runs, theme, theme.scale.body * 2, block.color ?? theme.colors.ink, block.bold) })];
       }
-      return [para(block.text, theme, { keepNext: introduces, after: introduces ? 100 : 140, ...(block.color ? { color: block.color } : {}), ...(block.bold ? { bold: true } : {}), ...(block.align ? { align: block.align } : {}) })];
+      return [para(block.text, theme, { keepNext: introduces, after: introduces ? 100 : 140, ...(block.color ? { color: block.color } : {}), ...(block.bold ? { bold: true } : {}), ...(block.align ? { align: block.align } : {}), ...(block.fill ? { fill: block.fill } : {}) })];
     case 'quote':
       // Room above and below, the quote with its speaker on the next line, and both kept together.
       return [new Paragraph({ keepNext: true, indent: { left: 720 }, spacing: { before: 280, after: 80 }, children: [new TextRun({ text: `\u201C${block.text}\u201D`, italics: true, font: theme.fonts.heading, size: (theme.scale.heading) * 2, color: hex(theme.colors.accent) })] }),
