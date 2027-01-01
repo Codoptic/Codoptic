@@ -10,9 +10,10 @@ import { RUN_COMMANDS, RUN_HELP, runRunCommand, type RunCommandDeps, type RunCom
 import { RunClient, RunCommandError } from './runClient';
 import { colourOn, makeStyle } from './terminalSafe';
 import type { FollowIO } from './follow';
+import { runExport } from '../../cli/exportCommand';
+import { runUsage } from '../../cli/usageCommand';
 
-
-export const TERMINAL_COMMANDS = [...RUN_COMMANDS, 'completion'] as const;
+export const TERMINAL_COMMANDS = [...RUN_COMMANDS, 'completion', 'usage', 'export'] as const;
 
 export interface TerminalEnv {
   argv: string[];
@@ -68,6 +69,20 @@ export async function runTerminalCommand(command: string, env: TerminalEnv): Pro
   if (!connection.allowRemote && !isLocalServerUrl(connection.baseUrl)) {
     env.stderr.write(`codoptic: ${connection.baseUrl} is not this machine. The API token is sent to the server, so pass --allow-remote if that is what you mean.\n`);
     return EXIT.usage;
+  }
+  if (command === 'usage' || command === 'export') {
+    const client = new RunClient({ baseUrl: connection.baseUrl, fetch: env.fetch, headers: env.headers });
+    const print = (text: string) => void env.stdout.write(text);
+    try {
+      if (command === 'usage') return await runUsage(connection.rest, { client, stdout: print });
+      return await runExport(connection.rest, { client, cwd: connection.folder, env: env.env, now: () => new Date(), stdout: print });
+    } catch (error) {
+      if (error instanceof RunCommandError) {
+        env.stderr.write(`codoptic: ${error.message}\n`);
+        return error.exitCode;
+      }
+      throw error;
+    }
   }
   const name = command as RunCommandName;
   if (connection.rest.includes('--help') || connection.rest.includes('-h')) {
