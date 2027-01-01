@@ -154,6 +154,28 @@ export class MemoryManager {
     };
   }
 
+  /**
+   * Memories that match what the run is doing now (an error that repeats, a new area), leaving out those already in the thread.
+   * The first prompt is not the only key: this is called again when the work moves on. Empty when nothing new matches.
+   */
+  async recallNew(root: string, text: string, alreadyInThread: ReadonlySet<string>, limit = 2): Promise<MemoryEntry[]> {
+    const terms = memoryTerms(text);
+    if (!terms.length) return [];
+    const usage = await readMemoryUse(root);
+    const now = this.clock();
+    const entries: MemoryEntry[] = [];
+    for (const file of await this.backend.list(root)) {
+      if (alreadyInThread.has(file)) continue;
+      const entry = await this.backend.read(root, file);
+      if (!entry) continue;
+      const scored = withAge(scoreMemory(entry, terms), usage, now);
+      if (scored.score > 0) entries.push(scored);
+    }
+    const picked = entries.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path)).slice(0, Math.max(0, limit));
+    if (picked.length) await recordMemoryUse(root, picked.map((entry) => entry.path), now);
+    return picked;
+  }
+
   /** Every project memory with its size and age, and the budget. Lists only; nothing is read as used. */
   async inventory(root: string): Promise<MemoryInventory> {
     const usage = await readMemoryUse(root);
@@ -263,6 +285,31 @@ export function formatMemoryContext(context: MemoryContext): string {
 }
 
 const OLD_MARK = '[OLD: not used for 30 days or more; check it still holds]';
+
+/** The note that carries memories found later in a run. Its own first words, so it is never taken for the memory block. */
+const RECALLED_START = 'Memory that matches what the run is doing now';
+
+/** The memories found later in a run, as one note for the thread. Null when there are none. */
+export function formatRecalledMemories(entries: MemoryEntry[]): string | null {
+  if (!entries.length) return null;
+  const rendered = entries.map((entry) => [`--- MEMORY ${entry.path} (${entry.title})${entry.stale ? ` ${OLD_MARK}` : ''} ---`, entry.content, entry.truncated ? '[TRUNCATED]' : ''].filter(Boolean).join('\n'));
+  return [`${RECALLED_START} (not shown earlier in this run). Use it as context; check it still holds:`, ...rendered].join('\n\n');
+}
+
+/** The memory paths a thread already carries, from its memory block or an earlier recall, so they are not sent twice. */
+export function memoryPathsInThread(messages: ReadonlyArray<{ content: string }>): Set<string> {
+  const paths = new Set<string>();
+  for (const message of messages) for (const match of message.content.matchAll(/--- MEMORY (\S+) /g)) paths.add(match[1]!);
+  return paths;
+}
+
+/** A note of the memories that match this text and are not yet in the thread, or null. Used where the run's work has moved on. */
+export async function recallNote(root: string, text: string, thread: ReadonlyArray<{ content: string }>): Promise<string | null> {
+  return formatRecalledMemories(await new MemoryManager().recallNew(root, text, memoryPathsInThread(thread)));
+}
+
+/** Asked at a check-in, once and without a stop: a lesson worth keeping may become a proposal, and the run goes on. */
+export const CHECK_IN_MEMORY_LINE = 'If this check-in showed a lesson worth keeping for this project, you may call propose_memory_update now and carry on with the work. It needs no answer.';
 
 /** How the memory block of a thread begins: the first words of formatMemoryContext, in either form. */
 const MEMORY_BLOCK_STARTS = ['Project memories: ', 'Relevant project memories loaded from /memories'];

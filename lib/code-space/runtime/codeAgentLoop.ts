@@ -49,7 +49,7 @@ import { MODEL_CALL_REQUESTS, RetryBudget } from '@/lib/agent/providers/requestB
 import { contextWindowForModel } from './contextWindowManager';
 import { readOutputCap, rankedRepositoryMap } from './tools/readTools';
 import { allocateContextBudget, ContextOverflowError, isContextLimitError, learnContextWindow, formatEvidenceBody, hasLearnedContextWindow, isReduciblePromptError, noteContextFit, skeletonizeFileContent, estimateTokens } from './contextWindowManager';
-import { formatMemoryContext, isMemoryBlock, type MemoryContext } from './memoryManager';
+import { formatMemoryContext, isMemoryBlock, recallNote, type MemoryContext } from './memoryManager';
 import { EVIDENCE_END } from './contextAssembler';
 import { formatDelegationReport, type DelegationReport } from './delegationPlanner';
 import { formatSkillCatalog, listSkillCatalog, type DiskSkill } from './skills';
@@ -1095,6 +1095,9 @@ export class CodeAgentLoop {
           if (mission) this.messages.push({ role: 'user', harness: 'reload', content: formatMissionBlock(mission, opts.mission?.limits) });
           this.messages.push(...tail);
           this.placeMemoryBlock();
+          // Memory is looked up again here: what the run is on now (its open errors and the files it read) may match a memory the first prompt did not.
+          const recalled = await recallNote(ctx.root, [opts.task, ...work.openErrors, ...work.editedFiles, ...work.readFiles.slice(-8)].join('\n'), this.messages).catch(() => null);
+          if (recalled) this.messages.push({ role: 'user', harness: 'note', content: recalled });
           if (ctx.todoBoard) this.messages.push({ role: 'user', harness: 'reload', content: ctx.todoBoard.format() });
           await ctx.emitRuntime('context.compacted', { messages: this.messages.length, summaryChars: summary.length, message: COMPACT_NOTICE });
           void runPostCompactHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, source: focus !== undefined ? 'manual' : 'auto' }).catch(() => undefined);
