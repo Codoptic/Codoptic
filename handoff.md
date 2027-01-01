@@ -1,8 +1,8 @@
 # Handoff: Codoptic session record
 
-_Updated: 30 December 2026, late evening (UTC+11). Covers 28 to 30 December. Next actions are in [takeover.md](takeover.md)._
+_Updated: 1 January 2027, afternoon (UTC+11). Covers 28 December to 1 January. Next actions are in [takeover.md](takeover.md)._
 
-**Start here:** CI on `main` passes for `a6cfa4bc`, and the build of `92bd5872` (the same app code) is live on port 3230. The long goal from 28 December (below) is **not complete**. Read `takeover.md` and continue from its first item.
+**Start here:** CI on `main` passes for `589a734f`, and the build of `ce43d416` (the same app code) is live on port 3230. The long goal from 28 December (below) is **not complete**. Read `takeover.md` and continue from its first item.
 
 ## 1. Goal and scope
 
@@ -54,6 +54,13 @@ The user's words, condensed. Contract: `.goal-loop/harness-horizon-contract.md` 
 | 30 Dec | Automatic goals | After 20 model turns, not 8 |
 | 30 Dec | Helper cap, token budget | Neither |
 
+| 31 Dec | Harness round: what to build | All groups offered; scope in `takeover.md` |
+| 31 Dec | Small, tested edits | Skip the second check |
+| 31 Dec | A goal whose evidence is doubtful | Send back once, then "needs your look" |
+| 31 Dec | Tests that failed before the goal | Count only when the goal asks for passing tests |
+| 31 Dec | Temporary folders; web search and second-model advice | Do not ask; leave exactly as it is |
+| 1 Jan | Round six: what to build | All groups offered, Tic starting at login, a private link for designs, Microsoft 365 built and connected later |
+
 Decisions taken by the agent during the CI work (not put to the user):
 - CI stays on Node 22, because the README promises Node 22.13 or newer. The code and test config were fixed to suit it.
 - The job is pinned to `ubuntu-24.04`, because Playwright 1.60 cannot install Chromium on 26.04 (today's `ubuntu-latest`).
@@ -99,7 +106,7 @@ Decisions taken by the agent during the CI work (not put to the user):
 
 ### Measured
 - Comparison with other agents, one run each on 15 tasks: OpenCode (free model) 14, Claude Code on Haiku 14, Codex on gpt-6-luna 13, Codoptic 13 (12 before the fixes), Codex (free model) 12. Median time for Codoptic fell from 319 s to 143 s; OpenCode took 85 s. Times are rough: the Mac was busy.
-- `fretboard-guards`: 60, 30 and 20 of 122, then 74 after a fix for stuck helpers. Target 116. Not run since.
+- `fretboard-guards`: 60, 30 and 20 of 122, then 74 after a fix for stuck helpers. Later results are in `takeover.md`.
 - A long run met its goal after about 3 hours on free models, across a 10-minute outage and a restart. Its work was not checked independently.
 - `goal-long3` graded on a copy: 123 of 199 (best before 102, Claude Code 180). The user chose not to resume it.
 - Helper follow-up after a server restart, free model: answered from memory, no second read of the file.

@@ -1,6 +1,6 @@
 # Takeover: next steps for the coding agent
 
-_31 December 2026. Background, rules and decisions are in [handoff.md](handoff.md). Read its section 2 (standing rules) before you touch anything._
+_1 January 2027. Background, rules and decisions are in [handoff.md](handoff.md). Read its section 2 (standing rules) before you touch anything._
 
 ## First ten minutes
 
@@ -13,9 +13,33 @@ lsof -nP -iTCP:3230 -sTCP:LISTEN
 CI is started by hand, once for each large batch, to save the free GitHub quota (the user's decision):
 `gh workflow run CI --repo Codoptic/Codoptic --ref main`
 
-## Round 5 (30 and 31 December): where it stands
+## Harness round (31 December and 1 January): live
 
-**Live since 31 December 2026, 19:20:** port 3230 runs the build of `92bd5872`. GitHub CI passed on `a6cfa4bc`, which differs from it only in tests, the CI file and this file.
+**Live since the afternoon of 1 January 2027:** port 3230 runs the build of `ce43d416`. GitHub CI passed on `589a734f`, which differs from it only in three test files. WhatsApp reconnected, and every main page was opened in a browser. The phone screens were not tried from a real phone.
+
+**What changed:** the main agent sees which checks a helper really ran; Tic's "sent" is compared with what it did; a doubtful goal goes back once and then ends as "needs your look"; only a clear pass counts in reviews and best-of; small, tested edits skip the second check; one step sends at most 12 requests in an outage; temporary folders do not ask.
+
+**Measured, old against new, free models**
+
+| Test | Before | After | Reading |
+| --- | --- | --- | --- |
+| 16 comparison tasks, three runs each | 48 of 48 | 47 of 48 | No loss shown |
+| Median time for a task | 143 s | 93 s | Time ratio 0.80, 95% range 0.58 to 1.10: not proven |
+| Codoptic's own overhead for a task | 1 | 0.31 | Proven lower |
+| `fretboard-guards`, three runs each, one fixed model | 82.7 of 122 | 81.7 of 122 | No difference. The target of 116 was not reached |
+| `writer-system`, four-hour run with an outage and a restart | 123 of 199 | 138 of 199 | One run each. It ran out of time and no completion check ran |
+
+**Not proven yet:** the two long-run faults fixed in `cb2900c2` (one hanging test run 63 times, and a stuck attempt that ended every later one) have not been through another long run.
+
+**Learnt:** run the Linux tests on an overloaded machine before spending a GitHub run. Eleven timing faults in tests showed only there.
+
+## Round six (1 January): being built
+
+Scope, plan and checks: `research_notes/Codoptic round six gaps/PLAN.md` (not committed). Each part has its own worktree in `~/Downloads/codoptic-tk/w1-…` to `w12-…`. Nothing is merged. The second wave starts after the first is merged.
+
+## Round 5 (30 and 31 December): released
+
+Went live on 31 December 2026 with the build of `92bd5872`.
 
 **On `main`:** helpers that survive a restart, best of several tries, saved workflows, run control from the terminal, issue to pull request with proof and watching after the merge, pictures, documents, folder tidying with undo, more watches and meeting notes, agents made from a description, the Plugins page, answering from the phone, pointing at the preview, the ask-from-anywhere box, Codesign, and Costudio with still pictures, a voice, composed music and real moving clips.
 
@@ -29,8 +53,6 @@ CI is started by hand, once for each large batch, to save the free GitHub quota 
 - [x] GitHub CI, passed on the third run (`a6cfa4bc`, seven minutes). The first failed on two dependency cycles (fixed in `92bd5872`). The second hit the 20-minute limit with half the tests done, so the tests now run in four parts side by side
 - [x] Build in `~/Downloads/codoptic-tk/live`, browser smoke test, then `tools/golive.sh`
 
-**Known fault in this build:** the note the main agent gets after every helper says "Checks: none recorded." even when checks ran (`subagentRunner.ts`, a fixed sentence since `dfccf546`). It is first on the harness round's list.
-
 **Trials on free models** (in `~/Downloads/codoptic-agent-bench/tools`): `docs-live.mjs` (six documents, look at every page), `costudio-full.mjs` (a film from one sentence), `clip-page.mts` and `clip-view.mts` (make and play a clip through the page), `codesign-live-n.mjs` (a deck several times), `tic-ledgers.mjs`, `tic-sources.mjs`, `tic-memory-live.mjs`. Each uses its own state folder.
 
 **Learnt this round**
@@ -43,20 +65,20 @@ CI is started by hand, once for each large batch, to save the free GitHub quota 
 
 ## A. Waiting on the user
 - **Browser extension:** reload it on the extensions page to get 1.6.0. Pointing at the preview and the demonstration recorder need it.
-- **FreeRouter:** off since the Mac restarted. Starting it opens a public link to the Mac, so the user starts it (`pnpm remote:start` in its folder). NVIDIA's free models work meanwhile.
+- **FreeRouter:** starting it opens a public link to the Mac, so only the user starts it (`pnpm remote:start` in its folder). Check port 3300 first.
 - **Tool servers for all projects:** the list was emptied by our tests. If the user had one there, it has to be connected again.
 - **Voice:** talk to Tic and speak over its reply, since the fix.
 - FreeRouter's Vercel deployment answers 402 (billing). Cursor and Grok Build sign-in.
 - Slack is on hold: the user has no Slack account.
 
 ## B. Open work
-1. Run `fretboard-guards` again on the current build (`re-bench.ts run --spec-from cmp1-pooled`). Last score 74 of 122; target 116 within 45 minutes.
-2. Repeat the comparison tasks two more times (`scripts/agent-bench/external.ts` for the other agents). One run each cannot separate agents one task apart.
+1. `fretboard-guards` averages about 82 of 122 on one fixed model; the target is 116 within 45 minutes. Two ideas were measured, three runs each (a note to write tests first, a note to send edits together). Neither was shown to help, so neither was merged.
+2. Repeat the comparison tasks for the other agents (`scripts/agent-bench/external.ts`). They have one run each, which cannot separate agents one task apart.
 3. "Add caching." is edited without asking, although the prompt says to ask. OpenCode on the same model asked.
 4. A fix that said to touch nothing else still got a test file.
-5. Codoptic is slower than OpenCode on the same free model. Find which steps cost the most.
+5. Codoptic was slower than OpenCode on the same free model. Its own overhead is now lower; the two have not been compared again. `feature-json-format` and `plan-then-build` got slower.
 6. Talk mode: most noise no longer becomes words, but knocks, typing and music can still come back as "Thank you."
-7. Gaps 2 and 7 to 9 in `reports/Agent harness gaps December 2026.md` (approvals that wait for ever, compaction handoff, prompts in piped commands, the retry header).
+7. A fourth long run on the live build, with an outage and a restart.
 8. Compaction still writes a no-match search as failed. Cosmetic.
 9. Documents: a flyer's place is small and easy to miss; slides with little to say are more than half empty; a report asked for four pages from two facts comes to two.
 10. Costudio: a clip waiting for set-up is lost when the page reloads; the movement does not always follow the words.
