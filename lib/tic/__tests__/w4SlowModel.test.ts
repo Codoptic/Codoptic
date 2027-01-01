@@ -1,6 +1,7 @@
 /** A slow model on this Mac is said to be slow after a minute; one that has stopped for good is given up. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ticModel, SLOW_WORDS, StalledModel, LOCAL_FIRST_WORD_MS } from '../model';
+import type { ProviderSession } from '@/lib/agent/providers';
 
 const script = vi.hoisted(() => ({ run: null as null | ((signal: AbortSignal) => AsyncGenerator<unknown>) }));
 vi.mock('@/lib/agent/providers', async (original) => ({
@@ -8,7 +9,7 @@ vi.mock('@/lib/agent/providers', async (original) => ({
   chatTurnWithToolsStream: (_session: unknown, _messages: unknown, _tools: unknown, options: { signal: AbortSignal }) => script.run!(options.signal),
 }));
 
-const session = { id: 'local', model: 'local-model', endpoint: 'http://127.0.0.1:9/v1', apiKey: '', thinking: false };
+const session: ProviderSession = { id: 'local', model: 'local-model', endpoint: 'http://127.0.0.1:9/v1', apiKey: '', thinking: false };
 const MINUTE = 60_000;
 
 beforeEach(() => {

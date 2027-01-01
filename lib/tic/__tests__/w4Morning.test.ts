@@ -1,7 +1,6 @@
 /** Quiet hours: what they held goes out once when they end, as one message, and only what is still true when it goes. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { notify } from '../service';
-import { saveSettings } from '../settings';
 import { firstTic, updateState } from '../store';
 import { heldCount, holdForMorning, sendMorning } from '../morning';
 import { noteChannelState, outageOpen, resetOutages, setOutageAlert } from '../channels/outage';
