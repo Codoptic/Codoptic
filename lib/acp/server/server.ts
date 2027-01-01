@@ -20,6 +20,7 @@ import { encodeMessage, type FramedItem } from '../framing';
 import { ExecState, readSse, type Approval, type RawEvent } from '../../code-space/cli/exec';
 import { BackendError, type CodopticBackend, type Decision } from './backend';
 import { approvalView, toolCallTitle, toolDiffs, toolLocations } from './display';
+import { StreamRedactor } from './streamRedact';
 
 export const PROTOCOL_VERSION = 1;
 const AGENT_VERSION = '1';
@@ -115,6 +116,8 @@ const REJECT_REASON = 'The person declined this step in the editor. Do not retry
 
 export class AcpServer {
   private readonly sessions = new Map<string, Session>();
+  /** Per session: the answer's text that is still held back for redaction (see streamRedact.ts). */
+  private readonly streams = new Map<string, StreamRedactor>();
   private readonly turns = new Set<Turn>();
   private readonly calls = new Map<number, EditorCall>();
   /** Requests still being answered, and stops still on their way: the editor's input ending waits for them. */
@@ -268,6 +271,8 @@ export class AcpServer {
       };
       const stream = await this.options.backend.startTurn(body, turn.controller.signal);
       const state = new ExecState();
+      this.streams.set(session.id, new StreamRedactor(this.options.redact));
+      try {
       for await (const raw of readSse(stream)) {
         this.noteApproval(turn, raw);
         const line = state.consume(raw);
@@ -279,6 +284,12 @@ export class AcpServer {
         if (line) this.show(session.id, line);
         for (const approval of state.approvals) this.askAboutApproval(turn, approval);
         if (turn.cancelled) break;
+      }
+      } finally {
+        // The held-back end of the answer goes out now, scrubbed, whatever ended the turn.
+        const rest = this.streams.get(session.id)?.flush() ?? '';
+        this.streams.delete(session.id);
+        if (rest) this.notify(session.id, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: rest } });
       }
       if (turn.cancelled) return { stopReason: 'cancelled' };
       if (state.stop === 'run.failed' || (!state.stop && state.errorMessage)) throw new RpcError(this.options.redact(state.errorMessage || 'The run failed.'), ERR.internal);
@@ -418,7 +429,9 @@ export class AcpServer {
     switch (line.type) {
       case 'text': {
         const delta = text(line.delta);
-        if (delta) this.notify(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: this.options.redact(delta) } });
+        // Held back until the next piece, so a key cut across two pieces is still found (see streamRedact.ts).
+        const safe = delta ? (this.streams.get(sessionId)?.push(delta) ?? this.options.redact(delta)) : '';
+        if (safe) this.notify(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: safe } });
         return;
       }
       case 'tool_use': {
