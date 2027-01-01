@@ -90,6 +90,18 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
     await save({ status, note, owner: null });
     return state;
   }
+  const reachesTarget = (value: number) => settings.target !== undefined && (settings.direction === 'lower' ? value <= settings.target : value >= settings.target);
+  /** The starting version measured again, for a target it is believed to meet. Null when the runs do not confirm it. */
+  async function confirmTarget(): Promise<{ median: number; count: number } | null> {
+    const confirm: number[] = [];
+    for (let i = 0; i < settings.runsPerMeasure && !signal.aborted; i += 1) {
+      const run = await ports.measure(bestDir(), { signal, sandbox: measureSandbox });
+      if (run.ok) confirm.push(run.value!);
+    }
+    if (!confirm.length) return null;
+    const confirmedMedian = median(confirm);
+    return reachesTarget(confirmedMedian) ? { median: confirmedMedian, count: confirm.length } : null;
+  }
 
   const bestName = `${settings.id}-best`;
   const bestDir = () => ports.pathOf(bestName);
@@ -127,6 +139,11 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
       best: { commit, branch: '', runs, median: startMedian },
       note: `Starting point: median ${startMedian} over ${runs.length} runs.`,
     });
+    // A target the starting version already meets is believed only after more runs of it: then no try is needed.
+    if (settings.target !== undefined && reachesTarget(startMedian)) {
+      const confirmed = await confirmTarget();
+      if (confirmed) return finish('met', `Target ${settings.target} was already reached at the start: median ${confirmed.median} over ${confirmed.count} more runs. No change was needed.`);
+    }
   }
 
   for (;;) {
@@ -322,14 +339,8 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
     if (settings.target !== undefined) {
       const reached = settings.direction === 'lower' ? decision.trialMedian <= settings.target : decision.trialMedian >= settings.target;
       if (reached) {
-        const confirm: number[] = [];
-        for (let i = 0; i < settings.runsPerMeasure && !signal.aborted; i += 1) {
-          const run = await ports.measure(bestDir(), { signal, sandbox: measureSandbox });
-          if (run.ok) confirm.push(run.value!);
-        }
-        const confirmedMedian = confirm.length ? median(confirm) : null;
-        const confirmed = confirmedMedian !== null && (settings.direction === 'lower' ? confirmedMedian <= settings.target : confirmedMedian >= settings.target);
-        if (confirmed) return finish('met', `Target ${settings.target} reached and confirmed: median ${confirmedMedian} over ${confirm.length} more runs.`);
+        const confirmed = await confirmTarget();
+        if (confirmed) return finish('met', `Target ${settings.target} reached and confirmed: median ${confirmed.median} over ${confirmed.count} more runs.`);
       }
     }
   }

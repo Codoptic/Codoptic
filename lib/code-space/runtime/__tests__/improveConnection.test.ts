@@ -361,3 +361,16 @@ describe('point 7: a measure that can prove a gain, and one that can tell anythi
     expect(state.note).toMatch(/too coarse to tell/);
   }, 120_000);
 });
+
+describe('point 8: a target the starting version already meets', () => {
+  it('ends met at once, with no try made, after the confirming runs', async () => {
+    const { driveImprove } = await import('../run/improveDriver');
+    const goal = await createImproveGoal({ settings: { ...SETTINGS, target: 250 }, root: project, sessionId: 'p8-met', request: request('p8-met'), maxMs: 3_600_000 });
+    let tries = 0;
+    const state = await driveImprove({ goal, runTry: async () => { tries += 1; return null; }, session: null, folderBase: path.join(base, 'folders') });
+    expect(state.status).toBe('met');
+    expect(state.rounds).toHaveLength(0);
+    expect(tries).toBe(0);
+    expect(state.note).toMatch(/already reached at the start/);
+  }, 120_000);
+});
