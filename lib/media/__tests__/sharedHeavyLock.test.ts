@@ -3,7 +3,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { withHeavyLock } from '@/lib/costudio/clips/heavy';
 import { MODELS } from '../catalog';
 import { MANAGED_LOCAL } from '../localSetup';
@@ -52,6 +52,10 @@ function gate() {
   return { promise, open };
 }
 
+const WAITING = 'Waiting for a clip or picture on this Mac to finish. It starts by itself.';
+/** The picture has got as far as the lock. Waited for itself: a fixed pause was too short on a busy machine, and a test that failed there kept the lock from the next ones. */
+const untilWaiting = (store: JobStore, id: string) => vi.waitFor(async () => expect((await store.load(id))?.progress).toBe(WAITING), { timeout: 15_000, interval: 10 });
+
 describe('a picture on this Mac and a clip share one heavy lock', () => {
   it('waits while a clip holds the lock, says so in plain words, then makes the picture', async () => {
     const store = new JobStore(root);
@@ -60,9 +64,8 @@ describe('a picture on this Mac and a clip share one heavy lock', () => {
     const clip = withHeavyLock(() => clipDone.promise);
     const job = await createJob(deps, { prompt: 'a fox', op: 'generate', count: 1, references: [], format: 'png', model: model.id }, route, 'tic');
     const running = runJob(deps, job.id);
-    await sleep(20);
+    await untilWaiting(store, job.id);
     expect(leases()).toBe(0);
-    expect((await store.load(job.id))?.progress).toBe('Waiting for a clip or picture on this Mac to finish. It starts by itself.');
     clipDone.open();
     await clip;
     expect((await running).status).toBe('done');
@@ -76,7 +79,7 @@ describe('a picture on this Mac and a clip share one heavy lock', () => {
     const clip = withHeavyLock(() => clipDone.promise);
     const job = await createJob(deps, { prompt: 'a fox', op: 'generate', count: 1, references: [], format: 'png', model: model.id }, route, 'tic');
     const running = runJob(deps, job.id);
-    await sleep(20);
+    await untilWaiting(store, job.id);
     const cancelled = await cancelJob(deps, job.id);
     expect(cancelled.status).toBe('cancelled');
     expect((await running).status).toBe('cancelled');
@@ -96,9 +99,9 @@ describe('a picture on this Mac and a clip share one heavy lock', () => {
       return runJob(deps, still.id);
     });
     const waiting = [runJob(deps, first.id), runJob(deps, second.id)];
-    await sleep(30);
+    await Promise.all([untilWaiting(store, first.id), untilWaiting(store, second.id)]);
     waitingReady.open();
-    const late = sleep(3_000).then(() => 'stuck' as const);
+    const late = sleep(15_000).then(() => 'stuck' as const);
     expect(await Promise.race([film.then((job) => job?.status), late])).toBe('done');
     expect((await Promise.all(waiting)).map((job) => job.status)).toEqual(['done', 'done']);
   });
