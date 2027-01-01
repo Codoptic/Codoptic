@@ -34,7 +34,8 @@ function show(data) {
     list.appendChild(item);
   });
   document.getElementById("count").textContent = (data.rows || []).length + " tasks";
-  send({ method: "ui/notifications/size-changed", params: { height: document.body.scrollHeight } });
+  // The whole page, margins and the row of buttons included: the body's own box ends above the buttons.
+  send({ method: "ui/notifications/size-changed", params: { height: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight) } });
 }
 window.addEventListener("message", function (event) {
   var m = event.data;
