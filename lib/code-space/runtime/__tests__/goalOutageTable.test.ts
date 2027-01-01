@@ -29,6 +29,8 @@ async function drive<T>(promise: Promise<T>): Promise<T> {
   for (let step = 0; step < 400_000 && !settled; step += 1) {
     await vi.advanceTimersByTimeAsync(1_000);
     await new Promise((resolve) => setImmediate(resolve));
+    // A file still being read or written takes no fake time: on a busy computer it took minutes of it, and the wait looked too long.
+    while (!settled && process.getActiveResourcesInfo().some((name) => name.startsWith('FSReq'))) await new Promise((resolve) => setImmediate(resolve));
   }
   return tracked;
 }

@@ -516,7 +516,17 @@ async function openPage(context: BrowserContext, board: ShareBoard, css: string,
   return page;
 }
 
+/**
+ * Waits until the page has been drawn as it now is. On a busy computer a picture taken straight after a scroll showed the page before
+ * it, and a text a visitor can see was left out of the copy 36 times in 144 (2 January 2027). Two frames: the first may be under way.
+ */
+const DRAWN = `new Promise(function (done) {
+  setTimeout(done, 2000);
+  requestAnimationFrame(function () { requestAnimationFrame(function () { done(); }); });
+})`;
+
 async function shot(page: Page): Promise<Shot> {
+  await page.evaluate(DRAWN);
   const png = PNG.sync.read(await page.screenshot({ type: 'png' }));
   return { width: png.width, height: png.height, data: png.data };
 }
