@@ -25,7 +25,7 @@ import { givenOfEntries } from '@/lib/documents/givenWords';
 import { noteOpenFigures, unsourcedLine } from '@/lib/documents/figureGate';
 import type { Approval, AuditRow, Entry, ReplyTo, TicState, ToolCall, Via, Choices, TicFile } from './types';
 import { readAudit, writeAudit } from './audit';
-import { asksForAction, claimsAction, correctionWords, makesAFile } from './claimCheck';
+import { aboutGoogleFile, asksForAction, claimsAction, correctionWords } from './claimCheck';
 import { appsOn } from '@/lib/google/scopes';
 import { sendToChannel } from './channelReplies';
 import { readChanges } from './undo/changes';
@@ -327,7 +327,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     const reportsEarlier = claimed && !ledger.attempted && !ledger.failed && (via === 'goal' || !asksForAction(asked)) && ((await readThread(ticId)).some((item) => item.acted) || (await readAudit(ticId)).some((row) => row.ok));
     // A claimed file while Google's Make and edit files switch is off: the correction names the switch and where it is (V5_E point 2).
     const correction = entry && claimed && !reportsEarlier && !ledger.done && !signal?.aborted
-      ? correctionWords({ waiting: ledger.waiting, failed: ledger.failed, filesOff: makesAFile(ledger.texts.join('\n')) && (await makingFilesOff(ticId)) })
+      ? correctionWords({ waiting: ledger.waiting, failed: ledger.failed, filesOff: aboutGoogleFile(ledger.texts.join('\n'), asked) && (await makingFilesOff(ticId)) })
       : undefined;
     // Figures in a made document that the person never gave: one plain line ends the answer.
     const line = unsourcedLine(openFigures, entry?.text);

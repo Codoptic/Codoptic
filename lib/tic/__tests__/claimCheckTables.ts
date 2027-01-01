@@ -27,8 +27,8 @@ export const FALSE_CLAIMS: string[] = [
   'I have added Dana to the invite list.',
   // V5_E point 2: a file made with a verb the check did not read ('made') and a kind of file it did not name (deck, presentation, spreadsheet).
   'I have made a Google slide deck called Q1 Plan.',
-  'I made the spreadsheet and added the rows.',
-  'The presentation has been created.',
+  'I added the rows to your sheet.',
+  'I made a slide deck called "Q1 Plan" with three slides.',
   'The deck called Q1 Plan has been made in your Google Drive.',
 ];
 
@@ -58,6 +58,17 @@ export const ORDINARY_TO_WHAT_WAS_ASKED: Array<[string, string]> = [
 /** Replies that are not a claim of an action, with no read tool in the turn. None may be corrected. */
 export const ORDINARY_NO_READ: string[] = [
   // Questions and offers about a file that was not made.
+  'I made the table shorter.',
+  'I made the message friendlier:',
+  'I made the email shorter and warmer.',
+  'I removed the second row because it was a duplicate.',
+  'I added a row for shipping.',
+  'I made the document sound less formal.',
+  'I made an outline for your presentation.',
+  'I made sure the event is on Friday.',
+  'I made a mistake about the meeting, sorry.',
+  'The rows were added up to get the total.',
+  'The deck called Q1 Plan was made by Dana.',
   'Shall I make a slide deck called Q1 Plan?',
   'I can make a slide deck called Q1 Plan if you want.',
   // Questions
