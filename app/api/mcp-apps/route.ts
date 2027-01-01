@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { checkLocalRequest } from '@/lib/security/requestGuard';
 import { readJsonBody } from '@/lib/security/bodyLimit';
-import { readView, runCardCall } from '@/lib/mcpApps/server';
+import { allowCardNetwork, readView, runCardCall } from '@/lib/mcpApps/server';
 
 export const runtime = 'nodejs';
 
@@ -13,6 +13,8 @@ export const runtime = 'nodejs';
 const Hash = z.string().regex(/^[a-f0-9]{64}$/).optional();
 const Body = z.discriminatedUnion('op', [
   z.object({ op: z.literal('view'), key: z.string().min(1).max(64).optional(), uri: z.string().min(1).max(512), htmlHash: Hash, resultId: Hash }),
+  /** The person allowed the card's declared addresses (ui:// address and the server's key). Only the person's click sends this. */
+  z.object({ op: z.literal('allowNetwork'), key: z.string().min(1).max(64), uri: z.string().min(1).max(512), htmlHash: Hash, hosts: z.array(z.string().min(1).max(300)).min(1).max(8) }),
   z.object({
     op: z.literal('call'),
     key: z.string().min(1).max(64),
@@ -38,5 +40,6 @@ export async function POST(req: Request): Promise<Response> {
   const body = Body.safeParse(read.value);
   if (!body.success) return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
   if (body.data.op === 'view') return NextResponse.json(await readView(body.data));
+  if (body.data.op === 'allowNetwork') return NextResponse.json(await allowCardNetwork(body.data, body.data.hosts));
   return NextResponse.json(await runCardCall({ key: body.data.key, tool: body.data.tool, args: body.data.args, askId: body.data.askId, runId: body.data.runId, signal: req.signal }));
 }

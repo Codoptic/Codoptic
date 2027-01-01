@@ -38,6 +38,8 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep }: AppCar
   const ask = asks[0] ?? null;
   const queueAsk = (next: Ask) => setAsks((items) => [...items, next]);
   const [note, setNote] = useState('');
+  // Addresses the view declares that the person has not allowed yet. The view opens without them, and one line asks.
+  const [netAsk, setNetAsk] = useState<string[]>([]);
   // A line the view gave the model (ui/update-model-context). It is shown, and the person can leave it out.
   const [modelLine, setModelLine] = useState<string | null>(null);
   // The frame's height follows the view's own size report, up to the fixed limit (ui/notifications/size-changed).
@@ -69,7 +71,7 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep }: AppCar
     loads.current = 0;
     ready.current = false;
     const res = await fetch('/api/mcp-apps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'view', uri, key: keep?.key, htmlHash: keep?.htmlHash, resultId: keep?.resultId }) }).catch(() => null);
-    const body = (await res?.json().catch(() => null)) as { ok?: boolean; html?: string; reason?: string; result?: Record<string, unknown> } | null;
+    const body = (await res?.json().catch(() => null)) as { ok?: boolean; html?: string; reason?: string; result?: Record<string, unknown>; network?: { declared: string[]; allowed: string[] } } | null;
     kept.current = body?.result ?? null;
     if (!body?.ok || typeof body.html !== 'string') {
       // A view that cannot open gives its live place back at once; opening it again takes a place again.
@@ -78,8 +80,10 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep }: AppCar
       setStatus('error');
       return;
     }
-    // No network address is allowed here: the specification declares them in the resource (_meta.ui.csp), not at run time.
-    const built = cardDocument(body.html, []);
+    // Only the addresses the person allowed for this card are reachable (its declared list, checked in network.ts).
+    const allowed = body.network?.allowed ?? [];
+    setNetAsk((body.network?.declared ?? []).filter((host) => !allowed.includes(host)));
+    const built = cardDocument(body.html, allowed);
     if (!built.ok) {
       releaseLive(id);
       setNote(built.reason);
@@ -240,6 +244,19 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep }: AppCar
     }
   }
 
+  /** The person's word for the declared addresses: they are kept for this app, and the view opens again with them. */
+  async function allowNetwork() {
+    const hosts = netAsk;
+    const res = await fetch('/api/mcp-apps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'allowNetwork', key: keep?.key ?? '', uri, htmlHash: keep?.htmlHash, hosts }) }).catch(() => null);
+    const body = (await res?.json().catch(() => null)) as { ok?: boolean; reason?: string } | null;
+    if (!body?.ok) {
+      setNote(body?.reason ?? 'The addresses could not be allowed.');
+      return;
+    }
+    setNetAsk([]);
+    void buildView();
+  }
+
   function decide(allow: boolean) {
     if (!ask) return;
     const current = ask;
@@ -298,6 +315,19 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep }: AppCar
       ) : null}
       {status === 'live' ? (
         <p className="px-2 pt-1 text-[12px] text-warn">Never type a password here. Codoptic cannot see inside this view.</p>
+      ) : null}
+      {netAsk.length > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ink-700 px-2 py-1" role="status">
+          <span className="min-w-0 break-all">This card wants to load from {netAsk.join(', ')}</span>
+          <span className="flex shrink-0 gap-2">
+            <button type="button" onClick={() => void allowNetwork()} className="ui-target rounded px-2 hover:bg-ink-850">
+              Allow
+            </button>
+            <button type="button" onClick={() => setNetAsk([])} className="ui-target rounded px-2 hover:bg-ink-850">
+              Not now
+            </button>
+          </span>
+        </div>
       ) : null}
       {modelLine ? (
         <div className="flex items-center justify-between gap-2 border-t border-ink-700 px-2 py-1" role="status">

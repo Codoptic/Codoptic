@@ -5,8 +5,10 @@ import type { AutonomyLevel } from '@/lib/code-space/domain';
 import { planCardCall, type CallPlan, type Permission } from './policy';
 import { planTurnCall } from './turnRule';
 import { CARD_MIME, MAX_CARD_HTML_BYTES } from './constants';
-import { loadCardHtml, loadCardResult, sha256, storeCardHtml, storeCardResult } from './store';
+import { loadCardHtml, loadCardNetwork, loadCardResult, sha256, storeCardHtml, storeCardNetwork, storeCardResult } from './store';
 import { recordKeptCard, type KeptRef } from './owners';
+import { declaredHosts, networkHostOf } from './network';
+import { allowHostsFor, allowedHostsOf } from './networkStore';
 import { evaluateRules, loadRules } from '@/lib/code-space/runtime/permissionRules';
 
 /**
@@ -101,6 +103,7 @@ export async function keepCardRun(session: McpSession, key: string, uri: string,
   try {
     const view = await session.readCardResource(uri);
     htmlHash = (await storeCardHtml(view.html)) ?? undefined;
+    if (htmlHash) await storeCardNetwork(htmlHash, declaredHosts(view.csp)).catch(() => undefined);
   } catch {
     htmlHash = undefined;
   }
@@ -121,25 +124,52 @@ export interface ViewRef {
   resultId?: string;
 }
 
-export type ViewAnswer = { ok: true; html: string; mimeType: string; result?: CardToolResult } | { ok: false; code: string; reason: string };
+/** The addresses a view declares, and the ones the person allowed for it (a declared one only). */
+export interface ViewNetwork {
+  declared: string[];
+  allowed: string[];
+}
+
+export type ViewAnswer = { ok: true; html: string; mimeType: string; result?: CardToolResult; network: ViewNetwork } | { ok: false; code: string; reason: string };
+
+async function networkOf(key: string | undefined, uri: string, declared: string[]): Promise<ViewNetwork> {
+  const allowed = key ? (await allowedHostsOf(key, uri)).filter((host) => declared.includes(host)) : [];
+  return { declared, allowed };
+}
 
 /** The card's view: the kept page when there is one, else the live server's. The kept answer of the run comes with it when it exists. */
 export async function readView(ref: ViewRef): Promise<ViewAnswer> {
   const kept = ref.resultId ? ((await loadCardResult(ref.resultId)) as CardToolResult | null) : null;
   if (ref.htmlHash) {
     const html = await loadCardHtml(ref.htmlHash);
-    if (html !== null) return { ok: true, html, mimeType: CARD_MIME, ...(kept ? { result: kept } : {}) };
+    if (html !== null) {
+      const declared = await loadCardNetwork(ref.htmlHash);
+      return { ok: true, html, mimeType: CARD_MIME, ...(kept ? { result: kept } : {}), network: await networkOf(ref.key, ref.uri, declared) };
+    }
   }
   const entry = ref.key ? registry().servers.get(ref.key) : undefined;
   if (!entry || entry.session.state !== 'ready') return { ok: false, code: 'server_not_running', reason: 'The app is not running, so its view cannot open.' };
   try {
     const view = await entry.session.readCardResource(ref.uri);
     if (view.html.length > MAX_CARD_HTML_BYTES) return { ok: false, code: 'mcp_card_too_large', reason: 'The app view is too large, so it is not shown.' };
-    return { ok: true, html: view.html, mimeType: view.mimeType, ...(kept ? { result: kept } : {}) };
+    return { ok: true, html: view.html, mimeType: view.mimeType, ...(kept ? { result: kept } : {}), network: await networkOf(ref.key, ref.uri, declaredHosts(view.csp)) };
   } catch (error) {
     const code = typeof (error as { code?: unknown }).code === 'string' ? String((error as { code: string }).code) : 'view_failed';
     return { ok: false, code, reason: code === 'mcp_card_too_large' ? 'The app view is too large, so it is not shown.' : 'The app view could not be read.' };
   }
+}
+
+/**
+ * The person allowed some of a card's declared addresses. Only those it declares are kept (a card cannot approve its own list),
+ * and the answer is the card's allowed list after the change. Nothing else about the view changes.
+ */
+export async function allowCardNetwork(ref: ViewRef, hosts: readonly string[]): Promise<{ ok: true; allowed: string[] } | { ok: false; reason: string }> {
+  const view = await readView(ref);
+  if (!view.ok) return { ok: false, reason: view.reason };
+  const wanted = hosts.map((host) => networkHostOf(`https://${host}`)).filter((host): host is string => host !== null && view.network.declared.includes(host));
+  if (wanted.length === 0 || !ref.key) return { ok: false, reason: 'None of those addresses is one this app declares.' };
+  const kept = await allowHostsFor(ref.key, ref.uri, wanted);
+  return { ok: true, allowed: kept.filter((host) => view.network.declared.includes(host)) };
 }
 
 export type CallAnswer =

@@ -239,7 +239,7 @@ export class McpSession {
    * The text of an app view (a ui:// resource), read for a card. Only the app MIME type with HTML is returned, and only up to the
    * card size limit. Anything else is refused by name.
    */
-  async readCardResource(uri: string): Promise<{ html: string; mimeType: string }> {
+  async readCardResource(uri: string): Promise<{ html: string; mimeType: string; csp?: unknown }> {
     const client = this.requireReady();
     const response = await this.guard(client.readResource({ uri }), quickLimitMs(this.spec.timeoutMs), 'mcp_call_timeout').catch((error) => {
       throw this.asCallError(error);
@@ -248,7 +248,9 @@ export class McpSession {
     if (!part || response.contents.length !== 1 || typeof part.text !== 'string') throw new McpError('mcp_card_not_html', 'the app view is not one HTML page');
     if (!isCardMime(part.mimeType)) throw new McpError('mcp_card_not_html', 'the app view is not of the app view type');
     if (Buffer.byteLength(part.text, 'utf8') > MAX_CARD_HTML_BYTES) throw new McpError('mcp_card_too_large', 'the app view is too large');
-    return { html: part.text, mimeType: String(part.mimeType) };
+    // The addresses the view declares (_meta.ui.csp): read here, and only approved by the person (lib/mcpApps/network.ts).
+    const meta = (part as { _meta?: { ui?: { csp?: unknown } } })._meta;
+    return { html: part.text, mimeType: String(part.mimeType), ...(meta?.ui?.csp !== undefined ? { csp: meta.ui.csp } : {}) };
   }
 
   /** The question handlers of the calls running now, newest last. A question names no call, so it goes to the newest one. */

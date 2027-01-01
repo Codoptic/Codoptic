@@ -63,7 +63,10 @@ async function dropUnused(refs: KeptRef[]): Promise<void> {
   const used = await referencedFiles();
   for (const ref of refs) {
     const file = fileOf(ref);
-    if (!used.has(file)) await fs.rm(file, { force: true }).catch(() => undefined);
+    if (used.has(file)) continue;
+    await fs.rm(file, { force: true }).catch(() => undefined);
+    // A kept page's declared addresses go with it (store.ts).
+    if (ref.kind === 'html') await fs.rm(path.join(kindFolder('html'), `${ref.id}.network.json`), { force: true }).catch(() => undefined);
   }
 }
 

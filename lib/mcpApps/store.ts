@@ -43,6 +43,22 @@ export async function storeCardHtml(html: string): Promise<string | null> {
   return hash;
 }
 
+/** The addresses a kept page declared, beside it (the same name with .network.json). Written only when there are some. */
+export async function storeCardNetwork(hash: string, hosts: readonly string[]): Promise<void> {
+  if (!HASH.test(hash) || hosts.length === 0) return;
+  await writeOnce(path.join(folderOf('html'), `${hash}.network.json`), JSON.stringify({ hosts }));
+}
+
+export async function loadCardNetwork(hash: string): Promise<string[]> {
+  if (!HASH.test(hash)) return [];
+  try {
+    const parsed = JSON.parse(await fs.readFile(path.join(folderOf('html'), `${hash}.network.json`), 'utf8')) as { hosts?: unknown };
+    return Array.isArray(parsed.hosts) ? parsed.hosts.filter((host): host is string => typeof host === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Reads a kept page. Null when it is missing, malformed, or its content no longer matches its hash. */
 export async function loadCardHtml(hash: string): Promise<string | null> {
   if (!HASH.test(hash)) return null;
