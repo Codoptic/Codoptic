@@ -18,7 +18,7 @@ import { GRANTABLE_SEND_TOOLS } from '../agents/sendScope';
 import { loadGrants, newGrant, revokeGrant, saveGrants } from '../agents/grants';
 import { rehearsalCall, rehearse, type Judge, type RehearsalCall, type RehearsalRunner, type RehearsalStep, type RehearsalTool } from '../agents/rehearsal';
 import { keepLastTry } from '../agents/lastTry';
-import { compareAgent, finishedOf, lookRefusal, nextRunOf, type CompareOutcome, type CompareSide } from '../agents/compareAgent';
+import { caseIdsOf, compareAgent, finishedOf, lookRefusal, nextRunOf, type CompareOutcome, type CompareSide } from '../agents/compareAgent';
 import { fingerprintOf } from '../../evals/fingerprint';
 import { loadStore } from '../../evals/store';
 import { listJobs, markNoticed, startJob, type JobSpec, type Restart } from '../jobs';
@@ -331,7 +331,7 @@ export async function noticeRestartedComparisons(ticId: string): Promise<void> {
       said = `Tic restarted while “${job.name}” was running. It cannot be carried on, so it has not run again.`;
     } else {
       const store = await loadStore(compareItemOf(ticId, request.compare));
-      const { finished, planned } = finishedOf(store.records, { baseline: request.baseline, candidate: request.candidate }, request.startRun, request.runs, found.agent.examples.length);
+      const { finished, planned } = finishedOf(store.records, { baseline: request.baseline, candidate: request.candidate }, request.startRun, request.runs, caseIdsOf(found.agent.examples));
       said = `Tic restarted while “${job.name}” was running. ${finished} of ${planned} runs had finished, and they are kept. Say “continue ${job.name}” to run the rest.`;
     }
     await appendEntry(ticId, { role: 'tic', text: said, ...(job.local ? { private: true } : {}) }).catch(() => undefined);

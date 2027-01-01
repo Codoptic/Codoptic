@@ -60,6 +60,21 @@ export interface CompareOutcome {
 
 const keyOf = (baseline: string, candidate: string) => `${baseline}:${candidate}`;
 
+/**
+ * Each example's run id, from its own text (its input and expected result), not its position. A run kept for one example is
+ * then never counted for another: an example edited, removed or moved between a comparison and its Continue keeps only its
+ * own runs. Two examples with the same text get a count after the id.
+ */
+export function caseIdsOf(examples: ReadonlyArray<{ input: string; expected: string }>): string[] {
+  const seen = new Map<string, number>();
+  return examples.map((example) => {
+    const base = fingerprintOf(JSON.stringify([example.input, example.expected])).slice(0, 16);
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    return count === 0 ? base : `${base}.${count}`;
+  });
+}
+
 /** Outcomes that count as a run finished: it is not run again when a comparison is continued. */
 const FINISHED: ReadonlySet<RunOutcome> = new Set<RunOutcome>(['pass', 'fail', 'error', 'unjudged']);
 
@@ -69,13 +84,13 @@ export function nextRunOf(records: RepeatRecord[], fingerprints: { baseline: str
 }
 
 /** How many runs of one look have finished, out of those planned: what a restart says to the chat. */
-export function finishedOf(records: RepeatRecord[], fingerprints: { baseline: string; candidate: string }, startRun: number, runs: number, cases: number): { finished: number; planned: number } {
-  const planned = cases * 2 * runs;
+export function finishedOf(records: RepeatRecord[], fingerprints: { baseline: string; candidate: string }, startRun: number, runs: number, caseIds: readonly string[]): { finished: number; planned: number } {
+  const planned = caseIds.length * 2 * runs;
   let finished = 0;
-  for (let caseIndex = 0; caseIndex < cases; caseIndex += 1) {
+  for (const caseId of caseIds) {
     for (const version of [fingerprints.baseline, fingerprints.candidate]) {
       for (let run = startRun; run < startRun + runs; run += 1) {
-        if (records.some((record) => record.caseId === String(caseIndex) && record.version === version && record.run === run && FINISHED.has(record.outcome))) finished += 1;
+        if (records.some((record) => record.caseId === caseId && record.version === version && record.run === run && FINISHED.has(record.outcome))) finished += 1;
       }
     }
   }
@@ -116,7 +131,7 @@ export async function compareAgent(options: CompareOptions): Promise<CompareOutc
 
   await keepVersion(options.itemId, { fingerprint: fingerprints.baseline, text: options.baseline.text, label: options.baseline.label }, now());
   await keepVersion(options.itemId, { fingerprint: fingerprints.candidate, text: options.candidate.text, label: options.candidate.label }, now());
-  const caseIds = options.examples.map((_, index) => String(index));
+  const caseIds = caseIdsOf(options.examples);
   const startRun = options.startRun ?? nextRunOf(before.records, fingerprints);
   const sides = { [fingerprints.baseline]: options.baseline, [fingerprints.candidate]: options.candidate };
 
@@ -133,7 +148,7 @@ export async function compareAgent(options: CompareOptions): Promise<CompareOutc
     now,
     sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
     run: async (caseId, version, _run, signal): Promise<RunResult> => {
-      const example = options.examples[Number(caseId)]!;
+      const example = options.examples[caseIds.indexOf(caseId)]!;
       let output: string;
       try {
         output = await sides[version]!.runExample(example.input, signal);
@@ -168,12 +183,14 @@ export async function compareAgent(options: CompareOptions): Promise<CompareOutc
 /** Reads the verdict from every kept run of these two fingerprints. Errors count as fails, with their reason kept. */
 async function finish(options: CompareOptions, fingerprints: { baseline: string; candidate: string }, key: string, looks: number, runs: number, stopped = false, stoppedEarly?: string): Promise<CompareOutcome> {
   const store = await loadStore(options.itemId);
-  const mine = store.records.filter((record) => record.version === fingerprints.baseline || record.version === fingerprints.candidate);
+  const caseIds = caseIdsOf(options.examples);
+  // Only runs of the examples as they are now: a run kept for an example since edited or removed is not counted.
+  const mine = store.records.filter((record) => (record.version === fingerprints.baseline || record.version === fingerprints.candidate) && caseIds.includes(record.caseId));
   const examples: ExampleRuns[] = options.examples.map((example, index) => {
-    const rows = mine.filter((record) => record.caseId === String(index));
+    const rows = mine.filter((record) => record.caseId === caseIds[index]);
     const counted = (version: string) => rows.filter((record) => record.version === version && (record.outcome === 'pass' || record.outcome === 'fail' || record.outcome === 'error'))
       .map((record) => record.outcome === 'pass');
-    return { id: String(index), label: example.input, baseline: counted(fingerprints.baseline), candidate: counted(fingerprints.candidate), judged: rows.some((record) => record.judged) };
+    return { id: caseIds[index]!, label: example.input, baseline: counted(fingerprints.baseline), candidate: counted(fingerprints.candidate), judged: rows.some((record) => record.judged) };
   });
   const verdict = compareExamples(examples, fingerprints, ALPHA_PER_LOOK, looks);
   const planned = options.examples.length * 2 * runs * looks;
