@@ -13,6 +13,8 @@ import { listRepositoryFiles } from '../repoMap';
 import type { TerminalCommand } from '../terminalPolicy';
 import type { CodeAgentContext } from '../tools/context';
 import { markPreExistingFailures } from '../validationBaseline';
+import { projectStatePath } from '../../projectStateDir';
+import { copySourcesForCheck } from './checkCopy';
 import { ValidationRunner, type ValidationRunResult } from '../validationRunner';
 import { MISSION_DIR, missionFileName, readMission, renderMission, type GoalMission, type MissionCheck, type MissionItem } from './document';
 
@@ -378,6 +380,52 @@ export class Mission {
     this.checkedAt = mark;
     this.outcome = { problem: problems.join('\n\n'), failed, shows, excused, askedForTests: asked?.asks ?? false, askedQuote: asked?.quote ?? null };
     return this.outcome;
+  }
+
+  /**
+   * Runs the mission's checks beside the work, while the agent keeps working (W1). They run in a copy of the sources, so nothing in the
+   * project is written: no frozen file is put back and the agent is not stopped. Only the checks' last results are kept. `ran` is false
+   * when nothing could be checked (no checks, the person asked for nothing to run, or the project is too large to copy).
+   */
+  async watchCheck(signal?: AbortSignal): Promise<{ ran: boolean; failed: string[]; passed: string[]; notRun: string[] }> {
+    const none = { ran: false, failed: [], passed: [], notRun: [] };
+    const now = await this.own();
+    if (!now || !now.own.checks.length || noChecksAsked(this.ctx.personSaid)) return none;
+    const dest = projectStatePath(this.ctx.root, 'checks', `beside-${this.ctx.runId.replace(/[^A-Za-z0-9_-]/g, '_')}-${Date.now()}`);
+    if (!(await copySourcesForCheck(this.ctx.root, dest))) return none;
+    try {
+      // The frozen files are what the checks must read: the copy holds them as they were agreed, whatever the agent did to the project.
+      for (const [file, snap] of Object.entries(now.own.frozen ?? {})) {
+        await fs.mkdir(path.dirname(path.join(dest, file)), { recursive: true }).catch(() => undefined);
+        await fs.writeFile(path.join(dest, file), snap.body).catch(() => undefined);
+      }
+      const failed: string[] = [];
+      const passed: string[] = [];
+      const notRun: string[] = [];
+      const results = new Map<string, MissionCheck['last']>();
+      for (const check of now.own.checks) {
+        if (signal?.aborted) return none;
+        const [result] = await this.runner.runValidationCommands(dest, this.ctx.runId, [shell(dest, check.command)], signal);
+        if (signal?.aborted) return none;
+        const at = Date.now();
+        if (!result || result.status === 'skipped' || testsAllSkipped(result.output) || ranNoTests(result.output)) {
+          notRun.push(check.command);
+          results.set(check.command, { at, result: 'not run' });
+        } else if (result.status === 'failed' || testsFailedInOutput(result.output)) {
+          failed.push(check.command);
+          results.set(check.command, { at, result: 'failed' });
+        } else {
+          passed.push(check.command);
+          results.set(check.command, { at, result: 'passed' });
+        }
+      }
+      await this.change((_record, own) => {
+        for (const check of own.checks) check.last = results.get(check.command) ?? check.last;
+      });
+      return { ran: true, failed, passed, notRun };
+    } finally {
+      await fs.rm(dest, { recursive: true, force: true }).catch(() => undefined);
+    }
   }
 
   /**
