@@ -8,7 +8,7 @@ import type { CallOutcome, DiscoveredTool } from '@/lib/code-space/runtime/mcp/s
 import { pinOf } from '@/lib/code-space/runtime/mcp/manager';
 import { fillAsks } from '@/lib/plugins/fill';
 import { catalogueApp } from '@/lib/plugins/catalogue';
-import { offerFrom, serverCatalogue, type McpDeps, type McpLike } from '../connectors/mcp';
+import { serverCatalogue, type McpDeps, type McpLike } from '../connectors/mcp';
 import { endQuestions, askInChat, openQuestions, replyInChat, type Channel } from '../serverQuestions';
 import { turnServerTools } from '../service';
 import { newId } from '../store';
@@ -110,7 +110,10 @@ describe('ten ordinary sessions', () => {
 
   it('7. a reply that is plainly a chat message is not taken as an answer', async () => {
     const pending = askInChat({ ticId: 's7', channel: 'telegram', server: 'maps', message: 'Which city?', fields: [{ name: 'city', title: 'City', kind: 'text', required: true, maxLength: 80 }] }, async () => true);
-    expect(replyInChat('s7', 'telegram', 'Thanks, that is all for today, bye')).toMatchObject({ kind: 'answered' });
+    // Free text is not an answer unless it replies to the question or starts with "answer": the question stays open.
+    expect(replyInChat('s7', 'telegram', 'Thanks, that is all for today, bye')).toEqual({ kind: 'ordinary' });
+    expect(openQuestions('s7')).toBe(1);
+    endQuestions('s7', 'test reset');
     await pending;
     expect(openQuestions('s7')).toBe(0);
   });
@@ -118,9 +121,9 @@ describe('ten ordinary sessions', () => {
   it('8. two jobs ask two questions in one chat, and each gets only its own answer', async () => {
     const first = askInChat({ ticId: 's8', channel: 'telegram', server: 'maps', message: 'Where?', fields: [{ name: 'a', title: 'A', kind: 'text', required: true, maxLength: 80 }] }, async () => true);
     const second = askInChat({ ticId: 's8', channel: 'telegram', server: 'files', message: 'Which file?', fields: [{ name: 'b', title: 'B', kind: 'text', required: true, maxLength: 80 }] }, async () => true);
-    replyInChat('s8', 'telegram', 'Sydney');
+    replyInChat('s8', 'telegram', 'answer: Sydney');
     expect(await first).toEqual({ action: 'accept', content: { a: 'Sydney' } });
-    replyInChat('s8', 'telegram', 'report.pdf');
+    replyInChat('s8', 'telegram', 'answer: report.pdf');
     expect(await second).toEqual({ action: 'accept', content: { b: 'report.pdf' } });
   });
 
