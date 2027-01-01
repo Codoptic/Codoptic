@@ -47,6 +47,14 @@ describe('decideKeep', () => {
     expect(decideKeep({ best: [50, 50], trial: [50, 50], direction: 'lower' }).verdict).toBe('discard');
   });
 
+  it('keeps a real gain although one run was slow on each side (a busy computer)', () => {
+    const best = [700, 705, 710, 712, 715, 718, 720, 722, 725, 870];
+    const trial = [615, 618, 620, 621, 622, 624, 625, 628, 630, 690];
+    const d = decideKeep({ best, trial, direction: 'lower', final: true });
+    expect(d.verdict).toBe('keep');
+    expect(d.reason).toContain('p below 0.001');
+  });
+
   it('does not keep a gain that is smaller than the noise (the spread guards it)', () => {
     // Medians differ by 3, but the runs range over 20: noise, not a gain.
     const best = [100, 110, 90, 105, 95];
