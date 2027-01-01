@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { IconButton } from '@/components/ui/Button';
-import { Code2, Download, Play, MessageSquare, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ChevronLeft, ChevronRight, CircleQuestionMark, ClipboardPaste, Copy, Frame, Lock, LayoutGrid, Maximize2, Minus, Plus, Redo2, StickyNote, Trash2, Undo2, Unlock } from 'lucide-react';
+import { Code2, Download, Play, Share2, MessageSquare, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ChevronLeft, ChevronRight, CircleQuestionMark, ClipboardPaste, Copy, Frame, Lock, LayoutGrid, Maximize2, Minus, Plus, Redo2, StickyNote, Trash2, Undo2, Unlock } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from '@/components/ui';
 import type { Board, DesignElement, DesignOp } from '@/lib/codesign/types';
@@ -19,6 +19,7 @@ import { PhoneMoreMenu } from './PhoneMoreMenu';
 import { headerSlotClass, headerTextClass } from './headerWidth';
 import { nextPageName } from './pageName';
 import { HandToCode } from '../export/HandToCode';
+import { ShareDialog } from '../share/ShareButton';
 import { OFFER_KEY } from '../home/homeClient';
 import { SidePanel } from './SidePanel';
 import { readRememberedPanel, rememberPanel, startPanel } from './panelStart';
@@ -65,7 +66,7 @@ const PHONE_WIDTH = 640;
 
 const BUTTON = 'inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1.5 rounded-md px-2 text-sm text-ink-300 hover:bg-ink-800 hover:text-ink-100 disabled:opacity-40 max-md:h-11 max-md:min-w-11 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent';
 /** On a phone the header keeps one line: these run from the canvas, the menu or the keyboard, and stay on wider screens. */
-const PHONE_HIDDEN = new Set(['note', 'zoom-out', 'zoom', 'zoom-in', 'actual', 'export', 'to-code', 'fit', 'present', 'chat']);
+const PHONE_HIDDEN = new Set(['note', 'zoom-out', 'zoom', 'zoom-in', 'actual', 'export', 'to-code', 'share', 'fit', 'present', 'chat']);
 /** On a phone these move to the toolbar under the top bar, with the pages. */
 const PHONE_TOOLBAR = new Set(['chat', 'fit', 'present']);
 
@@ -94,6 +95,7 @@ export function CodesignEditor({ id }: { id: string }) {
   const [selected, setSelected] = useState<string[]>([]);
   const [exporting, setExporting] = useState(false);
   const [handing, setHanding] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const designId = design?.id;
   const [panHeld, setPanHeld] = useState(false);
   const [fitted, setFitted] = useState(false);
@@ -737,6 +739,8 @@ export function CodesignEditor({ id }: { id: string }) {
     { id: 'actual', label: '100 per cent', shortcut: '⇧0', text: '100%', desktopOnly: true, run: () => setView((v) => zoomTo(v, size, 1)) },
     { id: 'export', label: 'Export', icon: Download, text: 'Export', run: () => setExporting(true) },
     { id: 'to-code', label: 'Hand to Code', icon: Code2, text: 'Hand to Code', run: () => setHanding(true) },
+    // Not on the phone in this version: a link is made at the Mac (PHONE_HIDDEN).
+    { id: 'share', label: 'Share a link', icon: Share2, text: 'Share', run: () => setSharing(true) },
     { id: 'present', label: 'Present', icon: Play, text: 'Present', run: () => router.push(`/codesign/${design?.id ?? id}/present`) },
   ];
   return (
@@ -796,6 +800,7 @@ export function CodesignEditor({ id }: { id: string }) {
       </div>
       {design ? <ExportMenu designId={design.id} boards={readingOrder(design.boards, design.pages).map((b) => ({ id: b.id, name: b.name, w: b.w, h: b.h }))} open={exporting} onOpenChange={setExporting} /> : null}
       {design && handing ? <HandToCode designId={design.id} title={design.title} onClose={() => setHanding(false)} /> : null}
+      {design && sharing ? <ShareDialog designId={design.id} onClose={() => setSharing(false)} onSendToChat={(text) => { setDraftText({ text, nonce: Date.now() }); setPanel('chat'); setSharing(false); }} /> : null}
       {notice ? (
         <div role="alert" className="flex items-center justify-between gap-3 border-b border-ink-800 bg-ink-900 px-3 py-2 text-sm text-ink-100">
           <span>{notice}</span>

@@ -4,7 +4,7 @@ import { readDesign } from '@/lib/codesign/store';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { remoteStatus } from '@/lib/remote/service';
 import { refreshLink, shareDesign, stopLink } from '@/lib/share/owner';
-import { deleteComment, listLinks, ownerComments, revealKey } from '@/lib/share/store';
+import { deleteComment, endAllLinks, listLinks, ownerComments, revealKey, setCommentsOff } from '@/lib/share/store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -18,6 +18,8 @@ const ShareBody = z.discriminatedUnion('action', [
   z.object({ action: z.literal('stop'), linkId: z.string().min(1).max(64) }).strict(),
   z.object({ action: z.literal('reveal'), linkId: z.string().min(1).max(64) }).strict(),
   z.object({ action: z.literal('deleteComment'), linkId: z.string().min(1).max(64), commentId: z.string().min(1).max(64) }).strict(),
+  z.object({ action: z.literal('commentsOff'), linkId: z.string().min(1).max(64), off: z.boolean() }).strict(),
+  z.object({ action: z.literal('endAll') }).strict(),
 ]);
 
 /** What the panel needs: the links of this design, its boards and revision, and whether remote access is on. */
@@ -46,11 +48,20 @@ export async function POST(req: Request, { params }: Params) {
     const made = await shareDesign(id, body.boards, body.expiry);
     if (!made.ok) return Response.json({ error: made.message }, { status: made.status });
     const remote = await remoteStatus();
-    return Response.json({ link: made.link, key: made.key, path: `/d/${made.link.id}#${made.key}`, leftOut: made.leftOut, remote: { on: remote.enabled && remote.running, address: remote.address } });
+    // The descriptions that say something the board does not show: listed before sharing (Piece A fills them in).
+    return Response.json({ link: made.link, key: made.key, path: `/d/${made.link.id}#${made.key}`, leftOut: made.leftOut, descriptions: [] as string[], remote: { on: remote.enabled && remote.running, address: remote.address } });
   }
   if (body.action === 'update') {
     const done = await refreshLink(id, body.linkId);
     return done.ok ? Response.json({ link: done.link }) : Response.json({ error: done.message }, { status: done.status });
+  }
+  if (body.action === 'endAll') {
+    // Every open link, as the decision says. Ends links of other designs too; the panel's words say so.
+    return Response.json({ ended: endAllLinks() });
+  }
+  if (body.action === 'commentsOff') {
+    const ours = listLinks(id).some((link) => link.id === body.linkId);
+    return ours && setCommentsOff(body.linkId, body.off) ? Response.json({ ok: true }) : Response.json({ error: 'That link is not open.' }, { status: 404 });
   }
   if (body.action === 'deleteComment') {
     const gone = listLinks(id).some((link) => link.id === body.linkId) && deleteComment(body.linkId, body.commentId);

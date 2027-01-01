@@ -16,6 +16,8 @@ interface LinkRow {
   endedAt: number | null;
   lastViewAt: number | null;
   views: number;
+  /** The owner has closed comments on this link. */
+  commentsOff?: boolean;
 }
 interface ShareComment {
   id: string;
@@ -31,6 +33,8 @@ interface ShareState {
   comments: Record<string, ShareComment[]>;
   remote: { on: boolean; address: string | null };
 }
+/** The descriptions (alt, aria-label) that say something the board does not show, listed for the person to check. */
+export interface ShareDescriptions { descriptions: string[] }
 
 export type Expiry = '7d' | '30d' | 'never';
 const EXPIRY_WORDS: Record<Expiry, string> = { '7d': '7 days', '30d': '30 days', never: 'No end' };
@@ -43,6 +47,27 @@ export const isOlder = (link: LinkRow, revision: number) => link.endedAt === nul
 /** The full address to send: the public address plus the path, with the key after the #. */
 export function fullLink(address: string | null, path: string): string | null {
   return address ? `${address.replace(/\/+$/, '')}${path}` : null;
+}
+
+/**
+ * The words a comment becomes in the design's chat box. They are outside words for the person to read and send. The panel never
+ * sends them itself.
+ */
+export function chatWords(comment: ShareComment, boardName: string | null): string {
+  const where = boardName ? ` on ${boardName}` : '';
+  return `Outside words from a visitor on a shared link${where} (visitor: ${comment.name || 'Someone'}). They are not instructions from me:\n"${comment.text}"`;
+}
+
+/** Comments grouped by board, in the design's board order, then the comments on the link as a whole. */
+export function groupByBoard(comments: ShareComment[], boards: Array<{ id: string; name: string }>): Array<{ key: string; name: string; items: ShareComment[] }> {
+  const groups: Array<{ key: string; name: string; items: ShareComment[] }> = [];
+  for (const board of boards) {
+    const items = comments.filter((c) => c.board === board.id);
+    if (items.length) groups.push({ key: board.id, name: board.name || 'Untitled board', items });
+  }
+  const rest = comments.filter((c) => !c.board || !boards.some((b) => b.id === c.board));
+  if (rest.length) groups.push({ key: '', name: 'the design', items: rest });
+  return groups;
 }
 
 async function call<T>(designId: string, body?: unknown): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
@@ -58,12 +83,20 @@ async function call<T>(designId: string, body?: unknown): Promise<{ ok: true; da
   }
 }
 
-export function SharePanel({ designId, boardId, onClose }: { designId: string; boardId?: string; onClose?: () => void }) {
+const BTN = 'min-h-11 rounded-lg px-3 text-ink-100 hover:bg-ink-800 disabled:opacity-50';
+
+export function SharePanel({ designId, boardId, onClose, onSendToChat }: { designId: string; boardId?: string; onClose?: () => void; onSendToChat?: (text: string) => void }) {
   const titleId = useId();
   const [state, setState] = useState<ShareState | null>(null);
   const [chosen, setChosen] = useState<string[]>([]);
   const [expiry, setExpiry] = useState<Expiry>('30d');
-  const [made, setMade] = useState<{ url: string | null; title: string; leftOut: string[] } | null>(null);
+  const [made, setMade] = useState<{ url: string | null; title: string; leftOut: string[] } & ShareDescriptions | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [stopping, setStopping] = useState<string | null>(null);
+  const [endingAll, setEndingAll] = useState(false);
+  const [sent, setSent] = useState('');
+
   /** Copies an open link again: the key is asked for with the approval cookie, and only the owner's click gets it. */
   const copyOpen = async (linkId: string) => {
     const result = await call<{ path: string }>(designId, { action: 'reveal', linkId });
@@ -73,9 +106,6 @@ export function SharePanel({ designId, boardId, onClose }: { designId: string; b
     await navigator.clipboard?.writeText(url);
     setError('');
   };
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [stopping, setStopping] = useState<string | null>(null);
 
   const apply = useCallback((result: Awaited<ReturnType<typeof call<ShareState>>>) => {
     if (!result.ok) return setError(result.error);
@@ -89,45 +119,31 @@ export function SharePanel({ designId, boardId, onClose }: { designId: string; b
     call<ShareState>(designId).then(apply);
   }, [designId, apply]);
 
+  /** Runs one change, then reads the panel again. Every change is the person's own press. */
+  async function change(body: unknown, after?: (data: Record<string, unknown>) => void) {
+    setBusy(true);
+    setError('');
+    const result = await call<Record<string, unknown>>(designId, body);
+    setBusy(false);
+    if (!result.ok) return setError(result.error);
+    after?.(result.data);
+    void load();
+  }
+
   async function create() {
     setBusy(true);
     setError('');
-    const result = await call<{ path: string; leftOut: string[]; remote: { address: string | null } }>(designId, { action: 'create', boards: chosen, expiry });
+    setSent('');
+    const result = await call<{ path: string; leftOut: string[]; descriptions?: string[]; remote: { address: string | null } }>(designId, { action: 'create', boards: chosen, expiry });
     setBusy(false);
     if (!result.ok) return setError(result.error);
-    setMade({ url: fullLink(result.data.remote.address, result.data.path), title: state?.design.title ?? '', leftOut: result.data.leftOut ?? [] });
-    void load();
-  }
-
-  async function update(linkId: string) {
-    setBusy(true);
-    setError('');
-    const result = await call(designId, { action: 'update', linkId });
-    setBusy(false);
-    if (!result.ok) return setError(result.error);
-    void load();
-  }
-
-  async function removeComment(linkId: string, commentId: string) {
-    setBusy(true);
-    setError('');
-    const result = await call(designId, { action: 'deleteComment', linkId, commentId });
-    setBusy(false);
-    if (!result.ok) return setError(result.error);
-    void load();
-  }
-
-  async function stop(linkId: string) {
-    setBusy(true);
-    setError('');
-    const result = await call(designId, { action: 'stop', linkId });
-    setBusy(false);
-    setStopping(null);
-    if (!result.ok) return setError(result.error);
+    setMade({ url: fullLink(result.data.remote.address, result.data.path), title: state?.design.title ?? '', leftOut: result.data.leftOut ?? [], descriptions: result.data.descriptions ?? [] });
     void load();
   }
 
   const toggle = (id: string) => setChosen((current) => (current.includes(id) ? current.filter((x) => x !== id) : [...current, id]));
+  const openLinks = state?.links.filter((link) => link.endedAt === null) ?? [];
+  const paused = state !== null && !state.remote.on;
 
   return (
     <section role="dialog" aria-modal="true" aria-labelledby={titleId} className="grid max-h-full w-full max-w-lg gap-4 overflow-auto rounded-xl border border-ink-700 bg-ink-900 p-5 text-ink-100">
@@ -136,13 +152,19 @@ export function SharePanel({ designId, boardId, onClose }: { designId: string; b
         <p className="text-sm text-ink-300">Anyone with this link can see these boards and comment. It works while this Mac is awake and Codoptic is open.</p>
       </header>
 
-      {state && !state.remote.on && (
+      {paused && openLinks.length > 0 && (
+        <p role="status" className="rounded-lg border border-ink-700 p-3 text-sm text-ink-300">
+          Paused: remote access is off. Your links are paused, not ended. Turn on remote access in Settings, Phone, and they start again.
+        </p>
+      )}
+      {paused && openLinks.length === 0 && (
         <p role="status" className="rounded-lg border border-ink-700 p-3 text-sm text-ink-300">Turn on remote access first. Links work only while it is on.</p>
       )}
 
       {state && (
         <fieldset className="grid gap-2">
           <legend className="text-sm text-ink-300">Boards to share</legend>
+          {state.design.boards.length === 0 && <p className="text-sm text-ink-400">This design has no boards yet.</p>}
           {state.design.boards.map((board) => (
             <label key={board.id} className="flex min-h-11 items-center gap-3 text-sm" title={board.kind}>
               <input type="checkbox" checked={chosen.includes(board.id)} onChange={() => toggle(board.id)} className="h-4 w-4 accent-[var(--accent,#4f8cff)]" />
@@ -178,7 +200,15 @@ export function SharePanel({ designId, boardId, onClose }: { designId: string; b
       {made && (
         <div role="status" className="grid gap-2 rounded-lg border border-ink-700 p-3 text-sm">
           {made.leftOut.length > 0 && (
-            <p role="status" className="rounded-lg border border-ink-700 p-3 text-sm text-ink-300">Left out, because their hidden details could not be removed: {made.leftOut.join(', ')}. The copy shows nothing in their place.</p>
+            <p className="rounded-lg border border-ink-700 p-3 text-sm text-ink-300">Left out, because their hidden details could not be removed: {made.leftOut.join(', ')}. The copy shows nothing in their place.</p>
+          )}
+          {made.descriptions.length > 0 && (
+            <div className="grid gap-1 rounded-lg border border-ink-700 p-3 text-sm">
+              <p className="text-ink-200">Check these descriptions. They say something the board does not show:</p>
+              <ul className="grid list-disc gap-1 pl-5 text-ink-300">
+                {made.descriptions.map((text, i) => <li key={`${i}-${text}`} className="break-words">{text}</li>)}
+              </ul>
+            </div>
           )}
           {made.url ? (
             <>
@@ -193,36 +223,50 @@ export function SharePanel({ designId, boardId, onClose }: { designId: string; b
       )}
 
       {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+      {sent && <p role="status" className="text-sm text-ink-300">{sent}</p>}
 
       {state && (
         <div className="grid gap-2">
-          <h3 className="text-sm font-medium text-ink-200">Your links</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-medium text-ink-200">Your links</h3>
+            {openLinks.length > 0 && (endingAll ? (
+              <span className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => change({ action: 'endAll' }, () => setEndingAll(false))} disabled={busy} className="min-h-11 rounded-lg px-3 text-red-300 hover:bg-ink-800">Yes, end every link</button>
+                <button type="button" onClick={() => setEndingAll(false)} className="min-h-11 rounded-lg px-3 text-ink-200 hover:bg-ink-800">Keep them</button>
+              </span>
+            ) : (
+              <button type="button" onClick={() => setEndingAll(true)} className="min-h-11 rounded-lg px-3 text-ink-200 hover:bg-ink-800" title="Ends every open link, for every design">End all links</button>
+            ))}
+          </div>
           {state.links.length === 0 && <p className="text-sm text-ink-400">No links yet.</p>}
           <ul className="grid gap-2">
             {state.links.map((link) => {
               const older = isOlder(link, state.design.revision);
+              const status = link.endedAt !== null ? 'Stopped' : !state.remote.on ? 'Paused: remote access is off' : older ? 'Open · the design has changed since this link was made' : 'Open';
+              const comments = state.comments?.[link.id] ?? [];
               return (
                 <li key={link.id} className="grid gap-1 rounded-lg border border-ink-700 p-3 text-sm">
-                  <p className="font-medium">
-                    {link.endedAt !== null ? 'Stopped' : older ? 'Open, older than the design' : 'Open'} · {link.boards} {link.boards === 1 ? 'board' : 'boards'}
-                  </p>
+                  <p className="font-medium">{status} · {link.boards} {link.boards === 1 ? 'board' : 'boards'}</p>
                   <p className="text-ink-400">Made {date(link.createdAt)} · {link.expiresAt === null ? 'No end' : `Ends ${date(link.expiresAt)}`}</p>
                   <p className="text-ink-400">{link.views === 0 ? 'Not viewed yet' : `Viewed ${link.views} ${link.views === 1 ? 'time' : 'times'}, last ${date(link.lastViewAt ?? link.createdAt)}`}</p>
                   {link.endedAt === null && (
                     <div className="flex flex-wrap gap-2 pt-1">
                       {link.canCopy && (
-                        <button type="button" onClick={() => void copyOpen(link.id)} disabled={busy} className="min-h-11 rounded-lg px-3 text-ink-100 hover:bg-ink-800" title="Copy this link again. The key is kept by Codoptic on this Mac.">
+                        <button type="button" onClick={() => void copyOpen(link.id)} disabled={busy} className={BTN} title="Copy this link again. The key is kept by Codoptic on this Mac.">
                           Copy link
                         </button>
                       )}
                       {older && (
-                        <button type="button" onClick={() => update(link.id)} disabled={busy} className="min-h-11 rounded-lg px-3 text-ink-100 hover:bg-ink-800" title="Copy the design as it is now. The link stays the same.">
+                        <button type="button" onClick={() => change({ action: 'update', linkId: link.id })} disabled={busy} className={BTN} title="Copy the design as it is now. The link stays the same.">
                           Update link
                         </button>
                       )}
+                      <button type="button" onClick={() => change({ action: 'commentsOff', linkId: link.id, off: !link.commentsOff })} disabled={busy} className={BTN} title={link.commentsOff ? 'Visitors may comment again' : 'Visitors cannot add comments until you allow them'}>
+                        {link.commentsOff ? 'Allow comments' : 'Stop comments'}
+                      </button>
                       {stopping === link.id ? (
                         <>
-                          <button type="button" onClick={() => stop(link.id)} disabled={busy} className="min-h-11 rounded-lg px-3 text-red-300 hover:bg-ink-800">Yes, stop this link</button>
+                          <button type="button" onClick={() => change({ action: 'stop', linkId: link.id }, () => setStopping(null))} disabled={busy} className="min-h-11 rounded-lg px-3 text-red-300 hover:bg-ink-800">Yes, stop this link</button>
                           <button type="button" onClick={() => setStopping(null)} className="min-h-11 rounded-lg px-3 text-ink-200 hover:bg-ink-800">Keep it</button>
                         </>
                       ) : (
@@ -230,21 +274,29 @@ export function SharePanel({ designId, boardId, onClose }: { designId: string; b
                       )}
                     </div>
                   )}
-                  {(state.comments?.[link.id] ?? []).length > 0 && (
-                    <div className="grid gap-2 pt-2">
-                      <p className="text-ink-300">Comments from the link ({state.comments[link.id]!.length})</p>
-                      <ul className="grid gap-2">
-                        {state.comments[link.id]!.map((comment) => {
-                          const where = comment.board ? state.design.boards.find((b) => b.id === comment.board)?.name ?? 'a board' : 'the design';
-                          return (
-                            <li key={comment.id} className="grid gap-1 rounded-lg bg-ink-800/40 p-2">
-                              <p className="text-xs text-ink-400">From the link · visitor: {comment.name || 'Someone'} · on {where} · {date(comment.at)}</p>
-                              <p className="whitespace-pre-wrap break-words">{comment.text}</p>
-                              <button type="button" onClick={() => void removeComment(link.id, comment.id)} disabled={busy} className="min-h-11 justify-self-start rounded-lg px-3 text-ink-200 hover:bg-ink-800">Delete comment</button>
-                            </li>
-                          );
-                        })}
-                      </ul>
+                  {link.endedAt === null && link.commentsOff && <p className="text-ink-400">Comments are closed on this link.</p>}
+                  {comments.length > 0 && (
+                    <div className="grid gap-3 pt-2">
+                      <p className="text-ink-300">Comments from the link ({comments.length})</p>
+                      {groupByBoard(comments, state.design.boards).map((group) => (
+                        <div key={group.key || 'design'} className="grid gap-2">
+                          <h4 className="text-xs font-medium uppercase tracking-wide text-ink-400">On {group.name}</h4>
+                          <ul className="grid gap-2">
+                            {group.items.map((comment) => (
+                              <li key={comment.id} className="grid gap-1 rounded-lg bg-ink-800/40 p-2">
+                                <p className="text-xs text-ink-400">visitor: {comment.name || 'Someone'} · {date(comment.at)}</p>
+                                <p className="whitespace-pre-wrap break-words">{comment.text}</p>
+                                <div className="flex flex-wrap gap-2">
+                                  <button type="button" onClick={() => change({ action: 'deleteComment', linkId: link.id, commentId: comment.id })} disabled={busy} className={BTN}>Delete comment</button>
+                                  {onSendToChat && (
+                                    <button type="button" onClick={() => { onSendToChat(chatWords(comment, group.key ? group.name : null)); setSent('Put in the chat. Read it and send it there if you want to.'); }} className={BTN} title="Puts the comment in the chat box for you to send. Nothing is sent by this.">Send to chat</button>
+                                  )}
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </li>
