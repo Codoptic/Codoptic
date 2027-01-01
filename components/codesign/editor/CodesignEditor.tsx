@@ -7,6 +7,7 @@ import { Code2, Download, Play, MessageSquare, AlignCenterHorizontal, AlignCente
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from '@/components/ui';
 import type { Board, DesignElement, DesignOp } from '@/lib/codesign/types';
+import { readClip, writeClip } from '@/lib/codesign/boardClip';
 import { useDesign, type Sync } from '../client/useDesign';
 import { newRequestId } from '../client/planChange';
 import { boardScreenRect, pageBounds } from '../canvas/visible';
@@ -142,7 +143,6 @@ export function CodesignEditor({ id }: { id: string }) {
   const onBoxes = useCallback((board: string, b: Record<string, BoxReport>) => setBoxes((prev) => ({ ...prev, [board]: b })), []);
 
   const page = pageId ?? design?.pages[0]?.id ?? null;
-  const clipboard = useRef<Board[]>([]);
   const pasteCount = useRef(0);
   const chosen: Board[] = design ? design.boards.filter((b) => selected.includes(b.id)) : [];
   // With a sheet open on a phone the canvas is the space above it: fit the selected board into that space, so it stays in view.
@@ -293,14 +293,16 @@ export function CodesignEditor({ id }: { id: string }) {
     else if (slot === 'delete') deleteSelected();
   };
 
+  // The copy is kept in this browser, so a paste works in another design and after a reload. An empty selection keeps the last copy.
   const copySelected = () => {
-    clipboard.current = chosen;
+    if (chosen.length) writeClip(chosen);
   };
 
   const pasteBoards = () => {
-    if (!clipboard.current.length) return;
+    const copied = readClip();
+    if (!copied.length) return;
     pasteCount.current += 1;
-    copyBoards(clipboard.current, 'Pasted', 40 * pasteCount.current);
+    copyBoards(copied, 'Pasted', 40 * pasteCount.current);
   };
 
   const alignSelected = (mode: AlignMode) => act(alignOps(chosen, mode), `Aligned ${chosen.length} boards`);
