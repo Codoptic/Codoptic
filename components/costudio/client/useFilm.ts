@@ -7,14 +7,14 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Job, Op, Project } from '@/lib/costudio/types';
-import { change, history, readFilm, redo as redoOnServer, subscribe, undo as undoOnServer, type ChangeResult, type FilmEvent } from '../api';
+import { change, history, placeLibraryEntry, readFilm, redo as redoOnServer, subscribe, undo as undoOnServer, type ChangeResult, type FilmEvent } from '../api';
 import { applyOps } from '../model/applyOps';
 import { drainQueue, type SendResult } from '../model/syncQueue';
 import { isJobWork, isOwnRequest, isServerWork, markOwnRequest } from './ownRequests';
 
 export type Sync = 'loading' | 'ready' | 'saving' | 'offline' | 'missing';
 
-type Queued = { kind: 'change'; ops: Op[]; requestId: string; label?: string } | { kind: 'undo' | 'redo'; requestId: string };
+type Queued = { kind: 'change'; ops: Op[]; requestId: string; label?: string } | { kind: 'undo' | 'redo'; requestId: string } | { kind: 'place'; entry: string; shot: string; requestId: string };
 
 export interface FilmView {
   project: Project | null;
@@ -28,13 +28,16 @@ export interface FilmView {
   redo: () => void;
   clearNotice: () => void;
   reload: () => Promise<void>;
-  /** Takes in a film the server has just changed for this window (a library use): shown at once when nothing here waits. */
-  takeIn: (project: Project) => void;
+  /** Uses a library entry in a shot. It waits its turn behind the edits still being saved, so neither makes the other out of date. */
+  place: (entry: string, shot: string) => void;
   setJobs: (update: Job[] | ((prev: Job[]) => Job[])) => void;
 }
 
 const STALE = 'Another window changed this film first. The latest version is shown, and your last change was not kept.';
 const OUTSIDE = 'Changed in another window. The latest version is shown.';
+
+/** How often a change that could not reach the app is tried again. */
+const RETRY_MS = 3000;
 
 function newId(): string {
   return `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -51,6 +54,8 @@ export function useFilm(id: string): FilmView {
   const serverRev = useRef(0);
   const queue = useRef<Queued[]>([]);
   const draining = useRef(false);
+  const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const drainAgain = useRef<() => Promise<void>>(async () => {});
   const pendingReload = useRef<'quiet' | 'outside' | false>(false);
 
   const show = useCallback((next: Project) => {
@@ -86,7 +91,15 @@ export function useFilm(id: string): FilmView {
   }, [id]);
 
   const reload = useCallback(async () => {
+    // With an edit still waiting, the server's film is not the newest one: it is read when the queue has gone.
+    const waits = () => {
+      if (queue.current.length === 0) return false;
+      pendingReload.current = pendingReload.current || 'quiet';
+      return true;
+    };
+    if (waits()) return;
     const r = await readFilm(id);
+    if (waits()) return;
     if ('missing' in r) {
       setSync('missing');
       return;
@@ -106,6 +119,8 @@ export function useFilm(id: string): FilmView {
           if (latest.current) latest.current = { ...latest.current, rev: r.rev };
           return 'ok';
         }
+        // Not reached is not refused: the change waits, as it does when the request itself fails.
+        if (r.why === 'offline') return 'offline';
         // Cleared in place: the run that sends the queue holds this same list, and must see it empty.
         queue.current.length = 0;
         if (r.project) adopt(r.project);
@@ -114,8 +129,21 @@ export function useFilm(id: string): FilmView {
         refreshHistory();
         return 'stale';
       }
+      if (item.kind === 'place') {
+        const r = await placeLibraryEntry(id, { entry: item.entry, shot: item.shot, rev: serverRev.current, requestId: item.requestId });
+        if (r.ok) adoptKeepingQueue(r.project);
+        else if (r.why === 'offline') return 'offline';
+        else {
+          // Nothing of this was shown, so nothing is taken back: the edits behind it still go, on the film the server has now.
+          setNotice(r.why === 'stale' ? STALE : r.detail);
+          if (r.project) adoptKeepingQueue(r.project);
+        }
+        refreshHistory();
+        return 'ok';
+      }
       const r = await (item.kind === 'undo' ? undoOnServer : redoOnServer)(id, item.requestId);
       if (!r.ok) {
+        if (r.why === 'offline') return 'offline';
         setNotice(r.detail);
         return 'ok';
       }
@@ -136,6 +164,9 @@ export function useFilm(id: string): FilmView {
       setSync('saving');
       const result = await drainQueue(queue.current, send);
       setSync(result === 'offline' ? 'offline' : 'ready');
+      // A browser says "online" for the network, not for this Mac's own app starting again, so it is also tried every few seconds.
+      if (retry.current) clearTimeout(retry.current);
+      retry.current = result === 'offline' ? setTimeout(() => void drainAgain.current(), RETRY_MS) : null;
     } finally {
       draining.current = false;
     }
@@ -147,6 +178,10 @@ export function useFilm(id: string): FilmView {
       });
     }
   }, [send, reload]);
+
+  useEffect(() => {
+    drainAgain.current = drain;
+  }, [drain]);
 
   useEffect(() => {
     let live = true;
@@ -181,6 +216,7 @@ export function useFilm(id: string): FilmView {
     });
     return () => {
       live = false;
+      if (retry.current) clearTimeout(retry.current);
       window.removeEventListener('online', online);
       stop();
     };
@@ -224,10 +260,11 @@ export function useFilm(id: string): FilmView {
     redo: () => step('redo'),
     clearNotice: () => setNotice(null),
     reload,
-    takeIn: (next: Project) => {
-      if (queue.current.length > 0) return void reload();
-      adopt(next);
-      refreshHistory();
+    place: (entry: string, shot: string) => {
+      const requestId = newId();
+      markOwnRequest(requestId);
+      queue.current.push({ kind: 'place', entry, shot, requestId });
+      void drain();
     },
     setJobs: setJobsState,
   };

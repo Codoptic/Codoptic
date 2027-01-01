@@ -46,6 +46,10 @@ export function useLibrary(): LibraryView {
     void reload();
     return () => {
       if (timer.current) clearTimeout(timer.current);
+      // Leaving the page is not an Undo: a removal still waiting is sent now.
+      const gone = pendingRef.current;
+      pendingRef.current = null;
+      if (gone) void removeLibraryEntry(gone.id);
     };
   }, [reload]);
 

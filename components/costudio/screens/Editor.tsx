@@ -14,7 +14,7 @@ import { useClipSetup } from '../client/useClipSetup';
 import { useFocusReturn } from '../client/focusReturn';
 import { markOwnRequest, markServerWork } from '../client/ownRequests';
 import { useLibrary } from '../client/useLibrary';
-import { placeLibraryEntry, type LibraryItem } from '../api';
+import type { LibraryItem } from '../api';
 import { Player } from '../player/Player';
 import { shortcutFor } from '../model/shortcuts';
 import { momentAtPlayhead, splitAtPlayhead } from '../model/split';
@@ -125,13 +125,8 @@ export function Editor({ id }: { id: string }) {
   };
 
   /** Uses a library entry in the selected shot: the entry's picture is copied into the film, and the shot uses it, as one change. */
-  const placeLibraryInShot = async (item: LibraryItem) => {
-    if (!selected || !project) return;
-    const requestId = `library-${Date.now().toString(36)}`;
-    markOwnRequest(requestId);
-    const r = await placeLibraryEntry(id, { entry: item.id, shot: selected.id, rev: project.rev, requestId });
-    if (r.ok) film.takeIn(r.project);
-    else setNote(r.detail);
+  const placeLibraryInShot = (item: LibraryItem) => {
+    if (selected) film.place(item.id, selected.id);
   };
 
   const setShot = (fields: Partial<Shot>, label = 'Change shot') => {
@@ -268,7 +263,7 @@ export function Editor({ id }: { id: string }) {
       clip={clip}
       onStopJob={(jobId) => void stopJob(id, jobId)}
       library={library}
-      onUseLibrary={(item) => void placeLibraryInShot(item)}
+      onUseLibrary={placeLibraryInShot}
       saving={film.sync === 'saving'}
     />
   ) : (

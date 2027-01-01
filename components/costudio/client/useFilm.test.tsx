@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   change: vi.fn(),
   undo: vi.fn(),
   redo: vi.fn(),
+  placeLibraryEntry: vi.fn(),
   history: vi.fn(async () => ({ canUndo: true, canRedo: false })),
   subscribe: vi.fn((_id: string, _fn: unknown) => () => {}),
 }));
@@ -177,7 +178,14 @@ function slowServer(delayMs: number) {
     return { ok: true, project: current };
   });
   api.history.mockImplementation(async () => ({ canUndo: past.length > 0, canRedo: false }));
-  return { calls, title: () => current.title, past: () => past.length };
+  const place = async (rev: number) => {
+    await wait();
+    if (rev !== current.rev) return { ok: false, why: 'stale', detail: 'x', project: current };
+    past.push(current);
+    current = { ...current, look: 'from the library', rev: current.rev + 1 };
+    return { ok: true, rev: current.rev, project: current };
+  };
+  return { calls, title: () => current.title, look: () => current.look, now: () => current, past: () => past.length, place };
 }
 
 it('Undo is on as soon as an edit is made, and each press takes back exactly one change, even while saving', async () => {
@@ -206,4 +214,77 @@ it('Undo is on as soon as an edit is made, and each press takes back exactly one
   expect(server.title()).toBe('Rain');
   expect(seen.current!.project?.title).toBe('Rain');
   root.unmount();
+});
+
+it('a library entry used while an edit is still being saved: both are kept, in the order made', async () => {
+  const server = slowServer(15);
+  api.placeLibraryEntry.mockImplementation(async (_id: string, req: { rev: number }) => server.place(req.rev));
+  api.readFilm.mockResolvedValue({ project: project(1, 'Rain'), jobs: [] });
+  const root = createRoot(box);
+  await act(async () => root.render(<Probe onView={capture} />));
+  await flush();
+  await act(async () => {
+    seen.current!.act([{ op: 'set', fields: { title: 'Storm' } }], 'Rename');
+    seen.current!.place('entry1', 'shot1');
+    seen.current!.act([{ op: 'set', fields: { title: 'Storm at night' } }], 'Rename');
+  });
+  expect(seen.current!.project?.title).toBe('Storm at night');
+  for (let i = 0; i < 100 && server.calls.changes < 2; i += 1) {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+  }
+  await flush();
+  expect(server.title()).toBe('Storm at night');
+  expect(server.look()).toBe('from the library');
+  expect(seen.current!.project).toMatchObject({ title: 'Storm at night', look: 'from the library' });
+  expect(seen.current!.notice).toBeNull();
+  root.unmount();
+});
+
+it('a reload asked for while an edit is being saved waits for it, so the edit stays on the screen', async () => {
+  const server = slowServer(15);
+  api.readFilm.mockResolvedValue({ project: project(1, 'Rain'), jobs: [] });
+  const root = createRoot(box);
+  await act(async () => root.render(<Probe onView={capture} />));
+  await flush();
+  api.readFilm.mockImplementation(async () => ({ project: server.now(), jobs: [] }));
+  await act(async () => {
+    seen.current!.act([{ op: 'set', fields: { title: 'Storm' } }], 'Rename');
+    await seen.current!.reload();
+  });
+  expect(seen.current!.project?.title).toBe('Storm');
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 60));
+  });
+  expect(seen.current!.project?.title).toBe('Storm');
+  root.unmount();
+});
+
+it('keeps every edit made while the app is not answering, and sends them by itself when it answers again', async () => {
+  // The real client does not throw: it answers { ok: false, why: 'offline' } (api.ts).
+  const server = slowServer(1);
+  const answer = api.change.getMockImplementation()!;
+  let down = true;
+  api.change.mockImplementation(async (...args: unknown[]) => (down ? { ok: false, why: 'offline', detail: 'Failed to fetch' } : answer(...args)));
+  api.readFilm.mockResolvedValue({ project: project(1, 'Rain'), jobs: [] });
+  vi.useFakeTimers();
+  try {
+    const root = createRoot(box);
+    await act(async () => root.render(<Probe onView={capture} />));
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    await act(async () => seen.current!.act([{ op: 'set', fields: { title: 'One' } }]));
+    await act(async () => seen.current!.act([{ op: 'set', fields: { title: 'Two' } }]));
+    await act(async () => vi.advanceTimersByTimeAsync(20_000));
+    expect(seen.current!.project?.title).toBe('Two');
+    expect(seen.current!.sync).toBe('offline');
+    down = false;
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(server.calls.changes).toBe(2);
+    expect(server.title()).toBe('Two');
+    expect(seen.current!.sync).toBe('ready');
+    root.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
 });
