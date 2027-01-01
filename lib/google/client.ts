@@ -120,7 +120,7 @@ export async function tokenRequest(r: Resolved, fields: Record<string, string>) 
 export async function clientPair(r: Resolved): Promise<{ id: string; secret: string }> {
   const id = await r.secrets.get(ACCOUNT.clientId);
   const secret = await r.secrets.get(ACCOUNT.clientSecret);
-  if (!id || !secret) throw new GoogleError('not_configured', 'Add the Google client id and secret in Tic’s settings first.');
+  if (!id || !secret) throw new GoogleError('not_configured', 'Add the Google client id and secret on the Plugins page, in the Google card, first.');
   return { id, secret };
 }
 
@@ -143,12 +143,12 @@ export async function accessToken(r: Resolved, session: Session, force = false):
     await r.secrets.set(ACCOUNT.ended, String(r.now()));
     throw new GoogleError('revoked', REVOKED);
   }
-  if (body.error === 'invalid_client') throw new GoogleError('token', 'Google did not accept the client id or secret. Check them in Tic’s settings.');
+  if (body.error === 'invalid_client') throw new GoogleError('token', 'Google did not accept the client id or secret. Check them on the Plugins page, in the Google card.');
   throw new GoogleError('token', `Google did not refresh the sign-in (HTTP ${status}). Try again, or reconnect Google.`);
 }
 
-export const NOT_CONNECTED = 'Google is not connected. Connect it in Tic’s settings.';
-export const REVOKED = 'Google no longer accepts Codoptic’s sign-in. Reconnect Google in Tic’s settings.';
+export const NOT_CONNECTED = 'Google is not connected. Connect it on the Plugins page.';
+export const REVOKED = 'Google no longer accepts Codoptic’s sign-in. Reconnect Google on the Plugins page.';
 
 /** A refusal names the app whose switch covers the address, so the person knows what to turn on and then sign in again for. */
 export function apiMessage(status: number, url?: string): string {
