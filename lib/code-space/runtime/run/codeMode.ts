@@ -107,7 +107,7 @@ import {
   missionFor,
 } from './shared';
 import type { RuntimeHost } from './host';
-import { driveToGoal, throughOutages } from './goalDriver';
+import { asksToGoOn, driveToGoal, throughOutages } from './goalDriver';
 import { takeFinishRequest } from '../finishRequest';
 import { goalApprovalTimeoutMs } from '../pendingToolApproval';
 import { GoalEvidence } from '../goalEvidence';
@@ -829,11 +829,13 @@ async function runCode(
   if (openFigures) loopResult = { ...loopResult, summary: [loopResult.summary.trim(), openFigures].filter(Boolean).join('\n\n') };
   // Assigned by the mission tool while the loop ran, which the compiler does not see.
   let adopted = goal as GoalRecord | undefined;
+  let byLength = false;
   // Long ordinary work becomes a mission even when the model never called start, including research that changed no files.
   // A short successful edit stays ordinary, so a one-file change does not wait on a judge.
   if (!options.goal && !adopted && request.sessionId && request.autonomy !== 'suggest_only' && options.adoptGoal && loopOptions.budget.turnsUsed >= LONG_WORK_TURNS) {
     const started = await options.adoptGoal(clipGoal(prompt) || prompt);
     if (started) {
+      byLength = !asksToGoOn(prompt);
       goal = started;
       adopted = started;
       ctx.startMission = undefined;
@@ -845,7 +847,7 @@ async function runCode(
     }
   }
   if (!options.goal && adopted) {
-    loopResult = await driveToGoal({ goal: (await loadGoal(adopted.sessionId)) ?? adopted, first: loopResult, loop, ctx, options: loopOptions, session, prompt, signal, newBudget, tellStuck: async (id, note) => (await import('@/lib/alerts/service')).alertNoProgress(id, note) });
+    loopResult = await driveToGoal({ goal: (await loadGoal(adopted.sessionId)) ?? adopted, byLength, first: loopResult, loop, ctx, options: loopOptions, session, prompt, signal, newBudget, tellStuck: async (id, note) => (await import('@/lib/alerts/service')).alertNoProgress(id, note) });
   }
   takeFinishRequest(runId);
   await ctx.goalEvidence?.saved();

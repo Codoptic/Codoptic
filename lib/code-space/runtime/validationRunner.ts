@@ -100,7 +100,8 @@ async function jsCommands(rootPath: string, packageJsonPath: string, changedPath
   const commands: TerminalCommand[] = [];
   const nested = path.posix.dirname(packageJsonPath) !== '.';
   const absolute = path.join(rootPath, packageJsonPath);
-  const pkg = JSON.parse(await fs.readFile(absolute, 'utf8')) as { scripts?: Record<string, string>; packageManager?: string; devDependencies?: Record<string, string>; dependencies?: Record<string, string> };
+  // A package.json that is empty or half written has no commands to offer. Left to throw, it ended the whole run (2 January 2027).
+  const pkg = (await readableJson(absolute)) as { scripts?: Record<string, string>; packageManager?: string; devDependencies?: Record<string, string>; dependencies?: Record<string, string> };
   const packageRoot = path.dirname(packageJsonPath);
   const cwd = path.join(rootPath, packageRoot);
   let packageManager = await detectPackageManager(cwd, pkg.packageManager);
@@ -177,6 +178,16 @@ function folderChain(file: string): string[] {
   }
   chain.push('');
   return chain;
+}
+
+/** What a JSON file holds when it holds an object; an empty object when it cannot be read or parsed. */
+async function readableJson(absolute: string): Promise<object> {
+  try {
+    const value: unknown = JSON.parse(await fs.readFile(absolute, 'utf8'));
+    return value && typeof value === 'object' ? value : {};
+  } catch {
+    return {};
+  }
 }
 
 async function hasCheckScripts(absolute: string): Promise<boolean> {

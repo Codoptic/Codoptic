@@ -5,6 +5,7 @@ import { MANUAL_REVIEW_COMMAND, SYNTAX_CHECK_COMMAND, isRecognisedCheckCommand }
 import { buildCodeCompletionResponse } from '@/lib/code-space/agent/runResponses';
 import { Supervisor, hasPassingCheck } from '../supervisor';
 import { ValidationRunner, documentedCheckCommands, syntaxCheckChangedFiles } from '../validationRunner';
+import { findBench } from '../independentTests/testBench';
 import type { ValidationRunResult } from '../validationRunner';
 
 let tmpDir: string | null = null;
@@ -30,6 +31,13 @@ describe('check discovery (audit GM-2)', () => {
     const root = await fixture({ Makefile: 'test:\n\tgo test ./...\n' });
     const commands = await new ValidationRunner().detectValidationCommands(root, []);
     expect(commands).toEqual([expect.objectContaining({ kind: 'test', command: 'make', args: ['test'] })]);
+  });
+
+  // 2 January 2027: a model wrote an empty package.json, and the whole run ended with "Unexpected end of JSON input".
+  it.each(['', '{ "scripts": {', 'null', '[]'])('goes on without commands when package.json holds %j', async (body) => {
+    const root = await fixture({ 'package.json': body, 'todo.mjs': 'export const a = 1;\n' });
+    expect(await new ValidationRunner().detectValidationCommands(root, ['package.json', 'todo.mjs'])).toEqual([]);
+    expect(await findBench(root, { projectFiles: ['package.json', 'todo.mjs'], changed: ['todo.mjs'], written: new Set(['todo.mjs']), validation: undefined })).toMatchObject({ kind: 'node' });
   });
 
   it('does not add a Makefile command when a test command was already found', async () => {

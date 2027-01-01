@@ -642,6 +642,32 @@ describe('waiting out a provider outage', () => {
     expect(tellStuck).toHaveBeenCalledTimes(1);
   });
 
+  // 2 January 2027: an ordinary request, made a goal by its length, slept for 5, 15 and 30 minutes over one point of a check.
+  it('ends ordinary work that became a goal by its length when another way did not help, without resting', async () => {
+    const { driveToGoal } = await import('../run/goalDriver');
+    const ok = { completed: true, success: true, summary: 'Done.', stopReason: 'completed' as const };
+    const goal = await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+    const said: string[] = [];
+    const tellStuck = vi.fn(async () => undefined);
+    const ctx = { runId: 'r', ledger: new Map(), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
+    const began = Date.now();
+    // A rest here would be five real minutes.
+    await driveToGoal({ goal, byLength: true, loop: { run: async () => ok, continueWith: async (text: string) => (said.push(text), ok), exportThread: () => [], startAfresh: () => undefined, failingTests: () => '' } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async () => ({ met: false, reason: 'the list is not sorted' }), independent: (async () => null) as never, tellStuck });
+    expect(Date.now() - began).toBeLessThan(30_000);
+    const saved = (await loadGoal('s-goal'))!;
+    expect(saved).toMatchObject({ status: 'waiting', note: expect.stringContaining('the list is not sorted') });
+    expect(saved.wait).toBeUndefined();
+    // Another way was tried first.
+    expect(said.filter((text) => /starting this again with a clear view/.test(text))).toHaveLength(1);
+    expect(tellStuck).not.toHaveBeenCalled();
+  });
+
+  it('knows a request to go on until something is so from one that only says until', async () => {
+    const { asksToGoOn } = await import('../run/goalDriver');
+    for (const text of ['Keep going until all tests pass.', "don't stop until it builds", 'Work on this until the score is 90', 'Run this overnight', 'Work on it for three hours', 'keep trying, whatever it takes']) expect(asksToGoOn(text), text).toBe(true);
+    for (const text of ['Hide the button until the form is valid.', 'Add a cache that holds a page for 2 hours.', 'Stop the timer when the page closes.', 'Fix the worker so it stops on SIGTERM', 'Show a spinner until the data loads']) expect(asksToGoOn(text), text).toBe(false);
+  });
+
   it('is as stuck after a wake or a restart as it was before, and shows the judge its own record of the work', async () => {
     const { driveToGoal } = await import('../run/goalDriver');
     const { GoalEvidence } = await import('../goalEvidence');

@@ -7,7 +7,7 @@ import { chatTurnWithTools, type AssistantTurn, type ChatMessage, type ToolSpec 
 import { importedFiles, publicInterface, interfacesFor } from '../publicInterface';
 import { documentParts, namedDocuments, offeredNames, passageOf } from '../spec';
 import { checkableFiles, independentRound, requestText } from '../round';
-import { isAsked, kindShown, proven, saidIn, prepareCheck, testIndependently, wholeObjects, type IndependentResult } from '../tester';
+import { isAsked, kindShown, oldCodeFor, proven, saidIn, prepareCheck, testIndependently, wholeObjects, type IndependentResult } from '../tester';
 
 vi.mock('@/lib/agent/providers', () => ({ chatTurnWithTools: vi.fn() }));
 const mocked = vi.mocked(chatTurnWithTools);
@@ -33,10 +33,11 @@ const seen: Array<{ tool: string; content: string }> = [];
 let ASKED = 'Double a number';
 let words = '';
 let kind = 'number';
+let same: boolean | null = false;
 let clean = false;
 /** What each of the three answers says about whether the person left the detail open. */
 let open: Array<boolean | undefined> = [];
-beforeEach(() => void ((ASKED = 'Double a number'), (words = ''), (kind = 'number'), (clean = false), (open = [])));
+beforeEach(() => void ((ASKED = 'Double a number'), (words = ''), (kind = 'number'), (same = false), (clean = false), (open = [])));
 const answer = (holds: boolean | ((content: string) => boolean)) => {
   seen.length = 0;
   let readings = 0;
@@ -49,6 +50,7 @@ const answer = (holds: boolean | ((content: string) => boolean)) => {
     if (tool === 'write') return turn({ text: "```js\nimport { show } from './codoptic-show.mjs';\nimport { it } from 'node:test';\nimport { double } from '../double.mjs';\nit('probe', async () => { await show(() => ({ result: double(4) })); });\n```", stopReason: 'end_turn' });
     if (tool === 'complaint_rests_on') return call(tool, { words: '', left_open: open.shift() ?? false });
     if (tool === 'asked_to_change') return call(tool, { about: '', asked: Boolean(words), words });
+    if (tool === 'after_the_edit') return call(tool, { edit: '', working: '', result: '', ...(same === null ? {} : { same }) });
     const good = /"result": 8/.test(content);
     readings += tool === 'read_result' ? 1 : 0;
     // Without an answer from the author, the later readings decide whether the first one stands.
@@ -488,6 +490,35 @@ describe('the independent check, with node:test', () => {
     expect(saidIn('<earlier>\nDouble a number.\n</earlier>\n\nClean up the database.', 'Double a number')).toBe(false);
     expect(saidIn('Please, double a  number!', '"Double a number."')).toBe(true);
   }, 30_000);
+
+  // 2 January 2027: right code was broken twice to please this check, over spaces the old code cut off on purpose.
+  it('drops a fault that the smallest edit for the request would leave as it is', async () => {
+    await project('x + 2');
+    answer(true);
+    words = 'Double a number';
+    const unchanged = async <T,>(work: () => Promise<T>) => work();
+    const old = 'export function double(x) {\n  return x + 2;\n}\n';
+    const at = (before?: () => string | null) => testIndependently(input(undefined, { asBefore: unchanged, before }));
+    expect((await at(() => old)).faults).toHaveLength(1);
+    expect(seen.find((one) => one.tool === 'after_the_edit')?.content).toContain('return x + 2;');
+    same = true;
+    expect((await at(() => old)).faults).toHaveLength(0);
+    // No answer, or no old code to show: the fault stands.
+    same = null;
+    expect((await at(() => old)).faults).toHaveLength(1);
+    same = true;
+    expect((await at(() => null)).faults).toHaveLength(1);
+    expect((await at()).faults).toHaveLength(1);
+  }, 60_000);
+
+  it('shows the file a probe names first, and nothing when that one does not fit', () => {
+    const files: Record<string, string> = { 'src/big.ts': 'b'.repeat(11_990), 'src/slug.ts': 'slug code', 'src/new.ts': '' };
+    const before = (file: string) => files[file];
+    expect(oldCodeFor("import { slugify } from '../src/slug.ts'", ['src/big.ts', 'src/slug.ts'], before)).toBe('src/slug.ts:\nslug code');
+    expect(oldCodeFor("import { x } from '../src/new.ts'", ['src/slug.ts', 'src/new.ts'], before)).toBe('');
+    files['src/slug.ts'] = 's'.repeat(13_000);
+    expect(oldCodeFor("import { slugify } from '../src/slug.ts'", ['src/big.ts', 'src/slug.ts'], before)).toBe('');
+  });
 
   it('counts what was like this before only when the person asked for it to change', async () => {
     await project('x + 2');

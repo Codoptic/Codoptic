@@ -75,7 +75,7 @@ export async function findBench(root: string, input: { projectFiles: string[]; c
   let home = path.posix.dirname(script);
   while (home !== '.' && !projectFiles.includes(`${home}/package.json`)) home = path.posix.dirname(home);
   if (home === '.') home = '';
-  const manifest = JSON.parse(await readFile(path.join(root, home, 'package.json'), 'utf8').catch(() => '{}')) as { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string>; type?: string };
+  const manifest = (await readFile(path.join(root, home, 'package.json'), 'utf8').then((text) => JSON.parse(text) ?? {}).catch(() => ({}))) as { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string>; type?: string };
   const has = (name: string) => Boolean(manifest.dependencies?.[name] ?? manifest.devDependencies?.[name]);
   const kind: BenchKind = has('vitest') ? 'vitest' : has('jest') ? 'jest' : 'node';
   const tests = older.filter((file) => inside(home, file) && /\.[cm]?[jt]sx?$/.test(file));

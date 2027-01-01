@@ -35,6 +35,9 @@ export const MAX_GIVE_UPS = 2;
  */
 const STALL_RESTS_MIN = [0, 5, 15, 30, 60, 180, 360];
 
+/** The person's own words ask for work that goes on until something is so, or does not stop. "Hide the button until the form is valid" does not. */
+export const asksToGoOn = (request: string): boolean => /\b(?:keep|continue|go\s+on|carry\s+on|work|repeat|retry|loop|try|iterate)\b[^.?!\n]{0,60}\buntil\b|\bkeep\s+(?:going|working|trying|at\s+it)\b|\b(?:do\s+not|don['’]t|never|without)\s+stop\w*|\b(?:non-?stop|overnight|as\s+long\s+as\s+it\s+takes|continuously|indefinitely)\b|\b(?:work|working|continue|go\s+on|run\s+(?:it|this))\b[^.?!\n]{0,40}\bfor\s+(?:\w+\s+){0,2}hours\b/i.test(request);
+
 type EmitRuntime = (type: AgentEventType, payload: unknown) => Promise<void>;
 
 /** Sets the goal's status, when the goal still belongs to this run: a driver that outlived its run must not write into a newer goal (G17). */
@@ -307,6 +310,8 @@ export async function driveToGoal(input: {
   /** How the run stood when it became a goal, for one that began as an ordinary run. */
   first?: CodeAgentLoopResult;
   independent?: typeof independentRound;
+  /** Ordinary work that became a goal by its length. Nobody set it to go on until it is met, so when another way did not help either it ends and says what is missing. */
+  byLength?: boolean;
   /** Tells the person, once each time it gets stuck. */
   tellStuck?: (runId: string, note: string) => Promise<void>;
   /** One minute, except in tests. */
@@ -656,6 +661,9 @@ export async function driveToGoal(input: {
     giveUps = result.stopReason === 'completed' && !result.success ? giveUps + 1 : 0;
     const afresh = stuck || giveUps >= MAX_GIVE_UPS;
     const restMin = STALL_RESTS_MIN[Math.min(rests, STALL_RESTS_MIN.length - 1)]!;
+    // An ordinary request slept for 15 minutes, twice, over one point of the independent check (2 January 2027).
+    if (stuck && restMin && input.byLength) needsLook ??= `it is not getting further, also not another way. Still missing: ${checked.reason}`.slice(0, 1_000);
+    const resting = stuck && restMin > 0 && !needsLook;
     const record = await updateGoal(goal.sessionId, (current) => {
       if (current.runId !== ctx.runId) return;
       current.checks.push({ at: Date.now(), met: checked.met, reason: checked.reason });
@@ -665,8 +673,8 @@ export async function driveToGoal(input: {
       if (checked.met) current.status = 'met';
       current.stall = stuck ? { mark, idle: 0, rests: rests + 1, giveUps, sig } : { mark, idle, rests, giveUps, sig };
       current.doubts = doubts || undefined;
-      current.note = stuck ? (restMin ? `It is not getting further, so it rests ${restMin} minutes and then tries another way.` : 'It is not getting further, so it tries another way.') : checked.met && excused ? excused : undefined;
-      current.wait = stuck && restMin ? { from: Date.now(), until: Date.now() + restMin * (input.waitUnitMs ?? 60_000) } : undefined;
+      current.note = stuck && !needsLook ? (resting ? `It is not getting further, so it rests ${restMin} minutes and then tries another way.` : 'It is not getting further, so it tries another way.') : checked.met && excused ? excused : undefined;
+      current.wait = resting ? { from: Date.now(), until: Date.now() + restMin * (input.waitUnitMs ?? 60_000) } : undefined;
     });
     await ctx.mission?.round({ met: checked.met, unmet: checked.unmet, reason: checked.reason });
     const shown = ctx.mission ? await loadGoal(goal.sessionId) : record;

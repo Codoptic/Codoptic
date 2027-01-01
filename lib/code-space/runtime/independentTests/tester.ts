@@ -168,6 +168,47 @@ const ASKED_SYSTEM = `Software was changed for a request. Afterwards a reviewer 
 Decide whether the request asks for this behaviour itself to change: it reports it as a fault, or describes how it should be from now on. That the request is about the same project, file or subject is not enough, and neither is a name or a type that suggests something else.
 Call asked_to_change once.`;
 
+const AFTER_EDIT_TOOL: ToolSpec = {
+  name: 'after_the_edit',
+  description: 'What the call gives once the request is done.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      edit: { type: 'string', description: 'The line or lines you change, as they are after your edit.' },
+      working: { type: 'string', description: 'The call, step by step, with your edit.' },
+      result: { type: 'string', description: 'What the call gives then.' },
+      same: { type: 'boolean', description: 'True when that is the same as what it gives now.' },
+    },
+    required: ['edit', 'working', 'result', 'same'],
+  },
+};
+
+/**
+ * Asked whether a request asks for a result to change, a model said yes to 50 of 56 that nobody had asked about, and right code was
+ * broken for it: "a run of spaces becomes one hyphen" was held to ask for a hyphen where the ends are trimmed. Shown the code as it was
+ * and asked what the smallest edit leads to, it was wrong in 8 of 56, and let none of 56 true faults go (2 January 2027).
+ */
+const AFTER_EDIT_SYSTEM = `You are given code as it was, a request to change it, and one call of it with what it gives. Make the smallest edit to the code that does what the request says and leaves everything else as it is. Then work out what the same call gives with your edit. Call after_the_edit once.`;
+/** Most of the old code shown for that question. */
+const OLD_CODE_CHARS = 12_000;
+
+/** The changed files as they were, those the probe names first, as far as they fit. Empty when one it names does not fit or was not there. */
+export function oldCodeFor(probe: string, changed: readonly string[], before: TesterInput['before']): string {
+  const named = (file: string) => probe.includes(file.slice(file.lastIndexOf('/') + 1).replace(/\.[^.]+$/, ''));
+  const files = [...changed].sort((a, b) => Number(named(b)) - Number(named(a)));
+  let shown = '';
+  for (const file of files) {
+    const text = before?.(file);
+    const next = text ? `${file}:\n${text}\n\n` : '';
+    if (!next || shown.length + next.length > OLD_CODE_CHARS) {
+      if (named(file)) return '';
+      continue;
+    }
+    shown += next;
+  }
+  return shown.trim();
+}
+
 const RESTS_TOOL: ToolSpec = {
   name: 'complaint_rests_on',
   description: 'What the complaint rests on.',
@@ -1172,7 +1213,9 @@ export async function testIndependently(input: TesterInput): Promise<Independent
       // The request leaves this demand to a comment, so it does ask for it.
       if (fault.point.asked && !saidIn(request, fault.point.asked)) return;
       const asked = await ask(input, ASKED_SYSTEM, `The request:\n${request}\n\nThe demand being checked:\n${fault.point.requirement}\n\nWhat was called:\n${fault.probe}\n\nWhat it gives, now and before the work:\n${fault.shown.slice(0, 4_000)}\n\nWhat the reviewer says is wrong:\n${fault.why}`, ASKED_TOOL, (row) => (typeof row.asked === 'boolean' ? { asked: row.asked && saidIn(request, text(row.words)) } : null));
-      if (!asked?.asked) faults.splice(faults.indexOf(fault), 1);
+      const old = asked?.asked ? oldCodeFor(fault.probe, input.changed, input.before) : '';
+      const after = old ? await ask(input, AFTER_EDIT_SYSTEM, `The code as it was:\n${old}\n\nThe request:\n${request}\n\nThe call:\n${fault.probe}\n\nWhat it gives now:\n${fault.shown.slice(0, 4_000)}`, AFTER_EDIT_TOOL, (row) => (typeof row.same === 'boolean' ? { same: row.same } : null)) : null;
+      if (!asked?.asked || after?.same) faults.splice(faults.indexOf(fault), 1);
     });
   }
   signal?.throwIfAborted();
