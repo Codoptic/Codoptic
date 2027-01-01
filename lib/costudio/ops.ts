@@ -236,7 +236,8 @@ export function parseOps(raw: unknown, internal = false): ParseResult {
       continue;
     }
     if (internal && rec.op === 'put_poster') {
-      ops.push({ op: 'put_poster', poster: (rec.poster ?? undefined) as { shot: string; at: number } | null | undefined });
+      // A start picture of none (null) is put back as none; only a missing one (undefined) removes the picture.
+      ops.push({ op: 'put_poster', poster: rec.poster === undefined ? undefined : (rec.poster as { shot: string; at: number } | null) });
       continue;
     }
     const name = ALIASES[word(rec.op)] ?? word(rec.op);
