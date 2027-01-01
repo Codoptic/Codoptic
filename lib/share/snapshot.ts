@@ -222,12 +222,12 @@ function fileWord(name: string): string {
 
 /** Notes the design states a board uses, through its `when` and its set presses. Only those states leave the Mac. */
 function collectStates(el: DesignElement, design: Design, ctx: Context): void {
-  const use = (name: string | undefined) => {
+  const note = (name: string | undefined) => {
     if (!name || !(name in design.states) || ctx.states.has(name)) return;
     ctx.states.set(name, `s${ctx.states.size + 1}`);
   };
-  use(el.when?.state);
-  for (const action of el.interactions ?? []) if (action.do === 'set') use(action.state);
+  note(el.when?.state);
+  for (const action of el.interactions ?? []) if (action.do === 'set') note(action.state);
   for (const child of el.children) if ('tag' in child) collectStates(child, design, ctx);
 }
 
