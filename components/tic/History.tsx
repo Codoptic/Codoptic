@@ -85,7 +85,7 @@ export function History({ name, conversations, load, onClose, onGone }: HistoryP
         <h2 className="mb-1 text-[18px] font-semibold leading-6 text-ink-100">History</h2>
         <p className="mb-4 text-[13px] leading-5 text-ink-400">Past conversations with {name}. Read only.</p>
         {conversations.length === 0 ? (
-          <p className="rounded-2xl border border-dashed border-ink-600 p-4 text-[15px] leading-6 text-ink-300">No past conversations yet. A new one starts when you choose New conversation.</p>
+          <p className="rounded-2xl border border-dashed border-ink-600 p-4 text-[15px] leading-6 text-ink-300">No past conversations yet. A new one starts when you choose New chat.</p>
         ) : (
           <ul className="divide-y divide-ink-700 rounded-2xl border border-ink-700">
             {conversations.map((item) => (

@@ -844,7 +844,7 @@ export function CodeSpaceWorkspace() {
     setDrawerOpen(false);
   };
   // ---- split view actions ----------------------------------------------------------------------
-  const paneTitle = (sessionId: string | null) => sessions.find((session) => session.id === sessionId)?.title || 'New conversation';
+  const paneTitle = (sessionId: string | null) => sessions.find((session) => session.id === sessionId)?.title || 'New chat';
   /** Makes a pane the conversation on screen. Its project comes with it, so its files and branch do too. */
   const activatePane = (slot: SplitSlot) => {
     const id = split?.slots[slot];
