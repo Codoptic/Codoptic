@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { promises as fs } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -5,7 +7,7 @@ import { loadState, saveState, type LoopState } from '@/lib/improve/state';
 import { resumeGoals } from '../goalResume';
 import { createGoal, createImproveGoal, loadGoal, updateGoal, type GoalRecord, type ImproveSettings } from '../goalStore';
 import { improveId } from '../run/improveDriver';
-import { makeImproveProject } from './improveProject';
+import { git, makeImproveProject } from './improveProject';
 import { resetPauseForTests, setPaused } from '../pauseSwitch';
 
 // V2 piece 1 (V2_D.md), point by point. Each test runs against the real goal store and the real restart path.
@@ -137,5 +139,62 @@ describe('point 1: an outage pause is tried again by the loop, after the waits',
     });
     expect(calls).toBeGreaterThan(1);
     expect(state.rounds[0]).toMatchObject({ n: 1, status: 'kept' });
+  }, 120_000);
+});
+
+describe('point 2: packages in a try', () => {
+  /** A project whose measure needs a package from node_modules. node_modules is ignored by git, as in most projects. */
+  async function withPackage(): Promise<void> {
+    await fs.writeFile(path.join(project, '.gitignore'), 'node_modules/\n');
+    await fs.writeFile(path.join(project, 'scripts', 'dep-bench.mjs'), `import { readFileSync } from 'node:fs';
+import { base } from 'fake-dep';
+const delay = Number(/DELAY = (\\d+)/.exec(readFileSync('src/speed.ts', 'utf8'))[1]);
+console.log(\`time: \${base + delay} ms\`);
+`);
+    git(project, ['add', '-A']);
+    git(project, ['commit', '-q', '-m', 'bench needs a package']);
+    await fs.mkdir(path.join(project, 'node_modules', 'fake-dep'), { recursive: true });
+    await fs.writeFile(path.join(project, 'node_modules', 'fake-dep', 'package.json'), JSON.stringify({ name: 'fake-dep', type: 'module', main: 'index.mjs' }));
+    await fs.writeFile(path.join(project, 'node_modules', 'fake-dep', 'index.mjs'), 'export const base = 100;\n');
+  }
+
+  it('a try has the project\'s installed packages, so the measure runs there', async () => {
+    await withPackage();
+    const goal = await createImproveGoal({ settings: { ...SETTINGS, command: 'node scripts/dep-bench.mjs', maxRounds: 1 }, root: project, sessionId: 'p2-deps', request: request('p2-deps'), maxMs: 3_600_000 });
+    const { driveImprove } = await import('../run/improveDriver');
+    const state = await driveImprove({
+      goal,
+      runTry: async ({ folder, sessionId }) => {
+        const round = Number(/-try-(\d+)$/.exec(sessionId)?.[1]);
+        await fs.writeFile(path.join(folder, 'src', 'speed.ts'), `export const DELAY = ${round === 1 ? 100 : 200};\n`);
+        return null;
+      },
+      session: null,
+      folderBase: path.join(base, 'folders'),
+    });
+    expect(state.start?.median).toBe(300);
+    expect(state.rounds[0]).toMatchObject({ n: 1, status: 'kept' });
+  }, 120_000);
+
+  it('a package a try installs never reaches the person\'s node_modules, and is not committed', async () => {
+    await withPackage();
+    const goal = await createImproveGoal({ settings: { ...SETTINGS, command: 'node scripts/dep-bench.mjs', maxRounds: 1 }, root: project, sessionId: 'p2-install', request: request('p2-install'), maxMs: 3_600_000 });
+    const { driveImprove } = await import('../run/improveDriver');
+    const state = await driveImprove({
+      goal,
+      runTry: async ({ folder }) => {
+        // What an install inside a try does: it writes a package into the try's node_modules, and changes the program.
+        await fs.mkdir(path.join(folder, 'node_modules', 'newpkg'), { recursive: true });
+        await fs.writeFile(path.join(folder, 'node_modules', 'newpkg', 'index.mjs'), 'export {};\n');
+        await fs.writeFile(path.join(folder, 'src', 'speed.ts'), 'export const DELAY = 100;\n');
+        return null;
+      },
+      session: null,
+      folderBase: path.join(base, 'folders'),
+    });
+    expect(existsSync(path.join(project, 'node_modules', 'newpkg'))).toBe(false);
+    const kept = state.rounds.find((round) => round.status === 'kept');
+    expect(kept?.files).toEqual(['src/speed.ts']);
+    expect(git(project, ['show', '--name-only', '--format=', kept!.branch!]).split('\n')).toEqual(['src/speed.ts']);
   }, 120_000);
 });

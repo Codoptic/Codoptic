@@ -5,7 +5,8 @@
  *
  * Commits use a fixed, non-personal identity, so no name or address of the person's machine enters the history.
  */
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
+import { existsSync, statSync } from 'node:fs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -17,6 +18,27 @@ const IDENTITY = ['-c', 'user.name=Codoptic improve', '-c', 'user.email=improve@
 async function git(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await run('git', args, { cwd, maxBuffer: 16 * 1024 * 1024 });
   return stdout.trim();
+}
+
+/** Folders of installed packages. Git ignores them, so a new try has none and the measure and checks cannot run. */
+const DEPENDENCY_FOLDERS = ['node_modules', '.venv', 'venv', 'vendor'];
+
+/**
+ * Gives a try its own copy of the project's installed packages. A copy, not a link: a package a try installs (or a build
+ * writes) would otherwise land in the person's own folder. On macOS the copy shares its blocks until a file changes
+ * (clonefile), so it costs little disk. Only folders git ignores are copied: a tracked one is in the try already.
+ */
+export function copyDependencyFolders(projectRoot: string, folder: string): string[] {
+  const copied: string[] = [];
+  for (const name of DEPENDENCY_FOLDERS) {
+    const source = path.join(projectRoot, name);
+    const target = path.join(folder, name);
+    if (existsSync(target) || !existsSync(source) || !statSync(source).isDirectory()) continue;
+    if (spawnSync('git', ['check-ignore', '-q', `${name}/`], { cwd: projectRoot }).status !== 0) continue;
+    const args = process.platform === 'darwin' ? ['-cR', source, target] : ['-R', '--reflink=auto', source, target];
+    if (spawnSync('cp', args).status === 0) copied.push(name);
+  }
+  return copied;
 }
 
 /** The folder ports. The loop's agent, measure, checks and checker are supplied by the caller. */
@@ -37,6 +59,7 @@ export function gitFolderPorts(options: { projectRoot: string; folderRoot: strin
       await fs.mkdir(folderRoot, { recursive: true, mode: 0o700 });
       await fs.rm(pathOf(name), { recursive: true, force: true });
       await git(projectRoot, ['worktree', 'add', '--detach', pathOf(name), commit]);
+      copyDependencyFolders(projectRoot, pathOf(name));
     },
     removeFolder: async (name) => {
       // Removes the worktree from git's list first, then the folder; a folder already gone is not an error.
