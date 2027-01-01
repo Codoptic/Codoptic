@@ -132,3 +132,19 @@ describe('V1-E5 point 2: an example with two or more checks keeps every check wh
     expect(bodiesOf(fetchMock).find((body) => body.do === 'edit')).toMatchObject({ checks: [{ kind: 'pattern', pattern: 'hit' }, { kind: 'toolUsed', tool: 'search_text' }] });
   });
 });
+
+describe('V1-E5 point 3: the panel says that both versions run on one model', () => {
+  it('names the model both versions run on, and says two models cannot be compared yet', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { do: string };
+      if (body.do === 'list') return json({ cases: [{ id: 'c1', input: 'Say hi', expected: 'Hi', checks: [] }] });
+      if (body.do === 'unsaved') return json({ tracked: [], untracked: [] });
+      return json({ text: 'Be brief.' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await act(async () => root!.render(<CodeSpaceEvals projectRoot="/p" item="skill:hello" copy="project" model={model} />));
+    await flush();
+    expect(container!.textContent).toContain('Both versions run on the model you chose here: free-model.');
+    expect(container!.textContent).toContain('Comparing two models is not available yet.');
+  });
+});
