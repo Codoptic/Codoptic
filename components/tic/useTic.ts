@@ -31,6 +31,10 @@ export interface TicLive {
   missing: string | null;
 }
 
+const CANT_REACH = "Can't reach Codoptic on your Mac. Trying again.";
+const CHECK_MAC = 'Check that Codoptic is open and the Mac is awake.';
+const UNREACHABLE_HINT_MS = 30_000;
+
 /** Reads a Tic, streams its reply while it is busy, and sends its actions. `endpoint` is the Mac or phone route; the Tic id goes in as `?tic=`. */
 export function useTic(endpoint: string, picked: string | null, onUnauthorised?: () => void, confirm?: (request: string) => Promise<string | null>): TicLive {
   const [view, setView] = useState<TicLiveView | null>(null);
@@ -52,6 +56,10 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
     unauthorised.current = onUnauthorised;
     asks.current = confirm;
   });
+
+  const unreachableSince = useRef<number | null>(null);
+  const unreachableTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => clearTimeout(unreachableTimer.current ?? undefined), []);
 
   const urlFor = useCallback((id: string | null | undefined) => (id ? `${endpoint}?tic=${encodeURIComponent(id)}` : endpoint), [endpoint]);
 
@@ -88,10 +96,19 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
       commit(body);
       setError(null);
       setMissing(null);
+      unreachableSince.current = null;
+      clearTimeout(unreachableTimer.current ?? undefined);
       return body;
     } catch {
-      // The request never got an answer: the Mac's Codoptic is not running, or the phone cannot reach it. Say the step to take.
-      setError('Tic is not running on this Mac. Start Codoptic on the Mac, then try again.');
+      // No answer at all: a dropped signal is common, so the first word is only that it cannot be reached. After about 30 seconds
+      // of no answer, the step to take is added.
+      if (unreachableSince.current === null) {
+        unreachableSince.current = Date.now();
+        clearTimeout(unreachableTimer.current ?? undefined);
+        unreachableTimer.current = setTimeout(() => setError(`${CANT_REACH} ${CHECK_MAC}`), UNREACHABLE_HINT_MS);
+      }
+      // A later failed retry keeps the step once it has been shown; it never drops back to the short words.
+      setError(Date.now() - unreachableSince.current >= UNREACHABLE_HINT_MS ? `${CANT_REACH} ${CHECK_MAC}` : CANT_REACH);
       return null;
     }
   }, [commit, urlFor]);

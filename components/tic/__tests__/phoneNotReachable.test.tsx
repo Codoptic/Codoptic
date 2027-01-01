@@ -44,16 +44,24 @@ describe('Tic says why it cannot answer', () => {
     expect(text).toContain('Open this page on your paired phone.');
   });
 
-  it('a Mac that is not running says so, with the step to take', async () => {
+  it('a dropped signal says it cannot reach Codoptic, and adds the step to take only after about 30 seconds', async () => {
+    vi.useFakeTimers();
     mount(async () => {
       throw new TypeError('Failed to fetch');
     });
     await act(async () => {
       root.render(<TicScreen endpoint="/api/phone/tic" />);
     });
-    await settle();
-    const text = container.textContent ?? '';
-    expect(text).not.toContain("Can't reach Tic just now");
-    expect(text).toContain('Tic is not running on this Mac. Start Codoptic on the Mac, then try again.');
+    // Let the failed request settle without waiting on the real clock.
+    for (let i = 0; i < 10; i += 1) await act(async () => { await Promise.resolve(); });
+    const text = () => container.textContent ?? '';
+    expect(text()).toContain("Can't reach Codoptic on your Mac. Trying again.");
+    expect(text()).not.toContain('Check that Codoptic is open');
+    expect(text()).not.toContain('Tic is not running');
+    await act(async () => {
+      vi.advanceTimersByTime(30_000);
+    });
+    expect(text()).toContain('Check that Codoptic is open and the Mac is awake.');
+    vi.useRealTimers();
   });
 });
