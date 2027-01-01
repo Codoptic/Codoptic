@@ -39,15 +39,16 @@ describe('validation in a monorepo (live probe P27)', () => {
     expect(cwds(commands, root)).toEqual(['packages/api']);
   });
 
-  it('validates at the root when the changes span two packages', async () => {
+  it('validates in each package the changes touch, and the root test after them', async () => {
     const root = await repo(MONOREPO);
-    expect(cwds(await detect(root, ['packages/api/src/a.mjs', 'packages/web/src/b.mjs']), root)).toEqual(['.']);
+    expect(cwds(await detect(root, ['packages/api/src/a.mjs', 'packages/web/src/b.mjs']), root).sort()).toEqual(['.', 'packages/api', 'packages/web']);
   });
 
   it('validates at the root when a changed file is at the root, with or without a package change', async () => {
     const root = await repo(MONOREPO);
     expect(cwds(await detect(root, ['package.json']), root)).toEqual(['.']);
-    expect(cwds(await detect(root, ['package.json', 'packages/api/src/a.mjs']), root)).toEqual(['.']);
+    // The root and the package it touches are both validated: each folder a change is in is checked.
+    expect(cwds(await detect(root, ['package.json', 'packages/api/src/a.mjs']), root).sort()).toEqual(['.', 'packages/api']);
   });
 
   it('validates at the root when nothing changed, as before', async () => {

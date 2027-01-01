@@ -1,4 +1,4 @@
-import { promises as fs } from 'node:fs';
+import { accessSync, constants as fsConstants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { writeAgentArtifact, type AgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { pathExists } from './repoMap';
@@ -6,7 +6,62 @@ import { TerminalRunner, type TerminalChunk, type TerminalRunResult } from './te
 import type { TerminalCommand } from './terminalPolicy';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
 import { MANUAL_REVIEW_COMMAND, SYNTAX_CHECK_COMMAND, testsFailedInOutput } from './checkCommands';
-import { aloneCommand, failingTestFiles, timedOutTestNames } from './flakyTests';
+import { rerunFor, timedOutTestNames } from './flakyTests';
+
+/** The reason on a run of the tests related to the changed files. It runs first, and never stops the whole suite from running after it. */
+export const RELATED_TESTS_REASON = 'Tests related to the changed files run first.';
+/** A suite that prints nothing for this long is stopped as hung. One that keeps printing is never stopped by a clock. */
+const SUITE_SILENCE_MS = 4 * 60_000;
+/** The most a suite may run, printing or not, before it is stopped. */
+const SUITE_CEILING_MS = 30 * 60_000;
+/** A related run goes first only when the last whole run of the same project and command took longer than this. */
+export const RELATED_FIRST_AFTER_MS = 30_000;
+/** How long the whole suite took last time, per folder and command: remembered for this process only. */
+const lastSuiteMs = new Map<string, number>();
+const suiteKey = (cwd: string, command: string, args: string[]) => `${cwd}\0${command} ${args.join(' ')}`;
+export const RELATED_TESTS_NOT_YET = 'The whole suite was not run yet.';
+/** Records how long the whole suite of a folder took. Runs record it themselves; a test sets it to skip the wait. */
+export function rememberSuiteDuration(cwd: string, command: string, args: string[], ms: number): void {
+  lastSuiteMs.set(suiteKey(cwd, command, args), ms);
+}
+
+/** Whether a program is on the PATH here. The file is looked for, not run. */
+export function hasTool(name: string, pathValue: string = process.env.PATH ?? ''): boolean {
+  return pathValue.split(path.delimiter).some((dir) => {
+    if (!dir) return false;
+    try {
+      accessSync(path.join(dir, name), fsConstants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** Languages whose project has a marker file but whose tool is not installed here: nothing can run their check, and that is named. */
+export async function uncheckedToolchains(rootPath: string, changedPaths: string[] = []): Promise<string[]> {
+  const missing = new Set<string>();
+  for (const { spec } of await moduleFoldersFor(rootPath, changedPaths)) if (!hasTool(spec.command)) missing.add(spec.language);
+  return [...missing];
+}
+
+const PYTHON_CONFIGS = ['pyproject.toml', 'pytest.ini', 'setup.py', 'requirements.txt'];
+
+/** The nearest Python project folder above a changed Python file, below the root. Null when none is found. */
+async function nearestPythonConfig(rootPath: string, changedPaths: string[]): Promise<string | null> {
+  for (const raw of changedPaths) {
+    const normalised = raw.replace(/\\/g, '/');
+    if (path.posix.isAbsolute(normalised) || normalised.split('/').includes('..') || !normalised.endsWith('.py')) continue;
+    let folder = path.posix.dirname(normalised);
+    while (folder && folder !== '.' && folder !== '/') {
+      for (const config of PYTHON_CONFIGS) {
+        if (await pathExists(rootPath, path.posix.join(folder, config))) return path.posix.join(folder, config);
+      }
+      folder = path.posix.dirname(folder);
+    }
+  }
+  return null;
+}
 
 export interface ValidationRunResult extends TerminalRunResult {
   kind: TerminalCommand['kind'];
@@ -40,54 +95,175 @@ export function progressiveOrder(commands: TerminalCommand[]): TerminalCommand[]
   return [...commands].sort((a, b) => rank(a.kind) - rank(b.kind));
 }
 
+/** The test, typecheck, lint and build commands of one package.json, run by the package's own manager in its folder. */
+async function jsCommands(rootPath: string, packageJsonPath: string, changedPaths: string[]): Promise<TerminalCommand[]> {
+  const commands: TerminalCommand[] = [];
+  const nested = path.posix.dirname(packageJsonPath) !== '.';
+  const absolute = path.join(rootPath, packageJsonPath);
+  const pkg = JSON.parse(await fs.readFile(absolute, 'utf8')) as { scripts?: Record<string, string>; packageManager?: string; devDependencies?: Record<string, string>; dependencies?: Record<string, string> };
+  const packageRoot = path.dirname(packageJsonPath);
+  const cwd = path.join(rootPath, packageRoot);
+  let packageManager = await detectPackageManager(cwd, pkg.packageManager);
+  // A workspace package has no lock file of its own: the manager is the repository's.
+  if (nested && packageManager === 'npm') packageManager = await detectPackageManager(rootPath, await rootPackageManager(rootPath));
+  const scripts = pkg.scripts ?? {};
+  if (scripts.typecheck) commands.push({ kind: 'typecheck', command: packageManager, args: ['run', 'typecheck'], cwd, reason: 'TypeScript/no-emit validation is available.', timeoutMs: 120_000 });
+  if (scripts.lint) commands.push({ kind: 'lint', command: packageManager, args: ['run', 'lint'], cwd, reason: 'Lint validation is available.', timeoutMs: 120_000 });
+  const focusedTestTargets = focusTestTargets(nested ? changedPaths.map((item) => path.posix.relative(packageRoot.replace(/\\/g, '/'), item.replace(/\\/g, '/'))) : changedPaths);
+  // Before the whole suite: the tests that import the changed source files, found by the runner itself (see testSelection.ts).
+  const sourceTargets = (nested ? changedPaths.map((item) => path.posix.relative(packageRoot.replace(/\\/g, '/'), item.replace(/\\/g, '/'))) : changedPaths).map((item) => item.replace(/\\/g, '/'));
+  // Only for changes to plain source files: a config, a fixture or a deleted module could change what a test imports, so the whole suite runs.
+  const plainSources = sourceTargets.length > 0 && sourceTargets.every((file) => /\.[cm]?[jt]sx?$/.test(file) && !/(?:^|\/)[^/]*(?:\.config|\.setup)\.[cm]?[jt]s$/.test(file));
+  // Worth its own run only when the whole suite is slow here: a fast suite is cheaper to run once.
+  const slow = (lastSuiteMs.get(suiteKey(cwd, packageManager, ['run', 'test'])) ?? 0) > RELATED_FIRST_AFTER_MS;
+  const runner = plainSources && scripts.test && slow ? await relatedRunnerFor(rootPath, packageRoot, pkg) : null;
+  if (runner) {
+    const args = runner === 'vitest' ? ['vitest', 'related', '--run', '--passWithNoTests'] : ['jest', '--findRelatedTests', '--passWithNoTests'];
+    commands.push({ kind: 'test', command: 'npx', args: ['--no-install', ...args, ...sourceTargets], cwd, reason: RELATED_TESTS_REASON, timeoutMs: 180_000 });
+  }
+  if (scripts.test && focusedTestTargets.length) {
+    commands.push({
+      kind: 'test',
+      command: packageManager,
+      args: ['run', 'test', '--', ...focusedTestTargets],
+      cwd,
+      reason: 'Focused test validation for changed test/source paths is available.',
+      timeoutMs: 180_000,
+    });
+  }
+  if (scripts.test) commands.push({ kind: 'test', command: packageManager, args: ['run', 'test'], cwd, reason: 'Automated tests are available.', timeoutMs: 180_000 });
+  if (scripts.build) commands.push({ kind: 'build', command: packageManager, args: ['run', 'build'], cwd, reason: 'Production build validation is available.', timeoutMs: 180_000 });
+  return commands;
+}
+
+/**
+ * The package.json files a change touches, nearest first, at most four, each with check scripts. A file inside another language's module
+ * belongs to that module, not to the root's package (allowFallback false). Without a change: the usual root list.
+ */
+async function packagesFor(rootPath: string, changedPaths: string[], allowFallback = true): Promise<string[]> {
+  const found: string[] = [];
+  let inModule = false;
+  for (const raw of changedPaths) {
+    const file = raw.replace(/\\/g, '/');
+    if (path.posix.isAbsolute(file) || file.split('/').includes('..') || file.split('/').includes('node_modules')) continue;
+    for (const folder of folderChain(file)) {
+      const manifest = path.posix.join(folder, 'package.json');
+      if ((await pathExists(rootPath, manifest)) && (await hasCheckScripts(path.join(rootPath, manifest)))) {
+        if (!found.includes(manifest)) found.push(manifest);
+        break;
+      }
+      if (await moduleMarkerIn(rootPath, folder)) {
+        inModule = true;
+        break;
+      }
+    }
+    if (found.length >= MAX_PACKAGES) break;
+  }
+  if (found.length) return found.slice(0, MAX_PACKAGES);
+  if (changedPaths.length && (inModule || !allowFallback)) return [];
+  const fallback = await findFirst(rootPath, ['package.json', 'frontend/package.json', 'client/package.json', 'app/package.json', 'web/package.json']);
+  return fallback ? [fallback] : [];
+}
+
+const MAX_PACKAGES = 4;
+
+/** The folders above a project file, nearest first, ending with the root (''). */
+function folderChain(file: string): string[] {
+  const chain: string[] = [];
+  let folder = path.posix.dirname(file);
+  while (folder && folder !== '.' && folder !== '/') {
+    chain.push(folder);
+    folder = path.posix.dirname(folder);
+  }
+  chain.push('');
+  return chain;
+}
+
+async function hasCheckScripts(absolute: string): Promise<boolean> {
+  try {
+    const pkg = JSON.parse(await fs.readFile(absolute, 'utf8')) as { scripts?: Record<string, unknown> };
+    return PACKAGE_CHECK_SCRIPTS.some((name) => typeof pkg.scripts?.[name] === 'string');
+  } catch {
+    return false;
+  }
+}
+
+const MODULE_MARKERS: Array<{ marker: string; command: string; args: string[]; reason: string; language: string }> = [
+  { marker: 'go.mod', command: 'go', args: ['test', './...'], reason: 'Go module validation is available.', language: 'Go' },
+  { marker: 'Cargo.toml', command: 'cargo', args: ['test'], reason: 'Rust crate validation is available.', language: 'Rust' },
+  { marker: 'Package.swift', command: 'swift', args: ['test'], reason: 'Swift package validation is available.', language: 'Swift' },
+];
+
+/**
+ * The Go, Cargo and Swift modules a change touches: the nearest folder with a marker, stopping at a folder that has a package of its own.
+ * With no change, the root's. At most four folders. A module is checked whether or not other checks ran.
+ */
+async function moduleFoldersFor(rootPath: string, changedPaths: string[], only?: string): Promise<Array<{ folder: string; spec: (typeof MODULE_MARKERS)[number] }>> {
+  const sources = (only !== undefined ? [only] : changedPaths).map((raw) => raw.replace(/\\/g, '/')).filter((file) => !path.posix.isAbsolute(file) && !file.split('/').includes('..'));
+  const folders: string[] = [];
+  const found: Array<{ folder: string; spec: (typeof MODULE_MARKERS)[number] }> = [];
+  for (const file of sources.length || only !== undefined ? sources : changedPaths.length ? [] : ['']) {
+    for (const folder of file ? folderChain(file) : ['']) {
+      if (folder && (await pathExists(rootPath, path.posix.join(folder, 'package.json'))) && (await hasCheckScripts(path.join(rootPath, folder, 'package.json')))) break;
+      const here = [];
+      for (const spec of MODULE_MARKERS) if (await pathExists(rootPath, path.posix.join(folder, spec.marker))) here.push(spec);
+      if (here.length) {
+        if (!folders.includes(folder)) {
+          folders.push(folder);
+          for (const spec of here) found.push({ folder, spec });
+        }
+        break;
+      }
+    }
+    if (folders.length >= MAX_PACKAGES) break;
+  }
+  return found;
+}
+
+async function moduleMarkerIn(rootPath: string, folder: string): Promise<boolean> {
+  for (const spec of MODULE_MARKERS) if (await pathExists(rootPath, path.posix.join(folder, spec.marker))) return true;
+  return false;
+}
+
+async function moduleChecks(rootPath: string, changedPaths: string[]): Promise<TerminalCommand[]> {
+  const commands: TerminalCommand[] = [];
+  for (const { folder, spec } of await moduleFoldersFor(rootPath, changedPaths)) {
+    if (!hasTool(spec.command)) continue;
+    commands.push({ kind: 'test', command: spec.command, args: spec.args, cwd: path.join(rootPath, folder), reason: spec.reason, timeoutMs: 180_000 });
+  }
+  return commands;
+}
+
 export class ValidationRunner {
-  constructor(private readonly terminal = new TerminalRunner()) {}
+  constructor(
+    private readonly terminal = new TerminalRunner(),
+    private readonly limits: { silenceMs: number; ceilingMs: number } = { silenceMs: SUITE_SILENCE_MS, ceilingMs: SUITE_CEILING_MS },
+  ) {}
 
   async detectValidationCommands(rootPath: string, changedPaths: string[] = []): Promise<TerminalCommand[]> {
     const commands: TerminalCommand[] = [];
-    // A change that sits inside one nested package is validated in that package. The root's own script can fail for a reason that is not
-    // the change's (live probe P27), and the person who named one package did not ask for the whole repository to be fixed.
-    const nested = await nestedPackageFor(rootPath, changedPaths);
-    const packageJsonPath = nested ?? (await findFirst(rootPath, ['package.json', 'frontend/package.json', 'client/package.json', 'app/package.json', 'web/package.json']));
-    if (packageJsonPath) {
-      const absolute = path.join(rootPath, packageJsonPath);
-      const pkg = JSON.parse(await fs.readFile(absolute, 'utf8')) as { scripts?: Record<string, string>; packageManager?: string };
-      const packageRoot = path.dirname(packageJsonPath);
-      const cwd = path.join(rootPath, packageRoot);
-      let packageManager = await detectPackageManager(cwd, pkg.packageManager);
-      // A workspace package has no lock file of its own: the manager is the repository's.
-      if (nested && packageManager === 'npm') packageManager = await detectPackageManager(rootPath, await rootPackageManager(rootPath));
-      const scripts = pkg.scripts ?? {};
-      if (scripts.typecheck) commands.push({ kind: 'typecheck', command: packageManager, args: ['run', 'typecheck'], cwd, reason: 'TypeScript/no-emit validation is available.', timeoutMs: 120_000 });
-      if (scripts.lint) commands.push({ kind: 'lint', command: packageManager, args: ['run', 'lint'], cwd, reason: 'Lint validation is available.', timeoutMs: 120_000 });
-      const focusedTestTargets = focusTestTargets(nested ? changedPaths.map((item) => path.posix.relative(packageRoot.replace(/\\/g, '/'), item.replace(/\\/g, '/'))) : changedPaths);
-      if (scripts.test && focusedTestTargets.length) {
-        commands.push({
-          kind: 'test',
-          command: packageManager,
-          args: ['run', 'test', '--', ...focusedTestTargets],
-          cwd,
-          reason: 'Focused test validation for changed test/source paths is available.',
-          timeoutMs: 180_000,
-        });
-      }
-      if (scripts.test) commands.push({ kind: 'test', command: packageManager, args: ['run', 'test'], cwd, reason: 'Automated tests are available.', timeoutMs: 180_000 });
-      if (scripts.build) commands.push({ kind: 'build', command: packageManager, args: ['run', 'build'], cwd, reason: 'Production build validation is available.', timeoutMs: 180_000 });
+    // Every module the change touches is checked, whatever else runs. A package's checks run in its own folder, and not at the root (live
+    // probe P27); the root's own test runs too when the change touches more than one folder, or a file at the root.
+    const modules = await moduleChecks(rootPath, changedPaths);
+    const packages = await packagesFor(rootPath, changedPaths, modules.length === 0);
+    for (const packageJsonPath of packages) {
+      commands.push(...(await jsCommands(rootPath, packageJsonPath, changedPaths)));
+    }
+    const subfolders = new Set([...packages.filter((item) => item !== 'package.json').map((item) => path.posix.dirname(item)), ...modules.map((item) => path.relative(rootPath, item.cwd ?? rootPath)).filter((item) => item && item !== '.')]);
+    const rootFile = changedPaths.some((raw) => !raw.replace(/\\/g, '/').includes('/'));
+    if (changedPaths.length && (subfolders.size > 1 || rootFile) && !packages.includes('package.json') && (await pathExists(rootPath, 'package.json')) && (await hasCheckScripts(path.join(rootPath, 'package.json')))) {
+      commands.push(...(await jsCommands(rootPath, 'package.json', changedPaths)).filter((item) => item.reason === 'Automated tests are available.'));
     }
 
-    const pythonConfig = await findFirst(rootPath, ['pyproject.toml', 'requirements.txt', 'backend/requirements.txt', 'api/requirements.txt', 'pytest.ini', 'setup.py']);
+    const pythonConfig = (await findFirst(rootPath, ['pyproject.toml', 'requirements.txt', 'backend/requirements.txt', 'api/requirements.txt', 'pytest.ini', 'setup.py'])) ?? (await nearestPythonConfig(rootPath, changedPaths));
     if (pythonConfig) {
       const cwd = path.join(rootPath, path.dirname(pythonConfig));
       commands.push({ kind: 'syntax', command: 'python3', args: ['-m', 'compileall', '.'], cwd, reason: 'Python syntax and indentation compilation is required.', timeoutMs: 120_000 });
       commands.push({ kind: 'test', command: 'python3', args: ['-m', 'pytest'], cwd, reason: 'Pytest must run for Python work; missing pytest is reported as validation output.', timeoutMs: 180_000 });
     }
 
-    if (!commands.length && (await pathExists(rootPath, 'go.mod'))) {
-      commands.push({ kind: 'test', command: 'go', args: ['test', './...'], cwd: rootPath, reason: 'Go module validation is available.', timeoutMs: 180_000 });
-    }
-    if (!commands.length && (await pathExists(rootPath, 'Cargo.toml'))) {
-      commands.push({ kind: 'test', command: 'cargo', args: ['test'], cwd: rootPath, reason: 'Rust crate validation is available.', timeoutMs: 180_000 });
-    }
+    // Only when the tool is installed: otherwise the run names the language as not checked (uncheckedToolchains).
+    commands.push(...modules);
 
     // Look harder before giving up on a test (GM-2): a Makefile, a Gradle or Maven build, tox, or a command the
     // project's own instructions name. Only when no test command was found above.
@@ -109,14 +285,56 @@ export class ValidationRunner {
       const note = hung.length ? `Hung until the time limit: ${hung.join('; ')}.` : 'Stopped at the time limit; the output names no test that hung.';
       return { ...result, output: `${result.output}\n[${note}]` };
     }
-    const files = failingTestFiles(result.output);
-    const alone = aloneCommand(command, files);
-    if (!alone) return result;
-    const again = await this.terminal.runStreaming(alone, rootPath, () => undefined, signal);
-    if (again.status !== 'passed' || testsFailedInOutput(again.output)) return { ...result, output: `${result.output}\n[Run alone again: still failing in ${files.join(', ')}.]` };
+    const rerun = rerunFor(command, result.output);
+    if (!rerun) return result;
+    const again = await this.terminal.runStreaming(rerun.alone, rootPath, () => undefined, signal);
+    if (again.status !== 'passed' || testsFailedInOutput(again.output)) return { ...result, output: `${result.output}\n[Run alone again: still failing in ${rerun.targets.join(', ')}.]` };
     const whole = await this.terminal.runStreaming(command, rootPath, () => undefined, signal);
-    if (whole.status !== 'passed' || testsFailedInOutput(whole.output)) return { ...result, output: `${result.output}\n[${files.join(', ')} passes alone and fails with the others, twice: the tests affect each other through something they share.]` };
-    return { ...whole, unsteady: files, output: `${whole.output}\n[Unsteady: ${files.join(', ')} failed once, then passed alone and in a second whole run.]` };
+    if (whole.status !== 'passed' || testsFailedInOutput(whole.output)) return { ...result, output: `${result.output}\n[${rerun.targets.join(', ')} passes alone and fails with the others, twice: the tests affect each other through something they share.]` };
+    return { ...whole, unsteady: rerun.targets, output: `${whole.output}\n[Unsteady: ${rerun.targets.join(', ')} failed once, then passed alone and in a second whole run.]` };
+  }
+
+  /**
+   * Runs a test command. At its time limit it is not stopped while it still prints: it is stopped after `silenceMs` without output,
+   * or at `ceilingMs` in all. A stop for silence is reported as a hang, and named.
+   */
+  private async runSuite(command: TerminalCommand, rootPath: string, onChunk: (chunk: TerminalChunk) => void | Promise<void>, signal?: AbortSignal): Promise<TerminalRunResult> {
+    const stop = new AbortController();
+    const linked = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+    let lastOutputAt = Date.now();
+    let hung = false;
+    let watch: NodeJS.Timeout | undefined;
+    let finish!: (result: TerminalRunResult) => void;
+    const finished = new Promise<TerminalRunResult>((resolve) => (finish = resolve));
+    const first = await this.terminal.runStreaming(
+      command,
+      rootPath,
+      (chunk) => {
+        lastOutputAt = Date.now();
+        return onChunk(chunk);
+      },
+      linked,
+      {
+        detachOnTimeout: {
+          maxTotalMs: this.limits.ceilingMs,
+          onDetach: () => {
+            watch = setInterval(() => {
+              if (Date.now() - lastOutputAt < this.limits.silenceMs) return;
+              hung = true;
+              stop.abort();
+            }, Math.max(50, Math.floor(this.limits.silenceMs / 4)));
+          },
+          onFinish: (result) => finish(result),
+        },
+      },
+    );
+    if (!first.detached) return first;
+    const result = await finished;
+    if (watch) clearInterval(watch);
+    if (!hung) return result;
+    const named = timedOutTestNames(result.output);
+    const minutes = Math.round(this.limits.silenceMs / 60_000);
+    return { ...result, status: 'failed', output: `${result.output}\n[Hung: printed nothing for ${minutes} minutes.${named.length ? ` Named by the output: ${named.join('; ')}.` : ''}]` };
   }
 
   async runValidationCommands(
@@ -131,6 +349,10 @@ export class ValidationRunner {
       // No test or build exists. A syntax check of the changed files is the fallback, and it is labelled as one (GM-2).
       const syntax = await syntaxCheckChangedFiles(rootPath, runId, changedPaths);
       if (syntax) return [syntax];
+      const missing = await uncheckedToolchains(rootPath, changedPaths);
+      if (missing.length) {
+        return [{ kind: 'typecheck', command: MANUAL_REVIEW_COMMAND, status: 'skipped', output: `not checked: ${missing.join(', ')}. Its tool is not installed here, so its check did not run.`, durationMs: 0 }];
+      }
       return [
         {
           kind: 'typecheck',
@@ -145,13 +367,11 @@ export class ValidationRunner {
     const results: ValidationRunResult[] = [];
     for (const command of commands) {
       await callbacks.onStart?.(command);
-      const first = await this.terminal.runStreaming(
-        command,
-        rootPath,
-        (chunk) => callbacks.onChunk?.(chunk, command),
-        signal,
-      );
+      const first = command.kind === 'test'
+        ? await this.runSuite(command, rootPath, (chunk) => callbacks.onChunk?.(chunk, command), signal)
+        : await this.terminal.runStreaming(command, rootPath, (chunk) => callbacks.onChunk?.(chunk, command), signal);
       const result = command.kind === 'test' ? await this.settleTests(rootPath, command, first, signal) : first;
+      if (command.kind === 'test' && command.reason === 'Automated tests are available.') lastSuiteMs.set(suiteKey(command.cwd ?? rootPath, command.command, command.args), result.durationMs);
       const artifact = await writeAgentArtifact({
         projectRoot: rootPath,
         runId,
@@ -163,8 +383,15 @@ export class ValidationRunner {
       results.push(validationResult);
       await callbacks.onResult?.(validationResult);
       if (signal?.aborted) break;
-      if (validationResult.status === 'failed' && command.kind !== 'explore') break;
+      // A failed related run stops here: the whole suite is not run after it, and the person is told so.
+      if (validationResult.status === 'failed' && command.kind !== 'explore') {
+        if (command.reason === RELATED_TESTS_REASON) validationResult.output = `${validationResult.output}\n[${RELATED_TESTS_NOT_YET}]`;
+        break;
+      }
     }
+    // A language whose tool is missing is named beside the checks that did run, never left out of the result.
+    const missing = await uncheckedToolchains(rootPath, changedPaths);
+    if (missing.length) results.push({ kind: 'typecheck', command: MANUAL_REVIEW_COMMAND, status: 'skipped', output: `not checked: ${missing.join(', ')}. Its tool is not installed here, so its check did not run.`, durationMs: 0 });
     return results;
   }
 }
@@ -245,6 +472,15 @@ export function documentedCheckCommands(markdown: string): string[][] {
 
 function truncateVisibleOutput(output: string): string {
   return output.length > 1200 ? `${output.slice(0, 1200)}\n…\n[Full output stored as artifact]` : output;
+}
+
+/** The runner's command for the tests related to changed files, when the package has one installed: vitest or jest. */
+async function relatedRunnerFor(rootPath: string, packageRoot: string, pkg: { devDependencies?: Record<string, string>; dependencies?: Record<string, string> }): Promise<string | null> {
+  const has = (name: string) => Boolean(pkg.devDependencies?.[name] ?? pkg.dependencies?.[name]);
+  for (const name of ['vitest', 'jest']) {
+    if (has(name) && (await pathExists(rootPath, path.posix.join(packageRoot.replace(/\\/g, '/'), 'node_modules', '.bin', name)))) return name;
+  }
+  return null;
 }
 
 async function findFirst(root: string, relativePaths: string[]): Promise<string | null> {
