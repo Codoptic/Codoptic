@@ -169,6 +169,8 @@ export interface Job {
   shot?: string;
   format?: Format;
   draft?: boolean;
+  /** A clip of a shot longer than one clip: how many clips the shot is made from. Absent or 1 for one clip. */
+  parts?: number;
   state: 'waiting' | 'running' | 'done' | 'failed' | 'stopped';
   /** 0 to 1 when it is known. */
   progress: number | null;

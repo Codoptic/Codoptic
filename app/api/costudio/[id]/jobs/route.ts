@@ -36,7 +36,7 @@ export async function POST(req: Request, { params }: Params) {
   const job = wanted.kind === 'film'
     ? await queue.enqueue('film', id, { format: wanted.format, draft: wanted.draft, by: 'person' })
     : wanted.kind === 'clip'
-      ? await queue.enqueue('clip', id, { shot: wanted.shot, format: wanted.format, by: 'person' })
+      ? await queue.enqueue('clip', id, { shot: wanted.shot, format: wanted.format, parts: wanted.parts, by: 'person' })
       : await queue.enqueue('still', id, { shot: wanted.shot, format: wanted.format, by: 'person' });
   if ('error' in job) return Response.json({ error: job.error }, { status: 422 });
   return Response.json({ job }, { status: 202 });

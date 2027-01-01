@@ -16,7 +16,8 @@ import { clipRequestFor } from './clips/request';
 
 export type JobKind = Job['kind'];
 export type StillResult = { ok: true; bytes: Uint8Array; by: string } | { ok: false; says: string };
-export type RunOutcome = { ok: true; result?: Job['result'] } | { ok: false; says: string };
+/** A finished run may carry a note: a shot made in parts where a later part failed says so, and the person is told the rest is a slow move. */
+export type RunOutcome = { ok: true; result?: Job['result']; note?: string } | { ok: false; says: string };
 
 export interface JobEnv {
   /** The costudio folder: jobs are kept in its jobs/ folder. */
@@ -121,7 +122,7 @@ export class JobQueue {
   }
 
   /** Queues a job. A still must name a shot the film has. */
-  async enqueue(kind: JobKind, projectId: string, opts: { shot?: string; format?: Format; draft?: boolean; by: Who }): Promise<StoredJob | { error: string }> {
+  async enqueue(kind: JobKind, projectId: string, opts: { shot?: string; format?: Format; draft?: boolean; parts?: number; by: Who }): Promise<StoredJob | { error: string }> {
     const project = await this.env.readProject(projectId);
     if (!project) return { error: 'There is no such film.' };
     if (kind === 'still') {
@@ -153,6 +154,7 @@ export class JobQueue {
       ...(opts.shot ? { shot: opts.shot } : {}),
       ...(kind === 'still' || kind === 'film' || kind === 'clip' ? { format: opts.format ?? project.formats[0] ?? '16:9' } : {}),
       ...(kind === 'film' ? { draft: opts.draft === true } : {}),
+      ...(kind === 'clip' && opts.parts && opts.parts > 1 ? { parts: opts.parts } : {}),
       state: 'waiting',
       progress: null,
       says: 'Waiting for its turn.',
@@ -235,7 +237,7 @@ export class JobQueue {
     const current = this.jobs.get(job.id)!;
     if (current.state === 'stopped') return void (await this.pump());
     if (outcome.ok) {
-      await this.save({ ...current, state: 'done', says: 'Done.', progress: 1, ...(outcome.result ? { result: outcome.result } : {}), endedAt: Date.now() });
+      await this.save({ ...current, state: 'done', says: outcome.note ?? 'Done.', progress: 1, ...(outcome.result ? { result: outcome.result } : {}), endedAt: Date.now() });
     } else {
       await this.save({ ...current, state: 'failed', says: outcome.says, progress: null, endedAt: Date.now() });
     }

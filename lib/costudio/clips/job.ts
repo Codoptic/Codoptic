@@ -1,10 +1,12 @@
 /**
- * The clip job: makes a moving clip of one shot from its chosen still, through the clip program (clipChild.ts), one at a time with
- * any local picture (heavy.ts). The finished clip is stored and added as a take that is in use, so the still stays one click away.
- * A stop ends the child at once. A failure keeps the film as it was. Its words are the shot's own words in the take (see takePrompt).
+ * The clip job: makes a moving clip of one shot from its chosen still, through the clip program (clipChild.ts). A shot longer than
+ * one clip is made in parts, one after another: each part starts from the last good frame of the one before (partFiles.ts), and
+ * each finished part is saved in a small manifest, so a Stop or a restart carries on from the next part. The heavy lock is held for
+ * one part at a time, so a waiting picture or clip of another film may go between two parts. If a later part fails, the finished
+ * parts are kept and the rest of the shot is a slow move, and the person is told so.
  */
 import { randomBytes } from 'node:crypto';
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { AssetKind } from '../assets';
 import type { ChangeOutcome, Who } from '../store';
@@ -14,10 +16,12 @@ import type { Project, Shot, Take } from '../types';
 import { runClipChild, type ClipSpawn } from './clipChild';
 import { availableMemoryGb, CLIP_WANTS_GB, MEMORY_LOW } from './freeMemory';
 import { withHeavyLock } from './heavy';
-import { CLIP_FPS, clipRequestFor } from './request';
-import { CLIP_NEEDS_BYTES, freeBytesAt, lowSpaceWordsFor } from '../freeSpace';
+import { CLIP_FPS, clipRequestFor, framesFor } from './request';
 import { CLIP_MODEL } from './plan';
+import { MAX_PARTS } from './parts';
+import { joinParts, lastFrame } from './partFiles';
 import { CLIP_NOT_SET_UP } from './view';
+import { freeBytesAt, lowSpaceWordsFor, CLIP_NEEDS_BYTES } from '../freeSpace';
 
 export interface ClipProgram {
   modelDir: string;
@@ -52,6 +56,33 @@ export function takePrompt(shot: Shot): string {
 const newId = () => randomBytes(6).toString('hex');
 const MAX_SEED = 2 ** 31 - 16;
 
+/** What is kept for a shot's clip while it is made: the still it starts from, the parts finished, and the seed. */
+interface Manifest {
+  still: string;
+  count: number;
+  seed: number;
+  parts: { file: string; framesKept: number }[];
+}
+
+/** The folder of one shot's parts. It is kept by shot, not by job, so a new Make picks up a stopped one. */
+const partsDir = (workDir: string, shot: string) => path.join(workDir, 'clip-parts', shot);
+const manifestOf = (dir: string) => path.join(dir, 'manifest.json');
+
+async function readManifest(dir: string): Promise<Manifest | null> {
+  try {
+    return JSON.parse(await fs.readFile(manifestOf(dir), 'utf8')) as Manifest;
+  } catch {
+    return null;
+  }
+}
+
+async function writeManifest(dir: string, m: Manifest): Promise<void> {
+  await fs.mkdir(dir, { recursive: true });
+  const part = `${manifestOf(dir)}.${randomBytes(4).toString('hex')}.part`;
+  await fs.writeFile(part, JSON.stringify(m), { mode: 0o600 });
+  await fs.rename(part, manifestOf(dir));
+}
+
 export function makeClip(env: ClipEnv): Runner {
   return async (job, ctx): Promise<RunOutcome> => {
     const project = await env.readProject(job.project);
@@ -66,63 +97,109 @@ export function makeClip(env: ClipEnv): Runner {
     if (!picture) return { ok: false, says: 'The picture for this shot is missing. Make it again.' };
     const program = await env.program();
     if (!program) return { ok: false, says: CLIP_NOT_SET_UP };
-    const low = lowSpaceWordsFor(await (env.freeBytes ?? freeBytesAt)(env.workDirOf(project.id)), CLIP_NEEDS_BYTES);
+    const workDir = env.workDirOf(project.id);
+    const low = lowSpaceWordsFor(await (env.freeBytes ?? freeBytesAt)(workDir), CLIP_NEEDS_BYTES);
     if (low) return { ok: false, says: low };
 
-    const made = await withHeavyLock(async (): Promise<RunOutcome> => {
-      if (ctx.signal.aborted) return { ok: false, says: 'Stopped.' };
-      await env.stopPictures();
-      const memory = await (env.memoryGb ?? availableMemoryGb)().catch(() => null);
-      const slow = memory !== null && memory < CLIP_WANTS_GB ? ` ${MEMORY_LOW}` : '';
-      await ctx.says(`Making the clip.${slow}`, 0.02);
-      const out = path.join(env.workDirOf(project.id), `clip-${job.id}.mp4`);
-      await fs.mkdir(path.dirname(out), { recursive: true });
-      // The same seed for the same shot, moved on by each take, as a still does.
-      const seed = (seedFor(project.id, shot.id) + shot.takes.length) % MAX_SEED;
-      const run = await runClipChild(
-        { modelDir: program.modelDir, tokenizerDir: program.tokenizerDir, picture: picture.path, prompt: request.prompt, out, width: request.width, height: request.height, frames: request.frames, seed },
-        { python: program.python, script: program.script, spawn: program.spawn },
-        { signal: ctx.signal, says: (line, progress) => void ctx.says(`${line}${slow}`, progress) },
-      );
-      if (!run.ok) return run.stopped ? { ok: false, says: 'Stopped.' } : { ok: false, says: run.says };
-      let bytes: Uint8Array;
-      try {
-        bytes = new Uint8Array(await fs.readFile(run.out));
-      } catch {
-        return { ok: false, says: 'The clip file was not written. Try again.' };
+    // One clip, or the shot in equal parts (parts.ts). One clip keeps the request's own length.
+    const count = Math.min(MAX_PARTS, Math.max(1, job.parts ?? 1));
+    const frames = count === 1 ? [request.frames] : Array.from({ length: count }, () => framesFor(shot.seconds / count));
+    // The same seed for the same shot, moved on by each take, as a still does.
+    const seed = (seedFor(project.id, shot.id) + shot.takes.length) % MAX_SEED;
+    const dir = partsDir(workDir, shot.id);
+
+    // A manifest from an earlier run carries on only when it is for the same still, parts and seed.
+    let manifest = await readManifest(dir);
+    if (!manifest || manifest.still !== still.asset || manifest.count !== count || manifest.seed !== seed) {
+      await fs.rm(dir, { recursive: true, force: true });
+      manifest = { still: still.asset, count, seed, parts: [] };
+      await writeManifest(dir, manifest);
+    }
+
+    let note: string | undefined;
+    for (let i = manifest.parts.length; i < count; i++) {
+      if (ctx.signal.aborted) return { ok: false, says: 'Stopped. The finished parts are kept.' };
+      const label = count > 1 ? `Clip ${i + 1} of ${count}. ` : '';
+      // Part 0 starts from the chosen still; each later part from the last good frame of the one before.
+      let pic = picture.path;
+      if (i > 0) {
+        pic = path.join(dir, `last-${i - 1}.png`);
+        if (!existsSync(pic)) await lastFrame(path.join(dir, path.basename(manifest.parts[i - 1]!.file)), pic);
       }
-      await fs.rm(run.out, { force: true }).catch(() => undefined);
-      const saved = await env.storeAsset(project.id, 'clip', bytes);
-      if (!saved.ok) return { ok: false, says: saved.reason };
-      const take: Take = {
-        id: newId(),
-        kind: 'clip',
-        asset: saved.hash,
-        mime: saved.mime,
-        width: request.width,
-        height: request.height,
-        seconds: run.framesKept / CLIP_FPS,
-        by: CLIP_MODEL.by,
-        prompt: takePrompt(shot),
-        costCents: 0,
-        camera: 'steady',
-        at: Date.now(),
-      };
-      // A stale revision means someone changed the film while the clip was made: read it again and send once more.
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const current = await env.readProject(project.id);
-        if (!current) return { ok: false, says: 'The film is gone.' };
-        const outcome = await env.changeProject(project.id, {
-          rev: current.rev,
-          requestId: `clip-${job.id}-${attempt}`,
-          by: job.by,
-          ops: [{ op: 'add_take', shot: shot.id, use: true, take }],
-        });
-        if (outcome.ok) return { ok: true };
-        if (outcome.why !== 'stale') return { ok: false, says: outcome.error };
+      const out = path.join(dir, `part-${i}.mp4`);
+      const outcome = await withHeavyLock(async () => {
+        if (ctx.signal.aborted) return undefined;
+        await env.stopPictures();
+        const memory = await (env.memoryGb ?? availableMemoryGb)().catch(() => null);
+        const slow = memory !== null && memory < CLIP_WANTS_GB ? ` ${MEMORY_LOW}` : '';
+        await ctx.says(`${label}Making the clip.${slow}`, i / count);
+        return runClipChild(
+          { modelDir: program.modelDir, tokenizerDir: program.tokenizerDir, picture: pic, prompt: request.prompt, out, width: request.width, height: request.height, frames: frames[i]!, seed },
+          { python: program.python, script: program.script, spawn: program.spawn },
+          { signal: ctx.signal, says: (line, progress) => void ctx.says(`${label}${line}${slow}`, progress) },
+        );
+      }, ctx.signal);
+      if (!outcome) return { ok: false, says: 'Stopped. The finished parts are kept.' };
+      if (!outcome.ok) {
+        if (outcome.stopped) return { ok: false, says: 'Stopped. The finished parts are kept.' };
+        // The first part must work; a later part that fails leaves the finished parts in use, and the rest a slow move.
+        if (i === 0) return { ok: false, says: outcome.says };
+        note = `Made ${i} of ${count} clips. The rest of the shot is a slow move.`;
+        break;
       }
-      return { ok: false, says: 'The film kept changing, so the clip was not added. Try again.' };
-    }, ctx.signal);
-    return made ?? { ok: false, says: 'Stopped.' };
+      manifest.parts.push({ file: outcome.out, framesKept: outcome.framesKept });
+      await writeManifest(dir, manifest);
+    }
+
+    const files = manifest.parts.map((p) => p.file);
+    const framesKept = manifest.parts.reduce((sum, p) => sum + p.framesKept, 0);
+    if (files.length === 0) return { ok: false, says: 'The clip was not made. Try again.' };
+    const joined = path.join(dir, `clip-${job.id}.mp4`);
+    try {
+      if (files.length === 1) await fs.copyFile(files[0]!, joined);
+      else await joinParts(files, joined);
+    } catch (error) {
+      return { ok: false, says: error instanceof Error ? error.message : 'The clip could not be joined. Try again.' };
+    }
+    let bytes: Uint8Array;
+    try {
+      bytes = new Uint8Array(await fs.readFile(joined));
+    } catch {
+      return { ok: false, says: 'The clip file was not written. Try again.' };
+    }
+    const saved = await env.storeAsset(project.id, 'clip', bytes);
+    if (!saved.ok) return { ok: false, says: saved.reason };
+    const take: Take = {
+      id: newId(),
+      kind: 'clip',
+      asset: saved.hash,
+      mime: saved.mime,
+      width: request.width,
+      height: request.height,
+      seconds: framesKept / CLIP_FPS,
+      by: CLIP_MODEL.by,
+      prompt: takePrompt(shot),
+      costCents: 0,
+      // The words ask for a steady camera, so the film adds the shot's chosen move once (film.ts).
+      camera: 'steady',
+      at: Date.now(),
+    };
+    // A stale revision means someone changed the film while the clip was made: read it again and send once more.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const current = await env.readProject(project.id);
+      if (!current) return { ok: false, says: 'The film is gone.' };
+      const outcome = await env.changeProject(project.id, {
+        rev: current.rev,
+        requestId: `clip-${job.id}-${attempt}`,
+        by: job.by,
+        ops: [{ op: 'add_take', shot: shot.id, use: true, take }],
+      });
+      if (outcome.ok) {
+        await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+        return note ? { ok: true, note } : { ok: true };
+      }
+      if (outcome.why !== 'stale') return { ok: false, says: outcome.error };
+    }
+    return { ok: false, says: 'The film kept changing, so the clip was not added. Try again.' };
   };
 }
