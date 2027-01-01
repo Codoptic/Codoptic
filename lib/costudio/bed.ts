@@ -6,8 +6,10 @@ import { createHash, randomInt } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { changeProject, readProject, storeAsset, type ChangeOutcome } from './store';
-import { composeScoreAsync, wavBytes } from './score';
+import { composeBedBytes, cutsOf, needsRecompose } from './bedPlan';
 import type { Music, MusicMood, Project } from './types';
+
+export { composeBedBytes, cutsOf, needsRecompose };
 
 /** Words that say the film is about grief or remembrance. Such a film is never bright or driving. */
 const MEMORIAL = /\b(memorial|memoriam|tribute|in memory|remember(?:ing|ed)?|funeral|farewell|condolence\w*|passed away|passing of|grief|mourn\w*|legacy|eulogy|obituary|rest in peace|we lost|lost (?:our|my|a|an))\b/gi;
@@ -64,25 +66,9 @@ export function filmSecondsOf(project: Pick<Project, 'shots' | 'targetSeconds'>)
  */
 export const MAX_STORED_SECONDS = 240;
 
-/** Where each shot starts, for the bed's chord changes to meet. */
-export function cutsOf(project: Pick<Project, 'shots'>): number[] {
-  const starts: number[] = [];
-  let at = 0;
-  for (const s of project.shots) {
-    starts.push(at);
-    at += s.seconds;
-  }
-  return starts;
-}
-
 const SAFE_SEED = 0x7fffffff;
 /** A fresh seed for a new version of the bed. */
 export const newSeed = (): number => randomInt(1, SAFE_SEED);
-
-/** Composes the bed for one mood and seed at a length, as WAV bytes, yielding while it works. */
-export async function composeBedBytes(input: { mood: MusicMood; seed: number; seconds: number; cuts: number[] }): Promise<Uint8Array> {
-  return wavBytes(await composeScoreAsync({ mood: input.mood, seed: input.seed, seconds: input.seconds, cuts: input.cuts }));
-}
 
 export type BedChoice = { off: true } | { mood?: MusicMood; seed?: number };
 
@@ -105,11 +91,6 @@ export async function setBed(id: string, choice: BedChoice, requestId?: string):
   const music: Partial<Music> = { asset: saved.hash, title: bedTitle(mood), made: { mood, seed, seconds } };
   const now = (await readProject(id)) ?? film;
   return changeProject(id, { rev: now.rev, requestId: requestId ?? `bed-${seed}-${randomInt(1e6)}`, by: 'person', ops: [{ op: 'set', fields: { music } }] });
-}
-
-/** Whether a composed bed must be made again for a film of this length: it fits the film exactly, or it does not. */
-export function needsRecompose(made: NonNullable<Music['made']>, total: number): boolean {
-  return Math.abs(made.seconds - total) > 0.05;
 }
 
 /**

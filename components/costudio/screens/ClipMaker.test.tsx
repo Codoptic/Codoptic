@@ -11,7 +11,7 @@ import { ClipMaker } from './ClipMaker';
 const take = (id: string): Take => ({ id, kind: 'still', asset: `data:${id}`, mime: 'image/svg+xml', width: 1920, height: 1080, by: 'fake', prompt: 'rain', costCents: 0, at: 1 });
 const shot = (extra: Partial<Shot> = {}): Shot => ({
   id: 's1', name: 'Rain', scene: '', picture: 'rain', action: '', references: [], line: '', title: null,
-  seconds: 5, move: 'hold', cut: 'cut', takes: [take('t1')], still: 't1', clip: null, ...extra,
+  seconds: 4, move: 'hold', cut: 'cut', takes: [take('t1')], still: 't1', clip: null, ...extra,
 });
 const setup = (state: ClipSetupView['state'], extra: Partial<ClipSetupView> = {}): ClipSetupView => ({
   state, why: null, downloadBytes: 24e9, freeBytes: 80e9, memoryNeededGb: 32, step: null, stepNumber: 0, steps: 4, says: null, licences: ['Apache-2.0', 'MIT'], ...extra,
@@ -41,6 +41,28 @@ it('offers "Make a real clip" with its tooltip when the Mac is ready, and asks f
   expect(b.getAttribute('title')).toBe('5 to 10 minutes, free on this Mac');
   await act(async () => b.click());
   expect(clip.request).toHaveBeenCalledWith('s1');
+  root.unmount();
+});
+
+// Fails on eaa408ff: the estimate ignored a clip that had finished on this Mac, so it always showed the plain range.
+it('estimates the two ways from the time a clip took here, once one has finished', async () => {
+  const clip = control(setup('ready'));
+  const root = await render({ clip, shot: shot({ seconds: 8 }), jobs: [job({ state: 'done', progress: null, says: 'Done.', at: 0, endedAt: 360_000, parts: 2 })] });
+  const starts = (text: string) => [...box.querySelectorAll('button')].find((b) => b.textContent?.startsWith(text)) ?? null;
+  expect(starts('Fill the shot: 2 clips')!.textContent).toContain('about 5 to 7 min');
+  root.unmount();
+});
+
+it('offers two ways for a shot longer than one clip: one clip with a slow move, or the shot filled with every clip it needs', async () => {
+  const clip = control(setup('ready'));
+  const root = await render({ clip, shot: shot({ seconds: 8 }) });
+  const starts = (text: string) => [...box.querySelectorAll('button')].find((b) => b.textContent?.startsWith(text)) ?? null;
+  const one = starts('One clip, then a slow move')!;
+  const fill = starts('Fill the shot: 2 clips')!;
+  expect(one.textContent).toContain('about 5 to 10 min');
+  expect(fill.textContent).toContain('about 10 to 20 min');
+  await act(async () => fill.click());
+  expect(clip.request).toHaveBeenCalledWith('s1', 2);
   root.unmount();
 });
 

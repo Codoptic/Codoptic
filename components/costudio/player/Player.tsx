@@ -11,12 +11,14 @@ import { formatLabel } from '../model/format';
 import { motionNote } from '../model/motion';
 import { shortcutFor } from '../model/shortcuts';
 import { cameraStyleFor } from './cameraTransform';
+import { clipCameraOf, filmMoveFor } from '@/lib/costudio/clipCamera';
 import { focusOf } from '@/lib/costudio/camera';
 import { filmSeconds, frameAt } from './playback';
 import { placeTitle } from './titleBox';
 import { cueAt } from '@/lib/costudio/overlayRules';
 import { overlaysByShot, titleTypeCss, type ShotOverlays } from './overlays';
 import { FilmSound } from './sound';
+import { useBedSource } from './bedSource';
 import { VoiceClips, type ClipResult } from './voiceClips';
 
 export interface PlayerProps {
@@ -113,9 +115,11 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
   const reduced = useSyncExternalStore(subscribeReducedMotion, reducedMotionNow, () => false);
 
   // The film's music: one element, kept to the film clock. A new file is loaded once; the level is applied as it changes.
+  // The same bed the export mixes, at the film's length (bedSource.ts), so the music does not loop a shorter stored bed.
+  const musicSrc = useBedSource(project, plan.total, project.music.asset ? assetUrl(project.id, project.music.asset) : null);
   useEffect(() => {
-    sound.setMusic(project.music.asset ? assetUrl(project.id, project.music.asset) : null, project.music.level);
-  }, [project.id, project.music.asset, project.music.level, sound]);
+    sound.setMusic(musicSrc, project.music.level);
+  }, [musicSrc, project.music.level, sound]);
 
   // The spoken lines: each is made in the film's voice once its text has been still, and kept on the page for playback.
   useEffect(() => {
@@ -190,8 +194,14 @@ export function Player({ project, plan, format, onFormat, selectedIndex, onSelec
     if (clipTake && topClip) syncClip(topClip, local, playingRef.current, seek);
     const top = layers.current[front.current];
     if (top) {
-      // A clip is its own motion, so the camera holds on it, as the export does.
-      const camera = cameraStyleFor(clipTake ? 'hold' : shot.move, shot.seconds > 0 ? local / Math.max(p.seconds, 0.01) : 0, reduced, focusOf(p0, shot));
+      // A clip keeps its own motion and gets the same camera as the export (lib/costudio/clipCamera.ts): the chosen move over the shot,
+      // or, for Fixed camera on a shorter clip, a slow push in over the rest.
+      // An older clip has its move in its words, so the film gives it none: the preview does the same.
+      const clipMove = clipTake ? filmMoveFor(shot.move, { steady: clipTake.camera === 'steady' }) : shot.move;
+      const cam = clipTake
+        ? clipCameraOf(clipMove, clipTake.seconds ?? p.seconds, p.seconds, local)
+        : { move: shot.move, progress: shot.seconds > 0 ? local / Math.max(p.seconds, 0.01) : 0 };
+      const camera = cameraStyleFor(cam.move, cam.progress, reduced, focusOf(p0, shot));
       top.style.transform = camera.transform;
       top.style.transformOrigin = camera.origin === 'top left' ? '0 0' : '50% 50%';
       top.style.opacity = '1';

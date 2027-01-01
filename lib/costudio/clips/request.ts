@@ -6,22 +6,14 @@
  */
 import { screenPrompt } from '@/lib/media/safety';
 import { namesOf, referencesFor } from '../prompt';
-import type { Format, Move, Project, Reference, Shot } from '../types';
+import type { Format, Project, Reference, Shot } from '../types';
 
 /** The clip program's frame rate, and the frames it drops at the start because they are the still itself. */
-export const CLIP_FPS = 24;
-export const DROP_FRAMES = 4;
-const MAX_FRAMES = 121;
+import { CLIP_FPS, DROP_FRAMES, framesFor } from './clipLimits';
+export { CLIP_FPS, DROP_FRAMES, MAX_FRAMES, framesFor } from './clipLimits';
 
-const CAMERA: Record<Move, string> = {
-  hold: 'Fixed camera.',
-  push_in: 'The camera slowly pushes in.',
-  pull_out: 'The camera slowly pulls out.',
-  pan_left: 'The camera slowly pans left.',
-  pan_right: 'The camera slowly pans right.',
-  tilt_up: 'The camera slowly tilts up.',
-  tilt_down: 'The camera slowly tilts down.',
-};
+/** The camera words for the model. The film adds the chosen move itself (lib/costudio/film.ts), so the words never name one. */
+export const STEADY_CAMERA = 'The camera stays steady.';
 
 /** The sizes the program makes. A 4:5 film is made in the closest portrait size. */
 const SIZES: Record<Format, { width: number; height: number }> = {
@@ -35,12 +27,6 @@ export function sizeFor(format: Format): { width: number; height: number } {
   return SIZES[format];
 }
 
-/** The shot's length plus the dropped frames, as 4n+1 frames (the program's rule), at most 121. */
-export function framesFor(seconds: number): number {
-  const wanted = Math.round(seconds * CLIP_FPS) + DROP_FRAMES;
-  const n = Math.max(2, Math.ceil((wanted - 1) / 4));
-  return Math.min(MAX_FRAMES, 4 * n + 1);
-}
 
 const sentence = (text: string): string => `${text.replace(/[.\s]+$/, '')}.`;
 
@@ -62,7 +48,8 @@ export function clipWordsFor(project: Project, shot: Shot): string {
     subject ? sentence(subject) : '',
     // Without words for what moves, a clip hardly moves at all. Nothing new is named: what the still does not show comes out badly drawn.
     shot.action.trim() ? 'The rest of the picture stays still.' : 'What is in the picture moves gently and naturally.',
-    CAMERA[shot.move],
+    // The camera move is not in the words any more: the film adds the chosen move exactly, so the model must keep the camera steady.
+    STEADY_CAMERA,
   ]
     .filter(Boolean)
     .join(' ');

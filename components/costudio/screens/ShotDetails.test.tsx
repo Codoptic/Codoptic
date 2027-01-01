@@ -10,7 +10,7 @@ import { planFor } from '../client/plan';
 const take = (id: string): Take => ({ id, kind: 'still', asset: `data:${id}`, mime: 'image/svg+xml', width: 1920, height: 1080, by: 'fake', prompt: 'rain', costCents: 0, at: 1 });
 const shot = (extra: Partial<Shot> = {}): Shot => ({
   id: 's1', name: 'Rain', scene: '', picture: 'rain on a window', action: '', references: [], line: '', title: null,
-  seconds: 5, move: 'hold', cut: 'cut', takes: [take('t1'), take('t2')], still: 't1', clip: null, ...extra,
+  seconds: 4, move: 'hold', cut: 'cut', takes: [take('t1'), take('t2')], still: 't1', clip: null, ...extra,
 });
 
 let box: HTMLDivElement;

@@ -5,6 +5,7 @@ import type { Job, Shot } from '@/lib/costudio/types';
 import type { ClipControl } from '../client/useClipSetup';
 import { clipStatus, failedClip } from '../model/clipState';
 import { ClipSetupPanel } from './ClipSetupPanel';
+import { makeChoicesFor, MAX_PART_SECONDS, measuredSecondsPerClip } from '@/lib/costudio/clips/parts';
 
 export interface ClipMakerProps {
   shot: Shot;
@@ -21,6 +22,9 @@ export function ClipMaker({ shot, number, jobs, clip, onStopJob }: ClipMakerProp
   const status = clipStatus(shot, jobs, clip.view);
   const failed = failedClip(shot, jobs);
   const tip = '5 to 10 minutes, free on this Mac';
+  // A shot longer than one clip offers the two ways to make it: one clip with a slow move, or the shot filled with every clip it needs.
+  // Once a clip has finished on this Mac its time is used for the estimate; until then the plain range.
+  const choices = shot.seconds > MAX_PART_SECONDS ? makeChoicesFor(shot.seconds, measuredSecondsPerClip(jobs)) : null;
   const panel = clip.panelOpen && clip.view ? (
     <ClipSetupPanel view={clip.view} waiting={clip.pendingShot === shot.id} onYes={() => void clip.yes()} onStop={() => void clip.stop()} onClose={clip.closePanel} />
   ) : null;
@@ -42,6 +46,12 @@ export function ClipMaker({ shot, number, jobs, clip, onStopJob }: ClipMakerProp
           <button type="button" aria-expanded={clip.panelOpen} onClick={() => (clip.panelOpen ? clip.closePanel() : clip.openPanel())} title={tip} className={BUTTON}><Film size={16} strokeWidth={1.8} aria-hidden />Set-up running</button>
         ) : status.kind === 'noStill' ? (
           <button type="button" disabled title={tip} className={BUTTON}><Film size={16} strokeWidth={1.8} aria-hidden />Make a real clip</button>
+        ) : choices ? (
+          choices.map((c) => (
+            <button key={c.parts} type="button" onClick={() => void clip.request(shot.id, c.parts)} title={`About ${c.minutes.low} to ${c.minutes.high} minutes, free on this Mac`} className={BUTTON}>
+              <Film size={16} strokeWidth={1.8} aria-hidden />{`${c.label} (about ${c.minutes.low} to ${c.minutes.high} min)`}
+            </button>
+          ))
         ) : (
           <button type="button" onClick={() => void clip.request(shot.id)} title={tip} className={BUTTON}><Film size={16} strokeWidth={1.8} aria-hidden />Make a real clip</button>
         )}

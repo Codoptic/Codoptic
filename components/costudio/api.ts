@@ -299,7 +299,7 @@ export async function stopClipSetup(): Promise<{ ok: boolean }> {
 }
 
 /** Queues a clip of one shot. It is made from the shot's chosen still, as a job; progress comes as job events. */
-export async function makeClip(id: string, shot: string): Promise<{ ok: boolean; detail?: string }> {
-  const { status, body } = await send<{ error?: string }>(`/${id}/jobs`, { method: 'POST', body: JSON.stringify({ kind: 'clip', shot }) });
+export async function makeClip(id: string, shot: string, parts = 1): Promise<{ ok: boolean; detail?: string }> {
+  const { status, body } = await send<{ error?: string }>(`/${id}/jobs`, { method: 'POST', body: JSON.stringify({ kind: 'clip', shot, ...(parts > 1 ? { parts } : {}) }) });
   return status === 202 ? { ok: true } : { ok: false, detail: body.error ?? 'The clip could not be made.' };
 }

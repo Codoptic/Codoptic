@@ -43,6 +43,8 @@ export interface Take {
   by: string;
   /** The words it was made from, so a later change of the shot shows that this take is older than its words. */
   prompt: string;
+  /** A clip made with a steady camera in its words: the film adds the shot's chosen move. Absent on older clips, whose words hold the move. */
+  camera?: 'steady';
   costCents: number;
   at: number;
 }
@@ -167,6 +169,8 @@ export interface Job {
   shot?: string;
   format?: Format;
   draft?: boolean;
+  /** A clip of a shot longer than one clip: how many clips the shot is made from. Absent or 1 for one clip. */
+  parts?: number;
   state: 'waiting' | 'running' | 'done' | 'failed' | 'stopped';
   /** 0 to 1 when it is known. */
   progress: number | null;

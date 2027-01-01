@@ -179,7 +179,7 @@ export function StartPage() {
         <h2 className="text-base font-semibold text-ink-100">Your films</h2>
         {films === null ? <p role="status" className="text-sm text-ink-400">Loading your films…</p> : null}
         {films !== null && films.length === 0 ? (
-          <p className="flex items-center gap-2 rounded-xl border border-dashed border-ink-700 p-6 text-sm text-ink-400"><Plus size={16} aria-hidden />Films you make are kept on this Mac. Write one sentence above to start.</p>
+          <p className="flex items-center gap-2 rounded-xl border border-dashed border-ink-700 p-6 text-sm text-ink-400"><Plus size={16} aria-hidden />Films are free on this Mac: nothing is charged to make one, and they are kept here. Write one sentence above to start.</p>
         ) : null}
         {films !== null && films.length > 0 ? (
           <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
