@@ -17,7 +17,7 @@ import { writeHtml } from './html';
 import type { Design, DesignElement, Interaction } from './types';
 
 /** The hash of BRIDGE_SOURCE, written out because this module also runs in the browser. A test works it out again: change both together. */
-export const BRIDGE_HASH = 'sha256-HamiOXJAKmEE4WzaMR+Z10W7iiAwRqOjsI58GuL17Y4=';
+export const BRIDGE_HASH = 'sha256-usmT7kuUV6F244qAJ9n8AIoNkVJWATOLFg2Q1Rh9In0=';
 
 /** No network at all: no connections, frames, objects or outside pictures. Pictures and fonts come only as blob or data addresses. */
 export const PREVIEW_CSP = [

@@ -70,6 +70,11 @@ export function PresentStage({ design, mode, assets, onExit }: { design: Design;
   const channel = useRef<BroadcastChannel | null>(null);
   const liveId = useId();
 
+  // The frame's presses are read against the boards as they are now, not as they were when the frame was made.
+  const boardsNow = useRef(boards);
+  useEffect(() => {
+    boardsNow.current = boards;
+  }, [boards]);
   const current: Board | undefined = mode === 'prototype' ? boards.find((b) => b.id === boardId) : boards[index];
   const width = PRESENT_WIDTHS.find((w) => w.id === widthId)?.w ?? 1440;
   const shownW = mode === 'web' ? width : current?.w ?? 1;
@@ -131,8 +136,11 @@ export function PresentStage({ design, mode, assets, onExit }: { design: Design;
     const onFrame = (m: { type: string; do?: string; board?: string; state?: string; value?: string; href?: string }) => {
       if (m.type !== 'press') return;
       if (m.do === 'go' && m.board) {
-        setHistory((h) => visit(h, boardId, m.board!));
-        setBoardId(m.board);
+        // A board is named by its id, or by its root's id when a text link points at it. Anything else is not a board.
+        const target = boardsNow.current.find((b) => b.id === m.board || b.root.id === m.board)?.id;
+        if (!target) return;
+        setHistory((h) => visit(h, boardId, target));
+        setBoardId(target);
       } else if (m.do === 'back') {
         setHistory((h) => {
           const back = goBack(h);
