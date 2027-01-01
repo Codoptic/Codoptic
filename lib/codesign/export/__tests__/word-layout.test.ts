@@ -115,3 +115,16 @@ describe('a picture takes its share of the board\'s width', () => {
     expect(natural).toBeLessThan(quarter);
   });
 });
+
+describe('a hidden paragraph follows the browser, which moves a block out of it', () => {
+  it('shows the block and the words after it, as the drawn board does, and hides the words before it', () => {
+    const para = el('p1', 'p', [{ text: 'HIDDEN_LEAD ' }, el('d1', 'div', [{ text: 'MOVED_BLOCK' }]), { text: ' TAIL_WORDS' }], { hidden: true });
+    const design = sample([para, el('p2', 'p', [{ text: 'VISIBLE_P' }])]);
+    const plan = wordPlan(design, [design.boards[0]!.id], {});
+    const text = JSON.stringify(plan.doc.pages![0]!.blocks);
+    expect(text).not.toContain('HIDDEN_LEAD');
+    expect(text).toContain('MOVED_BLOCK');
+    expect(text).toContain('TAIL_WORDS');
+    expect(text).toContain('VISIBLE_P');
+  });
+});

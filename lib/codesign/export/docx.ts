@@ -78,13 +78,47 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
   return { doc, pictures, left, look: { applied: look !== null, substituted: look?.substituted ?? [] } };
 }
 
+/**
+ * A hidden paragraph hides its words up to the first block inside it. From that block on, the browser has moved the content out
+ * of the paragraph, so it shows unless its own mark hides it. Words run together in one paragraph, as the drawn page sets them.
+ */
+function afterHiddenParagraph(el: DesignElement, out: Block[], left: WordNotes, assets: Record<string, string>, pictures: Map<string, PictureInfo>, used: Set<string>, ctx: WalkContext): void {
+  const at = el.children.findIndex((c) => isElement(c) && CLOSES_PARAGRAPH.has(c.tag));
+  if (at < 0) return;
+  let run: DesignNode[] = [];
+  const flush = () => {
+    if (!run.length) return;
+    const runEls = run.filter(isElement);
+    // Words and inline parts form one paragraph; a picture or a block in the run is written on its own.
+    if (runEls.every((c) => INLINE.has(c.tag))) collect({ ...el, id: `${el.id}-after`, hidden: false, children: run }, out, left, assets, pictures, used, ctx);
+    else for (const node of run) if (isElement(node)) collect(node, out, left, assets, pictures, used, ctx);
+    run = [];
+  };
+  for (const node of el.children.slice(at) as DesignNode[]) {
+    if (isElement(node) && CLOSES_PARAGRAPH.has(node.tag)) {
+      flush();
+      collect(node, out, left, assets, pictures, used, ctx);
+    } else run.push(node);
+  }
+  flush();
+}
+
 function isText(el: DesignElement): boolean {
   return TEXT_TAGS.has(el.tag);
 }
 
+/**
+ * Tags whose start tag closes an open paragraph, as the browser's HTML parser does. The drawn board is parsed by the browser, so a
+ * block written inside a paragraph is moved out of it, and a hidden paragraph does not hide the block that the parser moves out.
+ */
+const CLOSES_PARAGRAPH = new Set(['address', 'article', 'aside', 'blockquote', 'dd', 'details', 'dialog', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'summary', 'table', 'ul']);
+
 /** Visits an element in reading order, turning it into blocks. Hidden elements are left out, as in the drawn board. */
 function collect(el: DesignElement, out: Block[], left: WordNotes, assets: Record<string, string>, pictures: Map<string, PictureInfo>, used: Set<string>, ctx: WalkContext): void {
-  if (el.hidden) return;
+  if (el.hidden) {
+    if (el.tag === 'p') afterHiddenParagraph(el, out, left, assets, pictures, used, ctx);
+    return;
+  }
   if (el.chart) {
     left.charts += 1;
     return;
