@@ -59,7 +59,7 @@ it('moves the start with the arrow keys: right is later, which is shorter', asyn
   await act(async () => box.querySelector<HTMLElement>('[aria-label="Start of shot 1"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
   expect(onTrim).toHaveBeenLastCalledWith('a', { from: 0.1, seconds: 3.9 });
   // The film now holds the start at 0.1 s: the left arrow brings it back to the clip's beginning.
-  const moved = { ...clip, seconds: 3.9, takes: [{ ...clip.takes[0], trimFrom: 0.1 }] };
+  const moved = { ...clip, seconds: 3.9, takes: [{ ...clip.takes[0]!, trimFrom: 0.1 }] };
   await act(async () => root.render(<Timeline shots={[moved]} selectedId="a" music={null} onSelect={vi.fn()} onTrim={onTrim} playhead={0} voiceOn={false} />));
   await act(async () => box.querySelector<HTMLElement>('[aria-label="Start of shot 1"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
   expect(onTrim).toHaveBeenLastCalledWith('a', { from: 0, seconds: 4 });
