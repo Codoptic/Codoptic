@@ -159,6 +159,7 @@ async function deps(ticId: string): Promise<TicDeps> {
       ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...designTools(), ...handoffTools(), ...tidyTools(), ...scriptTools(), ...downloadTools(), ...installTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames, allTools: () => tools, runExample: (instruction, exampleTools, isPrivate) => runExampleThroughLoop({ instruction, tools: exampleTools, model: modelFor(settings), private: isPrivate }) }), ...connectServerTools(), ...(await serverTools())];
   return {
     tokensToday: ticTokensToday,
+    onTokenLimit: (id) => { limitHit.add(id); },
     tools,
     model: modelFor(settings, {
       onDelta: (delta) => liveDelta(ticId, delta),
@@ -224,6 +225,8 @@ const PAUSED_REPLY = 'Tic is paused, so it is not answering. Unpause it on the M
 const HOUR_MS = 60 * 60_000;
 /** When a channel was last told Tic is paused: once an hour is enough. */
 const pausedTold = shared('service.pausedTold', () => new Map<string, number>());
+/** Tics whose daily token limit stopped a turn since a routine last looked: that routine is held, not done. */
+const limitHit = shared('service.limitHit', () => new Set<string>());
 
 /** The one short reply a channel gets while paused, or nothing for the rest of the hour. */
 function pausedReply(ticId: string): Entry | null {
@@ -1115,8 +1118,10 @@ async function runRoutineBody(ticId: string, routine: Routine): Promise<{ outcom
   if ((await readSettings(ticId)).paused) return { outcome: 'skipped', note: 'Paused by you.' };
   if (routine.kind === 'research') return runResearchDigest(ticId, routine);
   if (routine.kind === 'reminder') {
-    await appendEntry(ticId, { role: 'tic', text: `Reminder: ${routine.instruction}`, via: 'routine', ...(routine.private ? { private: true } : {}) });
-    const note = await deliver(ticId, 'Reminder', routine.instruction, 'reminder', routine.channel);
+    // A reminder that runs well after its time says so, so it is not taken as on time.
+    const late = routine.occurrence !== undefined && Date.now() - routine.occurrence > ON_TIME_MS ? ` (was due ${clockOf(routine.occurrence)})` : '';
+    await appendEntry(ticId, { role: 'tic', text: `Reminder: ${routine.instruction}${late}`, via: 'routine', ...(routine.private ? { private: true } : {}) });
+    const note = await deliver(ticId, 'Reminder', `${routine.instruction}${late}`, 'reminder', routine.channel);
     return { outcome: 'ran', ...(note ? { note } : {}) };
   }
   const notice: Notice = routine.kind === 'brief' ? 'brief' : routine.kind === 'checkin' ? 'checkin' : 'routine';
@@ -1124,7 +1129,13 @@ async function runRoutineBody(ticId: string, routine: Routine): Promise<{ outcom
   const facts = routine.kind === 'brief' ? await gatherBrief(ticId, routine) : null;
   stoodAside.delete(ticId);
   const report: { outcome?: RunOutcome } = {};
+  limitHit.delete(ticId);
   const reply = await backgroundTurn(ticId, routine, facts, report);
+  // The limit stopped this run part way: it did not finish, so it is held and the person is told, not sent as the brief.
+  if (limitHit.delete(ticId)) {
+    await notify(ticId, `${routine.title} is held`, 'Today’s token limit was reached before it finished. Run it again from Routines after midnight.', 'routine');
+    return { outcome: 'held', note: 'Today’s token limit was reached before it finished.' };
+  }
   if (!reply && routine.kind === 'checkin' && stoodAside.delete(ticId)) return { outcome: 'skipped', note: 'You wrote to Tic, so this check-in stood aside.' };
   // Stopping, changing direction or pausing is the person's choice, not a failure: it is skipped and leaves the streak alone.
   if (!reply && report.outcome === 'stopped') return { outcome: 'skipped', note: 'Stopped by you.' };
@@ -1191,7 +1202,10 @@ async function alertStreak(ticId: string, routine: Routine, reason: string): Pro
 setStreakAlert(alertStreak);
 
 /** The clock time of a due slot, as the person reads it. */
-const clockOf = (at: number): string => new Date(at).toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit' });
+const clockOf = (at: number): string => {
+  const when = new Date(at);
+  return `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`;
+};
 
 /** Each scheduler pass: what was held for the morning goes out once quiet hours end. */
 async function morningTick(ticId: string, now: number): Promise<void> {

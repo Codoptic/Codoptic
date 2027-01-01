@@ -71,6 +71,8 @@ export interface TicDeps {
   onLapsed?: (ticId: string, lapsed: Approval[]) => void;
   /** Tokens Tic has used today. Checked against the person's daily limit before each model call. */
   tokensToday?: () => number;
+  /** Told when the daily limit stops a turn, so a routine that was running is not counted as done. */
+  onTokenLimit?: (ticId: string) => void;
   /** Preferences for this run only (a morning brief's). Put in the prompt, never saved in the thread. */
   briefPreferences?: string[];
   /** Handing a task to another Tic: the chain this run belongs to, and the function that hands on. */
@@ -361,6 +363,7 @@ async function workThrough(ticId: string, via: Via, deps: TicDeps, finished: Map
     if (paused) return last;
     if (dailyTokens !== undefined && deps.tokensToday && deps.tokensToday() >= dailyTokens) {
       const resets = new Date(nextMidnight(new Date(deps.now?.() ?? Date.now()))).toLocaleString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+      deps.onTokenLimit?.(ticId);
       return appendEntry(ticId, { role: 'tic', text: `Tic has used today’s token limit of ${dailyTokens.toLocaleString('en-AU')}. Counts start again at midnight (${resets}).` });
     }
     // A stop that came while the reads above were running is honoured before the model is called.
