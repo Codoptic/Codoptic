@@ -3,7 +3,7 @@
  * its page says (updated 19 June 2026). Times come back in UTC and are shown in the Mac's own zone (time.ts). Titles and notes were
  * written by others: untrusted text.
  */
-import { GRAPH, call, callJson, pages, type Resolved, type Session } from './client';
+import { GRAPH, callJson, pages, type Resolved, type Session } from './client';
 import { isoIn, utcInstant, utcWall } from './time';
 
 export interface CalendarEvent { id: string; summary: string; start: string; end: string; location: string; allDay: boolean }

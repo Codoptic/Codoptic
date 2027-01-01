@@ -121,6 +121,8 @@ describe('the coding agent: the built-in server and its gate', () => {
   });
 });
 
+// The shared harness helper sets a temporary state folder for each test (the same call lib/tic/__tests__ makes).
+// eslint-disable-next-line react-hooks/rules-of-hooks
 useStateDir();
 
 describe('Tic: the real turn loop, with a scripted model', () => {
@@ -158,8 +160,8 @@ describe('Tic: the real turn loop, with a scripted model', () => {
       last = await oneTurn(tools, [turn('', [call(`c${i}`, tool, input)]), turn(`Done step ${i + 1}.`)], `request ${i + 1}`);
     }
     const state = await readState(last!.id);
-    const waiting = state.approvals.filter((a) => a.status === 'waiting').map((a) => a.title ?? '');
-    expect(waiting.length).toBeGreaterThanOrEqual(2);
+    const waiting = state.approvals.filter((a) => a.status === 'waiting').map((a) => a.tool);
+    expect(waiting).toEqual(expect.arrayContaining(['outlook_send', 'files_overwrite']));
     // Sends and overwrites never ran: the stand-in saw no send and no content write.
     expect(net.seen.some((s) => s.url.endsWith('/me/sendMail'))).toBe(false);
     expect(net.seen.some((s) => s.method === 'PUT' && s.url.endsWith('/items/f1/content'))).toBe(false);
