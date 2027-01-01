@@ -10,6 +10,10 @@ import { decideKeep, median, type Direction, type KeepDecision } from './keepRul
 import { checkTryCopies, measureViolations, restoreFrozen, verifyFrozen, type FrozenProblem } from './frozen';
 import type { MeasureRun } from './measure';
 import { saveState, TERMINAL, type LoopState, type LoopStatus, type RoundRecord, type RoundStatus } from './state';
+import { sleptBetween } from '../code-space/runtime/macSleep';
+
+/** A measure that the Mac slept through is thrown away and measured again, up to this many tries. Not counted against the change. */
+const SLEEP_ATTEMPTS = 3;
 
 export interface AgentContext {
   round: number;
@@ -193,26 +197,33 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
     // Measure the best and the try in turns, in the same window. Frozen files are checked before each run.
     const bestRuns: number[] = [];
     const trialRuns: number[] = [];
-    const flags: { tampered: FrozenProblem[]; stopped: boolean; measureError: string | null } = { tampered: [], stopped: false, measureError: null };
+    const flags: { tampered: FrozenProblem[]; stopped: boolean; measureError: string | null; slept: boolean } = { tampered: [], stopped: false, measureError: null, slept: false };
     const measureOnce = async (target: 'best' | 'trial'): Promise<boolean> => {
       const dir = target === 'best' ? bestDir() : folder;
-      const problems = await guard(dir);
-      if (problems.length) {
-        flags.tampered = problems;
-        return false;
+      for (let attempt = 0; attempt < SLEEP_ATTEMPTS; attempt += 1) {
+        const problems = await guard(dir);
+        if (problems.length) {
+          flags.tampered = problems;
+          return false;
+        }
+        const began = ports.now();
+        const run = await ports.measure(dir, { signal, sandbox: measureSandbox });
+        if (run.stopped) {
+          flags.stopped = true;
+          return false;
+        }
+        // The Mac slept during this measure: its time was not work, so the run is thrown away and measured again.
+        if (sleptBetween(began, ports.now()) > 0) continue;
+        if (!run.ok) {
+          // A failure of the best version is an outage of the measure, not a result about the change.
+          flags.measureError = target === 'best' ? `The measure failed on the best version: ${run.error}` : `The measure failed on this change: ${run.error}`;
+          return false;
+        }
+        (target === 'best' ? bestRuns : trialRuns).push(run.value!);
+        return true;
       }
-      const run = await ports.measure(dir, { signal, sandbox: measureSandbox });
-      if (run.stopped) {
-        flags.stopped = true;
-        return false;
-      }
-      if (!run.ok) {
-        // A failure of the best version is an outage of the measure, not a result about the change.
-        flags.measureError = target === 'best' ? `The measure failed on the best version: ${run.error}` : `The measure failed on this change: ${run.error}`;
-        return false;
-      }
-      (target === 'best' ? bestRuns : trialRuns).push(run.value!);
-      return true;
+      flags.slept = true;
+      return false;
     };
     const pair = async (turn: number): Promise<boolean> => {
       const first: 'best' | 'trial' = turn % 2 === 0 ? 'best' : 'trial';
@@ -241,6 +252,11 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
       return finish('tampered', `A measure file changed during round ${round}: ${detail}. The loop stopped. Nothing after the last good check is kept.`);
     }
     if (flags.stopped) return finish('stopped', `Stopped during round ${round}'s measure. The try stays for reading and is cleaned up on restart.`);
+    if (flags.slept) {
+      await ports.removeFolder(name);
+      await save({ running: null });
+      return finish('paused', `The Mac slept during every try at round ${round}'s measure, so those measures were thrown away. Nothing was kept; resume when the Mac is awake.`);
+    }
     if (flags.measureError !== null || !decision) {
       await ports.removeFolder(name);
       // The measure of the best version is an outage: the loop pauses. A failure on the change counts against it.
