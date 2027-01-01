@@ -21,6 +21,11 @@ describe('git_commit all: only for a request to commit everything', () => {
     'commit all in the directory',
     'Commit everything in this repository!',
     'commit all the files in the folder',
+    'Commit everything now.',
+    'Could you commit all my changes?',
+    'please commit the lot!',
+    'commit all of the changes',
+    'Commit all the files.',
   ];
   const notWhole = [
     'Fix all the failing tests, then commit.',

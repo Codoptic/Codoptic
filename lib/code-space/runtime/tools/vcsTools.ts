@@ -96,7 +96,7 @@ function mergeInProgress(root: string): boolean {
  * The person asks for the whole folder only in words that say what is committed: "commit everything", "commit all my changes",
  * "commit the lot". "Fix all the failing tests, then commit" and "commit all the failing test fixes" do not.
  */
-export const WHOLE_FOLDER_REQUEST = /\bcommit\s+(?:everything|the\s+lot|all(?:\s+(?:of\s+)?(?:my|our|the|these|those|it)(?:\s+(?:changes|work|edits|files|of\s+it))?)?)(?:\s+in\s+(?:the\s+|this\s+)?(?:folder|project|repo|repository|directory))?\s*[.!?]?\s*$/im;
+export const WHOLE_FOLDER_REQUEST = /\bcommit\s+(?:everything|the\s+lot|all(?:\s+(?:of\s+)?(?:my|our|the|these|those|it)(?:\s+(?:changes|work|edits|files|of\s+it))?)?)(?:\s+in\s+(?:the\s+|this\s+)?(?:folder|project|repo|repository|directory))?(?:\s+now)?\s*[.!?]?\s*$/im;
 
 async function commitOwnWork(host: ToolHost, ctx: CodeAgentContext, message: string): Promise<ToolExecutionResult> {
   const sessionId = ctx.sessionId || ctx.runId;
