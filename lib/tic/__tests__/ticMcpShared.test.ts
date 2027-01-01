@@ -32,7 +32,7 @@ function controlled(calls: Array<(name: string) => Promise<CallOutcome>>) {
       listTools: async () => ({ tools: [tool], rejected: [] }),
       callTool: async (name) => {
         // The calls are numbered across the sessions, so a new session does not repeat the first call.
-        const step = calls[state.calls] ?? calls[calls.length - 1];
+        const step = calls[state.calls] ?? calls[calls.length - 1]!;
         state.calls += 1;
         return step(name);
       },
