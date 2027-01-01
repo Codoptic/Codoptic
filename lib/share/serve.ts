@@ -12,7 +12,7 @@ import { createReadStream } from 'node:fs';
 import type http from 'node:http';
 import { pageCsp, pageHtml } from './page';
 import { checkComment, COMMENTS_PER_MINUTE_ADDRESS, COMMENTS_PER_MINUTE_LINK, type Comment } from './comments';
-import { appendComment, hasCommentRef, LINK_ID, openLink, readComments, recordView } from './store';
+import { appendComment, hasCommentRef, LINK_ID, openLink, readComments, recordView, trackReader } from './store';
 import { SHARE_CONNECTIONS_MAX, SHARE_REQUESTS_PER_MINUTE, Slots, Window } from './limits';
 
 /** An office's visitors share one address: 15 people, each with a copy and its comments in flight, must all get the copy. */
@@ -157,9 +157,12 @@ export async function serveShare(req: http.IncomingMessage, res: http.ServerResp
     arm();
     file.on('data', arm);
     res.on('drain', arm);
+    // Stop closes this reader too (endLink), so a copy already being read gets nothing more.
+    const untrack = trackReader(id, cut);
     res.once('close', () => {
       clearTimeout(idle);
       file.destroy();
+      untrack();
     });
     file.on('error', () => res.destroy());
     return void file.pipe(res);

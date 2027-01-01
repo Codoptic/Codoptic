@@ -134,12 +134,39 @@ export function updateLink(id: string, snapshot: ShareSnapshot, now = Date.now()
   return publicView(records[id]);
 }
 
+/**
+ * Copies being read right now, by link. A copy read from an open file survives the folder's deletion, so Stop closes each
+ * reader as well: the visitor gets no more bytes and the connection closes.
+ */
+const openReaders = new Map<string, Set<() => void>>();
+
+/** Registers a reader of a link's copy. Returns the call that unregisters it once the reader is done. */
+export function trackReader(id: string, close: () => void): () => void {
+  const readers = openReaders.get(id) ?? new Set<() => void>();
+  readers.add(close);
+  openReaders.set(id, readers);
+  return () => {
+    const left = openReaders.get(id);
+    if (!left) return;
+    left.delete(close);
+    if (left.size === 0) openReaders.delete(id);
+  };
+}
+
+/** How many copies of a link are being read now (for tests and the panel). */
+export function readersOf(id: string): number {
+  return openReaders.get(id)?.size ?? 0;
+}
+
 /** Ends a link at once: its copy and its comments are removed, and the record stays so the panel can say it ended. */
 export function endLink(id: string, now = Date.now()): boolean {
   flushViews();
   const records = readRecords();
   const record = records[id];
   if (!record || !LINK_ID.test(id)) return false;
+  const readers = [...(openReaders.get(id) ?? [])];
+  openReaders.delete(id);
+  for (const close of readers) close();
   rmSync(folderOf(id), { recursive: true, force: true });
   commentCache.delete(id);
   records[id] = { ...record, endedAt: record.endedAt ?? now };
