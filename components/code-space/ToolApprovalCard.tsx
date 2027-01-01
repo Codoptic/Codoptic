@@ -172,7 +172,7 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                   {item.target}
                 </pre>
               )}
-              {item.cwd && !item.question && !PLAIN_WORDS.has(item.tool) && <p className="break-all text-ink-400">In {item.cwd}</p>}
+              {item.cwd && !item.question && !folderQuestion(item.tool) && !PLAIN_WORDS.has(item.tool) && <p className="break-all text-ink-400">In {item.cwd}</p>}
               {item.hiddenCharacters > 0 && (
                 <p role="note" className="text-warn">
                   {item.hiddenCharacters === 1 ? 'One hidden or control character is' : `${item.hiddenCharacters} hidden or control characters are`} shown as an escape such as \u202E.

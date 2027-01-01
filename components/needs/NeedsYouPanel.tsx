@@ -153,7 +153,8 @@ export function NeedsYouBody({ onOpen }: { onOpen?: () => void }) {
               {list.groups[group].map((item) => (
                 <li key={item.id} data-need-row className="rounded-xl border border-ink-700 bg-ink-900 p-3">
                   <p className="text-[13px] leading-5 text-ink-400">{item.who}</p>
-                  <p className="break-words text-[15px] leading-6 text-ink-100">{item.what}</p>
+                  {/* A card says its own question. */}
+                  {!item.card && <p className="break-words text-[15px] leading-6 text-ink-100">{item.what}</p>}
                   <p className="text-[13px] leading-5 text-ink-400">{sinceLine(group, item.since, now)}</p>
                   {item.card && <div className="mt-2"><ToolApprovalCard approvals={[item.card]} onResolved={() => leave(item, 'Answered.')} /></div>}
                   <div className="mt-2 flex items-center gap-1">

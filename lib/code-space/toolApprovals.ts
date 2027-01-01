@@ -148,7 +148,7 @@ export function reduceToolApprovals(state: PendingToolApproval[], event: Approva
       const described = describeTarget(payload.tool ?? 'tool', payload.input);
       const target = visible(described.target);
       const card = stringField((payload as { card?: unknown }).card);
-      const details = [...described.details, ...(card ? [{ label: 'what you would allow', text: card }] : [])].map((detail) => {
+      const details = [...described.details, ...(card ? [{ label: 'What you would allow', text: card }] : [])].map((detail) => {
         const label = visible(detail.label);
         const text = visible(detail.text);
         return { label: label.text, text: text.text, hidden: label.count + text.count };
