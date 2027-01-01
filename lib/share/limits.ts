@@ -3,7 +3,7 @@
  * owner's allowance. Pure: the clock is passed in, so tests need no pauses.
  */
 export const SHARE_CONNECTIONS_MAX = 60;
-export const SHARE_REQUESTS_PER_MINUTE = 120;
+export const SHARE_REQUESTS_PER_MINUTE = 240;
 const WINDOW_MS = 60_000;
 
 export class Window {

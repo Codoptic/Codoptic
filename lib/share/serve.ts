@@ -3,7 +3,7 @@
  * never passes a request on to Codoptic. It reads only the link's own folder: the file names come from the record, never from
  * the address. Every refusal is the same answer, so a guessed id, a wrong key, an ended or expired link look alike.
  *
- * Limits, so a visitor cannot stop the Mac: at most 6 open requests for one address, 60 in all; the copy is streamed from disk
+ * Limits, so a visitor cannot stop the Mac: at most 30 open requests for one address (an office), 60 in all; the copy is streamed from disk
  * with backpressure and a reader that takes nothing for 30 s is cut; a link may send 256 MB of copy a minute; a comment body has
  * 10 s to arrive.
  */
@@ -15,11 +15,12 @@ import { checkComment, COMMENTS_PER_MINUTE_ADDRESS, COMMENTS_PER_MINUTE_LINK, ty
 import { appendComment, hasCommentRef, LINK_ID, openLink, readComments, recordView } from './store';
 import { SHARE_CONNECTIONS_MAX, SHARE_REQUESTS_PER_MINUTE, Slots, Window } from './limits';
 
-export const OPEN_PER_ADDRESS = 6;
+/** An office's visitors share one address: 15 people, each with a copy and its comments in flight, must all get the copy. */
+export const OPEN_PER_ADDRESS = 30;
 export const IDLE_CUT_MS = 30_000;
 export const BODY_WITHIN_MS = 10_000;
-/** Copy a link may send in one minute, over all its readers. */
-export const BYTES_PER_MINUTE = 256 * 1024 * 1024;
+/** Copy a link may send in one minute, over all its readers: a 10 MB design, opened by 15 people with two reloads each, is 300 MB. */
+export const BYTES_PER_MINUTE = 1024 * 1024 * 1024;
 
 const slots = new Slots(SHARE_CONNECTIONS_MAX);
 const perAddress = new Window();

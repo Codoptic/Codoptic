@@ -7,7 +7,7 @@ export const COMMENT_NAME_MAX = 60;
 /** The longest web address a comment may hold. A longer one is refused rather than cut. */
 export const COMMENT_LINK_MAX = 500;
 export const COMMENT_MAX_COMMENTS = 1000;
-export const COMMENTS_PER_MINUTE_ADDRESS = 10;
+export const COMMENTS_PER_MINUTE_ADDRESS = 30;
 export const COMMENTS_PER_MINUTE_LINK = 60;
 
 export interface Comment {

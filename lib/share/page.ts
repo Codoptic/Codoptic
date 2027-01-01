@@ -121,11 +121,11 @@ export const PAGE_SCRIPT = [
   "  .then(function(){send.disabled=false;});",
   "});",
   "fetch(base+'/data',{credentials:'omit',cache:'no-store',headers:headers()})",
-  "  .then(function(r){if(!r.ok)throw new Error('gone');return r.json();})",
+  "  .then(function(r){if(r.status===429||r.status===503){var busy=new Error('busy');busy.busy=true;throw busy;}if(!r.ok)throw new Error('gone');return r.json();})",
   "  .then(function(j){shared=j;boards=j.boards||[];document.title=(j.title||'Shared design')+' · Codoptic';$('#title').textContent=j.title||'Shared design';",
   "    if(!boards.length){$('#stage').textContent='';say('There is nothing to show here.');return;}",
   "    show(0);return loadComments();})",
-  "  .catch(function(){$('#title').textContent='This link is not here';say('This link may have ended. Ask the person who sent it for a new one.',true);});",
+  "  .catch(function(e){if(e&&e.busy){$('#title').textContent='Shared design';say('Many people are opening this link right now. Wait a moment, then reload.',true);return;}$('#title').textContent='This link is not here';say('This link may have ended. Ask the person who sent it for a new one.',true);});",
   "})();",
 ].join('\n');
 
