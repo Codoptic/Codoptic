@@ -1,7 +1,7 @@
 import { beginHelperWork, noteHelperDraft } from './helperWork';
 import { helperEffort } from './runEffort';
 import { helperHome, loadRetainedHelpers, persistRetainedHelper, removeRetainedHelper, type SavedRetainedHelper } from './helperRetain';
-import { HelperChecks } from './helperChecks';
+import { HelperChecks, checkStatusOf } from './helperChecks';
 import { helperFooter } from './helperFooter';
 import { isHelperActive, lastWords, resumeNote, startCheckpoint, turnsOf, unresolvedCalls } from './helperCheckpoint';
 import { STALL_AFTER_MS, isStalled, newActivity, trackActivity, type HelperActivity } from './helperStall';
@@ -63,6 +63,7 @@ import { getProviderFastModel } from '@/lib/agent/utils/provider-models';
 import { requirementsBrief } from './workTracker';
 import { REPORT_PREAMBLE, emitHelperSignal, frameHelperNote, frameHelperReport, helperViewsFromEvents, onHelperSignal, registerHelpers, unregisterHelpers, type HelperActionResult, type HelperControls, type HelperNote, type HelperNoteKind, type HelperState, type HelperView } from './helperBoard';
 import { hasPendingSteer, onSteerArrival } from './steerQueue';
+import { SameFileWatch, sameFileNoteText } from './helperWatch';
 import { clip } from './tools/shared';
 import { runPromptHooks, runTeammateIdleHooks } from './userHooks';
 import { registerTodoBoard, unregisterTodoBoard } from './todoBoard';
@@ -466,6 +467,8 @@ interface TrackedHelper {
   id: string;
   role: string;
   task: string;
+  /** The full result once it has ended, for a caller that waits for it (a writer). */
+  result?: SubagentResult;
   state: HelperState;
   startedAt: number;
   endedAt?: number;
@@ -858,6 +861,7 @@ export class SubagentRunner implements HelperControls {
     record.endedAt = Date.now();
     record.state = record.stopReason ?? (this.parentCtx.signal?.aborted ? 'stopped' : result.success ? 'done' : 'failed');
     record.report = result.summary;
+    record.result = result;
     record.footer = result.footer;
     record.toolCalls = result.toolCalls;
     record.success = result.success;
@@ -1038,6 +1042,44 @@ export class SubagentRunner implements HelperControls {
    * Waits for helpers (all of them, or the named ones) and returns their status and reports. It returns early when the user
    * sends a message, so the main agent can read it; the helpers keep working.
    */
+  /** Resolves with a background helper's result once it has ended. Undefined for an id this run does not know. */
+  async awaitHelper(id: string): Promise<SubagentResult | undefined> {
+    const record = this.tracked.get(id);
+    if (!record) return undefined;
+    await record.finished;
+    return record.result;
+  }
+
+  /** Resolves when the person sends a note to this run, or the run stops, or `cancel` ends the wait first. */
+  waitForSteer(cancel: AbortSignal): Promise<void> {
+    const runId = this.parentCtx.runId;
+    return new Promise<void>((resolve) => {
+      let unsubscribe: () => void = () => undefined;
+      const finish = () => {
+        unsubscribe();
+        cancel.removeEventListener('abort', finish);
+        this.parentCtx.signal?.removeEventListener('abort', finish);
+        resolve();
+      };
+      unsubscribe = onSteerArrival(runId, finish);
+      cancel.addEventListener('abort', finish, { once: true });
+      this.parentCtx.signal?.addEventListener('abort', finish, { once: true });
+      if (cancel.aborted || this.parentCtx.signal?.aborted || hasPendingSteer(runId)) finish();
+    });
+  }
+
+  /** Marks a helper's report as given in a reply, so it is not delivered again at a later turn. */
+  markDelivered(id: string): void {
+    const record = this.tracked.get(id);
+    if (record && !record.reported) this.markReported(record);
+  }
+
+  writerStatus(id: string): { minutes: number; lastStep?: string } | undefined {
+    const record = this.tracked.get(id);
+    if (!record) return undefined;
+    return { minutes: Math.floor((Date.now() - record.startedAt) / 60_000), lastStep: record.lastStep };
+  }
+
   async wait(ids: string[] | undefined, options: { mode: 'all' | 'any'; timeoutMs: number }): Promise<HelperActionResult> {
     let targets: TrackedHelper[];
     if (ids?.length) {
@@ -1325,6 +1367,18 @@ export class SubagentRunner implements HelperControls {
   private helperContext(helper: RetainedHelper, signal: AbortSignal | undefined): CodeAgentContext {
     const ledger = new Map<string, LedgerEntry>();
     const checks = new HelperChecks(ledger);
+    // Same-file edits with no check (audit F2): the main agent is told once, and the helper is never ended for it.
+    const sameFile = new SameFileWatch();
+    const commands = new Map<string, string>();
+    const noteSameFile = () => {
+      const note = sameFile.due(Date.now());
+      const record = this.tracked.get(helper.id);
+      if (!note || !record) return;
+      const text = sameFileNoteText(helper.id, note);
+      const quiet: HelperNote = { kind: 'quiet', text, at: Date.now() };
+      record.notes.push(quiet);
+      record.undelivered.push(quiet);
+    };
     helper.ledgerNow = ledger;
     helper.checksNow = checks;
     let progressSize = 0;
@@ -1351,6 +1405,19 @@ export class SubagentRunner implements HelperControls {
       // A background helper's last step is what the panel shows; its events still go to the run as before.
       emit: (event) => {
         this.noteStep(helper.id, event);
+        if (event.type === 'tool_start') {
+          const input = (event as { input?: unknown }).input as { path?: unknown; command?: unknown } | undefined;
+          const callId = (event as { toolCallId?: string }).toolCallId ?? '';
+          if ((event.tool === 'edit_file' || event.tool === 'create_files') && typeof input?.path === 'string') sameFile.noteEdit(input.path, Date.now());
+          if (event.tool === 'run_command' && typeof input?.command === 'string') commands.set(callId, input.command);
+          noteSameFile();
+        }
+        if (event.type === 'tool_result') {
+          const callId = (event as { toolCallId?: string }).toolCallId ?? '';
+          const command = commands.get(callId);
+          commands.delete(callId);
+          if (command !== undefined && checkStatusOf(command, typeof event.output === 'string' ? event.output : '', Boolean(event.error || event.recoverable)) !== undefined) sameFile.noteCheck();
+        }
         if (event.type === 'tool_result') checks.noteResult(typeof event.output === 'string' ? event.output : undefined, Boolean(event.error || event.recoverable), event.toolCallId);
         const act = this.activity.get(helper.id);
         if (act) trackActivity(act, { type: event.type, toolCallId: (event as { toolCallId?: string }).toolCallId }, Date.now());
