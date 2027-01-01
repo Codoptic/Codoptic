@@ -5,7 +5,6 @@ import { useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
 import { importAgent } from '@/lib/tic/agents/shareAgent';
 import type { AgentCard } from '@/lib/tic/agents/agentView';
-import type { TicJobView } from '@/lib/tic/jobs';
 import { CompareNow } from './CompareNow';
 import { neverSentence } from '@/lib/tic/agents/words';
 import { EmptyNote, Heading, type Act } from './shared';
@@ -21,8 +20,6 @@ export interface AgentsPanelProps {
   /** The Tic whose screen this is, used to route an import. */
   ticId: string;
   agents: AgentCard[];
-  /** The Tic's jobs, so an agent's comparison shows its progress and result on its page. */
-  jobs?: TicJobView[];
   live: boolean;
   act: Act;
   /** Puts text in the message box for the person to finish. Nothing is sent. */
@@ -54,12 +51,12 @@ export function nextWords(agent: Pick<AgentCard, 'paused' | 'nextRunAt' | 'nextH
 }
 
 /** The Agents list, one agent's page, and import with review. Every change is an action the server checks. */
-export function AgentsPanel({ ticId, agents, jobs = [], live, act, onWrite, connections = [] }: AgentsPanelProps & { connections?: ConnectionView[] }) {
+export function AgentsPanel({ ticId, agents, live, act, onWrite, connections = [] }: AgentsPanelProps & { connections?: ConnectionView[] }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const open = agents.find((agent) => agent.ticId === openId);
   if (importing) return <ImportAgent ticId={ticId} act={act} live={live} onDone={() => setImporting(false)} />;
-  if (open) return <AgentPage agent={open} jobs={jobs} live={live} act={act} onWrite={onWrite} onBack={() => setOpenId(null)} connections={connections} />;
+  if (open) return <AgentPage agent={open} live={live} act={act} onWrite={onWrite} onBack={() => setOpenId(null)} connections={connections} />;
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -99,7 +96,7 @@ export function AgentsPanel({ ticId, agents, jobs = [], live, act, onWrite, conn
   );
 }
 
-function AgentPage({ agent, jobs, live, act, onWrite, onBack, connections }: { agent: AgentCard; jobs: TicJobView[]; live: boolean; act: Act; onWrite: (text: string) => void; onBack: () => void; connections: ConnectionView[] }) {
+function AgentPage({ agent, live, act, onWrite, onBack, connections }: { agent: AgentCard; live: boolean; act: Act; onWrite: (text: string) => void; onBack: () => void; connections: ConnectionView[] }) {
   const [message, setMessage] = useState('');
   const run = async (action: Parameters<Act>[0], done: string) => {
     const reply = await act(action);
@@ -221,7 +218,7 @@ function AgentPage({ agent, jobs, live, act, onWrite, onBack, connections }: { a
         <Button icon={Pencil} filled className="min-h-11" disabled={!live} title="Puts a change in the message box for you to finish. Nothing is sent." onClick={() => onWrite(`Change ${agent.name}: `)}>Change</Button>
       </div>
       <AgentExamples ticId={agent.ticId} live={live} max={10} />
-      <CompareNow ticId={agent.ticId} agentName={agent.name} jobs={jobs} live={live} act={act} />
+      <CompareNow ticId={agent.ticId} comparison={agent.comparison} examples={agent.examples} hasEarlier={agent.hasEarlier} live={live} act={act} />
       <LastTryList ticId={agent.ticId} live={live} examplesFull={false} />
       {message && <p role="status" className="text-[14px] text-ink-200">{message}</p>}
     </div>

@@ -84,7 +84,7 @@ export function TicPanel({ tab, onTab, onWrite, onClose, view, working, live, ac
         {tab === 'jobs' && <JobsPanel tic={tic} jobs={view.jobs} live={live} act={act} />}
         {tab === 'routines' && <RoutinesPanel tic={tic} routines={view.routines} watches={view.watches} history={view.history} channels={view.channels} research={view.settings.research ?? null} briefPreferences={view.briefPreferences} live={live} act={act} />}
         {tab === 'watching' && <WatchingPanel tic={tic} view={view.watching} now={now} live={live} act={act} onExample={(text) => onWrite?.(text)} />}
-        {tab === 'agents' && <AgentsPanel ticId={tic.id} agents={view.agents} jobs={view.jobs} connections={view.connections} live={live} act={act} onWrite={(text) => onWrite?.(text)} />}
+        {tab === 'agents' && <AgentsPanel ticId={tic.id} agents={view.agents} connections={view.connections} live={live} act={act} onWrite={(text) => onWrite?.(text)} />}
         {tab === 'memory' && <MemoryPanel tic={tic} memory={view.memory} live={live} act={act} onExport={onExport} />}
         {tab === 'skills' && <SkillsPanel tic={tic} skills={view.skills} live={live} act={act} onShowHow={onShowHow} />}
         {tab === 'usage' && <UsagePanel usage={view.usage} />}
