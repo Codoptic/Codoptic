@@ -66,7 +66,7 @@ import { watchingView, type WatchingView } from './watching';
 import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandOut, type ReplyTo, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
 import type { WatchNotice } from './watches';
 import { pushToPhones, type AlertKind } from '@/lib/remote/push';
-import { holdForMorning, sendMorning } from './morning';
+import { holdForMorning, sendMorning, type MorningDelivery } from './morning';
 import { setOutageAlert, type OutageChannel } from './channels/outage';
 import { readRemote } from '@/lib/remote/store';
 import { localDay, usageReport, usageTokensByTag } from '@/lib/analytics/ledger';
@@ -201,7 +201,13 @@ export function inQuietHours(span: TicSettings['quiet'], now = new Date()): bool
 }
 
 /** Extra facts about one line: its approval (its own tag, and checked again in the morning), or a channel that stopped. */
-export interface NotifyExtra { approvalId?: string; channel?: OutageChannel; alertKind?: AlertKind; /** Kept for the morning in quiet hours (a missed slot). */ hold?: boolean }
+export interface NotifyExtra { approvalId?: string; channel?: OutageChannel; alertKind?: AlertKind; /** Kept for the morning in quiet hours (a missed slot). */ hold?: boolean; /** The routine's own channel, used first in the morning. */ routineChannel?: RoutineChannel }
+
+/** The phone switch a line answers to. A reminder is one the person asked for, so it ignores every switch. */
+export function phoneKind(notice: Notice, alert?: AlertKind): AlertKind | undefined {
+  if (notice === 'reminder') return undefined;
+  return alert ?? (notice === 'approval' ? 'needs' : 'done');
+}
 
 /**
  * A line to the person's paired phones. The words stay short: the detail is read in the app. Quiet hours hold all but reminders.
@@ -211,11 +217,11 @@ export async function notify(ticId: string, title: string, body: string, notice:
   const settings = await readSettings(ticId).catch(() => null);
   if (!settings || !allowedBy(settings, notice)) return;
   if (notice !== 'reminder' && inQuietHours(settings.quiet)) {
-    if (notice === 'approval' || extra.channel || extra.hold) await holdForMorning(ticId, { title, body: body.slice(0, 160), ...(extra.approvalId ? { approvalId: extra.approvalId } : {}), ...(extra.channel ? { channel: extra.channel } : {}), ...(extra.alertKind ? { alertKind: extra.alertKind } : {}) }).catch(() => undefined);
+    if (notice === 'approval' || extra.channel || extra.hold) await holdForMorning(ticId, { title, body: body.slice(0, 160), ...(extra.approvalId ? { approvalId: extra.approvalId } : {}), ...(extra.channel ? { channel: extra.channel } : {}), ...(extra.alertKind ? { alertKind: extra.alertKind } : {}), ...(extra.routineChannel ? { routineChannel: extra.routineChannel } : {}) }).catch(() => undefined);
     return;
   }
   // The phone's own switches: an approval is a "needs" push, and anything else Tic says unprompted is a "done" push.
-  const kind: AlertKind = extra.alertKind ?? (notice === 'approval' ? 'needs' : 'done');
+  const kind = phoneKind(notice, extra.alertKind);
   const tag = extra.approvalId ? `tic-approval-${extra.approvalId}` : extra.channel ? `tic-${ticId}-channel-${extra.channel}` : `tic-${ticId}-${notice}`;
   await pushToPhones({ title, body: body.slice(0, 160), path: '/phone?tab=tic', tag }, kind).catch(() => 0);
 }
@@ -484,21 +490,38 @@ function afterTurn(ticId: string): void {
   void inSlot(ticId, () => drain(ticId)).catch(() => undefined);
 }
 
-/** Takes a message. Sent while Tic is busy, it waits in the queue and runs when the turn ends. */
-/** Said in the chat when a message has waited this long behind a reply that is still running (a slow model on this Mac). */
-export const QUEUED_SLOW = 'Still waiting for the earlier message to finish. Tic is slow on this Mac, so this can take a few minutes.';
+/** The chat channels that have an owner: the person's own chat with Tic there. */
+export type OwnerChannel = 'telegram' | 'slack' | 'whatsapp' | 'email';
+const CHANNEL_VIA = new Set<string>(['telegram', 'slack', 'whatsapp', 'email']);
 
-/** After SLOW_NOTE_MS, a message still in the queue gets one plain note, so the wait is not silent. */
+/** Sends one line to a channel's owner. False when the channel is not on, or did not take it. */
+export async function sendOwnerOf(ticId: string, channel: OwnerChannel, text: string): Promise<boolean> {
+  const settings = await readSettings(ticId);
+  if (channel === 'telegram') return settings.telegram?.on ? (await import('./channels/telegram')).sendToOwner(ticId, text).catch(() => false) : false;
+  if (channel === 'slack') return settings.slack?.on ? (await import('./channels/slack')).sendSlackToOwner(ticId, text).catch(() => false) : false;
+  if (channel === 'whatsapp') return settings.whatsapp?.on ? (await import('./channels/whatsapp')).sendWhatsAppToOwner(ticId, text).catch(() => false) : false;
+  return settings.email?.on ? (await import('./channels/email')).sendEmailToOwner(ticId, 'Tic', text).catch(() => false) : false;
+}
+
+/** The note for a message that has waited behind a reply. The local words are added only when a model on this Mac is answering. */
+export const queuedSlowNote = (onThisMac: boolean): string => (onThisMac ? 'Tic is still working on your earlier message. It is answering on this Mac, which can be slow.' : 'Tic is still working on your earlier message.');
+
+/** After SLOW_NOTE_MS, a message still in the queue gets one note in the chat. If it came from a chat channel, the note goes back there too, once. */
 export function scheduleSlowQueueNote(ticId: string, queueId: string): void {
   const timer = setTimeout(() => {
     void (async () => {
-      const waiting = (await readState(ticId)).queue?.some((item) => item.id === queueId);
-      if (waiting) await appendEntry(ticId, { role: 'note', text: QUEUED_SLOW });
+      const item = (await readState(ticId)).queue?.find((entry) => entry.id === queueId);
+      if (!item) return;
+      const onThisMac = factsOf(segment(await readThread(ticId))).private === true;
+      const text = queuedSlowNote(onThisMac);
+      await appendEntry(ticId, { role: 'note', text });
+      if (CHANNEL_VIA.has(item.via)) await sendOwnerOf(ticId, item.via as OwnerChannel, text).catch(() => false);
     })().catch(() => undefined);
   }, SLOW_NOTE_MS);
   timer.unref?.();
 }
 
+/** Takes a message. Sent while Tic is busy, it waits in the queue and runs when the turn ends. */
 export async function say(ticId: string, message: string, via: Via, skillId?: string, interrupted?: string, clientId?: string): Promise<{ queued: boolean }> {
   // A chosen how-to is read now, so a message waiting in the queue carries the steps it was sent with.
   const chosen = skillId ? await skillRef(ticId, skillId) : undefined;
@@ -1186,7 +1209,7 @@ async function deliver(ticId: string, title: string, message: string, notice: No
   if (!allowedBy(settings, notice)) return undefined;
   if (notice !== 'reminder' && inQuietHours(settings.quiet)) return 'Quiet hours, so it waited in the app.';
   if (channel === 'phone') {
-    const sent = await pushToPhones({ title, body: message.slice(0, 160), path: '/phone?tab=tic', tag: `tic-${ticId}-${notice}` }, 'done').catch(() => 0);
+    const sent = await pushToPhones({ title, body: message.slice(0, 160), path: '/phone?tab=tic', tag: `tic-${ticId}-${notice}` }, phoneKind(notice)).catch(() => 0);
     return sent ? undefined : 'No phone is paired, so it stayed in the app.';
   }
   if (channel === 'telegram') {
@@ -1230,7 +1253,23 @@ const clockOf = (at: number): string => {
 async function morningTick(ticId: string, now: number): Promise<void> {
   const settings = await readSettings(ticId).catch(() => null);
   if (!settings) return;
-  await sendMorning(ticId, now, inQuietHours(settings.quiet, new Date(now)));
+  await sendMorning(ticId, now, inQuietHours(settings.quiet, new Date(now)), morningDelivery(ticId));
+}
+
+/** How the morning reaches the person: the routine's channel, else the phones, else a chat channel that is set up, and always the chat note. */
+function morningDelivery(ticId: string): MorningDelivery {
+  return {
+    routine: (line) => deliver(ticId, line.title, line.body, 'routine', line.routineChannel).then((note) => note === undefined, () => false),
+    phone: (line, text) => pushToPhones({ title: line.title, body: text.slice(0, 600), path: '/phone?tab=tic', tag: line.tag }, line.kind).then((sent) => sent > 0, () => false),
+    channels: async (_line, text, exclude) => {
+      for (const channel of ['telegram', 'slack', 'whatsapp', 'email'] as const) {
+        if (exclude.includes(channel)) continue;
+        if (await sendOwnerOf(ticId, channel, text).catch(() => false)) return true;
+      }
+      return false;
+    },
+    inApp: (_lines, text) => appendEntry(ticId, { role: 'note', text }).then(() => undefined),
+  };
 }
 
 setRoutineHooks({
@@ -1240,12 +1279,13 @@ setRoutineHooks({
   missed: (ticId, items) => {
     const [first] = items;
     if (!first) return Promise.resolve();
+    const routineChannel = items.length === 1 ? first.channel : undefined;
     const title = items.length === 1 ? `${first.title} did not run` : `${items.length} routines did not run`;
     const list = items.map((item) => `${item.title} (due ${clockOf(item.due)})`).join(', ');
     const body = items.length === 1
       ? `It was due ${clockOf(first.due)} and the Mac was asleep or off. Run it now from Routines.`
       : `${list}. The Mac was asleep or off. Run them now from Routines.`;
-    return notify(ticId, title, body, 'routine', { hold: true, alertKind: 'done' });
+    return notify(ticId, title, body, 'routine', { hold: true, alertKind: 'done', ...(routineChannel ? { routineChannel } : {}) });
   },
   // Today's token limit is reached, so a routine waits for the count to reset, as it does for quiet hours.
   limited: async (ticId) => {

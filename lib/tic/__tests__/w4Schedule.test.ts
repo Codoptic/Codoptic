@@ -1,8 +1,10 @@
 /** Routines that missed their time or were stopped by the token limit are said once; a late reminder says when it was due. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveSettings } from '../settings';
-import { QUEUED_SLOW, runRoutine, scheduleSlowQueueNote } from '../service';
-import { firstTic, readThread, updateState } from '../store';
+import { queuedSlowNote, runRoutine, scheduleSlowQueueNote } from '../service';
+import { firstTic, readThread, ticFolder, updateState } from '../store';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { readRoutineHistory, setRoutineHooks, settleRoutineRuns, startTicScheduler, syncBuiltInRoutines, type RunRoutine } from '../routines';
 import type { Routine } from '../types';
 import { useStateDir } from './adversary-harness';
@@ -124,12 +126,65 @@ describe('a message that waits behind a slow reply', () => {
     });
     scheduleSlowQueueNote(ticId, 'q_wait');
     await vi.advanceTimersByTimeAsync(MINUTE - 1);
-    expect((await readThread(ticId)).some((entry) => entry.text === QUEUED_SLOW)).toBe(false);
+    expect((await readThread(ticId)).some((entry) => entry.text === queuedSlowNote(false))).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
-    await vi.waitFor(async () => expect((await readThread(ticId)).filter((entry) => entry.text === QUEUED_SLOW)).toHaveLength(1));
+    await vi.waitFor(async () => expect((await readThread(ticId)).filter((entry) => entry.text === queuedSlowNote(false))).toHaveLength(1));
 
     scheduleSlowQueueNote(ticId, 'q_ran');
     await vi.advanceTimersByTimeAsync(2 * MINUTE);
-    expect((await readThread(ticId)).filter((entry) => entry.text === QUEUED_SLOW)).toHaveLength(1);
+    expect((await readThread(ticId)).filter((entry) => entry.text === queuedSlowNote(false))).toHaveLength(1);
+  });
+});
+
+describe('a slot held by the token limit, once the count resets', () => {
+  it('is told as missed when its day has passed, and is not run by itself the next day', async () => {
+    let limited = true;
+    setRoutineHooks({ tick: async () => undefined, missed: notifyMissed, limited: async () => limited });
+    await saveSettings(ticId, { briefAt: '09:00', quiet: null });
+    await syncBuiltInRoutines(ticId);
+    vi.setSystemTime(at(2026, 6, 9, 9, 0));
+    const spy = vi.fn(ok);
+    stop = await startTicScheduler(spy);
+    await settleRoutineRuns();
+    expect((await readRoutineHistory(ticId)).map((row) => row.outcome)).toEqual(['held']);
+    limited = false;
+    vi.setSystemTime(at(2026, 6, 10, 7, 30));
+    await advance(MINUTE);
+    expect(spy).not.toHaveBeenCalled();
+    expect((await readRoutineHistory(ticId))[0]!.outcome).toBe('missed');
+    expect(pushed.at(-1)?.title).toBe('Morning brief did not run');
+  });
+
+  it('is replaced by a newer slot of the same routine that is due, so only the newer one runs', async () => {
+    let limited = true;
+    setRoutineHooks({ tick: async () => undefined, missed: notifyMissed, limited: async () => limited });
+    const recordFile = path.join(ticFolder(ticId), 'routines.json');
+    mkdirSync(ticFolder(ticId), { recursive: true });
+    writeFileSync(recordFile, JSON.stringify([{ id: 'r_hourly', kind: 'routine', title: 'Hourly check', instruction: 'Look at the list', timing: { kind: 'every', minutes: 60 }, enabled: true, createdAt: at(2026, 6, 9, 9, 0), nextAt: at(2026, 6, 9, 9, 0), failures: 0, heldFor: null }]));
+    vi.setSystemTime(at(2026, 6, 9, 9, 0));
+    const spy = vi.fn(ok);
+    stop = await startTicScheduler(spy);
+    await settleRoutineRuns();
+    expect(spy).not.toHaveBeenCalled();
+    // The count stays reset-less for an hour: by 10:00 the newer slot is due, so it replaces the old one when the count resets.
+    await advance(60 * MINUTE);
+    expect(spy).not.toHaveBeenCalled();
+    limited = false;
+    await advance(10 * MINUTE);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0]![1]).toMatchObject({ id: 'r_hourly', occurrence: at(2026, 6, 9, 10, 0) });
+  });
+});
+
+/** The missed hook of the real service, for the scheduler tests that need it. */
+async function notifyMissed(_ticId: string, items: Array<{ title: string; due: number }>): Promise<void> {
+  pushed.push({ title: `${items[0]!.title} did not run`, body: '', tag: 'test', kind: 'done' });
+}
+
+describe('the note for a message that waited behind a reply', () => {
+  it('says the reply is still being worked on, and adds the local words only when a model on this Mac answers', () => {
+    expect(queuedSlowNote(false)).toBe('Tic is still working on your earlier message.');
+    expect(queuedSlowNote(true)).toContain('on this Mac');
+    expect(queuedSlowNote(false)).not.toContain('slow');
   });
 });

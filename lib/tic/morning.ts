@@ -2,14 +2,19 @@
  * What Tic could not say while quiet hours held its pushes: approvals, lapsed requests, missed routines and broken channels.
  * They wait in morning.json and go out when quiet hours end, as one message (or one line each for a single item). An approval
  * is checked again at that moment, so a request that lapsed is told as lapsed and one that was answered is not sent at all.
+ *
+ * Delivery order for each line: the routine's own channel, else a paired phone, else a chat channel that is not the one that
+ * broke. Always one note in the Tic chat in the app. An item is kept until the note in the app is written, so nothing is lost.
+ * An approval's words go to the phone as before, but to chat channels only in generic words, as the base never sent them there.
  */
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
-import { pushToPhones, type AlertKind } from '@/lib/remote/push';
+import type { AlertKind } from '@/lib/remote/push';
 import { brief } from '@/lib/alerts/message';
 import { inTurn, newId, readState, ticFolder } from './store';
 import { outageOpen, type OutageChannel } from './channels/outage';
+import type { RoutineChannel } from './types';
 
 export interface Held {
   id: string;
@@ -21,7 +26,37 @@ export interface Held {
   /** Set for a broken channel: it is sent only while the channel is still broken. */
   channel?: OutageChannel;
   alertKind?: AlertKind;
+  /** The channel a missed routine was set to use. */
+  routineChannel?: RoutineChannel;
 }
+
+/** One line as it will be sent now. */
+export interface MorningLine {
+  title: string;
+  body: string;
+  kind: AlertKind | undefined;
+  tag: string;
+  approval: boolean;
+  channel?: OutageChannel;
+  routineChannel?: RoutineChannel;
+}
+
+/** How a line reaches the person. Each returns true when that way took it. */
+export interface MorningDelivery {
+  /** The routine's own channel (not the phone or a chat channel by default). */
+  routine(line: MorningLine): Promise<boolean>;
+  /** Pushes to the paired phones. */
+  phone(line: MorningLine, text: string): Promise<boolean>;
+  /** Chat channels that are set up, except those named in `exclude`. Approval lines use the generic words. */
+  channels(line: MorningLine, text: string, exclude: OutageChannel[]): Promise<boolean>;
+  /** The one note in the Tic chat. Throwing keeps the items for the next try. */
+  inApp(lines: MorningLine[], text: string): Promise<void>;
+}
+
+const CHANNELS: OutageChannel[] = ['telegram', 'slack', 'whatsapp', 'email'];
+/** What a chat channel hears about an approval: never its words, which the base never sent there. */
+export const GENERIC_APPROVAL = 'Tic has something waiting for your yes. Open Tic to see it and decide.';
+export const GENERIC_LAPSED = 'A request to Tic lapsed with no yes, so nothing was done. Open Tic if you still want it.';
 
 const fileOf = (ticId: string) => path.join(ticFolder(ticId), 'morning.json');
 
@@ -48,43 +83,84 @@ export function holdForMorning(ticId: string, item: Omit<Held, 'id' | 'at'>): Pr
 export const heldCount = async (ticId: string): Promise<number> => (await readHeld(ticId)).length;
 
 /** The line for one held item as it stands now, or null when nothing is left to say about it. */
-async function lineFor(ticId: string, item: Held, now: number): Promise<{ title: string; body: string; kind: AlertKind; tag: string } | null> {
+async function lineFor(ticId: string, item: Held, now: number): Promise<MorningLine | null> {
   if (item.approvalId) {
     const approval = (await readState(ticId)).approvals.find((entry) => entry.id === item.approvalId);
     if (!approval) return null;
     const words = brief(approval.preview, 90);
     const tag = `tic-approval-${approval.id}`;
-    if (approval.status === 'waiting' && approval.expiresAt > now) return { title: 'Waiting for your yes', body: words, kind: 'needs', tag };
+    if (approval.status === 'waiting' && approval.expiresAt > now) return { title: 'Waiting for your yes', body: words, kind: 'needs', tag, approval: true };
     // Waiting past its time, or already lapsed: nothing was done, and it is said so.
-    if (approval.status === 'lapsed' || approval.status === 'waiting') return { title: 'No yes came in time', body: `Nothing was done for: ${words}`, kind: 'needs', tag };
+    if (approval.status === 'lapsed' || approval.status === 'waiting') return { title: 'No yes came in time', body: `Nothing was done for: ${words}`, kind: 'needs', tag, approval: true };
     // Answered since: the person already dealt with it.
     return null;
   }
   if (item.channel && !(await outageOpen(ticId, item.channel))) return null;
-  return { title: item.title, body: brief(item.body, 140), kind: item.alertKind ?? 'done', tag: `tic-${ticId}-${item.channel ?? 'held'}` };
+  return {
+    title: item.title,
+    body: brief(item.body, 140),
+    kind: item.alertKind,
+    tag: `tic-${ticId}-${item.channel ?? 'held'}`,
+    approval: false,
+    ...(item.channel ? { channel: item.channel } : {}),
+    ...(item.routineChannel ? { routineChannel: item.routineChannel } : {}),
+  };
+}
+
+/** Chat channels a line must not go to: the one that broke, and any other that is broken now. */
+async function brokenChannels(ticId: string, line: MorningLine): Promise<OutageChannel[]> {
+  const broken: OutageChannel[] = [];
+  for (const channel of CHANNELS) if (channel === line.channel || (await outageOpen(ticId, channel))) broken.push(channel);
+  return broken;
+}
+
+/** The words a chat channel gets for a line: generic for an approval. */
+function channelWords(line: MorningLine): string {
+  if (!line.approval) return `${line.title}: ${line.body}`;
+  return line.title === 'No yes came in time' ? GENERIC_LAPSED : GENERIC_APPROVAL;
 }
 
 /**
- * Sends what was held, once, when quiet hours are over. Nothing is sent while they still run. Returns how many pushes were
- * made: one message for several items, so the phone is not woken once per item.
+ * Sends what was held, once, when quiet hours are over. Nothing is sent while they still run. Returns how many lines reached the
+ * person some way. Items are removed only after the note in the app is written.
  */
-export async function sendMorning(ticId: string, now: number, quietNow: boolean): Promise<number> {
+export async function sendMorning(ticId: string, now: number, quietNow: boolean, deliver: MorningDelivery): Promise<number> {
   if (quietNow) return 0;
-  // Taken and cleared in one step, so an item held while this runs is kept for the next morning, not lost.
+  // Taken in one step, so an item held while this runs is kept for the next morning, not lost.
   const held = await inTurn(fileOf(ticId), async () => {
     const items = await readHeld(ticId);
     if (items.length) await writeFileAtomic(fileOf(ticId), '[]\n', 0o600);
     return items;
   });
   if (!held.length) return 0;
-  const lines = (await Promise.all(held.map((item) => lineFor(ticId, item, now)))).filter((line): line is NonNullable<typeof line> => line !== null);
+  const lines = (await Promise.all(held.map((item) => lineFor(ticId, item, now)))).filter((line): line is MorningLine => line !== null);
   if (!lines.length) return 0;
-  const link = '/phone?tab=tic';
-  if (lines.length === 1) {
-    const [only] = lines as [NonNullable<(typeof lines)[number]>];
-    return pushToPhones({ title: only.title, body: only.body, path: link, tag: only.tag }, only.kind);
+  let reached = 0;
+  if (lines.length > 1) {
+    // One message for several things, so the person is not woken once per item.
+    const needs = lines.some((line) => line.kind === 'needs');
+    const whole: MorningLine = { title: `${lines.length} things from overnight`, body: lines.map((line) => `• ${line.title}: ${line.body}`).join('\n').slice(0, 500), kind: needs ? 'needs' : 'done', tag: `tic-${ticId}-morning`, approval: lines.some((line) => line.approval) };
+    const words = lines.map((line) => `• ${channelWords(line)}`).join('\n');
+    const exclude = [...new Set((await Promise.all(lines.map((line) => brokenChannels(ticId, line)))).flat())];
+    if (await deliver.phone(whole, whole.body)) reached += 1;
+    else if (await deliver.channels(whole, words, exclude)) reached += 1;
+  } else {
+    for (const line of lines) {
+      const text = line.approval ? line.body : `${line.title}: ${line.body}`;
+      const routined = line.routineChannel && line.routineChannel !== 'all' ? await deliver.routine(line) : false;
+      const pushed = routined || (await deliver.phone(line, text));
+      const chatted = pushed || (await deliver.channels(line, channelWords(line), await brokenChannels(ticId, line)));
+      if (pushed || chatted) reached += 1;
+    }
   }
-  const needs = lines.some((line) => line.kind === 'needs');
-  const body = lines.map((line) => `• ${line.title}: ${line.body}`).join('\n').slice(0, 500);
-  return pushToPhones({ title: `${lines.length} things from overnight`, body, path: link, tag: `tic-${ticId}-morning` }, needs ? 'needs' : 'done');
+  try {
+    await deliver.inApp(lines, lines.map((line) => `${line.title}: ${line.body}`).join('\n'));
+  } catch {
+    // The note in the app did not land: the items wait for the next pass.
+    for (const item of held) {
+      const { id: _id, at: _at, ...kept } = item;
+      await holdForMorning(ticId, kept);
+    }
+  }
+  return reached;
 }
