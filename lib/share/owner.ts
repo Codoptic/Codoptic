@@ -4,13 +4,13 @@
  */
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { readDesign, designsRoot } from '@/lib/codesign/store';
+import { readDesign, designsRoot, withDesignLock } from '@/lib/codesign/store';
 import type { Design } from '@/lib/codesign/types';
 import { buildSnapshot, SNAPSHOT_MAX_BYTES, type AssetBytes, type ShareSnapshot } from './snapshot';
 import { cleanPicture, toAssetBytes } from './clean';
 import { bundledFacesFor, faceCss } from '@/lib/codesign/fonts';
 import { readBundledFace } from '@/lib/codesign/fonts-read';
-import { createLink, endLink, listLinks, updateLink, type ExpiryChoice, type LinkView } from './store';
+import { createLinkForLiveDesign, DesignGone, endLink, listLinks, updateLink, type ExpiryChoice, type LinkView } from './store';
 
 const SAFE_FILE = /^[A-Za-z0-9._-]{1,200}$/;
 
@@ -79,7 +79,17 @@ export async function snapshotOf(designId: string, chosen: string[]): Promise<Sh
 export async function shareDesign(designId: string, chosen: string[], expiry: ExpiryChoice): Promise<(ShareResult & { ok: true; key: string; link: LinkView }) | Exclude<ShareResult, { ok: true }>> {
   const made = await snapshotOf(designId, chosen);
   if (!made.ok) return made;
-  const { record, key } = createLink({ designId, snapshot: made.snapshot, expiry, chosen: made.chosen });
+  // Made under the design's lock, the same lock trashing takes. A design trashed while its copy was read gets no link.
+  const created = await withDesignLock(designId, async () => {
+    try {
+      return createLinkForLiveDesign({ designId, snapshot: made.snapshot, expiry, chosen: made.chosen });
+    } catch (error) {
+      if (error instanceof DesignGone) return null;
+      throw error;
+    }
+  });
+  if (!created) return { ok: false, status: 404, message: 'There is no such design.' };
+  const { record, key } = created;
   const link = listLinks(designId).find((view) => view.id === record.id);
   if (!link) return { ok: false, status: 500, message: 'The link could not be read back.' };
   return { ok: true, snapshot: made.snapshot, chosen: made.chosen, leftOut: made.leftOut, key, link };

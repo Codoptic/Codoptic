@@ -12,7 +12,7 @@ import { createReadStream } from 'node:fs';
 import type http from 'node:http';
 import { pageCsp, pageHtml } from './page';
 import { checkComment, COMMENTS_PER_MINUTE_ADDRESS, COMMENTS_PER_MINUTE_LINK, type Comment } from './comments';
-import { appendComment, hasCommentRef, LINK_ID, openLink, readComments, recordView, trackReader } from './store';
+import { storeComment, hasCommentRef, LINK_ID, openLink, readComments, recordView, trackReader } from './store';
 import { SHARE_CONNECTIONS_MAX, SHARE_REQUESTS_PER_MINUTE, Slots, Window } from './limits';
 
 /** An office's visitors share one address: 15 people, each with a copy and its comments in flight, must all get the copy. */
@@ -192,7 +192,10 @@ export async function serveShare(req: http.IncomingMessage, res: http.ServerResp
     // A retry of the same comment (same reference) is answered as stored, and stored once.
     if (checked.ref && hasCommentRef(id, checked.ref)) return json(res, 200, { ok: true, duplicate: true }, cors);
     const comment: Comment = { id: randomBytes(8).toString('hex'), board: checked.board, text: checked.text, name: checked.name, at: now, ref: checked.ref };
-    if (!appendComment(id, comment)) return json(res, 409, { error: { code: 'full', message: 'This link has as many comments as it can hold. Ask the person who shared it to make room.' } }, cors);
+    const stored = storeComment(id, comment);
+    // Stopped, expired or trashed while the comment was arriving: the same not-here answer, and nothing was written.
+    if (stored === 'ended') return notHere(req, res);
+    if (stored === 'full') return json(res, 409, { error: { code: 'full', message: 'This link has as many comments as it can hold. Ask the person who shared it to make room.' } }, cors);
     return json(res, 200, { ok: true }, cors);
   }
 

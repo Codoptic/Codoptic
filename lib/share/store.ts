@@ -87,6 +87,23 @@ const expiryAt = (expiry: ExpiryChoice, now: number) => {
   return days === null ? null : now + days * DAY;
 };
 
+/** Raised when a link is asked for a design that is not on this Mac (trashed or deleted). */
+export class DesignGone extends Error {
+  constructor() {
+    super('That design is not here.');
+    this.name = 'DesignGone';
+  }
+}
+
+/**
+ * Makes a link only while its design is on this Mac. A design in the trash (or gone) gets no link: its copy would come back
+ * with the design when it is restored. Throws DesignGone instead.
+ */
+export function createLinkForLiveDesign(input: Parameters<typeof createLink>[0]): { record: LinkRecord; key: string } {
+  if (!designExists(input.designId)) throw new DesignGone();
+  return createLink(input);
+}
+
 /** Makes a link. The key is returned once, here; only its hash is kept. */
 export function createLink(input: { designId: string; snapshot: ShareSnapshot; expiry: ExpiryChoice; chosen?: string[]; now?: number }): { record: LinkRecord; key: string } {
   flushViews();
@@ -348,15 +365,23 @@ export function ownerComments(id: string): Array<Omit<Comment, 'ref'>> {
  * Refusing instead of trimming keeps every request free of a rewrite of the file.
  */
 export function appendComment(id: string, comment: Comment): boolean {
+  return storeComment(id, comment) === 'ok';
+}
+
+/** Adds one comment and says what happened: stored, at the cap, or the link is no longer open. */
+export function storeComment(id: string, comment: Comment): 'ok' | 'full' | 'ended' {
   if (!LINK_ID.test(id)) throw new Error('That link id is not valid.');
+  // A comment that finishes arriving after Stop, expiry or the design's trash is refused. Nothing is written, and the folder is
+  // not made again: a comment must never bring back a link's folder.
+  const record = readRecords()[id];
+  if (!record || !isOpen(record, Date.now()) || !designExists(record.designId) || !existsSync(folderOf(id))) return 'ended';
   const known = cacheOf(id);
-  if (known.count >= COMMENT_MAX_COMMENTS) return false;
-  mkdirSync(folderOf(id), { recursive: true, mode: 0o700 });
+  if (known.count >= COMMENT_MAX_COMMENTS) return 'full';
   appendFileSync(commentsFile(id), JSON.stringify(comment) + '\n', { mode: 0o600 });
   known.count += 1;
   known.list.push(comment);
   if (comment.ref) known.refs.add(comment.ref);
-  return true;
+  return 'ok';
 }
 
 /** Test helper and the gateway's guard: the folder a link's files live in. */
