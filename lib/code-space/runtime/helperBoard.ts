@@ -59,6 +59,21 @@ export interface HelperControls {
   completionBlock(): string;
   /** Reports not yet delivered, said at the start of the main agent's next turn. '' when there are none. */
   takeNotes(): string;
+  /** Resolves when a background helper ends, with its result. Undefined for an unknown id. */
+  awaitHelper?(id: string): Promise<SubagentResultLike | undefined>;
+  /** Resolves when the person sends a note to the run, or when the cancel signal ends the wait first. */
+  waitForSteer?(cancel: AbortSignal): Promise<void>;
+  /** Marks a helper's report as delivered in a reply, so it is not delivered again later. */
+  markDelivered?(id: string): void;
+  /** How long a background helper has worked and its last step, for a reply that does not wait for it. */
+  writerStatus?(id: string): { minutes: number; lastStep?: string } | undefined;
+}
+
+/** The part of a helper's result that a caller reads. */
+export interface SubagentResultLike {
+  success: boolean;
+  summary: string;
+  toolCalls: number;
 }
 
 /**

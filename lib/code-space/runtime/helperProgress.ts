@@ -56,9 +56,31 @@ export function normalizeOutput(output: string): string {
     .replace(/\bpid[:= ]\d+/gi, 'pid <n>');
 }
 
-/** A result's identity: the tool, its input and its normalised output. */
+/**
+ * A command with what does not change its result set aside: a pipe to head, tail, tee, less, more or wc, the stderr
+ * redirect, reporter flags and spacing. "node --test x.js 2>&1 | head -180" and "node --test x.js" are one attempt.
+ * Numbers are kept, so two test files named t1 and t2 stay two commands.
+ */
+export function commandShape(command: string): string {
+  return command
+    .replace(/\s*\|\s*(?:head|tail|tee|less|more|wc)\b[^|;&\n]*/g, '')
+    .replace(/\s*2>&1/g, '')
+    .replace(/\s--?(?:test-)?reporter(?:=|\s+)\S+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** The input as the result compares it: a command by its shape, without the time it was allowed to run. */
+function comparedInput(name: string, input: unknown): unknown {
+  if (!input || typeof input !== 'object') return input ?? null;
+  const { timeoutMs: _timeoutMs, ...rest } = input as Record<string, unknown>;
+  if (name === 'run_command' && typeof rest.command === 'string') return { ...rest, command: commandShape(rest.command) };
+  return rest;
+}
+
+/** A result's identity: the tool, its input as compared, and its normalised output. */
 export function outcomeKey(outcome: ToolOutcome): string {
-  return sha1(`${outcome.name}\u0000${JSON.stringify(outcome.input ?? null)}\u0000${normalizeOutput(outcome.output)}`);
+  return sha1(`${outcome.name}\u0000${JSON.stringify(comparedInput(outcome.name, outcome.input))}\u0000${normalizeOutput(outcome.output)}`);
 }
 
 export interface ProgressTracker {
@@ -67,14 +89,17 @@ export interface ProgressTracker {
   told: boolean;
   /** Every useful result this helper has had, by identity. A result it has not had before is progress. */
   seen: Set<string>;
+  /** Every state of its files and reads it has been in. Going back to one of them is not progress. */
+  states: Set<string>;
 }
 
 export function newProgressTracker(): ProgressTracker {
-  return { idle: 0, told: false, seen: new Set() };
+  return { idle: 0, told: false, seen: new Set(), states: new Set() };
 }
 
 export type ProgressVerdict = 'progress' | 'idle' | 'tell' | 'end' | 'waiting';
 
+/** One turn's verdict, by turn counts only: a helper is never ended by the clock (a slow model's turns are long). */
 export function observeProgress(tracker: ProgressTracker, fingerprint: string, outcomes: ToolOutcome[] = []): ProgressVerdict {
   // A command still running or a wait for approval is not the helper going round in place.
   if (outcomes.some((outcome) => WAITING.has(outcome.name) && !outcome.isError)) return 'waiting';
@@ -85,7 +110,9 @@ export function observeProgress(tracker: ProgressTracker, fingerprint: string, o
     if (!tracker.seen.has(key)) newResult = true;
     tracker.seen.add(key);
   }
-  if (fingerprint !== tracker.last || newResult) {
+  const newState = !tracker.states.has(fingerprint);
+  tracker.states.add(fingerprint);
+  if (newState || newResult) {
     tracker.last = fingerprint;
     tracker.idle = 0;
     tracker.told = false;
