@@ -5,7 +5,7 @@
  */
 import { encode } from '@/lib/documents';
 import type { Block, DocumentModel, Page, Run, TableLook } from '@/lib/documents/model';
-import type { ThemeName } from '@/lib/documents/themes';
+import type { Theme, ThemeName } from '@/lib/documents/themes';
 import { pictureSize, type PictureInfo } from '@/lib/documents/image';
 import { TEXT_TAGS, isElement, textOf, directTextOf } from '@/lib/codesign/checks/context';
 import { readingOrder } from '@/lib/codesign/order';
@@ -43,7 +43,12 @@ interface WalkContext {
   rootEl?: DesignElement;
   /** The board's ordinary text size and how many lines sit at each size: a large line is judged against them (V10 point 1). */
   profile?: BoardProfile;
+  /** A board wider than high: every line of its text is scaled to the landscape page (V10 last, point 2). */
+  landscape?: boolean;
 }
+
+/** The least size of text on a landscape page, in points (every Word theme's minimum). */
+const LANDSCAPE_MIN_PT = 10;
 
 /** A board's text, measured in CSS pixels: its ordinary size (the size most of its characters have) and the lines set at each size. */
 export interface BoardProfile {
@@ -100,13 +105,13 @@ function ownPx(el: DesignElement): number | undefined {
 
 /** The look a text block takes from the design: its colour (#RRGGBB), how it is aligned, and whether it is bold. */
 interface Inherited {
+  /** The font size the element draws at, in CSS pixels: its own, else the one it inherits. */
+  px?: number;
   color?: string;
   align?: Align;
   bold?: boolean;
   /** The nearest background behind the element (a band, or a button's own fill), #RRGGBB. */
   fill?: string;
-  /** Whether a colour was set on the element or on an ancestor other than the board's root (a heading keeps such a colour). */
-  tinted?: boolean;
   /** Whether that background belongs to a button (or a block no wider than half its row), so it shades its words only. */
   button?: boolean;
 }
@@ -190,6 +195,7 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
     ctx.rootFill = boardFill(board, design.tokens);
     const landscape = board.w > board.h;
     ctx.ptPerPx = board.w > 0 ? textPtFor(landscape) / board.w : undefined;
+    ctx.landscape = landscape;
     ctx.rootColor = resolveColour(board.root.style.color, design.tokens);
     const foundFooter = footerOf(board.root, design.tokens);
     if (foundFooter && (footer === undefined || (footer.left === foundFooter.footer.left && footer.page === foundFooter.footer.page))) {
@@ -199,11 +205,11 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
       ctx.skip = undefined;
     }
     collect(board.root, blocks, left, assets, pictures, used, ctx);
-    // A board with a heading of its own is titled by that heading: the design's title and the board's name are left out.
-    // A board without one is titled by its name; the design's title is written once, above the first board, only when that board has no heading.
-    const own = hasHeading(blocks);
-    ownHeading.push(own);
-    pages.push({ ...(own ? {} : { title: board.name || `Board ${index + 1}` }), blocks, newPage: index > 0, ...(landscape ? { landscape: true } : {}) });
+    if (landscape) fitToPage(blocks, landscapeOf(themeFor(baseTheme)), themeFor(baseTheme).scale.body);
+    // A board's name is never printed (V10 last, point 4): the board's words are the page. The design's title is written once, above
+    // the first board, only when that board has no heading of its own.
+    ownHeading.push(hasHeading(blocks));
+    pages.push({ blocks, newPage: index > 0, ...(landscape ? { landscape: true } : {}) });
   });
   const theme = baseTheme;
   const look = designWordLook(design, boards, theme);
@@ -225,12 +231,57 @@ export function wordPlan(design: Design, boardIds: string[], assets: Record<stri
   return { doc, pictures, left, look: { applied: look !== null, substituted: look?.substituted ?? [] } };
 }
 
+/**
+ * A landscape board stays on one page: when its words, at their sizes, are taller than the page's text height, every size is scaled
+ * down by the same share (never below the least size). The height is an estimate from the characters of each line.
+ */
+function fitToPage(blocks: Block[], theme: Theme, bodyPt: number): void {
+  const width = textWidthIn(theme) * 72;
+  const height = (PAGE_LANDSCAPE_HEIGHT_TWIPS / TWIPS_PER_INCH - 2 * theme.margin) * 72;
+  const estimate = heightOf(blocks, width, bodyPt);
+  if (estimate <= height) return;
+  const share = height / estimate;
+  const shrink = (list: Block[]) => {
+    for (const b of list) {
+      if ((b.type === 'text' || b.type === 'heading') && b.size !== undefined) b.size = Math.max(LANDSCAPE_MIN_PT, Math.round(b.size * share * 2) / 2);
+      if (b.type === 'columns') {
+        b.cells.forEach(shrink);
+        b.rows?.forEach((row) => row.forEach(shrink));
+      }
+    }
+  };
+  shrink(blocks);
+}
+
+/** The height in points of a list of blocks, set in a width in points: each line is about half its size wide, and lines are 1.3 sizes apart. */
+function heightOf(blocks: Block[], width: number, bodyPt: number): number {
+  const lines = (text: string, size: number, w: number) => Math.max(1, Math.ceil((text.length * size * 0.5) / Math.max(1, w))) * size * 1.3 + size * 0.5;
+  let total = 0;
+  for (const b of blocks) {
+    if (b.type === 'text' || b.type === 'heading') total += lines(b.text, b.size ?? bodyPt, width);
+    else if (b.type === 'bullets') for (const item of b.items) total += lines(item, bodyPt, width);
+    else if (b.type === 'table') total += (b.rows.length + 1) * bodyPt * 1.8;
+    else if (b.type === 'columns') {
+      if (b.rows) for (const row of b.rows) total += Math.max(0, ...row.map((cell) => heightOf(cell, width / row.length, bodyPt)));
+      else total += Math.max(0, ...b.cells.map((cell) => heightOf(cell, width / b.cells.length, bodyPt)));
+    }
+  }
+  return total;
+}
+
+/** A design's pages are as tall as the landscape paper: A4 and Letter are the same to this estimate. */
+const PAGE_LANDSCAPE_HEIGHT_TWIPS = 11906;
+const TWIPS_PER_INCH = 1440;
+
 /** A heading's colour and alignment as the design sets them. */
-function headingLook(ctx: WalkContext): { color?: string; align?: Align } {
+function headingLook(ctx: WalkContext, tagged: boolean): { color?: string; align?: Align; bold?: boolean } {
   const { inherited } = ctx;
-  // A heading takes the colour the design gives it (its own, or one it inherits from a box other than the board's root), even the
-  // board's text colour: Word's heading styles have colours of their own. A colour only the root sets is the theme's ink.
-  return { ...(inherited.color && inherited.tinted ? { color: inherited.color } : {}), ...(inherited.align && inherited.align !== 'left' ? { align: inherited.align } : {}) };
+  // A heading takes the colour the design gives it, its own or one it inherits (even the board's own ink): Word's heading styles have
+  // accent colours of their own, which must not replace the design's (V10 last, point 1).
+  // Its weight is the design's too: a heading tag is bold in a browser, a line set large in a div or paragraph is not, and Word's
+  // heading style is bold, so a heading of ordinary weight is written not bold (V10 last, point 5).
+  const bold = inherited.bold ?? tagged;
+  return { ...(inherited.color ? { color: inherited.color } : {}), ...(inherited.align && inherited.align !== 'left' ? { align: inherited.align } : {}), ...(bold ? {} : { bold: false }) };
 }
 
 /** The colour a block is written in, when the design sets one that differs from the board's own text colour. */
@@ -368,9 +419,8 @@ function inheritedLook(parent: Inherited, el: DesignElement, tokens: Design['tok
   // A transparent element shows what is behind it, so it keeps the nearest background above it.
   const ownFill = resolveColour(el.style['background-color'] ?? el.style.background, tokens);
   const button = ownFill ? isButtonLike(el, boardWidth, tokens) : parent.button;
-  const tinted = parent.tinted === true || (!isRoot && el.style.color !== undefined);
   // The board's own background is the page's, never a shading that its words inherit.
-  return { color, align: left ?? parent.align, bold, fill: isRoot ? undefined : ownFill ?? parent.fill, button, tinted };
+  return { px: ownPx(el) ?? parent.px, color, align: left ?? parent.align, bold, fill: isRoot ? undefined : ownFill ?? parent.fill, button };
 }
 
 /**
@@ -442,7 +492,7 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
     const text = inlineText(el).text;
     // A heading set at a size of its own takes the level that size stands for; otherwise its tag decides.
     const level = headingBySize(el, ctx, true) ?? heading;
-    if (text) out.push({ type: 'heading', text, level, ...headingLook(ctx), ...headingSize(el, ctx) });
+    if (text) out.push({ type: 'heading', text, level, ...headingLook(ctx, true), ...headingSize(el, ctx) });
     return;
   }
   if (el.tag === 'ul' || el.tag === 'ol') {
@@ -531,7 +581,7 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
   const level = headingBySize(el, ctx);
   // A long line set large is a lead paragraph, not a heading: only a short line (60 characters or fewer) of large words is taken as one.
   if (level && inlineText(el).text && inlineText(el).text.length <= 60) {
-    out.push({ type: 'heading', text: inlineText(el).text, level, ...headingLook(ctx), ...headingSize(el, ctx) });
+    out.push({ type: 'heading', text: inlineText(el).text, level, ...headingLook(ctx, false), ...headingSize(el, ctx) });
     return;
   }
   if (isText(el)) {
@@ -571,7 +621,6 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
   const own = directTextOf(el);
   if (own) out.push({ type: 'text', text: own, ...lookOf(ctx), ...textSizeOf(el, ctx) });
   const kids = inPlaceOrder(drawnChildren(el));
-  const placed = allPlaced(el);
   for (let i = 0; i < kids.length; i++) {
     const child = kids[i]!;
     if (!isElement(child)) continue;
@@ -582,8 +631,9 @@ function visit(el: DesignElement, out: Block[], left: WordNotes, assets: Record<
       i += rows.length - 1;
       continue;
     }
-    // Boxes placed by hand side by side on one line (a number and its words) are one row, as the drawn page shows them.
-    if (placed) {
+    // Boxes placed by hand side by side on one line (a number and its words, two columns) are one row, as the drawn page shows
+    // them. A box placed by hand is tested on its own, so a footer placed by its bottom edge does not stop the row (V10 last, point 3).
+    if (placedAt(child)) {
       const row = placedRowAt(kids, i, el, ctx);
       if (row) {
         const cells = walkRowCells(el, row.parts, { left, assets, pictures, used, ctx });
@@ -612,12 +662,6 @@ function drawnChildren(el: DesignElement): DesignNode[] {
   if (!/(?:^|\s)(?:inline-)?flex$/.test(el.style.display ?? '')) return el.children as DesignNode[];
   const ordered = els.map((c, i) => ({ c, i, o: Number(c.style.order ?? 0) || 0 })).sort((a, b) => a.o - b.o || a.i - b.i).map((x) => x.c);
   return /reverse/.test(el.style['flex-direction'] ?? '') ? ordered.reverse() : ordered;
-}
-
-/** Whether every child of a container is placed by hand (a position from its left and top). */
-function allPlaced(el: DesignElement): boolean {
-  const els = el.children.filter(isElement);
-  return els.length >= 2 && els.every((e) => placedAt(e) !== undefined);
 }
 
 /** A box placed by hand: its left, top and height in CSS pixels (a height of 24 when it sets none). */
@@ -873,6 +917,10 @@ function outlineOf(el: DesignElement, ctx: WalkContext): string | undefined {
 
 /** The size a text line keeps in Word when the design sets it clearly larger than the board's ordinary text (scaled as a heading is). */
 function textSizeOf(el: DesignElement, ctx: WalkContext): { size?: number } {
+  if (ctx.landscape && ctx.ptPerPx) return headingSize(el, ctx);
+  // A button or band with its own background or outline keeps the size its words have in the design, scaled as the board is and not
+  // lifted to the body size, as every button on the board does (V10 last, point 5).
+  if (ctx.ptPerPx && (resolveColour(el.style['background-color'] ?? el.style.background, ctx.tokens) || outlineOf(el, ctx))) return { size: scaledPt(ctx.inherited.px ?? BROWSER_BODY_PX, ctx) };
   const px = ownPx(el);
   if (px === undefined || !ctx.ptPerPx || !ctx.bodyPt || !ctx.profile) return {};
   if (px / ctx.profile.body <= LARGE_TEXT_RATIO) return {};
@@ -910,8 +958,9 @@ function sideBySide(el: DesignElement, ctx: WalkContext): SideRow | undefined {
   // and four are short words at most when they have none: an unsized row of four keeps reading order.
   if (parts.length > 3 && !sized) return undefined;
   if (parts.length === 4 && !sized) return undefined;
-  // A row the design gives no widths to is shared by what each part holds, as a row of content-sized parts is drawn.
-  if (!shares) shares = parts.map((p) => Math.max(8, textOf(p).length));
+  // A row the design gives no widths to is shared by what each part holds, as a row of content-sized parts is drawn: each part takes
+  // the width of its widest line, so a short word beside a long line keeps its own width (V10 last, point 2 and the title beside a fact).
+  if (!shares) shares = parts.map((p) => naturalWidth(p, BROWSER_BODY_PX));
   // A line of long text in a part narrower than about 25 characters would break every line, so such a row keeps reading order.
   const total = shares.reduce((a, b) => a + b, 0);
   if (ctx.boardWidth > 0 && total > 0 && parts.some((p, i) => Math.max(0, ...linesOf(p)) > 25 && (shares[i]! / total) * ctx.boardWidth < MIN_PART_PX)) return undefined;
@@ -936,7 +985,20 @@ interface SideRow {
 function gridShares(rows: SideRow[]): number[] {
   const first = rows[0]!;
   if (first.sized && first.shares) return first.shares;
-  return first.parts.map((_, i) => Math.max(8, ...rows.map((r) => textOf(r.parts[i]!).length)));
+  return first.parts.map((_, i) => Math.max(...rows.map((r) => naturalWidth(r.parts[i]!, BROWSER_BODY_PX))));
+}
+
+/**
+ * The width a part needs for its widest line, in CSS pixels' worth of characters: each character counts as about half its font size.
+ * A part with no words still takes a small width, so it keeps its place in the row.
+ */
+function naturalWidth(el: DesignElement, px: number): number {
+  const own = ownPx(el) ?? px;
+  const blocks = el.children.filter(isElement).filter((c) => !c.hidden && !INLINE.has(c.tag));
+  const inlineChars = el.children.reduce((sum, c) => sum + (isElement(c) ? 0 : c.text.trim().length), 0);
+  const inlineEls = el.children.filter(isElement).filter((c) => !c.hidden && INLINE.has(c.tag)).reduce((sum, c) => sum + textOf(c).trim().length, 0);
+  const own0 = (inlineChars + inlineEls) * own * 0.5;
+  return Math.max(own0, ...blocks.map((c) => naturalWidth(c, own)), own * 2);
 }
 
 /**
@@ -1025,11 +1087,18 @@ function tableLook(rowEls: DesignElement[], tokens: Design['tokens']): TableLook
   return Object.keys(look).length ? look : undefined;
 }
 
+/** A size in points for a line drawn at `px` pixels on a landscape board: the text width's share of the board, at least the page's least size. */
+function scaledPt(px: number, ctx: WalkContext): number {
+  return Math.max(LANDSCAPE_MIN_PT, Math.round(px * (ctx.ptPerPx ?? 1) * 2) / 2);
+}
+
 /**
  * A heading's size on the page: its size on the board, scaled from the board's width to the text width, and kept between the
  * body size (1 times) and four times it. Nothing when the element sets no size of its own (the level's style then decides).
  */
 function headingSize(el: DesignElement, ctx: WalkContext): { size?: number } {
+  // On a landscape board every line is scaled from the size it draws at, with the least size of the page and no upper limit.
+  if (ctx.landscape && ctx.ptPerPx) return { size: scaledPt(ctx.inherited.px ?? BROWSER_BODY_PX, ctx) };
   const px = /^(\d+(?:\.\d+)?)px$/.exec(el.style['font-size'] ?? '');
   if (!px || !ctx.ptPerPx || !ctx.bodyPt) return {};
   const body = ctx.bodyPt;
@@ -1049,6 +1118,11 @@ export function inlineText(el: DesignElement): { text: string; runs?: Run[] } {
       return;
     }
     if (node.hidden) return;
+    // A line break separates two lines of words, so it is a space in the words (the drawn page has two lines, not one run-on word).
+    if (node.tag === 'br') {
+      runs.push({ text: ' ', ...look });
+      return;
+    }
     const next: Omit<Run, 'text'> = { ...look };
     if (node.tag === 'strong') next.bold = true;
     if (node.tag === 'em') next.italic = true;

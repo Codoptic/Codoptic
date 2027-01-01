@@ -58,7 +58,7 @@ describe('text keeps its bold, slant, code and links', () => {
       { text: '.' },
     ]);
     const blocks = plainBlocks(sample([para]));
-    expect(blocks).toEqual([
+    expect(blocks).toMatchObject([
       {
         type: 'text',
         text: 'Read the quarterly note, here and npm test.',
@@ -88,7 +88,8 @@ describe('text keeps its bold, slant, code and links', () => {
 describe('a large line of text is a heading', () => {
   it('reads a line set at 40 pixels as a first-level heading', () => {
     const big = el('big', 'div', [{ text: 'Launch plan' }], { style: { 'font-size': '40px' } });
-    expect(plainBlocks(sample([big]))).toEqual([{ type: 'heading', text: 'Launch plan', level: 1 }]);
+    // The heading takes the design's colour, and its words are not bold in the design, so Word's heading bold is turned off (V10 last, points 1 and 5).
+    expect(plainBlocks(sample([big]))).toMatchObject([{ type: 'heading', text: 'Launch plan', level: 1 }]);
   });
 });
 

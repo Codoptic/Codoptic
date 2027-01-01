@@ -40,21 +40,21 @@ describe('the design title is written once', () => {
     for (const header of xml.headers) expect(header).not.toContain('Plan title');
   });
 
-  it('a board without a heading is titled by the design title and by its name, once each', async () => {
+  it('a board without a heading is titled by the design title, and its name is never printed (V10 last, point 4)', async () => {
     const design = sample([el('p', 'p', [{ text: 'Body.' }])]);
     const plan = wordPlan(design, [design.boards[0]!.id], {});
-    expect(plan.doc.pages![0]!.title).toBe('Home');
+    expect(plan.doc.pages![0]!.title).toBeUndefined();
     expect(plan.doc.titleLine).toBe(true);
     const xml = await xmlOf(design);
     expect(xml.document.split('Plan title').length - 1).toBe(1);
-    expect(xml.document.split('>Home<').length - 1).toBe(1);
+    expect(xml.document).not.toContain('>Home<');
   });
 
-  it('with several boards, only a board without a heading takes its name', () => {
+  it('with several boards, no board takes its name as a title', () => {
     const design = sample([el('a', 'h2', [{ text: 'Own heading' }])]);
     design.boards.push({ ...design.boards[0]!, id: 'second', name: 'Settings', root: el('r2', 'div', [el('b2', 'p', [{ text: 'Words' }])]) });
     const plan = wordPlan(design, [design.boards[0]!.id, 'second'], {});
-    expect(plan.doc.pages!.map((p) => p.title)).toEqual([undefined, 'Settings']);
+    expect(plan.doc.pages!.map((p) => p.title)).toEqual([undefined, undefined]);
     expect(plan.doc.titleLine).toBe(false);
   });
 });

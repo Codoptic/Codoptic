@@ -30,10 +30,10 @@ describe('heading sizes follow the board', () => {
   });
 
   it('never goes below the body size, nor above four times it', () => {
-    // 24 px on a 4000 px board is far below the body: it stays at the body size.
+    // 24 px on a 4000 px board (wider than high, so a landscape page) is far below the body: its least size is the page's 10 pt (V10 last, point 2).
     const wide = design(4000, [el('s', 'div', [{ text: 'Invoice' }], { 'font-size': '24px' })]);
     expect(wide.boards[0]!.root.children.length).toBe(1);
-    expect(wordPlan(wide, [wide.boards[0]!.id], {}).doc.headingSizes?.[3]).toBe(16);
+    expect(wordPlan(wide, [wide.boards[0]!.id], {}).doc.headingSizes?.[3]).toBe(10);
     // 400 px on a 200 px board is far above four times the body: it stays at 64 pt.
     const narrow = design(200, [el('h', 'div', [{ text: 'Poster' }], { 'font-size': '400px' })]);
     expect(wordPlan(narrow, [narrow.boards[0]!.id], {}).doc.headingSizes?.[1]).toBe(64);
