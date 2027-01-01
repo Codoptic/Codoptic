@@ -25,9 +25,16 @@ export type CommentCheck = { ok: true; text: string; name: string; board?: strin
 
 const REF = /^[A-Za-z0-9_-]{8,64}$/;
 
-/** Removes control characters, keeping line breaks. Nothing else is changed. */
+/**
+ * Removes control characters and the direction marks (left-to-right and right-to-left, embeddings, overrides and isolates),
+ * which make a word show reversed. Line breaks are kept. Nothing else is changed.
+ */
 export function plainText(value: string): string {
-  return value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').replace(/\r\n?/g, '\n').trim();
+  return value
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+    .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/\r\n?/g, '\n')
+    .trim();
 }
 
 /** Checks a comment the way the server will store it. A refusal says why, in plain words. */

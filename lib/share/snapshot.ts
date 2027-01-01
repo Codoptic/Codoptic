@@ -142,9 +142,25 @@ export function cssHidden(style: Record<string, string>, box: { w: number; h: nu
   if (v('visibility') === 'hidden' || v('visibility') === 'collapse') return true;
   const opacity = v('opacity');
   if (opacity !== undefined && /^0+(\.0+)?$/.test(opacity)) return true;
-  if (v('color') === 'transparent') return true;
+  if (v('color') === 'transparent' || isFullyTransparent(v('color'))) return true;
+  // Text painted with a fill instead of a colour: transparent fill reads as nothing, as a colour does.
+  if (v('-webkit-text-fill-color') === 'transparent' || isFullyTransparent(v('-webkit-text-fill-color'))) return true;
   const size = v('font-size');
   if (size !== undefined && /^0(px)?$/.test(size)) return true;
+  // Clipped away completely.
+  if (clipsAway(v('clip-path'))) return true;
+  // Pushed far off to the left: text-indent beyond the whole frame.
+  const indent = px(style['text-indent']);
+  if (indent !== null && indent <= -box.w) return true;
+  // Collapsed to nothing and cut off (max-height, width or height 0 with overflow hidden or clip).
+  const clipped = v('overflow') === 'hidden' || v('overflow') === 'clip';
+  if (clipped && (v('max-height') === '0' || v('max-height') === '0px' || v('width') === '0' || v('width') === '0px' || v('height') === '0' || v('height') === '0px')) return true;
+  // Scaled to nothing.
+  const transform = v('transform');
+  if (transform !== undefined && /^scale(x|y)?\(\s*0(\s*[,)]|\s*$)/.test(transform)) return true;
+  // A filter that makes the element fully transparent.
+  const filter = v('filter');
+  if (filter !== undefined && /opacity\(\s*0(\.0+)?%?\s*\)/.test(filter)) return true;
   if (v('position') === 'absolute' || v('position') === 'fixed') {
     const left = px(style.left);
     const top = px(style.top);
@@ -154,6 +170,26 @@ export function cssHidden(style: Record<string, string>, box: { w: number; h: nu
     if (top !== null && (top >= box.h || top + height <= 0)) return true;
   }
   return false;
+}
+
+/**
+ * A clip-path that leaves no area: inset() whose sides take the whole box, or a circle or ellipse of radius zero. A clip
+ * path we cannot read is not judged here.
+ */
+function clipsAway(value: string | undefined): boolean {
+  if (value === undefined) return false;
+  if (/^(circle|ellipse)\(\s*0(px)?\s*[ ,)]/.test(value)) return true;
+  const inset = /^inset\(([^)]*?)(\s+round[^)]*)?\)$/.exec(value);
+  if (!inset) return false;
+  const sides = inset[1]!.trim().split(/\s+/).map((part) => /^(\d+(?:\.\d+)?)%$/.exec(part)?.[1]).map((n) => (n === undefined ? NaN : Number(n)));
+  if (sides.some((n) => Number.isNaN(n))) return false;
+  const [top, right = top, bottom = top, left = right] = sides as number[];
+  return top! + bottom! >= 100 || left! + right! >= 100;
+}
+
+/** A colour in rgb(), rgba(), hsl() or hsla() form whose alpha is zero. */
+function isFullyTransparent(value: string | undefined): boolean {
+  return value !== undefined && /^(rgba?|hsla?)\([^)]*[,/]\s*0(\.0+)?%?\s*\)$/.test(value);
 }
 
 /** A word that is the name of a file (with an extension, or the name an insert gave it) is not a word a visitor should see. */

@@ -83,7 +83,7 @@ export const PAGE_SCRIPT = [
   "  if(!shown.length){var e=document.createElement('li');e.className='empty';e.textContent='No comments yet.';list.appendChild(e);return;}",
   "  shown.forEach(function(c){var li=document.createElement('li');var from=document.createElement('p');from.className='from';",
   "    var where=c.board?' · on '+((boards.filter(function(b){return b.id===c.board;})[0]||{}).name||'a board'):'';",
-  "    from.textContent='From the link · '+c.name+where+' · '+new Date(c.at).toLocaleString('en-AU');",
+  "    from.textContent='From the link · visitor: '+c.name+where+' · '+new Date(c.at).toLocaleString('en-AU');",
   "    var body=document.createElement('p');body.className='body';body.textContent=c.text;li.appendChild(from);li.appendChild(body);list.appendChild(li);});",
   "}",
   "function loadComments(){return fetch(base+'/comments',{credentials:'omit',cache:'no-store',headers:headers()}).then(function(r){return r.ok?r.json():null;}).then(function(j){if(j){window.__comments=j.comments;renderComments();}});}",

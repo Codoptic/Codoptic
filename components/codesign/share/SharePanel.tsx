@@ -238,7 +238,7 @@ export function SharePanel({ designId, boardId, onClose }: { designId: string; b
                           const where = comment.board ? state.design.boards.find((b) => b.id === comment.board)?.name ?? 'a board' : 'the design';
                           return (
                             <li key={comment.id} className="grid gap-1 rounded-lg bg-ink-800/40 p-2">
-                              <p className="text-xs text-ink-400">From the link · {comment.name || 'Someone'} · on {where} · {date(comment.at)}</p>
+                              <p className="text-xs text-ink-400">From the link · visitor: {comment.name || 'Someone'} · on {where} · {date(comment.at)}</p>
                               <p className="whitespace-pre-wrap break-words">{comment.text}</p>
                               <button type="button" onClick={() => void removeComment(link.id, comment.id)} disabled={busy} className="min-h-11 justify-self-start rounded-lg px-3 text-ink-200 hover:bg-ink-800">Delete comment</button>
                             </li>
