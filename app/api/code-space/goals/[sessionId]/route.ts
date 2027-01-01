@@ -1,4 +1,9 @@
-import { goalView, loadGoal } from '@/lib/code-space/runtime/goalStore';
+import { z } from 'zod';
+import { runtimeTry } from '@/lib/code-space/runtime/improveRun';
+import { driveImprove, improveId, stopImprove } from '@/lib/code-space/runtime/run/improveDriver';
+import { createImproveGoal, goalView, ImproveSettingsSchema, loadGoal, updateGoal } from '@/lib/code-space/runtime/goalStore';
+import { ProviderIdSchema } from '@/lib/agent/providers/schema';
+import type { ProviderId } from '@/lib/agent/providers';
 
 export const runtime = 'nodejs';
 
@@ -6,4 +11,56 @@ export const runtime = 'nodejs';
 export async function GET(_req: Request, { params }: { params: Promise<{ sessionId: string }> }) {
   const goal = await loadGoal((await params).sessionId);
   return Response.json({ goal: goal ? goalView(goal) : null });
+}
+
+const StartBody = z.object({
+  projectRoot: z.string().min(1).max(1_000),
+  projectName: z.string().min(1).max(200),
+  improve: ImproveSettingsSchema,
+  model: z.string().max(200).default(''),
+  providerId: ProviderIdSchema.default('freerouter'),
+  apiKey: z.string().max(500).default(''),
+});
+const NoteBody = z.object({ note: z.string().trim().min(1).max(2_000) });
+
+/**
+ * Starts an improve-by-number goal for this session, with its measure in the body. The loop runs in the background and the response
+ * is the goal as it stands at the start. A body with only `note` adds a note for the agent's next round instead.
+ */
+export async function POST(req: Request, { params }: { params: Promise<{ sessionId: string }> }) {
+  const { sessionId } = await params;
+  const raw: unknown = await req.json().catch(() => null);
+  const note = NoteBody.safeParse(raw);
+  if (note.success) {
+    const saved = await updateGoal(sessionId, (goal) => {
+      goal.improveNotes = [...(goal.improveNotes ?? []), note.data.note].slice(-50);
+    });
+    return saved ? Response.json({ goal: goalView(saved) }) : Response.json({ error: 'No improve goal for this session.' }, { status: 404 });
+  }
+  const parsed = StartBody.safeParse(raw);
+  if (!parsed.success) return Response.json({ error: 'The measure is not complete: check the command, the number rule and the direction.' }, { status: 400 });
+  const body = parsed.data;
+  const existing = await loadGoal(sessionId);
+  if (existing?.goalKind === 'improve' && existing.status === 'active') return Response.json({ error: 'This improve goal is already running.' }, { status: 409 });
+
+  const providerId = body.providerId as ProviderId;
+  const request = {
+    sessionId, projectRoot: body.projectRoot, projectName: body.projectName, messages: [{ role: 'user' as const, content: `Improve by number: ${body.improve.command}` }],
+    model: body.model, providerId, apiKey: body.apiKey, mode: 'code' as const, openTabs: [], attachments: [], autonomy: 'auto_safe_tools' as const,
+  };
+  const goal = await createImproveGoal({
+    settings: body.improve, root: body.projectRoot, sessionId, request: request as never, maxMs: Math.round((body.improve.maxHours ?? 90 * 24) * 60 * 60_000),
+  });
+  void driveImprove({
+    goal,
+    runTry: runtimeTry({ projectName: body.projectName, model: body.model, providerId, apiKey: body.apiKey }),
+    session: { id: providerId, model: body.model, apiKey: body.apiKey },
+  }).catch(() => undefined);
+  return Response.json({ goal: goalView(goal), loop: improveId(sessionId) }, { status: 202 });
+}
+
+/** Stops the improve loop of this session. The best version is kept; an unfinished try is cleaned up on the next start. */
+export async function DELETE(_req: Request, { params }: { params: Promise<{ sessionId: string }> }) {
+  const { sessionId } = await params;
+  return Response.json({ stopped: stopImprove(sessionId) });
 }

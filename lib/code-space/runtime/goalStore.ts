@@ -86,6 +86,33 @@ export interface GoalRecord {
   keyTyped?: boolean;
   /** The person has been asked once for the key after a restart, so the same question is not sent again. */
   keyAsked?: boolean;
+  /** Set on an improve-by-number goal (V2 piece 1). Absent on every other goal, so older records load as before. */
+  goalKind?: 'improve';
+  /** The measure and its rules, for an improve goal. The loop's rounds live in its own state file (lib/improve/state.ts). */
+  improve?: ImproveSettings;
+  /** Notes the person wrote to the improve goal; the agent hears them with its next round. */
+  improveNotes?: string[];
+}
+
+/** The measure the person set up for an improve goal (piece 1 of V2). Validated again where it is read. */
+export interface ImproveSettings {
+  /** The command run in a try's folder, e.g. `npm run bench`. */
+  command: string;
+  rule: { kind: 'line'; pattern: string } | { kind: 'json'; path: string[] };
+  direction: 'lower' | 'higher';
+  /** Optional target in the measure's unit. Reaching it is confirmed by more runs. */
+  target?: number;
+  /** The project's own checks, run in a try's folder before anything is measured. */
+  checksCommand?: string;
+  /** The measure's frozen files. Unset: proposed from the command (proposeMeasureSpecs). */
+  frozen?: Array<{ kind: 'file'; rel: string } | { kind: 'script'; rel: 'package.json'; key: string }>;
+  runsPerMeasure?: number;
+  maxRuns?: number;
+  noGainRounds?: number;
+  maxRounds?: number;
+  measureTimeoutMs?: number;
+  /** Working time allowed, in hours. */
+  maxHours?: number;
 }
 
 const HOUR = 60 * 60_000;
@@ -94,6 +121,22 @@ export { DEFAULT_GOAL_HOURS };
 export const MAX_GOAL_HOURS = DEFAULT_GOAL_HOURS;
 const CHECKS_KEPT = 50;
 const CONDITION_CHARS = 40_000;
+
+/** The measure settings of an improve goal, as stored and as a request sends them. */
+export const ImproveSettingsSchema = z.object({
+    command: z.string().min(1).max(2_000),
+    rule: z.union([z.object({ kind: z.literal('line'), pattern: z.string().min(1).max(500) }), z.object({ kind: z.literal('json'), path: z.array(z.string()).max(20) })]),
+    direction: z.enum(['lower', 'higher']),
+    target: z.number().finite().optional(),
+    checksCommand: z.string().max(2_000).optional(),
+    frozen: z.array(z.union([z.object({ kind: z.literal('file'), rel: z.string() }), z.object({ kind: z.literal('script'), rel: z.literal('package.json'), key: z.string() })])).optional(),
+    runsPerMeasure: z.number().int().min(1).max(10).optional(),
+    maxRuns: z.number().int().min(1).max(10).optional(),
+    noGainRounds: z.number().int().min(1).max(100).optional(),
+    maxRounds: z.number().int().min(1).max(1_000).optional(),
+    measureTimeoutMs: z.number().int().min(1_000).max(3_600_000).optional(),
+    maxHours: z.number().min(0.05).max(2160).optional(),
+});
 
 const RecordSchema = z.object({
   version: z.literal(1),
@@ -133,6 +176,9 @@ const RecordSchema = z.object({
   request: AgentRuntimeRequestSchema.omit({ apiKey: true }),
   keyTyped: z.boolean().optional(),
   keyAsked: z.boolean().optional(),
+  goalKind: z.literal('improve').optional(),
+  improve: ImproveSettingsSchema.optional(),
+  improveNotes: z.array(z.string().max(2_000)).max(50).optional(),
 });
 
 export function goalDir(): string {
@@ -261,6 +307,20 @@ export async function createRun(input: { runId: string; root: string; request: A
   return write({
     version: 1, kind: 'run', sessionId: request.sessionId, projectRoot: input.root, condition: '', status: 'active', createdAt: now, updatedAt: now,
     maxMs: DEFAULT_GOAL_HOURS * HOUR, usedMs: 0, runId: input.runId, runStartedAt: now, checks: [], checkCount: 0, restartsWithoutProgress: 0, request, keyTyped: Boolean(input.request.apiKey),
+  });
+}
+
+/**
+ * Sets an improve-by-number goal (V2 piece 1). One per session, like a goal: a new one replaces the old record. The loop keeps its
+ * own rounds and best version in its state file; this record is what the page reads and what a restart finds.
+ */
+export async function createImproveGoal(input: { settings: ImproveSettings; root: string; sessionId: string; request: AgentRuntimeRequest; maxMs: number }): Promise<GoalRecord> {
+  const { apiKey: _key, images: _images, ...request } = input.request;
+  const now = Date.now();
+  return write({
+    version: 1, kind: 'goal', goalKind: 'improve', improve: input.settings, sessionId: input.sessionId, projectRoot: input.root,
+    condition: `Improve by number: ${input.settings.command}`, status: 'active', createdAt: now, updatedAt: now,
+    maxMs: input.maxMs, usedMs: 0, checks: [], checkCount: 0, restartsWithoutProgress: 0, request, keyTyped: Boolean(input.request.apiKey),
   });
 }
 
