@@ -40,6 +40,14 @@ export function isLive(id: string): boolean {
   return order.includes(id);
 }
 
+/**
+ * Where a card's view goes when its read finishes: live only while it still holds one of the live places. A card moved out of the
+ * way while it was still being read (a page load with more cards than places) must not be shown live by its own read.
+ */
+export function liveOrParked(id: string): 'live' | 'parked' {
+  return isLive(id) ? 'live' : 'parked';
+}
+
 export function liveCount(): number {
   return order.length;
 }

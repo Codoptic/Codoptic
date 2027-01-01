@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CARD_MAX_HEIGHT_PX, CARD_MIN_HEIGHT_PX, CARD_SIZE_REPORTS_PER_SECOND, CARD_START_HEIGHT_PX, MAX_DRAFT_CHARS, MAX_LIVE_CARDS, MAX_MESSAGES_PER_SECOND, TEARDOWN_WAIT_MS } from '@/lib/mcpApps/constants';
 import { cardDocument } from '@/lib/mcpApps/document';
 import { createRateLimiter, errorAnswer, initializeResult, okAnswer, readFrameMessage, settleHeight, themeOfDocument, type FrameRequest } from '@/lib/mcpApps/messages';
-import { claimLive, releaseLive, subscribeLive } from '@/lib/mcpApps/liveCards';
+import { claimLive, liveOrParked, releaseLive, subscribeLive } from '@/lib/mcpApps/liveCards';
 import { readableResult, unframedResult } from '@/lib/mcpApps/cardWords';
 import { offerDraft, type DraftUndo } from '@/lib/mcpApps/draftOffer';
 import { dropCardLine, setCardLine, subscribeCardTaken } from '@/lib/mcpApps/cardContext';
@@ -109,6 +109,12 @@ export function AppCard({ server, tool, uri, text, args, onDraft, keep, conversa
       releaseLive(id);
       setNote(built.reason);
       setStatus('error');
+      return;
+    }
+    // Moved out of the way while it was read (a page load with more cards than places): it stays parked, and its text stays.
+    if (liveOrParked(id) === 'parked') {
+      setSrcDoc(null);
+      setStatus('parked');
       return;
     }
     setSrcDoc(built.srcDoc);
