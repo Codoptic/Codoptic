@@ -1,5 +1,5 @@
 import { fingerprintOf } from '../../evals/fingerprint';
-import { DEFAULT_RUNS, MAX_RUNS, runRepeats, type RepeatRecord, type RunResult } from '../../evals/repeats';
+import { answered, DEFAULT_RUNS, MAX_RUNS, runRepeats, type RepeatRecord, type RunResult } from '../../evals/repeats';
 import { changeStore, keepVersion } from '../../evals/store';
 import { compareExamples, type ExampleRuns, type Verdict } from '../../evals/verdict';
 import { isOutage } from '../runtime/goalJudge';
@@ -24,6 +24,8 @@ export interface AttemptJob {
 export interface AttemptResult {
   answer: string;
   toolsUsed?: string[];
+  /** The model's tokens for this run, summed over its turns, when the runtime reported them. */
+  tokens?: { input: number; output: number };
 }
 
 /** Runs the item once. Throws on a provider outage (see isOutage in goalJudge.ts). */
@@ -90,23 +92,28 @@ export async function compareCodeSpaceItem(options: CodeSpaceCompareOptions): Pr
           const attempted = await options.attempt({ dir, version: textOf(version), input: item.input, signal });
           const answer = attempted.answer;
           const checks = item.checks.length ? runChecks(item.checks, { answer, toolsUsed: attempted.toolsUsed ?? [], dir }) : null;
-          return { answer, checks };
+          return { answer, checks, tokens: attempted.tokens };
         }, { withUnsaved: options.withUnsaved });
       } catch (error) {
         if (isOutage(error)) return { outcome: 'outage', judged: false, note: 'The model did not answer.' };
         return { outcome: 'error', judged: false, note: error instanceof Error ? error.message.slice(0, 200) : 'The run failed.' };
       }
+      // The run's own tokens. The judge's tokens are not counted: they are a check, not the example's run.
+      const tokens = scored.tokens;
+      // The start of the answer is kept, so a person can see what each version said.
+      const answer = scored.answer.trim().slice(0, 300);
       if (scored.checks) {
-        if (scored.checks.passed) return { outcome: 'pass', judged: false };
-        return { outcome: 'fail', judged: false, note: `Failed: ${scored.checks.failed.join('; ')}`.slice(0, 200) };
+        if (scored.checks.passed) return { outcome: 'pass', judged: false, tokens, answer };
+        return { outcome: 'fail', judged: false, note: `Failed: ${scored.checks.failed.join('; ')}`.slice(0, 200), tokens, answer };
       }
       const passed = await options.judge(item.expected, scored.answer, signal).catch(() => null);
-      if (passed === null) return { outcome: 'unjudged', judged: true, note: 'The judge gave no clear answer.' };
-      return { outcome: passed ? 'pass' : 'fail', judged: true };
+      if (passed === null) return { outcome: 'unjudged', judged: true, note: 'The judge gave no clear answer.', tokens, answer };
+      return { outcome: passed ? 'pass' : 'fail', judged: true, tokens, answer };
     },
     onRecord: async (record: RepeatRecord) => {
       await changeStore(options.itemId, (store) => { store.records.push(record); });
-      if (record.outcome !== 'stopped') options.onProgress?.(++finished, planned);
+      // An outage is not a run that finished: the progress and the "N of M runs finished" line do not count it.
+      if (answered(record.outcome)) options.onProgress?.(++finished, planned);
     },
   });
 
@@ -127,7 +134,7 @@ export async function compareCodeSpaceItem(options: CodeSpaceCompareOptions): Pr
   return {
     verdict,
     fingerprints,
-    runsFinished: outcome.records.filter((record) => record.outcome !== 'stopped').length,
+    runsFinished: outcome.records.filter((record) => answered(record.outcome)).length,
     runsPlanned: caseIds.length * 2 * runs,
     stopped: outcome.stopped,
     ...(outcome.stoppedEarly ? { stoppedEarly: outcome.stoppedEarly } : {}),

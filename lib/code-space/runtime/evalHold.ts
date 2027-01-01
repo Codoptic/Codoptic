@@ -1,4 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { realpathSync } from 'node:fs';
+import path from 'node:path';
 import { readOnlyShellAvailable } from './sandboxRuntime';
 
 /**
@@ -7,14 +9,32 @@ import { readOnlyShellAvailable } from './sandboxRuntime';
  * asks `holdingWrites()` before any other check, so a tool added later is held too, unless it is on the read list below.
  * A name not on the list is a write.
  */
-const scope = new AsyncLocalStorage<true>();
+const scope = new AsyncLocalStorage<{ trustedCopy?: string }>();
 
-export function withWritesHeld<T>(run: () => Promise<T>): Promise<T> {
-  return scope.run(true, run);
+/**
+ * `trustedCopy` is the run's own copy of a project the person trusts. Trust is kept by folder, so a copy has none of its own, and
+ * without it the agent or skill being compared is never loaded: both versions then answer the same (measured 1 Jan 2027).
+ */
+export function withWritesHeld<T>(run: () => Promise<T>, options: { trustedCopy?: string } = {}): Promise<T> {
+  return scope.run(options.trustedCopy ? { trustedCopy: real(options.trustedCopy) } : {}, run);
 }
 
 export function holdingWrites(): boolean {
-  return scope.getStore() === true;
+  return scope.getStore() !== undefined;
+}
+
+/** True only inside a comparison run, for its own copy of a project the person trusts. No grant is written anywhere. */
+export function comparisonTrusts(root: string): boolean {
+  const copy = scope.getStore()?.trustedCopy;
+  return copy !== undefined && copy === real(root);
+}
+
+function real(dir: string): string {
+  try {
+    return realpathSync(dir);
+  } catch {
+    return path.resolve(dir);
+  }
 }
 
 /** Tools that only read the project or the run's own files. Anything else is a write while holding. */
@@ -29,8 +49,10 @@ export const HELD_READ_TOOLS: ReadonlySet<string> = new Set([
 /**
  * Commands a comparison may run only inside the Mac sandbox (sandboxRuntime.ts): writes stay in the copy and its temporary folder,
  * and the network is off. Where that sandbox is not there, the command is held like a write and the panel says so.
+ * run_script is sealed the same way: its own engine has no file or network access, and each tool call it makes still passes
+ * this gate. run_validation_matrix runs the project's checks as a command, so it is sealed like run_command.
  */
-export const SANDBOXED_TOOLS: ReadonlySet<string> = new Set(['run_command']);
+export const SANDBOXED_TOOLS: ReadonlySet<string> = new Set(['run_command', 'run_script', 'run_validation_matrix']);
 
 /** Helpers run under the same hold: every call a helper makes is checked by this gate in its own turn (the scope follows it). */
 export const HELPER_TOOLS: ReadonlySet<string> = new Set(['spawn_subagent']);

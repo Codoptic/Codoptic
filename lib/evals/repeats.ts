@@ -17,6 +17,15 @@ export interface RepeatRecord {
   seconds: number;
   /** A short reason, shown for outages and errors. */
   note?: string;
+  /** The model's input and output tokens for this run, when the runtime reported them (E1 point 2: the price estimate). */
+  tokens?: RunTokens;
+  /** The start of the answer, so a person can see what each version said (E1 point 5). Kept short. */
+  answer?: string;
+}
+
+export interface RunTokens {
+  input: number;
+  output: number;
 }
 
 /** What one run returns. `outage` means the model did not answer; `unjudged` means the judge's answer was unclear. */
@@ -24,6 +33,8 @@ export interface RunResult {
   outcome: Exclude<RunOutcome, 'stopped'>;
   judged: boolean;
   note?: string;
+  tokens?: RunTokens;
+  answer?: string;
 }
 
 export interface RepeatOptions {
@@ -54,6 +65,11 @@ export interface RepeatOutcome {
 
 export const MAX_RUNS = 10;
 export const DEFAULT_RUNS = 5;
+
+/** A run that produced an answer to count: pass, fail, an error, or an unclear judge. An outage is not a run that finished. */
+export function answered(outcome: RunOutcome): boolean {
+  return outcome === 'pass' || outcome === 'fail' || outcome === 'error' || outcome === 'unjudged';
+}
 
 /** The planned order: for each case, run i on both versions, alternating which one goes first. */
 export function plan(caseIds: string[], versions: [string, string], runs: number, startRun = 0): Array<{ caseId: string; version: string; run: number }> {
@@ -105,7 +121,7 @@ export async function runRepeats(options: RepeatOptions): Promise<RepeatOutcome>
         record = { caseId: item.caseId, version: item.version, run: item.run, outcome: 'stopped', judged: false, seconds };
         break;
       }
-      record = { caseId: item.caseId, version: item.version, run: item.run, outcome: result.outcome, judged: result.judged, seconds, ...(result.note ? { note: result.note } : {}) };
+      record = { caseId: item.caseId, version: item.version, run: item.run, outcome: result.outcome, judged: result.judged, seconds, ...(result.note ? { note: result.note } : {}), ...(result.tokens ? { tokens: result.tokens } : {}), ...(result.answer ? { answer: result.answer } : {}) };
       if (result.outcome !== 'outage') break;
       if (attempt >= retries) break;
       await sleep(waitMs * 2 ** attempt);
@@ -118,7 +134,9 @@ export async function runRepeats(options: RepeatOptions): Promise<RepeatOutcome>
     else consecutiveOutages = 0;
     await keep(record);
     if (record.outcome !== 'stopped' && outageStop > 0 && consecutiveOutages >= outageStop) {
-      stoppedEarly = `the model did not answer in ${consecutiveOutages} runs in a row. Stopped early; the rest were not run.`;
+      // E1 point 3: the person is told how far the comparison got. An outage is never counted as a run that finished.
+      const finished = records.filter((done) => answered(done.outcome)).length;
+      stoppedEarly = `${finished} of ${queue.length} runs finished. The model did not answer in ${consecutiveOutages} runs in a row, so the rest were stopped.`;
     }
   }
   return { records, stopped: stopping(), ...(stoppedEarly ? { stoppedEarly } : {}) };

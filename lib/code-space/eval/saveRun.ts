@@ -7,7 +7,8 @@ import { readRunRecord } from '../runtime/runIndex';
  * for the person to check and correct. The run record keeps only the start of the answer, so the full answer is read from the
  * run's event log. Nothing is saved here: see caseStore.ts.
  */
-const RUN_ID = /^[A-Za-z0-9_-]{4,80}$/;
+// Run ids are `run:<time>:<random>` (see runId.ts). A slash or a dot is refused: an id never names a path.
+const RUN_ID = /^[A-Za-z0-9_:-]{4,120}$/;
 
 export interface RunSource {
   readRun(runId: string): Promise<{ request?: string } | null>;

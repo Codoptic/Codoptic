@@ -3,9 +3,10 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { compareCodeSpaceItem } from '@/lib/code-space/eval/compareItem';
+import { compareEstimate } from '@/lib/code-space/eval/estimate';
 import { caseDir, deleteCase, listCases, saveCase, updateCase } from '@/lib/code-space/eval/caseStore';
 import { draftFromRun } from '@/lib/code-space/eval/saveRun';
-import { runtimeAttempt } from '@/lib/code-space/eval/runAttempt';
+import { projectTrustMissing, providerKeyMissing, runtimeAttempt } from '@/lib/code-space/eval/runAttempt';
 import { unsavedChanges } from '@/lib/code-space/eval/unsaved';
 import { sweepLeftCopiesOnce } from '@/lib/code-space/eval/copyLedger';
 import { modelJudge } from '@/lib/code-space/eval/judge';
@@ -59,6 +60,8 @@ const Body = z.discriminatedUnion('do', [
   }).strict(),
   z.object({ do: z.literal('unsaved'), projectRoot: Project }).strict(),
   z.object({ do: z.literal('stop'), compareId: Id }).strict(),
+  // E1 point 2: the price of one run, from the kept runs' tokens and the person's own price. No project is read.
+  z.object({ do: z.literal('estimate'), item: Item, model: Model }).strict(),
 ]);
 
 /** Comparisons in progress, by id, so a Stop can reach them. */
@@ -80,6 +83,8 @@ export async function POST(req: Request) {
     controller.abort();
     return Response.json({ stopped: true });
   }
+
+  if (body.do === 'estimate') return Response.json(await compareEstimate(body.item, body.model.providerId, body.model.model));
 
   const guarded = guardPath(body.projectRoot);
   if (!guarded.ok) return bad(guarded.reason ?? 'Invalid project path');
@@ -120,6 +125,11 @@ export async function POST(req: Request) {
   const { cases } = await listCases(root, body.item);
   if (!cases.length) return Response.json({ error: 'Save at least one example first.' }, { status: 409 });
   if (running.has(body.compareId)) return bad('That comparison is already running.', 409);
+  // Before any run: a model with no key cannot answer, so the comparison does not start and nothing is counted.
+  const missingKey = await providerKeyMissing(body.model, root);
+  if (missingKey) return bad(missingKey, 409);
+  const untrusted = await projectTrustMissing(body.copy === 'project' ? root : null);
+  if (untrusted) return bad(untrusted, 409);
   const [kind, name] = body.item.split(':') as ['agent' | 'skill', string];
   if (kind === 'agent' && body.copy === 'empty') return bad('An agent runs in its project, so it cannot use an empty folder.');
   // B11: copies a crashed earlier process left are removed once, before this process makes any.
