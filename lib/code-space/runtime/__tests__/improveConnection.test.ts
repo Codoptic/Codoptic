@@ -251,3 +251,35 @@ describe('point 4: starting over something that runs', () => {
     stopImprove('p4-ended');
   });
 });
+
+describe('point 5: Stop during the agent\'s turn, and Stop after a restart', () => {
+  it('an agent error that comes from a stopped run ends the loop stopped, not paused', async () => {
+    const { driveImprove, stopImprove, improveId: id2 } = await import('../run/improveDriver');
+    const goal = await improveGoal('p5-turn');
+    const run = driveImprove({
+      goal,
+      runTry: async ({ signal }) => {
+        await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+        return 'The run stopped with an error.';
+      },
+      session: null,
+      folderBase: path.join(base, 'folders'),
+    });
+    // Stop only once the agent's turn is under way: the try is recorded as running.
+    for (let i = 0; i < 600 && !(await loadState(id2(goal)))?.running; i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+    stopImprove('p5-turn');
+    const state = await run;
+    expect(state.status).toBe('stopped');
+    expect((await loadGoal('p5-turn'))?.status).toBe('stopped');
+  }, 60_000);
+
+  it('Stop after a restart, when no loop runs in this process, marks the goal stopped', async () => {
+    const { DELETE } = await import('@/app/api/code-space/goals/[sessionId]/route');
+    const goal = await improveGoal('p5-restart');
+    await saveState({ ...loopAt(goal, 'running'), owner: { pid: 2_147_483_600, at: Date.now() } } as LoopState);
+    const response = await DELETE(new Request('http://x', { method: 'DELETE' }), { params: Promise.resolve({ sessionId: 'p5-restart' }) });
+    expect(await response.json()).toEqual({ stopped: true });
+    expect((await loadGoal('p5-restart'))?.status).toBe('stopped');
+    expect((await loadState(improveId(goal)))?.status).toBe('stopped');
+  });
+});

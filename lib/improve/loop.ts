@@ -163,6 +163,8 @@ export async function runImprove(input: LoopState, ports: LoopPorts, options: Ru
     } catch (error) {
       await ports.removeFolder(name);
       await save({ running: null });
+      // A run the person stopped may report an error as it ends: that is a stop, not an outage, so it does not start again.
+      if (signal.aborted) return finish('stopped', `Stopped during round ${round}. Nothing was kept.`);
       return finish('paused', `The agent stopped before round ${round} was measured: ${(error as Error).message}. Nothing was kept.`);
     }
     await save({ running: { round, dir: name, idea, startedAt: roundStart } });

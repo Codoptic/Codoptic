@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { runtimeTry } from '@/lib/code-space/runtime/improveRun';
-import { improveId, stopImprove, superviseImprove } from '@/lib/code-space/runtime/run/improveDriver';
+import { improveId, markImproveStopped, stopImprove, superviseImprove } from '@/lib/code-space/runtime/run/improveDriver';
 import { createImproveGoal, goalView, ImproveSettingsSchema, loadGoal, updateGoal } from '@/lib/code-space/runtime/goalStore';
 import { ProviderIdSchema } from '@/lib/agent/providers/schema';
 import type { ProviderId } from '@/lib/agent/providers';
@@ -67,5 +67,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ session
 /** Stops the improve loop of this session. The best version is kept; an unfinished try is cleaned up on the next start. */
 export async function DELETE(_req: Request, { params }: { params: Promise<{ sessionId: string }> }) {
   const { sessionId } = await params;
-  return Response.json({ stopped: stopImprove(sessionId) });
+  if (stopImprove(sessionId)) return Response.json({ stopped: true });
+  // No loop runs in this process (a restart): the goal is marked stopped, so it does not start again.
+  const goal = await loadGoal(sessionId);
+  if (goal?.goalKind === 'improve' && (await markImproveStopped(goal))) return Response.json({ stopped: true });
+  return Response.json({ stopped: false });
 }
