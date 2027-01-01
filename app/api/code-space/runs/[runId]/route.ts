@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getEventStore } from '@/lib/code-space/runtime';
-import { listParkedToolCalls } from '@/lib/code-space/runtime/pendingToolApproval';
+import { approvalViewsOf } from '@/lib/code-space/runtime/runApprovalViews';
 import { readRunRecord } from '@/lib/code-space/runtime/runIndex';
 import { listActiveRuns } from '@/lib/code-space/runtime/runClients';
 import { summariseRun } from '@/lib/code-space/runtime/runSnapshot';
@@ -25,7 +25,8 @@ export async function GET(req: Request, { params: paramsPromise }: { params: Pro
 
   const { pid: _pid, version: _version, ...run } = record;
   const withSummary = new URL(req.url).searchParams.get('summary') !== '0';
-  const approvals = live.has(runId) ? listParkedToolCalls(runId).map((call) => ({ id: call.toolCallId, tool: call.name })) : [];
+  // The same fields the board shows (what each waits for, and whether it is set up on the Mac), so a terminal reads one run alone.
+  const approvals = live.has(runId) ? approvalViewsOf(runId) : [];
   const summary = withSummary ? summariseRun(await getEventStore().list(runId, 0)) : undefined;
   return NextResponse.json({ run: { ...run, live: live.has(runId) }, approvals, summary });
 }

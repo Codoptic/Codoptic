@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { processShared } from '@/lib/processShared';
 import { scrubbedChildEnv } from '@/lib/security/secrets';
+import { LineReader } from '@/lib/acp/framing';
 import { forgetProgram, noteProgram } from './leftovers';
 
 /** Starting, reading and stopping another agent's program. What its lines mean is each adapter's business. */
@@ -10,8 +11,6 @@ import { forgetProgram, noteProgram } from './leftovers';
 const LAST_WORDS_MS = 1_000;
 const STOP_WAIT_MS = 5_000;
 const ERROR_CHARS = 8_000;
-/** A line longer than this is not a report: it is dropped, so a program gone wrong cannot fill the memory. */
-const LINE_CHARS = 16 * 1024 * 1024;
 
 const running = processShared('outsideAgents.running', () => new Set<AgentProcess>());
 let watching = false;
@@ -44,7 +43,7 @@ export function childEnv({ env, without = [] }: Pick<ProcessInput, 'env' | 'with
 
 export class AgentProcess {
   private readonly child: ChildProcess;
-  private rest = '';
+  private readonly lines = new LineReader();
   private said = '';
   /** Resolves when the program has ended, with its exit code; null when it was stopped or could not start. */
   readonly ended: Promise<number | null>;
@@ -96,15 +95,12 @@ export class AgentProcess {
   }
 
   private read(text: string, onLine: (value: unknown) => void): void {
-    this.rest += text;
-    const lines = this.rest.split('\n');
-    this.rest = lines.pop() ?? '';
-    if (this.rest.length > LINE_CHARS) this.rest = '';
-    for (const line of lines) {
-      if (!/^\s*[{[]/.test(line)) continue;
+    // Framing is shared with the editor-side server (lib/acp/framing.ts), so both ends cut a message the same way.
+    for (const item of this.lines.push(text)) {
+      if (item.kind !== 'line' || !/^\s*[{[]/.test(item.text)) continue;
       let value: unknown;
       try {
-        value = JSON.parse(line);
+        value = JSON.parse(item.text);
       } catch {
         continue;
       }

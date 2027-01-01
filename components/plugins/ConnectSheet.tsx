@@ -26,6 +26,24 @@ export function ConnectSheet({ app, run, onClose, onOn }: { app: CatalogueApp; r
   const [changes, setChanges] = useState<Permission>(DEFAULTS.write);
   const [key, setKey] = useState('');
   const [clientId, setClientId] = useState('');
+  const [choosing, setChoosing] = useState<string | null>(null);
+  const [folderSays, setFolderSays] = useState<Record<string, string>>({});
+  /** The Mac's own folder chooser: the folder it returns fills the field, and a cancel changes nothing. */
+  const chooseFolder = async (key: string) => {
+    setChoosing(key);
+    setFolderSays((current) => ({ ...current, [key]: '' }));
+    try {
+      const response = await fetch('/api/plugins/folder', { method: 'POST', cache: 'no-store' });
+      const answer = (await response.json().catch(() => null)) as { ok?: boolean; path?: string; says?: string } | null;
+      if (answer?.ok && answer.path) setValues((current) => ({ ...current, [key]: answer.path as string }));
+      else setFolderSays((current) => ({ ...current, [key]: answer?.says ?? 'No folder was chosen. Type the folder instead.' }));
+    } catch {
+      setFolderSays((current) => ({ ...current, [key]: 'No folder was chosen. Type the folder instead.' }));
+    } finally {
+      setChoosing(null);
+    }
+  };
+  const [values, setValues] = useState<Record<string, string>>({});
   const [phase, setPhase] = useState<'choose' | 'waiting'>('choose');
   const [openUrl, setOpenUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +61,7 @@ export function ConnectSheet({ app, run, onClose, onOn }: { app: CatalogueApp; r
       defaults: { read: reading, write: changes },
       key: key.trim() || undefined,
       clientId: clientId.trim() || undefined,
+      values: app.asks?.length ? values : undefined,
     }).finally(() => setWorking(false));
     if (!answer) {
       tab?.close();
@@ -79,7 +98,7 @@ export function ConnectSheet({ app, run, onClose, onOn }: { app: CatalogueApp; r
   ) : (
     <>
       <Button onClick={onClose}>Cancel</Button>
-      <Button filled tone="go" busy={working} disabled={app.signIn === 'key' && key.trim() === ''} onClick={connect}>
+      <Button filled tone="go" busy={working} disabled={(app.signIn === 'key' && key.trim() === '') || (app.asks ?? []).some((ask) => !(values[ask.key] ?? '').trim())} onClick={connect}>
         Connect
       </Button>
     </>
@@ -100,6 +119,24 @@ export function ConnectSheet({ app, run, onClose, onOn }: { app: CatalogueApp; r
           </div>
         ) : (
           <>
+            {app.asks && app.asks.length > 0 && (
+              <div className="flex flex-col gap-2">
+                {app.yourAddress && <p className="text-ink-300">Needs your address. Codoptic cannot check {app.name} until you type yours.</p>}
+                {app.asks.map((ask) => (
+                  <label key={ask.key} className="flex flex-col gap-1.5 text-[13px] font-medium text-ink-300">
+                    {ask.label}
+                    <input value={values[ask.key] ?? ''} onChange={(event) => setValues({ ...values, [ask.key]: event.target.value })} placeholder={ask.example} className={field} spellCheck={false} />
+                    {ask.kind === 'folder' && (
+                      <span className="flex flex-wrap items-center gap-2 font-normal">
+                        <Button onClick={() => void chooseFolder(ask.key)} disabled={choosing !== null}>Choose on this Mac</Button>
+                        <span className="text-ink-400">or type the path above</span>
+                      </span>
+                    )}
+                    {folderSays[ask.key] && <span role="alert" className="font-normal text-danger">{folderSays[ask.key]}</span>}
+                  </label>
+                ))}
+              </div>
+            )}
             {choose && (
               <div className="flex flex-col gap-3">
                 <div className="flex flex-col gap-1.5">

@@ -1,4 +1,5 @@
 /** Everything the Mac page and the phone can ask of Tic, checked in one place. */
+import { answerOnScreen } from './serverQuestions';
 import { z } from 'zod';
 import { TimingSchema } from '@/lib/code-space/runtime/schedules/timing';
 import { importAgentFile, restoreAgentVersion, setAgentPaused, setAgentServers, takeBackAgreement, dropAgent } from './agents/agentActions';
@@ -42,6 +43,8 @@ export const TicActionSchema = z.discriminatedUnion('do', [
   // A private chat: nothing learned or remembered from it, and it is left out of history and search.
   z.object({ do: z.literal('fresh'), tic: id, private: z.boolean().optional() }).strict(),
   // Several recipients: the ones still ticked. Only people shown in the request may be picked; the server checks.
+  // A tool server's question on the Tic screen: the values as typed (checked again by the server), or skip or stop.
+  z.object({ do: z.literal('question'), tic: id, question: z.number().int().positive().max(1_000_000), outcome: z.enum(['accept', 'skip', 'stop']), values: z.record(z.string().max(64), z.union([z.string().max(1024), z.number(), z.boolean()])).optional() }).strict(),
   z.object({ do: z.literal('answer'), tic: id, approval: id, yes: z.boolean(), remember: z.boolean().optional(), only: z.array(z.string().trim().max(320)).max(50).optional() }).strict(),
   // A good or bad mark on one of Tic's replies (null clears it). The reason is the person's own words, for bad only.
   z.object({ do: z.literal('feedback'), tic: id, entry: id, rating: z.enum(['good', 'bad']).nullable(), reason: z.string().max(FEEDBACK_REASON_MAX).optional() }).strict(),
@@ -136,6 +139,11 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
       case 'stop': return { ok: true, returned: await stop(action.tic) };
       case 'unqueue': await unqueue(action.tic, action.id); return { ok: true };
       case 'fresh': await startFresh(action.tic, action.private === true); return { ok: true };
+      case 'question': {
+        const outcome = action.outcome === 'accept' ? { action: 'accept' as const, values: action.values ?? {} } : { action: action.outcome === 'skip' ? 'decline' as const : 'cancel' as const };
+        const done = answerOnScreen(action.tic, action.question, outcome);
+        return done.ok ? { ok: true } : { ok: false, error: done.why };
+      }
       case 'answer': {
         const done = await answer(action.tic, action.approval, action.yes, action.remember === true, via, action.only);
         return done.ok ? { ok: true } : { ok: false, error: done.why ?? 'It could not be done.' };

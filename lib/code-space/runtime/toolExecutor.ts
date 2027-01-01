@@ -29,6 +29,8 @@ import {
 } from './autonomyPolicy';
 import { writeAgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { CodeAgentContext, ToolExecutionResult } from './tools/context';
+import { beginCall, endCall, noteConversationChanges, noteOutsideChanges, soleCall } from './conversationRecord';
+import { isRecognisedCheckCommand } from './checkCommands';
 import { mergeExtraDirs } from './extraDirs';
 import { loadExtraDirs } from './sessionExtraDirs';
 import { str } from './tools/shared';
@@ -193,6 +195,29 @@ export function unknownToolMessage(name: string, known: readonly string[] = []):
   return `Unknown tool "${name}". Use one of the provided tools (read_file, glob, search_text, edit_file, create_files, run_command), or load_tools for one listed under "More tools".`;
 }
 
+/**
+ * Calls that wait rather than write. Each one is neither counted as in flight nor brings the record up to disk: ask_clarifying_questions
+ * records its questions and returns (the run pauses), and the others wait for or start helpers, whose own calls count for themselves.
+ * create_files stays counted: it writes the files it is given, and it runs as a write.
+ */
+const NOT_WRITING_CALLS = new Set(['ask_clarifying_questions', 'wait_for', 'wait_subagents', 'message_subagent', 'stop_subagent', 'spawn_subagent']);
+
+/** A call counts as writing unless it only reads or only waits. */
+function countsAsWriting(name: string): boolean {
+  return !READ_ONLY_TOOLS.has(name) && !NOT_WRITING_CALLS.has(name);
+}
+
+/**
+ * A command that is one recognised test or type check, with no word that makes it rewrite files. Anything else may write: a
+ * project's lint script often repairs files as it goes.
+ */
+function onlyLooks(call: ToolCall): boolean {
+  if (call.name !== 'run_command') return false;
+  const command = typeof call.input?.command === 'string' ? call.input.command.trim() : '';
+  if (!command || /[;&|><`\n]|\$\(/.test(command) || /(?:^|\s)(?:--?(?:fix|write|update|u|w)\b|--updateSnapshot\b|(?:\S*[:-])?(?:fix|format|build|lint|check|eslint|ruff)\b)/i.test(command)) return false;
+  return isRecognisedCheckCommand(command);
+}
+
 /** Tools that never change the file set, so the cached file list stays valid after them. */
 const READ_ONLY_TOOLS = new Set(['compile_diagram', 'read_file', 'list_files', 'glob', 'search_text', 'repo_map', 'dependency_trace', 'lsp', 'read_artifact', 'grep_artifact', 'job_output', 'job_list', 'load_tools', 'run_script']);
 
@@ -300,11 +325,24 @@ export class ToolExecutor implements ToolHost {
 
   /** Execute one tool call against the workspace. Never throws for tool-level failures. */
   async execute(rawCall: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+    // A call that may write is counted while it runs (a helper's too). The outside check judges files only when it is the only one.
+    const counted = Boolean(ctx.sessionId) && countsAsWriting(this.repairToolName(rawCall).name);
+    const alone = counted ? beginCall(ctx.root, ctx.sessionId) : false;
+    try {
+      return await this.runCall(rawCall, ctx, alone, counted);
+    } finally {
+      if (counted) endCall(ctx.root, ctx.sessionId);
+    }
+  }
+
+  private async runCall(rawCall: ToolCall, ctx: CodeAgentContext, alone: boolean, counted: boolean): Promise<ToolExecutionResult> {
     if (ctx.sessionId) {
       const saved = await loadExtraDirs(ctx.sessionId, ctx.mainRoot ?? ctx.root).catch(() => [] as string[]);
       if (saved.length) ctx.extraDirs = mergeExtraDirs(ctx.extraDirs, saved);
     }
     const call = this.repairToolName(rawCall);
+    // Before a write, when no other call of the conversation runs: a recorded file changed since the conversation last left it is marked.
+    if (alone && counted) await noteOutsideChanges(ctx.root, ctx.sessionId).catch(() => {});
     const several = call.name === 'read_file' && Array.isArray(call.input?.paths) ? [...new Set(call.input.paths.filter((path): path is string => typeof path === 'string' && Boolean(path)))] : [];
     if (several.length) return this.readSeveral(call, several, ctx);
     try {
@@ -332,6 +370,14 @@ export class ToolExecutor implements ToolHost {
     } finally {
       // Anything that is not a pure read may have created or removed files (edits, commands, terminals, git).
       if (!READ_ONLY_TOOLS.has(call.name)) invalidateRepositoryFileCache(ctx.root);
+      // What this call wrote joins the conversation's record, so a commit later (in any run or helper) knows its own files.
+      // A read or a wait writes nothing, so it brings nothing to disk: whatever the person wrote meanwhile stays theirs. A test
+      // or type check only looks too: it can run for minutes, and the person may edit one of the files meanwhile.
+      if (countsAsWriting(call.name) && ctx.sessionId && soleCall(ctx.root, ctx.sessionId) && onlyLooks(call)) {
+        await noteOutsideChanges(ctx.root, ctx.sessionId).catch(() => {});
+      } else if (countsAsWriting(call.name)) {
+        try { await noteConversationChanges(ctx.root, ctx.sessionId || ctx.runId, ctx.ledger); } catch { /* the record is a guide to commits, never a reason to fail a tool */ }
+      }
     }
   }
 
@@ -733,6 +779,20 @@ export class ToolExecutor implements ToolHost {
   }
 
   async parkApproval(
+    call: ToolCall,
+    ctx: CodeAgentContext,
+    name: string,
+    reason: string,
+    options: { everyTime?: boolean; always?: boolean; site?: string; grant?: string; setup?: 'accessibility' | 'screen'; ownRule?: boolean; yours?: string } = {},
+  ): Promise<ToolExecutionResult | null> {
+    const parked = await this.parkApprovalOnce(call, ctx, name, reason, options);
+    // An approval can wait a long time, and the person may edit files while its card is open. When this call is the only one of
+    // the conversation running, the files are judged again now, before the call does its work.
+    if (!parked && ctx.sessionId && countsAsWriting(call.name) && soleCall(ctx.root, ctx.sessionId)) await noteOutsideChanges(ctx.root, ctx.sessionId).catch(() => {});
+    return parked;
+  }
+
+  private async parkApprovalOnce(
     call: ToolCall,
     ctx: CodeAgentContext,
     name: string,

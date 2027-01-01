@@ -5,7 +5,8 @@ import type { ProviderSession } from '@/lib/agent/providers';
 import { attachedFacts, TIC_MESSAGE_CHARS } from './attachments';
 import { appleTools } from './connectors/apple';
 import { googleTools } from './connectors/google';
-import { mcpTools } from './connectors/mcp';
+import { appTools, offerFrom, serverCatalogue, type ServerCatalogue } from './connectors/mcp';
+import { replyInChat, screenQuestions, type Channel } from './serverQuestions';
 import { ticAppsPort } from './connectors/appsPort';
 import { pluginsVersion } from '@/lib/plugins/changes';
 import type { HandRequest, TicTool, ToolOutcome } from './tool';
@@ -63,7 +64,7 @@ import { meetingTools } from './meetings/tools';
 import { offerCutOffTidyUps } from './tidy/restart';
 import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './watches';
 import { watchingView, type WatchingView } from './watching';
-import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandOut, type ReplyTo, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
+import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandOut, type ReplyTo, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type ScreenQuestion, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
 import type { WatchNotice } from './watches';
 import { phoneState, pushToPhones, type AlertKind } from '@/lib/remote/push';
 import { GENERIC_APPROVAL, GENERIC_LAPSED, holdForMorning, sendMorning, type MorningDelivery } from './morning';
@@ -91,11 +92,44 @@ async function ensureRunning(endpoint = '', onStart?: () => void): Promise<void>
  * Listing a tool server or an app starts its program or asks the app, so the list is kept for a few minutes, and dropped at once when
  * the Plugins page changes something. Each call still checks the tool again.
  */
-let servers: { at: number; version: number; tools: Promise<TicTool[]> } | null = null;
-function serverTools(): Promise<TicTool[]> {
+interface ServerSource { catalogue: Promise<ServerCatalogue>; apps: Promise<TicTool[]> }
+let servers: ({ at: number; version: number } & ServerSource) | null = null;
+/** The whole list of the person's servers and apps, kept for a few minutes. Each turn cuts it again (turnServerTools). */
+function serverSource(): ServerSource {
   const stale = !servers || Date.now() - servers.at > 5 * 60_000 || servers.version !== pluginsVersion();
-  if (stale) servers = { at: Date.now(), version: pluginsVersion(), tools: mcpTools({ apps: { port: ticAppsPort() } }).catch(() => []) };
-  return servers!.tools;
+  if (stale) {
+    const deps = { apps: { port: ticAppsPort() }, questionFor: questionsOf };
+    servers = { at: Date.now(), version: pluginsVersion(), catalogue: serverCatalogue(deps).catch(() => ({ built: [], failed: 0, remote: 0, waiting: 0, details: [] })), apps: appTools(deps).catch(() => []) };
+  }
+  return servers!;
+}
+
+/** Where a server's question is asked: in the chat of the run making the call (its own channel, not the latest turn's), or on the Tic screen. */
+function questionsOf(ticId: string) {
+  return {
+    channel: (via: Via): Channel | null => chatOf(via),
+    send: (channel: Channel, text: string) => sendOwnerOf(ticId, channel, text).catch(() => false),
+  };
+}
+
+/** The names of the MCP tools this Tic has used in its own conversation, from the entries it keeps. Read only. */
+async function usedMcpNames(ticId: string): Promise<Set<string>> {
+  const names = new Set<string>();
+  for (const entry of await readThread(ticId).catch(() => [])) {
+    if (entry.toolName?.startsWith('mcp__')) names.add(entry.toolName);
+    for (const call of entry.toolCalls ?? []) if (call.name.startsWith('mcp__')) names.add(call.name);
+  }
+  return names;
+}
+
+/**
+ * The server and app tools offered in one turn: the kept list cut for this turn, with the tools this Tic used before and the
+ * tools the message names first. `source` lets a test give its own list; the person's own list is used otherwise.
+ */
+export async function turnServerTools(ticId: string, message?: string, source: ServerSource = serverSource()): Promise<TicTool[]> {
+  const [catalogue, apps] = await Promise.all([source.catalogue, source.apps]);
+  const used = await usedMcpNames(ticId);
+  return [...offerFrom(catalogue, { used, message }).tools, ...apps];
 }
 
 /** Every tool name a person may write a rule for. Built the same way as the tools Tic is given, without the tool servers. */
@@ -153,10 +187,10 @@ async function toChannelsLearned(ticId: string, facts: LearnedFact[]): Promise<v
 /** A plain question to the Tic's model, for agent drafting. Private conversations stay on this Mac, as every reply does. */
 const askAgentModel = (settings: TicSettings) => async (prompt: string, context: { private: boolean }) => (await modelFor(settings)([{ role: 'user', content: prompt }], [], { private: context.private })).text;
 
-async function deps(ticId: string): Promise<TicDeps> {
+async function deps(ticId: string, message?: string): Promise<TicDeps> {
   const settings = await readSettings(ticId);
   const tools: TicTool[] = [...coreTools(), ...routineTools(), ...withReminderUndo(ticId, withCalendarUndo(ticId, appleTools(settings.apple?.on === true)), { runner: runOsascript }), ...meetingTools({ ticId }), ...googleTools(settings.google?.on === true, {}, settings.google?.apps),
-      ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...designTools(), ...handoffTools(), ...tidyTools(), ...scriptTools(), ...downloadTools(), ...installTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames, allTools: () => tools, runExample: (instruction, exampleTools, isPrivate) => runExampleThroughLoop({ instruction, tools: exampleTools, model: modelFor(settings), private: isPrivate }) }), ...connectServerTools(), ...(await serverTools())];
+      ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...designTools(), ...handoffTools(), ...tidyTools(), ...scriptTools(), ...downloadTools(), ...installTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames, allTools: () => tools, runExample: (instruction, exampleTools, isPrivate) => runExampleThroughLoop({ instruction, tools: exampleTools, model: modelFor(settings), private: isPrivate }) }), ...connectServerTools(), ...(await turnServerTools(ticId, message))];
   return {
     tokensToday: ticTokensToday,
     onTokenLimit: (id) => { limitHit.add(id); },
@@ -309,6 +343,10 @@ async function stoppedNote(ticId: string, since: number, redirected: boolean): P
 }
 
 /** One turn: the live state, the stop button and the error note. Only ever run inside inSlot. */
+function chatOf(via: Via): Channel | null {
+  return CHANNEL_VIA.has(via) ? (via as Channel) : null;
+}
+
 async function turn<T>(ticId: string, via: Via, work: (signal: AbortSignal) => Promise<T>, report?: { outcome?: RunOutcome }, external?: AbortSignal): Promise<T | null> {
   const live: LiveTurn = startTurn(ticId, via);
   // A job that owns this turn (a goal, say) can stop it: the turn's own stop does the rest.
@@ -625,7 +663,7 @@ export async function say(ticId: string, message: string, via: Via, skillId?: st
     return { queued: true };
   }
   void inSlot(ticId, async () => {
-    await turn(ticId, via, async (signal) => runTic(ticId, { text: words, via, ...attachedFacts(words), ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}), ...(clientId ? { clientId } : {}) }, await deps(ticId), signal));
+    await turn(ticId, via, async (signal) => runTic(ticId, { text: words, via, ...attachedFacts(words), ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}), ...(clientId ? { clientId } : {}) }, await deps(ticId, words), signal));
     afterTurn(ticId);
     await learnLater(ticId);
   }).catch(() => undefined);
@@ -669,7 +707,7 @@ export async function ask(ticId: string, message: string, via: Via, facts: { pri
   standAsideFor(ticId, via);
   return inSlot(ticId, async () => {
     const report = options.report ?? {};
-    const reply = await turn(ticId, via, async (signal) => runTic(ticId, { text: message.slice(0, 20_000), via, ...facts }, { ...(await deps(ticId)), ...(options.preferences?.length ? { briefPreferences: options.preferences } : {}), ...(options.replyTo ? { replyTo: options.replyTo } : {}) }, signal), report, options.signal);
+    const reply = await turn(ticId, via, async (signal) => runTic(ticId, { text: message.slice(0, 20_000), via, ...facts }, { ...(await deps(ticId, message)), ...(options.preferences?.length ? { briefPreferences: options.preferences } : {}), ...(options.replyTo ? { replyTo: options.replyTo } : {}) }, signal), report, options.signal);
     afterTurn(ticId);
     await learnLater(ticId).catch(() => undefined);
     // Telegram and mail have no buttons, so the options are written out there.
@@ -737,8 +775,15 @@ const opening = shared('service.opening', () => new Map<string, { text: string; 
  * sent within two seconds, before Tic has done a step, is merged with the first into one run; any other message is added to
  * what Tic is doing and read at its next step, and the channel is told it was noted.
  */
-export async function channelMessage(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { sayFailure?: boolean; replyTo?: ReplyTo; openKey?: string; about?: string } = {}, askNow: typeof ask = ask): Promise<{ text?: string; reply?: Promise<Entry | null> }> {
+export async function channelMessage(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { sayFailure?: boolean; replyTo?: ReplyTo; openKey?: string; about?: string; quoted?: string } = {}, askNow: typeof ask = ask): Promise<{ text?: string; reply?: Promise<Entry | null> }> {
   const words = message.trim().slice(0, TIC_MESSAGE_CHARS);
+  // A server's question waiting in this chat takes the reply first; a stop still stops, as it always has.
+  const chat = chatOf(via);
+  if (chat) {
+    const waiting = (await readState(ticId)).approvals.filter((item) => item.status === 'waiting').map((item) => ({ id: item.id, preview: item.preview, at: item.createdAt }));
+    const reply = replyInChat(ticId, chat, message, { ...(options.quoted ? { quoted: options.quoted } : {}), approvals: waiting });
+    if (reply.kind === 'answered') return { text: reply.reply };
+  }
   // A goal waiting for the person's answer takes this message as the answer, unless it is a stop.
   if (!isStopWords(message) && answerGoal(ticId, words)) return { text: 'Thanks. Carrying on with the same goal.' };
   // Questions about jobs and stopping one by name are answered here, from the list, with no model turn.
@@ -877,6 +922,8 @@ export interface TicView {
   /** "Show Tic how": what is being watched, or the steps waiting to be checked. Null when there is nothing. */
   recording: RecordingView | null;
   approvals: Approval[];
+  /** Questions a tool server asks the person, waiting on the Tic screen (see serverQuestions.ts). */
+  serverQuestions: ScreenQuestion[];
   tasks: TicState['tasks'];
   /** Long work for this conversation, newest first in the page: running, waiting, or ended with its result. */
   jobs: TicJobView[];
@@ -948,7 +995,7 @@ export async function ticView(wanted?: string): Promise<TicView> {
     conversations: pastConversations(thread),
     channels: await routineChannelsOf(settings),
     queued: state.queue ?? [],
-    approvals: state.approvals.filter((item) => item.status === 'waiting'), tasks: state.tasks, jobs: await jobViews(tic.id), memory: state.memory, rules: state.rules,
+    approvals: state.approvals.filter((item) => item.status === 'waiting'), serverQuestions: screenQuestions(tic.id), tasks: state.tasks, jobs: await jobViews(tic.id), memory: state.memory, rules: state.rules,
     usage: await ticUsage(tic.id),
   };
 }

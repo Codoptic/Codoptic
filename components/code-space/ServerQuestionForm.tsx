@@ -5,13 +5,15 @@ import { Send, X } from 'lucide-react';
 import { Button } from '@/components/ui';
 import type { QuestionField } from '@/lib/code-space/runtime/mcp/serverQuestion';
 
+const DEFAULT_LABELS = { send: 'Send answer', decline: 'Decline' };
+
 const FIELD = 'min-h-11 w-full rounded-lg border border-ink-600 bg-ink-950 px-3 text-base text-ink-100 disabled:opacity-50';
 
 /**
  * A tool server's question, on the Mac and on the phone. The answer goes to that server exactly as typed; what is missing is said
  * here, and the server's rules are checked again before it is sent on.
  */
-export function ServerQuestionForm({ question, disabled, onSend, onDecline }: { question: { server: string; message: string; fields: unknown[] }; disabled: boolean; onSend: (values: Record<string, unknown>) => void; onDecline: () => void }) {
+export function ServerQuestionForm({ question, disabled, onSend, onDecline, labels = DEFAULT_LABELS }: { question: { server: string; message: string; fields: unknown[] }; disabled: boolean; onSend: (values: Record<string, unknown>) => void; onDecline: () => void; labels?: { send: string; decline: string } }) {
   const fields = question.fields as QuestionField[];
   const [values, setValues] = useState<Record<string, string>>({});
   const [missing, setMissing] = useState<QuestionField | null>(null);
@@ -50,8 +52,8 @@ export function ServerQuestionForm({ question, disabled, onSend, onDecline }: { 
       {missing && <p id={problemId} role="alert" className="text-[13px] text-danger">{missing.title} is needed.</p>}
       {disabled && <p role="status" className="text-sm text-ink-400">Answer after the request in progress finishes.</p>}
       <div className="flex gap-2">
-        <Button icon={X} disabled={disabled} onClick={onDecline}>Decline</Button>
-        <Button type="submit" icon={Send} tone="go" filled disabled={disabled}>Send answer</Button>
+        <Button icon={X} disabled={disabled} onClick={onDecline}>{labels.decline}</Button>
+        <Button type="submit" icon={Send} tone="go" filled disabled={disabled}>{labels.send}</Button>
       </div>
       <p className="text-sm text-ink-400">Your answer goes to this server.</p>
     </form>

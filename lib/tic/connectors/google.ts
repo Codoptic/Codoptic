@@ -16,6 +16,7 @@ import * as gmail from '../../google/gmail';
 import * as calendar from '../../google/calendar';
 import * as drive from '../../google/drive';
 import * as office from '../../google/office';
+import { THEME_NAMES } from '../../documents/themes';
 
 export { GoogleError, type GoogleDeps, type GoogleSecrets } from '../../google/client';
 export { buildRawMessage } from '../../google/gmail';
@@ -54,6 +55,16 @@ const iso = z.string().trim().min(1).max(40).refine((value) => !Number.isNaN(Dat
 const address = z.string().trim().max(254).refine((value) => EMAIL.test(value), 'Give an email address.');
 const SAFE_ID = /^[A-Za-z0-9_-]{1,200}$/;
 
+
+/** A sheet cell as the person's request gives it: text, a number, or { formula } for a formula the person asked for (Piece 1, point 2). */
+const sheetCellZ = z.union([z.string().max(500), z.number().finite(), z.object({ formula: z.string().min(1).max(500) }).strict()]);
+/** What a make call may add, in the document engine's own shape (the make_document tool's): a theme, pages, several sheets. The engine checks the rest. */
+const makeExtra = {
+  theme: z.enum(THEME_NAMES as [string, ...string[]]).optional(),
+  pages: z.array(z.record(z.string(), z.unknown())).max(60).optional(),
+  sheets: z.array(z.record(z.string(), z.unknown())).max(20).optional(),
+};
+
 const schemas = {
   gmailSearch: z.object({ query: line(300), max: z.number().int().min(1).max(10).default(10) }).strict(),
   gmailRead: z.object({ id: z.string().regex(SAFE_ID), from: z.number().int().min(0).max(100_000_000).optional() }).strict(),
@@ -74,12 +85,12 @@ const schemas = {
   driveSearch: z.object({ query: line(200) }).strict(),
   driveRead: z.object({ id: z.string().regex(SAFE_ID), from: z.number().int().min(0).max(100_000_000).optional() }).strict(),
   docsRead: z.object({ id: z.string().regex(SAFE_ID), from: z.number().int().min(0).max(100_000_000).optional() }).strict(),
-  makeDoc: z.object({ title: line(200), paragraphs: z.array(z.string().max(2000)).max(300) }).strict(),
+  makeDoc: z.object({ title: line(200), paragraphs: z.array(z.string().max(2000)).max(300).optional(), ...makeExtra }).strict(),
   appendDoc: z.object({ id: z.string().regex(SAFE_ID), text: z.string().min(1).max(20_000) }).strict(),
   replaceDoc: z.object({ id: z.string().regex(SAFE_ID), find: line(200), replace: z.string().max(2000) }).strict(),
-  makeSheet: z.object({ title: line(200), rows: z.array(z.array(z.string().max(500)).max(50)).max(1000) }).strict(),
-  writeCells: z.object({ id: z.string().regex(SAFE_ID), range: z.string().regex(/^[A-Za-z0-9 _'!:$.]{1,80}$/), rows: z.array(z.array(z.string().max(500)).max(50)).max(1000) }).strict(),
-  makeSlides: z.object({ title: line(200), slides: z.array(z.string().max(2000)).max(100) }).strict(),
+  makeSheet: z.object({ title: line(200), rows: z.array(z.array(sheetCellZ).max(50)).max(1000).optional(), ...makeExtra }).strict(),
+  writeCells: z.object({ id: z.string().regex(SAFE_ID), range: z.string().regex(/^[A-Za-z0-9 _'!:$.]{1,80}$/), rows: z.array(z.array(sheetCellZ).max(50)).max(1000) }).strict(),
+  makeSlides: z.object({ title: line(200), slides: z.array(z.string().max(2000)).max(100).optional(), ...makeExtra }).strict(),
   sheetsRead: z.object({ id: z.string().regex(SAFE_ID), sheet: line(100).optional(), row: z.number().int().min(1).max(10_000_000).optional() }).strict(),
   slidesRead: z.object({ id: z.string().regex(SAFE_ID) }).strict(),
 };
@@ -133,6 +144,15 @@ function define<S extends z.ZodType>(def: Def<S>, env: Env): TicTool {
     },
   };
 }
+
+/** The JSON form of a sheet cell: text, a number, or { formula } for a formula the person asked for. */
+const CELL = { anyOf: [{ type: 'string', maxLength: 500 }, { type: 'number' }, { type: 'object', properties: { formula: { type: 'string', maxLength: 500, description: 'Without the equals sign, such as SUM(B2:B3).' } }, required: ['formula'] }] };
+/** The engine's extras for a make call: theme, pages (title, blocks: heading, text, bullets, table, quote, stat, chart), and sheets. */
+const MAKE_EXTRA = {
+  theme: { type: 'string', enum: [...THEME_NAMES], description: 'The look of the file.' },
+  pages: { type: 'array', maxItems: 60, items: { type: 'object', description: 'A page: title, blocks (heading with text and level, text, bullets with items, table with header and rows, quote, stat, chart), newPage for Word.' } },
+  sheets: { type: 'array', maxItems: 20, items: { type: 'object', description: 'A further sheet: name, columns (a list of headers), rows (lists of cells: text, numbers or { formula }).' } },
+};
 
 const targetOf = (list: string[]) => [...list].sort().join(', ');
 const ISO = (description: string) => ({ type: 'string', description });
@@ -319,7 +339,9 @@ export function googleTools(settingsOn: boolean, deps: GoogleDeps = {}, switches
         // The notice sits in the heading: a character cut at the end would otherwise remove it.
         const cut = sheet.rows.length >= office.SHEET_ROW_LIMIT ? ` · [Cut: showing rows ${sheet.fromRow} to ${last}. To read on, call this again with row ${last + 1}.]` : '';
         const tabs = sheet.tabs.length > 1 ? ` · tabs: ${sheet.tabs.join(', ')}` : '';
-        return { text: `${sheet.title} · ${sheet.sheet}${tabs}${cut}\n\n${table}`, private: true, untrusted: true };
+        // Columns past ZZ are not read; the notice says so in the heading, with the sheet's own column count.
+        const columns = sheet.columnCount > office.SHEET_COLUMN_LIMIT ? ` · [Cut: columns past ZZ are not read; the sheet has ${sheet.columnCount}.]` : '';
+        return { text: `${sheet.title} · ${sheet.sheet}${tabs}${cut}${columns}\n\n${table}`, private: true, untrusted: true };
       },
     }, env),
 
@@ -331,7 +353,8 @@ export function googleTools(settingsOn: boolean, deps: GoogleDeps = {}, switches
       describe: () => ({ kind: 'read' }),
       async run(data, { r, session }) {
         const deck = await office.readSlides(r, session, data.id);
-        const text = deck.slides.map((s, i) => `Slide ${i + 1}: ${s}`).join('\n');
+        // Speaker notes follow each slide's words, so they are read and not left out (Slides reading).
+        const text = deck.slides.map((s, i) => `Slide ${i + 1}: ${s}${deck.notes[i] ? `\nSpeaker notes: ${deck.notes[i]}` : ''}`).join('\n');
         return { text: `${deck.title}\n\n${text}`, private: true, untrusted: true };
       },
     }, env),
@@ -339,12 +362,12 @@ export function googleTools(settingsOn: boolean, deps: GoogleDeps = {}, switches
     // Writes to files Codoptic made (drive.file). Making a file the person asked for does not ask in Tic; sharing and deleting are not offered.
     define({
       name: 'make_doc',
-      description: 'Make a new Google Doc with a title and paragraphs, as the person asked. Only files Codoptic makes can be changed later.',
-      inputSchema: object({ title: { type: 'string', maxLength: 200 }, paragraphs: { type: 'array', items: { type: 'string', maxLength: 2000 }, maxItems: 300 } }, ['title', 'paragraphs']),
+      description: 'Make a new Google Doc with a title, paragraphs and, for more, pages of headings, bullets, tables, quotes and stats (the document engine’s blocks), as the person asked. Only files Codoptic makes can be changed later.',
+      inputSchema: object({ title: { type: 'string', maxLength: 200 }, paragraphs: { type: 'array', items: { type: 'string', maxLength: 2000 }, maxItems: 300 }, ...MAKE_EXTRA }, ['title']),
       schema: schemas.makeDoc,
       describe: () => ({ kind: 'change' }),
       async run(data, { r, session }) {
-        const made = await office.makeDoc(r, session, data.title, data.paragraphs);
+        const made = await office.makeDoc(r, session, data.title, data.paragraphs ?? [], extraOf(data));
         return { text: `Made the document “${data.title}”. Open it: ${made.link}`, private: true };
       },
     }, env),
@@ -375,20 +398,20 @@ export function googleTools(settingsOn: boolean, deps: GoogleDeps = {}, switches
 
     define({
       name: 'make_sheet',
-      description: 'Make a new Google Sheet with a title and rows of values, as the person asked. Values are stored as typed; a cell that starts with = is text.',
-      inputSchema: object({ title: { type: 'string', maxLength: 200 }, rows: { type: 'array', items: { type: 'array', items: { type: 'string', maxLength: 500 }, maxItems: 50 }, maxItems: 1000 } }, ['title', 'rows']),
+      description: 'Make a new Google Sheet: rows (the first is the header; the tab is named Sheet1, so a formula elsewhere refers to Sheet1!B2) and, for more tabs, sheets. Numbers stay numbers. Text is stored as typed, so text that starts with = is text. A formula the person asked for is a cell { "formula": "SUM(B2:B3)" }, written without the equals sign.',
+      inputSchema: object({ title: { type: 'string', maxLength: 200 }, rows: { type: 'array', items: { type: 'array', items: CELL, maxItems: 50 }, maxItems: 1000 }, ...MAKE_EXTRA }, ['title']),
       schema: schemas.makeSheet,
       describe: () => ({ kind: 'change' }),
       async run(data, { r, session }) {
-        const made = await office.makeSheet(r, session, data.title, data.rows);
+        const made = await office.makeSheet(r, session, data.title, data.rows, extraOf(data));
         return { text: `Made the sheet “${data.title}”. Open it: ${made.link}`, private: true };
       },
     }, env),
 
     define({
       name: 'write_sheet_cells',
-      description: 'Write rows of values into a Google Sheet that Codoptic made, starting at a range such as Sheet1!A1. Stored as typed.',
-      inputSchema: object({ id: ID('Spreadsheet id'), range: { type: 'string', maxLength: 80 }, rows: { type: 'array', items: { type: 'array', items: { type: 'string', maxLength: 500 }, maxItems: 50 }, maxItems: 1000 } }, ['id', 'range', 'rows']),
+      description: 'Write rows of values into a Google Sheet that Codoptic made, starting at a range such as Sheet1!A1. Stored as typed; a formula the person asked for is a cell { "formula": "SUM(B2:B3)" }.',
+      inputSchema: object({ id: ID('Spreadsheet id'), range: { type: 'string', maxLength: 80 }, rows: { type: 'array', items: { type: 'array', items: CELL, maxItems: 50 }, maxItems: 1000 } }, ['id', 'range', 'rows']),
       schema: schemas.writeCells,
       describe: () => ({ kind: 'change' }),
       async run(data, { r, session }) {
@@ -399,12 +422,12 @@ export function googleTools(settingsOn: boolean, deps: GoogleDeps = {}, switches
 
     define({
       name: 'make_slides',
-      description: 'Make a new Google Slides presentation with one text slide for each entry, as the person asked.',
-      inputSchema: object({ title: { type: 'string', maxLength: 200 }, slides: { type: 'array', items: { type: 'string', maxLength: 2000 }, maxItems: 100 } }, ['title', 'slides']),
+      description: 'Make a new Google Slides presentation: one text slide for each entry of slides, then any pages of the document engine (title, blocks such as heading, bullets, table, quote, stat), as the person asked.',
+      inputSchema: object({ title: { type: 'string', maxLength: 200 }, slides: { type: 'array', items: { type: 'string', maxLength: 2000 }, maxItems: 100 }, ...MAKE_EXTRA }, ['title']),
       schema: schemas.makeSlides,
       describe: () => ({ kind: 'change' }),
       async run(data, { r, session }) {
-        const made = await office.makeSlides(r, session, data.title, data.slides);
+        const made = await office.makeSlides(r, session, data.title, data.slides ?? [], extraOf(data));
         return { text: `Made the presentation “${data.title}”. Open it: ${made.link}`, private: true };
       },
     }, env),
@@ -413,6 +436,11 @@ export function googleTools(settingsOn: boolean, deps: GoogleDeps = {}, switches
 }
 
 /** The app each Google tool belongs to. A tool of an app that is off is not offered. */
+/** The engine's extras a make call carries, from its checked input. */
+function extraOf(data: { theme?: string; pages?: unknown[]; sheets?: unknown[] }): { theme?: string; pages?: unknown[]; sheets?: unknown[] } {
+  return { theme: data.theme, pages: data.pages, sheets: data.sheets };
+}
+
 const APP_OF: Record<string, AppId> = {
   gmail_search: 'gmail', gmail_read: 'gmail', gmail_draft: 'gmail', gmail_send: 'gmail',
   gcal_events: 'calendar', gcal_add: 'calendar', gcal_delete: 'calendar',

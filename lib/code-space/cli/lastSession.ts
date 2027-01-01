@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { redactSecretText } from '../../security/secrets';
 import { writeFileAtomic } from '../runtime/atomicWrite';
 import { withFileLock } from '../runtime/fileLock';
 
@@ -77,7 +78,7 @@ export async function rememberSession(file: string, folder: string, sessionId: s
       const earlier = store.folders[key]?.history ?? [];
       const known = earlier.find((item) => item.sessionId === sessionId);
       // A later turn of a session moves it to the top and keeps the prompt that opened it.
-      const history = [{ sessionId, at, firstPrompt: known?.firstPrompt ?? oneLine(prompt), ...(runId || known?.runId ? { runId: runId || known?.runId } : {}) }, ...earlier.filter((item) => item.sessionId !== sessionId)].slice(0, MAX_HISTORY);
+      const history = [{ sessionId, at, firstPrompt: known?.firstPrompt ?? oneLine(redactSecretText(prompt)), ...(runId || known?.runId ? { runId: runId || known?.runId } : {}) }, ...earlier.filter((item) => item.sessionId !== sessionId)].slice(0, MAX_HISTORY);
       store.folders[key] = { sessionId, at, history };
       const kept = Object.entries(store.folders)
         .sort((a, b) => b[1].at - a[1].at)
@@ -99,7 +100,7 @@ export async function listSessions(file: string, folder: string | null): Promise
     if (!record) continue;
     const history = Array.isArray(record.history) && record.history.length ? record.history : record.sessionId ? [{ sessionId: record.sessionId, at: record.at, firstPrompt: '' }] : [];
     for (const item of history) {
-      if (item && typeof item.sessionId === 'string' && item.sessionId) out.push({ folder: key, sessionId: item.sessionId, at: Number(item.at) || 0, firstPrompt: typeof item.firstPrompt === 'string' ? item.firstPrompt : '' });
+      if (item && typeof item.sessionId === 'string' && item.sessionId) out.push({ folder: key, sessionId: item.sessionId, at: Number(item.at) || 0, firstPrompt: typeof item.firstPrompt === 'string' ? redactSecretText(item.firstPrompt) : '' });
     }
   }
   return out.sort((a, b) => b.at - a.at);

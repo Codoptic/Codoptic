@@ -69,7 +69,7 @@ function stringField(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
-function describeTarget(tool: string, input: Record<string, unknown> | undefined): { target: string; details: ApprovalDetail[] } {
+export function describeTarget(tool: string, input: Record<string, unknown> | undefined): { target: string; details: ApprovalDetail[] } {
   if (!input) return { target: tool, details: [] };
   if (tool === 'trust_workspace') {
     // The trust question names the folder and each instruction file, so the user sees what would be trusted.

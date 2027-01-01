@@ -5,7 +5,7 @@
 export const COMPLETION_SHELLS = ['zsh', 'bash', 'fish'] as const;
 export type CompletionShell = (typeof COMPLETION_SHELLS)[number];
 
-const COMMANDS = ['exec', 'sessions', 'rewind', 'mcp', 'runs', 'follow', 'send', 'answer', 'stop', 'approve', 'decline', 'completion'];
+const COMMANDS = ['exec', 'sessions', 'rewind', 'mcp', 'runs', 'follow', 'send', 'answer', 'stop', 'approve', 'decline', 'completion', 'doctor', 'usage', 'export', 'acp'];
 const OPTIONS = ['--json', '--yes', '--now', '--for-run', '--reason', '--base-url', '--allow-remote', '--cwd', '--help'];
 
 /** Short run ids for completion, one per line. A failed lookup completes nothing, so the shell stays quiet. */

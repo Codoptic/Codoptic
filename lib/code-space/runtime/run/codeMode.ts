@@ -190,7 +190,7 @@ export async function finishCode(...args: CodeRunArgs) {
     const worktreeId = holder.readWorktree?.();
     const extraDirs = holder.readExtraDirs?.();
     if (extraDirs?.length) await saveExtraDirs(request.sessionId, root, extraDirs).catch(() => undefined);
-    await saveSessionThread({ sessionId: request.sessionId, root, messages, savedAt: Date.now(), turns: (holder.turnsBefore ?? 0) + 1, userMessageCount, pendingChanges, turnMarks: holder.turnMarks, ...(worktreeId ? { worktreeId } : {}), ...(extraDirs?.length ? { extraDirs } : {}) });
+    await saveSessionThread({ sessionId: request.sessionId, root, messages, savedAt: Date.now(), turns: (holder.turnsBefore ?? 0) + 1, userMessageCount: holder.savedCount ?? userMessageCount, pendingChanges, turnMarks: holder.turnMarks, ...(worktreeId ? { worktreeId } : {}), ...(extraDirs?.length ? { extraDirs } : {}) });
   };
   // The thread used to be saved only when the run ended, so a server that stopped mid-run lost the user's message and hours
   // of work, while the run's record said the conversation was saved. It is saved at the start of every turn, with the files
@@ -229,7 +229,7 @@ export async function finishCode(...args: CodeRunArgs) {
           messages: [...previous.messages, { role: 'user', content: latest.content }],
           savedAt: Date.now(),
           turns: previous.turns + 1,
-          userMessageCount,
+          userMessageCount: request.continuesSession === true && !options.resumed && !request.wakes ? (previous.userMessageCount ?? 0) + 1 : userMessageCount,
           pendingChanges: previous.pendingChanges,
           turnMarks: previous.turnMarks,
           worktreeId: previous.worktreeId,
@@ -294,6 +294,8 @@ interface CodeRunHolder {
   onTurn?: () => void;
   /** User turns the thread had absorbed before this run. */
   turnsBefore?: number;
+  /** The saved count of user messages when a terminal or editor client continues the session (see runCode). */
+  savedCount?: number;
   /** Where each user turn starts in the thread, so a fork can cut it there (see TurnMark). */
   turnMarks?: TurnMark[];
   /** The files this run has changed so far. */
@@ -686,6 +688,9 @@ async function runCode(
   const extraNote = extraDirNote(ctx.extraDirs ?? []);
   const schemaNote = request.jsonSchema ? jsonSchemaNote(request.jsonSchema) : '';
   const systemPromptWithMcp = [systemPrompt, extraNote, schemaNote, appRun.promptLine(), offlineNotes.length ? `MCP servers that offer no tools in this run, or need attention before the next run (a sign-in that is about to end), and why:\n${offlineNotes.map((line) => `- ${line}`).join('\n')}` : ''].filter(Boolean).join('\n\n');
+  // A terminal or editor client sends one message per request and says it continues the session: it is no rewind, so no count
+  // is checked, and the saved count goes up by one (holder.savedCount, which the save at the end of the run uses).
+  const continues = request.continuesSession === true && !options.resumed && !request.wakes;
   const priorThread = request.sessionId
     ? await loadSessionThread(
         request.sessionId,
@@ -693,9 +698,10 @@ async function runCode(
         // A goal restarted by the server sends the brief it started from, not the person's conversation: it is never a
         // rewind, and counting it as one deleted the thread the run had built up. A wake sends the page's transcript with
         // its wake note added, so its count stays level with the last run's and would look like a rewind too.
-        options.resumed || request.wakes ? undefined : request.messages.filter((message) => message.role === 'user').length,
+        options.resumed || request.wakes || continues ? undefined : request.messages.filter((message) => message.role === 'user').length,
       ).catch(() => null)
     : null;
+  if (continues) holder.savedCount = (priorThread?.userMessageCount ?? 0) + 1;
   holder.turnsBefore = priorThread?.turns ?? 0;
   holder.turnMarks = priorThread?.turnMarks ?? [];
   // Set once the prior thread is loaded: a failure before that must not save an empty thread over it.
@@ -719,7 +725,7 @@ async function runCode(
     loop.appendUserMessage(
       outside ? prompt : `${prompt}\n\n(This is the person's newest message, and it is the work to do now. What came before is background: if this asks for something new, do that, however finished the earlier work is. Files may have changed since your last turn, by you or the user: re-read a file before editing it.)${skillHint(prompt, ctx.diskSkills ?? diskSkills)}`,
     );
-    recordTurnMark(holder, loop, options.resumed, request.messages.filter((message) => message.role === 'user').length, runId);
+    recordTurnMark(holder, loop, options.resumed, holder.savedCount ?? request.messages.filter((message) => message.role === 'user').length, runId);
     await emitRuntime('plan.updated', {
       phase: 'conversation_resumed',
       restoredMessages: priorThread.messages.length,
@@ -748,7 +754,7 @@ async function runCode(
       prompt,
     );
     // The mark is taken before the memory is added: the person's message must be the last one when it is recorded.
-    recordTurnMark(holder, loop, options.resumed, request.messages.filter((message) => message.role === 'user').length, runId);
+    recordTurnMark(holder, loop, options.resumed, holder.savedCount ?? request.messages.filter((message) => message.role === 'user').length, runId);
     loop.setMemoryBlock(formatMemoryContext(memoryContext));
   }
   // The pictures the person attached to this message (checked against the model by the runtime before this point).
