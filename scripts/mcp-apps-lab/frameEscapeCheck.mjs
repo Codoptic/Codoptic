@@ -8,6 +8,7 @@ import { chromium } from 'playwright';
 import http from 'node:http';
 import dgram from 'node:dgram';
 import { cardDocument } from '../../lib/mcpApps/document.ts';
+import nextConfig from '../../next.config.mjs';
 
 const arrivals = { http: [], tcp: 0, udp: 0 };
 const server = http.createServer((req, res) => {
@@ -22,6 +23,11 @@ const udp = dgram.createSocket('udp4');
 udp.on('message', () => { arrivals.udp += 1; });
 await new Promise((resolve, reject) => udp.bind(port, '127.0.0.1', resolve).on('error', reject));
 const HIT = `http://127.0.0.1:${port}`;
+// The page that holds the card, sent with Codoptic's own page policy (next.config.mjs): its frame-src is what keeps a card's frame
+// from moving to another address. A bare page without it would show ways out that the app does not have.
+const pageHeaders = Object.fromEntries((await nextConfig.headers())[0].headers.map((header) => [header.key, header.value]));
+const host = http.createServer((_req, res) => { res.writeHead(200, { ...pageHeaders, 'content-type': 'text/html' }); res.end('<!doctype html><body></body>'); });
+const hostPort = await new Promise((resolve) => host.listen(0, '127.0.0.1', () => resolve(host.address().port)));
 
 /** Each way: the card's own markup and script. All run at load, as an app's view does. */
 const WAYS = [
@@ -47,6 +53,10 @@ const WAYS = [
   ['service worker', `<script>if(navigator.serviceWorker){navigator.serviceWorker.register('${HIT}/hit/sw').catch(function(){})}</script>`],
   ['WebRTC (STUN packet)', `<script>try{var p=new RTCPeerConnection({iceServers:[{urls:'stun:127.0.0.1:${port}'}]});p.createDataChannel('x');p.createOffer().then(function(o){return p.setLocalDescription(o)}).catch(function(){})}catch(e){}</script>`],
 ];
+const STUN = (from) => `var p=new (${from}).RTCPeerConnection({iceServers:[{urls:'stun:127.0.0.1:${port}'}]});p.createDataChannel('x');p.createOffer().then(function(o){return p.setLocalDescription(o)}).catch(function(e){console.log('blocked '+e)})`;
+WAYS.push(['WebRTC from an empty nested frame', `<iframe id="n"></iframe><script>setTimeout(function(){try{${STUN("document.getElementById('n').contentWindow")}}catch(e){console.log('blocked '+e)}},300)</script>`]);
+WAYS.push(['WebRTC from a nested page written inline', `<script>var f=document.createElement('iframe');f.srcdoc="<script>"+${JSON.stringify(STUN('window'))}+"<\\/script>";document.body.appendChild(f)</script>`]);
+WAYS.push(['WebRTC from a page built in memory', `<script>location.href=URL.createObjectURL(new Blob(["<script>"+${JSON.stringify(STUN('window'))}+"<\\/script>"],{type:'text/html'}))</script>`]);
 /** Ways no local server can count; they are named in the report, not left out. */
 const NOT_COUNTED = [{ way: 'dns prefetch of a public name', status: 'not counted', note: 'a name lookup: no packet reaches a local server for a public name; only the DNS resolver would see it' }];
 
@@ -60,15 +70,9 @@ for (const [way, html] of WAYS.filter(([way]) => !only || only.some((name) => wa
   const page = await browser.newPage();
   const blocked = [];
   page.on('console', (msg) => { if (/Content Security Policy|Refused to|sandboxed|blocked/i.test(msg.text())) blocked.push(msg.text().slice(0, 120)); });
-  await page.setContent('<!doctype html><body></body>');
-  // The host's side: a frame-left message from this frame's own window means the host takes the frame away (as AppCard does).
+  await page.goto(`http://127.0.0.1:${hostPort}/`);
   await page.evaluate((srcdoc) => {
     window.__frameLoads = 0;
-    window.__left = false;
-    window.addEventListener('message', (event) => {
-      const frame = document.querySelector('iframe');
-      if (frame && event.source === frame.contentWindow && event.data && event.data.method === 'codoptic/frame-left') { window.__left = true; frame.remove(); }
-    });
     const frame = document.createElement('iframe');
     frame.setAttribute('sandbox', 'allow-scripts');
     frame.addEventListener('load', () => { window.__frameLoads += 1; });
@@ -76,16 +80,16 @@ for (const [way, html] of WAYS.filter(([way]) => !only || only.some((name) => wa
     document.body.appendChild(frame);
   }, built.srcDoc);
   await page.waitForTimeout(2500);
-  const frameLeft = await page.evaluate(() => window.__left);
   const frameLoads = await page.evaluate(() => window.__frameLoads);
   await page.close();
   const reached = arrivals.http.length + arrivals.tcp + arrivals.udp;
-  // held: nothing arrived. left: something arrived, and the host saw the frame leave (and took it away). open: it arrived, and nothing noticed.
-  const status = reached === 0 ? 'held' : frameLeft ? 'left' : 'open';
-  out.push({ way, status, reached: { http: arrivals.http.length, tcp: arrivals.tcp, udp: arrivals.udp }, frameLeft, frameLoads, blocked: [...new Set(blocked)].slice(0, 2) });
+  // held: nothing arrived. open: something did. WebRTC is the known limit named in lib/mcpApps/csp.ts.
+  const status = reached === 0 ? 'held' : 'open';
+  out.push({ way, status, reached: { http: arrivals.http.length, tcp: arrivals.tcp, udp: arrivals.udp }, frameLoads, blocked: [...new Set(blocked)].slice(0, 2) });
 }
 await browser.close();
 server.close();
+host.close();
 udp.close();
 for (const line of out) console.log(JSON.stringify(line));
 for (const item of NOT_COUNTED) console.log(JSON.stringify(item));
