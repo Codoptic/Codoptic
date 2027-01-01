@@ -29,6 +29,7 @@ import type { TicTool, ToolAction, ToolContext, ToolOutcome } from '../tool';
 import { findServerToolsTool } from './serverFind';
 import { stepNote } from '../live';
 import { WAIT_NOTE_MS, waitingWords } from '@/lib/code-space/runtime/mcp/waiting';
+import { askServerQuestion, fieldsOf, type QuestionDeps } from '@/lib/code-space/runtime/mcp/serverQuestion';
 
 /** Tools Tic holds from the person's servers in all (Code Space keeps 200 per server; Tic keeps this many in all, and says so). */
 export const MCP_TOOL_LIMIT = 400;
@@ -48,9 +49,28 @@ const PROVIDER_NAME_LIMIT = 64;
 /** The part of a session this file uses. Tests give a fake. */
 export type McpLike = Pick<McpSession, 'start' | 'listTools' | 'callTool' | 'close'>;
 
+/**
+ * Which tools a list keeps first when it is over MCP_TOOL_LIMIT. Tools the person used before come first, then tools named in the
+ * person's message, then the rest (each group keeps its own order). A name counts only when it is specific: a full tool name, a bare
+ * tool name with an underscore or hyphen, or a server name of four letters or more as a whole word. No single common word matches.
+ */
+export interface LimitHints {
+  /** Full tool names as offered (mcp__server__tool) that the person used before. */
+  used?: ReadonlySet<string>;
+  /** The person's message for this turn. */
+  message?: string;
+}
+
 export interface McpDeps {
   /** The person's servers. Without it, the servers in ~/.codoptic/mcp.json are read. */
   servers?: McpServerSpec[];
+  /** Which tools are kept first over the limit. Without it, the list keeps its server order. */
+  limit?: LimitHints;
+  /**
+   * Parks a server's question as a waiting call in this run, so the person can answer it in Tic. Without it, a question is declined
+   * and the tool's result says so; a password, token or key question is always refused and named.
+   */
+  question?: QuestionDeps & { runId: string };
   /** Workspace folders whose approvals count. Without it, every workspace in the trust store is used. */
   approvedRoots?: () => Promise<string[]>;
   isApproved?: (root: string, name: string, fingerprint: string, scope?: 'project' | 'user' | 'plugin') => Promise<boolean>;
@@ -69,6 +89,33 @@ export function kindOfTool(hints: McpToolAnnotations | undefined): ActionKind {
   if (hints?.destructiveHint === true) return 'delete';
   if (hints?.readOnlyHint === true) return 'reach';
   return 'send';
+}
+
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Whether the message names this tool or server, specifically (see LimitHints). */
+export function namedIn(message: string | undefined, server: string, bare: string, toolName: string): boolean {
+  if (!message) return false;
+  const text = message.toLowerCase();
+  const whole = (word: string): boolean => new RegExp(`(^|[^a-z0-9_-])${escapeRegExp(word.toLowerCase())}($|[^a-z0-9_-])`).test(text);
+  if (whole(toolName)) return true;
+  if (/[_-]/.test(bare) && whole(bare)) return true;
+  return server.length >= 4 && whole(server);
+}
+
+export interface Built {
+  item: TicTool;
+  server: string;
+  bare: string;
+}
+
+/** The list in the order it is kept: used before first, then named in the message, then the rest. Stable within each group. */
+export function orderForLimit(built: readonly Built[], hints: LimitHints | undefined): Built[] {
+  const rank = (entry: Built): number => {
+    if (hints?.used?.has(entry.item.spec.name)) return 0;
+    return namedIn(hints?.message, entry.server, entry.bare, entry.item.spec.name) ? 1 : 2;
+  };
+  return [...built].sort((a, b) => rank(a) - rank(b));
 }
 
 /** The tool is offered only when the person accepted its current description, schema and hints. */
@@ -283,8 +330,28 @@ async function withWaitNote<T>(ticId: string, step: string, server: string, work
  * Runs one tool. The server is listed again first and the tool must still carry the pin the person accepted, so a server that
  * changed the tool since then is refused rather than called.
  */
+/**
+ * A server's question during a call. With no way to park it, it is declined; a password, token or key is refused. Either way the
+ * note goes into the tool's result, so the person sees it in Tic.
+ */
+function questionHandler(spec: McpServerSpec, context: ToolContext, deps: McpDeps, notes: string[]): (request: { message: string; requestedSchema: unknown }) => ReturnType<typeof askServerQuestion> {
+  return async (request) => {
+    const fields = fieldsOf(request.requestedSchema);
+    if ('refused' in fields) {
+      notes.push(`The "${spec.name}" server asked for a password, token or key in a form. That is refused: enter it in the tool server settings instead.`);
+      return { action: 'decline' };
+    }
+    if (!deps.question) {
+      notes.push(`The "${spec.name}" server asked a question that Tic cannot answer yet, so it was declined.`);
+      return { action: 'decline' };
+    }
+    return askServerQuestion({ server: spec.name, message: request.message, schema: request.requestedSchema, runId: deps.question.runId, toolCallId: undefined, signal: context.signal }, deps.question);
+  };
+}
+
 async function runServerTool(spec: McpServerSpec, toolName: string, root: string, input: Record<string, unknown>, context: ToolContext, deps: McpDeps, stepName: string): Promise<ToolOutcome> {
   const label = `${toolName} on the "${spec.name}" server`;
+  const notes: string[] = [];
   try {
     if (!(await approvingRoot(spec, [root], deps))) return failed(`The "${spec.name}" server is no longer approved in Codoptic, so ${label} did not run.`);
     const listMs = deps.listTimeoutMs ?? LIST_TIMEOUT_MS;
@@ -295,12 +362,13 @@ async function runServerTool(spec: McpServerSpec, toolName: string, root: string
       const pins = (await (deps.pinsOf ?? getMcpToolPins)(root, spec.name, spec.scope, mcpServerFingerprint(spec))) ?? {};
       const current = tools.find((tool) => tool.name === toolName);
       if (!current || !acceptedBy(current, pins)) return null;
-      return within(session.callTool(toolName, input, { signal: context.signal }), callMs);
+      return within(session.callTool(toolName, input, { signal: context.signal, onQuestion: questionHandler(spec, context, deps, notes) }), callMs);
     }));
     if (!outcome) return failed(`${label} has changed since you approved it, so it did not run. Approve the change in Codoptic first.`);
     const files = await keepPictures(outcome.images ?? [], context.ticId, deps.folder).catch(() => []);
+    const text = [outcome.text.slice(0, RESULT_LIMIT) || 'The server returned no text.', ...notes].join('\n\n');
     return {
-      text: outcome.text.slice(0, RESULT_LIMIT) || 'The server returned no text.',
+      text,
       failed: outcome.isError,
       private: true,
       untrusted: true,
@@ -360,7 +428,7 @@ async function localTools(deps: McpDeps): Promise<LocalTools> {
   let failed = 0;
   let remote = 0;
   let waiting = 0;
-  const built: TicTool[] = [];
+  const built: Built[] = [];
   try {
     const servers = deps.servers ?? (await userServers());
     const roots = await (deps.approvedRoots ?? storedApprovalRoots)();
@@ -387,7 +455,7 @@ async function localTools(deps: McpDeps): Promise<LocalTools> {
       for (const note of listing.notes) details.push(`"${spec.name}": ${note}`);
       for (const tool of listing.tools) {
         const item = toTicTool(spec, root, tool, deps);
-        if (item) built.push(item);
+        if (item) built.push({ item, server: spec.name, bare: tool.name });
       }
     }
   } catch {
@@ -397,11 +465,21 @@ async function localTools(deps: McpDeps): Promise<LocalTools> {
   if (failed) summary.push(`${failed} ${plural(failed, 'server', 'servers')} ${plural(failed, 'did', 'did')} not start.`);
   if (remote) summary.push(`${remote} remote ${plural(remote, 'server is', 'servers are')} not used by Tic yet.`);
   if (waiting) summary.push(`${waiting} ${plural(waiting, 'tool waits', 'tools wait')} for approval in Codoptic.`);
+  const ordered = orderForLimit(built, deps.limit);
+  const kept = ordered.slice(0, MCP_TOOL_LIMIT).map((entry) => entry.item);
   if (built.length > MCP_TOOL_LIMIT) {
+    // Name every server that lost tools, with what it offers of its total; the limit itself is stated once, as before.
+    const total = new Map<string, number>();
+    const offered = new Map<string, number>();
+    for (const entry of built) total.set(entry.server, (total.get(entry.server) ?? 0) + 1);
+    for (const entry of ordered.slice(0, MCP_TOOL_LIMIT)) offered.set(entry.server, (offered.get(entry.server) ?? 0) + 1);
+    for (const [server, count] of total) {
+      const shown = offered.get(server) ?? 0;
+      if (shown < count) summary.push(`${server} offers ${shown} of ${count}; ${count - shown} not offered.`);
+    }
     const more = built.length - MCP_TOOL_LIMIT;
     summary.push(`Only ${MCP_TOOL_LIMIT} tools in all are kept; ${more} more ${plural(more, 'is', 'are')} not offered.`);
   }
-  const kept = built.slice(0, MCP_TOOL_LIMIT);
   const deferred = kept.length > DIRECT_LOCAL_TOOLS;
   const tools = deferred ? kept.map((tool) => ({ ...tool, deferred: true })) : kept;
   if (!deferred && summary.length === 0 && details.length === 0) return { tools, summary, details };
