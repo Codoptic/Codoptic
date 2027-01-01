@@ -33,9 +33,19 @@ export function plainText(value: string): string {
   return value
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
     .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+    // Zero-width spaces, word joiners, the byte-order mark and the tag characters hide text, so they are removed everywhere.
+    .replace(/[\u200b\u2060\ufeff]|[\u{e0000}-\u{e007f}]/gu, '')
+    // A joiner or non-joiner stays only between two letters, marks or pictures: a family emoji, a Persian or a Hindi word.
+    .replace(/[\u200c\u200d]/g, (mark, offset: number, whole: string) => {
+      const before = Array.from(whole.slice(0, offset)).pop() ?? '';
+      const after = Array.from(whole.slice(offset + mark.length)).shift() ?? '';
+      return JOINABLE.test(before) && JOINABLE.test(after) ? mark : '';
+    })
     .replace(/\r\n?/g, '\n')
     .trim();
 }
+
+const JOINABLE = /[\p{L}\p{M}\p{Extended_Pictographic}]/u;
 
 /** Checks a comment the way the server will store it. A refusal says why, in plain words. */
 export function checkComment(input: unknown, boards: readonly string[]): CommentCheck {
