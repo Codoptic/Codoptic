@@ -42,6 +42,20 @@ export function cleanSvg(bytes: Buffer): { bytes: Buffer; mime: string } | null 
     .replace(/\s(?:inkscape|sodipodi|xlink-|adobe|i|x|rdf|dc|cc|serif):[\w-]+\s*=\s*("[^"]*"|'[^']*')/gi, '')
     .replace(/\sxmlns:(?:inkscape|sodipodi|rdf|dc|cc|serif|i|x|adobe)\s*=\s*("[^"]*"|'[^']*')/gi, '')
     .replace(/<(?:inkscape|sodipodi|i|x|adobe|rdf|dc|cc):[\s\S]*?<\/(?:inkscape|sodipodi|i|x|adobe|rdf|dc|cc):[\w-]+\s*>/gi, '');
+  // Names the designer gave the picture's parts (data-name and the like, titles) are not sent. Ids are renumbered, and every
+  // reference to one (url(#id), href="#id") follows it, so the picture still draws the same. aria-label stays: it is a
+  // description, listed to the owner before sharing.
+  text = text.replace(/\sdata-[\w-]+\s*=\s*("[^"]*"|'[^']*')/gi, '').replace(/\stitle\s*=\s*("[^"]*"|'[^']*')/gi, '');
+  const renamed = new Map<string, string>();
+  text = text.replace(/(\sid\s*=\s*)("([^"]*)"|'([^']*)')/gi, (_match, lead: string, _quoted: string, dq?: string, sq?: string) => {
+    const original = dq ?? sq ?? '';
+    if (!renamed.has(original)) renamed.set(original, `p${renamed.size + 1}`);
+    return `${lead}"${renamed.get(original)}"`;
+  });
+  for (const [original, neutral] of renamed) {
+    const escaped = original.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    text = text.replace(new RegExp(`#${escaped}(?![\\w-])`, 'g'), `#${neutral}`);
+  }
   if (/<(?:script|foreignObject)\b/i.test(text) || /\s(?:inkscape|sodipodi):/i.test(text)) return null;
   return { bytes: Buffer.from(text, 'utf8'), mime: 'image/svg+xml' };
 }
