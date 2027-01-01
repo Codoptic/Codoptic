@@ -112,7 +112,7 @@ import { BranchBanner } from './BranchBanner';
 import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
 import { PictureProgress } from '@/components/media/PictureProgress';
 import type { JobView } from '@/lib/media/jobView';
-import { followsEnd, NEAR_PX } from './followEnd';
+import { followsEnd, NEAR_PX, watchReader } from './followEnd';
 
 /** Built in, so it is offered in every project. The server reads it from the message (goalStore.ts). */
 const GOAL_COMMAND: SlashCommand = { name: 'goal', description: 'Keep working until a separate check says this is true', argumentHint: '<finish condition>', origin: 'app' };
@@ -952,6 +952,7 @@ export function AgentPanel({
   const [atEnd, setAtEnd] = useState(true);
   const atEndRef = useRef(true);
   const lastLook = useRef({ top: 0, height: 0, view: 0 });
+  const reader = useRef<ReturnType<typeof watchReader> | null>(null);
   const noteScroll = () => {
     const box = chatRef.current;
     if (!box) return;
@@ -959,7 +960,10 @@ export function AgentPanel({
     atEndRef.current = followsEnd(
       { atEnd: atEndRef.current, look: last },
       { top: box.scrollTop, height: box.scrollHeight, view: box.clientHeight, distanceFromEnd: box.scrollHeight - box.scrollTop - box.clientHeight },
+      reader.current?.mayBeReader(),
     );
+    // Moved up by its own content while it follows: back to the end, since no size changed to bring it there.
+    if (atEndRef.current && box.scrollTop < last.top) goToEnd('instant');
     lastLook.current = { top: box.scrollTop, height: box.scrollHeight, view: box.clientHeight };
     setAtEnd(atEndRef.current || box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_PX);
   };
@@ -977,7 +981,11 @@ export function AgentPanel({
     const watch = new ResizeObserver(() => atEndRef.current && goToEnd('instant'));
     watch.observe(chatRef.current);
     watch.observe(contentRef.current);
-    return () => watch.disconnect();
+    reader.current = watchReader(chatRef.current);
+    return () => {
+      watch.disconnect();
+      reader.current?.stop();
+    };
   }, []);
 
   // An inserted draft (Undo, Ask) is for one conversation. The workspace only passes it to that conversation's pane, and it is
