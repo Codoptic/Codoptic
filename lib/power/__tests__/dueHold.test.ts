@@ -1,3 +1,4 @@
+import { processShared } from '@/lib/processShared';
 import { describe, expect, it } from 'vitest';
 import { createDueHold, DUE_WINDOW_MS } from '../alwaysOn';
 
@@ -112,5 +113,19 @@ describe('the wake hold for Tic jobs', () => {
 
   it('counts the due window as ten minutes', () => {
     expect(DUE_WINDOW_MS).toBe(10 * MIN);
+  });
+});
+
+describe('what counts as a job still running', () => {
+  it('counts Tic routine work and Code Space background jobs that are not finished, and nothing else', async () => {
+    const { workingNow } = await import('../alwaysOn');
+    const jobs = processShared<Map<string, { done: boolean }>>('backgroundJobs.jobs', () => new Map());
+    jobs.clear();
+    jobs.set('job:a', { done: false });
+    jobs.set('job:b', { done: true });
+    expect(workingNow()).toBe(1);
+    jobs.set('job:a', { done: true });
+    expect(workingNow()).toBe(0);
+    jobs.clear();
   });
 });

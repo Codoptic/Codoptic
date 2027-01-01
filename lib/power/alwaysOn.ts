@@ -125,6 +125,16 @@ export function createDueHold(deps: DueDeps): DueHold {
 /** The routine scheduler's own count of passes and runs in progress. Read only: the scheduler owns it. */
 const schedulerSlot = () => processShared<{ current: { work: Set<unknown>; stopped: boolean } | null }>('tic.routines.scheduler', () => ({ current: null }));
 
+/** Tic routine passes and runs, plus Code Space background jobs that have not finished. Read only: their owners keep them. */
+export function workingNow(): number {
+  const current = schedulerSlot().current;
+  const routines = current && !current.stopped ? current.work.size : 0;
+  const jobs = processShared<Map<string, { done: boolean }>>('backgroundJobs.jobs', () => new Map());
+  let running = 0;
+  for (const job of jobs.values()) if (!job.done) running += 1;
+  return routines + running;
+}
+
 const realDeps = (): DueDeps => ({
   now: () => Date.now(),
   dueAt: async () => {
@@ -134,10 +144,7 @@ const realDeps = (): DueDeps => ({
     }
     return due;
   },
-  working: () => {
-    const current = schedulerSlot().current;
-    return current && !current.stopped ? current.work.size : 0;
-  },
+  working: workingNow,
   hold: () => keepAwake('tic-due'),
   mode: awakeMode,
 });
