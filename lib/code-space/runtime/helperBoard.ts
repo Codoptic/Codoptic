@@ -29,6 +29,8 @@ export interface HelperView {
   quietMinutes?: number;
   /** The files it had changed when it last made a step, kept in the run's events: what a cut-off helper finished. */
   changedFiles?: string[];
+  /** Queued for a file another helper holds: which file, who holds it, and since when. Nothing is taken over by it. */
+  waitingFor?: { file: string; holder: string; heldBy: string; since: number };
 }
 
 /** What a helper tells the main agent while it works. A finding or blocker is for the next step; a question can wait for an answer. */

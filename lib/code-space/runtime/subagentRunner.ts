@@ -68,7 +68,7 @@ import { clip } from './tools/shared';
 import { runPromptHooks, runTeammateIdleHooks } from './userHooks';
 import { registerTodoBoard, unregisterTodoBoard } from './todoBoard';
 import { TEAM_MAIL_MAX_CHARS, TEAM_MAIL_PING_PONG_LIMIT, TEAM_MAIL_REPEAT_LIMIT, TeamMailbox, sendMail, takeMail, timesSent, undeliverMail } from './team/teamMail';
-import { claimFiles, claimedElsewhere, releaseFiles } from './fileClaims';
+import { claimFiles, claimedElsewhere, releaseFiles, waitingFor } from './fileClaims';
 
 /** The provider's fast model, or undefined when it has none (so the main model is kept). */
 function fastModelFor(session: ProviderSession): string | undefined {
@@ -1094,6 +1094,7 @@ export class SubagentRunner implements HelperControls {
       timeoutSeconds: helper.timeoutMs !== undefined ? Math.round(helper.timeoutMs / 1000) : undefined,
       reported: helper.reported,
       changedFiles: helper.changedFiles,
+      waitingFor: helper.state === 'running' ? waitingFor(this.parentCtx.root, `${this.parentCtx.runId}/${helper.id}`) : undefined,
       note: [...helper.notes].reverse().find((note) => note.kind !== 'quiet'),
       quietMinutes: helper.state === 'running' && helper.quiet ? Math.floor((Date.now() - (helper.lastStepAt ?? helper.startedAt)) / 60_000) : undefined,
     }));
@@ -1671,8 +1672,17 @@ export class SubagentRunner implements HelperControls {
     // for another's claim ends when it is released, or when the helper is stopped first.
     if (files.length) {
       const label = `helper ${helper.id} (${helper.role}) of run ${this.parentCtx.runId}`;
+      // A wait for another helper's file that lasts the stall limit gives the lead one note. Nothing is taken over.
+      const longWait = setTimeout(() => this.noteLongWait(helper.id, holder), this.stallAfterMs);
+      longWait.unref?.();
+      let claimed: boolean;
+      try {
+        claimed = await claimFiles(this.parentCtx.root, holder, label, files, opts.signal);
+      } finally {
+        clearTimeout(longWait);
+      }
       // Stopped while queued: nothing ran, so the helper is free again. Left busy, it could never be continued (refused as "still running").
-      if (!(await claimFiles(this.parentCtx.root, holder, label, files, opts.signal))) {
+      if (!claimed) {
         helper.busy = false;
         return this.notStarted(helper);
       }
@@ -1732,6 +1742,23 @@ export class SubagentRunner implements HelperControls {
       this.activity.delete(helper.id);
       if (files.length) releaseFiles(this.parentCtx.root, holder);
     }
+  }
+
+  /**
+   * A helper has waited for a file another helper holds for the whole stall limit: the lead is told once, with the holder and how long
+   * the holder has been silent. Nothing is taken over; the wait ends when the holder releases the file or is stopped.
+   */
+  private noteLongWait(id: string, holder: string): void {
+    const wait = waitingFor(this.parentCtx.root, holder);
+    const record = this.tracked.get(id);
+    if (!wait || !record) return;
+    const holderId = wait.holder.split('/').pop() ?? wait.holder;
+    const act = this.activity.get(holderId);
+    const seconds = Math.round((Date.now() - wait.since) / 1000);
+    const silence = !act ? `${holderId} is not running in this run` : act.running.size || act.waiting.size ? `${holderId} is still running a step` : `${holderId} has been silent for ${Math.max(0, Math.floor((Date.now() - act.lastAt) / 60_000))} minutes`;
+    const note: HelperNote = { kind: 'blocker', text: `${id} has waited ${seconds} seconds for ${wait.file}, which ${wait.heldBy} holds. ${silence}. Nothing has been taken over: stop ${holderId} to free the file, or wait.`, at: Date.now() };
+    record.notes.push(note);
+    record.undelivered.push(note);
   }
 
   /** The other way to run a helper's model when one has gone silent: the fast model if it had the main one, else the main one. */
