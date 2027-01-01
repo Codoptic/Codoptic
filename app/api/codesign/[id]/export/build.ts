@@ -4,10 +4,12 @@ import { makeZip } from '@/lib/codesign/export/zip';
 import { designHtml } from '@/lib/codesign/export/html';
 import { exportPdf } from '@/lib/codesign/export/pdf';
 import { exportBoardImage } from '@/lib/codesign/export/raster';
+import { exportWord } from '@/lib/codesign/export/docx';
+import { exportBoardSvg } from '@/lib/codesign/export/svg';
 import { exportPptx } from '@/lib/codesign/export/pptx';
 import { loadDesignPictures } from '@/lib/codesign/look/pictures-of';
 import type { Design } from '@/lib/codesign/types';
-import { countWord, exportFileName, exportNotes, formatById, sizeGroups, sizeSplitNote, type ExportFormatId } from '@/components/codesign/export/formats';
+import { HTML_PRESS_NOTE, countWord, exportFileName, exportNotes, formatById, sizeGroups, sizeSplitNote, type ExportFormatId } from '@/components/codesign/export/formats';
 
 export interface BuiltExport {
   bytes: Buffer;
@@ -48,7 +50,27 @@ export async function buildExport({ design, format, boardIds, assets, browser }:
   const single = boardIds.length === 1;
 
   if (format === 'html') {
-    return { bytes: Buffer.from(designHtml(design, boardIds, { assets, title: design.title }), 'utf8'), filename: exportFileName(design.title, spec.extension), mime: spec.mime, notes: [] };
+    // The presses do not play in this file yet: the note says so first, as the menu does.
+    return { bytes: Buffer.from(designHtml(design, boardIds, { assets, title: design.title }), 'utf8'), filename: exportFileName(design.title, spec.extension), mime: spec.mime, notes: [HTML_PRESS_NOTE] };
+  }
+
+  if (format === 'docx') {
+    const { bytes, notes } = await exportWord(design, boardIds, assets);
+    return { bytes, filename: exportFileName(design.title, spec.extension), mime: spec.mime, notes };
+  }
+
+  if (format === 'svg') {
+    // One SVG per board: one board is one file, several boards are one ZIP of SVG files.
+    const files: Array<{ name: string; bytes: Buffer }> = [];
+    const notes = new Set<string>();
+    for (const id of boardIds) {
+      const { svg, notes: boardNotes } = await exportBoardSvg(design, id, assets, browser);
+      files.push({ name: exportFileName(design.title, 'svg', boardName(id)), bytes: Buffer.from(svg, 'utf8') });
+      for (const note of boardNotes) notes.add(note);
+    }
+    if (single) return { bytes: files[0]!.bytes, filename: files[0]!.name, mime: spec.mime, notes: [...notes] };
+    const names = uniqueNames(files.map((f) => f.name));
+    return { bytes: makeZip(files.map((f, i) => ({ name: names[i]!, bytes: f.bytes }))), filename: exportFileName(design.title, 'zip'), mime: 'application/zip', notes: [...notes] };
   }
 
   if (format === 'pptx') {

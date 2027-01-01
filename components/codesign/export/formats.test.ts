@@ -5,10 +5,12 @@ describe('export formats', () => {
   it('names each format in plain words, with its file type', () => {
     const labels = EXPORT_FORMATS.map((f) => `${f.label} (.${f.extension})`);
     expect(labels).toEqual([
-      'PDF, for printing or sharing (.pdf)',
+      'PDF: exact look (.pdf)',
       'PNG picture, 1x (.png)',
       'PNG picture, 2x, sharper (.png)',
       'PowerPoint, one slide per board (.pptx)',
+      'Word: edit the text (.docx)',
+      'SVG: text stays text (.svg)',
       'Web page, one file that works offline (.html)',
     ]);
   });
@@ -16,7 +18,9 @@ describe('export formats', () => {
   it('accepts only the known format names', () => {
     expect(isExportFormat('pdf')).toBe(true);
     expect(isExportFormat('png2x')).toBe(true);
-    expect(isExportFormat('docx')).toBe(false);
+    expect(isExportFormat('docx')).toBe(true);
+    expect(isExportFormat('svg')).toBe(true);
+    expect(isExportFormat('gif')).toBe(false);
   });
 });
 
