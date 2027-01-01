@@ -1805,11 +1805,15 @@ export function AgentPanel({
               {voice.state !== 'idle' ? null : isRunning && onSteer && prompt.trim() ? (
                 <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" label="Send now, without waiting for the agent's current step" tip={pointing.waitingPictures ? 'Send now. Points with a picture go with your next message' : 'Send now'} shortcut="⌘↵" onClick={() => sendSteer(pointing.steerText(withLineNotes(prompt.trim())), promptMentions, 'steer', pointing.clearSteered)} />
               ) : isRunning ? null : (
-                <>
-                  {/* Send stays off until there is a folder and a message; the reason sits beside it, in words. */}
-                  {!projectRootPath && !prompt.trim() && <span className="mr-1 text-[13px] leading-5 text-ink-400">Open a folder first</span>}
+                !projectRootPath ? (
+                  // No folder: the button opens the folder chooser instead of sending. The text stays where it is.
+                  <>
+                    <span className="mr-1 text-[13px] leading-5 text-ink-400">Open a folder first</span>
+                    <IconButton icon={FolderInput} filled tone="go" className="rounded-xl" label="Open a folder" tip="Open a folder first. Your message is kept." disabled={!projectBar} onClick={() => projectBar?.onOpenFolder()} />
+                  </>
+                ) : (
                   <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" type="submit" label="Send" shortcut="↵" disabled={!prompt.trim() && !pointing.items.length} />
-                </>
+                )
               )}
             </span>
           </div>
