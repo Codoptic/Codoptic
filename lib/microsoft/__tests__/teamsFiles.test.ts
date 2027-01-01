@@ -127,6 +127,8 @@ describe('OneDrive and SharePoint', () => {
   it('a new file is created only when its name is free', async () => {
     const { net, tool } = setup({ files: true });
     net.faults.push({ match: (url, method) => method === 'PUT' && url.includes('conflictBehavior=fail'), status: 409 });
+    // A new file the person asked for does not ask (kind change); an overwrite does (kind delete, see below).
+    expect(tool('files_write_new').describe({ name: 'notes.txt', text: 'Hi' }).kind).toBe('change');
     const out = await tool('files_write_new').run({ name: 'notes.txt', text: 'Hi' }, ctx);
     expect(out.text).toMatch(/already exists. Nothing was changed/);
     expect(sent(net, 'PUT', 'conflictBehavior=fail').length).toBe(1);
