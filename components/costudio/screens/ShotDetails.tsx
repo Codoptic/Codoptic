@@ -3,7 +3,8 @@
 import { takeLabel } from '../model/takeLabel';
 import { Film, ImagePlus, RefreshCw, Volume2 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { CUTS, MOVES, TITLE_PLACES, type Cut, type Job, type Move, type Shot, type ShotFields, type Take } from '@/lib/costudio/types';
+import { CUTS, MOVES, TITLE_PLACES, type Cut, type Job, type Move, type Reference, type Shot, type ShotFields, type Take } from '@/lib/costudio/types';
+import { followsNext, referenceFromLibrary } from '@/lib/costudio/references';
 import { assetUrl } from '../api';
 import { VOICES } from '../model/voices';
 import type { Plan } from '@/lib/costudio/timeline';
@@ -19,6 +20,7 @@ import { hearLine, stopHearing } from '../client/hear';
 import type { LibraryItem } from '../api';
 import type { LibraryView } from '../client/useLibrary';
 import { LibraryPicker, SaveToLibrary } from './Library';
+import { kindLabel } from '../model/referenceKind';
 
 export interface ShotDetailsProps {
   filmId: string;
@@ -47,6 +49,8 @@ export interface ShotDetailsProps {
   onUseLibrary?: (item: LibraryItem) => void;
   /** True while the film is saving: a library entry waits until the film is saved. */
   saving?: boolean;
+  /** The film's people, places and looks: the shot names them, and the picture follows them. */
+  references?: Reference[];
 }
 
 const MOVE_NAMES: Record<Move, string> = { hold: 'Still', push_in: 'Move in', pull_out: 'Move out', pan_left: 'Pan left', pan_right: 'Pan right', tilt_up: 'Tilt up', tilt_down: 'Tilt down' };
@@ -87,6 +91,10 @@ export function ShotDetails(props: ShotDetailsProps) {
   const [libMode, setLibMode] = useState<'save' | 'use' | null>(null);
   const [hearing, setHearing] = useState(false);
   const [hearNote, setHearNote] = useState<string | null>(null);
+  /** The last library entry picked, with whether the next picture will follow it. Kept for the shot it was picked into. */
+  const [picked, setPicked] = useState<{ shot: string; name: string; follows: boolean } | null>(null);
+  const references = props.references ?? [];
+  const inShot = shot.references.map((id) => references.find((r) => r.id === id)).filter((r): r is Reference => Boolean(r));
   /** Says this shot's line in its own voice and plays it, at most ten seconds, one line at a time. */
   const hear = async () => {
     setHearing(true);
@@ -122,11 +130,29 @@ export function ShotDetails(props: ShotDetailsProps) {
           <button type="button" onClick={props.onMakePicture} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-ink-600 px-3 text-sm text-ink-100 hover:border-ink-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:min-h-9">
             <RefreshCw size={16} strokeWidth={1.8} aria-hidden />New picture
           </button>
+          {picked && picked.shot === shot.id ? (
+            <p role="status" className="inline-flex min-h-11 items-center text-xs text-ink-300 md:min-h-9">
+              {picked.follows ? `The next picture will follow ${picked.name}` : `Say ${picked.name} in the picture words so the next picture follows them`}
+            </p>
+          ) : null}
           <button type="button" onClick={() => picker.current?.click()} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-ink-600 px-3 text-sm text-ink-100 hover:border-ink-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:min-h-9">
             <ImagePlus size={16} strokeWidth={1.8} aria-hidden />Upload a picture
           </button>
           <input ref={picker} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) props.onUpload(f); e.target.value = ''; }} />
         </div>
+        {inShot.length > 0 ? (
+          <div className="grid gap-1" aria-label="In this shot">
+            <p className={LABEL}>In this shot</p>
+            <ul className="grid gap-1">
+              {inShot.map((r) => (
+                <li key={r.id} className="flex min-w-0 items-center gap-2 text-sm text-ink-100">
+                  <span className="min-w-0 flex-1 truncate">{r.name} <span className="text-xs text-ink-400">({kindLabel(r.kind)})</span></span>
+                  <button type="button" aria-label={`Remove ${r.name} from this shot`} title="Remove from this shot" onClick={() => onSet({ references: shot.references.filter((x) => x !== r.id) })} className="inline-flex min-h-11 shrink-0 items-center rounded-lg px-2 text-xs text-ink-300 hover:text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:min-h-8">Remove</button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         {props.library ? (
           <div className="grid gap-2" aria-label="Library for this shot">
             <div className="flex flex-wrap gap-2">
@@ -134,7 +160,11 @@ export function ShotDetails(props: ShotDetailsProps) {
               <button type="button" aria-pressed={libMode === 'use'} onClick={() => setLibMode(libMode === 'use' ? null : 'use')} className={`inline-flex min-h-11 items-center rounded-lg border px-3 text-sm md:min-h-9 ${libMode === 'use' ? 'border-accent text-accent' : 'border-ink-600 text-ink-100 hover:border-ink-400'} focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent`}>From the library</button>
             </div>
             {libMode === 'save' ? <SaveToLibrary shotName={shot.name} disabled={!!props.saving} onSave={(kind, name) => props.library!.save(props.filmId, shot.id, kind, name)} /> : null}
-            {libMode === 'use' ? <LibraryPicker library={props.library} disabled={!!props.saving} onPick={(item) => props.onUseLibrary?.(item)} /> : null}
+            {libMode === 'use' ? <LibraryPicker library={props.library} disabled={!!props.saving} onPick={(item) => {
+              props.onUseLibrary?.(item);
+              const ref = referenceFromLibrary(item);
+              setPicked({ shot: shot.id, name: item.name, follows: followsNext({ references }, shot, ref) });
+            }} /> : null}
             {props.library.notice && libMode ? <p role="status" className="text-xs text-accent-warm">{props.library.notice}</p> : null}
           </div>
         ) : null}
@@ -236,14 +266,16 @@ export function ShotDetails(props: ShotDetailsProps) {
       <section className={SECTION} aria-label="Title">
         <p className={LABEL} id={titleLabel}>Title</p>
         <CommitText label="Title on this shot" value={shot.title?.text ?? ''} onCommit={(text) => onSet({ title: text.trim() ? { text: text.trim(), place: shot.title?.place ?? 'lower' } : null })} placeholder="No title" />
-        <div role="radiogroup" aria-labelledby={titleLabel} className="flex flex-wrap gap-1">
-          {TITLE_PLACES.map((p) => (
-            <label key={p} className={`inline-flex min-h-11 items-center rounded-md px-2.5 text-xs md:min-h-8 ${shot.title?.place === p ? 'bg-accent/15 text-accent' : 'text-ink-300 hover:bg-ink-800'} focus-within:outline focus-within:outline-2 focus-within:outline-accent`}>
-              <input type="radio" name="place" value={p} checked={shot.title?.place === p} disabled={!shot.title} onChange={() => shot.title && onSet({ title: { ...shot.title, place: p } })} className="sr-only" />
-              {PLACE_NAMES[p]}
-            </label>
-          ))}
-        </div>
+        {shot.title ? (
+          <div role="radiogroup" aria-labelledby={titleLabel} className="flex flex-wrap gap-1">
+            {TITLE_PLACES.map((p) => (
+              <label key={p} className={`inline-flex min-h-11 items-center rounded-md px-2.5 text-xs md:min-h-8 ${shot.title?.place === p ? 'bg-accent/15 text-accent' : 'text-ink-300 hover:bg-ink-800'} focus-within:outline focus-within:outline-2 focus-within:outline-accent`}>
+                <input type="radio" name="place" value={p} checked={shot.title?.place === p} onChange={() => shot.title && onSet({ title: { ...shot.title, place: p } })} className="sr-only" />
+                {PLACE_NAMES[p]}
+              </label>
+            ))}
+          </div>
+        ) : null}
       </section>
 
       <section className={SECTION} aria-label="Length">

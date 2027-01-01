@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { ArrowLeft, ChevronDown, Download, ImagePlus, Info, Redo2, Scissors, Undo2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Format, Job, Op, Shot, Take } from '@/lib/costudio/types';
 import { IconButton } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui';
@@ -25,6 +25,9 @@ import { FilmSettings } from './FilmSettings';
 import { ShotDetails } from './ShotDetails';
 import { Storyboard } from './Storyboard';
 import { Timeline } from './Timeline';
+
+/** How often a picture that could not be asked for is asked again. */
+const PICTURE_RETRY_MS = 3000;
 
 /** Rounds to a tenth of a second, as the engine's seconds are. */
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -134,12 +137,44 @@ export function Editor({ id }: { id: string }) {
     film.act([{ op: 'set_shot', id: selected.id, fields }], label);
   };
 
+  /** Shots whose picture could not be asked for because the app did not answer. They are asked again when the page is seen or the app answers. */
+  const pictureWaiting = useRef(new Set<string>());
   const pictureFor = async (shotId: string) => {
     const requestId = `picture-${Date.now().toString(36)}`;
     markServerWork(requestId);
-    const r = await makePicture(id, shotId, requestId);
+    let r: { ok: boolean; detail?: string };
+    try {
+      r = await makePicture(id, shotId, requestId);
+    } catch {
+      pictureWaiting.current.add(shotId);
+      setNote('The app did not answer, so the picture was not started. It is asked for again when the app answers.');
+      return;
+    }
+    pictureWaiting.current.delete(shotId);
     if (!r.ok) setNote(r.detail ?? 'Could not start the picture.');
   };
+  const pictureAgain = useRef<(shotId: string) => Promise<void>>(async () => {});
+  useEffect(() => {
+    pictureAgain.current = pictureFor;
+  });
+  useEffect(() => {
+    const again = () => {
+      for (const shotId of [...pictureWaiting.current]) void pictureAgain.current(shotId);
+    };
+    const timer = setInterval(() => {
+      if (pictureWaiting.current.size > 0) again();
+    }, PICTURE_RETRY_MS);
+    const seen = () => {
+      if (document.visibilityState === 'visible') again();
+    };
+    window.addEventListener('online', again);
+    document.addEventListener('visibilitychange', seen);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('online', again);
+      document.removeEventListener('visibilitychange', seen);
+    };
+  }, []);
 
   const uploadPicture = async (file: File) => {
     if (!selected) return;
@@ -265,6 +300,7 @@ export function Editor({ id }: { id: string }) {
       library={library}
       onUseLibrary={placeLibraryInShot}
       saving={film.sync === 'saving'}
+      references={project.references}
     />
   ) : (
     <p className="text-sm text-ink-400">Choose a shot to see its words, picture and camera.</p>

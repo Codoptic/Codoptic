@@ -11,6 +11,7 @@ import { screenPrompt } from '../media/safety';
 import { withFileLock } from '../code-space/runtime/fileLock';
 import { writeFileAtomic } from '../code-space/runtime/atomicWrite';
 import { checkAsset } from './assets';
+import { referenceFromLibrary } from './references';
 import { freeBytesAt, lowSpaceWordsFor } from './freeSpace';
 
 /** Room kept free after a library picture is written: the index and a copy while it is made. */
@@ -221,7 +222,7 @@ export async function placeFromLibrary(
     if (!stored.ok) return { ok: false, error: stored.reason };
     asset = stored.hash;
   }
-  const reference: Reference = { id: `lib-${entry.id}`, name: entry.name, kind: entry.kind === 'look' ? 'style' : entry.kind, look: entry.look, asset };
+  const reference: Reference = { ...referenceFromLibrary(entry), asset };
   // The reference and, when a shot was named, its place in that shot are one change: one Undo step.
   const ops: Op[] = [{ op: 'set_reference', reference }];
   const shot = req.shot ? project.shots.find((x) => x.id === req.shot) : undefined;

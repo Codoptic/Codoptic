@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { pictureRequest, referencesFor } from '../prompt';
+import { pictureRequest } from '../prompt';
+import { referencesFor } from '../references';
 import { project, shot } from './fixtures';
 import type { Project, Shot } from '../types';
 
