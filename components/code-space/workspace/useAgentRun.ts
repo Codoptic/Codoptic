@@ -607,6 +607,9 @@ export function useAgentRun(params: UseAgentRunParams) {
       }
     }
     active.abortCtrl.abort();
+    // The stream is closed above, so the run.cancelled that would clear this run's cards never reaches the page. The stop
+    // has ended them: the server forgets a stopped run's waiting calls, so a card left here could only fail if pressed.
+    setApprovals((current) => ({ ...current, [active.sessionId]: (current[active.sessionId] ?? []).filter((item) => runId !== null && item.runId !== runId) }));
     active.lifecycle.finishCancelled();
     if (runsRef.current.get(active.sessionId) === active) runsRef.current.delete(active.sessionId);
   }, [markRunning]);
