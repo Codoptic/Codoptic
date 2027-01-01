@@ -22,7 +22,12 @@ vi.mock('../model', async (importOriginal) => {
     },
   };
 });
-vi.mock('../connectors/mcp', () => ({ mcpTools: async () => [] }));
+vi.mock('../connectors/mcp', () => ({
+  mcpTools: async () => [],
+  serverCatalogue: async () => ({ built: [], failed: 0, remote: 0, waiting: 0, details: [] }),
+  offerFrom: () => ({ tools: [], summary: [], details: [] }),
+  appTools: async () => [],
+}));
 // Learning runs a little after a turn on its own timer; it is not what these tests check.
 vi.mock('../learn', () => ({ scheduleLearning: () => undefined }));
 vi.mock('@/lib/remote/push', () => ({ pushToPhones: async () => 0 }));

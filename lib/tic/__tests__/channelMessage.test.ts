@@ -26,7 +26,12 @@ vi.mock('../model', async (importOriginal) => {
     },
   };
 });
-vi.mock('../connectors/mcp', () => ({ mcpTools: async () => [] }));
+vi.mock('../connectors/mcp', () => ({
+  mcpTools: async () => [],
+  serverCatalogue: async () => ({ built: [], failed: 0, remote: 0, waiting: 0, details: [] }),
+  offerFrom: () => ({ tools: [], summary: [], details: [] }),
+  appTools: async () => [],
+}));
 vi.mock('@/lib/remote/push', () => ({ pushToPhones: async () => 0 }));
 
 useStateDir();
@@ -246,5 +251,23 @@ describe('asking about jobs from a chat', () => {
       await waitForJobs(tic.id);
       endTurn(tic.id, running, 'stopped');
     }
+  });
+});
+
+describe('a server question waiting in a chat', () => {
+  it('takes the next chat reply as the answer, and does not start a model run', async () => {
+    const tic = await firstTic();
+    const { askInChat } = await import('../serverQuestions');
+    const sent: string[] = [];
+    const pending = askInChat(
+      { ticId: tic.id, channel: 'telegram', server: 'maps', message: 'Which size?', fields: [{ name: 'size', title: 'Size', kind: 'choice', required: false, options: ['small', 'large'] }] },
+      async (text) => (sent.push(text), true),
+    );
+    const before = hooks.run;
+    const outcome = await channelMessage(tic.id, '2', 'telegram', {});
+    expect(outcome.text).toBe('Sent your answer to maps.');
+    expect(hooks.run).toBe(before);
+    expect(await pending).toEqual({ action: 'accept', content: { size: 'large' } });
+    expect(sent[0]).toContain('1. small\n2. large');
   });
 });

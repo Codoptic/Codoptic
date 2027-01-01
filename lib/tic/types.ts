@@ -3,6 +3,7 @@ import type { AssistantTurn } from '@/lib/agent/providers/types';
 import type { Timing } from '@/lib/code-space/runtime/schedules/timing';
 import type { ActionKind, StandingRule } from './policy';
 import type { SkillRef } from './skillFacts';
+import type { QuestionField } from '@/lib/code-space/runtime/mcp/serverQuestion';
 
 export type TicColour = 'blue' | 'violet' | 'teal' | 'amber' | 'rose' | 'green';
 
@@ -482,3 +483,6 @@ export interface Watch {
   /** Counts the reports this watch has made: a new report gets the next number, and a retry of the same report keeps it. */
   reportSeq?: number;
 }
+
+/** A question a tool server asks the person, waiting on the Tic screen (serverQuestions.ts). Shown in the chat and Needs you. */
+export interface ScreenQuestion { id: number; server: string; prompt: string; fields: QuestionField[]; at: number }

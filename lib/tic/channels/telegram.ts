@@ -88,7 +88,7 @@ interface TelegramMessage {
   from?: TelegramUser;
   chat: TelegramChat;
   /** The message this one replies to, when the person replied to one. */
-  reply_to_message?: { message_id: number };
+  reply_to_message?: { message_id: number; text?: string };
   text?: string;
   caption?: string;
   forward_date?: number;
@@ -506,7 +506,9 @@ async function handleMessage(ticId: string, token: string, message: TelegramMess
 
   const started = deps.now();
   // Not awaited here: while Tic works, a stop or a change of direction is read as soon as it arrives.
-  const handled = await channelMessage(ticId, body, 'telegram', facts, { sayFailure: true, replyTo: { channel: 'telegram', target: String(chatId) }, openKey: key, ...(about ? { about: replyContext(about) } : {}) }, deps.ask);
+  // A reply to a question quotes it: the quote is how the reply finds its question (serverQuestions.ts).
+  const quoted = message.reply_to_message?.text;
+  const handled = await channelMessage(ticId, body, 'telegram', facts, { sayFailure: true, replyTo: { channel: 'telegram', target: String(chatId) }, openKey: key, ...(quoted ? { quoted } : {}), ...(about ? { about: replyContext(about) } : {}) }, deps.ask);
   if (handled.text) await sendText(deps, token, chatId, handled.text);
   if (!handled.reply) return undefined;
   return { delivery: deliverReply(ticId, token, chatId, handled.reply, started, deps) };
