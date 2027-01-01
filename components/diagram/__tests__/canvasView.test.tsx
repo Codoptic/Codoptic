@@ -26,6 +26,21 @@ describe('opening a diagram', () => {
     expect(openingViewport(small, size, groups)).toEqual(fitViewport(small, size));
   });
 
+  it('on a phone-width screen opens with the whole picture in view, not at 75% on the first group', () => {
+    const phone = { w: 390, h: 844 };
+    const firstGroup: Box = { x: 3000, y: 2000, width: 800, height: 600 };
+    const view = openingViewport(picture, phone, firstGroup);
+    expect(view).toEqual(fitViewport(picture, phone));
+    // Every corner of the picture lands inside the phone's window.
+    for (const corner of [{ x: 0, y: 0 }, { x: 4000, y: 3000 }]) {
+      const at = toScreen(view, corner);
+      expect(at.x).toBeGreaterThanOrEqual(0);
+      expect(at.x).toBeLessThanOrEqual(phone.w);
+      expect(at.y).toBeGreaterThanOrEqual(0);
+      expect(at.y).toBeLessThanOrEqual(phone.h);
+    }
+  });
+
   it('still fits the whole picture when there is no group to open on', () => {
     expect(openingViewport(picture, size, null)).toEqual(fitViewport(picture, size));
   });

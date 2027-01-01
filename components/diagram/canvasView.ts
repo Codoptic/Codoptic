@@ -44,6 +44,8 @@ export function fitViewport(frame: Box, size: Size): View {
 
 /** The smallest zoom at which a document's labels are read at once when it opens. */
 export const READABLE_SCALE = 0.75;
+/** Narrower than this, a document opens fitted to the window (a phone). */
+export const PHONE_WIDTH = 600;
 
 /**
  * The view a document opens at: on its first group, at a size its labels can be read at. Fit still shows everything.
@@ -51,8 +53,9 @@ export const READABLE_SCALE = 0.75;
  */
 export function openingViewport(frame: Box, size: Size, firstGroup: Box | null): View {
   const whole = fitViewport(frame, size);
-  // A picture that already reads at a readable size opens fitted, as it always has.
-  if (!firstGroup || whole.scale >= READABLE_SCALE) return whole;
+  // A picture that already reads at a readable size opens fitted, as it always has. So does any picture on a phone-width
+  // screen: a first group at 75% there cuts nodes off at both edges, and the whole picture is one pinch away.
+  if (!firstGroup || whole.scale >= READABLE_SCALE || size.w < PHONE_WIDTH) return whole;
   const fit = fitViewport(firstGroup, size).scale;
   const scale = Math.min(MAX_SCALE, Math.max(READABLE_SCALE, fit));
   return {
