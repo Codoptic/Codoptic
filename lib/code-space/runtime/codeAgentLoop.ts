@@ -59,7 +59,7 @@ import { ASK_MODE_TOOL_SPECS, personWrote, resolveToolAlias } from './toolExecut
 import { isMarkdownPath, outlineNote, repeatedHeadingsNote } from './markdownOutline';
 import { takeCompactRequest } from './contextControl';
 import { rerunDeclaredReproduction } from './reproductionRerun';
-import { applyLayeredCompact, PINNED_CHARS_BUDGET, compactThresholdTokens, toolOutputTrimThresholdTokens, CONSTITUTION_HEADER, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, carryWork, pathsOfCall, summaryTaskLine } from './compactionEngine';
+import { COMPACT_NOTICE, wipeReport, applyLayeredCompact, PINNED_CHARS_BUDGET, compactThresholdTokens, toolOutputTrimThresholdTokens, CONSTITUTION_HEADER, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, carryWork, pathsOfCall, summaryTaskLine } from './compactionEngine';
 import { formatMissionBlock, loadMission, MISSION_BLOCK_START, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
 import { runScript } from './scriptSandbox';
 import { findOpenProof, proofRequest, reasonsGiven, type ProofItem } from './proofChecks';
@@ -1024,10 +1024,12 @@ export class CodeAgentLoop {
         const wiped = wipeOldToolResults(this.messages, 4, Math.floor(trimAt * 0.6 * (estimated / Math.max(estimated, measured))), pinnedChars);
         // Only a wipe that freed something changes the thread; a thread with nothing left to shorten keeps its provider count.
         if (estimateThreadTokens(wiped) < estimated) {
+          const report = wipeReport(this.messages, wiped);
           this.messages.splice(0, this.messages.length, ...wiped);
           this.restoreWipedRules(ctx);
           // The reported count described the thread before the wipe; it is measured again on the next turn.
           this.reportedPromptTokens = undefined;
+          await ctx.emitRuntime('context.trimmed', { message: report.message, wiped: report.wiped, freedTokens: report.freedTokens });
         }
       }
       // Size alone decides. A count of 240 messages also triggered it, a leftover of the message-count design: re-bench sys3b
@@ -1094,7 +1096,7 @@ export class CodeAgentLoop {
           this.messages.push(...tail);
           this.placeMemoryBlock();
           if (ctx.todoBoard) this.messages.push({ role: 'user', harness: 'reload', content: ctx.todoBoard.format() });
-          await ctx.emitRuntime('context.compacted', { messages: this.messages.length, summaryChars: summary.length });
+          await ctx.emitRuntime('context.compacted', { messages: this.messages.length, summaryChars: summary.length, message: COMPACT_NOTICE });
           void runPostCompactHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, source: focus !== undefined ? 'manual' : 'auto' }).catch(() => undefined);
           this.summaryFloor = Math.ceil(estimateThreadTokens(this.messages) * countRatio * 1.1);
         }

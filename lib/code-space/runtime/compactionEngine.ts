@@ -122,6 +122,17 @@ export function wipeOldToolResults(messages: ChatMessage[], keepRecent = 4, targ
 /** The marker a wiped result carries: kept first, so a wiped result is never wiped twice. */
 export const WIPED_MARK = '\n[prior tool result wiped';
 
+/** The one quiet line a person sees when old tool output is shortened. Short, plain, and says nothing was lost that cannot be read again. */
+export const TRIM_NOTICE = 'Older tool output was shortened to make room. The latest results, the plan and the checks are kept, and each shortened result says how to read it again.';
+/** The one quiet line a person sees when the conversation is summarised. */
+export const COMPACT_NOTICE = 'Earlier conversation was summarised to make room. The plan, the checks and the approaches ruled out are kept in the summary.';
+
+/** What a wipe did: how many results it shortened and how many tokens it freed, with the line the person sees. */
+export function wipeReport(before: ChatMessage[], after: ChatMessage[]): { wiped: number; freedTokens: number; message: string } {
+  const marked = (messages: ChatMessage[]) => messages.reduce((sum, message) => sum + (message.toolResults ?? []).filter((result) => result.content.includes(WIPED_MARK)).length, 0);
+  return { wiped: Math.max(0, marked(after) - marked(before)), freedTokens: Math.max(0, estimateThreadTokens(before) - estimateThreadTokens(after)), message: TRIM_NOTICE };
+}
+
 /**
  * What a wiped result leaves in the thread: its first line and the exact way to get the whole of it back (the stored
  * artifact when the result named one, else the same read_file call). A result that cannot be fetched again says so, so

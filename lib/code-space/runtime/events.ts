@@ -126,6 +126,7 @@ export type AgentEventType =
   | 'user.steering.removed'
   | 'user.steering.undelivered'
   | 'context.compacted'
+  | 'context.trimmed'
   | 'spend.updated'
   | 'goal.updated'
   | 'run.waking'
