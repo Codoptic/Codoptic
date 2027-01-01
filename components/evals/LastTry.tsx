@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui';
 import type { LastTry, TryOutcome } from '@/lib/tic/agents/lastTry';
+import { canCorrect, canSaveAsExample } from '@/lib/tic/agents/rowOffers';
 
 const WORDS: Record<TryOutcome, string> = { met: 'Met', 'not met': 'Not met', 'not run': 'Not run', ran: 'Ran once' };
 
@@ -23,6 +24,17 @@ export function LastTryList({ ticId, live, examplesFull }: { ticId: string; live
     return () => { current = false; };
   }, [ticId, reload]);
 
+  // C14: a not-met row can have its expected result corrected, in the example it came from.
+  const [correcting, setCorrecting] = useState<number | null>(null);
+  const [corrected, setCorrected] = useState('');
+
+  const correct = async (input: string) => {
+    const response = await fetch('/api/evals', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ do: 'correct', tic: ticId, input, expected: corrected }) }).catch(() => null);
+    const body = (await response?.json().catch(() => null)) as { text?: string; error?: string } | null;
+    setMessage(response?.ok ? body?.text ?? 'Corrected.' : body?.error ?? 'Could not correct it.');
+    if (response?.ok) { setCorrecting(null); setReload((count) => count + 1); }
+  };
+
   const save = async (index: number) => {
     const response = await fetch('/api/evals', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ do: 'saveExample', tic: ticId, index }) }).catch(() => null);
     const body = (await response?.json().catch(() => null)) as { text?: string; error?: string } | null;
@@ -40,9 +52,27 @@ export function LastTryList({ ticId, live, examplesFull }: { ticId: string; live
           <li key={`${row.input}-${index}`} className="rounded-xl border border-ink-600 p-3">
             <p className="text-[14px] leading-6 text-ink-200"><span className="font-medium">{WORDS[row.outcome]}</span>: {row.input}</p>
             <p className="break-words text-[13px] leading-5 text-ink-300">{row.output.trim() || 'No answer.'}</p>
-            <div className="mt-2">
-              <Button filled className="min-h-11" disabled={!live || examplesFull || row.outcome === 'not run'} title="Adds this row as an example. Its expected result is the answer shown, so check it." onClick={() => void save(index)}>Save as example</Button>
-            </div>
+            {canSaveAsExample(row.outcome) && (
+              <div className="mt-2">
+                <Button filled className="min-h-11" disabled={!live || examplesFull} title="Adds this one-off run as an example. Its expected result is the answer shown, so check it." onClick={() => void save(index)}>Save as example</Button>
+              </div>
+            )}
+            {canCorrect(row.outcome) && (correcting === index ? (
+              <div className="mt-2 space-y-2">
+                <label className="block text-[14px] text-ink-200">
+                  What should it say?
+                  <textarea className="mt-1 w-full rounded-xl border border-ink-600 p-2 text-[14px]" rows={3} value={corrected} onChange={(event) => setCorrected(event.target.value)} />
+                </label>
+                <div className="flex gap-2">
+                  <Button filled className="min-h-11" disabled={!live || !corrected.trim()} onClick={() => void correct(row.input)}>Save the expected result</Button>
+                  <Button className="min-h-11" onClick={() => setCorrecting(null)}>Cancel</Button>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-2">
+                <Button className="min-h-11" disabled={!live} onClick={() => { setCorrected(row.expected); setCorrecting(index); }}>Correct the expected result</Button>
+              </div>
+            ))}
           </li>
         ))}
       </ul>
