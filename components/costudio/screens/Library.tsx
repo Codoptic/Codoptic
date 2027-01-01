@@ -12,10 +12,12 @@ const BUTTON = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border
 
 /** A library entry's thumbnail, or a word when it has no picture. */
 function Thumb({ item }: { item: LibraryItem }) {
-  return item.asset ? (
-    <img src={libraryPictureUrl(item.asset.hash)} alt="" loading="lazy" className="h-12 w-16 shrink-0 rounded object-cover" />
+  // A picture file that is gone shows a plain word, not the browser's broken-image mark.
+  const [broken, setBroken] = useState(false);
+  return item.asset && !broken ? (
+    <img src={libraryPictureUrl(item.asset.hash)} alt="" loading="lazy" onError={() => setBroken(true)} className="h-12 w-16 shrink-0 rounded object-cover" />
   ) : (
-    <span className="grid h-12 w-16 shrink-0 place-items-center rounded bg-ink-800 text-[10px] text-ink-400" aria-hidden>Words</span>
+    <span className="grid h-12 w-16 shrink-0 place-items-center rounded bg-ink-800 text-[10px] text-ink-400" aria-hidden>{item.asset ? 'No picture' : 'Words'}</span>
   );
 }
 
@@ -55,9 +57,9 @@ export function LibrarySection({ library }: { library: LibraryView }) {
 export function LibraryPicker({ library, disabled, onPick }: { library: LibraryView; disabled: boolean; onPick: (item: LibraryItem) => void }) {
   if (library.loaded && library.entries.length === 0) return <p className="text-xs text-ink-400">The library is empty. Save a person, place or look first.</p>;
   return (
-    <ul aria-label="Library entries" className="grid max-h-72 gap-1 overflow-y-auto">
+    <ul aria-label="Library entries" className="grid max-h-72 min-w-0 grid-cols-[minmax(0,1fr)] gap-1 overflow-y-auto">
       {library.entries.map((item) => (
-        <li key={item.id}>
+        <li key={item.id} className="min-w-0">
           <button type="button" disabled={disabled} onClick={() => onPick(item)} className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-lg border border-ink-700 p-1.5 text-left text-sm text-ink-100 hover:border-ink-500 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
             <Thumb item={item} />
             <span className="min-w-0 flex-1 truncate">{item.name}</span>
