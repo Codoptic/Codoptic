@@ -63,7 +63,7 @@ export function SharePanel({ designId, boardId, onClose }: { designId: string; b
   const [state, setState] = useState<ShareState | null>(null);
   const [chosen, setChosen] = useState<string[]>([]);
   const [expiry, setExpiry] = useState<Expiry>('30d');
-  const [made, setMade] = useState<{ url: string | null; title: string } | null>(null);
+  const [made, setMade] = useState<{ url: string | null; title: string; leftOut: string[] } | null>(null);
   /** Copies an open link again: the key is asked for with the approval cookie, and only the owner's click gets it. */
   const copyOpen = async (linkId: string) => {
     const result = await call<{ path: string }>(designId, { action: 'reveal', linkId });
@@ -92,10 +92,10 @@ export function SharePanel({ designId, boardId, onClose }: { designId: string; b
   async function create() {
     setBusy(true);
     setError('');
-    const result = await call<{ path: string; remote: { address: string | null } }>(designId, { action: 'create', boards: chosen, expiry });
+    const result = await call<{ path: string; leftOut: string[]; remote: { address: string | null } }>(designId, { action: 'create', boards: chosen, expiry });
     setBusy(false);
     if (!result.ok) return setError(result.error);
-    setMade({ url: fullLink(result.data.remote.address, result.data.path), title: state?.design.title ?? '' });
+    setMade({ url: fullLink(result.data.remote.address, result.data.path), title: state?.design.title ?? '', leftOut: result.data.leftOut ?? [] });
     void load();
   }
 
@@ -177,6 +177,9 @@ export function SharePanel({ designId, boardId, onClose }: { designId: string; b
 
       {made && (
         <div role="status" className="grid gap-2 rounded-lg border border-ink-700 p-3 text-sm">
+          {made.leftOut.length > 0 && (
+            <p role="status" className="rounded-lg border border-ink-700 p-3 text-sm text-ink-300">Left out, because their hidden details could not be removed: {made.leftOut.join(', ')}. The copy shows nothing in their place.</p>
+          )}
           {made.url ? (
             <>
               <p className="text-ink-200">Copy this link now. It is not shown again.</p>

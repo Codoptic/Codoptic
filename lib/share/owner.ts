@@ -18,18 +18,23 @@ const SAFE_FILE = /^[A-Za-z0-9._-]{1,200}$/;
  * The pictures and fonts the chosen boards use, read from the design's own assets folder and cleaned of everything but their
  * pixels. A picture that cannot be read or cleaned is left out (the boards then show it as empty, and the panel says so).
  */
-export async function cleanedAssets(designId: string, design: Design, boards: Design['boards']): Promise<Map<string, AssetBytes>> {
+export async function cleanedAssets(designId: string, design: Design, boards: Design['boards']): Promise<{ assets: Map<string, AssetBytes>; leftOut: string[] }> {
   const found = new Set<string>();
   const text = JSON.stringify(boards);
   for (const m of text.matchAll(/asset:([A-Za-z0-9_-]{1,64})/g)) found.add(m[1]!);
   for (const m of text.matchAll(/asset\(([A-Za-z0-9_-]{1,64})\)/gi)) found.add(m[1]!);
   const out = new Map<string, AssetBytes>();
+  const leftOut: string[] = [];
   for (const id of found) {
     const asset = design.assets[id];
     if (!asset || !SAFE_FILE.test(asset.file) || path.basename(asset.file) !== asset.file) continue;
     const file = path.join(designsRoot(), designId, 'assets', asset.file);
+    const name = asset.name || asset.file;
     try {
-      if (statSync(file).size > SNAPSHOT_MAX_BYTES) continue;
+      if (statSync(file).size > SNAPSHOT_MAX_BYTES) {
+        leftOut.push(name);
+        continue;
+      }
       const raw = readFileSync(file);
       const from = { family: asset.family, weight: asset.weight, style: asset.style };
       if (asset.mime === 'font/woff2') {
@@ -37,15 +42,17 @@ export async function cleanedAssets(designId: string, design: Design, boards: De
         continue;
       }
       const cleaned = await cleanPicture(raw, asset.mime);
+      // A file that cannot be cleaned is left out, and the panel says so by name. It is never sent as it is.
       if (cleaned) out.set(id, toAssetBytes(cleaned, from));
+      else leftOut.push(name);
     } catch {
-      // Left out: the copy shows nothing for this picture.
+      leftOut.push(name);
     }
   }
-  return out;
+  return { assets: out, leftOut };
 }
 
-export type ShareResult = { ok: true; snapshot: ShareSnapshot; chosen: string[] } | { ok: false; status: number; message: string };
+export type ShareResult = { ok: true; snapshot: ShareSnapshot; chosen: string[]; leftOut: string[] } | { ok: false; status: number; message: string };
 
 /** The copy for the chosen boards of a design on this Mac, or why it cannot be made. */
 export async function snapshotOf(designId: string, chosen: string[]): Promise<ShareResult> {
@@ -53,7 +60,7 @@ export async function snapshotOf(designId: string, chosen: string[]): Promise<Sh
   if (!design) return { ok: false, status: 404, message: 'There is no such design.' };
   const known = [...new Set(chosen)].filter((id) => design.boards.some((board) => board.id === id));
   if (known.length === 0) return { ok: false, status: 400, message: 'Choose at least one board to share.' };
-  const assets = await cleanedAssets(designId, design, design.boards.filter((board) => known.includes(board.id)));
+  const { assets, leftOut } = await cleanedAssets(designId, design, design.boards.filter((board) => known.includes(board.id)));
   try {
     // The bundled faces the chosen boards use (not the whole design's), as data addresses, so Play and the copy look the same.
     const chosenBoards = design.boards.filter((board) => known.includes(board.id));
@@ -61,7 +68,7 @@ export async function snapshotOf(designId: string, chosen: string[]): Promise<Sh
       const bytes = await readBundledFace(face);
       return bytes ? faceCss(face, `data:font/woff2;base64,${bytes.toString('base64')}`) : '';
     }));
-    return { ok: true, snapshot: buildSnapshot(design, known, (id) => assets.get(id) ?? null, Date.now(), faces.join(' ')), chosen: known };
+    return { ok: true, snapshot: buildSnapshot(design, known, (id) => assets.get(id) ?? null, Date.now(), faces.join(' ')), chosen: known, leftOut };
   } catch (error) {
     if (error instanceof Error && error.name === 'ShareTooLarge') return { ok: false, status: 413, message: error.message };
     throw error;
@@ -75,7 +82,7 @@ export async function shareDesign(designId: string, chosen: string[], expiry: Ex
   const { record, key } = createLink({ designId, snapshot: made.snapshot, expiry, chosen: made.chosen });
   const link = listLinks(designId).find((view) => view.id === record.id);
   if (!link) return { ok: false, status: 500, message: 'The link could not be read back.' };
-  return { ok: true, snapshot: made.snapshot, chosen: made.chosen, key, link };
+  return { ok: true, snapshot: made.snapshot, chosen: made.chosen, leftOut: made.leftOut, key, link };
 }
 
 /** Replaces a link's copy with the design as it is now. The link itself stays the same. */

@@ -46,7 +46,7 @@ export async function POST(req: Request, { params }: Params) {
     const made = await shareDesign(id, body.boards, body.expiry);
     if (!made.ok) return Response.json({ error: made.message }, { status: made.status });
     const remote = await remoteStatus();
-    return Response.json({ link: made.link, key: made.key, path: `/d/${made.link.id}#${made.key}`, remote: { on: remote.enabled && remote.running, address: remote.address } });
+    return Response.json({ link: made.link, key: made.key, path: `/d/${made.link.id}#${made.key}`, leftOut: made.leftOut, remote: { on: remote.enabled && remote.running, address: remote.address } });
   }
   if (body.action === 'update') {
     const done = await refreshLink(id, body.linkId);
