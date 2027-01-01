@@ -135,7 +135,9 @@ export async function refreshLink(designId: string, linkId: string, options: { k
   if (!existing) return { ok: false, status: 404, message: 'That link is not open.' };
   if (!isOpen(existing, Date.now())) return EXPIRED;
   const before = existing.left ?? NO_LEFT_OUT;
-  if (options.keep !== undefined && !before.removed.some((text) => text.key === options.keep)) {
+  const keepOf = options.keep === undefined ? undefined : before.removed.find((text) => text.key === options.keep);
+  if (options.keep !== undefined && keepOf?.keepable === false) return { ok: false, status: 400, message: 'A text no visitor can read cannot be kept.' };
+  if (options.keep !== undefined && !keepOf) {
     return { ok: false, status: 404, message: 'That text is no longer left out of this copy.' };
   }
   // Kept texts stay kept; a Keep it adds one. A kept text the design no longer has simply matches nothing and is dropped.

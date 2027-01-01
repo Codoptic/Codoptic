@@ -35,6 +35,8 @@ export interface ListedText {
   boardId: string;
   boardName: string;
   text: string;
+  /** False for a word no visitor can read (never Keep it): a word in defs, clipPath, mask, symbol or pattern, or a field value. */
+  keepable?: boolean;
 }
 
 export interface HiddenTextCheck {
@@ -172,6 +174,11 @@ const PAGE_LIB = String.raw`(function () {
       }
       var cs = getComputedStyle(el);
       if (cs.display === 'none' || el.hasAttribute('hidden')) return revealed(el);
+      // Never drawn: defs, clipPath, mask, symbol and pattern. A word inside one cannot be seen, whatever the rules say.
+      if (/^(defs|clipPath|mask|symbol|pattern)$/i.test(el.tagName)) return false;
+      // A mask can hide everything under it; only the picture tells whether it does.
+      var maskImage = cs.maskImage || cs.webkitMaskImage || 'none';
+      if (maskImage !== 'none') return false;
       opacity *= parseFloat(cs.opacity);
       if (/opacity\(\s*0(\.0+)?%?\s*\)/.test(cs.filter || '')) return false;
       if (clipsAway(cs.clipPath)) return false;
@@ -386,7 +393,7 @@ const PAGE_LIB = String.raw`(function () {
   function fieldWords() {
     var out = [];
     Array.prototype.slice.call(main.querySelectorAll('input,textarea')).forEach(function (el) {
-      if (el.tagName === 'INPUT' && /^(hidden|submit|button|reset|image|checkbox|radio|file)$/i.test(el.type)) return;
+      if (el.tagName === 'INPUT' && /^(hidden|submit|button|reset|image|checkbox|radio|file|password)$/i.test(el.type)) return;
       var word = (el.tagName === 'INPUT' && el.value) ? el.value : (el.getAttribute('placeholder') || '');
       word = word.trim();
       if (!word) return;
@@ -396,13 +403,28 @@ const PAGE_LIB = String.raw`(function () {
     });
     return out;
   }
+  // Which texts sit inside a part that is never drawn (defs, clipPath, mask, symbol, pattern), in the same order as texts().
+  function neverDrawn() {
+    return textNodes().map(function (n) { return !!n.parentElement.closest('defs,clipPath,mask,symbol,pattern'); });
+  }
+  // The value of a field no visitor reads as text (hidden, checkbox, radio, password, file) is taken out of the copy. Returns the words.
+  function dropValues() {
+    var out = [];
+    Array.prototype.slice.call(main.querySelectorAll('input')).forEach(function (el) {
+      if (!/^(hidden|checkbox|radio|password|file)$/i.test(el.type)) return;
+      var word = (el.getAttribute('value') || '').trim();
+      el.removeAttribute('value');
+      if (word) out.push(word);
+    });
+    return out;
+  }
   function removeAt(indexes) {
     var nodes = textNodes(), removed = 0;
     indexes.forEach(function (i) { var n = nodes[i]; if (n && n.parentNode) { n.parentNode.removeChild(n); removed += 1; } });
     return { removed: removed, html: main.innerHTML };
   }
   window.__cdx = { analyse: analyse, rectOf: rectOf, scrollTo: scrollTo, save: save, restore: restore, hide: hide, unhide: unhide,
-    focusText: focusText, blur: blur, controls: controls, texts: texts, fieldWords: fieldWords, removeAt: removeAt, init: init };
+    focusText: focusText, blur: blur, controls: controls, texts: texts, fieldWords: fieldWords, neverDrawn: neverDrawn, dropValues: dropValues, removeAt: removeAt, init: init };
   return true;
 })()`;
 
@@ -727,6 +749,8 @@ async function cleanBoard(
     await page.evaluate(PAGE_LIB);
     const texts = (await page.evaluate('window.__cdx.texts()')) as string[];
     if (texts.length !== judged.count) throw new HiddenTextUnchecked();
+    const never = (await page.evaluate('window.__cdx.neverDrawn()')) as boolean[];
+    if (never.length !== texts.length) throw new HiddenTextUnchecked();
     const removeIdx: number[] = [];
     const removedTexts: ListedText[] = [];
     const notChecked: ListedText[] = [];
@@ -747,6 +771,12 @@ async function cleanBoard(
         notOnShow.push(listed);
         return;
       }
+      // A word in a part that is never drawn is taken out at once, and cannot be kept.
+      if (never[i]) {
+        removeIdx.push(i);
+        removedTexts.push({ ...listed, keepable: false });
+        return;
+      }
       if (keep.has(listed.key)) {
         kept.push(listed);
         return;
@@ -760,6 +790,10 @@ async function cleanBoard(
     });
     judged.attrsNotOnShow.forEach((word, i) => {
       notOnShow.push({ key: keyOf(board.id, -1 - i, word), boardId: board.id, boardName: board.name, text: word.replace(/\s+/g, ' ').slice(0, 60) });
+    });
+    const values = (await page.evaluate('window.__cdx.dropValues()')) as string[];
+    values.forEach((word, i) => {
+      removedTexts.push({ key: keyOf(board.id, -1000 - i, word), boardId: board.id, boardName: board.name, text: word.replace(/\s+/g, ' ').slice(0, 60), keepable: false });
     });
     const result = (await page.evaluate(`window.__cdx.removeAt(${JSON.stringify(removeIdx)})`)) as { removed: number; html: string };
     if (result.removed !== removeIdx.length) throw new HiddenTextUnchecked();

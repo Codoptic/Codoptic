@@ -8,6 +8,8 @@ export interface ListedLine {
   boardId: string;
   boardName: string;
   text: string;
+  /** False for a word no visitor can read: it is listed, with no Keep it. */
+  keepable?: boolean;
 }
 
 /** What the check left out of one link's copy. Nothing is shown for an empty list. */
@@ -50,22 +52,24 @@ export function LeftOutLists({ lists, busy, onKeep }: { lists: LeftOutState; bus
             {removed.map((line, i) => (
               <li key={line.key} className="flex flex-wrap items-center gap-2">
                 <span className="min-w-0 flex-1 break-words text-ink-300">{line.boardName || 'Untitled board'}: “{line.text}”</span>
-                <button
-                  type="button"
-                  ref={(el) => {
-                    if (el) buttons.current.set(line.key, el);
-                    else buttons.current.delete(line.key);
-                  }}
-                  disabled={busy}
-                  aria-label={`Keep it: ${line.text}`}
-                  onClick={() => {
-                    focusNext.current = (removed[i + 1] ?? removed[i - 1])?.key ?? null;
-                    onKeep(line.key);
-                  }}
-                  className="min-h-11 rounded-lg px-3 text-ink-100 hover:bg-ink-800 disabled:opacity-50"
-                >
-                  Keep it
-                </button>
+                {line.keepable !== false && (
+                  <button
+                    type="button"
+                    ref={(el) => {
+                      if (el) buttons.current.set(line.key, el);
+                      else buttons.current.delete(line.key);
+                    }}
+                    disabled={busy}
+                    aria-label={`Keep it: ${line.text}`}
+                    onClick={() => {
+                      focusNext.current = (removed[i + 1] ?? removed[i - 1])?.key ?? null;
+                      onKeep(line.key);
+                    }}
+                    className="min-h-11 rounded-lg px-3 text-ink-100 hover:bg-ink-800 disabled:opacity-50"
+                  >
+                    Keep it
+                  </button>
+                )}
               </li>
             ))}
           </ul>
