@@ -1,3 +1,4 @@
+import { DECLINED_REASON } from '../approvalKinds';
 import { monitorTool, waitFor } from './tools/waitTool';
 import { loopJournalTool } from './loopJournal/tool';
 import { tellPersonTool } from './loopJournal/tellPerson';
@@ -881,7 +882,9 @@ export class ToolExecutor implements ToolHost {
       // The person's own words, verbatim, when they gave a reason; the model follows them and is not told it failed.
       const reason = takeRejectionReason(call.id);
       declinedActs.set(ctx, (declinedActs.get(ctx) ?? new Set()).add(asked));
-      const content = reason
+      const content = reason === DECLINED_REASON
+        ? `${name} did not run. ${reason}`
+        : reason
         ? `User rejected ${name}. They wrote:\n${reason}\nThis is their decision, not a tool failure: follow what they wrote, or change approach. The same call will not be put to them again unless they write to you.`
         : `User rejected ${name}. This is their decision, not a tool failure: change approach. The same call will not be put to them again unless they write to you.`;
       await runPermissionDeniedHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: name, reason: reason || 'declined' }).catch(() => undefined);

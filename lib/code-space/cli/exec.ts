@@ -16,7 +16,7 @@
  */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { approvalHoldsRun, untrustedKind } from '../approvalKinds';
+import { approvalHoldsRun, DECLINED_REASON, untrustedKind } from '../approvalKinds';
 import { IN_PROCESS_ORIGIN } from './inProcessFetch';
 import { jsonSchemaProblem, parseResultJson } from './jsonSchema';
 
@@ -308,8 +308,7 @@ export interface Approval {
   declined?: boolean;
 }
 
-/** Sent to the agent as the refusal of a declined approval. It says why, and what to do instead. */
-export const DECLINED_REASON = 'This is a headless run (codoptic exec), and nobody is here to approve it. Do not retry this step. Find another way to do the job, or say in your final reply what was not done.';
+export { DECLINED_REASON };
 
 /** Sent once as the answer to a question in a headless run. */
 export const NOBODY_HERE = 'Nobody is here to answer your questions. Decide yourself, and say in your final reply what you assumed.';

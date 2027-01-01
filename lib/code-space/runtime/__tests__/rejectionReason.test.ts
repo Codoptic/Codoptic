@@ -1,3 +1,4 @@
+import { DECLINED_REASON } from '@/lib/code-space/approvalKinds';
 import { afterEach, describe, expect, it } from 'vitest';
 import { recordRejectionReason, resetPendingApprovals, resolveApproval } from '../pendingToolApproval';
 import { PermissionManager } from '../permissionManager';
@@ -59,6 +60,12 @@ describe('a rejected call returns the reason the person wrote', () => {
   it('without a reason, says only that it was declined, and not a failure', async () => {
     const result = await rejectWith('rj-2');
     expect(result!.content).toBe('User rejected run_command. This is their decision, not a tool failure: change approach. The same call will not be put to them again unless they write to you.');
+  });
+
+  it('does not blame the person for a step a headless run turned down by itself', async () => {
+    const result = await rejectWith('rj-headless', DECLINED_REASON);
+    expect(result!.content).toBe(`run_command did not run. ${DECLINED_REASON}`);
+    expect(result!.content).not.toMatch(/User rejected|They wrote/);
   });
 
   it('forgets the reason once it has been given', async () => {
