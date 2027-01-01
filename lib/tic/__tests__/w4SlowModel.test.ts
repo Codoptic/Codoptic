@@ -56,4 +56,53 @@ describe('a reply from a model on this Mac', () => {
   it('shows the slow words exactly as the chat will say them', () => {
     expect(SLOW_WORDS).toBe('Still working on it on this Mac. It is slow here, so this can take a few minutes.');
   });
+
+  it('whose first words come at seven minutes is not given up (streamed replies get eight)', async () => {
+    script.run = async function* firstWordsLate(): AsyncGenerator<unknown> {
+      await wait(7 * MINUTE);
+      yield { type: 'text_delta', delta: 'Hi' };
+      yield { type: 'final', turn: { text: 'Hi.', toolCalls: [], stopReason: 'end_turn' } };
+    };
+    const model = ticModel({ local: async () => session, cloud: () => session });
+    const outcome = model([{ role: 'user', content: 'hi' }], [], { private: true }).then((value) => ({ value }), (error: unknown) => ({ error }));
+    await vi.advanceTimersByTimeAsync(8 * MINUTE);
+    expect(await outcome).toEqual({ value: expect.objectContaining({ text: 'Hi.' }) });
+  });
+
+  it('that pauses four minutes between words is not given up (streamed gap is five)', async () => {
+    script.run = async function* pausing(): AsyncGenerator<unknown> {
+      yield { type: 'text_delta', delta: 'One' };
+      await wait(4 * MINUTE);
+      yield { type: 'final', turn: { text: 'One.', toolCalls: [], stopReason: 'end_turn' } };
+    };
+    const model = ticModel({ local: async () => session, cloud: () => session });
+    const outcome = model([{ role: 'user', content: 'hi' }], [], { private: true }).then((value) => ({ value }), (error: unknown) => ({ error }));
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(await outcome).toEqual({ value: expect.objectContaining({ text: 'One.' }) });
+  });
+
+  it('gathered whole, after a status that says so, is given the ten minutes it takes', async () => {
+    script.run = async function* gathered(): AsyncGenerator<unknown> {
+      yield { type: 'status', message: 'This server takes tool calls as JSON, so the reply comes all at once.' };
+      await wait(9 * MINUTE);
+      yield { type: 'text_delta', delta: 'All at once.' };
+      yield { type: 'final', turn: { text: 'All at once.', toolCalls: [], stopReason: 'end_turn' } };
+    };
+    const model = ticModel({ local: async () => session, cloud: () => session });
+    const outcome = model([{ role: 'user', content: 'hi' }], [], { private: true }).then((value) => ({ value }), (error: unknown) => ({ error }));
+    await vi.advanceTimersByTimeAsync(9 * MINUTE + 1);
+    expect(await outcome).toEqual({ value: expect.objectContaining({ text: 'All at once.' }) });
+  });
+
+  it('gathered and silent for ten minutes is given up', async () => {
+    script.run = async function* gatheredHung(signal: AbortSignal): AsyncGenerator<unknown> {
+      yield { type: 'status', message: 'This server takes tool calls as JSON, so the reply comes all at once.' };
+      await new Promise<void>((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))));
+      yield undefined;
+    };
+    const model = ticModel({ local: async () => session, cloud: () => session });
+    const outcome = model([{ role: 'user', content: 'hi' }], [], { private: true }).then((value) => ({ value }), (error: unknown) => ({ error }));
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    expect(await outcome).toEqual({ error: expect.any(StalledModel) });
+  });
 });

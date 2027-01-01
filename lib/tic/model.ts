@@ -26,11 +26,12 @@ const LOOPBACK = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/;
 
 /**
  * Local models are slow on a Mac: the first words of a long prompt can take minutes, then words come steadily. A model on this Mac
- * that sends nothing for the first limit, or for the gap after its first words, is hung and is given up. Both limits sit well
- * above a slow but working answer.
+ * that sends nothing for the first limit, or for the gap after its first words, is hung and is given up. A reply that is gathered
+ * whole (the providers say so with a status first, as a tool-call shim does) is given the old ten minutes, as it arrives all at once.
  */
-export const LOCAL_FIRST_WORD_MS = 5 * 60_000;
-export const LOCAL_GAP_MS = 2 * 60_000;
+export const LOCAL_FIRST_WORD_MS = 8 * 60_000;
+export const LOCAL_GAP_MS = 5 * 60_000;
+export const LOCAL_GATHERED_MS = 10 * 60_000;
 /** With no words this long, the person is told the reply is still being worked on. */
 export const SLOW_NOTE_MS = 60_000;
 export const SLOW_WORDS = 'Still working on it on this Mac. It is slow here, so this can take a few minutes.';
@@ -122,6 +123,7 @@ async function streamReply(session: ProviderSession, messages: ChatMessage[], to
   signal?.addEventListener('abort', stopNow, { once: true });
   let stalled = false;
   let slowShown = false;
+  let gathered = false;
   let idle: ReturnType<typeof setTimeout> | undefined;
   const arm = (ms: number) => {
     clearTimeout(idle);
@@ -132,9 +134,13 @@ async function streamReply(session: ProviderSession, messages: ChatMessage[], to
   try {
     for await (const event of chatTurnWithToolsStream(session, messages, tools, { signal: stop.signal, usage: { kind: 'chat', agent: 'codoptic', project: TIC_USAGE_PROJECT } })) {
       if (watch) {
-        clearTimeout(slow);
-        if (slowShown) { slowShown = false; watch.onSlow(false); }
-        arm(LOCAL_GAP_MS);
+        // A status before any words says the reply is gathered whole: it gets the longer limit until it arrives.
+        if (event.type === 'status') gathered = true;
+        if (event.type !== 'status') {
+          clearTimeout(slow);
+          if (slowShown) { slowShown = false; watch.onSlow(false); }
+        }
+        arm(gathered ? LOCAL_GATHERED_MS : LOCAL_GAP_MS);
       }
       if (event.type === 'text_delta') onDelta?.(event.delta);
       if (event.type === 'final') turn = event.turn;

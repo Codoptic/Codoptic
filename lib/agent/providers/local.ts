@@ -144,6 +144,8 @@ class CompatLocalProvider extends OpenAICompatibleProvider {
         yield { type: 'status', message: `The server refused native tool calls, so they are asked for as JSON. ${toolsFix(err)}` };
       }
     }
+    // Asked for as JSON, the whole reply arrives at once: said first, so a watcher knows the wait is not a silent stream.
+    yield { type: 'status', message: 'This server takes tool calls as JSON, so the reply comes all at once.' };
     const turn = await runToolShimTurn(params.messages, params.tools, (flattened) =>
       this.chat({ model: params.model, messages: flattened, maxTokens: sized.maxTokens, signal: params.signal }),
     );
