@@ -70,9 +70,12 @@ export const resolve = (deps: MicrosoftDeps): Resolved => ({
 
 /** Where the person looks to learn whether a change went through. */
 export function placeToCheck(url: string): string {
-  if (url.includes('/sendMail') || url.includes('/messages')) return 'Outlook’s Sent Items';
+  // Teams messages are posted under /chats or /channels, so they are tested first: their addresses also end in /messages.
+  if (url.includes('/chats/') || url.includes('/channels/')) return 'Teams';
+  if (url.includes('/sendMail')) return 'Outlook’s Sent Items';
   if (url.includes('/events')) return 'the Outlook calendar';
-  if (url.includes('/chats') || url.includes('/channels')) return 'Teams';
+  // A saved draft or a reply draft is created under /messages (Graph: messages and createReply), and is never sent by that call.
+  if (url.includes('/messages') || url.includes('/createReply')) return 'Outlook’s Drafts';
   return 'OneDrive';
 }
 
@@ -81,14 +84,17 @@ export function unknownOutcome(url: string): MicrosoftError {
   return new MicrosoftError('unknown', `It is not known whether Microsoft did this. It may have been done. Look in ${placeToCheck(url)} before you ask again. Do not send it again in this run.`);
 }
 
-/** Sends one request. A read that times out or fails to connect is reported; a change that may have gone is reported as unknown. */
-export async function send(r: Resolved, url: string, init: RequestInit): Promise<{ status: number; headers: Headers; text: string }> {
+/**
+ * Sends one request. A read that times out or fails to connect is reported; a change that may have gone is reported as unknown.
+ * `changesNothing` is for a token request: nothing the person can see is changed by it, so a failure is only "could not reach".
+ */
+export async function send(r: Resolved, url: string, init: RequestInit, changesNothing = false): Promise<{ status: number; headers: Headers; text: string }> {
   const method = (init.method ?? 'GET').toUpperCase();
   let res: Response;
   try {
     res = await r.fetch(url, { ...init, signal: AbortSignal.timeout(r.timeoutMs) });
   } catch {
-    if (method !== 'GET') throw unknownOutcome(url);
+    if (method !== 'GET' && !changesNothing) throw unknownOutcome(url);
     throw new MicrosoftError('network', 'Codoptic could not reach Microsoft. Check the connection and try again.');
   }
   return { status: res.status, headers: res.headers, text: await res.text().catch(() => '') };
@@ -138,7 +144,7 @@ export async function accessToken(r: Resolved, session: Session, force = false):
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: form({ grant_type: 'refresh_token', refresh_token: refresh, client_id: id, scope: 'offline_access' }),
-  });
+  }, true);
   const body = parse(text);
   if (status === 200 && typeof body.access_token === 'string') {
     if (typeof body.refresh_token === 'string' && body.refresh_token !== refresh) await r.secrets.set(ACCOUNT.refresh, body.refresh_token);

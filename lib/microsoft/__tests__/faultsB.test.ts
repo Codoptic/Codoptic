@@ -48,3 +48,23 @@ describe('a busy server is not waited for ever', () => {
     expect(wait).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('a token request or a draft is described truthfully', () => {
+  it('a token request that times out says Microsoft could not be reached, not that a change may have gone', async () => {
+    const { net, tool } = setup();
+    net.faults.push({ match: (url) => url.includes('/oauth2/v2.0/token'), kind: 'hang' });
+    const out = await tool('outlook_read').run({ id: 'm1' }, ctx);
+    expect(out.failed).toBe(true);
+    expect(out.text).toContain('could not reach Microsoft');
+    expect(out.text).not.toContain('not known whether');
+    expect(out.text).not.toContain('Sent Items');
+  });
+
+  it('a draft whose outcome is unknown is to be looked for in Drafts, not Sent Items', async () => {
+    const { net, tool } = setup();
+    net.faults.push({ match: (url, method) => method === 'POST' && url.endsWith('/me/messages'), status: 500, times: 1 });
+    const out = await tool('outlook_draft').run({ to: ['ann@example.com'], subject: 'Hi', body: 'x' }, ctx);
+    expect(out.text).toContain('Drafts');
+    expect(out.text).not.toContain('Sent Items');
+  });
+});

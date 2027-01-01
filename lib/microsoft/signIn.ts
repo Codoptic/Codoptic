@@ -44,7 +44,7 @@ export async function startMicrosoftConnect(deps: MicrosoftDeps = {}, apps: read
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
         body: form({ grant_type: 'authorization_code', code, client_id: id, redirect_uri: listener.redirect, code_verifier: verifier, scope: scopesFor(apps).join(' ') }),
-      });
+      }, true);
       const body = parse(text);
       if (status !== 200 || typeof body.access_token !== 'string') {
         const detail = typeof body.error_description === 'string' ? body.error_description : '';
