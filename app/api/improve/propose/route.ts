@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { proposeNumberGoal, sessionProposer } from '@/lib/improve/propose';
 import { ProviderIdSchema } from '@/lib/agent/providers/schema';
 import type { ProviderId } from '@/lib/agent/providers';
@@ -17,7 +18,10 @@ const Body = z.object({
  * here. A model that is down gives no card, so the sentence goes on as an ordinary message.
  */
 export async function POST(req: Request) {
-  const parsed = Body.safeParse(await req.json().catch(() => null));
+  // Read with a limit like the other routes: a body of any size is refused before it is buffered (audit API-7).
+  const read = await readJsonBody(req, BODY_LIMITS.small);
+  if (!read.ok) return read.response;
+  const parsed = Body.safeParse(read.value);
   if (!parsed.success) return Response.json({ card: null }, { status: 400 });
   const { sentence, providerId, model, apiKey } = parsed.data;
   const session = { id: providerId as ProviderId, model, apiKey };

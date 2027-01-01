@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { ImproveSettingsSchema } from '@/lib/code-space/runtime/goalStore';
 import { commandBaseEnv } from '@/lib/code-space/runtime/terminalRunner';
 import { startPoint } from '@/lib/improve/gitPorts';
@@ -13,7 +14,10 @@ const Body = ImproveSettingsSchema.pick({ command: true, rule: true }).extend({ 
  * "Try the measure" on the card: one run of the command in the project that shows the number it read, or why none was found. Nothing is kept and nothing is changed. The run is sandboxed like the run's own commands.
  */
 export async function POST(req: Request) {
-  const parsed = Body.safeParse(await req.json().catch(() => null));
+  // Read with a limit like the other routes: a body of any size is refused before it is buffered (audit API-7).
+  const read = await readJsonBody(req, BODY_LIMITS.small);
+  if (!read.ok) return read.response;
+  const parsed = Body.safeParse(read.value);
   if (!parsed.success) return Response.json({ ok: false, error: 'The measure is not complete: check the command and the number rule.' }, { status: 400 });
   const { projectRoot, command, rule } = parsed.data;
   let uncommitted: number;
