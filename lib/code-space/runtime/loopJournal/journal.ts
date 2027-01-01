@@ -1,4 +1,5 @@
 import { redactSecretText } from '@/lib/security/secrets';
+import { isRecognisedCheckCommand } from '../checkCommands';
 
 /**
  * A round of long work, recorded stage by stage. The order is fixed; a stage that needs a command result takes it from the
@@ -32,6 +33,8 @@ export interface Entry {
   acceptance?: 'pass' | 'fail';
   open?: number;
   signature?: string;
+  /** Failing checks a pass excused as failing before the work. Listed in the round's note. */
+  excused?: string[];
   evidence: Evidence[];
 }
 
@@ -111,7 +114,48 @@ export function nextAnswer(journal: Journal, now: number): NextAnswer {
 }
 
 /** Adds one record, or says why it is refused. The journal passed in is not changed. */
-export function recordEntry(journal: Journal, input: RecordInput, evidenceSince: (since: number) => Evidence[], runId: string, now: number): Outcome<{ journal: Journal; entry: Entry; round: number }> {
+/** What the run knows when a pass is judged: whether the person asked for passing tests, and which checks failed before the work began. */
+export interface PassContext {
+  asksForPass?: boolean;
+  failingBefore?: string[];
+}
+
+/** Words that say a failure was there before the work. Only a pass that names the failing check as old can use them. */
+const OLD_NAMING = /\b(before (my|the|this) (work|change|edit)s?|already (failing|failed|broken)|(were|was) failing (already|before)|failed before|pre-?existing|old failures?|not (caused|introduced) by)\b/i;
+
+/** A run that names no file: the whole suite, such as `npm test` or `npm run test`. */
+function isWholeRun(command: string): boolean {
+  return !command.trim().split(/\s+/).slice(1).filter((token) => !token.startsWith('-')).some((token) => /[\\/]/.test(token) || /\.[a-z]{1,5}$/i.test(token));
+}
+
+/** Whether a summary names a failing command: the command itself, or a file it runs. */
+function namesCommand(summary: string, command: string): boolean {
+  const text = summary.toLowerCase();
+  if (text.includes(command.toLowerCase())) return true;
+  return command.split(/\s+/).some((token) => /\.[a-z]{1,5}$/i.test(token) && text.includes(token.toLowerCase()));
+}
+
+/**
+ * The verdict on a pass. A failing check is settled by the same command passing later, or by a later whole-suite run that passes. One that
+ * failed before the work is excused and listed, unless the person asked for passing tests. A failure that nothing shows to be old counts,
+ * unless the pass names it as old. Other commands are evidence only.
+ */
+export function passVerdict(since: Evidence[], summary: string, context: PassContext): { counted: string[]; excused: string[] } {
+  const counted: string[] = [];
+  const excused: string[] = [];
+  for (const [command, code] of lastRuns(since)) {
+    if (!isRecognisedCheckCommand(command) || code === 0) continue;
+    const lastFailure = since.map((item) => item.command).lastIndexOf(command);
+    const settled = since.some((item, index) => index > lastFailure && item.exitCode === 0 && isRecognisedCheckCommand(item.command) && isWholeRun(item.command));
+    if (settled) continue;
+    const old = (context.failingBefore ?? []).includes(command) || (OLD_NAMING.test(summary) && namesCommand(summary, command));
+    if (old && !context.asksForPass) excused.push(command);
+    else counted.push(command);
+  }
+  return { counted, excused };
+}
+
+export function recordEntry(journal: Journal, input: RecordInput, evidenceSince: (since: number) => Evidence[], runId: string, now: number, context: PassContext = {}): Outcome<{ journal: Journal; entry: Entry; round: number }> {
   if (!(STAGES as readonly string[]).includes(input.stage)) return { ok: false, reason: `"${input.stage}" is not a stage. Use one of: ${STAGES.join(', ')}.` };
   const stage = input.stage as Stage;
   const next = structuredClone(journal);
@@ -131,12 +175,24 @@ export function recordEntry(journal: Journal, input: RecordInput, evidenceSince:
   }
   // Counted from the end of the round before, not from this round's first record: work is often done first and recorded after.
   const before = next.rounds[next.rounds.indexOf(round) - 1];
-  const evidence = NEEDS_COMMAND.has(stage) ? evidenceSince(before?.entries.at(-1)?.at ?? 0).slice(-EVIDENCE_KEPT) : [];
+  const since = NEEDS_COMMAND.has(stage) ? evidenceSince(before?.entries.at(-1)?.at ?? 0) : [];
+  const evidence = since.slice(-EVIDENCE_KEPT);
   if (NEEDS_COMMAND.has(stage) && evidence.length === 0) {
     return { ok: false, reason: `No command ran in this conversation${before ? ` since round ${before.n} ended` : ''}. Run the check first; its exit status is attached from the run itself.` };
   }
   if (stage === 'Revalidate' && input.acceptance === 'pass' && ![...lastRuns(evidence).values()].includes(0)) {
     return { ok: false, reason: 'A pass needs a command in this round that exited 0 when it last ran. None did.' };
+  }
+  // The project's own check decides a pass: a failure it shows stands against the pass unless it is settled or excused (passVerdict).
+  let excused: string[] = [];
+  if (stage === 'Revalidate' && input.acceptance === 'pass') {
+    const verdict = passVerdict(since, summary, context);
+    if (verdict.counted.length) {
+      const shown = (command: string) => (command.length > 60 ? `${command.slice(0, 59)}…` : command);
+      const [command] = verdict.counted;
+      return { ok: false, reason: `The project's check \`${shown(command!)}\` ended with ${lastRuns(since).get(command!) ?? 'no status'} and nothing has passed since. Run it again and fix what it shows, then record the pass. If it also failed before your work, say so in the pass and name it: it is then listed as excused.` };
+    }
+    excused = verdict.excused;
   }
   const entry: Entry = {
     stage,
@@ -145,6 +201,7 @@ export function recordEntry(journal: Journal, input: RecordInput, evidenceSince:
     summary: redactSecretText(summary).slice(0, SUMMARY_MAX),
     ...(NEEDS_FINDINGS.has(stage) ? { findings: input.findings } : {}),
     ...(stage === 'Revalidate' ? { acceptance: input.acceptance as 'pass' | 'fail', open: input.open } : {}),
+    ...(excused.length ? { excused } : {}),
     ...(input.signature?.trim() ? { signature: redactSecretText(input.signature.trim()).slice(0, SIGNATURE_MAX) } : {}),
     evidence,
   };
@@ -183,7 +240,8 @@ export function decideRound(journal: Journal, now: number): Outcome<Decided> {
   const check = round.entries.find((entry) => entry.stage === 'Revalidate')!;
   const passed = check.acceptance === 'pass' && check.open === 0 && [...lastRuns(check.evidence ?? []).values()].includes(0);
   let decision: Decision = passed ? 'complete' : 'continue';
-  let note = passed ? `Round ${round.n} passed: ${exitedWell(check.evidence)}.` : `Round ${round.n} is not passing yet. Start the next round at Investigate.`;
+  const excusedNote = check.excused?.length ? ` Excused, failing before the work: ${check.excused.join(', ')}.` : '';
+  let note = passed ? `Round ${round.n} passed: ${exitedWell(check.evidence)}.${excusedNote}` : `Round ${round.n} is not passing yet. Start the next round at Investigate.`;
   if (!passed && check.signature) {
     const before = next.rounds.at(-2);
     const prior = before?.entries.find((entry) => entry.stage === 'Revalidate');

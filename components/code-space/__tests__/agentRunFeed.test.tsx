@@ -135,4 +135,17 @@ describe('agentRunFeed', () => {
     // Updating an existing entry never grows or reorders the list.
     expect(appendPatchHistory(history, patchEvent(100))).toHaveLength(MAX_PATCH_HISTORY_ENTRIES);
   });
+
+  it('shows a shortened conversation as one quiet line, and at most one shortened-output line in ten minutes', () => {
+    const minute = 60_000;
+    const trimmed = (id: string, createdAt: number): AgentSSEEvent =>
+      ({ type: 'structured_event', event: { id, type: 'context.trimmed', payload: { message: 'Older tool output was shortened to make room.', wiped: 3, freedTokens: 9000 }, createdAt } }) as unknown as AgentSSEEvent;
+    let feed: AgentRunFeedEntry[] = [];
+    feed = appendRunFeedEvent(feed, trimmed('e1', 0), 0);
+    feed = appendRunFeedEvent(feed, trimmed('e2', 5 * minute), 5 * minute);
+    feed = appendRunFeedEvent(feed, trimmed('e3', 11 * minute), 11 * minute);
+    feed = appendRunFeedEvent(feed, { type: 'structured_event', event: { id: 'e4', type: 'context.compacted', payload: { message: 'Earlier conversation was summarised to make room.' }, createdAt: 12 * minute } } as unknown as AgentSSEEvent, 12 * minute);
+    expect(feed.map((item) => item.title)).toEqual(['Older tool output was shortened to make room.', 'Older tool output was shortened to make room.', 'Earlier conversation was summarised to make room.']);
+    expect(feed.every((item) => item.kind === 'progress')).toBe(true);
+  });
 });

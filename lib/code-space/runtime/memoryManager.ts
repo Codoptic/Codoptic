@@ -1,4 +1,4 @@
-import { promises as fs } from 'node:fs';
+import { promises as fs, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { isRealPathInside } from './filePaths';
 import { redactSecretText } from '@/lib/security/secrets';
@@ -154,6 +154,30 @@ export class MemoryManager {
     };
   }
 
+  /**
+   * Memories that match what the run is doing now (an error that repeats, a new area), leaving out those already in the thread.
+   * The first prompt is not the only key: this is called again when the work moves on. Empty when nothing new matches.
+   */
+  async recallNew(root: string, text: string, alreadyInThread: ReadonlySet<string>, limit = 2): Promise<MemoryEntry[]> {
+    const own = projectOwnText(text, root);
+    if (!recallWords(own).size) return [];
+    const usage = await readMemoryUse(root);
+    const now = this.clock();
+    const entries: MemoryEntry[] = [];
+    for (const file of await this.backend.list(root)) {
+      if (alreadyInThread.has(file)) continue;
+      const entry = await this.backend.read(root, file);
+      if (!entry) continue;
+      const evidence = recallEvidence(entry, own);
+      if (evidence === null) continue;
+      const scored = withAge({ ...entry, score: evidence, reasons: [`evidence:${evidence}`] }, usage, now);
+      entries.push(scored);
+    }
+    const picked = entries.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path)).slice(0, Math.max(0, limit));
+    if (picked.length) await recordMemoryUse(root, picked.map((entry) => entry.path), now);
+    return picked;
+  }
+
   /** Every project memory with its size and age, and the budget. Lists only; nothing is read as used. */
   async inventory(root: string): Promise<MemoryInventory> {
     const usage = await readMemoryUse(root);
@@ -264,6 +288,31 @@ export function formatMemoryContext(context: MemoryContext): string {
 
 const OLD_MARK = '[OLD: not used for 30 days or more; check it still holds]';
 
+/** The note that carries memories found later in a run. Its own first words, so it is never taken for the memory block. */
+const RECALLED_START = 'Memory that matches what the run is doing now';
+
+/** The memories found later in a run, as one note for the thread. Null when there are none. */
+export function formatRecalledMemories(entries: MemoryEntry[]): string | null {
+  if (!entries.length) return null;
+  const rendered = entries.map((entry) => [`--- MEMORY ${entry.path} (${entry.title})${entry.stale ? ` ${OLD_MARK}` : ''} ---`, entry.content, entry.truncated ? '[TRUNCATED]' : ''].filter(Boolean).join('\n'));
+  return [`${RECALLED_START} (not shown earlier in this run). Use it as context; check it still holds:`, ...rendered].join('\n\n');
+}
+
+/** The memory paths a thread already carries, from its memory block or an earlier recall, so they are not sent twice. */
+export function memoryPathsInThread(messages: ReadonlyArray<{ content: string }>): Set<string> {
+  const paths = new Set<string>();
+  for (const message of messages) for (const match of message.content.matchAll(/--- MEMORY (\S+) /g)) paths.add(match[1]!);
+  return paths;
+}
+
+/** A note of the memories that match this text and are not yet in the thread, or null. Used where the run's work has moved on. */
+export async function recallNote(root: string, text: string, thread: ReadonlyArray<{ content: string }>): Promise<string | null> {
+  return formatRecalledMemories(await new MemoryManager().recallNew(root, text, memoryPathsInThread(thread)));
+}
+
+/** Asked at a check-in, once and without a stop: a lesson worth keeping may become a proposal, and the run goes on. */
+export const CHECK_IN_MEMORY_LINE = 'If this check-in showed a lesson worth keeping for this project, you may call propose_memory_update now and carry on with the work. It needs no answer.';
+
 /** How the memory block of a thread begins: the first words of formatMemoryContext, in either form. */
 const MEMORY_BLOCK_STARTS = ['Project memories: ', 'Relevant project memories loaded from /memories'];
 
@@ -320,6 +369,83 @@ function scoreMemory(entry: MemoryEntry, terms: string[]): MemoryEntry {
     reasons.add(`matches:${term}`);
   }
   return { ...entry, score, reasons: Array.from(reasons) };
+}
+
+/** Folders a run's paths pass through that are other people's code, or build output: never evidence of what the project is about. */
+const OUTSIDE_SEGMENTS = new Set(['node_modules', 'dist', 'build', '.next', '.venv', 'venv', 'site-packages']);
+
+/**
+ * The text as evidence for a lookup: the project's own paths made relative, the project's folder name removed, and every path
+ * outside the project (an absolute path, node:, node_modules, build output) dropped. Stack lines keep only the project's own files.
+ */
+export function projectOwnText(text: string, root: string): string {
+  let out = text.replace(/file:\/\//g, ' ');
+  const roots = new Set([root, path.resolve(root)]);
+  try { roots.add(realpathSync(root)); } catch { /* the root may not exist yet */ }
+  for (const variant of roots) {
+    const base = variant.replace(/\/+$/, '');
+    out = out.split(`${base}/`).join('').split(base).join(' ');
+  }
+  // Line and column numbers behind a file name: "lib/cart/total.ts:14:9".
+  out = out.replace(/:\d+(?::\d+)?/g, ' ');
+  out = out
+    .split(/\s+/)
+    .filter((token) => {
+      const bare = token.replace(/^[("'`[]+|[)"'`\],;]+$/g, '');
+      if (!bare) return false;
+      if (bare.startsWith('/') || bare.startsWith('node:') || bare.startsWith('~')) return false;
+      return !bare.split('/').some((segment) => OUTSIDE_SEGMENTS.has(segment));
+    })
+    .join(' ');
+  const name = path.basename(root.replace(/\/+$/, ''));
+  if (name) out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'giu'), ' ');
+  return out;
+}
+
+/** Words too common in a project, or in an error, to say what a run is about. Never evidence on their own. */
+const RECALL_GENERIC = new Set([
+  'lib', 'src', 'app', 'api', 'apps', 'components', 'pages', 'tests', 'test', 'spec', 'specs', 'index', 'route', 'routes', 'main', 'utils',
+  'types', 'memories', 'memory', 'project', 'file', 'files', 'error', 'errors', 'expected', 'received', 'name', 'undefined', 'null', 'type',
+  'cannot', 'read', 'reading', 'properties', 'property', 'value', 'values', 'failed', 'failing', 'fail', 'line', 'found', 'not', 'the', 'and',
+  'for', 'with', 'from', 'this', 'that', 'when', 'into', 'true', 'false', 'string', 'number', 'object', 'code', 'space', 'please',
+  'implement', 'review', 'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'json', 'md', 'py', 'rs', 'go', 'css', 'html', 'yml', 'yaml', 'sh', 'txt',
+]);
+
+/** Whole words of a text, lower case, without the generic ones. Path parts are split into their folder and file names. */
+function recallWords(text: string): Set<string> {
+  const words = new Set<string>();
+  for (const word of wholeWords(text)) if (isRecallWord(word)) words.add(word);
+  return words;
+}
+
+function recallPathWords(text: string): Set<string> {
+  const words = new Set<string>();
+  for (const match of text.matchAll(/[\p{L}\p{N}_.\-]+(?:\/[\p{L}\p{N}_.\-]+)+/gu)) {
+    for (const part of match[0].split('/')) {
+      for (const word of part.replace(/\.[a-z0-9]+$/i, '').split(/[._-]+/)) if (isRecallWord(word.toLowerCase())) words.add(word.toLowerCase());
+    }
+  }
+  return words;
+}
+
+function isRecallWord(word: string): boolean {
+  return word.length >= 3 && !/^\d+$/.test(word) && !RECALL_GENERIC.has(word);
+}
+
+function wholeWords(text: string): string[] {
+  return text.toLowerCase().normalize('NFKC').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+}
+
+/**
+ * Evidence that a memory matches what the run is doing now: a folder or file name from a path the text names, that the memory
+ * names too, or at least two different uncommon words. Null when there is no such evidence (a weak match is not evidence).
+ */
+function recallEvidence(entry: MemoryEntry, text: string): number | null {
+  const memoryWords = new Set(wholeWords(`${entry.path}\n${entry.title}\n${entry.content}`));
+  const pathHits = [...recallPathWords(text)].filter((word) => memoryWords.has(word));
+  const wordHits = [...recallWords(text)].filter((word) => memoryWords.has(word));
+  if (pathHits.length === 0 && wordHits.length < 2) return null;
+  return wordHits.length + pathHits.length * 2;
 }
 
 function memoryTerms(prompt: string): string[] {

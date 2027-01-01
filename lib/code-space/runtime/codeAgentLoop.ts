@@ -49,7 +49,8 @@ import { MODEL_CALL_REQUESTS, RetryBudget } from '@/lib/agent/providers/requestB
 import { contextWindowForModel } from './contextWindowManager';
 import { readOutputCap, rankedRepositoryMap } from './tools/readTools';
 import { allocateContextBudget, ContextOverflowError, isContextLimitError, learnContextWindow, formatEvidenceBody, hasLearnedContextWindow, isReduciblePromptError, noteContextFit, skeletonizeFileContent, estimateTokens } from './contextWindowManager';
-import { formatMemoryContext, isMemoryBlock, type MemoryContext } from './memoryManager';
+import { formatMemoryContext, formatRecalledMemories, isMemoryBlock, MemoryManager, memoryPathsInThread, recallNote, type MemoryContext } from './memoryManager';
+import { RecallTriggers } from './memoryTriggers';
 import { EVIDENCE_END } from './contextAssembler';
 import { formatDelegationReport, type DelegationReport } from './delegationPlanner';
 import { formatSkillCatalog, listSkillCatalog, type DiskSkill } from './skills';
@@ -59,7 +60,7 @@ import { ASK_MODE_TOOL_SPECS, personWrote, resolveToolAlias } from './toolExecut
 import { isMarkdownPath, outlineNote, repeatedHeadingsNote } from './markdownOutline';
 import { takeCompactRequest } from './contextControl';
 import { rerunDeclaredReproduction } from './reproductionRerun';
-import { applyLayeredCompact, PINNED_CHARS_BUDGET, compactThresholdTokens, toolOutputTrimThresholdTokens, CONSTITUTION_HEADER, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, carryWork, pathsOfCall, summaryTaskLine } from './compactionEngine';
+import { COMPACT_NOTICE, wipeReport, applyLayeredCompact, PINNED_CHARS_BUDGET, compactThresholdTokens, toolOutputTrimThresholdTokens, CONSTITUTION_HEADER, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, carryWork, pathsOfCall, summaryTaskLine } from './compactionEngine';
 import { formatMissionBlock, loadMission, MISSION_BLOCK_START, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
 import { runScript } from './scriptSandbox';
 import { findOpenProof, proofRequest, reasonsGiven, type ProofItem } from './proofChecks';
@@ -300,6 +301,20 @@ export class CodeAgentLoop {
   readonly messages: ChatMessage[] = [];
   /** The project memory text this run works from; re-placed after every compaction. */
   private memoryBlock?: string;
+  /** Adds memory found in the background to the note for the next turn. A memory already queued or in the thread is left out. */
+  private queueMemory(entries: Awaited<ReturnType<MemoryManager['recallNew']>>): void {
+    const fresh = entries.filter((entry) => !this.memoryQueued.has(entry.path));
+    if (!fresh.length) return;
+    for (const entry of fresh) this.memoryQueued.add(entry.path);
+    const note = formatRecalledMemories(fresh);
+    if (note) this.pendingMemoryNote = [this.pendingMemoryNote, note].filter(Boolean).join('\n\n');
+  }
+
+  /** Memory found in the background for a repeated error or a new folder, added at the start of the next turn. Never blocks a step. */
+  private readonly recallTriggers = new RecallTriggers();
+  private pendingMemoryNote?: string;
+  /** Memory paths already queued or sent by a recall, so one memory is never added twice. */
+  private readonly memoryQueued = new Set<string>();
   /** Prompt size the provider reported for the last request; a floor for the thread's measured size (audit H4). */
   private reportedPromptTokens?: number;
   /** A PreCompact hook has held one automatic compaction; the next one goes ahead whatever the hook says. */
@@ -974,6 +989,11 @@ export class CodeAgentLoop {
       // The person wrote while the conversation slept: the wait stands, so the agent has to know of it.
       const waiting = this.loopTurn === 1 && !ctx.isSubagent && ctx.sessionId ? await loadWake(ctx.sessionId) : null;
       if (waiting) this.messages.push({ role: 'user', harness: 'reload', content: `You are still waiting: ${waiting.reason} This conversation wakes for it by ${new Date(waiting.dueAt).toLocaleString('en-AU')} at the latest, also after this turn ends. If it is no longer needed, call wait_for with cancel: true.` });
+      // Memory found in the background since the last turn: added once, before the model is asked again.
+      if (this.pendingMemoryNote) {
+        this.messages.push({ role: 'user', harness: 'note', content: this.pendingMemoryNote });
+        this.pendingMemoryNote = undefined;
+      }
       if (ctx.todoBoard?.hasOpenItems()) {
         const carried = this.loopTurn === 1 && ctx.todoBoard.carriedOver > 0;
         // Open items drift out of view on a long run; restate them now and then (and once at the start if they were carried over).
@@ -1032,10 +1052,12 @@ export class CodeAgentLoop {
         const wiped = wipeOldToolResults(this.messages, 4, Math.floor(trimAt * 0.6 * (estimated / Math.max(estimated, measured))), pinnedChars);
         // Only a wipe that freed something changes the thread; a thread with nothing left to shorten keeps its provider count.
         if (estimateThreadTokens(wiped) < estimated) {
+          const report = wipeReport(this.messages, wiped);
           this.messages.splice(0, this.messages.length, ...wiped);
           this.restoreWipedRules(ctx);
           // The reported count described the thread before the wipe; it is measured again on the next turn.
           this.reportedPromptTokens = undefined;
+          await ctx.emitRuntime('context.trimmed', { message: report.message, wiped: report.wiped, freedTokens: report.freedTokens });
         }
       }
       // Size alone decides. A count of 240 messages also triggered it, a leftover of the message-count design: re-bench sys3b
@@ -1101,8 +1123,11 @@ export class CodeAgentLoop {
           if (mission) this.messages.push({ role: 'user', harness: 'reload', content: formatMissionBlock(mission, opts.mission?.limits) });
           this.messages.push(...tail);
           this.placeMemoryBlock();
+          // Memory is looked up again here: what the run is on now (its open errors and the files it read) may match a memory the first prompt did not.
+          const recalled = await recallNote(ctx.root, [opts.task, ...work.openErrors, ...work.editedFiles, ...work.readFiles.slice(-8)].join('\n'), this.messages).catch(() => null);
+          if (recalled) this.messages.push({ role: 'user', harness: 'note', content: recalled });
           if (ctx.todoBoard) this.messages.push({ role: 'user', harness: 'reload', content: ctx.todoBoard.format() });
-          await ctx.emitRuntime('context.compacted', { messages: this.messages.length, summaryChars: summary.length });
+          await ctx.emitRuntime('context.compacted', { messages: this.messages.length, summaryChars: summary.length, message: COMPACT_NOTICE });
           void runPostCompactHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, source: focus !== undefined ? 'manual' : 'auto' }).catch(() => undefined);
           this.summaryFloor = Math.ceil(estimateThreadTokens(this.messages) * countRatio * 1.1);
         }
@@ -2317,6 +2342,15 @@ export class CodeAgentLoop {
 
     if (!completion && !paused) completion = this.refusedAgain(turn.toolCalls, toolResults, truncated);
     // A finish that was sent back started no tool, so without this the record shows a gap where the run was turned round.
+    // A repeated error, or work that moves to another folder, asks memory again in the background (memoryTriggers.ts).
+    for (const call of turn.toolCalls) {
+      const result = toolResults.find((item) => item.toolCallId === call.id);
+      const asking = result ? this.recallTriggers.observe(call, result.content, Boolean(result.isError)) : null;
+      if (asking !== null) {
+        const known = new Set([...memoryPathsInThread(this.messages), ...this.memoryQueued]);
+        void new MemoryManager().recallNew(ctx.root, asking, known).then((entries) => this.queueMemory(entries)).catch(() => undefined);
+      }
+    }
     for (const call of turn.toolCalls) {
       const back = call.name === 'attempt_completion' ? toolResults.find((item) => item.toolCallId === call.id && item.isError) : undefined;
       if (back) await ctx.emitRuntime('completion.sent_back', { reason: back.content.slice(0, 400) });
@@ -3032,6 +3066,7 @@ function buildCodeModeContract(projectName: string, instructionFiles: string[], 
     '# How to work',
     '- Understand before you change. Find code with glob and search_text, read it with read_file. When an error, traceback or failing test names a file, read that file first.',
     '- Call independent tools together in one turn (several reads or searches at once). Do not repeat a call whose result you already have.',
+    '- When you drop an approach, write one line that begins "Ruled out: <approach> because <reason>", so the next stretch of work does not try it again.',
     '- Edit existing files with edit_file (exact search/replace; if an edit fails, re-read that region and retry with a smaller search). Several changes, in one file or in many, go in one call, one entry each in edits. Create files with create_files.',
     suggestOnly
       ? '- You are in suggest-only mode: propose changes with edit_file/create_files; they are shown to the user for review. Do not run commands.'

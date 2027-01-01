@@ -122,6 +122,17 @@ export function wipeOldToolResults(messages: ChatMessage[], keepRecent = 4, targ
 /** The marker a wiped result carries: kept first, so a wiped result is never wiped twice. */
 export const WIPED_MARK = '\n[prior tool result wiped';
 
+/** The one quiet line a person sees when old tool output is shortened. Short, plain, and says nothing was lost that cannot be read again. */
+export const TRIM_NOTICE = 'Older tool output was shortened to make room. The latest results, the plan and the checks are kept, and each shortened result says how to read it again.';
+/** The one quiet line a person sees when the conversation is summarised. */
+export const COMPACT_NOTICE = 'Earlier conversation was summarised to make room. The plan, the checks and the approaches ruled out are kept in the summary.';
+
+/** What a wipe did: how many results it shortened and how many tokens it freed, with the line the person sees. */
+export function wipeReport(before: ChatMessage[], after: ChatMessage[]): { wiped: number; freedTokens: number; message: string } {
+  const marked = (messages: ChatMessage[]) => messages.reduce((sum, message) => sum + (message.toolResults ?? []).filter((result) => result.content.includes(WIPED_MARK)).length, 0);
+  return { wiped: Math.max(0, marked(after) - marked(before)), freedTokens: Math.max(0, estimateThreadTokens(before) - estimateThreadTokens(after)), message: TRIM_NOTICE };
+}
+
 /**
  * What a wiped result leaves in the thread: its first line and the exact way to get the whole of it back (the stored
  * artifact when the result named one, else the same read_file call). A result that cannot be fetched again says so, so
@@ -199,6 +210,30 @@ export interface WorkState {
   lastNote: string;
   /** Documents pinned in messages a compaction dropped, so the next summary still carries them whole. */
   pinned: Array<{ path: string; content: string }>;
+  /** Approaches the run tried and dropped, with why: kept so it does not try them again. Latest RULED_OUT_KEPT. */
+  ruledOut: RuledOutEntry[];
+  /** The latest todo list, with each item's state. */
+  plan: Array<{ id: string; text: string; done: boolean }>;
+  /** The requirements declared for this run, each with the state it was last marked. */
+  requirements: Array<{ id: string; text: string; state: 'open' | 'met' | 'unchecked' | 'not_applicable' }>;
+}
+
+export type { RuledOutApproach, RuledOutEntry } from './ruledOut';
+export { RULED_OUT_KEPT, ruledOutFromDecision, ruledOutFromLines, revertedApproach, keyOf } from './ruledOut';
+import { RULED_OUT_KEPT, keyOf, ruledOutFromDecision, ruledOutFromLines, revertedApproach, type RuledOutApproach, type RuledOutEntry } from './ruledOut';
+
+/** The reasons the edits in a write call give, one per edit. */
+function editReasons(input: Record<string, unknown>): string[] {
+  return asArray(input.edits)
+    .map((edit) => (edit && typeof edit === 'object' ? (edit as { reason?: unknown }).reason : undefined))
+    .filter((reason): reason is string => typeof reason === 'string' && reason.trim().length > 0);
+}
+
+const PLAN_KEPT = 20;
+
+/** The latest ruled-out approaches of a thread, each with its reason, for the mission record and the summary. */
+export function latestRuledOut(messages: ChatMessage[]): RuledOutApproach[] {
+  return buildWorkState(messages).ruledOut.map(({ approach, reason }) => ({ approach, reason }));
 }
 
 /**
@@ -225,8 +260,28 @@ export function carryWork(messages: ChatMessage[]): CarriedWork {
 }
 
 function collectWork(messages: ChatMessage[], pinnedChars = PINNED_CHARS_BUDGET): CarriedWork {
-  const state: WorkState = { userMessages: [], editedFiles: [], createdFiles: [], readFiles: [], commands: [], editsSinceValidation: 0, validationPassed: false, openErrors: [], rejections: [], lastNote: '', pinned: [] };
+  const state: WorkState = { userMessages: [], editedFiles: [], createdFiles: [], readFiles: [], commands: [], editsSinceValidation: 0, validationPassed: false, openErrors: [], rejections: [], lastNote: '', pinned: [], ruledOut: [], plan: [], requirements: [] };
   const pins = new Map<string, string>();
+  let ruled: RuledOutEntry[] = [];
+  /** The edits made since the last revert, with the files and reasons each gave. A git revert names the ones it undid by file. */
+  let editLog: Array<{ files: string[]; reasons: string[] }> = [];
+  const addRuled = (item: RuledOutApproach, extra: Partial<RuledOutEntry> = {}) => {
+    const key = keyOf(item.approach);
+    ruled = ruled.filter((entry) => entry.key !== key);
+    ruled.push({ approach: item.approach, reason: item.reason, key, reapplied: false, ...extra });
+  };
+  /**
+   * A git revert of named files: only the edits to those files are undone, so only their reasons are named. A restore_checkpoint is not
+   * named at all: the thread does not say which edit made its checkpoint, so nothing can be told for certain.
+   */
+  const gitRevert = (files: string[], why: string) => {
+    const undone = editLog.filter((edit) => edit.files.some((file) => files.includes(file)));
+    const approach = revertedApproach(undone.flatMap((edit) => edit.reasons));
+    if (approach && why) addRuled({ approach: approach.approach, reason: clip(why, 200) });
+    editLog = editLog.filter((edit) => !undone.includes(edit));
+  };
+  let plan: Array<{ id: string; text: string; done: boolean }> = [];
+  let requirements: Array<{ id: string; text: string; state: 'open' | 'met' | 'unchecked' | 'not_applicable' }> = [];
   const pinnedIds = pinnedCallIds(messages, pinnedChars);
   const calls = new Map<string, { name: string; input: Record<string, unknown> }>();
   const unresolved = new Map<string, string>();
@@ -252,6 +307,9 @@ function collectWork(messages: ChatMessage[], pinnedChars = PINNED_CHARS_BUDGET)
         pins.delete(doc.path);
         pins.set(doc.path, doc.content);
       }
+      for (const item of from.ruledOut ?? []) ruled = [...ruled.filter((entry) => entry.key !== item.key), { ...item }];
+      if (from.plan?.length) plan = from.plan.map((item) => ({ ...item }));
+      if (from.requirements?.length) requirements = from.requirements.map((item) => ({ ...item }));
       continue;
     }
     if (message.role === 'user') {
@@ -266,6 +324,12 @@ function collectWork(messages: ChatMessage[], pinnedChars = PINNED_CHARS_BUDGET)
     } else if (message.role === 'assistant') {
       for (const call of message.toolCalls ?? []) calls.set(call.id, { name: call.name, input: call.input ?? {} });
       if (message.content.trim()) state.lastNote = clip(message.content, 600);
+      // A line the run wrote itself, then each record_decision it made.
+      for (const item of ruledOutFromLines(message.content)) addRuled(item);
+      for (const call of message.toolCalls ?? []) {
+        const decided = call.name === 'record_decision' ? ruledOutFromDecision((call.input ?? {}) as Record<string, unknown>) : null;
+        if (decided) addRuled(decided);
+      }
     } else if (message.role === 'tool') {
       for (const result of message.toolResults ?? []) {
         const call = calls.get(result.toolCallId);
@@ -293,8 +357,34 @@ function collectWork(messages: ChatMessage[], pinnedChars = PINNED_CHARS_BUDGET)
               if (!state.editedFiles.includes(target)) state.editedFiles.push(target);
               if (call.name === 'create_files' && !state.createdFiles.includes(target)) state.createdFiles.push(target);
             }
+            // An edit carrying a dropped approach's reason is that approach coming back: it stays out only if the check then fails.
+            for (const reason of editReasons(call.input)) for (const entry of ruled) if (entry.key === keyOf(reason)) entry.reapplied = true;
+            editLog.push({ files: targets, reasons: editReasons(call.input) });
             state.editsSinceValidation += 1;
             state.validationPassed = false;
+          }
+        } else if (call.name === 'restore_checkpoint') {
+          // Nothing is named: the checkpoint's edit is not identifiable from the thread. The edits are no longer open to a later git revert.
+          if (!result.isError) editLog = [];
+        } else if (call.name === 'declare_work' && !result.isError) {
+          requirements = asArray(call.input.requirements)
+            .filter((text): text is string => typeof text === 'string' && text.trim().length > 0)
+            .map((text, index) => ({ id: `R${index + 1}`, text: clip(text, 160), state: 'open' as const }));
+        } else if (call.name === 'mark_requirement' && !result.isError && !result.refused) {
+          const ids = [...asArray(call.input.ids), ...(typeof call.input.id === 'string' ? call.input.id.split(/[,\s]+/) : [])].map((id) => String(id).trim().toUpperCase());
+          const status = call.input.status;
+          if (status === 'met' || status === 'unchecked' || status === 'not_applicable') {
+            for (const item of requirements) if (ids.includes(item.id)) item.state = status;
+          }
+        } else if (call.name === 'todo_write' && !result.isError) {
+          plan = asArray(call.input.todos)
+            .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+            .map((item) => ({ id: String(item.id ?? ''), text: clip(String(item.text ?? item.id ?? ''), 160), done: item.done === true }));
+        } else if (call.name === 'todo_update' && !result.isError) {
+          const item = plan.find((entry) => entry.id === String(call.input.id ?? ''));
+          if (item) {
+            if (typeof call.input.done === 'boolean') item.done = call.input.done;
+            if (typeof call.input.text === 'string' && call.input.text.trim()) item.text = clip(call.input.text, 160);
           }
         } else if (call.name === 'read_file') {
           for (const target of pathsOfCall(call.name, call.input)) {
@@ -308,10 +398,17 @@ function collectWork(messages: ChatMessage[], pinnedChars = PINNED_CHARS_BUDGET)
           // Only a check's own output counts: a command that prints an old log is not a failing run.
           const testsFailed = (call.name === 'run_validation_matrix' || isRecognisedCheckCommand(command)) && testsFailedInOutput(result.content);
           const ok = !result.isError && !testsFailed;
+          // git checkout or git restore of files edited since the last revert is a revert too, named the same way.
+          if (ok && /^\s*git\s+(checkout|restore)\b/.test(command)) {
+            const named = editLog.flatMap((edit) => edit.files).filter((file) => command.includes(file));
+            if (named.length) gitRevert([...new Set(named)], unresolved.size ? [...unresolved.values()].at(-1)! : '');
+          }
           state.commands.push({ command: clip(command, 140), ok, note: clip(lastLine(result.content), 140) });
           if (ok && (call.name === 'run_validation_matrix' || isValidationCommand(command))) {
             state.validationPassed = true;
             state.editsSinceValidation = 0;
+            // A dropped approach that came back, and now passes the check, was done after all: it is no longer ruled out.
+            ruled = ruled.filter((entry) => !entry.reapplied);
           }
           if (!ok) {
             // The failing names and the artifact of the full output stay open, so a compacted thread still knows what fails.
@@ -324,6 +421,9 @@ function collectWork(messages: ChatMessage[], pinnedChars = PINNED_CHARS_BUDGET)
     }
   }
   state.openErrors = [...unresolved.values()].slice(-5);
+  state.ruledOut = ruled.slice(-RULED_OUT_KEPT);
+  state.plan = plan.slice(-PLAN_KEPT);
+  state.requirements = requirements.slice(-PLAN_KEPT);
   state.rejections = state.rejections.slice(-8);
   state.commands = state.commands.slice(-8);
   state.readFiles = state.readFiles.slice(-15);
@@ -559,6 +659,9 @@ export function structuredCompactSummary(input: {
     );
     if (work.commands.length) lines.push(`Recent commands:\n${work.commands.map((c) => `- [${c.ok ? 'ok' : 'FAILED'}] ${c.command}${c.note ? ` → ${c.note}` : ''}`).join('\n')}`);
     if (work.rejections.length) lines.push(`Single tool calls the person said no to (only those calls; anything they ask for later is a yes): ${work.rejections.join('; ')}`);
+    if (work.ruledOut.length) lines.push(`Ruled out (tried and dropped, with why; do not try these again unless the reason no longer holds):\n${work.ruledOut.map((item) => `- ${item.approach}: ${item.reason}`).join('\n')}`);
+    if (work.plan.length) lines.push(`Plan, with each step's state as last written:\n${work.plan.map((item) => `- [${item.done ? 'x' : ' '}] ${clip(item.text, 160)}`).join('\n')}`);
+    if (work.requirements.length) lines.push(`Done when (the checks that define done, with their state):\n${work.requirements.map((item) => `- ${item.id} [${item.state}]: ${clip(item.text, 160)}`).join('\n')}`);
     if (work.openErrors.length) lines.push(`Unresolved problems:\n${work.openErrors.map((e) => `- ${e}`).join('\n')}`);
     if (work.readFiles.length) lines.push(`Recently read: ${work.readFiles.join(', ')}`);
     if (work.userMessages.length) lines.push(`User messages since the brief (verbatim, clipped):\n${work.userMessages.map((m) => `- ${m}`).join('\n')}`);
