@@ -11,6 +11,7 @@ import { cleanPicture, toAssetBytes } from './clean';
 import { bundledFacesFor, faceCss } from '@/lib/codesign/fonts';
 import { readBundledFace } from '@/lib/codesign/fonts-read';
 import { createLinkForLiveDesign, DesignGone, endLink, listLinks, updateLink, type ExpiryChoice, type LinkView } from './store';
+import { removeHiddenText, UNCHECKED_MESSAGE } from './hiddenText';
 
 const SAFE_FILE = /^[A-Za-z0-9._-]{1,200}$/;
 
@@ -68,9 +69,13 @@ export async function snapshotOf(designId: string, chosen: string[]): Promise<Sh
       const bytes = await readBundledFace(face);
       return bytes ? faceCss(face, `data:font/woff2;base64,${bytes.toString('base64')}`) : '';
     }));
-    return { ok: true, snapshot: buildSnapshot(design, known, (id) => assets.get(id) ?? null, Date.now(), faces.join(' ')), chosen: known, leftOut };
+    const built = buildSnapshot(design, known, (id) => assets.get(id) ?? null, Date.now(), faces.join(' '));
+    // Drawn in a browser, every text that cannot be seen is taken out. With no browser nothing is checked, so no copy is made.
+    const checked = await removeHiddenText(built);
+    return { ok: true, snapshot: checked.snapshot, chosen: known, leftOut };
   } catch (error) {
     if (error instanceof Error && error.name === 'ShareTooLarge') return { ok: false, status: 413, message: error.message };
+    if (error instanceof Error && error.name === 'HiddenTextUnchecked') return { ok: false, status: 503, message: UNCHECKED_MESSAGE };
     throw error;
   }
 }
