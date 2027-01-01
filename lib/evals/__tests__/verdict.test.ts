@@ -92,3 +92,12 @@ describe('fingerprint', () => {
     expect(fingerprintOf('same')).toBe(fingerprintOf('same'));
   });
 });
+
+describe('the headline names the runs the person can check', () => {
+  it('10 of 25 before and 23 of 25 after, over five examples, reads as run counts', () => {
+    const ex = (id: string, base: number, cand: number): ExampleRuns => ({ id, label: id, baseline: runs(base, 5), candidate: runs(cand, 5), judged: false });
+    const v = compareExamples([ex('a', 2, 5), ex('b', 2, 5), ex('c', 2, 5), ex('d', 2, 4), ex('e', 2, 4)]);
+    expect(v.headline).toMatch(/^Better: 23 of 25 runs passed, 10 of 25 before\./);
+    expect(v.headline).not.toMatch(/examples improved/);
+  });
+});

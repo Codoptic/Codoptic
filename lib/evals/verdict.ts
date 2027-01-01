@@ -159,12 +159,18 @@ export function compareExamples(examples: ExampleRuns[], fingerprints?: { baseli
     notEnough: rows.filter((row) => row.status === 'not enough runs').length,
   };
   const clearlyWorse = rows.filter((row) => row.status === 'worse').map((row) => row.label);
+  const basePass = strata.reduce((sum, s) => sum + s.baselinePass, 0);
+  const baseRuns = strata.reduce((sum, s) => sum + s.baselineRuns, 0);
+  const candPass = strata.reduce((sum, s) => sum + s.candidatePass, 0);
+  const candRuns = strata.reduce((sum, s) => sum + s.candidateRuns, 0);
+  const tally = `${candPass} of ${candRuns} runs passed, ${basePass} of ${baseRuns} before.`;
   let headline: string;
-  if (overall === 'better') headline = `Better overall: ${counts.better} of ${rows.length} examples improved.`;
-  else if (overall === 'worse') headline = `Worse overall: ${counts.worse} of ${rows.length} examples got worse.`;
+  if (overall === 'better') headline = `Better: ${tally}`;
+  else if (overall === 'worse') headline = `Worse: ${tally}`;
   else if (counts.better && counts.worse) headline = "Can't tell: it got better on some examples and worse on others.";
   else headline = "Can't tell: the whole set shows no difference that is proven.";
   if (overall === 'better' && clearlyWorse.length) headline += ` But ${clearlyWorse.length === 1 ? 'one example is' : `${clearlyWorse.length} examples are`} clearly worse: ${clearlyWorse.join('; ')}.`;
+  if (overall === 'worse' && rows.some((row) => row.status === 'better')) headline += ` But some examples improved: ${rows.filter((row) => row.status === 'better').map((row) => row.label).join('; ')}.`;
 
   const reasons: string[] = [];
   const fewest = Math.min(...examples.flatMap((example) => [example.baseline.length, example.candidate.length]));

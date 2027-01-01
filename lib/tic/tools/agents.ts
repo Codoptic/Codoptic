@@ -20,7 +20,7 @@ import { rehearsalCall, rehearse, type Judge, type RehearsalCall, type Rehearsal
 import { keepLastTry } from '../agents/lastTry';
 import { compareAgent } from '../agents/compareAgent';
 import { agentHistory, keepVersion, readVersion } from '../agents/agentStore';
-import { rateLine } from '../../evals/verdict';
+import { changedFirst, rateLine } from '../../evals/verdict';
 import type { ActionKind } from '../policy';
 import { listTics, newId, saveTic } from '../store';
 import { object, text, type TicTool, type ToolContext, type ToolOutcome } from '../tool';
@@ -280,7 +280,7 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
       if (outcome.refused) return fail(outcome.refused);
       const v = outcome.verdict;
       if (v.overall === 'same text') return { text: `${found.agent.name}: ${v.headline} Nothing was sent or changed.`, private: private_ };
-      const ordered = [...v.examples].sort((a, b) => Number(b.status === 'better' || b.status === 'worse') - Number(a.status === 'better' || a.status === 'worse'));
+      const ordered = changedFirst(v.examples);
       const rows = ordered.map((row) => `${row.label}: ${row.status === 'better' ? 'better' : row.status === 'worse' ? 'worse' : row.status === 'same' ? 'same or unclear' : 'not enough runs'}. Earlier ${rateLine(row.baselinePass, row.baselineRuns)}; now ${rateLine(row.candidatePass, row.candidateRuns)}.`);
       const stopped = outcome.stopped ? `Stopped: ${outcome.runsFinished} of ${outcome.runsPlanned} runs finished, and the rest were not run.` : '';
       const early = outcome.stoppedEarly ? `Stopped early: ${outcome.stoppedEarly}` : '';

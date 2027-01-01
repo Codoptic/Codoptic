@@ -68,6 +68,16 @@ describe('Try it keeps its last run, and one press saves a row', () => {
   });
 });
 
+import { versionText } from '../tools/agents';
+
+describe('a version is its whole definition', () => {
+  it('a change of tools alone changes the fingerprint; a new name or version number does not', () => {
+    const base = blankAgent({ name: 'Same', purpose: 'Test.', instructions: 'Do it.', tools: ['a.read'], examples: [], starts: ['asked'] });
+    expect(versionText({ ...base, tools: ['a.read', 'b.read'] })).not.toBe(versionText(base));
+    expect(versionText({ ...base, name: 'Renamed', version: 9 })).toBe(versionText(base));
+  });
+});
+
 describe('Compare runs two versions of an agent', () => {
   let folder = '';
   beforeAll(async () => { folder = await mkdtemp(path.join(os.tmpdir(), 'evals-cmp-')); process.env.CODOPTIC_STATE_DIR = folder; });
@@ -93,7 +103,7 @@ describe('Compare runs two versions of an agent', () => {
     });
     const outcome = await named(tools, 'compare_agent').run({ runs: 5 }, ctx(tic.id));
     expect(outcome.failed).toBeUndefined();
-    expect(outcome.text).toMatch(/Better overall: 1 of 1 examples improved/);
+    expect(outcome.text).toMatch(/Better: \d+ of \d+ runs passed, \d+ of \d+ before\./);
     expect(outcome.text).toMatch(/Versions: earlier [0-9a-f]{12}, now [0-9a-f]{12}/);
     expect(outcome.text).toMatch(/Nothing was sent or changed/);
     // The judge is asked blind: its prompt carries the expected result and the answer, never a version name.
@@ -173,6 +183,6 @@ describe('Compare runs two versions of an agent', () => {
     const tools = agentTools({ ask: async () => '{"passed": true}', connected: () => [], runExample: async (instruction) => { if (instruction.includes('NEW')) throw new Error('copy could not be made'); return 'Numbers'; } });
     const outcome = await named(tools, 'compare_agent').run({ runs: 5 }, ctx(tic.id));
     expect(outcome.failed).toBeUndefined();
-    expect(outcome.text).toMatch(/Worse overall/);
+    expect(outcome.text).toMatch(/Worse: /);
   });
 });
