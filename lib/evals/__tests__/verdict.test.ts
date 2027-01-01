@@ -28,6 +28,17 @@ describe('verdict: worked cases', () => {
     expect(compareExamples(one(runs(4, 9), runs(4, 9))).overall).toBe("can't tell");
   });
 
+  it('2 of 2 against 0 of 2 is not called "same": the difference is not proven yet, so the row says not enough runs', () => {
+    const v = compareExamples(one(runs(2, 2), runs(0, 2)));
+    expect(v.examples[0]?.status).toBe('not enough runs');
+    expect(v.examples[0]?.status).not.toBe('same');
+    expect(v.overall).toBe("can't tell");
+  });
+
+  it('the same rate on both sides is "same", and only then', () => {
+    expect(compareExamples(one(runs(2, 2), runs(2, 2))).examples[0]?.status).toBe('same');
+  });
+
   it('a worse version is "worse" on a clean split', () => {
     expect(compareExamples(one(runs(9, 9), runs(0, 9))).overall).toBe('worse');
   });
