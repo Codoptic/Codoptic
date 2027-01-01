@@ -5,7 +5,7 @@ import path from 'node:path';
 import { buildBwrapArgs, buildLandlockInvocation, linuxSandboxKind, resetLinuxSandboxProbe, type LinuxSandboxKind } from './sandboxLinux';
 import { ownPorts } from '@/lib/security/ownServer';
 import { terminalApprovalFile } from '@/lib/security/terminalApproval';
-import { quoted, spellings, TOOL_BIN_DENY, writableFolders, linkedGit } from './sandboxPaths';
+import { quoted, spellings, TOOL_BIN_DENY, writableFolders, linkedGit, makeNeededCaches } from './sandboxPaths';
 import { configuredStateDirs, ownCopyOf } from './stateFolders';
 
 /**
@@ -274,15 +274,18 @@ export function wrapSandboxedCommand(
   options: { disabled?: boolean; protectProject?: boolean; readOnlyProject?: boolean; offline?: boolean } = {},
 ): { command: string; args: string[] } {
   const status = sandboxStatus();
+  const caches = () => makeNeededCaches(os.homedir(), root, [command, ...args].join(' '));
   if (options.readOnlyProject) {
     // Never run unconfined: the caller offered this shell only because the project could be held read-only.
     if (!readOnlyShellAvailable()) return { command: 'sh', args: ['-c', 'echo "The read-only sandbox is not available here, so nothing ran." >&2; exit 126'] };
     const extra = { protectProject: true, readOnlyProject: true };
+    caches();
     if (process.platform === 'linux') return linuxInvocation(command, args, root, false, extra);
     return sandboxInvocation(command, args, root, false, extra);
   }
   if (options.offline && !readOnlyShellAvailable()) return { command: 'sh', args: ['-c', 'echo "The sandbox cannot turn the network off here, so nothing ran." >&2; exit 126'] };
   if (!status.active) return { command, args };
+  caches();
   const network = status.mode !== 'strict' && !options.offline;
   // `disabled` is an approved escalation. It leaves the sandbox's confinement but keeps Codoptic's own state denials (X-02).
   const extra = { minimal: options.disabled === true, protectProject: options.protectProject ?? true };

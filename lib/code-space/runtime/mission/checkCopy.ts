@@ -87,6 +87,14 @@ const LEFT_OUT_PATH = /(?:^|[\s'"`(=/\\])(\.env(?:\.[\w.-]+)?|\.git|dist|build|\
 const STACK_OR_TOOL = /node_modules|\bat\s+\S+\s+\(|\.(?:js|ts|mjs|cjs|py):\d+/;
 
 /**
+ * Whether the sandbox stopped a write during a check in the copy. The copy's dependency folders are links into the project, which is
+ * closed to it, so an install that changes them stops there: that says nothing about the work.
+ */
+export function stoppedBySandbox(output: string): boolean {
+  return /\bEPERM\b|\bEROFS\b|Operation not permitted|Read-only file system/i.test(output);
+}
+
+/**
  * Whether a failure is caused by the copy: one line names a missing file under a folder the copy leaves out (W1 review). A line that
  * only says "not found" about an item, or that is in a dependency or a stack, does not count.
  */

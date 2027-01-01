@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 // Paths shared by the macOS profile and the Linux sandbox, so the two cannot drift apart.
@@ -13,6 +13,34 @@ export const TOOL_CACHES = [
   '.cargo/registry', '.cargo/git', '.gradle', '.m2/repository', '.nuget/packages', '.node-gyp', '.cache', 'go/pkg', 'Library/Caches', 'Library/Logs',
   '.config/configstore', '.local/state',
 ];
+
+/** The caches a tool stops without, and what shows that a command uses the tool: its name in the command, or its file in the project. */
+const NEEDED_CACHES: Array<{ word: RegExp; files: string[]; folders: string[] }> = [
+  { word: /\bgo\b/, files: ['go.mod'], folders: ['go/pkg', ...(process.platform === 'linux' ? ['.cache'] : [])] },
+  { word: /\bcargo\b/, files: ['Cargo.toml'], folders: ['.cargo/registry', '.cargo/git'] },
+  { word: /\bmvnw?\b/, files: ['pom.xml'], folders: ['.m2/repository'] },
+  { word: /\bgradlew?\b/, files: ['build.gradle', 'build.gradle.kts'], folders: ['.gradle'] },
+  { word: /\bdotnet\b/, files: [], folders: ['.nuget/packages'] },
+  { word: /\bpnpm\b/, files: ['pnpm-lock.yaml'], folders: process.platform === 'darwin' ? ['Library/pnpm/store'] : [] },
+  { word: /\byarn\b/, files: ['yarn.lock'], folders: ['.yarn/berry'] },
+  { word: /\bbun\b/, files: ['bun.lock', 'bun.lockb'], folders: ['.bun/install/cache'] },
+];
+
+/**
+ * Makes the caches a command needs when they are not there yet: on a new computer, or after a clean-up. The sandbox opens only folders
+ * that exist, so without this `npm install` always failed there, and npm blamed "root-owned files" (2 January 2027). They are made here
+ * and not opened by path: a command that may make `~/.npm` itself could put a link or a folder of its own programs in its place.
+ */
+export function makeNeededCaches(home: string, root: string, line: string): void {
+  const needed = NEEDED_CACHES.filter((tool) => tool.word.test(line) || tool.files.some((file) => existsSync(path.join(root, file)))).flatMap((tool) => tool.folders);
+  for (const folder of ['.npm/_cacache', '.npm/_logs', ...needed]) {
+    try {
+      mkdirSync(path.join(home, folder), { recursive: true });
+    } catch {
+      // A home that cannot be written: the command then fails as it would have.
+    }
+  }
+}
 
 /**
  * Folders that hold programs and shims. Denied after the allowances (the last matching rule wins), so nothing above can

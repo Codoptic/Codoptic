@@ -28,11 +28,13 @@ function real(target: string): string {
 /**
  * The copy of a project that `dir` is, or sits in: a conversation or a helper with its own copy works in
  * <state>/<project>/worktrees/<id>. That one folder is its project, so it is open to it while the rest of the state folder is not.
+ * A goal's check beside the work runs in <state>/<project>/checks/beside-<run>: a build or an install writes there, so it is open too.
  * Null for every other folder, the state folder itself and the folder of all copies included.
  */
 export function ownCopyOf(dir: string): string | null {
   const base = real(projectStateBase());
   const parts = path.relative(base, real(dir)).split(path.sep);
-  if (parts.length < 3 || parts[0] === '..' || path.isAbsolute(parts[0]!) || parts[1] !== 'worktrees') return null;
-  return path.join(base, parts[0]!, 'worktrees', parts[2]!);
+  if (parts.length < 3 || parts[0] === '..' || path.isAbsolute(parts[0]!)) return null;
+  if (parts[1] !== 'worktrees' && !(parts[1] === 'checks' && parts[2]!.startsWith('beside-'))) return null;
+  return path.join(base, parts[0]!, parts[1]!, parts[2]!);
 }

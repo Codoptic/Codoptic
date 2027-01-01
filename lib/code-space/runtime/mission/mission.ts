@@ -14,7 +14,7 @@ import type { TerminalCommand } from '../terminalPolicy';
 import type { CodeAgentContext } from '../tools/context';
 import { markPreExistingFailures } from '../validationBaseline';
 import { projectStatePath } from '../../projectStateDir';
-import { copiesInUse, copySourcesForCheck, failureFromLeftOut } from './checkCopy';
+import { copiesInUse, copySourcesForCheck, failureFromLeftOut, stoppedBySandbox } from './checkCopy';
 import { ValidationRunner, type ValidationRunResult } from '../validationRunner';
 import { MISSION_DIR, missionFileName, readMission, renderMission, type GoalMission, type MissionCheck, type MissionItem } from './document';
 
@@ -415,8 +415,8 @@ export class Mission {
           notRun.push(check.command);
           results.set(check.command, { at, result: 'not run' });
         } else if (result.status === 'failed' || testsFailedInOutput(output)) {
-          // The copy leaves out .env, .git and build folders. A failure that names one of them says nothing about the work.
-          if (failureFromLeftOut(output)) {
+          // The copy leaves out .env, .git and build folders, and may not write into the project. A failure from either says nothing about the work.
+          if (failureFromLeftOut(output) || stoppedBySandbox(output)) {
             unchecked.push(check.command);
             results.set(check.command, { at, result: 'not run', unchecked: true });
           } else {
